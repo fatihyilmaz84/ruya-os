@@ -1,8 +1,9 @@
-//! /usr/libexec/ruya-romimport: one import job of `ruya-gamedata` on the connection the socket
-//! unit accepted (`ruya-romimport.socket`, `Accept=yes`, `StandardInput=socket`), the steps of
-//! `serve.rs`, one journal line, exit. It runs as `ruya-romimport` with no capability, no bus and
-//! no network (`ruya-romimport@.service`), on the two folder descriptors it was handed. It starts
-//! no program and is not dumpable (`image/security-baseline.json` `no_exec`, held by
+//! /usr/libexec/ruya-romimport: one import job or scan of `ruya-gamedata` on the connection the
+//! socket unit accepted (`ruya-romimport.socket`, `Accept=yes`, `StandardInput=socket`), the steps
+//! of `serve.rs`, one journal line, exit. It runs as `ruya-romimport` with no capability, no bus
+//! and no network (`ruya-romimport@.service`), on the folder descriptors it was handed, and reads
+//! the image's systems file (`ruya_systems::SYSTEMS_FILE`, through `ruya-systems`). It starts no
+//! program and is not dumpable (`image/security-baseline.json` `no_exec`, held by
 //! `scripts/lint-private-state.ps1` rule 7).
 
 fn main() {
@@ -28,11 +29,12 @@ mod linux {
     use ruya_fs::Dir;
     use ruya_romimport::import::{self, Drive};
     use ruya_romimport::serve::{describe, serve, Connection, Received};
-    use ruya_romimport::stage::{Stage, STAGED_MODE};
-    use ruya_romimport::wire::{PEER_USER, REQUEST_FDS, REQUEST_LEN};
+    use ruya_romimport::stage::{NoStage, Stage, STAGED_MODE};
+    use ruya_romimport::wire::{Request, MAX_REQUEST, MAX_REQUEST_FDS, PEER_USER};
+    use ruya_systems::{Systems, SYSTEMS_FILE};
 
     /// More descriptors than a request has, so a request with three is seen (and refused).
-    const MAX_FDS: usize = REQUEST_FDS + 2;
+    const MAX_FDS: usize = MAX_REQUEST_FDS + 2;
 
     pub fn run() -> i32 {
         // No core dump of a drive's bytes, and no peer of the same uid opens /proc/<pid>/mem.
@@ -41,14 +43,31 @@ mod linux {
         let mut conn = Socket { fd: stdin.as_fd() };
         let started = Instant::now();
         let now = move || started.elapsed();
+        // The image's file, never the drive's: what is a game (ADR-048 A16 point 3).
+        let systems = match Systems::read(Path::new(SYSTEMS_FILE)) {
+            Ok(systems) => Some(systems),
+            Err(err) => {
+                eprintln!("ruya-romimport: {err}");
+                None
+            }
+        };
         // The one peer answered is the collection's user, looked up by name, never assumed.
         let served = serve(
             &mut conn,
             ruya_users::uid_of(PEER_USER),
-            |drive, staging, sink| {
-                let drive = FdDrive::new(drive).ok()?;
-                let mut stage = FdStage::new(staging).ok()?;
-                Some(import::run(&drive, &mut stage, sink, &now))
+            systems.as_ref(),
+            |request, fds, systems, sink| {
+                let mut fds = fds.into_iter();
+                let drive = FdDrive::new(fds.next()?).ok()?;
+                Some(match request {
+                    Request::Scan => {
+                        import::run(&drive, systems, &request, &mut NoStage, sink, &now)
+                    }
+                    Request::Import(_) => {
+                        let mut stage = FdStage::new(fds.next()?).ok()?;
+                        import::run(&drive, systems, &request, &mut stage, sink, &now)
+                    }
+                })
             },
         );
         match served {
@@ -77,7 +96,7 @@ mod linux {
         }
 
         fn receive(&mut self) -> io::Result<Received<OwnedFd>> {
-            let msg = ruya_seqpacket::receive(self.fd, REQUEST_LEN, MAX_FDS)?;
+            let msg = ruya_seqpacket::receive(self.fd, MAX_REQUEST, MAX_FDS)?;
             Ok(Received {
                 data: msg.data,
                 fds: msg.fds,

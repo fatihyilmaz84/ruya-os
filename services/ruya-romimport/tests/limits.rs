@@ -19,15 +19,21 @@ use ruya_romimport::limits::{
 };
 use ruya_romimport::problem::{Failure, Problem};
 use ruya_romimport::stage::MemoryStage;
-use ruya_romimport::wire::Message;
+use ruya_romimport::wire::{Message, Request};
 use sevenz_rust2::{Archive, Password};
 
 fn run_limits(drive: &FakeDrive, limits: Limits) -> Run {
+    request_limits(drive, &every(), limits)
+}
+
+fn request_limits(drive: &FakeDrive, request: &Request, limits: Limits) -> Run {
     let stage = MemoryStage::new();
     let mut messages = Vec::new();
     let mut s = stage.clone();
     let ended = import::run_with(
         drive,
+        &systems(),
+        request,
         &mut s,
         &mut messages,
         &|| std::time::Duration::ZERO,

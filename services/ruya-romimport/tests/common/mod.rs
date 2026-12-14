@@ -13,7 +13,10 @@ use ruya_fs::Kind;
 use ruya_romimport::import::{self, Drive, Ended};
 use ruya_romimport::problem::Problem;
 use ruya_romimport::stage::MemoryStage;
-use ruya_romimport::wire::{Done, Entry, Message};
+use ruya_romimport::wire::{
+    Done, Entry, Message, Request, ScanDone, ScanEntry, ScanIncomplete, Wanted,
+};
+use ruya_systems::Systems;
 
 /// What is at a path of the fake drive.
 #[derive(Debug, Clone)]
@@ -103,6 +106,7 @@ impl ScanSource for FakeDrive {
         Ok(Meta {
             kind,
             bytes,
+            size: bytes,
             dev: 1,
             ino,
             links: 1,
@@ -207,6 +211,58 @@ impl Run {
             .collect()
     }
 
+    /// A scan's entries, each held to the disc count the index accepts.
+    pub fn scanned(&self) -> Vec<&ScanEntry> {
+        let entries: Vec<&ScanEntry> = self
+            .messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::ScanEntry(e) => Some(e),
+                _ => None,
+            })
+            .collect();
+        for e in &entries {
+            let first = e.members.first().map_or("", |m| m.name.as_str());
+            assert_eq!(
+                ruya_ids::check_disc_count(first, e.members.len(), usize::from(e.discs)),
+                Ok(()),
+                "{first}: a disc count the index refuses"
+            );
+        }
+        entries
+    }
+
+    /// A scan's entries as (group, kind, member names and sizes).
+    pub fn scan_shapes(&self) -> Vec<ScanShape> {
+        self.scanned()
+            .iter()
+            .map(|e| {
+                (
+                    e.group.clone(),
+                    e.kind.as_str(),
+                    e.members.iter().map(|m| (m.name.clone(), m.size)).collect(),
+                )
+            })
+            .collect()
+    }
+
+    pub fn incomplete(&self) -> Vec<&ScanIncomplete> {
+        self.messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::ScanIncomplete(i) => Some(i),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn scan_done(&self) -> ScanDone {
+        match &self.ended {
+            Ended::Scanned(d) => *d,
+            other => panic!("the scan did not finish: {other:?}"),
+        }
+    }
+
     /// The staged numbers that are still in the staging folder.
     pub fn staged(&self) -> Vec<u32> {
         self.stage.memory().files.keys().copied().collect()
@@ -223,20 +279,52 @@ impl Run {
     }
 }
 
-/// One job over `drive` with a fresh staging folder.
+/// The image's systems file, as the helper reads it (ADR-048 A16 point 3: what is a game).
+pub fn systems() -> Systems {
+    Systems::parse(ruya_systems::IMAGE_SYSTEMS).expect("the image's systems file")
+}
+
+/// An import of every group.
+pub fn every() -> Request {
+    Request::Import(Wanted::Every)
+}
+
+/// An import of these groups only (`""`: the entries that need a system).
+pub fn only(groups: &[&str]) -> Request {
+    Request::Import(Wanted::Only(groups.iter().map(|g| g.to_string()).collect()))
+}
+
+/// A scan's entry as (group, kind, member names and sizes).
+pub type ScanShape = (String, &'static str, Vec<(String, u64)>);
+
+/// One import of every group over `drive` with a fresh staging folder.
 pub fn run(drive: &FakeDrive) -> Run {
     run_with(drive, MemoryStage::new())
 }
 
 pub fn run_with(drive: &FakeDrive, stage: MemoryStage) -> Run {
+    request(drive, &every(), stage)
+}
+
+/// One request over `drive` with the image's systems; a scan gets the staging folder too, and
+/// must leave it untouched.
+pub fn request(drive: &FakeDrive, request: &Request, stage: MemoryStage) -> Run {
     let mut messages = Vec::new();
     let mut s = stage.clone();
-    let ended = import::run(drive, &mut s, &mut messages, &|| Duration::ZERO).expect("the sink");
+    let ended = import::run(drive, &systems(), request, &mut s, &mut messages, &|| {
+        Duration::ZERO
+    })
+    .expect("the sink");
     Run {
         messages,
         ended,
         stage,
     }
+}
+
+/// One scan over `drive`.
+pub fn scan(drive: &FakeDrive) -> Run {
+    request(drive, &Request::Scan, MemoryStage::new())
 }
 
 /// One entry of a test zip: a name, its bytes, deflated or stored, and a Unix mode (type bits

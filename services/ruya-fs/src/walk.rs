@@ -46,6 +46,9 @@ pub struct Meta {
     pub kind: Kind,
     /// Allocated bytes (`st_blocks * 512`).
     pub bytes: u64,
+    /// The length (`st_size`): the bytes a read of the file gives (the import helper's scan
+    /// reports it without opening the file, ADR-048 A16 point 2).
+    pub size: u64,
     /// The device and inode: a directory on another device is another mount, a file with more
     /// than one link counts once.
     pub dev: u64,
@@ -71,6 +74,7 @@ impl Meta {
         Meta {
             kind,
             bytes,
+            size: m.len(),
             dev,
             ino,
             links,

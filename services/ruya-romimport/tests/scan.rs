@@ -1,0 +1,746 @@
+//! The scan and the import's staging filter (ADR-048 A16 points 2, 3, 5, 6 and 11; RUY-1744): a
+//! scan reads names, sizes, set descriptors and archive headers only and stages nothing; a file
+//! that is not a game is never staged; an import stages only its wanted groups and opens an
+//! archive only when its header lists a member of one or a descriptor. The drive is somebody
+//! else's: the hostile cases (a cue that points out of its folder, a bomb's header, a huge m3u,
+//! names with NUL or `..`) are refused by name and never panic.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::io::{self, Cursor};
+use std::sync::Mutex;
+
+use common::*;
+use ruya_fs::walk::{Listing, Meta, ScanSource};
+use ruya_romimport::import::{self, Drive, Ended};
+use ruya_romimport::limits::Limits;
+use ruya_romimport::problem::Problem;
+use ruya_romimport::stage::MemoryStage;
+use ruya_romimport::wire::{Message, Request, ScanIncomplete, MAX_INCOMPLETE, MAX_MISSING};
+
+/// A drive that counts the opens of each file, and can serve another content from an open on.
+struct Watched {
+    drive: FakeDrive,
+    opens: Mutex<BTreeMap<String, usize>>,
+    /// From its n-th open, `path` reads as these bytes.
+    changes: Vec<(String, usize, Vec<u8>)>,
+}
+
+impl Watched {
+    fn new(drive: FakeDrive) -> Watched {
+        Watched {
+            drive,
+            opens: Mutex::new(BTreeMap::new()),
+            changes: Vec::new(),
+        }
+    }
+
+    fn opened(&self) -> Vec<String> {
+        self.opens
+            .lock()
+            .expect("the opens")
+            .keys()
+            .cloned()
+            .collect()
+    }
+}
+
+impl ScanSource for Watched {
+    fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String> {
+        self.drive.list(dir, max, stop)
+    }
+
+    fn stat(&self, path: &str) -> Result<Meta, String> {
+        self.drive.stat(path)
+    }
+}
+
+impl Drive for Watched {
+    type File = Cursor<Vec<u8>>;
+
+    fn open(&self, rel: &str) -> io::Result<Cursor<Vec<u8>>> {
+        let n = {
+            let mut opens = self.opens.lock().expect("the opens");
+            let n = opens.entry(rel.to_owned()).or_default();
+            *n += 1;
+            *n
+        };
+        for (path, from, bytes) in &self.changes {
+            if path == rel && n >= *from {
+                return Ok(Cursor::new(bytes.clone()));
+            }
+        }
+        self.drive.open(rel)
+    }
+}
+
+fn request_on(drive: &Watched, request: &Request, limits: Limits) -> Run {
+    let stage = MemoryStage::new();
+    let mut s = stage.clone();
+    let mut messages = Vec::new();
+    let ended = import::run_with(
+        drive,
+        &systems(),
+        request,
+        &mut s,
+        &mut messages,
+        &|| std::time::Duration::ZERO,
+        limits,
+    )
+    .expect("the sink");
+    Run {
+        messages,
+        ended,
+        stage,
+    }
+}
+
+/// A player's stick: games of three kinds, sets on the drive and in archives, and what is not a
+/// game (a readme, a cover, a save).
+fn stick() -> FakeDrive {
+    let mut d = FakeDrive::new();
+    d.file("Zelda.nes", bytes("zelda", 300))
+        .file("Mario.sfc", bytes("mario", 500))
+        .file("README.txt", "read me")
+        .file("Covers/Zelda.jpg", bytes("jpg", 40))
+        .file("Saves/Zelda.srm", bytes("srm", 20))
+        .file(
+            "PSX/Game/Game.cue",
+            cue(&[
+                ("Game (Track 1).bin", "MODE1/2352"),
+                ("Game (Track 2).bin", "AUDIO"),
+            ]),
+        )
+        .file("PSX/Game/Game (Track 1).bin", bytes("t1", 2352))
+        .file("PSX/Game/Game (Track 2).bin", bytes("t2", 1000))
+        .file("PSX/Two/Two.m3u", "Two (Disc 1).chd\nTwo (Disc 2).chd\n")
+        .file("PSX/Two/Two (Disc 1).chd", bytes("d1", 700))
+        .file("PSX/Two/Two (Disc 2).chd", bytes("d2", 800))
+        .file("PS2/Big.iso", bytes("iso", 900))
+        .file(
+            "Zips/Set.zip",
+            zip(&[
+                Z::file("Set/Set.cue", cue(&[("Set.bin", "MODE1/2352")])),
+                Z::file("Set/Set.bin", bytes("set", 600)),
+                Z::file("Bonus.gb", bytes("gb", 64)),
+                Z::file("manual.pdf", bytes("pdf", 99)),
+            ]),
+        )
+        .file(
+            "Zips/Solid.7z",
+            seven_z(
+                &[
+                    (
+                        "Disc/Disc.cue",
+                        cue(&[("Disc.bin", "MODE1/2352")]).as_bytes(),
+                    ),
+                    ("Disc/Disc.bin", &bytes("disc", 1200)),
+                    ("Tetris.gb", &bytes("tetris", 32)),
+                ],
+                true,
+            ),
+        )
+        .file(
+            "Broken/Missing.cue",
+            cue(&[
+                ("Missing (Track 1).bin", "MODE1/2352"),
+                ("Missing (Track 2).bin", "AUDIO"),
+            ]),
+        );
+    d
+}
+
+fn shape(group: &str, kind: &'static str, members: &[(&str, u64)]) -> ScanShape {
+    (
+        group.to_owned(),
+        kind,
+        members.iter().map(|(n, s)| (n.to_string(), *s)).collect(),
+    )
+}
+
+/// A16 point 11 and criterion 1: a scan over the fake drive makes no `Stage::create` call, and
+/// sends no entry, no progress and no hash.
+#[test]
+fn a_scan_stages_nothing() {
+    let run = scan(&stick());
+    assert_eq!(run.stage.memory().creates, 0, "Stage::create was called");
+    assert!(run.staged().is_empty());
+    assert!(
+        !run.messages.iter().any(|m| matches!(
+            m,
+            Message::Entry(_) | Message::Progress { .. } | Message::Done(_)
+        )),
+        "{:?}",
+        run.messages
+    );
+    assert!(matches!(run.messages.last(), Some(Message::ScanDone(_))));
+}
+
+/// A16 points 2, 3 and 5: each entry once with its group, its members' names and sizes (an
+/// archive's as its header declares them); a set is one entry, an m3u of two discs counts two.
+#[test]
+fn a_scan_tells_each_entry_with_its_group_names_and_sizes() {
+    let run = scan(&stick());
+    let mut shapes = run.scan_shapes();
+    shapes.sort();
+    let mut want = vec![
+        shape("nes", "file", &[("Zelda.nes", 300)]),
+        shape("snes", "file", &[("Mario.sfc", 500)]),
+        shape("", "file", &[("Big.iso", 900)]),
+        shape(
+            "",
+            "cue",
+            &[
+                (
+                    "Game.cue",
+                    cue(&[
+                        ("Game (Track 1).bin", "MODE1/2352"),
+                        ("Game (Track 2).bin", "AUDIO"),
+                    ])
+                    .len() as u64,
+                ),
+                ("Game (Track 1).bin", 2352),
+                ("Game (Track 2).bin", 1000),
+            ],
+        ),
+        shape(
+            "",
+            "m3u",
+            &[
+                (
+                    "Two.m3u",
+                    "Two (Disc 1).chd\nTwo (Disc 2).chd\n".len() as u64,
+                ),
+                ("Two (Disc 1).chd", 700),
+                ("Two (Disc 2).chd", 800),
+            ],
+        ),
+        shape(
+            "",
+            "cue",
+            &[
+                ("Set.cue", cue(&[("Set.bin", "MODE1/2352")]).len() as u64),
+                ("Set.bin", 600),
+            ],
+        ),
+        shape("gb", "file", &[("Bonus.gb", 64)]),
+        shape(
+            "",
+            "cue",
+            &[
+                ("Disc.cue", cue(&[("Disc.bin", "MODE1/2352")]).len() as u64),
+                ("Disc.bin", 1200),
+            ],
+        ),
+        shape("gb", "file", &[("Tetris.gb", 32)]),
+    ];
+    want.sort();
+    assert_eq!(shapes, want);
+    let two = run
+        .scanned()
+        .into_iter()
+        .find(|e| e.members[0].name == "Two.m3u")
+        .expect("the m3u");
+    assert_eq!(two.discs, 2);
+    let done = run.scan_done();
+    // Files: 15 on the drive (the two archives among them); folders: Covers, Saves, PSX, Game,
+    // Two, PS2, Zips, Broken.
+    assert_eq!((done.files, done.folders), (15, 8));
+    // README.txt, Zelda.jpg, Zelda.srm on the drive, manual.pdf in the zip.
+    assert_eq!(done.not_games, 4);
+    assert_eq!(done.incomplete, 1);
+    assert_eq!(done.problems, 0, "{:?}", run.problems());
+}
+
+/// A16 point 5: a set with a missing member is no entry and no problem: it is incomplete, named by
+/// its descriptor's stem and its missing members' file names (at most four), and at most sixteen
+/// are named while all are counted.
+#[test]
+fn a_set_with_a_missing_member_is_incomplete() {
+    let run = scan(&stick());
+    assert_eq!(
+        run.incomplete(),
+        [&ScanIncomplete {
+            title: "Missing".into(),
+            missing: vec![
+                "Missing (Track 1).bin".into(),
+                "Missing (Track 2).bin".into()
+            ],
+        }]
+    );
+    assert!(!run.codes().contains(&Problem::MemberMissing));
+    // The import of the same drive still names the problem.
+    let run = common::run(&stick());
+    assert!(run.codes().contains(&Problem::MemberMissing));
+    let mut d = FakeDrive::new();
+    let tracks: Vec<(String, &str)> = (1..=6)
+        .map(|n| (format!("t{n}.bin"), "MODE1/2352"))
+        .collect();
+    let refs: Vec<(&str, &str)> = tracks.iter().map(|(t, m)| (t.as_str(), *m)).collect();
+    for n in 0..MAX_INCOMPLETE + 4 {
+        d.file(&format!("g{n:02}/G{n:02}.cue"), cue(&refs));
+    }
+    let run = scan(&d);
+    assert_eq!(run.incomplete().len(), MAX_INCOMPLETE);
+    assert_eq!(run.scan_done().incomplete as usize, MAX_INCOMPLETE + 4);
+    assert_eq!(run.incomplete()[0].title, "G00");
+    assert_eq!(
+        run.incomplete()[0].missing,
+        ["t1.bin", "t2.bin", "t3.bin", "t4.bin"][..MAX_MISSING]
+    );
+}
+
+/// A16 point 2: of the drive's files only the descriptors and the archives are opened; of an
+/// archive only its header and its descriptors are read.
+#[test]
+fn a_scan_opens_only_descriptors_and_archives() {
+    let drive = Watched::new(stick());
+    let run = request_on(&drive, &Request::Scan, Limits::A11);
+    assert_eq!(run.scan_done().problems, 0);
+    assert_eq!(
+        drive.opened(),
+        [
+            "Broken/Missing.cue",
+            "PSX/Game/Game.cue",
+            "PSX/Two/Two.m3u",
+            "Zips/Set.zip",
+            "Zips/Solid.7z",
+        ]
+    );
+}
+
+/// A16 point 2: a scan decodes no archive data but its descriptors': a damaged member that is no
+/// descriptor is not seen (the import finds it), and a solid 7z block is decoded only up to its
+/// last descriptor (the bomb behind it is the import's to find).
+#[test]
+fn a_scan_reads_no_member_data_but_a_descriptors() {
+    let mut z = zip(&[
+        Z {
+            deflate: false,
+            ..Z::file("a.nes", "aaaa")
+        },
+        Z::file("b.nes", "b"),
+    ]);
+    let at = z.windows(4).position(|w| w == b"aaaa").expect("a's data");
+    z[at] = b'x';
+    let mut damaged_7z = seven_z(&[("c.nes", &bytes("c", 4000))], false);
+    damaged_7z[40] ^= 0xff;
+    let zeros = vec![0u8; 1 << 20];
+    let set = cue(&[("Bomb.bin", "MODE1/2352")]);
+    let bomb = seven_z(&[("Bomb.cue", set.as_bytes()), ("Bomb.bin", &zeros)], true);
+    let mut d = FakeDrive::new();
+    d.file("x.zip", z)
+        .file("y.7z", damaged_7z)
+        .file("b/bomb.7z", bomb);
+    let limits = Limits {
+        ratio: 100,
+        ..Limits::A11
+    };
+    let run = request_on(&Watched::new(d.clone()), &Request::Scan, limits);
+    assert_eq!(run.codes(), Vec::<Problem>::new());
+    assert_eq!(
+        run.scanned().len(),
+        4,
+        "a.nes, b.nes, c.nes and the bomb's set"
+    );
+    let run = request_on(&Watched::new(d), &every(), limits);
+    let codes = run.codes();
+    assert!(codes.contains(&Problem::BadArchive), "{codes:?}");
+    assert!(codes.contains(&Problem::RatioBomb), "{codes:?}");
+}
+
+/// A16 point 2: what an archive's header shows is a problem in a scan: too many entries, a
+/// declared member or total over the caps, encryption.
+#[test]
+fn a_scan_counts_what_an_archive_header_shows() {
+    let files: Vec<Z> = (0..4)
+        .map(|n| Z::file(&format!("{n}.nes"), bytes(&n.to_string(), 10)))
+        .collect();
+    let mut d = FakeDrive::new();
+    d.file("many.zip", zip(&files));
+    let limits = Limits {
+        archive_entries: 3,
+        ..Limits::A11
+    };
+    let run = request_on(&Watched::new(d), &Request::Scan, limits);
+    assert_eq!(run.codes(), [Problem::TooManyEntries]);
+    assert!(run.scanned().is_empty());
+
+    let mut d = FakeDrive::new();
+    d.file(
+        "big.zip",
+        zip(&[Z::file("big.nes", bytes("b", 2000)), Z::file("ok.nes", "o")]),
+    );
+    let limits = Limits {
+        member_bytes: 1000,
+        ..Limits::A11
+    };
+    let run = request_on(&Watched::new(d.clone()), &Request::Scan, limits);
+    assert_eq!(
+        run.problems(),
+        [(Problem::MemberTooLarge, "big.zip".into(), "big.nes".into())]
+    );
+    assert_eq!(run.scanned().len(), 1);
+    // A header that declares more than the archive cap in all: the whole archive.
+    let limits = Limits {
+        archive_bytes: 1000,
+        ..Limits::A11
+    };
+    let run = request_on(&Watched::new(d), &Request::Scan, limits);
+    assert_eq!(
+        run.problems(),
+        [(Problem::ArchiveTooLarge, "big.zip".into(), String::new())]
+    );
+    assert!(run.scanned().is_empty());
+
+    let mut d = FakeDrive::new();
+    d.file("locked.zip", encrypted(zip(&[Z::file("x.nes", "secret")])));
+    let run = scan(&d);
+    assert_eq!(run.codes(), [Problem::UnsupportedArchive]);
+}
+
+/// A zip with every entry marked encrypted (general purpose bit 0, local and central).
+fn encrypted(mut z: Vec<u8>) -> Vec<u8> {
+    let mut at = 0;
+    while at + 4 <= z.len() {
+        match u32::from_le_bytes([z[at], z[at + 1], z[at + 2], z[at + 3]]) {
+            0x0403_4b50 => z[at + 6] |= 1,
+            0x0201_4b50 => z[at + 8] |= 1,
+            _ => {}
+        }
+        at += 1;
+    }
+    z
+}
+
+/// The drive is somebody else's: a cue that names files out of its folder, an m3u past the
+/// descriptor cap, a header that declares a bomb, names with NUL, `..` or a direction override,
+/// on the drive and in an archive: each a named problem, no entry from it, no panic.
+#[test]
+fn hostile_drives_are_refused_by_name() {
+    let mut huge = String::new();
+    while huge.len() <= 64 << 10 {
+        huge.push_str("Disc.chd\n");
+    }
+    let mut d = FakeDrive::new();
+    d.file(
+        "a/Escape.cue",
+        "FILE \"../secret.bin\" BINARY\n  TRACK 01 MODE1/2352\nFILE \"/etc/shadow\" BINARY\nFILE \"C:\\x.bin\" BINARY\n",
+    )
+    .file("b/Huge.m3u", huge)
+    .file("b/Disc.chd", "disc")
+    .file("c/a\u{0}b.nes", "nul")
+    .file("c/a\u{202e}b.nes", "override")
+    .file(
+        "d/names.zip",
+        zip(&[
+            Z::file("x/../y.nes", "dots"),
+            Z::file("../up.nes", "up"),
+            Z::file("/abs.nes", "abs"),
+            Z::file("C:/drive.nes", "drive"),
+            Z::file("n\u{0}ul.nes", "nul"),
+            Z::file("ok.nes", "ok"),
+        ]),
+    );
+    let mut bomb = zip(&[Z::file("bomb.nes", "tiny")]);
+    // Its headers, local and central, declare about 4 GiB unpacked for a 4-byte member
+    // (u32::MAX itself is zip64's marker).
+    let at = |z: &[u8], sig: [u8; 4]| z.windows(4).position(|w| w == sig).expect("a header");
+    let huge = (u32::MAX - 1).to_le_bytes();
+    let local = at(&bomb, [0x50, 0x4b, 0x03, 0x04]);
+    bomb[local + 22..local + 26].copy_from_slice(&huge);
+    let central = at(&bomb, [0x50, 0x4b, 0x01, 0x02]);
+    bomb[central + 24..central + 28].copy_from_slice(&huge);
+    d.file("e/bomb.zip", bomb);
+    let limits = Limits {
+        member_bytes: 1 << 20,
+        archive_bytes: 2 << 20,
+        ..Limits::A11
+    };
+    for request in [Request::Scan, every()] {
+        let run = request_on(&Watched::new(d.clone()), &request, limits);
+        let problems = run.problems();
+        let has = |p: Problem, path: &str, inner: &str| {
+            assert!(
+                problems.contains(&(p, path.to_owned(), inner.to_owned())),
+                "{request:?}: no {p} for {path} {inner}: {problems:?}"
+            );
+        };
+        has(Problem::MemberNotSibling, "a/Escape.cue", "");
+        has(Problem::SetBad, "b/Huge.m3u", "");
+        has(Problem::BadName, "c/a?b.nes", "");
+        has(Problem::UnsafePath, "d/names.zip", "x/../y.nes");
+        has(Problem::UnsafePath, "d/names.zip", "../up.nes");
+        has(Problem::UnsafePath, "d/names.zip", "/abs.nes");
+        has(Problem::UnsafePath, "d/names.zip", "C:/drive.nes");
+        has(Problem::BadName, "d/names.zip", "n?ul.nes");
+        // The declared 4 GiB: the member alone (the cap per member), in both.
+        has(Problem::MemberTooLarge, "e/bomb.zip", "bomb.nes");
+        // Only ok.nes and the m3u's disc (its set refused, so a loose disc image) are entries.
+        let names: Vec<String> = match request {
+            Request::Scan => run
+                .scanned()
+                .iter()
+                .map(|e| e.members[0].name.clone())
+                .collect(),
+            _ => run
+                .entries()
+                .iter()
+                .map(|e| e.members[0].name.clone())
+                .collect(),
+        };
+        let mut names = names;
+        names.sort();
+        assert_eq!(names, ["Disc.chd", "ok.nes"], "{request:?}");
+    }
+}
+
+/// A16 point 3: a loose file that is not a game is never staged (no create, not staged and
+/// removed), on the drive and in an archive.
+#[test]
+fn a_file_that_is_no_game_is_never_staged() {
+    let mut d = FakeDrive::new();
+    d.file("Zelda.nes", "zelda")
+        .file("README.txt", "read me")
+        .file("Zelda.srm", "save")
+        .file("cover.jpg", "jpg")
+        .file("NoExtension", "x")
+        .file(
+            "a.zip",
+            zip(&[
+                Z::file("notes.txt", "notes"),
+                Z::file("Tetris.gb", "tetris"),
+            ]),
+        );
+    let run = common::run(&d);
+    let mut names: Vec<String> = run
+        .entries()
+        .iter()
+        .map(|e| e.members[0].name.clone())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["Tetris.gb", "Zelda.nes"]);
+    assert_eq!(
+        run.stage.memory().creates,
+        2,
+        "only the two games were ever created"
+    );
+    assert_eq!(
+        run.codes(),
+        Vec::<Problem>::new(),
+        "not a game is no problem"
+    );
+}
+
+/// A16 point 6: an import of some groups stages their entries only; `""` is the entries that need
+/// a system (a set, a disc image).
+#[test]
+fn an_import_stages_its_wanted_groups_only() {
+    let d = stick();
+    let run = request(&d, &only(&["nes"]), MemoryStage::new());
+    let names: Vec<String> = run
+        .entries()
+        .iter()
+        .map(|e| e.members[0].name.clone())
+        .collect();
+    assert_eq!(names, ["Zelda.nes"]);
+    // The archives hold descriptors, so their sets' folders are staged and then removed; nothing
+    // of the drive but Zelda.nes is.
+    assert_eq!(run.staged().len(), 1);
+    let run = request(&d, &only(&["", "gb"]), MemoryStage::new());
+    let mut names: Vec<String> = run
+        .entries()
+        .iter()
+        .map(|e| e.members[0].name.clone())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "Big.iso",
+            "Bonus.gb",
+            "Disc.cue",
+            "Game.cue",
+            "Set.cue",
+            "Tetris.gb",
+            "Two.m3u"
+        ]
+    );
+    let kept: usize = run.entries().iter().map(|e| e.members.len()).sum();
+    assert_eq!(run.staged().len(), kept, "nothing else is left staged");
+}
+
+/// A16 point 6: an archive is opened only when its header lists a member of a wanted group or a
+/// descriptor: a damaged one that holds neither is never decoded.
+#[test]
+fn an_archive_is_opened_only_for_a_wanted_member_or_a_descriptor() {
+    let mut damaged_zip = zip(&[Z {
+        deflate: false,
+        ..Z::file("Mario.sfc", "mmmm")
+    }]);
+    let at = damaged_zip
+        .windows(4)
+        .position(|w| w == b"mmmm")
+        .expect("the data");
+    damaged_zip[at] = b'x';
+    let mut damaged_7z = seven_z(&[("Mario.sfc", &bytes("m", 4000))], false);
+    damaged_7z[40] ^= 0xff;
+    let mut d = FakeDrive::new();
+    d.file("m.zip", damaged_zip)
+        .file("m.7z", damaged_7z)
+        .file("Zelda.nes", "z");
+    let run = request(&d, &only(&["nes"]), MemoryStage::new());
+    assert_eq!(
+        run.codes(),
+        Vec::<Problem>::new(),
+        "neither archive was opened"
+    );
+    assert_eq!(run.entries().len(), 1);
+    let run = request(&d, &only(&["snes"]), MemoryStage::new());
+    let problems = run.problems();
+    assert!(
+        problems.contains(&(Problem::BadArchive, "m.zip".into(), "Mario.sfc".into())),
+        "{problems:?}"
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|(p, path, _)| *p == Problem::BadArchive && path == "m.7z"),
+        "{problems:?}"
+    );
+}
+
+/// A16 points 2 and 6: a descriptor is read for recognition, then copied; one that changed between
+/// the two (somebody wrote the drive) is `set-bad` and its set is not imported.
+#[test]
+fn a_descriptor_that_changed_after_its_read_refuses_its_set() {
+    let mut d = FakeDrive::new();
+    d.file("g/G.cue", cue(&[("G.bin", "MODE1/2352")]))
+        .file("g/G.bin", "track")
+        .file("h/H.cue", cue(&[("H.bin", "MODE1/2352")]))
+        .file("h/H.bin", "track");
+    let mut drive = Watched::new(d);
+    drive.changes.push((
+        "g/G.cue".into(),
+        2,
+        cue(&[("Other.bin", "MODE1/2352")]).into_bytes(),
+    ));
+    let run = request_on(&drive, &every(), Limits::A11);
+    assert_eq!(
+        run.problems(),
+        [(Problem::SetBad, "g/G.cue".into(), String::new())]
+    );
+    let names: Vec<String> = run
+        .entries()
+        .iter()
+        .map(|e| e.members[0].name.clone())
+        .collect();
+    assert_eq!(names, ["H.cue"]);
+    let kept: usize = run.entries().iter().map(|e| e.members.len()).sum();
+    assert_eq!(
+        run.staged().len(),
+        kept,
+        "the refused set left nothing staged"
+    );
+}
+
+/// A16 point 2: the scan ends with its own totals and the journal line names counts only.
+#[test]
+fn a_scan_ends_with_scan_done() {
+    let run = scan(&FakeDrive::new());
+    assert_eq!(
+        run.ended,
+        Ended::Scanned(ruya_romimport::wire::ScanDone::default())
+    );
+}
+
+/// A16 point 5 with point 6: a set in an archive is read whole, whatever its members' names say.
+/// A gdi's `.raw` track and a cue's `.wav` track are no game by name, but a folder that holds a
+/// descriptor has every member read, so each set is ONE complete entry, in a zip and a 7z, for an
+/// import of every group and of `""` alone. Without a descriptor a `.raw` is not read: the archive
+/// is never opened (its damaged data would be `bad-archive`).
+#[test]
+fn a_sets_tracks_in_an_archive_are_read_whatever_their_names() {
+    let gdi =
+        "3\n1 0 4 2352 track01.bin 0\n2 756 0 2352 track02.raw 0\n3 45000 4 2352 track03.bin 0\n";
+    let wav = cue(&[
+        ("Game (Track 1).bin", "MODE1/2352"),
+        ("Game (Track 2).wav", "AUDIO"),
+    ]);
+    let files = |tag: &str| -> Vec<(&'static str, Vec<u8>)> {
+        vec![
+            ("Dc/Dc.gdi", gdi.as_bytes().to_vec()),
+            ("Dc/track01.bin", bytes(&format!("{tag} t1"), 2352)),
+            ("Dc/track02.raw", bytes(&format!("{tag} t2"), 1000)),
+            ("Dc/track03.bin", bytes(&format!("{tag} t3"), 2352)),
+            ("Cd/Game.cue", wav.clone().into_bytes()),
+            ("Cd/Game (Track 1).bin", bytes(&format!("{tag} c1"), 2352)),
+            ("Cd/Game (Track 2).wav", bytes(&format!("{tag} c2"), 900)),
+        ]
+    };
+    let in_zip = files("zip");
+    let z = zip(&in_zip
+        .iter()
+        .map(|(n, d)| Z::file(n, d.clone()))
+        .collect::<Vec<_>>());
+    let in_7z = files("7z");
+    let refs: Vec<(&str, &[u8])> = in_7z.iter().map(|(n, d)| (*n, d.as_slice())).collect();
+    let mut d = FakeDrive::new();
+    d.file("sets.zip", z).file("sets.7z", seven_z(&refs, true));
+    let want = |archive: &str| {
+        vec![
+            (
+                "cue".to_string(),
+                archive.to_string(),
+                "Cd/Game.cue".to_string(),
+                vec![
+                    "Game.cue".to_string(),
+                    "Game (Track 1).bin".into(),
+                    "Game (Track 2).wav".into(),
+                ],
+            ),
+            (
+                "gdi".to_string(),
+                archive.to_string(),
+                "Dc/Dc.gdi".to_string(),
+                vec![
+                    "Dc.gdi".to_string(),
+                    "track01.bin".into(),
+                    "track02.raw".into(),
+                    "track03.bin".into(),
+                ],
+            ),
+        ]
+    };
+    for request in [every(), only(&[""])] {
+        let run = common::request(&d, &request, MemoryStage::new());
+        assert_eq!(run.codes(), Vec::<Problem>::new(), "{request:?}");
+        let mut shapes = run.shapes();
+        shapes.sort();
+        let mut all = want("sets.7z");
+        all.extend(want("sets.zip"));
+        all.sort();
+        assert_eq!(shapes, all, "{request:?}");
+        let kept: usize = run.entries().iter().map(|e| e.members.len()).sum();
+        assert_eq!(run.staged().len(), kept, "{request:?}: nothing else staged");
+    }
+    let mut lone = zip(&[
+        Z {
+            deflate: false,
+            ..Z::file("Lone/track02.raw", "rrrr")
+        },
+        Z::file("Lone/README.txt", "read me"),
+    ]);
+    let at = lone
+        .windows(4)
+        .position(|w| w == b"rrrr")
+        .expect("the data");
+    lone[at] = b'x';
+    let mut d = FakeDrive::new();
+    d.file("lone.zip", lone);
+    let run = common::run(&d);
+    assert_eq!(run.codes(), Vec::<Problem>::new(), "the archive was opened");
+    assert!(run.entries().is_empty());
+    assert_eq!(run.stage.memory().creates, 0);
+}

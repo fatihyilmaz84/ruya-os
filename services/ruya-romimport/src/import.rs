@@ -1,6 +1,7 @@
-//! One import job, over injected I/O ([`Drive`] for the drive's folder, [`Stage`] for `<job>/`,
-//! [`Sink`] for the connection, a clock), so every rule runs on every host; `main.rs` has the
-//! Linux implementations.
+//! One request, an import job or a scan, over injected I/O ([`Drive`] for the drive's folder,
+//! [`Stage`] for `<job>/`, [`Sink`] for the connection, a clock), so every rule runs on every
+//! host; `main.rs` has the Linux implementations. The import's groups and the scan's records are
+//! ADR-048 A16; which file is a game, and of which group, is `ruya_systems::Systems::group`.
 //!
 //! 1. **Walk** the drive with `ruya_fs::walk` (the one bounded walker: names and sizes only, never
 //!    over a link or a mount) within `MAX_WALKED` entries, [`MAX_DEPTH`] levels and
@@ -8,19 +9,26 @@
 //!    device is a problem and never opened. The walk's own error text (it names paths of the
 //!    drive and `/proc/self/fd/N`) is never sent or logged: an unreadable folder is the problem
 //!    `unreadable` with its path as [`names::shown`] makes it.
-//! 2. **Stage** each folder's files, in name order: a `zip` or `7z` is unpacked
-//!    ([`crate::archive`]), every other regular file is copied to `<job>/<n>` and hashed (at
-//!    most `member_bytes`). A set descriptor's bytes are kept (at most `MAX_DESCRIPTOR`, and
-//!    within `descriptor_text` for all the job holds at once, else `too-many-sets`) until its
-//!    folder's sets are recognised.
-//! 3. **Recognise** the folder's sets ([`crate::sets`]); each set and each loose file is one
-//!    entry to be.
-//! 4. **Once** per job: an entry whose members are all another entry's (by SHA-1), and a loose
-//!    file whose SHA-1 is a set member's, is the problem `duplicate`; the sets are counted first,
-//!    so a set is never broken up by a loose copy of its track elsewhere. Every staged file no
-//!    entry keeps is removed.
-//! 5. **Send** the entries, then `done` with the totals. A [`Failure`] ends the job with
-//!    `failed`; the files staged so far stay for `ruya-gamedata` to remove with `<job>/`.
+//! 2. **Read** each folder, in name order: a `zip` or `7z` is opened ([`crate::archive`]: its
+//!    header first, and only what the request needs of its data); of the other files only the set
+//!    descriptors are read (at most `MAX_DESCRIPTOR` each, and within `descriptor_text` for all the
+//!    job holds at once, else `too-many-sets`), into memory.
+//! 3. **Recognise** the folder's sets ([`crate::sets`]); each set and each loose file is one entry
+//!    to be, of the group `Systems::group` gives it. A loose file that is not a game is counted and
+//!    never staged (A16 point 3).
+//! 4. A **scan** sends each entry as `scan-entry` (its group, its members' names and sizes, never
+//!    their bytes), each set with a missing member as `scan-incomplete` (at most
+//!    `MAX_INCOMPLETE`), then `scan-done`. It copies, hashes and stages nothing (A16 point 2).
+//! 5. An **import** stages the members of the entries of its wanted groups only (each copied to
+//!    `<job>/<n>` and hashed, at most `member_bytes`; a descriptor staged again is held to the
+//!    bytes recognised, else `set-bad`). Then **once** per job: an entry whose members are all
+//!    another entry's (by SHA-1), and a loose file whose SHA-1 is a set member's, is the problem
+//!    `duplicate`; the sets are counted first, so a set is never broken up by a loose copy of its
+//!    track elsewhere. Every staged file no entry keeps is removed. It sends the entries, then
+//!    `done` with the totals.
+//!
+//! A [`Failure`] ends either with `failed`; the files staged so far stay for `ruya-gamedata` to
+//! remove with `<job>/`.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, Read, Seek};
@@ -29,6 +37,7 @@ use std::time::Duration;
 
 use ruya_fs::walk::{self, walk, DirSource, ScanSource};
 use ruya_fs::Kind;
+use ruya_systems::{Group, Systems};
 
 use crate::digest::Hashes;
 use crate::limits::{
@@ -38,7 +47,10 @@ use crate::names::{self, archive_kind, shown, Names};
 use crate::problem::{Failure, Problem};
 use crate::sets::{self, set_kind, Item, ItemKind, SetKind};
 use crate::stage::{copy_hashed, space_left, CopyError, Halt, Stage};
-use crate::wire::{Done, Entry, EntryKind, Member, Message};
+use crate::wire::{
+    Done, Entry, EntryKind, Member, Message, Request, ScanDone, ScanEntry, ScanIncomplete,
+    ScanMember, MAX_INCOMPLETE, MAX_MISSING,
+};
 
 /// The drive: the walk's names and sizes, and the one open of a regular file.
 pub trait Drive: ScanSource {
@@ -59,10 +71,11 @@ impl Sink for Vec<Message> {
     }
 }
 
-/// How a job ended (the last message sent).
+/// How a request ended (the last message sent).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ended {
     Done(Done),
+    Scanned(ScanDone),
     Failed(Failure),
 }
 
@@ -85,17 +98,34 @@ pub(crate) struct Staged {
     pub id: u32,
     pub size: u64,
     pub hashes: Hashes,
-    /// A set descriptor's bytes, or why they were not kept (as [`crate::sets::Item`]'s `text`);
-    /// `None` for every other file.
-    pub text: Option<Result<Vec<u8>, Problem>>,
 }
 
-/// One name of a folder for set recognition; `staged` for a regular file that was staged.
+/// A descriptor's bytes, or why they were not read (as [`crate::sets::Item`]'s `text`).
+pub(crate) type Text = Result<Vec<u8>, Problem>;
+
+/// One name of a folder for set recognition.
 #[derive(Debug, Clone)]
 pub(crate) struct Found {
     pub name: String,
     pub kind: ItemKind,
+    /// Its size: the walk's, an archive header's, or what was staged.
+    pub size: u64,
+    /// A set descriptor's bytes (`None` for every other file).
+    pub text: Option<Text>,
+    /// The staged file, once it is.
     pub staged: Option<Staged>,
+}
+
+impl Found {
+    pub(crate) fn new(name: &str, kind: ItemKind, size: u64) -> Found {
+        Found {
+            name: name.to_owned(),
+            kind,
+            size,
+            text: None,
+            staged: None,
+        }
+    }
 }
 
 /// Where a folder is: on the drive (`archive` none, `folder` its path), or in an archive on the
@@ -116,8 +146,21 @@ impl Place<'_> {
     }
 }
 
+/// An entry to be: indices into its folder's [`Found`]s, the descriptor first.
+struct Candidate {
+    kind: EntryKind,
+    members: Vec<usize>,
+    /// The primary's position in `members`.
+    primary: usize,
+    discs: usize,
+    /// A system id, or `""`.
+    group: String,
+}
+
 pub(crate) struct Job<'a> {
     pub(crate) limits: Limits,
+    pub(crate) request: &'a Request,
+    pub(crate) systems: &'a Systems,
     stage: &'a mut dyn Stage,
     sink: &'a mut dyn Sink,
     now: &'a dyn Fn() -> Duration,
@@ -128,24 +171,31 @@ pub(crate) struct Job<'a> {
     problems: u32,
     last_progress: Duration,
     entries: Vec<Entry>,
-    /// Descriptor bytes staged and not yet released, within `limits.descriptor_text`.
+    /// Descriptor bytes read and not yet released, within `limits.descriptor_text`.
     text_held: u64,
+    not_games: u32,
+    incomplete: u32,
 }
 
-/// Runs one job under [`Limits::A11`] and sends every message, the last one included; the error
-/// is a connection that went away (the job then ends without a word: nobody is listening).
+/// Runs one request under [`Limits::A11`] and sends every message, the last one included; the
+/// error is a connection that went away (the job then ends without a word: nobody is listening).
+/// A scan is given a [`Stage`] too (`main.rs`: [`crate::stage::NoStage`]) and never calls it.
 pub fn run<D: Drive>(
     drive: &D,
+    systems: &Systems,
+    request: &Request,
     stage: &mut dyn Stage,
     sink: &mut dyn Sink,
     now: &dyn Fn() -> Duration,
 ) -> io::Result<Ended> {
-    run_with(drive, stage, sink, now, Limits::A11)
+    run_with(drive, systems, request, stage, sink, now, Limits::A11)
 }
 
 /// [`run`] under other limits (the tests' small numbers).
 pub fn run_with<D: Drive>(
     drive: &D,
+    systems: &Systems,
+    request: &Request,
     stage: &mut dyn Stage,
     sink: &mut dyn Sink,
     now: &dyn Fn() -> Duration,
@@ -153,6 +203,8 @@ pub fn run_with<D: Drive>(
 ) -> io::Result<Ended> {
     let mut job = Job {
         limits,
+        request,
+        systems,
         stage,
         sink,
         now,
@@ -164,64 +216,72 @@ pub fn run_with<D: Drive>(
         last_progress: now(),
         entries: Vec::new(),
         text_held: 0,
+        not_games: 0,
+        incomplete: 0,
     };
-    let ended = match job.import(drive) {
-        Ok(done) => Ended::Done(done),
+    let ended = match job.job(drive) {
+        Ok(ended) => ended,
         Err(Stop::Failure(f)) => Ended::Failed(f),
         Err(Stop::Gone(e)) => return Err(e),
     };
     job.sink.send(&match &ended {
         Ended::Done(d) => Message::Done(*d),
+        Ended::Scanned(d) => Message::ScanDone(*d),
         Ended::Failed(f) => Message::Failed(*f),
     })?;
     Ok(ended)
 }
 
-/// What the walk found: each folder's names (the root is `""`), and its problems.
+/// What the walk found: each folder's names with their kinds and sizes (the root is `""`), its
+/// problems, and what it saw.
 #[derive(Default)]
 struct Walked {
-    folders: BTreeMap<String, Vec<(String, ItemKind)>>,
+    folders: BTreeMap<String, Vec<(String, ItemKind, u64)>>,
     problems: Vec<(Problem, String)>,
     count: usize,
+    /// Regular files and folders it saw (hidden ones and the root aside).
+    files: u32,
+    folders_seen: u32,
 }
 
 impl Job<'_> {
-    fn import<D: Drive>(&mut self, drive: &D) -> Result<Done, Stop> {
+    fn scanning(&self) -> bool {
+        matches!(self.request, Request::Scan)
+    }
+
+    fn job<D: Drive>(&mut self, drive: &D) -> Result<Ended, Stop> {
         let walked = self.walk(drive)?;
+        let (count, files, folders) = (walked.count, walked.files, walked.folders_seen);
         for (folder, mut names) in walked.folders {
             names.sort_by(|a, b| a.0.cmp(&b.0));
             let mut found = Vec::new();
-            for (name, kind) in names {
-                let path = ruya_fs::walk::join(&folder, &name);
-                if kind != ItemKind::File {
-                    found.push(Found {
-                        name,
-                        kind,
-                        staged: None,
-                    });
-                    continue;
+            for (name, kind, size) in names {
+                if kind == ItemKind::File {
+                    if let Some(archive) = archive_kind(&name) {
+                        let path = ruya_fs::walk::join(&folder, &name);
+                        crate::archive::open(self, drive, &path, archive)?;
+                        continue;
+                    }
                 }
-                if let Some(archive) = archive_kind(&name) {
-                    crate::archive::unpack(self, drive, &path, archive)?;
-                    continue;
-                }
-                if let Some(staged) = self.stage_drive_file(drive, &path, &name)? {
-                    found.push(Found {
-                        name,
-                        kind,
-                        staged: Some(staged),
-                    });
-                }
+                found.push(Found::new(&name, kind, size));
             }
-            self.collect(
-                &Place {
-                    archive: None,
-                    folder: &folder,
-                },
-                found,
-            )?;
+            let place = Place {
+                archive: None,
+                folder: &folder,
+            };
+            self.read_descriptors(drive, &place, &mut found)?;
+            self.settle(&place, found, Some(drive))?;
         }
-        self.finish(walked.count)
+        if self.scanning() {
+            return Ok(Ended::Scanned(ScanDone {
+                files,
+                folders,
+                not_games: self.not_games,
+                incomplete: self.incomplete,
+                problems: self.problems,
+            }));
+        }
+        self.finish(count).map(Ended::Done)
     }
 
     /// Step 1.
@@ -256,6 +316,13 @@ impl Job<'_> {
                     return;
                 }
                 let checked = names::check(rel);
+                if checked != Ok(Names::Hidden) {
+                    match meta.kind {
+                        Kind::File => w.files += 1,
+                        Kind::Dir => w.folders_seen += 1,
+                        Kind::Link | Kind::Other => {}
+                    }
+                }
                 if let Err(p) = checked {
                     w.problems.push((p, shown(&path)));
                 }
@@ -287,7 +354,7 @@ impl Job<'_> {
                 w.folders
                     .entry(parent)
                     .or_default()
-                    .push(((*name).to_owned(), kind));
+                    .push(((*name).to_owned(), kind, meta.size));
             },
         )
         .map_err(|_| Stop::Failure(Failure::DriveUnreadable))?;
@@ -308,12 +375,71 @@ impl Job<'_> {
         Ok(w)
     }
 
+    /// Step 2 for a folder of the drive: each descriptor's bytes read into memory. One that cannot
+    /// be opened or read is the problem `unreadable` and leaves the folder (its tracks are then
+    /// loose files, as when it is not there).
+    fn read_descriptors<D: Drive>(
+        &mut self,
+        drive: &D,
+        place: &Place,
+        found: &mut Vec<Found>,
+    ) -> Result<(), Stop> {
+        let mut unreadable = Vec::new();
+        for (i, f) in found.iter_mut().enumerate() {
+            if f.kind != ItemKind::File || set_kind(&f.name).is_none() {
+                continue;
+            }
+            let (path, _) = place.of(&f.name);
+            let read = match drive.open(&path) {
+                Ok(mut file) => self.read_text(&mut file, &mut |_, _| Ok(())),
+                Err(e) => Err(CopyError::Read(e)),
+            };
+            match read {
+                Ok(text) => f.text = Some(text),
+                Err(CopyError::Read(_)) => unreadable.push((i, path)),
+                Err(e) => return Err(fatal(e)),
+            }
+        }
+        for (i, path) in unreadable.into_iter().rev() {
+            found.remove(i);
+            self.problem(Problem::Unreadable, &path, "")?;
+        }
+        Ok(())
+    }
+
+    /// A descriptor's bytes, read from `src` into memory: at most `MAX_DESCRIPTOR` (one byte past
+    /// it is [`Problem::SetBad`]) and within what the job's `descriptor_text` leaves (past it,
+    /// [`Problem::TooManySets`]); `check` as for [`copy_hashed`] (an archive's limits). The bytes
+    /// kept count against the budget until [`Job::release`]. `src` is read no further than one
+    /// byte past what is kept.
+    pub(crate) fn read_text(
+        &mut self,
+        src: &mut dyn Read,
+        check: &mut dyn FnMut(u64, u64) -> Result<(), Halt>,
+    ) -> Result<Text, CopyError> {
+        let left = self.limits.descriptor_text.saturating_sub(self.text_held);
+        let room = (MAX_DESCRIPTOR + 1).min(left);
+        let mut text = Vec::new();
+        let (kept, _) = copy_hashed(&mut (&mut *src).take(room), &mut text, check)?;
+        if kept > MAX_DESCRIPTOR {
+            return Ok(Err(Problem::SetBad));
+        }
+        if kept == room {
+            // Cut by the budget, unless the file ends here.
+            let (more, _) = copy_hashed(&mut (&mut *src).take(1), &mut io::sink(), check)?;
+            if more > 0 {
+                return Ok(Err(Problem::TooManySets));
+            }
+        }
+        self.text_held += kept;
+        Ok(Ok(text))
+    }
+
     /// A regular file of the drive staged; `None` (and the problem sent) when it cannot be read.
     fn stage_drive_file<D: Drive>(
         &mut self,
         drive: &D,
         path: &str,
-        name: &str,
     ) -> Result<Option<Staged>, Stop> {
         let Ok(mut file) = drive.open(path) else {
             self.problem(Problem::Unreadable, &shown(path), "")?;
@@ -321,8 +447,8 @@ impl Job<'_> {
         };
         let limits = self.limits;
         let mut cap = |written, next| member_fits(&limits, written, next);
-        match self.stage_from(&mut file, set_kind(name).is_some(), &mut cap) {
-            Ok(staged) => {
+        match self.stage_from(&mut file, false, &mut cap) {
+            Ok((staged, _)) => {
                 self.progress()?;
                 Ok(Some(staged))
             }
@@ -358,13 +484,14 @@ impl Job<'_> {
     }
 
     /// Copy `src` to the next `<job>/<n>`, hashing it; `check` as for [`copy_hashed`], with the
-    /// free-space rule added. A copy that stops leaves no staged file.
+    /// free-space rule added. With `keep_text` the bytes are also kept as a descriptor's, as
+    /// [`Job::read_text`] keeps them. A copy that stops leaves no staged file.
     pub(crate) fn stage_from(
         &mut self,
         src: &mut dyn Read,
         keep_text: bool,
         check: &mut dyn FnMut(u64, u64) -> Result<(), Halt>,
-    ) -> Result<Staged, CopyError> {
+    ) -> Result<(Staged, Option<Text>), CopyError> {
         space_left(&*self.stage, SPACE_CHECK_BYTES).map_err(CopyError::Halt)?;
         let id = self.next_id;
         self.next_id += 1;
@@ -411,12 +538,7 @@ impl Job<'_> {
                 Ok(t)
             }
         });
-        Ok(Staged {
-            id,
-            size,
-            hashes,
-            text,
-        })
+        Ok((Staged { id, size, hashes }, text))
     }
 
     /// The descriptor bytes of `found` given back to the budget (their sets are recognised, or
@@ -424,7 +546,7 @@ impl Job<'_> {
     pub(crate) fn release(&mut self, found: &[Found]) {
         let held: u64 = found
             .iter()
-            .filter_map(|f| match &f.staged.as_ref()?.text {
+            .filter_map(|f| match &f.text {
                 Some(Ok(t)) => Some(t.len() as u64),
                 _ => None,
             })
@@ -452,15 +574,48 @@ impl Job<'_> {
         }
     }
 
-    /// Step 3 for one folder: its sets and loose files become entries to be, its refused
-    /// descriptors problems.
-    pub(crate) fn collect(&mut self, place: &Place, found: Vec<Found>) -> Result<(), Stop> {
+    /// Steps 3 to 5 for one folder: its sets and loose files become entries to be (a scan's
+    /// records, or an import's entries of the wanted groups), its refused descriptors problems
+    /// (a scan's sets with a missing member `scan-incomplete`). `drive` is the drive a folder of it
+    /// is staged from; `None` for a folder of an archive, whose files were staged as it was
+    /// unpacked: those no entry keeps are removed here.
+    pub(crate) fn settle<D: Drive>(
+        &mut self,
+        place: &Place,
+        found: Vec<Found>,
+        drive: Option<&D>,
+    ) -> Result<(), Stop> {
+        let candidates = self.recognise(place, &found)?;
+        if self.scanning() {
+            for c in candidates {
+                self.scan_entry(place, &found, c)?;
+            }
+        } else {
+            let mut kept = HashSet::new();
+            for c in candidates {
+                if let Some(entry) = self.entry(place, &found, c, drive)? {
+                    kept.extend(entry.members.iter().map(|m| m.staged));
+                    self.entries.push(entry);
+                }
+            }
+            for s in found.iter().filter_map(|f| f.staged.as_ref()) {
+                if !kept.contains(&s.id) {
+                    self.unstage(s.id);
+                }
+            }
+        }
+        self.release(&found);
+        Ok(())
+    }
+
+    /// Step 3: the folder's entries to be, each with its group; the refused descriptors told.
+    fn recognise(&mut self, place: &Place, found: &[Found]) -> Result<Vec<Candidate>, Stop> {
         let items: Vec<Item> = found
             .iter()
             .map(|f| Item {
                 name: &f.name,
                 kind: f.kind,
-                text: match f.staged.as_ref().and_then(|s| s.text.as_ref()) {
+                text: match &f.text {
                     Some(Ok(t)) => Ok(t),
                     Some(Err(p)) => Err(*p),
                     // Not a descriptor (never looked at).
@@ -470,57 +625,171 @@ impl Job<'_> {
             .collect();
         let recognised = sets::recognise(&items);
         drop(items);
-        self.release(&found);
+        let scanning = self.scanning();
         for (i, p) in recognised.problems {
+            if scanning && p == Problem::MemberMissing {
+                continue;
+            }
             let (path, inner) = place.of(&found[i].name);
             self.problem(p, &path, &inner)?;
         }
-        let member = |i: usize| {
+        if scanning {
+            for (d, missing) in recognised.incomplete {
+                self.incomplete_set(&found[d].name, &missing)?;
+            }
+        }
+        let mut out = Vec::new();
+        for set in recognised.sets {
+            let Some(primary) = set.members.iter().position(|&i| i == set.primary) else {
+                continue;
+            };
+            out.push((
+                match set.kind {
+                    SetKind::Cue => EntryKind::Cue,
+                    SetKind::Gdi => EntryKind::Gdi,
+                    SetKind::M3u => EntryKind::M3u,
+                },
+                set.members,
+                primary,
+                set.discs,
+            ));
+        }
+        for i in recognised.loose {
+            out.push((EntryKind::File, vec![i], 0, sets::LOOSE_DISCS));
+        }
+        let mut candidates = Vec::with_capacity(out.len());
+        for (kind, members, primary, discs) in out {
+            let first = &found[members[0]].name;
+            let group = match self.systems.group(first, &found[members[primary]].name) {
+                Group::NotAGame => {
+                    self.not_games += 1;
+                    continue;
+                }
+                g => g.id().unwrap_or_default().to_owned(),
+            };
+            candidates.push(Candidate {
+                kind,
+                members,
+                primary,
+                discs,
+                group,
+            });
+        }
+        Ok(candidates)
+    }
+
+    /// A scan's set with a missing member (A16 point 5): counted, and named while fewer than
+    /// `MAX_INCOMPLETE` were.
+    fn incomplete_set(&mut self, descriptor: &str, missing: &[String]) -> Result<(), Stop> {
+        self.incomplete += 1;
+        if self.incomplete as usize > MAX_INCOMPLETE {
+            return Ok(());
+        }
+        self.send(&Message::ScanIncomplete(ScanIncomplete {
+            title: shown(ruya_systems::title(descriptor)),
+            missing: missing.iter().take(MAX_MISSING).map(|m| shown(m)).collect(),
+        }))
+    }
+
+    /// Step 4 for one entry: its record, or `member-too-large` for each member the import would
+    /// refuse by its size.
+    fn scan_entry(&mut self, place: &Place, found: &[Found], c: Candidate) -> Result<(), Stop> {
+        let mut fits = true;
+        for &i in &c.members {
+            if found[i].size > self.limits.member_bytes {
+                fits = false;
+                let (path, inner) = place.of(&found[i].name);
+                self.problem(Problem::MemberTooLarge, &path, &inner)?;
+            }
+        }
+        if !fits {
+            return Ok(());
+        }
+        self.send(&Message::ScanEntry(ScanEntry {
+            group: c.group,
+            kind: c.kind,
+            // At most MAX_MEMBERS (a set has no more members, each disc one of them).
+            discs: c.discs as u16,
+            members: c
+                .members
+                .iter()
+                .map(|&i| ScanMember {
+                    name: found[i].name.clone(),
+                    size: found[i].size,
+                })
+                .collect(),
+        }))
+    }
+
+    /// Step 5 for one entry of an import: `None` when its group is not wanted or a member could
+    /// not be staged (its problem told; what was staged for it is removed).
+    fn entry<D: Drive>(
+        &mut self,
+        place: &Place,
+        found: &[Found],
+        c: Candidate,
+        drive: Option<&D>,
+    ) -> Result<Option<Entry>, Stop> {
+        let wanted = match self.request {
+            Request::Import(w) => w.takes(&c.group),
+            Request::Scan => false,
+        };
+        if !wanted {
+            return Ok(None);
+        }
+        let mut members = Vec::with_capacity(c.members.len());
+        let mut fresh = Vec::new();
+        let mut whole = true;
+        for &i in &c.members {
             let f = &found[i];
-            f.staged.as_ref().map(|s| Member {
+            let staged = match (&f.staged, drive) {
+                (Some(s), _) => Some(s.clone()),
+                (None, Some(drive)) => {
+                    let (path, _) = place.of(&f.name);
+                    let staged = self.stage_drive_file(drive, &path)?;
+                    if let Some(s) = &staged {
+                        fresh.push(s.id);
+                        if !same_text(f, s) {
+                            // The descriptor changed between its read and its copy.
+                            self.problem(Problem::SetBad, &path, "")?;
+                            whole = false;
+                            break;
+                        }
+                    }
+                    staged
+                }
+                (None, None) => None,
+            };
+            let Some(s) = staged else {
+                whole = false;
+                break;
+            };
+            members.push(Member {
                 staged: s.id,
                 name: f.name.clone(),
                 size: s.size,
                 hashes: s.hashes,
-            })
-        };
-        for set in recognised.sets {
-            let members: Option<Vec<Member>> = set.members.iter().map(|&i| member(i)).collect();
-            let primary = set.members.iter().position(|&i| i == set.primary);
-            if let (Some(members), Some(primary)) = (members, primary) {
-                let (path, inner) = place.of(&found[set.members[0]].name);
-                self.entries.push(Entry {
-                    kind: match set.kind {
-                        SetKind::Cue => EntryKind::Cue,
-                        SetKind::Gdi => EntryKind::Gdi,
-                        SetKind::M3u => EntryKind::M3u,
-                    },
-                    path,
-                    inner,
-                    primary: primary as u16,
-                    // At most MAX_MEMBERS (a set has no more members, each disc one of them).
-                    discs: set.discs as u16,
-                    members,
-                });
-            }
+            });
         }
-        for i in recognised.loose {
-            if let Some(m) = member(i) {
-                let (path, inner) = place.of(&found[i].name);
-                self.entries.push(Entry {
-                    kind: EntryKind::File,
-                    path,
-                    inner,
-                    primary: 0,
-                    discs: sets::LOOSE_DISCS as u16,
-                    members: vec![m],
-                });
+        if !whole {
+            for id in fresh {
+                self.unstage(id);
             }
+            return Ok(None);
         }
-        Ok(())
+        let (path, inner) = place.of(&found[c.members[0]].name);
+        Ok(Some(Entry {
+            kind: c.kind,
+            path,
+            inner,
+            primary: c.primary as u16,
+            // At most MAX_MEMBERS (a set has no more members, each disc one of them).
+            discs: c.discs as u16,
+            members,
+        }))
     }
 
-    /// Steps 4 and 5 (`done` itself is sent by [`run`]).
+    /// Step 5, once per job (`done` itself is sent by [`run`]).
     fn finish(&mut self, walked: usize) -> Result<Done, Stop> {
         let entries = std::mem::take(&mut self.entries);
         let (sets, loose): (Vec<Entry>, Vec<Entry>) =
@@ -574,6 +843,17 @@ impl Job<'_> {
     }
 }
 
+/// Whether a file staged from the drive is the bytes recognised: a descriptor's text read before
+/// (by its SHA-1 and size); any other file has nothing to compare.
+fn same_text(f: &Found, s: &Staged) -> bool {
+    match &f.text {
+        Some(Ok(text)) => {
+            text.len() as u64 == s.size && crate::digest::of(text).sha1 == s.hashes.sha1
+        }
+        _ => true,
+    }
+}
+
 /// The staged file, and a descriptor's first `room` bytes kept while it is written.
 struct Keep {
     file: Box<dyn io::Write>,
@@ -613,6 +893,30 @@ pub(crate) fn fatal(e: CopyError) -> Stop {
         // A problem is never fatal; the caller handles it first.
         CopyError::Halt(Halt::Problem(_)) | CopyError::Write(_) | CopyError::Read(_) => {
             Stop::Failure(Failure::StageFailed)
+        }
+    }
+}
+
+/// Whether an archive member the header lists is read (ADR-048 A16 points 2 and 6): a scan reads
+/// the set descriptors only; an import every member a set of its folder may name (the folder
+/// holds a descriptor), and else a file of a wanted group.
+pub(crate) fn reads_member(
+    request: &Request,
+    systems: &Systems,
+    name: &str,
+    folder_has_descriptor: bool,
+) -> bool {
+    if set_kind(name).is_some() {
+        return true;
+    }
+    match request {
+        Request::Scan => false,
+        Request::Import(wanted) => {
+            folder_has_descriptor
+                || systems
+                    .group(name, name)
+                    .id()
+                    .is_some_and(|g| wanted.takes(g))
         }
     }
 }

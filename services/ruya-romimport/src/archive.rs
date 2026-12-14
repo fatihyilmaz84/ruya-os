@@ -1,18 +1,27 @@
-//! Archives on the drive (ADR-048 point 4, A11 point 5): a `zip` through `ruya-play-format`'s
-//! `ZipSource` (the tree's one hardened zip reader) under [`rom_zip`], a `7z` through
-//! `sevenz-rust2`, single-threaded. Depth 1: an archive inside an archive is
+//! Archives on the drive (ADR-048 point 4, A11 point 5, A16 points 2 and 6): a `zip` through
+//! `ruya-play-format`'s `ZipSource` (the tree's one hardened zip reader) under [`rom_zip`], a `7z`
+//! through `sevenz-rust2`, single-threaded. Depth 1: an archive inside an archive is
 //! [`Problem::NestedArchive`] and is not unpacked.
 //!
-//! Every entry's path passes [`names::archive_parts`] and is never a path here: its files are
-//! staged under numbers like the drive's, grouped by their folder in the archive, and each
-//! folder's sets are recognised as on the drive. Every limit counts what is really unpacked
-//! (written, or read past in a solid stream, the [`Limits`] of the job): `MAX_MEMBER_BYTES` per
-//! member, `MAX_ARCHIVE_BYTES` per archive, and `MAX_RATIO` bytes unpacked per byte read from the
-//! archive file ([`Counting`] counts the reads), for a zip per member, for a 7z per block (a
-//! solid block's members share one stream). `MAX_ARCHIVE_ENTRIES` is checked before anything
-//! is unpacked (a zip's end record, a 7z's header), and a 7z's coders and dictionaries before its
-//! stream is decoded ([`crate::header7z`], which reads the header once, before `sevenz-rust2`
-//! reads those bytes).
+//! The header is read first (a zip's end record and central directory, a 7z's header through
+//! [`crate::header7z`]), and every entry it lists is planned before any data is read: its path
+//! passes [`names::archive_parts`] and is never a path here, a link, a device, a nested archive or
+//! a declared size over `MAX_MEMBER_BYTES` is refused alone, and each plain file is read or not
+//! ([`crate::import::reads_member`]): a scan reads the set descriptors only, into memory; an import
+//! stages every file of a folder that holds a descriptor (a set may name it) and, elsewhere, the
+//! files of its wanted groups only. An archive with nothing to read is not unpacked at all: no zip
+//! member is opened, no 7z block decoded. The files read are grouped by their folder in the
+//! archive, and each folder's sets are recognised as on the drive ([`Job::settle`]).
+//!
+//! Every limit counts what is really unpacked (written, or read past in a solid stream, the
+//! [`Limits`] of the job): `MAX_MEMBER_BYTES` per member, `MAX_ARCHIVE_BYTES` per archive, and
+//! `MAX_RATIO` bytes unpacked per byte read from the archive file ([`Counting`] counts the reads),
+//! for a zip per member, for a 7z per block (a solid block's members share one stream).
+//! `MAX_ARCHIVE_ENTRIES` is checked before anything is unpacked (a zip's end record, a 7z's
+//! header), and a 7z's coders and dictionaries before its stream is decoded ([`crate::header7z`],
+//! which reads the header once, before `sevenz-rust2` reads those bytes). A scan also refuses an
+//! archive whose header declares more than `MAX_ARCHIVE_BYTES` in all (the import counts what it
+//! writes instead); damage and the ratio are found only on the bytes read.
 //!
 //! An archive is refused as a whole (everything staged from it removed, one problem) when it is
 //! damaged, encrypted, too big, has too many entries, a dictionary over the cap or a member that
@@ -23,7 +32,7 @@
 //! rule for `bad-archive`).
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
@@ -31,13 +40,13 @@ use std::rc::Rc;
 use ruya_play_format::{EntryKind as ZipKind, Source, ZipRules, ZipSource};
 use sevenz_rust2::{Archive, ArchiveEntry, BlockDecoder, Password};
 
-use crate::import::{fatal, member_fits, Drive, Found, Job, Place, Stop};
+use crate::import::{fatal, member_fits, reads_member, Drive, Found, Job, Place, Stop};
 use crate::limits::{Limits, MAX_DICTIONARY};
 use crate::names::{self, archive_kind, ArchiveKind, Names};
 use crate::problem::Problem;
 use crate::sets::{set_kind, ItemKind};
 use crate::stage::{drain, CopyError, Halt};
-use crate::wire::Message;
+use crate::wire::{Message, Request};
 
 /// The zip rules of a ROM archive: the job's entry cap, and no ratio check on the declared sizes
 /// (the ratio is counted on what is written).
@@ -104,12 +113,40 @@ enum Kind {
     Special,
 }
 
-/// One archive's state: what was staged, the counts its limits run on.
+/// One entry as the header lists it.
+struct Header {
+    name: String,
+    kind: Kind,
+    declared: u64,
+}
+
+/// What is done with one entry.
+enum Plan {
+    /// Refused (its problem told), hidden, or a folder: nothing of it is read.
+    Skip,
+    /// A plain file in `folder` of the archive. `at` is its place in that folder's [`Found`]s
+    /// when a scan listed it; `read`: its bytes are read.
+    File {
+        folder: String,
+        name: String,
+        at: Option<usize>,
+        read: bool,
+    },
+}
+
+impl Plan {
+    fn reads(&self) -> bool {
+        matches!(self, Plan::File { read: true, .. })
+    }
+}
+
+/// One archive's state: what was read, the counts its limits run on.
 struct Unpacker<'p> {
     path: &'p str,
     limits: Limits,
     read: Rc<Cell<u64>>,
-    /// Staged files by their folder in the archive.
+    /// The files by their folder in the archive (a scan: every plain file; an import: those
+    /// staged).
     found: BTreeMap<String, Vec<Found>>,
     unpacked: u64,
     /// The current segment (a zip member, a 7z block): bytes read before it, unpacked in it.
@@ -142,69 +179,118 @@ impl Unpacker<'_> {
         Ok(())
     }
 
-    /// One entry. `reader` is its data; `stream` when it stands in a stream with the entries after
-    /// it (a 7z block): what is not staged is then read past, and a damaged read refuses the
-    /// archive.
-    fn entry(
-        &mut self,
-        job: &mut Job,
-        name: &str,
-        kind: Kind,
-        declared: u64,
-        reader: &mut dyn Read,
-        stream: bool,
-    ) -> Result<(), Refused> {
-        let refusal = match names::archive_parts(name) {
-            Err(p) => Some(p),
-            Ok((_, Names::Hidden, _)) => None,
-            Ok((_, _, true)) if kind == Kind::File => Some(Problem::BadArchive),
-            Ok((parts, Names::Plain, folder)) => {
-                let last = parts[parts.len() - 1];
-                if folder || kind == Kind::Dir {
-                    None
-                } else if kind == Kind::Special {
-                    Some(Problem::LinkOrDevice)
-                } else if archive_kind(last).is_some() {
-                    Some(Problem::NestedArchive)
-                } else if declared > self.limits.member_bytes {
-                    Some(Problem::MemberTooLarge)
-                } else {
-                    let folder = parts[..parts.len() - 1].join("/");
-                    return self.stage(job, &folder, last, reader, stream);
+    /// Every entry the header lists planned, its refusal told: see the module docs.
+    fn plan(&mut self, job: &mut Job, headers: &[Header]) -> Result<Vec<Plan>, Refused> {
+        let scanning = matches!(job.request, Request::Scan);
+        let mut plans = Vec::with_capacity(headers.len());
+        for h in headers {
+            let refusal = match names::archive_parts(&h.name) {
+                Err(p) => Some(p),
+                Ok((_, Names::Hidden, _)) => None,
+                Ok((_, _, true)) if h.kind == Kind::File => Some(Problem::BadArchive),
+                Ok((parts, Names::Plain, folder)) => {
+                    let last = parts[parts.len() - 1];
+                    if folder || h.kind == Kind::Dir {
+                        None
+                    } else if h.kind == Kind::Special {
+                        Some(Problem::LinkOrDevice)
+                    } else if archive_kind(last).is_some() {
+                        Some(Problem::NestedArchive)
+                    } else if h.declared > self.limits.member_bytes {
+                        Some(Problem::MemberTooLarge)
+                    } else {
+                        plans.push(Plan::File {
+                            folder: parts[..parts.len() - 1].join("/"),
+                            name: last.to_owned(),
+                            at: None,
+                            read: false,
+                        });
+                        continue;
+                    }
+                }
+            };
+            if let Some(p) = refusal {
+                job.problem(p, self.path, &h.name)?;
+            }
+            plans.push(Plan::Skip);
+        }
+        if scanning {
+            // What the import would unpack, as the header declares it.
+            let declared = plans
+                .iter()
+                .zip(headers)
+                .filter(|(p, _)| matches!(p, Plan::File { .. }))
+                .fold(0u64, |sum, (_, h)| sum.saturating_add(h.declared));
+            if declared > self.limits.archive_bytes {
+                return Err(Refused::Archive(Problem::ArchiveTooLarge, String::new()));
+            }
+        }
+        let descriptor_folders: HashSet<String> = plans
+            .iter()
+            .filter_map(|p| match p {
+                Plan::File { folder, name, .. } if set_kind(name).is_some() => Some(folder.clone()),
+                _ => None,
+            })
+            .collect();
+        for (plan, h) in plans.iter_mut().zip(headers) {
+            if let Plan::File {
+                folder,
+                name,
+                at,
+                read,
+            } = plan
+            {
+                *read = reads_member(
+                    job.request,
+                    job.systems,
+                    name,
+                    descriptor_folders.contains(folder.as_str()),
+                );
+                if scanning {
+                    let list = self.found.entry(folder.clone()).or_default();
+                    *at = Some(list.len());
+                    list.push(Found::new(name, ItemKind::File, h.declared));
                 }
             }
-        };
-        if let Some(p) = refusal {
-            job.problem(p, self.path, name)?;
         }
-        if stream {
-            drain(reader, &mut |w, n| self.budget(w, n, false))
-                .map_err(|e| self.copy_error(e, name))?;
-        }
-        Ok(())
+        Ok(plans)
     }
 
-    fn stage(
+    /// The bytes of a planned entry: a scan keeps a descriptor's in memory, an import stages the
+    /// file. `stream` when it stands in a stream with the entries after it (a 7z block): what is
+    /// not read is then read past, and a damaged read refuses the archive.
+    fn take(
         &mut self,
         job: &mut Job,
-        folder: &str,
-        name: &str,
+        plan: &Plan,
         reader: &mut dyn Read,
         stream: bool,
     ) -> Result<(), Refused> {
+        let Plan::File {
+            folder, name, at, ..
+        } = plan
+        else {
+            return Ok(());
+        };
         let inner = ruya_fs::walk::join(folder, name);
-        let keep = set_kind(name).is_some();
-        match job.stage_from(reader, keep, &mut |w, n| self.budget(w, n, true)) {
-            Ok(staged) => {
-                job.progress()?;
-                self.found
-                    .entry(folder.to_owned())
-                    .or_default()
-                    .push(Found {
-                        name: name.to_owned(),
-                        kind: ItemKind::File,
-                        staged: Some(staged),
-                    });
+        let outcome = match at {
+            Some(at) => self.keep_text(job, folder, *at, reader, stream),
+            None => {
+                let keep = set_kind(name).is_some();
+                let staged = job.stage_from(reader, keep, &mut |w, n| self.budget(w, n, true));
+                staged.map(|(staged, text)| {
+                    let mut f = Found::new(name, ItemKind::File, staged.size);
+                    f.text = text;
+                    f.staged = Some(staged);
+                    self.found.entry(folder.clone()).or_default().push(f);
+                })
+            }
+        };
+        match outcome {
+            Ok(()) => {
+                if at.is_none() {
+                    job.progress()?;
+                }
                 Ok(())
             }
             // A zip member's data is its own: the rest of the archive is unharmed.
@@ -216,6 +302,34 @@ impl Unpacker<'_> {
         }
     }
 
+    /// A scan's descriptor: its bytes kept in memory for the `at`-th file of `folder` (the rest of
+    /// a stream read past).
+    fn keep_text(
+        &mut self,
+        job: &mut Job,
+        folder: &str,
+        at: usize,
+        reader: &mut dyn Read,
+        stream: bool,
+    ) -> Result<(), CopyError> {
+        let text = job.read_text(reader, &mut |w, n| self.budget(w, n, false))?;
+        // Kept before the rest is read past, so a refusal of the archive gives it back too.
+        if let Some(f) = self.found.get_mut(folder).and_then(|l| l.get_mut(at)) {
+            f.text = Some(text);
+        }
+        if stream {
+            drain(reader, &mut |w, n| self.budget(w, n, false))?;
+        }
+        Ok(())
+    }
+
+    /// An entry of a stream that is not read: read past, within the limits.
+    fn pass(&mut self, reader: &mut dyn Read, name: &str) -> Result<(), Refused> {
+        drain(reader, &mut |w, n| self.budget(w, n, false))
+            .map(|_| ())
+            .map_err(|e| self.copy_error(e, name))
+    }
+
     fn copy_error(&self, e: CopyError, inner: &str) -> Refused {
         match e {
             CopyError::Halt(Halt::Problem(p)) => Refused::Archive(p, inner.to_owned()),
@@ -225,8 +339,9 @@ impl Unpacker<'_> {
     }
 }
 
-/// Unpack the archive at `path` on the drive and collect its folders' entries.
-pub(crate) fn unpack<D: Drive>(
+/// The archive at `path` on the drive: its header, then what the request needs of its data, and
+/// its folders' entries settled.
+pub(crate) fn open<D: Drive>(
     job: &mut Job,
     drive: &D,
     path: &str,
@@ -258,12 +373,13 @@ pub(crate) fn unpack<D: Drive>(
     match outcome {
         Ok(()) => {
             for (folder, found) in found {
-                job.collect(
+                job.settle(
                     &Place {
                         archive: Some(path),
                         folder: &folder,
                     },
                     found,
+                    None::<&D>,
                 )?;
             }
             Ok(())
@@ -301,22 +417,29 @@ fn zip<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: R) -> Result<(),
     let entries = zip
         .entries()
         .map_err(|p| Refused::Archive(zip_problem(&p), String::new()))?;
-    for e in entries {
-        let kind = match e.kind {
-            ZipKind::File => Kind::File,
-            ZipKind::Dir => Kind::Dir,
-            ZipKind::Symlink | ZipKind::HardLink | ZipKind::Device | ZipKind::Other => {
-                Kind::Special
-            }
-        };
-        u.begin_segment();
-        if kind != Kind::File {
-            u.entry(job, &e.path, kind, e.size, &mut io::empty(), false)?;
+    let headers: Vec<Header> = entries
+        .iter()
+        .map(|e| Header {
+            name: e.path.clone(),
+            kind: match e.kind {
+                ZipKind::File => Kind::File,
+                ZipKind::Dir => Kind::Dir,
+                ZipKind::Symlink | ZipKind::HardLink | ZipKind::Device | ZipKind::Other => {
+                    Kind::Special
+                }
+            },
+            declared: e.size,
+        })
+        .collect();
+    let plans = u.plan(job, &headers)?;
+    for (h, plan) in headers.iter().zip(&plans) {
+        if !plan.reads() {
             continue;
         }
-        match zip.open(&e.path) {
-            Ok(mut r) => u.entry(job, &e.path, kind, e.size, &mut r, false)?,
-            Err(_) => job.problem(Problem::BadArchive, u.path, &e.path)?,
+        u.begin_segment();
+        match zip.open(&h.name) {
+            Ok(mut r) => u.take(job, plan, &mut r, false)?,
+            Err(_) => job.problem(Problem::BadArchive, u.path, &h.name)?,
         }
     }
     Ok(())
@@ -399,14 +522,55 @@ fn seven_z<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: &mut R) -> R
     if archive.files.len() > u.limits.archive_entries {
         return Err(refuse(Problem::TooManyEntries));
     }
+    let headers: Vec<Header> = archive
+        .files
+        .iter()
+        .map(|e| Header {
+            name: e.name.clone(),
+            kind: kind_7z(e),
+            declared: e.size,
+        })
+        .collect();
+    let plans = u.plan(job, &headers)?;
+    let map = &archive.stream_map;
     for b in 0..archive.blocks.len() {
+        // The block's entries, in the order the decoder hands them over (sevenz-rust2 0.27
+        // reader.rs, BlockDecoder::for_each_entries_with_decision: the files the stream map gives
+        // the block, a run from its first, each once).
+        let Some(&first) = map.block_first_file_index.get(b) else {
+            return Err(refuse(Problem::BadArchive));
+        };
+        let in_block =
+            (first..map.file_block_index.len()).take_while(|&i| map.file_block_index[i] == Some(b));
+        // A block with nothing to read is never decoded; one is decoded up to its last entry read.
+        let Some(last) = in_block
+            .filter(|&i| plans.get(i).is_some_and(Plan::reads))
+            .last()
+        else {
+            continue;
+        };
         u.begin_segment();
+        let mut next = first;
         let mut stopped = None;
         // `Ok(false)` makes the library skip the rest of the block (since 0.25) without decoding
-        // it; the archive is then refused whole on `stopped`, so nothing of it is read again.
+        // it: after the last entry read, or when the archive is refused on `stopped`, so nothing
+        // of it is read again.
         let decoded = decode_7z_block(&archive, b, &mut reader, |entry, r| {
-            match u.entry(job, &entry.name, kind_7z(entry), entry.size, r, true) {
-                Ok(()) => Ok(true),
+            let i = next;
+            next += 1;
+            let step = match (plans.get(i), headers.get(i)) {
+                (Some(plan), Some(h)) if h.name == entry.name => {
+                    if plan.reads() {
+                        u.take(job, plan, r, true)
+                    } else {
+                        u.pass(r, &entry.name)
+                    }
+                }
+                // Not the entry the header listed there: the archive is not what it says.
+                _ => Err(Refused::Archive(Problem::BadArchive, String::new())),
+            };
+            match step {
+                Ok(()) => Ok(i < last),
                 Err(e) => {
                     stopped = Some(e);
                     Ok(false)
@@ -419,17 +583,10 @@ fn seven_z<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: &mut R) -> R
         decoded.map_err(refuse)?;
     }
     // Entries without data (empty files, folders) are in no block.
-    for (i, entry) in archive.files.iter().enumerate() {
-        if archive
-            .stream_map
-            .file_block_index
-            .get(i)
-            .copied()
-            .flatten()
-            .is_none()
-        {
+    for (i, plan) in plans.iter().enumerate() {
+        if plan.reads() && map.file_block_index.get(i).copied().flatten().is_none() {
             u.begin_segment();
-            u.entry(job, &entry.name, kind_7z(entry), 0, &mut io::empty(), false)?;
+            u.take(job, plan, &mut io::empty(), false)?;
         }
     }
     Ok(())

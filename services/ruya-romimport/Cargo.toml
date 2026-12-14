@@ -11,6 +11,7 @@ ruya-fs = { path = "../ruya-fs" }  # the one bounded walk (DirSource over the dr
 ruya-ids = { path = "../ruya-ids" }  # plain_text and the 128-member cap of an entry (ADR-048 A10 point 3)
 ruya-romimport-wire = { path = "../ruya-romimport-wire" }  # the wire, the problem names, Hashes and the caps the wire checks (RUY-1475; shared with ruya-gamedata, no archive crates)
 ruya-seqpacket = { path = "../ruya-seqpacket" }  # the helper's connection and the wire error, shared with ruya-platform-identify
+ruya-systems = { path = "../ruya-systems" }  # the one reader of systems.toml and Systems::group: what is a game, of which group (ADR-048 A16 point 3; toml and serde are in the tree already)
 ruya-play-format = { path = "../ruya-play-format" }  # ZipSource, the tree's one hardened zip reader, under the helper's own ZipRules
 # 7z: pure Rust, Apache-2.0, LZMA/LZMA2 and the BCJ filters only (no default features: no AES,
 # bzip2, PPMd or encoder); its one new dependency is lzma-rust2 (Apache-2.0, pure Rust). 0.27
@@ -32,6 +33,7 @@ ruya-users = { path = "../ruya-users" }  # the peer user's uid (getpwnam_r), the
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 
 [dev-dependencies]
+ruya-systems = { path = "../ruya-systems", features = ["image-copy"] }  # the image's systems file built in: the tests judge games as the image does (RUY-1744)
 ruya-contract-test = { path = "../ruya-contract-test" }  # unit_files: tests/units.rs reads the image's units (RUY-1389)
 # The 7z fixtures: the same crate with its LZMA2 encoder (test builds only).
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }

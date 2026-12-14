@@ -16,6 +16,7 @@ fn meta(kind: Kind, dev: u64, ino: u64, links: u64) -> Meta {
     Meta {
         kind,
         bytes: 10,
+        size: 10,
         dev,
         ino,
         links,
@@ -45,6 +46,7 @@ impl Tree {
             self.nodes.entry(above.to_owned()).or_insert(Meta {
                 kind: Kind::Dir,
                 bytes: 10,
+                size: 10,
                 dev: 1,
                 ino,
                 links: 1,

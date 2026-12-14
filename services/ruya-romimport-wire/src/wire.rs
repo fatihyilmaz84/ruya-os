@@ -1,12 +1,22 @@
 //! The wire between `ruya-gamedata` and the helper: `SOCK_SEQPACKET` messages on a connection the
-//! socket unit accepted (`Accept=yes`: one helper process per import job). Numbers are
-//! little-endian; a string is `len u16` and that many bytes of UTF-8.
+//! socket unit accepted (`Accept=yes`: one helper process per request). Numbers are
+//! little-endian; a string is `len u16` and that many bytes of UTF-8. Version 2 (ADR-048 A16) adds
+//! the scan and the import's wanted groups.
 //!
-//! **Request** (exactly [`REQUEST_LEN`] bytes, with exactly two descriptors as `SCM_RIGHTS`: the
-//! drive's folder first, then the job's staging folder `<job>/`): `version u8 = 1`,
-//! `op u8 = 1` (import: walk, unpack, recognise, hash, stage). No path, no other argument.
+//! **Request** (one message of at most [`MAX_REQUEST`] bytes), `version u8 = 2`, then `op u8`:
+//! - `1` import (walk, unpack, recognise, hash, stage), with exactly two descriptors as
+//!   `SCM_RIGHTS`: the drive's folder first, then the job's staging folder `<job>/`. Then
+//!   `filter u8`: `0` every group, or `1` and `count u8` (1 to [`MAX_WANTED`]) groups, each a
+//!   string: a system id (`ruya_ids::valid_system_id`) or `""` (the entries that need a system),
+//!   none twice ([`Wanted`]). The helper stages only the entries of those groups and never a file
+//!   that is not a game (A16 points 3 and 6).
+//! - `2` scan, with exactly one descriptor: the drive's folder. Nothing follows. The helper reads
+//!   names, sizes, set descriptors and archive headers only, and copies, hashes and stages nothing
+//!   (A16 point 2).
 //!
-//! **Replies**, each one message of at most [`MAX_MESSAGE`] bytes, `version u8 = 1` then
+//! No path, no other argument.
+//!
+//! **Replies**, each one message of at most [`MAX_MESSAGE`] bytes, `version u8 = 2` then
 //! `kind u8`:
 //! - `1` problem: `code u8` ([`Problem`]), `path` (on the drive, as `ruya_romimport::names::shown`
 //!   makes it), `inner` (in an archive, empty otherwise). Any number, as they happen.
@@ -26,9 +36,24 @@
 //! - `6` failed: `code u8` ([`Failure`]). The last message of a job that ended early.
 //! - `7` refused: `code u8` ([`Refusal`]). The only message of a connection that got no job.
 //!
+//! A scan sends `problem` and `archive` as an import does (a problem is what the import would
+//! refuse and the scan can see), then:
+//! - `8` scan-entry: `group` (a system id, or `""`: it needs a system), `kind u8`
+//!   ([`EntryKind`]), `discs u16`, `count u16` (1 to [`MAX_MEMBERS`]), then per member `name`
+//!   (as in `entry`) and `size u64` (the walk's, or the archive header's). One per entry the
+//!   import would make, a set once, in the walk's order; never a file that is not a game.
+//! - `9` scan-incomplete: `title` (the set descriptor's file stem), `count u8` (0 to
+//!   [`MAX_MISSING`]), then that many `name`s of its missing members. A set with a missing member
+//!   is no entry; at most [`MAX_INCOMPLETE`] are sent, the rest only counted.
+//! - `10` scan-done: `files u32` (regular files the walk saw, hidden ones aside), `folders u32`
+//!   (the root aside), `not_games u32` (files that are not games, on the drive or in an archive),
+//!   `incomplete u32` (every set with a missing member), `problems u32`. The last message of a
+//!   finished scan; a scan that ended early sends `failed`.
+//!
 //! The decoder refuses an unknown version, kind or code, a string over its cap or not UTF-8, a
 //! member name that is not a plain file name, a primary out of range, a disc count the members
-//! cannot hold, a staged number twice in one entry and bytes after the end.
+//! cannot hold, a staged number twice in one entry, a group that is no system id, more missing
+//! names than [`MAX_MISSING`] and bytes after the end.
 
 use crate::hashes::Hashes;
 use crate::limits::{MAX_MEMBERS, MAX_NAME, MAX_PATH};
@@ -41,14 +66,21 @@ pub const PEER_USER: &str = "ruya-gamedata";
 /// The helper's own user (its unit's `User=`): every file it stages is this user's, which
 /// ruya-gamedata's mover checks on each staged file (RUY-1310, RUY-1384).
 pub const HELPER_USER: &str = "ruya-romimport";
-pub const VERSION: u8 = 1;
-/// The one operation.
+pub const VERSION: u8 = 2;
 pub const OP_IMPORT: u8 = 1;
-pub const REQUEST_LEN: usize = 2;
-/// The descriptors of a request: the drive's folder, then the job's staging folder.
-pub const REQUEST_FDS: usize = 2;
+pub const OP_SCAN: u8 = 2;
+/// The most groups an import names (its `count u8`).
+pub const MAX_WANTED: usize = u8::MAX as usize;
+/// The largest request: an import of [`MAX_WANTED`] groups of the longest system id.
+pub const MAX_REQUEST: usize = 4 + MAX_WANTED * (2 + ruya_ids::MAX_SYSTEM_ID);
+/// The most descriptors a request has (an import's: the drive's folder, then the staging folder).
+pub const MAX_REQUEST_FDS: usize = 2;
 /// The largest message (an entry of 128 members with the longest names is about 42 KiB).
 pub const MAX_MESSAGE: usize = 64 * 1024;
+/// The missing members a scan-incomplete names (ADR-048 A16 point 9).
+pub const MAX_MISSING: usize = 4;
+/// The scan-incomplete messages of one scan (A16 point 9); the scan-done counts them all.
+pub const MAX_INCOMPLETE: usize = 16;
 
 const K_PROBLEM: u8 = 1;
 const K_ARCHIVE: u8 = 2;
@@ -57,6 +89,50 @@ const K_ENTRY: u8 = 4;
 const K_DONE: u8 = 5;
 const K_FAILED: u8 = 6;
 const K_REFUSED: u8 = 7;
+const K_SCAN_ENTRY: u8 = 8;
+const K_SCAN_INCOMPLETE: u8 = 9;
+const K_SCAN_DONE: u8 = 10;
+
+/// The groups an import stages (ADR-048 A16 point 6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wanted {
+    /// Every group (an import with no `systems`, as before the scan).
+    Every,
+    /// These groups only: system ids, and `""` for the entries that need a system.
+    Only(Vec<String>),
+}
+
+impl Wanted {
+    /// Whether an entry of `group` (a system id, or `""`) is staged.
+    pub fn takes(&self, group: &str) -> bool {
+        match self {
+            Wanted::Every => true,
+            Wanted::Only(groups) => groups.iter().any(|g| g == group),
+        }
+    }
+}
+
+/// What a connection asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    Import(Wanted),
+    Scan,
+}
+
+impl Request {
+    /// The descriptors that come with it: the drive's folder, and an import's staging folder.
+    pub fn fds(&self) -> usize {
+        match self {
+            Request::Import(_) => 2,
+            Request::Scan => 1,
+        }
+    }
+}
+
+/// A group on the wire: a system id or `""`.
+fn valid_group(group: &str) -> bool {
+    group.is_empty() || ruya_ids::valid_system_id(group)
+}
 
 /// What an entry is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +207,44 @@ pub struct Done {
     pub bytes: u64,
 }
 
+/// One member of a scanned entry: its name and size, never its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanMember {
+    pub name: String,
+    pub size: u64,
+}
+
+/// One entry a scan found: what the import would make of it, unhashed (ADR-048 A16 point 4
+/// predicts the duplicates by the members' names and sizes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanEntry {
+    /// A system id, or `""`: it needs a system (`ruya_systems::Systems::group`).
+    pub group: String,
+    pub kind: EntryKind,
+    pub discs: u16,
+    /// The descriptor first, in the order the import sends them.
+    pub members: Vec<ScanMember>,
+}
+
+/// A set a scan found with a missing member (A16 point 5): names only, never a path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanIncomplete {
+    /// The descriptor's file stem.
+    pub title: String,
+    /// The file names of its first missing members, at most [`MAX_MISSING`].
+    pub missing: Vec<String>,
+}
+
+/// The totals of a finished scan (A16's Scan record, the counts gamedata cannot make itself).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ScanDone {
+    pub files: u32,
+    pub folders: u32,
+    pub not_games: u32,
+    pub incomplete: u32,
+    pub problems: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
     Problem {
@@ -149,23 +263,70 @@ pub enum Message {
     Done(Done),
     Failed(Failure),
     Refused(Refusal),
+    ScanEntry(ScanEntry),
+    ScanIncomplete(ScanIncomplete),
+    ScanDone(ScanDone),
 }
 
 use ruya_seqpacket::Cursor;
 /// A message or request that is not on the wire's grammar: the helpers' one wire error.
 pub use ruya_seqpacket::WireError;
 
-pub fn encode_request() -> [u8; REQUEST_LEN] {
-    [VERSION, OP_IMPORT]
+const FILTER_EVERY: u8 = 0;
+const FILTER_ONLY: u8 = 1;
+
+pub fn encode_request(request: &Request) -> Vec<u8> {
+    match request {
+        Request::Scan => vec![VERSION, OP_SCAN],
+        Request::Import(Wanted::Every) => vec![VERSION, OP_IMPORT, FILTER_EVERY],
+        Request::Import(Wanted::Only(groups)) => {
+            // More than MAX_WANTED is cut to a count the decoder refuses (0 is not a count).
+            let count = u8::try_from(groups.len()).unwrap_or(0);
+            let mut out = vec![VERSION, OP_IMPORT, FILTER_ONLY, count];
+            for g in groups.iter().take(usize::from(count)) {
+                put_str(&mut out, g, ruya_ids::MAX_SYSTEM_ID);
+            }
+            out
+        }
+    }
 }
 
-pub fn decode_request(bytes: &[u8]) -> Result<(), WireError> {
-    match bytes {
-        [VERSION, OP_IMPORT] => Ok(()),
-        [VERSION, _] => Err(WireError("unknown operation")),
-        [_, _] => Err(WireError("unknown version")),
-        _ => Err(WireError("a request is two bytes")),
+pub fn decode_request(bytes: &[u8]) -> Result<Request, WireError> {
+    if bytes.len() > MAX_REQUEST {
+        return Err(WireError("the request is too long"));
     }
+    let mut c = Cursor::new(bytes);
+    if c.u8()? != VERSION {
+        return Err(WireError("unknown version"));
+    }
+    let request = match c.u8()? {
+        OP_SCAN => Request::Scan,
+        OP_IMPORT => match c.u8()? {
+            FILTER_EVERY => Request::Import(Wanted::Every),
+            FILTER_ONLY => {
+                let count = usize::from(c.u8()?);
+                if count == 0 {
+                    return Err(WireError("an import names 1 to 255 groups"));
+                }
+                let mut groups: Vec<String> = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let g = c.str(ruya_ids::MAX_SYSTEM_ID)?;
+                    if !valid_group(&g) {
+                        return Err(WireError("a group is no system id"));
+                    }
+                    if groups.contains(&g) {
+                        return Err(WireError("a group is named twice"));
+                    }
+                    groups.push(g);
+                }
+                Request::Import(Wanted::Only(groups))
+            }
+            _ => return Err(WireError("unknown filter")),
+        },
+        _ => return Err(WireError("unknown operation")),
+    };
+    c.end()?;
+    Ok(request)
 }
 
 fn put_str(out: &mut Vec<u8>, s: &str, cap: usize) {
@@ -226,6 +387,32 @@ pub fn encode(msg: &Message) -> Vec<u8> {
         }
         Message::Failed(f) => out.extend([K_FAILED, f.code()]),
         Message::Refused(r) => out.extend([K_REFUSED, r.code()]),
+        Message::ScanEntry(e) => {
+            out.push(K_SCAN_ENTRY);
+            put_str(&mut out, &e.group, ruya_ids::MAX_SYSTEM_ID);
+            out.push(e.kind as u8);
+            out.extend(e.discs.to_le_bytes());
+            out.extend((e.members.len() as u16).to_le_bytes());
+            for m in &e.members {
+                put_str(&mut out, &m.name, MAX_NAME);
+                out.extend(m.size.to_le_bytes());
+            }
+        }
+        Message::ScanIncomplete(i) => {
+            out.push(K_SCAN_INCOMPLETE);
+            put_str(&mut out, &i.title, MAX_NAME);
+            // More than MAX_MISSING is sent as a count the decoder refuses.
+            out.push(u8::try_from(i.missing.len()).unwrap_or(u8::MAX));
+            for name in i.missing.iter().take(usize::from(u8::MAX)) {
+                put_str(&mut out, name, MAX_NAME);
+            }
+        }
+        Message::ScanDone(d) => {
+            out.push(K_SCAN_DONE);
+            for n in [d.files, d.folders, d.not_games, d.incomplete, d.problems] {
+                out.extend(n.to_le_bytes());
+            }
+        }
     }
     out
 }
@@ -264,10 +451,75 @@ pub fn decode(bytes: &[u8]) -> Result<Message, WireError> {
         K_REFUSED => {
             Message::Refused(Refusal::from_code(c.u8()?).ok_or(WireError("unknown refusal"))?)
         }
+        K_SCAN_ENTRY => Message::ScanEntry(decode_scan_entry(&mut c)?),
+        K_SCAN_INCOMPLETE => {
+            let title = c.str(MAX_NAME)?;
+            if !plain_name(&title) {
+                return Err(WireError("a title is not a plain file name"));
+            }
+            let count = usize::from(c.u8()?);
+            if count > MAX_MISSING {
+                return Err(WireError("more missing names than a scan sends"));
+            }
+            let mut missing = Vec::with_capacity(count);
+            for _ in 0..count {
+                let name = c.str(MAX_NAME)?;
+                if !plain_name(&name) {
+                    return Err(WireError("a missing name is not a plain file name"));
+                }
+                missing.push(name);
+            }
+            Message::ScanIncomplete(ScanIncomplete { title, missing })
+        }
+        K_SCAN_DONE => Message::ScanDone(ScanDone {
+            files: c.u32()?,
+            folders: c.u32()?,
+            not_games: c.u32()?,
+            incomplete: c.u32()?,
+            problems: c.u32()?,
+        }),
         _ => return Err(WireError("unknown kind")),
     };
     c.end()?;
     Ok(msg)
+}
+
+/// A name of the drive as it leaves the helper: the one file-name rule and plain text.
+fn plain_name(name: &str) -> bool {
+    ruya_fs::valid_file_name(name) && ruya_ids::plain_text(name)
+}
+
+fn decode_scan_entry(c: &mut Cursor) -> Result<ScanEntry, WireError> {
+    let group = c.str(ruya_ids::MAX_SYSTEM_ID)?;
+    if !valid_group(&group) {
+        return Err(WireError("a group is no system id"));
+    }
+    let kind = EntryKind::from_code(c.u8()?).ok_or(WireError("unknown entry kind"))?;
+    let discs = c.u16()?;
+    let count = usize::from(c.u16()?);
+    if count == 0 || count > MAX_MEMBERS {
+        return Err(WireError("an entry has 1 to 128 members"));
+    }
+    let mut members = Vec::with_capacity(count);
+    for _ in 0..count {
+        let name = c.str(MAX_NAME)?;
+        if !plain_name(&name) {
+            return Err(WireError("a member name is not a plain file name"));
+        }
+        members.push(ScanMember {
+            name,
+            size: c.u64()?,
+        });
+    }
+    if ruya_ids::check_disc_count(&members[0].name, count, usize::from(discs)).is_err() {
+        return Err(WireError("the disc count does not fit the members"));
+    }
+    Ok(ScanEntry {
+        group,
+        kind,
+        discs,
+        members,
+    })
 }
 
 fn decode_entry(c: &mut Cursor) -> Result<Entry, WireError> {
@@ -287,7 +539,7 @@ fn decode_entry(c: &mut Cursor) -> Result<Entry, WireError> {
     for _ in 0..count {
         let staged = c.u32()?;
         let name = c.str(MAX_NAME)?;
-        if !ruya_fs::valid_file_name(&name) || !ruya_ids::plain_text(&name) {
+        if !plain_name(&name) {
             return Err(WireError("a member name is not a plain file name"));
         }
         if members.iter().any(|m| m.staged == staged) {
@@ -404,13 +656,183 @@ mod tests {
         assert_eq!(decode(&bytes), Ok(Message::Entry(e)));
     }
 
+    fn only(groups: &[&str]) -> Request {
+        Request::Import(Wanted::Only(groups.iter().map(|g| g.to_string()).collect()))
+    }
+
     #[test]
-    fn a_request_is_two_bytes() {
-        assert_eq!(decode_request(&encode_request()), Ok(()));
+    fn a_request_is_an_import_with_its_groups_or_a_scan() {
+        let longest = "s".repeat(ruya_ids::MAX_SYSTEM_ID);
+        for r in [
+            Request::Scan,
+            Request::Import(Wanted::Every),
+            only(&["nes"]),
+            only(&["", "psx", &longest]),
+        ] {
+            assert_eq!(decode_request(&encode_request(&r)), Ok(r));
+        }
+        assert_eq!(encode_request(&Request::Scan), [VERSION, OP_SCAN]);
+        assert_eq!(Request::Scan.fds(), 1);
+        assert_eq!(Request::Import(Wanted::Every).fds(), 2);
+        // The most groups there can be, each of the longest id, fit the request's cap.
+        let many: Vec<String> = (0..MAX_WANTED)
+            .map(|n| format!("{n:0>width$}", width = ruya_ids::MAX_SYSTEM_ID))
+            .collect();
+        let bytes = encode_request(&Request::Import(Wanted::Only(many.clone())));
+        assert!(bytes.len() <= MAX_REQUEST, "{} bytes", bytes.len());
+        assert_eq!(
+            decode_request(&bytes),
+            Ok(Request::Import(Wanted::Only(many)))
+        );
+    }
+
+    #[test]
+    fn a_request_off_the_grammar_is_refused() {
+        assert!(decode_request(&[]).is_err());
         assert!(decode_request(&[VERSION]).is_err());
-        assert!(decode_request(&[VERSION, OP_IMPORT, 0]).is_err());
-        assert!(decode_request(&[2, OP_IMPORT]).is_err());
-        assert!(decode_request(&[VERSION, 9]).is_err());
+        assert!(
+            decode_request(&[VERSION, OP_SCAN, 0]).is_err(),
+            "bytes after a scan"
+        );
+        assert!(decode_request(&[1, OP_IMPORT]).is_err(), "version 1");
+        assert!(decode_request(&[VERSION, OP_IMPORT]).is_err(), "no filter");
+        assert!(
+            decode_request(&[VERSION, OP_IMPORT, 2]).is_err(),
+            "filter 2"
+        );
+        assert!(decode_request(&[VERSION, 9]).is_err(), "op 9");
+        assert!(
+            decode_request(&[VERSION, OP_IMPORT, FILTER_ONLY, 0]).is_err(),
+            "an empty list is not every group"
+        );
+        assert_eq!(
+            encode_request(&Request::Import(Wanted::Only(Vec::new()))),
+            [VERSION, OP_IMPORT, FILTER_ONLY, 0],
+            "an empty list goes out as the refused count, never as every group"
+        );
+        for bad in [
+            only(&["nes", "nes"]),
+            only(&["NES"]),
+            only(&["all"]),
+            only(&["../x"]),
+            only(&["a\u{0}b"]),
+        ] {
+            assert!(decode_request(&encode_request(&bad)).is_err(), "{bad:?}");
+        }
+        let too_many: Vec<String> = (0..=MAX_WANTED).map(|n| format!("s{n}")).collect();
+        assert!(decode_request(&encode_request(&Request::Import(Wanted::Only(too_many)))).is_err());
+        let mut long = encode_request(&only(&["nes"]));
+        long.resize(MAX_REQUEST + 1, 0);
+        assert_eq!(
+            decode_request(&long),
+            Err(WireError("the request is too long"))
+        );
+        let mut trailing = encode_request(&only(&["nes"]));
+        trailing.push(0);
+        assert!(decode_request(&trailing).is_err());
+    }
+
+    #[test]
+    fn the_wanted_groups_take_their_entries_only() {
+        assert!(Wanted::Every.takes("nes"));
+        assert!(Wanted::Every.takes(""));
+        let w = Wanted::Only(vec!["nes".into(), String::new()]);
+        assert!(w.takes("nes") && w.takes(""));
+        assert!(!w.takes("snes"));
+    }
+
+    fn scan_entry(n: usize) -> ScanEntry {
+        ScanEntry {
+            group: "psx".into(),
+            kind: EntryKind::Cue,
+            discs: 1,
+            members: (0..n)
+                .map(|i| ScanMember {
+                    name: format!("{}{i:03}.bin", "n".repeat(MAX_NAME - 7)),
+                    size: 1 << 40,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn every_scan_message_round_trips() {
+        let mut needs = scan_entry(1);
+        needs.group = String::new();
+        needs.kind = EntryKind::File;
+        let msgs = [
+            Message::ScanEntry(scan_entry(3)),
+            Message::ScanEntry(needs),
+            Message::ScanIncomplete(ScanIncomplete {
+                title: "Game (Disc 1)".into(),
+                missing: vec!["a.bin".into(), "b.bin".into()],
+            }),
+            Message::ScanIncomplete(ScanIncomplete {
+                title: "Game".into(),
+                missing: Vec::new(),
+            }),
+            Message::ScanDone(ScanDone {
+                files: 1,
+                folders: 2,
+                not_games: 3,
+                incomplete: 4,
+                problems: 5,
+            }),
+        ];
+        for m in msgs {
+            assert_eq!(decode(&encode(&m)), Ok(m));
+        }
+        let largest = Message::ScanEntry(scan_entry(MAX_MEMBERS));
+        let bytes = encode(&largest);
+        assert!(bytes.len() <= MAX_MESSAGE, "{} bytes", bytes.len());
+        assert_eq!(decode(&bytes), Ok(largest));
+    }
+
+    #[test]
+    fn a_scan_message_off_the_grammar_is_refused() {
+        let refused = |m: Message, why: &str| assert!(decode(&encode(&m)).is_err(), "{why}");
+        for group in ["NES", "all", "../x", "a b"] {
+            let mut e = scan_entry(2);
+            e.group = group.into();
+            refused(Message::ScanEntry(e), group);
+        }
+        for name in ["../x", ".hidden", "a/b", "a\u{202e}b", ""] {
+            let mut e = scan_entry(2);
+            e.members[1].name = name.into();
+            refused(Message::ScanEntry(e), name);
+            refused(
+                Message::ScanIncomplete(ScanIncomplete {
+                    title: "Game".into(),
+                    missing: vec![name.into()],
+                }),
+                name,
+            );
+            refused(
+                Message::ScanIncomplete(ScanIncomplete {
+                    title: name.into(),
+                    missing: Vec::new(),
+                }),
+                name,
+            );
+        }
+        refused(Message::ScanEntry(scan_entry(0)), "no member");
+        refused(
+            Message::ScanEntry(scan_entry(MAX_MEMBERS + 1)),
+            "129 members",
+        );
+        let mut discs = scan_entry(3);
+        discs.discs = 2;
+        refused(Message::ScanEntry(discs), "two discs without an m3u first");
+        refused(
+            Message::ScanIncomplete(ScanIncomplete {
+                title: "Game".into(),
+                missing: vec!["a.bin".into(); MAX_MISSING + 1],
+            }),
+            "five missing names",
+        );
+        let mut trailing = encode(&Message::ScanDone(ScanDone::default()));
+        trailing.push(0);
+        assert!(decode(&trailing).is_err());
     }
 
     #[test]
@@ -420,7 +842,11 @@ mod tests {
         trailing.push(0);
         assert_eq!(decode(&trailing), Err(WireError("bytes after the end")));
         assert!(decode(&good[..good.len() - 1]).is_err());
-        assert!(decode(&[2, K_DONE]).is_err(), "version");
+        assert_eq!(
+            decode(&[1, K_FAILED, Failure::NoSpace.code()]),
+            Err(WireError("unknown version")),
+            "version 1"
+        );
         assert!(decode(&[VERSION, 99]).is_err(), "kind");
         assert!(
             decode(&[VERSION, K_PROBLEM, 0, 0, 0, 0, 0]).is_err(),

@@ -4973,6 +4973,8 @@ if tool == "busctl":
 if tool == "journalctl" and "ruya-romimport@*" in line:
     print("ruya-romimport: done: 16 walked, 4 entries, 4 problems, 23176 bytes staged")
     print("ruya-romimport: refused: not-the-peer")
+    # RUY-1744: the scan's line, its counts as the real helper's for the check's drive.
+    print("ruya-romimport: scanned: 15 files, 3 folders, %d not games, 1 incomplete, 3 problems" % (0 if "scan_games" in bugs else 2))
     if "journal_names" in bugs:
         print("ruya-romimport: cannot open good.nes")
     sys.exit(0)
@@ -5007,6 +5009,36 @@ if tool == "journalctl":
     sys.exit(0)
 if tool == "systemd-analyze":
     print("-> Overall exposure level for ruya-gamedata.service: 0.8 SAFE")
+    sys.exit(0)
+if tool == "probe" and args[0] == "romscan":
+    # vm-roms-probe.py romscan <drive> (RUY-1744): what the real helper's scan sends for the check's fixture
+    # drive, the sizes read from that drive.
+    drive = args[1]
+    size = lambda rel: os.path.getsize(os.path.join(drive, rel))
+    if who == "root" and "peer_ok" not in bugs:
+        print("REFUSED not-the-peer")
+        sys.exit(0)
+    print("ARCHIVE zip/Set.zip")
+    print("PROBLEM link-or-device path=link.nes inner=")
+    print("PROBLEM unsafe-path path=zip/Set.zip inner=../evil.nes")
+    print("PROBLEM nested-archive path=zip/Set.zip inner=inner.zip")
+    if "scan_missing_problem" in bugs:
+        print("PROBLEM member-missing path=cue/Missing.cue inner=")
+    else:
+        print("INCOMPLETE title=Missing missing=Missing.bin")
+    tracks = ["Game (Track %d).bin" % n for n in (1, 2, 3)]
+    game = ["Game.cue"] + tracks
+    print("SCANENTRY cue group=- members=4 discs=1 bytes=%d names=%s" % (sum(size("cue/" + n) for n in game), ",".join(game)))
+    discs = ["Game.m3u", "Game (Disc 1).cue", "Game (Disc 1).bin", "Game (Disc 2).cue", "Game (Disc 2).bin"]
+    print("SCANENTRY m3u group=- members=5 discs=%d bytes=%d names=%s" % (1 if "m3u_discs" in bugs else 2, sum(size("m3u/" + n) for n in discs), ",".join(discs)))
+    print("SCANENTRY cue group=- members=2 discs=1 bytes=4200 names=Set.cue,Set.bin")
+    print("SCANENTRY file group=%s members=1 discs=1 bytes=%d names=good.nes" % ("-" if "scan_group" in bugs else "nes", size("good.nes")))
+    if "scan_games" in bugs:
+        print("SCANENTRY file group=- members=1 discs=1 bytes=8 names=README.txt")
+    if "scan_staged" in bugs:
+        os.makedirs(os.path.join(rt, "romstage"), exist_ok=True)
+        open(os.path.join(rt, "romstage", "1"), "w").close()
+    print("SCANDONE files=15 folders=3 not_games=%d incomplete=%d problems=%d" % (0 if "scan_games" in bugs else 2, 0 if "scan_missing_problem" in bugs else 1, 4 if "scan_missing_problem" in bugs else 3))
     sys.exit(0)
 if tool == "probe" and args[0] == "romimport":
     # vm-roms-probe.py romimport <drive> <job> (RUY-1309): what the real helper sends for the check's
@@ -5151,7 +5183,7 @@ printf '#!/bin/sh\nexit 1\n' > "$rt/bin/xdg-dbus-proxy"; chmod +x "$rt/bin/xdg-d
 printf '#!/bin/sh\ncase "$*" in *"%s/proc/"*/root*) case ",$FAKE_BUG," in *,dumpable,*) echo bin; echo usr; exit 0 ;; esac; echo "ls: cannot open directory: Permission denied"; exit 2 ;; esac\nexec "%s" "$@"\n' "$rt" "$(command -v ls)" > "$rt/bin/ls"; chmod +x "$rt/bin/ls"
 cat > "$rt/bin/python3" <<SHIMEOF
 #!/bin/sh
-case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *|*vm-roms-probe.py\ media-*|*vm-roms-probe.py\ stage-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
+case "\$*" in *vm-roms-probe.py\ gd-*|*vm-roms-probe.py\ romimport\ *|*vm-roms-probe.py\ romscan\ *|*vm-roms-probe.py\ media-*|*vm-roms-probe.py\ stage-*) shift 2; exec "$realpy" "$rt/fake.py" probe "\$@" ;; esac
 exec "$realpy" "\$@"
 SHIMEOF
 chmod +x "$rt/bin/python3"
@@ -5399,6 +5431,30 @@ for case in "imp_caps:FAIL: the helper unit lacks CapabilityBoundingSet=" "imp_n
     out="$(FAKE_BUG="${case%%:*}" roms import)"
     expect_contains "roms import: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms import: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+# RUY-1744: scan, the helper's scan of the import's fixture drive (ADR-048 A16 point 2; the probe's answer faked
+# from that drive's sizes): its entries and groups, the incomplete set, nothing staged, the journal's totals.
+out="$(roms scan)"
+for want in "PASS: the loose file is one entry of its system" "PASS: the cue and its three tracks are one entry that needs a system" \
+    "PASS: the m3u of two discs is one entry, its disc count 2" "PASS: the zip's cue set is one entry" \
+    "PASS: the cue with a missing track is incomplete" "PASS: the symlink is refused" "PASS: the zip's ../ entry is refused" \
+    "PASS: the zip inside the zip is not opened" "PASS: the scan ends with its totals" "PASS: four entries" \
+    "PASS: the scan sent no entry, progress or done of an import" "PASS: the scan left the staging folder as it was" \
+    "PASS: root is not the peer" "PASS: the helper's journal line has the scan's totals" "PASS: the helper's journal names no file of the drive" \
+    "ALL CHECKS PASSED"; do
+    expect_contains "roms scan: $want" "$out" "$want"
+done
+expect_lacks "roms scan: no FAIL when all is well" "$out" "FAIL"
+[ ! -d "$rt/work/scan-drive" ] && pass "roms scan: the fixture drive is removed afterwards" || fail "roms scan: the fixture drive is left in $rt/work"
+for case in "scan_group:FAIL: the loose file is one entry of its system" "m3u_discs:FAIL: the m3u of two discs is one entry, its disc count 2" \
+    "scan_missing_problem:FAIL: the cue with a missing track is incomplete" "scan_missing_problem:FAIL: the scan ends with its totals" \
+    "scan_games:FAIL: 5 entries, want 4" "scan_games:FAIL: the helper's journal line has the scan's totals" \
+    "scan_staged:FAIL: the staging folder changed" "peer_ok:FAIL: root is not the peer" \
+    "journal_names:FAIL: the helper's journal names a file of the drive"; do
+    out="$(FAKE_BUG="${case%%:*}" roms scan)"
+    rm -rf "$rt/romstage"
+    expect_contains "roms scan: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms scan: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 # RUY-1449: access, what the image gives the import: the media folder's ACL, gamedata's search of a stick,
 # the staging folder it may write and the helper's group (the probe's answers faked per user and bug).

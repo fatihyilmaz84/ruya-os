@@ -362,6 +362,7 @@ impl FakeTree {
         Meta {
             kind,
             bytes,
+            size: bytes,
             dev,
             ino,
             links: 1,
@@ -1242,6 +1243,7 @@ mod tests {
             Ok(Meta {
                 kind,
                 bytes: 10,
+                size: 10,
                 dev: 1,
                 ino: 1,
                 links: 1,
@@ -1510,6 +1512,7 @@ mod tests {
             Ok(Meta {
                 kind: Kind::Dir,
                 bytes: 0,
+                size: 0,
                 dev: 1,
                 ino: 1,
                 links: 1,
@@ -1660,6 +1663,7 @@ mod tests {
             Ok(Meta {
                 kind: Kind::Dir,
                 bytes: 0,
+                size: 0,
                 dev: 1,
                 ino: 1,
                 links: 1,

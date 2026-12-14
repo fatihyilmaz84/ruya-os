@@ -94,6 +94,32 @@ pub fn space_left(stage: &dyn Stage, more: u64) -> Result<(), Halt> {
     }
 }
 
+/// The staging of a scan (ADR-048 A16 point 2), which has no staging folder (its request carries
+/// the drive's descriptor only): every call is refused, so a scan that tried to stage would end
+/// `stage-failed` instead of writing anything.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoStage;
+
+impl NoStage {
+    fn refused() -> io::Error {
+        io::Error::new(io::ErrorKind::PermissionDenied, "a scan stages nothing")
+    }
+}
+
+impl Stage for NoStage {
+    fn create(&mut self, _id: u32) -> io::Result<Box<dyn Write>> {
+        Err(NoStage::refused())
+    }
+
+    fn remove(&mut self, _id: u32) -> io::Result<()> {
+        Err(NoStage::refused())
+    }
+
+    fn free_bytes(&self) -> io::Result<u64> {
+        Err(NoStage::refused())
+    }
+}
+
 /// A staging folder in memory (the tests). Clones share the files, so a test keeps one to look.
 #[derive(Debug, Clone)]
 pub struct MemoryStage(Rc<RefCell<Memory>>);
@@ -105,6 +131,8 @@ pub struct Memory {
     pub free: u64,
     /// The create of this id fails (a test of `stage-failed`).
     pub fail_at: Option<u32>,
+    /// Every `create` asked, a removed file included (a scan asks none, ADR-048 A16 point 11).
+    pub creates: u32,
 }
 
 impl MemoryStage {
@@ -152,6 +180,7 @@ impl Write for MemoryFile {
 impl Stage for MemoryStage {
     fn create(&mut self, id: u32) -> io::Result<Box<dyn Write>> {
         let mut m = self.0.borrow_mut();
+        m.creates += 1;
         if m.fail_at == Some(id) {
             return Err(io::Error::other("the create fails"));
         }
