@@ -394,6 +394,76 @@
    "w": 1280,
    "h": 720,
    "title": "Import sheet: not enough space (Import dimmed) - Turkish - 720p"
+  },
+  "Door-i-needs.dc.html": {
+   "x": 8000,
+   "y": 16160,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: the \"Needs a system\" row on and focused (A16)"
+  },
+  "Door-i-many.dc.html": {
+   "x": 10000,
+   "y": 16160,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: six groups, list scrolled, \"Needs a system\" last and focused"
+  },
+  "Door-i-needs-only.dc.html": {
+   "x": 12000,
+   "y": 16160,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: \"Needs a system\" is the only group"
+  },
+  "Door-i-needs-only-space.dc.html": {
+   "x": 14000,
+   "y": 16160,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: only group, not enough space (Import dimmed)"
+  },
+  "Door-a-pick-needs.dc.html": {
+   "x": 8000,
+   "y": 17360,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: no games yet, but imported games need a system (proposed)"
+  },
+  "Door-i-needs-tr.dc.html": {
+   "x": 8000,
+   "y": 20320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: the \"Needs a system\" row on and focused - Turkish"
+  },
+  "Door-i-needs-only-tr.dc.html": {
+   "x": 10000,
+   "y": 20320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: \"Needs a system\" is the only group - Turkish"
+  },
+  "Door-i-needs-only-space-tr.dc.html": {
+   "x": 12000,
+   "y": 20320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Import sheet: only group, not enough space - Turkish"
+  },
+  "Door-a-pick-needs-tr.dc.html": {
+   "x": 14000,
+   "y": 20320,
+   "w": 1920,
+   "h": 1080,
+   "title": "Picker: no games yet, imported games need a system - Turkish"
+  },
+  "Door-i-needs-720.dc.html": {
+   "x": 2720,
+   "y": 22080,
+   "w": 1280,
+   "h": 720,
+   "title": "Import sheet: the \"Needs a system\" row on and focused - 720p"
   }
  },
  "order": [
@@ -451,7 +521,17 @@
   "Door-i-preview-tr.dc.html",
   "Door-i-space-tr.dc.html",
   "Door-i-preview-720.dc.html",
-  "Door-i-space-tr-720.dc.html"
+  "Door-i-space-tr-720.dc.html",
+  "Door-i-needs.dc.html",
+  "Door-i-many.dc.html",
+  "Door-i-needs-only.dc.html",
+  "Door-i-needs-only-space.dc.html",
+  "Door-a-pick-needs.dc.html",
+  "Door-i-needs-tr.dc.html",
+  "Door-i-needs-only-tr.dc.html",
+  "Door-i-needs-only-space-tr.dc.html",
+  "Door-a-pick-needs-tr.dc.html",
+  "Door-i-needs-720.dc.html"
  ],
  "notes": {
   "g0": {
@@ -544,6 +624,13 @@
    "text": "ROM door (RUY-1367). The shell side of the ROM door: the manage confirm card (ADR-048 A12.4), the AccessRequested card and picker (A11.3), the one import sheet (A12.6). Draws on the RuyaOS Dreamglass design system: no new token, typeface, icon or colour. 1080p boards are in u; 720p boards are the same screen at 2/3. No Session freeze (lead, 2026-12-13). Proposed addition: none beyond two literals of these dialogs (the 76 u app icon in a header, the match line of the hash card).",
    "w": 1100,
    "fill": "blue"
+  },
+  "s16": {
+   "x": 8000,
+   "y": 15940,
+   "w": 3800,
+   "fill": "blue",
+   "text": "ADR-048 A16 (RUY-1740): the scan reports a group with no system id: games that need a system (every cue, iso or chd disc set today). It is the last row, \"Needs a system\", on like the others, switched with A. Its note under Cancel is shown only while the row is on. The sheet is 908 u high at most: three rows fit with room, four fit, from five the list scrolls by whole rows with a peek."
   }
  },
  "designSystems": [
