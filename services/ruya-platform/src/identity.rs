@@ -105,6 +105,9 @@ pub struct InstanceKeys {
     /// `runtime-extensions`, raw (the extensions of the runtime the instance mounted and their
     /// commits, `ruya_flatpak::reserved::extensions_admissible`, ADR-048 A15 amendment (m).5).
     pub runtime_extensions: Option<String>,
+    /// `app-extensions`, raw (the extensions the app's own extension points mounted and their
+    /// commits, judged the same way, ADR-053).
+    pub app_extensions: Option<String>,
 }
 
 /// Why a caller is not taken for an app (the reply is always `not-an-app`; this is for the log
@@ -186,6 +189,7 @@ pub fn parse_flatpak_info(bytes: &[u8]) -> Option<FlatpakInfo> {
             build: raw("build"),
             sandbox: raw("sandbox"),
             runtime_extensions: raw("runtime-extensions"),
+            app_extensions: raw("app-extensions"),
         },
     })
 }
@@ -472,7 +476,8 @@ mod tests {
         let full = keys(
             "app-path=/a/files\nruntime-path=/r/files\noriginal-app-path=/o\n\
              original-runtime-path=/u\nextra-args=--device=input;--usb-list=;--usb-list=;\n\
-             devel=true\nbuild=false\nsandbox=true\nruntime-extensions=org.example.Ext=c0;o.e.F=local\n",
+             devel=true\nbuild=false\nsandbox=true\nruntime-extensions=org.example.Ext=c0;o.e.F=local\n\
+             app-extensions=org.ruyaos.Platform=c3\n",
         );
         assert_eq!(
             full,
@@ -486,6 +491,7 @@ mod tests {
                 build: Some("false".into()),
                 sandbox: Some("true".into()),
                 runtime_extensions: Some("org.example.Ext=c0;o.e.F=local".into()),
+                app_extensions: Some("org.ruyaos.Platform=c3".into()),
             }
         );
         // A key of another group is not the instance's.
@@ -504,9 +510,11 @@ mod tests {
     #[test]
     fn an_empty_value_is_present_and_values_are_raw() {
         let k = keys(
-            "original-app-path=\noriginal-runtime-path=\nextra-args=\ndevel=\nruntime-extensions=\n",
+            "original-app-path=\noriginal-runtime-path=\nextra-args=\ndevel=\nruntime-extensions=\n\
+             app-extensions=\n",
         );
         assert_eq!(k.runtime_extensions.as_deref(), Some(""));
+        assert_eq!(k.app_extensions.as_deref(), Some(""));
         assert_eq!(k.original_app_path.as_deref(), Some(""));
         assert_eq!(k.original_runtime_path.as_deref(), Some(""));
         assert_eq!(k.extra_args.as_deref(), Some(""));

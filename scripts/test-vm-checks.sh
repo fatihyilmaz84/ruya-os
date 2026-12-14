@@ -7076,6 +7076,10 @@ REMOTE_PLAT, REMOTE_SESS = "ruya-platform-test", "ruyaos-session-test"
 SHADOW = "runtime/org.fedoraproject.KDE6Platform/x86_64/f44"
 # (l).6, RUY-1668: the image's own GL driver ref, shadowed in /var by the check; its commits in each installation.
 EXT, EXT_ID, EXT_IMG, EXT_VAR = "runtime/org.fedoraproject.Platform.GL.default/x86_64/f44", "org.fedoraproject.Platform.GL.default", "c7img", "c8var"
+# ADR-053, RUY-1686: the extension the app's own point mounts at /app/ruyaos, shadowed the same way (state flag "pext").
+PEXT, PEXT_ID, PEXT_IMG, PEXT_VAR = "runtime/org.ruyaos.Platform/x86_64/0", "org.ruyaos.Platform", "c3img", "c4var"
+# Each shadowed extension: its ref, id, state flag (also the prefix of its FAKE_BUGs) and commits.
+EXTS = [(EXT, EXT_ID, "ext", EXT_IMG, EXT_VAR), (PEXT, PEXT_ID, "pext", PEXT_IMG, PEXT_VAR)]
 # vm-session-check.sh's runtime and the app `display` leaves on it (state flag "wclient", RUY-1722).
 RT, WCLIENT = "@FIXTURE_NS@.TestRuntime", "@FIXTURE_NS@.TestWaylandClient"
 line = " ".join(args)
@@ -7152,21 +7156,23 @@ if tool == "flatpak":
         if "leftover" not in bugs:
             set_flag("dup", False)
         set_flag("shadow", False) if SHADOW in args else None
-        set_flag("ext", False) if EXT in args else None
+        for ref, _, f, _, _ in EXTS:
+            set_flag(f, False) if ref in args else None
         sys.exit(0)
-    if verb == "info" and "-c" in args and EXT in args:
-        if image:
-            print(EXT_IMG)
-        elif flag("ext"):
-            print(EXT_VAR)
-        else:
-            sys.exit(1)
-        sys.exit(0)
-    if verb == "info" and "--show-origin" in args and EXT_ID in args:
-        if flag("ext"):
-            print(REMOTE_PLAT)
+    for ref, ext_id, f, img, var in EXTS:
+        if verb == "info" and "-c" in args and ref in args:
+            if image:
+                print(img)
+            elif flag(f):
+                print(var)
+            else:
+                sys.exit(1)
             sys.exit(0)
-        sys.exit(1)
+        if verb == "info" and "--show-origin" in args and ext_id in args:
+            if flag(f):
+                print(REMOTE_PLAT)
+                sys.exit(0)
+            sys.exit(1)
     if verb == "info":
         if image:
             sys.exit(1 if "no_app" in bugs or "no_image" in bugs else 0)
@@ -7179,12 +7185,13 @@ if tool == "flatpak":
             sys.exit(0 if flag("wclient") else 1)
         sys.exit(0 if flag("dup") and args[-1] == APP else 1)
     if verb == "install":
-        if EXT in args:
-            if "ext_fail" in bugs:
-                print("error: no such remote")
-                sys.exit(1)
-            set_flag("ext", True)
-            sys.exit(0)
+        for ref, _, f, _, _ in EXTS:
+            if ref in args:
+                if f + "_fail" in bugs:
+                    print("error: no such remote")
+                    sys.exit(1)
+                set_flag(f, True)
+                sys.exit(0)
         if SHADOW in args:
             if "shadow_fail" in bugs:
                 print("error: no such remote")
@@ -7206,19 +7213,22 @@ if tool == "flatpak":
             sys.exit(1)
     sys.exit(0)  # remote-add, remote-delete, build-export, build-finish, override
 if tool == "systemd-run" and "ruyaos-shadow-marker" in line:
-    # (l).6: the image's app started as the profile user, printing its whole record and whether the /var copy's marker
-    # is mounted: the /var copy wins when the conf puts ruyaos below the default installation (FAKE_BUG ext_wins: always,
-    # ext_never: never). Its extra-args has --device=input only when the run was given it.
-    if "ext_dead" in bugs:
+    # (l).6 and ADR-053: the image's app started as the profile user, printing its whole record and whether the /var
+    # copy's marker is mounted where the probe looks (the GL driver's folder, or /app/ruyaos for the Platform extension):
+    # a /var copy wins when the conf puts ruyaos below the default installation (FAKE_BUG <flag>_wins: always,
+    # <flag>_never: never; <flag>_dead: the run dies). Its extra-args has --device=input only when the run was given it.
+    probed = "pext" if "/app/ruyaos/ruyaos-shadow-marker" in line else "ext"
+    if probed + "_dead" in bugs:
         print("error: bwrap: no extension")
         sys.exit(1)
     prio = [l for l in open(ii + "/ruyaos.conf").read().splitlines() if l.startswith("Priority=")]
-    var = flag("ext") and "ext_never" not in bugs and ("ext_wins" in bugs or prio == ["Priority=-1"])
+    var = {f: flag(f) and f + "_never" not in bugs and (f + "_wins" in bugs or prio == ["Priority=-1"]) for _, _, f, _, _ in EXTS}
     ctx = "--device=input;" if "--device=input" in args else ""
     for l in ["[Application]", "name=" + APP, "", "[Instance]", "instance-id=4", "extra-args=%s--usb-list=;--usb-list=;" % ctx,
-              "runtime-extensions=%s=%s;org.ruyaos.Platform=c3" % (EXT_ID, EXT_VAR if var else EXT_IMG)]:
+              "runtime-extensions=%s=%s" % (EXT_ID, EXT_VAR if var["ext"] else EXT_IMG),
+              "app-extensions=%s=%s" % (PEXT_ID, PEXT_VAR if var["pext"] else PEXT_IMG)]:
         print("info-file " + l)
-    print("marker present" if var else "marker absent")
+    print("marker present" if var[probed] else "marker absent")
     print("probe end")
     sys.exit(0)
 if tool == "systemd-run":
@@ -7259,7 +7269,7 @@ if tool == "busctl":
             runtime = "/var/lib/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c9/files"
         sockets = "wayland;" + ("session-bus;" if "ctx_socket" in bugs else "")
         fs = ("host;" if "ctx_host" in bugs else "") + "/run/ruya-ui:ro;"
-        text = "[Application]\nname=%s\nruntime=runtime/org.fedoraproject.KDE6Platform/x86_64/f44\n\n[Instance]\ninstance-id=%s\napp-path=%s\nruntime-path=%s\nextra-args=--device=input;--usb-list=;--usb-list=;\nruntime-extensions=%s=%s\n\n[Context]\nsockets=%s\nfilesystems=%s\n" % (APP, inst, app_path, runtime, EXT_ID, EXT_IMG, sockets, fs)
+        text = "[Application]\nname=%s\nruntime=runtime/org.fedoraproject.KDE6Platform/x86_64/f44\n\n[Instance]\ninstance-id=%s\napp-path=%s\nruntime-path=%s\nextra-args=--device=input;--usb-list=;--usb-list=;\nruntime-extensions=%s=%s\napp-extensions=%s=%s\n\n[Context]\nsockets=%s\nfilesystems=%s\n" % (APP, inst, app_path, runtime, EXT_ID, EXT_IMG, PEXT_ID, PEXT_IMG, sockets, fs)
         if "ctx_talk" in bugs:
             text += "\n[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n"
         # late: the instance's folder comes after Launch answered; late_root: the child's root shows the app's files
@@ -7317,8 +7327,9 @@ if tool == "id":
 if tool == "ruya-platform":
     # --check-instance: the door's report on the record on stdin (the rule itself is Rust's, tested by cargo test);
     # keys_refused answers as the rule does for a record it refuses. Beside it the fake answers as the rule does for
-    # the two records the (m).5 case makes: no --device=input refuses extra-args, the /var commit of the image's
-    # extension refuses runtime-extensions (ext_admits: it does not).
+    # the records the (m).5 and ADR-053 cases make: no --device=input refuses extra-args, the /var commit of the image's
+    # GL driver refuses runtime-extensions (ext_admits: it does not), an absent app-extensions (the app declares a
+    # point) or the /var commit of the Platform extension refuses app-extensions (pext_admits: the /var commit does not).
     if args != ["--check-instance"]:
         sys.exit(2)
     sect, keys = "", {}
@@ -7328,7 +7339,8 @@ if tool == "ruya-platform":
         elif sect == "[Instance]" and "=" in l:
             k, v = l.split("=", 1)
             keys[k] = v
-    for k in ["app-path", "runtime-path", "original-app-path", "original-runtime-path", "extra-args", "devel", "build", "sandbox", "runtime-extensions"]:
+    for k in ["app-path", "runtime-path", "original-app-path", "original-runtime-path", "extra-args", "devel", "build", "sandbox",
+              "runtime-extensions", "app-extensions"]:
         print("%s=%s" % (k, keys.get(k, "(none)")))
     ext = keys.get("runtime-extensions", "").split(";")
     if "keys_refused" in bugs or not keys.get("extra-args", "").startswith("--device=input;"):
@@ -7336,6 +7348,9 @@ if tool == "ruya-platform":
         sys.exit(1)
     if "%s=%s" % (EXT_ID, EXT_VAR) in ext and "ext_admits" not in bugs:
         print("keys: refused (runtime-extensions)")
+        sys.exit(1)
+    if "app-extensions" not in keys or ("%s=%s" % (PEXT_ID, PEXT_VAR) in keys["app-extensions"].split(";") and "pext_admits" not in bugs):
+        print("keys: refused (app-extensions)")
         sys.exit(1)
     print("keys: admitted")
     sys.exit(0)
@@ -7509,18 +7524,27 @@ for want in "PASS: $ii/ruyaos.conf is exactly the installation ruyaos at $ii_roo
     "PASS: every line is 'name <id>', 'prefix <id>.' or 'flathub <id>.'" "PASS: every ref of the installation has its name line" \
     "PASS: the shared GL point comes from flathub only (flathub org.freedesktop.Platform.GL.)" "PASS: the owned GL point is reserved with its prefix" \
     "PASS: a fake runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 with a marker is installed in /var (commit c8var; the image's is c7img)" \
-    "info: Priority=10: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c7img;org.ruyaos.Platform=c3" \
-    "info: Priority=10: check-instance: keys: admitted" \
+    "info: org.fedoraproject.Platform.GL.default, Priority=10: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c7img" \
+    "info: org.fedoraproject.Platform.GL.default, Priority=10: check-instance: keys: admitted" \
     "PASS: with Priority=10 the image's app mounts the image's org.fedoraproject.Platform.GL.default (c7img) and not the /var copy, and the door's rule admits its record" \
-    "info: control, Priority=-1: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c8var;org.ruyaos.Platform=c3" \
-    "info: control, Priority=-1: check-instance: keys: refused (runtime-extensions)" \
+    "info: org.fedoraproject.Platform.GL.default, control, Priority=-1: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c8var" \
+    "info: org.fedoraproject.Platform.GL.default, control, Priority=-1: check-instance: keys: refused (runtime-extensions)" \
     "PASS: control: with ruyaos below the default installation the /var copy is mounted (the case sees a shadow) and the door's rule refuses the record on runtime-extensions (A15 (m).5)" \
+    "--- ADR-053: the extension of the apps' own point, org.ruyaos.Platform, in /var (RUY-1686)" \
+    "PASS: a fake runtime/org.ruyaos.Platform/x86_64/0 with a marker is installed in /var (commit c4var; the image's is c3img)" \
+    "info: org.ruyaos.Platform, Priority=10: [Instance] app-extensions=org.ruyaos.Platform=c3img" \
+    "info: org.ruyaos.Platform, Priority=10: check-instance: keys: admitted" \
+    "PASS: with Priority=10 the image's app mounts the image's org.ruyaos.Platform (c3img) and not the /var copy, and the door's rule admits its record" \
+    "info: org.ruyaos.Platform, control, Priority=-1: [Instance] app-extensions=org.ruyaos.Platform=c4var" \
+    "info: org.ruyaos.Platform, control, Priority=-1: check-instance: keys: refused (app-extensions)" \
+    "PASS: control: with ruyaos below the default installation the /var copy is mounted (the case sees a shadow) and the door's rule refuses the record on app-extensions (ADR-053)" \
     "info: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c7img" "info: check-instance: runtime-extensions=org.fedoraproject.Platform.GL.default=c7img" \
+    "info: [Instance] app-extensions=org.ruyaos.Platform=c3img" "info: check-instance: app-extensions=org.ruyaos.Platform=c3img" \
     "PASS: $ii/ruyaos.conf is restored (Priority=10)" \
     "PASS: no AVC denial since the check began" "ALL CHECKS PASSED"; do
     expect_contains "platform imageinst: $want" "$out" "$want"
 done
-[ ! -e "$ii/state/ext" ] && pass "platform imageinst: the /var extension is removed at the end" || fail "platform imageinst: the /var extension is still installed"
+[ ! -e "$ii/state/ext" ] && [ ! -e "$ii/state/pext" ] && pass "platform imageinst: the /var extensions are removed at the end" || fail "platform imageinst: a /var extension is still installed"
 [ "$(grep -v '^Path=' "$ii/ruyaos.conf")" = "$(grep -v '^Path=' "$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf")" ] && [ ! -e "$ii/ruyaos.conf.ruya-check-saved" ] \
     && pass "platform imageinst: the conf is as before, no saved copy left" || fail "platform imageinst: the conf changed or its saved copy is left"
 expect_lacks "platform imageinst: no FAIL when all is well" "$out" "FAIL"
@@ -7541,7 +7565,12 @@ for case in "remote:FAIL: flatpak remotes --installation=ruyaos: 'ruyaos-remote'
     "ext_wins:FAIL: with Priority=10 the image's app mounts 'c8var present refused (runtime-extensions)' (commit, marker and the door's rule), want 'c7img absent admitted'" \
     "ext_never:FAIL: control: with Priority=-1 the image's app mounts 'c7img absent admitted', want 'c8var present refused (runtime-extensions)'" \
     "ext_admits:FAIL: control: with Priority=-1 the image's app mounts 'c8var present admitted', want 'c8var present refused (runtime-extensions)'" \
-    "ext_dead:FAIL: the image's app did not run with runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 in /var"; do
+    "ext_dead:FAIL: the image's app did not run with runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 in /var" \
+    "pext_fail:FAIL: cannot install a fake runtime/org.ruyaos.Platform/x86_64/0 into /var" \
+    "pext_wins:FAIL: with Priority=10 the image's app mounts 'c4var present refused (app-extensions)' (commit, marker and the door's rule), want 'c3img absent admitted' for org.ruyaos.Platform" \
+    "pext_never:FAIL: control: with Priority=-1 the image's app mounts 'c3img absent admitted', want 'c4var present refused (app-extensions)'" \
+    "pext_admits:FAIL: control: with Priority=-1 the image's app mounts 'c4var present admitted', want 'c4var present refused (app-extensions)'" \
+    "pext_dead:FAIL: the image's app did not run with runtime/org.ruyaos.Platform/x86_64/0 in /var"; do
     out="$(FAKE_BUG="${case%%:*}" imginst)"
     expect_contains "platform imageinst: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform imageinst: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
