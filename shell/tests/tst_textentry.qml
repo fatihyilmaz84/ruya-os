@@ -323,6 +323,21 @@ Item {
             verify(entry.canFinish)
         }
 
+        // The Done key's dimmed look belongs to the key (a delegate), not to the entry: the frame resolves the hint bar
+        // from the focused item, the entry, which is never dimmed (ADR-054, ControlState.resolveHints). So a focused,
+        // dimmed Done keeps the entry's hints whole: A is the entry's own verb (the focused key is typed), and Start's Done
+        // names itself. A on the dimmed Done is the back cue and finishes nothing (test_done_disabled_when_empty).
+        function test_a_focused_dimmed_done_key_keeps_the_entrys_hints() {
+            openEntry("Name", "")
+            goTo("done")
+            compare(entry.focusedKey.kind, "done")
+            verify(!entry.canFinish, "the Done key is dimmed on an empty field")
+            const resolved = ControlState.resolveHints(entry, entry.entryHints)
+            compare(resolved.map(h => (h.action ?? h.actions.join("_")) + " " + h.text).join("|"), "accept Type|back Cancel|done Done",
+                    "no dimmed control is on the focus chain: the resolver leaves the entry's hints whole")
+            compare(resolved, entry.entryHints)
+        }
+
         // An entry opened with allowEmpty finishes on an empty field (RUY-1634: a search whose empty answer is "everything"); the
         // option does not stay set for the next opening.
         function test_allow_empty_finishes_an_empty_field() {
