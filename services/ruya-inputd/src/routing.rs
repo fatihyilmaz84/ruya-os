@@ -69,7 +69,7 @@ use crate::pad::{
 };
 use crate::seats::{Joined, Player, Seats, SEATS};
 use crate::udev::UdevEvent;
-use ruya_flatpak::valid_session_app_id;
+use ruya_flatpak::{installation_for, valid_session_app_id, Installation};
 use ruya_ids::{user_of, valid_profile_id};
 
 pub type PadKey = u64;
@@ -338,6 +338,16 @@ struct Owner {
     instance: String,
     profile: String,
     uid: u32,
+    /// The app is a first-party UI app (`is_kit_app`, RUY-1789): its virtual pads run `default`,
+    /// never a profile's remap. Made with the owner, so a set-aside owner (RUY-840) keeps its own.
+    kit_ui: bool,
+}
+
+/// An app of the image's own installation (every `org.ruyaos.*` id, ADR-048 A15.6): a kit UI app,
+/// whose navigation a controller profile must never remap (06 §5, RUY-1789). The one rule that
+/// decides it is `ruya_flatpak::installation_for`; `org.ruyaos` and `org.ruyaosx.*` are not.
+fn is_kit_app(app_id: &str) -> bool {
+    installation_for(app_id) == Installation::Image
 }
 
 #[derive(Debug)]
@@ -1065,9 +1075,7 @@ impl<B: Backend> Router<B> {
         let pad_id = pad.info.id.clone();
         let family = pad.info.family.clone();
         let mirror_dpad = lacks_stick(&pad.info);
-        // The seated player's own controller profiles (RUY-643); a guest has none: the defaults.
-        let engine = self.book.engine_for(&player, &family, &pad_id);
-        self.drain_book();
+        let engine = self.engine_for_seat(&player, &family, &pad_id);
         match self.backend.create_virtual(key, &spec) {
             Ok(created) => {
                 let mut v = Virtual {
@@ -1436,8 +1444,7 @@ impl<B: Backend> Router<B> {
         if let Some(owner) = self.owner.clone() {
             // The seat's player, else the route owner (RUY-643); the seat's player owns it now.
             let who = self.seat_number(key).map_or(owner.profile, |(_, p)| p);
-            v.engine = self.book.engine_for(&who, &family, &pad_id);
-            self.drain_book();
+            v.engine = self.engine_for_seat(&who, &family, &pad_id);
             v.player = who;
         }
         v.mask_held(&held);
@@ -1923,6 +1930,7 @@ impl<B: Backend> Router<B> {
                 instance: String::new(),
                 profile: profile.to_owned(),
                 uid,
+                kit_ui: is_kit_app(app_id),
             });
             self.prepared = Some(Prepared {
                 app_id: app_id.to_owned(),
@@ -2144,6 +2152,7 @@ impl<B: Backend> Router<B> {
                     instance: instance.to_owned(),
                     profile: profile.to_owned(),
                     uid,
+                    kit_ui: is_kit_app(app_id),
                 });
                 // Every seated pad's virtual pad is made at once, below (RUY-681), the profile's
                 // active controller (the pad that signed it in) first, so it is `pad1` and SDL
@@ -2413,6 +2422,19 @@ impl<B: Backend> Router<B> {
         }
     }
 
+    /// The engine of a virtual pad seated with `player`: the player's own controller profiles
+    /// (RUY-643; a guest has none, so the defaults), except in a first-party UI app, whose pads run
+    /// `default` for every seat (RUY-1789): its navigation is never remapped, as the shell's is not
+    /// (06 §5). The one place a virtual pad's engine is chosen.
+    fn engine_for_seat(&mut self, player: &str, family: &str, pad_id: &str) -> Engine {
+        if self.owner.as_ref().is_some_and(|o| o.kit_ui) {
+            return Engine::default();
+        }
+        let engine = self.book.engine_for(player, family, pad_id);
+        self.drain_book();
+        engine
+    }
+
     /// The pad's recorded owner, "" when none or when it is no longer a (non-guest) profile account.
     fn owner_of(&self, pad: &str) -> String {
         self.owners
@@ -2488,7 +2510,7 @@ impl<B: Backend> Router<B> {
                 continue;
             }
             let (family, id) = (pad.info.family.clone(), pad.info.id.clone());
-            let engine = self.book.engine_for(profile, &family, &id);
+            let engine = self.engine_for_seat(profile, &family, &id);
             let Some(pad) = self.pads.get_mut(&key) else {
                 continue;
             };
@@ -2648,7 +2670,7 @@ impl<B: Backend> Router<B> {
 
     /// `Input1.GetEffectiveProfile`: what applies to a connected pad (`device_id`, or "" for a
     /// pad that no `match` names) in `app_id` ("" or an app id; game and platform profiles are
-    /// RUY-43, so today it does not change the answer).
+    /// RUY-43, so today it changes the answer only for a first-party app: `default`, RUY-1789).
     pub fn effective_profile(
         &mut self,
         profile: &str,
@@ -2669,7 +2691,13 @@ impl<B: Backend> Router<B> {
                 None => return (Status::UnknownDevice, String::new(), Vec::new()),
             }
         };
-        let out = self.book.effective(profile, &family, device_id);
+        // A first-party app's pads run `default` whatever is assigned (RUY-1789): the Controllers
+        // pages answer what the engine does, as `engine_for_seat` decides.
+        let out = if is_kit_app(app_id) {
+            self.book.effective_default(profile)
+        } else {
+            self.book.effective(profile, &family, device_id)
+        };
         self.drain_book();
         match out {
             Ok((json, chain)) => (Status::Ok, json, chain),
@@ -6243,6 +6271,170 @@ mod tests {
             writes(&r.backend_mut().take()),
             vec![(2, vec![(code::EV_KEY, code::BTN_SOUTH, 1)])]
         );
+    }
+
+    // RUY-1789: a first-party (image installation) app's virtual pads run `default`, whatever the
+    // profile assigned: its navigation is never remapped, as the shell's is not.
+
+    const KIT: &str = "org.ruyaos.RomManager";
+    const NO_SOUTH: &str = r#"{"schema_version":1,"id":"nosouth","name":"No south",
+        "scope":{"type":"global"},"mappings":[{"from":"south","to":{"type":"none"}}]}"#;
+
+    /// Saves `json` (when given) and puts the profile `id` in the all-controllers slot of p1.
+    fn assign_all(r: &mut Router<Fake>, json: &str, id: &str) {
+        if !json.is_empty() {
+            assert_eq!(r.save_profile("p1", json).0, Status::Ok);
+        }
+        assert_eq!(r.assign_profile("p1", "global", "", id), Status::Ok);
+    }
+
+    /// What the pad sends for a press and a release of South: (button code, value), in order.
+    fn south_tap_events(r: &mut Router<Fake>, key: PadKey) -> Vec<(u16, i32)> {
+        r.backend_mut().take();
+        let mut out = Vec::new();
+        for input in [press(PadButton::South), release(PadButton::South)] {
+            r.input(key, &[input]);
+            for (_, events) in writes(&r.backend_mut().take()) {
+                out.extend(events.into_iter().map(|(_, c, v)| (c, v)));
+            }
+        }
+        out
+    }
+
+    /// A router where `p1` has `id` in the all-controllers slot and `app_id` in front.
+    fn assigned_app(json: &str, id: &str, app_id: &str) -> (Router<Fake>, PadKey) {
+        let mut r = router();
+        let a = r.add_pad(pad("a"), t0());
+        sign_in(&mut r, a, "p1");
+        assign_all(&mut r, json, id);
+        app(&mut r, "i1", app_id, "p1");
+        settle(&mut r);
+        (r, a)
+    }
+
+    #[test]
+    fn a_kit_app_runs_the_default_mapping_whatever_profile_is_assigned() {
+        for (json, id, stk) in [
+            // The built-in Nintendo layout swaps south and east.
+            (
+                "",
+                "nintendo",
+                vec![(code::BTN_EAST, 1), (code::BTN_EAST, 0)],
+            ),
+            // A global profile that takes south away.
+            (NO_SOUTH, "nosouth", Vec::new()),
+        ] {
+            let (mut r, a) = assigned_app(json, id, KIT);
+            assert_eq!(
+                south_tap_events(&mut r, a),
+                vec![(code::BTN_SOUTH, 1), (code::BTN_SOUTH, 0)],
+                "{id}: the kit app's pad is not remapped"
+            );
+            // The control: the same press in a game follows the profile.
+            let (mut r, a) = assigned_app(json, id, STK);
+            assert_eq!(south_tap_events(&mut r, a), stk, "{id}: a game's pad is");
+        }
+    }
+
+    #[test]
+    fn changing_profiles_in_front_of_a_kit_app_writes_nothing_to_its_pad() {
+        let mut r = router();
+        let a = r.add_pad(pad("a"), t0());
+        sign_in(&mut r, a, "p1");
+        app(&mut r, "i1", KIT, "p1");
+        r.input(a, &[press(PadButton::South)]);
+        r.backend_mut().take();
+        // South is held: the live rebuild would swap it to East in a game (the test above).
+        assert_eq!(r.save_profile("p1", SWAP).0, Status::Ok);
+        assert_eq!(r.assign_profile("p1", "global", "", "swap"), Status::Ok);
+        assert!(
+            writes(&r.backend_mut().take()).is_empty(),
+            "the kit app's pad changed with the assignment"
+        );
+        r.input(a, &[release(PadButton::South)]);
+        assert_eq!(
+            writes(&r.backend_mut().take()),
+            vec![(1, vec![(code::EV_KEY, code::BTN_SOUTH, 0)])],
+            "South is let go as it went down"
+        );
+        // The shell still hears of both changes.
+        assert_eq!(profiles_changed(&mut r), ["p1", "p1"]);
+        // A new kit app (new pads) is made default too.
+        app(&mut r, "i2", KIT, "p1");
+        assert_eq!(south_tap_events(&mut r, a)[0], (code::BTN_SOUTH, 1));
+    }
+
+    #[test]
+    fn pads_prepared_for_a_kit_app_run_default_when_its_route_takes_them() {
+        for (app_id, first) in [(KIT, code::BTN_SOUTH), (STK, code::BTN_EAST)] {
+            let mut r = router();
+            let a = r.add_pad(pad("a"), t0());
+            sign_in(&mut r, a, "p1");
+            assign_all(&mut r, "", "nintendo");
+            assert_eq!(r.prepare_pads(app_id, "p1", t0()), Status::Ok);
+            r.udev_event(&udev_node("add", "input101", "/dev/input/event21"));
+            assert_eq!(prepared(&mut r), done(app_id, Status::Ok));
+            let made = created(&r.backend_mut().take());
+            app(&mut r, "i1", app_id, "p1");
+            assert!(
+                created(&r.backend_mut().take()).is_empty() && made.len() == 1,
+                "the route took the prepared pad: {made:?}"
+            );
+            assert_eq!(south_tap_events(&mut r, a)[0], (first, 1), "{app_id}");
+        }
+    }
+
+    #[test]
+    fn a_pad_moved_or_bound_in_a_kit_app_keeps_the_default_mapping() {
+        for (app_id, first) in [(KIT, code::BTN_SOUTH), (STK, code::BTN_EAST)] {
+            let mut r = router();
+            let a = r.add_pad(pad("a"), t0());
+            let b = r.add_pad(pad("b"), t0());
+            sign_in(&mut r, a, "p1");
+            assign_all(&mut r, "", "nintendo");
+            app(&mut r, "i1", app_id, "p1");
+            settle(&mut r);
+            // Player 1 moves to pad b: the same virtual pad is bound to it (RUY-627).
+            assert_eq!(r.join_player("b", "p1", t0()), (Status::Ok, 1));
+            assert_eq!(virtual_id(&r, b), Some(1), "bound, not made again");
+            assert_eq!(south_tap_events(&mut r, b)[0], (first, 1), "{app_id}");
+        }
+    }
+
+    #[test]
+    fn the_effective_profile_of_a_kit_app_is_the_default_one() {
+        let mut r = router();
+        r.add_pad(pad("a"), t0());
+        let default = r.effective_profile("p1", "a", "");
+        assert_eq!(
+            (default.0, default.2.as_slice()),
+            (Status::Ok, ["default".to_owned()].as_slice())
+        );
+        assign_all(&mut r, "", "nintendo");
+        let nintendo = r.effective_profile("p1", "a", "");
+        assert_eq!(nintendo.2, ["nintendo", "default"]);
+        assert_eq!(r.effective_profile("p1", "a", STK), nintendo, "a game's");
+        assert_eq!(
+            r.effective_profile("p1", "a", KIT),
+            default,
+            "the kit app's"
+        );
+        assert_eq!(r.effective_profile("p1", "", KIT), default, "any pad");
+        assert_eq!(r.effective_profile("p1", "b", KIT).0, Status::UnknownDevice);
+        assert_eq!(
+            r.effective_profile("p9", "a", KIT).0,
+            Status::UnknownProfile
+        );
+    }
+
+    #[test]
+    fn a_kit_app_is_an_app_id_in_the_images_namespace() {
+        assert!(is_kit_app("org.ruyaos.RomManager"));
+        assert!(is_kit_app("org.ruyaos.X"));
+        assert!(!is_kit_app("org.ruyaos"), "no dot: not the namespace");
+        assert!(!is_kit_app("org.ruyaosx.Y"));
+        assert!(!is_kit_app(STK));
+        assert!(!is_kit_app(""));
     }
 
     // RUY-468: a console profile that goes takes its controller profiles with it; a pad still

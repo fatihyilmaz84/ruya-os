@@ -1051,11 +1051,23 @@ impl Book {
     ) -> Result<(String, Vec<String>), Status> {
         self.load(console)?;
         let id = self.applying(console, family, device);
+        self.effective_of(console, &id)
+    }
+
+    /// `GetEffectiveProfile` for a first-party app, whose pads ignore the assignments (RUY-1789):
+    /// the built-in `default`, as the router runs it for that app.
+    pub fn effective_default(&mut self, console: &str) -> Result<(String, Vec<String>), Status> {
+        self.load(console)?;
+        self.effective_of(console, DEFAULT_ID)
+    }
+
+    /// The merged document and chain of the profile `id` (loaded).
+    fn effective_of(&self, console: &str, id: &str) -> Result<(String, Vec<String>), Status> {
         let shelf = self.shelf(console);
-        let chain = walk(&id, &shelf.profiles, &self.builtins).map_err(|_| Status::Failed)?;
+        let chain = walk(id, &shelf.profiles, &self.builtins).map_err(|_| Status::Failed)?;
         let ids = chain.iter().map(|p| p.id.clone()).collect();
         let top = chain[0].clone();
-        let flat = self.resolved(console, &id).flatten(&top);
+        let flat = self.resolved(console, id).flatten(&top);
         Ok((flat.to_json(), ids))
     }
 

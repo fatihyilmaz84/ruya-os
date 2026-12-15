@@ -203,7 +203,10 @@
                      (an overlay that names no app; the shell no longer sends it) destroys them
            app_id    the Flatpak id of that app (the service picks the game or platform profile by
                      it, RUY-43), "" exactly when instance is ""; only its form is checked (the
-                     rule of Session1: three dot-separated parts or more), it is not looked up
+                     rule of Session1: three dot-separated parts or more), it is not looked up.
+                     An id of the image's own installation (every "org.ruyaos.*" id: a first-party
+                     UI app such as the ROM Manager) also makes the virtual pads of every seat run
+                     the built-in default mapping, never a profile's remap (RUY-1789)
            profile   the active console profile id ("p1"), "" only for "shell" before a sign-in
                      and always for "locked"
          Status: "ok", "invalid" (unknown route, a malformed or missing instance or app_id, a
@@ -257,7 +260,8 @@
          pads for <app id> were not used in 60 s"). Making them ends the pads of the game the
          service had (one owner at a time: a game held behind Home loses its pads, as it would
          when the new game comes to the front).
-           app_id   the Flatpak id about to start (the form rule of SetRoute)
+           app_id   the Flatpak id about to start (the form rule of SetRoute, which also decides
+                    that a first-party "org.ruyaos.*" app's pads run the default mapping)
            profile  the active console profile, the route's (the Trust rule of SetRoute)
          Status, checked in this order: "invalid" (a malformed app_id), "unknown-profile" (not a
          profile account), "not-allowed" (the route is "locked" or "app", or profile is not the
@@ -530,7 +534,9 @@
          most specific profile's id, name, scope and match, no inherits, every mapping of the
          chain, and both sticks' settings complete (the defaults filled in). device_id "" is a pad
          that no match names; a device_id that is not connected is "unknown-device". app_id is ""
-         or an app id ("invalid" otherwise); until T-370 / RUY-43 it does not change the answer. -->
+         or an app id ("invalid" otherwise); until T-370 / RUY-43 it changes the answer only for a
+         first-party app ("org.ruyaos.*", RUY-1789), whose pads run the default mapping: the
+         answer is then the built-in default and its chain, whatever is assigned. -->
     <method name="GetEffectiveProfile">
       <arg name="profile" type="s" direction="in"/>
       <arg name="device_id" type="s" direction="in"/>
