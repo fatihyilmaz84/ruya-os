@@ -10,8 +10,11 @@ import RuyaPlatform
 //   header      badges (the system, the region when known, Identified or Not identified, Unavailable for an incomplete set),
 //               the line ("2.0 MB", a set "2 discs · 1.3 GB"), the buttons Play, Fix match…, Delete…, then the status lines
 //               and the art (the tint of the entry's id and the title's first letter)
-//   Play        dimmed, keeps the focus, and says why in its status line until the door serves Play (RUY-1416); a set with
-//               a member missing says which, as a warning ("Can't play: <name> is missing.", the name capped at 30)
+//   Play        asks the shell to start the game (RomsManage.play, RUY-1416: no card; the shell starts it with its Play with
+//               app, or opens its picker first when none is chosen). The outcome is ManageResponse for that request only
+//               (RomRequest): "ok" says nothing (the shell has taken over), a refusal is a caption under the buttons; a second
+//               Accept while the request is open does nothing. Dimmed (focusable) until the game is read, and for a set with a
+//               member missing, which says which as a warning ("Can't play: <name> is missing.", the name capped at 30)
 //   Fix match…  opens the Fix match sheet (RomFixSheet, RUY-1614: candidates, the title entry, the system picker; one FixMatch
 //               key per choice; the page reads the game again when EntriesChanged names it). Dimmed with Delete… for a profile
 //               that is no admin (`settings.notAdmin`: the door serves no role, the app learns it from a refusal: SetSetting's,
@@ -28,7 +31,7 @@ import RuyaPlatform
 //   Files       a set's member files (never a path), two columns, at most 6 and "And n more"; with more than 6 the block is one
 //               focus stop and Accept opens the Text sheet with every name, one per line, Back closes it back to the stop
 //
-// A refused call (Delete: busy, not-allowed, not-found, failed, unavailable, rate-limited) is a caption under the buttons (the
+// A refused call (Play, Delete: busy, not-allowed, not-found, failed, unavailable, rate-limited) is a caption under the buttons (the
 // sheet's own refused calls are a caption in the sheet, the same words),
 // never a toast; it clears with the next try and when EntriesChanged comes. A read refused after the game was shown (its
 // first answer) keeps the record and is a caption too; only a first answer that is refused is the failed state, and Try again
@@ -45,9 +48,10 @@ RomPage {
     required property RomSettings settings
 
     property string entryId
-    // The record's reader and the Delete request (the page's tests read them).
+    // The record's reader, the Delete and the Play requests (the page's tests read them).
     readonly property RomEntry entry: reader
     readonly property RomRequest deleting: removal
+    readonly property RomRequest playing: starting
     // The status word of a refused Delete, "": the caption under the buttons.
     readonly property string refusal: removal.problem
 
@@ -166,7 +170,16 @@ RomPage {
         "not-found": qsTr("This game is gone from the library."),
         "not-allowed": qsTr("Only an admin can fix a match or delete a game.")
     })
-    readonly property string refusalText: refusal !== "" ? refusalCaption(refusal, refusalWords) : refusalCaption(reader.loaded && reader.problem !== "" ? reader.status : "", {})
+    // A refused Play has its own words: its "not-found" is the console's Games not holding the game (yet), its
+    // "not-allowed" a profile that may not play from here; "failed" is the shell not starting a game now.
+    readonly property var playWords: ({
+        "not-found": qsTr("Games doesn't list this game yet. Try again in a moment."),
+        "not-allowed": qsTr("This profile can't start games from here."),
+        "failed": qsTr("The console can't start this game now. Try again.")
+    })
+    readonly property string refusalText: starting.problem !== "" ? refusalCaption(starting.problem, playWords)
+        : refusal !== "" ? refusalCaption(refusal, refusalWords)
+        : refusalCaption(reader.loaded && reader.problem !== "" ? reader.status : "", {})
 
     // ---- the actions ----
 
@@ -175,12 +188,24 @@ RomPage {
             refuse()
             return
         }
+        starting.problem = ""                   // a caption is of the last try
         removal.begin(RomsManage.deleteEntries([entryId]))
     }
 
-    // A button that is not dimmed was accepted. Play is dimmed until the door serves it (RUY-1416).
+    function askPlay() {
+        if (starting.open) {
+            refuse()
+            return
+        }
+        removal.problem = ""
+        starting.begin(RomsManage.play(entryId))
+    }
+
+    // A button that is not dimmed was accepted.
     function act(key) {
-        if (key === "fix")
+        if (key === "play")
+            askPlay()
+        else if (key === "fix")
             openFix()
         else if (key === "delete")
             askDelete()
@@ -298,10 +323,15 @@ RomPage {
         // The collection changed: a refusal on screen was of the state before.
         function onEntriesChanged() {
             removal.problem = ""
+            starting.problem = ""
         }
 
         function onDeleteEntriesFinished(call, status, request) {
             removal.answer(call, status, request)
+        }
+
+        function onPlayFinished(call, status, request) {
+            starting.answer(call, status, request)
         }
     }
 
@@ -316,6 +346,11 @@ RomPage {
             if (gone)
                 page.popRequested()
         }
+    }
+
+    // Play: the shell starts the game (or opens its picker); "ok" leaves the page as it is.
+    RomRequest {
+        id: starting
     }
 
     RomRequest {
@@ -368,12 +403,11 @@ RomPage {
             ]
             line: page.lineText()
             actions: [
-                { key: "play", name: "gamePlay", text: qsTr("Play"), primary: true, dimmed: true },
+                { key: "play", name: "gamePlay", text: qsTr("Play"), primary: true, dimmed: !reader.loaded || page.unavailable },
                 { key: "fix", name: "gameFix", text: qsTr("Fix match…"), dimmed: !reader.loaded || page.notAdmin },
                 { key: "delete", name: "gameDelete", text: qsTr("Delete…"), dimmed: !reader.loaded || page.notAdmin }
             ]
             status: [
-                { name: "gamePlayReason", shown: !page.unavailable, text: qsTr("Start this game from Games for now.") },
                 { name: "gameMissing", shown: page.unavailable, tone: "warning", text: page.missingLine() },
                 { name: "gameAdminOnly", shown: page.notAdmin && page.refusal !== "not-allowed", text: qsTr("Only an admin can fix a match or delete a game.") },
                 { name: "gameRefusal", shown: page.refusalText !== "", tone: "error", text: page.refusalText }

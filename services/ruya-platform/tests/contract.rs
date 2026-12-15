@@ -90,11 +90,10 @@ fn roms(core: Shared) -> RomsIface<NoGameData> {
 }
 
 /// The manager door's members declared and not served (ADR-048 A12.1 points 1 and 2, A12.2): Move,
-/// AddLocation and RemoveLocation until in-place locations exist (RUY-1155), Play until the
-/// Library rom source and the Play-with store (RUY-144, RUY-1148), OpenArt until the fetch helper.
-/// DefaultApp and ChooseDefaultApp are not declared at all.
-const ROMS_MANAGE_NOT_BUILT: &[&str] =
-    &["Move", "AddLocation", "RemoveLocation", "Play", "OpenArt"];
+/// AddLocation and RemoveLocation until in-place locations exist (RUY-1155), OpenArt until the
+/// fetch helper. Play is served since RUY-1416. DefaultApp and ChooseDefaultApp are not declared
+/// at all.
+const ROMS_MANAGE_NOT_BUILT: &[&str] = &["Move", "AddLocation", "RemoveLocation", "OpenArt"];
 
 /// A GameData1 manager side that answers nothing: the interface's shape does not depend on it.
 struct NoManage;

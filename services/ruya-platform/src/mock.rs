@@ -1431,8 +1431,9 @@ impl MockIface {
         .unwrap_or(Status::Failed)
     }
 
-    /// `AnswerManage`: with "ok", a delete takes the request's entries out (announced) and a
-    /// start-import starts a job for the request's profile; then the door's `answer`, as
+    /// `AnswerManage`: with "ok", a delete takes the request's entries out (announced), a
+    /// start-import starts a job for the request's profile and a play changes nothing (the
+    /// launch is the shell's); then the door's `answer`, as
     /// Manage.AnswerManage. The answer's status and the job ("" for none).
     fn answer(&self, request: &str, status: &str) -> (Status, String) {
         let Ok(request) = arg(request, crate::limits::MAX_REQUEST) else {
@@ -1452,6 +1453,8 @@ impl MockIface {
                     self.gd.delete(ids);
                 }
                 ("start-import", _) => job = self.gd.start_import(&p.profile),
+                // Anything else, a play included, has no GameData1 side: the shell starts the
+                // game (RUY-1416), and the mock's collection and jobs stay as they are.
                 _ => {}
             }
         }

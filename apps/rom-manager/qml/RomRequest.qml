@@ -1,8 +1,8 @@
 import QtQuick
 import RuyaPlatform
 
-// One request of the manager door that the shell answers (RUY-1410): StartImport (the shell's import sheet) and Delete
-// (the shell's confirm card). The call returns a call number; its answer carries the request the shell opened
+// One request of the manager door that the shell answers (RUY-1410): StartImport (the shell's import sheet), Delete
+// (the shell's confirm card) and Play (no card: the shell starts the game, RUY-1416). The call returns a call number; its answer carries the request the shell opened
 // (`answer`, which the owner forwards from the member's Finished signal); the player's choice there comes later on
 // ManageResponse for that request id and no other (this object listens to it itself). The state it keeps:
 //

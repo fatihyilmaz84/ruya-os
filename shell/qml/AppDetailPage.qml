@@ -39,9 +39,7 @@ Page {
         systemName: page.isRom ? (page.item.romSystemName ?? "") : ""
     }
     // Why Play of a ROM cannot start now ("" when it can): the drive first, then no app at all.
-    readonly property string romBlockedReason: !isRom ? ""
-        : InstallationText.unavailable(item) ? InstallationText.romPlayReason(item)
-        : romPlay.state === "none" ? romPlay.statusLine : ""
+    readonly property string romBlockedReason: isRom ? romPlay.blockedReason(item) : ""
     // The header's status line of a ROM: the reason Play is dimmed, else the Play with line ("" for neither).
     readonly property string romStatusLine: romBlockedReason !== "" ? romBlockedReason : romPlay.statusLine
     // Its installations (RUY-137): the item is a game, its keys are the preferred installation's.
@@ -255,12 +253,13 @@ Page {
     }
 
     // Accept on a dimmed button (GameHeader's `actionBlocked`, RUY-1581): the one place that says why. A button
-    // dimmed for another reason (a game closing, an app that needs a newer RuyaOS) has its reason on the page.
+    // dimmed for another reason (a game closing, an app that needs a newer RuyaOS) has its reason on the page. A dimmed
+    // Play of a ROM goes to the one Play decision (RUY-1416), which says why it cannot start (one place for that toast).
     function say(key) {
         if (key === "busy")
             Notifications.show(describe("busy"), "info")
-        else if (key === "play" && romBlockedReason !== "")
-            Notifications.show(romBlockedReason, "info")
+        else if (key === "play" && romBlockedReason !== "" && hasItem && playGame)
+            playGame(item.id, romPlay, openPicker)
     }
 
     // Accept on a button that is not dimmed (`actionAccepted`).
@@ -272,11 +271,10 @@ Page {
             break
         case "play":
         case "resume":
-            // A ROM with nothing stored (even its only app): the player chooses first, the game starts on the choice.
-            if (key === "play" && isRom && romPlay.state === "choose")
-                openPicker()
-            else if (hasItem && !noLaunch && !closing)
-                Library.launch(item.id)
+            // The Shell's one Play decision (RUY-1416): a ROM with nothing stored (even its only app) opens the picker
+            // first and the game starts on the choice; anything else starts. Resume brings the running game back.
+            if (hasItem && !noLaunch && !closing && playGame)
+                playGame(item.id, key === "play" && isRom ? romPlay : null, openPicker)
             break
         case "close":
             if (hasItem && runOption)
@@ -1145,8 +1143,8 @@ Page {
                 gameTitle: page.title
                 storeSystem: page.isRom ? (page.item.romSystem ?? "") : ""
                 onChosen: {
-                    if (page.hasItem)
-                        Library.launch(page.item.id)
+                    if (page.hasItem && page.playGame)
+                        page.playGame(page.item.id, null, null)
                 }
                 onStoreRequested: page.openRequested("storeSystem", { system: romPicker.storeSystem, systemName: page.romPlay.systemName })
             }

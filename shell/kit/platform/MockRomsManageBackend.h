@@ -18,7 +18,7 @@ class MockDoorConnection;
 // - the gate on every member, before any argument is read: an admitted caller (mockAdmit) that is no
 //   guest (mockRole), then an admin for FixMatch, Delete and SetSetting; anything else "not-allowed";
 // - the arguments' forms ("invalid-argument"), "not-found" for an unknown entry or job;
-// - requests (StartImport, Delete) answer (status, request) at once, one open per instance ("busy");
+// - requests (StartImport, Delete, Play) answer (status, request) at once, one open per instance ("busy");
 //   the shell's answer is the test's (answer()), and ManageResponse goes out only after the call
 //   replied its id;
 // - the signals reach only a connection that called Lifecycle.Register (MockDoorConnection) and still
@@ -51,10 +51,18 @@ public:
     // happens, only the answer is late. Tests only: the state before a first answer.
     void setHeld(const QString &member, bool held);
     // The shell's answer to the open request (Manage.AnswerManage): `status` one of ManageResponse's;
-    // "ok" carries it out (Delete removes the entries; StartImport starts an import job). False when no
+    // "ok" carries it out (Delete removes the entries; StartImport starts an import job; a Play changes nothing
+    // here: the shell starts the game). False when no
     // request is open or the status is no answer.
     bool answer(const QString &status);
     QString openRequest() const { return m_open.id; }
+    // The open request's action and entry ids ({action, ids}), {} when none is open.
+    QVariantMap openAction() const
+    {
+        if (m_open.id.isEmpty())
+            return {};
+        return {{QStringLiteral("action"), m_open.action}, {QStringLiteral("ids"), m_open.ids}};
+    }
     void reset();
     // Empties the collection (a first run's library): no entry, the systems stay; EntriesChanged names the
     // removed ids, as a Delete's does.
@@ -71,8 +79,8 @@ private:
     struct Request
     {
         QString id;
-        QString action;   // "start-import" | "delete"
-        QStringList ids;
+        QString action;   // "start-import" | "delete" | "play"
+        QStringList ids;  // Delete's entries; Play's one id
     };
     struct Response
     {

@@ -264,6 +264,50 @@ Item {
             verify(noCurrent())
         }
 
+        // A play (RUY-1416) has no card and no admin rule: a standard profile's is handed to the Shell once (the read-back
+        // does not hand it over again), it is never queued, and it is answered once, with one of its three words only.
+        function test_a_play_is_handed_over_once_and_answered_once() {
+            signIn("p2", "")
+            const handed = []
+            const take = (request, appId, id) => handed.push([request, appId, id])
+            Platform.playRequested.connect(take)
+            const id = Platform.mockManageRequest("p2", app, "play", { id: e1 })
+            tryVerify(() => handed.length === 1)
+            compare(handed[0], [id, app, e1])
+            verify(noCurrent(), "no card")
+            verify(Platform.playOpen(id))
+            Platform.refreshRequests()
+            wait(50)
+            compare(handed.length, 1, "a read-back does not hand it over again")
+            verify(!Platform.answerPlay(id, "cancelled"), "a play has no other answer")
+            verify(Platform.answerPlay(id, "not-found"))
+            verify(!Platform.answerPlay(id, "ok"), "answered once")
+            verify(!Platform.playOpen(id))
+            waitAnswers(1)
+            compare([answer(0).request, answer(0).status], [id, "not-found"])
+            Platform.playRequested.disconnect(take)
+        }
+
+        // A play with no id (or not a string) is no request: invalid-argument at once, nothing handed over. One the service
+        // closed is no longer the shell's to answer.
+        function test_a_play_without_an_id_is_invalid_and_a_closed_one_is_not_answered() {
+            signIn("p2", "")
+            let handed = 0
+            const take = () => handed += 1
+            Platform.playRequested.connect(take)
+            const bad = Platform.mockManageRequest("p2", app, "play", { id: 7 })
+            waitAnswers(1)
+            compare([answer(0).request, answer(0).status], [bad, "invalid-argument"])
+            const id = Platform.mockManageRequest("p2", app, "play", { id: e1 })
+            tryVerify(() => handed === 1)
+            Platform.mockCloseRequest(id)
+            tryVerify(() => !Platform.playOpen(id))
+            verify(!Platform.answerPlay(id, "ok"))
+            wait(50)
+            compare(Platform.mockManageAnswers().length, 1, "nothing more was sent")
+            Platform.playRequested.disconnect(take)
+        }
+
         function test_a_request_without_ids_is_answered_invalid_argument() {
             signIn("p1", "1234")
             deleteRequest("p1", [], false)

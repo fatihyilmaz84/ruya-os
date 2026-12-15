@@ -546,6 +546,16 @@ impl<M: BusManage> RomsManageIface<M> {
         self.request(Asked::StartImport(&args), &header, conn).await
     }
 
+    /// As [`Self::delete`]: the door only forwards; the shell starts the game (A12.1 point 2).
+    async fn play(
+        &self,
+        id: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, ResponseDispatchNotifier<String>) {
+        self.request(Asked::Play(id), &header, conn).await
+    }
+
     async fn list_locations(
         &self,
         #[zbus(header)] header: Header<'_>,

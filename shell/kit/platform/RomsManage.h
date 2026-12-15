@@ -42,6 +42,9 @@ public:
     Q_INVOKABLE int deleteEntries(const QStringList &ids);
     // A request: the shell's import sheet; args: {location}, optional.
     Q_INVOKABLE int startImport(const QVariantMap &args);
+    // A request with no card (RUY-1416): the shell starts the game rom:<id> with its Play with app (with
+    // none chosen yet, its picker first); manageResponse tells ok, not-found or failed. No guest.
+    Q_INVOKABLE int play(const QString &id);
     Q_INVOKABLE int listLocations();
     Q_INVOKABLE int getSettings();
     // An admin's.
@@ -58,7 +61,9 @@ public:
     // app, "roms.manage" is denied). mockFail(member, status): a member answers `status` until
     // mockFail(member, ""). mockHold(member, true): its replies wait, in order, until mockHold(member, false) (the page
     // before a first answer; RUY-1609). mockAnswer(status): the shell's answer to the open request; false when none
-    // is open. mockOpenRequest(): its id, "" when none. mockReset(): all of it back to the start.
+    // is open. mockOpenRequest(): its id, "" when none; mockOpenAction(): what it asks, {action, ids} as the shell is
+    // shown it ("delete" its entries, "play" its one entry, "start-import" none), {} when none. mockReset(): all of it
+    // back to the start.
     // mockClear(): an empty collection (a first run's library; the mock starts with five entries), the
     // systems kept; EntriesChanged names the removed ids (RUY-1408). mockPut(records): adds or changes entries, each
     // a map with an `id` and any ManageEntry keys (a library of any size, an incomplete set: `available` false;
@@ -70,6 +75,7 @@ public:
     Q_INVOKABLE void mockHold(const QString &member, bool hold);
     Q_INVOKABLE bool mockAnswer(const QString &status);
     Q_INVOKABLE QString mockOpenRequest() const;
+    Q_INVOKABLE QVariantMap mockOpenAction() const;
     Q_INVOKABLE void mockReset();
     Q_INVOKABLE void mockClear();
     Q_INVOKABLE void mockPut(const QVariantList &records);
@@ -82,6 +88,7 @@ signals:
     void fixMatchFinished(int call, const QString &status);
     void deleteEntriesFinished(int call, const QString &status, const QString &request);
     void startImportFinished(int call, const QString &status, const QString &request);
+    void playFinished(int call, const QString &status, const QString &request);
     void listLocationsFinished(int call, const QString &status, const QVariantList &locations);
     void getSettingsFinished(int call, const QString &status, const QVariantMap &settings);
     void setSettingFinished(int call, const QString &status);
@@ -89,7 +96,7 @@ signals:
     void cancelJobFinished(int call, const QString &status);
     void importAvailableFinished(int call, const QString &status, bool available);
 
-    // The outcome of the app's request (deleteEntries, startImport), always after its call answered the
+    // The outcome of the app's request (deleteEntries, startImport, play), always after its call answered the
     // request id; job: the import job's id for an "ok" startImport, else "".
     void manageResponse(const QString &request, const QString &status, const QString &job);
     // Entry ids; all three empty: list again.
