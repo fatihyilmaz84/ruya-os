@@ -7824,7 +7824,88 @@ grep -q '"$plat_bin" --check-instance < "$dir/info"' "$here/vm-platform-check.sh
     && pass "platform imageinst: the keys are judged by ruya-platform --check-instance (roms_manage::check_instance), no string of the script's own" \
     || fail "platform imageinst: the [Instance] keys are not judged by ruya-platform --check-instance alone"
 
-#@@ section platform-manage
+#@@ shared door-fake
+# What the fake doors of platform-manage and rom-manager share (RUY-1662): door_fake_lib <dir> writes <dir>/doorfake.py, the
+# module their fake.py import. It holds the fake's command line and environment, its JSON state (one dict, `st`, that every
+# importer sees; load() reads the file again in place), the door's journal, the record of a launched instance as Flatpak and
+# the kernel leave it under FAKE_RUN and FAKE_PROC (RUY-1723), and the tools they answer alike: date, journalctl and systemctl's
+# list-units.
+door_fake_lib() {
+cat > "$1/doorfake.py" <<'PYEOF'
+import json, os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+state_file, run, proc, home = os.environ["FAKE_STATE"], os.environ["FAKE_RUN"], os.environ["FAKE_PROC"], os.environ["FAKE_HOME"]
+st = {}
+first = {}
+def load(default=None):
+    """The state file's content in st, or the default (given at the first call) when there is none yet."""
+    if default is not None:
+        first.update(default)
+    try:
+        new = json.load(open(state_file))
+    except OSError:
+        new = json.loads(json.dumps(first))
+    st.clear()
+    st.update(new)
+    return st
+def save():
+    json.dump(st, open(state_file, "w"))
+def log(line):
+    st["journal"].append([st["clock"], "ruya-platform: " + line])
+def scope(i):
+    return "app-flatpak-%s-%s.scope" % (i["app"], i["iid"])
+def new_ids():
+    st["n"] += 1
+    return str(100 + st["n"]), str(5000 + st["n"]), str(6000 + st["n"])
+def make_instance(i, uid, info, environ):
+    """The instance i of user uid: its record folder with `info` as its info file, and its processes as on an image
+    (RUY-1723): child-pid is bwrap's own process in the sandbox, with an empty environment; the app runs as its first child,
+    with `environ` (a list of NAME=value; None: the app never ran, no environment to read)."""
+    d = "%s/%d/.flatpak/%s" % (run, uid, i["iid"])
+    os.makedirs(d, exist_ok=True)
+    open(d + "/info", "w").write(info)
+    open(d + "/bwrapinfo.json", "w").write('{\n  "pid": 1,\n  "child-pid": %s\n}\n' % i["cpid"])
+    t = 1000000 + st["n"]
+    os.utime(d + "/info", (t, t))
+    os.makedirs("%s/%s/task/%s" % (proc, i["cpid"], i["cpid"]), exist_ok=True)
+    open("%s/%s/environ" % (proc, i["cpid"]), "w").write("")
+    open("%s/%s/task/%s/children" % (proc, i["cpid"], i["cpid"]), "w").write(i["apid"] + " ")
+    os.makedirs("%s/%s" % (proc, i["apid"]), exist_ok=True)
+    if environ is not None:
+        open("%s/%s/environ" % (proc, i["apid"]), "w").write("\0".join(environ) + "\0")
+    st["inst"][i["cpid"]] = i
+def drop_instance(i, uid):
+    d = "%s/%d/.flatpak/%s" % (run, uid, i["iid"])
+    for f in ("info", "bwrapinfo.json"):
+        if os.path.exists(d + "/" + f):
+            os.remove(d + "/" + f)
+    if os.path.isdir(d):
+        os.rmdir(d)
+    st["inst"].pop(i["cpid"], None)
+def list_units():
+    """systemctl list-units: the scopes of the instances whose pattern the arguments name."""
+    for i in st["inst"].values():
+        if any(a == "app-flatpak-%s-*.scope" % i["app"] for a in args):
+            print(scope(i) + " loaded active running app")
+def common_tool():
+    """date +%s (a clock that goes up by one at each call) and journalctl --since @<t> (the journal's lines from then on)."""
+    if tool == "date":
+        st["clock"] += 1
+        save()
+        print(st["clock"])
+        sys.exit(0)
+    if tool == "journalctl":
+        since = int(args[args.index("--since") + 1].lstrip("@")) if "--since" in args else 0
+        for t, line in st["journal"]:
+            if t >= since:
+                print(line)
+        sys.exit(0)
+PYEOF
+}
+
+#@@ section platform-manage uses door-fake
 # RUY-1678: vm-platform-check.sh manage (ADR-048 A15.8, A15 (l).7, (k).6, (m).5): the manager door on an image. One fake
 # door over busctl, runuser (the probe's manage, spawn and watch roles), systemd-run (the runs the console did not
 # start), systemctl, journalctl, flatpak and date: it admits an instance when it has a launch record, is the manager and
@@ -7832,12 +7913,10 @@ grep -q '"$plat_bin" --check-instance < "$dir/info"' "$here/vm-platform-check.sh
 echo "== vm-platform-check.sh manage: the manager door on an image (RUY-1678) =="
 mb="$tmp/manage"; mkdir -p "$mb/bin" "$mb/home" "$mb/root"
 mb_app=org.ruyaos.RomManager
+door_fake_lib "$mb"
 sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$mb/fake.py" <<'PYEOF'
-import json, os, re, sys, time
-sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
-tool, args = sys.argv[1], sys.argv[2:]
-bugs = set(os.environ.get("FAKE_BUG", "").split(","))
-state_file, run, proc, home = os.environ["FAKE_STATE"], os.environ["FAKE_RUN"], os.environ["FAKE_PROC"], os.environ["FAKE_HOME"]
+import os, re, time
+from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
 MANAGER, APP_A, APP_B = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestPlatformA", "@FIXTURE_NS@.TestPlatformB"
 REMOTE, EXT = "ruya-platform-test", "org.fedoraproject.Platform.GL.default"
 UIDS = {"p1": 1001, "p2": 1002}
@@ -7845,56 +7924,26 @@ WANT = [("ListEntries", "invalid-argument"), ("ListSystems", "ok"), ("Candidates
         ("Delete", "invalid-argument"), ("StartImport", "invalid-argument"), ("ListLocations", "ok"), ("GetSettings", "ok"),
         ("SetSetting", "invalid-argument"), ("ListJobs", "ok"), ("CancelJob", "invalid-argument"), ("ImportAvailable", "ok"),
         ("Play", "invalid-argument")]
-def load():
-    try:
-        return json.load(open(state_file))
-    except OSError:
-        return {"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": False, "ext": False, "held": False,
-                "restarted": False, "request": "", "answered": False, "std": False}
-st = load()
-def save():
-    json.dump(st, open(state_file, "w"))
-def log(line):
-    st["journal"].append([st["clock"], "ruya-platform: " + line])
-def scope(i):
-    return "app-flatpak-%s-%s.scope" % (i["app"], i["iid"])
+load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": False, "ext": False, "held": False,
+      "restarted": False, "request": "", "answered": False, "std": False})
 def blog(app):
     return "%s/.var/app/%s/data/platform.log" % (home, app)
 def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app"):
-    st["n"] += 1
-    iid, cpid, apid = str(100 + st["n"]), str(5000 + st["n"]), str(6000 + st["n"])
+    iid, cpid, apid = new_ids()
     i = {"app": app, "iid": iid, "cpid": cpid, "apid": apid, "profile": profile, "record": record, "keys": keys_ok, "bound": False}
-    d = "%s/%d/.flatpak/%s" % (run, UIDS[profile], iid)
-    os.makedirs(d, exist_ok=True)
     ext = "%s=%s" % (EXT, "c8var" if not keys_ok and st["ext"] else "c7img")
     sandboxed = "" if system_bus or "no_sandbox_key" in bugs else "sandbox=true\n"
-    open(d + "/info", "w").write("[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n%s" % (app, iid, path, app, ext, sandboxed))
-    open(d + "/bwrapinfo.json", "w").write('{\n  "pid": 1,\n  "child-pid": %s\n}\n' % cpid)
-    t = 1000000 + st["n"]
-    os.utime(d + "/info", (t, t))
-    # As on an image (RUY-1723): child-pid is bwrap's own process in the sandbox, with an empty environment; the app runs as
-    # its first child, with the environment Flatpak gives it.
-    os.makedirs("%s/%s/task/%s" % (proc, cpid, cpid), exist_ok=True)
-    open("%s/%s/environ" % (proc, cpid), "w").write("")
-    open("%s/%s/task/%s/children" % (proc, cpid, cpid), "w").write(apid + " ")
-    os.makedirs("%s/%s" % (proc, apid), exist_ok=True)
     env = ["DBUS_SESSION_BUS_ADDRESS=unix:path=/run/flatpak/bus"] + (["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] if system_bus else [])
-    if system_bus or "sandbox_gone" not in bugs:  # sandbox_gone: a sandbox without a system bus whose app never ran
-        open("%s/%s/environ" % (proc, apid), "w").write("\0".join(env) + "\0")
-    st["inst"][cpid] = i
+    # sandbox_gone: a sandbox without a system bus whose app never ran
+    make_instance(i, UIDS[profile], "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n%s" % (app, iid, path, app, ext, sandboxed),
+                  env if system_bus or "sandbox_gone" not in bugs else None)
     if record:
         log("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
     if "binds_impersonation" in bugs and not record:
         log("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
     return i
 def drop(i):
-    d = "%s/%d/.flatpak/%s" % (run, UIDS[i["profile"]], i["iid"])
-    for f in ("info", "bwrapinfo.json"):
-        if os.path.exists(d + "/" + f):
-            os.remove(d + "/" + f)
-    if os.path.isdir(d):
-        os.rmdir(d)
-    st["inst"].pop(i["cpid"], None)
+    drop_instance(i, UIDS[i["profile"]])
 def admitted(i):
     if st["restarted"] and not st.get("regranted") and i["app"] == MANAGER and "admits_before_regrant" not in bugs:
         return False
@@ -7919,18 +7968,14 @@ def call(i, member, user):
     if member == "Play" and i["profile"] == "p2" and "play_admin_only" in bugs:
         return "not-allowed"
     return "ok"
-if tool == "date":
-    st["clock"] += 1
-    save()
-    print(st["clock"])
-    sys.exit(0)
+common_tool()
 if tool == "probe":
     user, role, rest = args[0], args[1], args[2:]
     if role == "watch":
         print("watching", flush=True)
         while not os.path.exists(rest[0]):
             time.sleep(0.05)
-        st = load()
+        load()
         if st["request"] and (user == "root" or "leak_requested" in bugs):
             print("signal org.ruyaos.Platform1.Manage.ManageRequested " + st["request"])
         if st.get("answered") and ((user == "root" and "closed_unsaid" not in bugs) or "leak_closed" in bugs):
@@ -7977,7 +8022,7 @@ if tool == "probe":
             end = time.monotonic() + 20
             while time.monotonic() < end and not load().get("answered"):
                 time.sleep(0.05)
-            st = load()
+            load()
             print("response none" if "no_response" in bugs or not st.get("answered") else "response req-1 cancelled")
         else:
             print("manage %s %s" % (word, call(i, word, user)))
@@ -8048,16 +8093,8 @@ if tool == "systemctl":
             if (scope(i) in args and "scope_kept" not in bugs) or ("ruya-app-*.service" in args and i.get("unit")):
                 drop(i)
     elif "list-units" in args:
-        for i in st["inst"].values():
-            if any(a == "app-flatpak-%s-*.scope" % i["app"] for a in args):
-                print(scope(i) + " loaded active running app")
+        list_units()
     save()
-    sys.exit(0)
-if tool == "journalctl":
-    since = int(args[args.index("--since") + 1].lstrip("@")) if "--since" in args else 0
-    for t, line in st["journal"]:
-        if t >= since:
-            print(line)
     sys.exit(0)
 if tool != "busctl":
     sys.exit(0)
@@ -8246,7 +8283,7 @@ PYEOF
 expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 13"
 expect_contains "platform manage: the mode's expectations name the probe's members in its order" "$out" "mode True"
 
-#@@ section rom-manager
+#@@ section rom-manager uses door-fake
 # RUY-1662: vm-rom-manager-check.sh play (ADR-048 A12): the real RomManager, launched by Session1, asks the manager door to
 # play a planted chip8 entry and the live shell starts the game. One fake door and shell over busctl (Session1's Launch,
 # ListRunning and Stop, Library1's PlayWithCandidates and SetPlayWith), runuser (the probe's manage role: the manager's own
@@ -8254,64 +8291,24 @@ expect_contains "platform manage: the mode's expectations name the probe's membe
 # The shell takes a Play when it is the app in front; FAKE_BUG breaks one fact (each assertion has its mutation).
 echo "== vm-rom-manager-check.sh play: the real RomManager plays a planted chip8 entry through the live shell (RUY-1662) =="
 rmx="$tmp/rommanager"; mkdir -p "$rmx/bin"
+door_fake_lib "$rmx"
 rm_app=org.ruyaos.RomManager
 rm_c8=${fixture_ns}.TestChip8
 rm_id=c0ffee00000000000000000000000029
 sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$rmx/fake.py" <<'PYEOF'
-import json, os, re, sys
-sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
-tool, args = sys.argv[1], sys.argv[2:]
-bugs = set(os.environ.get("FAKE_BUG", "").split(","))
-state_file, run, proc, home = os.environ["FAKE_STATE"], os.environ["FAKE_RUN"], os.environ["FAKE_PROC"], os.environ["FAKE_HOME"]
+import os, re
+from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
 MANAGER, C8, ID = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestChip8", "c0ffee00000000000000000000000029"
 REMOTE, UID = "ruya-platform-test", 1001
-def load():
-    try:
-        return json.load(open(state_file))
-    except OSError:
-        return {"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "choice": "", "plays": 0, "game": False}
-st = load()
-def save():
-    json.dump(st, open(state_file, "w"))
-def log(line):
-    st["journal"].append([st["clock"], "ruya-platform: " + line])
-def scope(i):
-    return "app-flatpak-%s-%s.scope" % (i["app"], i["iid"])
+load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "choice": "", "plays": 0, "game": False})
 def unit(app):
     return "ruya-app-ruya-p1-%s.service" % app
 def new_instance(app):
-    st["n"] += 1
-    iid, cpid, apid = str(100 + st["n"]), str(5000 + st["n"]), str(6000 + st["n"])
+    iid, cpid, apid = new_ids()
     i = {"app": app, "iid": iid, "cpid": cpid, "apid": apid, "unit": unit(app)}
-    d = "%s/%d/.flatpak/%s" % (run, UID, iid)
-    os.makedirs(d, exist_ok=True)
-    open(d + "/info", "w").write("[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (app, iid))
-    open(d + "/bwrapinfo.json", "w").write('{\n  "pid": 1,\n  "child-pid": %s\n}\n' % cpid)
-    t = 1000000 + st["n"]
-    os.utime(d + "/info", (t, t))
-    # As on an image (RUY-1723): child-pid is bwrap's own process, with an empty environment; the app is its first child.
-    os.makedirs("%s/%s/task/%s" % (proc, cpid, cpid), exist_ok=True)
-    open("%s/%s/environ" % (proc, cpid), "w").write("")
-    open("%s/%s/task/%s/children" % (proc, cpid, cpid), "w").write(apid + " ")
-    os.makedirs("%s/%s" % (proc, apid), exist_ok=True)
-    open("%s/%s/environ" % (proc, apid), "w").write("DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket\0")
-    st["inst"][cpid] = i
+    make_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (app, iid), ["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"])
     return i
-def drop(i):
-    d = "%s/%d/.flatpak/%s" % (run, UID, i["iid"])
-    for f in ("info", "bwrapinfo.json"):
-        if os.path.exists(d + "/" + f):
-            os.remove(d + "/" + f)
-    if os.path.isdir(d):
-        os.rmdir(d)
-    st["inst"].pop(i["cpid"], None)
-def of(app):
-    return [i for i in st["inst"].values() if i["app"] == app]
-if tool == "date":
-    st["clock"] += 1
-    save()
-    print(st["clock"])
-    sys.exit(0)
+common_tool()
 if tool == "probe":
     user, role, rest = args[0], args[1], args[2:]
     m = re.search(r"/proc/(\d+)/root", rest[0].replace("\\", "/"))
@@ -8382,20 +8379,12 @@ if tool == "systemctl":
     if "stop" in args:
         for i in list(st["inst"].values()):
             if (scope(i) in args or "ruya-app-*.service" in args) and not (i["app"] == C8 and "game_stuck" in bugs):
-                drop(i)
+                drop_instance(i, UID)
     elif "list-units" in args:
-        for i in st["inst"].values():
-            if any(a == "app-flatpak-%s-*.scope" % i["app"] for a in args):
-                print(scope(i) + " loaded active running app")
+        list_units()
     elif "show" in args:
         print("4321")
     save()
-    sys.exit(0)
-if tool == "journalctl":
-    since = int(args[args.index("--since") + 1].lstrip("@")) if "--since" in args else 0
-    for t, line in st["journal"]:
-        if t >= since:
-            print(line)
     sys.exit(0)
 if tool != "busctl":
     sys.exit(0)
@@ -8432,7 +8421,7 @@ elif method == "ListRunning":
 elif method == "Stop":
     for i in list(st["inst"].values()):
         if i["unit"] == rest[1] and not (i["app"] == C8 and ("game_survives" in bugs or "game_stuck" in bugs)):
-            drop(i)
+            drop_instance(i, UID)
     save()
     print('s "ok"')
 else:
