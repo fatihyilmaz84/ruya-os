@@ -36,6 +36,10 @@ jobs:
         run: pwsh -NoProfile -File scripts/lint-qml-members.ps1
       - name: Glyph action lint (hints name actions, RUY-41)
         run: pwsh -NoProfile -File scripts/lint-glyph-actions.ps1
+      - name: Hint resolver lint (the dimmed rule of the hint bar lives in ControlState.resolveHints, RUY-1733)
+        run: |
+          pwsh -NoProfile -File scripts/lint-hint-resolver.ps1
+          pwsh -NoProfile -File scripts/lint-hint-resolver.ps1 -SelfTest
       - name: Setting note lint
         run: pwsh -NoProfile -File scripts/lint-setting-notes.ps1
       - name: CI lines lint (dnf and cmake lines equal in ci-shell-linux.sh)

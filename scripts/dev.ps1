@@ -1911,6 +1911,16 @@ function Test-KitBoundary {
     Record "kit boundary lint self-test (a member access, a shell type, an import of RuyaShell, a shell #include, a QtNetwork or QtDBus include, a duplicate basename, a source in both modules and a kit file named like a shell singleton are caught; in an app, RUY-1408: an import of RuyaShell, a shell #include and a file copied from the shell or the kit)" ($LASTEXITCODE -eq 0)
 }
 
+# RUY-1733: the hint bar's dimmed rule lives in ControlState.resolveHints only (ADR-054): scripts\lint-hint-resolver.ps1
+# (shared with CI) refuses a hint list filtered by `dimmed` or a hints binding conditioned on it anywhere else.
+function Test-HintResolver {
+    Step "hint resolver lint (no hint list is filtered by dimmed outside ControlState.resolveHints, RUY-1733)"
+    & (Join-Path $PSScriptRoot "lint-hint-resolver.ps1")
+    Record "hint resolver lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-hint-resolver.ps1") -SelfTest
+    Record "hint resolver lint self-test (a filter by dimmed or by the accept verb and a hints binding conditioned on dimmed, one line or several, are caught; a hint-ok line, a plain binding and ControlState.qml pass)" ($LASTEXITCODE -eq 0)
+}
+
 # RUY-1613: every QML module of C++ types calls ruya_guard_stale_qmltypes (the Visual Studio generator skips
 # qmltyperegistrar on the first build after a header changed): scripts\lint-qmltypes-guard.ps1 (shared with CI).
 function Test-QmlTypesGuard {
@@ -1928,6 +1938,7 @@ function Test-AppLintCoverage {
     $cases = [ordered]@{
         "lint-tokens.ps1" = @("apps\demo\qml\Bad.qml", "import QtQuick`nRectangle { color: `"#336699`" }`n")
         "lint-glyph-actions.ps1" = @("apps\demo\qml\Bad.qml", "import QtQuick`nItem {`n    readonly property var hints: [{ button: `"A`", text: qsTr(`"Select`") }]`n}`n")
+        "lint-hint-resolver.ps1" = @("apps\demo\qml\Bad.qml", "import QtQuick`nItem {`n    readyHints: dimmed ? [] : [{ action: `"accept`", text: qsTr(`"Open`") }]`n}`n")
         "lint-setting-notes.ps1" = @("apps\demo\qml\BadPane.qml", "import QtQuick`nItem {`n    Text {`n        font.pixelSize: Theme.typeCaption * u`n        wrapMode: Text.Wrap`n    }`n}`n")
         "lint-qml-members.ps1" = @("apps\demo\tests\tst_bad.qml", "import QtQuick`nItem {`n    readonly property string state: `"x`"`n}`n")
         "lint-tests.ps1" = @("apps\demo\tests\tst_bad.qml", "import QtTest`nTestCase {`n    function test_x() {`n        while (!list.activeFocus)`n            keyClick(Qt.Key_Down)`n    }`n}`n")
@@ -1980,6 +1991,7 @@ function Test-ScriptSelfChecks {
     Test-RegexAnchors
     Test-ToastTitles
     Test-DesignExports
+    Test-HintResolver
     Test-AppTable
     Test-PrivateState
     Test-FlatpakGlobal

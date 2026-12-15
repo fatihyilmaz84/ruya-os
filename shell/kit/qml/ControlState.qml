@@ -42,7 +42,7 @@ QtObject {
     // (a page, a row, a modal) show for the focus on `item`. The nearest control at or above `item` that has `dimmed`
     // decides: while it is dimmed, Accept only says why (`blocked()` or the owner's toast), so no A verb and no Left/Right
     // adjust is shown; Back, Start Options, Sections and the rest stay. A component declares `hints` and `dimmed` and
-    // never a filtered copy of its own (lint-hint-resolver).
+    // never a filtered copy of its own (scripts/lint-hint-resolver.ps1 refuses one).
     function resolveHints(item, hints) {
         for (let p = item; p; p = p.parent) {
             if (p.dimmed === undefined)

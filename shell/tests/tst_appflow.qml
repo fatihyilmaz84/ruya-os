@@ -148,6 +148,11 @@ Item {
             return parts.join("|")
         }
 
+        // What the hint bar is given: "<action> <verb>|..." in order.
+        function hintBarHints() {
+            return find("hintBar").hints.map(h => (h.action ?? h.actions.join("_")) + " " + h.text).join("|")
+        }
+
         // ---- launch ----------------------------------------------------------------------------
 
         function test_play_runs_the_splash_until_the_window_then_focus_goes_to_the_app() {
@@ -449,6 +454,10 @@ Item {
             tryVerify(() => find("homePlay").activeFocus)
             compare(find("heroBlock").primaryText, "Closing…")
             verify(find("homePlay").dimmed, "Closing… looks unavailable (dimmed), yet keeps the focus")
+            // The hint bar follows the dimmed pill through the one resolver (ADR-054): Options and Sections stay, no A.
+            tryVerify(() => hintBarHints() === "options Options|tabPrev_tabNext Sections", 2000, "the hero's Options and Sections, no accept")
+            compare(findChild(find("hintBar"), "hint_accept"), null, "a dimmed Closing… names no A")
+            verify(findChild(find("hintBar"), "hint_options"), "Options is drawn")
             keyClick(Qt.Key_Return)
             tryVerify(() => toastTexts().includes("Turbo Racer is closing"), 2000)
             verify(!tc.shell.appOpen)
