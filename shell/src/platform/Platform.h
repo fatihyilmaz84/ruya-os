@@ -167,6 +167,10 @@ public:
     // Every AnswerAccess after this answers `status` ("limit-reached", "failed", "invalid-argument");
     // "" ends it.
     Q_INVOKABLE void mockAccessFault(const QString &status);
+    // Every SetPermission and ClearPermission after this answers `status` ("failed", "limit-reached", ...)
+    // and changes nothing; "" ends it. (The mock also keeps the store's own limits: 256 `rom.<sha1>`
+    // keys and 512 keys of an app per profile.)
+    Q_INVOKABLE void mockPermissionFault(const QString &status);
     // Asks for `profileId`'s list; the reply arrives after `ms` and shows the data as it is now.
     Q_INVOKABLE void mockRefreshDelayed(int ms, const QString &profileId);
     Q_INVOKABLE int mockPendingReplies() const;

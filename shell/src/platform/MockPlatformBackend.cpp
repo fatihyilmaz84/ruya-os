@@ -26,6 +26,7 @@ void MockPlatformBackend::reset()
     m_answers.clear();
     m_accessAnswers.clear();
     m_accessFault.clear();
+    m_permissionFault.clear();
     m_requestCount = 0;
 }
 
@@ -59,6 +60,10 @@ void MockPlatformBackend::listPermissions(const QString &profileId)
 }
 
 namespace {
+
+// The most keys an app has in one profile (services/ruya-platform/src/store.rs): of `rom.<sha1>`, and of every family.
+constexpr qsizetype MaxRomKeys = 256;
+constexpr qsizetype MaxAppKeys = 512;
 
 // The service's parameter rules (services/ruya-ids: valid_sha1, valid_system_id), by the
 // placeholder a family's key names (services/ruya-platform/src/capabilities.rs). A placeholder the
@@ -100,10 +105,35 @@ QString MockPlatformBackend::check(const QString &profileId, const QString &appI
     return QStringLiteral("ok");
 }
 
+QString MockPlatformBackend::checkSet(const QString &profileId, const QString &appId, const QString &capability) const
+{
+    const QString status = check(profileId, appId, capability);
+    if (status != QLatin1String("ok"))
+        return status;
+    // The service's store (services/ruya-platform/src/store.rs): a key that is set may change; a new
+    // one is refused once the app holds MAX_ROM_KEYS `rom.<sha1>` keys or MAX_APP_KEYS keys in all.
+    // An app's other profiles and other apps count for nothing.
+    const QList<PermissionInfo> list = m_permissions.value(profileId);
+    qsizetype romKeys = 0;
+    qsizetype appKeys = 0;
+    for (const PermissionInfo &p : list) {
+        if (p.appId != appId)
+            continue;
+        if (p.capability == capability)
+            return QStringLiteral("ok");
+        ++appKeys;
+        if (p.capability.startsWith(QLatin1String("rom.")))
+            ++romKeys;
+    }
+    if (appKeys >= MaxAppKeys || (capability.startsWith(QLatin1String("rom.")) && romKeys >= MaxRomKeys))
+        return QStringLiteral("limit-reached");
+    return QStringLiteral("ok");
+}
+
 void MockPlatformBackend::setPermission(const QString &profileId, const QString &appId, const QString &capability,
                                         bool allowed)
 {
-    const QString status = check(profileId, appId, capability);
+    const QString status = m_permissionFault.isEmpty() ? checkSet(profileId, appId, capability) : m_permissionFault;
     if (status == QLatin1String("ok")) {
         QList<PermissionInfo> &list = m_permissions[profileId];
         auto it = std::find_if(list.begin(), list.end(), [&](const PermissionInfo &p) {
@@ -122,7 +152,7 @@ void MockPlatformBackend::setPermission(const QString &profileId, const QString 
 
 void MockPlatformBackend::clearPermission(const QString &profileId, const QString &appId, const QString &capability)
 {
-    const QString status = check(profileId, appId, capability);
+    const QString status = m_permissionFault.isEmpty() ? check(profileId, appId, capability) : m_permissionFault;
     if (status == QLatin1String("ok")) {
         QList<PermissionInfo> &list = m_permissions[profileId];
         list.erase(std::remove_if(list.begin(), list.end(),

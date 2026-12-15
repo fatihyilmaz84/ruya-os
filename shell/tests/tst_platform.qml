@@ -320,6 +320,67 @@ Item {
             verify(!Platform.mayChange("p1"))
         }
 
+        // RUY-1741: the mock keeps the store's caps (services/ruya-platform/src/store.rs: 256 `rom.<sha1>` keys, 512 keys
+        // of an app per profile): a new key beyond them is refused, a key already set may change, another app counts
+        // for nothing.
+        function romKey(i) { return "rom." + (i + 1).toString(16).padStart(40, "0") }
+        function setMany(profileId, appId, keys) {
+            const before = setSpy.count
+            for (const key of keys)
+                Platform.setPermission(profileId, appId, key, true)
+            tryCompare(setSpy, "count", before + keys.length, 20000)
+            for (let i = before; i < before + keys.length; ++i)
+                compare(setSpy.signalArguments[i][3], "ok", "stored " + setSpy.signalArguments[i][2])
+        }
+        function statusOf(appId, key, allowed) {
+            const before = setSpy.count
+            Platform.setPermission("p1", appId, key, allowed)
+            tryCompare(setSpy, "count", before + 1)
+            return setSpy.signalArguments[before][3]
+        }
+
+        function test_the_mock_keeps_the_stores_caps() {
+            signIn("p1", "1234")
+            loadCapabilities()
+            const roms = []
+            for (let i = 0; i < 256; ++i)
+                roms.push(romKey(i))
+            setMany("p1", "org.example.Emu", roms)
+            compare(statusOf("org.example.Emu", romKey(256), true), "limit-reached", "the 257th rom key")
+            compare(statusOf("org.example.Emu", romKey(0), false), "ok", "a key that is set may change")
+            compare(statusOf("org.example.Other", romKey(256), true), "ok", "another app has its own count")
+            compare(statusOf("org.example.Emu", "roms.snes", true), "ok", "the other families count apart")
+            Platform.clearPermission("p1", "org.example.Emu", romKey(1))
+            tryCompare(clearSpy, "count", 1)
+            compare(statusOf("org.example.Emu", romKey(256), true), "ok", "room again after a clear")
+            load("p1")
+            compare(Platform.permissions.filter(p => p.appId === "org.example.Emu" && p.capability === romKey(256)).length, 1)
+            // 512 keys in all: 256 rom keys, roms.snes, 254 more systems and roms.all; the 513th is refused whatever its family.
+            const systems = []
+            for (let i = 0; i < 254; ++i)
+                systems.push("roms.s" + i)
+            setMany("p1", "org.example.Emu", systems)
+            compare(statusOf("org.example.Emu", "roms.all", true), "ok", "the 512th key")
+            compare(statusOf("org.example.Emu", "lifecycle", true), "limit-reached", "the 513th key")
+            compare(statusOf("org.example.Emu", "roms.snes", false), "ok", "a key that is set may change")
+        }
+
+        function test_the_mock_can_answer_every_change_with_one_word() {
+            signIn("p1", "1234")
+            loadCapabilities()
+            Platform.mockPermissionFault("failed")
+            compare(statusOf("org.example.Emu", "roms.snes", true), "failed")
+            Platform.clearPermission("p1", "org.example.Emu", "roms.snes")
+            tryCompare(clearSpy, "count", 1)
+            compare(clearSpy.signalArguments[0][3], "failed")
+            load("p1")
+            compare(Platform.permissions.length, 0, "a refused change stored nothing")
+            Platform.mockPermissionFault("")
+            compare(statusOf("org.example.Emu", "roms.snes", true), "ok")
+            load("p1")
+            compare(Platform.permissions.length, 1)
+        }
+
         function test_set_permission_follows_mayChange() {
             signIn("p3", "")
             loadCapabilities()

@@ -563,6 +563,12 @@ void Platform::mockAccessFault(const QString &status)
         mock->setAccessFault(status);
 }
 
+void Platform::mockPermissionFault(const QString &status)
+{
+    if (auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get()))
+        mock->setPermissionFault(status);
+}
+
 void Platform::mockReset()
 {
     if (auto *mock = qobject_cast<MockPlatformBackend *>(m_backend.get())) {

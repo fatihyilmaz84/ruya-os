@@ -195,7 +195,7 @@
 <context>
     <name>AccessPicker</name>
     <message>
-        <location filename="../qml/AccessPicker.qml" line="+312"/>
+        <location filename="../qml/AccessPicker.qml" line="+314"/>
         <location line="+377"/>
         <source>Cancel</source>
         <translation>İptal</translation>
@@ -567,7 +567,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+301"/>
+        <location filename="../qml/AppDetailPage.qml" line="+299"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
@@ -1070,7 +1070,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppPermissionsPage</name>
     <message>
-        <location filename="../qml/AppPermissionsPage.qml" line="+70"/>
+        <location filename="../qml/AppPermissionsPage.qml" line="+74"/>
         <source>The app may lose its saves or settings outside its own folder.</source>
         <translation>Uygulama, kendi klasörü dışındaki kayıtlarını veya ayarlarını kaybedebilir.</translation>
     </message>
@@ -1096,12 +1096,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+133"/>
+        <location line="+139"/>
         <source>High risk</source>
         <translation>Yüksek risk</translation>
     </message>
     <message>
-        <location line="-129"/>
+        <location line="-135"/>
         <source>Only an admin can change this.</source>
         <translation>Bunu yalnızca bir yönetici değiştirebilir.</translation>
     </message>
@@ -1117,17 +1117,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+93"/>
+        <location line="+99"/>
         <source>This app is not installed any more.</source>
         <translation>Bu uygulama artık yüklü değil.</translation>
     </message>
     <message>
-        <location line="-91"/>
+        <location line="-97"/>
         <source>The permission could not be changed. Try again.</source>
         <translation>İzin değiştirilemedi. Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+83"/>
+        <location line="+89"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
@@ -1175,6 +1175,16 @@ Bu geri alınamaz.</translation>
         <location line="+6"/>
         <source>Apps can&apos;t reach the console&apos;s own services.</source>
         <translation>Uygulamalar konsolun kendi hizmetlerine erişemez.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Your games (ROM Manager)</source>
+        <translation>Oyunlarınız (ROM Yöneticisi)</translation>
+    </message>
+    <message>
+        <location line="+45"/>
+        <source>Guests can&apos;t change these choices.</source>
+        <translation>Misafirler bu seçimleri değiştiremez.</translation>
     </message>
 </context>
 <context>
@@ -5493,7 +5503,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+113"/>
+        <location filename="../qml/PlayWithState.qml" line="+120"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
@@ -6389,6 +6399,94 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>RomKeyChoices</name>
+    <message>
+        <location filename="../qml/RomKeyChoices.qml" line="+64"/>
+        <source>Always allowed</source>
+        <translation>Her zaman izinli</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Ask each time</source>
+        <translation>Her seferinde sor</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not allowed</source>
+        <translation>İzinli değil</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Change</source>
+        <translation>Değiştir</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+1"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>All your games</source>
+        <translation>Tüm oyunlarınız</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 games</source>
+        <translation>%1 oyunları</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>A game</source>
+        <translation>Bir oyun</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A game that is no longer here</source>
+        <translation>Artık burada olmayan bir oyun</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>One game</source>
+        <translation>Tek oyun</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>can list and open</source>
+        <translation>listeleyip açabilir</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>No games yet</source>
+        <translation>Henüz oyun yok</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n game(s)</source>
+        <translation>
+            <numerusform>%n oyun</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>%n system(s)</source>
+        <translation>
+            <numerusform>%n sistem</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 can&apos;t keep more choices. Remove one first.</source>
+        <translation>%1 daha fazla seçim saklayamaz. Önce birini kaldırın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The choice could not be saved. Try again.</source>
+        <translation>Seçim kaydedilemedi. Yeniden dene.</translation>
+    </message>
+</context>
+<context>
     <name>RunnerText</name>
     <message>
         <location filename="../qml/RunnerText.qml" line="+21"/>
@@ -6875,7 +6973,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+807"/>
+        <location filename="../qml/Shell.qml" line="+808"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -6901,7 +6999,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+383"/>
+        <location line="+406"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -6950,12 +7048,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-206"/>
         <location line="+208"/>
-        <location line="+865"/>
+        <location line="+890"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2316"/>
+        <location line="-2364"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
@@ -6965,7 +7063,7 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlat.</translation>
     </message>
     <message>
-        <location line="+223"/>
+        <location line="+246"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
@@ -7029,7 +7127,7 @@ Bu geri alınamaz.</translation>
         <translation>Mağaza seçenekleri şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+808"/>
+        <location line="+833"/>
         <location line="+16"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -7066,7 +7164,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2258"/>
+        <location line="-2306"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7081,7 +7179,7 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+274"/>
+        <location line="+297"/>
         <location line="+108"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
@@ -7093,7 +7191,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+828"/>
+        <location line="+853"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>

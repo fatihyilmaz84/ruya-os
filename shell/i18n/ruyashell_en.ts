@@ -199,7 +199,7 @@
 <context>
     <name>AccessPicker</name>
     <message>
-        <location filename="../qml/AccessPicker.qml" line="+312"/>
+        <location filename="../qml/AccessPicker.qml" line="+314"/>
         <location line="+377"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
@@ -576,7 +576,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+301"/>
+        <location filename="../qml/AppDetailPage.qml" line="+299"/>
         <source>Official</source>
         <translation>Official</translation>
     </message>
@@ -1079,7 +1079,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppPermissionsPage</name>
     <message>
-        <location filename="../qml/AppPermissionsPage.qml" line="+70"/>
+        <location filename="../qml/AppPermissionsPage.qml" line="+74"/>
         <source>The app may lose its saves or settings outside its own folder.</source>
         <translation>The app may lose its saves or settings outside its own folder.</translation>
     </message>
@@ -1105,12 +1105,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+133"/>
+        <location line="+139"/>
         <source>High risk</source>
         <translation>High risk</translation>
     </message>
     <message>
-        <location line="-129"/>
+        <location line="-135"/>
         <source>Only an admin can change this.</source>
         <translation>Only an admin can change this.</translation>
     </message>
@@ -1126,17 +1126,17 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+93"/>
+        <location line="+99"/>
         <source>This app is not installed any more.</source>
         <translation>This app is not installed any more.</translation>
     </message>
     <message>
-        <location line="-91"/>
+        <location line="-97"/>
         <source>The permission could not be changed. Try again.</source>
         <translation>The permission could not be changed. Try again.</translation>
     </message>
     <message>
-        <location line="+83"/>
+        <location line="+89"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
@@ -1184,6 +1184,16 @@ This can&apos;t be undone.</translation>
         <location line="+6"/>
         <source>Apps can&apos;t reach the console&apos;s own services.</source>
         <translation>Apps can&apos;t reach the console&apos;s own services.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Your games (ROM Manager)</source>
+        <translation>Your games (ROM Manager)</translation>
+    </message>
+    <message>
+        <location line="+45"/>
+        <source>Guests can&apos;t change these choices.</source>
+        <translation>Guests can&apos;t change these choices.</translation>
     </message>
 </context>
 <context>
@@ -5519,7 +5529,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+113"/>
+        <location filename="../qml/PlayWithState.qml" line="+120"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
@@ -6421,6 +6431,96 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>RomKeyChoices</name>
+    <message>
+        <location filename="../qml/RomKeyChoices.qml" line="+64"/>
+        <source>Always allowed</source>
+        <translation>Always allowed</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Ask each time</source>
+        <translation>Ask each time</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not allowed</source>
+        <translation>Not allowed</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Change</source>
+        <translation>Change</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+1"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>All your games</source>
+        <translation>All your games</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 games</source>
+        <translation>%1 games</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>A game</source>
+        <translation>A game</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A game that is no longer here</source>
+        <translation>A game that is no longer here</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>One game</source>
+        <translation>One game</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>can list and open</source>
+        <translation>can list and open</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>No games yet</source>
+        <translation>No games yet</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n game(s)</source>
+        <translation>
+            <numerusform>%n game</numerusform>
+            <numerusform>%n games</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>%n system(s)</source>
+        <translation>
+            <numerusform>%n system</numerusform>
+            <numerusform>%n systems</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 can&apos;t keep more choices. Remove one first.</source>
+        <translation>%1 can&apos;t keep more choices. Remove one first.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The choice could not be saved. Try again.</source>
+        <translation>The choice could not be saved. Try again.</translation>
+    </message>
+</context>
+<context>
     <name>RunnerText</name>
     <message>
         <location filename="../qml/RunnerText.qml" line="+21"/>
@@ -6909,7 +7009,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+807"/>
+        <location filename="../qml/Shell.qml" line="+808"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -6935,7 +7035,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+383"/>
+        <location line="+406"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
@@ -6984,12 +7084,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-206"/>
         <location line="+208"/>
-        <location line="+865"/>
+        <location line="+890"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2316"/>
+        <location line="-2364"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
@@ -6999,7 +7099,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart to finish.</translation>
     </message>
     <message>
-        <location line="+223"/>
+        <location line="+246"/>
         <source>The game could not be closed</source>
         <translation>The game could not be closed</translation>
     </message>
@@ -7063,7 +7163,7 @@ This can&apos;t be undone.</translation>
         <translation>Store options are unavailable right now.</translation>
     </message>
     <message>
-        <location line="+808"/>
+        <location line="+833"/>
         <location line="+16"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -7100,7 +7200,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2258"/>
+        <location line="-2306"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7115,7 +7215,7 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+274"/>
+        <location line="+297"/>
         <location line="+108"/>
         <source>Running app</source>
         <translation>Running app</translation>
@@ -7127,7 +7227,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+828"/>
+        <location line="+853"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>

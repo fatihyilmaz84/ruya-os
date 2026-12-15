@@ -267,6 +267,7 @@ qt_add_qml_module(ruyashell
         qml/ManageProfilesPane.qml
         qml/ManagedProfilePage.qml
         qml/AppPermissionsPage.qml
+        qml/RomKeyChoices.qml
         qml/CompatibilityPage.qml
         qml/GameOptions.qml
         qml/GameOptionsPage.qml
