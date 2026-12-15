@@ -131,17 +131,18 @@ Item {
             const page = find("page_appPermissions")
             return (page ? findChildrenWithPrefix(page, "romPerm_") : []).map(r => r.objectName.slice(8))
         }
-        // The rows of the group, top to bottom.
+        // The rows whose objectName starts with `prefix`, top to bottom (a Repeater's items sit in the pane's column).
+        function collectRows(item, prefix, out) {
+            for (let i = 0; i < item.children.length; ++i) {
+                const child = item.children[i]
+                if (child.objectName && child.objectName.startsWith(prefix))
+                    out.push(child)
+                collectRows(child, prefix, out)
+            }
+        }
         function findChildrenWithPrefix(root, prefix) {
             const out = []
-            const walk = item => {
-                for (const child of item.children) {
-                    if (child.objectName && child.objectName.startsWith(prefix))
-                        out.push(child)
-                    walk(child)
-                }
-            }
-            walk(root)
+            collectRows(root, prefix, out)
             return out.sort((a, b) => a.mapToItem(root, 0, 0).y - b.mapToItem(root, 0, 0).y)
         }
         function gameDataCalls(op) { return GameData.mockCalls().filter(c => c.op === op).length }
