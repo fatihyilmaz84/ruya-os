@@ -512,5 +512,17 @@ function Start-QueueStick([string]$Image, [scriptblock]$Guest, [scriptblock]$Mon
     return $null
 }
 
+# What the queue does about the stick before it runs $Check (the stick's state: $Up it is attached, $Failed its set-up
+# failed once and is not tried again): "attach" (the first check that needs it), "detach" (vm-storage-check.ps1 attaches
+# sticks of its own and expects none), "refuse" (it needs the stick and there is none: not run, it would only SKIP),
+# "none".
+function Get-QueueStickAction([string]$Check, [string]$ScriptsDir, [bool]$Up, [bool]$Failed) {
+    $name = @($Check -split "\s+" | Where-Object { $_ })[0]
+    if ($Up -and $name -eq "vm-storage-check.ps1") { return "detach" }
+    if ($Up -or -not (Get-CheckNeedsStick $Check $ScriptsDir)) { return "none" }
+    if ($Failed) { return "refuse" }
+    return "attach"
+}
+
 # Takes the queue's stick off again (nothing to say when it is not attached).
 function Stop-QueueStick([scriptblock]$Monitor) { $null = & $Monitor (Get-StickDetachCommands $script:QueueStickId) }

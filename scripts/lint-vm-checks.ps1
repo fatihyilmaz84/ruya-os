@@ -328,6 +328,19 @@ try {
         $got = Get-CheckNeedsStick $e[0] $Scripts
         if ($got -ne $e[1]) { $problems.Add("vm-queue needs: '$($e[0])' needs a stick = $got, want $($e[1]) (its '# needs: stick' line)") }
     }
+    # what the queue does about the stick before each check (Get-QueueStickAction): attach once, detach before the storage check
+    foreach ($ac in @(
+        @{ check = "vm-roms-check.sh import"; up = $false; failed = $false; want = "attach" },
+        @{ check = "vm-roms-check.sh import"; up = $true; failed = $false; want = "none" },
+        @{ check = "vm-roms-check.sh scan"; up = $false; failed = $true; want = "refuse" },
+        @{ check = "vm-roms-check.sh policy"; up = $false; failed = $false; want = "none" },
+        @{ check = "vm-roms-check.sh policy"; up = $false; failed = $true; want = "none" },
+        @{ check = "vm-storage-check.ps1 scan"; up = $true; failed = $false; want = "detach" },
+        @{ check = "vm-storage-check.ps1 scan"; up = $false; failed = $false; want = "none" }
+    )) {
+        $got = Get-QueueStickAction $ac.check $Scripts $ac.up $ac.failed
+        if ($got -ne $ac.want) { $problems.Add("stick action: '$($ac.check)' with the stick up=$($ac.up) failed=$($ac.failed) is '$got', want '$($ac.want)'") }
+    }
     # the SKIP lines a passing check printed itself (RUY-1762): `SKIP:` / `SKIPPED:` at the start of a line only
     $skipCases = @(
         @{ name = "a SKIP line in a passing run"; text = @("PASS: a", "SKIP: Devices1 lists no mounted removable volume", "ALL CHECKS PASSED"); want = 1 },
@@ -398,7 +411,7 @@ try {
         $calls[$f] = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
         if (@(Get-Content (Join-Path $Scripts $f) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match "drive_add|device_add" })) { $problems.Add("scripts/${f}: spells a monitor attach command; Get-StickAttachCommands (vm-queue-lib.ps1) is the one place") }
     }
-    foreach ($fn in @("Get-CheckNeedsStick", "Start-QueueStick", "Stop-QueueStick", "Get-InnerSkips")) {
+    foreach ($fn in @("Get-QueueStickAction", "Start-QueueStick", "Stop-QueueStick", "Get-InnerSkips")) {
         if ($fn -notin $calls["vm-queue.ps1"]) { $problems.Add("scripts/vm-queue.ps1 does not call $fn (the stick or the inner SKIP lines would not reach the queue)") }
     }
     foreach ($fn in @("Send-StickMonitor", "New-StickImage", "Get-StickAttachCommands", "Get-StickDetachCommands")) {

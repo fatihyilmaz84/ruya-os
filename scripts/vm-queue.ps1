@@ -180,15 +180,14 @@ foreach ($c in $Checks) {
     # (vm-queue-lib.ps1, RUY-860).
     $skip = Get-CheckSkip $c $PSScriptRoot $Repo
     if ($skip) { $lines.Add("SKIPPED $name : $skip"); continue }
-    # vm-storage-check.ps1 hot-plugs sticks of its own and expects none: take the queue's stick off first (the next
-    # check that needs one gets it again).
-    if ($stickUp -and $script -eq "vm-storage-check.ps1") {
+    # The stick (RUY-1762, Get-QueueStickAction): attached once, before the first check that declares `# needs: stick`;
+    # taken off before vm-storage-check.ps1, which attaches sticks of its own and expects none.
+    $stickAction = Get-QueueStickAction $c $PSScriptRoot $stickUp $stickFailed
+    if ($stickAction -eq "detach") {
         try { Stop-QueueStick $monitor; [void](& $guestStep "gone") } catch { Write-Host "NOTE the stick could not be detached: $_" -ForegroundColor Yellow }
         $stickUp = $false
     }
-    # A stick for the checks that declare `# needs: stick <mode>` (RUY-1762): attached once, before the first of them.
-    $needsStick = Get-CheckNeedsStick $c $PSScriptRoot
-    if ($needsStick -and -not $stickUp -and -not $stickFailed) {
+    if ($stickAction -eq "attach") {
         Write-Host "== a formatted USB stick (the checks that declare '# needs: stick')"
         $stickLog = New-Object System.Collections.Generic.List[string]
         try { $stickFail = Start-QueueStick $stickImage $guestStep $monitor $stickLog }
@@ -197,10 +196,10 @@ foreach ($c in $Checks) {
             try { Stop-QueueStick $monitor } catch { }
         }
         $stickLog | Set-Content -Encoding UTF8 (Join-Path $outDir "stick.log")
-        if ($stickFail) { $stickFailed = $true; $lines.Add("FAIL stick: $stickFail"); $failed++ }
+        if ($stickFail) { $stickFailed = $true; $stickAction = "refuse"; $lines.Add("FAIL stick: $stickFail"); $failed++ }
         else { $stickUp = $true; $lines.Add("PASS stick (a formatted exFAT stick, Devices1 lists it mounted)") }
     }
-    if ($needsStick -and -not $stickUp) {
+    if ($stickAction -eq "refuse") {
         # one attempt: a check that needs the stick is not run without it (it would only SKIP), and says why
         $lines.Add("FAIL $name : not run, it needs the USB stick (see the FAIL stick line)")
         $failed++
