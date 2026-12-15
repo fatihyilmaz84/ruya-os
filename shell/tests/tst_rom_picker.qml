@@ -313,6 +313,27 @@ Item {
             compare(answers().length, 0)
         }
 
+        // A request that ends while the search keyboard is open takes the keyboard with it.
+        function test_the_keyboard_goes_with_the_request() {
+            setEntries(20)
+            start()
+            const run = openApp(retro)
+            const id = askPick("snes")
+            waitPicker()
+            keyClick(Qt.Key_Up)
+            tryVerify(() => find("accessPickerSearch").activeFocus)
+            keyClick(Qt.Key_Return)
+            const entry = find("accessPickerSearchEntry")
+            tryVerify(() => entry.shown && entry.activeFocus, 2000, "the keyboard opens")
+            Platform.mockCloseRequest(id, true, "timeout")
+            tryVerify(() => !door().shown)
+            verify(!entry.shown, "the keyboard closed with it")
+            tryVerify(() => run.app.activeFocus, 2000, "the focus goes back to the app")
+            askPick("snes")
+            waitPicker()
+            verify(!entry.shown, "the next request starts on the rows")
+        }
+
         // Every 500-entry page is read before anything shows, and the search filters all of them.
         function test_every_page_is_read_before_the_search() {
             setEntries(1203)

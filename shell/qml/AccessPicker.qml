@@ -183,6 +183,8 @@ FocusScope {
     }
     onRequestIdChanged: read()
     onSeveralHashChanged: read()
+    // Held, answered or ended: an open search keyboard goes with the sheet (the next showing starts on the rows).
+    onShownChanged: if (!shown && searchEntry.shown) searchEntry.close()
     Component.onCompleted: read()
     Connections {
         target: GameData
