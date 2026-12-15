@@ -4,7 +4,8 @@
 #       (`DeviceSettings.theme`, `Shell.u`, ...): a member access in code; the bare word in a comment or a
 #       string stays legal, so prose may name them; or names a type of shell/qml in code (`p as ModalLayer`);
 #   (b) a kit .h/.cpp that includes a shell header (a quoted include that is not a file under shell/kit, or
-#       any include named like a header under shell/src or shell/compositor); Qt and system headers are fine;
+#       any include named like a header under shell/src or shell/compositor: a bare name by name, a name with
+#       folders by path, so <linux/input.h> is not shell/src/input/Input.h); Qt and system headers are fine;
 #   (c) a file name (.qml, .js, .h, .cpp) under both shell/{qml,src} and shell/kit (two copies, and for a
 #       singleton two instances: Theme out of step), or a source listed in both CMake modules;
 #   (d) a kit .h/.cpp outside shell/kit/platform that includes a QtNetwork or QtDBus header (`<QNetwork...>`,
@@ -55,6 +56,20 @@ function Get-CMakeSources([string]$cmakeFile) {
     }
 }
 
+# Whether an include names a header of shell/src or shell/compositor ($headers: file name -> repo paths,
+# lower case). A bare name is compared by name, in any case (MSVC opens "input.h" as Input.h). A name with
+# folders is that file: it names a shell header only if a shell header's path ends with it, so a system
+# header that shares a shell header's name (<linux/input.h>, shell/src/input/Input.h) is not one.
+function Test-ShellHeader($headers, [string]$include) {
+    $inc = $include -replace '\\', '/'
+    $leaf = Split-Path -Leaf $inc
+    if (-not $headers.ContainsKey($leaf)) { return $false }
+    $tail = ($inc -replace '^(\.\.?/)+', '').ToLowerInvariant()
+    if ($tail -notmatch '/') { return $true }
+    foreach ($p in $headers[$leaf]) { if ($p.EndsWith('/' + $tail)) { return $true } }
+    return $false
+}
+
 function Invoke-Lint([string]$repo) {
     $shell = Join-Path $repo "shell"
     $kit = Join-Path $shell "kit"
@@ -84,9 +99,15 @@ function Invoke-Lint([string]$repo) {
     # (b) C++: includes only kit files, Qt and the system.
     $kitNames = @{}
     foreach ($f in $kitFiles) { $kitNames[$f.Name] = $true }
+    # The shell's headers: file name -> their repo paths (lower case), for Test-ShellHeader.
     $shellHeaders = @{}
     foreach ($d in @((Join-Path $shell "src"), (Join-Path $shell "compositor"))) {
-        if (Test-Path $d) { foreach ($h in Get-ChildItem $d -Recurse -File -Filter *.h) { $shellHeaders[$h.Name] = $true } }
+        if (Test-Path $d) {
+            foreach ($h in Get-ChildItem $d -Recurse -File -Filter *.h) {
+                if (-not $shellHeaders.ContainsKey($h.Name)) { $shellHeaders[$h.Name] = @() }
+                $shellHeaders[$h.Name] += (Get-Rel $h.FullName $repo).ToLowerInvariant()
+            }
+        }
     }
     foreach ($f in ($kitFiles | Where-Object { $_.Extension -eq ".h" -or $_.Extension -eq ".cpp" })) {
         $code = [IO.File]::ReadAllText($f.FullName)
@@ -99,7 +120,7 @@ function Invoke-Lint([string]$repo) {
                 $findings.Add("${rel}:$(Get-LineOf $code $m.Index): includes $($m.Groups[2].Value), a QtNetwork or QtDBus header; the kit gets network bytes through the host's art fetchers (RuyaKit::setArtFetcher), D-Bus only in shell/kit/platform")
                 continue
             }
-            if ($shellHeaders.ContainsKey($name) -and -not $kitNames.ContainsKey($name)) {
+            if ((Test-ShellHeader $shellHeaders $m.Groups[2].Value) -and -not $kitNames.ContainsKey($name)) {
                 $findings.Add("${rel}:$(Get-LineOf $code $m.Index): includes the shell header $($m.Groups[2].Value)")
             } elseif ($quoted -and -not $kitNames.ContainsKey($name) -and $name -notmatch '\.moc$|^moc_') {
                 $findings.Add("${rel}:$(Get-LineOf $code $m.Index): includes `"$($m.Groups[2].Value)`", which is not a file of shell/kit")
@@ -157,7 +178,7 @@ function Invoke-Lint([string]$repo) {
                 $code = [IO.File]::ReadAllText($f.FullName)
                 foreach ($m in $IncludeRe.Matches($code)) {
                     $name = Split-Path -Leaf $m.Groups[2].Value
-                    if (($shellHeaders.ContainsKey($name) -and -not $kitNames.ContainsKey($name)) -or $m.Groups[2].Value -match '(^|[\\/])shell[\\/]src[\\/]') {
+                    if (((Test-ShellHeader $shellHeaders $m.Groups[2].Value) -and -not $kitNames.ContainsKey($name)) -or $m.Groups[2].Value -match '(^|[\\/])shell[\\/]src[\\/]') {
                         $findings.Add("${rel}:$(Get-LineOf $code $m.Index): includes the shell header $($m.Groups[2].Value); an app uses the kit's API (RuyaKit.h) only")
                     }
                 }
@@ -189,6 +210,9 @@ if ($SelfTest) {
         Write-Fx "shell/src/settings/DeviceSettings.h" "#pragma once`n"
         Write-Fx "shell/CMakeLists.txt" "qt_add_qml_module(s URI RuyaShell SOURCES src/settings/DeviceSettings.h QML_FILES qml/Page.qml)`nadd_subdirectory(kit)`n"
         Write-Fx "shell/src/main.cpp" "#include `"DeviceSettings.h`"`n"
+        # (b) A system header named like a shell header is legal (RUY-1784: the kit's pad reader and Input.h).
+        Write-Fx "shell/src/input/Input.h" "#pragma once`n"
+        Write-Fx "shell/kit/pads/Pads.cpp" "#include <linux/input.h>`n#include <sys/ioctl.h>`n"
         # (e) A clean app: the kit's modules and its API header, a main.cpp of its own, prose naming RuyaShell.
         Write-Fx "apps/demo/qml/DemoPage.qml" "import QtQuick`nimport RuyaKit`n// not RuyaShell: the shell's module is not where an app runs`nItem { opacity: Theme.dimOpacity }`n"
         Write-Fx "apps/demo/src/main.cpp" "#include `"Kit.h`"`n#include <QGuiApplication>`n"
@@ -199,6 +223,7 @@ if ($SelfTest) {
         "an import of RuyaShell" =@({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nimport RuyaShell`nQtObject {}`n" }, 'imports RuyaShell')
         "a shell #include" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include `"DeviceSettings.h`"`n" }, 'includes the shell header DeviceSettings\.h')
         "a duplicate basename" = @({ Write-Fx "shell/qml/Tok.qml" "import QtQuick`nQtObject {}`n" }, 'Tok\.qml is also shell/qml/Tok\.qml')
+        "a shell #include with its folder, in another case" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include <input/input.h>`n" }, 'includes the shell header input/input\.h')
         "a QtNetwork include in the kit" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include <QNetworkReply>`n" }, 'includes QNetworkReply, a QtNetwork or QtDBus header')
         "a QtDBus include in the kit" = @({ Write-Fx "shell/kit/src/Bad.h" "#include <QtDBus/qdbusconnection.h>`n" }, 'includes QtDBus/qdbusconnection\.h, a QtNetwork or QtDBus header')
         "a kit file named like a shell singleton" = @({ Write-Fx "shell/kit/qml/Input.qml" "import QtQuick`nQtObject {}`n" }, '^shell/kit/qml/Input\.qml: Input\.qml is named like the shell singleton Input')

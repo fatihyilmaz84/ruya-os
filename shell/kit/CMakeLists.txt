@@ -173,6 +173,18 @@ if(RUYAKIT_SHARED)
     install(FILES "${CMAKE_BINARY_DIR}/RuyaKit/qmldir" "${CMAKE_BINARY_DIR}/RuyaKit/ruyakit.qmltypes" DESTINATION qml/RuyaKit)
 endif()
 
+# RuyaKitPads (ADR-015 A3.3, RUY-1784): the pad reader (PadDevices, evdev, Linux) and the navigation table
+# (PadMapper, ruya-inputd's Phase 0 table), kit-private C++: no QML type, no header in RuyaKit's API, never
+# linked into the ruyakit module. Its users link it: the shell's emergency reader (shell/src/input,
+# shell -> kit) and the app host library (shell/kit/apphost, ADR-015 A4). Position-independent, so the
+# shared app host can take it in. Tested by tst_kitpads (below) with the kit alone.
+qt_add_library(RuyaKitPads STATIC
+    pads/PadMapper.h pads/PadMapper.cpp
+    pads/PadDevices.h pads/PadDevices.cpp)
+set_target_properties(RuyaKitPads PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
+target_include_directories(RuyaKitPads PUBLIC pads)
+target_link_libraries(RuyaKitPads PUBLIC Qt6::Core)
+
 # RuyaKitTestSupport (RUY-1568): what a Qt Quick test runner of the shell or of an app links: the
 # `windowGuard` every test's init() asks (testsupport/WindowGuard.h), the `keySender` that sends a held key's
 # auto-repeats (testsupport/KeySender.h, RUY-1592) and the theme provider with the `hooks`
@@ -225,6 +237,15 @@ if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     qt_add_resources(tst_ruyakit_hooks "kittest_i18n" PREFIX "/i18n" BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES ${kittest_qm})
     add_dependencies(tst_ruyakit_hooks ruyakitplugin)
     add_test(NAME ruyakit_hooks COMMAND tst_ruyakit_hooks)
+
+    # The pad library's own test (RUY-1784): the navigation table and the device source's teardown, in
+    # C++ (QtTest), since RuyaKitPads has no QML type. The emergency reader's layers stay in the shell's
+    # tst_input_emergency.qml.
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    qt_add_executable(tst_kitpads tests/tst_kitpads.cpp)
+    set_target_properties(tst_kitpads PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_kitpads PRIVATE Qt6::Core Qt6::Test RuyaKitPads)
+    add_test(NAME kitpads COMMAND tst_kitpads)
 endif()
 
 if(RUYAKIT_PLATFORM)

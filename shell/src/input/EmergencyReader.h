@@ -61,7 +61,7 @@ signals:
 
 private:
     void setActive(bool on);
-    PadMapper *padFor(int pad);
+    PadMapper &padFor(int pad);
     void padEvent(int pad, int type, int code, int value);
     void padGone(int pad);
     void emitKeys(const std::vector<PadMapper::KeyEvent> &events);
@@ -70,7 +70,7 @@ private:
     bool m_readDevices = true;
     bool m_active = false;
     QTimer m_grace;
-    QHash<int, PadMapper *> m_pads;
+    QHash<int, PadMapper> m_pads;
     // How many pads hold each key.
     QHash<int, int> m_down;
     // Declared last: destroyed first, while the state its signals reach is still alive.

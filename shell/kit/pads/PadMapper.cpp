@@ -1,29 +1,18 @@
 #include "PadMapper.h"
 
-#include <QVariantMap>
+#include <Qt>
 
 #include <cmath>
+#include <iterator>
 
 namespace {
 constexpr double StickPress = 0.6;
 constexpr double StickRelease = 0.35;
 
-constexpr int KeyOf[8] = { Qt::Key_Up,   Qt::Key_Down, Qt::Key_Left, Qt::Key_Right,
-                           Qt::Key_Return, Qt::Key_Escape, Qt::Key_Menu, Qt::Key_HomePage };
-
-QVariantList toList(const std::vector<PadMapper::KeyEvent> &events)
-{
-    QVariantList out;
-    for (const auto &e : events)
-        out.append(QVariantMap{ { QStringLiteral("key"), e.key }, { QStringLiteral("pressed"), e.pressed } });
-    return out;
-}
+// In the order of PadMapper::Nav.
+constexpr int KeyOf[] = { Qt::Key_Up,     Qt::Key_Down,   Qt::Key_Left, Qt::Key_Right,    Qt::Key_Return,
+                          Qt::Key_Escape, Qt::Key_Menu,   Qt::Key_HomePage, Qt::Key_PageUp, Qt::Key_PageDown };
 } // namespace
-
-PadMapper::PadMapper(QObject *parent)
-    : QObject(parent)
-{
-}
 
 void PadMapper::setAxisRange(int code, int minimum, int maximum)
 {
@@ -33,19 +22,10 @@ void PadMapper::setAxisRange(int code, int minimum, int maximum)
     m_max[code] = maximum;
 }
 
-QVariantList PadMapper::feed(int type, int code, int value)
+QList<int> PadMapper::heldKeys() const
 {
-    return toList(handle(type, code, value));
-}
-
-QVariantList PadMapper::releaseAll()
-{
-    return toList(releaseEverything());
-}
-
-QVariantList PadMapper::heldKeys() const
-{
-    QVariantList out;
+    static_assert(std::size(KeyOf) == NavCount, "one Qt key per navigation key");
+    QList<int> out;
     for (int i = 0; i < NavCount; ++i) {
         if (m_held[i] > 0)
             out.append(KeyOf[i]);
@@ -119,6 +99,8 @@ std::vector<PadMapper::KeyEvent> PadMapper::handle(int type, int code, int value
         case BtnEast: button(Back, down, out); break;
         case BtnStart: button(Menu, down, out); break;
         case BtnMode: button(Guide, down, out); break;
+        case BtnTl: button(PrevTab, down, out); break;
+        case BtnTr: button(NextTab, down, out); break;
         case BtnDpadUp: button(Up, down, out); break;
         case BtnDpadDown: button(Down, down, out); break;
         case BtnDpadLeft: button(Left, down, out); break;
