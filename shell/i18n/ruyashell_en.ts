@@ -3086,7 +3086,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameOptionsPage</name>
     <message>
-        <location filename="../qml/GameOptionsPage.qml" line="+106"/>
+        <location filename="../qml/GameOptionsPage.qml" line="+130"/>
         <source>Play with</source>
         <translation>Play with</translation>
     </message>
@@ -3571,6 +3571,85 @@ This can&apos;t be undone.</translation>
         <location line="+10"/>
         <source>Force quit loses unsaved progress.</source>
         <translation>Force quit loses unsaved progress.</translation>
+    </message>
+</context>
+<context>
+    <name>ManageConfirm</name>
+    <message>
+        <location filename="../qml/ManageConfirm.qml" line="+30"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+147"/>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <location line="-122"/>
+        <source>Delete “%1”?</source>
+        <translation>Delete “%1”?</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+7"/>
+        <source>%1 and %n more</source>
+        <translation>
+            <numerusform>%1 and %n more</numerusform>
+            <numerusform>%1 and %n more</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+41"/>
+        <source>Delete %n game(s)?</source>
+        <translation>
+            <numerusform>Delete %n game?</numerusform>
+            <numerusform>Delete %n games?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Delete this game?</source>
+        <translation>Delete this game?</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+32"/>
+        <source>%n of them have several discs. Every disc is deleted.</source>
+        <translation>
+            <numerusform>%n of them has several discs. Every disc is deleted.</numerusform>
+            <numerusform>%n of them have several discs. Every disc is deleted.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>All %n disc(s) are deleted.</source>
+        <translation>
+            <numerusform>All %n disc is deleted.</numerusform>
+            <numerusform>All %n discs are deleted.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>The files are removed from this console. This can&apos;t be undone.</source>
+        <translation>The files are removed from this console. This can&apos;t be undone.</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Asked by %1.</source>
+        <translation>Asked by %1.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+31"/>
+        <source>Delete %n game(s)</source>
+        <translation>
+            <numerusform>Delete %n game</numerusform>
+            <numerusform>Delete %n games</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Delete</source>
+        <translation>Delete</translation>
     </message>
 </context>
 <context>
@@ -5109,7 +5188,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayWithPicker</name>
     <message>
-        <location filename="../qml/PlayWithPicker.qml" line="+79"/>
+        <location filename="../qml/PlayWithPicker.qml" line="+80"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -6036,7 +6115,7 @@ This can&apos;t be undone.</translation>
         <translation>Remap buttons</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+56"/>
         <source>Change</source>
         <translation>Change</translation>
     </message>
@@ -6046,7 +6125,7 @@ This can&apos;t be undone.</translation>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="-43"/>
         <source>Connect a controller first</source>
         <translation>Connect a controller first</translation>
     </message>
@@ -6545,7 +6624,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+803"/>
+        <location filename="../qml/Shell.qml" line="+807"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -6620,12 +6699,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-206"/>
         <location line="+208"/>
-        <location line="+821"/>
+        <location line="+865"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2272"/>
+        <location line="-2316"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
@@ -6699,7 +6778,7 @@ This can&apos;t be undone.</translation>
         <translation>Store options are unavailable right now.</translation>
     </message>
     <message>
-        <location line="+764"/>
+        <location line="+808"/>
         <location line="+16"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -6731,12 +6810,12 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-252"/>
+        <location line="-258"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2220"/>
+        <location line="-2258"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -6763,7 +6842,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+784"/>
+        <location line="+828"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>
@@ -8202,12 +8281,12 @@ This can&apos;t be undone.</translation>
     <name>UninstallConfirm</name>
     <message>
         <location filename="../qml/UninstallConfirm.qml" line="+55"/>
-        <location line="+259"/>
+        <location line="+250"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-259"/>
+        <location line="-250"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -8227,7 +8306,7 @@ This can&apos;t be undone.</translation>
         <translation>Roll back</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+8"/>
         <source>Roll back %1?</source>
         <translation>Roll back %1?</translation>
     </message>

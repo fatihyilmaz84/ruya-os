@@ -51,11 +51,14 @@ FocusScope {
     // The item the focus left when Up went to the tab pill: where Down returns.
     property Item returnItem: null
 
-    // What the buttons do: the page's, Back when a page is pushed (never at a tab root), the tabs. A page with a
+    // What the buttons declare: the page's, Back when a page is pushed (never at a tab root), the tabs. A page with a
     // dialog open (`modal`) says what the dialog's buttons do and nothing else: the dialog takes every key.
-    readonly property var hints: page && page.modal ? page.hints : (page ? page.hints : []).concat(
+    readonly property var declaredHints: page && page.modal ? page.hints : (page ? page.hints : []).concat(
         pushed ? [{ action: "back", text: qsTr("Back") }] : [],
         [{ actions: ["tabPrev", "tabNext"], text: qsTr("Tabs") }])
+    // What the hint bar shows: the declared list through the one resolver (ADR-054), as the shell's bar does. A dimmed
+    // control under the focus (a header button, a settings row) drops A; a page never filters for it itself.
+    readonly property var hints: ControlState.resolveHints(root.Window.activeFocusItem, declaredHints)
 
     // Makes a page of `component` in the content area and wires it to the frame. The page is hidden until the
     // stack shows it.
