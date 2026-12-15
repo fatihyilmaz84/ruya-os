@@ -16,7 +16,12 @@
 #       shell/compositor, or a path through shell/src), or a file (.qml, .js, .h, .cpp) named like one under
 #       shell/qml, shell/src or shell/kit: a copy (main.cpp excepted, every program has its own);
 #   (f) a kit file (.qml, .js, .h, .cpp) whose name is one of the shell-only singletons (DeviceSettings,
-#       Input, Audio, Session, Store, ...): RUY-1421; (c) already refuses a name that exists in both trees.
+#       Input, Audio, Session, Store, ...): RUY-1421; (c) already refuses a name that exists in both trees;
+#   (g) an include of an app-host header (a header under shell/kit/apphost, ADR-015 A4, RUY-1783) in a .h/.cpp
+#       under shell/ outside shell/kit/apphost (shell/src, shell/compositor, shell/tests, and the rest of the
+#       kit: src, platform, testsupport, tests): RuyaAppHost is the app's host, the shell never links it and
+#       RuyaKit and RuyaPlatform never include it. Its other half, a QtMultimedia header outside
+#       shell/kit/apphost, comes with AppSfx (RUY-1785). Only an app (apps/) includes RuyaAppHost.h.
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
@@ -138,6 +143,26 @@ function Invoke-Lint([string]$repo) {
         }
     }
 
+    # (g) the app host is the app's: no include of one of its headers anywhere else under shell/.
+    $appHost = Join-Path $kit "apphost"
+    $appHostHeaders = @{}
+    if (Test-Path $appHost) { foreach ($h in Get-ChildItem $appHost -Recurse -File -Filter *.h) { $appHostHeaders[$h.Name] = $true } }
+    if ($appHostHeaders.Count -gt 0) {
+        $outside = @($kitFiles | Where-Object { -not ((Get-Rel $_.FullName $repo) -like "shell/kit/apphost/*") })
+        foreach ($d in @((Join-Path $shell "src"), (Join-Path $shell "compositor"), (Join-Path $shell "tests"))) {
+            if (Test-Path $d) { $outside += @(Get-ChildItem $d -Recurse -File) }
+        }
+        foreach ($f in ($outside | Where-Object { $_.Extension -eq ".h" -or $_.Extension -eq ".cpp" })) {
+            $code = [IO.File]::ReadAllText($f.FullName)
+            foreach ($m in $IncludeRe.Matches($code)) {
+                $name = Split-Path -Leaf $m.Groups[2].Value
+                if ($appHostHeaders.ContainsKey($name)) {
+                    $findings.Add("$(Get-Rel $f.FullName $repo):$(Get-LineOf $code $m.Index): includes the app-host header $($m.Groups[2].Value); RuyaAppHost is an app's (apps/), the shell, RuyaKit and RuyaPlatform never include it")
+                }
+            }
+        }
+    }
+
     # (e) the apps: the console's code through the kit's modules only, and no copy of a shell or kit file.
     $apps = Join-Path $repo "apps"
     if (Test-Path $apps) {
@@ -191,7 +216,10 @@ if ($SelfTest) {
         Write-Fx "shell/src/main.cpp" "#include `"DeviceSettings.h`"`n"
         # (e) A clean app: the kit's modules and its API header, a main.cpp of its own, prose naming RuyaShell.
         Write-Fx "apps/demo/qml/DemoPage.qml" "import QtQuick`nimport RuyaKit`n// not RuyaShell: the shell's module is not where an app runs`nItem { opacity: Theme.dimOpacity }`n"
-        Write-Fx "apps/demo/src/main.cpp" "#include `"Kit.h`"`n#include <QGuiApplication>`n"
+        Write-Fx "apps/demo/src/main.cpp" "#include `"Kit.h`"`n#include `"RuyaAppHost.h`"`n#include <QGuiApplication>`n"
+        # (g) The app host includes the kit; an app includes the app host.
+        Write-Fx "shell/kit/apphost/RuyaAppHost.h" "#pragma once`n#include `"Kit.h`"`n"
+        Write-Fx "shell/kit/apphost/RuyaAppHost.cpp" "#include `"RuyaAppHost.h`"`n"
     }
     $cases = [ordered]@{
         "a member access on a shell singleton" = @({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nQtObject { readonly property real s: Display.uiScaleFactor }`n" }, 'reads Display\.\*')
@@ -208,6 +236,9 @@ if ($SelfTest) {
         "an app that includes a shell header" = @({ Write-Fx "apps/demo/src/Bad.cpp" "#include `"DeviceSettings.h`"`n" }, '^apps/demo/src/Bad\.cpp:1: includes the shell header DeviceSettings\.h')
         "an app that includes through shell/src" = @({ Write-Fx "apps/demo/src/Bad.cpp" "#include `"../../shell/src/x/Thing.h`"`n" }, 'includes the shell header \.\./\.\./shell/src/x/Thing\.h')
         "an app file copied from shell/qml" = @({ Write-Fx "apps/demo/qml/Page.qml" "import QtQuick`nItem {}`n" }, '^apps/demo/qml/Page\.qml: Page\.qml is also shell/qml/Page\.qml')
+        "an app-host include in the kit" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include `"RuyaAppHost.h`"`n" }, '^shell/kit/src/Bad\.cpp:1: includes the app-host header RuyaAppHost\.h')
+        "an app-host include in the platform module" = @({ Write-Fx "shell/kit/platform/Bad.h" "#include <apphost/RuyaAppHost.h>`n" }, '^shell/kit/platform/Bad\.h:1: includes the app-host header apphost/RuyaAppHost\.h')
+        "an app-host include in the shell" = @({ Write-Fx "shell/src/kithost/Bad.cpp" "#include `"RuyaAppHost.h`"`n" }, '^shell/src/kithost/Bad\.cpp:1: includes the app-host header RuyaAppHost\.h')
         "an app file copied from the kit" = @({ Write-Fx "apps/demo/qml/Tok.qml" "import QtQuick`nItem {}`n" }, '^apps/demo/qml/Tok\.qml: Tok\.qml is also shell/kit/qml/Tok\.qml')
     }
     try {

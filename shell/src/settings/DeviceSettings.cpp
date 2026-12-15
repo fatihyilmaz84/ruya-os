@@ -1,12 +1,14 @@
 #include "DeviceSettings.h"
 
+#include "ThemeSource.h"
+
 #include <QLocale>
 #include <QMetaObject>
 #include <QRegularExpression>
 #include <QtMath>
 
 namespace {
-constexpr qreal kMaxOverscan = 0.10;
+constexpr qreal kMaxOverscan = ThemeSource::MaxSafeArea;   // the kit clamps the safe area to it too
 constexpr qreal kMaxWallpaperDim = 0.60;
 }
 
@@ -108,8 +110,7 @@ void DeviceSettings::applyLanguage(bool retranslate)
 
 bool DeviceSettings::isValidQuality(const QString &value)
 {
-    return value == QLatin1String("high") || value == QLatin1String("balanced")
-        || value == QLatin1String("performance");
+    return ThemeSource::isTier(value);   // the kit's tier list, one copy
 }
 
 bool DeviceSettings::isValidLanguage(const QString &value)

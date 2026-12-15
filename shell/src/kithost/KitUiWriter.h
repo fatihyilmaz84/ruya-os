@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <QVariantMap>
 
+#include "UiJson.h"
 #include "UserAcl.h"
 
 class Audio;
@@ -85,9 +86,10 @@ class KitUiWriter : public QObject, public QQmlParserStatus
 
 public:
     static constexpr int DebounceMs = 50;
-    static constexpr int Version = 1;
-    static inline const QString FileName = QStringLiteral("ui.json");
-    static inline const QString TempName = QStringLiteral(".ui.json.tmp");
+    // The file's names and version are the kit's (UiJson.h), which its reader uses too.
+    static constexpr int Version = RuyaKit::UiJson::Version;
+    static inline const QString FileName = QString::fromLatin1(RuyaKit::UiJson::FileName);
+    static inline const QString TempName = QString::fromLatin1(RuyaKit::UiJson::TempName);
 
     explicit KitUiWriter(QObject *parent = nullptr);
 
@@ -121,7 +123,7 @@ private:
     bool writeFile(const QString &user, const QByteArray &bytes);
     QString folderOf(const QString &user) const;
 
-    QString m_directory = QStringLiteral("/run/ruya-ui");
+    QString m_directory = QString::fromLatin1(RuyaKit::UiJson::Directory);
     QStringList m_users;
     QPointer<KitUiFs> m_fs;
     QPointer<ThemeSource> m_theme;

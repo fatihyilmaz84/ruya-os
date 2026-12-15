@@ -7016,7 +7016,7 @@ mk_inst() { # <root>
         "$x/qml/RuyaKit" "$x/qml/RuyaPlatform" "$x/lib" "$a/x86_64/stable/active/files/ruyaos" "$a/current/active"
     printf '[core]\nrepo_version=1\nmode=bare-user-only\n' > "$r/repo/config"
     echo module > "$x/qml/RuyaKit/qmldir"; echo module > "$x/qml/RuyaPlatform/qmldir"
-    echo elf > "$x/lib/libruyakit.so"; echo elf > "$x/lib/libruyaplatform.so"
+    echo elf > "$x/lib/libruyakit.so"; echo elf > "$x/lib/libruyaplatform.so"; echo elf > "$x/lib/libruyaapphost.so"
     printf '[Application]\nname=org.ruyaos.RomManager\nruntime=org.fedoraproject.KDE6Platform/x86_64/f44\n\n[Extension org.ruyaos.Platform]\ndirectory=ruyaos\nversion=0\n' \
         > "$a/x86_64/stable/active/metadata"
     cp "$a/x86_64/stable/active/metadata" "$a/current/active/metadata"
@@ -7047,6 +7047,7 @@ assert_case "an app without the extension point" "no [Extension org.ruyaos.Platf
 assert_case "a non-empty /app/ruyaos" "/app/ruyaos is not an empty folder" "echo x > \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/files/ruyaos/f\""
 assert_case "an app without /app/ruyaos" "/app/ruyaos is not an empty folder" "rmdir \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/files/ruyaos\""
 assert_case "an extension without libruyakit.so" "no lib/libruyakit.so" "rm \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyakit.so\""
+assert_case "an extension without libruyaapphost.so" "no lib/libruyaapphost.so" "rm \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyaapphost.so\""
 assert_case "an extension without RuyaPlatform" "no qml/RuyaPlatform/qmldir" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/qml/RuyaPlatform\""
 printf 'org.ruyaos.RomManager\n%s.Other\n' "$fixture_ns" > "$fi_/manager-apps2"
 mk_inst "$fr"

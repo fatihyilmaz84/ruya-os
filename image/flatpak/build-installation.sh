@@ -227,7 +227,7 @@ assert_installation() {
         fi
     done <<<"$wantlist"
     for ext in $(grep "^runtime/$EXTENSION/" <<<"$wantlist" || true); do
-        for d in qml/RuyaKit/qmldir qml/RuyaPlatform/qmldir lib/libruyakit.so lib/libruyaplatform.so; do
+        for d in qml/RuyaKit/qmldir qml/RuyaPlatform/qmldir lib/libruyakit.so lib/libruyaplatform.so lib/libruyaapphost.so; do
             [ -e "$root/$ext/active/files/$d" ] || problems+=("$ext: no $d")
         done
     done
