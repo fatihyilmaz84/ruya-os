@@ -2,6 +2,8 @@
 # modes: check service policy fd inplace xdev import scan access manage ident clean seed seedids
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
+# needs: stick check import scan
+# (a formatted exFAT stick that Devices1 lists mounted: vm-queue.ps1 hot-plugs one before these modes, RUY-1762; check runs both)
 # Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
 # A10; RUY-1153) inside a running VM or on the Dell, as root. The RUY-1152 spike's stand-in version of
 # this check is scripts/spikes/rom-fd/spike-check.sh. Modes:
