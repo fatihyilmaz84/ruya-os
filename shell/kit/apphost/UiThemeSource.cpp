@@ -11,17 +11,15 @@ UiThemeSource::UiThemeSource(KitUiReader *reader, QObject *parent)
     : ThemeSource(parent)
     , m_reader(reader)
 {
-    if (!reader)
-        return;
-    connect(reader, &KitUiReader::changed, this, &UiThemeSource::apply);
+    if (reader)
+        connect(reader, &KitUiReader::changed, this, &UiThemeSource::apply);
     apply();
 }
 
 void UiThemeSource::apply()
 {
+    // No good document yet (an empty object): every field is missing, so every value is the default.
     const QJsonObject ui = m_reader ? m_reader->values() : QJsonObject();
-    if (ui.isEmpty())
-        return;   // no good document yet: the defaults stay
     // ui-v1's theme fields (docs/specs/schemas/ui-v1.json). A missing or mistyped string is "" and a number
     // NaN: values the setters refuse, so they take the default.
     constexpr double none = std::numeric_limits<double>::quiet_NaN();
