@@ -178,12 +178,13 @@ Item {
             verify(Session.running.find(r => r.instance === run.instance).frozen !== true)
             compare(answers().length, 0, "nothing is answered before the player decides")
             compare(Platform.accessRequest.request, id)
-            // One list of the request's hashes (two tell one from several) and one read of the systems.
+            // One list of the request's hashes (every match: at most one per sha1, and 16 sha1s at most; several go to
+            // the picker with this read) and one read of the systems.
             const lists = GameData.mockCalls().filter(c => c.op === "list")
             compare(lists.length, 1)
             compare(lists[0].filter.system, "snes")
             compare(JSON.stringify(lists[0].filter.sha1s), JSON.stringify([questSha1, unknownSha1]))
-            compare(lists[0].limit, 2)
+            compare(lists[0].limit, 16)
             compare(GameData.mockCalls().filter(c => c.op === "systems").length, 1)
             compare(GameData.mockCalls().length, 2, "nothing else is read")
         }
@@ -255,20 +256,19 @@ Item {
             tryVerify(() => run.app.activeFocus, 2000, "the focus goes back to the app")
         }
 
-        // Several entries match: the picker's (RUY-1766). Until it lands the request stays queued, unanswered, and does
-        // not hold the other door's card back.
-        function test_a_hash_with_several_matches_waits_for_the_picker() {
+        // Several entries match: not this card's but the picker's (RUY-1766, tst_rom_picker), which gets what the card
+        // read.
+        function test_a_hash_with_several_matches_goes_to_the_picker() {
             start()
             openApp(retro)
             const id = askHash([questSha1, game01Sha1])
             settled(id)
-            verify(!door().shown, "no card for several matches")
+            verify(card().several, "the card's read found several")
             verify(!card().pending, "the card leaves it")
+            tryVerify(() => door().shown && door().current === find("accessPicker"), 2000, "the picker shows it")
+            verify(!card().shown, "no card for several matches")
             compare(answers().length, 0, "nothing answered")
-            compare(Platform.accessRequest.request, id, "still queued")
-            Platform.mockManageRequest("p1", retro, "delete", { ids: [e1] })
-            tryVerify(() => door().shown && door().current === find("manageConfirm"), 2000,
-                      "a later manage request shows")
+            compare(Platform.accessRequest.request, id)
         }
 
         function test_a_system_with_games() {

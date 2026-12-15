@@ -68,13 +68,13 @@
 <context>
     <name>AccessCard</name>
     <message>
-        <location filename="../qml/AccessCard.qml" line="+41"/>
+        <location filename="../qml/AccessCard.qml" line="+42"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+143"/>
+        <location line="+148"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -194,6 +194,147 @@
         <location line="+215"/>
         <source>Couldn&apos;t send your answer. Try again.</source>
         <translation>Couldn&apos;t send your answer. Try again.</translation>
+    </message>
+</context>
+<context>
+    <name>AccessPicker</name>
+    <message>
+        <location filename="../qml/AccessPicker.qml" line="+312"/>
+        <location line="+377"/>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <location line="-375"/>
+        <location line="+2"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Remove</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Choose</source>
+        <translation>Choose</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <location line="+306"/>
+        <source>Share %n game(s)</source>
+        <translation>
+            <numerusform>Share %n game</numerusform>
+            <numerusform>Share %n games</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="-299"/>
+        <source>%1: which copy of %2?</source>
+        <translation>%1: which copy of %2?</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 wants some %2 games</source>
+        <translation>%1 wants some %2 games</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 wants a %2 game</source>
+        <translation>%1 wants a %2 game</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>You have more than one version it accepts. It gets the one you pick.</source>
+        <translation>You have more than one version it accepts. It gets the one you pick.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Choose the ones to share. It gets read-only copies of those games.</source>
+        <translation>Choose the ones to share. It gets read-only copies of those games.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Pick one. %1 gets a read-only copy of its files, nothing else.</source>
+        <translation>Pick one. %1 gets a read-only copy of its files, nothing else.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Not identified</source>
+        <translation>Not identified</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%n disc(s)</source>
+        <translation>
+            <numerusform>%n disc</numerusform>
+            <numerusform>%n discs</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Your game library can&apos;t be read.</source>
+        <translation>Your game library can&apos;t be read.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>You have no %1 games yet.</source>
+        <translation>You have no %1 games yet.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>You have no %1 games yet. Import them from a USB drive.</source>
+        <translation>You have no %1 games yet. Import them from a USB drive.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Details: %1</source>
+        <translation>Details: %1</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Guests can&apos;t import games. Switch to your profile to add some.</source>
+        <translation>Guests can&apos;t import games. Switch to your profile to add some.</translation>
+    </message>
+    <message>
+        <location line="+108"/>
+        <location line="+2"/>
+        <source>Search %1 games</source>
+        <translation>Search %1 games</translation>
+    </message>
+    <message>
+        <location line="-1"/>
+        <source>Title</source>
+        <translation>Title</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>No match</source>
+        <translation>No match</translation>
+    </message>
+    <message>
+        <location line="+54"/>
+        <source>Chosen</source>
+        <translation>Chosen</translation>
+    </message>
+    <message>
+        <location line="+62"/>
+        <source>Couldn&apos;t send your answer. Try again.</source>
+        <translation>Couldn&apos;t send your answer. Try again.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+16"/>
+        <source>%n chosen</source>
+        <translation>
+            <numerusform>%n chosen</numerusform>
+            <numerusform>%n chosen</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+67"/>
+        <source>Try again</source>
+        <translation>Try again</translation>
     </message>
 </context>
 <context>
@@ -6269,7 +6410,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>RomDoorHost</name>
     <message>
-        <location filename="../qml/RomDoorHost.qml" line="+112"/>
+        <location filename="../qml/RomDoorHost.qml" line="+125"/>
         <source>Saved for this time only</source>
         <translation>Saved for this time only</translation>
     </message>
@@ -8751,7 +8892,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ZoneChooser</name>
     <message>
-        <location filename="../qml/ZoneChooser.qml" line="+108"/>
+        <location filename="../qml/ZoneChooser.qml" line="+100"/>
         <source>Africa</source>
         <translation>Africa</translation>
     </message>

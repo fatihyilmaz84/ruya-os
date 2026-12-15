@@ -5,12 +5,13 @@ import RuyaShell
 // The ROM access card (ADR-048 A11.3, 04 §5.6 "The ROM door's shell surfaces", RUY-1738): what an app's ROM request
 // (Platform.accessRequest) of scope `hash`, `system` or `all` asks the player, over that app. RomDoorHost shows it, one
 // request at a time, only while the app is in front, as ManageConfirm; `pick` and a `hash` that several entries
-// match are the picker's (RUY-1766): until it lands the card leaves them (`pending` false) and they stay queued until
-// the service ends them (600 s).
+// match are the picker's (AccessPicker, RUY-1766): the card leaves them (`pending` false); for a hash its read tells
+// (`several`), and the host hands that request to the picker.
 //
 // The card reads its own words when its request becomes current (each read once per request):
-//   hash    GameData.listEntries({ system, sha1s }, 0, 2) (two tell none, one and several apart) and systemCounts()
-//           (the system's name for the match line): "Allow %1 to use your copy of %2?" with the one match, never a
+//   hash    GameData.listEntries({ system, sha1s }, 0, 16) (every match: one entry per distinct primary sha1, and a
+//           request names at most 16) and systemCounts() (the system's name for the match line); several matches go to
+//           the picker with what was read, so it reads nothing again: "Allow %1 to use your copy of %2?" with the one match, never a
 //           count or another title; none: "You don't have this game" with Cancel only (the import button is RUY-1740's;
 //           the request names no title, so the card names none)
 //   system  systemCounts(): the system's name and its games ("38 games · PlayStation", "No games yet")
@@ -28,7 +29,7 @@ import RuyaShell
 // your answer. Try again." under the buttons.
 //
 // The host's side: requestId, seq, appId, pending, ready, allowed, appName, present(), answered() as ManageConfirm's,
-// and answerFailed() (the host shows the card again). `allowed`: the request is the active profile's (guests and
+// answerFailed() (the host shows the card again), `several` and `guest` (the host's). `allowed`: the request is the active profile's (guests and
 // non-admins included).
 //
 // Modal: every key is taken, but Guide (`guideKey`), which the Shell turns into the Hub; the card is held then.
@@ -53,16 +54,17 @@ DialogCard {
         return scope === "hash" || scope === "system" || scope === "all"
     }
     readonly property bool handles: takes(live.scope)
-    // A request the card has words for: a hash that several entries match is the picker's.
-    readonly property bool pending: requestId !== "" && handles && !(ready && request.scope === "hash" && matches !== null
-                                                                     && matches.length > 1)
+    // A hash that several entries match: the picker's (the host hands it over).
+    readonly property bool several: ready && request.scope === "hash" && matches !== null && matches.length > 1
+    // A request the card has words for.
+    readonly property bool pending: requestId !== "" && handles && !several
     readonly property bool ready: requestId !== "" && readyId === requestId
     readonly property bool allowed: requestId !== "" && live.profile === Profiles.activeProfile
 
     // ---- the words: the request and what was read for it, kept together when the reads are in ----
     property string readyId: ""
     property var request: ({})
-    property var matches: null       // hash: GameData's entries (at most 2), null when the list failed
+    property var matches: null       // hash: GameData's entries (every match), null when the list failed
     property string listStatus: ""   // hash: the list's status word ("Details: %1" when it failed)
     property var systems: null       // GameData.systemCounts() rows, null when it failed
     // The answer of this request did not reach the service: the retry line shows.
@@ -72,7 +74,8 @@ DialogCard {
     readonly property var match: scope === "hash" && matches !== null && matches.length === 1 ? matches[0] : null
     // "match", "none", "error", "system" or "all".
     readonly property string kind: scope !== "hash" ? scope : matches === null ? "error" : match !== null ? "match" : "none"
-    readonly property bool guest: Object.keys(Profiles.active).length === 0 || Profiles.active.role === "guest"
+    // The active profile keeps no choice (the host's rule, RomDoorHost.guestSeat).
+    property bool guest: false
 
     function systemOf(id) {
         return (systems ?? []).find(s => s.id === id)
@@ -88,6 +91,9 @@ DialogCard {
     readonly property int systemGames: (systemOf(request.system ?? "") ?? { entries: 0 }).entries
 
     // ---- reading ----
+    // A hash request names 1 to 16 sha1s (Platform1.xml, RequestRomAccess) and an entry matches by its one primary
+    // sha1, so 16 entries are every match.
+    readonly property int hashMatchesMax: 16
     property real listCall: 0
     property real systemsCall: 0
     property var readMatches: null
@@ -116,7 +122,7 @@ DialogCard {
             const filter = { sha1s: r.sha1s }
             if ((r.system ?? "") !== "")
                 filter.system = r.system
-            listCall = GameData.listEntries(filter, 0, 2)
+            listCall = GameData.listEntries(filter, 0, hashMatchesMax)
         }
         systemsCall = GameData.systemCounts()
     }
@@ -152,7 +158,7 @@ DialogCard {
     Connections {
         target: Platform
         function onAccessAnswered(request, choice, result) {
-            if (request !== card.requestId || result !== "failed")
+            if (request !== card.requestId || result !== "failed" || !card.pending)     // the picker's own answer
                 return
             card.failedAnswer = true
             card.answerFailed()

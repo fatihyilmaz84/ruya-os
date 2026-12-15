@@ -69,17 +69,9 @@ FocusScope {
     readonly property real listHeight: rowStep * visibleRows
     readonly property real listTop: rowStep      // the Search row sits above the lists
 
-    // Lower case, no accents, Turkish dotless i as i, "_" as a space: "İstanbul" and "istanbul" match,
-    // "Zürich" and "zurich" too. NFD splits an accent off its letter; the combining marks go.
+    // The shell's search rule (SearchText: lower case, no accents, the dotless i as i, "_" as a space).
     function normalize(text) {
-        let out = ""
-        for (const ch of (text ?? "").normalize("NFD")) {
-            const code = ch.codePointAt(0)
-            if (code >= 0x300 && code <= 0x36f)
-                continue                    // a combining accent
-            out += code === 0x131 ? "i" : ch    // the Turkish dotless i
-        }
-        return out.toLowerCase().split("_").join(" ").trim()
+        return SearchText.normalize(text)
     }
 
     // The host's keyboard answered: filter by `text` and land on the first result (Search when none).
