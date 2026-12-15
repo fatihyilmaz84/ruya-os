@@ -3,9 +3,9 @@
 # A page, a row or a modal declares `hints` and `dimmed`; the frame's resolver drops the A verb (and Left/Right adjust)
 # of a dimmed control. A component that filters its own hints by `dimmed` is a second copy of that rule that drifts
 # (RUY-1734: RomSettingsPage and the app's HintBar each had one). This check fails on, outside ControlState.qml:
-#   - a `.filter(` on a hint list that tests `dimmed` or drops `action !== "accept"`;
-#   - a `hints` / `readyHints` / `modalHints` (any property ending in `hints`) binding whose expression names `dimmed`.
-# A statement that needs one ends in `// hint-ok: <reason>` (on any of its lines).
+#   - a `.filter(` statement (all its lines) that tests a dimmed flag or drops `action !== "accept"`;
+#   - a `hints` / `readyHints` / `modalHints` (any property ending in `hints`) binding (all its lines) whose expression names a dimmed flag in any spelling (dimmed, isDimmed, onDimmedRow).
+# A statement that needs one carries `// hint-ok: <reason>` on any of its lines (the reason is required).
 #
 #   .\scripts\lint-hint-resolver.ps1 [-QmlDir <dir>[,<dir>]] [-Root <repo>] [-SelfTest]
 #   (default: shell\qml, shell\kit\qml and every app's apps\<app>\qml of -Root, this repo)
@@ -15,24 +15,25 @@ param([string[]]$QmlDir, [string]$Root = (Split-Path -Parent $PSScriptRoot), [sw
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $Resolver = "ControlState.qml"
 $filterRe = [regex]'\.filter\s*\('
-$filterDimRe = [regex]'\bdimmed\b|\.action\s*!==?\s*"accept"'
-$bindingRe = [regex]'^\s*(?:readonly\s+)?(?:property\s+\w+\s+)?\w*[hH]ints\s*:'
+# A filter of a hint list that tests a dimmed flag (any spelling: dimmed, isDimmed, onDimmedRow) or drops the accept verb.
+$filterDimRe = [regex]'(?i)dimmed|\.action\s*!==?\s*["'']accept["'']'
+$bindingRe = [regex]'^\s*(?:readonly\s+)?(?:property\s+[\w<>.]+\s+)?\w*[hH]ints\s*:'
+$dimmedRe = [regex]'(?i)dimmed'
+$escapeRe = [regex]'hint-ok:\s*\S'
 
-# The findings of one file's text: "<line>: <message>" strings.
+# The findings of one file's text: "<line>: <message>" strings. A statement is the line that opens it and every line
+# that continues it (more indented, or brackets still open); a rule reads the whole statement.
 function Get-HintResolverFindings([string]$raw) {
     $found = New-Object System.Collections.Generic.List[string]
     $rawLines = $raw -split "`r?`n"
     $codeLines = (ConvertTo-CodeOnly $raw) -split "`r?`n"
+    $skipTo = -1
     for ($i = 0; $i -lt $codeLines.Count; $i++) {
+        if ($i -le $skipTo) { continue }
         $line = $codeLines[$i]
-        if ($filterRe.IsMatch($line) -and $filterDimRe.IsMatch($line)) {
-            if ($rawLines[$i] -notmatch 'hint-ok') {
-                $found.Add("$($i + 1): a hint list filtered by dimmed or by the accept verb; ControlState.resolveHints (the frame) is the one place of the rule, ADR-054 (a real exception ends in // hint-ok: <reason>)")
-            }
-            continue
-        }
-        if (-not $bindingRe.IsMatch($line)) { continue }
-        # The statement: this line, then every line that continues it (more indented, or brackets still open).
+        $isFilter = $filterRe.IsMatch($line)
+        $isBinding = $bindingRe.IsMatch($line)
+        if (-not $isFilter -and -not $isBinding) { continue }
         $indent = $line.Length - $line.TrimStart().Length
         $last = $i
         $depth = 0
@@ -43,9 +44,13 @@ function Get-HintResolverFindings([string]$raw) {
             if ($t.Trim() -ne '') { $last = $j }
         }
         $statement = ($codeLines[$i..$last]) -join "`n"
-        $escaped = (($rawLines[$i..$last]) -join "`n") -match 'hint-ok'
-        if ($statement -match '\bdimmed\b' -and -not $escaped) {
+        if ($escapeRe.IsMatch((($rawLines[$i..$last]) -join "`n"))) { continue }
+        if ($isBinding -and $dimmedRe.IsMatch($statement)) {
             $found.Add("$($i + 1): a hints binding conditioned on dimmed; declare `hints` and `dimmed`, the frame's ControlState.resolveHints drops the A verb, ADR-054 (a real exception ends in // hint-ok: <reason>)")
+            $skipTo = $last
+        } elseif ($isFilter -and $filterDimRe.IsMatch($statement)) {
+            $found.Add("$($i + 1): a hint list filtered by dimmed or by the accept verb; ControlState.resolveHints (the frame) is the one place of the rule, ADR-054 (a real exception ends in // hint-ok: <reason>)")
+            $skipTo = $last
         }
     }
     return $found
@@ -71,6 +76,13 @@ if ($SelfTest) {
         @{ Name = "a readyHints binding conditioned on dimmed"; Bad = $true; Qml = "    readyHints: row.dimmed ? [] : [{ action: `"accept`", text: qsTr(`"Open`") }]`n" },
         @{ Name = "a multi-line hints binding conditioned on dimmed"; Bad = $true; Qml = "    readonly property var hints: {`n        if (row.dimmed)`n            return []`n        return [{ action: `"accept`", text: qsTr(`"Open`") }]`n    }`n" },
         @{ Name = "a multi-line ternary naming dimmed on a later line"; Bad = $true; Qml = "    property var modalHints: sheet.shown`n        ? sheet.hints`n        : (dimmed ? [] : other)`n" },
+        @{ Name = "the pre-RUY-1719 PlayWithPicker pair (an onDimmedRow bool and a modalHints that reads it)"; Bad = $true; Qml = "    readonly property bool onDimmedRow: !toggleRow.activeFocus && ((list.currentItem as SettingRow)?.dimmed ?? false)`n    readonly property var modalHints: onDimmedRow ? [{ action: `"back`", text: qsTr(`"Close`") }]`n                                      : [{ action: `"accept`", text: qsTr(`"Select`") },`n                                         { action: `"back`", text: qsTr(`"Close`") }]`n" },
+        @{ Name = "a multi-line filter with dimmed on a later line"; Bad = $true; Qml = "    function shown(list) {`n        return list.filter(function (h) {`n            return !row.dimmed || h.action !== `"back`"`n        })`n    }`n" },
+        @{ Name = "a multi-line filter dropping the accept verb on a later line"; Bad = $true; Qml = "    function shown(list) {`n        return list.filter(function (h) {`n            return h.action !== `"accept`"`n        })`n    }`n" },
+        @{ Name = "the accept verb in single quotes"; Bad = $true; Qml = "    readonly property var hints: base.filter(h => h.action !== 'accept')`n" },
+        @{ Name = "a typed list property"; Bad = $true; Qml = "    readonly property list<var> hints: dimmed ? [] : base`n" },
+        @{ Name = "a dimmed flag spelled isDimmed"; Bad = $true; Qml = "    hints: row.isDimmed ? [] : base`n" },
+        @{ Name = "hint-ok without a reason"; Bad = $true; Qml = "    readyHints: dimmed ? [] : [] // hint-ok`n" },
         @{ Name = "hint-ok with a reason"; Bad = $false; Qml = "    readyHints: dimmed ? [] : [] // hint-ok: a test fixture`n" },
         @{ Name = "a filter that is not a hint list"; Bad = $false; Qml = "    property var n: list.filter(x => x.id !== `"a`")`n" },
         @{ Name = "dimmed in a comment and a plain hints binding"; Bad = $false; Qml = "    // not dimmed here`n    readonly property var hints: [{ action: `"accept`", text: qsTr(`"Open`") }]`n    property bool dimmed: false`n" },
