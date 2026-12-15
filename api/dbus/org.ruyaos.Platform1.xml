@@ -400,9 +400,9 @@
          table (a key not in its block below, or of another type, is dropped). Locations have
          opaque ids: "internal", or 32 lowercase hex digits.
 
-         Requests (StartImport, Delete; Play when built) return (status, request) at once; the
-         shell shows its own card or sheet over the frozen app, executes the action itself
-         through GameData1 and answers. The outcome is ManageResponse, sent to the calling
+         Requests (StartImport, Delete, Play) return (status, request) at once; the shell shows
+         its own card or sheet over the frozen app (none for Play), executes the action itself
+         (through GameData1, or for Play its own launch path) and answers. The outcome is ManageResponse, sent to the calling
          instance's connections alone (unicast), always after the call replied its id. One
          request per instance across Roms and RomsManage ("busy"); a request ends with the
          shell's answer, after 600 s, when its instance ends, when its profile is no longer the
@@ -644,9 +644,15 @@
       <arg name="available" type="b" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; the Library rom source RUY-144 and the Play-with
-         store RUY-1148): a request to start the entry `id` as the Library item "rom:<id>" with its
-         Play-with app; the shell shows no card. -->
+    <!-- A request to start the entry `id` as the Library item "rom:<id>" with its Play-with app
+         (ADR-048 A12.1 point 2). The shell shows no card: it starts the game through its own
+         launch path, the one the game page uses (with no app chosen yet, its Play-with picker
+         opens over the shell and the game starts on the player's choice), and answers at once;
+         ManageResponse tells ok (the shell took the act: the game is starting, or the picker is
+         shown), not-found (the Library holds no such game) or failed (signed out, or another
+         launch in progress). Anyone admitted may (no guest). The
+         answer: "ok" and the request id, "not-an-app", "invalid-argument", "not-allowed",
+         "busy", "rate-limited", "failed". -->
     <method name="Play">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
@@ -905,8 +911,8 @@
     </method>
 
     <!-- A manager door request the shell has to execute (ADR-048 A12 point 9, A12.1 point 4):
-         `action` "start-import" (args: location s; the import sheet) or "delete" (args: ids as;
-         the confirm card); "play" (args: id s; no card) is declared for when Play is built. Every
+         `action` "start-import" (args: location s; the import sheet), "delete" (args: ids as;
+         the confirm card) or "play" (args: id s; no card: the shell's launch path). Every
          key of args is written. Sent once per request, as a broadcast that the bus policy lets
          only root and ruya-shell receive; the shell executes the action through GameData1 and
          answers with AnswerManage. -->
@@ -962,7 +968,7 @@
            request  s      the request id
            profile  s      the profile of the app that asked
            app      s      the app id
-           action   s      "start-import" or "delete"
+           action   s      "start-import", "delete" or "play"
            args     a{sv}  the action's arguments, every key written (as ManageRequested)
 
          "ok", "not-allowed", "failed". -->

@@ -31,6 +31,7 @@
 //!     fix <n> <id> <json>       -> reply <n> <status>              (FixMatch)
 //!     delete <n> <json>         -> reply <n> <status> <request>    (Delete; json: the ids array)
 //!     import <n> <json>         -> reply <n> <status> <request>    (StartImport)
+//!     play <n> <id>             -> reply <n> <status> <request>    (Play)
 //!     locations <n>             -> reply <n> <status> <ids>        (ListLocations)
 //!     settings <n>              -> reply <n> <status> artwork:<b>  (GetSettings; `?` absent)
 //!     set <n> <key> <json>      -> reply <n> <status>              (SetSetting; json: one value)
@@ -72,6 +73,7 @@ const MANAGE_COMMANDS: &[(&str, usize)] = &[
     ("fix", 4),
     ("delete", 3),
     ("import", 3),
+    ("play", 3),
     ("locations", 2),
     ("settings", 2),
     ("set", 4),
@@ -504,6 +506,7 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
             Ok(args) => door_call(conn, ROMS_MANAGE, "StartImport", &(args,), requested).await,
             Err(err) => format!("error {err}"),
         },
+        ["play", _, id] => door_call(conn, ROMS_MANAGE, "Play", &(*id,), requested).await,
         ["locations", _] => {
             door_call(conn, ROMS_MANAGE, "ListLocations", &(), |m| {
                 listed(m, id_of)
@@ -558,7 +561,6 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
                 "RemoveLocation" => {
                     door_call(conn, ROMS_MANAGE, "RemoveLocation", &(id.as_str(),), status).await
                 }
-                "Play" => door_call(conn, ROMS_MANAGE, "Play", &(id.as_str(),), status).await,
                 "OpenArt" => door_call(conn, ROMS_MANAGE, "OpenArt", &(id.as_str(),), status).await,
                 _ => "error unknown-member".to_owned(),
             }

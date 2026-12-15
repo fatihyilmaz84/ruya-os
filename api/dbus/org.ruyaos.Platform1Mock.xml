@@ -125,11 +125,12 @@
          mock's GameData1 announces reaches the door's one follower of GameData1, the service's
          own code.
 
-         The shell's answer to the manage request `request` (StartImport or Delete), with the
+         The shell's answer to the manage request `request` (StartImport, Delete or Play), with the
          GameData1 side the shell carries out first: with "ok", a delete takes the request's entries
-         out of the collection (EntriesChanged `removed`) and a start-import starts an import job
+         out of the collection (EntriesChanged `removed`), a start-import starts an import job
          owned by the request's profile (state "running", JobChanged), whose id `job` is answered and
-         reaches the app in ManageResponse; then exactly Manage.AnswerManage(request, status, job),
+         reaches the app in ManageResponse, and a play changes nothing (it has no GameData1 side;
+         on a console the shell starts the game, here nothing is launched); then exactly Manage.AnswerManage(request, status, job),
          through the same code, with the same answer. Another status only answers. "ok",
          "invalid-argument" (no such request, a status that is no answer). -->
     <method name="AnswerManage">

@@ -15,9 +15,10 @@
 //!   profile), then the role ([`Op::admin_only`]), and only then the arguments: an app that is not
 //!   admitted learns nothing of what it sent. Every refusal is `not-allowed`. The same gate, its
 //!   rate aside, runs again for every signal at send time ([`recipients`]).
-//! - **Requests** ([`request`]): `start-import` and `delete` (and `play`, declared but not built)
-//!   return `(status, request)` at once; the shell shows its card over the frozen app, executes
-//!   the action itself through GameData1 and answers ([`answer`]); the app hears
+//! - **Requests** ([`request`]): `start-import`, `delete` and `play` return `(status, request)` at
+//!   once; the shell shows its card over the frozen app (none for `play`: it starts the Library
+//!   item `rom:<id>` through its own launch path), executes the action itself and answers
+//!   ([`answer`]); the door never launches anything; the app hears
 //!   `ManageResponse(request, status, job)`, never before its call replied ([`replied`]). One
 //!   request per instance across both ROM doors (`busy`, `roms::instance_busy`). A request ends
 //!   with an answer (the shell's or root's), its instance, its profile leaving the active seat (a
@@ -232,7 +233,7 @@ impl ManagerApps {
 pub enum Op {
     StartImport,
     Delete,
-    /// Declared, not built (A12.1 point 2).
+    /// A request with no card: the shell starts `rom:<id>` (A12.1 point 2, RUY-1416).
     Play,
     /// Reserved until in-place locations exist (RUY-1155).
     Move,
@@ -2683,6 +2684,80 @@ mod tests {
             )),
             Status::Ok
         );
+    }
+
+    /// RUY-1416 (A12.1 point 2): Play is a request any admitted non-guest opens, a standard
+    /// profile's included. A guest of either kind, an unlisted app and an instance whose launch
+    /// ended are `not-allowed`, a malformed id `invalid-argument`, a second request `busy`; the
+    /// shell is shown `play` with `{id}`, the shell's `not-found` reaches the app, and the door
+    /// calls nothing (it holds no Library1 or Session1 client).
+    #[test]
+    fn a_play_is_a_request_of_any_admitted_non_guest() {
+        let (t, apps) = setup(&[
+            (2, MANAGER, "1"),
+            (3, MANAGER, "2"),
+            (4, MANAGER, "3"),
+            (2, APP, "4"),
+            (2, MANAGER, "5"),
+        ]);
+        let id = entry(1);
+        t.active("p3");
+        assert_eq!(
+            t.ask(&apps[1], Asked::Play(&id)),
+            Err(Status::NotAllowed),
+            "a kept guest-role profile"
+        );
+        t.active("g1");
+        assert_eq!(
+            t.ask(&apps[2], Asked::Play(&id)),
+            Err(Status::NotAllowed),
+            "a temporary guest"
+        );
+        t.active("p2");
+        assert_eq!(
+            t.ask(&apps[3], Asked::Play(&id)),
+            Err(Status::NotAllowed),
+            "an unlisted app"
+        );
+        t.end_launch(2, MANAGER, "5");
+        assert_eq!(
+            t.ask(&apps[4], Asked::Play(&id)),
+            Err(Status::NotAllowed),
+            "an instance the console's launch no longer holds"
+        );
+        assert!(t.notices().is_empty(), "nothing opened");
+        assert_eq!(
+            t.ask(&apps[0], Asked::Play("../x")),
+            Err(Status::InvalidArgument)
+        );
+        let request = t
+            .ask(&apps[0], Asked::Play(&id))
+            .expect("a standard profile plays");
+        assert_eq!(t.ask(&apps[0], Asked::Play(&id)), Err(Status::Busy));
+        let notices = t.notices();
+        let Some(Notice::Requested(p)) = notices.first() else {
+            panic!("{notices:?}");
+        };
+        assert_eq!(
+            (p.request.as_str(), p.profile.as_str(), p.app.as_str()),
+            (request.as_str(), "p2", MANAGER)
+        );
+        assert_eq!(
+            (p.action.as_str(), &p.args),
+            (
+                "play",
+                &[("id".to_owned(), ArgValue::Str(id.clone()))].into()
+            )
+        );
+        assert_eq!(
+            answer(&mut t.door(), &request, "not-found", "", Manager::Shell),
+            Status::Ok
+        );
+        assert_eq!(
+            response(&t.notices()),
+            (Status::NotFound, String::new(), vec![apps[0].name.clone()])
+        );
+        assert!(t.gd.calls().is_empty(), "no GameData1 call");
     }
 
     // ---- arguments ----

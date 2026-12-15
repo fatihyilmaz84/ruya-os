@@ -635,23 +635,47 @@ impl Ctx {
         Ok(rest.to_owned())
     }
 
-    /// The requests waiting for the player (Manage.ListAccessRequests): (request, app, scope).
-    fn waiting(&self) -> Result<Vec<(String, String, String)>, String> {
+    /// Every open request of both doors (Manage.ListAccessRequests), as listed.
+    fn open_requests(&self) -> Result<Vec<HashMap<String, OwnedValue>>, String> {
         let (status, list) =
             self.listed::<HashMap<String, OwnedValue>>("ListAccessRequests", &())?;
         if status != Status::Ok.as_str() {
             return Err(format!("ListAccessRequests: {status}"));
         }
-        let text = |r: &HashMap<String, OwnedValue>, k: &str| {
-            r.get(k)
-                .and_then(|v| <&str>::try_from(&**v).ok())
-                .unwrap_or_default()
-                .to_owned()
-        };
-        Ok(list
+        Ok(list)
+    }
+
+    /// The requests waiting for the player (Manage.ListAccessRequests): (request, app, scope).
+    fn waiting(&self) -> Result<Vec<(String, String, String)>, String> {
+        Ok(self
+            .open_requests()?
             .iter()
             .map(|r| (text(r, "request"), text(r, "app"), text(r, "scope")))
             .collect())
+    }
+
+    /// The manager door's requests the shell is shown (Manage.ListAccessRequests, the records
+    /// with an `action`).
+    fn manage_waiting(&self) -> Result<Vec<ManageShown>, String> {
+        let list = self.open_requests()?;
+        let mut found = Vec::new();
+        for r in list.iter().filter(|r| r.contains_key("action")) {
+            let args = match r.get("args") {
+                Some(v) => HashMap::<String, OwnedValue>::try_from(
+                    v.try_clone().map_err(|e| format!("args: {e}"))?,
+                )
+                .map_err(|e| format!("args: {e}"))?,
+                None => HashMap::new(),
+            };
+            found.push((
+                text(r, "request"),
+                text(r, "profile"),
+                text(r, "action"),
+                text(&args, "id"),
+                args.len(),
+            ));
+        }
+        Ok(found)
     }
 
     /// The player's answer (Manage.AnswerAccess, as the shell): `want` expected.
@@ -887,6 +911,19 @@ fn request_id(words: &str) -> Result<String, String> {
     }
 }
 
+/// A manager request as the shell is shown it: (request, profile, action, the args' `id`, how
+/// many args).
+type ManageShown = (String, String, String, String, usize);
+
+/// A record's string `key` ("" when it has none or another type).
+fn text(record: &HashMap<String, OwnedValue>, key: &str) -> String {
+    record
+        .get(key)
+        .and_then(|v| <&str>::try_from(&**v).ok())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 async fn call(
     conn: &Connection,
     dest: &str,
@@ -975,6 +1012,7 @@ const MANAGE_CALLS: &[(&str, &str)] = &[
     (FIX_MATCH, "fix x {}"),
     (DELETE, "delete []"),
     (START_IMPORT, r#"import {"bogus":"x"}"#),
+    (PLAY, "play x"),
     (LIST_LOCATIONS, "locations"),
     (GET_SETTINGS, "settings"),
     (SET_SETTING, r#"set bogus "x""#),
@@ -989,7 +1027,6 @@ const MANAGE_PLANNED: &[(&str, &str)] = &[
     (MOVE, "Move"),
     (ADD_LOCATION, "AddLocation"),
     (REMOVE_LOCATION, "RemoveLocation"),
-    (PLAY, "Play"),
     (MANAGE_OPEN_ART, "OpenArt"),
 ];
 
@@ -1930,6 +1967,41 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "a-standard-profile-plays-through-the-shell",
+        covers: &[PLAY, MANAGE_RESPONSE],
+        run: |ctx| {
+            // RUY-1416 (A12.1 point 2): any admitted non-guest may ask; the shell is shown the
+            // request (action "play", args {id}), starts the game itself and answers; the answer
+            // reaches the asking instance alone.
+            let mut m = ctx.registered_manager()?;
+            let mut other = ctx.registered_manager()?;
+            ctx.as_standard(|| {
+                ctx.roms(&mut m, "play 0 x", PLAY, Status::InvalidArgument)?;
+                let asked = ctx.roms(&mut m, &format!("play 0 {ONE}"), PLAY, Status::Ok)?;
+                let request = request_id(&asked)?;
+                ctx.roms(&mut m, &format!("play 0 {ONE}"), PLAY, Status::Busy)?;
+                let shown = ctx.manage_waiting()?;
+                let want = (
+                    request.clone(),
+                    PROFILE.to_owned(),
+                    "play".to_owned(),
+                    ONE.to_owned(),
+                    1,
+                );
+                if shown != [want.clone()] {
+                    return Err(format!("the shell is shown {shown:?}, expected [{want:?}]"));
+                }
+                let job = ctx.answer_manage(&request, Status::Ok)?;
+                if !job.is_empty() {
+                    return Err(format!("a play answered the job {job:?}"));
+                }
+                ctx.signal(&mut m, 0, &format!("ManageResponse {request} ok -"))
+            })?;
+            // The other instance heard nothing before its own fence.
+            ctx.fenced(&mut other)
+        },
+    },
+    Case {
         name: "the-manager-imports-and-follows-its-job",
         covers: &[
             START_IMPORT,
@@ -2026,7 +2098,6 @@ pub const CASES: &[Case] = &[
             MOVE,
             ADD_LOCATION,
             REMOVE_LOCATION,
-            PLAY,
             MANAGE_OPEN_ART,
             LOCATIONS_CHANGED,
         ],
@@ -2052,6 +2123,7 @@ pub const CASES: &[Case] = &[
             FIX_MATCH,
             DELETE,
             START_IMPORT,
+            PLAY,
             LIST_LOCATIONS,
             GET_SETTINGS,
             SET_SETTING,
