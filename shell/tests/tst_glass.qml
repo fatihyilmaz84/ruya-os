@@ -275,6 +275,22 @@ Item {
             verify(findChild(sheet, "glassSheetLayers").sheenVisible && findChild(sheet, "glassSheetLayers").rimVisible)
         }
 
+        // While an app is in front the Shell does not draw L0: nothing is captured, so the sheet is opaque glass and the
+        // app never shows through it sharp (RUY-1766, the ROM door's picker over the app).
+        function test_sheet_is_opaque_while_l0_is_not_drawn() {
+            const layer = createTemporaryObject(layerComponent, host)
+            const sheet = createTemporaryObject(sheetComponent, layer, { gpu: true })
+            tryVerify(() => sheet.source === layer.glassSource, 2000, "found on the modal layer")
+            compare(sheet.fillColor, Theme.glassStrong)
+            layer.glassSource.opacity = 0
+            compare(sheet.blurred, true, "the tier still blurs")
+            compare(sheet.backdropShown, false)
+            compare(sheet.fillColor, Theme.glassOpaque, "opaque glass, never translucent over the app")
+            compare(findChild(sheet, "glassSheetLayers").grainVisible, false, "no grain where nothing is blurred")
+            layer.glassSource.opacity = 1
+            compare(sheet.fillColor, Theme.glassStrong, "L0 back: the blurred glass again")
+        }
+
         function test_sheet_is_baked_when_it_opens_not_every_frame() {
             const layer = createTemporaryObject(layerComponent, host)
             const sheet = createTemporaryObject(sheetComponent, layer, { gpu: true, shown: false, x: 100, y: 60 })

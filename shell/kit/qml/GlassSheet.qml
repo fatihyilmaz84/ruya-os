@@ -10,7 +10,8 @@ import RuyaKit
 // Baked, not redrawn (04 §3.8): the crop is a `ShaderEffectSource` that is not live. It is captured
 // once when the modal opens (`shown` turns true) and again if the sheet changes size, so the frame
 // loop only draws one textured quad. Without blur behind it (the Performance tier, no L0 to sample,
-// or the software renderer, where `MultiEffect` draws nothing) the fill is `glassOpaque`, never
+// L0 not drawn because an app is in front (RUY-1766: the ROM door's picker over the app), or the
+// software renderer, where `MultiEffect` draws nothing) the fill is `glassOpaque`, never
 // translucent glass over sharp art; the tint, sheen and rim stay, the grain and the shadow go.
 //
 // The L0 item is found on the modal layer (a parent with a `glassSource`, the Shell's `modalLayer`),
@@ -35,8 +36,11 @@ Item {
     // L0 is drawn now (the Shell sets its opacity to 0 while an app is in front, T-376). A capture is
     // only taken while it is drawn; an open sheet captures again when L0 comes back (T-387).
     readonly property bool sourceDrawn: source !== null && source.visible && source.opacity > 0
+    // The blurred backdrop is what shows behind the glass: blur, and L0 drawn to capture it. While an app
+    // is in front L0 is not drawn, so nothing is captured and the app would show through sharp.
+    readonly property bool backdropShown: blurred && sourceDrawn
     // What the fill is now (tests and the screenshots read these).
-    readonly property color fillColor: blurred ? Theme.glassStrong : Theme.glassOpaque
+    readonly property color fillColor: backdropShown ? Theme.glassStrong : Theme.glassOpaque
     readonly property alias layers: glassLayers
     readonly property alias shadow: glassShadow
     // How many times the backdrop was captured (a test checks it is once per opening).
@@ -149,6 +153,6 @@ Item {
         u: sheet.u
         radius: sheet.radius
         tint: true
-        grain: sheet.blurred
+        grain: sheet.backdropShown
     }
 }
