@@ -80,7 +80,8 @@ Item {
             const keys = Object.keys(ui("ruya-a")).sort()
             compare(keys, Object.keys(schema.properties).sort())
             compare(schema.required.slice().sort(), keys)
-            compare(schema.additionalProperties, false)
+            // A field added within version 1 is optional and readers ignore unknown ones (the schema's rule).
+            compare(schema.additionalProperties, true)
             compare(ui("ruya-a").version, 1)
         }
 
