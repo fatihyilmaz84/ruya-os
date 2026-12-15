@@ -241,6 +241,7 @@ qt_add_qml_module(ruyashell
         qml/PowerConfirm.qml
         qml/UninstallConfirm.qml
         qml/ManageConfirm.qml
+        qml/AccessCard.qml
         qml/RomDoorHost.qml
         qml/HubPause.qml
         qml/QuickMenu.qml

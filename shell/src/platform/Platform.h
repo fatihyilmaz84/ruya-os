@@ -168,8 +168,9 @@ signals:
     // "limit-reached" or "failed". Except for "failed" the request is gone from the queue; after
     // "failed" it is still current and may be answered again.
     void accessAnswered(const QString &request, const QString &choice, const QString &result);
-    // An "always" was granted only this time (the store's caps; AnswerAccess "limit-reached"): once
-    // per request, for the app that asked.
+    // An "always" was granted only this time (the store's caps; AnswerAccess "limit-reached" to an
+    // "always"): once per request, for the app that asked. A "limit-reached" to another choice (the
+    // instance's cap of ROMs) is not signalled here: the app hears "failed".
     void limitReached(const QString &request, const QString &app);
     // `request` was answered `status`; `result` is the service's reply ("ok", "invalid-argument":
     // it no longer knew the request, ...). The request is gone from the queue either way.

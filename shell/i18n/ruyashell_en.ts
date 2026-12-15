@@ -66,6 +66,137 @@
     </message>
 </context>
 <context>
+    <name>AccessCard</name>
+    <message>
+        <location filename="../qml/AccessCard.qml" line="+41"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+143"/>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <location line="-3"/>
+        <source>Don&apos;t allow</source>
+        <translation>Don&apos;t allow</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only this time</source>
+        <translation>Only this time</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Always allow</source>
+        <translation>Always allow</translation>
+    </message>
+    <message>
+        <location line="+27"/>
+        <source>Allow %1 to use your copy of %2?</source>
+        <translation>Allow %1 to use your copy of %2?</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>You don&apos;t have this game</source>
+        <translation>You don&apos;t have this game</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Your game library can&apos;t be read.</source>
+        <translation>Your game library can&apos;t be read.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Allow %1 to see and open your %2 games?</source>
+        <translation>Allow %1 to see and open your %2 games?</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Allow %1 to see and open all your games?</source>
+        <translation>Allow %1 to see and open all your games?</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>No games yet</source>
+        <translation>No games yet</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n game(s) · %1</source>
+        <translation>
+            <numerusform>%n game · %1</numerusform>
+            <numerusform>%n games · %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n game(s)</source>
+        <translation>
+            <numerusform>%n game</numerusform>
+            <numerusform>%n games</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>%n system(s)</source>
+        <translation>
+            <numerusform>%n system</numerusform>
+            <numerusform>%n systems</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 gets a read-only copy of that one game. It never sees your other games or where they are kept.</source>
+        <translation>%1 gets a read-only copy of that one game. It never sees your other games or where they are kept.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 needs your own copy of this %2 game. Import it from a USB drive.</source>
+        <translation>%1 needs your own copy of this %2 game. Import it from a USB drive.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Details: %1</source>
+        <translation>Details: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 can list your %2 games with their details and open one when you start it, also the ones you add later. It never sees where they are kept.</source>
+        <translation>%1 can list your %2 games with their details and open one when you start it, also the ones you add later. It never sees where they are kept.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 can list all your games with their details and open one when you start it, also the ones you add later. It never sees where they are kept.</source>
+        <translation>%1 can list all your games with their details and open one when you start it, also the ones you add later. It never sees where they are kept.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Guests can&apos;t keep this choice: it lasts until %1 closes.</source>
+        <translation>Guests can&apos;t keep this choice: it lasts until %1 closes.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>“Only this time” lasts until %1 closes. You can change this in Settings, Privacy, %1.</source>
+        <translation>“Only this time” lasts until %1 closes. You can change this in Settings, Privacy, %1.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+9"/>
+        <source>and %n more</source>
+        <translation>
+            <numerusform>and %n more</numerusform>
+            <numerusform>and %n more</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+215"/>
+        <source>Couldn&apos;t send your answer. Try again.</source>
+        <translation>Couldn&apos;t send your answer. Try again.</translation>
+    </message>
+</context>
+<context>
     <name>ActivityGamePage</name>
     <message>
         <location filename="../qml/ActivityGamePage.qml" line="+67"/>
@@ -3576,13 +3707,13 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+30"/>
+        <location filename="../qml/ManageConfirm.qml" line="+38"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+147"/>
+        <location line="+195"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -6133,6 +6264,19 @@ This can&apos;t be undone.</translation>
         <location line="+8"/>
         <source>%1 now acts as %2</source>
         <translation>%1 now acts as %2</translation>
+    </message>
+</context>
+<context>
+    <name>RomDoorHost</name>
+    <message>
+        <location filename="../qml/RomDoorHost.qml" line="+112"/>
+        <source>Saved for this time only</source>
+        <translation>Saved for this time only</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 can&apos;t keep more choices. Remove one in Settings, Privacy.</source>
+        <translation>%1 can&apos;t keep more choices. Remove one in Settings, Privacy.</translation>
     </message>
 </context>
 <context>

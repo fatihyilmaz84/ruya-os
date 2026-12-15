@@ -470,7 +470,11 @@ void Platform::accessReplied(const QString &request, const QString &result)
         emit accessRequestChanged();
     }
     emit accessAnswered(request, choice, result);
-    if (result == QLatin1String("limit-reached"))
+    // "limit-reached" has two causes (Platform1.xml, AnswerAccess): an "always" the store could not
+    // keep (granted only this time: the player is told) or an instance that holds as many ROMs as it
+    // may (the app hears "failed" and words it; the player chose nothing that was not kept). Only the
+    // first is the player's to hear, and only an "always" can be it.
+    if (result == QLatin1String("limit-reached") && choice == QLatin1String("always"))
         emit limitReached(request, app);
 }
 
