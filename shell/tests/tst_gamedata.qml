@@ -235,6 +235,12 @@ Item {
             compare(GameData.mockCalls().filter(c => c.op === "systems").length, 1, "one call, not one per system")
         }
 
+        // Import's arguments on the wire (RUY-1492): `systems` as `as` with "" kept, never without
+        // `scan`, never `location`. A C++ check in tst_main.cpp, since QtDBus runs only on Linux.
+        function test_the_import_arguments_go_out_as_the_service_reads_them() {
+            compare(gameDataImportCheck, "")
+        }
+
         function test_a_fault_answers_a_list_and_the_systems_too() {
             GameData.mockFault("failed")
             GameData.listEntries({ system: "psx" }, 0, 10)

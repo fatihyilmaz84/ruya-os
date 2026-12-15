@@ -81,6 +81,9 @@ qt_add_qml_module(ruyashell
         src/gamedata/MockGameDataBackend.h src/gamedata/MockGameDataBackend.cpp
         src/gamedata/DBusGameDataBackend.h src/gamedata/DBusGameDataBackend.cpp
         src/gamedata/GameData.h src/gamedata/GameData.cpp
+        src/gamedata/GameDataImport.h src/gamedata/GameDataJobBook.h src/gamedata/GameDataJobBook.cpp
+        src/gamedata/ImportSession.h src/gamedata/ImportSession.cpp
+        src/common/JobListLog.h src/common/ProfileId.h
         src/time/TimeBackend.h
         src/time/MockTimeBackend.h src/time/MockTimeBackend.cpp
         src/time/DBusTimeBackend.h src/time/DBusTimeBackend.cpp
@@ -330,7 +333,7 @@ if(RUYA_SOUNDS_RESOURCE)
 endif()
 
 # qmltyperegistrar includes the QML_ELEMENT headers by file name.
-target_include_directories(ruyashell PUBLIC src/kithost src/profiles src/settings src/audio src/network src/bluetooth src/battery src/time src/display src/thermal src/storage src/system src/power src/store src/play src/library src/update src/session src/usage src/input src/probe src/wallpaper src/sound src/art src/gamesettings src/notifications src/platform src/gamedata src/dbus)
+target_include_directories(ruyashell PUBLIC src/kithost src/profiles src/settings src/audio src/network src/bluetooth src/battery src/time src/display src/thermal src/storage src/system src/power src/store src/play src/library src/update src/session src/usage src/input src/probe src/wallpaper src/sound src/art src/gamesettings src/notifications src/platform src/gamedata src/dbus src/common)
 # Qt6::GuiPrivate: ScreenPower calls QPlatformScreen::setPowerState (DPMS under eglfs_kms, T-202).
 target_include_directories(ruyashell PUBLIC src/performance)   # T-451
 target_link_libraries(ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::Multimedia Qt6::DBus Qt6::GuiPrivate)

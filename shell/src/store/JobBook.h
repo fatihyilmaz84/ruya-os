@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RequestSequence.h"
+#include "JobListLog.h"
 
 #include <QHash>
 #include <QList>
@@ -141,19 +141,13 @@ private:
         bool finished = false;
         StoreJob record; // JobChanged
         QString status;  // JobFinished
-        quint64 n = 0;   // the order in which signals arrived
     };
 
     void replay(const QString &job, const QString &app);
     void endCall();
-    void endList(quint64 request);
 
     QHash<QString, QString> m_apps;             // tracked job id -> app id
     QHash<QString, QList<Signal>> m_early;      // signals of unknown jobs while a call is unanswered
     int m_calls = 0;
-    RequestSequence m_seq;                      // ListJobs outcomes
-    int m_lists = 0;                            // ListJobs requests without an outcome yet
-    QHash<quint64, quint64> m_since;            // request -> number of the last signal before it
-    QList<Signal> m_log;                        // signals that arrived while a list was pending
-    quint64 m_signals = 0;
+    JobListLog<Signal> m_list;                  // ListJobs outcomes and the signals since each request
 };

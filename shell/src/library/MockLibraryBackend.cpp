@@ -1,5 +1,6 @@
 #include "MockLibraryBackend.h"
 #include "MockArt.h"
+#include "ProfileId.h"
 
 #include <algorithm>
 
@@ -72,12 +73,6 @@ QString titleKey(const QString &title)
             out.append(c.toLower());
     }
     return out;
-}
-
-bool validProfile(const QString &profile)
-{
-    static const QRegularExpression profileId(QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9_-]{1,32}")));
-    return profileId.match(profile).hasMatch();
 }
 
 // The game that holds installation id, or nullptr.
@@ -169,7 +164,7 @@ void MockLibraryBackend::listRunnersDelayed(int ms)
 
 QString MockLibraryBackend::choiceStatus(const QString &profile, const QString &id) const
 {
-    if (!validProfile(profile))
+    if (!validProfileId(profile))
         return QStringLiteral("invalid");
     for (const LibraryItem &i : m_items) {
         if (i.id == id)
@@ -558,7 +553,7 @@ void MockLibraryBackend::linkInstallations(const QString &profile, const QString
     const QString call = QStringLiteral("LinkInstallations");
     if (m_failingInstallation.contains(call))
         return answerInstallationCall(profile, call, QStringLiteral("failed"), false);
-    if (!validProfile(profile) || a == b)
+    if (!validProfileId(profile) || a == b)
         return answerInstallationCall(profile, call, QStringLiteral("invalid"), false);
     const QList<LibraryItem> games = gamesOf(profile);
     const LibraryItem *ga = gameHolding(games, a);
@@ -587,7 +582,7 @@ void MockLibraryBackend::unlinkInstallation(const QString &profile, const QStrin
     const QString call = QStringLiteral("UnlinkInstallation");
     if (m_failingInstallation.contains(call))
         return answerInstallationCall(profile, call, QStringLiteral("failed"), false);
-    if (!validProfile(profile))
+    if (!validProfileId(profile))
         return answerInstallationCall(profile, call, QStringLiteral("invalid"), false);
     const QList<LibraryItem> games = gamesOf(profile);
     const LibraryItem *game = gameHolding(games, installation);
@@ -616,7 +611,7 @@ void MockLibraryBackend::setPreferredInstallation(const QString &profile, const 
     const QString call = QStringLiteral("SetPreferredInstallation");
     if (m_failingInstallation.contains(call))
         return answerInstallationCall(profile, call, QStringLiteral("failed"), false);
-    if (!validProfile(profile))
+    if (!validProfileId(profile))
         return answerInstallationCall(profile, call, QStringLiteral("invalid"), false);
     const QList<LibraryItem> games = gamesOf(profile);
     const auto g = std::find_if(games.cbegin(), games.cend(), [&](const LibraryItem &i) { return i.id == game; });
@@ -702,7 +697,7 @@ QString MockLibraryBackend::playWithStatus(const QString &profile, const QString
     static const QRegularExpression romId(QRegularExpression::anchoredPattern(QStringLiteral("rom:[0-9a-f]{32}")));
     if (m_failing.contains(QLatin1String("playwith")))
         return QStringLiteral("failed");
-    if (!validProfile(profile) || !romId.match(item).hasMatch())
+    if (!validProfileId(profile) || !romId.match(item).hasMatch())
         return QStringLiteral("invalid");
     return romSystemOf(item).isEmpty() ? QStringLiteral("unknown") : QStringLiteral("ok");
 }
@@ -770,7 +765,7 @@ void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key,
     const QRegularExpressionMatch byItem = itemKey.match(key);
     QString status = QStringLiteral("ok");
     QString system;
-    if (!validProfile(profile) || (!bySystem.hasMatch() && !byItem.hasMatch())) {
+    if (!validProfileId(profile) || (!bySystem.hasMatch() && !byItem.hasMatch())) {
         status = QStringLiteral("invalid");
     } else if (bySystem.hasMatch()) {
         system = bySystem.captured(1);
