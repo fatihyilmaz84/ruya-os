@@ -143,6 +143,8 @@ Item {
             const unidentified = all.filter(e => !e.identified)
             compare(unidentified.length, 1)
             compare(unidentified[0].region, "")
+            // Every other entry matched a row of its system's table (RUY-1767).
+            compare(all.filter(e => e.identified).length, total - 1)
             for (let i = 1; i < all.length; ++i) {
                 const a = all[i - 1], b = all[i]
                 verify(a.system < b.system || (a.system === b.system && (a.title < b.title || (a.title === b.title && a.id < b.id))),

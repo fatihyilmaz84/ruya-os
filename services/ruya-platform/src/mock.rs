@@ -741,7 +741,6 @@ impl MockEntry {
         let mut record: ManageRecord = self.record().into_iter().collect();
         let extra = [
             ("location", Value::from(INTERNAL)),
-            ("identified", Value::from(self.matched.is_some())),
             (
                 "match",
                 Value::from(self.matched.clone().unwrap_or_default()),
@@ -778,6 +777,7 @@ impl MockEntry {
             ("members", Some(Value::from(members))),
             ("discs", Some(Value::from(self.discs))),
             ("available", Some(Value::from(true))),
+            ("identified", Some(Value::from(self.matched.is_some()))),
         ];
         entries
             .into_iter()
@@ -2378,6 +2378,36 @@ mod tests {
                 "job p1 job-2 finished ok",
             ]
         );
+    }
+
+    /// RUY-1767: both the Entry record and the manager's serve `identified`: false until FixMatch
+    /// takes a row's match, then true (the same value in both, one `matched` behind them).
+    #[test]
+    fn the_mock_serves_identified_in_both_records() {
+        use futures_lite::future::block_on;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = collection(&dir);
+        let nes = Filter {
+            system: Some("nes".into()),
+            ..Filter::default()
+        };
+        let identified = || {
+            let entry = block_on(gd.list_entries(&nes, 0, 10)).expect("listed");
+            let manage = block_on(gd.manage_list(&ManageFilter::default(), 0, 10))
+                .expect("listed")
+                .into_iter()
+                .find(|r| r["id"].text() == Some(CART))
+                .expect("the cart");
+            (
+                bool::try_from(&*entry[0].record["identified"]),
+                bool::try_from(&*manage["identified"]),
+            )
+        };
+        assert_eq!(identified(), (Ok(false), Ok(false)));
+        let found = block_on(gd.candidates(CART, "")).expect("found");
+        let m = found[0]["match"].text().expect("a match").to_owned();
+        assert_eq!(block_on(gd.fix_match(CART, &Fix::Match(m))), Ok(()));
+        assert_eq!(identified(), (Ok(true), Ok(true)));
     }
 
     /// RUY-1677: the mock's manager side over the collection: its entries as ManageEntry records,

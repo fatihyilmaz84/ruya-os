@@ -267,6 +267,10 @@ pub(crate) mod fake {
             record.insert("members".into(), FakeValue::Other("a(sta{ss})"));
             record.insert("discs".into(), FakeValue::Other("u"));
             record.insert("available".into(), FakeValue::Other("b"));
+            // Matched unless a test plants another `identified` in `extra`.
+            record
+                .entry("identified".into())
+                .or_insert(FakeValue::Bool(true));
             record
         }
     }

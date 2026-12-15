@@ -67,6 +67,7 @@ pub const ROM_KEYS: Table = &[
     ("members", "a(sta{ss})"),
     ("discs", "u"),
     ("available", "b"),
+    ("identified", "b"),
 ];
 
 /// The keys of `ListAccessRequests`' Request record (`roms_dbus::request_record`).
@@ -2819,6 +2820,7 @@ mod tests {
             "members",
             "discs",
             "available",
+            "identified",
         ]
         .into_iter()
         .collect();
@@ -2826,6 +2828,40 @@ mod tests {
             keys, want,
             "the table's keys; a region of another signature is dropped"
         );
+    }
+
+    /// RUY-1767: ListRoms passes GameData1's `identified` through as it is (no recomputation): a
+    /// matched entry's true and an unmatched one's false reach the app, and a value of another
+    /// signature is dropped like any key of the table.
+    #[test]
+    fn list_roms_passes_identified_through_unchanged() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        t.set("p1", APP, ALL_KEY, true);
+        let identified = |t: &T| -> Vec<Option<FakeValue>> {
+            t.list(&apps[0], "all")
+                .expect("allowed")
+                .iter()
+                .map(|r| r.get("identified").cloned())
+                .collect()
+        };
+        let count = t.gd.entries.lock().expect("fake").len();
+        assert_eq!(
+            identified(&t),
+            vec![Some(FakeValue::Bool(true)); count],
+            "matched"
+        );
+        t.gd.entries.lock().expect("fake")[0]
+            .extra
+            .insert("identified".into(), FakeValue::Bool(false));
+        let listed = identified(&t);
+        assert_eq!(listed[0], Some(FakeValue::Bool(false)), "unmatched");
+        assert!(listed[1..]
+            .iter()
+            .all(|v| *v == Some(FakeValue::Bool(true))));
+        t.gd.entries.lock().expect("fake")[0]
+            .extra
+            .insert("identified".into(), FakeValue::Text("yes".into()));
+        assert_eq!(identified(&t)[0], None, "another signature is dropped");
     }
 
     #[test]

@@ -16,10 +16,12 @@
 //   size      the bytes of ALL members: a set counts once, with its descriptor and every disc
 //   discs     how many discs the entry holds (at least 1)
 //   available the entry can be opened now; false when the record does not say (it always does)
-//   missing   the names of the members that cannot be found, and
-//   identified whether the entry matched the identification table: ListEntries' Entry record
-//             carries neither (ManageList's record does); an absent key reads as complete and
-//             identified, so nothing is flagged that the service did not say
+//   identified whether the entry matched a row of its system's identification table (ListEntries'
+//             Entry record carries it, RUY-1767); false: its title is the file's stem and it has
+//             no region. An absent key reads as identified, so nothing is flagged that the service
+//             did not say
+//   missing   the names of the members that cannot be found: ListEntries' Entry record does not
+//             carry it (ManageList's does, RUY-1420); absent reads as complete
 inline QVariantMap gameDataEntry(const QVariantMap &record)
 {
     quint64 size = 0;
