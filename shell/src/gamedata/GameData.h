@@ -1,8 +1,10 @@
 #pragma once
 
 #include "GameDataBackend.h"
+#include "GameDataJobBook.h"
 
 #include <QObject>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QStringList>
 #include <QVariantList>
@@ -10,14 +12,18 @@
 
 #include <memory>
 
-// QML face of org.ruyaos.GameData1's shell-only calls (ADR-048 A10-A12): the shell deletes, counts
-// and lists the ROM collection's entries (what the ROM door's card and picker show, A11.3) and reads
-// the systems with their counts; Import and the job list join with RUY-1492. Backend: RUYA_SERVICES
-// picks it (ServicesChoice.h).
+class Profiles;
+
+// QML face of org.ruyaos.GameData1's shell-only calls (ADR-048 A10-A12, A16): the shell deletes,
+// counts and lists the ROM collection's entries (what the ROM door's card and picker show, A11.3),
+// reads the systems with their counts, and imports from a drive: the preview scan, Import, the
+// import jobs, ImportAvailable and the locations' free space (RUY-1492; the import sheet's state
+// is ImportSession's). Backend: RUYA_SERVICES picks it (ServicesChoice.h).
 //
 // Every call returns its number and its result signal repeats it, so a caller finds its own answer
 // (the manager requests and the import sheet share this singleton). A status is the XML's: "ok",
-// "invalid-argument", "busy" or "failed" (a call that fails on the bus is "failed").
+// "invalid-argument", "not-found", "not-allowed", "busy" or "failed" (a call that fails on the bus
+// is "failed").
 class GameData : public QObject
 {
     Q_OBJECT
@@ -25,6 +31,13 @@ class GameData : public QObject
     QML_SINGLETON
 
     Q_PROPERTY(bool mock READ isMock CONSTANT)
+    // The import jobs (ListJobs read once when the singleton is made, then JobChanged), oldest
+    // first, each gameDataJobRecord(): the Job record in camelCase with `service` "gamedata" and
+    // `mine` (started for the active profile; recomputed when it changes).
+    Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
+    // ImportAvailable (read once when the singleton is made, then ImportAvailableChanged): a
+    // removable volume Import would take is mounted. False until the first answer.
+    Q_PROPERTY(bool importAvailable READ importAvailable NOTIFY importAvailableChanged)
 
 public:
     explicit GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent = nullptr);
@@ -33,6 +46,8 @@ public:
     static GameData *create(QQmlEngine *qmlEngine, QJSEngine *jsEngine);
 
     bool isMock() const { return m_backend->isMock(); }
+    QVariantList jobs() const { return m_jobsView; }
+    bool importAvailable() const { return m_importAvailable; }
 
     // Deletes the entries `ids` (the player confirmed). Answered by deleteFinished.
     Q_INVOKABLE quint64 deleteEntries(const QStringList &ids);
@@ -49,6 +64,27 @@ public:
     // line for "all" in one call. Answered by systemCountsFinished.
     Q_INVOKABLE quint64 systemCounts();
 
+    // The import preview (Scan, ScanResult, CancelScan; ADR-048 A16). ImportSession drives them;
+    // answered by previewScanFinished, previewResultFinished and cancelPreviewFinished, and
+    // ScanFinished arrives as scanFinished(scan).
+    Q_INVOKABLE quint64 previewScan(const QString &volume);
+    Q_INVOKABLE quint64 previewResult(const QString &scan);
+    Q_INVOKABLE quint64 cancelPreview(const QString &scan);
+    // Import(volume, owner, {scan, systems}) (gameDataImportArgs: `systems` only with a scan, as
+    // `as`). `owner` is the active profile's id. Answered by importFinished.
+    Q_INVOKABLE quint64 importVolume(const QString &volume, const QString &owner, const QString &scan,
+                                     const QStringList &systems);
+    // ListJobs again (the book is replaced by the snapshot, brought up to date with the
+    // JobChanged that came after it was asked).
+    Q_INVOKABLE quint64 refreshJobs();
+    // CancelJob for the active profile (an admin may cancel any job). Answered by cancelJobFinished.
+    Q_INVOKABLE quint64 cancelJob(const QString &job);
+    // ListLocations: the Location records (`free` is already net of the import's reserve).
+    // Answered by locationsFinished.
+    Q_INVOKABLE quint64 listLocations();
+    // The job `id` as `jobs` shows it, or an empty map.
+    Q_INVOKABLE QVariantMap job(const QString &id) const;
+
     // Tests only, and only with the mock backend (otherwise no-ops).
     Q_INVOKABLE void mockReset();
     // Every call after this is answered `status` and changes nothing; "" ends it.
@@ -60,8 +96,31 @@ public:
     Q_INVOKABLE void mockSetEntries(const QVariantMap &entries);
     Q_INVOKABLE QVariantMap mockEntries() const;
     // The calls that reached the service, in order: { op: "delete", ids }, { op: "count", filter },
-    // { op: "list", filter, offset, limit } or { op: "systems" }.
+    // { op: "list", filter, offset, limit }, { op: "systems" }, { op: "scan", volume },
+    // { op: "scanResult", scan }, { op: "cancelScan", scan }, { op: "import", volume, owner, args },
+    // { op: "listJobs" }, { op: "cancelJob", job, profile, admin }, { op: "importAvailable" } or
+    // { op: "locations" }.
     Q_INVOKABLE QVariantList mockCalls() const;
+    // What the next scans find: { result, systems, incomplete } (MockGameDataBackend::setScan).
+    Q_INVOKABLE void mockSetScan(const QVariantMap &scan);
+    // A held scan stays "running" until mockFinishScan(); unheld, it finishes before its reply.
+    Q_INVOKABLE void mockHoldScan(bool hold);
+    Q_INVOKABLE void mockFinishScan();
+    // The service's ScanFinished for `scan`, now (a late one of a scan that is not the current one).
+    Q_INVOKABLE void mockSignalScanFinished(const QString &scan);
+    // The volume leaves (a running scan: ScanFinished, then not-found; a finished one: dropped silently).
+    Q_INVOKABLE void mockUnplug(const QString &volume);
+    // The free bytes of "internal" in ListLocations.
+    Q_INVOKABLE void mockSetFree(double bytes);
+    Q_INVOKABLE void mockSetImportAvailable(bool available);
+    // The next jobs end "failed" with `reason` ("" : "ok"); a held job waits for mockStepJob(); an
+    // overtaking job's first JobChanged comes before the Import reply.
+    Q_INVOKABLE void mockJobFailure(const QString &reason);
+    Q_INVOKABLE void mockHoldJob(bool hold);
+    Q_INVOKABLE void mockStepJob();
+    Q_INVOKABLE void mockJobOvertakes(bool overtakes);
+    // The service restarts (MockGameDataBackend::restart): no ScanFinished, no JobChanged.
+    Q_INVOKABLE void mockRestart();
 
 signals:
     void deleteFinished(quint64 call, const QString &status, const QStringList &removed);
@@ -71,7 +130,36 @@ signals:
     // `systems`: { id, name, entries, bytes } each, in systems.toml's order.
     void systemCountsFinished(quint64 call, const QString &status, const QVariantList &systems);
 
+    void previewScanFinished(quint64 call, const QString &status, const QString &scan);
+    // The Scan record, the ScanSystem and ScanIncomplete records with the XML's keys.
+    void previewResultFinished(quint64 call, const QString &status, const QVariantMap &result,
+                               const QVariantList &systems, const QVariantList &incomplete);
+    void cancelPreviewFinished(quint64 call, const QString &status);
+    void scanFinished(const QString &scan);
+    void importFinished(quint64 call, const QString &status, const QString &job);
+    void cancelJobFinished(quint64 call, const QString &status);
+    void locationsFinished(quint64 call, const QString &status, const QVariantList &locations);
+    void jobsChanged();
+    void importAvailableChanged();
+    // GameData1 stopped or restarted: its scan is gone without a ScanFinished (ImportSession ends
+    // it). The jobs and ImportAvailable are read again when it has an owner again.
+    void serviceLost();
+
 private:
+    Profiles *profiles() const;
+    QString activeProfile() const;
+    // `jobs` from the book and the active profile.
+    void rebuildJobs();
+    void onJobsListed(quint64 call, const QString &status, const QList<GameDataJob> &jobs);
+    void setImportAvailable(bool available);
+    void readImportAvailable();
+
     std::unique_ptr<GameDataBackend> m_backend;
     quint64 m_calls = 0;
+    QPointer<QQmlEngine> m_engine;
+    GameDataJobBook m_book;
+    QHash<quint64, quint64> m_listRequests; // ListJobs call -> its book request
+    QVariantList m_jobsView;
+    bool m_importAvailable = false;
+    quint64 m_availableCall = 0;
 };

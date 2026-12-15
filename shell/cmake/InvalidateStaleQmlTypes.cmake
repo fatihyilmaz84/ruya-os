@@ -8,9 +8,11 @@
 # was removed. Deleting the registrar outputs when an input is newer than them makes MSBuild
 # schedule the rule (a missing output is always out of date).
 #
-# Arguments: -DTARGET=<name> -DINPUTS=<a|b|c> -DOUTPUTS=<x|y>  ('|' separated; the first output is the
-# reference). Made by ruya_guard_stale_qmltypes (GuardStaleQmlTypes.cmake): one call per QML module.
-# INPUTS are CMakeLists.txt (types added, removed, renamed) and the module's headers (edited).
+# Arguments: -DTARGET=<name> -DINPUTS_FILE=<file holding a|b|c> -DOUTPUTS=<x|y>  ('|' separated; the
+# first output is the reference). Made by ruya_guard_stale_qmltypes (GuardStaleQmlTypes.cmake): one
+# call per QML module. The inputs are CMakeLists.txt (types added, removed, renamed) and the module's
+# headers (edited), in a file because their paths together pass cmd's command line limit.
+file(READ "${INPUTS_FILE}" INPUTS)
 string(REPLACE "|" ";" INPUTS "${INPUTS}")
 string(REPLACE "|" ";" OUTPUTS "${OUTPUTS}")
 

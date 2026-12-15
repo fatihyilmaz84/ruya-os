@@ -22,10 +22,15 @@ function(ruya_guard_stale_qmltypes target)
             list(APPEND inputs "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
         endif()
     endforeach()
+    # The inputs go in a file written at configure time (which reruns when the CMakeLists changes):
+    # on the command line, the shell's headers under a worktree's longer path passed cmd's 8191
+    # characters (RUY-1492: "'D:' is not recognized", exit 255).
+    set(inputs_file "${CMAKE_CURRENT_BINARY_DIR}/${target}_qmltypes_inputs.txt")
     list(JOIN inputs "|" inputs)
+    file(WRITE "${inputs_file}" "${inputs}")
     list(JOIN arg_OUTPUTS "|" outputs)
     add_custom_target(${target}_invalidate_stale_qmltypes
-        COMMAND ${CMAKE_COMMAND} "-DTARGET=${target}" "-DINPUTS=${inputs}" "-DOUTPUTS=${outputs}"
+        COMMAND ${CMAKE_COMMAND} "-DTARGET=${target}" "-DINPUTS_FILE=${inputs_file}" "-DOUTPUTS=${outputs}"
                 -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/InvalidateStaleQmlTypes.cmake"
         VERBATIM)
     add_dependencies(${target} ${target}_invalidate_stale_qmltypes)

@@ -1,5 +1,7 @@
 #include "MockInputProfiles.h"
 
+#include "ProfileId.h"
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -645,8 +647,7 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
     }
     if (method == QLatin1String("ForgetConsoleProfile")) {
         // Only the id rule (accounts.rs valid_profile_id): the account is gone by now (RUY-468).
-        static const QRegularExpression id(QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9_-]{1,32}")));
-        if (!id.match(console).hasMatch())
+        if (!validProfileId(console))
             return answer(QStringLiteral("invalid"));
         m_shelves.remove(console);
         m_stored.remove(console);
@@ -654,8 +655,7 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
         return answer(QStringLiteral("ok"));
     }
     // The console profile: the form of ruya-profiles' ids (the service also wants the account).
-    static const QRegularExpression consoleId(QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9_-]{1,32}")));
-    if (!consoleId.match(console).hasMatch()) {
+    if (!validProfileId(console)) {
         QVariantMap empty;
         if (method == QLatin1String("ListProfiles"))
             empty.insert(QStringLiteral("profiles"), QVariantList());
