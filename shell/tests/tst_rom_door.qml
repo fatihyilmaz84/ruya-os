@@ -6,7 +6,7 @@ import RuyaShell
 // with the Manage confirm card over that app, by the Shell's RomDoorHost. The card shows only while the app
 // that asked is in front by the instance Session1 named for its window's process, with no Hub, other app or
 // modal over it; otherwise the request is held. It never freezes the app; its pads go to "overlay" and the
-// hint bar says A Select, B Cancel. The card calls Platform.confirmManage() / cancelManage() only.
+// hint bar says A Select, B Cancel. The card calls Platform.confirmManage(id) / cancelManage(id) only.
 // Mock profiles: p1 Player One (admin, PIN 1234). The stand-in ROM Manager is org.example.Retro ("Retro
 // Station"); the mock collection's entries 1 Mock Quest, 2 Mock Racer, 3 Mock Kart 64, 4 Mock Saga (3 discs).
 Item {
@@ -116,7 +116,7 @@ Item {
 
         // The request is current and its entries are listed: from here the card shows unless it is held.
         function settled(id) {
-            tryVerify(() => Platform.manageRequest.request === id)
+            tryVerify(() => manageHead().request === id)
             tryVerify(() => GameData.mockPendingReplies() === 0)
             tryVerify(() => card() !== null && card().readyId === id)
         }
@@ -127,7 +127,9 @@ Item {
         }
 
         function answers() { return Platform.mockManageAnswers() }
-        function noCurrent() { return Object.keys(Platform.manageRequest).length === 0 }
+        // The oldest manager request ({} for none; RUY-1770: the facade lists the requests).
+        function manageHead() { return Platform.manageRequests[0] ?? ({}) }
+        function noCurrent() { return Object.keys(manageHead()).length === 0 }
         function text(name) { return find(name).text }
         function toastCount() { return Notifications.model.count + Notifications.pending.length }
 
@@ -151,7 +153,7 @@ Item {
             verify(!Session.mockCalls().some(c => c.startsWith("freeze")), "the card does not freeze the app")
             verify(Session.running.find(r => r.instance === run.instance).frozen !== true)
             compare(answers().length, 0, "nothing is answered before the player decides")
-            compare(Platform.manageRequest.request, id)
+            compare(manageHead().request, id)
         }
 
         function test_a_disc_set() {
@@ -371,7 +373,7 @@ Item {
             keyClick(Qt.Key_Escape)
             tryVerify(() => !find("systemPanel").open)
             waitCard()
-            compare(Platform.manageRequest.request, id, "the same request")
+            compare(manageHead().request, id, "the same request")
             verify(run.app)
         }
 
@@ -390,8 +392,35 @@ Item {
             keyClick(Qt.Key_Escape)
             tryVerify(() => !find("systemPanel").open)
             waitCard()
-            compare(Platform.manageRequest.request, id)
+            compare(manageHead().request, id)
             compare(answers().length, 0)
+        }
+
+        // RUY-1770: the Hub over the card does not change which request it has (the app in front stays the app in
+        // front), so a card held under the Hub reads nothing again, even with an older request of an app behind.
+        function test_the_hub_over_a_held_card_reads_nothing_again() {
+            start()
+            const racer = "org.example.Racer"
+            const racerRun = openApp(racer)
+            openApp(manager)
+            const older = Platform.mockManageRequest("p1", racer, "delete", { ids: [e2] })
+            tryVerify(() => manageHead().request === older)
+            const id = ask([e1])
+            waitCard()
+            compare(card().requestId, id, "the front app's request")
+            tryVerify(() => GameData.mockPendingReplies() === 0)
+            const lists = GameData.mockCalls().filter(c => c.op === "list").length
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open, 2000, "Guide opens the Hub over the card")
+            tryVerify(() => !door().shown, 2000, "the card is held")
+            compare(card().requestId, id, "the card keeps its request under the Hub")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("systemPanel").open)
+            waitCard()
+            compare(card().requestId, id)
+            compare(GameData.mockCalls().filter(c => c.op === "list").length, lists, "nothing read again")
+            compare(answers().length, 0)
+            verify(racerRun.app)
         }
 
         // Another app in front (a game): held; the card shows when the manager is in front again.
@@ -405,7 +434,7 @@ Item {
             verify(game.app.activeFocus)
             tc.shell.focusApp(managerRun.app)
             waitCard()
-            compare(Platform.manageRequest.request, id)
+            compare(manageHead().request, id)
         }
 
         // The manager is behind Home: held.
@@ -437,7 +466,7 @@ Item {
             openApp(manager)
             GameData.mockReplyDelay(200)
             const id = ask([e1])
-            tryVerify(() => Platform.manageRequest.request === id)
+            tryVerify(() => manageHead().request === id)
             tryVerify(() => GameData.mockCalls().some(c => c.op === "list"))
             compare(GameData.mockPendingReplies(), 1, "the list is on its way")
             verify(!door().shown, "no card yet")
@@ -473,7 +502,7 @@ Item {
             openApp(manager)
             GameData.mockReplyDelay(150)
             const first = ask([e1])
-            tryVerify(() => Platform.manageRequest.request === first)
+            tryVerify(() => manageHead().request === first)
             Platform.mockCloseRequest(first, true, "timeout")
             tryVerify(() => noCurrent())
             GameData.mockReplyDelay(0)

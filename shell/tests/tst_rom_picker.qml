@@ -46,8 +46,8 @@ Item {
         enabled: tc.recording
         function onSwitchFinished(id, status) {
             const p = tc.lone.accessPicker
-            tc.atSwitch = { active: Profiles.activeProfile, request: Platform.accessRequest.request ?? "",
-                            profile: Platform.accessRequest.profile ?? "", pending: p.pending, ready: p.ready,
+            tc.atSwitch = { active: Profiles.activeProfile, request: tc.accessHead().request ?? "",
+                            profile: tc.accessHead().profile ?? "", pending: p.pending, ready: p.ready,
                             allowed: p.allowed, door: tc.lone.shown, picker: p.shown }
         }
     }
@@ -163,7 +163,13 @@ Item {
         }
 
         function answers() { return Platform.mockAccessAnswers() }
-        function noCurrent() { return Object.keys(Platform.accessRequest).length === 0 }
+        // The oldest request of each door ({} for none), how many ROM requests wait behind it, and an answer to the
+        // oldest ROM request by its id (RUY-1770: the facade lists the requests and every answer names one).
+        function accessHead() { return Platform.accessRequests[0] ?? ({}) }
+        function manageHead() { return Platform.manageRequests[0] ?? ({}) }
+        function accessWaiting() { return Math.max(0, Platform.accessRequests.length - 1) }
+        function answerHead(choice, ids) { Platform.answerAccess(accessHead().request ?? "", choice, ids ?? []) }
+        function noCurrent() { return Object.keys(accessHead()).length === 0 }
         function text(name) { return find(name).text }
         function lists() { return GameData.mockCalls().filter(c => c.op === "list") }
         function toastTexts() {
@@ -366,7 +372,7 @@ Item {
             openApp(retro)
             GameData.mockReplyDelay(200)
             const id = askPick("snes")
-            tryVerify(() => Platform.accessRequest.request === id)
+            tryVerify(() => accessHead().request === id)
             tryVerify(() => lists().length === 2, 3000, "the second page is asked after the first came back full")
             verify(!door().shown, "nothing before every page is in")
             waitPicker()
@@ -396,7 +402,7 @@ Item {
             Platform.mockCloseRequest(first, true, "timeout")
             tryVerify(() => noCurrent())
             const second = askPick("gba")
-            tryVerify(() => Platform.accessRequest.request === second)
+            tryVerify(() => accessHead().request === second)
             waitPicker()
             tryVerify(() => GameData.mockPendingReplies() === 0)
             compare(picker().entries.length, 8, "the Game Boy Advance list only")
@@ -693,9 +699,9 @@ Item {
             askPick("psx", true, "p2")
             ask("hash", { system: "snes", sha1s: [questSha1, game01Sha1] }, "p2")
             const mine = askPick("gba")
-            tryVerify(() => Platform.accessRequest.request === mine, 2000, "the active profile's request is current")
+            tryVerify(() => accessHead().request === mine, 2000, "the active profile's request is current")
             waitPicker()
-            compare(Platform.accessWaiting, 0, "the other profile's requests are not queued")
+            compare(accessWaiting(), 0, "the other profile's requests are not queued")
             compare(lists().length, 1, "only the active profile's request is read: " + JSON.stringify(lists()))
             compare(lists()[0].filter.system, "gba")
             compare(answers().length, 0, "nothing is answered")
@@ -722,7 +728,7 @@ Item {
         // A request whose answer is on its way at a switch stays current until the reply (Platform judges it again
         // then): the picker is the old profile's and does not show to the new one. In the Shell the switch also takes
         // the app out of front; here the door stands alone with every app in front, and the answer is sent past the
-        // picker (so the door's answered rule does not hide it either): only the picker's `allowed` keeps it hidden.
+        // picker: the door hides it as `answering` (RUY-1770), and the picker's `allowed` is false as well.
         function test_an_answer_on_its_way_at_a_switch_is_not_shown() {
             tc.profile = "p1"
             Profiles.lock()
@@ -736,7 +742,7 @@ Item {
             tryVerify(() => tc.lone.shown && tc.lone.current === tc.lone.accessPicker, 2000, "the picker shows")
             tc.recording = true
             Profiles.switchTo("p2", "")        // the switch is queued first,
-            Platform.answerAccess("cancel", [])  // then the service's reply
+            answerHead("cancel", [])           // then the service's reply
             tryVerify(() => tc.atSwitch !== null, 2000, "the switch finished")
             compare(tc.atSwitch.active, "p2")
             compare(tc.atSwitch.request, id, "still current: its answer is on its way")
@@ -751,7 +757,7 @@ Item {
         function test_held_until_the_app_is_in_front() {
             start()
             const id = askPick("psx")
-            tryVerify(() => Platform.accessRequest.request === id)
+            tryVerify(() => accessHead().request === id)
             tryVerify(() => GameData.mockPendingReplies() === 0)
             tryVerify(() => picker() !== null && picker().ready)
             verify(!door().shown, "no picker at Home")
@@ -763,7 +769,29 @@ Item {
             verify(game.app.activeFocus)
             tc.shell.focusApp(retroRun.app)
             waitPicker()
-            compare(Platform.accessRequest.request, id)
+            compare(accessHead().request, id)
+            compare(answers().length, 0)
+        }
+
+        // RUY-1770: a held older pick of an app behind does not hold the front app's newer hash that several entries
+        // match: its picker shows; the pick stays listed, unanswered, and its picker shows when its app is in front.
+        function test_a_held_older_pick_does_not_hold_the_front_apps_hash() {
+            start()
+            const racer = "org.example.Racer"
+            const racerRun = openApp(racer)
+            openApp(retro)
+            const older = Platform.mockAccessRequest("p1", racer, "pick", { system: "psx", several: false })
+            tryVerify(() => accessHead().request === older)
+            tryVerify(() => GameData.mockPendingReplies() === 0)
+            verify(!door().shown, "the Racer is behind: held")
+            const newer = ask("hash", { system: "snes", sha1s: [questSha1, game01Sha1] })
+            waitPicker()
+            compare(picker().requestId, newer, "the front app's hash")
+            compare(accessHead().request, older, "the pick keeps its place")
+            compare(answers().length, 0, "and is not answered")
+            tc.shell.focusApp(racerRun.app)
+            tryVerify(() => door().shown && picker().requestId === older, 2000, "the Racer's pick once it is in front")
+            waitPicker()
             compare(answers().length, 0)
         }
 
@@ -772,7 +800,7 @@ Item {
             start()
             const run = openApp(retro)
             const manage = Platform.mockManageRequest("p1", retro, "delete", { ids: [eid(4)] })
-            tryVerify(() => Platform.manageRequest.request === manage)
+            tryVerify(() => manageHead().request === manage)
             askPick("psx")
             tryVerify(() => GameData.mockPendingReplies() === 0)
             tryVerify(() => door().shown && door().current === find("manageConfirm"), 2000, "the older request first")
@@ -821,7 +849,7 @@ Item {
             compare(text("accessPickerRetry"), "Couldn't send your answer. Try again.")
             compare(picker().chosenCount, 1, "the choice is kept")
             verify(!card().failedAnswer, "the access card heard nothing of it")
-            compare(Platform.accessRequest.request, id)
+            compare(accessHead().request, id)
             Platform.mockAccessFault("")
             keyClick(Qt.Key_Menu)
             tryVerify(() => answers().length === 2)

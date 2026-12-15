@@ -3,25 +3,34 @@ import QtQuick
 import RuyaShell
 
 // The ROM door's cards over the app that asked (ADR-048 A11.3, A12.4; 04 §5.6 "The ROM door's shell surfaces";
-// RUY-1736, RUY-1738, RUY-1766). One host in the Shell's modal layer for every request an app makes of the player: it takes the
-// oldest request of the doors it has a card for (one `seq` counter numbers both of Platform's queues), shows one card
-// at a time and builds each card when the first request of its door comes. The cards: the manager door's delete
-// (ManageConfirm), the ROM access card (AccessCard: hash, system, all) and the ROM access picker (AccessPicker: pick,
-// and a hash that several entries match, which the access card reads and hands over here).
+// RUY-1736, RUY-1738, RUY-1766, RUY-1770). One host in the Shell's modal layer for every request an app makes of the
+// player: it shows one card at a time and builds each card when the first request of its door comes. The cards: the
+// manager door's delete (ManageConfirm), the ROM access card (AccessCard: hash, system, all) and the ROM access picker
+// (AccessPicker: pick, and a hash that several entries match, which the access card reads and hands over here).
 //
-// The host keeps the queue, the front-app rule and the one-card rule; each card reads its own words and says when it
-// is `ready` (before that nothing shows: nothing flashes), whether it takes its request at all (`pending`: a `pick`
-// is the picker's, a hash the access card's until its read finds several matches, then the picker's) and whether the active profile may answer it (`allowed`: a manage request needs the admin who asked, Platform.mayManage;
-// an access request only needs to be the active profile's, guests and non-admins included). A request is shown only
-// while `canShowFor(app)` (the Shell's rule: that app's own window is in front, not frozen, with no Hub, other modal,
-// launch or screen saver over it); otherwise it is held, still current, until the app is in front again or the service
-// ends it (600 s, ManageClosed / AccessClosed: no shell timer). The app is not frozen while a card is up; the Shell
-// routes its pads to "overlay" and the card has the keys.
+// Which request (RUY-1770): per door (Platform.manageRequests, Platform.accessRequests, both oldest first) the host
+// hands its cards one request, the oldest of `frontApp` (the app in front, the Shell's romDoorApp), else the oldest of
+// the door; of the cards that take theirs, the front app's goes first, then the oldest (one `seq` counter numbers both
+// doors). So an older request of an app that is not in front never holds the front app's: it keeps its place, and its
+// card shows when its app comes to the front, until the service ends it (600 s, ManageClosed / AccessClosed: no shell
+// timer). The choice is a pure binding of the two lists and `frontApp`: the Hub or a modal over the app changes
+// neither, so a held card is handed nothing new and reads nothing again. Each answer names its request.
 //
-// An answered request is hidden at once, before the service's reply removes it; an access answer the service could
-// not take (`failed`: the request stays open) brings its card back. An `always` that the store could keep only this
-// time (Platform.limitReached) is the warning toast "Saved for this time only".
+// The host keeps the choice, the front-app rule and the one-card rule; each card reads its own words (from its
+// `request` only) and says when it is `ready` (before that nothing shows: nothing flashes), whether it takes its
+// request at all (`pending`: a `pick` is the picker's, a hash the access card's until its read finds several matches,
+// then the picker's) and whether the active profile may answer it (`allowed`: a manage request needs the admin who
+// asked, Platform.mayManage; an access request only needs to be the active profile's, guests and non-admins included).
+// A card is shown only while `canShowFor(app)` (the Shell's rule: that app is `frontApp`, with no Hub, other modal,
+// launch or screen saver over it); otherwise it is held. The app is not frozen while a card is up; the Shell routes its
+// pads to "overlay" and the card has the keys.
 //
+// An answered request (`answering`, Platform's: from the answer's send until the service's reply) is hidden at once; an
+// access answer the service could not take (`failed`: the request stays open, no longer answering) brings its card
+// back. A confirmed delete hides when its answer is sent, after the delete returned. An `always` that the store could
+// keep only this time (Platform.limitReached) is the warning toast "Saved for this time only".
+//
+//   frontApp           the app in front for the ROM door ("" for none; the Shell's romDoorApp)
 //   canShowFor(appId)  the Shell's front-app rule (function)
 //   titleOf(appId)     the app's name for the card's words (function)
 //   guideKey(key)      the Guide keys, which pass through to the Shell (the Hub opens and the card is held)
@@ -33,24 +42,36 @@ Item {
     id: host
 
     property real u: 1
+    property string frontApp: ""
     property var canShowFor: null
     property var titleOf: null
     property var guideKey: null
 
     signal released()
 
+    // The request of a door's list (oldest first) that its cards get: the oldest of the app in front, else the oldest
+    // ({} for none).
+    function choose(requests) {
+        const own = host.frontApp !== "" ? requests.find(r => r.app === host.frontApp) : undefined
+        return own ?? requests[0] ?? ({})
+    }
+    readonly property var manageRequest: choose(Platform.manageRequests)
+    readonly property var accessRequest: choose(Platform.accessRequests)
+
     // Each card is built for the first request of its door, then kept (one card, reused by every request).
     property bool manageBuilt: false
     property bool accessBuilt: false
     property bool pickerBuilt: false
     function build() {
-        if (Platform.manageRequest.request !== undefined)
+        if (manageRequest.request !== undefined)
             manageBuilt = true
-        if (Platform.accessRequest.request !== undefined)
+        if (accessRequest.request !== undefined)
             accessBuilt = true
-        if (Platform.accessRequest.scope === "pick" || severalHash !== null)
+        if (accessRequest.scope === "pick" || severalHash !== null)
             pickerBuilt = true
     }
+    onManageRequestChanged: build()
+    onAccessRequestChanged: build()
     Component.onCompleted: build()
 
     readonly property ManageConfirm manageCard: manageLoader.item as ManageConfirm
@@ -66,23 +87,24 @@ Item {
     // rule): no Always allow on the card, no Import in the picker's empty message.
     readonly property bool guestSeat: Object.keys(Profiles.active).length === 0 || Profiles.active.role === "guest"
 
-    // The card of the request to show: the oldest of the cards that have one, or null.
+    // The card of the request to show, or null: of the cards that take theirs, the front app's first, then the oldest.
     readonly property var current: {
-        let oldest = null
+        let best = null
         for (const card of [manageCard, accessCard, accessPicker]) {
-            if (card && card.pending && (!oldest || card.seq < oldest.seq))
-                oldest = card
+            if (!card || !card.pending)
+                continue
+            const front = host.frontApp !== "" && card.appId === host.frontApp
+            const bestFront = best !== null && host.frontApp !== "" && best.appId === host.frontApp
+            if (!best || (front && !bestFront) || (front === bestFront && card.seq < best.seq))
+                best = card
         }
-        return oldest
+        return best
     }
     readonly property string currentId: current ? current.requestId : ""
 
-    // The request the player has answered: hidden at once, before the service's reply removes it.
-    property string answeredId: ""
-
     readonly property bool shown: {
         const card = current
-        if (!card || !card.ready || answeredId === card.requestId)
+        if (!card || !card.ready || card.request.answering === true)
             return false
         return host.canShowFor !== null && host.canShowFor(card.appId) && card.allowed
     }
@@ -118,8 +140,6 @@ Item {
 
     Connections {
         target: Platform
-        function onManageRequestChanged() { host.build() }
-        function onAccessRequestChanged() { host.build() }
         // Only an `always` comes here (Platform.limitReached): the answer counted only this time.
         function onLimitReached(request, app) {
             Notifications.show(qsTr("Saved for this time only"), "warning", "", "",
@@ -137,11 +157,10 @@ Item {
         anchors.fill: parent
         active: host.manageBuilt
         sourceComponent: ManageConfirm {
-            id: manageItem
             objectName: "manageConfirm"
             u: host.u
             guideKey: host.guideKey
-            onAnswered: host.answeredId = manageItem.requestId
+            request: host.manageRequest
         }
     }
 
@@ -150,16 +169,11 @@ Item {
         anchors.fill: parent
         active: host.accessBuilt
         sourceComponent: AccessCard {
-            id: accessItem
             objectName: "accessCard"
             u: host.u
             guideKey: host.guideKey
             guest: host.guestSeat
-            onAnswered: host.answeredId = accessItem.requestId
-            onAnswerFailed: {
-                if (host.answeredId === accessItem.requestId)
-                    host.answeredId = ""
-            }
+            request: host.accessRequest
         }
     }
 
@@ -168,17 +182,12 @@ Item {
         anchors.fill: parent
         active: host.pickerBuilt
         sourceComponent: AccessPicker {
-            id: pickerItem
             objectName: "accessPicker"
             u: host.u
             guideKey: host.guideKey
             guest: host.guestSeat
             severalHash: host.severalHash
-            onAnswered: host.answeredId = pickerItem.requestId
-            onAnswerFailed: {
-                if (host.answeredId === pickerItem.requestId)
-                    host.answeredId = ""
-            }
+            request: host.accessRequest
         }
     }
 }

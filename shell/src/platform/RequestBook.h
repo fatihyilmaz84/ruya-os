@@ -6,9 +6,10 @@
 #include <QStringList>
 
 // What Platform keeps for one kind of request the player answers (the manager door's and the ROM
-// door's are two books, ADR-048 A11.3 and A12.4): the queue, oldest first, whose first request is
-// the one shown; the requests dealt with, so each is answered once and a read-back that lists one
-// again does not bring it back; and what each answer said while its reply has not come.
+// door's are two books, ADR-048 A11.3 and A12.4): the queue, oldest first (the card host picks which
+// one shows, RUY-1770); the requests dealt with, so each is answered once and a read-back that lists
+// one again does not bring it back; and what each answer said while its reply has not come (a
+// request listed there is `answering`).
 //
 // `Entry` has `info.request` (its id) and `seq` (its arrival number). The numbers come from one
 // counter of Platform's for both books, so the card host can show the oldest request of either door.

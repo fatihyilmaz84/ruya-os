@@ -3,45 +3,38 @@ import QtQuick
 import RuyaShell
 
 // "Delete “<game>”?" (ADR-048 A12.4, 04 §5.6 "The ROM door's shell surfaces", RUY-1736): the card a manager app's
-// delete request (Platform.manageRequest) gets over that app. RomDoorHost shows it, one request at a time, only while
-// the app is in front. The card reads its own words: one GameData list of the request's ids when the request becomes
-// current (`ready` once it is in; null entries when it failed). With no entry known (a failed list, or entries gone
-// meanwhile) the card says it without names: "Delete this game?" / "Delete %n games?". RuyaKit's Dialog card, as
-// UninstallConfirm, sharing nothing with it but DialogCard and DialogButton.
+// delete request (one of Platform.manageRequests, the one RomDoorHost chose: `request`) gets over that app.
+// RomDoorHost shows it, one request at a time, only while the app is in front. The card reads its own words: one
+// GameData list of the request's ids when the host hands it a request (`ready` once it is in; null entries when it
+// failed). With no entry known (a failed list, or entries gone meanwhile) the card says it without names: "Delete this
+// game?" / "Delete %n games?". RuyaKit's Dialog card, as UninstallConfirm, sharing nothing with it but DialogCard and
+// DialogButton.
 //
-// The card never deletes and never answers the app itself: Cancel and Back call Platform.cancelManage(), the danger
-// pill Platform.confirmManage() (which asks mayManage() again, deletes through GameData and answers the app with the
-// outcome). While that delete runs (Platform.manageBusy) both calls do nothing; the host closes the card when the
-// request leaves the queue (answered or closed by the service). A refusal shows nothing here: the app words it.
+// The card never deletes and never answers the app itself: Cancel and Back call Platform.cancelManage(requestId), the
+// danger pill Platform.confirmManage(requestId) (which asks mayManage() again, deletes through GameData and answers the
+// app with the outcome). While that delete runs (Platform.manageBusy) both calls do nothing; once the answer is sent
+// the request is `answering` and the host hides the card. A refusal shows nothing here: the app words it.
 //
 // The host's side (RomDoorHost reads every card of the ROM door the same way):
-//   requestId, seq, appId   the current manager request ("" when none), its arrival number and the app that asked
+//   request     the manager request the host chose ({} for none): the one thing of Platform's queue the card reads
+//   requestId, seq, appId   its id ("" when none), its arrival number and the app that asked
 //   pending     a request the card has words for (every manager request)
 //   ready       its entries are listed: before that nothing shows (nothing flashes)
 //   allowed     the active profile may carry it out (Platform.mayManage: the admin who asked)
 //   appName     the app's name for "Asked by %1." (the host sets it when it shows the card)
 //   present()   gives the focus to Cancel (the host calls it each time the card shows)
-//   answered()  the player answered (Cancel or Back): the host hides the card at once
 //
 // Modal: every key is taken, but Guide (`guideKey`), which the Shell turns into the Hub; the card is held then.
-DialogCard {
+RomDoorDialog {
     id: card
 
-    // The request the words are of: Platform's, as it was when its entries were listed (so a card fading out after
-    // its answer keeps its words).
-    property var request: ({})
+    // The request the words are of: `request` as it was when its entries were listed (so a card fading out after its
+    // answer keeps its words).
+    property var asked: ({})
     // The entries of the request's ids ({ id, title, discs }, GameData's records), or null: the list failed.
     property var entries: null
-    property string appName: ""
-    property var guideKey: null      // function (key) -> bool
 
-    readonly property var modalHints: [{ action: "accept", text: qsTr("Select") }, { action: "back", text: qsTr("Cancel") }]
-
-    // ---- the host's side ----
-    readonly property var live: Platform.manageRequest
-    readonly property string requestId: live.request ?? ""
-    readonly property real seq: live.seq ?? 0
-    readonly property string appId: live.app ?? ""
+    // ---- the host's side (request, requestId, seq, appId, appName, guideKey, modalHints: RomDoorDialog's) ----
     readonly property bool pending: requestId !== ""
     // The request whose entries are listed.
     property string readyId: ""
@@ -50,20 +43,17 @@ DialogCard {
         // mayManage() has no notify signal: the binding reads the active profile and its role itself, so it is
         // evaluated again when either changes.
         const seat = Profiles.activeProfile + "/" + (Profiles.active.role ?? "")
-        return pending && seat !== "/" && Platform.mayManage(live.profile)
+        return pending && seat !== "/" && Platform.mayManage(request.profile)
     }
 
-    signal answered()
-
-    // One list of the request's ids, once per request (`readFor`: the card can be built while Platform's change is
-    // still being delivered, and then hears it too); an answer for a request that is no longer current is dropped (the
-    // call number changes with each ask).
+    // One list of the request's ids, once per request (`readFor`: the same request comes again as a new map whenever
+    // Platform's list changes); an answer for a request that is no longer the card's is dropped (the call number
+    // changes with each ask).
     property real listCall: 0
     property string readFor: ""
-    // It reads Platform's request itself, never a derived property: those may not be evaluated yet while
-    // `requestId` changes.
+    // It reads `request` itself, never a derived property: those may not be evaluated yet while it changes.
     function read() {
-        const r = Platform.manageRequest
+        const r = card.request
         const id = r.request ?? ""
         if (readFor === id)
             return
@@ -73,7 +63,7 @@ DialogCard {
             return
         listCall = GameData.listEntries({ ids: r.ids }, 0, Math.min(r.count, 500))
     }
-    onRequestIdChanged: read()
+    onRequestChanged: read()
     Component.onCompleted: read()
     Connections {
         target: GameData
@@ -81,21 +71,21 @@ DialogCard {
             if (call !== card.listCall)
                 return
             card.listCall = 0
-            card.request = card.live
+            card.asked = card.request
             card.entries = status === "ok" ? entries : null
-            card.readyId = card.requestId
+            card.readyId = card.readFor
         }
     }
 
     // ---- the words, from the request and its entries ----
-    readonly property int count: card.request.count ?? 0
+    readonly property int count: card.asked.count ?? 0
     readonly property bool several: count > 1
     // The listed entries in the request's order (the service lists by system and title).
     readonly property var ordered: {
         const byId = {}
         for (const e of card.entries ?? [])
             byId[e.id] = e
-        return (card.request.ids ?? []).map(id => byId[id]).filter(e => e !== undefined)
+        return (card.asked.ids ?? []).map(id => byId[id]).filter(e => e !== undefined)
     }
     readonly property string firstTitle: ordered.length > 0 ? (ordered[0].title ?? "") : ""
     readonly property int firstDiscs: ordered.length > 0 ? (ordered[0].discs ?? 1) : 1
@@ -126,8 +116,7 @@ DialogCard {
         if (Platform.manageBusy)
             return                          // the delete runs: its outcome is the answer
         Sfx.back()
-        Platform.cancelManage()
-        answered()
+        Platform.cancelManage(card.requestId)
     }
 
     modal: false                            // the keys are taken below, all but Guide
@@ -244,7 +233,7 @@ DialogCard {
             width: card.stacked ? card.contentWidth : implicitWidth
             kind: "danger"
             text: card.several ? qsTr("Delete %n game(s)", "", card.count) : qsTr("Delete")
-            onActivated: Platform.confirmManage()
+            onActivated: Platform.confirmManage(card.requestId)
             Keys.onLeftPressed: if (!card.stacked) { Sfx.navigate(); cancelButton.forceActiveFocus() }
             Keys.onUpPressed: if (card.stacked) { Sfx.navigate(); cancelButton.forceActiveFocus() }
         }
