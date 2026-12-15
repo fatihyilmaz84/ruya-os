@@ -66,6 +66,12 @@
 #                          stored in another form, its negation refused), a scratch override left behind, a changed
 #                          global file, /run/host/root or a baseline token in the fixture's sandbox, host-root
 #                          negated by the Store and a kept entry lost under the global each can FAIL
+#   - vm-rom-manager-check.sh (RUY-1662) `play` against a fake door and shell: the fixture is an emulator of chip8 that plays
+#                          its held ROM, Library1 lists it, the choice is stored, the real RomManager's launch record, the
+#                          manager's Play (refused, `failed` asked again up to the tries and then final, any other answer
+#                          final, none), the shell's ok, ListRunning's rom:<id> and the door's launch record with that ROM, the
+#                          game stopped through Session1, and a clean VM (also after a TERM) each can FAIL; SKIPPED (exit 2)
+#                          without the sample or its ROM text; `clean` with and without a profile signed in
 #   - vm-notifications-check.sh (RUY-730) against a fake Notifications1: each step (unit, exposure, Post and
 #                          Added, MarkRead, a restart that loses items, ids or the setting, the shell's journal
 #                          line and GetAll, the shell's Post, keyed replace, Withdraw, a switched-off source,
@@ -7818,7 +7824,88 @@ grep -q '"$plat_bin" --check-instance < "$dir/info"' "$here/vm-platform-check.sh
     && pass "platform imageinst: the keys are judged by ruya-platform --check-instance (roms_manage::check_instance), no string of the script's own" \
     || fail "platform imageinst: the [Instance] keys are not judged by ruya-platform --check-instance alone"
 
-#@@ section platform-manage
+#@@ shared door-fake
+# What the fake doors of platform-manage and rom-manager share (RUY-1662): door_fake_lib <dir> writes <dir>/doorfake.py, the
+# module their fake.py import. It holds the fake's command line and environment, its JSON state (one dict, `st`, that every
+# importer sees; load() reads the file again in place), the door's journal, the record of a launched instance as Flatpak and
+# the kernel leave it under FAKE_RUN and FAKE_PROC (RUY-1723), and the tools they answer alike: date, journalctl and systemctl's
+# list-units.
+door_fake_lib() {
+cat > "$1/doorfake.py" <<'PYEOF'
+import json, os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+state_file, run, proc, home = os.environ["FAKE_STATE"], os.environ["FAKE_RUN"], os.environ["FAKE_PROC"], os.environ["FAKE_HOME"]
+st = {}
+first = {}
+def load(default=None):
+    """The state file's content in st, or the default (given at the first call) when there is none yet."""
+    if default is not None:
+        first.update(default)
+    try:
+        new = json.load(open(state_file))
+    except OSError:
+        new = json.loads(json.dumps(first))
+    st.clear()
+    st.update(new)
+    return st
+def save():
+    json.dump(st, open(state_file, "w"))
+def log(line):
+    st["journal"].append([st["clock"], "ruya-platform: " + line])
+def scope(i):
+    return "app-flatpak-%s-%s.scope" % (i["app"], i["iid"])
+def new_ids():
+    st["n"] += 1
+    return str(100 + st["n"]), str(5000 + st["n"]), str(6000 + st["n"])
+def make_instance(i, uid, info, environ):
+    """The instance i of user uid: its record folder with `info` as its info file, and its processes as on an image
+    (RUY-1723): child-pid is bwrap's own process in the sandbox, with an empty environment; the app runs as its first child,
+    with `environ` (a list of NAME=value; None: the app never ran, no environment to read)."""
+    d = "%s/%d/.flatpak/%s" % (run, uid, i["iid"])
+    os.makedirs(d, exist_ok=True)
+    open(d + "/info", "w").write(info)
+    open(d + "/bwrapinfo.json", "w").write('{\n  "pid": 1,\n  "child-pid": %s\n}\n' % i["cpid"])
+    t = 1000000 + st["n"]
+    os.utime(d + "/info", (t, t))
+    os.makedirs("%s/%s/task/%s" % (proc, i["cpid"], i["cpid"]), exist_ok=True)
+    open("%s/%s/environ" % (proc, i["cpid"]), "w").write("")
+    open("%s/%s/task/%s/children" % (proc, i["cpid"], i["cpid"]), "w").write(i["apid"] + " ")
+    os.makedirs("%s/%s" % (proc, i["apid"]), exist_ok=True)
+    if environ is not None:
+        open("%s/%s/environ" % (proc, i["apid"]), "w").write("\0".join(environ) + "\0")
+    st["inst"][i["cpid"]] = i
+def drop_instance(i, uid):
+    d = "%s/%d/.flatpak/%s" % (run, uid, i["iid"])
+    for f in ("info", "bwrapinfo.json"):
+        if os.path.exists(d + "/" + f):
+            os.remove(d + "/" + f)
+    if os.path.isdir(d):
+        os.rmdir(d)
+    st["inst"].pop(i["cpid"], None)
+def list_units():
+    """systemctl list-units: the scopes of the instances whose pattern the arguments name."""
+    for i in st["inst"].values():
+        if any(a == "app-flatpak-%s-*.scope" % i["app"] for a in args):
+            print(scope(i) + " loaded active running app")
+def common_tool():
+    """date +%s (a clock that goes up by one at each call) and journalctl --since @<t> (the journal's lines from then on)."""
+    if tool == "date":
+        st["clock"] += 1
+        save()
+        print(st["clock"])
+        sys.exit(0)
+    if tool == "journalctl":
+        since = int(args[args.index("--since") + 1].lstrip("@")) if "--since" in args else 0
+        for t, line in st["journal"]:
+            if t >= since:
+                print(line)
+        sys.exit(0)
+PYEOF
+}
+
+#@@ section platform-manage uses door-fake
 # RUY-1678: vm-platform-check.sh manage (ADR-048 A15.8, A15 (l).7, (k).6, (m).5): the manager door on an image. One fake
 # door over busctl, runuser (the probe's manage, spawn and watch roles), systemd-run (the runs the console did not
 # start), systemctl, journalctl, flatpak and date: it admits an instance when it has a launch record, is the manager and
@@ -7826,12 +7913,10 @@ grep -q '"$plat_bin" --check-instance < "$dir/info"' "$here/vm-platform-check.sh
 echo "== vm-platform-check.sh manage: the manager door on an image (RUY-1678) =="
 mb="$tmp/manage"; mkdir -p "$mb/bin" "$mb/home" "$mb/root"
 mb_app=org.ruyaos.RomManager
+door_fake_lib "$mb"
 sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$mb/fake.py" <<'PYEOF'
-import json, os, re, sys, time
-sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
-tool, args = sys.argv[1], sys.argv[2:]
-bugs = set(os.environ.get("FAKE_BUG", "").split(","))
-state_file, run, proc, home = os.environ["FAKE_STATE"], os.environ["FAKE_RUN"], os.environ["FAKE_PROC"], os.environ["FAKE_HOME"]
+import os, re, time
+from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
 MANAGER, APP_A, APP_B = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestPlatformA", "@FIXTURE_NS@.TestPlatformB"
 REMOTE, EXT = "ruya-platform-test", "org.fedoraproject.Platform.GL.default"
 UIDS = {"p1": 1001, "p2": 1002}
@@ -7839,56 +7924,26 @@ WANT = [("ListEntries", "invalid-argument"), ("ListSystems", "ok"), ("Candidates
         ("Delete", "invalid-argument"), ("StartImport", "invalid-argument"), ("ListLocations", "ok"), ("GetSettings", "ok"),
         ("SetSetting", "invalid-argument"), ("ListJobs", "ok"), ("CancelJob", "invalid-argument"), ("ImportAvailable", "ok"),
         ("Play", "invalid-argument")]
-def load():
-    try:
-        return json.load(open(state_file))
-    except OSError:
-        return {"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": False, "ext": False, "held": False,
-                "restarted": False, "request": "", "answered": False, "std": False}
-st = load()
-def save():
-    json.dump(st, open(state_file, "w"))
-def log(line):
-    st["journal"].append([st["clock"], "ruya-platform: " + line])
-def scope(i):
-    return "app-flatpak-%s-%s.scope" % (i["app"], i["iid"])
+load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": False, "ext": False, "held": False,
+      "restarted": False, "request": "", "answered": False, "std": False})
 def blog(app):
     return "%s/.var/app/%s/data/platform.log" % (home, app)
 def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app"):
-    st["n"] += 1
-    iid, cpid, apid = str(100 + st["n"]), str(5000 + st["n"]), str(6000 + st["n"])
+    iid, cpid, apid = new_ids()
     i = {"app": app, "iid": iid, "cpid": cpid, "apid": apid, "profile": profile, "record": record, "keys": keys_ok, "bound": False}
-    d = "%s/%d/.flatpak/%s" % (run, UIDS[profile], iid)
-    os.makedirs(d, exist_ok=True)
     ext = "%s=%s" % (EXT, "c8var" if not keys_ok and st["ext"] else "c7img")
     sandboxed = "" if system_bus or "no_sandbox_key" in bugs else "sandbox=true\n"
-    open(d + "/info", "w").write("[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n%s" % (app, iid, path, app, ext, sandboxed))
-    open(d + "/bwrapinfo.json", "w").write('{\n  "pid": 1,\n  "child-pid": %s\n}\n' % cpid)
-    t = 1000000 + st["n"]
-    os.utime(d + "/info", (t, t))
-    # As on an image (RUY-1723): child-pid is bwrap's own process in the sandbox, with an empty environment; the app runs as
-    # its first child, with the environment Flatpak gives it.
-    os.makedirs("%s/%s/task/%s" % (proc, cpid, cpid), exist_ok=True)
-    open("%s/%s/environ" % (proc, cpid), "w").write("")
-    open("%s/%s/task/%s/children" % (proc, cpid, cpid), "w").write(apid + " ")
-    os.makedirs("%s/%s" % (proc, apid), exist_ok=True)
     env = ["DBUS_SESSION_BUS_ADDRESS=unix:path=/run/flatpak/bus"] + (["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] if system_bus else [])
-    if system_bus or "sandbox_gone" not in bugs:  # sandbox_gone: a sandbox without a system bus whose app never ran
-        open("%s/%s/environ" % (proc, apid), "w").write("\0".join(env) + "\0")
-    st["inst"][cpid] = i
+    # sandbox_gone: a sandbox without a system bus whose app never ran
+    make_instance(i, UIDS[profile], "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n%s" % (app, iid, path, app, ext, sandboxed),
+                  env if system_bus or "sandbox_gone" not in bugs else None)
     if record:
         log("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
     if "binds_impersonation" in bugs and not record:
         log("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
     return i
 def drop(i):
-    d = "%s/%d/.flatpak/%s" % (run, UIDS[i["profile"]], i["iid"])
-    for f in ("info", "bwrapinfo.json"):
-        if os.path.exists(d + "/" + f):
-            os.remove(d + "/" + f)
-    if os.path.isdir(d):
-        os.rmdir(d)
-    st["inst"].pop(i["cpid"], None)
+    drop_instance(i, UIDS[i["profile"]])
 def admitted(i):
     if st["restarted"] and not st.get("regranted") and i["app"] == MANAGER and "admits_before_regrant" not in bugs:
         return False
@@ -7913,18 +7968,14 @@ def call(i, member, user):
     if member == "Play" and i["profile"] == "p2" and "play_admin_only" in bugs:
         return "not-allowed"
     return "ok"
-if tool == "date":
-    st["clock"] += 1
-    save()
-    print(st["clock"])
-    sys.exit(0)
+common_tool()
 if tool == "probe":
     user, role, rest = args[0], args[1], args[2:]
     if role == "watch":
         print("watching", flush=True)
         while not os.path.exists(rest[0]):
             time.sleep(0.05)
-        st = load()
+        load()
         if st["request"] and (user == "root" or "leak_requested" in bugs):
             print("signal org.ruyaos.Platform1.Manage.ManageRequested " + st["request"])
         if st.get("answered") and ((user == "root" and "closed_unsaid" not in bugs) or "leak_closed" in bugs):
@@ -7971,7 +8022,7 @@ if tool == "probe":
             end = time.monotonic() + 20
             while time.monotonic() < end and not load().get("answered"):
                 time.sleep(0.05)
-            st = load()
+            load()
             print("response none" if "no_response" in bugs or not st.get("answered") else "response req-1 cancelled")
         else:
             print("manage %s %s" % (word, call(i, word, user)))
@@ -8042,16 +8093,8 @@ if tool == "systemctl":
             if (scope(i) in args and "scope_kept" not in bugs) or ("ruya-app-*.service" in args and i.get("unit")):
                 drop(i)
     elif "list-units" in args:
-        for i in st["inst"].values():
-            if any(a == "app-flatpak-%s-*.scope" % i["app"] for a in args):
-                print(scope(i) + " loaded active running app")
+        list_units()
     save()
-    sys.exit(0)
-if tool == "journalctl":
-    since = int(args[args.index("--since") + 1].lstrip("@")) if "--since" in args else 0
-    for t, line in st["journal"]:
-        if t >= since:
-            print(line)
     sys.exit(0)
 if tool != "busctl":
     sys.exit(0)
@@ -8239,6 +8282,287 @@ PYEOF
 )"
 expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 13"
 expect_contains "platform manage: the mode's expectations name the probe's members in its order" "$out" "mode True"
+
+#@@ section rom-manager uses door-fake
+# RUY-1662: vm-rom-manager-check.sh play (ADR-048 A12): the real RomManager, launched by Session1, asks the manager door to
+# play a planted chip8 entry and the live shell starts the game. One fake door and shell over busctl (Session1's Launch,
+# ListRunning and Stop, Library1's PlayWithCandidates and SetPlayWith), runuser (the probe's manage role: the manager's own
+# connection), systemctl, journalctl, flatpak and date, a fake chip8 binary and a fake vm-roms-check.sh that plants its ROM.
+# The shell takes a Play when it is the app in front; FAKE_BUG breaks one fact (each assertion has its mutation).
+echo "== vm-rom-manager-check.sh play: the real RomManager plays a planted chip8 entry through the live shell (RUY-1662) =="
+rmx="$tmp/rommanager"; mkdir -p "$rmx/bin"
+door_fake_lib "$rmx"
+rm_app=org.ruyaos.RomManager
+rm_c8=${fixture_ns}.TestChip8
+rm_id=c0ffee00000000000000000000000029
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$rmx/fake.py" <<'PYEOF'
+import os, re
+from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
+MANAGER, C8, ID = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestChip8", "c0ffee00000000000000000000000029"
+REMOTE, UID = "ruya-platform-test", 1001
+load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "choice": "", "plays": 0, "game": False})
+def unit(app):
+    return "ruya-app-ruya-p1-%s.service" % app
+def new_instance(app):
+    iid, cpid, apid = new_ids()
+    i = {"app": app, "iid": iid, "cpid": cpid, "apid": apid, "unit": unit(app)}
+    make_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (app, iid), ["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"])
+    return i
+common_tool()
+if tool == "probe":
+    user, role, rest = args[0], args[1], args[2:]
+    m = re.search(r"/proc/(\d+)/root", rest[0].replace("\\", "/"))
+    i = next((x for x in st["inst"].values() if x["apid"] == m.group(1)), None) if m else None
+    if i is None:
+        print("manage connect FileNotFoundError")
+        sys.exit(0)
+    for word in rest[1:]:
+        if word.startswith("Play="):
+            if "play_refused" in bugs:
+                print("manage Play not-allowed", flush=True)
+                continue
+            st["plays"] += 1
+            st["request"] = "req-play"
+            save()
+            print("manage Play ok req-play", flush=True)
+        elif word.startswith("response="):
+            # The shell takes the Play when the app is the one in front: with late_front the first ask is too early.
+            answer = "ok"
+            if "play_failed" in bugs or ("late_front" in bugs and st["plays"] < 2):
+                answer = "failed"
+            elif "play_other" in bugs:
+                answer = "not-found"
+            if "play_unanswered" in bugs:
+                print("response none", flush=True)
+            else:
+                print("response req-play %s" % answer, flush=True)
+            if answer == "ok" and "play_unanswered" not in bugs:
+                # The shell starts the game (the Shell's Play decision: the player's choice for chip8, no picker); a sample
+                # that does not play the ROM it holds is gone at once.
+                if st.get("run_ok"):
+                    game = new_instance(C8)
+                    st["game"] = True
+                    if "no_game_record" not in bugs:
+                        log("p1 %s: launch record of %s (rom %s)" % (scope(game), C8, "none" if "rom_none" in bugs else ID))
+    save()
+    sys.exit(0)
+if tool == "flatpak":
+    verb = args[0]
+    if (verb == "install" and "install_fails" in bugs) or (verb == "remote-add" and "remote_add_fails" in bugs):
+        sys.exit(1)
+    if verb == "install":
+        st["installed"] = sorted(set(st["installed"]) | {a for a in args if a.startswith("@FIXTURE_NS@.")})
+    elif verb == "uninstall":
+        st["installed"] = [a for a in st["installed"] if a not in args or (a == C8 and "c8_kept" in bugs)]
+    elif verb == "build-export" and os.path.basename(args[2]) == C8:
+        # What the fixture is made of: an emulator of chip8 for Library1 (its appstream metadata and desktop entry), and a run
+        # script that plays the ROM its launch record holds, until it is stopped (a headless sample, never a pick).
+        d = args[2]
+        meta = d + "/files/share/metainfo/%s.metainfo.xml" % C8
+        st["emu"] = os.path.exists(meta) and 'key="x-ruya-systems">chip8<' in open(meta).read() and os.path.exists(d + "/files/share/applications/%s.desktop" % C8)
+        st["run_ok"] = "/usr/bin/chip8 --held --headless -1 " in open(d + "/files/bin/run").read()
+    elif verb == "remote-add" and REMOTE in args:
+        st["remote"] = True
+    elif verb == "remote-delete" and REMOTE in args and "remote_kept" not in bugs:
+        st["remote"] = False
+    elif verb == "remotes":
+        if st["remote"]:
+            print(REMOTE)
+    elif verb == "info" and "--show-origin" not in args and args[-1] in st["installed"]:
+        save()
+        sys.exit(0)
+    elif verb == "info":
+        sys.exit(1)
+    save()
+    sys.exit(0)
+if tool == "systemctl":
+    if "stop" in args:
+        for i in list(st["inst"].values()):
+            if (scope(i) in args or "ruya-app-*.service" in args) and not (i["app"] == C8 and "game_stuck" in bugs):
+                drop_instance(i, UID)
+    elif "list-units" in args:
+        list_units()
+    elif "show" in args:
+        print("4321")
+    save()
+    sys.exit(0)
+if tool != "busctl":
+    sys.exit(0)
+if args[1] == "get-property":
+    print('s ""' if "nobody" in bugs else 's "p1"')
+    sys.exit(0)
+method, rest = args[5], args[6:]
+if method == "Launch":
+    app = rest[1]
+    i = new_instance(app)
+    if app == MANAGER and "no_manager_record" not in bugs:
+        log("p1 %s: launch record of %s (rom none)" % (scope(i), app))
+    save()
+    print('ss "ok" "%s"' % unit(app))
+elif method == "PlayWithCandidates":
+    listed = C8 in st["installed"] and st.get("emu") and "no_candidate" not in bugs
+    print('sa{sv} "ok" 1 1 "app" s "%s"' % C8 if listed else 'sa{sv} "ok" 0')
+elif method == "SetPlayWith":
+    if rest[3] == "":
+        st["choice"] = ""
+        print('s "ok"')
+    elif "setplay_refused" in bugs:
+        print('s "invalid"')
+    else:
+        st["choice"] = rest[3]
+        print('s "ok"')
+    save()
+elif method == "ListRunning":
+    items = []
+    for i in st["inst"].values():
+        item = "rom:" + ID if i["app"] == C8 and "no_running" not in bugs else "flatpak:" + i["app"]
+        items.append('"instance" s "%s" "app_id" s "%s" "item" s "%s"' % (i["unit"], i["app"], item))
+    print("aa{sv} %d %s" % (len(items), " ".join("3 " + x for x in items)) if items else "aa{sv} 0")
+elif method == "Stop":
+    for i in list(st["inst"].values()):
+        if i["unit"] == rest[1] and not (i["app"] == C8 and ("game_survives" in bugs or "game_stuck" in bugs)):
+            drop_instance(i, UID)
+    save()
+    print('s "ok"')
+else:
+    print('s "ok"')
+PYEOF
+for t in flatpak systemctl journalctl busctl; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$rmx/fake.py" "$t" > "$rmx/bin/$t"; chmod +x "$rmx/bin/$t"
+done
+printf '#!/bin/sh\nexit 0\n' > "$rmx/bin/ldd"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_sleep" > "$rmx/bin/sleep"
+printf '#!/bin/sh\nif [ "$1" = +%%s ]; then exec "%s" "%s" date; fi\nexec /usr/bin/date "$@"\n' "$realpy" "$rmx/fake.py" > "$rmx/bin/date"
+printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$rmx/bin/getent"
+printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$rmx/bin/id"
+# runuser: the probe (python3 -I <probe> <role> ...) is the fake's; anything else runs as it is. With the term bug the check
+# is sent a TERM at its first call of the door (its trap must clean up).
+cat > "$rmx/bin/runuser" <<SHIMEOF
+#!/bin/sh
+u=""
+while [ "\$#" -gt 0 ] && [ "\$1" != "--" ]; do [ "\$1" = -u ] && u="\$2"; shift; done
+shift
+case "\$3" in *vm-platform-probe.py)
+    case ",\${FAKE_BUG:-}," in *,term,*) kill -TERM "\$(cat "\$FAKE_PIDFILE")"; exit 0 ;; esac
+    shift 3; exec "$realpy" "$rmx/fake.py" probe "\$u" "\$@" ;;
+esac
+exec "\$@"
+SHIMEOF
+# The seeder (vm-roms-check.sh): the entry's id, a seed chip8 that plants the ROM it is given, and clean.
+cat > "$rmx/roms-check.sh" <<'SEEDEOF'
+#!/bin/sh
+case "$1 $2" in
+"seedids chip8") echo c0ffee00000000000000000000000029 ;;
+"seed chip8")
+    case ",${FAKE_BUG:-}," in *,seed_fails,*) echo "FAIL: cannot write the index"; exit 1 ;; esac
+    [ -f "$3" ] || { echo "FAIL: no ROM at '$3'"; exit 1; }
+    mkdir -p "$FAKE_COLL" && cp "$3" "$FAKE_COLL/test.ch8" && echo "ALL CHECKS PASSED" ;;
+"clean "*) rm -rf "$FAKE_COLL" ;;
+esac
+exit 0
+SEEDEOF
+printf '#!/bin/sh\necho the sample\n' > "$rmx/chip8"
+printf '12 0A ; too short to be the test ROM\n' > "$rmx/short.hex"
+chmod +x "$rmx/bin/"* "$rmx/chip8"
+rmplay() { # <run folder> [<chip8 binary> [<ROM text>]], FAKE_BUG in the environment: one run of the mode with a state of its own (runs go in parallel)
+    local rd="$1" pidfile
+    rm -rf "$rd"; mkdir -p "$rd/run" "$rd/proc" "$rd/home"
+    pidfile="$rd/script.pid"
+    FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_COLL="$rd/coll" FAKE_PIDFILE="$pidfile" \
+        PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_MG_WAIT=3 PLAT_RM_TRIES=2 PLAT_RM_PAUSE=1 PLAT_RM_LIB_WAIT=3 \
+        PLAT_CHIP8="${2:-$rmx/chip8}" PLAT_CHIP8_HEX="${3:-$here/../samples/chip8/rom/test.ch8.hex}" PLAT_ROMS_CHECK="$rmx/roms-check.sh" \
+        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rmx/bin:$shims:$PATH" bash "$here/vm-rom-manager-check.sh" "${MODE:-play}" > "$rd.out" 2>&1 &
+    echo $! > "$pidfile"
+    wait $!
+    echo "exit $?" >> "$rd.out"
+}
+# The good run and the mutation runs at once. Each FAKE_BUG breaks one fact and fails its own line.
+rm_bugs="seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front"
+rmplay "$rmx/good" &
+for b in $rm_bugs; do FAKE_BUG="$b" rmplay "$rmx/bug-$b" & done
+(MODE=check rmplay "$rmx/check") &
+(rmplay "$rmx/nochip8" "$rmx/none"; true) &
+(rmplay "$rmx/nohex" "" "$rmx/none.hex"; true) &
+(rmplay "$rmx/short" "" "$rmx/short.hex"; true) &
+wait
+out="$(cat "$rmx/good.out")"
+for want in "profile p1 is signed in" "the test ROM is 418 bytes, made from its text" "GameData1 holds the chip8 entry $rm_id" \
+    "the chip8 fixture is built" "chip8 installed" "Library1 lists rom:$rm_id with the fixture as its Play with candidate" \
+    "SetPlayWith system:chip8 the fixture: ok" "Launch $rm_app through Session1: ruya-app-ruya-p1-$rm_app.service" \
+    "ruya-session sent the door its launch record (app-flatpak-$rm_app-" "RomsManage.Play($rm_id) from the manager: ok, request req-play" \
+    "the shell answered the request: ManageResponse(req-play, ok), the game is starting" "Session1.ListRunning has rom:$rm_id: the game runs" \
+    "the door's journal has ruya-session's launch record of $rm_c8 (rom $rm_id)" \
+    "the VM is clean: no fixture ref, no ruya-platform-test remote" "ALL CHECKS PASSED" "exit 0"; do
+    expect_contains "rom manager: $want" "$out" "$want"
+done
+expect_lacks "rom manager: no FAIL when all is well" "$out" "FAIL"
+[ "$(wc -c < "$rmx/good/state.json")" -gt 0 ] && grep -q '"installed": \[\]' "$rmx/good/state.json" && grep -q '"remote": false' "$rmx/good/state.json" \
+    && grep -q '"choice": ""' "$rmx/good/state.json" && grep -q '"inst": {}' "$rmx/good/state.json" && [ ! -e "$rmx/good/coll" ] \
+    && pass "rom manager: the fixtures, the remote, the choice, every instance and the planted entry are gone at the end" \
+    || fail "rom manager: something the mode made is left: $(head -c 400 "$rmx/good/state.json") coll: $(ls "$rmx/good" | tr '\n' ' ')"
+grep -q '"plays": 1' "$rmx/good/state.json" && pass "rom manager: one Play when the shell answers ok at once" || fail "rom manager: plays: $(grep -o '"plays": [0-9]*' "$rmx/good/state.json")"
+expect_contains "rom manager: check is play" "$(cat "$rmx/check.out")" "ALL CHECKS PASSED"
+for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
+    "remote_add_fails:FAIL: remote-add" "install_fails:FAIL: flatpak install of chip8 failed" \
+    "no_candidate:FAIL: Library1 does not list the fixture as a candidate for rom:$rm_id" \
+    "setplay_refused:FAIL: SetPlayWith system:chip8: s \"invalid\"" \
+    "no_manager_record:FAIL: no 'p1 app-flatpak-$rm_app-" \
+    "play_refused:FAIL: the manager's Play: 'manage Play not-allowed" \
+    "play_failed:FAIL: the shell's answer to the Play: 'failed'" \
+    "play_other:FAIL: the shell's answer to the Play: 'not-found'" \
+    "play_unanswered:FAIL: the shell's answer to the Play: 'none'" \
+    "no_running:FAIL: ListRunning has no rom:$rm_id" \
+    "no_game_record:FAIL: no ': launch record of $rm_c8 (rom $rm_id)' in the door's journal" \
+    "rom_none:FAIL: no ': launch record of $rm_c8 (rom $rm_id)' in the door's journal" \
+    "game_survives:FAIL: the game (ruya-app-ruya-p1-$rm_c8.service) is still in ListRunning 15 s after Stop" \
+    "c8_kept:FAIL: left on the VM after the mode: ${rm_c8}" \
+    "game_stuck:FAIL: left on the VM after the mode: running:app-flatpak-${rm_c8}-" \
+    "remote_kept:FAIL: left on the VM after the mode: remote:ruya-platform-test"; do
+    out="$(cat "$rmx/bug-${case%%:*}.out" 2>&1)"
+    expect_contains "rom manager: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "rom manager: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+# The shell is asked again while it answers failed (the manager's window is not in front yet), up to the tries; any other
+# answer is final.
+grep -q '"plays": 3' "$rmx/bug-play_failed/state.json" && pass "rom manager: failed is asked again, the tries and one more" || fail "rom manager: plays with failed: $(grep -o '"plays": [0-9]*' "$rmx/bug-play_failed/state.json")"
+grep -q '"plays": 1' "$rmx/bug-play_other/state.json" && pass "rom manager: not-found is final, asked once" || fail "rom manager: plays with not-found: $(grep -o '"plays": [0-9]*' "$rmx/bug-play_other/state.json")"
+out="$(cat "$rmx/bug-late_front.out")"
+expect_contains "rom manager: a shell that answers failed at first and ok at the second ask passes" "$out" "the shell answered the request: ManageResponse(req-play, ok)"
+expect_contains "rom manager: late_front ends passed" "$out" "ALL CHECKS PASSED"
+grep -q '"plays": 2' "$rmx/bug-late_front/state.json" && pass "rom manager: late_front asked twice" || fail "rom manager: plays with late_front: $(grep -o '"plays": [0-9]*' "$rmx/bug-late_front/state.json")"
+# A TERM in the middle of the mode: the trap still removes the fixtures, the remote, the choice and the entry.
+out="$(cat "$rmx/bug-term.out")"
+expect_contains "rom manager: a TERM ends the mode with 143" "$out" "exit 143"
+grep -q '"installed": \[\]' "$rmx/bug-term/state.json" && grep -q '"remote": false' "$rmx/bug-term/state.json" && grep -q '"choice": ""' "$rmx/bug-term/state.json" \
+    && grep -q '"inst": {}' "$rmx/bug-term/state.json" && [ ! -e "$rmx/bug-term/coll" ] \
+    && pass "rom manager: an early end (TERM) still removes the fixtures, the remote, the choice, the instances and the entry" \
+    || fail "rom manager: a TERM left something: $(head -c 400 "$rmx/bug-term/state.json")"
+out="$(cat "$rmx/nochip8.out")"
+expect_contains "rom manager: without the built sample it is SKIPPED with the build command" "$out" "SKIPPED: no chip8 at $rmx/none: build it in FedoraLinux-44"
+expect_contains "rom manager: without the built sample it exits 2" "$out" "exit 2"
+out="$(cat "$rmx/nohex.out")"
+expect_contains "rom manager: without the ROM's text it is SKIPPED, naming the file to copy" "$out" "SKIPPED: no test ROM text at $rmx/none.hex: copy samples/chip8/rom/test.ch8.hex"
+expect_contains "rom manager: without the ROM's text it exits 2" "$out" "exit 2"
+out="$(cat "$rmx/short.out")"
+expect_contains "rom manager: a ROM that is not 418 bytes FAILs before anything runs" "$out" "FAIL: the test ROM made from $rmx/short.hex is '2' bytes, want 418"
+# `clean` removes every fixture, the remote and the planted entry (and the player's choice when a profile is signed in).
+rmclean() { # <name>: a state with the fixture installed, its remote, a choice and an entry; FAKE_BUG=nobody: no profile signed in
+    local rd="$rmx/$1"
+    rm -rf "$rd"; mkdir -p "$rd/run" "$rd/proc" "$rd/home" "$rd/coll"
+    printf '{"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": ["%s"], "remote": true, "choice": "%s", "plays": 0, "game": false}' "$rm_c8" "$rm_c8" > "$rd/state.json"
+    echo x > "$rd/coll/test.ch8"
+    FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_COLL="$rd/coll" PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" \
+        PLAT_ROMS_CHECK="$rmx/roms-check.sh" PATH="$rtroot/bin:$rmx/bin:$shims:$PATH" bash "$here/vm-rom-manager-check.sh" clean > "$rd.out" 2>&1
+}
+rmclean clean
+expect_contains "rom manager: clean says what it removed" "$(cat "$rmx/clean.out")" "removed the ROM Manager check's fixtures"
+grep -q '"installed": \[\]' "$rmx/clean/state.json" && grep -q '"remote": false' "$rmx/clean/state.json" && grep -q '"choice": ""' "$rmx/clean/state.json" && [ ! -e "$rmx/clean/coll" ] \
+    && pass "rom manager: clean removes the fixture, the remote, the choice and the planted entry" \
+    || fail "rom manager: clean left something: $(head -c 300 "$rmx/clean/state.json")"
+FAKE_BUG=nobody rmclean clean-nobody
+grep -q '"installed": \[\]' "$rmx/clean-nobody/state.json" && grep -q '"remote": false' "$rmx/clean-nobody/state.json" && [ ! -e "$rmx/clean-nobody/coll" ] \
+    && pass "rom manager: clean with nobody signed in still removes the fixture, the remote and the planted entry" \
+    || fail "rom manager: clean (nobody signed in) left something: $(head -c 300 "$rmx/clean-nobody/state.json")"
 
 #@@ end
 # What a section hands the runner: its number of FAIL lines (the runner prints the summary line).
