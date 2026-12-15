@@ -1,0 +1,223 @@
+import QtQuick
+import QtTest
+import RuyaShell
+
+// RUY-1782 (Kit-3a, ADR-015 A2.3): the shell writes <directory>/ruya-<id>/ui.json (ui-v1) for every profile
+// user, from the values of its own kit adapters, rewritten on a change through a dot-named temp file and a
+// rename; one folder per user (0750, access and default ACL user:<user>:r-x); a folder of a user no longer
+// listed is shut and removed. The writer runs on `kitUiFs` (tst_main.cpp, TestKitUiFs): real files in a
+// temporary folder and a log of every step, since the host has no profile users and no ACLs.
+Item {
+    id: host
+    width: 400
+    height: 300
+
+    Component {
+        id: writerComponent
+        KitUiWriter { }
+    }
+
+    TestCase {
+        id: tc
+        name: "KitUiJson"
+        when: windowShown
+
+        readonly property string folderAcl: "u::rwx,u:61001:r-x,g::---,m::r-x,o::---"
+        readonly property string ds: "bluetooth-054c-0ce6-3f2a9c41d0b7"
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            kitUiFs.reset()
+            // The values a test changes, back to the defaults (one engine for the whole file).
+            DeviceSettings.language = "en"
+            DeviceSettings.reducedMotion = false
+            DeviceSettings.effectsQuality = "high"
+            DeviceSettings.thermalLimited = false
+            DeviceSettings.soundTheme = "dreamglass"
+            Display.setUiScale(0)
+            Audio.setChannelVolume("ui", 100)
+            Input.mockResetDevices()
+            Input.mockResetProfiles()
+            Input.mockActiveInput("", "")
+            tryVerify(() => Audio.channelVolumes.ui === 100 && Input.activeFamily === "")
+        }
+
+        function cleanup() {
+            kitUiFs.reset()
+        }
+
+        function makeWriter(users) {
+            const w = createTemporaryObject(writerComponent, host, { directory: kitUiFs.root, users: users, fs: kitUiFs })
+            verify(w)
+            return w
+        }
+        // The parsed ui.json of a user, or null.
+        function ui(user) {
+            const text = kitUiFs.read(user + "/ui.json")
+            return text === "" ? null : JSON.parse(text)
+        }
+        // The logged steps on a user's folder or its files.
+        function callsOf(user) {
+            return kitUiFs.calls().filter(c => c.split(" ").slice(1).some(t => t.split("/")[0] === user))
+        }
+
+        // The C++ checks behind it: the ACL bytes and names, the plain-name rule, the sound gain's clamp.
+        function test_acl_bytes_and_plain_names() {
+            compare(userAclCheck, "")
+        }
+        function test_ui_sound_gain_is_clamped() {
+            compare(kitUiSoundGainCheck, "")
+        }
+
+        // The writer's fields are the schema's, all required, nothing else.
+        function test_the_document_is_the_schema() {
+            makeWriter(["ruya-a"])
+            tryVerify(() => ui("ruya-a") !== null)
+            const xhr = new XMLHttpRequest()
+            xhr.open("GET", Qt.resolvedUrl("../../docs/specs/schemas/ui-v1.json"), false)
+            xhr.send()
+            const schema = JSON.parse(xhr.responseText)
+            const keys = Object.keys(ui("ruya-a")).sort()
+            compare(keys, Object.keys(schema.properties).sort())
+            compare(schema.required.slice().sort(), keys)
+            compare(schema.additionalProperties, false)
+            compare(ui("ruya-a").version, 1)
+        }
+
+        // Each value as the shell's adapters hold it, and its rewrite when it changes.
+        function test_each_value_and_its_rewrite() {
+            makeWriter(["ruya-a"])
+            tryVerify(() => ui("ruya-a") !== null)
+            const first = ui("ruya-a")
+            compare(first.theme, ThemeSource.theme)
+            compare(first.tier, "high")
+            compare(first.uiScale, ThemeSource.uiScale)
+            compare(first.reducedMotion, false)
+            compare(first.safeArea, ThemeSource.safeArea)
+            compare(first.language, "en")
+            compare(first.confirmButton, "family")
+            compare(first.padFamily, "")
+            compare(first.soundTheme, "dreamglass")
+            compare(first.uiSoundGain, 1)
+
+            const other = DeviceSettings.availableThemes.find(t => t !== DeviceSettings.theme)
+            DeviceSettings.theme = other
+            tryVerify(() => ui("ruya-a").theme === other)
+            DeviceSettings.effectsQuality = "balanced"
+            tryVerify(() => ui("ruya-a").tier === "balanced")
+            DeviceSettings.thermalLimited = true      // the thermal limit is part of the tier
+            tryVerify(() => ui("ruya-a").tier === "performance")
+            DeviceSettings.thermalLimited = false
+            tryVerify(() => ui("ruya-a").tier === "balanced")
+            Display.setUiScale(125)
+            tryVerify(() => ui("ruya-a").uiScale === 1.25)
+            DeviceSettings.reducedMotion = true
+            tryVerify(() => ui("ruya-a").reducedMotion === true)
+            DeviceSettings.overscan = 0.03
+            tryVerify(() => ui("ruya-a").safeArea === 0.03)
+            DeviceSettings.language = "tr"
+            tryVerify(() => ui("ruya-a").language === "tr")
+            Input.setRoute("shell", "", "", "p2")
+            Input.setConfirmButton(ds, "east")
+            tryVerify(() => Input.mockConfirmButton("p2", ds) === "east", 2000)
+            Input.mockActiveInput(ds, "playstation")
+            tryVerify(() => ui("ruya-a").padFamily === "playstation")
+            tryVerify(() => ui("ruya-a").confirmButton === "east")
+            DeviceSettings.soundTheme = "user:Plain"
+            tryVerify(() => ui("ruya-a").soundTheme === "user:Plain")
+            Audio.setChannelVolume("ui", 40)
+            tryVerify(() => ui("ruya-a").uiSoundGain === 0.4)
+        }
+
+        // Every write goes to the dot-named temp file and is renamed over ui.json: a reader never sees a
+        // partial file, and the kit's directory watch skips the temp name.
+        function test_written_through_a_temp_file_then_renamed() {
+            makeWriter(["ruya-a"])
+            tryVerify(() => ui("ruya-a") !== null)
+            DeviceSettings.reducedMotion = true
+            tryVerify(() => kitUiFs.calls().filter(c => c.startsWith("rename")).length === 2)
+            const calls = kitUiFs.calls()
+            verify(!calls.some(c => c.startsWith("write ruya-a/ui.json")), calls)
+            for (let i = 0; i < calls.length; ++i) {
+                if (calls[i].startsWith("write")) {
+                    compare(calls[i], "write ruya-a/.ui.json.tmp")
+                    compare(calls[i + 1], "rename ruya-a/.ui.json.tmp ruya-a/ui.json")
+                }
+            }
+            verify(!kitUiFs.exists("ruya-a/.ui.json.tmp"))
+            compare(ui("ruya-a").reducedMotion, true)
+        }
+
+        // One folder per profile user, made in this order: mkdir, 0750, the access ACL, the default ACL;
+        // a name that is not plain, root and an unknown user get nothing.
+        function test_one_folder_per_user_with_its_acl() {
+            makeWriter(["ruya-a", "ruya-b", "", "../ruya-a", ".ruya-a", "ruya-a/x", "ruya-root", "ruya-nobody"])
+            tryVerify(() => ui("ruya-a") !== null && ui("ruya-b") !== null)
+            compare(callsOf("ruya-a"), ["mkdir ruya-a", "mode ruya-a 750", "acl access ruya-a " + folderAcl,
+                                        "acl default ruya-a " + folderAcl, "write ruya-a/.ui.json.tmp",
+                                        "rename ruya-a/.ui.json.tmp ruya-a/ui.json"])
+            verify(callsOf("ruya-b").includes("acl default ruya-b u::rwx,u:61002:r-x,g::---,m::r-x,o::---"))
+            const others = kitUiFs.calls().filter(c => !/ ruya-[ab](\/| |$)/.test(c))
+            compare(others, [], "nothing for the other names")
+            verify(!kitUiFs.exists("ruya-root") && !kitUiFs.exists("ruya-nobody") && !kitUiFs.exists("ruya-a/x"))
+        }
+
+        // A burst of changes is one write per user; a value set to what it already is writes nothing.
+        function test_one_write_per_change_burst() {
+            const w = makeWriter(["ruya-a", "ruya-b"])
+            tryVerify(() => ui("ruya-a") !== null && ui("ruya-b") !== null && !w.pending)
+            kitUiFs.clearCalls()
+            DeviceSettings.language = "tr"
+            DeviceSettings.reducedMotion = true
+            DeviceSettings.language = "en"
+            verify(w.pending, "a change waits for the debounce")
+            tryVerify(() => !w.pending)
+            compare(kitUiFs.calls().filter(c => c.startsWith("write")), ["write ruya-a/.ui.json.tmp",
+                                                                         "write ruya-b/.ui.json.tmp"])
+            compare(ui("ruya-a").reducedMotion, true)
+            kitUiFs.clearCalls()
+            DeviceSettings.language = "tr"
+            DeviceSettings.language = "en"      // back where it was: the same document
+            verify(w.pending)
+            tryVerify(() => !w.pending)
+            compare(kitUiFs.calls(), [])
+        }
+
+        // A user no longer listed: its folder is shut (0700, so the ACL mask gives its entry nothing) before
+        // its files go, then removed. The others stay.
+        function test_a_removed_user_loses_its_folder() {
+            const w = makeWriter(["ruya-a", "ruya-b"])
+            tryVerify(() => ui("ruya-a") !== null && ui("ruya-b") !== null)
+            kitUiFs.clearCalls()
+            w.users = ["ruya-a"]
+            tryVerify(() => !kitUiFs.exists("ruya-b"))
+            compare(callsOf("ruya-b"), ["mode ruya-b 700", "remove ruya-b/ui.json", "remove ruya-b/.ui.json.tmp",
+                                        "rmdir ruya-b"])
+            verify(ui("ruya-a") !== null)
+            compare(callsOf("ruya-a"), [], "the kept user's file is not rewritten")
+            w.users = ["ruya-a", "ruya-b"]      // back: a new folder with its ACL
+            tryVerify(() => ui("ruya-b") !== null)
+            verify(callsOf("ruya-b").includes("mkdir ruya-b"))
+        }
+
+        // A folder left from an earlier run of a user not listed now is removed at the first write.
+        function test_a_folder_left_from_before_is_removed() {
+            kitUiFs.leaveFolder("ruya-gone")
+            verify(kitUiFs.exists("ruya-gone/ui.json"))
+            makeWriter(["ruya-a"])
+            tryVerify(() => !kitUiFs.exists("ruya-gone"))
+            verify(kitUiFs.calls().includes("mode ruya-gone 700"))
+        }
+
+        // A step that fails leaves no half-made folder (and so no ui.json without its ACL).
+        function test_a_failed_acl_leaves_no_folder() {
+            kitUiFs.failStep("acl default ruya-a")
+            makeWriter(["ruya-a", "ruya-b"])
+            tryVerify(() => ui("ruya-b") !== null)
+            tryVerify(() => !kitUiFs.exists("ruya-a"))
+            const calls = callsOf("ruya-a")
+            verify(!calls.some(c => c.startsWith("write")), calls)
+            compare(calls[calls.length - 1], "rmdir ruya-a")
+        }
+    }
+}

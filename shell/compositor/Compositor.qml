@@ -30,9 +30,19 @@ WaylandCompositor {
         compositor: compositor
         directory: AppGate.socketDir
     }
+    // The profile users ("ruya-<id>"): one list for the sockets and the ui.json folders.
+    function profileUsers() {
+        return Profiles.profiles.map(p => AppGate.unixUser(p.id)).filter(u => u !== "")
+    }
     function syncSockets() {
-        const users = Profiles.profiles.map(p => AppGate.unixUser(p.id)).filter(u => u !== "")
-        profileSockets.sync(users)
+        profileSockets.sync(profileUsers())
+    }
+
+    // The kit's settings for each profile's apps, /run/ruya-ui/<user>/ui.json (ADR-015 A2.3, RUY-1782);
+    // the binding follows Profiles.profiles as the sockets do.
+    KitUiWriter {
+        directory: "/run/ruya-ui"
+        users: compositor.profileUsers()
     }
     Connections {
         target: Profiles

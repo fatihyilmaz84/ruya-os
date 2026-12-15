@@ -50,6 +50,7 @@ qt_add_qml_module(ruyashell
         src/profiles/Profiles.h src/profiles/Profiles.cpp
         src/settings/DeviceSettings.h src/settings/DeviceSettings.cpp
         src/kithost/ShellKit.h src/kithost/ShellKit.cpp
+        src/kithost/KitUiWriter.h src/kithost/KitUiWriter.cpp
         src/system/SystemInfo.h src/system/SystemInfo.cpp
         src/system/SystemDetailsBackend.h
         src/system/MockSystemDetailsBackend.h src/system/MockSystemDetailsBackend.cpp
@@ -83,7 +84,7 @@ qt_add_qml_module(ruyashell
         src/gamedata/GameData.h src/gamedata/GameData.cpp
         src/gamedata/GameDataImport.h src/gamedata/GameDataJobBook.h src/gamedata/GameDataJobBook.cpp
         src/gamedata/ImportSession.h src/gamedata/ImportSession.cpp
-        src/common/JobListLog.h src/common/ProfileId.h
+        src/common/JobListLog.h src/common/ProfileId.h src/common/UserAcl.h
         src/time/TimeBackend.h
         src/time/MockTimeBackend.h src/time/MockTimeBackend.cpp
         src/time/DBusTimeBackend.h src/time/DBusTimeBackend.cpp
@@ -393,7 +394,8 @@ if(RUYA_COMPOSITOR)
         FILES ${CMAKE_CURRENT_SOURCE_DIR}/compositor/idle-inhibit-unstable-v1.xml)
     # qmltyperegistrar emits __has_include(<IdleInhibitManager.h>); qt_add_qml_module adds only the
     # target's source dir to the include path (QTBUG-93443), so list the folder of the headers.
-    target_include_directories(ruyacompositor PRIVATE compositor)
+    # src/common: UserAcl.h (header-only), the one ACL writer ProfileSockets shares with KitUiWriter.
+    target_include_directories(ruyacompositor PRIVATE compositor src/common)
     target_link_libraries(ruyacompositor PRIVATE Qt6::Quick Qt6::WaylandCompositor)
     target_link_libraries(ruya-shell PRIVATE ruyacompositorplugin Qt6::WaylandCompositor)
     target_compile_definitions(ruya-shell PRIVATE RUYA_COMPOSITOR)
@@ -410,10 +412,10 @@ install(FILES sounds/dreamglass/LICENSE-Sounds.txt DESTINATION share/licenses/ru
 if(RUYA_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS QuickTest)
     enable_testing()
-    qt_add_executable(tst_ruyashell tests/tst_main.cpp)
+    qt_add_executable(tst_ruyashell tests/tst_main.cpp tests/TestKitUiFs.h)
     # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml).
     target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport)
-    target_include_directories(tst_ruyashell PRIVATE src/settings src/kithost src/gamedata src/platform kit/src)   # the theme-persistence check; ShellKit, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h)
+    target_include_directories(tst_ruyashell PRIVATE src/settings src/kithost src/gamedata src/platform src/common kit/src)   # the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h); UserAcl.h
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME qml COMMAND tst_ruyashell)
     set_tests_properties(qml PROPERTIES ENVIRONMENT "RUYA_SERVICES=mock")
