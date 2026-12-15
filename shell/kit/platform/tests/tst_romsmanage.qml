@@ -277,7 +277,8 @@ TestCase {
         compare(ask("deleteEntries", [alpha])[1], "not-allowed", "Delete stays an admin's")
         verify(RomsManage.mockAnswer("not-found"))
         tryCompare(responseSpy, "count", 1)
-        compare(responseSpy.signalArguments[0], [r[2], "not-found", ""])
+        const response = responseSpy.signalArguments[0]
+        compare([response[0], response[1], response[2]], [r[2], "not-found", ""])
         compare(ask("play", alpha)[1], "ok", "free again once answered")
         verify(RomsManage.mockAnswer("ok"))
         tryCompare(responseSpy, "count", 2)
