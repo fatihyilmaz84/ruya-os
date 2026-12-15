@@ -39,6 +39,25 @@ Item {
 
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
 
+    // What the door shows at the moment a switch has finished (every activeProfileChanged handler has run), while
+    // `recording`.
+    Connections {
+        target: Profiles
+        enabled: tc.recording
+        function onSwitchFinished(id, status) {
+            const p = tc.lone.accessPicker
+            tc.atSwitch = { active: Profiles.activeProfile, request: Platform.accessRequest.request ?? "",
+                            profile: Platform.accessRequest.profile ?? "", pending: p.pending, ready: p.ready,
+                            allowed: p.allowed, door: tc.lone.shown, picker: p.shown }
+        }
+    }
+
+    // The door on its own, every app in front: only the cards' own rules decide what shows.
+    Component {
+        id: loneDoorComponent
+        RomDoorHost { anchors.fill: parent; canShowFor: appId => true; titleOf: appId => "Retro Station" }
+    }
+
     TestCase {
         id: tc
         name: "RomPicker"
@@ -52,6 +71,9 @@ Item {
 
         property Shell shell: null
         property string profile: "p1"
+        property bool recording: false
+        property var atSwitch: null
+        property RomDoorHost lone: null
 
         function find(name) { return findChild(tc.shell, name) }
         function door() { return find("romDoor") }
@@ -85,6 +107,9 @@ Item {
             GameData.mockFault("")
             GameData.mockReplyDelay(0)
             Platform.mockAccessFault("")
+            tc.recording = false
+            tc.atSwitch = null
+            tc.lone = null
             host.width = 1280
             host.height = 720
         }
@@ -122,7 +147,7 @@ Item {
         function ask(scope, args, who) {
             return Platform.mockAccessRequest(who ?? tc.profile, retro, scope, args)
         }
-        function askPick(system, several) { return ask("pick", { system: system, several: several === true }) }
+        function askPick(system, several, who) { return ask("pick", { system: system, several: several === true }, who) }
 
         // The picker is up with the focus on `name` (the first row when none is given).
         function waitPicker(name) {
@@ -505,6 +530,23 @@ Item {
             tryVerify(() => run.app.activeFocus, 2000)
         }
 
+        // A hash's matches are a handful of versions, never a list to search, even above twelve (the access card
+        // reads at most 16).
+        function test_a_hash_with_more_than_twelve_matches_has_no_search() {
+            setEntries(14)
+            start()
+            openApp(retro)
+            const sha1s = []
+            for (let k = 1; k <= 14; ++k)
+                sha1s.push(eid(k) + "00000000")       // entry k's primary sha1 (the mock: its id and member 0)
+            ask("hash", { system: "snes", sha1s: sha1s })
+            waitPicker()
+            compare(picker().shownIds.length, 14)
+            verify(!find("accessPickerSearch").visible, "no search row for a hash")
+            keyClick(Qt.Key_Up)
+            verify(row(1).activeFocus, "Up at the first row stays")
+        }
+
         // ---- messages ----
 
         function test_the_empty_message_data() {
@@ -639,6 +681,71 @@ Item {
             tryVerify(() => run.app.activeFocus, 2000, "the focus goes back to the app")
             compare(answers().length, 0, "no answer")
             compare(toastTexts().length, 0, "no toast")
+        }
+
+        // ---- the active profile's requests only ----
+
+        // Another profile's pick and several-match hash: no picker, nothing read, nothing answered (the picker reads the
+        // active profile's library).
+        function test_another_profiles_request_is_not_shown() {
+            start()
+            const run = openApp(retro)
+            askPick("psx", true, "p2")
+            ask("hash", { system: "snes", sha1s: [questSha1, game01Sha1] }, "p2")
+            const mine = askPick("gba")
+            tryVerify(() => Platform.accessRequest.request === mine, 2000, "the active profile's request is current")
+            waitPicker()
+            compare(Platform.accessWaiting, 0, "the other profile's requests are not queued")
+            compare(lists().length, 1, "only the active profile's request is read: " + JSON.stringify(lists()))
+            compare(lists()[0].filter.system, "gba")
+            compare(answers().length, 0, "nothing is answered")
+            verify(run.app)
+        }
+
+        // A switch with the picker up closes it: the service ends the request of the profile that left, unanswered.
+        function test_a_profile_switch_closes_the_picker() {
+            start()
+            openApp(retro)
+            const id = askPick("psx")
+            waitPicker()
+            Profiles.switchTo("p2", "")
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryVerify(() => noCurrent(), 2000, "the request leaves the queue")
+            verify(!door().shown, "no picker for Ada")
+            verify(!picker().shown)
+            compare(answers().length, 0, "the shell answers nothing")
+            wait(50)
+            verify(!door().shown)
+            compare(Platform.mockAccessAnswers().filter(a => a.request === id).length, 0)
+        }
+
+        // A request whose answer is on its way at a switch stays current until the reply (Platform judges it again
+        // then): the picker is the old profile's and does not show to the new one. In the Shell the switch also takes
+        // the app out of front; here the door stands alone with every app in front, and the answer is sent past the
+        // picker (so the door's answered rule does not hide it either): only the picker's `allowed` keeps it hidden.
+        function test_an_answer_on_its_way_at_a_switch_is_not_shown() {
+            tc.profile = "p1"
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tryVerify(() => Profiles.profiles.length === 3)
+            Profiles.switchTo("p1", "1234")
+            tryCompare(Profiles, "activeProfile", "p1")
+            tc.lone = createTemporaryObject(loneDoorComponent, host)
+            verify(tc.lone)
+            const id = askPick("psx")
+            tryVerify(() => tc.lone.shown && tc.lone.current === tc.lone.accessPicker, 2000, "the picker shows")
+            tc.recording = true
+            Profiles.switchTo("p2", "")        // the switch is queued first,
+            Platform.answerAccess("cancel", [])  // then the service's reply
+            tryVerify(() => tc.atSwitch !== null, 2000, "the switch finished")
+            compare(tc.atSwitch.active, "p2")
+            compare(tc.atSwitch.request, id, "still current: its answer is on its way")
+            compare(tc.atSwitch.profile, "p1")
+            verify(tc.atSwitch.pending && tc.atSwitch.ready, "the picker still holds it")
+            verify(!tc.atSwitch.door && !tc.atSwitch.picker, "not shown to Ada")
+            verify(!tc.atSwitch.allowed, "not the active profile's")
+            tryVerify(() => noCurrent(), 2000, "the reply removes it")
+            verify(!tc.lone.shown)
         }
 
         function test_held_until_the_app_is_in_front() {
