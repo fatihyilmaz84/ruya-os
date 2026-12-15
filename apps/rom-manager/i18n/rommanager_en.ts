@@ -109,7 +109,7 @@
         <translation>Type part of the game&apos;s name</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+29"/>
         <source>Working…</source>
         <translation>Working…</translation>
     </message>
@@ -123,7 +123,7 @@
 <context>
     <name>RomGamePage</name>
     <message>
-        <location filename="../qml/RomGamePage.qml" line="+74"/>
+        <location filename="../qml/RomGamePage.qml" line="+78"/>
         <source>ROM Manager can&apos;t load this game.</source>
         <translation>ROM Manager can&apos;t load this game.</translation>
     </message>
@@ -234,12 +234,27 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+211"/>
+        <location line="+241"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
     <message>
-        <location line="-12"/>
+        <location line="-236"/>
+        <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
+        <translation>Games doesn&apos;t list this game yet. Try again in a moment.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This profile can&apos;t start games from here.</source>
+        <translation>This profile can&apos;t start games from here.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The console can&apos;t start this game now. Try again.</source>
+        <translation>The console can&apos;t start this game now. Try again.</translation>
+    </message>
+    <message>
+        <location line="+223"/>
         <source>Identified</source>
         <translation>Identified</translation>
     </message>
@@ -270,12 +285,7 @@
         <translation>Delete…</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>Start this game from Games for now.</source>
-        <translation>Start this game from Games for now.</translation>
-    </message>
-    <message>
-        <location line="+37"/>
+        <location line="+39"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -521,7 +531,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+184"/>
+        <location line="+187"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -633,7 +643,7 @@
         <translation>Settings</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>Change</source>
         <translation>Change</translation>
     </message>

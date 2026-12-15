@@ -739,7 +739,9 @@ Item {
             start()
             const request = askPlay(tc.rom)
             const picker = find("managePlay")
-            tryVerify(() => picker.picker && picker.picker.shown && picker.picker.activeFocus, 2000, "the picker opens")
+            tryVerify(() => picker.picker !== null, 2000, "the picker is built")
+            tryVerify(() => picker.picker.shown, 2000, "the picker opens")
+            tryVerify(() => picker.picker.activeFocus, 2000, "with the focus")
             tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
             compare(answersTo(request), ["ok"])
             compare(requestedSpy.count, 0, "nothing starts before a choice")
@@ -766,7 +768,8 @@ Item {
             const before = requestedSpy.count
             Platform.mockManageRequest("p2", tc.emu, "play", { id: tc.rom.slice(4) })
             const picker = find("managePlay")
-            tryVerify(() => picker.picker && picker.picker.shown && picker.picker.activeFocus, 2000, "the picker over the shell")
+            tryVerify(() => picker.picker !== null && picker.picker.shown, 2000, "the picker over the shell")
+            tryVerify(() => picker.picker.activeFocus, 2000, "with the focus")
             verify(!app.activeFocus)
             compare(tc.shell.focusedApp, null, "the app went behind Home")
             keyClick(Qt.Key_Escape)
@@ -845,7 +848,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(itemSpy, "count", 1)
             compare(tc.shell.playDecisions, decisions + 1, "the game page's Play")
-            tc.shell.endLaunch(false)
+            tc.shell.endLaunch(true)
             Session.mockReset()
             itemSpy.clear()
             askPlay(tc.rom)
@@ -884,6 +887,25 @@ Item {
             shoot(tc.rom, "override", tr ? "DuckStation ile oynanır; bu oyun için seçildi." : "Plays with DuckStation, chosen for this game.")
             removeEmulators()
             shoot(tc.rom, "none", tr ? "Bu konsolda henüz PlayStation oyunlarını oynatan bir uygulama yok." : tc.noneLine)
+        }
+
+        // ---- Screenshots (dev.ps1 shots): a manager's Play with nothing chosen, the picker over the shell (RUY-1416) ----
+
+        function test_zz_manage_picker_shots_data() {
+            return [{ tag: "en-1080", lang: "en", w: 1920, h: 1080 }, { tag: "tr-1080", lang: "tr", w: 1920, h: 1080 }]
+        }
+        function test_zz_manage_picker_shots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.w
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            start()
+            askPlay(tc.rom)
+            const host_ = find("managePlay")
+            tryVerify(() => host_.picker !== null && host_.picker.shown && host_.picker.activeFocus, 2000)
+            wait(600)                           // the picker's fade-in and the focus ring
+            grabImage(tc.shell).save(shotsDir + "/romplay-manage-picker-" + data.tag + ".png")
         }
 
         // ---- Screenshots (dev.ps1 shots): the new toast, EN and TR ----

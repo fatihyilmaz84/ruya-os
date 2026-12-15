@@ -36,7 +36,8 @@ Item {
     // The request being decided ("" when none) and the app that asked it.
     property string request: ""
     property string app: ""
-    // The game of the last request, which the picker shows: its item, title and system (Library's record when asked).
+    // The game of the request being decided, or of the picker that is open ("" otherwise): its item, title and system
+    // (Library's record when asked).
     readonly property string itemId: playWith.itemId
     property string title: ""
     property string system: ""
@@ -45,8 +46,9 @@ Item {
 
     readonly property PlayWithPicker picker: pickerSlot.item as PlayWithPicker
 
-    // Counted by Shell.modalShown while the picker is on screen (its fade-out too).
-    visible: picker !== null && picker.opacity > 0
+    // Counted by Shell.modalShown while the picker is on screen (its fade-out too); visible from the moment it opens, so
+    // the picker can take the focus before its fade-in has begun.
+    visible: picker !== null && (picker.shown || picker.opacity > 0)
 
     function known(itemId) {
         return Library.item(itemId).id !== undefined
@@ -71,18 +73,27 @@ Item {
         playWith.load()
     }
 
-    // The game's Play with answer is in: the decision, then the answer.
+    // The game's Play with answer is in (its `state` has left "loading"): the decision, then the answer.
     function decide() {
-        if (request === "" || !playWith.ready)
+        if (request === "" || playWith.state === "loading")
             return
         const r = request
         request = ""
-        if (!Platform.playOpen(r))
+        if (!Platform.playOpen(r)) {
+            idle()
             return
+        }
         const status = !canStart() ? "failed"
             : !known(playWith.itemId) ? "not-found"
             : play(playWith.itemId, playWith, openPicker) ? "ok" : "failed"
         Platform.answerPlay(r, status)
+        if (!picker || !picker.shown)
+            idle()
+    }
+
+    // Nothing to read any more: no Play with call follows a change of the library or of the profile.
+    function idle() {
+        playWith.itemId = ""
     }
 
     function openPicker() {
@@ -98,11 +109,13 @@ Item {
         if (!chose && backTo)
             backTo(app)
         chose = false
+        idle()
     }
 
     PlayWithState {
         id: playWith
-        onReadyChanged: managePlay.decide()
+        // The state, not `ready`: it is the state the decision reads, and it follows `ready` only after it.
+        onStateChanged: managePlay.decide()
     }
 
     Connections {
