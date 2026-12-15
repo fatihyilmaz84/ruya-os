@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# modes: check play clean
+# needs: profile check play
+# (Play is a request of an admitted, non-guest profile; vm-queue.ps1 signs the one it uses in before this check, RUY-1662)
+# Checks the ROM Manager (org.ruyaos.RomManager, ADR-048 A12, ADR-015) on an image, as far as an image can run it today
+# (RUY-1662, the architect's check 4 of RUY-1421, part A): the real app, launched by Session1 from the image's own installation,
+# asks the manager door (Platform1.RomsManage) to play a planted chip8 entry, and the live shell starts the game.
+# What is proven elsewhere is not rebuilt here: the image installation and the app's admission by its launch record and its
+# [Instance] keys are `vm-platform-check.sh imageinst` and `manage` (this script sources that file for their helpers: the calls
+# on the launched instance's own xdg-dbus-proxy socket, its launch record, the Flatpak fixtures; RUY-1678). Not run here, for want
+# of the pieces: an import (the shell's import sheet, RUY-1740), an identified entry with its art (OpenArt, RUY-1450) and the
+# app's own screens (the app host, RUY-1406: the app cannot be driven honestly by keys until then).
+# Mode `play` (also `check`; a signed-in profile, a console that shows the shell, the sample binary and its ROM text): the sample
+# samples/chip8 (built in FedoraLinux-44 as for `vm-platform-check.sh chip8`, next to this script as chip8, env PLAT_CHIP8; its
+# ROM's text next to it as test.ch8.hex, env PLAT_CHIP8_HEX; without either the mode exits 2, SKIPPED, and says so) is installed
+# as a Flatpak that is an emulator of chip8 (x-ruya-systems) and runs the ROM it was started with, without a window
+# (`chip8 --held --headless -1`: the shell's start of it is what is checked, not its picture). vm-roms-check.sh seed chip8
+# plants the ROM as the one chip8 entry, the player's choice (Library1.SetPlayWith system:chip8) names the fixture, so the shell
+# starts the game without its picker. org.ruyaos.RomManager is launched through Session1 (as the shell's Launch does), and its
+# own connection to the door, through its xdg-dbus-proxy (/proc/<pid>/root of its sandbox, as the instance's user), asks
+# RomsManage.Play(<id>). The shell takes the request when the app that asked is the one in front (its window needs a moment
+# to be: the ask is repeated while the answer is `failed`, up to PLAT_RM_TRIES times, PLAT_RM_PAUSE seconds apart). Asserted:
+# Play answers ok with a request id; the shell's ManageResponse for it is ok; Session1.ListRunning has rom:<id>; the door's
+# journal shows ruya-session's launch record of the chip8 fixture with that ROM. The fixtures, the choice and the planted entry
+# are removed at the end (also on an early end), and the VM is clean (no fixture ref, no remote, nothing of the fixtures runs).
+# `clean` removes every fixture. Copy and run (vm-queue.ps1 copies every vm-* file, the samples' files and lib/vm-flatpak-rt.sh):
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-rom-manager-check.sh scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-rom-manager-check.sh play
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+# The helpers (and the mode dispatch of that script, which does not run when it is sourced).
+# shellcheck source=vm-platform-check.sh
+. "$here/vm-platform-check.sh" || { echo "FAIL: vm-platform-check.sh must be next to this script"; exit 1; }
+
+# How often the shell is asked again while it answers `failed`, the seconds between, and how long Library1 gets to list the
+# planted entry and the fixture as its candidate (the host tests shorten them).
+rm_tries="${PLAT_RM_TRIES:-8}"
+rm_pause="${PLAT_RM_PAUSE:-3}"
+rm_lib_wait="${PLAT_RM_LIB_WAIT:-60}"
+rm_out=""; rm_req=""; rm_status=""
+
+# wait_for <seconds> <command...>: the command once a second, until it succeeds (up to <seconds> s).
+wait_for() {
+    local n=0 s="$1"
+    shift
+    until "$@"; do
+        [ "$n" -ge "$s" ] && return 1
+        sleep 1; n=$((n + 1))
+    done
+}
+# The game's item as Library1 and Session1 name it; the conditions the mode waits for.
+rm_candidate() { play_with_as_shell PlayWithCandidates ss "$pid" "$rm_item" | grep -qF "\"$c8_app\""; }
+rm_running() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1 | grep -qF "\"$rm_item\""; }
+# rm_record <since> <entry id>: the door's journal has ruya-session's launch record of the fixture with that ROM.
+rm_record() { door_since "$1" | grep -qF ": launch record of $c8_app (rom $2)"; }
+# The fixture: the sample as an emulator of chip8 that plays the ROM its launch record holds, until it is stopped.
+rm_build() {
+    sample_build "$c8_app" "$c8_bin" chip8 <<'EOF'
+#!/bin/sh
+exec /usr/bin/chip8 --held --headless -1 > "$XDG_DATA_HOME/platform.log" 2>&1
+EOF
+}
+# rm_play <instance folder> <entry id>: the manager's Play on its own connection and the shell's answer to it, asked again while
+# the answer is `failed` (the shell starts a game only for the app in front, and a window that has just opened is not yet);
+# sets rm_out (the probe's lines of the last ask), rm_req (the request id Play answered) and rm_status (the shell's answer).
+rm_play() {
+    local n=0
+    while :; do
+        rm_out="$(mg_ask "$user" "$1" "Play=$2" "response=$mg_wait")"
+        rm_req="$(echo "$rm_out" | sed -n 's/^manage Play ok \([^ ]*\)$/\1/p')"
+        rm_status="$(echo "$rm_out" | sed -n 's/^response [^ ]* \([a-z-]*\)$/\1/p')"
+        [ "$rm_status" = failed ] && [ "$n" -lt "$rm_tries" ] || return 0
+        n=$((n + 1)); sleep "$rm_pause"
+    done
+}
+
+check_rom_manager_play() {
+    local rom id out t0 inst dir sc game
+    . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*, rt_init
+    [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
+    uid="$(id -u "$user")"
+
+    echo "--- the entry: a chip8 ROM in the collection, the fixture that plays chip8, the player's choice"
+    rom="$work/test.ch8"
+    c8_rom "$rom" && ok "the test ROM is $c8_bytes bytes, made from its text" \
+        || { bad "the test ROM made from $c8_hex is '$(stat -c %s "$rom" 2>&1)' bytes, want $c8_bytes"; return; }
+    id="$(bash "$roms_check" seedids chip8)"; rm_item="rom:$id"
+    out="$(bash "$roms_check" seed chip8 "$rom" 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the chip8 entry $id" \
+        || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    rm_build && ok "the chip8 fixture is built (an emulator of chip8; its runtime: the sample and its libraries)" || { bad "cannot build the chip8 fixture"; return; }
+    sample_install "$c8_app" chip8 || return
+    put_helpers || { bad "cannot copy the helpers to $helpers"; return; }
+    rm -rf "$home/.var/app/$c8_app"
+    wait_for "$rm_lib_wait" rm_candidate && ok "Library1 lists $rm_item with the fixture as its Play with candidate" \
+        || { bad "Library1 does not list the fixture as a candidate for $rm_item: $(play_with_as_shell PlayWithCandidates ss "$pid" "$rm_item" | cut -c1-200)"; return; }
+    out="$(play_with_as_shell SetPlayWith sssb "$pid" system:chip8 "$c8_app" false)"
+    [ "$out" = 's "ok"' ] && ok "SetPlayWith system:chip8 the fixture: ok (the shell starts a chip8 game without its picker)" \
+        || { bad "SetPlayWith system:chip8: $out"; return; }
+
+    echo "--- the real RomManager, launched through Session1 as the shell does"
+    t0="$(date +%s)"
+    out="$(launch "$image_app")"; inst="$(echo "$out" | inst_of)"
+    [ -n "$inst" ] && ok "Launch $image_app through Session1: $inst" || { bad "Launch $image_app: $out"; return; }
+    dir="$(mg_instance "$uid" "$image_app" "")"
+    [ -n "$dir" ] || { bad "no instance record of $image_app with its sandbox's process in $mg_wait s"; return; }
+    sc="$(mg_scope "$dir")"
+    mg_door_line "$t0" "$pid" "$sc" "launch record of $image_app (rom none)" && ok "ruya-session sent the door its launch record ($sc)" \
+        || bad "no '$pid $sc: launch record of $image_app (rom none)' in the door's journal"
+
+    echo "--- its Play of the chip8 entry, on its own connection to the door: the live shell starts the game"
+    t0="$(date +%s)"
+    rm_play "$dir" "$id"
+    [ -n "$rm_req" ] && ok "RomsManage.Play($id) from the manager: ok, request $rm_req" \
+        || { bad "the manager's Play: '$(echo $rm_out)', want ok and a request id"; return; }
+    [ "$rm_status" = ok ] && ok "the shell answered the request: ManageResponse($rm_req, ok), the game is starting" \
+        || { bad "the shell's answer to the Play: '${rm_status:-none}' (the lines: '$(echo $rm_out)'), want ok (failed: the manager was not the app in front, the game could not start, or Library1 does not know the entry; none: no live shell took the request)"; return; }
+    wait_for "$mg_wait" rm_running && ok "Session1.ListRunning has $rm_item: the game runs" \
+        || bad "ListRunning has no $rm_item $mg_wait s after the shell's ok"
+    wait_for "$mg_wait" rm_record "$t0" "$id" && ok "the door's journal has ruya-session's launch record of $c8_app (rom $id)" \
+        || bad "no ': launch record of $c8_app (rom $id)' in the door's journal: $(door_since "$t0" | grep -F ': launch record of ' | tail -3 | tr '\n' ' ')"
+
+    echo "--- both end through Session1"
+    game="$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1 | grep -o "ruya-app-[^\"]*$c8_app[^\"]*\.service" | head -1)"
+    [ -z "$game" ] || stop_app "$game" || bad "the game ($game) is still in ListRunning 15 s after Stop"
+    stop_app "$inst" || bad "$image_app ($inst) is still in ListRunning 15 s after Stop"
+}
+
+# What the mode made, removed: the choice, every instance and fixture, the planted entry and the game's data.
+rm_clean() {
+    [ -z "${pid:-}" ] || play_with_as_shell SetPlayWith sssb "$pid" system:chip8 "" false >/dev/null
+    stop_all "$image_app" "$c8_app"; drop_apps
+    bash "$roms_check" clean >/dev/null 2>&1
+    [ -z "${home:-}" ] || rm -rf "$home/.var/app/$c8_app"
+}
+
+rm_item=""
+mode="${1:-check}"
+case "$mode" in
+clean)
+    # With nobody signed in there is no user manager to stop an instance in: the fixtures and the entry still go.
+    if signed_in >/dev/null 2>&1; then rm_clean; else drop_apps; bash "$roms_check" clean >/dev/null 2>&1; fi
+    echo "removed the ROM Manager check's fixtures"; exit 0 ;;
+check|play)
+    # Built on a Linux host, never here (the image has no compiler): without it the check cannot run.
+    [ -x "$c8_bin" ] || { echo "SKIPPED: no chip8 at $c8_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
+    [ -f "$c8_hex" ] || { echo "SKIPPED: no test ROM text at $c8_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; exit 2; }
+    signed_in || exit 1
+    stop_all "$image_app" "$c8_app"; drop_apps
+    # An early end still removes what the mode made.
+    trap rm_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
+    check_rom_manager_play
+    rm_clean; trap - EXIT TERM INT
+    left="$(mg_left | tr '\n' ' ')"
+    [ -z "$left" ] && ok "the VM is clean: no fixture ref, no $remote remote, no instance of $image_app or the fixtures runs" \
+        || bad "left on the VM after the mode: $left"
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+*) echo "usage: $0 [check|play|clean]"; exit 2 ;;
+esac

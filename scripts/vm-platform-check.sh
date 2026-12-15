@@ -268,6 +268,16 @@ drop_apps() {
     rm -rf "$work"
 }
 
+# emu_metainfo <app folder> <app id> <systems>: the desktop entry and the appstream metadata that make the app an emulator
+# of <systems> (x-ruya-systems), so Library1 lists it as a Play with candidate (RUY-1414).
+emu_metainfo() {
+    mkdir -p "$1/files/share/applications" "$1/files/share/metainfo"
+    printf '[Desktop Entry]\nType=Application\nName=Test Platform Emu\nExec=run\nCategories=Game;Emulator;\n' \
+        > "$1/files/share/applications/$2.desktop"
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<component type="desktop-application">\n  <id>%s</id>\n  <name>Test Platform Emu</name>\n  <summary>The Platform1 check'"'"'s emulator</summary>\n  <metadata_license>CC0-1.0</metadata_license>\n  <custom><value key="x-ruya-systems">%s</value></custom>\n</component>\n' \
+        "$2" "$3" > "$1/files/share/metainfo/$2.metainfo.xml"
+}
+
 build_repo() {
     # The runtime's /usr: sh, and the image's python3 with its standard library, copied in (RUY-1515: the
     # image's global override denies host-os, so a fixture carries its own interpreter).
@@ -284,11 +294,7 @@ EOF
         chmod 755 "$work/$id/files/bin/run"
         # romlaunch (RUY-1414): A is an emulator of $emu_systems, so Library1 lists it as a Play with candidate.
         if [ "$id" = "$appa" ] && [ -n "${emu_systems:-}" ]; then
-            mkdir -p "$work/$id/files/share/applications" "$work/$id/files/share/metainfo"
-            printf '[Desktop Entry]\nType=Application\nName=Test Platform Emu\nExec=run\nCategories=Game;Emulator;\n' \
-                > "$work/$id/files/share/applications/$id.desktop"
-            printf '<?xml version="1.0" encoding="UTF-8"?>\n<component type="desktop-application">\n  <id>%s</id>\n  <name>Test Platform Emu</name>\n  <summary>The Platform1 check'"'"'s emulator</summary>\n  <metadata_license>CC0-1.0</metadata_license>\n  <custom><value key="x-ruya-systems">%s</value></custom>\n</component>\n' \
-                "$id" "$emu_systems" > "$work/$id/files/share/metainfo/$id.metainfo.xml"
+            emu_metainfo "$work/$id" "$id" "$emu_systems"
         fi
         printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$id" "$rt" "$rt" > "$work/$id/metadata"
         flatpak build-finish --command=run --system-talk-name="$dest" "$work/$id" >/dev/null 2>&1 || return 1
@@ -1251,16 +1257,25 @@ check_roms() {
 # only permission is --system-talk-name=org.ruyaos.Platform1 and whose test runtime is the binary and its libraries, into
 # the test repository; its run script is stdin. sample_clean <app> <instance> ends the run, removes the apps, the remote,
 # the app's data folder and the planted entries.
+# sample_build <app id> <binary> [<systems>]: the app whose run script is on stdin, in the repository, with the binary and its
+# libraries as its runtime; with <systems> it is an emulator of them (emu_metainfo: Library1 lists it as a Play with candidate).
 sample_build() {
     local app="$1" bin="$2"
     . "$here/lib/vm-flatpak-rt.sh" || return 1
     rt_init "$work" && rt_add_program "$bin" && rt_export || return 1
     mkdir -p "$work/$app/files/bin" "$work/$app/var"
+    [ -z "${3:-}" ] || emu_metainfo "$work/$app" "$app" "$3"
     cat > "$work/$app/files/bin/run"
     chmod 755 "$work/$app/files/bin/run"
     printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=run\n' "$app" "$rt" "$rt" > "$work/$app/metadata"
     flatpak build-finish --command=run --system-talk-name="$dest" "$work/$app" >/dev/null 2>&1 || return 1
     flatpak build-export "$work/repo" "$work/$app" stable >/dev/null 2>&1
+}
+# sample_install <app id> <name>: the repository added as the remote, the runtime and the app installed from it.
+sample_install() {
+    flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || { bad "remote-add"; return 1; }
+    flatpak install --system -y --noninteractive "$remote" "$rt" "$1" >"$work/install.log" 2>&1 \
+        && ok "$2 installed" || { tail -n 5 "$work/install.log"; bad "flatpak install of $2 failed"; return 1; }
 }
 sample_clean() {
     [ -n "$2" ] && stop_app "$2"
@@ -1291,9 +1306,7 @@ check_rom_reader() {
     echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries" \
         || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
     rr_build && ok "the rom-reader fixture is built (its runtime: the sample and its libraries)" || { bad "cannot build the rom-reader fixture"; return; }
-    flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || { bad "remote-add"; return; }
-    flatpak install --system -y --noninteractive "$remote" "$rt" "$rr_app" >"$work/install.log" 2>&1 \
-        && ok "rom-reader installed" || { tail -n 5 "$work/install.log"; bad "flatpak install of rom-reader failed"; return; }
+    sample_install "$rr_app" rom-reader || return
     log="$(log_of "$rr_app")"; rm -f "$log"
     out="$(launch "$rr_app")"; rr_inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$rr_inst" ] && ok "Launch rom-reader: ok ($rr_inst)" || { bad "Launch rom-reader: $out"; return; }
@@ -1364,24 +1377,26 @@ c8_run() {
     wait_line "$c8_app" '^(saved |chip8: )' "$c8_wait" \
         || { bad "chip8 ($1) did not finish: $(tail -n 5 "$log" 2>&1 | tr '\n' ' ')"; return 1; }
 }
+# c8_rom <file>: the test ROM, made from its text ($c8_hex) in <file>; fails unless it is $c8_bytes bytes. The text is bytes of
+# two hex digits, and a `;` starts a comment to the end of the line (tools/hex2bin.c's format).
+c8_rom() {
+    mkdir -p "$(dirname "$1")" && python3 -I -c 'import re,sys; open(sys.argv[2],"wb").write(bytes.fromhex(re.sub(r";[^\n]*","",open(sys.argv[1],encoding="utf-8").read())))' "$c8_hex" "$1" \
+        && [ "$(stat -c %s "$1")" = "$c8_bytes" ]
+}
 check_chip8() {
     local id out log line rom
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
     # A save or a frame count an earlier run left would make the first start a restore (the end clean-up may not have run).
     rm -rf "$home/.var/app/$c8_app"
     rom="$work/test.ch8"
-    # The text is bytes of two hex digits, and a `;` starts a comment to the end of the line (tools/hex2bin.c's format).
-    mkdir -p "$work" && python3 -I -c 'import re,sys; open(sys.argv[2],"wb").write(bytes.fromhex(re.sub(r";[^\n]*","",open(sys.argv[1],encoding="utf-8").read())))' "$c8_hex" "$rom" \
-        && [ "$(stat -c %s "$rom")" = "$c8_bytes" ] && ok "the test ROM is $c8_bytes bytes, made from its text" \
+    c8_rom "$rom" && ok "the test ROM is $c8_bytes bytes, made from its text" \
         || { bad "the test ROM made from $c8_hex is '$(stat -c %s "$rom" 2>&1)' bytes, want $c8_bytes"; return; }
     id="$(bash "$roms_check" seedids chip8)"
     out="$(bash "$roms_check" seed chip8 "$rom" 2>&1)"
     echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the chip8 entry" \
         || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
     c8_build && ok "the chip8 fixture is built (its runtime: the sample and its libraries)" || { bad "cannot build the chip8 fixture"; return; }
-    flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 || { bad "remote-add"; return; }
-    flatpak install --system -y --noninteractive "$remote" "$rt" "$c8_app" >"$work/install.log" 2>&1 \
-        && ok "chip8 installed" || { tail -n 5 "$work/install.log"; bad "flatpak install of chip8 failed"; return; }
+    sample_install "$c8_app" chip8 || return
     log="$(log_of "$c8_app")"
 
     echo "--- the player picks the test ROM, only this time: 60 frames, a hash, a save"
@@ -2099,11 +2114,11 @@ mg_clean() {
 # instance (scope) of the manager or a test app; nothing when it is clean.
 mg_left() {
     local id
-    for id in "$rt" "$appa" "$appb"; do flatpak info --system "$id" >/dev/null 2>&1 && echo "$id"; done
+    for id in "$rt" "$appa" "$appb" "$c8_app"; do flatpak info --system "$id" >/dev/null 2>&1 && echo "$id"; done
     [ "$(flatpak info --system --show-origin "$image_app" 2>/dev/null)" = "$remote" ] && echo "$image_app(/var)"
     [ "$(flatpak info --system --show-origin "$shadow_ext" f44 2>/dev/null)" = "$remote" ] && echo "$shadow_ext(/var)"
     flatpak remotes --system --columns=name 2>/dev/null | grep -qxF "$remote" && echo "remote:$remote"
-    for id in "$appa" "$appb" "$image_app"; do
+    for id in "$appa" "$appb" "$c8_app" "$image_app"; do
         systemctl --user -M "$user@.host" list-units --state=active --plain --no-legend --full "app-flatpak-$id-*.scope" </dev/null 2>/dev/null | awk '{print "running:" $1}'
     done
 }
@@ -2139,6 +2154,8 @@ check_manage() {
     check_manage_standard
 }
 
+# vm-rom-manager-check.sh (RUY-1662) sources this file for the helpers above; only a run of this script dispatches a mode.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 mode="${1:-check}"
 case "$mode" in
 clean)
