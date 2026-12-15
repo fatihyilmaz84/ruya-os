@@ -1064,7 +1064,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppPermissionsPage</name>
     <message>
-        <location filename="../qml/AppPermissionsPage.qml" line="+70"/>
+        <location filename="../qml/AppPermissionsPage.qml" line="+74"/>
         <source>The app may lose its saves or settings outside its own folder.</source>
         <translation>Uygulama, kendi klasörü dışındaki kayıtlarını veya ayarlarını kaybedebilir.</translation>
     </message>
@@ -1090,12 +1090,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+133"/>
+        <location line="+139"/>
         <source>High risk</source>
         <translation>Yüksek risk</translation>
     </message>
     <message>
-        <location line="-129"/>
+        <location line="-135"/>
         <source>Only an admin can change this.</source>
         <translation>Bunu yalnızca bir yönetici değiştirebilir.</translation>
     </message>
@@ -1111,17 +1111,17 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+93"/>
+        <location line="+99"/>
         <source>This app is not installed any more.</source>
         <translation>Bu uygulama artık yüklü değil.</translation>
     </message>
     <message>
-        <location line="-91"/>
+        <location line="-97"/>
         <source>The permission could not be changed. Try again.</source>
         <translation>İzin değiştirilemedi. Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+83"/>
+        <location line="+89"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
@@ -1169,6 +1169,16 @@ Bu geri alınamaz.</translation>
         <location line="+6"/>
         <source>Apps can&apos;t reach the console&apos;s own services.</source>
         <translation>Uygulamalar konsolun kendi hizmetlerine erişemez.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Your games (ROM Manager)</source>
+        <translation>Oyunlarınız (ROM Yöneticisi)</translation>
+    </message>
+    <message>
+        <location line="+45"/>
+        <source>Guests can&apos;t change these choices.</source>
+        <translation>Misafirler bu seçimleri değiştiremez.</translation>
     </message>
 </context>
 <context>
@@ -6387,6 +6397,94 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>%1 can&apos;t keep more choices. Remove one in Settings, Privacy.</source>
         <translation>%1 daha fazla seçim saklayamaz. Ayarlar, Gizlilik&apos;ten birini kaldırın.</translation>
+    </message>
+</context>
+<context>
+    <name>RomKeyChoices</name>
+    <message>
+        <location filename="../qml/RomKeyChoices.qml" line="+64"/>
+        <source>Always allowed</source>
+        <translation>Her zaman izinli</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Ask each time</source>
+        <translation>Her seferinde sor</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not allowed</source>
+        <translation>İzinli değil</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Change</source>
+        <translation>Değiştir</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+1"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>All your games</source>
+        <translation>Tüm oyunlarınız</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 games</source>
+        <translation>%1 oyunları</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>A game</source>
+        <translation>Bir oyun</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A game that is no longer here</source>
+        <translation>Artık burada olmayan bir oyun</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>One game</source>
+        <translation>Tek oyun</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>can list and open</source>
+        <translation>listeleyip açabilir</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>No games yet</source>
+        <translation>Henüz oyun yok</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n game(s)</source>
+        <translation>
+            <numerusform>%n oyun</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>%n system(s)</source>
+        <translation>
+            <numerusform>%n sistem</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 can&apos;t keep more choices. Remove one first.</source>
+        <translation>%1 daha fazla seçim saklayamaz. Önce birini kaldırın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The choice could not be saved. Try again.</source>
+        <translation>Seçim kaydedilemedi. Yeniden dene.</translation>
     </message>
 </context>
 <context>

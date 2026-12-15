@@ -12,7 +12,11 @@ import RuyaShell
 // change is written at once and the page reads the permissions again; a row whose state differs from the one
 // the page opened with says when it applies (the app's next start: a running app keeps what it started with). Then Reset to
 // the app's defaults (an admin, while something is withdrawn) and the one line about the console's own
-// services. Permissions are per console, not per profile. Back (or Left) closes the page.
+// services. Permissions are per console, not per profile. Back closes the page; Left also closes it on the Store's rows, not on the ROM choices (Left/Right change those).
+//
+// Below them, only when the app holds ROM keys for the signed-in profile (RUY-1741): the group "Your games (ROM
+// Manager)", a ChoiceRow per key (RomKeyChoices: its state, reads and words). They are per profile and three-state,
+// Platform1's, not the Store's: Reset to the app's defaults never touches them, and `busyKey` is not theirs.
 Page {
     id: page
 
@@ -142,6 +146,12 @@ Page {
     }
     Component.onCompleted: Store.loadPermissions(appId)
 
+    RomKeyChoices {
+        id: roms
+        appId: page.appId
+        appName: page.title
+    }
+
     // ---- Rows: one model entry per row kind and key, keys only (the text is bindings, PATTERNS.md) ----
     ListModel { id: rowModel }
     property string modelKeys: ""
@@ -200,7 +210,7 @@ Page {
             kind: "info"
             enabled: false
             u: page.u
-            visible: page.ok && page.keys.length === 0
+            visible: page.ok && page.keys.length === 0 && roms.keys.length === 0
             label: qsTr("This app asks for no special permissions.")
         }
 
@@ -281,6 +291,59 @@ Page {
             u: page.u
             visible: page.answered
             text: qsTr("Apps can't reach the console's own services.")
+        }
+
+        // ---- Your games (RUY-1741): the ROM keys, kept apart from the Store's rows above ----
+        GroupLabel {
+            objectName: "romGroup"
+            u: page.u
+            visible: roms.keys.length > 0
+            text: qsTr("Your games (ROM Manager)")
+        }
+        Repeater {
+            model: roms.rows
+            delegate: DelegateChooser {
+                role: "kind"
+                DelegateChoice {
+                    roleValue: "choice"
+                    ChoiceRow {
+                        id: choice
+                        required property string key
+                        objectName: "romPerm_" + key
+                        u: page.u
+                        label: roms.labelOf(key)
+                        detail: roms.detailOf(key)
+                        options: roms.options
+                        value: roms.valueOf(key)
+                        dimmed: !roms.editable
+                        hints: roms.editable ? roms.changeHints : roms.backHints
+                        onEdited: v => roms.choose(key, v)
+                        // A row flips itself first: it takes the answered state back (a refusal, a dropped press).
+                        Connections {
+                            target: roms
+                            function onResyncChanged() { choice.value = roms.valueOf(choice.key) }
+                        }
+                    }
+                }
+                DelegateChoice {
+                    roleValue: "caption"
+                    SettingNote {
+                        required property string key
+                        objectName: "romCaption_" + key
+                        u: page.u
+                        leftPadding: Theme.spaceL * page.u
+                        text: roms.captionOf(key)
+                        visible: text !== ""
+                        color: Theme.errorText
+                    }
+                }
+            }
+        }
+        SettingNote {
+            objectName: "romReadOnlyNote"
+            u: page.u
+            visible: roms.keys.length > 0 && roms.readOnly
+            text: qsTr("Guests can't change these choices.")
         }
     }
 }

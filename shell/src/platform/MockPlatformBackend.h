@@ -55,6 +55,9 @@ public:
     // time only and the request is over; "failed" or "invalid-argument": it stays open); "" is the
     // service answering normally again.
     void setAccessFault(const QString &status) { m_accessFault = status; }
+    // Every SetPermission and ClearPermission after this answers `status` and changes nothing; ""
+    // is the service answering normally again.
+    void setPermissionFault(const QString &status) { m_permissionFault = status; }
 
     // Tests only. Replies to the list calls arrive after `ms` (0: next event loop turn), with the
     // data as it was when asked; the number of replies still on their way. Lets a test play an old
@@ -68,6 +71,8 @@ private:
     int indexOfRequest(const QString &request) const;
     // The status of a change of (profile, app, key) before it is made: "ok" or "invalid-argument".
     QString check(const QString &profileId, const QString &appId, const QString &capability) const;
+    // check() and the store's limits for a SetPermission: "ok", "invalid-argument" or "limit-reached".
+    QString checkSet(const QString &profileId, const QString &appId, const QString &capability) const;
 
     QList<CapabilityInfo> m_capabilities;
     QHash<QString, QList<PermissionInfo>> m_permissions; // by profile id
@@ -75,6 +80,7 @@ private:
     QVariantList m_answers;
     QVariantList m_accessAnswers;
     QString m_accessFault;
+    QString m_permissionFault;
     QString m_active; // the active profile as followActiveProfile last heard it (not reset: it is Profiles')
     int m_requestCount = 0;
     int m_delay = 0;
