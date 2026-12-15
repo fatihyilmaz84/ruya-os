@@ -652,9 +652,13 @@
          player's choice) as soon as it has read the game's Play-with answer, and answers.
          ManageResponse tells "ok" (the shell took the act: the game is starting, or the picker
          is shown; how the launch ends is the shell's to show, not the app's), "not-found" (the
-         Library holds no such game) or "failed" (signed out, another launch in progress, or
-         the game cannot start: a set not all present, no app plays its system). Any admitted
-         profile but a guest may ask. The answer: "ok" and the request id, "not-an-app",
+         Library holds no such game) or "failed" (the asking app is not the one in front, as the
+         player uses it: behind a game or Home, under the shell's menu, the screen covered;
+         another launch or play in progress; or the game cannot start: a set not all present,
+         no app plays its system). Only the app in front may start a game: consent follows a
+         player act. A request of a profile that is no longer the active one is not answered
+         by the shell: the door closes it ("cancelled"). Any admitted profile but a guest may
+         ask. The answer: "ok" and the request id, "not-an-app",
          "invalid-argument", "not-allowed", "busy", "rate-limited", "failed". -->
     <method name="Play">
       <annotation name="org.ruyaos.Stability" value="experimental"/>

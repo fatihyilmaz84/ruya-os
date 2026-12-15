@@ -30,6 +30,17 @@ Item {
         }
     }
 
+    // A manager app's window with the pid of its client, so the Shell knows its instance (the ROM door's front-app rule).
+    Component {
+        id: managerComponent
+        Item {
+            objectName: "standInManager"
+            property string appId: ""
+            property int pid: 0
+            Keys.onPressed: event => event.accepted = true
+        }
+    }
+
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
     SignalSpy { id: itemSpy; target: Session; signalName: "launchItemFinished" }
     SignalSpy { id: preparedSpy; target: Input; signalName: "padsPrepared" }
@@ -701,7 +712,28 @@ Item {
 
         // ---- A manager app's Play (RUY-1416, RomsManage.Play: no card, the one Play decision) ----
 
-        readonly property string manager: "org.ruyaos.RomManager"
+        // The asking app: an app the scenario has installed (the mock Session starts only those, and the mock Platform
+        // hands over any app's request), never the game's own app (Mednafen in these tests).
+        readonly property string manager: "org.example.DuckStation"
+
+        // The manager app run for Ada with its window in front (its instance known by its pid, so the front-app rule
+        // holds for it). Launch's own answer is taken out of launchedSpy: the tests count the game's launches.
+        function openManager() {
+            Session.launch(tc.manager, "p2")
+            tryCompare(launchedSpy, "count", 1)
+            const instance = launchedSpy.signalArguments[0][3]
+            verify(instance !== "")
+            tryVerify(() => Session.running.some(r => r.instance === instance && r.state === "running"))
+            const app = createTemporaryObject(managerComponent, host, { appId: tc.manager, pid: Session.mockPidOf(instance) })
+            verify(app)
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => tc.shell.apps.some(r => r.item === app && r.instance === instance), 2000,
+                      "the window takes the instance of its process")
+            tryVerify(() => app.activeFocus, 2000, "the manager is in front")
+            verify(tc.shell.romDoorFront(tc.manager))
+            launchedSpy.clear()
+            return app
+        }
 
         // A manager app's play of `item` (a "rom:" item) by `profile` (Ada by default); returns the request id.
         function askPlay(item, profile) {
@@ -717,6 +749,7 @@ Item {
         function test_a_manager_play_with_a_choice_goes_through_the_one_launch_path() {
             start()
             choose(tc.rom, tc.emu)
+            openManager()
             const decisions = tc.shell.playDecisions
             const request = askPlay(tc.rom)
             tryVerify(() => tc.shell.launching, 2000, "the splash is up")
@@ -737,11 +770,14 @@ Item {
         // and the app is answered ok; the choice starts the game through the launch path.
         function test_a_manager_play_with_nothing_chosen_opens_the_picker_then_starts_the_game() {
             start()
+            const app = openManager()
             const request = askPlay(tc.rom)
             const picker = find("managePlay")
             tryVerify(() => picker.picker !== null, 2000, "the picker is built")
             tryVerify(() => picker.picker.shown, 2000, "the picker opens")
             tryVerify(() => picker.picker.activeFocus, 2000, "with the focus")
+            verify(!app.activeFocus)
+            compare(tc.shell.focusedApp, null, "the app went behind Home")
             tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
             compare(answersTo(request), ["ok"])
             compare(requestedSpy.count, 0, "nothing starts before a choice")
@@ -758,30 +794,82 @@ Item {
             tryVerify(() => find("launchSplash").activeFocus, 2000, "the splash holds the focus")
         }
 
-        // Over an app in front: the picker brings the shell forward; Back starts nothing and gives the app that asked the
-        // front again.
+        // Back from the picker starts nothing and gives the app that asked the front again.
         function test_back_from_a_manager_play_picker_returns_to_the_app() {
             start()
-            choose(tc.rom, tc.emu)
-            const app = playToWindow(tc.rom)              // the window that asks (its app id stands for the manager here)
-            choose(tc.rom, "")                            // nothing chosen any more
-            const before = requestedSpy.count
-            Platform.mockManageRequest("p2", tc.emu, "play", { id: tc.rom.slice(4) })
+            const app = openManager()
+            askPlay(tc.rom)
             const picker = find("managePlay")
             tryVerify(() => picker.picker !== null && picker.picker.shown, 2000, "the picker over the shell")
             tryVerify(() => picker.picker.activeFocus, 2000, "with the focus")
-            verify(!app.activeFocus)
-            compare(tc.shell.focusedApp, null, "the app went behind Home")
             keyClick(Qt.Key_Escape)
             tryVerify(() => !picker.picker.shown)
             tryVerify(() => app.activeFocus, 2000, "Back gives the app the front again")
-            compare(requestedSpy.count, before, "nothing started")
-            compare(setSpy.count, 2, "nothing stored by Back")
+            compare(requestedSpy.count, 0, "nothing started")
+            compare(setSpy.count, 0, "nothing stored by Back")
+            tryCompare(picker, "busy", false)
+        }
+
+        // Consent follows a player act (lead, RUY-1416): a manager app that is not the one in front (behind Home, under
+        // the Hub) is answered failed; nothing starts, no picker opens, the shell stays where it is.
+        function test_a_manager_play_from_an_app_that_is_not_in_front_answers_failed() {
+            start()
+            choose(tc.rom, tc.emu)
+            const app = openManager()
+            const home = sendHome(app)
+            const behind = askPlay(tc.rom)
+            tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
+            compare(answersTo(behind), ["failed"], "an app behind Home")
+            verify(home.activeFocus, "Home keeps the focus")
+
+            tc.shell.focusApp(app)
+            tryVerify(() => app.activeFocus && tc.shell.romDoorFront(tc.manager), 2000, "in front again")
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens over it")
+            const under = askPlay(tc.rom)
+            tryVerify(() => Platform.mockManageAnswers().length === 2, 2000, "answered")
+            compare(answersTo(under), ["failed"], "an app under the Hub")
+            verify(find("systemActions").activeFocus, "the Hub keeps the focus")
+
+            compare(requestedSpy.count, 0, "nothing started")
+            verify(!tc.shell.launching)
+            compare(find("managePlayPicker"), null, "no picker")
+        }
+
+        // While a play's picker is open a second play is refused (failed), whatever the front rule says: it neither
+        // re-points the open picker to another game nor starts one under it. Once the picker has closed, plays are taken.
+        function test_a_second_manager_play_while_its_picker_is_open_answers_failed() {
+            start()
+            openManager()
+            const managePlay = find("managePlay")
+            const first = askPlay(tc.rom)
+            tryVerify(() => managePlay.picker !== null && managePlay.picker.shown, 2000, "the first play's picker")
+            managePlay.canStart = () => true            // the front rule alone would refuse it: the busy rule is tested
+            const shown = Notifications.shownCount
+            const second = askPlay(tc.kart)
+            tryVerify(() => Platform.mockManageAnswers().length === 2, 2000, "answered")
+            compare(answersTo(first), ["ok"])
+            compare(answersTo(second), ["failed"])
+            compare(managePlay.itemId, tc.rom, "the picker's game stays")
+            compare(managePlay.picker.gameTitle, "Ashen Odyssey")
+            verify(managePlay.picker.shown)
+            compare(Notifications.shownCount, shown, "the second game was never decided")
+            compare(requestedSpy.count, 0)
+
+            keyClick(Qt.Key_Escape)
+            tryCompare(managePlay, "busy", false)
+            const third = askPlay(tc.rom)
+            tryVerify(() => answersTo(third).length === 1, 2000, "answered")
+            compare(answersTo(third), ["ok"], "taken again once the picker has closed")
+            tryVerify(() => managePlay.picker.shown && managePlay.picker.activeFocus, 2000, "its picker")
+            keyClick(Qt.Key_Escape)                      // nothing of this test is read on into the next
+            tryCompare(managePlay, "busy", false)
         }
 
         // No such game in the Library: not-found, nothing starts.
         function test_a_manager_play_of_an_unknown_game_answers_not_found() {
             start()
+            openManager()
             const decisions = tc.shell.playDecisions
             const request = Platform.mockManageRequest("p2", tc.manager, "play", { id: "f".repeat(32) })
             tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
@@ -795,6 +883,7 @@ Item {
         function test_a_manager_play_while_launching_answers_failed() {
             start()
             choose(tc.rom, tc.emu)
+            openManager()
             Input.mockPrepareDelayMs(800)               // the first launch is held in its pads step
             Library.launch(tc.rom)
             verify(tc.shell.launching)
@@ -805,16 +894,20 @@ Item {
             verify(tc.shell.launching, "the first launch goes on")
         }
 
-        // A game that cannot start (its drive is absent): the toast says why, the app hears failed, nothing starts.
+        // A game that cannot start (its drive is absent): the app hears failed and nothing starts; the toast that says why
+        // (an info toast) waits while the app is in front, which words the refusal itself, and shows once it is not.
         function test_a_manager_play_of_a_blocked_game_says_why_and_answers_failed() {
             start()
+            const app = openManager()
             const shown = Notifications.shownCount
             const request = askPlay(tc.kart)
             tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
             compare(answersTo(request), ["failed"])
+            compare(requestedSpy.count, 0)
+            compare(Notifications.shownCount, shown, "nothing over the app")
+            sendHome(app)
             tryCompare(Notifications, "shownCount", shown + 1)
             compare(toastTexts(), ["Connect this game's drive."])
-            compare(requestedSpy.count, 0)
         }
 
         // Another profile's request is neither started nor answered (the service ends it), and so is one that comes while
@@ -822,6 +915,7 @@ Item {
         function test_another_profiles_manager_play_is_neither_started_nor_answered() {
             start()
             choose(tc.rom, tc.emu)
+            openManager()
             const decisions = tc.shell.playDecisions
             askPlay(tc.rom, "p1")
             wait(100)
@@ -851,6 +945,7 @@ Item {
             tc.shell.endLaunch(true)
             Session.mockReset()
             itemSpy.clear()
+            openManager()
             askPlay(tc.rom)
             tryCompare(itemSpy, "count", 1)
             compare(tc.shell.playDecisions, decisions + 2, "a manager's Play")
@@ -901,6 +996,7 @@ Item {
             host.height = data.h
             DeviceSettings.language = data.lang
             start()
+            openManager()
             askPlay(tc.rom)
             const host_ = find("managePlay")
             tryVerify(() => host_.picker !== null && host_.picker.shown && host_.picker.activeFocus, 2000)

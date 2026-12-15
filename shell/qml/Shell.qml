@@ -2958,7 +2958,8 @@ FocusScope {
                 root.focusCurrent()
         }
     }
-    // The front-app rule of the ROM door (RUY-1736): a request of `appId` is shown only while that app's own window is
+    // The front-app rule of the ROM door (RUY-1736; a manager's Play too, RUY-1416): a request of `appId` is shown (a
+    // play: started) only while that app's own window is
     // in front for the signed-in profile, by the instance Session1 named for the window's process (a window that only
     // calls itself by an app id gets no card: it could name itself after the ROM Manager), the app is not frozen,
     // and no Hub, "Who's playing?", resolution or power question, screen saver, launch or close screen and no other
@@ -2975,6 +2976,8 @@ FocusScope {
     }
     // A manager app's RomsManage.Play (RUY-1416): no card; the one Play decision (playGame) starts the game, and with
     // nothing chosen its Play with picker opens over the shell (the app goes behind Home; Back gives it the front again).
+    // Only the app in front may start one, by the ROM door's front-app rule (consent follows a player act): an app
+    // behind a game or Home, under the Hub, or under a covered screen is answered failed.
     ManagePlay {
         id: managePlay
         objectName: "managePlay"
@@ -2983,7 +2986,7 @@ FocusScope {
         height: parent ? parent.height : 0
         u: root.u
         play: (itemId, playWith, openPicker) => root.playGame(itemId, playWith, openPicker)
-        canStart: () => root.signedIn && !root.launching
+        canStart: appId => root.romDoorFront(appId)
         toFront: () => {
             if (root.appOpen)
                 root.sendAppsHome()

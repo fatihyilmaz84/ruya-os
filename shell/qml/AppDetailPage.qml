@@ -253,12 +253,13 @@ Page {
     }
 
     // Accept on a dimmed button (GameHeader's `actionBlocked`, RUY-1581): the one place that says why. A button
-    // dimmed for another reason (a game closing, an app that needs a newer RuyaOS) has its reason on the page.
+    // dimmed for another reason (a game closing, an app that needs a newer RuyaOS) has its reason on the page. A dimmed
+    // Play of a ROM goes to the one Play decision (RUY-1416), which says why it cannot start (one place for that toast).
     function say(key) {
         if (key === "busy")
             Notifications.show(describe("busy"), "info")
-        else if (key === "play" && romBlockedReason !== "")
-            Notifications.show(romBlockedReason, "info")
+        else if (key === "play" && romBlockedReason !== "" && hasItem && playGame)
+            playGame(item.id, romPlay, openPicker)
     }
 
     // Accept on a button that is not dimmed (`actionAccepted`).

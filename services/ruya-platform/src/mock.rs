@@ -1453,9 +1453,8 @@ impl MockIface {
                     self.gd.delete(ids);
                 }
                 ("start-import", _) => job = self.gd.start_import(&p.profile),
-                // A play has no GameData1 side: the shell starts the game (RUY-1416), and the
-                // mock's collection and jobs stay as they are.
-                ("play", _) => {}
+                // Anything else, a play included, has no GameData1 side: the shell starts the
+                // game (RUY-1416), and the mock's collection and jobs stay as they are.
                 _ => {}
             }
         }

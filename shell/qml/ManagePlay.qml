@@ -8,9 +8,13 @@ import RuyaShell
 // and answers the app once (Platform.answerPlay):
 //   ok         the act was taken: the game is starting (the splash, then Session1), or the Play with picker is shown
 //   not-found  the Library holds no item "rom:<id>" (when asked, and again when the answer is in)
-//   failed     nobody may start a game now (`canStart`: signed out, a launch in progress), another play is being
-//              decided, or the decision refused it (its drive is absent, no app plays its system: a toast says why)
-// A request the service closed meanwhile (its 600 s, a switch of profile) is dropped unanswered (Platform.playOpen).
+//   failed     the app that asked is not the one the player is using (`canStart(app)`: the Shell's front-app rule,
+//              the ROM door cards' own: its window in front, not frozen, nothing over it, no launch or close, the
+//              screen not covered), another play is being decided or its picker is open (until it has closed), or
+//              the decision refused it (its drive is absent, no app plays its system: a toast says why)
+// Consent follows a player act (lead, RUY-1416): an app behind a game or behind Home never pulls the player to Home or
+// starts a launch. A request the service closed meanwhile (its 600 s, a switch of profile) is dropped unanswered
+// (Platform.playOpen).
 //
 // With nothing chosen the picker opens over the shell, in the modal layer: `toFront()` brings the shell forward first
 // (the app goes behind Home, as Home from the Hub sends it). A choice starts the game; Back starts nothing and gives
@@ -18,7 +22,7 @@ import RuyaShell
 //
 //   u                  the scale
 //   play               the Shell's Play decision: function (itemId, playWith, openPicker) -> bool
-//   canStart           function () -> bool
+//   canStart           function (appId) -> bool: that app is the one in front and may be answered with a start
 //   toFront            function (): the shell over the apps
 //   backTo             function (appId): that app in front again
 //   storeRequested     the picker's Store row: the Store's apps that play `system`
@@ -45,6 +49,9 @@ Item {
     property bool chose: false
 
     readonly property PlayWithPicker picker: pickerSlot.item as PlayWithPicker
+    // A play is being decided or its picker is open (until its close was handled): a second one is refused, so it never
+    // re-points the picker that is open or starts a game under it. `itemId` is cleared only by idle().
+    readonly property bool busy: request !== "" || itemId !== ""
 
     // Counted by Shell.modalShown while the picker is on screen (its fade-out too); visible from the moment it opens, so
     // the picker can take the focus before its fade-in has begun.
@@ -57,7 +64,7 @@ Item {
     // A play request of the active profile (Platform.playRequested).
     function take(requestId, appId, id) {
         const item = "rom:" + id
-        const status = request !== "" || !canStart || !canStart() ? "failed"
+        const status = busy || !canStart || !canStart(appId) ? "failed"
             : !known(item) ? "not-found" : ""
         if (status !== "") {
             Platform.answerPlay(requestId, status)
@@ -83,7 +90,7 @@ Item {
             idle()
             return
         }
-        const status = !canStart() ? "failed"
+        const status = !canStart(app) ? "failed"
             : !known(playWith.itemId) ? "not-found"
             : play(playWith.itemId, playWith, openPicker) ? "ok" : "failed"
         Platform.answerPlay(r, status)
