@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: baseline busy eject format gone meject mformat mplugged plugged scan security watch
+# modes: baseline busy eject format gone meject mformat mounted mplugged plugged scan security watch
 # Checks Devices1.Storage (udisks2, T-174) inside a running VM. Normally driven from the host by
 # scripts/vm-storage-check.ps1, which hot-plugs a USB stick through the QEMU monitor
 # (device_add usb-storage) between these steps. Run as root in the guest:
@@ -10,6 +10,10 @@
 #              another user is refused
 #   format     waits for the blank USB disk the host attached, formats it exFAT (label RUYASTICK)
 #   gone       waits until the host has detached the stick again
+#   mounted    (RUY-1762) after the host attached the formatted stick: waits up to 40 s (STORAGE_MOUNTED_TRIES) until Devices1 lists it
+#              (label RUYASTICK) mounted with its mount point inside /run/media/ruya-shell, and asserts nothing
+#              else. vm-queue.ps1 runs it for the checks that declare `# needs: stick` (vm-roms-check.sh import,
+#              scan); `plugged` has the assertions
 #   watch      starts recording the Storage signals (busctl monitor)
 #   plugged    after the host re-attached the formatted stick: VolumeAdded then VolumesChanged,
 #              the volume is listed and mounted nosuid,nodev,noexec, writing works, a program on it
@@ -36,6 +40,8 @@ svc=org.ruyaos.Devices1
 path=/org/ruyaos/Devices1
 st=org.ruyaos.Devices1.Storage
 label=RUYASTICK
+media=/run/media/ruya-shell   # where udisks mounts a removable volume for the shell
+mounted_tries="${STORAGE_MOUNTED_TRIES:-40}"   # `mounted` waits this many seconds (the host fixtures shorten it)
 log=/tmp/storage-signals.log
 uid="$(id -u ruya-shell)"
 as_shell() { runuser -u ruya-shell -- env XDG_RUNTIME_DIR="/run/user/$uid" "$@"; }
@@ -165,6 +171,20 @@ watch() {
     ok "recording to $log"
 }
 
+# mounted: the stick is listed mounted inside $media (the wait vm-queue.ps1 makes before a check that needs a stick).
+mounted() {
+    echo "--- mounted: waiting for Devices1 to list $label mounted in $media"
+    n=0; mp=""
+    while [ "$n" -lt "$mounted_tries" ]; do
+        if [ "$(field mounted)" = true ]; then
+            mp="$(field mount_point)"
+            case "$mp" in "$media"/*) break ;; esac
+        fi
+        mp=""; sleep 1; n=$((n + 1))
+    done
+    if [ -n "$mp" ]; then ok "ListVolumes lists $label mounted at $mp after ~$n s"; else bad "ListVolumes never listed $label mounted in $media"; list; fi
+}
+
 plugged() {
     echo "--- plugged: the stick was attached while the service ran"
     n=0; id=""
@@ -182,7 +202,7 @@ plugged() {
     [ -n "$mp" ] && [ -d "$mp" ] && ok "the mount point exists: $mp" || bad "mount point '$mp'"
     opts="$(findmnt -no OPTIONS "$mp" 2>/dev/null)"
     echo "mount options: $opts"
-    if out="$(runuser -u nobody -- ls /run/media/ruya-shell 2>&1)"; then bad "nobody can list /run/media/ruya-shell: $out"; else ok "nobody cannot read /run/media/ruya-shell"; fi
+    if out="$(runuser -u nobody -- ls "$media" 2>&1)"; then bad "nobody can list $media: $out"; else ok "nobody cannot read $media"; fi
     for o in nosuid nodev noexec; do
         case ",$opts," in *",$o,"*) ok "mounted $o";; *) bad "mount option $o missing";; esac
     done
@@ -406,12 +426,13 @@ meject) meject ;;
 format) format ;;
 gone) gone ;;
 watch) watch ;;
+mounted) mounted ;;
 plugged) plugged ;;
 scan) scan ;;
 busy) busy ;;
 eject) eject ;;
 security) as_shell systemd-analyze --user security ruya-devices --no-pager | tail -15 ;;
-*) echo "usage: $0 baseline|format|gone|watch|plugged|scan|busy|eject|mformat|mplugged|meject|security" >&2; exit 2 ;;
+*) echo "usage: $0 baseline|format|gone|watch|mounted|plugged|scan|busy|eject|mformat|mplugged|meject|security" >&2; exit 2 ;;
 esac
 if [ "$fail" = 0 ]; then
     echo "STEP OK: $step"

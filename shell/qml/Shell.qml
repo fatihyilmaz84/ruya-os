@@ -483,7 +483,7 @@ FocusScope {
         // else: create it now, not in the frame that builds the pane (T-349). Its first list arrives
         // asynchronously, so the pane has it when it is first shown.
         Network.state
-        Platform.manageWaiting   // creates the singleton now, so a manager request is heard (RUY-1724)
+        Platform.manageRequests  // creates the singleton now, so a manager request is heard (RUY-1724)
         if (setupNeeded) {
             setupActive = true
             setup.start()
@@ -2946,6 +2946,7 @@ FocusScope {
         width: parent ? parent.width : 0
         height: parent ? parent.height : 0
         u: root.u
+        frontApp: root.romDoorApp
         canShowFor: appId => root.romDoorFront(appId)
         titleOf: appId => root.titleOfApp(appId)
         guideKey: key => root.isGuideKey(key)
@@ -2958,21 +2959,27 @@ FocusScope {
                 root.focusCurrent()
         }
     }
-    // The front-app rule of the ROM door (RUY-1736; a manager's Play too, RUY-1416): a request of `appId` is shown (a
-    // play: started) only while that app's own window is
-    // in front for the signed-in profile, by the instance Session1 named for the window's process (a window that only
-    // calls itself by an app id gets no card: it could name itself after the ROM Manager), the app is not frozen,
-    // and no Hub, "Who's playing?", resolution or power question, screen saver, launch or close screen and no other
-    // modal is over it.
-    function romDoorFront(appId) {
-        if (!signedIn || !appOpen || !focusedApp || appId === "")
-            return false
+    // The app in front for the ROM door (RUY-1770): the app whose own window is in front for the signed-in profile, by
+    // the instance Session1 named for the window's process (a window that only calls itself by an app id gets no card:
+    // it could name itself after the ROM Manager); "" for none. Only who is in front: the Hub or a modal over it, and
+    // the freeze the Hub brings (pauseGamesInHub), do not change it, so RomDoorHost's choice of request (and the card's
+    // read) stays put.
+    readonly property string romDoorApp: {
+        if (!signedIn || !appOpen || !focusedApp)
+            return ""
         const record = recordOf(focusedApp)
         const front = quickMenuApp
         if (!record || record.instance === "" || !front || front.instance !== record.instance)
-            return false
-        return front.appId === appId && !front.frozen && !systemPanel.open && !whosPlaying.pausing && !IdleClock.covered
-            && !modeConfirm.shown && !powerConfirm.shown && !launching && !closingScreen && !modalShown(romDoor)
+            return ""
+        return front.appId
+    }
+    // The front-app rule of the ROM door (RUY-1736; a manager's Play too, RUY-1416): a request of `appId` is shown (a
+    // play: started) only while that app is `romDoorApp`, not frozen, and no Hub, "Who's playing?", resolution or
+    // power question, screen saver, launch or close screen and no other modal is over it.
+    function romDoorFront(appId) {
+        return appId !== "" && appId === romDoorApp && !quickMenuApp.frozen && !systemPanel.open && !whosPlaying.pausing
+            && !IdleClock.covered && !modeConfirm.shown && !powerConfirm.shown && !launching && !closingScreen
+            && !modalShown(romDoor)
     }
     // A manager app's RomsManage.Play (RUY-1416): no card; the one Play decision (playGame) starts the game, and with
     // nothing chosen its Play with picker opens over the shell (the app goes behind Home; Back gives it the front again).

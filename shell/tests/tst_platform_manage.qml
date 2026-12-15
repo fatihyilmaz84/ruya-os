@@ -36,7 +36,7 @@ Item {
             tryVerify(() => Profiles.profiles.length === 3)
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
-            Platform.manageWaiting   // creates the singleton before anybody signs in
+            Platform.manageRequests   // creates the singleton before anybody signs in
             answeredSpy.clear()
         }
 
@@ -50,12 +50,20 @@ Item {
             return Platform.mockManageRequest(profile, app, "delete", { ids: ids }, !silent)
         }
 
+        // The oldest request of each door ({} for none), how many wait behind it, and the answers to the oldest
+        // manager request by its id (RUY-1770: the facade lists the requests and every answer names one).
+        function manageHead() { return Platform.manageRequests[0] ?? ({}) }
+        function accessHead() { return Platform.accessRequests[0] ?? ({}) }
+        function manageWaiting() { return Math.max(0, Platform.manageRequests.length - 1) }
+        function confirmHead() { Platform.confirmManage(manageHead().request ?? "") }
+        function cancelHead() { Platform.cancelManage(manageHead().request ?? "") }
+
         function waitCurrent(request) {
-            tryVerify(() => Platform.manageRequest.request === request)
+            tryVerify(() => manageHead().request === request)
         }
 
         function noCurrent() {
-            return Object.keys(Platform.manageRequest).length === 0
+            return Object.keys(manageHead()).length === 0
         }
 
         // The current request ("" for none) right after the facade handled the active profile's
@@ -63,7 +71,7 @@ Item {
         // after the facade's own handler, so it runs after it.
         function currentAtSwitch(step) {
             let seen = null
-            const look = () => { if (seen === null) seen = Platform.manageRequest.request || "" }
+            const look = () => { if (seen === null) seen = manageHead().request || "" }
             Profiles.activeProfileChanged.connect(look)
             step()
             Profiles.activeProfileChanged.disconnect(look)
@@ -87,14 +95,14 @@ Item {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e1, e2], false)
             waitCurrent(id)
-            const r = Platform.manageRequest
+            const r = manageHead()
             compare(r.app, app)
             compare(r.profile, "p1")
             compare(r.action, "delete")
             compare(JSON.stringify(r.ids), JSON.stringify([e1, e2]))
             compare(r.count, 2)
             verify(r.seq > 0)
-            compare(Platform.manageWaiting, 0)
+            compare(manageWaiting(), 0)
             compare(Platform.mockManageAnswers().length, 0, "nothing is answered before the player decides")
             compare(GameData.mockCalls().length, 0, "nothing is deleted before the player confirms")
         }
@@ -103,8 +111,8 @@ Item {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e1, e1, e2], false)
             waitCurrent(id)
-            compare(JSON.stringify(Platform.manageRequest.ids), JSON.stringify([e1, e2]))
-            compare(Platform.manageRequest.count, 2)
+            compare(JSON.stringify(manageHead().ids), JSON.stringify([e1, e2]))
+            compare(manageHead().count, 2)
         }
 
         function test_a_standard_profiles_request_is_answered_not_allowed() {
@@ -123,7 +131,7 @@ Item {
             deleteRequest("p2", [e1], false)
             const own = deleteRequest("p1", [e2], false)
             waitCurrent(own)
-            compare(Platform.manageWaiting, 0, "p2's request is not queued")
+            compare(manageWaiting(), 0, "p2's request is not queued")
             tryVerify(() => Platform.mockPendingReplies() === 0)
             compare(Platform.mockManageAnswers().length, 0, "nothing is answered")
         }
@@ -134,7 +142,7 @@ Item {
             const id = deleteRequest("p1", [e1], false)
             signIn("p1", "1234")
             waitCurrent(id)
-            compare(Platform.manageWaiting, 0)
+            compare(manageWaiting(), 0)
             compare(Platform.mockManageAnswers().length, 0, "nothing is answered")
         }
 
@@ -155,7 +163,7 @@ Item {
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
             Platform.mockCloseRequest(id, false)
-            Platform.cancelManage()
+            cancelHead()
             tryCompare(answeredSpy, "count", 1)
             compare(answeredSpy.signalArguments[0][0], id)
             compare(answeredSpy.signalArguments[0][1], "cancelled")
@@ -169,17 +177,77 @@ Item {
             const first = deleteRequest("p1", [e1], false)
             const second = deleteRequest("p1", [e2], false)
             waitCurrent(first)
-            tryCompare(Platform, "manageWaiting", 1)
-            const firstSeq = Platform.manageRequest.seq
-            Platform.cancelManage()
+            tryVerify(() => manageWaiting() === 1)
+            const firstSeq = manageHead().seq
+            cancelHead()
             waitCurrent(second)
-            compare(Platform.manageWaiting, 0)
-            verify(Platform.manageRequest.seq > firstSeq)
+            compare(manageWaiting(), 0)
+            verify(manageHead().seq > firstSeq)
             compare(answer(0).request, first)
             compare(answer(0).status, "cancelled")
-            Platform.cancelManage()
+            cancelHead()
             tryVerify(() => noCurrent())
             compare(answer(1).request, second)
+        }
+
+        // RUY-1770: Confirm and Cancel name their request. The second one is answered and the oldest stays listed,
+        // unanswered and not `answering`. A cancel is `answering` at once; a confirm only once the delete returned and
+        // its answer is sent (while the delete runs the card stays up, Confirm and Cancel doing nothing).
+        function test_an_answer_goes_to_the_request_it_names_data() {
+            return [{ tag: "cancel", confirm: false, status: "cancelled" }, { tag: "confirm", confirm: true, status: "ok" }]
+        }
+
+        function test_an_answer_goes_to_the_request_it_names(data) {
+            signIn("p1", "1234")
+            const first = deleteRequest("p1", [e1], false)
+            const second = deleteRequest("p1", [e2], false)
+            tryVerify(() => Platform.manageRequests.length === 2)
+            if (data.confirm) {
+                GameData.mockReplyDelay(100)
+                Platform.confirmManage(second)
+                compare(Platform.manageBusy, true)
+                compare(Platform.manageRequests[1].answering, false, "the delete runs: no answer yet")
+            } else {
+                Platform.cancelManage(second)
+                compare(Platform.manageRequests[1].request, second)
+                compare(Platform.manageRequests[1].answering, true, "its answer is on its way")
+            }
+            compare(manageHead().request, first)
+            compare(manageHead().answering, false, "the oldest is not answered")
+            waitAnswers(1)
+            compare(answer(0).request, second)
+            compare(answer(0).status, data.status)
+            tryVerify(() => Platform.manageRequests.length === 1)
+            compare(manageHead().request, first, "the oldest stays")
+            if (data.confirm) {
+                const deletes = GameData.mockCalls().filter(c => c.op === "delete")
+                compare(JSON.stringify(deletes.map(c => c.ids)), JSON.stringify([[e2]]), "only the named request's ids")
+            }
+        }
+
+        // RUY-1770: an id the facade does not list (never heard, or answered) sends nothing and deletes nothing.
+        function test_an_id_not_listed_sends_nothing() {
+            signIn("p1", "1234")
+            const id = deleteRequest("p1", [e1], false)
+            waitCurrent(id)
+            for (const other of ["ruy-not-a-request", ""]) {
+                Platform.confirmManage(other)
+                Platform.cancelManage(other)
+            }
+            compare(Platform.manageBusy, false)
+            compare(GameData.mockCalls().length, 0, "nothing deleted")
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.mockManageAnswers().length, 0, "nothing answered")
+            compare(manageHead().request, id)
+            compare(manageHead().answering, false)
+            Platform.cancelManage(id)
+            compare(manageHead().answering, true, "answering once its own answer is sent")
+            waitAnswers(1)
+            tryVerify(() => noCurrent())
+            Platform.cancelManage(id)
+            Platform.confirmManage(id)
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.mockManageAnswers().length, 1, "an answered id is not listed any more")
         }
 
         // RUY-1736: the card host shows the oldest request of either door, so both doors' requests
@@ -189,14 +257,14 @@ Item {
             const manage = deleteRequest("p1", [e1], false)
             waitCurrent(manage)
             const access = Platform.mockAccessRequest("p1", "org.example.Emu", "all", {})
-            tryVerify(() => Platform.accessRequest.request === access)
-            verify(Platform.accessRequest.seq > Platform.manageRequest.seq, "the ROM request came later")
-            const accessSeq = Platform.accessRequest.seq
-            Platform.cancelManage()
+            tryVerify(() => accessHead().request === access)
+            verify(accessHead().seq > manageHead().seq, "the ROM request came later")
+            const accessSeq = accessHead().seq
+            cancelHead()
             tryVerify(() => noCurrent())
             const later = deleteRequest("p1", [e2], false)
             waitCurrent(later)
-            verify(Platform.manageRequest.seq > accessSeq, "the next manage request is newer than the ROM one")
+            verify(manageHead().seq > accessSeq, "the next manage request is newer than the ROM one")
         }
 
         function test_a_request_read_back_is_queued() {
@@ -205,7 +273,7 @@ Item {
             verify(noCurrent())
             Platform.refreshRequests()
             waitCurrent(id)
-            compare(Platform.manageRequest.count, 1)
+            compare(manageHead().count, 1)
         }
 
         function test_signing_in_reads_the_open_requests_back() {
@@ -220,8 +288,8 @@ Item {
             waitCurrent(id)
             Platform.refreshRequests()
             tryVerify(() => Platform.mockPendingReplies() === 0)
-            compare(Platform.manageWaiting, 0)
-            compare(Platform.manageRequest.request, id)
+            compare(manageWaiting(), 0)
+            compare(manageHead().request, id)
         }
 
         // A list read before the answer and landing after it still names the request: it must not
@@ -231,7 +299,7 @@ Item {
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
             Platform.mockRefreshRequestsDelayed(150)
-            Platform.cancelManage()
+            cancelHead()
             tryVerify(() => noCurrent())
             tryVerify(() => Platform.mockPendingReplies() === 0)
             verify(noCurrent(), "the late list did not queue it again")
@@ -251,7 +319,7 @@ Item {
             const id = deleteRequest("p1", [e1], true)
             Platform.refreshRequests()
             waitCurrent(id)
-            compare(Platform.manageWaiting, 0, "the ROM request is not queued")
+            compare(manageWaiting(), 0, "the ROM request is not queued")
             compare(Platform.mockManageAnswers().length, 0, "and not answered")
         }
 
@@ -321,7 +389,7 @@ Item {
             const id = deleteRequest("p1", [e1, e3], false)
             waitCurrent(id)
             GameData.mockReplyDelay(100)
-            Platform.confirmManage()
+            confirmHead()
             compare(Platform.manageBusy, true)
             compare(GameData.mockCalls().length, 1, "the delete reached the service")
             compare(GameData.mockCalls()[0].op, "delete")
@@ -357,7 +425,7 @@ Item {
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
             GameData.mockFault(data.fault)
-            Platform.confirmManage()
+            confirmHead()
             waitAnswers(1)
             compare(answer(0).status, data.status)
             tryVerify(() => noCurrent())
@@ -374,7 +442,7 @@ Item {
             waitCurrent(id)
             compare(currentAtSwitch(() => signIn("p2")), "", "it left the queue at the switch, before the service's close")
             tryVerify(() => noCurrent())
-            compare(Platform.manageWaiting, 0)
+            compare(manageWaiting(), 0)
             tryVerify(() => Platform.mockPendingReplies() === 0)
             compare(Platform.mockManageAnswers().length, 0, "no not-allowed from the shell")
             compare(GameData.mockCalls().length, 0, "nothing was deleted")
@@ -385,14 +453,14 @@ Item {
             const first = deleteRequest("p1", [e1], false)
             const second = deleteRequest("p1", [e2], false)
             waitCurrent(first)
-            tryCompare(Platform, "manageWaiting", 1)
+            tryVerify(() => manageWaiting() === 1)
             const current = currentAtSwitch(() => {
                 Profiles.lock()
                 tryCompare(Profiles, "activeProfile", "")
             })
             compare(current, "", "the lock emptied the queue at once")
             tryVerify(() => noCurrent())
-            compare(Platform.manageWaiting, 0)
+            compare(manageWaiting(), 0)
             compare(Platform.mockManageAnswers().length, 0, "nothing is answered")
             compare(answeredSpy.count, 0)
         }
@@ -428,7 +496,7 @@ Item {
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
             GameData.mockReplyDelay(100)
-            Platform.confirmManage()
+            confirmHead()
             signIn("p2")
             tryVerify(() => noCurrent())
             tryVerify(() => !Platform.manageBusy)
@@ -451,9 +519,9 @@ Item {
             signIn("p1", "1234")
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
-            Platform.cancelManage()
-            Platform.cancelManage()
-            Platform.confirmManage()
+            cancelHead()
+            cancelHead()
+            confirmHead()
             tryCompare(answeredSpy, "count", 1)
             compare(Platform.mockManageAnswers().length, 1)
             compare(GameData.mockCalls().length, 0, "a confirm after the answer deletes nothing")
@@ -464,9 +532,9 @@ Item {
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
             GameData.mockReplyDelay(100)
-            Platform.confirmManage()
-            Platform.confirmManage()
-            Platform.cancelManage()
+            confirmHead()
+            confirmHead()
+            cancelHead()
             compare(GameData.mockCalls().length, 1)
             waitAnswers(1)
             compare(answer(0).status, "ok")
@@ -478,7 +546,7 @@ Item {
             const id = deleteRequest("p1", [e1], false)
             waitCurrent(id)
             GameData.mockReplyDelay(100)
-            Platform.confirmManage()
+            confirmHead()
             Platform.mockCloseRequest(id)
             tryVerify(() => noCurrent())
             tryVerify(() => !Platform.manageBusy)
@@ -491,11 +559,11 @@ Item {
             const first = deleteRequest("p1", [e1], false)
             const second = deleteRequest("p1", [e2], false)
             waitCurrent(first)
-            Platform.confirmManage()
+            confirmHead()
             waitCurrent(second)
             compare(answer(0).request, first)
             compare(Platform.manageBusy, false)
-            Platform.confirmManage()
+            confirmHead()
             tryVerify(() => noCurrent())
             compare(answer(1).request, second)
             compare(Object.keys(GameData.mockEntries()).length, tc.total - 2)

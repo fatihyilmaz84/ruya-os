@@ -9,18 +9,20 @@ import RuyaShell
 // `AnswerAccess(request, "once", [id])` at once (never stored: a pick has no key, and a hash picker offers no Always,
 // so the player is asked again each time); `several` lets the player choose up to 256 (MAX_PER_INSTANCE) and share
 // them together. Back and Guide answer `cancel` (stores nothing; both Back and a deny count toward the service's three
-// refusals of the app's instance, Platform1.xml). Each answer goes to Platform.answerAccess(), which sends it once; an
-// answer the service could not take (`failed`, the request stays open) shows the picker again with "Couldn't send your
-// answer. Try again." and the player's choice kept.
+// refusals of the app's instance, Platform1.xml). Each answer goes to Platform.answerAccess(requestId, ...), which sends
+// it once (the request is `answering` then: the host hides the picker); an answer the service could not take
+// (`failed`, the request stays open) shows the picker again with "Couldn't send your answer. Try again." and the
+// player's choice kept.
 //
-// A `pick` reads its own words when it becomes current, once per request: GameData.systemCounts() (the system's name)
+// A `pick` reads its own words when the host hands it over (`request`, the access request the host chose, the one
+// thing of Platform's queue the picker reads), once per request: GameData.systemCounts() (the system's name)
 // and every page of `listEntries({ system }, offset, 500)` (offset += 500 until a page comes back short), before
 // anything shows; each reply is taken only by its call number. A hash picker reads nothing: the access card's read
 // (every match, and the systems) is handed over. The order is the service's (title, then id); the search filters what the shell holds. A failed list is the
 // error message (Try again reads again); no entry is the empty message (Cancel only: the import is RUY-1740's).
 //
-// The host's side: requestId, seq, appId, pending, ready, allowed, appName, shown, present(), answered(),
-// answerFailed(), modalHints, as AccessCard's.
+// The host's side: request, requestId, seq, appId, pending, ready, allowed, appName, shown, present(), modalHints, as
+// AccessCard's.
 //
 // Modal: every key is taken, but Guide (`guideKey`), which answers `cancel` and goes on to the Shell (the Hub opens).
 FocusScope {
@@ -36,38 +38,35 @@ FocusScope {
     // The active profile keeps no choice (the host's rule, RomDoorHost.guestSeat).
     property bool guest: false
 
-    signal answered()
-    signal answerFailed()
-
     // ---- the host's side ----
-    readonly property var live: Platform.accessRequest
-    readonly property string requestId: live.request ?? ""
-    readonly property real seq: live.seq ?? 0
-    readonly property string appId: live.app ?? ""
+    property var request: ({})
+    readonly property string requestId: request.request ?? ""
+    readonly property real seq: request.seq ?? 0
+    readonly property string appId: request.app ?? ""
     function takes(r) {
         return r.scope === "pick" || (r.scope === "hash" && (r.request ?? "") !== "" && severalHash !== null
                                       && severalHash.request === r.request)
     }
-    readonly property bool pending: requestId !== "" && takes(live)
+    readonly property bool pending: requestId !== "" && takes(request)
     readonly property bool ready: requestId !== "" && readyId === requestId
-    readonly property bool allowed: requestId !== "" && live.profile === Profiles.activeProfile
+    readonly property bool allowed: requestId !== "" && request.profile === Profiles.activeProfile
 
     // ---- the words: the request and what was read for it, kept together when the reads are in ----
     property string readyId: ""
-    property var request: ({})
+    property var asked: ({})
     property var entries: []         // GameData's entries, in the service's order
     property var byId: ({})
     property string listStatus: ""   // "ok", or the failed list's status word ("Details: %1")
     property var systems: null       // GameData.systemCounts() rows, null when it failed
     property bool failedAnswer: false
 
-    readonly property bool hash: request.scope === "hash"
-    readonly property bool several: request.scope === "pick" && request.several === true
+    readonly property bool hash: asked.scope === "hash"
+    readonly property bool several: asked.scope === "pick" && asked.several === true
     // "list", "empty" or "error".
     readonly property string kind: listStatus !== "ok" ? "error" : entries.length === 0 ? "empty" : "list"
     readonly property bool message: kind !== "list"
     readonly property string systemName: {
-        const id = request.system ?? ""
+        const id = asked.system ?? ""
         const s = (systems ?? []).find(row => row.id === id)
         return s ? s.name : id
     }
@@ -123,10 +122,10 @@ FocusScope {
     property var readSystems: null
     property var readFilter: ({})
     property string readFor: ""
-    // Once per request (as AccessCard: it reads Platform's request itself, never a derived property, and a request
-    // becomes the picker's either when it is current or when the access card has read a hash's several matches).
+    // Once per request (as AccessCard: it reads `request` itself, never a derived property, and a request becomes the
+    // picker's either when the host hands it over or when the access card has read a hash's several matches).
     function read() {
-        const r = Platform.accessRequest
+        const r = picker.request
         const id = takes(r) ? (r.request ?? "") : ""
         if (readFor === id)
             return
@@ -155,14 +154,14 @@ FocusScope {
     // Try again (the error message): the same request read again; the message stays up until the reads are in.
     function retry() {
         Sfx.select()
-        readAll(Platform.accessRequest)
+        readAll(picker.request)
     }
     function settle() {
         if (listCall !== 0 || systemsCall !== 0)
             return
-        // Platform's request and the id that was read, never a derived property (they may lag while it changes).
+        // `request` and the id that was read, never a derived property (they may lag while it changes).
         const fresh = readyId !== readFor
-        request = Platform.accessRequest
+        asked = picker.request
         entries = readEntries
         const map = {}
         for (const e of readEntries)
@@ -181,7 +180,7 @@ FocusScope {
         if (shown)
             present()
     }
-    onRequestIdChanged: read()
+    onRequestChanged: read()
     onSeveralHashChanged: read()
     // Held, answered or ended: an open search keyboard goes with the sheet (the next showing starts on the rows).
     onShownChanged: if (!shown && searchEntry.shown) searchEntry.close()
@@ -221,14 +220,12 @@ FocusScope {
             if (request !== picker.requestId || result !== "failed" || !picker.pending)
                 return
             picker.failedAnswer = true
-            picker.answerFailed()
         }
     }
 
     // ---- answering ----
     function answer(choice, ids) {
-        Platform.answerAccess(choice, ids)
-        answered()
+        Platform.answerAccess(requestId, choice, ids)
     }
     function pick(id) {
         if (several) {

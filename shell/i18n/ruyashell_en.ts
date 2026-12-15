@@ -68,13 +68,7 @@
 <context>
     <name>AccessCard</name>
     <message>
-        <location filename="../qml/AccessCard.qml" line="+42"/>
-        <source>Select</source>
-        <translation>Select</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <location line="+148"/>
+        <location filename="../qml/AccessCard.qml" line="+175"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -199,7 +193,7 @@
 <context>
     <name>AccessPicker</name>
     <message>
-        <location filename="../qml/AccessPicker.qml" line="+314"/>
+        <location filename="../qml/AccessPicker.qml" line="+311"/>
         <location line="+377"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
@@ -3858,18 +3852,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+38"/>
-        <source>Select</source>
-        <translation>Select</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <location line="+195"/>
+        <location filename="../qml/ManageConfirm.qml" line="+222"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-122"/>
+        <location line="-121"/>
         <source>Delete “%1”?</source>
         <translation>Delete “%1”?</translation>
     </message>
@@ -3882,7 +3870,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+41"/>
+        <location line="+40"/>
         <source>Delete %n game(s)?</source>
         <translation>
             <numerusform>Delete %n game?</numerusform>
@@ -6418,9 +6406,22 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>RomDoorDialog</name>
+    <message>
+        <location filename="../qml/RomDoorDialog.qml" line="+22"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+</context>
+<context>
     <name>RomDoorHost</name>
     <message>
-        <location filename="../qml/RomDoorHost.qml" line="+125"/>
+        <location filename="../qml/RomDoorHost.qml" line="+145"/>
         <source>Saved for this time only</source>
         <translation>Saved for this time only</translation>
     </message>
@@ -7084,12 +7085,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-206"/>
         <location line="+208"/>
-        <location line="+890"/>
+        <location line="+897"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2364"/>
+        <location line="-2371"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
@@ -7163,7 +7164,7 @@ This can&apos;t be undone.</translation>
         <translation>Store options are unavailable right now.</translation>
     </message>
     <message>
-        <location line="+833"/>
+        <location line="+840"/>
         <location line="+16"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -7200,7 +7201,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2306"/>
+        <location line="-2313"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7227,7 +7228,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+853"/>
+        <location line="+860"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>

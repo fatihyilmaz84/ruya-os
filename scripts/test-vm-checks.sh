@@ -350,6 +350,40 @@ for step in eject meject; do
     expect_lacks "$step: an empty list is not 'ListVolumes failed'" "$out" "ListVolumes failed"
 done
 
+#@@ section storage-mounted
+# --- vm-storage-check.sh mounted (RUY-1762): the wait before a check that declares `# needs: stick` -------------------
+# The stick counts when Devices1 lists the volume labelled RUYASTICK, mounted, with its mount point one name inside
+# /run/media/ruya-shell. Each fixture below breaks one of those and must FAIL; the sleep shim does not wait and the
+# bound is two tries.
+echo "vm-storage-check.sh mounted: only a mounted stick inside the media folder passes"
+sm_vol() { # <label> <mounted true|false> <mount point>
+    printf '{"type":"aa{sv}","data":[[{"label":{"type":"s","data":"%s"},"mounted":{"type":"b","data":%s},"mount_point":{"type":"s","data":"%s"}}]]}' "$1" "$2" "$3"
+}
+sm_run() { # <ListVolumes reply> [busctl exit code]
+    STORAGE_MOUNTED_TRIES=2 FAKE_BUSCTL_OUT="$1" FAKE_BUSCTL_RC="${2:-0}" bash "$here/vm-storage-check.sh" mounted 2>&1; echo "rc=$?"
+}
+out="$(sm_run "$(sm_vol RUYASTICK true /run/media/ruya-shell/RUYASTICK)")"
+expect_contains "the stick mounted in the media folder: PASS" "$out" "PASS: ListVolumes lists RUYASTICK mounted at /run/media/ruya-shell/RUYASTICK"
+expect_contains "the stick mounted in the media folder: exit 0" "$out" "rc=0"
+expect_lacks "the stick mounted in the media folder: no FAIL" "$out" "FAIL"
+declare -A sm_bug=(
+    [not-listed]="$(sm_vol OTHER true /run/media/ruya-shell/OTHER)"
+    [not-mounted]="$(sm_vol RUYASTICK false "")"
+    [mount-outside-media]="$(sm_vol RUYASTICK true /mnt/RUYASTICK)"
+    [mount-is-the-media-folder]="$(sm_vol RUYASTICK true /run/media/ruya-shell)"
+    [mount-in-a-sibling-folder]="$(sm_vol RUYASTICK true /run/media/ruya-shell-other/RUYASTICK)"
+    [no-volumes]='{"type":"aa{sv}","data":[[]]}'
+)
+for bug in "${!sm_bug[@]}"; do
+    out="$(sm_run "${sm_bug[$bug]}")"
+    expect_contains "$bug: FAIL" "$out" "FAIL: ListVolumes never listed RUYASTICK mounted in /run/media/ruya-shell"
+    expect_contains "$bug: exit 1" "$out" "rc=1"
+    expect_lacks "$bug: no PASS" "$out" "PASS:"
+done
+out="$(sm_run 'Failed to call method: Access denied' 1)"
+expect_contains "a failed ListVolumes: FAIL" "$out" "FAIL: ListVolumes never listed RUYASTICK mounted"
+expect_contains "a failed ListVolumes: exit 1" "$out" "rc=1"
+
 #@@ section security
 # --- vm-security-check.sh: every step can fail (T-424) ----------------------------------------------
 echo "vm-security-check.sh: each step fails on a worse fixture"

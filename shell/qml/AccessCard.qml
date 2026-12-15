@@ -3,12 +3,13 @@ import QtQuick
 import RuyaShell
 
 // The ROM access card (ADR-048 A11.3, 04 §5.6 "The ROM door's shell surfaces", RUY-1738): what an app's ROM request
-// (Platform.accessRequest) of scope `hash`, `system` or `all` asks the player, over that app. RomDoorHost shows it, one
+// (one of Platform.accessRequests, the one RomDoorHost chose: `request`) of scope `hash`, `system` or `all` asks the
+// player, over that app. RomDoorHost shows it, one
 // request at a time, only while the app is in front, as ManageConfirm; `pick` and a `hash` that several entries
 // match are the picker's (AccessPicker, RUY-1766): the card leaves them (`pending` false); for a hash its read tells
 // (`several`), and the host hands that request to the picker.
 //
-// The card reads its own words when its request becomes current (each read once per request):
+// The card reads its own words when the host hands it a request (each read once per request):
 //   hash    GameData.listEntries({ system, sha1s }, 0, 16) (every match: one entry per distinct primary sha1, and a
 //           request names at most 16) and systemCounts() (the system's name for the match line); several matches go to
 //           the picker with what was read, so it reads nothing again: "Allow %1 to use your copy of %2?" with the one match, never a
@@ -24,53 +25,41 @@ import RuyaShell
 // allow (`always`); a guest (a temporary guest or a guest-role profile, Platform.mayChange's rule) has no Always allow:
 // the service would keep nothing. Back answers `cancel` (stores nothing). Both Back and Don't allow count toward the
 // service's three refusals of an app instance: after three, its further requests end cancelled at once
-// (Platform1.xml, RequestRomAccess and AnswerAccess). Each answer goes to Platform.answerAccess(), which sends it once.
-// An answer the service could not take (`failed`, the request stays open) brings the card back with "Couldn't send
-// your answer. Try again." under the buttons.
+// (Platform1.xml, RequestRomAccess and AnswerAccess). Each answer goes to Platform.answerAccess(requestId, ...), which
+// sends it once; the request is `answering` then and the host hides the card. An answer the service could not take
+// (`failed`, the request stays open and no longer `answering`) brings the card back with "Couldn't send your answer.
+// Try again." under the buttons.
 //
-// The host's side: requestId, seq, appId, pending, ready, allowed, appName, present(), answered() as ManageConfirm's,
-// answerFailed() (the host shows the card again), `several` and `guest` (the host's). `allowed`: the request is the active profile's (guests and
-// non-admins included).
+// The host's side: request, requestId, seq, appId, pending, ready, allowed, appName, present() as ManageConfirm's,
+// `several` and `guest` (the host's). `allowed`: the request is the active profile's (guests and non-admins included).
 //
 // Modal: every key is taken, but Guide (`guideKey`), which the Shell turns into the Hub; the card is held then.
-DialogCard {
+RomDoorDialog {
     id: card
 
-    property string appName: ""
-    property var guideKey: null      // function (key) -> bool
-
-    readonly property var modalHints: [{ action: "accept", text: qsTr("Select") }, { action: "back", text: qsTr("Cancel") }]
-
-    signal answered()
-    signal answerFailed()
-
-    // ---- the host's side ----
-    readonly property var live: Platform.accessRequest
-    readonly property string requestId: live.request ?? ""
-    readonly property real seq: live.seq ?? 0
-    readonly property string appId: live.app ?? ""
+    // ---- the host's side (request, requestId, seq, appId, appName, guideKey, modalHints: RomDoorDialog's) ----
     // The scopes the card asks (`pick` is the picker's).
     function takes(scope) {
         return scope === "hash" || scope === "system" || scope === "all"
     }
-    readonly property bool handles: takes(live.scope)
+    readonly property bool handles: takes(request.scope)
     // A hash that several entries match: the picker's (the host hands it over).
-    readonly property bool several: ready && request.scope === "hash" && matches !== null && matches.length > 1
+    readonly property bool several: ready && asked.scope === "hash" && matches !== null && matches.length > 1
     // A request the card has words for.
     readonly property bool pending: requestId !== "" && handles && !several
     readonly property bool ready: requestId !== "" && readyId === requestId
-    readonly property bool allowed: requestId !== "" && live.profile === Profiles.activeProfile
+    readonly property bool allowed: requestId !== "" && request.profile === Profiles.activeProfile
 
     // ---- the words: the request and what was read for it, kept together when the reads are in ----
     property string readyId: ""
-    property var request: ({})
+    property var asked: ({})
     property var matches: null       // hash: GameData's entries (every match), null when the list failed
     property string listStatus: ""   // hash: the list's status word ("Details: %1" when it failed)
     property var systems: null       // GameData.systemCounts() rows, null when it failed
     // The answer of this request did not reach the service: the retry line shows.
     property bool failedAnswer: false
 
-    readonly property string scope: request.scope ?? ""
+    readonly property string scope: asked.scope ?? ""
     readonly property var match: scope === "hash" && matches !== null && matches.length === 1 ? matches[0] : null
     // "match", "none", "error", "system" or "all".
     readonly property string kind: scope !== "hash" ? scope : matches === null ? "error" : match !== null ? "match" : "none"
@@ -81,14 +70,14 @@ DialogCard {
         return (systems ?? []).find(s => s.id === id)
     }
     readonly property string systemName: {
-        const s = systemOf(request.system ?? "")
-        return s ? s.name : (request.system ?? "")
+        const s = systemOf(asked.system ?? "")
+        return s ? s.name : (asked.system ?? "")
     }
     // The systems that hold games, largest first (then by name).
     readonly property var systemRows: (systems ?? []).filter(s => s.entries > 0)
                                                      .sort((a, b) => b.entries - a.entries || a.name.localeCompare(b.name))
     readonly property int totalGames: systemRows.reduce((sum, s) => sum + s.entries, 0)
-    readonly property int systemGames: (systemOf(request.system ?? "") ?? { entries: 0 }).entries
+    readonly property int systemGames: (systemOf(asked.system ?? "") ?? { entries: 0 }).entries
 
     // ---- reading ----
     // A hash request names 1 to 16 sha1s (Platform1.xml, RequestRomAccess) and an entry matches by its one primary
@@ -99,13 +88,11 @@ DialogCard {
     property var readMatches: null
     property var readSystems: null
     property string readStatus: ""
-    // Once per request (`readFor`: the card can be built while Platform's change is still being delivered, and then
-    // hears it too).
+    // Once per request (`readFor`: the same request comes again as a new map whenever Platform's list changes).
     property string readFor: ""
-    // It reads Platform's request itself, never a derived property: those may not be evaluated yet while
-    // `requestId` changes.
+    // It reads `request` itself, never a derived property: those may not be evaluated yet while it changes.
     function read() {
-        const r = Platform.accessRequest
+        const r = card.request
         const id = r.request ?? ""
         if (readFor === id)
             return
@@ -129,13 +116,13 @@ DialogCard {
     function settle() {
         if (listCall !== 0 || systemsCall !== 0)
             return
-        request = live
+        asked = request
         matches = readMatches
         listStatus = readStatus
         systems = readSystems
-        readyId = requestId
+        readyId = readFor
     }
-    onRequestIdChanged: read()
+    onRequestChanged: read()
     Component.onCompleted: read()
     Connections {
         target: GameData
@@ -161,7 +148,6 @@ DialogCard {
             if (request !== card.requestId || result !== "failed" || !card.pending)     // the picker's own answer
                 return
             card.failedAnswer = true
-            card.answerFailed()
         }
     }
 
@@ -170,8 +156,7 @@ DialogCard {
         // Back and Don't allow both count toward the service's three refusals of this app instance (Platform1.xml):
         // `cancel` stores nothing, `deny` stores a no.
         const ids = (choice === "once" || choice === "always") && match !== null ? [match.id] : []
-        Platform.answerAccess(choice, ids)
-        answered()
+        Platform.answerAccess(requestId, choice, ids)
     }
     function back() {
         Sfx.back()

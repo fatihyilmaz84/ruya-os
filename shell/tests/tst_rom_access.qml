@@ -120,7 +120,7 @@ Item {
 
         // The request is current and the card's reads are in: from here it shows unless it is held.
         function settled(id) {
-            tryVerify(() => Platform.accessRequest.request === id)
+            tryVerify(() => accessHead().request === id)
             tryVerify(() => GameData.mockPendingReplies() === 0)
             tryVerify(() => card() !== null && card().readyId === id)
         }
@@ -132,7 +132,11 @@ Item {
         }
 
         function answers() { return Platform.mockAccessAnswers() }
-        function noCurrent() { return Object.keys(Platform.accessRequest).length === 0 }
+        // The oldest request of each door ({} for none) and how many ROM requests wait behind it (RUY-1770).
+        function accessHead() { return Platform.accessRequests[0] ?? ({}) }
+        function manageHead() { return Platform.manageRequests[0] ?? ({}) }
+        function accessWaiting() { return Math.max(0, Platform.accessRequests.length - 1) }
+        function noCurrent() { return Object.keys(accessHead()).length === 0 }
         function text(name) { return find(name).text }
         function shownButtons() {
             return ["deny", "once", "always", "cancel"].filter(k => find("accessCard_" + k) !== null)
@@ -177,7 +181,7 @@ Item {
             verify(!Session.mockCalls().some(c => c.startsWith("freeze")), "the card does not freeze the app")
             verify(Session.running.find(r => r.instance === run.instance).frozen !== true)
             compare(answers().length, 0, "nothing is answered before the player decides")
-            compare(Platform.accessRequest.request, id)
+            compare(accessHead().request, id)
             // One list of the request's hashes (every match: at most one per sha1, and 16 sha1s at most; several go to
             // the picker with this read) and one read of the systems.
             const lists = GameData.mockCalls().filter(c => c.op === "list")
@@ -268,7 +272,7 @@ Item {
             tryVerify(() => door().shown && door().current === find("accessPicker"), 2000, "the picker shows it")
             verify(!card().shown, "no card for several matches")
             compare(answers().length, 0, "nothing answered")
-            compare(Platform.accessRequest.request, id)
+            compare(accessHead().request, id)
         }
 
         function test_a_system_with_games() {
@@ -369,10 +373,10 @@ Item {
             const run = openApp(retro)
             ask("system", { system: "psx" }, "p2")
             const mine = ask("all", {})
-            tryVerify(() => Platform.accessRequest.request === mine, 2000, "the active profile's request is current")
+            tryVerify(() => accessHead().request === mine, 2000, "the active profile's request is current")
             waitCard()
             compare(text("accessCardTitle"), "Allow Retro Station to see and open all your games?")
-            compare(Platform.accessWaiting, 0, "the other profile's request is not queued")
+            compare(accessWaiting(), 0, "the other profile's request is not queued")
             verify(run.app)
         }
 
@@ -500,7 +504,7 @@ Item {
             waitCard()
             verify(find("accessCardRetry").visible, "the retry line")
             compare(text("accessCardRetry"), "Couldn't send your answer. Try again.")
-            compare(Platform.accessRequest.request, id, "the same request")
+            compare(accessHead().request, id, "the same request")
             Platform.mockAccessFault("")
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
@@ -570,7 +574,7 @@ Item {
             verify(find("homePlay").activeFocus)
             openApp(retro)
             waitCard()
-            compare(Platform.accessRequest.request, id)
+            compare(accessHead().request, id)
         }
 
         function test_held_while_another_app_is_in_front() {
@@ -583,7 +587,7 @@ Item {
             verify(game.app.activeFocus)
             tc.shell.focusApp(retroRun.app)
             waitCard()
-            compare(Platform.accessRequest.request, id)
+            compare(accessHead().request, id)
         }
 
         // Guide passes through: the Hub opens, the card is held and comes back with Only this time focused.
@@ -601,7 +605,7 @@ Item {
             keyClick(Qt.Key_Escape)
             tryVerify(() => !find("systemPanel").open)
             waitCard("once")
-            compare(Platform.accessRequest.request, id)
+            compare(accessHead().request, id)
             compare(answers().length, 0)
         }
 
@@ -611,7 +615,7 @@ Item {
             openApp(retro)
             GameData.mockReplyDelay(200)
             const id = askHash([questSha1])
-            tryVerify(() => Platform.accessRequest.request === id)
+            tryVerify(() => accessHead().request === id)
             tryVerify(() => GameData.mockCalls().some(c => c.op === "list"))
             verify(GameData.mockPendingReplies() > 0, "the reads are on their way")
             verify(!door().shown, "no card yet")
@@ -644,14 +648,14 @@ Item {
             let access = ""
             if (data.manageFirst) {
                 manage = Platform.mockManageRequest("p1", retro, "delete", { ids: [e4] })
-                tryVerify(() => Platform.manageRequest.request === manage)
+                tryVerify(() => manageHead().request === manage)
                 access = ask("all", {})
             } else {
                 access = ask("all", {})
-                tryVerify(() => Platform.accessRequest.request === access)
+                tryVerify(() => accessHead().request === access)
                 manage = Platform.mockManageRequest("p1", retro, "delete", { ids: [e4] })
             }
-            tryVerify(() => Platform.manageRequest.request === manage && Platform.accessRequest.request === access)
+            tryVerify(() => manageHead().request === manage && accessHead().request === access)
             tryVerify(() => GameData.mockPendingReplies() === 0)
             const first = data.manageFirst ? find("manageConfirm") : card()
             const second = data.manageFirst ? card() : find("manageConfirm")
@@ -670,6 +674,66 @@ Item {
             tryVerify(() => run.app.activeFocus, 2000)
             compare(Platform.mockManageAnswers().length, 1)
             compare(answers().length, 1)
+        }
+
+        // ---- the app in front first (RUY-1770) ----
+
+        // An older request of an app behind does not hold the request of the app in front: the front app's card shows,
+        // the older one stays listed, unanswered, and its card shows when its app comes to the front. Each answer goes
+        // to the request its card showed.
+        function test_an_older_request_of_an_app_behind_does_not_hold_the_front_apps() {
+            start()
+            const racer = "org.example.Racer"
+            const racerRun = openApp(racer)
+            const retroRun = openApp(retro)
+            const older = Platform.mockAccessRequest("p1", racer, "all", {})
+            settled(older)
+            verify(!door().shown, "the Racer is behind: held")
+            const newer = ask("system", { system: "psx" })
+            tryVerify(() => Platform.accessRequests.length === 2)
+            waitCard()
+            compare(card().requestId, newer, "the front app's request")
+            compare(text("accessCardTitle"), "Allow Retro Station to see and open your PlayStation games?")
+            compare(accessHead().request, older, "the older request keeps its place")
+            compare(answers().length, 0, "and is not answered")
+            tc.shell.focusApp(racerRun.app)
+            tryVerify(() => door().shown && card().requestId === older, 2000, "the Racer's card once it is in front")
+            waitCard()
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => answers().length === 1)
+            compare(answers()[0].request, older)
+            compare(answers()[0].choice, "cancel")
+            tryVerify(() => !door().shown)
+            tryVerify(() => racerRun.app.activeFocus, 2000)
+            tc.shell.focusApp(retroRun.app)
+            tryVerify(() => door().shown && card().requestId === newer, 2000, "the Retro Station card is back")
+            waitCard()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => answers().length === 2)
+            compare(answers()[1].request, newer)
+            compare(answers()[1].choice, "once")
+        }
+
+        // Across the doors: an older delete request of an app behind does not hide the front app's access card.
+        function test_an_older_manage_request_of_an_app_behind_does_not_hold_the_front_apps_access() {
+            start()
+            const racer = "org.example.Racer"
+            const racerRun = openApp(racer)
+            openApp(retro)
+            const manage = Platform.mockManageRequest("p1", racer, "delete", { ids: [e4] })
+            tryVerify(() => manageHead().request === manage)
+            const access = ask("all", {})
+            settled(access)
+            waitCard()
+            compare(door().current, card(), "the front app's access card")
+            verify(!find("manageConfirm").shown, "the delete card is held")
+            compare(Platform.mockManageAnswers().length, 0, "the delete request is not answered")
+            tc.shell.focusApp(racerRun.app)
+            tryVerify(() => door().shown && door().current === find("manageConfirm"), 2000, "the Racer's delete card")
+            tryVerify(() => find("manageConfirmCancel").activeFocus, 2000)
+            verify(!card().shown)
+            compare(answers().length, 0, "the access request is still open")
+            compare(Platform.mockManageAnswers().length, 0)
         }
 
         // ---- screenshots: EN and TR at 720p and 1080p (the canvas boards a-hash, a-hash-none, a-sys, a-all,

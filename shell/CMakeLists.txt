@@ -243,6 +243,7 @@ qt_add_qml_module(ruyashell
         qml/PowerPage.qml
         qml/PowerConfirm.qml
         qml/UninstallConfirm.qml
+        qml/RomDoorDialog.qml
         qml/ManageConfirm.qml
         qml/AccessCard.qml
         qml/AccessPicker.qml

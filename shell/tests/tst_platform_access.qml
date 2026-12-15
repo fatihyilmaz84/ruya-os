@@ -37,7 +37,7 @@ Item {
             tryVerify(() => Profiles.profiles.length === 3)
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
-            Platform.accessWaiting   // creates the singleton before anybody signs in
+            Platform.accessRequests   // creates the singleton before anybody signs in
             tryVerify(() => Platform.mockPendingReplies() === 0)
             answeredSpy.clear()
             limitSpy.clear()
@@ -58,12 +58,20 @@ Item {
             return access(profile, "pick", { system: "snes", several: false }, silent)
         }
 
+        // The oldest request of each door ({} for none), how many wait behind it, and an answer to the oldest ROM
+        // request by its id (RUY-1770: the facade lists the requests and every answer names one).
+        function accessHead() { return Platform.accessRequests[0] ?? ({}) }
+        function manageHead() { return Platform.manageRequests[0] ?? ({}) }
+        function accessWaiting() { return Math.max(0, Platform.accessRequests.length - 1) }
+        function manageWaiting() { return Math.max(0, Platform.manageRequests.length - 1) }
+        function answerHead(choice, ids) { Platform.answerAccess(accessHead().request ?? "", choice, ids ?? []) }
+
         function waitCurrent(request) {
-            tryVerify(() => Platform.accessRequest.request === request)
+            tryVerify(() => accessHead().request === request)
         }
 
         function noCurrent() {
-            return Object.keys(Platform.accessRequest).length === 0
+            return Object.keys(accessHead()).length === 0
         }
 
         // The current request ("" for none) right after the facade handled the active profile's
@@ -71,7 +79,7 @@ Item {
         // after the facade's own handler, so it runs after it.
         function currentAtSwitch(step) {
             let seen = null
-            const look = () => { if (seen === null) seen = Platform.accessRequest.request || "" }
+            const look = () => { if (seen === null) seen = accessHead().request || "" }
             Profiles.activeProfileChanged.connect(look)
             step()
             Profiles.activeProfileChanged.disconnect(look)
@@ -105,7 +113,7 @@ Item {
             signIn("p1", "1234")
             const id = access("p1", data.scope, data.args, false)
             waitCurrent(id)
-            const r = Platform.accessRequest
+            const r = accessHead()
             compare(r.app, app)
             compare(r.profile, "p1")
             compare(r.scope, data.scope)
@@ -116,7 +124,7 @@ Item {
             for (const key of Object.keys(data.args))   // a map's keys come sorted, not as written
                 compare(JSON.stringify(r.args[key]), JSON.stringify(data.args[key]), key)
             verify(r.seq > 0)
-            compare(Platform.accessWaiting, 0)
+            compare(accessWaiting(), 0)
             compare(Platform.mockAccessAnswers().length, 0, "nothing is answered before the player decides")
         }
 
@@ -125,7 +133,7 @@ Item {
             signIn("p3", "")
             const id = pick("p3", false)
             waitCurrent(id)
-            compare(Platform.accessRequest.profile, "p3")
+            compare(accessHead().profile, "p3")
         }
 
         // A security filter is not the card's job: the request of another profile never shows, and
@@ -136,7 +144,7 @@ Item {
             const id = pick("p2", false)
             const own = pick("p1", false)
             waitCurrent(own)
-            compare(Platform.accessWaiting, 0, "p2's request is not queued")
+            compare(accessWaiting(), 0, "p2's request is not queued")
             compare(changedSpy.count, 1, "it was never the current request")
             tryVerify(() => Platform.mockPendingReplies() === 0)
             compare(Platform.mockAccessAnswers().length, 0, "nothing is answered")
@@ -149,7 +157,7 @@ Item {
             const id = pick("p1", false)
             signIn("p1", "1234")
             waitCurrent(id)
-            compare(Platform.accessWaiting, 0)
+            compare(accessWaiting(), 0)
             compare(Platform.mockAccessAnswers().length, 0, "nothing is answered")
         }
 
@@ -164,8 +172,8 @@ Item {
             const current = currentAtSwitch(() => signIn("p2"))
             compare(current, "", "p1's request left the queue at the switch, before the service's close")
             waitCurrent(second)
-            compare(Platform.accessRequest.profile, "p2")
-            compare(Platform.accessWaiting, 0)
+            compare(accessHead().profile, "p2")
+            compare(accessWaiting(), 0)
             tryVerify(() => Platform.mockPendingReplies() === 0)
             compare(Platform.mockAccessAnswers().length, 0, "neither request is answered")
         }
@@ -175,14 +183,14 @@ Item {
             const first = pick("p1", false)
             const second = access("p1", "all", {}, false)
             waitCurrent(first)
-            tryCompare(Platform, "accessWaiting", 1)
+            tryVerify(() => accessWaiting() === 1)
             const current = currentAtSwitch(() => {
                 Profiles.lock()
                 tryCompare(Profiles, "activeProfile", "")
             })
             compare(current, "", "the lock emptied the queue at once")
             tryVerify(() => noCurrent())
-            compare(Platform.accessWaiting, 0)
+            compare(accessWaiting(), 0)
             compare(Platform.mockAccessAnswers().length, 0, "nothing is answered")
             compare(answeredSpy.count, 0)
         }
@@ -217,7 +225,7 @@ Item {
             signIn("p1", "1234")
             const id = pick("p1", false)
             waitCurrent(id)
-            Platform.answerAccess("once", [e1])
+            answerHead("once", [e1])
             signIn("p2")
             waitAnswers(1)
             compare(answer(0).choice, "once")
@@ -232,7 +240,7 @@ Item {
             tryVerify(() => noCurrent())
             compare(Platform.mockAccessAnswers().length, 0, "the app is not answered: the service ended it")
             compare(answeredSpy.count, 0)
-            Platform.answerAccess("cancel")
+            answerHead("cancel")
             compare(Platform.mockAccessAnswers().length, 0, "nothing to answer")
         }
 
@@ -243,7 +251,7 @@ Item {
             const id = pick("p1", false)
             waitCurrent(id)
             Platform.mockCloseRequest(id, false)
-            Platform.answerAccess("once", [e1])
+            answerHead("once", [e1])
             tryCompare(answeredSpy, "count", 1)
             compare(answeredSpy.signalArguments[0][0], id)
             compare(answeredSpy.signalArguments[0][1], "once")
@@ -257,17 +265,61 @@ Item {
             const first = pick("p1", false)
             const second = access("p1", "system", { system: "psx" }, false)
             waitCurrent(first)
-            tryCompare(Platform, "accessWaiting", 1)
-            const firstSeq = Platform.accessRequest.seq
-            Platform.answerAccess("cancel")
+            tryVerify(() => accessWaiting() === 1)
+            const firstSeq = accessHead().seq
+            answerHead("cancel")
             waitCurrent(second)
-            compare(Platform.accessWaiting, 0)
-            verify(Platform.accessRequest.seq > firstSeq)
+            compare(accessWaiting(), 0)
+            verify(accessHead().seq > firstSeq)
             compare(answer(0).request, first)
-            Platform.answerAccess("deny")
+            answerHead("deny")
             tryVerify(() => noCurrent())
             compare(answer(1).request, second)
             compare(answer(1).choice, "deny")
+        }
+
+        // RUY-1770: every answer names its request. The second one is answered and the oldest stays listed,
+        // unanswered; an id the facade does not list sends nothing.
+        function test_an_answer_goes_to_the_request_it_names() {
+            signIn("p1", "1234")
+            const first = pick("p1", false)
+            const second = access("p1", "system", { system: "psx" }, false)
+            tryVerify(() => Platform.accessRequests.length === 2)
+            Platform.answerAccess(second, "deny", [])
+            waitAnswers(1)
+            compare(answer(0).request, second)
+            compare(answer(0).choice, "deny")
+            tryVerify(() => Platform.accessRequests.length === 1)
+            compare(accessHead().request, first, "the oldest stays")
+            compare(accessHead().answering, false, "and is not answered")
+            Platform.answerAccess("ruy-not-a-request", "cancel", [])
+            Platform.answerAccess("", "cancel", [])
+            Platform.answerAccess(second, "cancel", [])
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.mockAccessAnswers().length, 1, "an id not listed sends nothing")
+            compare(accessHead().request, first)
+        }
+
+        // RUY-1770: `answering` is the request's own: true once its answer is sent, false again after a "failed"
+        // reply (the request stays open), and never set on another request.
+        function test_answering_follows_the_answer_of_its_request() {
+            signIn("p1", "1234")
+            const first = pick("p1", false)
+            const second = access("p1", "all", {}, false)
+            tryVerify(() => Platform.accessRequests.length === 2)
+            compare(Platform.accessRequests[1].answering, false, "nothing answered yet")
+            Platform.mockAccessFault("failed")
+            changedSpy.clear()
+            Platform.answerAccess(second, "once", [])
+            compare(changedSpy.count, 1, "the list changes when the answer is sent")
+            compare(Platform.accessRequests[1].request, second)
+            compare(Platform.accessRequests[1].answering, true, "its answer is on its way")
+            compare(Platform.accessRequests[0].answering, false, "the other request is not")
+            waitAnswers(1)
+            compare(answeredSpy.signalArguments[0][2], "failed")
+            tryVerify(() => Platform.accessRequests.length === 2 && Platform.accessRequests[1].answering === false,
+                      2000, "listed again as not answered")
+            compare(changedSpy.count, 2, "and the list said so")
         }
 
         function test_a_request_read_back_when_the_shell_starts_is_queued() {
@@ -303,8 +355,8 @@ Item {
             waitCurrent(id)
             Platform.refreshRequests()
             tryVerify(() => Platform.mockPendingReplies() === 0)
-            compare(Platform.accessWaiting, 0)
-            compare(Platform.accessRequest.request, id)
+            compare(accessWaiting(), 0)
+            compare(accessHead().request, id)
         }
 
         // A list read before the answer and landing after it still names the request: it must not
@@ -314,7 +366,7 @@ Item {
             const id = pick("p1", false)
             waitCurrent(id)
             Platform.mockRefreshRequestsDelayed(150)
-            Platform.answerAccess("cancel")
+            answerHead("cancel")
             tryVerify(() => noCurrent())
             tryVerify(() => Platform.mockPendingReplies() === 0)
             verify(noCurrent(), "the late list did not queue it again")
@@ -335,9 +387,9 @@ Item {
             const rom = pick("p1", true)
             Platform.refreshRequests()
             waitCurrent(rom)
-            tryVerify(() => Platform.manageRequest.request === manage)
-            compare(Platform.accessWaiting, 0)
-            compare(Platform.manageWaiting, 0)
+            tryVerify(() => manageHead().request === manage)
+            compare(accessWaiting(), 0)
+            compare(manageWaiting(), 0)
             compare(Platform.mockAccessAnswers().length, 0)
             compare(Platform.mockManageAnswers().length, 0)
         }
@@ -370,7 +422,7 @@ Item {
             signIn("p1", "1234")
             const id = access("p1", "system", { system: "psx" }, false)
             waitCurrent(id)
-            Platform.answerAccess(data.choice, [])
+            answerHead(data.choice, [])
             waitAnswers(1)
             compare(answer(0).request, id)
             compare(answer(0).choice, data.choice)
@@ -385,14 +437,14 @@ Item {
             const id = pick("p1", false)
             waitCurrent(id)
             ignoreWarning(new RegExp("AnswerAccess of an unknown choice"))
-            Platform.answerAccess("allow-everything", [])
+            answerHead("allow-everything", [])
             compare(Platform.mockAccessAnswers().length, 0)
-            compare(Platform.accessRequest.request, id, "the request is still the player's")
+            compare(accessHead().request, id, "the request is still the player's")
         }
 
         function test_nothing_is_answered_without_a_request() {
             signIn("p1", "1234")
-            Platform.answerAccess("cancel")
+            answerHead("cancel")
             compare(Platform.mockAccessAnswers().length, 0)
         }
 
@@ -400,9 +452,9 @@ Item {
             signIn("p1", "1234")
             const id = access("p1", "hash", { system: "snes", sha1s: [s1, s2] }, false)
             waitCurrent(id)
-            Platform.answerAccess("once", [e1, e2, e1])
-            Platform.answerAccess("deny", [])
-            Platform.answerAccess("cancel")
+            answerHead("once", [e1, e2, e1])
+            answerHead("deny", [])
+            answerHead("cancel")
             tryCompare(answeredSpy, "count", 1)
             compare(Platform.mockAccessAnswers().length, 1, "a second answer of the same request does nothing")
             compare(JSON.stringify(answer(0).ids), JSON.stringify([e1, e2]))
@@ -417,13 +469,13 @@ Item {
             const id = pick("p1", false)
             waitCurrent(id)
             Platform.mockAccessFault("failed")
-            Platform.answerAccess("once", [e1])
+            answerHead("once", [e1])
             waitAnswers(1)
             compare(answeredSpy.signalArguments[0][2], "failed")
-            compare(Platform.accessRequest.request, id, "the request stays")
+            compare(accessHead().request, id, "the request stays")
             compare(limitSpy.count, 0)
             Platform.mockAccessFault("")
-            Platform.answerAccess("once", [e1])
+            answerHead("once", [e1])
             waitAnswers(2)
             compare(answeredSpy.signalArguments[1][2], "ok")
             compare(answer(1).ids[0], e1)
@@ -440,10 +492,10 @@ Item {
             Platform.mockAccessFault("failed")
             // The current request when the reply is handled: the service's close comes after it.
             let atReply = null
-            const look = () => { atReply = Platform.accessRequest.request || "" }
+            const look = () => { atReply = accessHead().request || "" }
             Platform.accessAnswered.connect(look)
             Profiles.switchTo("p2", "")
-            Platform.answerAccess("once", [e1])
+            answerHead("once", [e1])
             tryCompare(Profiles, "activeProfile", "p2")
             waitAnswers(1)
             Platform.accessAnswered.disconnect(look)
@@ -452,7 +504,7 @@ Item {
             compare(answer(0).choice, "once")
             compare(answeredSpy.signalArguments[0][2], "failed")
             verify(noCurrent(), "p1's request is not p2's to answer")
-            Platform.answerAccess("always", [])
+            answerHead("always", [])
             tryVerify(() => Platform.mockPendingReplies() === 0)
             compare(Platform.mockAccessAnswers().length, 1, "no cancel of the shell's own, nothing left to answer")
         }
@@ -482,7 +534,7 @@ Item {
             const id = access("p1", "system", { system: "psx" }, false)
             waitCurrent(id)
             Platform.mockAccessFault("limit-reached")
-            Platform.answerAccess("always", [])
+            answerHead("always", [])
             waitAnswers(1)
             tryCompare(limitSpy, "count", 1)
             compare(limitSpy.signalArguments[0][0], id)
@@ -490,7 +542,7 @@ Item {
             compare(answeredSpy.signalArguments[0][1], "always")
             compare(answeredSpy.signalArguments[0][2], "limit-reached")
             tryVerify(() => noCurrent())
-            Platform.answerAccess("always", [])
+            answerHead("always", [])
             Platform.refreshRequests()
             tryVerify(() => Platform.mockPendingReplies() === 0)
             compare(limitSpy.count, 1, "not again for the same request")
@@ -504,7 +556,7 @@ Item {
             const id = pick("p1", false)
             waitCurrent(id)
             Platform.mockAccessFault("limit-reached")
-            Platform.answerAccess("once", [e1])
+            answerHead("once", [e1])
             waitAnswers(1)
             compare(answeredSpy.signalArguments[0][1], "once")
             compare(answeredSpy.signalArguments[0][2], "limit-reached")
