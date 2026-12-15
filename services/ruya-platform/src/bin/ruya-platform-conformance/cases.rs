@@ -1908,9 +1908,20 @@ pub const CASES: &[Case] = &[
     },
     Case {
         name: "the-manager-fixes-a-match",
-        covers: &[CANDIDATES, FIX_MATCH, ENTRIES_CHANGED],
+        covers: &[CANDIDATES, FIX_MATCH, ENTRIES_CHANGED, LIST_ROMS],
         run: |ctx| {
             let mut m = ctx.registered_manager()?;
+            // An app that listed `nes` sees the entry unidentified until the match is fixed
+            // (RUY-1767: ListRoms' `identified`).
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            ctx.granted(&mut app, "system", r#"{"system":"nes"}"#, "once", &[])?;
+            let before = ctx.roms(&mut app, "identified 0 nes", LIST_ROMS, Status::Ok)?;
+            if !before.split('|').any(|word| word == format!("{ONE}:false")) {
+                return Err(format!(
+                    "ListRoms nes identified: {before}, expected {ONE}:false"
+                ));
+            }
             // The mock's one candidate of an entry is its own primary SHA-1.
             let sha1 = primary_sha1(ONE)?;
             let ask = format!("candidates 0 {ONE} -");
@@ -1923,6 +1934,12 @@ pub const CASES: &[Case] = &[
             let fix = format!(r#"fix 0 {ONE} {{"match":"{sha1}"}}"#);
             ctx.roms(&mut m, &fix, FIX_MATCH, Status::Ok)?;
             ctx.signal(&mut m, 0, &format!("EntriesChanged - - {ONE}"))?;
+            let after = ctx.roms(&mut app, "identified 0 nes", LIST_ROMS, Status::Ok)?;
+            if !after.split('|').any(|word| word == format!("{ONE}:true")) {
+                return Err(format!(
+                    "ListRoms nes identified: {after}, expected {ONE}:true"
+                ));
+            }
             // The same fix again changes nothing, so nothing is announced (the fence below).
             ctx.roms(&mut m, &fix, FIX_MATCH, Status::Ok)?;
             let empty = format!(r#"fix 0 {ONE} {{"match":""}}"#);

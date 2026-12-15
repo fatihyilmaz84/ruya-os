@@ -164,6 +164,9 @@
                                 playlist. The import counted them; never derived from the names
            available  b         the entry can be opened now; always true for the internal
                                 collection (a drive's entries are later, RUY-1420)
+           identified b         it matched a row of its system's identification table
+                                (IDENTIFICATION above); false: the title is the file's stem and
+                                region is absent
          Statuses: "ok", "invalid-argument", "failed". -->
     <method name="ListEntries">
       <arg name="filter" type="a{sv}" direction="in"/>
@@ -260,8 +263,9 @@
            members     a(sta{ss}) every member file: (its file name, its size, its hashes)
            discs       u          how many discs the entry holds, as the Entry record's `discs`
            available   b          every member can be opened now (always true in v1)
+           identified  b          it matched a row of its system's identification table, as the
+                                  Entry record's `identified`
            location    s          where it is: "internal" or a location id ("internal" in v1)
-           identified  b          it matched a row of its system's identification table
            match       s          that row's id, its sha1 (40 lowercase hex); "" when unidentified
            added       t          when it was imported, seconds since the epoch (the mover's)
            missing     as         the names of the members that cannot be found (empty when

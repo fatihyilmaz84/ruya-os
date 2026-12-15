@@ -747,6 +747,9 @@ pub fn entry_record(e: &Entry) -> Dict {
             Value::from(u32::try_from(e.discs()).unwrap_or(u32::MAX)),
         ),
         ("available", Value::from(e.available())),
+        // Whether the entry matched a row of its system's table (RUY-1767): when not, its title is
+        // the file's stem and `region` is absent.
+        ("identified", Value::from(e.identified())),
     ];
     if let Some(region) = &e.region {
         entries.push(("region", Value::from(region.clone())));
@@ -761,7 +764,6 @@ pub fn manage_record(e: &Entry) -> Dict {
     let mut record = entry_record(e);
     record.extend(dict([
         ("location", Value::from(e.location())),
-        ("identified", Value::from(e.identified())),
         ("match", Value::from(e.match_id().to_owned())),
         ("added", Value::from(e.added)),
         ("missing", Value::from(Vec::<String>::new())),

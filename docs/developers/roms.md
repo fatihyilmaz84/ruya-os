@@ -49,6 +49,7 @@ The door tells your app nothing about the player's collection that the player di
   | `members` | a(sta{ss}) | every member file, in `OpenRom`'s order: (name, size in bytes, its hashes as above) |
   | `discs` | u | how many discs the entry is: an m3u set's discs, 1 for anything else (see [Sets](#sets-multi-disc-and-multi-track-games)) |
   | `available` | b | the entry can be opened now; always true for the console's own collection (a drive's entries are later) |
+  | `identified` | b | the entry matched a row of its system's identification table; `false`: the title is the file's stem and `region` is absent (experimental, like the rest of `Roms`) |
 
 - `org.ruyaos.Platform1.Roms.OpenRom` `(id s) -> (status s, members a(sh))` gives one read-only fd per member, each with its file name, in the record's `members` order. A multi-disc or multi-track set is one entry and always comes whole, in one reply: at most **128 members** (a 99-track disc and its cue fit). The console keeps no fd after its reply. **Your fds stay valid until you close them**, also when the player takes the permission back while you play; the next `OpenRom` of that entry is then `not-allowed`. One `OpenRom` per instance at a time (`busy`), and the console holds at most 512 fds in flight for every app together (`rate-limited`: try again shortly).
 - `org.ruyaos.Platform1.Roms.OpenRomArt` `(id s) -> (status s, art h)` (box art) is declared and **planned**: today the call fails with the D-Bus error `UnknownMethod`.

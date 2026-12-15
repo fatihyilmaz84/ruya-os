@@ -133,6 +133,50 @@ fn entry_records_have_the_documented_keys() {
     }
 }
 
+/// RUY-1767: the Entry record says whether the entry matched a row of its system's table. A
+/// matched one is `identified` and carries the row's region; an unmatched one is not, and its title
+/// is the file's stem with no region. ManageList's record holds the same value.
+#[test]
+fn the_entry_record_says_whether_it_was_identified() {
+    let sha = |c: char| c.to_string().repeat(40);
+    let text = format!(
+        r#"{{"version": 1, "entries": [
+            {{"id": "{ENTRY_A}", "system": "psx", "title": "Disc (Europe)", "region": "Europe",
+              "primary": 0, "discs": 1, "added": 1764460800, "match": "{}",
+              "members": [{{"name": "Disc.bin", "size": 4096, "sha1": "{}"}}]}},
+            {{"id": "{ENTRY_B}", "system": "psx", "title": "Plain", "primary": 0, "discs": 1,
+              "added": 1764460801, "members": [{{"name": "Plain.bin", "size": 1, "sha1": "{}"}}]}}]}}"#,
+        sha('a'),
+        sha('a'),
+        sha('b')
+    );
+    let systems = Systems::parse(SYSTEMS).unwrap();
+    let (index, left_out) = Index::parse(&text, &systems).unwrap();
+    assert!(left_out.is_empty(), "{left_out:?}");
+    let collection = Collection::new(systems, Ok(index));
+    let records: Vec<Dict> = collection
+        .entries(&Filter::default(), 0, 10)
+        .unwrap()
+        .into_iter()
+        .map(entry_record)
+        .collect();
+    let identified = |r: &Dict| bool::try_from(&*r["identified"]).unwrap();
+    let title = |r: &Dict| <&str>::try_from(&*r["title"]).unwrap().to_owned();
+    let (matched, plain) = (&records[0], &records[1]);
+    assert_eq!(title(matched), "Disc (Europe)");
+    assert!(identified(matched));
+    assert!(matched.contains_key("region"));
+    assert_eq!(title(plain), "Plain");
+    assert!(!identified(plain));
+    assert!(!plain.contains_key("region"));
+    let state = tempfile::tempdir().unwrap();
+    let (_, manage) = iface_with(collection, state.path()).manage_list_reply(&dict(&[]), 0, 10);
+    assert_eq!(
+        manage.iter().map(identified).collect::<Vec<_>>(),
+        [true, false]
+    );
+}
+
 fn dict(entries: &[(&str, Value<'static>)]) -> HashMap<String, OwnedValue> {
     entries
         .iter()

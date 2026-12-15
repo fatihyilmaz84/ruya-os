@@ -304,6 +304,15 @@ static QString checkGameDataEntry()
         problem += QStringLiteral(" a missing region is not empty");
     if (!entry.value(QStringLiteral("identified")).toBool() || !entry.value(QStringLiteral("missing")).toStringList().isEmpty())
         problem += QStringLiteral(" an unserved identified or missing is flagged");
+    // The record's `identified` is read as it is, true or false (RUY-1767).
+    QVariantMap matched = wire;
+    matched.insert(QStringLiteral("identified"), true);
+    QVariantMap unmatched = wire;
+    unmatched.insert(QStringLiteral("identified"), false);
+    if (!gameDataEntry(matched).value(QStringLiteral("identified")).toBool())
+        problem += QStringLiteral(" an identified record reads as unidentified");
+    if (gameDataEntry(unmatched).value(QStringLiteral("identified")).toBool())
+        problem += QStringLiteral(" an unidentified record reads as identified");
     if (gameDataEntry({}).value(QStringLiteral("available")).toBool() || gameDataEntry({}).value(QStringLiteral("discs")).toInt() != 1)
         problem += QStringLiteral(" an empty record is available or has no disc");
     return problem.trimmed();
