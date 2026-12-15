@@ -323,7 +323,7 @@ Item {
         // RUY-1741: the mock keeps the store's caps (services/ruya-platform/src/store.rs: 256 `rom.<sha1>` keys, 512 keys
         // of an app per profile): a new key beyond them is refused, a key already set may change, another app counts
         // for nothing.
-        function romKey(i) { return "rom." + (i + 1).toString(16).padStart(40, "0") }
+        function romKey(i) { return "rom." + Number(i + 1).toString(16).padStart(40, "0") }
         function setMany(profileId, appId, keys) {
             const before = setSpy.count
             for (const key of keys)
