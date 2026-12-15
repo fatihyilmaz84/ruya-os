@@ -118,7 +118,7 @@ Item {
         function settled(id) {
             tryVerify(() => Platform.manageRequest.request === id)
             tryVerify(() => GameData.mockPendingReplies() === 0)
-            tryVerify(() => door().listedId === id)
+            tryVerify(() => card() !== null && card().readyId === id)
         }
 
         function waitCard() {
@@ -481,7 +481,7 @@ Item {
             waitCard()
             compare(text("manageConfirmTitle"), "Delete “Mock Saga”?")
             tryVerify(() => GameData.mockPendingReplies() === 0)
-            compare(door().listedId, second)
+            compare(card().readyId, second)
             compare(text("manageConfirmTitle"), "Delete “Mock Saga”?", "the late list of the ended request changed nothing")
         }
 

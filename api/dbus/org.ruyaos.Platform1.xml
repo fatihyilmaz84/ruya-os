@@ -401,7 +401,7 @@
          opaque ids: "internal", or 32 lowercase hex digits.
 
          Requests (StartImport, Delete; Play when built) return (status, request) at once; the
-         shell shows its own card or sheet over the frozen app, executes the action itself
+         shell shows its own card or sheet over the app (not frozen: ADR-048 A12.4 as amended), executes the action itself
          through GameData1 and answers. The outcome is ManageResponse, sent to the calling
          instance's connections alone (unicast), always after the call replied its id. One
          request per instance across Roms and RomsManage ("busy"); a request ends with the

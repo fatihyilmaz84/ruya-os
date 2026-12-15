@@ -66,6 +66,133 @@
     </message>
 </context>
 <context>
+    <name>AccessCard</name>
+    <message>
+        <location filename="../qml/AccessCard.qml" line="+41"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+143"/>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+    <message>
+        <location line="-3"/>
+        <source>Don&apos;t allow</source>
+        <translation>İzin verme</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only this time</source>
+        <translation>Yalnızca bu sefer</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Always allow</source>
+        <translation>Her zaman izin ver</translation>
+    </message>
+    <message>
+        <location line="+27"/>
+        <source>Allow %1 to use your copy of %2?</source>
+        <translation>%1, %2 kopyanızı kullanabilsin mi?</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>You don&apos;t have this game</source>
+        <translation>Bu oyun sizde yok</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Your game library can&apos;t be read.</source>
+        <translation>Oyun kitaplığınız okunamıyor.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Allow %1 to see and open your %2 games?</source>
+        <translation>%1 %2 oyunlarınızı görüp açabilsin mi?</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Allow %1 to see and open all your games?</source>
+        <translation>%1 tüm oyunlarınızı görüp açabilsin mi?</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>No games yet</source>
+        <translation>Henüz oyun yok</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n game(s) · %1</source>
+        <translation>
+            <numerusform>%n oyun · %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n game(s)</source>
+        <translation>
+            <numerusform>%n oyun</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+0"/>
+        <source>%n system(s)</source>
+        <translation>
+            <numerusform>%n sistem</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 gets a read-only copy of that one game. It never sees your other games or where they are kept.</source>
+        <translation>%1 yalnızca o oyunun salt okunur bir kopyasını alır. Diğer oyunlarınızı ya da nerede saklandıklarını hiç görmez.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 needs your own copy of this %2 game. Import it from a USB drive.</source>
+        <translation>%1 için bu %2 oyununun kendi kopyanız gerekir. Bir USB sürücüden içe aktarın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Details: %1</source>
+        <translation>Ayrıntılar: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 can list your %2 games with their details and open one when you start it, also the ones you add later. It never sees where they are kept.</source>
+        <translation>%1, %2 oyunlarınızı bilgileriyle listeleyebilir ve başlattığınızda birini açabilir; sonradan eklediklerinizi de. Nerede saklandıklarını hiç görmez.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 can list all your games with their details and open one when you start it, also the ones you add later. It never sees where they are kept.</source>
+        <translation>%1, tüm oyunlarınızı bilgileriyle listeleyebilir ve başlattığınızda birini açabilir; sonradan eklediklerinizi de. Nerede saklandıklarını hiç görmez.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Guests can&apos;t keep this choice: it lasts until %1 closes.</source>
+        <translation>Misafirler bu seçimi saklayamaz: %1 kapanana kadar geçerlidir.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>“Only this time” lasts until %1 closes. You can change this in Settings, Privacy, %1.</source>
+        <translation>“Yalnızca bu sefer”, %1 kapanana kadar geçerlidir. Bunu Ayarlar, Gizlilik, %1 bölümünden değiştirebilirsiniz.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+9"/>
+        <source>and %n more</source>
+        <translation>
+            <numerusform>ve %n tane daha</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+215"/>
+        <source>Couldn&apos;t send your answer. Try again.</source>
+        <translation>Yanıtınız gönderilemedi. Yeniden deneyin.</translation>
+    </message>
+</context>
+<context>
     <name>ActivityGamePage</name>
     <message>
         <location filename="../qml/ActivityGamePage.qml" line="+67"/>
@@ -3568,13 +3695,13 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+30"/>
+        <location filename="../qml/ManageConfirm.qml" line="+38"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+147"/>
+        <location line="+195"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -6108,6 +6235,19 @@ Bu geri alınamaz.</translation>
         <location line="+8"/>
         <source>%1 now acts as %2</source>
         <translation>%1 artık %2 gibi davranır</translation>
+    </message>
+</context>
+<context>
+    <name>RomDoorHost</name>
+    <message>
+        <location filename="../qml/RomDoorHost.qml" line="+112"/>
+        <source>Saved for this time only</source>
+        <translation>Bu seferlik kaydedildi</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 can&apos;t keep more choices. Remove one in Settings, Privacy.</source>
+        <translation>%1 daha fazla seçim saklayamaz. Ayarlar, Gizlilik&apos;ten birini kaldırın.</translation>
     </message>
 </context>
 <context>

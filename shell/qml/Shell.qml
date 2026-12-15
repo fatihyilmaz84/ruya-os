@@ -2912,8 +2912,8 @@ FocusScope {
         onRollbackFinished: (appId, status) => root.rollbackFinished(appId, status)
     }
 
-    // The ROM door's cards (RUY-1736, ADR-048 A12.4): a manager app's delete request is asked over that app, only
-    // while it is the app in front. The host is read in one place each: the input route, the hint bar, focusCurrent()
+    // The ROM door's cards (RUY-1736, RUY-1738, ADR-048 A11.3, A12.4): a manager app's delete request and an app's ROM
+    // access request are asked over that app, only while it is the app in front. The host is read in one place each: the input route, the hint bar, focusCurrent()
     // and modalShown().
     RomDoorHost {
         id: romDoor

@@ -497,6 +497,21 @@ Item {
             compare(Platform.mockAccessAnswers().length, 1)
         }
 
+        // RUY-1738: "limit-reached" to a "once" is the instance's cap of ROMs (the app hears "failed"),
+        // not an "always" kept only this time: the request ends, and the player is told nothing.
+        function test_limit_reached_of_a_once_is_not_signalled() {
+            signIn("p1", "1234")
+            const id = pick("p1", false)
+            waitCurrent(id)
+            Platform.mockAccessFault("limit-reached")
+            Platform.answerAccess("once", [e1])
+            waitAnswers(1)
+            compare(answeredSpy.signalArguments[0][1], "once")
+            compare(answeredSpy.signalArguments[0][2], "limit-reached")
+            tryVerify(() => noCurrent())
+            compare(limitSpy.count, 0, "no limitReached for a once")
+        }
+
         // The ids and the choice leave as the service reads them (D-Bus is not run off Linux: the
         // arguments are checked as the types QtDBus marshals).
         function test_the_answer_goes_out_as_the_service_reads_it() {
