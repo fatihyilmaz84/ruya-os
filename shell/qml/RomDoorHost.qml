@@ -3,15 +3,15 @@ import QtQuick
 import RuyaShell
 
 // The ROM door's cards over the app that asked (ADR-048 A11.3, A12.4; 04 §5.6 "The ROM door's shell surfaces";
-// RUY-1736, RUY-1738). One host in the Shell's modal layer for every request an app makes of the player: it takes the
+// RUY-1736, RUY-1738, RUY-1766). One host in the Shell's modal layer for every request an app makes of the player: it takes the
 // oldest request of the doors it has a card for (one `seq` counter numbers both of Platform's queues), shows one card
 // at a time and builds each card when the first request of its door comes. The cards: the manager door's delete
-// (ManageConfirm) and the ROM access card (AccessCard: hash, system, all); the picker joins here (RUY-1766).
+// (ManageConfirm), the ROM access card (AccessCard: hash, system, all) and the ROM access picker (AccessPicker: pick,
+// and a hash that several entries match, which the access card reads and hands over here).
 //
 // The host keeps the queue, the front-app rule and the one-card rule; each card reads its own words and says when it
-// is `ready` (before that nothing shows: nothing flashes), whether it has words for its request at all (`pending`:
-// a `pick` or a hash that several entries match is the picker's, and stays queued until the service ends it) and
-// whether the active profile may answer it (`allowed`: a manage request needs the admin who asked, Platform.mayManage;
+// is `ready` (before that nothing shows: nothing flashes), whether it takes its request at all (`pending`: a `pick`
+// is the picker's, a hash the access card's until its read finds several matches, then the picker's) and whether the active profile may answer it (`allowed`: a manage request needs the admin who asked, Platform.mayManage;
 // an access request only needs to be the active profile's, guests and non-admins included). A request is shown only
 // while `canShowFor(app)` (the Shell's rule: that app's own window is in front, not frozen, with no Hub, other modal,
 // launch or screen saver over it); otherwise it is held, still current, until the app is in front again or the service
@@ -42,21 +42,34 @@ Item {
     // Each card is built for the first request of its door, then kept (one card, reused by every request).
     property bool manageBuilt: false
     property bool accessBuilt: false
+    property bool pickerBuilt: false
     function build() {
         if (Platform.manageRequest.request !== undefined)
             manageBuilt = true
         if (Platform.accessRequest.request !== undefined)
             accessBuilt = true
+        if (Platform.accessRequest.scope === "pick" || severalHash !== null)
+            pickerBuilt = true
     }
     Component.onCompleted: build()
 
     readonly property ManageConfirm manageCard: manageLoader.item as ManageConfirm
     readonly property AccessCard accessCard: accessLoader.item as AccessCard
+    readonly property AccessPicker accessPicker: pickerLoader.item as AccessPicker
+    // The hash request that the access card found several matches for, with what it read: the picker's, which reads
+    // nothing again ({ request, matches, systems }, or null).
+    readonly property var severalHash: accessCard && accessCard.several
+                                       ? { request: accessCard.requestId, matches: accessCard.matches, systems: accessCard.systems }
+                                       : null
+    onSeveralHashChanged: build()
+    // The active profile keeps no choice of the ROM door (a temporary guest or a guest-role profile, Platform.mayChange's
+    // rule): no Always allow on the card, no Import in the picker's empty message.
+    readonly property bool guestSeat: Object.keys(Profiles.active).length === 0 || Profiles.active.role === "guest"
 
     // The card of the request to show: the oldest of the cards that have one, or null.
     readonly property var current: {
         let oldest = null
-        for (const card of [manageCard, accessCard]) {
+        for (const card of [manageCard, accessCard, accessPicker]) {
             if (card && card.pending && (!oldest || card.seq < oldest.seq))
                 oldest = card
         }
@@ -117,6 +130,7 @@ Item {
 
     // Counted by Shell.modalShown while a card is on screen (its fade-out too).
     visible: (manageCard ? manageCard.opacity > 0 : false) || (accessCard ? accessCard.opacity > 0 : false)
+             || (accessPicker ? accessPicker.opacity > 0 : false)
 
     Loader {
         id: manageLoader
@@ -140,9 +154,29 @@ Item {
             objectName: "accessCard"
             u: host.u
             guideKey: host.guideKey
+            guest: host.guestSeat
             onAnswered: host.answeredId = accessItem.requestId
             onAnswerFailed: {
                 if (host.answeredId === accessItem.requestId)
+                    host.answeredId = ""
+            }
+        }
+    }
+
+    Loader {
+        id: pickerLoader
+        anchors.fill: parent
+        active: host.pickerBuilt
+        sourceComponent: AccessPicker {
+            id: pickerItem
+            objectName: "accessPicker"
+            u: host.u
+            guideKey: host.guideKey
+            guest: host.guestSeat
+            severalHash: host.severalHash
+            onAnswered: host.answeredId = pickerItem.requestId
+            onAnswerFailed: {
+                if (host.answeredId === pickerItem.requestId)
                     host.answeredId = ""
             }
         }

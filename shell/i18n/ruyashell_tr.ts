@@ -68,13 +68,13 @@
 <context>
     <name>AccessCard</name>
     <message>
-        <location filename="../qml/AccessCard.qml" line="+41"/>
+        <location filename="../qml/AccessCard.qml" line="+42"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+143"/>
+        <location line="+148"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -190,6 +190,144 @@
         <location line="+215"/>
         <source>Couldn&apos;t send your answer. Try again.</source>
         <translation>Yanıtınız gönderilemedi. Yeniden deneyin.</translation>
+    </message>
+</context>
+<context>
+    <name>AccessPicker</name>
+    <message>
+        <location filename="../qml/AccessPicker.qml" line="+312"/>
+        <location line="+377"/>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+    <message>
+        <location line="-375"/>
+        <location line="+2"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Remove</source>
+        <translation>Kaldır</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Choose</source>
+        <translation>Seç</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <location line="+306"/>
+        <source>Share %n game(s)</source>
+        <translation>
+            <numerusform>%n oyunu paylaş</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="-299"/>
+        <source>%1: which copy of %2?</source>
+        <translation>%1: %2 oyununun hangi kopyası?</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1 wants some %2 games</source>
+        <translation>%1 birkaç %2 oyunu istiyor</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 wants a %2 game</source>
+        <translation>%1 bir %2 oyunu istiyor</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>You have more than one version it accepts. It gets the one you pick.</source>
+        <translation>Kabul ettiği birden fazla sürümünüz var. Seçtiğinizi alır.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Choose the ones to share. It gets read-only copies of those games.</source>
+        <translation>Paylaşılacakları seçin. Yalnızca bu oyunların salt okunur kopyalarını alır.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Pick one. %1 gets a read-only copy of its files, nothing else.</source>
+        <translation>Birini seçin. %1 yalnızca dosyalarının salt okunur kopyalarını alır.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Not identified</source>
+        <translation>Tanınmadı</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%n disc(s)</source>
+        <translation>
+            <numerusform>%n disk</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Your game library can&apos;t be read.</source>
+        <translation>Oyun kitaplığınız okunamıyor.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>You have no %1 games yet.</source>
+        <translation>Henüz %1 oyununuz yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>You have no %1 games yet. Import them from a USB drive.</source>
+        <translation>Henüz %1 oyununuz yok. Bir USB sürücüden içe aktarın.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Details: %1</source>
+        <translation>Ayrıntılar: %1</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Guests can&apos;t import games. Switch to your profile to add some.</source>
+        <translation>Misafirler oyun içe aktaramaz. Oyun eklemek için kendi profilinize geçin.</translation>
+    </message>
+    <message>
+        <location line="+108"/>
+        <location line="+2"/>
+        <source>Search %1 games</source>
+        <translation>%1 oyunlarında ara</translation>
+    </message>
+    <message>
+        <location line="-1"/>
+        <source>Title</source>
+        <translation>Başlık</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>No match</source>
+        <translation>Eşleşme yok</translation>
+    </message>
+    <message>
+        <location line="+54"/>
+        <source>Chosen</source>
+        <translation>Seçildi</translation>
+    </message>
+    <message>
+        <location line="+62"/>
+        <source>Couldn&apos;t send your answer. Try again.</source>
+        <translation>Yanıtınız gönderilemedi. Yeniden deneyin.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+16"/>
+        <source>%n chosen</source>
+        <translation>
+            <numerusform>%n seçildi</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+67"/>
+        <source>Try again</source>
+        <translation>Yeniden dene</translation>
     </message>
 </context>
 <context>
@@ -6240,7 +6378,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>RomDoorHost</name>
     <message>
-        <location filename="../qml/RomDoorHost.qml" line="+112"/>
+        <location filename="../qml/RomDoorHost.qml" line="+125"/>
         <source>Saved for this time only</source>
         <translation>Bu seferlik kaydedildi</translation>
     </message>
@@ -8716,7 +8854,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ZoneChooser</name>
     <message>
-        <location filename="../qml/ZoneChooser.qml" line="+108"/>
+        <location filename="../qml/ZoneChooser.qml" line="+100"/>
         <source>Africa</source>
         <translation>Afrika</translation>
     </message>
