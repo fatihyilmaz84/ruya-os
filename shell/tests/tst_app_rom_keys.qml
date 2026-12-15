@@ -163,6 +163,24 @@ Item {
             verify(!find("romReadOnlyNote").visible)
         }
 
+        // "This app asks for no special permissions." is for a page with no rows at all: no Store key and no ROM key.
+        function test_the_no_permissions_line_shows_only_without_any_row() {
+            signIn("p1", "1234")
+            Store.mockInstallOutside("org.example.Bare", "Bare App", [])
+            Store.refreshInstalled()
+            tryVerify(() => Store.installed.some(a => a.id === "org.example.Bare"))
+            openPage("org.example.Bare")
+            tryVerify(() => find("permNone").visible, 2000, "no rows at all: the line")
+            verify(!find("romGroup").visible)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("page_appPermissions") === null, 2000, "the old page is gone")
+            seedOk("p1", "org.example.Bare", "roms.all", true)
+            openPage("org.example.Bare")
+            tryVerify(() => find("romGroup").visible, 2000, "a ROM key is a row")
+            tryVerify(() => row("roms.all") !== null && row("roms.all").visible, 2000)
+            verify(!find("permNone").visible, "a page with the group says nothing about no permissions")
+        }
+
         // mayChange fails closed without the families: the page asks for them itself.
         function test_the_page_lists_the_families_mayChange_needs() {
             signIn("p1", "1234")

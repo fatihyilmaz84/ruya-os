@@ -54,7 +54,8 @@ Item {
     // Bumped when the rows must take their value from `held` again (a row flips itself before the answer).
     property int resync: 0
 
-    // The profile's choices may be changed by the signed-in profile (the families listed, mayChange).
+    // The profile's choices may be changed by the signed-in profile (the families listed, mayChange). The role test only gives
+    // the binding its dependency on Profiles.active (mayChange reads it where QML cannot see).
     readonly property bool editable: Platform.capabilities.length > 0 && (Profiles.active.role ?? "") !== ""
                                      && Platform.mayChange(profile)
     // Listed but not changeable: a guest sees what is there.

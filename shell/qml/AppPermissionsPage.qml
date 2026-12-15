@@ -12,7 +12,7 @@ import RuyaShell
 // change is written at once and the page reads the permissions again; a row whose state differs from the one
 // the page opened with says when it applies (the app's next start: a running app keeps what it started with). Then Reset to
 // the app's defaults (an admin, while something is withdrawn) and the one line about the console's own
-// services. Permissions are per console, not per profile. Back (or Left) closes the page.
+// services. Permissions are per console, not per profile. Back closes the page; Left also closes it on the Store's rows, not on the ROM choices (Left/Right change those).
 //
 // Below them, only when the app holds ROM keys for the signed-in profile (RUY-1741): the group "Your games (ROM
 // Manager)", a ChoiceRow per key (RomKeyChoices: its state, reads and words). They are per profile and three-state,
@@ -210,7 +210,7 @@ Page {
             kind: "info"
             enabled: false
             u: page.u
-            visible: page.ok && page.keys.length === 0
+            visible: page.ok && page.keys.length === 0 && roms.keys.length === 0
             label: qsTr("This app asks for no special permissions.")
         }
 
