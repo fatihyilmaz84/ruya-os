@@ -68,13 +68,7 @@
 <context>
     <name>AccessCard</name>
     <message>
-        <location filename="../qml/AccessCard.qml" line="+42"/>
-        <source>Select</source>
-        <translation>Seç</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <location line="+148"/>
+        <location filename="../qml/AccessCard.qml" line="+175"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -195,7 +189,7 @@
 <context>
     <name>AccessPicker</name>
     <message>
-        <location filename="../qml/AccessPicker.qml" line="+312"/>
+        <location filename="../qml/AccessPicker.qml" line="+311"/>
         <location line="+377"/>
         <source>Cancel</source>
         <translation>İptal</translation>
@@ -567,7 +561,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+301"/>
+        <location filename="../qml/AppDetailPage.qml" line="+299"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
@@ -3833,18 +3827,12 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+38"/>
-        <source>Select</source>
-        <translation>Seç</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <location line="+195"/>
+        <location filename="../qml/ManageConfirm.qml" line="+222"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-122"/>
+        <location line="-121"/>
         <source>Delete “%1”?</source>
         <translation>“%1” silinsin mi?</translation>
     </message>
@@ -3856,7 +3844,7 @@ Bu geri alınamaz.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+41"/>
+        <location line="+40"/>
         <source>Delete %n game(s)?</source>
         <translation>
             <numerusform>%n oyun silinsin mi?</numerusform>
@@ -5493,7 +5481,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+113"/>
+        <location filename="../qml/PlayWithState.qml" line="+120"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
@@ -6376,9 +6364,22 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>RomDoorDialog</name>
+    <message>
+        <location filename="../qml/RomDoorDialog.qml" line="+22"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+</context>
+<context>
     <name>RomDoorHost</name>
     <message>
-        <location filename="../qml/RomDoorHost.qml" line="+125"/>
+        <location filename="../qml/RomDoorHost.qml" line="+145"/>
         <source>Saved for this time only</source>
         <translation>Bu seferlik kaydedildi</translation>
     </message>
@@ -6875,7 +6876,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+807"/>
+        <location filename="../qml/Shell.qml" line="+808"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -6901,7 +6902,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+383"/>
+        <location line="+406"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -6950,12 +6951,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-206"/>
         <location line="+208"/>
-        <location line="+865"/>
+        <location line="+897"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2316"/>
+        <location line="-2371"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
@@ -6965,7 +6966,7 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlat.</translation>
     </message>
     <message>
-        <location line="+223"/>
+        <location line="+246"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
@@ -7029,7 +7030,7 @@ Bu geri alınamaz.</translation>
         <translation>Mağaza seçenekleri şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+808"/>
+        <location line="+840"/>
         <location line="+16"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -7066,7 +7067,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2258"/>
+        <location line="-2313"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7081,7 +7082,7 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+274"/>
+        <location line="+297"/>
         <location line="+108"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
@@ -7093,7 +7094,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+828"/>
+        <location line="+860"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>

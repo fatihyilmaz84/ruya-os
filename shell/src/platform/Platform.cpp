@@ -173,19 +173,22 @@ void Platform::clearPermission(const QString &profileId, const QString &appId, c
     m_backend->clearPermission(profileId, appId, capability);
 }
 
-QVariantMap Platform::manageRequest() const
+QVariantList Platform::manageRequests() const
 {
-    if (m_manage.queue.isEmpty())
-        return {};
-    const ManageEntry &entry = m_manage.queue.first();
-    return {{QStringLiteral("request"), entry.info.request},
-            {QStringLiteral("profile"), entry.info.profile},
-            {QStringLiteral("app"), entry.info.app},
-            {QStringLiteral("action"), entry.info.action},
-            {QStringLiteral("args"), entry.info.args},
-            {QStringLiteral("ids"), entry.ids},
-            {QStringLiteral("count"), int(entry.ids.size())},
-            {QStringLiteral("seq"), entry.seq}};
+    QVariantList list;
+    list.reserve(m_manage.queue.size());
+    for (const ManageEntry &entry : m_manage.queue) {
+        list.append(QVariantMap{{QStringLiteral("request"), entry.info.request},
+                                {QStringLiteral("profile"), entry.info.profile},
+                                {QStringLiteral("app"), entry.info.app},
+                                {QStringLiteral("action"), entry.info.action},
+                                {QStringLiteral("args"), entry.info.args},
+                                {QStringLiteral("ids"), entry.ids},
+                                {QStringLiteral("count"), int(entry.ids.size())},
+                                {QStringLiteral("seq"), entry.seq},
+                                {QStringLiteral("answering"), m_manage.answered.contains(entry.info.request)}});
+    }
+    return list;
 }
 
 bool Platform::mayManage(const QString &profileId) const
@@ -352,10 +355,12 @@ void Platform::answerManage(const QString &request, const QString &status)
     if (m_manage.handled(request))
         return;
     m_manage.rememberHandled(request);
-    // It stays in the queue until the service replies, so the card shows it until then.
     m_backend->answerManage(request, status, QString());
-    // The status is kept for manageReplied.
+    // The status is kept for manageReplied. A queued request stays listed until the service replies,
+    // `answering` now (the card hides).
     m_manage.answered.insert(request, status);
+    if (m_manage.indexOf(request) >= 0)
+        emit manageRequestChanged();
 }
 
 void Platform::manageReplied(const QString &request, const QString &result)
@@ -369,11 +374,12 @@ void Platform::manageReplied(const QString &request, const QString &result)
     emit manageAnswered(request, status, result);
 }
 
-void Platform::confirmManage()
+void Platform::confirmManage(const QString &request)
 {
-    if (m_manage.queue.isEmpty() || !m_busyRequest.isEmpty())
+    const int index = m_manage.indexOf(request);
+    if (index < 0 || !m_busyRequest.isEmpty())
         return;
-    const ManageEntry entry = m_manage.queue.first();
+    const ManageEntry entry = m_manage.queue.at(index);
     if (m_manage.handled(entry.info.request))
         return; // its answer is on its way
     auto *data = gameData();
@@ -405,28 +411,31 @@ void Platform::deleteReplied(quint64 call, const QString &status)
     answerManage(request, same ? status : QStringLiteral("failed"));
 }
 
-void Platform::cancelManage()
+void Platform::cancelManage(const QString &request)
 {
-    if (m_manage.queue.isEmpty() || !m_busyRequest.isEmpty())
+    if (m_manage.indexOf(request) < 0 || !m_busyRequest.isEmpty())
         return;
-    answerManage(m_manage.queue.first().info.request, QStringLiteral("cancelled"));
+    answerManage(request, QStringLiteral("cancelled"));
 }
 
-QVariantMap Platform::accessRequest() const
+QVariantList Platform::accessRequests() const
 {
-    if (m_access.queue.isEmpty())
-        return {};
-    const AccessEntry &entry = m_access.queue.first();
-    const QVariantMap &args = entry.info.args;
-    return {{QStringLiteral("request"), entry.info.request},
-            {QStringLiteral("profile"), entry.info.profile},
-            {QStringLiteral("app"), entry.info.app},
-            {QStringLiteral("scope"), entry.info.scope},
-            {QStringLiteral("args"), args},
-            {QStringLiteral("system"), args.value(QStringLiteral("system")).toString()},
-            {QStringLiteral("several"), args.value(QStringLiteral("several")).toBool()},
-            {QStringLiteral("sha1s"), args.value(QStringLiteral("sha1s")).toStringList()},
-            {QStringLiteral("seq"), entry.seq}};
+    QVariantList list;
+    list.reserve(m_access.queue.size());
+    for (const AccessEntry &entry : m_access.queue) {
+        const QVariantMap &args = entry.info.args;
+        list.append(QVariantMap{{QStringLiteral("request"), entry.info.request},
+                                {QStringLiteral("profile"), entry.info.profile},
+                                {QStringLiteral("app"), entry.info.app},
+                                {QStringLiteral("scope"), entry.info.scope},
+                                {QStringLiteral("args"), args},
+                                {QStringLiteral("system"), args.value(QStringLiteral("system")).toString()},
+                                {QStringLiteral("several"), args.value(QStringLiteral("several")).toBool()},
+                                {QStringLiteral("sha1s"), args.value(QStringLiteral("sha1s")).toStringList()},
+                                {QStringLiteral("seq"), entry.seq},
+                                {QStringLiteral("answering"), m_access.answered.contains(entry.info.request)}});
+    }
+    return list;
 }
 
 void Platform::takeAccessRequest(const AccessRequestInfo &info)
@@ -460,29 +469,32 @@ void Platform::closeAccess(const QString &request)
     }
 }
 
-void Platform::answerAccess(const QString &choice, const QStringList &ids)
+void Platform::answerAccess(const QString &request, const QString &choice, const QStringList &ids)
 {
     if (!isAccessChoice(choice)) {
         qWarning("ruya-shell: AnswerAccess of an unknown choice '%s' refused", qUtf8Printable(choice));
         return;
     }
-    if (m_access.queue.isEmpty())
+    // Only a request the player was asked: never another by its place in the queue.
+    if (m_access.indexOf(request) < 0)
         return;
     // Each id once, in the order given (the service refuses a repeated one).
     QStringList distinct = ids;
     distinct.removeDuplicates();
-    sendAccessAnswer(m_access.queue.first().info.request, choice, distinct);
+    sendAccessAnswer(request, choice, distinct);
 }
 
 void Platform::sendAccessAnswer(const QString &request, const QString &choice, const QStringList &ids)
 {
-    // At most one answer per request, and none for one the service closed. The request stays in
-    // the queue (when it is queued) until the service replies, so the card shows it until then.
+    // At most one answer per request, and none for one the service closed. A queued request stays
+    // listed until the service replies, `answering` now (the card hides).
     if (m_access.handled(request))
         return;
     m_access.rememberHandled(request);
     m_access.answered.insert(request, choice);
     m_backend->answerAccess(request, choice, ids);
+    if (m_access.indexOf(request) >= 0)
+        emit accessRequestChanged();
 }
 
 void Platform::accessReplied(const QString &request, const QString &result)
@@ -496,9 +508,11 @@ void Platform::accessReplied(const QString &request, const QString &result)
         // after a profile switch, which skipped this request because its answer was on its way: it is
         // judged again, and one that is no longer the active profile's leaves the queue unanswered,
         // as the switch would have done (the service closes it).
+        // Either way it is no longer `answering`.
         m_access.forget(request);
-        if (index >= 0 && !isOfActiveProfile(m_access.queue.at(index).info.profile)) {
-            m_access.queue.removeAt(index);
+        if (index >= 0) {
+            if (!isOfActiveProfile(m_access.queue.at(index).info.profile))
+                m_access.queue.removeAt(index);
             emit accessRequestChanged();
         }
     } else if (index >= 0) {
