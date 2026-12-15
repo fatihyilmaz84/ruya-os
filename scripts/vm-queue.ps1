@@ -23,6 +23,13 @@
 # of vm-input-check.sh and vm-session-check.sh shutdown: each script's `# signs-out:` line) leaves the console locked, so
 # every `# needs: profile` check queued after it finds nobody signed in. Queue the signing-out checks LAST; the queue prints
 # a WARN line (and keeps it in the summary) for each check that comes after one that signs out.
+# A USB STICK (RUY-1762). A check that declares `# needs: stick <mode>` (vm-roms-check.sh import and scan) finds a formatted exFAT
+# stick that Devices1 lists mounted: before the first such check (after the sign-in) the queue hot-plugs a blank 128 MiB image
+# through the QEMU monitor, has the guest format it (vm-storage-check.sh format), detaches it, attaches it again and waits
+# for Devices1 to list it (vm-storage-check.sh mounted; a bounded wait, else a FAIL stick line and the checks that need it
+# do not run). The log is output\vm-queue\stick.log. It comes off before a vm-storage-check.ps1 entry (that check attaches
+# sticks of its own) and at the end of the queue, also after a failed check. A check that prints `SKIP: ...` inside a passing
+# run (exit 0) adds a `SKIP-INSIDE` line to the summary: the exit code still says PASS, the summary says what did not run.
 # Never queued, because they need a person or a machine the queue lacks (SKIPPED with the reason): `vm-session-check.sh
 # steam-pause` (a signed-in profile with Steam and a running game: the Dell, by hand) and `vm-update-check.sh check|download|settings|reboot`
 # (a VM that tracks the dev registry after a bootc switch and reboot, a newer image there, no profile: docs/dev-setup.md,
@@ -136,6 +143,19 @@ foreach ($w in @(Get-QueueOrderWarnings $Checks $PSScriptRoot)) {
 # first check that does not need an empty profile store (`# needs: no-profile`, RUY-1667): those come first in $Checks.
 $needsProfile = @($Checks | Where-Object { Get-CheckNeedsProfile $_ $PSScriptRoot }).Count -gt 0
 $signedIn = $false
+# The USB stick for the checks that declare `# needs: stick <mode>` (RUY-1762, vm-queue-lib.ps1): Start-QueueStick runs
+# the guest steps over ssh and the monitor commands against the VM's monitor, once, before the first such check (after the
+# sign-in above). $stickImage is a file in output\ (git-ignored). It comes off again before vm-storage-check.ps1 (which
+# attaches sticks of its own) and at the end of the queue, whatever the checks said.
+$stickImage = Join-Path $Repo "output\vm-queue-stick.img"
+$stickUp = $false
+$stickFailed = $false
+$monitor = { param($commands) Send-StickMonitor $commands }
+$guestStep = {
+    param($step)
+    $res = & ssh @o -p 2222 root@127.0.0.1 "bash /root/vm-storage-check.sh $step" 2>&1 | ForEach-Object { "$_" }
+    return @{ code = [int]$LASTEXITCODE; out = @($res) }
+}
 foreach ($c in $Checks) {
     if (-not $signedIn -and -not (Get-CheckNeedsNoProfile $c $PSScriptRoot)) {
         $signedIn = $true
@@ -160,6 +180,32 @@ foreach ($c in $Checks) {
     # (vm-queue-lib.ps1, RUY-860).
     $skip = Get-CheckSkip $c $PSScriptRoot $Repo
     if ($skip) { $lines.Add("SKIPPED $name : $skip"); continue }
+    # vm-storage-check.ps1 hot-plugs sticks of its own and expects none: take the queue's stick off first (the next
+    # check that needs one gets it again).
+    if ($stickUp -and $script -eq "vm-storage-check.ps1") {
+        try { Stop-QueueStick $monitor; [void](& $guestStep "gone") } catch { Write-Host "NOTE the stick could not be detached: $_" -ForegroundColor Yellow }
+        $stickUp = $false
+    }
+    # A stick for the checks that declare `# needs: stick <mode>` (RUY-1762): attached once, before the first of them.
+    $needsStick = Get-CheckNeedsStick $c $PSScriptRoot
+    if ($needsStick -and -not $stickUp -and -not $stickFailed) {
+        Write-Host "== a formatted USB stick (the checks that declare '# needs: stick')"
+        $stickLog = New-Object System.Collections.Generic.List[string]
+        try { $stickFail = Start-QueueStick $stickImage $guestStep $monitor $stickLog }
+        catch {
+            $stickFail = "exception: $_"
+            try { Stop-QueueStick $monitor } catch { }
+        }
+        $stickLog | Set-Content -Encoding UTF8 (Join-Path $outDir "stick.log")
+        if ($stickFail) { $stickFailed = $true; $lines.Add("FAIL stick: $stickFail"); $failed++ }
+        else { $stickUp = $true; $lines.Add("PASS stick (a formatted exFAT stick, Devices1 lists it mounted)") }
+    }
+    if ($needsStick -and -not $stickUp) {
+        # one attempt: a check that needs the stick is not run without it (it would only SKIP), and says why
+        $lines.Add("FAIL $name : not run, it needs the USB stick (see the FAIL stick line)")
+        $failed++
+        continue
+    }
     $ts = Get-Date
     Write-Host "== $name"
     if ($isSh) {
@@ -179,10 +225,22 @@ foreach ($c in $Checks) {
     if ($res -eq "FAIL") { $failed++ }
     if ($res -eq "SKIPPED") { $lines.Add("SKIPPED $name (${dt}s, exit ${code}: not run): $(Keyline $out)") }
     else { $lines.Add("$res $name (${dt}s, exit $code): $(Keyline $out)") }
+    # A step the check skipped itself inside a PASS (`SKIP: ...`, exit stays 0) is a line of its own: the summary keeps
+    # every line that does not start with PASS, so it survives the 15-line cut (RUY-1762).
+    if ($res -eq "PASS") {
+        $inner = @(Get-InnerSkips $out)
+        if ($inner) {
+            $first = $inner[0]
+            if ($first.Length -gt 110) { $first = $first.Substring(0, 110) }
+            $lines.Add("SKIP-INSIDE $name : $($inner.Count) step(s) did not run, the check still passed: $first")
+        }
+    }
 }
 
 # ---- finish
+if ($stickUp) { try { Stop-QueueStick $monitor } catch { Write-Host "NOTE the stick could not be detached: $_" -ForegroundColor Yellow } }
 Stop-Vm
+Remove-Item $stickImage -ErrorAction SilentlyContinue
 $tot = [int]((Get-Date) - $t0).TotalMinutes
 $all = $lines.Count
 if ($all -gt 14) {

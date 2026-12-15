@@ -62,10 +62,11 @@ function Get-VmModes([string]$Path) {
 # The preconditions a script declares in its header, one `# needs: <keyword> <mode>... | all` line each
 # (RUY-1163). Two keywords: `profile`: the queue signs a profile in (vm-goto.ps1 home) before it runs
 # a check that lists its mode, or `all`; `no-profile` (RUY-1667): the mode needs an empty profile store, so the queue runs
-# it before it signs the profile in (Get-QueueOrder). A line that cannot be read is not guessed at: its entry carries
+# it before it signs the profile in (Get-QueueOrder); `stick` (RUY-1762): the mode needs a formatted exFAT USB stick that
+# Devices1 lists mounted, so the queue hot-plugs one before the first such check (Start-QueueStick). A line that cannot be read is not guessed at: its entry carries
 # `error`, and the lint fails on it. Returns an array of
 # @{ keyword; modes = <listed modes>; all = <bool>; error = <text or $null> } (wrap the call in @()).
-$script:VmNeedKeywords = @("profile", "no-profile")
+$script:VmNeedKeywords = @("profile", "no-profile", "stick")
 function Get-VmNeeds([string]$Path) {
     $found = New-Object System.Collections.Generic.List[object]
     $seen = @{}
@@ -122,6 +123,9 @@ function Get-CheckNeeds([string]$Check, [string]$ScriptsDir, [string]$Keyword) {
     $mode = if ($parts.Count -ge 2) { $parts[1] } else { (Get-VmDispatchedModes $path).default }
     return [bool]$mode -and ($mode -in $need.modes)
 }
+
+# Does this check need a formatted USB stick (`# needs: stick check import`, RUY-1762)?
+function Get-CheckNeedsStick([string]$Check, [string]$ScriptsDir) { return Get-CheckNeeds $Check $ScriptsDir "stick" }
 
 # Does this check need a signed-in profile? ($Check is "<script> [mode ...]".)
 function Get-CheckNeedsProfile([string]$Check, [string]$ScriptsDir) { return Get-CheckNeeds $Check $ScriptsDir "profile" }
@@ -391,6 +395,13 @@ function Keyline([string[]]$Text) {
     return $s
 }
 
+# The SKIP lines a check printed itself (RUY-1762): a check that cannot run one of its steps says `SKIP: <why>` (or
+# `SKIPPED: <why>`) at the start of a line and goes on, so it can end ALL CHECKS PASSED with exit 0. The queue keeps that
+# exit code (0 is PASS) and shows these lines in the summary next to the PASS, so a skipped step is never read as a pass.
+function Get-InnerSkips([string[]]$Text) {
+    return @($Text | ForEach-Object { "$_".Trim() } | Where-Object { $_ -cmatch '^SKIP(PED)?:' })
+}
+
 # Checks the queue never runs, with the reason (RUY-1318): they need a person or a machine the queue does not have.
 $script:VmUpdatePrep = "needs the VM tracking <wsl-ip>:5000/ruyaos:stable (bootc switch, reboot) with a newer image in the registry and no profile signed in: prepare it and run it by hand (docs/dev-setup.md, 'Update check'; the script's header)"
 $script:VmManualChecks = @{
@@ -425,3 +436,81 @@ function Get-CheckSkip([string]$Check, [string]$ScriptsDir, [string]$Repo) {
     }
     return $null
 }
+
+# ---- the USB stick (RUY-1762) --------------------------------------------------------------------------------------
+# A check that declares `# needs: stick <modes>` (vm-roms-check.sh import and scan) finds a formatted exFAT stick that
+# Devices1 lists mounted at /run/media/ruya-shell. Hot-plugging one is QEMU monitor work (drive_add + device_add
+# usb-storage); vm-storage-check.ps1 does the same for its own sticks, with these functions, the one way to do it.
+. (Join-Path $PSScriptRoot "vm-lib.ps1")
+
+$script:QueueStickId = "qstick"
+$script:QueueStickDrive = "qstick0"
+$script:QueueStickSize = 128MB
+
+# The monitor commands that attach / detach a stick. device_del takes the legacy drive with it, so every attach
+# defines the drive again (the image keeps what was formatted on it).
+function Get-StickAttachCommands([string]$Image, [string]$Id = "stick", [string]$Drive = "stick0") {
+    $file = $Image -replace "\\", "/"
+    return @("drive_add 0 if=none,id=$Drive,format=raw,file=$file", "device_add usb-storage,id=$Id,drive=$Drive,removable=on")
+}
+function Get-StickDetachCommands([string]$Id = "stick") { return @("device_del $Id") }
+
+# A blank file of $Size bytes (the stick's medium); an older one is replaced.
+function New-StickImage([string]$Path, [long]$Size) {
+    New-Item -ItemType Directory -Force (Split-Path -Parent $Path) | Out-Null
+    Remove-Item $Path -ErrorAction SilentlyContinue
+    $fs = [System.IO.File]::Create($Path)
+    try { $fs.SetLength($Size) } finally { $fs.Close() }
+}
+
+# Sends monitor commands. The monitor echoes every typed character with cursor codes; only its answers (errors) matter:
+# they are printed and returned (an empty array: the monitor took every command).
+function Send-StickMonitor([string[]]$Commands, [int]$Port = 4444) {
+    $errors = New-Object System.Collections.Generic.List[string]
+    foreach ($line in (Send-VmMonitor -Command $Commands -Port $Port)) {
+        $plain = ($line -replace "\x1b\[[0-9;]*[A-Za-z]", "").Trim()
+        if ($plain -match "(?i)error|could not|failed") {
+            $msg = "monitor: $($plain.Substring([Math]::Max(0, $plain.IndexOf('Error'))))"
+            Write-Host $msg
+            $errors.Add($msg)
+        }
+    }
+    return $errors.ToArray()
+}
+
+# The queue's stick: attach a blank image, format it in the guest (vm-storage-check.sh format, its own mkfs.exfat step),
+# detach it, wait until the guest and the service have let go (gone), attach it again and wait until Devices1 lists it
+# mounted under /run/media/ruya-shell (mounted). $Guest is { param($step) @{ code = <exit code>; out = <lines> } } (runs
+# `vm-storage-check.sh <step>` in the guest); $Monitor is { param($commands) <the monitor's error lines> }; the steps and
+# their output go to $Log. Returns $null when the stick is up, else the one line that says which step failed (the stick
+# is detached again then).
+function Start-QueueStick([string]$Image, [scriptblock]$Guest, [scriptblock]$Monitor, [System.Collections.Generic.List[string]]$Log, [long]$Size = $script:QueueStickSize) {
+    $attach = Get-StickAttachCommands $Image $script:QueueStickId $script:QueueStickDrive
+    $detach = Get-StickDetachCommands $script:QueueStickId
+    $onGuest = {
+        param([string]$Step)
+        $Log.Add("== guest: vm-storage-check.sh $Step")
+        $r = & $Guest $Step
+        foreach ($l in @($r.out)) { $Log.Add("$l") }
+        return $r
+    }
+    $Log.Add("== host: a blank $([int]($Size / 1MB)) MiB image at $Image")
+    New-StickImage $Image $Size
+    $Log.Add("== host: attach it")
+    $err = @(& $Monitor $attach)
+    if ($err) { foreach ($e in $err) { $Log.Add("$e") }; return "the QEMU monitor refused the stick: $($err -join ' | ')" }
+    $r = & $onGuest "format"
+    if ($r.code -ne 0) { $Log.Add("== host: detach it"); $null = & $Monitor $detach; return "vm-storage-check.sh format failed (exit $($r.code)): $(Keyline $r.out)" }
+    $Log.Add("== host: detach it, attach it again")
+    $null = & $Monitor $detach
+    $r = & $onGuest "gone"
+    if ($r.code -ne 0) { return "vm-storage-check.sh gone failed (exit $($r.code)): $(Keyline $r.out)" }
+    $err = @(& $Monitor $attach)
+    if ($err) { foreach ($e in $err) { $Log.Add("$e") }; return "the QEMU monitor refused the formatted stick: $($err -join ' | ')" }
+    $r = & $onGuest "mounted"
+    if ($r.code -ne 0) { $Log.Add("== host: detach it"); $null = & $Monitor $detach; return "Devices1 never listed the stick mounted (vm-storage-check.sh mounted, exit $($r.code)): $(Keyline $r.out)" }
+    return $null
+}
+
+# Takes the queue's stick off again (nothing to say when it is not attached).
+function Stop-QueueStick([scriptblock]$Monitor) { $null = & $Monitor (Get-StickDetachCommands $script:QueueStickId) }

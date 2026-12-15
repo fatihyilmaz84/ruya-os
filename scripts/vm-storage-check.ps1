@@ -15,7 +15,7 @@ param(
     [string]$Key = (Join-Path $env:USERPROFILE ".ssh\ruyaos_dev")
 )
 $ErrorActionPreference = "Continue"
-. (Join-Path $PSScriptRoot "vm-lib.ps1")
+. (Join-Path $PSScriptRoot "vm-queue-lib.ps1")   # also vm-lib.ps1
 $Repo = Split-Path -Parent $PSScriptRoot
 # A scratch known_hosts (see vm-reboot-check.ps1): UserKnownHostsFile=NUL makes MSYS2's ssh write a file named NUL.
 $KnownHosts = Join-Path $Repo "output\vm-known_hosts"
@@ -27,24 +27,14 @@ function Invoke-Guest([string]$Step) {
     return [int]$LASTEXITCODE
 }
 
-function Send-Monitor([string[]]$Commands) {
-    # The monitor echoes every typed character with cursor codes; only its answers (errors) matter.
-    foreach ($line in (Send-VmMonitor -Command $Commands -Port $Port)) {
-        $plain = ($line -replace "\x1b\[[0-9;]*[A-Za-z]", "").Trim()
-        if ($plain -match "(?i)error|could not|failed") { Write-Host "monitor: $($plain.Substring([Math]::Max(0, $plain.IndexOf('Error'))))" }
-    }
-}
+# The monitor, the image and the attach commands are the queue's (vm-queue-lib.ps1, RUY-1762): one way to hot-plug a stick.
+function Send-Monitor([string[]]$Commands) { [void](Send-StickMonitor $Commands -Port $Port) }
 
 $outDir = Join-Path $Repo "output"
 New-Item -ItemType Directory -Force $outDir | Out-Null
 $image = Join-Path $outDir "stick.img"
-Remove-Item $image -ErrorAction SilentlyContinue
-$fs = [System.IO.File]::Create($image)
-$fs.SetLength(64MB)
-$fs.Close()
-$monitorImage = $image -replace "\\", "/"
+New-StickImage $image 64MB
 $image2 = Join-Path $outDir "stick2.img"
-$monitorImage2 = $image2 -replace "\\", "/"
 
 & scp @ssh -P $SshPort (Join-Path $PSScriptRoot "vm-storage-check.sh") "root@127.0.0.1:/root/" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "scp failed: is the VM running (smoke-test.ps1 -Keep)?" }
@@ -55,17 +45,17 @@ function Step([string]$Name) { if ((Invoke-Guest $Name) -ne 0) { $script:failed 
 Step "baseline"
 
 Write-Host "== host: attach the blank stick"
-Send-Monitor @("drive_add 0 if=none,id=stick0,format=raw,file=$monitorImage", "device_add usb-storage,id=stick,drive=stick0,removable=on")
+Send-Monitor (Get-StickAttachCommands $image "stick" "stick0")
 Step "format"
 
 Write-Host "== host: detach it again"
-Send-Monitor @("device_del stick")
+Send-Monitor (Get-StickDetachCommands "stick")
 Step "gone"
 
 Step "watch"
 Write-Host "== host: hot-plug the formatted stick"
 # device_del takes the legacy drive with it: define it again (the image keeps what was formatted).
-Send-Monitor @("drive_add 0 if=none,id=stick0,format=raw,file=$monitorImage", "device_add usb-storage,id=stick,drive=stick0,removable=on")
+Send-Monitor (Get-StickAttachCommands $image "stick" "stick0")
 Step "plugged"
 Step "scan"
 Step "busy"
@@ -74,29 +64,26 @@ Step "eject"
 # T-184: a stick with three partitions (two exFAT, one ext2 the service does not mount). The first
 # stick is detached first (QEMU keeps the device after the guest powered it off).
 Write-Host "== host: detach the first stick, attach a blank second one"
-Send-Monitor @("device_del stick")
+Send-Monitor (Get-StickDetachCommands "stick")
 Step "gone"
-Remove-Item $image2 -ErrorAction SilentlyContinue
-$fs = [System.IO.File]::Create($image2)
-$fs.SetLength(96MB)
-$fs.Close()
-Send-Monitor @("drive_add 0 if=none,id=stick1,format=raw,file=$monitorImage2", "device_add usb-storage,id=stick2,drive=stick1,removable=on")
+New-StickImage $image2 96MB
+Send-Monitor (Get-StickAttachCommands $image2 "stick2" "stick1")
 Step "mformat"
 
 Write-Host "== host: detach it again"
-Send-Monitor @("device_del stick2")
+Send-Monitor (Get-StickDetachCommands "stick2")
 Step "gone"
 Step "watch"
 Write-Host "== host: hot-plug the partitioned stick"
-Send-Monitor @("drive_add 0 if=none,id=stick1,format=raw,file=$monitorImage2", "device_add usb-storage,id=stick2,drive=stick1,removable=on")
+Send-Monitor (Get-StickAttachCommands $image2 "stick2" "stick1")
 Step "mplugged"
 Step "meject"
 
 Step "security"
 
 Write-Host "== host: clean up"
-try { Send-Monitor @("device_del stick") } catch { }
-try { Send-Monitor @("device_del stick2") } catch { }
+try { Send-Monitor (Get-StickDetachCommands "stick") } catch { }
+try { Send-Monitor (Get-StickDetachCommands "stick2") } catch { }
 Remove-Item $image -ErrorAction SilentlyContinue
 Remove-Item $image2 -ErrorAction SilentlyContinue
 

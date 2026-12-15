@@ -300,6 +300,110 @@ try {
             if (-not ($bad | Where-Object { $_ -like "*$($nf.bad)*" })) { $problems.Add("needs fixture '$($nf.name)': the lint would not report '$($nf.bad)', got: $($bad -join ' | ')") }
         } elseif ($bad) { $problems.Add("needs fixture '$($nf.name)': reported a problem on a good line: $($bad -join ' | ')") }
     }
+    # `# needs: stick` (RUY-1762): a mode that needs a formatted USB stick the queue hot-plugs. Same grammar as the other
+    # needs; it is independent of `profile` (a mode may name both) and the lint refuses a mode `# modes:` does not list.
+    $stickFixtures = @(
+        @{ name = "st-listed"; head = "# modes: check other`n# needs: stick check`n"; check = "vm-n-check.sh check"; want = $true },
+        @{ name = "st-other-mode"; head = "# modes: check other`n# needs: stick check`n"; check = "vm-n-check.sh other"; want = $false },
+        @{ name = "st-all"; head = "# modes: check other`n# needs: stick all`n"; check = "vm-n-check.sh other"; want = $true },
+        @{ name = "st-bare-default"; head = "# modes: other check`n# needs: stick check`nmode=`"`${1:-check}`"`n"; check = "vm-n-check.sh"; want = $true },
+        @{ name = "st-beside-profile"; head = "# modes: check other`n# needs: profile check`n# needs: stick check`n"; check = "vm-n-check.sh check"; want = $true },
+        @{ name = "st-profile-alone-is-no-stick"; head = "# modes: check other`n# needs: profile check`n"; check = "vm-n-check.sh check"; want = $false },
+        @{ name = "st-unlisted-mode"; head = "# modes: check`n# needs: stick check ghost`n"; check = "vm-n-check.sh ghost"; want = $true; bad = "does not list: ghost" },
+        @{ name = "st-no-mode"; head = "# modes: check`n# needs: stick`n"; check = "vm-n-check.sh check"; want = $false; bad = "lists no mode" },
+        @{ name = "st-all-and-mode"; head = "# modes: check`n# needs: stick all check`n"; check = "vm-n-check.sh check"; want = $false; bad = "cannot be combined" },
+        @{ name = "st-twice"; head = "# modes: check other`n# needs: stick check`n# needs: stick other`n"; check = "vm-n-check.sh check"; want = $true; bad = "declared twice" }
+    )
+    foreach ($nf in $stickFixtures) {
+        [IO.File]::WriteAllText((Join-Path $qs "vm-n-check.sh"), $needsHead + $nf.head)
+        $got = Get-CheckNeedsStick $nf.check $qs
+        if ($got -ne $nf.want) { $problems.Add("needs fixture '$($nf.name)': '$($nf.check)' needs a stick = $got, want $($nf.want)") }
+        $bad = @(Get-VmNeedsProblems (Join-Path $qs "vm-n-check.sh"))
+        if ($nf.bad) {
+            if (-not ($bad | Where-Object { $_ -like "*$($nf.bad)*" })) { $problems.Add("needs fixture '$($nf.name)': the lint would not report '$($nf.bad)', got: $($bad -join ' | ')") }
+        } elseif ($bad) { $problems.Add("needs fixture '$($nf.name)': reported a problem on a good line: $($bad -join ' | ')") }
+    }
+    # the real ROM check: its stick modes (check runs import and scan) and only those; no profile need was added with it
+    foreach ($e in @(@("vm-roms-check.sh check", $true), @("vm-roms-check.sh import", $true), @("vm-roms-check.sh scan", $true), @("vm-roms-check.sh policy", $false), @("vm-roms-check.sh access", $false), @("vm-roms-check.sh clean", $false), @("vm-storage-check.ps1 scan", $false), @("vm-session-check.sh check", $false))) {
+        $got = Get-CheckNeedsStick $e[0] $Scripts
+        if ($got -ne $e[1]) { $problems.Add("vm-queue needs: '$($e[0])' needs a stick = $got, want $($e[1]) (its '# needs: stick' line)") }
+    }
+    # the SKIP lines a passing check printed itself (RUY-1762): `SKIP:` / `SKIPPED:` at the start of a line only
+    $skipCases = @(
+        @{ name = "a SKIP line in a passing run"; text = @("PASS: a", "SKIP: Devices1 lists no mounted removable volume", "ALL CHECKS PASSED"); want = 1 },
+        @{ name = "a SKIPPED line, indented"; text = @("  SKIPPED: no rom-reader at /root/rom-reader"); want = 1 },
+        @{ name = "two SKIP lines"; text = @("SKIP: a", "PASS: b", "SKIP: c"); want = 2 },
+        @{ name = "no SKIP"; text = @("PASS: a", "ALL CHECKS PASSED"); want = 0 },
+        @{ name = "an env name is no SKIP line"; text = @("(SKIP_APPS_GROWTH=1: no install)", "SKIP_APPS_GROWTH is set"); want = 0 },
+        @{ name = "a SKIP inside a PASS line is text"; text = @("PASS: the step may SKIP: nothing"); want = 0 },
+        @{ name = "lower case is text"; text = @("skip: x"); want = 0 },
+        @{ name = "no output"; text = @(); want = 0 }
+    )
+    foreach ($sc in $skipCases) {
+        $got = @(Get-InnerSkips $sc.text).Count
+        if ($got -ne $sc.want) { $problems.Add("inner skips fixture '$($sc.name)': $got line(s), want $($sc.want)") }
+    }
+    # the monitor commands: forward slashes in the image path, the legacy drive, removable=on, the detach of the same id
+    $att = @(Get-StickAttachCommands "C:\a\b.img" "sid" "sdrv")
+    if ($att.Count -ne 2 -or $att[0] -ne "drive_add 0 if=none,id=sdrv,format=raw,file=C:/a/b.img" -or $att[1] -ne "device_add usb-storage,id=sid,drive=sdrv,removable=on") { $problems.Add("stick: Get-StickAttachCommands gave: $($att -join ' | ')") }
+    if ((@(Get-StickDetachCommands "sid") -join "|") -ne "device_del sid") { $problems.Add("stick: Get-StickDetachCommands gave: $(@(Get-StickDetachCommands 'sid') -join '|')") }
+    # Start-QueueStick against a fake guest and a fake monitor: the order of the steps (format, detach, gone, attach again,
+    # mounted), and what each failing step leaves: its own message and the stick detached again (the bounded wait itself is
+    # the guest's `mounted` step, tested in test-vm-checks.sh)
+    $stickImg = Join-Path $qt "stick.img"
+    $runStick = {
+        param([hashtable]$GuestCodes, [int]$MonitorErrorOnCall = 0)
+        $events = New-Object System.Collections.Generic.List[string]
+        $state = @{ monitorCalls = 0 }
+        $guest = {
+            param($step)
+            $events.Add("guest:$step")
+            $c = 0
+            if ($GuestCodes.ContainsKey($step)) { $c = $GuestCodes[$step] }
+            return @{ code = $c; out = @("output of $step") }
+        }.GetNewClosure()
+        $monitor = {
+            param($commands)
+            $state.monitorCalls++
+            $events.Add("monitor:" + ($commands -join ";"))
+            if ($state.monitorCalls -eq $MonitorErrorOnCall) { return @("monitor: Error: no such device") }
+            return @()
+        }.GetNewClosure()
+        $log = New-Object System.Collections.Generic.List[string]
+        $res = Start-QueueStick $stickImg $guest $monitor $log 1MB
+        $seq = @($events | ForEach-Object {
+            if ($_ -like "monitor:*device_add*") { "attach" } elseif ($_ -like "monitor:device_del*") { "detach" } else { $_ -replace "^guest:", "" }
+        }) -join " "
+        return @{ result = $res; seq = $seq; log = ($log -join "`n") }
+    }
+    $stickCases = @(
+        @{ name = "all steps pass"; codes = @{}; err = 0; seq = "attach format detach gone attach mounted"; msg = $null },
+        @{ name = "format fails"; codes = @{ format = 1 }; err = 0; seq = "attach format detach"; msg = "*format failed*" },
+        @{ name = "gone fails"; codes = @{ gone = 1 }; err = 0; seq = "attach format detach gone"; msg = "*gone failed*" },
+        @{ name = "the stick never mounts"; codes = @{ mounted = 1 }; err = 0; seq = "attach format detach gone attach mounted detach"; msg = "*never listed the stick mounted*" },
+        @{ name = "the monitor refuses the blank stick"; codes = @{}; err = 1; seq = "attach"; msg = "*monitor refused the stick*" },
+        @{ name = "the monitor refuses the formatted stick"; codes = @{}; err = 3; seq = "attach format detach gone attach"; msg = "*refused the formatted stick*" }
+    )
+    foreach ($sc in $stickCases) {
+        $r = & $runStick $sc.codes $sc.err
+        if ($r.seq -ne $sc.seq) { $problems.Add("stick fixture '$($sc.name)': steps '$($r.seq)', want '$($sc.seq)'") }
+        if ($null -eq $sc.msg) { if ($r.result) { $problems.Add("stick fixture '$($sc.name)': failed with '$($r.result)'") } }
+        elseif (-not $r.result -or $r.result -notlike $sc.msg) { $problems.Add("stick fixture '$($sc.name)': '$($r.result)', want it to match $($sc.msg)") }
+    }
+    if (-not (Test-Path $stickImg) -or (Get-Item $stickImg).Length -ne 1MB) { $problems.Add("stick: Start-QueueStick did not leave a blank image of the size it was given at $stickImg") }
+    # vm-queue.ps1 and vm-storage-check.ps1 use the lib's functions (the one way to hot-plug a stick): read with the parser
+    $calls = @{}
+    foreach ($f in @("vm-queue.ps1", "vm-storage-check.ps1")) {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Scripts $f), [ref]$null, [ref]$null)
+        $calls[$f] = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+        if (@(Get-Content (Join-Path $Scripts $f) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match "drive_add|device_add" })) { $problems.Add("scripts/${f}: spells a monitor attach command; Get-StickAttachCommands (vm-queue-lib.ps1) is the one place") }
+    }
+    foreach ($fn in @("Get-CheckNeedsStick", "Start-QueueStick", "Stop-QueueStick", "Get-InnerSkips")) {
+        if ($fn -notin $calls["vm-queue.ps1"]) { $problems.Add("scripts/vm-queue.ps1 does not call $fn (the stick or the inner SKIP lines would not reach the queue)") }
+    }
+    foreach ($fn in @("Send-StickMonitor", "New-StickImage", "Get-StickAttachCommands", "Get-StickDetachCommands")) {
+        if ($fn -notin $calls["vm-storage-check.ps1"]) { $problems.Add("scripts/vm-storage-check.ps1 does not call $fn (it hot-plugs its own way)") }
+    }
     [IO.File]::WriteAllText((Join-Path $qs "vm-e-check.sh"), "#!/usr/bin/env bash`n# modes: check other`n# needs: no-profile check`n")
     [IO.File]::WriteAllText((Join-Path $qs "vm-p-check.sh"), "#!/usr/bin/env bash`n# modes: check other`n# needs: profile check`n")
     $profileOrder = @(
