@@ -15,14 +15,12 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 
 ## Concerns (ranked)
 1. The shell's QtDBus side (import client, owner watcher, access card, picker, play, and now the by-id queue of RUY-1770) is unverified until a live shell runs on an image: build the image and run the queue first.
-2. A crash or a PC sleep loses or stalls agents and gates: builders commit WIP; the session asked the app to keep the PC awake (`request_keep_awake`, session_idle); keepalive Monitors of 25 min re-armed each time they fire (the notification of an older one still arrives: ignore it when a newer one is armed).
-3. Full tests crash rarely (0xC0000005 in Qt Multimedia/FFmpeg start) and `tst_sounds` flakes at double load; at most three lanes plus a gate. A reviewer must not run the whole `test`.
-4. Windows Git Bash hides Linux-only failures of `scripts/test-vm-checks.sh`: run it in WSL for every scripts ticket (`wsl -d FedoraLinux-44 -- bash -lc 'cd /mnt/d/dev/RuyaOS-worktrees/<w> && bash scripts/test-vm-checks.sh'`, about 4 min with 4 sections at a time).
+2. A crash or a PC sleep loses or stalls agents and gates: builders commit WIP; call `request_keep_awake` (session_idle) at the start; keepalive Monitors of 25 min, re-armed (older ones' notices still arrive).
+3. Full tests crash rarely (0xC0000005 in Qt Multimedia/FFmpeg) and flake at double load; at most three lanes plus a gate.
+4. Git Bash hides Linux-only failures of `scripts/test-vm-checks.sh`: run it in WSL for every scripts ticket (`wsl -d FedoraLinux-44 -- bash -lc 'cd /mnt/d/dev/RuyaOS-worktrees/<w> && bash scripts/test-vm-checks.sh'`, about 4 min).
 
 ## Process in lead-92
-- A pre-build review by an Opus agent changed three tickets (1770: the queue by id instead of a head that moves; 1662: split into 4; 1406: split into 4, item 1 already done). Do it for every complex ticket; the report is the review comment.
-- A subagent's "waiting on its own background work" notice with uncommitted worktree changes is its own test run, not a stall: look at the worktree before acting.
-- A `Monitor` with `sleep 1500` is the keepalive; the older ones' completion notices arrive too.
+- An Opus pre-build review changed three tickets (1770 shape, 1662 and 1406 split): do it for every complex ticket; its report is the review comment. A builder's "waiting on its own background work" with uncommitted changes is its own test run, not a stall.
 
 ## Quality signals (one row per lead session)
 
