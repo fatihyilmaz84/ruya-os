@@ -3,10 +3,13 @@
 #include "GameDataFilter.h"
 #include "GameDataImport.h"
 #include "KeySender.h"
+#include "KitUiWriter.h"
 #include "PlatformBackend.h"
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
 #include "ShellKit.h"
+#include "TestKitUiFs.h"
+#include "UserAcl.h"
 #include "WindowGuard.h"
 
 #include <cstdlib>
@@ -384,6 +387,60 @@ static QString checkThemePersistence()
     return problem.trimmed();
 }
 
+// The one ACL writer's bytes (UserAcl, RUY-1782): the kernel's posix_acl_xattr layout (version 2, then
+// 8-byte entries user_obj, user, group_obj, mask, other, little-endian on x86), checked against bytes
+// written out by hand, for the folder ACL of KitUiWriter and the socket ACL of ProfileSockets; the two
+// xattr names; the plain-name rule a user name must pass before it reaches a path.
+// Returns "" or what went wrong; tst_kit_ui_json.qml asserts it (`userAclCheck`).
+static QString checkUserAcl()
+{
+    QString problem;
+    const auto expect = [&](const char *what, const QByteArray &got, const char *hex) {
+        if (got.toHex() != QByteArray(hex))
+            problem += QStringLiteral(" %1: %2").arg(QLatin1String(what), QString::fromLatin1(got.toHex()));
+    };
+    // owner rwx, user 1001 r-x, group ---, mask r-x, other ---.
+    expect("folder", UserAcl::xattr(UserAcl::All, 1001, UserAcl::ReadExecute),
+           "02000000" "01000700ffffffff" "02000500e9030000" "04000000ffffffff" "10000500ffffffff" "20000000ffffffff");
+    // owner rw-, user 1001 rw-, group ---, mask rw-, other --- (the socket's, as before RUY-1782).
+    expect("socket", UserAcl::xattr(UserAcl::ReadWrite, 1001, UserAcl::ReadWrite),
+           "02000000" "01000600ffffffff" "02000600e9030000" "04000000ffffffff" "10000600ffffffff" "20000000ffffffff");
+    if (qstrcmp(UserAcl::xattrName(UserAcl::Kind::Access), "system.posix_acl_access") != 0
+        || qstrcmp(UserAcl::xattrName(UserAcl::Kind::Default), "system.posix_acl_default") != 0)
+        problem += QStringLiteral(" wrong xattr names");
+    for (const QString &bad : {QString(), QStringLiteral("."), QStringLiteral(".."), QStringLiteral(".ruya-a"),
+                               QStringLiteral("ruya-a/b"), QStringLiteral("../ruya-a"),
+                               QStringLiteral("ruya-a") + QChar(0) + QStringLiteral("x")}) {
+        if (UserAcl::plainName(bad))
+            problem += QStringLiteral(" %1 passed as a plain name").arg(bad);
+    }
+    if (!UserAcl::plainName(QStringLiteral("ruya-p1")))
+        problem += QStringLiteral(" ruya-p1 is not a plain name");
+    return problem.trimmed();
+}
+
+// ui.json's uiSoundGain (RUY-1782): the "UI sounds" channel / 100, clamped to 0..1, 1 when unset, as
+// SoundPlayer's gain. Returns "" or what went wrong; tst_kit_ui_json.qml asserts it (`kitUiSoundGainCheck`).
+static QString checkKitUiSoundGain()
+{
+    QString problem;
+    const auto expect = [&](const QVariantMap &volumes, double want, const char *what) {
+        const double got = KitUiWriter::soundGain(volumes);
+        if (!qFuzzyCompare(got + 1.0, want + 1.0))
+            problem += QStringLiteral(" %1: %2").arg(QLatin1String(what)).arg(got);
+    };
+    const QString ui = QStringLiteral("ui");
+    expect({}, 1.0, "unset");
+    expect({{ui, 100}}, 1.0, "100");
+    expect({{ui, 40}}, 0.4, "40");
+    expect({{ui, 0}}, 0.0, "0");
+    expect({{ui, 150}}, 1.0, "150 (clamped)");
+    expect({{ui, -20}}, 0.0, "-20 (clamped)");
+    expect({{ui, QStringLiteral("loud")}}, 1.0, "not a number");
+    expect({{QStringLiteral("media"), 10}}, 1.0, "another channel only");
+    return problem.trimmed();
+}
+
 // DeviceSettings.wallpaper and wallpaperDim survive a restart (T-208), and a stored value that is not
 // a wallpaper id (a path, a value out of range) falls back. Same hermetic store as above.
 // Returns "" or what went wrong; tst_wallpaper.qml asserts it (`wallpaperPersistence`).
@@ -641,6 +698,12 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("overlayPersistence"), overlayCheck);
         static QTemporaryDir artDir;
         static const QString artPath = writeArtFixtures(artDir);
+        static const QString userAcl = checkUserAcl();
+        engine->rootContext()->setContextProperty(QStringLiteral("userAclCheck"), userAcl);
+        static const QString soundGain = checkKitUiSoundGain();
+        engine->rootContext()->setContextProperty(QStringLiteral("kitUiSoundGainCheck"), soundGain);
+        // ui.json's writer gets this file system in tst_kit_ui_json.qml: a fresh temporary folder per engine.
+        engine->rootContext()->setContextProperty(QStringLiteral("kitUiFs"), new TestKitUiFs(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("artFixtures"), artPath);
         engine->rootContext()->setContextProperty(QStringLiteral("artServer"), new ArtServer(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("windowGuard"), new WindowGuard(engine));

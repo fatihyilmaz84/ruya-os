@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruyaos.org/schemas/ui-v1.json",
+  "title": "RuyaOS kit UI settings, version 1 (experimental draft)",
+  "description": "/run/ruya-ui/ruya-<id>/ui.json: the console's settings RuyaKit follows in an app (ADR-015 A2.3, A3.2; docs/specs/04-design-system.md section 3, 'Where the tokens come from'). Written by the shell (KitUiWriter, shell/src/kithost) for every profile user, replaced whole by a rename; read by the kit's app host (Kit-3b). Experimental (ADR-022): read it only through the kit. Every value is the console's (per device), so every profile's file holds the same content. The rule for change: a field added within version 1 is optional (it is not listed in `required`) and `additionalProperties` stays true; a change that renames, removes or re-types a field bumps `version`. A reader ignores a field it does not know and keeps its default for one that is missing or out of range.",
+  "type": "object",
+  "required": ["version", "theme", "tier", "uiScale", "reducedMotion", "safeArea", "language", "confirmButton", "padFamily", "soundTheme", "uiSoundGain"],
+  "additionalProperties": true,
+  "properties": {
+    "version": { "const": 1 },
+    "theme": { "type": "string", "description": "A colour theme key of the kit's Themes.qml (\"dreamglass\", ...); an unknown key shows the default theme." },
+    "tier": { "enum": ["high", "balanced", "performance"], "description": "The effects quality tier, already \"performance\" while the console is thermally limited." },
+    "uiScale": { "type": "number", "exclusiveMinimum": 0, "description": "A factor on the 1080p unit (1 = as designed)." },
+    "reducedMotion": { "type": "boolean" },
+    "safeArea": { "type": "number", "minimum": 0, "maximum": 0.1, "description": "The overscan-safe margin as a fraction of the screen." },
+    "language": { "type": "string", "description": "The UI language (\"en\", \"tr\", ...)." },
+    "confirmButton": { "enum": ["family", "south", "east"], "description": "The Confirm button on the device of the last press: as on the controller, or the south or east face button." },
+    "padFamily": { "type": "string", "description": "The family of the device of the last press (\"xbox\", \"playstation\", \"nintendo\", \"generic\", ..., or \"keyboard\"); \"\" before the first press." },
+    "soundTheme": { "type": "string", "description": "The UI sound theme (\"dreamglass\", or \"user:<name>\" for one of the owner's)." },
+    "uiSoundGain": { "type": "number", "minimum": 0, "maximum": 1, "description": "The gain of the UI sounds: the shell's \"UI sounds\" volume channel / 100, 1 when it is unset." }
+  }
+}

@@ -45,7 +45,10 @@ UtmpMode=user
 # profile user can reach its own socket by name but cannot list the others). The shell makes one
 # socket per profile in it, mode 0600 plus an ACL entry for that profile's user only. Emptied at
 # every start and stop of the shell, so no socket outlives the compositor that listens on it.
-RuntimeDirectory=ruya-wayland
+# /run/ruya-ui (ADR-015 A2.3, RUY-1782), same owner and mode: one folder per profile user, 0750 plus an
+# ACL user:<user>:r-x (and the same default ACL), holding only that profile's ui.json (KitUiWriter);
+# never a socket (ADR-048 A15 g). Apps read it through their `/run/ruya-ui:ro` finish-arg.
+RuntimeDirectory=ruya-wayland ruya-ui
 RuntimeDirectoryMode=0711
 Environment=XDG_SESSION_TYPE=wayland
 Environment=QT_QPA_PLATFORM=eglfs

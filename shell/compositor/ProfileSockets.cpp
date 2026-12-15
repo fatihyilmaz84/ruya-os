@@ -1,5 +1,7 @@
 #include "ProfileSockets.h"
 
+#include "UserAcl.h"
+
 #include <QFile>
 #include <QtGlobal>
 
@@ -11,47 +13,9 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
-#include <sys/xattr.h>
 #include <unistd.h>
 
-namespace {
-
-// The kernel's POSIX ACL xattr format (linux/posix_acl_xattr.h), written directly so the shell
-// needs no libacl: a version word, then entries sorted by tag (and by id within ACL_USER).
-struct AclEntry
-{
-    uint16_t tag;
-    uint16_t perm;
-    uint32_t id;
-};
-static_assert(sizeof(AclEntry) == 8, "posix_acl_xattr_entry is 8 bytes");
-constexpr uint32_t kAclVersion = 2;
-constexpr uint16_t kUserObj = 0x01, kUser = 0x02, kGroupObj = 0x04, kMask = 0x10, kOther = 0x20;
-constexpr uint32_t kNoId = 0xffffffffu;
-constexpr uint16_t kRw = 4 | 2;
-
-// owner rw-, user:<uid> rw-, group ---, mask rw-, other ---.
-bool setUserAcl(const char *path, uid_t uid)
-{
-    const AclEntry entries[] = {
-        { kUserObj, kRw, kNoId },
-        { kUser, kRw, static_cast<uint32_t>(uid) },
-        { kGroupObj, 0, kNoId },
-        { kMask, kRw, kNoId },
-        { kOther, 0, kNoId },
-    };
-    char buf[sizeof(kAclVersion) + sizeof(entries)];
-    std::memcpy(buf, &kAclVersion, sizeof(kAclVersion));
-    std::memcpy(buf + sizeof(kAclVersion), entries, sizeof(entries));
-    return ::setxattr(path, "system.posix_acl_access", buf, sizeof(buf), 0) == 0;
-}
-
-bool plainName(const QString &user)
-{
-    return !user.isEmpty() && !user.startsWith(QLatin1Char('.')) && !user.contains(QLatin1Char('/'));
-}
-
-} // namespace
+using UserAcl::plainName;
 
 ProfileSockets::ProfileSockets(QObject *parent) : QObject(parent) {}
 
@@ -157,7 +121,9 @@ bool ProfileSockets::open(const QString &user)
         step = "listen";
     else if (::chmod(tmp.constData(), 0600) != 0)
         step = "chmod";
-    else if (!setUserAcl(tmp.constData(), uid))
+    // owner rw-, user:<uid> rw-, nobody else anything.
+    else if (!UserAcl::set(tmp, UserAcl::Kind::Access,
+                           UserAcl::xattr(UserAcl::ReadWrite, static_cast<uint32_t>(uid), UserAcl::ReadWrite)))
         step = "acl";
     else if (::rename(tmp.constData(), path.constData()) != 0)
         step = "rename";
