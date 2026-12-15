@@ -267,6 +267,7 @@ qt_add_qml_module(ruyashell
         qml/PlayWithPicker.qml
         qml/PlayWithSource.qml
         qml/PlayWithState.qml
+        qml/ManagePlay.qml
         qml/InstallationChoice.qml
         qml/ProfileAddFlow.qml
         qml/ProfileManageFlow.qml

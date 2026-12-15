@@ -71,6 +71,7 @@ FocusScope {
         page.itemRunState = root.itemRunState
         page.uninstallConfirm = uninstallConfirm
         page.runOption = (itemId, action) => root.runOption("page", itemId, action)
+        page.playGame = (itemId, playWith, openPicker) => root.playGame(itemId, playWith, openPicker)
         page.optionsOpenFor = Qt.binding(() => root.optionsOn && root.optionsPage === page ? root.optionsItemId : "")
         page.optionsRequested.connect((surface, itemId, anchor, kind) => root.openOptions(surface, itemId, anchor, kind, page))
         page.upFromTop.connect(root.focusNav)
@@ -898,6 +899,29 @@ FocusScope {
     // The one place that says a game cannot start yet (launchApp, and the hero's dimmed "Closing…" button).
     function sayStillClosing(title) {
         Notifications.showNamed(NamedToasts.stillClosing, title, "info")
+    }
+
+    // The one Play decision (RUY-1416, 02 §1.8): the game page's Play (and its picker's choice) and a manager app's
+    // RomsManage.Play (ManagePlay) call it, so both start a game the same way. `playWith`: the ROM's PlayWithState when
+    // its answer counts (the game page's Play of a ROM, a manager's Play), else null. A ROM that cannot start says why
+    // (its drive, no app at all); one with nothing chosen ("choose") opens the Play with picker (`openPicker`) and starts
+    // on the choice; anything else starts through Library.launch (launchApp: the splash, PlayWith, the pads, Session1).
+    // True when the act was taken: the picker is open or the launch is on its way.
+    property int playDecisions: 0           // how often it decided (tests: both callers come through here)
+    function playGame(itemId, playWith, openPicker) {
+        playDecisions += 1
+        const reason = playWith ? playWith.blockedReason(Library.item(itemId)) : ""
+        if (reason !== "") {
+            Notifications.show(reason, "info")
+            return false
+        }
+        if (playWith && playWith.state === "choose") {
+            openPicker()
+            return true
+        }
+        const before = launchState
+        Library.launch(itemId)
+        return launchState !== null && launchState !== before
     }
 
     // `item`: a ROM's item id, with appId "" (PlayWith names the app, onPlayWithAnswered); omitted otherwise.
@@ -2948,6 +2972,28 @@ FocusScope {
             return false
         return front.appId === appId && !front.frozen && !systemPanel.open && !whosPlaying.pausing && !IdleClock.covered
             && !modeConfirm.shown && !powerConfirm.shown && !launching && !closingScreen && !modalShown(romDoor)
+    }
+    // A manager app's RomsManage.Play (RUY-1416): no card; the one Play decision (playGame) starts the game, and with
+    // nothing chosen its Play with picker opens over the shell (the app goes behind Home; Back gives it the front again).
+    ManagePlay {
+        id: managePlay
+        objectName: "managePlay"
+        parent: modalLayer
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        u: root.u
+        play: (itemId, playWith, openPicker) => root.playGame(itemId, playWith, openPicker)
+        canStart: () => root.signedIn && !root.launching
+        toFront: () => {
+            if (root.appOpen)
+                root.sendAppsHome()
+        }
+        backTo: appId => {
+            const open = root.windowOf(appId)
+            if (open)
+                root.focusApp(open.item)
+        }
+        onStoreRequested: (system, systemName) => root.openPage("storeSystem", { system: system, systemName: systemName })
     }
     // While it is open its rows follow the item's state and the note follows the Store.
     Binding {

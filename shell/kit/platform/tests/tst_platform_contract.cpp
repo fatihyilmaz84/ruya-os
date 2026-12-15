@@ -19,12 +19,11 @@ using namespace ruya::platform1;
 namespace {
 
 // Declared in the XML, not served by ruya-platform, so not bound (a call is UnknownMethod): their
-// bindings come with the service (in-place locations RUY-1420, Play RUY-144/RUY-1148, the art helper).
+// bindings come with the service (in-place locations RUY-1420, the art helper).
 const QStringList NotBuilt = {
     QStringLiteral("org.ruyaos.Platform1.RomsManage.Move"),
     QStringLiteral("org.ruyaos.Platform1.RomsManage.AddLocation"),
     QStringLiteral("org.ruyaos.Platform1.RomsManage.RemoveLocation"),
-    QStringLiteral("org.ruyaos.Platform1.RomsManage.Play"),
     QStringLiteral("org.ruyaos.Platform1.RomsManage.OpenArt"),
 };
 

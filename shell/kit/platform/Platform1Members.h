@@ -51,7 +51,7 @@ inline constexpr Member Members[] = {
     {LifecycleInterface, "Stopping", Kind::Signal, "deadline_ms:u", "", "stopping", ""},
 
     // org.ruyaos.Platform1.RomsManage (public, first-party only, experimental: RUY-1390). `delete` is reserved too.
-    // Declared in the XML, not served, so not bound: Move, AddLocation, RemoveLocation, Play, OpenArt
+    // Declared in the XML, not served, so not bound: Move, AddLocation, RemoveLocation, OpenArt
     // (tst_platform_contract's NotBuilt list).
     {RomsManageInterface, "ListEntries", Kind::Method, "filter:a{sv} offset:u limit:u", "status:s entries:aa{sv}", "listEntries", "ManageEntry"},
     {RomsManageInterface, "ListSystems", Kind::Method, "", "status:s systems:a(ssut)", "listSystems", ""},
@@ -59,6 +59,7 @@ inline constexpr Member Members[] = {
     {RomsManageInterface, "FixMatch", Kind::Method, "id:s fix:a{sv}", "status:s", "fixMatch", ""},
     {RomsManageInterface, "Delete", Kind::Method, "ids:as", "status:s request:s", "deleteEntries", ""},
     {RomsManageInterface, "StartImport", Kind::Method, "args:a{sv}", "status:s request:s", "startImport", ""},
+    {RomsManageInterface, "Play", Kind::Method, "id:s", "status:s request:s", "play", ""},
     {RomsManageInterface, "ListLocations", Kind::Method, "", "status:s locations:aa{sv}", "listLocations", "Location"},
     {RomsManageInterface, "GetSettings", Kind::Method, "", "status:s settings:a{sv}", "getSettings", "Settings"},
     {RomsManageInterface, "SetSetting", Kind::Method, "key:s value:v", "status:s", "setSetting", ""},

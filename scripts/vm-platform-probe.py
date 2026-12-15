@@ -314,6 +314,7 @@ INVALID = [
     ("ListJobs", "", ()),
     ("CancelJob", "s", (TOO_LONG,)),
     ("ImportAvailable", "", ()),
+    ("Play", "s", (TOO_LONG,)),
 ]
 PACE = 0.6
 
@@ -345,13 +346,16 @@ def manage(sock, words):
         elif word == "invalid":
             for member, sig, args in INVALID:
                 print(manage_line(member, manage_call(rp, conn, ROMS_MANAGE, member, sig, args)), flush=True)
-        elif word.startswith("Delete="):
-            reply = manage_call(rp, conn, ROMS_MANAGE, "Delete", "as", ([word[len("Delete="):]],))
+        elif word.startswith(("Delete=", "Play=")):
+            # A request of one entry: Delete takes its id in a list, Play the id alone.
+            member, entry = word.split("=", 1)
+            sig, args = ("as", ([entry],)) if member == "Delete" else ("s", (entry,))
+            reply = manage_call(rp, conn, ROMS_MANAGE, member, sig, args)
             if isinstance(reply, str):
-                print(manage_line("Delete", reply), flush=True)
+                print(manage_line(member, reply), flush=True)
             else:
                 request = reply[1] if reply[0] == "ok" else ""
-                print("manage Delete %s%s" % (reply[0], " " + request if request else ""), flush=True)
+                print("manage %s %s%s" % (member, reply[0], " " + request if request else ""), flush=True)
         elif word.startswith("response="):
             print(response(conn, request, float(word[len("response="):])), flush=True)
         else:

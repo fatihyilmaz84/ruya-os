@@ -293,8 +293,9 @@ void MockRomsManageBackend::call(int call, const Member &member, const QVariantL
         status = gate(member);
     if (status.isEmpty())
         status = handle(name, args, values);
-    // A request (Delete, StartImport) that opened: its response waits for this reply.
-    const bool opened = status == Ok && (name == QLatin1String("Delete") || name == QLatin1String("StartImport"));
+    // A request (Delete, StartImport, Play) that opened: its response waits for this reply.
+    const bool opened = status == Ok
+        && (name == QLatin1String("Delete") || name == QLatin1String("StartImport") || name == QLatin1String("Play"));
     const QString request = opened ? values.value(0).toString() : QString();
     if (status != Ok)
         values.clear();
@@ -445,6 +446,13 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
         if (!scripted.isEmpty())
             return scripted;
         return openRequestFor(QStringLiteral("start-import"), {}, values);
+    }
+    if (name == QLatin1String("Play")) {
+        if (!isEntryId(args.value(0)))
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        return openRequestFor(QStringLiteral("play"), {args.value(0).toString()}, values);
     }
     if (name == QLatin1String("ListLocations")) {
         if (!scripted.isEmpty())

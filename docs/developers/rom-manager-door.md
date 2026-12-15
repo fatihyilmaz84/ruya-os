@@ -46,6 +46,7 @@ Requests, which return `ok` and a request id at once; the shell shows its own ca
 
 - `org.ruyaos.Platform1.RomsManage.Delete` (an admin's): the player confirms; the entries leave the collection.
 - `org.ruyaos.Platform1.RomsManage.StartImport` (anyone admitted): the shell's import sheet; the response carries the import job's id when one started.
+- `org.ruyaos.Platform1.RomsManage.Play` (anyone admitted but a guest; experimental): **no card**. The shell starts the entry as the Library's game `rom:<id>` with the app its player chose for it, the same way its own game page's Play does; with no app chosen yet, the shell comes to the front and its Play-with picker opens, the game starting on the player's choice (Back there returns to your app). The response is `ok` once the shell has taken the act (the game is starting, or the picker is shown: whether the game then runs is the shell's to show, not yours), `not-found` when the console's Games do not list the entry (yet), `failed` when no game may start now (nobody signed in, another game starting) or the entry cannot start (a set with a file on an absent drive, no app plays its system; the shell says why). Your app keeps running behind the game.
 
 One request per instance at a time (`busy`); a request ends with the shell's answer, after 600 s, with its instance, when its profile is no longer the active one (a switch or a lock) or is removed, or when `roms.manage` is denied (`cancelled`). A `cancelled` that comes because your profile left the active seat (a switch or a lock) does **not** prove the action did not run: if the player had already confirmed a delete it may finish, and an import the shell had started may go on. The collection tells the truth: after such a `cancelled`, list your entries again (`EntriesChanged` follows a delete) and check your jobs (`JobChanged`, `ListJobs`) before you tell the player nothing happened. A door that knows the action is running is planned (RUY-1756).
 
@@ -57,7 +58,7 @@ Signals reach only a manager instance that called `Register` (the lifecycle inte
 - `org.ruyaos.Platform1.RomsManage.JobChanged`: a job's record, at most twice a second, its final state always.
 - `org.ruyaos.Platform1.RomsManage.ImportAvailableChanged`: a drive came or the last one went.
 
-Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`; the signal is never sent): `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation` (in-place locations, RUY-1420), `org.ruyaos.Platform1.RomsManage.Play` (starting an entry with its Play-with app), `org.ruyaos.Platform1.RomsManage.OpenArt` (an entry's box art as a read-only fd) and `org.ruyaos.Platform1.RomsManage.LocationsChanged`.
+Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`; the signal is never sent): `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation` (in-place locations, RUY-1420), `org.ruyaos.Platform1.RomsManage.OpenArt` (an entry's box art as a read-only fd) and `org.ruyaos.Platform1.RomsManage.LocationsChanged`.
 
 No record of the door carries a path, a mount or a volume; every record is rebuilt from its key table.
 

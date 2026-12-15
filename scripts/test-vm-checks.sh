@@ -7803,7 +7803,8 @@ REMOTE, EXT = "ruya-platform-test", "org.fedoraproject.Platform.GL.default"
 UIDS = {"p1": 1001, "p2": 1002}
 WANT = [("ListEntries", "invalid-argument"), ("ListSystems", "ok"), ("Candidates", "invalid-argument"), ("FixMatch", "invalid-argument"),
         ("Delete", "invalid-argument"), ("StartImport", "invalid-argument"), ("ListLocations", "ok"), ("GetSettings", "ok"),
-        ("SetSetting", "invalid-argument"), ("ListJobs", "ok"), ("CancelJob", "invalid-argument"), ("ImportAvailable", "ok")]
+        ("SetSetting", "invalid-argument"), ("ListJobs", "ok"), ("CancelJob", "invalid-argument"), ("ImportAvailable", "ok"),
+        ("Play", "invalid-argument")]
 def load():
     try:
         return json.load(open(state_file))
@@ -7875,6 +7876,8 @@ def call(i, member, user):
         return "not-allowed"
     if member == "Delete" and i["profile"] == "p2" and "role_ignored" not in bugs:
         return "not-allowed"
+    if member == "Play" and i["profile"] == "p2" and "play_admin_only" in bugs:
+        return "not-allowed"
     return "ok"
 if tool == "date":
     st["clock"] += 1
@@ -7921,6 +7924,15 @@ if tool == "probe":
                 st["request"] = "req-1"
             save()  # before the line: the check answers the request once it reads it
             print("manage Delete " + s + (" req-1" if s == "ok" else ""), flush=True)
+        elif word.startswith("Play="):
+            # A play is the shell's: it answers by itself (no root answer); the fake id is no Library game: not-found.
+            s = call(i, "Play", user)
+            st["play"] = "req-play" if s == "ok" else ""
+            save()
+            print("manage Play " + s + (" req-play" if s == "ok" else ""), flush=True)
+        elif word.startswith("response=") and st.get("play"):
+            print("response none" if "play_unanswered" in bugs else "response %s not-found" % st["play"], flush=True)
+            st["play"] = ""
         elif word.startswith("response="):
             end = time.monotonic() + 20
             while time.monotonic() < end and not load().get("answered"):
@@ -8108,7 +8120,7 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept play_admin_only play_unanswered"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -8134,7 +8146,8 @@ for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-
     "ruya-session sent the record again to the restarted door" "after the re-grant: ListSystems is ok" \
     "Priority=10, a record granted: ListSystems is ok" "Priority=-1, a record granted: ListSystems is not-allowed" \
     "info: Priority=-1: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c8var" "$mb/good/ruyaos.conf is restored (Priority=10)" \
-    "CreateProfile made the standard profile p2" "the standard profile's manager: ListSystems ok, Delete not-allowed" \
+    "CreateProfile made the standard profile p2" "the standard profile's manager: ListSystems ok, Delete not-allowed, Play ok (a request, RUY-1416)" \
+    "the shell answered the standard profile's Play: ManageResponse(req-play, not-found), no such game in its Library" \
     "p1 is signed in again" "the standard profile p2 is deleted" \
     "info: (vi) $mb_app exports no D-Bus name" "the VM is clean: no fixture ref, no ruya-platform-test remote" "ALL CHECKS PASSED"; do
     expect_contains "platform manage: $want" "$out" "$want"
@@ -8155,6 +8168,7 @@ for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impe
     "still_listed:FAIL: ListAccessRequests still lists the answered req-1" \
     "admits_before_regrant:FAIL: before the re-grant: '" "no_regrant:FAIL: no re-grant of app-flatpak-$mb_app-" \
     "no_response:FAIL: the manager's ManageResponse: 'response none'" "args_unread:FAIL: the launched instance's calls with arguments not of their form" \
+    "play_admin_only:FAIL: the standard profile's manager: '" "play_unanswered:FAIL: the standard profile's Play: 'response none '" \
     "no_record:FAIL: no 'p1 app-flatpak-$mb_app-" "no_match:FAIL: B's match rules" \
     "sandbox_gone:FAIL: (ii) --sandbox: no instance with its sandbox's process came" \
     "no_sandbox_key:FAIL: (ii) --sandbox (app-flatpak-$mb_app-" "no_sandbox_key:no system bus but no [Instance] sandbox=true" \
@@ -8189,7 +8203,7 @@ print("probe", probe == served, len(served))
 print("mode", [m for m, _ in probe] == want)
 PYEOF
 )"
-expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 12"
+expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 13"
 expect_contains "platform manage: the mode's expectations name the probe's members in its order" "$out" "mode True"
 
 #@@ end

@@ -261,6 +261,8 @@ void Platform::onActiveProfileChanged()
     const bool accessDropped = dropForeign(m_access, [this](const AccessEntry &entry) {
         return m_access.handled(entry.info.request);
     });
+    // A play of the profile that left is no longer the shell's to start or answer.
+    m_plays.removeIf([this](const QHash<QString, QString>::iterator it) { return !isOfActiveProfile(it.value()); });
     if (manageDropped)
         emit manageRequestChanged();
     if (accessDropped)
@@ -271,11 +273,15 @@ void Platform::onActiveProfileChanged()
 void Platform::takeManageRequest(const ManageRequestInfo &info)
 {
     // Each request is dealt with once: a read-back lists what a signal announced before.
-    if (m_manage.known(info.request))
+    if (m_manage.known(info.request) || m_plays.contains(info.request))
         return;
     // Another profile's request is never shown and never answered (isOfActiveProfile).
     if (!isOfActiveProfile(info.profile))
         return;
+    if (info.action == QLatin1String("play")) {
+        takePlay(info);
+        return;
+    }
     // What the shell cannot execute yet is not left to wait its 600 s.
     if (info.action != QLatin1String("delete")) {
         answerManage(info.request, QStringLiteral("failed"));
@@ -295,8 +301,40 @@ void Platform::takeManageRequest(const ManageRequestInfo &info)
     emit manageRequestChanged();
 }
 
+void Platform::takePlay(const ManageRequestInfo &info)
+{
+    const QVariant id = info.args.value(QStringLiteral("id"));
+    if (id.metaType().id() != QMetaType::QString || id.toString().isEmpty()) {
+        answerManage(info.request, QStringLiteral("invalid-argument"));
+        return;
+    }
+    // No card and no admin rule (A12.1 point 2): the Shell's launch path decides.
+    m_plays.insert(info.request, info.profile);
+    emit playRequested(info.request, info.app, id.toString());
+}
+
+bool Platform::playOpen(const QString &request) const
+{
+    const auto it = m_plays.constFind(request);
+    return it != m_plays.constEnd() && !m_manage.handled(request) && isOfActiveProfile(it.value());
+}
+
+bool Platform::answerPlay(const QString &request, const QString &status)
+{
+    if (status != QLatin1String("ok") && status != QLatin1String("not-found") && status != QLatin1String("failed")) {
+        qWarning("ruya-shell: a play answered '%s' refused", qUtf8Printable(status));
+        return false;
+    }
+    if (!playOpen(request))
+        return false;
+    m_plays.remove(request);
+    answerManage(request, status);
+    return true;
+}
+
 void Platform::closeManage(const QString &request)
 {
+    m_plays.remove(request);
     // The service ended it: no answer is owed, and a later read-back must not bring it back.
     if (!m_manage.handled(request))
         m_manage.rememberHandled(request);
@@ -530,6 +568,7 @@ void Platform::mockReset()
         const bool wasBusy = !m_busyRequest.isEmpty();
         m_manage.clear();
         m_access.clear();
+        m_plays.clear();
         m_busyRequest.clear();
         m_deleteCall = 0;
         if (hadRequests)

@@ -1,0 +1,139 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import RuyaShell
+
+// A manager app's RomsManage.Play (ADR-048 A12.1 point 2, RUY-1416; 02 §1.8): a request with no card. Platform hands
+// over the active profile's request (playRequested); this reads the game's Play with answer (PlayWithState: two calls,
+// as the game page reads it), then takes the Shell's one Play decision (`play`, Shell.playGame), the game page's own,
+// and answers the app once (Platform.answerPlay):
+//   ok         the act was taken: the game is starting (the splash, then Session1), or the Play with picker is shown
+//   not-found  the Library holds no item "rom:<id>" (when asked, and again when the answer is in)
+//   failed     nobody may start a game now (`canStart`: signed out, a launch in progress), another play is being
+//              decided, or the decision refused it (its drive is absent, no app plays its system: a toast says why)
+// A request the service closed meanwhile (its 600 s, a switch of profile) is dropped unanswered (Platform.playOpen).
+//
+// With nothing chosen the picker opens over the shell, in the modal layer: `toFront()` brings the shell forward first
+// (the app goes behind Home, as Home from the Hub sends it). A choice starts the game; Back starts nothing and gives
+// the app that asked its place in front again (`backTo`).
+//
+//   u                  the scale
+//   play               the Shell's Play decision: function (itemId, playWith, openPicker) -> bool
+//   canStart           function () -> bool
+//   toFront            function (): the shell over the apps
+//   backTo             function (appId): that app in front again
+//   storeRequested     the picker's Store row: the Store's apps that play `system`
+Item {
+    id: managePlay
+
+    property real u: 1
+    property var play: null
+    property var canStart: null
+    property var toFront: null
+    property var backTo: null
+
+    signal storeRequested(string system, string systemName)
+
+    // The request being decided ("" when none) and the app that asked it.
+    property string request: ""
+    property string app: ""
+    // The game of the last request, which the picker shows: its item, title and system (Library's record when asked).
+    readonly property string itemId: playWith.itemId
+    property string title: ""
+    property string system: ""
+    // The picker's choice was made (its `closed` comes first, then `chosen`).
+    property bool chose: false
+
+    readonly property PlayWithPicker picker: pickerSlot.item as PlayWithPicker
+
+    // Counted by Shell.modalShown while the picker is on screen (its fade-out too).
+    visible: picker !== null && picker.opacity > 0
+
+    function known(itemId) {
+        return Library.item(itemId).id !== undefined
+    }
+
+    // A play request of the active profile (Platform.playRequested).
+    function take(requestId, appId, id) {
+        const item = "rom:" + id
+        const status = request !== "" || !canStart || !canStart() ? "failed"
+            : !known(item) ? "not-found" : ""
+        if (status !== "") {
+            Platform.answerPlay(requestId, status)
+            return
+        }
+        const record = Library.item(item)
+        request = requestId
+        app = appId
+        title = record.title ?? ""
+        system = record.romSystem ?? ""
+        playWith.systemName = record.romSystemName ?? ""
+        playWith.itemId = item
+        playWith.load()
+    }
+
+    // The game's Play with answer is in: the decision, then the answer.
+    function decide() {
+        if (request === "" || !playWith.ready)
+            return
+        const r = request
+        request = ""
+        if (!Platform.playOpen(r))
+            return
+        const status = !canStart() ? "failed"
+            : !known(playWith.itemId) ? "not-found"
+            : play(playWith.itemId, playWith, openPicker) ? "ok" : "failed"
+        Platform.answerPlay(r, status)
+    }
+
+    function openPicker() {
+        if (toFront)
+            toFront()
+        chose = false
+        pickerSlot.active = true
+        picker?.open()
+    }
+
+    // Back from the picker (no choice): the app that asked is in front again.
+    function pickerClosed() {
+        if (!chose && backTo)
+            backTo(app)
+        chose = false
+    }
+
+    PlayWithState {
+        id: playWith
+        onReadyChanged: managePlay.decide()
+    }
+
+    Connections {
+        target: Platform
+        function onPlayRequested(requestId, appId, id) {
+            managePlay.take(requestId, appId, id)
+        }
+    }
+
+    Loader {
+        id: pickerSlot
+        anchors.fill: parent
+        active: false
+        sourceComponent: Component {
+            PlayWithPicker {
+                id: shellPicker
+                objectName: "managePlayPicker"
+                u: managePlay.u
+                source: playWith
+                gameTitle: managePlay.title
+                storeSystem: managePlay.system
+                onClosed: Qt.callLater(managePlay.pickerClosed)
+                onChosen: {
+                    managePlay.chose = true
+                    managePlay.play(managePlay.itemId, null, null)
+                }
+                onStoreRequested: {
+                    managePlay.chose = true         // the Store page opens over the shell: no way back to the app
+                    managePlay.storeRequested(managePlay.system, playWith.systemName)
+                }
+            }
+        }
+    }
+}

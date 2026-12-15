@@ -25,6 +25,8 @@ RomsManage::RomsManage(std::unique_ptr<DoorBackend> backend, QObject *parent)
                     emit deleteEntriesFinished(call, status, v.value(0).toString());
                 else if (member == QLatin1String("StartImport"))
                     emit startImportFinished(call, status, v.value(0).toString());
+                else if (member == QLatin1String("Play"))
+                    emit playFinished(call, status, v.value(0).toString());
                 else if (member == QLatin1String("ListLocations"))
                     emit listLocationsFinished(call, status, v.value(0).toList());
                 else if (member == QLatin1String("GetSettings"))
@@ -92,6 +94,11 @@ int RomsManage::deleteEntries(const QStringList &ids)
 int RomsManage::startImport(const QVariantMap &args)
 {
     return m_door.send("StartImport", {args});
+}
+
+int RomsManage::play(const QString &id)
+{
+    return m_door.send("Play", {id});
 }
 
 int RomsManage::listLocations()
@@ -170,6 +177,12 @@ QString RomsManage::mockOpenRequest() const
 {
     auto *mock = mockBackend<MockRomsManageBackend>();
     return mock ? mock->openRequest() : QString();
+}
+
+QVariantMap RomsManage::mockOpenAction() const
+{
+    auto *mock = mockBackend<MockRomsManageBackend>();
+    return mock ? mock->openAction() : QVariantMap();
 }
 
 void RomsManage::mockReset()

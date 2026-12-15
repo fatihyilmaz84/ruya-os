@@ -1750,7 +1750,8 @@ GetSettings ok
 SetSetting invalid-argument
 ListJobs ok
 CancelJob invalid-argument
-ImportAvailable ok"
+ImportAvailable ok
+Play invalid-argument"
 # The PIN vm-goto.ps1 gives the admin it signs in (vm-input-check.sh uses the same).
 admin_pin="${PLAT_ADMIN_PIN:-1234}"
 # How many seconds an instance, a journal line or a probe's line gets (the host tests shorten it).
@@ -2044,8 +2045,8 @@ check_manage_shadow() {
 
 # A12 point 3: the role is the profile's, read at the call: a standard profile's Delete is refused, its reads are not.
 check_manage_standard() {
-    local out su suid t0 inst dir sc
-    echo "--- a standard profile's manager: its reads admitted, its Delete not-allowed"
+    local out su suid t0 inst dir sc req
+    echo "--- a standard profile's manager: its reads admitted, its Delete not-allowed, its Play the shell's (RUY-1416)"
     out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$pid" "$admin_pin" "Check Manager" standard "" 2>&1)"
     case "$out" in 'ssuu "ok" '*) mg_std="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$mg_std" ] && ok "CreateProfile made the standard profile $mg_std" || { bad "CreateProfile Check Manager: $out"; return; }
@@ -2059,9 +2060,15 @@ check_manage_standard() {
     if [ -n "$dir" ]; then
         sc="$(mg_scope "$dir")"
         mg_door_line "$t0" "$mg_std" "$sc" "launch record of $image_app (rom none)" || bad "no launch record of $sc for $mg_std"
-        out="$(mg_ask "$su" "$dir" ListSystems "Delete=$mg_fake_id")"
-        [ "$(echo "$out" | mg_status ListSystems) $(echo "$out" | mg_status Delete)" = "ok not-allowed" ] \
-            && ok "the standard profile's manager: ListSystems ok, Delete not-allowed" || bad "the standard profile's manager: '$(echo $out)', want ListSystems ok and Delete not-allowed"
+        out="$(mg_ask "$su" "$dir" ListSystems "Delete=$mg_fake_id" "Play=$mg_fake_id" "response=$mg_wait")"
+        [ "$(echo "$out" | mg_status ListSystems) $(echo "$out" | mg_status Delete) $(echo "$out" | mg_status Play)" = "ok not-allowed ok" ] \
+            && ok "the standard profile's manager: ListSystems ok, Delete not-allowed, Play ok (a request, RUY-1416)" \
+            || bad "the standard profile's manager: '$(echo $out)', want ListSystems ok, Delete not-allowed and Play ok"
+        # The real shell takes the play (no card): the Library holds no rom:<the fake id>, so it answers not-found.
+        req="$(echo "$out" | sed -n 's/^manage Play ok \([^ ]*\)$/\1/p')"
+        [ -n "$req" ] && echo "$out" | grep -qx "response $req not-found" \
+            && ok "the shell answered the standard profile's Play: ManageResponse($req, not-found), no such game in its Library" \
+            || bad "the standard profile's Play: '$(echo "$out" | grep '^response' | tr '\n' ' ')', want ManageResponse(<its request>, not-found) from the shell"
     else
         bad "no instance of $image_app for $mg_std"
     fi

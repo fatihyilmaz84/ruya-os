@@ -32,6 +32,7 @@ Item {
     SignalSpy { id: systemsSpy; target: RomsManage; signalName: "listSystemsFinished" }
     SignalSpy { id: entriesSpy; target: RomsManage; signalName: "listEntriesFinished" }
     SignalSpy { id: deleteSpy; target: RomsManage; signalName: "deleteEntriesFinished" }
+    SignalSpy { id: playSpy; target: RomsManage; signalName: "playFinished" }
     SignalSpy { id: fixSpy; target: RomsManage; signalName: "fixMatchFinished" }
     SignalSpy { id: candidatesSpy; target: RomsManage; signalName: "candidatesFinished" }
 
@@ -59,7 +60,7 @@ Item {
             hooks.setLanguage("en")
             Lifecycle.mockReset()
             RomsManage.mockReset()
-            for (const spy of [registerSpy, systemsSpy, entriesSpy, deleteSpy, fixSpy, candidatesSpy])
+            for (const spy of [registerSpy, systemsSpy, entriesSpy, deleteSpy, playSpy, fixSpy, candidatesSpy])
                 spy.clear()
         }
 
@@ -167,7 +168,8 @@ Item {
             compare(textOf(page, "gameIdentified"), "Tanındı")
             compare(child(page, "gameFix").text, "Eşleştir…")
             compare(child(page, "gameDelete").text, "Sil…")
-            compare(textOf(page, "gamePlayReason"), "Şimdilik bu oyunu Oyunlar’dan başlatın.")
+            compare(child(page, "gamePlay").text, "Oyna")
+            verify(findChild(page, "gamePlayReason") === null, "no line sends the player to Games (RUY-1416)")
         }
 
         // A game with no match: the warning badge, "No match" in warningText, no region ("—"), no region badge.
@@ -272,8 +274,8 @@ Item {
 
         // ---- an incomplete set -----------------------------------------------------------------------
 
-        // A disc on a drive that is away: the Unavailable badge, Play dimmed with the warning in place of the usual line, the
-        // first missing name cut at 30 with the ellipsis as the 30th, the others counted.
+        // A disc on a drive that is away: the Unavailable badge, Play dimmed with the warning as its reason (A plays the error
+        // cue and asks the door for nothing), the first missing name cut at 30 with the ellipsis as the 30th, the others counted.
         function test_an_incomplete_set_says_what_is_missing() {
             const lengthy = "Lanternfall (Disc 2) with a very long name.cue"
             RomsManage.mockPut([{ id: gamma, available: false, missing: ["Lanternfall (Disc 2).cue"] }])
@@ -284,7 +286,13 @@ Item {
             verify(child(page, "gamePlay").dimmed)
             compare(textOf(page, "gameMissing"), "Can't play: Lanternfall (Disc 2).cue is missing.")
             compare(child(page, "gameMissing").color, Theme.warningText)
-            verify(!shownIn(page, "gamePlayReason"), "the warning takes the place of the usual line")
+            const blocked = spyOn(child(page, "gameHeader"), "actionBlocked")
+            verify(child(page, "gamePlay").activeFocus, "the dimmed Play keeps the focus")
+            press(Qt.Key_Return)
+            compare(blocked.count, 1, "A on the dimmed Play says it is blocked")
+            wait(30)
+            compare(playSpy.count, 0, "and asks the door for nothing")
+            compare(RomsManage.mockOpenRequest(), "")
             RomsManage.mockPut([{ id: gamma, missing: [lengthy] }])
             tryCompare(child(page, "gameMissing"), "text", "Can't play: Lanternfall (Disc 2) with a v… is missing.")
             RomsManage.mockPut([{ id: gamma, missing: [lengthy, "b.bin", "c.bin"] }])
@@ -298,17 +306,13 @@ Item {
 
         // ---- focus -----------------------------------------------------------------------------------
 
-        // Opens on Play (dimmed, still a stop: A tells it is blocked and calls nothing); Right along the buttons, nothing past
-        // Delete, Up from the buttons is the tab pill's and Down returns to the button.
+        // Opens on Play (alive for a game that is there, RUY-1416); Right along the buttons, nothing past Delete, Up from the
+        // buttons is the tab pill's and Down returns to the button.
         function test_the_focus_runs_along_the_buttons() {
             const app = gameApp(gamma, "Gamma Saga")
             const page = app.page
-            const blocked = spyOn(child(page, "gameHeader"), "actionBlocked")
-            verify(child(page, "gamePlay").dimmed, "Play is dimmed")
-            compare(hintTexts(app).join("|"), "Back|Tabs", "a dimmed Play names no A (the resolver, RUY-1734)")
-            press(Qt.Key_Return)
-            compare(blocked.count, 1, "A on the dimmed Play says it is blocked")
-            compare(blocked.signalArguments[0][0], "play")
+            verify(!child(page, "gamePlay").dimmed, "Play is alive")
+            compare(hintTexts(app).join("|"), "Select|Back|Tabs", "Play names A")
             compare(app.stack.length, 2)
             press(Qt.Key_Left)
             verify(child(page, "gamePlay").activeFocus, "nothing left of Play")
@@ -326,9 +330,10 @@ Item {
             tryVerify(() => child(page, "gameFix").activeFocus, 2000, "and Down brings the focus back to the button")
         }
 
-        // A dimmed header button names no A (ControlState.resolveHints, ADR-054): Play always, Fix match and Delete for a profile
-        // that is no admin; a button that is alive keeps Select. Back and Tabs stay.
+        // A dimmed header button names no A (ControlState.resolveHints, ADR-054): Play of a set with a file away, Fix match and
+        // Delete for a profile that is no admin; a button that is alive keeps Select. Back and Tabs stay.
         function test_a_dimmed_button_shows_no_a_in_the_hint_bar() {
+            RomsManage.mockPut([{ id: alpha, available: false, missing: ["Alpha Quest.nes"] }])
             const app = gameApp(alpha, "Alpha Quest")
             const names = () => app.hints.filter(h => h.action === "accept").map(h => h.text)
             verify(child(app, "gamePlay").dimmed)
@@ -443,7 +448,7 @@ Item {
             RomsManage.mockPut([{ id: gamma, available: true, missing: [], members: filesOf(["a.m3u", "b.cue", "c.bin", "d.bin"]) }])
             tryVerify(() => !shownIn(page, "gameUnavailable"), 2000, "the badge went")
             tryCompare(child(page, "gameFact_files"), "value", "4")
-            compare(textOf(page, "gamePlayReason"), "Start this game from Games for now.")
+            verify(!child(page, "gamePlay").dimmed, "Play is alive again")
             verify(child(page, "gameFix").activeFocus)
             compare(entriesSpy.count - before, 2, "one read for each change, none for a member")
         }
@@ -1204,6 +1209,67 @@ Item {
             compare(child(sheet, "fixRow_11").opacity, 1)
         }
 
+        // ---- Play (RUY-1416) ----------------------------------------------------------------------------
+
+        // A on Play asks the door to play this entry alone: the shell is shown "play" with its id. "ok" says nothing (the
+        // shell has taken over) and the page stays; a second A while the request is open asks nothing.
+        function test_play_asks_the_shell_to_start_the_game() {
+            const app = gameApp(alpha, "Alpha Quest")
+            const page = app.page
+            verify(child(page, "gamePlay").activeFocus, "the page opens on Play")
+            verify(!child(page, "gamePlay").dimmed, "and Play is alive for a game that is there")
+            press(Qt.Key_Return)
+            tryCompare(playSpy, "count", 1)
+            compare(playSpy.signalArguments[0][1], "ok")
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000, "the shell was asked")
+            compare(RomsManage.mockOpenAction(), { action: "play", ids: [alpha] })
+            compare(playSpy.signalArguments[0][2], RomsManage.mockOpenRequest())
+            verify(page.playing.open)
+            const refused = spyOn(page, "refused")
+            press(Qt.Key_Return)
+            wait(30)
+            compare(playSpy.count, 1, "a second A during the open request does nothing")
+            compare(refused.count, 1, "and says so (the error cue)")
+            verify(RomsManage.mockAnswer("ok"))
+            tryVerify(() => !page.playing.open, 2000)
+            verify(!shownIn(page, "gameRefusal"), "ok says nothing")
+            compare(app.stack.length, 2, "the page stays")
+            verify(child(page, "gamePlay").activeFocus)
+        }
+
+        // The shell's refusal (or the door's) is a caption under the buttons in Play's own words; the page and its focus stay,
+        // and the next try clears it. A play's "not-found" (Games does not list the game yet) never takes the page away.
+        function test_a_refused_play_is_a_caption() {
+            const words = {
+                "not-found": ["Games doesn't list this game yet. Try again in a moment.", "Oyunlar bu oyunu henüz listelemiyor. Biraz sonra yeniden deneyin."],
+                "failed": ["The console can't start this game now. Try again.", "Konsol bu oyunu şu an başlatamıyor. Yeniden deneyin."],
+                "not-allowed": ["This profile can't start games from here.", "Bu profil buradan oyun başlatamaz."],
+                "busy": ["The game library is busy. Try again in a moment.", "Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin."]
+            }
+            for (const status of Object.keys(words)) {
+                init()
+                const app = gameApp(alpha, "Alpha Quest")
+                const page = app.page
+                press(Qt.Key_Return)
+                tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+                verify(RomsManage.mockAnswer(status))
+                tryVerify(() => !page.playing.open, 2000)
+                const caption = child(page, "gameRefusal")
+                verify(caption.visible, status + ": the caption shows")
+                compare(caption.text, words[status][0], status)
+                compare(caption.color, Theme.errorText)
+                verify(app.stack.length === 2 && child(page, "gamePlay").activeFocus, status + ": the page and its focus stay")
+                compare(page.settings.notAdmin, false, "a play's refusal says nothing of the role")
+                hooks.setLanguage("tr")
+                compare(caption.text, words[status][1], status + " in Turkish")
+                hooks.setLanguage("en")
+                press(Qt.Key_Return)
+                tryVerify(() => !caption.visible, 2000, "the next try clears it")
+                RomsManage.mockAnswer("cancelled")
+                app.destroy()
+            }
+        }
+
         // ---- Delete -----------------------------------------------------------------------------------
 
         // Delete asks the door for the entry's id alone: the shell opens its card; Cancel leaves the page as it was, with no
@@ -1450,6 +1516,8 @@ Item {
                           "Lanternfall (Disc 4).bin"]
             return [
                 { name: "game", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => {} },
+                { name: "playrefused", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockFail("Play", "failed"),
+                  finish: app => { keyClick(Qt.Key_Return); tryVerify(() => app.page.playing.problem === "failed", 2000) } },
                 { name: "set", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 5)) }]), finish: app => {} },
                 { name: "set-end", id: gamma, title: "Lanternfall",

@@ -401,9 +401,10 @@
          opaque ids: "internal", or 32 lowercase hex digits.
 
          Requests (StartImport, Delete, Play) return (status, request) at once; the shell shows
-         its own card or sheet over the frozen app (none for Play), executes the action itself
-         (through GameData1, or for Play its own launch path) and answers. The outcome is ManageResponse, sent to the calling
-         instance's connections alone (unicast), always after the call replied its id. One
+         its own card or sheet over the frozen app (Play has none), executes the action itself
+         (through GameData1; Play through its own launch path) and answers. The outcome is
+         ManageResponse, sent to the calling instance's connections alone (unicast), always
+         after the call replied its id. One
          request per instance across Roms and RomsManage ("busy"); a request ends with the
          shell's answer, after 600 s, when its instance ends, when its profile is no longer the
          active one (a switch or a lock) or is removed, or on a deny of "roms.manage" (then
@@ -645,14 +646,16 @@
     </method>
 
     <!-- A request to start the entry `id` as the Library item "rom:<id>" with its Play-with app
-         (ADR-048 A12.1 point 2). The shell shows no card: it starts the game through its own
-         launch path, the one the game page uses (with no app chosen yet, its Play-with picker
-         opens over the shell and the game starts on the player's choice), and answers at once;
-         ManageResponse tells ok (the shell took the act: the game is starting, or the picker is
-         shown), not-found (the Library holds no such game) or failed (signed out, or another
-         launch in progress). Anyone admitted may (no guest). The
-         answer: "ok" and the request id, "not-an-app", "invalid-argument", "not-allowed",
-         "busy", "rate-limited", "failed". -->
+         (ADR-048 A12.1 point 2). The shell shows no card and the door launches nothing: the
+         shell takes the game page's own Play decision through its own launch path (with no app
+         chosen yet, its Play-with picker opens over the shell and the game starts on the
+         player's choice) as soon as it has read the game's Play-with answer, and answers.
+         ManageResponse tells "ok" (the shell took the act: the game is starting, or the picker
+         is shown; how the launch ends is the shell's to show, not the app's), "not-found" (the
+         Library holds no such game) or "failed" (signed out, another launch in progress, or
+         the game cannot start: a set not all present, no app plays its system). Any admitted
+         profile but a guest may ask. The answer: "ok" and the request id, "not-an-app",
+         "invalid-argument", "not-allowed", "busy", "rate-limited", "failed". -->
     <method name="Play">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>

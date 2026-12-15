@@ -45,6 +45,13 @@ PlayWithSource {
         : perGame ? "override"
         : "choose"
 
+    // Why Play of `item` (this ROM's Library record) cannot start now, "" when it can: its drive first, then no app at
+    // all. The game page dims Play with it (RUY-1702); the Shell's one Play decision refuses with it (RUY-1416).
+    function blockedReason(item) {
+        return InstallationText.unavailable(item) ? InstallationText.romPlayReason(item)
+            : state === "none" ? statusLine : ""
+    }
+
     function nameOf(appId) {
         return (candidates.find(c => c.app === appId) ?? {}).name ?? appId
     }

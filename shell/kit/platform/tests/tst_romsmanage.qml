@@ -76,7 +76,7 @@ TestCase {
     function everyMember() {
         return [
             ["listEntries", {}, 0, 10], ["listSystems"], ["candidates", alpha, ""], ["fixMatch", dump, { title: "Mine" }],
-            ["deleteEntries", [alpha]], ["startImport", {}], ["listLocations"], ["getSettings"],
+            ["deleteEntries", [alpha]], ["startImport", {}], ["play", alpha], ["listLocations"], ["getSettings"],
             ["setSetting", "artwork", false], ["listJobs"], ["cancelJob", "job"], ["importAvailable"]
         ]
     }
@@ -260,6 +260,30 @@ TestCase {
         compare(ask("deleteEntries", [alpha])[1], "ok", "free again once answered")
         compare(ask("startImport", { location: "/media/usb" })[1], "invalid-argument", "no path, an opaque location id")
         compare(ask("startImport", { drive: "x" })[1], "invalid-argument")
+    }
+
+    // Play (RUY-1416): a request of any admitted non-guest, a standard profile's included; the shell is shown "play" with
+    // the one entry id, its answer reaches the app with no job, and the collection stays as it is (the shell starts the game).
+    function test_a_play_is_a_request_of_a_standard_profile() {
+        registerConnection()
+        verify(RomsManage.mockRole("standard"))
+        compare(ask("play", "nope")[1], "invalid-argument", "an entry id is 32 hex digits")
+        compare(RomsManage.mockOpenRequest(), "", "nothing opened")
+        const r = ask("play", alpha)
+        compare(r[1], "ok")
+        compare(r[2], RomsManage.mockOpenRequest())
+        compare(RomsManage.mockOpenAction(), { action: "play", ids: [alpha] })
+        compare(ask("play", beta)[1], "busy", "one request per instance")
+        compare(ask("deleteEntries", [alpha])[1], "not-allowed", "Delete stays an admin's")
+        verify(RomsManage.mockAnswer("not-found"))
+        tryCompare(responseSpy, "count", 1)
+        compare(responseSpy.signalArguments[0], [r[2], "not-found", ""])
+        compare(ask("play", alpha)[1], "ok", "free again once answered")
+        verify(RomsManage.mockAnswer("ok"))
+        tryCompare(responseSpy, "count", 2)
+        compare(responseSpy.signalArguments[1][2], "", "no job for a play")
+        compare(entriesSpy.count, 0, "the collection is unchanged")
+        compare(ask("listEntries", {}, 0, 100)[2].length, 5)
     }
 
     // StartImport ok: the response carries the job, which ListJobs and JobChanged follow; CancelJob ends it.

@@ -33,6 +33,12 @@ class GameData;
 // execute yet (start-import) "failed", ids that make no request "invalid-argument". The card calls
 // confirmManage() (the delete through GameData, then the answer) or cancelManage().
 //
+// A manager's Play (ADR-048 A12.1 point 2, RUY-1416) has no card and no admin rule: the facade
+// hands the active profile's request to the Shell (playRequested), which starts the game through
+// its own launch path and answers it once with answerPlay(); an id that is no string or empty is
+// "invalid-argument" at once. A play the service closed, or of a profile that left the active seat,
+// is no longer open (playOpen) and is not answered.
+//
 // ROM access requests (ADR-048 A11.3): an app asks for ROMs (pick, hash, system, all). The facade
 // queues AccessRequested the same way (one read-back, `accessRequest` the first, oldest first) and
 // the card or picker calls answerAccess(choice, ids). A request of a profile that is not the active
@@ -120,6 +126,13 @@ public:
     Q_INVOKABLE void confirmManage();
     // The player declined (Back or Cancel): the app is answered "cancelled".
     Q_INVOKABLE void cancelManage();
+    // Is the play `request` (playRequested) still the shell's to answer: not answered, not closed by
+    // the service, and of the active profile?
+    Q_INVOKABLE bool playOpen(const QString &request) const;
+    // Answers the play `request` once: "ok" (the shell took the act: the game is starting, or its
+    // Play with picker is shown), "not-found" (the Library holds no such game) or "failed". False,
+    // and nothing sent, for another word or a request that is not open (playOpen).
+    Q_INVOKABLE bool answerPlay(const QString &request, const QString &status);
 
     // The player answered the current ROM request: `choice` is "always", "once", "deny" or "cancel"
     // (another word is refused and logged), `ids` the entries picked or confirmed (empty for
@@ -129,7 +142,8 @@ public:
 
     // Tests only, and only with the mock backend (otherwise no-ops).
     Q_INVOKABLE void mockReset();
-    // A manager request of `profile`'s `app` (action "delete" with args {ids}); returns its id. With
+    // A manager request of `profile`'s `app` (action "delete" with args {ids}, "play" with {id}, ...);
+    // returns its id. With
     // `announce` the service tells the shell (ManageRequested); without, it only waits to be read
     // back (refreshRequests), as a request made while the shell was not running.
     Q_INVOKABLE QString mockManageRequest(const QString &profile, const QString &app, const QString &action,
@@ -174,6 +188,9 @@ signals:
     // `request` was answered `status`; `result` is the service's reply ("ok", "invalid-argument":
     // it no longer knew the request, ...). The request is gone from the queue either way.
     void manageAnswered(const QString &request, const QString &status, const QString &result);
+    // The manager app `app` of the active profile asks to play the entry `id` (the Library item
+    // "rom:<id>"): the Shell decides and answers with answerPlay(). Once per request.
+    void playRequested(const QString &request, const QString &app, const QString &id);
     void capabilitiesChanged();
     void permissionsChanged();
     // status: see api/dbus/org.ruyaos.Platform1.xml
@@ -202,6 +219,7 @@ private:
     };
 
     void takeManageRequest(const ManageRequestInfo &info);
+    void takePlay(const ManageRequestInfo &info);
     void closeManage(const QString &request);
     void onActiveProfileChanged();
     void onRequestsListed(const QString &status, const QList<QVariantMap> &records);
@@ -231,6 +249,7 @@ private:
     // across mockReset().
     quint64 m_seq = 0;
     QString m_busyRequest;            // the request whose delete is running
+    QHash<QString, QString> m_plays;  // the plays handed to the Shell and not answered: request -> profile
     quint64 m_deleteCall = 0;
     QPointer<QQmlEngine> m_engine; // where the Profiles singleton is found (set by create())
     QVariantList m_capabilities;

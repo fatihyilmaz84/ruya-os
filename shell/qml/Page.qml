@@ -65,6 +65,9 @@ FocusScope {
 
     // The Shell's runner of a game card's action, function (itemId, action): the game page's Close game (RUY-524).
     property var runOption: null
+    // The Shell's one Play decision (Shell.playGame, RUY-1416): function (itemId, playWith, openPicker); the game page's
+    // Play and a manager app's RomsManage.Play both go through it.
+    property var playGame: null
 
     signal backRequested()
     // Ask the shell to push another page over this one (a detail page, T-111).
