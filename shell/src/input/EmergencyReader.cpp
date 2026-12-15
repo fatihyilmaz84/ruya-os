@@ -11,7 +11,7 @@ EmergencyReader::EmergencyReader(QObject *parent)
             setActive(true);
     });
     connect(&m_devices, &PadDevices::axisRange, this, [this](int pad, int code, int minimum, int maximum) {
-        padFor(pad)->setAxisRange(code, minimum, maximum);
+        padFor(pad).setAxisRange(code, minimum, maximum);
     });
     connect(&m_devices, &PadDevices::padEvent, this, &EmergencyReader::padEvent);
     connect(&m_devices, &PadDevices::gone, this, &EmergencyReader::padGone);
@@ -79,30 +79,30 @@ void EmergencyReader::setActive(bool on)
     emit activeChanged();
 }
 
-PadMapper *EmergencyReader::padFor(int pad)
+PadMapper &EmergencyReader::padFor(int pad)
 {
-    PadMapper *&mapper = m_pads[pad];
-    if (!mapper) {
-        mapper = new PadMapper(this);
+    if (!m_pads.contains(pad)) {
+        m_pads.insert(pad, PadMapper());
         emit padCountChanged();
     }
-    return mapper;
+    return m_pads[pad]; // looked up after the signal: a listener may have changed the table
 }
 
 void EmergencyReader::padEvent(int pad, int type, int code, int value)
 {
     if (!m_active)
         return;
-    emitKeys(padFor(pad)->handle(type, code, value));
+    emitKeys(padFor(pad).handle(type, code, value));
 }
 
 void EmergencyReader::padGone(int pad)
 {
-    PadMapper *mapper = m_pads.take(pad);
-    if (!mapper)
+    auto it = m_pads.find(pad);
+    if (it == m_pads.end())
         return;
-    emitKeys(mapper->releaseEverything());
-    mapper->deleteLater();
+    const std::vector<PadMapper::KeyEvent> released = it->releaseEverything();
+    m_pads.erase(it);
+    emitKeys(released);
     emit padCountChanged();
 }
 
@@ -128,7 +128,7 @@ void EmergencyReader::mockPadEvent(int pad, int type, int code, int value)
 void EmergencyReader::mockPadRange(int pad, int code, int minimum, int maximum)
 {
     if (m_active)
-        padFor(pad)->setAxisRange(code, minimum, maximum);
+        padFor(pad).setAxisRange(code, minimum, maximum);
 }
 
 void EmergencyReader::mockPadGone(int pad)

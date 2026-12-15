@@ -96,12 +96,6 @@ bool testBit(const unsigned char *bits, int code)
 {
     return (bits[code / 8] >> (code % 8)) & 1;
 }
-
-// What the emergency table reads of a pad.
-constexpr int Buttons[] = { PadMapper::BtnSouth,    PadMapper::BtnEast,      PadMapper::BtnStart,
-                            PadMapper::BtnMode,     PadMapper::BtnDpadUp,    PadMapper::BtnDpadDown,
-                            PadMapper::BtnDpadLeft, PadMapper::BtnDpadRight };
-constexpr int Axes[] = { PadMapper::AbsX, PadMapper::AbsY, PadMapper::AbsHat0X, PadMapper::AbsHat0Y };
 } // namespace
 #endif
 
@@ -163,10 +157,10 @@ void PadDevices::resync(Pad *pad)
 #ifdef Q_OS_LINUX
     unsigned char keys[KEY_MAX / 8 + 1] = {};
     if (::ioctl(pad->fd, EVIOCGKEY(sizeof(keys)), keys) >= 0) {
-        for (int code : Buttons)
+        for (int code : PadMapper::Buttons)
             emit padEvent(pad->id, EV_KEY, code, testBit(keys, code) ? 1 : 0);
     }
-    for (int code : Axes) {
+    for (int code : PadMapper::Axes) {
         input_absinfo info;
         if (::ioctl(pad->fd, EVIOCGABS(code), &info) == 0 && info.maximum > info.minimum)
             emit padEvent(pad->id, EV_ABS, code, info.value);

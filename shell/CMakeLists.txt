@@ -135,8 +135,6 @@ qt_add_qml_module(ruyashell
         src/power/MonotonicClock.h src/power/MonotonicClock.cpp
         src/power/ScreenPower.h src/power/ScreenPower.cpp
         src/input/KeyRouter.h src/input/KeyRouter.cpp
-        src/input/PadMapper.h src/input/PadMapper.cpp
-        src/input/PadDevices.h src/input/PadDevices.cpp
         src/input/EmergencyReader.h src/input/EmergencyReader.cpp
         src/input/InputBackend.h
         src/input/InputProfileCalls.h src/input/InputProfileCalls.cpp
@@ -345,6 +343,10 @@ target_include_directories(ruyashell PUBLIC src/performance)   # T-451
 target_link_libraries(ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::Multimedia Qt6::DBus Qt6::GuiPrivate)
 # ShellKit (src/kithost) holds the shell's providers of RuyaKit's ThemeSource, Sfx and InputSource.
 target_link_libraries(ruyashell PUBLIC ruyakit)
+# The emergency reader (src/input/EmergencyReader) reads the pads with the kit's private pad library
+# (RuyaKitPads, kit/CMakeLists.txt: PadDevices, PadMapper; ADR-015 A3.3): one copy, shell -> kit.
+# PUBLIC: EmergencyReader.h, a header of this module, includes PadDevices.h.
+target_link_libraries(ruyashell PUBLIC RuyaKitPads)
 
 # Translations: the .ts files in i18n/ are compiled to .qm and embedded as :/i18n/ruyashell_<lang>.qm.
 # English is the source language, but its .ts carries the plural forms ("1 attempt left").

@@ -2,22 +2,22 @@
 
 #include <QHash>
 #include <QObject>
-#include <QQmlEngine>
 #include <QSet>
 #include <QString>
 #include <QTimer>
 
-// The physical pads the emergency reader reads itself (RUY-410, 06 sections 3 and 8): every
+// The physical pads the shell's emergency reader reads itself (RUY-410, 06 sections 3 and 8): every
 // /dev/input/event* node udev tags ID_INPUT_JOYSTICK that the shell may open (logind's ACL gives
 // ruya-shell the physical pads; ruya-input's virtual pads are 0600 for the profile user, so they
 // never open). While started it looks for new nodes every second, so a pad plugged in or paired
 // during the outage works too, and a node that vanishes (read fails with ENODEV) is reported gone.
-// ruya-input's own virtual devices (EVIOCGPHYS "ruya-input/...") are never read. It only reads; it never grabs a pad, so a game that has one is not disturbed. Linux only: on
-// other hosts start() finds nothing.
+// ruya-input's own virtual devices (EVIOCGPHYS "ruya-input/...") are never read. It only reads; it
+// never grabs a pad, so a game that has one is not disturbed. Linux only: on other hosts start()
+// finds nothing. Kit-private C++ (the RuyaKitPads library, ADR-015 A3.3): no QML type, not RuyaKit's
+// API; the shell links it, and the app host (shell/kit/apphost, A4) will.
 class PadDevices : public QObject
 {
     Q_OBJECT
-    QML_ELEMENT
 
 public:
     explicit PadDevices(QObject *parent = nullptr);
@@ -25,10 +25,10 @@ public:
 
     void start();
     // Closes every pad (each is reported gone).
-    Q_INVOKABLE void stop();
+    void stop();
     // Tests: a pad with no device behind it, so stop() and the destructor have one to close.
-    Q_INVOKABLE void mockPad(int id);
-    Q_INVOKABLE int padCount() const { return static_cast<int>(m_pads.size()); }
+    void mockPad(int id);
+    int padCount() const { return static_cast<int>(m_pads.size()); }
     bool started() const { return m_timer.isActive(); }
 
 signals:
