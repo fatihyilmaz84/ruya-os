@@ -473,7 +473,7 @@ Item {
         }
 
         // ---- screenshots (dev.ps1 shots): the canvas board a-priv, EN and TR at 720p and 1080p ----
-        function shot(lang, w, h) {
+        function shot(dir, lang, w, h) {
             DeviceSettings.language = lang
             host.width = w
             host.height = h
@@ -494,27 +494,27 @@ Item {
             wait(900)
             grabImage(tc.shell)
             wait(300)
-            grabImage(tc.shell).save(shotsDir + "/app-rom-keys-" + lang + "-" + h + "p.png")
+            grabImage(tc.shell).save(dir + "app-rom-keys-" + lang + "-" + h + "p.png")
         }
         function test_zz_screenshots_rom_keys() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shot("en", 1920, 1080)
+            shot(shotsDir + "/", "en", 1920, 1080)
         }
         function test_zz_screenshots_rom_keys_tr() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shot("tr", 1920, 1080)
+            shot(shotsDir + "/", "tr", 1920, 1080)
         }
         function test_zz_screenshots_rom_keys_720() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shot("en", 1280, 720)
+            shot(shotsDir + "/", "en", 1280, 720)
         }
         function test_zz_screenshots_rom_keys_720_tr() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shot("tr", 1280, 720)
+            shot(shotsDir + "/", "tr", 1280, 720)
         }
     }
 }
