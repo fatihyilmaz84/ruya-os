@@ -104,8 +104,9 @@ void AppSfx::apply()
         return;
     m_resolved = true;
     m_theme = theme;
-    // The bundled theme's files, with the chosen theme's over them when it is a folder here: a `user:<folder>`
-    // theme is none (its files are in ruya-shell's data, A4.5), nor is a name that is not one plain component.
+    // The bundled theme's files, with the chosen theme's over them when it is a folder here (a plain path
+    // component). A `user:<folder>` theme names no folder here, its files are in ruya-shell's data (A4.5), so
+    // its cues are the bundled ones.
     QHash<QString, QString> files = cuesOf(m_soundsDir + QLatin1Char('/') + QLatin1String(BundledTheme));
     if (RuyaKit::UiJson::plainName(theme) && theme != QLatin1String(BundledTheme)) {
         const QHash<QString, QString> chosen = cuesOf(m_soundsDir + QLatin1Char('/') + theme);
