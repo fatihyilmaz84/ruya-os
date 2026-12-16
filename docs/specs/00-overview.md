@@ -1052,3 +1052,19 @@ Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds 
 **Decision.** Each `public_bus_doors` entry in `security-baseline.json` gains `vm_proof`, a list of "<script> <mode>" checks. `vm-queue` writes `DOOR UNPROVEN: <interface> (<check> <result>)` into its summary for each listed check that did not PASS, and `lint-bus-policies` refuses a door entry without `vm_proof`.
 
 **Consequences.** Whether an unproven door may ship stays an owner call; before Phase 6 the release gate refuses an image with an unproven door. A data change plus about 40 lines of PowerShell.
+
+### ADR-056 — ruya-gamedata stays one service, with one root, one worker and one lock order — *Accepted (architect, 2026-12-16, audit lead-95)*
+
+**Context.** gamedata now serves the index, import, scan, manage, identification and art. `dbus.rs` holds the composition root and the orchestration, `mover.rs` is a shared hub, and eight locks have no written order. RUY-1797 and Move/AddLocation will add writers and wake paths.
+
+**Decision.** 1. It stays one service and one process; the collection never gets a second owner (01 §3 item 12). 2. A composition root `Service` (new `core.rs`) owns Shared, ArtStore, Tables, SettingsStore, Jobs, Scans, Folders and places. `main.rs` builds it; `GameDataIface` holds an `Arc<Service>` and only converts types; the orchestration in `dbus.rs` moves to its module (`import.rs`, `scan.rs`, `manage.rs`, `art.rs`). 3. Background work runs on the one identification thread, fed by one typed channel `Work { Systems(Vec<String>), Art(Vec<String>), ArtAll }`; Shared's wake carries `Work`. No second worker thread and no second wake callback. Between items the worker drains the channel (dat passes and new imports before covers). 4. The lock order is `Shared::job` -> `ArtStore::writer` -> `Shared::writer` -> the collection RwLock. Every other lock (missed set, Tables, Settings, Jobs, Scans) is a leaf: nothing else is taken while it is held. No lock is held across a helper connection, and the worker never takes `Shared::job` for art. This order goes in `collection.rs`'s module doc. 5. `mover.rs` splits before Move lands: `pending.rs` (Plan, PendingSet, sweep, moved_already), `fsio.rs` (CollectionDir, StateDir, free_bytes, random_id_bytes, poisoned), and the tests' World in a test-support module.
+
+**Consequences.** RUY-1797 builds point 3 now. Points 2 and 5 are pure moves after 1797 merges, with no behaviour change and the same tests. Move/AddLocation use `pending.rs`.
+
+### ADR-057 — The VM queue's checks follow what changed — *Accepted (architect, 2026-12-16, audit lead-95)*
+
+**Context.** The checks an image must pass are chosen by hand from ticket comments (RUY-1638 has 21). The default list misses every check of the lanes since lead-88, and nothing says which code an image never proved.
+
+**Decision.** `scripts/vm-check-map.json` maps repository path globs to "<script> <mode>" checks. `vm-queue.ps1 -Since <commit>` runs the union of the checks whose globs match `git diff --name-only <commit>..HEAD`, plus the default list. The summary names each changed glob with no check as `UNMAPPED: <glob>`. `lint-vm-checks.ps1` refuses a `vm-*-check.sh` mode that is in no map entry and not listed as manual, with a reason (steam-pause, update). The commit of the last image whose queue passed is kept in `output/vm-queue/proved-commit`.
+
+**Consequences.** One data file, about 80 lines of PowerShell and a lint rule. RUY-1638-style accumulation tickets stop; ADR-055's `vm_proof` uses the same names.
