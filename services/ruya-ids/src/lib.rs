@@ -281,15 +281,29 @@ fn lower_hex(s: &str, len: usize) -> bool {
 /// caller draws the bytes from the system's random source (`/dev/urandom`); this crate has no
 /// dependencies and no I/O, so every service and the host tests can link it.
 pub fn entry_id_from(random: [u8; ENTRY_ID_BYTES]) -> String {
+    lower_hex_of(&random)
+}
+
+/// `bytes` as lowercase hex, two digits each.
+fn lower_hex_of(bytes: &[u8]) -> String {
     use std::fmt::Write;
-    random.iter().fold(String::new(), |mut id, byte| {
-        let _ = write!(id, "{byte:02x}");
-        id
+    bytes.iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
     })
 }
 
 /// The longest version token of a ROM entry's box art (RUY-1796).
 pub const MAX_ART_TOKEN: usize = 16;
+/// The random bytes of one art token ([`art_token_from`]): their hex fills [`MAX_ART_TOKEN`].
+pub const ART_TOKEN_BYTES: usize = MAX_ART_TOKEN / 2;
+
+/// A new version token of a ROM entry's box art from [`ART_TOKEN_BYTES`] random bytes (RUY-1797:
+/// a stored cover gets a new one each time), as [`entry_id_from`] makes an id: the caller draws
+/// the bytes, this crate formats them, always a [`valid_art_token`].
+pub fn art_token_from(random: [u8; ART_TOKEN_BYTES]) -> String {
+    lower_hex_of(&random)
+}
 /// The extension of a box art file: the art store keeps WebP only.
 pub const ART_EXTENSION: &str = "webp";
 
@@ -638,6 +652,22 @@ mod tests {
             &format!("{} ", "a".repeat(39)),
         ] {
             assert!(!valid_sha1(bad), "{bad:?}");
+        }
+    }
+
+    /// RUY-1797: a drawn art token is the bytes' hex, at most MAX_ART_TOKEN long, always a valid
+    /// token, and different bytes are different tokens.
+    #[test]
+    fn art_tokens_are_the_drawn_bytes_in_hex() {
+        assert_eq!(art_token_from([0xab; ART_TOKEN_BYTES]), "ab".repeat(8));
+        assert_eq!(art_token_from([0; ART_TOKEN_BYTES]).len(), MAX_ART_TOKEN);
+        let mut seen = std::collections::HashSet::new();
+        for n in 0..1000u32 {
+            let mut bytes = [0u8; ART_TOKEN_BYTES];
+            bytes[..4].copy_from_slice(&n.to_le_bytes());
+            let token = art_token_from(bytes);
+            assert!(valid_art_token(&token), "{token}");
+            assert!(seen.insert(token), "{n}");
         }
     }
 

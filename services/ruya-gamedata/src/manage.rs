@@ -26,7 +26,9 @@
 //! **Box art** (RUY-1796, `art.rs`): Delete removes the art of the entries it removed, after their
 //! folders; a FixMatch of `match` or `system` that changed the entry removes its art (it showed
 //! another game), a `title` fix keeps it. A removal that fails is logged and leaves the art: the
-//! start's sweep removes the art of an entry the index no longer names.
+//! start's sweep removes the art of an entry the index no longer names. After that removal the fix
+//! wakes the cover fetch of its entry (RUY-1797, `covers.rs`: the new row's art, once the entry is
+//! identified); a fetch that was running for the old match stores nothing (its precondition).
 
 use std::collections::HashSet;
 
@@ -170,8 +172,13 @@ pub fn fix_match<C: CollectionFs>(
 ) -> Result<bool, Status> {
     let changed = fix_entry(shared, tables, fs, store, id, fix)?;
     let shows_another_game = matches!(fix, Fix::Match(_) | Fix::System(_));
-    if changed && shows_another_game && art.remove(&[id.to_owned()]).is_err() {
-        eprintln!("ruya-gamedata: FixMatch {id}: its old art is not removed");
+    if changed && shows_another_game {
+        if art.remove(&[id.to_owned()]).is_err() {
+            eprintln!("ruya-gamedata: FixMatch {id}: its old art is not removed");
+        }
+        // Only now, after the removal: a cover fetched for the new match before it would be
+        // removed with the old one (`covers.rs`).
+        shared.wake_art(vec![id.to_owned()]);
     }
     Ok(changed)
 }

@@ -1076,7 +1076,17 @@ fn read_text(dir: &ruya_fs::Dir, name: &str, limit: u64) -> io::Result<Option<St
 
 /// `ENTRY_ID_BYTES` bytes of the system's random source, for `Job::random`.
 pub fn random_id_bytes() -> io::Result<[u8; ENTRY_ID_BYTES]> {
-    let mut bytes = [0u8; ENTRY_ID_BYTES];
+    random_bytes()
+}
+
+/// [`free_bytes`] of one folder as a shared function (a fake in tests): ListLocations' `free`
+/// (the collection, `dbus.rs`) and the art store's reserve check (the art folder, `art.rs`).
+pub type FreeBytes = Box<dyn Fn() -> io::Result<u64> + Send + Sync>;
+
+/// `N` bytes of the system's random source (`getrandom`): an entry id's ([`random_id_bytes`]) and
+/// an art token's (`ruya_ids::art_token_from`, `covers.rs`).
+pub fn random_bytes<const N: usize>() -> io::Result<[u8; N]> {
+    let mut bytes = [0u8; N];
     getrandom::getrandom(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
     Ok(bytes)
 }
@@ -1392,7 +1402,7 @@ pub(crate) mod tests {
         pub(crate) wanted: Wanted,
         /// The box art folder and its store (Delete's and FixMatch's removals, `manage.rs`).
         pub(crate) art_dir: tempfile::TempDir,
-        pub(crate) art: crate::art::ArtStore,
+        pub(crate) art: std::sync::Arc<crate::art::ArtStore>,
     }
 
     impl World {
@@ -1406,7 +1416,7 @@ pub(crate) mod tests {
             let state = tempfile::tempdir().unwrap();
             let fs = Faulty::new(coll.path());
             let art_dir = tempfile::tempdir().unwrap();
-            let art = crate::art::ArtStore::new(art_dir.path(), art_dir.path());
+            let art = std::sync::Arc::new(crate::art::tests::store_in(art_dir.path()));
             let store = Store {
                 inner: StateDir::open(state.path()).unwrap(),
                 index_fails: false,

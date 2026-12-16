@@ -24,7 +24,7 @@
 //! identification thread, so one fetch at a time): when a system has an unidentified entry and no
 //! table, which happens at start (every such system, [`crate::collection::Shared::wake_unidentified`]),
 //! when an index write adds an unidentified entry to it (an import; FixMatch filing an entry under
-//! it; `Shared::on_unidentified`), and when artwork is turned on. Never while the console-wide
+//! it; `Shared::on_wake`), and when artwork is turned on. Never while the console-wide
 //! `artwork` setting is off (A14 point 4: the service does not connect to the helper at all; a table
 //! already kept still matches offline), never for a system without a dat set, and never again in
 //! this run for a system whose fetch failed or whose table was refused (no retry loop; the next
@@ -37,6 +37,12 @@
 //!
 //! **Candidates** ([`candidates`]): rows of the entry's system's table, at most
 //! [`MAX_CANDIDATES`]; with no table, none.
+//!
+//! **Box art** (RUY-1797, `covers.rs`) is fetched on the same thread ([`Identifier::run`], one
+//! typed channel, `collection::Work`, ADR-056), one cover between two reads of the channel: the
+//! entries a pass just matched, every identified entry without art at the start, when artwork is
+//! turned on and after DeleteArtwork (`Work::ArtAll`), and an entry a FixMatch gave another match
+//! (`Work::Art`).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -47,8 +53,9 @@ use ruya_jobs::table::{StateFile, StateRead, Unreadable};
 use ruya_romfetch_wire::table::{self, Table, MAX_TABLE_BYTES};
 use ruya_seqpacket::WireError;
 
-use crate::collection::{Candidate, IndexWrite, Shared};
-use crate::fetch::DatSource;
+use crate::collection::{Candidate, IndexWrite, Shared, Work};
+use crate::covers::{Cover, Covers};
+use crate::fetch::{ArtSource, DatSource};
 use crate::index::{Change, Entry};
 use crate::mover::{StateDir, StateStore};
 use crate::settings::SettingsStore;
@@ -213,22 +220,26 @@ pub fn candidates(entry: &Entry, table: Option<&Table>, query: &str) -> Vec<Cand
     found
 }
 
-/// The service's identification: one system's pass at a time (module docs).
-pub struct Identifier<D: DatSource> {
+/// The service's identification: one system's pass at a time, and one cover at a time between
+/// them (module docs).
+pub struct Identifier<D: DatSource + ArtSource> {
     shared: Arc<Shared>,
     tables: Arc<Tables>,
     settings: Arc<SettingsStore>,
     source: D,
     /// The systems whose fetch failed or whose table was refused in this run: not asked again.
     failed: HashSet<String>,
+    /// The box art fetch (`covers.rs`).
+    covers: Covers,
 }
 
-impl<D: DatSource> Identifier<D> {
+impl<D: DatSource + ArtSource> Identifier<D> {
     pub fn new(
         shared: Arc<Shared>,
         tables: Arc<Tables>,
         settings: Arc<SettingsStore>,
         source: D,
+        covers: Covers,
     ) -> Identifier<D> {
         Identifier {
             shared,
@@ -236,6 +247,7 @@ impl<D: DatSource> Identifier<D> {
             settings,
             source,
             failed: HashSet::new(),
+            covers,
         }
     }
 
@@ -333,36 +345,71 @@ impl<D: DatSource> Identifier<D> {
         }
     }
 
-    /// The service's identification thread: each message names systems to pass (several waiting
-    /// messages are taken together, each system once, in order); the state folder `state` is
-    /// opened per pass, and the ids a pass matched go to `announce` (`EntriesChanged`). Ends when
-    /// every sender is gone.
-    pub fn run(mut self, wakes: Receiver<Vec<String>>, state: &Path, announce: impl Fn(&[String])) {
-        while let Ok(first) = wakes.recv() {
-            let mut systems: BTreeSet<String> = first.into_iter().collect();
-            while let Ok(more) = wakes.try_recv() {
-                systems.extend(more);
+    /// The service's identification thread (ADR-056: one typed channel, this one thread). Every
+    /// waiting message is taken (`try_recv`), then the systems named are passed, each once, in
+    /// order; then ONE cover of the pending ones is fetched (`covers.rs`) and the channel is read
+    /// again, so a dat pass or a new import's identification never waits behind a run of covers.
+    /// It blocks on the channel only when no cover is pending. The ids a pass matched go to
+    /// `announce` (`EntriesChanged` `changed`) and join the pending covers (their art is wanted
+    /// now); a stored cover's id goes to `announce`. A cover that stops the run (artwork off, the
+    /// helper unreachable or timed out, no room) drops the pending ones until the next wake. The
+    /// state folder `state` is opened per pass. Ends when every sender is gone and no cover is
+    /// pending.
+    pub fn run(mut self, wakes: Receiver<Work>, state: &Path, announce: impl Fn(&[String])) {
+        let mut pending: BTreeSet<String> = BTreeSet::new();
+        loop {
+            let first = if pending.is_empty() {
+                match wakes.recv() {
+                    Ok(work) => Some(work),
+                    Err(_) => return,
+                }
+            } else {
+                None
+            };
+            let mut systems: BTreeSet<String> = BTreeSet::new();
+            for work in first
+                .into_iter()
+                .chain(std::iter::from_fn(|| wakes.try_recv().ok()))
+            {
+                match work {
+                    Work::Systems(s) => systems.extend(s),
+                    Work::Art(ids) => pending.extend(ids),
+                    Work::ArtAll => pending.extend(self.covers.wanted()),
+                }
             }
             for system in systems {
-                let changed = match StateDir::open(state) {
-                    Ok(mut store) => self.pass(&system, &mut store),
-                    Err(e) => {
-                        eprintln!(
-                            "ruya-gamedata: identification: {system}: the state folder does not open: {e}"
-                        );
-                        continue;
-                    }
-                };
+                let changed = self.pass_in(state, &system);
                 if !changed.is_empty() {
                     announce(&changed);
+                    pending.extend(changed);
                 }
+            }
+            if let Some(id) = pending.pop_first() {
+                match self.covers.fetch(&id, &self.source) {
+                    Cover::Stored => announce(std::slice::from_ref(&id)),
+                    Cover::Stop => pending.clear(),
+                    Cover::Skipped | Cover::Missed => {}
+                }
+            }
+        }
+    }
+
+    /// [`Self::pass`] in the state folder `state` (opened for it; logged when it does not open).
+    fn pass_in(&mut self, state: &Path, system: &str) -> Vec<String> {
+        match StateDir::open(state) {
+            Ok(mut store) => self.pass(system, &mut store),
+            Err(e) => {
+                eprintln!(
+                    "ruya-gamedata: identification: {system}: the state folder does not open: {e}"
+                );
+                Vec::new()
             }
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::collection::Collection;
     use crate::fetch::FetchError;
@@ -376,7 +423,7 @@ mod tests {
 
     /// nes (no-intro, the extension nes), psx (redump: cue sets are filed by their bin tracks), dc
     /// (redump, its gdi sets' tracks are .raw here) and chip8 (no dat set).
-    fn systems() -> Systems {
+    pub(crate) fn systems() -> Systems {
         Systems::parse(
             "[[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\ndat = \"no-intro\"\n\
              [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\nextensions = [\"bin\"]\ndat = \"redump\"\n\
@@ -386,7 +433,7 @@ mod tests {
         .unwrap()
     }
 
-    fn sha1_of(bytes: &[u8]) -> String {
+    pub(crate) fn sha1_of(bytes: &[u8]) -> String {
         use sha1::{Digest, Sha1};
         Sha1::digest(bytes)
             .iter()
@@ -394,7 +441,7 @@ mod tests {
             .collect()
     }
 
-    fn row(bytes: &[u8], title: &str, region: &str) -> Row {
+    pub(crate) fn row(bytes: &[u8], title: &str, region: &str) -> Row {
         Row {
             sha1: sha1_of(bytes),
             crc32: None,
@@ -404,7 +451,7 @@ mod tests {
         }
     }
 
-    fn encode(rows: &[Row]) -> Vec<u8> {
+    pub(crate) fn encode(rows: &[Row]) -> Vec<u8> {
         let mut t = Table::new();
         for r in rows {
             t.insert(r.clone()).unwrap();
@@ -412,16 +459,33 @@ mod tests {
         table::encode(&t)
     }
 
-    /// The helper: per system the bytes it answers (or a refusal); every call recorded.
+    /// The helper: per system the table bytes it answers (or a refusal), per title the cover it
+    /// answers (a WebP of the title's bytes, else `not-found`, or `art_error` for every cover);
+    /// every call recorded in order, `dat <system>` and `art <system> <title>`. `during_art` runs
+    /// inside each cover's fetch (a wake sent mid-run). `gate`, when set, makes each cover's fetch
+    /// tell `started` and wait for a message on it (a fetch blocked mid-download).
     #[derive(Default)]
-    struct FakeSource {
-        dats: HashMap<String, Vec<u8>>,
-        calls: Mutex<Vec<String>>,
+    pub(crate) struct FakeSource {
+        pub(crate) dats: HashMap<String, Vec<u8>>,
+        pub(crate) covers: HashMap<String, Vec<u8>>,
+        pub(crate) art_error: Option<Refusal>,
+        pub(crate) calls: Mutex<Vec<String>>,
+        pub(crate) during_art: Option<Box<dyn Fn(usize) + Send + Sync>>,
+        pub(crate) gate: Option<Gate>,
+    }
+
+    /// A blocking fake's two channels: it says it started, then waits to be let go.
+    pub(crate) struct Gate {
+        pub(crate) started: Mutex<std::sync::mpsc::Sender<()>>,
+        pub(crate) go: Mutex<Receiver<()>>,
     }
 
     impl DatSource for &FakeSource {
         fn dat(&self, system: &System) -> Result<Vec<u8>, FetchError> {
-            self.calls.lock().unwrap().push(system.id.clone());
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("dat {}", system.id));
             self.dats
                 .get(&system.id)
                 .cloned()
@@ -429,53 +493,115 @@ mod tests {
         }
     }
 
-    impl FakeSource {
-        fn calls(&self) -> Vec<String> {
-            self.calls.lock().unwrap().clone()
+    impl ArtSource for &FakeSource {
+        fn boxart(&self, system: &System, title: &str) -> Result<Vec<u8>, FetchError> {
+            let n = {
+                let mut calls = self.calls.lock().unwrap();
+                calls.push(format!("art {} {title}", system.id));
+                calls.iter().filter(|c| c.starts_with("art ")).count()
+            };
+            if let Some(during) = &self.during_art {
+                during(n);
+            }
+            if let Some(gate) = &self.gate {
+                gate.started.lock().unwrap().send(()).unwrap();
+                gate.go.lock().unwrap().recv().unwrap();
+            }
+            if let Some(r) = self.art_error {
+                return Err(FetchError::Refused(r));
+            }
+            self.covers
+                .get(title)
+                .cloned()
+                .ok_or(FetchError::Refused(Refusal::NotFound))
         }
     }
 
-    /// A world of the systems above with its collection shared, the tables and the settings in its
-    /// state folder, and a wake that records what it is told.
-    struct Ident {
-        w: World,
-        shared: Arc<Shared>,
-        tables: Arc<Tables>,
-        settings: Arc<SettingsStore>,
-        woken: Arc<Mutex<Vec<Vec<String>>>>,
+    impl FakeSource {
+        pub(crate) fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+
+        /// The `art ...` calls only.
+        pub(crate) fn art_calls(&self) -> Vec<String> {
+            self.calls()
+                .into_iter()
+                .filter(|c| c.starts_with("art "))
+                .collect()
+        }
+    }
+
+    /// A world of the systems above with its collection shared, the tables, the settings and the
+    /// missed covers in its state folder, the world's art store, and a wake that records what it
+    /// is told.
+    pub(crate) struct Ident {
+        pub(crate) w: World,
+        pub(crate) shared: Arc<Shared>,
+        pub(crate) tables: Arc<Tables>,
+        pub(crate) settings: Arc<SettingsStore>,
+        pub(crate) missed: Arc<crate::covers::Missed>,
+        pub(crate) woken: Arc<Mutex<Vec<Work>>>,
+        /// What the covers wrote to the journal.
+        pub(crate) log: Arc<Mutex<Vec<String>>>,
+        /// The token bytes drawn so far (each draw is the next count).
+        draws: Arc<Mutex<u8>>,
     }
 
     impl Ident {
-        fn new() -> Ident {
+        pub(crate) fn new() -> Ident {
             let w = World::with_systems(systems());
             let shared = Arc::clone(&w.collection);
             let woken = Arc::new(Mutex::new(Vec::new()));
             let told = Arc::clone(&woken);
-            shared.on_unidentified(Box::new(move |s| told.lock().unwrap().push(s)));
+            shared.on_wake(Box::new(move |s| told.lock().unwrap().push(s)));
             Ident {
                 tables: Arc::new(Tables::in_state(w.state.path())),
                 settings: Arc::new(SettingsStore::load(SettingsFile::in_state(w.state.path()))),
+                missed: Arc::new(crate::covers::Missed::load(w.state.path())),
                 shared,
                 woken,
+                log: Arc::new(Mutex::new(Vec::new())),
+                draws: Arc::new(Mutex::new(0)),
                 w,
             }
         }
 
-        fn identifier<'a>(&self, source: &'a FakeSource) -> Identifier<&'a FakeSource> {
+        /// The cover fetch of this world: token bytes 1, 2, 3, ... and a captured journal.
+        pub(crate) fn covers(&self) -> Covers {
+            let (draws, log) = (Arc::clone(&self.draws), Arc::clone(&self.log));
+            Covers::new(
+                Arc::clone(&self.shared),
+                Arc::clone(&self.tables),
+                Arc::clone(&self.settings),
+                Arc::clone(&self.w.art),
+                Arc::clone(&self.missed),
+            )
+            .with(
+                Box::new(move || {
+                    let mut n = draws.lock().unwrap();
+                    *n += 1;
+                    Ok([*n; ruya_ids::ART_TOKEN_BYTES])
+                }),
+                Box::new(move |line| log.lock().unwrap().push(line.to_owned())),
+            )
+        }
+
+        pub(crate) fn identifier<'a>(&self, source: &'a FakeSource) -> Identifier<&'a FakeSource> {
             Identifier::new(
                 Arc::clone(&self.shared),
                 Arc::clone(&self.tables),
                 Arc::clone(&self.settings),
                 source,
+                self.covers(),
             )
         }
 
-        fn import(&mut self, entries: &[crate::mover::StagedEntry]) -> Vec<String> {
+        pub(crate) fn import(&mut self, entries: &[crate::mover::StagedEntry]) -> Vec<String> {
             ok(&self.w.run(entries).unwrap())
         }
 
         /// One NES entry imported, and a helper whose NES table knows it as "A (USA)".
-        fn one_known_nes_entry(&mut self) -> (Vec<String>, FakeSource) {
+        pub(crate) fn one_known_nes_entry(&mut self) -> (Vec<String>, FakeSource) {
             let staged = self.w.stage.entry(0, &[("a.nes", b"nes a")]);
             let ids = self.import(&[staged]);
             let source = FakeSource {
@@ -485,12 +611,24 @@ mod tests {
             (ids, source)
         }
 
-        fn entry(&self, id: &str) -> Entry {
+        pub(crate) fn entry(&self, id: &str) -> Entry {
             let c = self.shared.read().unwrap();
             c.index().unwrap().get(id).unwrap().clone()
         }
 
-        fn woken(&self) -> Vec<Vec<String>> {
+        /// The systems the wake was told (the `Work::Systems` messages), taken.
+        pub(crate) fn woken(&self) -> Vec<Vec<String>> {
+            self.take_work()
+                .into_iter()
+                .filter_map(|w| match w {
+                    Work::Systems(s) => Some(s),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// Every message the wake was told, taken.
+        pub(crate) fn take_work(&self) -> Vec<Work> {
             std::mem::take(&mut *self.woken.lock().unwrap())
         }
     }
@@ -513,7 +651,7 @@ mod tests {
         };
         let changed = t.identifier(&source).pass("nes", &mut t.w.store);
         assert_eq!(changed, [ids[0].clone()]);
-        assert_eq!(source.calls(), ["nes"], "one fetch");
+        assert_eq!(source.calls(), ["dat nes"], "one fetch");
         let e = t.entry(&ids[0]);
         assert_eq!(
             (e.title.as_str(), e.region.as_deref(), e.match_id()),
@@ -534,7 +672,7 @@ mod tests {
         assert!(t.woken().is_empty(), "an identified entry wakes nothing");
         // The table is kept: a second pass fetches nothing.
         assert!(t.identifier(&source).pass("nes", &mut t.w.store).is_empty());
-        assert_eq!(source.calls(), ["nes"]);
+        assert_eq!(source.calls(), ["dat nes"]);
     }
 
     /// Criterion: a cue/bin, a gdi and an m3u set identify through their primary member (the import
@@ -644,7 +782,7 @@ mod tests {
         // On again: the next pass fetches.
         t.settings.set(Setting::Artwork(true)).unwrap();
         assert_eq!(ident.pass("nes", &mut t.w.store), ids);
-        assert_eq!(source.calls(), ["nes"]);
+        assert_eq!(source.calls(), ["dat nes"]);
     }
 
     /// A failed fetch or a refused table is remembered for the run: no retry loop. A system without
@@ -669,7 +807,7 @@ mod tests {
             assert!(ident.pass("chip8", &mut t.w.store).is_empty());
             assert!(ident.pass("dc", &mut t.w.store).is_empty(), "no entry");
         }
-        assert_eq!(source.calls(), ["nes", "psx"], "each asked once");
+        assert_eq!(source.calls(), ["dat nes", "dat psx"], "each asked once");
         assert!(
             !t.w.state.path().join(Tables::file_name("psx")).exists(),
             "a refused table is not kept"
@@ -789,15 +927,17 @@ mod tests {
         let mut t = Ident::new();
         let (ids, source) = t.one_known_nes_entry();
         let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(vec!["nes".to_owned()]).unwrap();
-        tx.send(vec!["nes".to_owned(), "psx".to_owned()]).unwrap();
+        tx.send(Work::Systems(vec!["nes".to_owned()])).unwrap();
+        tx.send(Work::Systems(vec!["nes".to_owned(), "psx".to_owned()]))
+            .unwrap();
         drop(tx);
         let announced = Mutex::new(Vec::new());
         t.identifier(&source).run(rx, t.w.state.path(), |c| {
             announced.lock().unwrap().push(c.to_vec())
         });
         assert_eq!(announced.into_inner().unwrap(), [ids]);
-        assert_eq!(source.calls(), ["nes"]);
+        // The match's cover is asked next (it has none: not-found, nothing more announced).
+        assert_eq!(source.calls(), ["dat nes", "art nes A (USA)"]);
     }
 
     /// The wake: the start wakes every system with an unidentified entry; an identified entry or
@@ -826,7 +966,7 @@ mod tests {
         let shared = Shared::new(Collection::new(s.clone(), Ok(Index::default())));
         let woken = Arc::new(Mutex::new(Vec::new()));
         let told = Arc::clone(&woken);
-        shared.on_unidentified(Box::new(move |x| told.lock().unwrap().push(x)));
+        shared.on_wake(Box::new(move |x| told.lock().unwrap().push(x)));
         let entries = vec![
             e(1, "psx", &sha1_of(b"p")),
             e(2, "nes", &known.sha1).matched(&known, &s).unwrap(),
@@ -844,7 +984,10 @@ mod tests {
         shared.wake_unidentified();
         assert_eq!(
             woken.lock().unwrap().clone(),
-            [vec!["psx".to_owned()], vec!["psx".to_owned()]],
+            [
+                Work::Systems(vec!["psx".to_owned()]),
+                Work::Systems(vec!["psx".to_owned()])
+            ],
             "the write, then the start: psx once each"
         );
     }

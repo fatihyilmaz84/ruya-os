@@ -13,11 +13,13 @@
 //! memory (`scan.rs`, ADR-048 A16), which Devices1 volume may be read
 //! (`volume.rs`) and the client of Devices1 (`devices.rs`); both helpers' connection is
 //! `helper.rs`. The box art store (`art.rs`, RUY-1796): the art folder's tokens, its writes and
-//! removals, and OpenArt's lookup. The fd door itself, `ruya_fs::Dir::open_file_on_mount` and `fstat`
+//! removals, and OpenArt's lookup; the cover fetch of identified entries and its missed set
+//! (`covers.rs`, RUY-1797). The fd door itself, `ruya_fs::Dir::open_file_on_mount` and `fstat`
 //! through the read-only view, is Linux only (`open.rs`); the D-Bus front end is `dbus.rs`.
 
 pub mod art;
 pub mod collection;
+pub mod covers;
 pub mod dbus;
 pub mod devices;
 pub mod entry_rules;

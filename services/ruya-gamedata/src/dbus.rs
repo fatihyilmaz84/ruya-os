@@ -9,7 +9,6 @@
 //! `ScanFinished` (from the scan's thread).
 
 use std::collections::HashMap;
-use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLockReadGuard};
@@ -21,6 +20,7 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use crate::art::ArtStore;
 use crate::collection::{self, Candidate, Collection, Location, Shared, SystemCount};
+use crate::covers::Missed;
 use crate::ident::{self, Tables};
 use crate::import::{self, HelperRun, ImportArgs, ImportIo};
 use crate::index::{Entry, EntryState, Filter, ManageFilter, MAX_PAGE};
@@ -38,9 +38,8 @@ pub const OBJECT_PATH: &str = "/org/ruyaos/GameData1";
 
 pub type Dict = HashMap<String, OwnedValue>;
 
-/// The bytes free on the collection's file system (`mover::free_bytes` of its folder; a fake in
-/// tests), for ListLocations' `free`.
-pub type FreeBytes = Box<dyn Fn() -> io::Result<u64> + Send + Sync>;
+/// The bytes free on the collection's file system, for ListLocations' `free`.
+pub use crate::mover::FreeBytes;
 
 /// The most ids one `EntriesChanged` carries across its three arrays (ADR-048 A12.2 point 5): a
 /// change of more is sent with all three empty, "list again" (a follower reads pages of
@@ -140,6 +139,9 @@ pub struct GameDataIface {
     /// The identification tables in the state folder (Candidates, FixMatch's match), shared with
     /// the identification thread.
     tables: Arc<Tables>,
+    /// The covers the helper refused for good (`covers.rs`), which DeleteArtwork clears; shared
+    /// with the identification thread.
+    missed: Arc<Missed>,
     free_bytes: FreeBytes,
     /// What Delete and FixMatch write.
     folders: Folders,
@@ -177,6 +179,7 @@ impl GameDataIface {
             settings: Arc::new(settings),
             art: Arc::new(art),
             tables: Arc::new(Tables::in_state(&folders.state)),
+            missed: Arc::new(Missed::load(&folders.state)),
             free_bytes,
             folders,
             opener,
@@ -344,6 +347,11 @@ impl GameDataIface {
         Arc::clone(&self.art)
     }
 
+    /// The missed covers, for the identification thread's cover fetch.
+    pub fn missed(&self) -> Arc<Missed> {
+        Arc::clone(&self.missed)
+    }
+
     fn read(&self) -> Result<RwLockReadGuard<'_, Collection>, Status> {
         self.collection.read()
     }
@@ -373,7 +381,7 @@ impl GameDataIface {
     /// DeleteArtwork: the status and the entries whose art it removed (for EntriesChanged's
     /// `changed`). Blocking, as `delete_reply`.
     pub fn delete_artwork_reply(&self) -> (String, Vec<String>) {
-        delete_artwork_in(&self.collection, &self.art)
+        delete_artwork_in(&self.collection, &self.art, &self.missed)
     }
 
     /// FixMatch: the status and the id whose record changed (none when nothing changed or the
@@ -484,11 +492,13 @@ impl GameDataIface {
     }
 
     /// SetSetting; artwork turned on wakes the identification of every system with an
-    /// unidentified entry (ADR-048 A14 point 4: nothing was fetched while it was off).
+    /// unidentified entry and the cover fetch of every identified entry without art (ADR-048 A14
+    /// point 4: nothing was fetched while it was off).
     pub fn set_setting_reply(&self, key: &str, value: &Value<'_>) -> String {
         let set = Setting::parse(key, value).and_then(|s| self.settings.set(s).map(|()| s));
         if set == Ok(Setting::Artwork(true)) {
             self.collection.wake_unidentified();
+            self.collection.wake_art_all();
         }
         reply(set.map(|_| ())).0
     }
@@ -517,8 +527,12 @@ fn delete_in(
 /// DeleteArtwork (`ArtStore::delete_all`): the entries of the index whose art was removed (an
 /// orphan's art, kept by a start whose index did not read cleanly, is no entry to announce; none
 /// when the index cannot be read), and "failed" when the folder did not read or a file stayed.
-fn delete_artwork_in(shared: &Shared, art: &ArtStore) -> (String, Vec<String>) {
+/// The missed covers are forgotten first, and the cover fetch is woken after (ADR-048 A14,
+/// RUY-1450 decision 7: with artwork on the art downloads again; off, the fetch does nothing).
+fn delete_artwork_in(shared: &Shared, art: &ArtStore, missed: &Missed) -> (String, Vec<String>) {
+    missed.clear();
     let (mut removed, done) = art.delete_all();
+    shared.wake_art_all();
     match shared.read().and_then(|c| {
         let index = c.index()?;
         removed.retain(|id| index.get(id).is_some());
@@ -1059,9 +1073,9 @@ macro_rules! gamedata_interface {
                 &self,
                 #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
             ) -> String {
-                let (shared, art) = (self.shared(), self.art());
+                let (shared, art, missed) = (self.shared(), self.art(), self.missed());
                 let (status, changed) =
-                    blocking::unblock(move || delete_artwork_in(&shared, &art)).await;
+                    blocking::unblock(move || delete_artwork_in(&shared, &art, &missed)).await;
                 Self::announce(&emitter, &[], &[], &changed).await;
                 status
             }
@@ -1373,29 +1387,64 @@ mod tests {
     /// helper asked for exactly the chosen groups, and the mover adding only those, even when the
     /// helper sends a group that was not chosen. A scan dropped after `import_check` (a new Scan
     /// while Devices1 is asked) is `NotFound` and starts no job.
+    /// An interface over an empty collection of the mover tests' systems, everything in `state`.
+    fn iface_in(state: &std::path::Path) -> GameDataIface {
+        GameDataIface::new(
+            Collection::new(
+                crate::mover::tests::systems(),
+                Ok(crate::index::Index::default()),
+            ),
+            ViewOpener::new(std::path::Path::new("/nonexistent")),
+            crate::settings::SettingsStore::load(crate::settings::SettingsFile::in_state(state)),
+            Box::new(|| Ok(5 << 30)),
+            Folders {
+                collection: state.join("roms"),
+                state: state.to_owned(),
+                art: state.join("romart"),
+                art_view: state.join("romart"),
+            },
+        )
+    }
+
+    /// RUY-1797, triggers 3 and 5: artwork turned on wakes the cover fetch of every entry
+    /// (`ArtAll`), turned off wakes nothing; DeleteArtwork forgets the missed covers and wakes it
+    /// after the art is gone (with artwork on it downloads again: `covers.rs`).
+    #[test]
+    fn artwork_on_and_delete_artwork_wake_the_cover_fetch() {
+        use crate::collection::Work;
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir(state.path().join("romart")).unwrap();
+        let iface = iface_in(state.path());
+        let woken = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let told = Arc::clone(&woken);
+        iface
+            .shared()
+            .on_wake(Box::new(move |w| told.lock().unwrap().push(w)));
+        let take = || std::mem::take(&mut *woken.lock().unwrap());
+        assert_eq!(
+            iface.set_setting_reply("artwork", &Value::Bool(false)),
+            "ok"
+        );
+        assert_eq!(take(), []);
+        assert_eq!(iface.set_setting_reply("artwork", &Value::Bool(true)), "ok");
+        assert_eq!(take(), [Work::ArtAll]);
+        let sha = "b".repeat(40);
+        iface.missed().insert("nes", &sha);
+        assert_eq!(iface.delete_artwork_reply().0, "ok");
+        assert!(
+            !iface.missed().contains("nes", &sha),
+            "the misses are forgotten"
+        );
+        assert_eq!(take(), [Work::ArtAll]);
+    }
+
     #[test]
     fn an_import_of_a_scan_asks_for_and_adds_only_the_chosen_systems() {
         use crate::mover::tests::World;
         use ruya_romimport_wire::wire::{self, EntryKind, Message, Request};
         use zbus::zvariant::{OwnedValue, Value};
         let state = tempfile::tempdir().unwrap();
-        let iface = GameDataIface::new(
-            Collection::new(
-                crate::mover::tests::systems(),
-                Ok(crate::index::Index::default()),
-            ),
-            ViewOpener::new(std::path::Path::new("/nonexistent")),
-            crate::settings::SettingsStore::load(crate::settings::SettingsFile::in_state(
-                state.path(),
-            )),
-            Box::new(|| Ok(5 << 30)),
-            Folders {
-                collection: state.path().join("roms"),
-                state: state.path().to_owned(),
-                art: state.path().join("romart"),
-                art_view: state.path().join("romart"),
-            },
-        );
+        let iface = iface_in(state.path());
         let now = Instant::now();
         let (scan, _) = iface.scans().start("v1", now).unwrap();
         iface

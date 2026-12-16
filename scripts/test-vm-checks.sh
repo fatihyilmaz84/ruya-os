@@ -5762,8 +5762,65 @@ sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
 tool, args = sys.argv[1], sys.argv[2:]
 bugs = set(os.environ.get("FAKE_BUG", "").split(","))
 who = os.environ.get("FAKE_AS", "root")
+# art (RUY-1797): ruya-gamedata as files. Its artwork setting is a file in its state folder; a restart does what the
+# service's start does (the nes table fetched for an unknown entry, the cover of the entry of the table's row stored)
+# and writes both journals anew (what --since would show).
+import json, struct
+gd, art = os.environ.get("ROMFETCH_GD_STATE", ""), os.environ.get("ROMFETCH_ART", "")
+SMB = "ea343f4e445a9050d4b4fbac2c77d0693b1d0922"
+def artwork():
+    try:
+        return open(os.path.join(gd, "fake-artwork")).read().strip() != "false"
+    except OSError:
+        return True
+def art_of(eid):
+    return sorted(n for n in os.listdir(art) if n.startswith(eid + "-")) if os.path.isdir(art) else []
+def restart():
+    table, rlines, glines = os.path.join(gd, "dat-nes.table"), [], []
+    try:
+        entries = json.load(open(os.path.join(gd, "index.json")))["entries"]
+    except (OSError, ValueError):
+        entries = []
+    if artwork() and entries and not os.path.exists(table):
+        title = b"Super Mario Bros. 3 (USA)" if "no_row" in bugs else b"Super Mario Bros. (World)"
+        row = SMB.encode() + b"\0" + b"\0" * 4 + struct.pack("<H", len(title)) + title + b"\0\0\0\0"
+        open(table, "wb").write(b"RFTB\x01" + struct.pack("<I", 1) + row)
+        rlines.append("ruya-romfetch: dat nes: table of 1 rows (0 duplicates, 0 invalid dropped), 80 bytes")
+    for e in entries:
+        if "no_art" in bugs or e["members"][0]["sha1"] != SMB or art_of(e["id"]) or not os.path.exists(table):
+            continue
+        if not artwork() and "off_fetch" not in bugs:
+            continue
+        body = b"\x89PNG\r\n\x1a\n0000" if "not_webp" in bugs else b"RIFF\x0c\x00\x00\x00WEBPVP8L0000"
+        open(os.path.join(art, e["id"] + "-c0ffee01.webp"), "wb").write(body)
+        rlines.append("ruya-romfetch: art nes boxart: webp of %d bytes" % len(body))
+        glines.append("ruya-gamedata: art: %s: stored, %d bytes" % (e["id"], len(body)))
+        if "gd_title" in bugs:
+            glines.append("ruya-gamedata: art: Super Mario Bros. (World)")
+    for name, lines in (("fake-journal-romfetch", rlines), ("fake-journal-gamedata", glines)):
+        open(os.path.join(gd, name), "w").write("".join(l + "\n" for l in lines))
+if tool == "busctl":
+    member = args[5]
+    if member == "ListSystems":
+        print('sa(sss) "ok" 0')
+    elif member == "GetSettings":
+        print('sa{sv} "ok" 1 "artwork" b %s' % ("true" if artwork() else "false"))
+    elif member == "SetSetting":
+        open(os.path.join(gd, "fake-artwork"), "w").write(args[-1])
+        print('s "ok"')
+    elif member == "DeleteArtwork":
+        for n in os.listdir(art):
+            os.remove(os.path.join(art, n))
+        print('s "ok"')
+    elif member == "ListEntries":
+        eid = args[11]
+        token = art_of(eid)[0][len(eid) + 1:-5] if art_of(eid) else ""
+        print('saa{sv} "ok" 1 1 "art" s "%s"' % token)
+    sys.exit(0)
 if tool == "systemctl":
-    if args[0] == "is-active":
+    if args[0] == "restart":
+        restart()
+    elif args[0] == "is-active":
         print("inactive" if "down" in bugs else "active")
     elif args[0] == "list-units":
         if "left" in bugs:
@@ -5783,12 +5840,21 @@ if tool == "systemctl":
             print("%s=%s" % (k, v))
     sys.exit(0)
 if tool == "stat":
-    print("666 ruya-gamedata" if "sock_open" in bugs else "600 ruya-gamedata")
+    if args[-1].endswith(".webp"):
+        print("644 ruya-gamedata ruya-shell" if "art_mode" in bugs else "640 ruya-gamedata ruya-shell")
+    else:
+        print("666 ruya-gamedata" if "sock_open" in bugs else "600 ruya-gamedata")
     sys.exit(0)
 if tool == "id":
     print("ruya-romfetch ruya-romstage" if "grouped" in bugs else "ruya-romfetch")
     sys.exit(0)
 if tool == "journalctl":
+    # After a restart of ruya-gamedata (the art mode) each unit's journal is what that restart wrote.
+    unit = "gamedata" if "ruya-gamedata.service" in args else "romfetch"
+    written = os.path.join(gd, "fake-journal-" + unit)
+    if os.path.exists(written):
+        sys.stdout.write(open(written).read())
+        sys.exit(0)
     print("ruya-romfetch: dat nes: table of 13296 rows (0 duplicates, 2 invalid dropped), 1195889 bytes")
     print("ruya-romfetch: art nes boxart: webp of 51234 bytes")
     print("ruya-romfetch: art nes boxart: refused: not-found (not found)")
@@ -5820,9 +5886,11 @@ if tool == "probe":
     elif req == "dat n64x":
         print("HEADER error unknown-system")
         print("EOF")
+    elif req == "art psx boxart Final Fantasy VII (USA) (Disc 1)":
+        print("HEADER error not-found" if "no_disc" in bugs else "HEADER ok webp 40960")
     sys.exit(0)
 PYEOF
-for t in systemctl stat id journalctl systemd-analyze; do
+for t in systemctl stat id journalctl systemd-analyze busctl; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$rf/fake.py" "$t" > "$rf/bin/$t"; chmod +x "$rf/bin/$t"
 done
 printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$rf/bin/setpriv"; chmod +x "$rf/bin/setpriv"
@@ -5832,8 +5900,20 @@ case "\$*" in *vm-roms-probe.py\ romfetch\ *) shift 2; exec "$realpy" "$rf/fake.
 exec "$realpy" "\$@"
 SHIMEOF
 chmod +x "$rf/bin/python3"
+# No users to own files on the host: chown does nothing.
+printf '#!/bin/sh\nexit 0\n' > "$rf/bin/chown"; chmod +x "$rf/bin/chown"
+# art (RUY-1797): ruya-gamedata's state folder holds an index of one entry before the check; the check puts it back.
+rf_index='{"version": 1, "entries": []}'
+rf_reset() {
+    rm -rf "${rf:?}/gd" "${rf:?}/coll" "${rf:?}/art" "${rf:?}/art-backup"
+    mkdir -p "$rf/gd" "$rf/coll" "$rf/art"
+    printf '%s' "$rf_index" > "$rf/gd/index.json"
+}
 romfetch() { # <mode>; FAKE_BUG in the environment
-    ROMFETCH_SOCK="$rf/ruya-romfetch.sock" ROMFETCH_WORK="$rf/work" PATH="$rf/bin:$shims:$PATH" bash "$here/vm-romfetch-check.sh" "$1" 2>&1
+    rf_reset
+    ROMFETCH_SOCK="$rf/ruya-romfetch.sock" ROMFETCH_WORK="$rf/work" ROMFETCH_GD_STATE="$rf/gd" ROMFETCH_GD_COLL="$rf/coll" \
+        ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 \
+        PATH="$rf/bin:$shims:$PATH" bash "$here/vm-romfetch-check.sh" "$1" 2>&1
 }
 out="$(romfetch check)"
 for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock is 600 ruya-gamedata" "PASS: ruya-romfetch exists and is in no other group" \
@@ -5845,11 +5925,31 @@ for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock
     "PASS: dat nes answers a table" "PASS: and the whole table arrives" "PASS: a known boxart answers a WebP" "PASS: and the whole WebP arrives" \
     "PASS: a title without a thumbnail is not-found" "PASS: and nothing follows a refusal" "PASS: an unknown system is refused" \
     "PASS: root is not the peer" "PASS: nobody cannot reach the socket" "PASS: the journal has the table's line" "PASS: and the WebP's" \
-    "PASS: and the refused peer" "PASS: the helper's journal names no title" "PASS: no helper instance is left running" "ALL CHECKS PASSED"; do
+    "PASS: and the refused peer" "PASS: the helper's journal names no title" "PASS: no helper instance is left running" \
+    "PASS: SetSetting turns artwork on" "PASS: the kept nes table has the row 'Super Mario Bros. (World)'" \
+    "PASS: the identified entry's cover is stored as c0ffee" "PASS: the cover is 640 ruya-gamedata:ruya-shell" "PASS: the cover is a WebP" \
+    "PASS: ListEntries carries its token as art" "PASS: the helper's journal has the cover's line" "PASS: ruya-gamedata's journal has the stored line" \
+    "PASS: ruya-gamedata's journal names no title" "PASS: SetSetting turns artwork off" "PASS: DeleteArtwork answers ok" \
+    "PASS: artwork off: no cover is fetched again" "PASS: artwork off: the helper is asked for no art" \
+    "PASS: a multi-disc set's first disc title names a thumbnail" "ALL CHECKS PASSED"; do
     expect_contains "romfetch check: $want" "$out" "$want"
 done
 expect_lacks "romfetch check: no FAIL when all is well" "$out" "FAIL"
 [ ! -d "$rf/work" ] && pass "romfetch fetch: removes its work folder" || fail "romfetch fetch: leaves $rf/work behind"
+# art puts back what it planted: the index as it was, no table it fetched, no cover, no entry folder, no backup.
+[ "$(cat "$rf/gd/index.json")" = "$rf_index" ] && pass "romfetch art: puts the index back" || fail "romfetch art: the index is '$(cat "$rf/gd/index.json")'"
+[ ! -e "$rf/gd/dat-nes.table" ] && pass "romfetch art: removes the table it fetched" || fail "romfetch art: leaves the table it fetched"
+[ -z "$(ls -A "$rf/art")" ] && pass "romfetch art: leaves no cover" || fail "romfetch art: leaves $(ls -A "$rf/art")"
+[ ! -d "$rf/coll/nes/$(printf 'c0ffee%026x' 40)" ] && pass "romfetch art: removes the entry's folder" || fail "romfetch art: leaves the entry's folder"
+[ ! -d "$rf/art-backup" ] && pass "romfetch art: removes its backup" || fail "romfetch art: leaves $rf/art-backup"
+[ "$(cat "$rf/gd/fake-artwork")" = true ] && pass "romfetch art: puts the artwork setting back" || fail "romfetch art: artwork is '$(cat "$rf/gd/fake-artwork")'"
+for case in "no_row:FAIL: the kept nes table has no row 'Super Mario Bros. (World)'" "no_art:FAIL: no cover of the identified entry arrived" \
+    "art_mode:FAIL: the cover is '644 ruya-gamedata ruya-shell'" "not_webp:FAIL: the cover is a WebP" "gd_title:FAIL: ruya-gamedata's journal names a title" \
+    "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail"; do
+    out="$(FAKE_BUG="${case%%:*}" romfetch art)"
+    expect_contains "romfetch art: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "romfetch art: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
 for case in "down:FAIL: ruya-romfetch.socket is not active" "sock_open:FAIL: $rf/ruya-romfetch.sock is '666 ruya-gamedata'" \
     "grouped:FAIL: ruya-romfetch's groups are 'ruya-romfetch ruya-romstage'" "caps:FAIL: the helper unit lacks CapabilityBoundingSet=" \
     "netlink:FAIL: its address families are" "lan_open:FAIL: IPAddressDeny lacks 192.168.0.0/16" "sees_collection:FAIL: InaccessiblePaths lacks /var/lib/ruyaos" \

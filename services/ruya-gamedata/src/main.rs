@@ -10,7 +10,8 @@
 //! program. At start it sweeps what an import left (`mover::sweep`, `mover::sweep_staging`) and the
 //! art folder (`art::sweep`). Its identification thread (`ident::Identifier`) asks the ROM fetch
 //! helper's socket `RUYA_GAMEDATA_ROMFETCH` (else /run/ruya-romfetch.sock) for the tables it needs,
-//! starting with every system that has an unidentified entry. An import (RUY-1384) reads a drive
+//! starting with every system that has an unidentified entry, and for the box art of identified
+//! entries (`covers::Covers`, RUY-1797), starting with every one that has none. An import (RUY-1384) reads a drive
 //! mounted in `RUYA_GAMEDATA_MEDIA` (else /run/media/ruya-shell) through the import helper's socket
 //! `RUYA_GAMEDATA_ROMIMPORT` (else /run/ruya-romimport.sock); its jobs' table is `jobs` in the state
 //! folder. Two more threads: the announcer of `JobChanged` (`jobs::announcer`) and the follow of
@@ -22,8 +23,10 @@ use std::path::{Path, PathBuf};
 
 use ruya_gamedata::art;
 use ruya_gamedata::collection::Collection;
+use ruya_gamedata::collection::Work;
+use ruya_gamedata::covers::Covers;
 use ruya_gamedata::dbus::{Folders, GameDataIface, ImportPlaces, BUS_NAME, OBJECT_PATH};
-use ruya_gamedata::fetch::HelperDat;
+use ruya_gamedata::fetch::Helper;
 use ruya_gamedata::ident::Identifier;
 use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::jobs::{self, Change};
@@ -211,14 +214,22 @@ fn run() -> Result<(), Box<dyn Error>> {
         folders,
     )
     .with_places(places);
+    let covers = Covers::new(
+        iface.shared(),
+        iface.tables(),
+        iface.settings(),
+        iface.art(),
+        iface.missed(),
+    );
     let identifier = Identifier::new(
         iface.shared(),
         iface.tables(),
         iface.settings(),
-        HelperDat::new(path_from(
+        Helper::new(path_from(
             "RUYA_GAMEDATA_ROMFETCH",
             ruya_romfetch_wire::SOCKET,
         )),
+        covers,
     );
     let shared = iface.shared();
     let (jobs, importable, scans, media) = (
@@ -231,10 +242,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     let connection = ruya_bus::serve(session, BUS_NAME, OBJECT_PATH, iface)?;
     announce_jobs(&connection, &jobs)?;
     follow_devices(&connection, importable, scans, media)?;
-    let (wake, wakes) = std::sync::mpsc::channel::<Vec<String>>();
-    shared.on_unidentified(Box::new(move |systems| {
+    let (wake, wakes) = std::sync::mpsc::channel::<Work>();
+    shared.on_wake(Box::new(move |work| {
         // The thread ends only with the process: a send cannot fail but at exit.
-        let _ = wake.send(systems);
+        let _ = wake.send(work);
     }));
     let signals = connection.clone();
     std::thread::Builder::new()
@@ -255,6 +266,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             )
         })?;
     shared.wake_unidentified();
+    shared.wake_art_all();
     futures_lite::future::block_on(std::future::pending::<()>());
     drop(connection);
     Ok(())
