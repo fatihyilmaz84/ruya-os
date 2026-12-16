@@ -106,26 +106,30 @@ private slots:
         QCOMPARE(theme.safeArea(), 0.08);
         QCOMPARE(theme.language(), QStringLiteral("tr"));
         QCOMPARE(reader.watched(), QStringList{folder(QStringLiteral("ruya-a"))});
+        QCOMPARE(reader.state(), QStringLiteral("read"));
     }
 
     // A malformed file, of any kind, keeps the kit's defaults; after a good one it keeps that one's values.
     void malformed_data()
     {
         QTest::addColumn<QByteArray>("bytes");
-        QTest::newRow("not JSON") << QByteArray("{\"version\": 1, \"theme\": ");
-        QTest::newRow("empty") << QByteArray();
-        QTest::newRow("an array") << QByteArray("[1, \"midnight\"]");
-        QTest::newRow("version 2") << QJsonDocument(document({{"version", 2}, {"theme", "ember"}})).toJson();
-        QTest::newRow("no version") << QJsonDocument(document({{"version", QJsonValue::Null}, {"theme", "ember"}})).toJson();
-        QTest::newRow("too large") << QJsonDocument(document({{"theme", "ember"}, {"pad", QString(KitUiReader::MaxBytes, QLatin1Char('x'))}})).toJson();
+        QTest::addColumn<QString>("state");
+        QTest::newRow("not JSON") << QByteArray("{\"version\": 1, \"theme\": ") << "malformed";
+        QTest::newRow("empty") << QByteArray() << "malformed";
+        QTest::newRow("an array") << QByteArray("[1, \"midnight\"]") << "malformed";
+        QTest::newRow("version 2") << QJsonDocument(document({{"version", 2}, {"theme", "ember"}})).toJson() << "other version";
+        QTest::newRow("no version") << QJsonDocument(document({{"version", QJsonValue::Null}, {"theme", "ember"}})).toJson() << "other version";
+        QTest::newRow("too large") << QJsonDocument(document({{"theme", "ember"}, {"pad", QString(KitUiReader::MaxBytes, QLatin1Char('x'))}})).toJson() << "too large";
     }
     void malformed()
     {
         QFETCH(QByteArray, bytes);
+        QFETCH(QString, state);
         writeFile(QStringLiteral("ruya-a"), bytes);
         {
             KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
             UiThemeSource theme(&reader);
+            QCOMPARE(reader.state(), state);
             verifyDefaults(theme);
         }
         write(QStringLiteral("ruya-a"), document());
@@ -134,7 +138,10 @@ private slots:
         QCOMPARE(theme.theme(), QStringLiteral("midnight"));
         QSignalSpy read(&reader, &KitUiReader::changed);
         writeFile(QStringLiteral("ruya-a"), bytes);
-        // Then a good file with one change: once it is seen, the malformed one before it changed nothing.
+        QTRY_COMPARE(reader.state(), state);   // seen, and nothing changed
+        QCOMPARE(theme.theme(), QStringLiteral("midnight"));
+        QCOMPARE(read.count(), 0);
+        // Then a good file with one change: the values follow it again.
         write(QStringLiteral("ruya-a"), document({{"language", "de"}}));
         QTRY_COMPARE(theme.language(), QStringLiteral("de"));
         QCOMPARE(theme.theme(), QStringLiteral("midnight"));
@@ -185,6 +192,7 @@ private slots:
         {
             KitUiReader noFile(m_root->path(), QStringLiteral("ruya-a"));
             UiThemeSource theme(&noFile);
+            QCOMPARE(noFile.state(), QStringLiteral("missing"));
             verifyDefaults(theme);
             QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("cannot watch .*/ruya-c: ")));
             KitUiReader noFolder(m_root->path(), QStringLiteral("ruya-c"));
@@ -198,7 +206,11 @@ private slots:
         QCOMPARE(theme.theme(), QStringLiteral("midnight"));
         QSignalSpy changed(&reader, &KitUiReader::changed);
         QVERIFY(QFile::remove(folder(QStringLiteral("ruya-a")) + QStringLiteral("/ui.json")));
-        // Then a new file with one change: once it is seen, the removal before it changed nothing.
+        QTRY_COMPARE(reader.state(), QStringLiteral("missing"));   // seen, and nothing changed
+        QCOMPARE(theme.theme(), QStringLiteral("midnight"));
+        QCOMPARE(theme.uiScale(), 1.5);
+        QCOMPARE(changed.count(), 0);
+        // Then a new file with one change: the values follow it again.
         write(QStringLiteral("ruya-a"), document({{"uiScale", 2.0}}));
         QTRY_COMPARE(theme.uiScale(), 2.0);
         QCOMPARE(theme.theme(), QStringLiteral("midnight"));
@@ -262,6 +274,7 @@ private slots:
             UiThemeSource badTheme(&bad);
             QVERIFY2(bad.folder().isEmpty(), qPrintable(user));
             QVERIFY2(bad.watched().isEmpty(), qPrintable(user));
+            QVERIFY2(bad.state().isEmpty(), qPrintable(user));   // nothing read
             verifyDefaults(badTheme);
         }
     }

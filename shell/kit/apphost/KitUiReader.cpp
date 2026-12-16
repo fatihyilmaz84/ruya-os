@@ -62,7 +62,9 @@ void KitUiReader::note(const char *state)
     if (std::strcmp(state, m_state) == 0)
         return;
     m_state = state;
-    qInfo("ruya-apphost: %s/%s: %s", qPrintable(m_folder), RuyaKit::UiJson::FileName, state);
+    const bool good = std::strcmp(state, "read") == 0;
+    qInfo("ruya-apphost: %s/%s: %s%s", qPrintable(m_folder), RuyaKit::UiJson::FileName, state,
+          good ? "" : "; the values stay");
 }
 
 void KitUiReader::reload()
@@ -71,7 +73,7 @@ void KitUiReader::reload()
     QFile file(m_folder + QLatin1Char('/') + QLatin1String(RuyaKit::UiJson::FileName));
     if (!file.open(QIODevice::ReadOnly)) {
         m_bytes.clear();
-        note("missing or unreadable; the values stay");
+        note("missing");
         return;
     }
     const QByteArray bytes = file.read(MaxBytes + 1);
@@ -79,18 +81,18 @@ void KitUiReader::reload()
         return;   // the same file (the temporary file's event, or a rewrite of the same document)
     m_bytes = bytes;
     if (bytes.size() > MaxBytes) {
-        note("too large; the values stay");
+        note("too large");
         return;
     }
     QJsonParseError error;
     const QJsonDocument doc = QJsonDocument::fromJson(bytes, &error);
     if (error.error != QJsonParseError::NoError || !doc.isObject()) {
-        note("not a JSON object; the values stay");
+        note("malformed");
         return;
     }
     const QJsonObject values = doc.object();
     if (values.value(QLatin1String("version")).toInt(-1) != RuyaKit::UiJson::Version) {
-        note("not version 1; the values stay");
+        note("other version");
         return;
     }
     note("read");

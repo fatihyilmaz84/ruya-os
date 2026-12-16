@@ -50,6 +50,9 @@ public:
     // The paths the reader watches: the folder, or nothing.
     QStringList watched() const;
     QJsonObject values() const { return m_values; }
+    // What the last read found: "" (nothing read: no folder), "read" (a good document), "missing" (no
+    // readable ui.json), "too large", "malformed" (not a JSON object) or "other version". Logged at each change.
+    QString state() const { return QString::fromLatin1(m_state); }
 
 signals:
     // values() changed.
@@ -57,7 +60,7 @@ signals:
 
 private:
     void reload();
-    void note(const char *state);
+    void note(const char *state);   // sets the state; logs it when it changed
 
     QString m_folder;
     QFileSystemWatcher m_watcher;
