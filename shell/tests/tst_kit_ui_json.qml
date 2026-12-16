@@ -130,6 +130,41 @@ Item {
             tryVerify(() => ui("ruya-a").uiSoundGain === 0.4)
         }
 
+        // pad1Confirm (RUY-1788): the button that confirms on seat 1's pad, the one an app reads as
+        // ruya-input/pad1: by its family and its Confirm mode (InputSource.acceptPosition, ruya-inputd's table),
+        // "" while seat 1 has no pad. It follows the seat moving, the pad's mode and the profile's pads.
+        function test_pad1_confirm_is_seat_ones_resolved_button() {
+            const dualSense = ds   // playstation
+            const pro = "bluetooth-057e-2009-b7c0e1f2a3d4"   // nintendo
+            Input.setRoute("locked", "", "", "")
+            tryVerify(() => Input.status === "ok" && Input.players.length === 0, 2000, "no seats while locked")
+            makeWriter(["ruya-a"])
+            tryVerify(() => ui("ruya-a") !== null)
+            compare(ui("ruya-a").pad1Confirm, "")
+
+            Input.setRoute("shell", "", "", "p1")
+            tryVerify(() => Input.status === "ok" && Input.mockServiceProfile() === "p1", 2000)
+            Input.setConfirmButton(dualSense, "family")
+            Input.setConfirmButton(pro, "family")
+            Input.joinPlayer(dualSense, "p1")
+            tryVerify(() => Input.players.some(p => p.slot === 1 && p.device_id === dualSense), 2000, "seat 1 on the DualSense")
+            tryVerify(() => ui("ruya-a").pad1Confirm === "south", 2000, "a PlayStation pad confirms with Cross")
+            Input.setConfirmButton(dualSense, "east")
+            tryVerify(() => ui("ruya-a").pad1Confirm === "east", 2000, "Confirm in menus: Right")
+
+            Input.joinPlayer(pro, "p1")   // player 1's own profile moves seat 1 to that pad
+            tryVerify(() => Input.players.some(p => p.slot === 1 && p.device_id === pro), 2000, "seat 1 on the Pro Controller")
+            compare(Input.devices.find(d => d.id === pro).family, "nintendo")
+            tryVerify(() => ui("ruya-a").pad1Confirm === "east", 2000, "a Nintendo pad confirms with A, on the right")
+            Input.setConfirmButton(pro, "south")
+            tryVerify(() => ui("ruya-a").pad1Confirm === "south", 2000, "Confirm in menus: Bottom")
+
+            Input.setConfirmButton(dualSense, "family")
+            Input.setConfirmButton(pro, "family")
+            Input.setRoute("locked", "", "", "")
+            tryVerify(() => ui("ruya-a").pad1Confirm === "", 2000, "nobody signed in: no seat-1 pad")
+        }
+
         // Every write goes to the dot-named temp file and is renamed over ui.json: a reader never sees a
         // partial file, and the kit's directory watch skips the temp name.
         function test_written_through_a_temp_file_then_renamed() {

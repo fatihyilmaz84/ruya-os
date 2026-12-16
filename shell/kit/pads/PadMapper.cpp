@@ -2,6 +2,7 @@
 
 #include <Qt>
 
+#include <algorithm>
 #include <cmath>
 #include <iterator>
 
@@ -57,15 +58,22 @@ void PadMapper::move(int &slot, int to, std::vector<KeyEvent> &out)
     slot = to;
 }
 
-void PadMapper::button(Nav key, bool pressed, std::vector<KeyEvent> &out)
+// The navigation key a button press gives now, -1 for none (not in the table, or Guide turned off).
+int PadMapper::navOf(int code) const
 {
-    if (m_buttons[key] == pressed)
-        return; // a repeated press is no second hold; a release never seen pressed holds nothing
-    m_buttons[key] = pressed;
-    if (pressed)
-        press(key, out);
-    else
-        release(key, out);
+    switch (code) {
+    case BtnSouth: return m_confirm == Confirm::South ? Accept : Back;
+    case BtnEast: return m_confirm == Confirm::East ? Accept : Back;
+    case BtnStart: return Menu;
+    case BtnMode: return m_guide ? Guide : -1;
+    case BtnTl: return PrevTab;
+    case BtnTr: return NextTab;
+    case BtnDpadUp: return Up;
+    case BtnDpadDown: return Down;
+    case BtnDpadLeft: return Left;
+    case BtnDpadRight: return Right;
+    default: return -1;
+    }
 }
 
 void PadMapper::hat(int axis, int value, std::vector<KeyEvent> &out)
@@ -93,20 +101,16 @@ std::vector<PadMapper::KeyEvent> PadMapper::handle(int type, int code, int value
     if (type == EvKey) {
         if (value == 2)
             return out;
-        const bool down = value != 0;
-        switch (code) {
-        case BtnSouth: button(Accept, down, out); break;
-        case BtnEast: button(Back, down, out); break;
-        case BtnStart: button(Menu, down, out); break;
-        case BtnMode: button(Guide, down, out); break;
-        case BtnTl: button(PrevTab, down, out); break;
-        case BtnTr: button(NextTab, down, out); break;
-        case BtnDpadUp: button(Up, down, out); break;
-        case BtnDpadDown: button(Down, down, out); break;
-        case BtnDpadLeft: button(Left, down, out); break;
-        case BtnDpadRight: button(Right, down, out); break;
-        default: break;
-        }
+        const auto slot = std::find(Buttons.begin(), Buttons.end(), code);
+        if (slot == Buttons.end())
+            return out;
+        int &held = m_buttons[static_cast<size_t>(slot - Buttons.begin())];
+        // A press takes the key the table gives now; a repeated press is no second hold (the same key),
+        // and a release lets go of what the press took (nothing for a release never seen pressed).
+        if (value == 0)
+            move(held, -1, out);
+        else if (held < 0)
+            move(held, navOf(code), out);
     } else if (type == EvAbs) {
         switch (code) {
         case AbsHat0X: hat(0, value, out); break;
@@ -128,7 +132,7 @@ std::vector<PadMapper::KeyEvent> PadMapper::releaseEverything()
     }
     m_hat = { { -1, -1 } };
     m_stick = { { -1, -1 } };
-    m_buttons = {};
+    m_buttons = released();
     m_held = {};
     return out;
 }

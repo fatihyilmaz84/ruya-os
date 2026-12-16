@@ -16,7 +16,11 @@
 // The stick presses at 60 % of its half range and lets go below 35 %, so it does not chatter at
 // the edge. A key several sources hold (the hat and the stick both say Down) goes down once and up
 // when the last source lets go. A button released that was never seen pressed (the pad was opened
-// with it held) holds nothing and takes nothing away.
+// with it held) holds nothing and takes nothing away; a button's release lets go of the key its press
+// gave, so a change of the confirm button while it is held leaves no key down (as mapping.rs's Mapper).
+// An app's reader (RUY-1788) sets two things the shell's never changes: which of south and east
+// confirms (seat 1's resolved button from ui.json; the other goes back), and no Guide (BTN_MODE gives
+// nothing: Guide in an app is the shell's, ruya-inputd sends it as KEY_HOMEPAGE).
 class PadMapper
 {
 public:
@@ -25,6 +29,9 @@ public:
         int key;      // Qt::Key
         bool pressed;
     };
+
+    // The button that confirms (Return); the other of south and east goes back (Escape).
+    enum class Confirm { South, East };
 
     // The kernel's numbers (linux/input-event-codes.h).
     static constexpr int EvKey = 0x01;
@@ -52,6 +59,12 @@ public:
 
     // The raw range of an axis (EVIOCGABS); until set a stick axis is taken as -32768..32767.
     void setAxisRange(int code, int minimum, int maximum);
+    // South by default. Takes effect at the next press; a held button lets go of the key it pressed.
+    void setConfirm(Confirm confirm) { m_confirm = confirm; }
+    Confirm confirm() const { return m_confirm; }
+    // True by default (BTN_MODE gives HomePage); false: BTN_MODE gives nothing.
+    void setGuide(bool guide) { m_guide = guide; }
+    bool guide() const { return m_guide; }
     // One evdev event (type EV_KEY or EV_ABS) as key transitions, in order. Other events and key
     // repeats (value 2) give none.
     std::vector<KeyEvent> handle(int type, int code, int value);
@@ -66,15 +79,26 @@ private:
     void press(Nav key, std::vector<KeyEvent> &out);
     void release(Nav key, std::vector<KeyEvent> &out);
     void move(int &slot, int to, std::vector<KeyEvent> &out);
-    void button(Nav key, bool pressed, std::vector<KeyEvent> &out);
+    int navOf(int code) const;
     void hat(int axis, int value, std::vector<KeyEvent> &out);
     void stick(int axis, int value, std::vector<KeyEvent> &out);
 
-    // The key each source holds now, -1 for none.
+    using ButtonSlots = std::array<int, Buttons.size()>;
+    // Every button's slot empty.
+    static ButtonSlots released()
+    {
+        ButtonSlots none;
+        none.fill(-1);
+        return none;
+    }
+
+    // The key each source holds now, -1 for none; a button's slot is its place in Buttons.
     std::array<int, 2> m_hat{ { -1, -1 } };
     std::array<int, 2> m_stick{ { -1, -1 } };
-    std::array<bool, NavCount> m_buttons{};
+    ButtonSlots m_buttons = released();
     std::array<int, NavCount> m_held{};
     std::array<int, 2> m_min{ { -32768, -32768 } };
     std::array<int, 2> m_max{ { 32767, 32767 } };
+    Confirm m_confirm = Confirm::South;
+    bool m_guide = true;
 };

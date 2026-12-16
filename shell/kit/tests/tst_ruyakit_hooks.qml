@@ -340,6 +340,22 @@ Item {
             verify(glyph.entry.name !== cross, "Confirm on the right button changes the accept glyph: " + cross + " / " + glyph.entry.name)
         }
 
+        // The one table of the button that confirms (06 §11.2; RUY-1788): every row is ruya-inputd's
+        // (mapping.rs, Confirm::accept_button), and Glyphs asks it rather than keeping its own.
+        function test_the_confirm_table_is_ruya_inputds() {
+            const rows = [
+                ["xbox", "family", "south"], ["playstation", "family", "south"], ["nintendo", "family", "east"],
+                ["generic", "family", "south"], ["8bitdo", "family", "south"], ["", "family", "south"],
+                ["xbox", "south", "south"], ["nintendo", "south", "south"],
+                ["xbox", "east", "east"], ["playstation", "east", "east"], ["nintendo", "east", "east"],
+                ["nintendo", "", "east"], ["xbox", "sideways", "south"]
+            ]
+            for (const [family, mode, button] of rows) {
+                compare(InputSource.acceptPosition(family, mode), button, family + " under " + mode)
+                compare(Glyphs.acceptPosition(family, mode), button, "Glyphs: " + family + " under " + mode)
+            }
+        }
+
         // --- The art fetchers (RUY-1480, ADR-015 A3.4). Each test asks for sources of its own: ArtPalette
         // remembers every answer for the engine's life.
 

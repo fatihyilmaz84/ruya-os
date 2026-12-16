@@ -2176,10 +2176,10 @@ function Test-RuyaKitModule {
     $tests = [ordered]@{
         "tst_ruyakit" = "RuyaKit dynamic module test (tst_ruyakit)"
         "tst_ruyakit_hooks" = "RuyaKit host hooks test (tst_ruyakit_hooks: test theme, sound and input providers, art fetchers)"
-        "tst_kitpads" = "RuyaKit pad library (tst_kitpads: the navigation table, the device source's teardown)"
+        "tst_kitpads" = "RuyaKit pad library (tst_kitpads: the navigation table, the device source's teardown, the app's pad1 mode)"
         "tst_ruyaplatform" = "RuyaPlatform bindings on their mocks (tst_ruyaplatform: Lifecycle, RomsManage)"
         "tst_platform_contract" = "RuyaPlatform contract (tst_platform_contract: member table = Platform1.xml, facades = table)"
-        "tst_ruyaapphost" = "RuyaAppHost conformance (tst_ruyaapphost: the ui.json ThemeSource provider, install())"
+        "tst_ruyaapphost" = "RuyaAppHost conformance (tst_ruyaapphost: the ui.json ThemeSource and InputSource providers, the app's pad, install())"
     }
     foreach ($exe in $tests.Keys) {
         Invoke-OffscreenTestExe (Join-Path $KitBuild "Release\$exe.exe") (Join-Path $KitBuild "ruya-$exe.txt") $tests[$exe]
