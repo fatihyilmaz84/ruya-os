@@ -6,6 +6,16 @@
 //! index: the mover's new entries, Delete's removals, FixMatch's corrections (`manage.rs`) and the
 //! identification's matches (`ident.rs`) are each an `index::Change` (the index file written first,
 //! then the index in memory swapped, so the two never differ).
+//!
+//! **Lock order** (ADR-056; the service's one order, every thread takes its locks in it):
+//! `Shared::job` -> `ArtStore::writer` (`art.rs`) -> `Shared::writer` -> the collection's
+//! `RwLock` -> the art tokens' `RwLock` (`ArtStore::tokens`, read under the collection's lock by
+//! the record replies, written after the writer's listing). A Delete or a FixMatch holds the job
+//! lock and takes the others in turn; the cover fetch (`covers.rs`) never takes the job lock and
+//! reads the collection under the art writer, in the store's precondition. Every other lock (the
+//! missed covers' set, `Tables`, `SettingsStore`, `Jobs`, `Scans`) is a leaf: nothing else is
+//! taken while it is held. No lock is held across a helper connection (a table's or a cover's
+//! fetch).
 
 use std::collections::HashSet;
 use std::io;
@@ -31,14 +41,27 @@ pub struct Shared {
     /// it: `busy`). The plan in `pending.json` and each duplicate check see no other change.
     /// Readers never take it.
     job: Mutex<()>,
-    /// Told the systems of the unidentified entries a write added or changed (`ident.rs`'s thread,
-    /// RUY-1418: an import's new entries, a FixMatch's entry filed under another system); none
-    /// until the service sets it ([`Shared::on_unidentified`]).
+    /// The identification thread's one channel (`ident.rs`, ADR-056): told the systems of the
+    /// unidentified entries a write added or changed (RUY-1418: an import's new entries, a
+    /// FixMatch's entry filed under another system) and the covers to fetch (RUY-1797); none
+    /// until the service sets it ([`Shared::on_wake`]).
     wake: OnceLock<Wake>,
 }
 
-/// What [`Shared`] tells about unidentified entries: their systems, each once, sorted.
-pub type Wake = Box<dyn Fn(Vec<String>) + Send + Sync>;
+/// The work the identification thread is woken for (ADR-056: one typed channel, one thread).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Work {
+    /// Identify these systems' unidentified entries (each once, sorted).
+    Systems(Vec<String>),
+    /// Fetch the box art of these entries, when they are identified and have none (`covers.rs`).
+    Art(Vec<String>),
+    /// Fetch the box art of every identified entry that has none: the start, artwork turned on,
+    /// DeleteArtwork.
+    ArtAll,
+}
+
+/// What [`Shared`] tells the identification thread.
+pub type Wake = Box<dyn Fn(Work) + Send + Sync>;
 
 /// What became of an index write (`Shared::write`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,15 +86,17 @@ impl Shared {
         }
     }
 
-    /// From now on every index write that adds or changes an unidentified entry calls `wake`
-    /// with their systems (after the write, no lock held); set once, a second call is ignored.
-    pub fn on_unidentified(&self, wake: Wake) {
+    /// From now on the identification thread's work goes to `wake`: every index write that adds or
+    /// changes an unidentified entry sends their systems (after the write, no lock held), and
+    /// [`Self::wake_art`] and [`Self::wake_art_all`] the covers; set once, a second call is
+    /// ignored.
+    pub fn on_wake(&self, wake: Wake) {
         if self.wake.set(wake).is_err() {
             eprintln!("ruya-gamedata: the identification wake is set already");
         }
     }
 
-    /// Call the wake with every system that has an unidentified entry now (the start, and
+    /// Wake the identification of every system that has an unidentified entry now (the start, and
     /// artwork turned on); nothing when none has or no wake is set.
     pub fn wake_unidentified(&self) {
         let systems = match self.read() {
@@ -85,8 +110,28 @@ impl Shared {
     }
 
     fn wake_with(&self, systems: Vec<String>) {
-        if let (Some(wake), false) = (self.wake.get(), systems.is_empty()) {
-            wake(systems);
+        if !systems.is_empty() {
+            self.send(Work::Systems(systems));
+        }
+    }
+
+    /// Wake the cover fetch of the entries `ids` (a FixMatch that changed what its entry shows,
+    /// after its old art was removed: `manage.rs`); nothing for none. Call it with no lock held.
+    pub fn wake_art(&self, ids: Vec<String>) {
+        if !ids.is_empty() {
+            self.send(Work::Art(ids));
+        }
+    }
+
+    /// Wake the cover fetch of every identified entry without art (the start, artwork turned on,
+    /// DeleteArtwork). Call it with no lock held.
+    pub fn wake_art_all(&self) {
+        self.send(Work::ArtAll);
+    }
+
+    fn send(&self, work: Work) {
+        if let Some(wake) = self.wake.get() {
+            wake(work);
         }
     }
 

@@ -7,7 +7,9 @@
 # Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
 # A10; RUY-1153) inside a running VM or on the Dell, as root. The RUY-1152 spike's stand-in version of
 # this check is scripts/spikes/rom-fd/spike-check.sh. Modes:
-#   check    (default) every mode below
+#   check    (default) every mode below. Its art mode's DeleteArtwork EMPTIES /var/lib/ruyaos/romart: since RUY-1797 the
+#            covers ruya-gamedata fetched are gone after a check (with artwork on it fetches them again; on the Dell
+#            that is one helper run per identified entry)
 #   service  the unit is active, every uid of it is ruya-gamedata's, CapEff, CapPrm, CapBnd and CapAmb are
 #            0, its network namespace has lo only, it is not dumpable (its own uid cannot open
 #            /proc/<pid>/root), /var/lib/ruyaos/roms and /var/lib/ruyaos/gamedata are 0700 ruya-gamedata,
@@ -650,7 +652,7 @@ check_art() {
     file "$coll" "$art_one" one.nes; file "$coll" "$art_none" none.nes
     write_index "$coll" "$art_one:one.nes" "$art_none:none.nes" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
-    # The store's write (art.rs: created under the unit's UMask 0077, then fchmod 0640); no fetch writes yet (RUY-1797).
+    # The store's write (art.rs: created under the unit's UMask 0077, then fchmod 0640), as the cover fetch stores (RUY-1797); the planted entries are unidentified, so none is fetched.
     f="$art_dir/$art_one-$art_token.webp"
     as "$gd_user" sh -c "umask 077; printf ruya-check-art > '$f' && chmod 0640 '$f'" || { bad "ruya-gamedata cannot write $f"; return; }
     out="$(stat -c '%a %U %G' "$f" 2>&1 | tr -d '\r')"
