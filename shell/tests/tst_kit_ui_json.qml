@@ -217,9 +217,8 @@ Item {
             compare(ui("ruya-a").reducedMotion, false, "the last good file stays")
             verify(!kitUiFs.exists("ruya-a/.ui.json.tmp"))
             kitUiFs.failStep("")
-            DeviceSettings.language = "tr"        // any change: the next write
-            tryVerify(() => ui("ruya-a").language === "tr")
-            compare(ui("ruya-a").reducedMotion, true, "the file is the current document")
+            w.users = ["ruya-a", "ruya-b"]        // a change that leaves the document as it is: the next write
+            tryVerify(() => ui("ruya-b") !== null && ui("ruya-a").reducedMotion === true)
         }
 
         // A burst of changes is one write per user; a value set to what it already is writes nothing.
