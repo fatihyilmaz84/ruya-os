@@ -421,6 +421,9 @@ struct Instance {
     /// `Identified` until the launch's end (`LaunchEnded`) or a refusal; what a new owner of
     /// Platform1 is sent again. `None` for a child and a hidden instance, which send none.
     record: Option<String>,
+    /// Its run's attached scope is gone while its unit lives (`UnitEvent::ScopeGone`, ADR-052):
+    /// the game was ended from outside and the run is on its way out. Never frozen again.
+    scope_gone: bool,
 }
 
 /// Why `freeze_at` freezes: the Hub's pause of the signed-in profile's app, a profile that left, or
@@ -785,6 +788,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     cancelled: None,
                     launched: true,
                     record: None,
+                    scope_gone: false,
                 });
                 // A new app of a profile with a frozen one may play: its sound must not be parked.
                 self.sync_audio(&user, false);
@@ -916,6 +920,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             cancelled: None,
             launched: false,
             record: None,
+            scope_gone: false,
         }
     }
 
@@ -1294,7 +1299,14 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// made later would be credited to the next profile). The sleep (`Pause::Sleep`, ADR-051)
     /// follows `freeze_own` like the Hub, but does not hold a `never` app: nothing would ever
     /// end that hold, since the shell resumes only what is frozen (ADR-051 point 6).
+    ///
+    /// A run whose scope is gone (`scope_gone`, ADR-052 point 4) is never frozen again, whoever
+    /// asks (Freeze, `profile_changed`, `freeze_if_away`, `sleep_started`): `NotRunning`, nothing
+    /// is asked of the OS, nothing is held or announced.
     fn freeze_at(&mut self, at: usize, now: Instant, pause: Pause) -> Status {
+        if self.instances[at].scope_gone {
+            return Status::NotRunning;
+        }
         let by = pause.frozen_by();
         let mut froze = Vec::new();
         for child in self.children_of(&self.instances[at].unit.clone()) {
@@ -1642,6 +1654,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 cancelled: None,
                 launched: false,
                 record: None,
+                scope_gone: false,
             };
             if orphan {
                 match self.spawner.stop(&inst.unit) {
@@ -1802,6 +1815,67 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 self.launch_ended(&unit, scope);
                 Vec::new()
             }
+            UnitEvent::ScopeGone { unit } => {
+                self.scope_gone(&unit);
+                Vec::new()
+            }
+        }
+    }
+
+    /// The run `unit`'s attached scope is gone while its unit lives (`UnitEvent::ScopeGone`,
+    /// ADR-052): its game was ended from outside. The instance is marked `scope_gone` and is never
+    /// frozen again (`freeze_at`). When it or a child of it is frozen, app-run cannot reap the
+    /// dead game and end, so the unit is thawed (the unit and the app's remaining own scopes), a
+    /// reclaim still running cancelled first as in `thaw_one`; a failed thaw is followed by a kill
+    /// (cgroup v2 delivers SIGKILL to frozen tasks). Either way its `Exited` follows and is
+    /// reported as usual ("killed" for a signal, "crashed" for a non-zero exit). Nothing is
+    /// announced here: no `FrozenChange`, no `Resume`; the app's end is its only signal. This
+    /// thaw is not a Thaw call: the sleep does not gate it. An unknown or ended unit, and a second
+    /// report, change nothing.
+    fn scope_gone(&mut self, unit: &str) {
+        let Some(at) = self
+            .instances
+            .iter()
+            .position(|i| i.unit == unit && !i.scope_gone)
+        else {
+            return;
+        };
+        self.instances[at].scope_gone = true;
+        let frozen = self.instances[at].frozen
+            || self
+                .children_of(unit)
+                .into_iter()
+                .any(|c| self.instances[c].frozen);
+        if !frozen {
+            eprintln!("ruya-session: {unit}: its scope is gone, its end follows");
+            return;
+        }
+        let inst = &mut self.instances[at];
+        if inst.reclaim == Reclaim::Sent {
+            self.spawner.cancel_reclaim(&inst.unit);
+            inst.reclaim = Reclaim::Skipped;
+        }
+        let ending = match self.spawner.thaw(&inst.unit) {
+            Ok(()) => {
+                eprintln!("{}", freezer_line(&inst.unit, false, "scope gone"));
+                true
+            }
+            Err(err) => {
+                eprintln!(
+                    "ruya-session: thawing {} after its scope went failed: {err}; killing it",
+                    inst.unit
+                );
+                self.spawner
+                    .kill(&inst.unit)
+                    .map_err(|err| eprintln!("ruya-session: killing {} failed: {err}", inst.unit))
+                    .is_ok()
+            }
+        };
+        if ending {
+            // Thawed, or killed: on its way out, and never announced as thawed (ADR-052 point 3).
+            // When both failed it stays frozen, so a later Stop or Thaw tries again.
+            inst.frozen = false;
+            inst.frozen_at = None;
         }
     }
 
@@ -5539,5 +5613,172 @@ mod tests {
         assert!(!frozen_of(&s, &steam));
         assert!(s.instances.iter().all(|i| i.held.is_none()));
         assert!(notices(&rx).is_empty(), "no Background for Steam");
+    }
+
+    // ---- A frozen run whose scope dies from outside ends (ADR-052, RUY-1551) -------------------
+
+    fn scope_gone(unit: &str) -> UnitEvent {
+        UnitEvent::ScopeGone {
+            unit: unit.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_frozen_app_whose_scope_dies_is_thawed_and_ends_killed_with_no_frozen_change() {
+        // The VM's `restart` check: p2's app frozen because p1 is signed in, then its scope is
+        // SIGKILLed from outside. Frozen, app-run cannot reap the game; the thaw lets it end.
+        let mut s = session();
+        let racer = running(&mut s);
+        let asked = s.profile_changed(Some("p1"), "p2", Instant::now());
+        assert_eq!(asked, [(racer.clone(), Status::Ok)]);
+        s.take_frozen_changes();
+        let before = s.spawner.calls().len();
+        assert!(s.on_event(scope_gone(&racer)).is_empty());
+        assert_eq!(calls_since(&s, before), [format!("thaw {racer}")]);
+        assert!(
+            s.take_frozen_changes().is_empty(),
+            "no FrozenChanged before AppExited"
+        );
+        assert_eq!(reason(s.on_event(exited(&racer, 9, true))), (9, "killed"));
+        assert!(s.list().is_empty(), "ListRunning without it");
+        assert!(s.take_frozen_changes().is_empty());
+        // Its end ended it: a late report of the same unit changes nothing.
+        let before = s.spawner.calls().len();
+        assert!(s.on_event(scope_gone(&racer)).is_empty());
+        assert!(calls_since(&s, before).is_empty());
+    }
+
+    #[test]
+    fn a_failed_thaw_after_the_scope_died_kills_the_run_and_a_running_reclaim_is_cancelled_first() {
+        let spawner = FakeSpawner::new().with_app(APP).with_swap().failing_thaw();
+        let dir = ProfileSnapshot::new(["p1".to_owned()]);
+        let mut s = Session::new(spawner, dir, Vec::new());
+        let racer = running(&mut s);
+        let t0 = Instant::now();
+        assert_eq!(s.freeze(&racer, Some("p1"), t0), Status::Ok);
+        s.tick(t0 + RECLAIM_AFTER);
+        assert_eq!(reclaims(&s), [format!("reclaim {racer}")]);
+        s.take_frozen_changes();
+        let before = s.spawner.calls().len();
+        assert!(s.on_event(scope_gone(&racer)).is_empty());
+        assert_eq!(
+            calls_since(&s, before),
+            [
+                format!("cancel-reclaim {racer}"),
+                format!("thaw {racer}"),
+                format!("kill {racer}")
+            ]
+        );
+        assert!(s.take_frozen_changes().is_empty());
+        assert_eq!(reason(s.on_event(exited(&racer, 9, true))), (9, "killed"));
+    }
+
+    #[test]
+    fn a_frozen_app_that_crashes_on_its_thaw_after_its_scope_died_is_crashed() {
+        let mut s = session();
+        let racer = running(&mut s);
+        assert_eq!(s.freeze(&racer, Some("p1"), Instant::now()), Status::Ok);
+        s.on_event(scope_gone(&racer));
+        assert_eq!(reason(s.on_event(exited(&racer, 1, false))), (1, "crashed"));
+    }
+
+    #[test]
+    fn no_freeze_path_freezes_a_run_whose_scope_is_gone() {
+        // ADR-052 point 4: the guard is in the shared freezer path, so the Hub's Freeze, a profile
+        // that leaves, an app that reaches running away (RUY-568) and the sleep all skip it.
+        let mut s = session();
+        let racer = running(&mut s);
+        let before = s.spawner.calls().len();
+        assert!(s.on_event(scope_gone(&racer)).is_empty());
+        assert!(
+            calls_since(&s, before).is_empty(),
+            "a running app's end comes by itself"
+        );
+        let now = Instant::now();
+        assert_eq!(s.freeze(&racer, Some("p1"), now), Status::NotRunning);
+        assert_eq!(
+            s.profile_changed(Some("p1"), "p2", now),
+            [(racer.clone(), Status::NotRunning)]
+        );
+        assert_eq!(
+            s.freeze_if_away(&racer, "p2", now),
+            Some(Status::NotRunning)
+        );
+        assert_eq!(s.sleep_started(now), [(racer.clone(), Status::NotRunning)]);
+        assert!(calls_since(&s, before).is_empty(), "nothing reached the OS");
+        assert!(s.take_frozen_changes().is_empty());
+        assert!(!frozen_of(&s, &racer));
+        assert_eq!(reason(s.on_event(exited(&racer, 0, false))), (0, "quit"));
+    }
+
+    #[test]
+    fn the_thaw_of_a_run_whose_scope_died_is_not_gated_by_the_sleep() {
+        // ADR-052 point 5: not a Thaw call, so ADR-051's "sleeping" does not hold it back.
+        let mut s = session();
+        let racer = running(&mut s);
+        s.sleep_started(Instant::now());
+        s.take_frozen_changes();
+        let before = s.spawner.calls().len();
+        s.on_event(scope_gone(&racer));
+        assert_eq!(calls_since(&s, before), [format!("thaw {racer}")]);
+        assert!(s.take_frozen_changes().is_empty());
+    }
+
+    #[test]
+    fn a_steam_frozen_by_a_profile_that_left_ends_its_game_then_itself_when_its_scope_dies() {
+        let (mut s, steam, child) = steam_with_game(FakeSpawner::new());
+        s.profile_changed(Some("p1"), "p2", Instant::now());
+        assert!(frozen_of(&s, &child) && frozen_of(&s, &steam));
+        s.take_frozen_changes();
+        let before = s.spawner.calls().len();
+        // `RunScopes` ends the children first (`end_kids`), then reports the parent's scope.
+        assert_eq!(reason(s.on_event(exited(&child, 0, false))), (0, "quit"));
+        assert!(s.on_event(scope_gone(&steam)).is_empty());
+        assert_eq!(calls_since(&s, before), [format!("thaw {steam}")]);
+        assert!(s.take_frozen_changes().is_empty());
+        assert_eq!(reason(s.on_event(exited(&steam, 9, true))), (9, "killed"));
+        assert!(s.list().is_empty());
+    }
+
+    #[test]
+    fn a_parent_with_a_frozen_child_is_thawed_when_its_scope_dies() {
+        // A `never` Steam on the Hub's pause is held, its game frozen. Should the game's end come
+        // after the scope's report, the frozen child still has the parent's unit thawed.
+        let (mut s, steam, child) = steam_with_game(FakeSpawner::new().with_freeze_never(STEAM));
+        assert_eq!(s.freeze(&steam, Some("p1"), Instant::now()), Status::Ok);
+        assert!(frozen_of(&s, &child) && !frozen_of(&s, &steam));
+        let before = s.spawner.calls().len();
+        s.on_event(scope_gone(&steam));
+        assert_eq!(calls_since(&s, before), [format!("thaw {steam}")]);
+    }
+
+    #[test]
+    fn a_never_app_paused_by_the_hub_asks_for_nothing_when_its_scope_dies() {
+        // Held, not frozen (ADR-042), and its game ended first: nothing to thaw.
+        let (mut s, steam, child) = steam_with_game(FakeSpawner::new().with_freeze_never(STEAM));
+        assert_eq!(s.freeze(&steam, Some("p1"), Instant::now()), Status::Ok);
+        s.on_event(exited(&child, 0, false));
+        s.take_frozen_changes();
+        let before = s.spawner.calls().len();
+        assert!(s.on_event(scope_gone(&steam)).is_empty());
+        assert!(calls_since(&s, before).is_empty());
+        assert!(s.take_frozen_changes().is_empty());
+    }
+
+    #[test]
+    fn a_scope_gone_of_an_unknown_unit_or_reported_twice_changes_nothing() {
+        let mut s = session();
+        let racer = running(&mut s);
+        assert_eq!(s.freeze(&racer, Some("p1"), Instant::now()), Status::Ok);
+        s.take_frozen_changes();
+        let before = s.spawner.calls().len();
+        assert!(s
+            .on_event(scope_gone("ruya-app-ruya-p1-org.x.Y.service"))
+            .is_empty());
+        assert!(calls_since(&s, before).is_empty());
+        assert!(frozen_of(&s, &racer));
+        s.on_event(scope_gone(&racer));
+        s.on_event(scope_gone(&racer));
+        assert_eq!(calls_since(&s, before), [format!("thaw {racer}")], "once");
     }
 }

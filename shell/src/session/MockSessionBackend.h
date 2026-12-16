@@ -135,6 +135,9 @@ public:
     QString startChild(const QString &parentInstance, const QString &item);
     // A child ends by itself (AppExited "quit"); nothing for any other instance.
     void endChild(const QString &instance);
+    // A run (not a child) is killed from outside, frozen or not (ADR-052): its children end "quit", then the
+    // run AppExited "killed" (137); no FrozenChanged comes before it and no call is logged.
+    void endFromOutside(const QString &instance);
 
 private:
     int indexOf(const QString &instance) const;

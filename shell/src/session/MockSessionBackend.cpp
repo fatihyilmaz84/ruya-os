@@ -300,6 +300,18 @@ void MockSessionBackend::endChild(const QString &instance)
         exitApp(instance, 0, QStringLiteral("quit"));
 }
 
+void MockSessionBackend::endFromOutside(const QString &instance)
+{
+    // As ruya-session ends a run killed from outside (ADR-052): its children end first ("quit"), then the
+    // run itself, AppExited "killed" (137), frozen or not, with no FrozenChanged before it and no call made.
+    const int i = indexOf(instance);
+    if (i < 0 || !m_running.at(i).parent.isEmpty())
+        return;
+    for (const QString &child : childrenOf(instance))
+        QTimer::singleShot(0, this, [this, child] { exitApp(child, 0, QStringLiteral("quit")); });
+    QTimer::singleShot(0, this, [this, instance] { exitApp(instance, 137, QStringLiteral("killed")); });
+}
+
 QStringList MockSessionBackend::childrenOf(const QString &instance) const
 {
     QStringList children;

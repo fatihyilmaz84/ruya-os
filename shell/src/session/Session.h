@@ -83,6 +83,9 @@ public:
     Q_INVOKABLE QString mockStartChild(const QString &parentInstance, const QString &item);
     // The game ends by itself: AppExited "quit" for the child, with the parent's app id.
     Q_INVOKABLE void mockEndChild(const QString &instance);
+    // A running app (a frozen one too) is killed from outside, a SIGKILL or the OOM killer (ADR-052): its
+    // children end "quit", then AppExited "killed" (137), with no FrozenChanged before it.
+    Q_INVOKABLE void mockEndFromOutside(const QString &instance);
     // A Steam game LaunchItem starts from now on is "launch-failed" after `ms` without its scope
     // (ruya-session's 120 s, again after mockReset), RUY-1067.
     Q_INVOKABLE void mockChildLaunchWait(int ms);
