@@ -68,6 +68,9 @@ pub const ROM_KEYS: Table = &[
     ("discs", "u"),
     ("available", "b"),
     ("identified", "b"),
+    // The version token of the entry's box art, "" for none (RUY-1796): forwarded unchanged; the
+    // fd is OpenRomArt's (RUY-1798).
+    ("art", "s"),
 ];
 
 /// The keys of `ListAccessRequests`' Request record (`roms_dbus::request_record`).
@@ -2821,6 +2824,7 @@ mod tests {
             "discs",
             "available",
             "identified",
+            "art",
         ]
         .into_iter()
         .collect();
@@ -2828,6 +2832,35 @@ mod tests {
             keys, want,
             "the table's keys; a region of another signature is dropped"
         );
+    }
+
+    /// RUY-1796 (RUY-1450's decision 2): ListRoms passes GameData1's `art` token through as it is:
+    /// an entry with art carries its token, one without carries "", and a value of another
+    /// signature is dropped like any key of the table.
+    #[test]
+    fn list_roms_passes_the_art_token_through_unchanged() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        t.set("p1", APP, ALL_KEY, true);
+        let art = |t: &T| -> Vec<Option<FakeValue>> {
+            t.list(&apps[0], "all")
+                .expect("allowed")
+                .iter()
+                .map(|r| r.get("art").cloned())
+                .collect()
+        };
+        t.gd.entries.lock().expect("fake")[0]
+            .extra
+            .insert("art".into(), FakeValue::Text("3f2a9c01".into()));
+        let listed = art(&t);
+        assert_eq!(listed[0], Some(FakeValue::Text("3f2a9c01".into())));
+        assert!(listed.len() > 1);
+        assert!(listed[1..]
+            .iter()
+            .all(|v| *v == Some(FakeValue::Text(String::new()))));
+        t.gd.entries.lock().expect("fake")[0]
+            .extra
+            .insert("art".into(), FakeValue::Other("b"));
+        assert_eq!(art(&t)[0], None, "another signature is dropped");
     }
 
     /// RUY-1767: ListRoms passes GameData1's `identified` through as it is (no recomputation): a

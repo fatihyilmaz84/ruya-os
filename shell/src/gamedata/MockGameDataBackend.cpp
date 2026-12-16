@@ -59,6 +59,7 @@ QVariantMap recordOf(int n, const QString &system, const QString &title, const Q
                        {QStringLiteral("discs"), quint32(discs)},
                        {QStringLiteral("available"), available},
                        {QStringLiteral("identified"), identified},
+                       {QStringLiteral("art"), QString()},
                        {QStringLiteral("missing"), missing}};
     if (!region.isEmpty())
         record.insert(QStringLiteral("region"), region);

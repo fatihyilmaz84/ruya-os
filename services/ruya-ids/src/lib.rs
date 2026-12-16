@@ -288,6 +288,50 @@ pub fn entry_id_from(random: [u8; ENTRY_ID_BYTES]) -> String {
     })
 }
 
+/// The longest version token of a ROM entry's box art (RUY-1796).
+pub const MAX_ART_TOKEN: usize = 16;
+/// The extension of a box art file: the art store keeps WebP only.
+pub const ART_EXTENSION: &str = "webp";
+
+/// The version token of a ROM entry's box art (GameData1's `art`, RUY-1796): 1 to
+/// [`MAX_ART_TOKEN`] characters of `[0-9a-z]`, so it is safe in a file name and a new one names a
+/// new file (a reader's cache of the old one is never served for it).
+pub fn valid_art_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= MAX_ART_TOKEN
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+/// The file name of an entry's box art, `<entry-id>-<token>.webp`; `None` when `entry` is not a
+/// [`valid_entry_id`] or `token` not a [`valid_art_token`]. The one place that makes the name;
+/// [`parse_art_file_name`] is the one that reads it.
+pub fn art_file_name(entry: &str, token: &str) -> Option<String> {
+    (valid_entry_id(entry) && valid_art_token(token))
+        .then(|| format!("{entry}-{token}.{ART_EXTENSION}"))
+}
+
+/// The entry id and the token of a box art file name ([`art_file_name`]'s exact form); `None` for
+/// any other name, so an odd name in the art folder is never served.
+pub fn parse_art_file_name(name: &str) -> Option<(&str, &str)> {
+    let stem = name.strip_suffix(ART_EXTENSION)?.strip_suffix('.')?;
+    let (entry, token) = stem.split_once('-')?;
+    (valid_entry_id(entry) && valid_art_token(token)).then_some((entry, token))
+}
+
+/// The hidden name an art file is written under before its rename into place: `.` and its
+/// [`art_file_name`]. Hidden, so it is never an art file name; [`is_art_temp_name`] knows it.
+pub fn art_temp_name(entry: &str, token: &str) -> Option<String> {
+    art_file_name(entry, token).map(|name| format!(".{name}"))
+}
+
+/// Whether `name` is an [`art_temp_name`] (a write that was cut short leaves one).
+pub fn is_art_temp_name(name: &str) -> bool {
+    name.strip_prefix('.')
+        .is_some_and(|rest| parse_art_file_name(rest).is_some())
+}
+
 /// Plain text as the services keep and show it (a title, a name, a region; RUY-1153, the rule of
 /// ruya-inputd's profile strings): no control character, no bidirectional override or isolate
 /// (U+202A..U+202E, U+2066..U+2069), which would reorder what the shell shows around it. Length
@@ -594,6 +638,52 @@ mod tests {
             &format!("{} ", "a".repeat(39)),
         ] {
             assert!(!valid_sha1(bad), "{bad:?}");
+        }
+    }
+
+    /// RUY-1796: an art file name is `<entry-id>-<token>.webp` and nothing else; the parser reads
+    /// back exactly what the builder makes and refuses every other name.
+    #[test]
+    fn art_file_names_round_trip_and_nothing_else_parses() {
+        let entry = entry_id_from([7; ENTRY_ID_BYTES]);
+        for token in ["a", "0", "3f2a9c01", &"z".repeat(MAX_ART_TOKEN)] {
+            let name = art_file_name(&entry, token).unwrap();
+            assert_eq!(name, format!("{entry}-{token}.webp"));
+            assert_eq!(parse_art_file_name(&name), Some((entry.as_str(), token)));
+            let temp = art_temp_name(&entry, token).unwrap();
+            assert_eq!(temp, format!(".{name}"));
+            assert!(is_art_temp_name(&temp));
+            assert!(!is_art_temp_name(&name));
+            assert_eq!(parse_art_file_name(&temp), None, "a temp name is never art");
+        }
+        for bad in [
+            "",
+            "A",
+            "a-b",
+            "a.b",
+            "a/b",
+            "ä",
+            &"z".repeat(MAX_ART_TOKEN + 1),
+        ] {
+            assert!(!valid_art_token(bad), "{bad:?}");
+            assert_eq!(art_file_name(&entry, bad), None, "{bad:?}");
+        }
+        assert_eq!(art_file_name("abc", "a"), None);
+        for odd in [
+            format!("{entry}-a.png"),
+            format!("{entry}-A.webp"),
+            format!("{entry}a.webp"),
+            format!("{entry}-.webp"),
+            format!("{entry}-a.webp.tmp"),
+            format!("{entry}-a-b.webp"),
+            format!("{entry}-awebp"),
+            format!("x{entry}-a.webp"),
+            "ABCDEF0123456789ABCDEF0123456789-a.webp".to_owned(),
+            "..webp".to_owned(),
+            ".tmp".to_owned(),
+        ] {
+            assert_eq!(parse_art_file_name(&odd), None, "{odd}");
+            assert!(!is_art_temp_name(&odd), "{odd}");
         }
     }
 

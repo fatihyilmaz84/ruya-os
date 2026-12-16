@@ -22,9 +22,15 @@
 //! the move (`from` and `dir`), the folder is renamed (`CollectionFs::move_set`), then the index is
 //! written; a rename or an index write that fails is taken back at once, and a crash at any step
 //! is put right by the sweep, which renames the folder to where the index says.
+//!
+//! **Box art** (RUY-1796, `art.rs`): Delete removes the art of the entries it removed, after their
+//! folders; a FixMatch of `match` or `system` that changed the entry removes its art (it showed
+//! another game), a `title` fix keeps it. A removal that fails is logged and leaves the art: the
+//! start's sweep removes the art of an entry the index no longer names.
 
 use std::collections::HashSet;
 
+use crate::art::ArtStore;
 use crate::collection::{IndexWrite, Shared};
 use crate::ident::Tables;
 use crate::index::{Change, MAX_PAGE, MAX_TITLE};
@@ -71,10 +77,12 @@ impl Fix {
 /// no entry has is left out. `InvalidArgument` for no id, more than `MAX_PAGE` or one that is not
 /// an entry id; `Busy` while another change runs; `Failed` when the index could not be read, the
 /// plan or the index could not be written (logged; nothing removed, or the next start finishes).
+/// The removed entries' art goes last (module docs).
 pub fn delete<C: CollectionFs>(
     shared: &Shared,
     fs: &mut C,
     store: &mut dyn StateStore,
+    art: &ArtStore,
     ids: &[String],
 ) -> Result<Vec<String>, Status> {
     if ids.is_empty() || ids.len() > MAX_PAGE || !ids.iter().all(|id| ruya_ids::valid_entry_id(id))
@@ -137,6 +145,9 @@ pub fn delete<C: CollectionFs>(
     if !left {
         plan.end(store);
     }
+    if art.remove(&removed).is_err() {
+        eprintln!("ruya-gamedata: Delete: some art is left to the next start's sweep");
+    }
     Ok(removed)
 }
 
@@ -146,8 +157,27 @@ pub fn delete<C: CollectionFs>(
 /// entry has the id, and for a match that is no row of the entry's system's table (none kept, or
 /// an entry that needs a system: `ident::Tables`); `Busy` while another
 /// change runs; `Failed` when the index could not be read, or the plan, the move or the index
-/// could not be written (logged; taken back, or put right by the next start).
+/// could not be written (logged; taken back, or put right by the next start). A `match` or a
+/// `system` that changed the entry removes its art (module docs).
 pub fn fix_match<C: CollectionFs>(
+    shared: &Shared,
+    tables: &Tables,
+    art: &ArtStore,
+    fs: &mut C,
+    store: &mut dyn StateStore,
+    id: &str,
+    fix: &Fix,
+) -> Result<bool, Status> {
+    let changed = fix_entry(shared, tables, fs, store, id, fix)?;
+    let shows_another_game = matches!(fix, Fix::Match(_) | Fix::System(_));
+    if changed && shows_another_game && art.remove(&[id.to_owned()]).is_err() {
+        eprintln!("ruya-gamedata: FixMatch {id}: its old art is not removed");
+    }
+    Ok(changed)
+}
+
+/// [`fix_match`] but the art.
+fn fix_entry<C: CollectionFs>(
     shared: &Shared,
     tables: &Tables,
     fs: &mut C,
@@ -301,13 +331,21 @@ mod tests {
     }
 
     fn delete_in(w: &mut World, ids: &[String]) -> Result<Vec<String>, Status> {
-        delete(&w.collection, &mut w.fs, &mut w.store, ids)
+        delete(&w.collection, &mut w.fs, &mut w.store, &w.art, ids)
     }
 
     fn fix_in(w: &mut World, id: &str, key: &str, value: &str) -> Result<bool, Status> {
         let fix = Fix::new(key, value)?;
         let tables = Tables::in_state(w.state.path());
-        fix_match(&w.collection, &tables, &mut w.fs, &mut w.store, id, &fix)
+        fix_match(
+            &w.collection,
+            &tables,
+            &w.art,
+            &mut w.fs,
+            &mut w.store,
+            id,
+            &fix,
+        )
     }
 
     fn crashed(f: impl FnOnce()) {
@@ -400,6 +438,7 @@ mod tests {
                 &w.collection,
                 &mut w.fs,
                 &mut w.store,
+                &w.art,
                 std::slice::from_ref(&set)
             ),
             Err(Status::Busy)
@@ -409,6 +448,7 @@ mod tests {
             fix_match(
                 &w.collection,
                 &Tables::in_state(w.state.path()),
+                &w.art,
                 &mut w.fs,
                 &mut w.store,
                 &one,
@@ -497,6 +537,75 @@ mod tests {
         assert_eq!(w.pending().len(), 1, "kept for the next start");
         assert_eq!(w.restart().unlisted, 1);
         assert_eq!(agrees(&w).len(), 1);
+    }
+
+    /// Plant art for `ids` in the world's art folder (one file each, token "t1") and read it in.
+    fn with_art(w: &World, ids: &[&String]) {
+        for id in ids {
+            crate::art::tests::plant(w.art_dir.path(), &crate::art::tests::art(id, "t1"), 1);
+        }
+        w.art.load();
+    }
+
+    fn art_of(w: &World, id: &str) -> String {
+        w.art.tokens().unwrap().of(id).to_owned()
+    }
+
+    /// RUY-1796: Delete removes the art of the entries it removed (the files and the token), and
+    /// leaves the art of the others.
+    #[test]
+    fn a_delete_removes_the_art_of_the_entries_removed() {
+        let (mut w, set, one) = planted();
+        with_art(&w, &[&set, &one]);
+        assert_eq!(art_of(&w, &set), "t1");
+        assert_eq!(
+            delete_in(&mut w, std::slice::from_ref(&set)),
+            Ok(vec![set.clone()])
+        );
+        assert_eq!(art_of(&w, &set), "");
+        assert!(!w
+            .art_dir
+            .path()
+            .join(crate::art::tests::art(&set, "t1"))
+            .exists());
+        assert_eq!(art_of(&w, &one), "t1", "another entry's art stays");
+    }
+
+    /// RUY-1796: a FixMatch of `match` or `system` that changes the entry removes its art (it
+    /// showed another game); a `title` fix, or a fix that changes nothing, keeps it.
+    #[test]
+    fn a_match_or_system_fix_drops_the_art_and_a_title_fix_keeps_it() {
+        let (mut w, set, one) = planted();
+        with_art(&w, &[&set, &one]);
+        assert_eq!(fix_in(&mut w, &one, "title", "Renamed"), Ok(true));
+        assert_eq!(art_of(&w, &one), "t1", "a title fix keeps the art");
+        assert_eq!(fix_in(&mut w, &one, "system", "nes"), Ok(false));
+        assert_eq!(
+            art_of(&w, &one),
+            "t1",
+            "a fix that changes nothing keeps it"
+        );
+        assert_eq!(fix_in(&mut w, &set, "system", "psx"), Ok(true));
+        assert_eq!(art_of(&w, &set), "", "a system fix drops it");
+        // A match: the nes table's row of another sha1 is the entry's new match.
+        let row = ruya_romfetch_wire::table::Row {
+            sha1: "e".repeat(40),
+            crc32: None,
+            title: "Other Game (USA)".to_owned(),
+            region: "USA".to_owned(),
+            serial: String::new(),
+        };
+        let mut table = ruya_romfetch_wire::table::Table::new();
+        table.insert(row).unwrap();
+        Tables::in_state(w.state.path())
+            .store("nes", &ruya_romfetch_wire::table::encode(&table))
+            .unwrap();
+        assert_eq!(fix_in(&mut w, &one, "match", &"e".repeat(40)), Ok(true));
+        assert_eq!(art_of(&w, &one), "", "a match fix drops it");
+        assert!(std::fs::read_dir(w.art_dir.path())
+            .unwrap()
+            .next()
+            .is_none());
     }
 
     /// Scope 2: an entry an app holds open can be deleted, and the app's fd stays valid: it reads

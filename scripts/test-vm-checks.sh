@@ -4767,7 +4767,8 @@ if tool == "systemctl":
         print("MainPID=100")
     elif "ReadWritePaths" in line:
         # RUY-1449: the service's writable path (the staging folder).
-        print("ReadWritePaths=" + ("" if "rw_missing" in bugs else "/var/lib/ruyaos/romstage"))
+        # RUY-1796: and the box art folder.
+        print("ReadWritePaths=" + ("" if "rw_missing" in bugs else "/var/lib/ruyaos/romstage /var/lib/ruyaos/romart"))
     elif "-p Group" in line:
         # RUY-1449: the helper's group (its primary one is the staging group).
         print("Group=" + ("ruya-romimport" if "helper_group" in bugs else "ruya-romstage"))
@@ -4821,6 +4822,11 @@ if tool == "stat":
         print("666 ruya-gamedata" if "sock_open" in bugs else "600 ruya-gamedata")
     elif p.endswith("systems.toml"):
         print("644 root")
+    elif p.endswith("romart"):
+        # RUY-1796: the box art folder, and (below) a file the store wrote into it.
+        print("2755 ruya-gamedata ruya-shell" if "art_open" in bugs else "2750 ruya-gamedata ruya-shell")
+    elif p.endswith(".webp"):
+        print("640 ruya-gamedata %s" % ("ruya-gamedata" if "art_group" in bugs else "ruya-shell"))
     elif p.endswith("state") and "state_root" in bugs:
         print("700 root")
     elif p.endswith(".table") and os.path.exists(p):
@@ -4876,6 +4882,32 @@ if tool == "busctl":
         sys.exit(0)
     member = args[args.index("org.ruyaos.GameData1", args.index("org.ruyaos.GameData1") + 1) + 1]
     denied = "Call failed: Access denied"
+    # RUY-1796: the box art. The token of an entry is its file's in $ROMS_ART (ruya_ids::art_file_name).
+    art_dir = os.environ["ROMS_ART"]
+    def art_of(eid):
+        if "art_token_missing" in bugs:
+            return ""
+        for name in os.listdir(art_dir):
+            if name.startswith(eid + "-") and name.endswith(".webp"):
+                return name[len(eid) + 1:-len(".webp")]
+        return ""
+    art_ids = ["c0ffee%026x" % n for n in (31, 32)]
+    if member == "ListEntries" and any(i in args for i in art_ids):
+        ids = [i for i in art_ids if i in args]
+        print(" ".join(['saa{sv} "ok" %d' % len(ids)] + ['2 "id" s "%s" "art" s "%s"' % (i, art_of(i)) for i in ids]))
+        sys.exit(0)
+    if member in ("OpenArt", "DeleteArtwork"):
+        allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "art_platform_denied" not in bugs) or (who == "1000" and "art_profile_calls" in bugs)
+        if not allowed:
+            print(denied)
+        elif member == "OpenArt":
+            print('sh "invalid-argument" 0')
+        else:
+            if "art_delete_keeps" not in bugs:
+                for name in os.listdir(art_dir):
+                    os.remove(os.path.join(art_dir, name))
+            print('s "ok"')
+        sys.exit(0)
     if member == "ListSystems":
         allowed = who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_all" in bugs) or (who == "ruya-p1" and "profile_allowed" in bugs) \
             or (who == "ruya-library" and "library_all" in bugs)
@@ -5186,6 +5218,10 @@ if tool == "probe" and args[0] in ("media-list", "media-open", "stage-job", "sta
     # RUY-1449: what each user meets in the media folder and the staging folder.
     if args[0] == "media-list":
         print("LIST ok 1" if who == "ruya-shell" or "acl_gd_list" in bugs else "LIST EACCES")
+    elif args[0] == "media-open" and args[1].endswith("romart"):
+        # RUY-1796: the art folder is the shell's group's to read, nobody else's.
+        readable = who == "ruya-shell" or (who == "1000" and "art_profile_reads" in bugs)
+        print("OPEN ok " + open(os.path.join(args[1], args[2])).read()[:16] if readable else "OPEN EACCES")
     elif args[0] == "media-open":
         print("OPEN EACCES" if "acl_gd_missing" in bugs else "OPEN ok ruya-check-stick")
     elif args[0] == "stage-job":
@@ -5202,6 +5238,20 @@ if tool == "probe":
     # vm-roms-probe.py gd-open <id> [<user>] | gd-call <socket> <member>
     if args[0] == "gd-call":
         print("CALL ok" if "sandbox_reaches" in bugs else "CALL org.freedesktop.DBus.Error.ServiceUnknown")
+        sys.exit(0)
+    if args[0] == "gd-art":
+        # RUY-1796: OpenArt as the service answers it: the planted entry's file, an empty pipe for the rest.
+        rid = args[1]
+        n = int(rid[-2:], 16) if len(rid) == 32 else -1
+        status = {31: "ok", 32: "no-art"}.get(n, "not-found") if n != -1 else "invalid-argument"
+        if status == "ok":
+            size = sum(os.path.getsize(os.path.join(os.environ["ROMS_ART"], f)) for f in os.listdir(os.environ["ROMS_ART"]) if f.startswith(rid))
+            print("ART status=ok kind=file flags=%s mode=0640 bytes=%d" % ("O_RDWR" if "art_rdwr" in bugs else "O_RDONLY", size))
+            print("REOPEN art as root O_RDONLY: ok")
+            print("REOPEN art as root O_RDWR: %s" % ("ok" if "art_writable" in bugs else "EROFS"))
+            print("REOPEN art as root O_WRONLY|O_APPEND: %s" % ("ok" if "art_writable" in bugs else "EROFS"))
+        else:
+            print("ART status=%s kind=pipe flags=O_RDONLY mode=0600 bytes=0" % status)
         sys.exit(0)
     rid = args[1]
     n = int(rid[-2:], 16) if len(rid) == 32 else -1
@@ -5309,8 +5359,8 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/unplugged"; mkdir -p "$rt/gdrun"
-    FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" \
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/unplugged"; mkdir -p "$rt/gdrun" "$rt/romart"
+    FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" ROMS_IDENT_TRIES=1 ROMS_IDENT_PAUSE=0 \
         PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$@" 2>&1
 }
@@ -5630,6 +5680,35 @@ for case in "platform_delete:FAIL: ruya-platform may not call Delete" "shell_den
     out="$(FAKE_BUG="${case%%:*}" roms manage)"
     expect_contains "roms manage: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms manage: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+rm -f "$rt/state/index.json"
+
+# RUY-1796: art, the box art folder (ADR-048 A14): its modes, a file written into it, who opens it, the records'
+# token, OpenArt's answers and DeleteArtwork (the fake GameData1 reads and empties the real check's art folder).
+#@@ section roms-art uses roms-fake
+printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
+out="$(roms art)"
+for want in "PASS: $rt/romart is 2750 ruya-gamedata:ruya-shell" "PASS: an art file is 640 ruya-gamedata:ruya-shell" \
+    "PASS: ruya-shell opens the art file" "PASS: a profile uid cannot open it (EACCES)" "PASS: ListEntries carries the planted file's token as art" \
+    "PASS: and \"\" for the entry without art" "PASS: OpenArt of the entry with art: ok" "PASS: root cannot reopen it for writing: EROFS" \
+    "PASS: OpenArt of the entry without art: no-art and an empty pipe" "PASS: OpenArt of an id no entry has: not-found" \
+    "PASS: OpenArt of an id that is not one: invalid-argument" "PASS: ruya-platform may call OpenArt" "PASS: a profile uid may not call OpenArt" \
+    "PASS: a profile uid may not call DeleteArtwork" "PASS: ruya-platform may call DeleteArtwork" "PASS: DeleteArtwork emptied $rt/romart" \
+    "PASS: ListEntries then carries \"\" as art" "ALL CHECKS PASSED"; do
+    expect_contains "roms art: $want" "$out" "$want"
+done
+expect_lacks "roms art: no FAIL when all is well" "$out" "FAIL"
+[ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && [ -z "$(ls -A "$rt/romart")" ] && [ ! -d "$rt/work/index-backup" ] \
+    && pass "roms art: the planted entries and the art file are gone and the real index is back" || fail "roms art: left '$(cat "$rt/state/index.json")', $(ls "$rt/coll" "$rt/romart" 2>&1 | tr '\n' ' ')"
+for case in "art_open:FAIL: $rt/romart is '2755 ruya-gamedata ruya-shell'" "art_group:FAIL: the art file is '640 ruya-gamedata ruya-gamedata'" \
+    "art_profile_reads:FAIL: a profile uid cannot open it" "art_token_missing:FAIL: ListEntries carries the planted file's token as art" \
+    "art_rdwr:FAIL: OpenArt of the entry with art: ok" "art_writable:FAIL: root cannot reopen it for writing" \
+    "art_platform_denied:FAIL: ruya-platform may call OpenArt" "art_platform_denied:FAIL: ruya-platform may call DeleteArtwork" \
+    "art_profile_calls:FAIL: a profile uid may not call OpenArt" "art_profile_calls:FAIL: a profile uid may not call DeleteArtwork" \
+    "art_delete_keeps:FAIL: DeleteArtwork left in $rt/romart"; do
+    out="$(FAKE_BUG="${case%%:*}" roms art)"
+    expect_contains "roms art: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms art: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 rm -f "$rt/state/index.json"
 

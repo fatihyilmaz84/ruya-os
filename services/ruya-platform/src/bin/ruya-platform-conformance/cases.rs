@@ -214,6 +214,30 @@ fn sha1s_of(id: &str) -> Result<String, String> {
     Ok(crate::peer::joined(&sha1s))
 }
 
+/// RUY-1796: every `<id>:<art>` word of the peer's `art-token` or `entries-art` reply carries
+/// an `art` of signature s that is "" (`-`) or a token `ruya_ids::valid_art_token` accepts; at
+/// least `want` ids are listed.
+fn art_tokens_valid(member: &str, words: &str, want: &[&str]) -> Result<(), String> {
+    let listed: Vec<(&str, &str)> = words
+        .split('|')
+        .filter_map(|word| word.split_once(':'))
+        .collect();
+    for id in want {
+        if !listed.iter().any(|(listed, _)| listed == id) {
+            return Err(format!("{member}: {words}, expected {id} listed"));
+        }
+    }
+    match listed
+        .iter()
+        .find(|(_, art)| *art != "-" && !ruya_ids::valid_art_token(art))
+    {
+        Some((id, art)) => Err(format!(
+            "{member}: {id} has art {art:?}, expected \"\" or 1 to 16 of [0-9a-z] (`?`: no `art` of signature s)"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// The record hash of the entry `id`: its primary member's SHA-1.
 fn primary_sha1(id: &str) -> Result<String, String> {
     let e = rom(id)?;
@@ -1394,6 +1418,9 @@ pub const CASES: &[Case] = &[
             if discs != want {
                 return Err(format!("ListRoms held discs: {discs}, expected {want}"));
             }
+            // Each record carries its box art's token, "" for none (RUY-1796).
+            let art = ctx.roms(&mut app, "art-token 0 held", LIST_ROMS, Status::Ok)?;
+            art_tokens_valid("ListRoms held", &art, &[SET3])?;
             // A set opens whole: every member, in the entry's order, each a regular file opened
             // read-only that does not reopen for writing, with the scenario's bytes.
             ctx.opens_whole(&mut app, SET3)
@@ -1884,6 +1911,10 @@ pub const CASES: &[Case] = &[
             if got != format!("{ONE}|{SET3}") {
                 return Err(format!("ListEntries of two ids: {got}"));
             }
+            // Each ManageEntry carries its box art's token, "" for none (RUY-1796).
+            let two_art = format!(r#"entries-art 0 {{"ids":["{SET3}","{ONE}"]}}"#);
+            let art = ctx.roms(&mut m, &two_art, LIST_ENTRIES, Status::Ok)?;
+            art_tokens_valid("ListEntries", &art, &[ONE, SET3])?;
             // A filter key that is no filter's (a path, say) is refused.
             let path = r#"entries 0 {"path":"/"}"#;
             ctx.roms(&mut m, path, LIST_ENTRIES, Status::InvalidArgument)?;
@@ -2552,6 +2583,24 @@ mod tests {
                 "{element}: {bytes} bytes nears the bus limit"
             );
         }
+    }
+
+    /// RUY-1796: the art check takes "" (`-`) and a valid token, and refuses a record without
+    /// `art` of signature s (`?`), a token outside [0-9a-z]{1,16}, and a list without the ids.
+    #[test]
+    fn the_art_check_takes_only_empty_or_valid_tokens() {
+        assert_eq!(
+            art_tokens_valid("L", &format!("{ONE}:-|{SET3}:3f2a9c01"), &[ONE, SET3]),
+            Ok(())
+        );
+        for bad in ["?", "UPPER", "a-b", "0123456789abcdef0"] {
+            assert!(
+                art_tokens_valid("L", &format!("{ONE}:{bad}"), &[ONE]).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(art_tokens_valid("L", &format!("{ONE}:-"), &[ONE, SET3]).is_err());
+        assert!(art_tokens_valid("L", "-", &[ONE]).is_err());
     }
 
     /// The scenario's collection is what the ROM cases expect: a multi-disc set of three whose

@@ -1390,6 +1390,9 @@ pub(crate) mod tests {
         index_cap: u64,
         /// The import's groups (`Wanted::Every` unless a test chooses).
         pub(crate) wanted: Wanted,
+        /// The box art folder and its store (Delete's and FixMatch's removals, `manage.rs`).
+        pub(crate) art_dir: tempfile::TempDir,
+        pub(crate) art: crate::art::ArtStore,
     }
 
     impl World {
@@ -1402,6 +1405,8 @@ pub(crate) mod tests {
             let coll = tempfile::tempdir().unwrap();
             let state = tempfile::tempdir().unwrap();
             let fs = Faulty::new(coll.path());
+            let art_dir = tempfile::tempdir().unwrap();
+            let art = crate::art::ArtStore::new(art_dir.path(), art_dir.path());
             let store = Store {
                 inner: StateDir::open(state.path()).unwrap(),
                 index_fails: false,
@@ -1425,6 +1430,8 @@ pub(crate) mod tests {
                 draws: Vec::new(),
                 index_cap: MAX_INDEX,
                 wanted: Wanted::Every,
+                art_dir,
+                art,
             }
         }
 

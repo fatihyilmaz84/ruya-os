@@ -13,6 +13,9 @@
 //!                                  record's `discs`, `?` when it has none of signature u)
 //!     identified <n> <scope>    -> reply <n> <status> <id>:<b>|...  (as list, each id with its
 //!                                  record's `identified`, `?` when it has none of signature b)
+//!     art-token <n> <scope>     -> reply <n> <status> <id>:<art>|...  (as list, each id with its
+//!                                  record's `art`, `-` for "", `?` when it has none of signature s;
+//!                                  RUY-1796)
 //!     open-rom <n> <id>         -> reply <n> <status> <names>      (OpenRom; every fd must be a
 //!                                  regular file opened read-only, else error <n> not-read-only,
 //!                                  that does not reopen for writing through /proc/self/fd, else
@@ -27,6 +30,8 @@
 //! The manager door (RomsManage, RUY-1390; `<json>` as for `request`, one word, last):
 //!
 //!     entries <n> <json>        -> reply <n> <status> <ids>        (ListEntries(filter, 0, 500))
+//!     entries-art <n> <json>    -> reply <n> <status> <id>:<art>|...  (as entries, each id with its
+//!                                  record's `art` as for art-token; RUY-1796)
 //!     systems <n>               -> reply <n> <status> <id>:<entries>|...  (ListSystems, the
 //!                                  systems with entries only)
 //!     candidates <n> <id> <q>   -> reply <n> <status> <matches>    (Candidates; `-` is "")
@@ -64,12 +69,21 @@ use zbus::zvariant::{OwnedValue, Value};
 use zbus::{Connection, MatchRule, MessageStream};
 
 /// The peer's commands that call Roms.
-const ROMS_COMMANDS: &[&str] = &["request", "cancel", "list", "discs", "identified", "art"];
+const ROMS_COMMANDS: &[&str] = &[
+    "request",
+    "cancel",
+    "list",
+    "discs",
+    "identified",
+    "art-token",
+    "art",
+];
 
 /// The peer's commands that call RomsManage, each with its number of words (a JSON argument is
 /// the last word and kept whole).
 const MANAGE_COMMANDS: &[(&str, usize)] = &[
     ("entries", 3),
+    ("entries-art", 3),
     ("systems", 2),
     ("candidates", 4),
     ("fix", 4),
@@ -372,7 +386,7 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
         ["cancel", _, request] => {
             door_call(conn, ROMS, "CancelRomAccess", &(*request,), body::<String>).await
         }
-        [command @ ("list" | "discs" | "identified"), _, scope] => {
+        [command @ ("list" | "discs" | "identified" | "art-token"), _, scope] => {
             let command = *command;
             door_call(conn, ROMS, "ListRoms", &(*scope, 0u32, 500u32), |m| {
                 let (status, roms): (String, Vec<Map<String, zbus::zvariant::OwnedValue>>) =
@@ -391,6 +405,7 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
                                 .get("identified")
                                 .and_then(|v| bool::try_from(&**v).ok())
                                 .map(|b| b.to_string()),
+                            "art-token" => art_word(r),
                             _ => return Some(id.to_owned()),
                         };
                         Some(format!("{id}:{}", value.unwrap_or_else(|| "?".to_owned())))
@@ -408,6 +423,13 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
         }
         _ => "error unknown-command".to_owned(),
     }
+}
+
+/// A record's `art` as a word: `-` for "", `None` when it has no `art` of signature s (RUY-1796).
+fn art_word(r: &Map<String, OwnedValue>) -> Option<String> {
+    r.get("art")
+        .and_then(|v| <&str>::try_from(&**v).ok())
+        .map(|art| dash(art).to_owned())
 }
 
 /// `-` for an empty word.
@@ -474,6 +496,23 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
                     "ListEntries",
                     &(filter, 0u32, 500u32),
                     |m| listed(m, id_of),
+                )
+                .await
+            }
+            Err(err) => format!("error {err}"),
+        },
+        ["entries-art", _, json] => match args_of(json) {
+            Ok(filter) => {
+                let word = |r: &Map<String, OwnedValue>| {
+                    let art = art_word(r).unwrap_or_else(|| "?".to_owned());
+                    format!("{}:{art}", text_of(r, "id"))
+                };
+                door_call(
+                    conn,
+                    ROMS_MANAGE,
+                    "ListEntries",
+                    &(filter, 0u32, 500u32),
+                    |m| listed(m, word),
                 )
                 .await
             }

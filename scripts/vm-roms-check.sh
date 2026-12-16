@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan access manage ident clean seed seedids
+# modes: check service policy fd inplace xdev import scan access manage ident art clean seed seedids
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan
@@ -107,7 +107,16 @@
 #            with the table's first row's sha1 is matched offline at the next start (match and title the row's in
 #            index.json, its journal line) and the kept table is not fetched again. The table and the setting are
 #            put back
-#   clean    removes what fd, inplace, xdev, manage, ident and seed planted (all but seed also clean up at the end and on exit)
+#   art      the box art folder (ADR-048 A14, RUY-1796): /var/lib/ruyaos/romart is 2750 ruya-gamedata:ruya-shell; a
+#            file written into it as ruya-gamedata the way the store writes one (umask 077, then fchmod 0640) is 640
+#            ruya-gamedata:ruya-shell (the folder's setgid gives the group); ruya-shell opens it, a profile uid cannot
+#            (EACCES); with two planted entries (the service restarted around them) ListEntries carries the planted
+#            file's token as `art` and "" for the other; OpenArt hands out an O_RDONLY fd of the file that never
+#            reopens for writing (EROFS: the fd carries the read-only view /run/ruya-gamedata/art), answers no-art
+#            with an empty pipe for the entry without art, not-found and invalid-argument; ruya-platform may call
+#            OpenArt and DeleteArtwork (its method_callers), a profile uid may not; DeleteArtwork as ruya-platform
+#            answers ok and EMPTIES THE FOLDER (every entry's art: it is rebuildable) and ListEntries then carries ""
+#   clean    removes what fd, inplace, xdev, manage, ident, art and seed planted (all but seed also clean up at the end and on exit)
 #   seed     plants two entries and LEAVES them (the service restarted around it), for vm-library-check.sh roms
 #            (RUY-144): a two-disc set (an m3u, two cues and their bins: five members, one entry) and a single
 #            file; `clean` removes them and puts the real index back. A seed that fails cleans up itself.
@@ -138,6 +147,7 @@ proc="${ROMS_PROC:-/proc}"
 work="${ROMS_WORK:-/var/tmp/ruya-roms-check}"
 view=/run/ruya-gamedata/ro
 romstage="${ROMS_STAGE:-/var/lib/ruyaos/romstage}"
+art_dir="${ROMS_ART:-/var/lib/ruyaos/romart}"
 media="${ROMS_MEDIA:-/run/media/ruya-shell}"
 gd_run="${ROMS_GD_RUN:-/run/ruya-gamedata}"
 imp_sock="${ROMS_IMPORT_SOCK:-/run/ruya-romimport.sock}"
@@ -160,6 +170,9 @@ seed_set="$(id_of 22)"; seed_one="$(id_of 23)"; seed_big="$(id_of 28)"; seed_c8=
 mg_set="$(id_of 24)"; mg_one="$(id_of 25)"
 # scan over the bus: the planted nes entry the stick's dup.nes is a predicted duplicate of.
 sc_dup="$(id_of 30)"
+# art: an entry with box art (its token), one without, and an id no entry has.
+art_one="$(id_of 31)"; art_none="$(id_of 32)"; art_ghost="$(id_of 33)"
+art_token=c0ffee01
 id_unknown="$(id_of 26)"; id_known="$(id_of 27)"
 # ident: the kept identification table of $sys (ident.rs); how many seconds to wait for the helper's fetch (it gives
 # up after 120 s) and for a restarted service's offline match; the pause that lets an off switch be seen.
@@ -283,9 +296,11 @@ unplant() {
     for id in $bound; do umount "$id" || echo "WARN: cannot unmount $id"; done
     bound=""
     [ "$planted" = 1 ] || return 0
-    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$id_unknown" "$id_known" "$sc_dup"; do
+    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$id_unknown" "$id_known" "$sc_dup" "$art_one" "$art_none"; do
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done
+    # art: the planted file and its temp name (ruya_ids::art_temp_name), when DeleteArtwork did not remove them.
+    rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/.$art_one-"*
     rm -rf "${coll:?}/$seed_sys/$seed_c8"
     rmdir "$coll/$sys" "$coll/$needs" "$coll/$seed_sys" 2>/dev/null
     if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
@@ -620,6 +635,45 @@ check_manage() {
     else bad "a deleted entry's folder is left: $(ls "$coll/$sys" 2>&1 | tr '\n' ' ')"; fi
     out="$(python3 -I -c 'import json, sys; print(len([e for e in json.load(open(sys.argv[1]))["entries"] if e["id"] in sys.argv[2:]]))' "$index" "$mg_set" "$mg_one" 2>&1)"
     expect "the index no longer names them" "$out" '^0$'
+    unplant
+}
+
+# check_art: the box art folder, its files, OpenArt and DeleteArtwork (ADR-048 A14, RUY-1796).
+check_art() {
+    local out f user=ruya-platform
+    echo "--- art: the box art folder and OpenArt (ADR-048 A14)"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    out="$(stat -c '%a %U %G' "$art_dir" 2>&1 | tr -d '\r')"
+    if [ "$out" = "2750 $gd_user ruya-shell" ]; then pass "$art_dir is 2750 $gd_user:ruya-shell"; else bad "$art_dir is '$out', want 2750 $gd_user ruya-shell"; return; fi
+    backup_index
+    { entry "$coll" "$art_one" && entry "$coll" "$art_none"; } || { bad "cannot make the art entries"; return; }
+    file "$coll" "$art_one" one.nes; file "$coll" "$art_none" none.nes
+    write_index "$coll" "$art_one:one.nes" "$art_none:none.nes" || { bad "cannot write $index"; return; }
+    chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
+    # The store's write (art.rs: created under the unit's UMask 0077, then fchmod 0640); no fetch writes yet (RUY-1797).
+    f="$art_dir/$art_one-$art_token.webp"
+    as "$gd_user" sh -c "umask 077; printf ruya-check-art > '$f' && chmod 0640 '$f'" || { bad "ruya-gamedata cannot write $f"; return; }
+    out="$(stat -c '%a %U %G' "$f" 2>&1 | tr -d '\r')"
+    if [ "$out" = "640 $gd_user ruya-shell" ]; then pass "an art file is 640 $gd_user:ruya-shell (the folder's setgid gives the group)"; else bad "the art file is '$out', want 640 $gd_user ruya-shell"; fi
+    expect "ruya-shell opens the art file" "$(as ruya-shell python3 -I "$helpers/vm-roms-probe.py" media-open "$art_dir" "${f##*/}" | tr -d '\r')" '^OPEN ok ruya-check-art$'
+    expect "a profile uid cannot open it (EACCES)" "$(as "$profile_uid" python3 -I "$helpers/vm-roms-probe.py" media-open "$art_dir" "${f##*/}" | tr -d '\r')" '^OPEN EACCES$'
+    restart_unit || { bad "$unit did not answer after the restart"; return; }
+    out="$(call ListEntries 'a{sv}uu' 1 ids as 2 "$art_one" "$art_none" 0 500)"
+    expect "ListEntries carries the planted file's token as art" "$out" "\"art\" s \"$art_token\""
+    expect "and \"\" for the entry without art" "$out" '"art" s ""'
+    out="$(probe gd-art "$art_one")"; echo "$out" | sed 's/^/    /'
+    expect "OpenArt of the entry with art: ok, an O_RDONLY fd of the file" "$out" '^ART status=ok kind=file flags=O_RDONLY mode=0640 bytes=14$'
+    expect "root cannot reopen it for writing: EROFS, the fd carries the read-only view" "$out" '^REOPEN art as root O_RDWR: EROFS'
+    expect "OpenArt of the entry without art: no-art and an empty pipe" "$(probe gd-art "$art_none")" '^ART status=no-art kind=pipe flags=O_RDONLY mode=[0-7]+ bytes=0$'
+    expect "OpenArt of an id no entry has: not-found" "$(probe gd-art "$art_ghost")" '^ART status=not-found kind=pipe'
+    expect "OpenArt of an id that is not one: invalid-argument" "$(probe gd-art "../$art_one")" '^ART status=invalid-argument kind=pipe'
+    expect "$user may call OpenArt (its method_callers; the service answers it)" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" OpenArt s not-an-id)" '^sh "invalid-argument"'
+    expect "a profile uid may not call OpenArt" "$(as "$profile_uid" busctl --system call "$dest" "$opath" "$dest" OpenArt s "$art_one")" 'Access denied|AccessDenied'
+    expect "a profile uid may not call DeleteArtwork" "$(as "$profile_uid" busctl --system call "$dest" "$opath" "$dest" DeleteArtwork)" 'Access denied|AccessDenied'
+    expect "$user may call DeleteArtwork (its method_callers): ok" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" DeleteArtwork)" '^s "ok"$'
+    out="$(ls -A "$art_dir" 2>&1)"
+    if [ -z "$out" ]; then pass "DeleteArtwork emptied $art_dir"; else bad "DeleteArtwork left in $art_dir: $(echo "$out" | tr '\n' ' ')"; fi
+    expect "ListEntries then carries \"\" as art" "$(call ListEntries 'a{sv}uu' 1 ids as 1 "$art_one" 0 500)" '"art" s ""'
     unplant
 }
 
@@ -1180,7 +1234,8 @@ check_access() {
         if echo "$acl" | grep -qxF "$out"; then pass "$media has the ACL entry $out"; else bad "$media lacks the ACL entry $out: '$(echo "$acl" | tr '\n' ' ')'"; fi
     done
     props="$(systemctl show "$unit" -p ReadWritePaths 2>&1 | tr -d '\r')"
-    if [ "$(echo "$props" | prop ReadWritePaths)" = /var/lib/ruyaos/romstage ]; then pass "$unit has ReadWritePaths=/var/lib/ruyaos/romstage"; else bad "$unit: '$props', want ReadWritePaths=/var/lib/ruyaos/romstage"; fi
+    # RUY-1796: and the box art folder, the service's second writable path.
+    if [ "$(echo "$props" | prop ReadWritePaths)" = "/var/lib/ruyaos/romstage /var/lib/ruyaos/romart" ]; then pass "$unit has ReadWritePaths=/var/lib/ruyaos/romstage /var/lib/ruyaos/romart"; else bad "$unit: '$props', want ReadWritePaths=/var/lib/ruyaos/romstage /var/lib/ruyaos/romart"; fi
     props="$(systemctl show ruya-romimport@check.service -p Group -p SupplementaryGroups 2>&1 | tr -d '\r')"
     if [ "$(echo "$props" | prop Group)" = "$stage_group" ]; then pass "the helper unit has Group=$stage_group"; else bad "the helper unit: '$props', want Group=$stage_group"; fi
     if [ -z "$(echo "$props" | prop SupplementaryGroups)" ]; then pass "the helper unit has no SupplementaryGroups"; else bad "the helper unit has SupplementaryGroups: '$props'"; fi
@@ -1211,8 +1266,8 @@ case "$mode" in
 clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|access|manage|ident) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|access|manage|ident|clean|seed|seedids]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|access|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|access|manage|ident|art|clean|seed|seedids]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -1224,5 +1279,6 @@ esac
 [ "$mode" = check ] || [ "$mode" = access ] && check_access
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident
+[ "$mode" = check ] || [ "$mode" = art ] && check_art
 if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi
 exit "$fail"

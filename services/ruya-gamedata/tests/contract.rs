@@ -75,6 +75,8 @@ fn folders(state: &Path) -> Folders {
     Folders {
         collection: state.join("roms"),
         state: state.to_owned(),
+        art: state.join("romart"),
+        art_view: state.join("romart"),
     }
 }
 
@@ -101,10 +103,11 @@ fn gamedata1_matches_the_contract() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     // Declared, not built: the shell's executions Move, AddLocation and RemoveLocation (in-place locations, RUY-1420; their shapes are provisional). zvariant has no fd type off Unix: the host
-    // build does not serve OpenEntry either (dbus.rs); the Linux build (CI, the image) compares it.
+    // build does not serve OpenEntry and OpenArt either (dbus.rs); the Linux build (CI, the image)
+    // compares them.
     let mut not_built = vec!["Move", "AddLocation", "RemoveLocation"];
     if !cfg!(target_os = "linux") {
-        not_built.push("OpenEntry");
+        not_built.extend(["OpenEntry", "OpenArt"]);
     }
     assert_serves(FILE, &iface, &not_built);
     assert_interfaces_are(FILE, &["org.ruyaos.GameData1"]);
@@ -116,7 +119,7 @@ fn gamedata1_matches_the_contract() {
 fn entry_records_have_the_documented_keys() {
     let c = collection();
     let page = c.entries(&Filter::default(), 0, 10).unwrap();
-    let records: Vec<_> = page.iter().map(|e| entry_record(e)).collect();
+    let records: Vec<_> = page.iter().map(|e| entry_record(e, "")).collect();
     let samples: Vec<(&str, _)> = vec![
         ("an entry with a region", record_signatures(&records[0])),
         ("an entry without one", record_signatures(&records[1])),
@@ -158,7 +161,7 @@ fn the_entry_record_says_whether_it_was_identified() {
         .entries(&Filter::default(), 0, 10)
         .unwrap()
         .into_iter()
-        .map(entry_record)
+        .map(|e| entry_record(e, ""))
         .collect();
     let identified = |r: &Dict| bool::try_from(&*r["identified"]).unwrap();
     let title = |r: &Dict| <&str>::try_from(&*r["title"]).unwrap().to_owned();
@@ -315,9 +318,10 @@ fn no_method_caller_may_call_a_shell_only_method() {
         }
     }
     // Control: the library's ListEntries (RUY-144), the ROM door's two, the manager door's six
-    // forwarded reads (RUY-1366), its FixMatch (RUY-1399) and its ListJobs, CancelJob and
-    // ImportAvailable (RUY-1677) are there, so the loop did look at the table.
-    assert_eq!(listed_gamedata, 13);
+    // forwarded reads (RUY-1366), its FixMatch (RUY-1399), its ListJobs, CancelJob and
+    // ImportAvailable (RUY-1677) and the box art's OpenArt and DeleteArtwork (RUY-1796) are there,
+    // so the loop did look at the table.
+    assert_eq!(listed_gamedata, 15);
 }
 
 fn signatures(records: &[Dict]) -> Vec<BTreeMap<String, String>> {
@@ -406,7 +410,7 @@ fn the_manager_serves_the_v1_values() {
     // Each ManageEntry holds its Entry record, value for value.
     let c = collection();
     let served = c.entries(&Filter::default(), 0, 10).unwrap();
-    for (key, value) in entry_record(served[0]) {
+    for (key, value) in entry_record(served[0], "") {
         assert_eq!(page[1][&key], value, "{key}");
     }
     let (_, locations) = iface.locations_reply();
@@ -438,7 +442,7 @@ fn the_manager_serves_the_v1_values() {
         free: 6,
     };
     assert_eq!(text(&location_record(&drive), "kind"), "drive");
-    assert_eq!(manage_record(served[0]).len(), 13);
+    assert_eq!(manage_record(served[0], "").len(), 14);
 }
 
 /// The manage filter as the bus brings it: its four keys, each of its type.
@@ -802,6 +806,143 @@ fn candidates_and_fix_match_carry_the_rows_match() {
     let (_, unidentified) =
         iface.manage_list_reply(&dict(&[("state", Value::from("unidentified"))]), 0, 10);
     assert!(unidentified.iter().all(|r| text(r, "id") != ENTRY_A));
+}
+
+/// The art folder of `state` (the interface's `Folders::art`) with `names` planted in it.
+fn plant_art(state: &Path, names: &[String]) {
+    let romart = state.join("romart");
+    std::fs::create_dir_all(&romart).unwrap();
+    for name in names {
+        std::fs::write(romart.join(name), b"RIFF").unwrap();
+    }
+}
+
+fn art_of(record: &Dict) -> String {
+    <&str>::try_from(&*record["art"]).unwrap().to_owned()
+}
+
+/// RUY-1796: an art file planted in the art folder makes the entry's ListEntries and ManageList
+/// records carry its token; an entry without art carries "", and so does one whose file name is
+/// not of the art form. Stored art is still served with `artwork` off (ADR-048 B10).
+#[test]
+fn a_planted_art_file_is_the_records_art_token() {
+    let state = tempfile::tempdir().unwrap();
+    plant_art(
+        state.path(),
+        &[
+            format!("{ENTRY_A}-3f2a9c01.webp"),
+            format!("{ENTRY_B}-UP.webp"),
+            "notes.txt".to_owned(),
+        ],
+    );
+    let iface = planted(state.path());
+    let by_id = |page: &[Dict]| -> BTreeMap<String, String> {
+        page.iter()
+            .map(|r| (<&str>::try_from(&*r["id"]).unwrap().to_owned(), art_of(r)))
+            .collect()
+    };
+    let (status, page) = iface.entries_reply(&dict(&[]), 0, 10);
+    assert_eq!(status, "ok");
+    let want: BTreeMap<String, String> = [
+        (ENTRY_A.to_owned(), "3f2a9c01".to_owned()),
+        (ENTRY_B.to_owned(), String::new()),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(by_id(&page), want);
+    assert_record_served(
+        FILE,
+        "Entry",
+        &[("an entry with art", record_signatures(&page[0]))],
+    );
+    let (_, manage) = iface.manage_list_reply(&dict(&[]), 0, 10);
+    let mut manage_want = want.clone();
+    manage_want.insert(ENTRY_C.to_owned(), String::new());
+    assert_eq!(by_id(&manage), manage_want);
+    assert_eq!(
+        iface.set_setting_reply("artwork", &Value::Bool(false)),
+        "ok"
+    );
+    let (_, page) = iface.entries_reply(&dict(&[]), 0, 10);
+    assert_eq!(
+        by_id(&page),
+        want,
+        "artwork off: stored art is still served"
+    );
+}
+
+/// RUY-1796 (ADR-048 B10): DeleteArtwork removes every art file and nothing else: the index, the
+/// entry's `match` and the identification table stay byte for byte. The entries of the index whose
+/// art went are answered for EntriesChanged's `changed` (an orphan's art is no entry to announce),
+/// and their records' `art` is "".
+#[test]
+fn delete_artwork_removes_the_art_only_and_names_the_entries() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = planted(state.path());
+    let row = ruya_romfetch_wire::table::Row {
+        sha1: "e".repeat(40),
+        crc32: None,
+        title: "Disc Two (Japan)".to_owned(),
+        region: "Japan".to_owned(),
+        serial: String::new(),
+    };
+    let mut t = ruya_romfetch_wire::table::Table::new();
+    t.insert(row).unwrap();
+    iface
+        .tables()
+        .store("psx", &ruya_romfetch_wire::table::encode(&t))
+        .unwrap();
+    assert_eq!(
+        iface.fix_match_reply(ENTRY_A, &dict(&[("match", Value::from("e".repeat(40)))])),
+        ("ok".to_owned(), vec![ENTRY_A.to_owned()])
+    );
+    let orphan = "9".repeat(32);
+    plant_art(
+        state.path(),
+        &[
+            format!("{ENTRY_A}-a1.webp"),
+            format!("{ENTRY_C}-c1.webp"),
+            format!("{orphan}-o1.webp"),
+        ],
+    );
+    iface.art().load();
+    let files = |dir: &Path| -> BTreeMap<String, Vec<u8>> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_type().unwrap().is_file())
+            .map(|e| {
+                (
+                    e.file_name().into_string().unwrap(),
+                    std::fs::read(e.path()).unwrap(),
+                )
+            })
+            .collect()
+    };
+    let state_before = files(state.path());
+    assert!(state_before.contains_key("index.json"));
+    assert!(state_before.keys().any(|k| k.starts_with("dat-psx")));
+    assert_eq!(
+        iface.delete_artwork_reply(),
+        (
+            "ok".to_owned(),
+            vec![ENTRY_C.to_owned(), ENTRY_A.to_owned()]
+        )
+    );
+    assert_eq!(
+        files(state.path()),
+        state_before,
+        "the index and the tables stay"
+    );
+    assert!(files(&state.path().join("romart")).is_empty());
+    let (_, manage) = iface.manage_list_reply(&dict(&[]), 0, 10);
+    assert!(manage.iter().all(|r| art_of(r).is_empty()));
+    let a = manage
+        .iter()
+        .find(|r| <&str>::try_from(&*r["id"]).unwrap() == ENTRY_A)
+        .unwrap();
+    assert_eq!(<&str>::try_from(&*a["match"]).unwrap(), "e".repeat(40));
+    assert_eq!(iface.delete_artwork_reply(), ("ok".to_owned(), vec![]));
 }
 
 /// GameData1's Job record block is the ROM Manager's job allow-list without `mine`

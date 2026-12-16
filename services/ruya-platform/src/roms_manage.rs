@@ -105,6 +105,7 @@ pub const ENTRY_KEYS: Table = &[
     ("discs", "u"),
     ("available", "b"),
     ("identified", "b"),
+    ("art", "s"),
     ("location", "s"),
     ("match", "s"),
     ("added", "t"),
@@ -981,7 +982,9 @@ fn forwarded(status: GameDataStatus) -> Status {
         GameDataStatus::NotFound => Status::NotFound,
         GameDataStatus::NotAllowed => Status::NotAllowed,
         GameDataStatus::Busy => Status::Busy,
-        GameDataStatus::Ok | GameDataStatus::Failed => Status::Failed,
+        // `no-art` is OpenArt's alone, which no forwarded call asks yet (the doors' OpenArt and
+        // OpenRomArt, with Platform1's own `no-art`, are RUY-1798's).
+        GameDataStatus::Ok | GameDataStatus::NoArt | GameDataStatus::Failed => Status::Failed,
     }
 }
 
@@ -3602,13 +3605,15 @@ mod tests {
             (GameDataStatus::NotFound, Status::NotFound),
             (GameDataStatus::NotAllowed, Status::NotAllowed),
             (GameDataStatus::Busy, Status::Busy),
+            // OpenArt's word, which no forwarded call answers (RUY-1796): fail closed.
+            (GameDataStatus::NoArt, Status::Failed),
             (GameDataStatus::Failed, Status::Failed),
         ] {
             assert_eq!(call(gamedata), [door; 10], "{gamedata:?}");
         }
         assert_eq!(
             GameDataStatus::ALL.len(),
-            6,
+            7,
             "every status of GameData1 is above"
         );
     }
