@@ -397,8 +397,9 @@ if(RUYA_COMPOSITOR)
         FILES ${CMAKE_CURRENT_SOURCE_DIR}/compositor/idle-inhibit-unstable-v1.xml)
     # qmltyperegistrar emits __has_include(<IdleInhibitManager.h>); qt_add_qml_module adds only the
     # target's source dir to the include path (QTBUG-93443), so list the folder of the headers.
-    # src/common: UserAcl.h (header-only), the one ACL writer ProfileSockets shares with KitUiWriter.
-    target_include_directories(ruyacompositor PRIVATE compositor src/common)
+    # src/common: UserAcl.h (header-only), the one ACL writer ProfileSockets shares with KitUiWriter;
+    # kit/src: UiJson.h (header-only), whose plainName UserAcl.h returns (RUY-1783).
+    target_include_directories(ruyacompositor PRIVATE compositor src/common kit/src)
     target_link_libraries(ruyacompositor PRIVATE Qt6::Quick Qt6::WaylandCompositor)
     target_link_libraries(ruya-shell PRIVATE ruyacompositorplugin Qt6::WaylandCompositor)
     target_compile_definitions(ruya-shell PRIVATE RUYA_COMPOSITOR)

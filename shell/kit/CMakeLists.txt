@@ -7,6 +7,7 @@ cmake_minimum_required(VERSION 3.21)
 # builds against the shell's Qt and the runtime's (KDE6Sdk, Kit-3), so it stays within the lower one's API.
 # Qt6::Qml carries Qt::Network publicly, so a QtNetwork include would still compile: the lint's rule (d)
 # refuses it. Bytes from a network come through the host's art fetchers (RuyaKit::setArtFetcher, A3.4).
+# An app's host for these hooks is RuyaAppHost (apphost/, A4), built beside the SHARED kit only.
 project(ruyakit VERSION 0.1.0 LANGUAGES C CXX)
 
 if(PROJECT_IS_TOP_LEVEL)
@@ -22,6 +23,9 @@ option(RUYAKIT_TEST_SUPPORT "Build RuyaKitTestSupport, the static library a host
 # RuyaPlatform (platform/, ADR-015 A3.1): the extension's second module, the Platform1 bindings. The shell
 # uses neither binding, so it is built only when the kit is built alone.
 option(RUYAKIT_PLATFORM "Build the RuyaPlatform module (shell/kit/platform) beside RuyaKit" ${PROJECT_IS_TOP_LEVEL})
+# RuyaAppHost (apphost/, ADR-015 A4): the extension's third artifact, the app's host library
+# (RuyaAppHost::install()). Only with the SHARED kit: the shell has its own providers and never links it.
+option(RUYAKIT_APPHOST "Build the RuyaAppHost library (shell/kit/apphost) beside the shared RuyaKit" ${PROJECT_IS_TOP_LEVEL})
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Quick LinguistTools)
 # ShaderTools builds the liquid pill's shader (T-205); optional, as in the shell (the pill falls back to the plain one).
@@ -59,6 +63,8 @@ qt_add_qml_module(ruyakit
         # The backend pattern's shared headers (header-only, RUY-1407): which transport a facade picks
         # (RUYA_SERVICES) and the late-reply guard. The shell's facades and RuyaPlatform include them.
         src/ServicesChoice.h src/RequestSequence.h
+        # ui.json's folder, names and version (header-only, RUY-1783): the shell's writer and the app host's reader.
+        src/UiJson.h
     QML_FILES
         qml/Theme.qml
         qml/themes/ThemeSet.qml
@@ -250,4 +256,11 @@ endif()
 
 if(RUYAKIT_PLATFORM)
     add_subdirectory(platform)
+endif()
+
+if(RUYAKIT_APPHOST)
+    if(NOT RUYAKIT_SHARED)
+        message(FATAL_ERROR "RUYAKIT_APPHOST needs RUYAKIT_SHARED: the app host links the extension's shared RuyaKit")
+    endif()
+    add_subdirectory(apphost)
 endif()

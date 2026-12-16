@@ -2167,9 +2167,10 @@ function Do-Shell {
 # RUY-1784 (A3.3): tst_kitpads tests the kit's private pad library (RuyaKitPads: PadMapper, PadDevices).
 # RUY-1407 (ADR-015 A3.1): the same build makes RuyaPlatform (shell\kit\platform), the Platform1 bindings;
 # tst_ruyaplatform runs its QML tests on the mock backends, tst_platform_contract checks its member table
-# against api\dbus\org.ruyaos.Platform1.xml and the facades against the table.
+# against api\dbus\org.ruyaos.Platform1.xml and the facades against the table. RUY-1783 (ADR-015 A4): the same
+# build makes RuyaAppHost (shell\kit\apphost), the app's host library; tst_ruyaapphost is its conformance test.
 function Test-RuyaKitModule {
-    Step "RuyaKit and RuyaPlatform dynamic modules (shell\kit alone, SHARED; their tests offscreen)"
+    Step "RuyaKit, RuyaPlatform and RuyaAppHost (shell\kit alone, SHARED; their tests offscreen)"
     Build-RuyaKitModule
     if ($LASTEXITCODE -ne 0) { return }
     $tests = [ordered]@{
@@ -2178,6 +2179,7 @@ function Test-RuyaKitModule {
         "tst_kitpads" = "RuyaKit pad library (tst_kitpads: the navigation table, the device source's teardown)"
         "tst_ruyaplatform" = "RuyaPlatform bindings on their mocks (tst_ruyaplatform: Lifecycle, RomsManage)"
         "tst_platform_contract" = "RuyaPlatform contract (tst_platform_contract: member table = Platform1.xml, facades = table)"
+        "tst_ruyaapphost" = "RuyaAppHost conformance (tst_ruyaapphost: the ui.json ThemeSource provider, install())"
     }
     foreach ($exe in $tests.Keys) {
         Invoke-OffscreenTestExe (Join-Path $KitBuild "Release\$exe.exe") (Join-Path $KitBuild "ruya-$exe.txt") $tests[$exe]

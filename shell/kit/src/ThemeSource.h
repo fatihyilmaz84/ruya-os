@@ -14,13 +14,19 @@
 //
 // Each QML engine gets one instance from `create()`: the host's provider when the host registered one
 // with `RuyaKit::setThemeProvider()` before the first engine reads it, else this class with the defaults
-// below (an app's offscreen tests, until the app-side provider over ui.json exists, Kit-3). A provider is
-// a subclass whose values its host keeps current through the setters; the shell's is
-// `ShellThemeSource` (shell/src/kithost), over DeviceSettings and Display.
+// below (an app's offscreen tests). A provider is a subclass whose values its host keeps current through
+// the setters; the shell's is `ShellThemeSource` (shell/src/kithost), over DeviceSettings and Display, an
+// app's is the app host's `UiThemeSource` (shell/kit/apphost, over ui.json; RuyaAppHost::install()).
 //
 // Read-only for QML and app code (RUY-1469): only the provider, a subclass, changes them through the
 // protected setters; a host changes its own settings (the shell: DeviceSettings), never these directly.
 // A test drives the tokens through a test provider (shell/kit/tests/tst_ruyakit_hooks.cpp).
+//
+// The setters clamp what they are given (ADR-015 A3.2, RUY-1783), whoever the provider is: a value
+// outside its range falls back to the default below (an empty theme or language, a tier that is not one
+// of the three, a uiScale that is not a finite number above 0, a safeArea that is not a number), and a
+// safeArea outside 0 - MaxSafeArea is clamped into it. A theme key Themes.qml does not know is kept here
+// and shown as the default theme by Themes.byKey (the one list of keys).
 //
 // Experimental (ADR-022): RuyaKit's API level is 0.x until the runtime extension ships (Kit-3).
 class RUYAKIT_EXPORT ThemeSource : public QObject
@@ -48,6 +54,11 @@ public:
     // Asks the provider registered with RuyaKit::setThemeProvider() (the one door), else the defaults.
     static ThemeSource *create(QQmlEngine *qmlEngine, QJSEngine *jsEngine);
 
+    // The largest safe area, a fraction of the screen (the shell's overscan setting has the same bound).
+    static constexpr qreal MaxSafeArea = 0.10;
+    // Whether `tier` is one of the effects tiers ("high", "balanced", "performance").
+    static bool isTier(const QString &tier);
+
     QString theme() const { return m_theme; }
     QString tier() const { return m_tier; }
     qreal uiScale() const { return m_uiScale; }
@@ -68,7 +79,7 @@ protected:
     // `create()`, so the host's provider, would never run (QQmlPrivate::singletonConstructionMode).
     explicit ThemeSource(QObject *parent = nullptr);
 
-    // The provider's: it keeps the values current with its host.
+    // The provider's: it keeps the values current with its host. Each clamps its value (above).
     void setTheme(const QString &theme);
     void setTier(const QString &tier);
     void setUiScale(qreal scale);
@@ -77,10 +88,11 @@ protected:
     void setLanguage(const QString &language);
 
 private:
-    QString m_theme = QStringLiteral("dreamglass");
-    QString m_tier = QStringLiteral("high");
-    qreal m_uiScale = 1.0;
+    // The defaults are ThemeSource.cpp's (one table, which the setters fall back to).
+    QString m_theme;
+    QString m_tier;
+    qreal m_uiScale;
     bool m_reducedMotion = false;
-    qreal m_safeArea = 0.05;
-    QString m_language = QStringLiteral("en");
+    qreal m_safeArea;
+    QString m_language;
 };

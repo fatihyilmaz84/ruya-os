@@ -6,8 +6,9 @@ cmake_minimum_required(VERSION 3.21)
 # CI shell/build-kit; in the image's Flatpak build the extension's /app/ruyaos/qml, org.ruyaos.RomManager.json,
 # RUY-1643). Never add_subdirectory(shell/kit) (the kit
 # would be built a second time) and never a copy or a static kit inside the app (ADR-015 A1.1): the app
-# links the kit's shared library for its C++ API (RuyaKit::loadFonts, LanguageLoader) and loads both QML
-# modules from the import path at run time. The kit exports no CMake package, so the two libraries are
+# links the kit's shared library for its C++ API (RuyaKit::loadFonts, LanguageLoader) and the app host's
+# (RuyaAppHost::install(), ADR-015 A4; the test runner does not install it) and loads both QML
+# modules from the import path at run time. The kit exports no CMake package, so its libraries are
 # imported targets over the build's files.
 project(rom-manager VERSION 0.1.0 LANGUAGES CXX)
 
@@ -31,6 +32,14 @@ set_target_properties(RuyaKit::ruyakit PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${RUYAKIT_SOURCE_DIR}/src"
     INTERFACE_COMPILE_DEFINITIONS RUYAKIT_SHARED
     INTERFACE_LINK_LIBRARIES "Qt6::Gui;Qt6::Quick")
+# The kit's app host (ADR-015 A4, RUY-1783): RuyaAppHost::install() fills the kit's hooks (the ui.json theme).
+# Its library sits beside the kit's, its headers in shell/kit/apphost.
+find_library(RUYAAPPHOST_LIBRARY NAMES ruyaapphost PATHS "${RUYAKIT_IMPORT_DIR}" "${RUYAKIT_IMPORT_DIR}/../lib" PATH_SUFFIXES Release NO_DEFAULT_PATH REQUIRED)
+add_library(RuyaKit::apphost UNKNOWN IMPORTED)
+set_target_properties(RuyaKit::apphost PROPERTIES
+    IMPORTED_LOCATION "${RUYAAPPHOST_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${RUYAKIT_SOURCE_DIR}/apphost"
+    INTERFACE_LINK_LIBRARIES "RuyaKit::ruyakit;Qt6::Gui;Qt6::Qml")
 
 # Everything except main() is a static QML module, so the app and its tests share it (the shell's pattern).
 # IMPORT_PATH: qmlcachegen and qmllint resolve RuyaKit and RuyaPlatform in the kit's build.
@@ -75,7 +84,7 @@ qt_add_translations(rommanager
 )
 
 qt_add_executable(rom-manager src/main.cpp)
-target_link_libraries(rom-manager PRIVATE Qt6::Gui Qt6::Quick rommanagerplugin RuyaKit::ruyakit)
+target_link_libraries(rom-manager PRIVATE Qt6::Gui Qt6::Quick rommanagerplugin RuyaKit::ruyakit RuyaKit::apphost)
 
 include(GNUInstallDirs)
 install(TARGETS rom-manager RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

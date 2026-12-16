@@ -40,8 +40,8 @@ WaylandCompositor {
 
     // The kit's settings for each profile's apps, /run/ruya-ui/<user>/ui.json (ADR-015 A2.3, RUY-1782);
     // the binding follows Profiles.profiles as the sockets do.
+    // Its directory is the default, RuyaKit::UiJson::Directory (/run/ruya-ui).
     KitUiWriter {
-        directory: "/run/ruya-ui"
         users: compositor.profileUsers()
     }
     Connections {

@@ -409,7 +409,7 @@ static QString checkUserAcl()
         || qstrcmp(UserAcl::xattrName(UserAcl::Kind::Default), "system.posix_acl_default") != 0)
         problem += QStringLiteral(" wrong xattr names");
     for (const QString &bad : {QString(), QStringLiteral("."), QStringLiteral(".."), QStringLiteral(".ruya-a"),
-                               QStringLiteral("ruya-a/b"), QStringLiteral("../ruya-a"),
+                               QStringLiteral("ruya-a/b"), QStringLiteral("../ruya-a"), QStringLiteral("ruya-a\\..\\ruya-b"),
                                QStringLiteral("ruya-a") + QChar(0) + QStringLiteral("x")}) {
         if (UserAcl::plainName(bad))
             problem += QStringLiteral(" %1 passed as a plain name").arg(bad);

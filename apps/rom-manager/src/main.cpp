@@ -1,12 +1,10 @@
 // The ROM Manager's host (org.ruyaos.RomManager, ADR-015 A1, RUY-1408): a thin C++ main around the QML
 // module RomManager. RuyaKit and RuyaPlatform come from the import path (QML_IMPORT_PATH; in the Flatpak
 // /app/ruyaos/qml, ADR-015 A2.2), never from this binary. The Platform1 bindings pick their transport from
-// RUYA_SERVICES (the system bus on Linux, the mock elsewhere; ServicesChoice.h).
-//
-// Not here yet: the app host of Kit-3 (RUY-1406, RuyaKit::installAppHost(): the ui.json theme, the evdev
-// pads, the sound player). Until then the kit's defaults hold: ThemeSource's theme and language "en", the
-// safe area 0.05, silent Sfx. On the console this app is unverified until then.
+// RUYA_SERVICES (the system bus on Linux, the mock elsewhere; ServicesChoice.h). The kit's app host
+// (RuyaAppHost::install(), ADR-015 A4) fills the kit's hooks from what the console publishes for apps.
 
+#include "RuyaAppHost.h"
 #include "RuyaKit.h"
 
 #include <QCommandLineParser>
@@ -27,6 +25,9 @@ int main(int argc, char *argv[])
 
     // Inter and the icon cuts before the engine draws any text (04 §3.2, §3.7).
     RuyaKit::loadFonts();
+    // The app host's providers before the first engine: the console's theme, tier, UI size, motion, safe area
+    // and language from ui.json, live (the language below follows it).
+    RuyaAppHost::install();
 
     QCommandLineParser parser;
     parser.addHelpOption();

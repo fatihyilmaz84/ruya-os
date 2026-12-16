@@ -39,7 +39,8 @@
       ],
       "sources": [
         { "type": "dir", "path": ".", "dest": "apps/rom-manager", "skip": ["build-win", "build", ".flatpak-builder", "repo"] },
-        { "type": "dir", "path": "../../shell/kit/src", "dest": "shell/kit/src" }
+        { "type": "dir", "path": "../../shell/kit/src", "dest": "shell/kit/src" },
+        { "type": "dir", "path": "../../shell/kit/apphost", "dest": "shell/kit/apphost", "skip": ["tests"] }
       ]
     }
   ]

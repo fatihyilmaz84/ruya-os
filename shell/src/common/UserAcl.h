@@ -1,5 +1,7 @@
 #pragma once
 
+#include "UiJson.h"
+
 #include <QByteArray>
 #include <QString>
 #include <QtGlobal>
@@ -82,13 +84,11 @@ inline bool set(const QByteArray &path, Kind kind, const QByteArray &value)
 #endif
 }
 
-// A Unix user name that is safe as one component of a path: not empty, not starting with a dot (so not
-// "." or ".."), no slash and no NUL (which would cut the encoded path short, onto another name). The
-// shell's profile users are "ruya-<id>" (AppGate::unixUser).
+// A Unix user name that is safe as one component of a path: the kit's rule (RuyaKit::UiJson::plainName,
+// shared with the app host's reader of ui.json).
 inline bool plainName(const QString &user)
 {
-    return !user.isEmpty() && !user.startsWith(QLatin1Char('.')) && !user.contains(QLatin1Char('/'))
-        && !user.contains(QChar(0));
+    return RuyaKit::UiJson::plainName(user);
 }
 
 }

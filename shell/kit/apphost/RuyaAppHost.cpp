@@ -1,0 +1,28 @@
+#include "RuyaAppHost.h"
+
+#include "KitUiReader.h"
+#include "RuyaKit.h"
+#include "UiJson.h"
+#include "UiThemeSource.h"
+
+#include <QCoreApplication>
+#include <QPointer>
+
+namespace RuyaAppHost {
+
+void install()
+{
+    // One reader for the process, ended with the application.
+    install(new KitUiReader(QString::fromLatin1(RuyaKit::UiJson::Directory), KitUiReader::ownUser(),
+                            QCoreApplication::instance()));
+}
+
+void install(KitUiReader *reader)
+{
+    // One hook per line: each provider is made per engine and follows the process's reader. A new hook (the
+    // InputSource, AppSfx) is one more RuyaKit::set...Provider line here.
+    const QPointer<KitUiReader> ui(reader);
+    RuyaKit::setThemeProvider([ui](QQmlEngine *) -> ThemeSource * { return new UiThemeSource(ui); });
+}
+
+}
