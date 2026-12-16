@@ -6,7 +6,7 @@
 # apps: one that sleeps, one that exits 3), installs it system-wide,
 # creates a profile through Profiles1 if there is none, and drives Launch / Stop over the system
 # bus as ruya-shell. Copy and run (boot with plain smoke-test.ps1 -Keep):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-session-check.sh scripts/vm-session-probe.qml root@127.0.0.1:/root/
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-session-check.sh scripts/vm-session-probe.qml scripts/vm_pw_probe.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|shutdown|shutdown-verify|sleep|security|display|display-clean|duplicate-id|clean|steam-pause]
 # `sleep` (ADR-051, RUY-1548) checks ruya-session's sleep delay lock, then suspends twice through logind
 # (busctl Suspend) with the shell up and the saver running: stage_sleep moves the VM's no-suspend file
@@ -465,32 +465,11 @@ catchup_scope() {
 # audio_probe <pulse server pid>: the shell's PipeWire graph as one line per fact: the output streams of
 # that profile's sound server (by the client's pipewire.sec.pid), each stream's target.object, whether it
 # carries ruya.parked and the sinks it is linked to; whether the ruya-parked sink exists; every other
-# sink with its state (the sound cards). Empty when pw-dump fails.
-probe_py='
-import json, sys
-objs = json.load(open(sys.argv[1], encoding="utf-8"))
-pid = sys.argv[2]
-props = lambda o: (o.get("info") or {}).get("props") or {}
-by = {o.get("id"): o for o in objs}
-clients = {str(o.get("id")) for o in objs if o.get("type") == "PipeWire:Interface:Client" and str(props(o).get("pipewire.sec.pid")) == pid}
-streams = [o.get("id") for o in objs if o.get("type") == "PipeWire:Interface:Node" and props(o).get("media.class") == "Stream/Output/Audio" and str(props(o).get("client.id")) in clients]
-meta = {}
-for o in objs:
-    if o.get("type") == "PipeWire:Interface:Metadata" and (o.get("props") or {}).get("metadata.name") == "default":
-        for e in o.get("metadata") or []:
-            meta[(e.get("subject"), e.get("key"))] = e.get("value")
-name = lambda i: props(by.get(i) or {}).get("node.name", "?")
-print("streams=" + ",".join(str(s) for s in streams))
-for s in streams:
-    links = sorted({name((l.get("info") or {}).get("input-node-id")) for l in objs if l.get("type") == "PipeWire:Interface:Link" and (l.get("info") or {}).get("output-node-id") == s})
-    print("stream=%s target=%s parked=%s links=%s" % (s, meta.get((s, "target.object"), ""), "yes" if (s, "ruya.parked") in meta else "no", ",".join(links)))
-sinks = [o for o in objs if o.get("type") == "PipeWire:Interface:Node" and props(o).get("media.class") == "Audio/Sink"]
-print("parked_sink=" + ("yes" if any(props(o).get("node.name") == "ruya-parked" for o in sinks) else "no"))
-print("cards=" + ",".join("%s:%s" % (props(o).get("node.name"), (o.get("info") or {}).get("state")) for o in sinks if props(o).get("node.name") != "ruya-parked"))
-'
+# sink with its state (the sound cards). Empty when pw-dump fails. vm_pw_probe.py (next to this script, the
+# queue copies it) reads the dump: vm-kit-check.sh matches the app's cue stream through the same reader.
 audio_probe() {
     runuser -u ruya-shell -- env XDG_RUNTIME_DIR="/run/user/$uid" pw-dump > "$work/pw-audio.json" 2>/dev/null \
-        && python3 -I -c "$probe_py" "$work/pw-audio.json" "$1"
+        && python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json" "$1"
 }
 # RUY-404: every wait prints one line saying what it waited for and how long: "    wait ok|bad: <what>
 # (N s of M s)". The label is the optional last argument; without it the pattern is printed.

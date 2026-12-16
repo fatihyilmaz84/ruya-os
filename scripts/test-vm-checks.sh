@@ -8088,6 +8088,8 @@ def common_tool():
         for t, line in st["journal"]:
             if t >= since:
                 print(line)
+        if "hub_left" in bugs:   # the shell's own journal: a Hub an earlier check left open over a game (RUY-1828)
+            print("ruya-shell: player 1's controller is gone: the Hub opens over the game")
         sys.exit(0)
 PYEOF
 }
@@ -8384,7 +8386,7 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept play_admin_only play_unanswered"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept play_admin_only play_unanswered hub_left"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -8412,7 +8414,7 @@ for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-
     "info: Priority=-1: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c8var" "$mb/good/ruyaos.conf is restored (Priority=10)" \
     "CreateProfile made the standard profile p2" "the standard profile's manager: ListSystems ok, Delete not-allowed, Play ok (a request, RUY-1416)" \
     "the shell answered the standard profile's Play: ManageResponse(req-play, not-found), no such game in its Library" \
-    "p1 is signed in again" "the standard profile p2 is deleted" \
+    "p1 is signed in again" "the standard profile p2 is deleted" "PASS: nothing is over Home: the shell has not opened a Hub over a game since it started" \
     "info: (vi) $mb_app exports no D-Bus name" "the VM is clean: no fixture ref, no ruya-platform-test remote" "ALL CHECKS PASSED"; do
     expect_contains "platform manage: $want" "$out" "$want"
 done
@@ -8436,12 +8438,17 @@ for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impe
     "no_record:FAIL: no 'p1 app-flatpak-$mb_app-" "no_match:FAIL: B's match rules" \
     "sandbox_gone:FAIL: (ii) --sandbox: no instance with its sandbox's process came" \
     "no_sandbox_key:FAIL: (ii) --sandbox (app-flatpak-$mb_app-" "no_sandbox_key:no system bus but no [Instance] sandbox=true" \
-    "remote_kept:FAIL: left on the VM after the mode: " "remote_kept:remote:ruya-platform-test" "scope_kept:running:app-flatpak-$mb_app-"; do
+    "remote_kept:FAIL: left on the VM after the mode: " "remote_kept:remote:ruya-platform-test" "scope_kept:running:app-flatpak-$mb_app-" \
+    "hub_left:FAIL: a Hub is open over Home: an earlier check left it (the shell logged 'ruya-shell: player 1's controller is gone: the Hub opens over the game')"; do
     g="$(for g in $mb_groups; do case ",$g," in *",${case%%:*},"*) echo "$g" ;; esac; done)"
     out="$(cat "$mb/bug-$g.out" 2>&1)"
     expect_contains "platform manage: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform manage: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
+# A Hub left open is named first and the mode goes no further: nothing of it ran, so no later `failed` is read for the Hub.
+out="$(cat "$mb/bug-hub_left.out" 2>&1)"
+expect_contains "platform manage: hub_left says to reset the console" "$out" "vm-goto.ps1 home"
+expect_lacks "platform manage: hub_left runs nothing after the first assertion" "$out" "Launch"
 # A sandbox whose app never ran is a failure, never a refusal (no "has no system bus" for the --sandbox runs).
 g="$(for g in $mb_groups; do case ",$g," in *,sandbox_gone,*) echo "$g" ;; esac; done)"
 expect_lacks "platform manage: sandbox_gone is never counted as a sandbox without a system bus" "$(cat "$mb/bug-$g.out" 2>&1)" "its sandbox has no system bus"
@@ -8664,7 +8671,7 @@ rmplay() { # <run folder> [<chip8 binary> [<ROM text>]], FAKE_BUG in the environ
     echo "exit $?" >> "$rd.out"
 }
 # The good run and the mutation runs at once. Each FAKE_BUG breaks one fact and fails its own line.
-rm_bugs="seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front"
+rm_bugs="seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left"
 rmplay "$rmx/good" &
 for b in $rm_bugs; do FAKE_BUG="$b" rmplay "$rmx/bug-$b" & done
 (MODE=check rmplay "$rmx/check") &
@@ -8679,6 +8686,7 @@ for want in "profile p1 is signed in" "the test ROM is 418 bytes, made from its 
     "ruya-session sent the door its launch record (app-flatpak-$rm_app-" "RomsManage.Play($rm_id) from the manager: ok, request req-play" \
     "the shell answered the request: ManageResponse(req-play, ok), the game is starting" "Session1.ListRunning has rom:$rm_id: the game runs" \
     "the door's journal has ruya-session's launch record of $rm_c8 (rom $rm_id)" \
+    "PASS: nothing is over Home: the shell has not opened a Hub over a game since it started" \
     "the VM is clean: no fixture ref, no ruya-platform-test remote" "ALL CHECKS PASSED" "exit 0"; do
     expect_contains "rom manager: $want" "$out" "$want"
 done
@@ -8704,11 +8712,16 @@ for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
     "game_survives:FAIL: the game (ruya-app-ruya-p1-$rm_c8.service) is still in ListRunning 15 s after Stop" \
     "c8_kept:FAIL: left on the VM after the mode: ${rm_c8}" \
     "game_stuck:FAIL: left on the VM after the mode: running:app-flatpak-${rm_c8}-" \
-    "remote_kept:FAIL: left on the VM after the mode: remote:ruya-platform-test"; do
+    "remote_kept:FAIL: left on the VM after the mode: remote:ruya-platform-test" \
+    "hub_left:FAIL: a Hub is open over Home: an earlier check left it (the shell logged 'ruya-shell: player 1's controller is gone: the Hub opens over the game')"; do
     out="$(cat "$rmx/bug-${case%%:*}.out" 2>&1)"
     expect_contains "rom manager: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "rom manager: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
+# A Hub left open is named before anything is installed or asked: no Play, nothing to clean.
+out="$(cat "$rmx/bug-hub_left.out")"
+expect_contains "rom manager: hub_left says to reset the console" "$out" "vm-goto.ps1 home"
+expect_lacks "rom manager: hub_left asks nothing of the shell" "$out" "Launch"
 # The shell is asked again while it answers failed (the manager's window is not in front yet), up to the tries; any other
 # answer is final.
 grep -q '"plays": 3' "$rmx/bug-play_failed/state.json" && pass "rom manager: failed is asked again, the tries and one more" || fail "rom manager: plays with failed: $(grep -o '"plays": [0-9]*' "$rmx/bug-play_failed/state.json")"
@@ -8757,8 +8770,9 @@ grep -q '"installed": \[\]' "$rmx/clean-nobody/state.json" && grep -q '"remote":
 # journalctl, date, stat, getfacl, find, readlink, runuser, pw-dump and vm-input-probe.py (a bash stand-in for its `pad` and
 # `mkdev pad`). The app is played by the fake at each `sleep` the check makes (`tick`): it logs that it read ui.json and each
 # theme it sees, holds the one ruya-input/pad1 node of the fake sysfs open, none (with one log line) when there are two, and
-# plays a cue (a stream of its pid in pw-dump) when the pad taps the button ui.json's pad1Confirm names. FAKE_BUG breaks one
-# fact (each assertion has its mutation).
+# plays a cue (a stream of ruya-pulse@ruya-p1's client in pw-dump, binary rom-manager like its process's exe) when the pad taps the
+# button ui.json's pad1Confirm names; the shell opens the Hub over the game when the seated pad goes while the app still runs
+# (RUY-1828). FAKE_BUG breaks one fact (each assertion has its mutation).
 echo "== vm-kit-check.sh: the kit's app host in the real RomManager (RUY-1785) =="
 kx="$tmp/kit"; mkdir -p "$kx/bin"
 door_fake_lib "$kx"
@@ -8772,6 +8786,13 @@ def unit(app):
     return "ruya-app-ruya-p1-%s.service" % app
 def app():
     return next((i for i in st["inst"].values() if i["app"] == MANAGER), None)
+def mark_app():
+    """KX/app-running while the app runs: the probe's pad reads it when it goes (the shell opens the Hub over a game then)."""
+    f = KX + "/app-running"
+    if app() is not None:
+        open(f, "w").close()
+    elif os.path.exists(f):
+        os.remove(f)
 def ui_doc():
     try:
         return json.load(open(os.path.join(UI, USER, "ui.json"), encoding="utf-8"))
@@ -8821,6 +8842,11 @@ def tick():
             a["two"] = True
             for _ in range(0 if "no_two_log" in bugs else 2 if "two_log_twice" in bugs else 1):
                 applog("ruya-apphost: two ruya-input/pad1 nodes; reading none")
+if tool == "journalctl" and any(a.startswith("_PID=") for a in args):
+    # the shell's own journal: the line the Hub opening over a game logs, once the pad went with the app in front
+    if os.path.exists(KX + "/hub-opened"):
+        print("ruya-shell: player 1's controller is gone: the Hub opens over the game")
+    sys.exit(0)
 common_tool()
 if tool == "tick":
     tick()
@@ -8834,6 +8860,20 @@ if tool == "stat":
     else:
         print("ruya-shell %s" % ("755" if "mode" in bugs else "750"))
     sys.exit(0)
+if tool == "getfacl" and "/dev/input/event" in args[-1]:   # (a Windows host turns the leading / into the Git folder)
+    # A pad1 node: ruya-input's, and the entry of the signed-in profile (the real pad1's rule, and the stand-in's).
+    node = os.path.basename(args[-1])
+    lines = ["user::rw-", "user:ruya-p1:rw-", "group::---", "mask::rw-", "other::---"]
+    if ("no_real_acl" in bugs and node == "event50") or ("standin_acl" in bugs and node == "event51"):
+        lines.remove("user:ruya-p1:rw-")
+    print("\n".join(lines))
+    sys.exit(0)
+if tool == "ls":
+    # ls -lZ <node>: owner, group, mode with the ACL mark and the context of a pad1 node.
+    node = args[-1]
+    owner = "root" if "standin_owner" in bugs and node.endswith("event51") else "ruya-input"
+    print("crw-rw----+ 1 %s input system_u:object_r:event_device_t:s0 13, 66 Dec 16 10:00 %s" % (owner, node))
+    sys.exit(0)
 if tool == "getfacl":
     name = os.path.basename(args[-1].rstrip("/"))
     lines = ["user::rwx", "user:%s:r-x" % name, "group::---", "mask::r-x", "other::---",
@@ -8845,25 +8885,35 @@ if tool == "getfacl":
     print("\n".join(lines))
     sys.exit(0)
 if tool == "pwdump":
-    # The graph around the tap: a stream of ruya-shell's (not the app's), and the app's cue when the tap was the Accept.
+    # The graph around the tap: the console's own stream (ruya-shell's client, not a pulse server's), another app's stream
+    # on the same pulse server (ruya-pulse@ruya-p1, pid 5151) and, when the tap was the Accept, the app's cue: a stream of the
+    # pulse server's client too (its pipewire.sec.pid is the server's, never the app's), whose binary is the app's exe.
     try:
         tapped = open(KX + "/tapped").read().strip()
     except OSError:
         tapped = ""
     doc = ui_doc()
     objs = [{"id": 30, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 4242}}},
-            {"id": 31, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 30, "application.process.binary": "ruya-shell"}}}]
+            {"id": 31, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 30, "application.process.binary": "ruya-shell"}}},
+            {"id": 32, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 5151}}},
+            {"id": 33, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 32, "application.process.binary": "other-app"}}}]
     print(json.dumps(objs))
     i = app()
     if i and tapped == (doc.get("pad1Confirm") or "south") and doc.get("uiSoundGain", 1) > 0 and "no_stream" not in bugs:
-        print(json.dumps([{"id": 40, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": int(i["apid"])}}},
-                          {"id": 41, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 40, "application.process.binary": "rom-manager"}}}]))
+        pulse = int(i["apid"]) if "other_pulse" in bugs else 5151
+        binary = "other-app" if "other_binary" in bugs else "rom-manager"
+        print(json.dumps([{"id": 40, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": pulse}}},
+                          {"id": 41, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 40, "application.process.binary": binary}}}]))
     sys.exit(0)
 if tool == "systemctl":
     if "stop" in args:
         for i in list(st["inst"].values()):
             if scope(i) in args or "ruya-app-*.service" in args:
                 drop_instance(i, UID)
+        mark_app()
+    elif "show" in args:
+        # MainPID of ruya-pulse@ruya-p1 (the app's sound server), or of the compositor
+        print("0" if "no_pulse" in bugs else "5151") if any("ruya-pulse@" in a for a in args) else print("4321")
     elif "list-units" in args:
         list_units()
     save()
@@ -8878,9 +8928,11 @@ if method == "Launch":
     iid, cpid, apid = new_ids()
     i = {"app": rest[1], "iid": iid, "cpid": cpid, "apid": apid, "unit": unit(rest[1])}
     make_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (rest[1], iid), ["QT_QPA_PLATFORM=wayland"])
-    sc = "app-flatpak-other-1.scope" if "other_scope" in bugs else scope(i)
-    open("%s/%s/cgroup" % (proc, apid), "w").write("0::/user.slice/user-1001.slice/user@1001.service/app.slice/%s\n" % sc)
+    open("%s/%s/cgroup" % (proc, apid), "w").write("0::/user.slice/user-1001.slice/user@1001.service/app.slice/%s\n" % scope(i))
+    if "no_exe" not in bugs:
+        open("%s/%s/exe" % (proc, apid), "w").write("/app/bin/rom-manager")
     st["app"] = {}
+    mark_app()
     save()
     print('ss "ok" "%s"' % i["unit"])
 elif method == "ListRunning":
@@ -8892,6 +8944,7 @@ elif method == "Stop":
     for i in list(st["inst"].values()):
         if i["unit"] == rest[1]:
             drop_instance(i, UID)
+    mark_app()
     save()
     print('s "ok"')
 elif method == "CreateProfile":
@@ -8925,6 +8978,7 @@ printf '#!/bin/sh\n"%s" "%s" tick\nexec "%s" 0.1\n' "$realpy" "$kx/fake.py" "$re
 # stat and readlink of the fake folders and file descriptors; anything else is the real tool.
 printf '#!/bin/sh\ncase "$*" in *"$FAKE_UI"*) exec "%s" "%s" stat "$@" ;; esac\nexec /usr/bin/stat "$@"\n' "$realpy" "$kx/fake.py" > "$kx/bin/stat"
 printf '#!/bin/sh\ncase "$1" in "$FAKE_PROC"/*) cat "$1"; exit 0 ;; esac\nexec /usr/bin/readlink "$@"\n' > "$kx/bin/readlink"
+printf '#!/bin/sh\ncase "$*" in "-lZ /dev/input/"*) exec "%s" "%s" ls "$@" ;; esac\nexec /usr/bin/ls "$@"\n' "$realpy" "$kx/fake.py" > "$kx/bin/ls"
 printf '#!/bin/sh\ncase ",${FAKE_BUG:-}," in *,socket,*) case "$*" in *"-type s"*) echo "$1/ruya-p1/bus"; exit 0 ;; esac ;; esac\nexec /usr/bin/find "$@"\n' > "$kx/bin/find"
 printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$kx/bin/getent"
 printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-p2) echo 1002 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$kx/bin/id"
@@ -8954,13 +9008,15 @@ rs="$real_sleep"
 SHIMEOF
 cat >> "$kx/probe.sh" <<'SHIMEOF'
 bug() { case ",${FAKE_BUG:-}," in *,"$1",*) return 0 ;; esac; return 1; }
+# The shell opens the Hub over a game when player 1's pad goes while the app runs (Shell.qml player1Held, RUY-1828).
+lost() { if [ -e "$FAKE_KX/app-running" ] || bug hub_opens; then touch "$FAKE_KX/hub-opened"; fi; }
 node() { mkdir -p "$FAKE_SYS/$1/$2"; echo ruya-input/pad1 > "$FAKE_SYS/$1/phys"; }
 case "$1" in
 pad)
     cmds=""; while [ "$#" -gt 0 ]; do [ "$1" = --commands ] && cmds="$2"; shift; done
     echo "pad ready /dev/input/event40"
     if bug no_seat; then echo "joined not-allowed 0"; exit 0; fi
-    trap 'rm -rf "$FAKE_SYS/input50"; exit 0' TERM
+    trap 'lost; rm -rf "$FAKE_SYS/input50"; exit 0' TERM
     node input50 event50
     echo "joined ok 1"
     done=0
@@ -8970,7 +9026,7 @@ pad)
             n=$((n + 1)); [ "$n" -gt "$done" ] || continue
             set -- $line
             if [ "$1" = tap ]; then echo "$2" > "$FAKE_KX/tapped"; echo "tapped $2"
-            elif [ "$1" = quit ] && ! bug quit_ignored; then rm -rf "$FAKE_SYS/input50"; echo quit; touch "$FAKE_KX/quit"; exit 0
+            elif [ "$1" = quit ] && ! bug quit_ignored; then lost; rm -rf "$FAKE_SYS/input50"; echo quit; touch "$FAKE_KX/quit"; exit 0
             else echo "unknown command '$line'"; fi
         done < "$cmds"
         done=$n
@@ -8998,7 +9054,7 @@ kitrun() { # <run folder> [<mode>], FAKE_BUG in the environment: one run of the 
         PATH="$kx/bin:$shims:$PATH" bash "$here/vm-kit-check.sh" "${2:-check}" > "$rd.out" 2>&1
     echo "exit $?" >> "$rd.out"
 }
-kit_bugs="app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_scope gain0 delete_fails"
+kit_bugs="app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_pulse other_binary no_pulse no_exe no_real_acl standin_acl standin_owner hub_opens gain0 delete_fails"
 kitrun "$kx/good" &
 for m in ui pad sound; do kitrun "$kx/mode-$m" "$m" & done
 for b in $kit_bugs quit_ignored; do FAKE_BUG="$b" kitrun "$kx/bug-$b" & done
@@ -9014,12 +9070,17 @@ for want in "PASS: profile p1 is signed in" "PASS: no app of p1 runs (ListRunnin
     "PASS: the pad appears: one ruya-input/pad1 node (/dev/input/event50), and the app reads it" "PASS: ruya-p1 made a second ruya-input/pad1 node (/dev/input/event51)" \
     "PASS: two ruya-input/pad1 nodes: the app holds none open" "PASS: the app logged 'two ruya-input/pad1 nodes; reading none' once" \
     "PASS: the stand-in gone, the app reads the one ruya-input/pad1 again" "PASS: Accept (east, ui.json's pad1Confirm) tapped on the pad" \
-    "binary=rom-manager" "PASS: a Stream/Output/Audio whose pipewire.sec.pid is in app-flatpak-org.ruyaos.RomManager-" "PASS: profile B (p2) is deleted" \
+    "PASS: the real pad1 node has the access ACL user:ruya-p1:rw-" \
+    "PASS: the stand-in /dev/input/event51 has the same owner, group, mode, context and ACL as the real pad1 /dev/input/event50" \
+    "stream_binary=41 rom-manager" "PASS: an output stream of ruya-pulse@ruya-p1 (pid 5151, the client's pipewire.sec.pid) whose application.process.binary is rom-manager played" \
+    "PASS: the shell is at Home with no Hub: it opened none over the app since the check began" "PASS: profile B (p2) is deleted" \
     "ALL CHECKS PASSED" "exit 0"; do
     expect_contains "kit: $want" "$out" "$want"
 done
 expect_lacks "kit: no FAIL when all is well" "$out" "FAIL"
-expect_contains "kit: the bystander stream is seen and not taken for the app's" "$out" "binary=ruya-shell pids=4242 app=-"
+expect_contains "kit: another app's stream of the same pulse server is listed and not taken for the app's" "$out" "stream_binary=33 other-app"
+expect_lacks "kit: the console's own stream (another client than the pulse server's) is not listed" "$out" "stream_binary=31"
+expect_contains "kit: both pad1 nodes are shown with their ACL (getfacl)" "$out" "stand-in /dev/input/event51: crw-rw----+ ruya-input input system_u:object_r:event_device_t:s0"
 cmp -s "$kx/good/ui/ruya-p1/ui.json" "$kx/good/ui.json.first" && pass "kit: A's ui.json is put back at the end" || fail "kit: A's ui.json is not the one the check found: $(cat "$kx/good/ui/ruya-p1/ui.json")"
 grep -q '"inst": {}' "$kx/good/state.json" && grep -q '"b": ""' "$kx/good/state.json" && [ ! -e "$kx/good/ui/ruya-p2" ] && [ -z "$(ls "$kx/good/sys")" ] \
     && pass "kit: the app is stopped, profile B and its folder are gone, the pads' nodes are gone" || fail "kit: something the check made is left: $(head -c 300 "$kx/good/state.json"); sys: $(ls "$kx/good/sys" | tr '\n' ' ')"
@@ -9053,8 +9114,14 @@ for case in "app_left:FAIL: an app of p1 still runs, so this is not before its f
     "no_two_log:FAIL: no 'two ruya-input/pad1 nodes; reading none' in the app's log" \
     "two_log_twice:FAIL: the app logged 'two ruya-input/pad1 nodes; reading none' 2 times, want once" \
     "no_reread:FAIL: the stand-in is gone but the app does not read the one ruya-input/pad1" \
-    "no_stream:FAIL: no output stream with a pipewire.sec.pid in app-flatpak-org.ruyaos.RomManager-" \
-    "other_scope:FAIL: no output stream with a pipewire.sec.pid in app-flatpak-org.ruyaos.RomManager-" \
+    "no_stream:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 8 s around the Accept" \
+    "other_pulse:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 8 s around the Accept" \
+    "other_binary:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 8 s around the Accept" \
+    "no_pulse:FAIL: ruya-pulse@ruya-p1 has no MainPID ('0')" "no_exe:FAIL: cannot read the binary of the app's process" \
+    "no_real_acl:FAIL: the real pad1 node /dev/input/event50 has no ACL entry user:ruya-p1:rw-" \
+    "standin_acl:FAIL: the stand-in /dev/input/event51 differs from the real pad1 /dev/input/event50" \
+    "standin_owner:FAIL: the stand-in /dev/input/event51 differs from the real pad1 /dev/input/event50: 'crw-rw----+ root input" \
+    "hub_opens:FAIL: the shell opened a Hub (it stays open over Home and fails the checks after this one: reset it with vm-goto.ps1 home): ruya-shell: player 1's controller is gone" \
     "gain0:FAIL: ui.json's uiSoundGain is 0: the UI sounds channel is at 0" \
     "delete_fails:FAIL: DeleteProfile p2: suu \"not-allowed\" 0 0"; do
     out="$(cat "$kx/bug-${case%%:*}.out" 2>&1)"
@@ -9074,6 +9141,44 @@ out="$(FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_
 expect_contains "kit: clean says what it removed" "$out" "removed the kit check's leftovers"
 grep -q '"b": ""' "$rd/state.json" && grep -q dreamglass "$rd/ui/ruya-p1/ui.json" && [ ! -e "$rd/work" ] \
     && pass "kit: clean deletes profile B, puts ui.json back and removes its folder" || fail "kit: clean left something: $(head -c 200 "$rd/state.json"); ui.json: $(cat "$rd/ui/ruya-p1/ui.json")"
+
+#@@ section pw-probe
+# RUY-1828: vm_pw_probe.py, the one reader of pw-dump that vm-session-check.sh (the parking of a frozen app's sound) and
+# vm-kit-check.sh (the app's cue) share: the streams of one sound server's clients (the client's pipewire.sec.pid is the server's
+# pid, never the app's), each with target, parked mark, links and binary; the parked sink and the cards. A `pw-dump --monitor`
+# (arrays one after the other, a removed object reported with info null) reads like one dump.
+echo "== vm_pw_probe.py: the streams of one pulse server in pw-dump and pw-dump --monitor (RUY-1828) =="
+pw="$tmp/pw"; mkdir -p "$pw"
+cat > "$pw/dump.json" <<'PWEOF'
+[
+ {"id": 10, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 5151}}},
+ {"id": 11, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 4242}}},
+ {"id": 20, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 10, "application.process.binary": "ruya-check-tone"}}},
+ {"id": 21, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 11, "application.process.binary": "ruya-shell"}}},
+ {"id": 30, "type": "PipeWire:Interface:Node", "info": {"state": "suspended", "props": {"media.class": "Audio/Sink", "node.name": "alsa_output.card0"}}},
+ {"id": 31, "type": "PipeWire:Interface:Node", "info": {"state": "running", "props": {"media.class": "Audio/Sink", "node.name": "ruya-parked"}}},
+ {"id": 40, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 20, "input-node-id": 31}},
+ {"id": 50, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"}, "metadata": [
+   {"subject": 20, "key": "target.object", "value": "ruya-parked"}, {"subject": 20, "key": "ruya.parked", "value": "1"}]}
+]
+PWEOF
+out="$("$realpy" -I "$here/vm_pw_probe.py" "$pw/dump.json" 5151)"
+for want in "streams=20" "stream=20 target=ruya-parked parked=yes links=ruya-parked" "stream_binary=20 ruya-check-tone" "parked_sink=yes" "cards=alsa_output.card0:suspended"; do
+    expect_contains "pw probe: $want" "$out" "$want"
+done
+expect_lacks "pw probe: the console's own client (another pid) is not that server's stream" "$out" "stream=21"
+out="$("$realpy" -I "$here/vm_pw_probe.py" "$pw/dump.json" 9999)"
+expect_contains "pw probe: another pulse server's pid lists no stream" "$out" "streams="
+expect_lacks "pw probe: another pulse server's pid lists no stream line" "$out" "stream_binary"
+# The monitor: a full dump, then a chunk with a new stream of the same server, then that stream reported removed.
+{ cat "$pw/dump.json"; echo '[{"id": 22, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 10, "application.process.binary": "cue-player"}}}]'
+  echo '[{"id": 22, "info": null}]'; } > "$pw/monitor.json"
+out="$("$realpy" -I "$here/vm_pw_probe.py" "$pw/monitor.json" 5151)"
+expect_contains "pw probe: a monitor's later chunk adds a stream" "$out" "stream_binary=22 cue-player"
+expect_contains "pw probe: a stream reported removed inside the window is still seen" "$out" "streams=20,22"
+expect_contains "pw probe: the first dump's streams are still there after later chunks" "$out" "stream_binary=20 ruya-check-tone"
+grep -q 'vm_pw_probe.py' "$here/vm-session-check.sh" && ! grep -q "^probe_py='" "$here/vm-session-check.sh" && grep -q 'vm_pw_probe.py' "$here/vm-kit-check.sh" \
+    && pass "pw probe: vm-session-check.sh and vm-kit-check.sh both read the dump through vm_pw_probe.py (one copy)" || fail "pw probe: a check carries its own reader of pw-dump"
 
 #@@ end
 # What a section hands the runner: its number of FAIL lines (the runner prints the summary line).

@@ -167,6 +167,8 @@
 # /var copy shadows the image's); the conf is restored. A standard profile made for the check, signed in, launches the
 # manager: ListSystems ok, Delete not-allowed; the admin is signed in again and the profile deleted. A trap lets
 # ruya-session go on and removes the runs, the apps, the extension and the profile on any end.
+# The first assertion of `manage` (RUY-1828): no Hub is open over Home (the shell's journal since its start has no 'the Hub opens over' line); an earlier
+# check that left one (the shell opens it over a game when player 1's pad goes) is named, `vm-goto.ps1 home` resets the console, nothing else runs.
 # `clean` removes the test apps and the remote. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   (rom-reader also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/rom-reader/rom-reader root@127.0.0.1:/root/)
@@ -312,6 +314,26 @@ signed_in() {
     [ -n "$pid" ] && ok "profile $pid is signed in" || { bad "nobody is signed in (vm-queue.ps1 signs a profile in; or sign in first)"; return 1; }
     user="ruya-$pid"
     home="$(getent passwd "$user" | cut -d: -f6)"
+}
+# hub_opened_over_game [<since epoch>]: the shell's own lines (its journal, this start of it) that say it opened the Hub over
+# a game (Shell.qml: player 1's pad lost, or a game that slept frozen); none when nothing did. The Hub stays open over Home
+# after the game is gone (nothing closes it but a key), and then ManagePlay.canStart(app) never sees the app focus (RUY-1828).
+hub_opened_over_game() {
+    local spid
+    spid="$(systemctl show -p MainPID --value ruya-compositor@tty1.service 2>/dev/null)"
+    [ -n "$spid" ] && [ "$spid" != 0 ] || return 0
+    journalctl -b _PID="$spid" ${1:+--since "@$1"} --no-pager -o cat 2>/dev/null | grep -a "ruya-shell: .*the Hub opens over" || true
+}
+# assert_nothing_over_home: the first assertion of a check that needs the app in front (vm-rom-manager-check.sh play, manage):
+# a Hub left open by an earlier check is named here, not read as the later `failed`. `vm-goto.ps1 home` resets the console.
+assert_nothing_over_home() {
+    local lines
+    lines="$(hub_opened_over_game)"
+    if [ -n "$lines" ]; then
+        bad "a Hub is open over Home: an earlier check left it (the shell logged '$(echo "$lines" | tail -1)'); reset the console with vm-goto.ps1 home and run again"
+        return 1
+    fi
+    ok "nothing is over Home: the shell has not opened a Hub over a game since it started"
 }
 # Field $2 (CapBnd, CapEff, ...) of /proc/<pid $1>/status.
 cap_of() { awk -v k="$2:" '$1 == k {print $2}' "$proc/$1/status" 2>/dev/null; }
@@ -2214,6 +2236,7 @@ imageinst)
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 manage)
     signed_in || exit 1
+    assert_nothing_over_home || { echo; echo "SOME CHECKS FAILED"; exit 1; }
     stop_all "$image_app"; drop_apps
     # An early end still lets ruya-session go on and removes what the mode made.
     trap mg_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
