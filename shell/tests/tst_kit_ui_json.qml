@@ -61,22 +61,77 @@ Item {
             return kitUiFs.calls().filter(c => c.split(" ").slice(1).some(t => t.split("/")[0] === user))
         }
 
-        // The C++ checks behind it: the ACL bytes and names, the plain-name rule, the sound gain's clamp.
+        // The C++ check behind it: the ACL bytes and names and the plain-name rule.
         function test_acl_bytes_and_plain_names() {
             compare(userAclCheck, "")
         }
-        function test_ui_sound_gain_is_clamped() {
-            compare(kitUiSoundGainCheck, "")
+
+        function loadSchema() {
+            const xhr = new XMLHttpRequest()
+            xhr.open("GET", Qt.resolvedUrl("../../docs/specs/schemas/ui-v1.json"), false)
+            xhr.send()
+            return JSON.parse(xhr.responseText)
+        }
+        // Whether `value` satisfies the schema keywords ui-v1 uses for a property: type, minimum, maximum,
+        // exclusiveMinimum, minLength, maxLength, pattern and enum (not a general validator).
+        function conforms(prop, value) {
+            if (prop.enum !== undefined)
+                return prop.enum.includes(value)
+            if (prop.const !== undefined)
+                return value === prop.const
+            if (prop.type === "number") {
+                return typeof value === "number" && isFinite(value)
+                    && (prop.minimum === undefined || value >= prop.minimum)
+                    && (prop.exclusiveMinimum === undefined || value > prop.exclusiveMinimum)
+                    && (prop.maximum === undefined || value <= prop.maximum)
+            }
+            if (prop.type === "string") {
+                return typeof value === "string"
+                    && (prop.minLength === undefined || value.length >= prop.minLength)
+                    && (prop.maxLength === undefined || value.length <= prop.maxLength)
+                    && (prop.pattern === undefined || new RegExp(prop.pattern).test(value))
+            }
+            return prop.type === "boolean" ? typeof value === "boolean" : true
+        }
+
+        // ui-v1's bounds (RUY-1803) are one rule: the schema states the numbers of UiJson.h (`uiJsonBounds`,
+        // tst_main.cpp), which ThemeSource's setters apply on both sides.
+        function test_the_schema_states_the_bounds_of_the_one_rule() {
+            const p = loadSchema().properties
+            compare(p.uiScale.maximum, uiJsonBounds.maxUiScale)
+            compare(p.theme.maxLength, uiJsonBounds.maxThemeLength)
+            compare(p.language.maxLength, uiJsonBounds.maxLanguageLength)
+            compare(p.language.pattern, uiJsonBounds.languagePattern)
+        }
+        // A value outside the bounds is refused by the schema, one inside at their edge is accepted.
+        function test_the_schema_refuses_values_outside_the_bounds() {
+            const p = loadSchema().properties
+            verify(conforms(p.uiScale, 4) && conforms(p.uiScale, 0.5))
+            verify(!conforms(p.uiScale, 4.5) && !conforms(p.uiScale, 0) && !conforms(p.uiScale, -1) && !conforms(p.uiScale, "2"))
+            verify(conforms(p.language, "en") && conforms(p.language, "zh-Hant-TW") && conforms(p.language, "a".repeat(35)))
+            for (const bad of ["", "en us", "tr_TR", "../tr", "tr.UTF-8", "türk", "a".repeat(36)])
+                verify(!conforms(p.language, bad), "language " + JSON.stringify(bad))
+            verify(conforms(p.theme, "dreamglass") && conforms(p.theme, "t".repeat(64)))
+            verify(!conforms(p.theme, "") && !conforms(p.theme, "t".repeat(65)))
+        }
+        // The shell's writer never writes outside them: every value of its document conforms to its property,
+        // at the largest UI size the shell offers and in another language.
+        function test_the_writer_stays_inside_the_bounds() {
+            Display.setUiScale(200)
+            DeviceSettings.language = "tr"
+            makeWriter(["ruya-a"])
+            tryVerify(() => ui("ruya-a") !== null && ui("ruya-a").uiScale === 2 && ui("ruya-a").language === "tr")
+            const p = loadSchema().properties
+            const doc = ui("ruya-a")
+            for (const key of Object.keys(p))
+                verify(conforms(p[key], doc[key]), key + " = " + JSON.stringify(doc[key]))
         }
 
         // The writer's fields are the schema's, all required, nothing else.
         function test_the_document_is_the_schema() {
             makeWriter(["ruya-a"])
             tryVerify(() => ui("ruya-a") !== null)
-            const xhr = new XMLHttpRequest()
-            xhr.open("GET", Qt.resolvedUrl("../../docs/specs/schemas/ui-v1.json"), false)
-            xhr.send()
-            const schema = JSON.parse(xhr.responseText)
+            const schema = loadSchema()
             const keys = Object.keys(ui("ruya-a")).sort()
             compare(keys, Object.keys(schema.properties).sort())
             compare(schema.required.slice().sort(), keys)
@@ -196,6 +251,32 @@ Item {
             const others = kitUiFs.calls().filter(c => !/ ruya-[ab](\/| |$)/.test(c))
             compare(others, [], "nothing for the other names")
             verify(!kitUiFs.exists("ruya-root") && !kitUiFs.exists("ruya-nobody") && !kitUiFs.exists("ruya-a/x"))
+        }
+
+        // The writer's own plain-name guard (RUY-1794): a name that is not plain stops there even when it has a
+        // uid (the fake gives "ruya-a/x" and ".ruya-a" one), so no folder step reaches anything but ruya-a.
+        function test_a_name_that_is_not_plain_stops_at_the_guard_even_with_a_uid() {
+            makeWriter(["ruya-a/x", ".ruya-a", "ruya-a"])
+            tryVerify(() => ui("ruya-a") !== null)
+            compare(kitUiFs.calls(), ["mkdir ruya-a", "mode ruya-a 750", "acl access ruya-a " + folderAcl,
+                                      "acl default ruya-a " + folderAcl, "write ruya-a/.ui.json.tmp",
+                                      "rename ruya-a/.ui.json.tmp ruya-a/ui.json"])
+            verify(!kitUiFs.exists("ruya-a/x") && !kitUiFs.exists(".ruya-a"))
+        }
+
+        // A write that fails is tried again by the next write, which any later change starts (RUY-1794): the
+        // last good ui.json stays meanwhile.
+        function test_a_failed_write_is_retried_at_the_next_change() {
+            const w = makeWriter(["ruya-a"])
+            tryVerify(() => ui("ruya-a") !== null && !w.pending)
+            kitUiFs.failStep("write ruya-a")
+            DeviceSettings.reducedMotion = true
+            tryVerify(() => kitUiFs.calls().filter(c => c.startsWith("write")).length === 2 && !w.pending)
+            compare(ui("ruya-a").reducedMotion, false, "the last good file stays")
+            verify(!kitUiFs.exists("ruya-a/.ui.json.tmp"))
+            kitUiFs.failStep("")
+            w.users = ["ruya-a", "ruya-b"]        // a change that leaves the document as it is: the next write
+            tryVerify(() => ui("ruya-b") !== null && ui("ruya-a").reducedMotion === true)
         }
 
         // A burst of changes is one write per user; a value set to what it already is writes nothing.

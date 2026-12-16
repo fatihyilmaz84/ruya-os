@@ -1,3 +1,4 @@
+#include "Audio.h"
 #include "DeviceSettings.h"
 #include "GameDataEntry.h"
 #include "GameDataFilter.h"
@@ -419,13 +420,15 @@ static QString checkUserAcl()
     return problem.trimmed();
 }
 
-// ui.json's uiSoundGain (RUY-1782): the "UI sounds" channel / 100, clamped to 0..1, 1 when unset, as
-// SoundPlayer's gain. Returns "" or what went wrong; tst_kit_ui_json.qml asserts it (`kitUiSoundGainCheck`).
-static QString checkKitUiSoundGain()
+// Audio.uiSoundGain (RUY-1794), which SoundPlayer applies and ui.json carries as uiSoundGain (RUY-1782): the
+// "UI sounds" channel / 100, clamped to 0..1, 1 when unset. The channel map is fed straight in (the mock's
+// setChannelVolume clamps to 0..100 itself). Returns "" or what went wrong; tst_audio.qml asserts it
+// (`audioUiSoundGainCheck`).
+static QString checkAudioUiSoundGain()
 {
     QString problem;
     const auto expect = [&](const QVariantMap &volumes, double want, const char *what) {
-        const double got = KitUiWriter::soundGain(volumes);
+        const double got = Audio::uiGainOf(volumes);
         if (!qFuzzyCompare(got + 1.0, want + 1.0))
             problem += QStringLiteral(" %1: %2").arg(QLatin1String(what)).arg(got);
     };
@@ -700,8 +703,15 @@ public slots:
         static const QString artPath = writeArtFixtures(artDir);
         static const QString userAcl = checkUserAcl();
         engine->rootContext()->setContextProperty(QStringLiteral("userAclCheck"), userAcl);
-        static const QString soundGain = checkKitUiSoundGain();
-        engine->rootContext()->setContextProperty(QStringLiteral("kitUiSoundGainCheck"), soundGain);
+        static const QString soundGain = checkAudioUiSoundGain();
+        engine->rootContext()->setContextProperty(QStringLiteral("audioUiSoundGainCheck"), soundGain);
+        // ui-v1's bounds, the numbers the schema states (RUY-1803; tst_kit_ui_json.qml compares them).
+        engine->rootContext()->setContextProperty(
+            QStringLiteral("uiJsonBounds"),
+            QVariantMap{{QStringLiteral("maxUiScale"), RuyaKit::UiJson::MaxUiScale},
+                        {QStringLiteral("maxThemeLength"), RuyaKit::UiJson::MaxThemeLength},
+                        {QStringLiteral("maxLanguageLength"), RuyaKit::UiJson::MaxLanguageLength},
+                        {QStringLiteral("languagePattern"), QString::fromLatin1(RuyaKit::UiJson::LanguagePattern)}});
         // ui.json's writer gets this file system in tst_kit_ui_json.qml: a fresh temporary folder per engine.
         engine->rootContext()->setContextProperty(QStringLiteral("kitUiFs"), new TestKitUiFs(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("artFixtures"), artPath);

@@ -12,14 +12,13 @@
 #include <QJsonObject>
 #include <QJsonValue>
 
-#include <algorithm>
-#include <cmath>
 #include <utility>
 
 #ifdef Q_OS_LINUX
 #include <QDir>
 
 #include <cerrno>
+#include <cstdio>   // ::rename
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -211,16 +210,6 @@ QString KitUiWriter::pad1Confirm(const QVariantList &players, const QVariantList
     return InputSource::acceptPositionOf(family, confirmButtons.value(pad, QStringLiteral("family")).toString());
 }
 
-double KitUiWriter::soundGain(const QVariantMap &channelVolumes)
-{
-    const QVariant ui = channelVolumes.value(QStringLiteral("ui"));
-    bool ok = false;
-    const double percent = ui.toDouble(&ok);
-    if (!ui.isValid() || !ok || std::isnan(percent))
-        return 1.0;   // unset: as SoundPlayer, full gain
-    return std::clamp(percent / 100.0, 0.0, 1.0);
-}
-
 QByteArray KitUiWriter::document() const
 {
     if (!m_theme || !m_input || !m_settings || !m_audio || !m_seats)
@@ -242,7 +231,7 @@ QByteArray KitUiWriter::document() const
              return QJsonValue(pad1Confirm(w.m_seats->players(), w.m_seats->devices(), w.m_seats->confirmButtons()));
          }},
         {"soundTheme", [](const KitUiWriter &w) { return QJsonValue(w.m_settings->soundTheme()); }},
-        {"uiSoundGain", [](const KitUiWriter &w) { return QJsonValue(soundGain(w.m_audio->channelVolumes())); }},
+        {"uiSoundGain", [](const KitUiWriter &w) { return QJsonValue(w.m_audio->uiSoundGain()); }},
     };
     QJsonObject ui;
     for (const auto &[key, value] : fields)

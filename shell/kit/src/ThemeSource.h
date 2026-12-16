@@ -23,9 +23,10 @@
 // A test drives the tokens through a test provider (shell/kit/tests/tst_ruyakit_hooks.cpp).
 //
 // The setters clamp what they are given (ADR-015 A3.2, RUY-1783), whoever the provider is: a value
-// outside its range falls back to the default below (an empty theme or language, a tier that is not one
-// of the three, a uiScale that is not a finite number above 0, a safeArea that is not a number), and a
-// safeArea outside 0 - MaxSafeArea is clamped into it. A theme key Themes.qml does not know is kept here
+// outside its range falls back to the default below (an empty or over-long theme, a language that is not 1-35
+// letters, digits and '-', a tier that is not one of the three, a uiScale that is not a finite number above 0
+// and at most 4, a safeArea that is not a number; the bounds are RuyaKit::UiJson's, the one rule the schema
+// states too, RUY-1803), and a safeArea outside 0 - MaxSafeArea is clamped into it. A theme key Themes.qml does not know is kept here
 // and shown as the default theme by Themes.byKey (the one list of keys).
 //
 // Experimental (ADR-022): RuyaKit's API level is 0.x until the runtime extension ships (Kit-3).

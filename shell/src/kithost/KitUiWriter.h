@@ -60,7 +60,7 @@ public:
 // from the values the shell's own kit adapters hold: ThemeSource (theme, tier with the thermal limit,
 // uiScale, reducedMotion, safeArea, language), InputSource (confirmButton, padFamily), Input (pad1Confirm:
 // the button that confirms on seat 1's pad, RUY-1788), DeviceSettings (soundTheme) and Audio (uiSoundGain,
-// the "UI sounds" channel as SoundPlayer applies it). An app's kit
+// Audio.uiSoundGain, the "UI sounds" channel as SoundPlayer applies it). An app's kit
 // (Kit-3b) reads it through `--filesystem=/run/ruya-ui:ro`. The fields are one table in document().
 //
 // Per user ("ruya-<id>", a plain name with a uid that is neither root nor the shell's): a folder of the
@@ -71,7 +71,10 @@ public:
 // then emptied and removed: no stale access. The directory holds these folders and nothing else (A15 g).
 //
 // A change of any value or of the user list is written once, `DebounceMs` later, off the change's own
-// call path; only the users whose file differs from the new document are written.
+// call path; only the users whose file differs from the new document are written. A failed file write
+// leaves that user's last good ui.json in place (the rename is the only step that replaces it), a failed
+// folder step leaves no folder; either is tried again by the next write, which any later change of a value,
+// of the user list, of the directory or of the file system starts: no timer retries it (a full disk would spin).
 class KitUiWriter : public QObject, public QQmlParserStatus
 {
     Q_OBJECT
@@ -106,8 +109,6 @@ public:
 
     // The ui.json of the current values (ui-v1): compact JSON, keys sorted.
     QByteArray document() const;
-    // uiSoundGain from Audio.channelVolumes: `ui` / 100 clamped to 0..1, 1 when unset (SoundPlayer's gain).
-    static double soundGain(const QVariantMap &channelVolumes);
     // pad1Confirm from Input: the button that confirms ("south" | "east") on seat 1's pad (the player of
     // slot 1 in `players`, its family from `devices`, its Confirm mode from `confirmButtons`, "family" when
     // it has none), by InputSource::acceptPositionOf; "" when seat 1 has no pad (a keyboard sign-in, or
