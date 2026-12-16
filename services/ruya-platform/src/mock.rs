@@ -2415,6 +2415,28 @@ mod tests {
         assert_eq!(identified(), (Ok(true), Ok(true)));
     }
 
+    /// RUY-1796: both the Entry record and the manager's serve `art` of signature s: "" for
+    /// every entry (the mock keeps no box art), what the conformance cases check the door passes.
+    #[test]
+    fn the_mock_serves_an_empty_art_token_in_both_records() {
+        use futures_lite::future::block_on;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = collection(&dir);
+        let entries = block_on(gd.list_entries(&Filter::default(), 0, 10)).expect("listed");
+        let manage = block_on(gd.manage_list(&ManageFilter::default(), 0, 10)).expect("listed");
+        assert!(!entries.is_empty());
+        assert_eq!(entries.len(), manage.len());
+        for e in &entries {
+            assert_eq!(
+                e.record.get("art").map(|v| <&str>::try_from(&**v)),
+                Some(Ok(""))
+            );
+        }
+        for r in &manage {
+            assert_eq!(r.get("art").map(|v| <&str>::try_from(&**v)), Some(Ok("")));
+        }
+    }
+
     /// RUY-1677: the mock's manager side over the collection: its entries as ManageEntry records,
     /// one candidate each (its primary SHA-1), FixMatch (busy while an import runs; a change
     /// announced), the drive and a delete announced, and the settings kept.

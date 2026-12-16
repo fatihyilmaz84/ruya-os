@@ -700,9 +700,10 @@ pub(crate) mod tests {
 mod linux_tests {
     use super::tests::{art, A};
     use super::*;
+    use crate::fdrule::{may_leave, FileKind, FileStat};
     use crate::index::tests::systems;
     use rustix::fs::{self as rfs, Mode};
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 
     /// The stored file is 0640 under the unit's umask 077 (the mode is set on the descriptor).
     #[test]
@@ -759,19 +760,48 @@ mod linux_tests {
                 }),
             ),
         ];
-        for (what, plant) in planters {
+        let opened = |plant: &dyn Fn(&Path)| {
             let dir = tempfile::tempdir().unwrap();
-            plant(&dir.path().join(art(A, "t")));
+            let file = dir.path().join(art(A, "t"));
+            plant(&file);
             let store = ArtStore::new(dir.path(), dir.path());
             store.load();
             let tokens = store.tokens().unwrap();
-            assert_eq!(tokens.of(A), "t", "{what}: listed");
+            assert_eq!(tokens.of(A), "t", "listed");
             let path = art_path(&collection, &tokens, A).unwrap();
-            assert_eq!(
-                open(store.view(), A, &path).map(drop),
-                Err(Status::Failed),
-                "{what}"
-            );
+            let meta = std::fs::symlink_metadata(&file).unwrap();
+            (open(store.view(), A, &path).map(drop), meta)
+        };
+        // The positive control (the review of round 1): a good 0640 file opens through the same
+        // view, so the refusals below are the rule's and not every open failing. It opens when the
+        // kernel reports unique mount ids and the fd rule lets the test's uid own it (a CI runner
+        // is uid 1001, an app uid: there it is refused, as the rule says; open.rs's cases hold
+        // each reason exactly). Without unique mount ids every open is refused and the refusals
+        // below prove nothing, so the case ends, as open.rs's `checked` does.
+        let (good, meta) = opened(&|p: &Path| {
+            std::fs::write(p, b"x").unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o640)).unwrap();
+        });
+        let rule = may_leave(&FileStat {
+            kind: FileKind::Regular,
+            mode: meta.mode() & 0o7777,
+            uid: meta.uid(),
+        });
+        let mounts = ruya_fs::unique_mount_ids();
+        let want = if mounts && rule.is_ok() {
+            Ok(())
+        } else {
+            Err(Status::Failed)
+        };
+        assert_eq!(
+            good, want,
+            "a good 0640 file (rule {rule:?}, unique mount ids {mounts})"
+        );
+        if !mounts {
+            return;
+        }
+        for (what, plant) in planters {
+            assert_eq!(opened(&*plant).0, Err(Status::Failed), "{what}");
         }
     }
 }
