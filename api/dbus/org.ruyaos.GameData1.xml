@@ -10,7 +10,8 @@
   the ROM door of Platform1 (RUY-1306) and its manager door (ADR-048 A12, A12.2), calls only
   ListEntries and OpenEntry, the manager's reads ManageList, ManageSystems, Candidates,
   GetSettings, SetSetting and ListLocations, the manager's FixMatch and the jobs' ListJobs, CancelJob and
-  ImportAvailable (ADR-047, its per-method allow-list in security-baseline.json "method_callers"), and
+  ImportAvailable, and the box art's OpenArt and DeleteArtwork (RUY-1796; the doors that forward them
+  are RUY-1798's) (ADR-047, its per-method allow-list in security-baseline.json "method_callers"), and
   receives exactly EntriesChanged, JobChanged and ImportAvailableChanged, which the manager door passes on
   to the admitted manager apps (RUY-1677); ruya-library calls only ListEntries (Library1's ROM
   items, ADR-048 point 7, RUY-144) and receives only EntriesChanged. A method marked
@@ -35,7 +36,7 @@
   crash (no half entry, no folder the index does not name). The manager's
   settings are a second small file beside it, settings.json (a damaged one is moved aside to
   settings.json.corrupt and the defaults are served, the job-table rule of ruya-jobs). No method
-  takes or returns a path.
+  takes or returns a path; the box art is a folder of its own (BOX ART below).
 
   IDENTIFICATION (ADR-048 A14, RUY-1418). An entry is identified offline against its system's
   identification table, the libretro-database dat of the system's `dat` set in systems.toml, which
@@ -58,6 +59,23 @@
   to the helper at all (nothing is fetched; a table kept before still matches). The matches are
   written to the index through its one writer (waiting for an import or another change to end) and
   their ids go out in EntriesChanged's `changed`.
+
+  BOX ART (ADR-048 A14, RUY-1796). An entry's box art is one WebP file in the art folder
+  /var/lib/ruyaos/romart (2750 ruya-gamedata:ruya-shell, made by tmpfiles.d/ruyaos.conf; outside the
+  collection and the service's state), named <entry-id>-<token>.webp (ruya_ids::art_file_name): the
+  token is 1 to 16 characters of [0-9a-z], a version of that entry's art, so a new file for the
+  entry has a new name and a reader's cache of the old one is never served for it. Each file is
+  written under a hidden temporary name, set to 0640 on its descriptor (the setgid folder gives it
+  the group ruya-shell: the shell reads it, nobody else), flushed and renamed into place. The
+  service reads the tokens from the folder's names once when it loads the index and again after
+  each change of the art it makes, never per record; when one entry has several files (a write
+  cut short before its old file was removed) the newest is its art. A name that is not of that form
+  is never served. Art is rebuildable: the service's start removes every temporary file and every
+  older file of an entry, and, only when the index read cleanly, every file that is not the art of
+  an entry of the index. Delete removes the art of the entries it removes; a FixMatch of `match` or
+  `system` removes the entry's art (it showed another game), a `title` fix keeps it. Art already
+  stored is served while the Settings record's `artwork` is off, until DeleteArtwork. Nothing is
+  fetched yet (the fetch is RUY-1797).
 
   An entry whose files name no system, or several (ADR-048 A11 point 6: an extension systems.toml
   lists for no system or for more than one, a cue set), is imported as one that NEEDS A SYSTEM: it
@@ -93,8 +111,9 @@
                         plain text, a key in `args` that is not `scan` or `systems` (`location`
                         included), a value of another type, `systems` without `scan` or not 1 to
                         N+1 distinct systems.toml ids or "", a `scan` of another volume; Scan: a
-                        volume id as Import's
-    "not-found"         OpenEntry, Candidates, FixMatch: no entry has that id; FixMatch: the match
+                        volume id as Import's; OpenArt: an entry id that is not 32 lowercase hex
+                        digits
+    "not-found"         OpenEntry, OpenArt, Candidates, FixMatch: no entry has that id; FixMatch: the match
                         is no row of the entry's system's identification table (none is kept, or the
                         entry needs a system); Import: the volume cannot be imported from, one answer
                         for every reason (Devices1 lists no removable, mounted volume of that id whose
@@ -109,9 +128,14 @@
     "busy"              Delete, FixMatch: an import job or another change of the collection runs;
                         nothing was changed (ask again when it ended); Import: an import job runs (one
                         at a time); Scan: an import job runs
+    "no-art"            OpenArt: the entry has no box art (none stored yet, or removed by
+                        DeleteArtwork); never for an id no entry has ("not-found")
     "failed"            internal error: the index could not be read (a corrupt index is never
                         overwritten); OpenEntry: a member could not be opened, or is not one the
                         service hands out (the fd rule, below), so no fd of the entry leaves;
+                        OpenArt: the art file could not be opened or is not one the service hands
+                        out (the same fd rule: a link, a FIFO, a group- or other-writable file);
+                        DeleteArtwork: the art folder could not be read or a file not removed;
                         SetSetting: the settings file could not be written (the setting is
                         unchanged); ListLocations: the free space could not be read; Delete,
                         FixMatch: the index or a folder could not be written (nothing changed, or
@@ -139,7 +163,9 @@
            ids     as  only these entry ids, at most 500
          `offset` skips that many matching entries; at most `limit` are returned (capped at 500).
          A page past the end is "ok" and empty. Each entry is an Entry record, exactly the record
-         Platform1's ListRoms returns (ADR-048 A1, A10 point 9: the door forwards it unchanged).
+         Platform1's ListRoms returns, `art` included (ADR-048 A1, A10 point 9: the door forwards it
+         unchanged; RUY-1450's decision 2: the token reveals nothing beyond the entries an app
+         holds).
 
          Entry record (a{sv}), keys:
            id         s         the entry id (32 lowercase hex); the Library1 item is "rom:<id>"
@@ -167,6 +193,9 @@
            identified b         it matched a row of its system's identification table
                                 (IDENTIFICATION above); false: the title is the file's stem and
                                 region is absent
+           art        s         the version token of the entry's box art (BOX ART above: 1 to 16
+                                characters of [0-9a-z]; OpenArt opens it); "" when it has none. A
+                                new token means new art
          Statuses: "ok", "invalid-argument", "failed". -->
     <method name="ListEntries">
       <arg name="filter" type="a{sv}" direction="in"/>
@@ -233,6 +262,34 @@
       <arg name="members" type="a(sh)" direction="out"/>
     </method>
 
+    <!-- A read-only fd of the entry's box art (BOX ART above), the file the record's `art` token
+         names, for the shell and, through RUY-1798's doors, an app. Opened through the service's
+         read-only view of the art folder (/run/ruya-gamedata/art, a BindReadOnlyPaths of
+         /var/lib/ruyaos/romart in its namespace) by OpenEntry's one opener: the same confined walk
+         (O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, on the view's mount), then the
+         same fd rule on fstat of the fd (a regular file, not group- or other-writable, owned by no
+         uid an app can run as), so a reopen of it for writing is EROFS. Every entry of the index
+         is asked about, those that need a system included. The service keeps no fd after its
+         reply. D-Bus has no empty `h`: on any status but "ok" `art` is the read end of an empty
+         pipe already closed for writing (it reads end-of-file at once, names no file); the
+         caller closes it unread. Statuses: "ok", "invalid-argument", "not-found", "no-art",
+         "failed". -->
+    <method name="OpenArt">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="art" type="h" direction="out"/>
+    </method>
+
+    <!-- Removes every box art file the service holds (the Settings card's "Delete artwork", ADR-048
+         B10), and nothing else: the index, every entry's `match` and the identification tables
+         stay. The entries that had art go out in EntriesChanged's `changed` (their `art` is now "").
+         With `artwork` on, art is fetched again (RUY-1797). It waits for no import (the art is
+         not the collection). Statuses: "ok", "failed" (the art folder could not be read or a file
+         not removed; what was removed stays removed). -->
+    <method name="DeleteArtwork">
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
     <!-- The ROM Manager's calls (ADR-048 A12, A12.1, A12.2; RUY-1366). ruya-platform's manager door
          (Platform1.RomsManage) forwards them, each record rebuilt from its key table
          (ruya_platform::roms_manage, which equals these blocks), so a key of no block, or of
@@ -265,6 +322,8 @@
            available   b          every member can be opened now (always true in v1)
            identified  b          it matched a row of its system's identification table, as the
                                   Entry record's `identified`
+           art         s          the version token of its box art, as the Entry record's `art`;
+                                  "" when it has none
            location    s          where it is: "internal" or a location id ("internal" in v1)
            match       s          that row's id, its sha1 (40 lowercase hex); "" when unidentified
            added       t          when it was imported, seconds since the epoch (the mover's)
@@ -321,7 +380,8 @@
                    group, IDENTIFICATION above) and region the row's, unless the title is
                    the player's (a title fix before; the player's title wins over every later
                    match). A title fix makes the title the player's. A system fix drops the entry's
-                   match (it named a row of the other system's table)
+                   match (it named a row of the other system's table). A match or a system that
+                   changes the entry removes its box art (BOX ART above); a title fix keeps it
          A fix that changes nothing (the player's title again, the same system, the match the entry
          has) is "ok" and writes nothing. A changed entry's id goes out in
          EntriesChanged's `changed`. Who may (an admin) is the caller's gate (ADR-048 A12.2 point 1).
@@ -381,7 +441,8 @@
          and every member are removed, never through a link; a crash at any step leaves either the
          whole entry or none of it, and the service's next start removes what the index no longer
          names. An app holding an fd of a member keeps reading it (the file goes with its last fd).
-         The removed ids go out in EntriesChanged's `removed`. It waits for no import: while a job
+         The removed entries' box art is removed after their folders (a crash in between: the
+         start removes art the index does not name). The removed ids go out in EntriesChanged's `removed`. It waits for no import: while a job
          or another change runs it is "busy". Statuses: "ok", "invalid-argument", "busy",
          "failed". -->
     <method name="Delete">
@@ -601,8 +662,9 @@
 
     <!-- The collection changed: `added` are the entry ids an import job added (each set ONCE,
          sent once per job after its index is written, entries that need a system included),
-         `removed` those a Delete removed, `changed` the one a FixMatch changed or those the
-         identification matched (IDENTIFICATION above). At most 500 ids
+         `removed` those a Delete removed, `changed` the one a FixMatch changed, those the
+         identification matched (IDENTIFICATION above) or those whose art DeleteArtwork removed
+         (their record's `art` changed). At most 500 ids
          across the three arrays (ADR-048 A12.2 point 5): a change of more is sent with all three
          empty, which means "list again"; otherwise never all three empty. A hint: a follower reads the records with
          ListEntries (ruya-library re-reads the collection on it; ADR-048 A12 point 10). The bus

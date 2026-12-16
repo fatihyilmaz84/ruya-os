@@ -4,9 +4,11 @@
 //! /var/lib/ruyaos/gamedata: the index and the manager's settings.json), the read-only view
 //! `RUYA_GAMEDATA_VIEW` (else /run/ruya-gamedata/ro), the collection `RUYA_GAMEDATA_COLLECTION` (else
 //! /var/lib/ruyaos/roms, whose free space ListLocations reads and which Delete and FixMatch write) and the import's staging
-//! folder `RUYA_GAMEDATA_STAGE` (else /var/lib/ruyaos/romstage). Without a valid systems file it
-//! does not start. It runs no program. At start it sweeps what an import left (`mover::sweep`,
-//! `mover::sweep_staging`). Its identification thread (`ident::Identifier`) asks the ROM fetch
+//! folder `RUYA_GAMEDATA_STAGE` (else /var/lib/ruyaos/romstage), the box art folder
+//! `RUYA_GAMEDATA_ART` (else /var/lib/ruyaos/romart) and its read-only view `RUYA_GAMEDATA_ART_VIEW`
+//! (else /run/ruya-gamedata/art). Without a valid systems file it does not start. It runs no
+//! program. At start it sweeps what an import left (`mover::sweep`, `mover::sweep_staging`) and the
+//! art folder (`art::sweep`). Its identification thread (`ident::Identifier`) asks the ROM fetch
 //! helper's socket `RUYA_GAMEDATA_ROMFETCH` (else /run/ruya-romfetch.sock) for the tables it needs,
 //! starting with every system that has an unidentified entry. An import (RUY-1384) reads a drive
 //! mounted in `RUYA_GAMEDATA_MEDIA` (else /run/media/ruya-shell) through the import helper's socket
@@ -18,6 +20,7 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+use ruya_gamedata::art;
 use ruya_gamedata::collection::Collection;
 use ruya_gamedata::dbus::{Folders, GameDataIface, ImportPlaces, BUS_NAME, OBJECT_PATH};
 use ruya_gamedata::fetch::HelperDat;
@@ -62,9 +65,11 @@ fn close_to_peers() -> Result<(), Box<dyn Error>> {
 }
 
 /// What an import left when the service stopped: the sets `pending.json` names (`mover::sweep`;
-/// `index` only when it read cleanly) and the job folders in staging (`mover::sweep_staging`). A
-/// folder that is not there (a development machine) is skipped without a word.
-fn sweep(state: &Path, collection: &Path, stage: &Path, index: Option<&Index>) {
+/// `index` only when it read cleanly) and the job folders in staging (`mover::sweep_staging`); and
+/// the art folder's stale files (`art::sweep`: the art of an entry the index does not name only
+/// with `index`). A folder that is not there (a development machine) is skipped without a word.
+fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) {
+    let (state, collection) = (&folders.state, &folders.collection);
     match (CollectionDir::open(collection), StateDir::open(state)) {
         (Ok(mut fs), Ok(mut store)) => {
             let swept = mover::sweep(&mut fs, &mut store, index);
@@ -94,6 +99,13 @@ fn sweep(state: &Path, collection: &Path, stage: &Path, index: Option<&Index>) {
             eprintln!("ruya-gamedata: the staging folder is not swept: {e}");
         }
         Err(_) => {}
+    }
+    let swept = art::sweep(&folders.art, index);
+    if swept != art::Swept::default() {
+        eprintln!(
+            "ruya-gamedata: art swept: {} stale files, {} files of no entry",
+            swept.stale, swept.unlisted
+        );
     }
 }
 
@@ -172,18 +184,19 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     };
     let collection = path_from("RUYA_GAMEDATA_COLLECTION", layout::COLLECTION_DIR);
+    let folders = Folders {
+        collection: collection.clone(),
+        state: state.clone(),
+        art: path_from("RUYA_GAMEDATA_ART", art::ART_DIR),
+        art_view: path_from("RUYA_GAMEDATA_ART_VIEW", art::ART_VIEW_DIR),
+    };
     sweep(
-        &state,
-        &collection,
+        &folders,
         &path_from("RUYA_GAMEDATA_STAGE", mover::STAGE_DIR),
         index.as_ref().ok().filter(|_| clean),
     );
     let opener = ViewOpener::new(&path_from("RUYA_GAMEDATA_VIEW", open::VIEW_DIR));
     let settings = SettingsStore::load(SettingsFile::in_state(&state));
-    let folders = Folders {
-        collection: collection.clone(),
-        state: state.clone(),
-    };
     let free_bytes = Box::new(move || mover::free_bytes(&collection));
     let places = ImportPlaces {
         media: path_from("RUYA_GAMEDATA_MEDIA", volume::MEDIA_DIR),

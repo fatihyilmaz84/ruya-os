@@ -47,7 +47,11 @@ fn served() -> (Vec<ruya_library::dbus::Dict>, SystemNames) {
             .iter()
             .map(|s| (s.id.as_str(), s.name.as_str())),
     );
-    (page.into_iter().map(entry_record).collect(), names)
+    // No box art: the library reads no `art` yet (Library1's cover is RUY-1450's part D).
+    (
+        page.into_iter().map(|e| entry_record(e, "")).collect(),
+        names,
+    )
 }
 
 #[test]

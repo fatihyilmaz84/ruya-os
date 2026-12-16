@@ -778,6 +778,8 @@ impl MockEntry {
             ("discs", Some(Value::from(self.discs))),
             ("available", Some(Value::from(true))),
             ("identified", Some(Value::from(self.matched.is_some()))),
+            // The mock keeps no box art (RUY-1796): every entry's token is "".
+            ("art", Some(Value::from(""))),
         ];
         entries
             .into_iter()

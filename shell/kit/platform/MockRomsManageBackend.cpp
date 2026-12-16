@@ -86,6 +86,7 @@ QVariantMap romEntry(const QString &id, const QString &title, const QString &sys
                   {QStringLiteral("available"), true},
                   {QStringLiteral("location"), Internal},
                   {QStringLiteral("identified"), !match.isEmpty()},
+                  {QStringLiteral("art"), QString()},
                   {QStringLiteral("match"), match},
                   {QStringLiteral("added"), qulonglong(1764547200)},
                   {QStringLiteral("missing"), QStringList()}};

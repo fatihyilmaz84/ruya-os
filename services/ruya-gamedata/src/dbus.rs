@@ -1,7 +1,8 @@
 //! org.ruyaos.GameData1 on D-Bus. Thin adapter: the rules live in `collection.rs`, `index.rs`,
-//! `layout.rs`, `fdrule.rs`, `mover.rs`, `manage.rs`, `settings.rs`, `jobs.rs`, `import.rs` and
-//! `volume.rs` and `scan.rs`; this file converts the filters, the records and the id lists, runs
-//! Delete, FixMatch and an import's or a scan's start off the bus's executor, starts an import
+//! `layout.rs`, `fdrule.rs`, `mover.rs`, `manage.rs`, `settings.rs`, `jobs.rs`, `import.rs`,
+//! `volume.rs`, `scan.rs` and `art.rs`; this file converts the filters, the records and the id
+//! lists, runs Delete, FixMatch, DeleteArtwork and an import's or a scan's start off the bus's
+//! executor, starts an import
 //! job's or a scan's thread, and sends `EntriesChanged` (the identification's and an import's too,
 //! from their threads: `announce`), `JobChanged` (`announce_job`, paced by `jobs::announcer`),
 //! `ImportAvailableChanged` (`announce_import_available`, from the follow of Devices1) and
@@ -18,6 +19,7 @@ use zbus::interface;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedValue, Value};
 
+use crate::art::ArtStore;
 use crate::collection::{self, Candidate, Collection, Location, Shared, SystemCount};
 use crate::ident::{self, Tables};
 use crate::import::{self, HelperRun, ImportArgs, ImportIo};
@@ -47,11 +49,15 @@ pub const MAX_SIGNAL_IDS: usize = MAX_PAGE;
 
 /// The folders Delete and FixMatch write: the collection (`/var/lib/ruyaos/roms`) and the
 /// service's state with the index and `pending.json` (`/var/lib/ruyaos/gamedata`); each call opens
-/// them (`CollectionDir`, `StateDir`: no link followed).
+/// them (`CollectionDir`, `StateDir`: no link followed). And the box art (`art.rs`): its folder
+/// (`/var/lib/ruyaos/romart`, which Delete, FixMatch and DeleteArtwork write) and its read-only
+/// view (`/run/ruya-gamedata/art`, which OpenArt opens through).
 #[derive(Debug, Clone)]
 pub struct Folders {
     pub collection: PathBuf,
     pub state: PathBuf,
+    pub art: PathBuf,
+    pub art_view: PathBuf,
 }
 
 impl Folders {
@@ -128,6 +134,9 @@ pub struct GameDataIface {
     collection: Arc<Shared>,
     /// The manager's settings (GetSettings, SetSetting), shared with the identification thread.
     settings: Arc<SettingsStore>,
+    /// The box art: the records' `art`, OpenArt, DeleteArtwork, and Delete's and FixMatch's
+    /// removals.
+    art: Arc<ArtStore>,
     /// The identification tables in the state folder (Candidates, FixMatch's match), shared with
     /// the identification thread.
     tables: Arc<Tables>,
@@ -160,9 +169,13 @@ impl GameDataIface {
             ruya_jobs::table::TableFile::new(folders.state.join(JOBS_FILE), JOBS_FORMAT),
             now_secs(),
         );
+        // The art's tokens are read with the index: once here, then after each change of the art.
+        let art = ArtStore::new(&folders.art, &folders.art_view);
+        art.load();
         GameDataIface {
             collection: Arc::new(Shared::new(collection)),
             settings: Arc::new(settings),
+            art: Arc::new(art),
             tables: Arc::new(Tables::in_state(&folders.state)),
             free_bytes,
             folders,
@@ -326,6 +339,11 @@ impl GameDataIface {
         Arc::clone(&self.tables)
     }
 
+    /// The box art store.
+    pub fn art(&self) -> Arc<ArtStore> {
+        Arc::clone(&self.art)
+    }
+
     fn read(&self) -> Result<RwLockReadGuard<'_, Collection>, Status> {
         self.collection.read()
     }
@@ -349,7 +367,13 @@ impl GameDataIface {
     /// Delete: the status and the ids removed (`manage::delete` on the opened folders). Blocking
     /// (the bus method runs it off the executor).
     pub fn delete_reply(&self, ids: &[String]) -> (String, Vec<String>) {
-        delete_in(&self.collection, &self.folders, ids)
+        delete_in(&self.collection, &self.art, &self.folders, ids)
+    }
+
+    /// DeleteArtwork: the status and the entries whose art it removed (for EntriesChanged's
+    /// `changed`). Blocking, as `delete_reply`.
+    pub fn delete_artwork_reply(&self) -> (String, Vec<String>) {
+        delete_artwork_in(&self.collection, &self.art)
     }
 
     /// FixMatch: the status and the id whose record changed (none when nothing changed or the
@@ -359,7 +383,14 @@ impl GameDataIface {
         id: &str,
         fix: &HashMap<String, OwnedValue>,
     ) -> (String, Vec<String>) {
-        fix_in(&self.collection, &self.tables, &self.folders, id, fix)
+        fix_in(
+            &self.collection,
+            &self.tables,
+            &self.art,
+            &self.folders,
+            id,
+            fix,
+        )
     }
 
     fn systems_reply(&self) -> (String, Vec<(String, String, String)>) {
@@ -388,7 +419,8 @@ impl GameDataIface {
         }
     }
 
-    fn entries_reply(
+    /// ListEntries: one page of Entry records.
+    pub fn entries_reply(
         &self,
         filter: &HashMap<String, OwnedValue>,
         offset: u32,
@@ -397,7 +429,11 @@ impl GameDataIface {
         let page = filter_of(filter).and_then(|f| {
             let c = self.read()?;
             let page = c.entries(&f, offset, limit)?;
-            Ok(page.into_iter().map(entry_record).collect())
+            let art = self.art.tokens()?;
+            Ok(page
+                .into_iter()
+                .map(|e| entry_record(e, art.of(&e.id)))
+                .collect())
         });
         match page {
             Ok(records) => (Status::Ok.as_str().to_owned(), records),
@@ -415,7 +451,11 @@ impl GameDataIface {
         reply(manage_filter_of(filter).and_then(|f| {
             let c = self.read()?;
             let page = c.manage_entries(&f, offset, limit)?;
-            Ok(page.into_iter().map(manage_record).collect())
+            let art = self.art.tokens()?;
+            Ok(page
+                .into_iter()
+                .map(|e| manage_record(e, art.of(&e.id)))
+                .collect())
         }))
     }
 
@@ -463,20 +503,44 @@ impl GameDataIface {
     }
 }
 
-fn delete_in(shared: &Shared, folders: &Folders, ids: &[String]) -> (String, Vec<String>) {
-    reply(folders.change("Delete", |fs, store| manage::delete(shared, fs, store, ids)))
+fn delete_in(
+    shared: &Shared,
+    art: &ArtStore,
+    folders: &Folders,
+    ids: &[String],
+) -> (String, Vec<String>) {
+    reply(folders.change("Delete", |fs, store| {
+        manage::delete(shared, fs, store, art, ids)
+    }))
+}
+
+/// DeleteArtwork (`ArtStore::delete_all`): the entries of the index whose art was removed (an
+/// orphan's art, kept by a start whose index did not read cleanly, is no entry to announce; none
+/// when the index cannot be read), and "failed" when the folder did not read or a file stayed.
+fn delete_artwork_in(shared: &Shared, art: &ArtStore) -> (String, Vec<String>) {
+    let (mut removed, done) = art.delete_all();
+    match shared.read().and_then(|c| {
+        let index = c.index()?;
+        removed.retain(|id| index.get(id).is_some());
+        Ok(())
+    }) {
+        Ok(()) => {}
+        Err(_) => removed.clear(),
+    }
+    (reply(done).0, removed)
 }
 
 fn fix_in(
     shared: &Shared,
     tables: &Tables,
+    art: &ArtStore,
     folders: &Folders,
     id: &str,
     fix: &HashMap<String, OwnedValue>,
 ) -> (String, Vec<String>) {
     let changed = fix_of(fix).and_then(|fix| {
         folders.change("FixMatch", |fs, store| {
-            manage::fix_match(shared, tables, fs, store, id, &fix)
+            manage::fix_match(shared, tables, art, fs, store, id, &fix)
         })
     });
     reply(changed.map(|changed| {
@@ -727,8 +791,9 @@ fn dict<'a>(entries: impl IntoIterator<Item = (&'a str, Value<'static>)>) -> Dic
         .collect()
 }
 
-/// The `Entry` record `ListEntries` serves (public for the contract test).
-pub fn entry_record(e: &Entry) -> Dict {
+/// The `Entry` record `ListEntries` serves, `art` the token of its box art ("" for none,
+/// `art::Tokens::of`; public for the contract test).
+pub fn entry_record(e: &Entry, art: &str) -> Dict {
     let hashes = |sha1: &str| HashMap::from([("sha1".to_owned(), sha1.to_owned())]);
     let members: Vec<(String, u64, HashMap<String, String>)> = e
         .members
@@ -750,6 +815,8 @@ pub fn entry_record(e: &Entry) -> Dict {
         // Whether the entry matched a row of its system's table (RUY-1767): when not, its title is
         // the file's stem and `region` is absent.
         ("identified", Value::from(e.identified())),
+        // The version token of its box art (RUY-1796); "" when it has none.
+        ("art", Value::from(art.to_owned())),
     ];
     if let Some(region) = &e.region {
         entries.push(("region", Value::from(region.clone())));
@@ -760,8 +827,8 @@ pub fn entry_record(e: &Entry) -> Dict {
 /// The `ManageEntry` record `ManageList` serves: the Entry record and the manager's keys (public
 /// for the contract test). `match` is the matched row's sha1 ("" when unidentified); `missing` is
 /// empty until in-place locations exist.
-pub fn manage_record(e: &Entry) -> Dict {
-    let mut record = entry_record(e);
+pub fn manage_record(e: &Entry, art: &str) -> Dict {
+    let mut record = entry_record(e, art);
     record.extend(dict([
         ("location", Value::from(e.location())),
         ("match", Value::from(e.match_id().to_owned())),
@@ -898,8 +965,8 @@ fn strings(value: &Value) -> Result<Vec<String>, Status> {
 }
 
 /// The interface. zvariant has no fd type off Unix, so the host build (development on the session
-/// bus, the Windows tests) serves every method but OpenEntry; the contract test lists OpenEntry as
-/// not built there. One macro holds the shared methods, so both builds serve the same
+/// bus, the Windows tests) serves every method but OpenEntry and OpenArt; the contract test lists
+/// them as not built there. One macro holds the shared methods, so both builds serve the same
 /// code (a `#[cfg]` on one method of an `#[interface]` would still introspect it, as `()`).
 macro_rules! gamedata_interface {
     ($($linux_only:tt)*) => {
@@ -964,9 +1031,11 @@ macro_rules! gamedata_interface {
                 id: String,
                 fix: HashMap<String, OwnedValue>,
             ) -> String {
-                let (shared, tables, folders) = (self.shared(), self.tables(), self.folders.clone());
+                let (shared, tables, art, folders) =
+                    (self.shared(), self.tables(), self.art(), self.folders.clone());
                 let (status, changed) =
-                    blocking::unblock(move || fix_in(&shared, &tables, &folders, &id, &fix)).await;
+                    blocking::unblock(move || fix_in(&shared, &tables, &art, &folders, &id, &fix))
+                        .await;
                 Self::announce(&emitter, &[], &[], &changed).await;
                 status
             }
@@ -977,10 +1046,24 @@ macro_rules! gamedata_interface {
                 #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
                 ids: Vec<String>,
             ) -> (String, Vec<String>) {
-                let (shared, folders) = (self.shared(), self.folders.clone());
-                let reply = blocking::unblock(move || delete_in(&shared, &folders, &ids)).await;
+                let (shared, art, folders) = (self.shared(), self.art(), self.folders.clone());
+                let reply =
+                    blocking::unblock(move || delete_in(&shared, &art, &folders, &ids)).await;
                 Self::announce(&emitter, &[], &reply.1, &[]).await;
                 reply
+            }
+
+            /// Removes every art file off the executor, then announces the entries whose art
+            /// went as `changed`.
+            async fn delete_artwork(
+                &self,
+                #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+            ) -> String {
+                let (shared, art) = (self.shared(), self.art());
+                let (status, changed) =
+                    blocking::unblock(move || delete_artwork_in(&shared, &art)).await;
+                Self::announce(&emitter, &[], &[], &changed).await;
+                status
             }
 
             /// Starts a scan (`start_scan`, off the executor) after `scan_check` and one
@@ -1114,6 +1197,32 @@ gamedata_interface! {
             Err(status) => (status.as_str().to_owned(), Vec::new()),
         }
     }
+
+    /// The lookup under the read locks, the open after them (no I/O under a lock). The fd is
+    /// dropped (closed) once the reply is sent. D-Bus has no empty `h`: any other status answers
+    /// the read end of an empty pipe closed for writing (`no_fd`).
+    fn open_art(&self, id: String) -> zbus::fdo::Result<(String, zbus::zvariant::OwnedFd)> {
+        let path = self
+            .read()
+            .and_then(|c| crate::art::art_path(&c, &*self.art.tokens()?, &id));
+        let reply = match path.and_then(|p| crate::art::open(self.art.view(), &id, &p)) {
+            Ok(fd) => (Status::Ok, fd),
+            Err(status) => (status, no_fd()?),
+        };
+        Ok((reply.0.as_str().to_owned(), zbus::zvariant::OwnedFd::from(reply.1)))
+    }
+}
+
+/// The `h` of an OpenArt that hands out nothing: the read end of a new pipe whose write end is
+/// closed, so it reads end-of-file at once and names no file. A pipe that cannot be made is a
+/// D-Bus error (no reply could carry the status).
+#[cfg(target_os = "linux")]
+fn no_fd() -> zbus::fdo::Result<std::os::fd::OwnedFd> {
+    let (reader, _writer) = std::io::pipe().map_err(|e| {
+        eprintln!("ruya-gamedata: OpenArt: no pipe for the empty answer: {e}");
+        zbus::fdo::Error::Failed("no fd for the answer".into())
+    })?;
+    Ok(std::os::fd::OwnedFd::from(reader))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -1283,6 +1392,8 @@ mod tests {
             Folders {
                 collection: state.path().join("roms"),
                 state: state.path().to_owned(),
+                art: state.path().join("romart"),
+                art_view: state.path().join("romart"),
             },
         );
         let now = Instant::now();

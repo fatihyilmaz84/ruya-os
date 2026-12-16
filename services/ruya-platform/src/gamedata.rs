@@ -21,17 +21,20 @@ pub enum GameDataStatus {
     NotAllowed,
     /// FixMatch: an import or another change of the collection runs (RUY-1399).
     Busy,
+    /// OpenArt: the entry has no box art (RUY-1796; the doors that ask are RUY-1798's).
+    NoArt,
     Failed,
 }
 
 impl GameDataStatus {
     /// Every status, in the order of GameData1's header.
-    pub const ALL: [GameDataStatus; 6] = [
+    pub const ALL: [GameDataStatus; 7] = [
         GameDataStatus::Ok,
         GameDataStatus::InvalidArgument,
         GameDataStatus::NotFound,
         GameDataStatus::NotAllowed,
         GameDataStatus::Busy,
+        GameDataStatus::NoArt,
         GameDataStatus::Failed,
     ];
 
@@ -42,6 +45,7 @@ impl GameDataStatus {
             GameDataStatus::NotFound => "not-found",
             GameDataStatus::NotAllowed => "not-allowed",
             GameDataStatus::Busy => "busy",
+            GameDataStatus::NoArt => "no-art",
             GameDataStatus::Failed => "failed",
         }
     }
@@ -271,6 +275,10 @@ pub(crate) mod fake {
             record
                 .entry("identified".into())
                 .or_insert(FakeValue::Bool(true));
+            // No box art unless a test plants a token in `extra` (RUY-1796).
+            record
+                .entry("art".into())
+                .or_insert(FakeValue::Text(String::new()));
             record
         }
     }

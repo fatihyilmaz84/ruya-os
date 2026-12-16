@@ -32,7 +32,7 @@ Before admission a call costs the service its one message and that message's dec
 
 Reads, for every admitted manager:
 
-- `org.ruyaos.Platform1.RomsManage.ListEntries`: a page of the collection (ManageEntry records), ordered by system, then title, filtered by system, ids, location or state.
+- `org.ruyaos.Platform1.RomsManage.ListEntries`: a page of the collection (ManageEntry records), ordered by system, then title, filtered by system, ids, location or state. Each record carries `art`, the version token of the entry's box art (`""` for none; experimental; the art's fd, `OpenArt`, is planned).
 - `org.ruyaos.Platform1.RomsManage.ListSystems`: every system of the image with its entry count and bytes, as `a(ssut)` (id, name, entries, bytes). A catalogue record of the system's own facts is planned (RUY-1635); the struct stays as it is.
 - `org.ruyaos.Platform1.RomsManage.Candidates`: what an entry could be, from its system's identification table.
 - `org.ruyaos.Platform1.RomsManage.ListLocations`: where the collection lives; today `internal` only. Locations have opaque ids, never a path.

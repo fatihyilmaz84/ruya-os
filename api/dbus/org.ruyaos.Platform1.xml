@@ -264,7 +264,7 @@
          started with), a system id (that system's entries, with "roms.<system>" or "roms.all"
          allowed) or "all" (the collection, with "roms.all" allowed). `offset` skips that many, at
          most `limit` are returned (capped at 500); a page past the end is "ok" and empty. Each
-         entry is exactly GameData1's Entry record, forwarded unchanged:
+         entry is exactly GameData1's Entry record, `art` included, forwarded unchanged:
 
          Entry record (a{sv}), keys:
            id         s         the entry id (32 lowercase hex); the Library1 item is "rom:<id>"
@@ -291,6 +291,10 @@
                                 collection (a drive's entries are later, RUY-1420)
            identified b         it matched a row of its system's identification table; false:
                                 the title is the file's stem and region is absent
+           art        s         the version token of the entry's box art (1 to 16 characters of
+                                [0-9a-z]); "" when it has none. A new token means new art: a cover
+                                cached under the old token is not this entry's any more. The art
+                                itself is OpenRomArt's (planned)
 
          Outside a grant "not-allowed", whether or not the system has entries. "ok",
          "not-an-app", "invalid-argument", "not-allowed", "rate-limited", "failed". -->
@@ -435,6 +439,8 @@
            available   b          every member can be opened now
            identified  b          it matched a row of its system's identification table, as the
                                   Entry record's `identified`
+           art         s          the version token of its box art, as the Entry record's `art`;
+                                  "" when it has none
            location    s          where it is: "internal" or a location id
            match       s          that row's id, its sha1 (40 lowercase hex); "" when
                                   unidentified
