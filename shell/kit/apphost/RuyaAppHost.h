@@ -12,7 +12,8 @@ class KitUiReader;
 // Experimental (ADR-022): API level 0.x, for the console's first-party apps until the app template (RUY-111).
 namespace RuyaAppHost {
 
-// Installs the app host's providers: call it once in main(), after the QGuiApplication exists and before the
+// Installs the app host's providers: call it once in main() (a second call does nothing: one reader, one
+// watch, RUY-1803), after the QGuiApplication exists and before the
 // first QML engine. Today the ThemeSource provider over ui.json (UiThemeSource: the console's theme, effects
 // tier, UI size, reduced motion, safe area and language, live) and the InputSource provider over the same
 // reader (UiInputSource: the glyphs' pad family and Confirm mode), read from the app's own user's folder

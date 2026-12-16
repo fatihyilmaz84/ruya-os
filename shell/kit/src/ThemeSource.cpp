@@ -1,6 +1,7 @@
 #include "ThemeSource.h"
 
 #include "HostHooks_p.h"
+#include "UiJson.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,7 +39,7 @@ bool ThemeSource::isTier(const QString &tier)
 
 void ThemeSource::setTheme(const QString &theme)
 {
-    const QString value = theme.isEmpty() ? defaultTheme() : theme;
+    const QString value = RuyaKit::UiJson::validTheme(theme) ? theme : defaultTheme();
     if (value == m_theme)
         return;
     m_theme = value;
@@ -56,7 +57,7 @@ void ThemeSource::setTier(const QString &tier)
 
 void ThemeSource::setUiScale(qreal scale)
 {
-    const qreal value = std::isfinite(scale) && scale > 0.0 ? scale : DefaultUiScale;
+    const qreal value = std::isfinite(scale) && scale > 0.0 && scale <= RuyaKit::UiJson::MaxUiScale ? scale : DefaultUiScale;
     if (qFuzzyCompare(value, m_uiScale))
         return;
     m_uiScale = value;
@@ -82,7 +83,7 @@ void ThemeSource::setSafeArea(qreal fraction)
 
 void ThemeSource::setLanguage(const QString &language)
 {
-    const QString value = language.isEmpty() ? defaultLanguage() : language;
+    const QString value = RuyaKit::UiJson::validLanguage(language) ? language : defaultLanguage();
     if (value == m_language)
         return;
     m_language = value;

@@ -14,6 +14,7 @@
 #include "UiJson.h"
 #include "UiThemeSource.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -217,6 +218,21 @@ private slots:
         QTest::newRow("theme a number") << QJsonObject{{"theme", 3}} << "theme" << QVariant(QStringLiteral("dreamglass"));
         QTest::newRow("language missing") << QJsonObject{{"language", QJsonValue::Null}} << "language" << QVariant(QStringLiteral("en"));
         QTest::newRow("reducedMotion a string") << QJsonObject{{"reducedMotion", "yes"}} << "reducedMotion" << QVariant(false);
+        // ui-v1's bounds (RUY-1803; UiJson.h, the one rule the schema states too): ignored when outside, kept at the edge.
+        const QString longest(RuyaKit::UiJson::MaxLanguageLength, QLatin1Char('a'));
+        const QString longestTheme(RuyaKit::UiJson::MaxThemeLength, QLatin1Char('t'));
+        QTest::newRow("uiScale above the maximum") << QJsonObject{{"uiScale", RuyaKit::UiJson::MaxUiScale + 0.5}} << "uiScale" << QVariant(1.0);
+        QTest::newRow("uiScale huge") << QJsonObject{{"uiScale", 1e300}} << "uiScale" << QVariant(1.0);
+        QTest::newRow("uiScale at the maximum") << QJsonObject{{"uiScale", RuyaKit::UiJson::MaxUiScale}} << "uiScale" << QVariant(RuyaKit::UiJson::MaxUiScale);
+        QTest::newRow("language with a space") << QJsonObject{{"language", "en us"}} << "language" << QVariant(QStringLiteral("en"));
+        QTest::newRow("language with a slash") << QJsonObject{{"language", "../tr"}} << "language" << QVariant(QStringLiteral("en"));
+        QTest::newRow("language with an underscore") << QJsonObject{{"language", "tr_TR"}} << "language" << QVariant(QStringLiteral("en"));
+        QTest::newRow("language not ASCII") << QJsonObject{{"language", QStringLiteral("türk")}} << "language" << QVariant(QStringLiteral("en"));
+        QTest::newRow("language too long") << QJsonObject{{"language", longest + QLatin1Char('a')}} << "language" << QVariant(QStringLiteral("en"));
+        QTest::newRow("language at the length cap") << QJsonObject{{"language", longest}} << "language" << QVariant(longest);
+        QTest::newRow("language a tag") << QJsonObject{{"language", "zh-Hant-TW"}} << "language" << QVariant(QStringLiteral("zh-Hant-TW"));
+        QTest::newRow("theme too long") << QJsonObject{{"theme", longestTheme + QLatin1Char('t')}} << "theme" << QVariant(QStringLiteral("dreamglass"));
+        QTest::newRow("theme at the length cap") << QJsonObject{{"theme", longestTheme}} << "theme" << QVariant(longestTheme);
     }
     void outOfRange()
     {
@@ -511,6 +527,18 @@ private slots:
         QCOMPARE(window->keys, QStringList{});
         io.send(Pad1, EvKey, DpadDown, 1);
         QCOMPARE(window->keys, QStringList{"+Down"});
+    }
+
+    // install() without a reader, called twice (RUY-1803): one KitUiReader for the process (one watch), the
+    // second call does nothing. Off the console there is no folder, so the one reader warns once.
+    void installTwiceMakesOneReader()
+    {
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("ruya-apphost: (no ui.json folder|cannot watch)")));
+        RuyaAppHost::install();
+        RuyaAppHost::install();
+        QCOMPARE(QCoreApplication::instance()->findChildren<KitUiReader *>(Qt::FindDirectChildrenOnly).size(), 1);
+        RuyaKit::setThemeProvider({});
+        RuyaKit::setInputProvider({});
     }
 
     // install(): an engine's ThemeSource is the app host's and follows the file live, and the Theme tokens

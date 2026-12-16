@@ -705,6 +705,13 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("userAclCheck"), userAcl);
         static const QString soundGain = checkAudioUiSoundGain();
         engine->rootContext()->setContextProperty(QStringLiteral("audioUiSoundGainCheck"), soundGain);
+        // ui-v1's bounds, the numbers the schema states (RUY-1803; tst_kit_ui_json.qml compares them).
+        engine->rootContext()->setContextProperty(
+            QStringLiteral("uiJsonBounds"),
+            QVariantMap{{QStringLiteral("maxUiScale"), RuyaKit::UiJson::MaxUiScale},
+                        {QStringLiteral("maxThemeLength"), RuyaKit::UiJson::MaxThemeLength},
+                        {QStringLiteral("maxLanguageLength"), RuyaKit::UiJson::MaxLanguageLength},
+                        {QStringLiteral("languagePattern"), QString::fromLatin1(RuyaKit::UiJson::LanguagePattern)}});
         // ui.json's writer gets this file system in tst_kit_ui_json.qml: a fresh temporary folder per engine.
         engine->rootContext()->setContextProperty(QStringLiteral("kitUiFs"), new TestKitUiFs(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("artFixtures"), artPath);

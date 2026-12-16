@@ -14,6 +14,11 @@ namespace RuyaAppHost {
 
 void install()
 {
+    // Once: a second call would make a second reader with its own watch, the first left alive and unused.
+    static bool installed = false;
+    if (installed)
+        return;
+    installed = true;
     // One reader for the process, ended with the application.
     install(new KitUiReader(QString::fromLatin1(RuyaKit::UiJson::Directory), KitUiReader::ownUser(),
                             QCoreApplication::instance()));
