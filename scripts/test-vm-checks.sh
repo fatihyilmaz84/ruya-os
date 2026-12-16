@@ -9177,7 +9177,8 @@ out="$("$realpy" -I "$here/vm_pw_probe.py" "$pw/monitor.json" 5151)"
 expect_contains "pw probe: a monitor's later chunk adds a stream" "$out" "stream_binary=22 cue-player"
 expect_contains "pw probe: a stream reported removed inside the window is still seen" "$out" "streams=20,22"
 expect_contains "pw probe: the first dump's streams are still there after later chunks" "$out" "stream_binary=20 ruya-check-tone"
-grep -q 'vm_pw_probe.py' "$here/vm-session-check.sh" && ! grep -q "^probe_py='" "$here/vm-session-check.sh" && grep -q 'vm_pw_probe.py' "$here/vm-kit-check.sh" \
+grep -q 'python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json"' "$here/vm-session-check.sh" && ! grep -q "^probe_py='" "$here/vm-session-check.sh" \
+    && grep -q 'python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json"' "$here/vm-kit-check.sh" \
     && pass "pw probe: vm-session-check.sh and vm-kit-check.sh both read the dump through vm_pw_probe.py (one copy)" || fail "pw probe: a check carries its own reader of pw-dump"
 
 #@@ end
