@@ -6384,6 +6384,55 @@ mod tests {
         }
     }
 
+    /// What a game's pad sends for a South tap with `nintendo` assigned, reached after a kit app
+    /// was in front by `to_game` (RUY-1801): the flag of the kit app's owner must not stay on.
+    fn game_south_tap_after_kit_app(to_game: impl FnOnce(&mut Router<Fake>)) -> Vec<(u16, i32)> {
+        let (mut r, a) = assigned_app("", "nintendo", KIT);
+        assert_eq!(
+            south_tap_events(&mut r, a)[0],
+            (code::BTN_SOUTH, 1),
+            "the control: the kit app's pad is not remapped"
+        );
+        to_game(&mut r);
+        settle(&mut r);
+        south_tap_events(&mut r, a)
+    }
+
+    const NINTENDO_SOUTH_TAP: [(u16, i32); 2] = [(code::BTN_EAST, 1), (code::BTN_EAST, 0)];
+
+    #[test]
+    fn a_game_after_a_kit_app_follows_the_profile() {
+        let tap = game_south_tap_after_kit_app(|r| app(r, "i2", STK, "p1"));
+        assert_eq!(tap, NINTENDO_SOUTH_TAP, "the route straight to the game");
+    }
+
+    #[test]
+    fn a_game_after_a_kit_app_through_the_shell_follows_the_profile() {
+        let tap = game_south_tap_after_kit_app(|r| {
+            assert_eq!(r.set_route("shell", "", "", "p1", SHELL, t0()), Status::Ok);
+            app(r, "i2", STK, "p1");
+        });
+        assert_eq!(tap, NINTENDO_SOUTH_TAP, "kit app, shell, game");
+    }
+
+    #[test]
+    fn a_game_after_a_kit_app_with_prepared_pads_follows_the_profile() {
+        let tap = game_south_tap_after_kit_app(|r| {
+            assert_eq!(r.set_route("shell", "", "", "p1", SHELL, t0()), Status::Ok);
+            assert_eq!(r.prepare_pads(STK, "p1", t0()), Status::Ok);
+            // The kit app's pad was the first virtual one (input101): this is the second.
+            r.udev_event(&udev_node("add", "input102", "/dev/input/event22"));
+            assert_eq!(prepared(r), done(STK, Status::Ok));
+            let made = created(&r.backend_mut().take());
+            app(r, "i2", STK, "p1");
+            assert!(
+                created(&r.backend_mut().take()).is_empty() && made.len() == 1,
+                "the route took the prepared pad: {made:?}"
+            );
+        });
+        assert_eq!(tap, NINTENDO_SOUTH_TAP, "kit app, shell, PreparePads, game");
+    }
+
     #[test]
     fn a_pad_moved_or_bound_in_a_kit_app_keeps_the_default_mapping() {
         for (app_id, first) in [(KIT, code::BTN_SOUTH), (STK, code::BTN_EAST)] {
