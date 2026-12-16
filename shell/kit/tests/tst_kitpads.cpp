@@ -439,6 +439,30 @@ private slots:
         QCOMPARE(events.count(), 1);
     }
 
+    // The pads made again (an app switch): the folder's event can come before the held node's read fails. The
+    // held node that is no longer listed is dropped first, so the new pad1 is read and no conflict is logged.
+    void a_held_node_no_longer_listed_is_dropped_before_counting()
+    {
+        FakePadIo io;
+        io.addNode(QStringLiteral("/dev/input/event5"), "ruya-input/pad1");
+        PadDevices devices(PadDevices::Mode::App, &io);
+        QSignalSpy gones(&devices, &PadDevices::gone);
+        QSignalSpy events(&devices, &PadDevices::padEvent);
+        devices.start();
+        QCOMPARE(devices.padCount(), 1);
+        MessageCount conflicts(QStringLiteral("ruya-apphost: two ruya-input/pad1 nodes; reading none"));
+        io.removeNode(QStringLiteral("/dev/input/event5"));
+        io.addNode(QStringLiteral("/dev/input/event13"), "ruya-input/pad1");
+        io.folderChanged();   // no readiness of event5 first: its ENODEV has not been read
+        QCOMPARE(gones.count(), 1);
+        QCOMPARE(conflicts.count(), 0);
+        QCOMPARE(devices.padCount(), 1);
+        QCOMPARE(io.openCount(), 1);
+        QCOMPARE(io.fdsOf(QStringLiteral("/dev/input/event13")).size(), 1);
+        io.send(QStringLiteral("/dev/input/event13"), EvKey, BtnSouth, 1);
+        QCOMPARE(events.count(), 1);
+    }
+
     // The app's reader touches /dev/input and nothing else: no /sys, no /run (udev's database, ruya-input's
     // markers), whatever happens.
     void app_mode_touches_nothing_but_dev_input()
