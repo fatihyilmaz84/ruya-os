@@ -1,0 +1,325 @@
+#!/usr/bin/env bash
+# modes: check ui pad sound clean
+# needs: profile check ui pad sound
+# Checks the kit's app host on an image (ADR-015 A2.3, A3.3, A4; RUY-1785, the Kit-3 VM check): the real org.ruyaos.RomManager,
+# launched through Session1 from the image's `ruyaos` installation as the shell does (a read-only /usr takes no fixture app,
+# RUY-1368 lead-78), with RuyaAppHost::install() in its main. The profile vm-queue.ps1 signed in is profile A (an admin
+# with PIN 1234, PLAT_ADMIN_PIN, as vm-platform-check.sh manage assumes). This script sources vm-platform-check.sh for its
+# helpers (the sign-in, Session1's Launch and Stop, the instance record and its scope, RUY-1678).
+# Mode `ui` (the shell's ui.json for apps, ADR-015 A2.3, RUY-1782/1783): with no app of A running (so before A's first app
+#   starts), /run/ruya-ui/ruya-<A> exists, ruya-shell's, 0750, with the access ACL user:ruya-<A>:r-x and the same default
+#   ACL, and A's user reads a ui.json of version 1 in it; /run/ruya-ui holds no socket (A15 g, also once the app runs). The
+#   app's log (the journal of its Session1 unit and its Flatpak scope) says it read that file. A theme change (the check
+#   writes ui.json as the writer does: as ruya-shell, .ui.json.tmp renamed over it) reaches the running app: its log has
+#   "ruya-apphost: theme <key>". A profile B made for the check (CreateProfile) refreshes the shell's profile list: B's folder
+#   appears, A's folder is the same one (same inode: the shell never removes and recreates a listed user's folder, so the
+#   app's folder watch holds; KitUiReader does not re-watch a folder that was removed and made again, which only happens
+#   to a profile that was deleted, whose apps are gone with it), B's user can neither list A's folder nor read A's ui.json,
+#   and a second theme change still reaches the running app. ui.json is put back and B deleted at the end.
+# Mode `pad` (the app's pad, A3.3, RUY-1788): a uinput "physical" pad seated as A's player 1 (vm-input-probe.py pad --join);
+#   with the app in front its virtual pad ruya-input/pad1 appears and the app reads it (one of its file descriptors is that
+#   node). A stand-in second node with the phys ruya-input/pad1, made by A's user (vm-input-probe.py mkdev pad): the app
+#   logs "two ruya-input/pad1 nodes; reading none" once and holds no pad1 node open (so no key of either reaches it); with
+#   the stand-in gone it reads the one pad1 again.
+# Mode `sound` (AppSfx, A4.3): the pad as in `pad`; the button ui.json's pad1Confirm names (south when it is empty) is tapped
+#   on the physical pad while `pw-dump --monitor` (as ruya-shell, the console's PipeWire) runs: an output stream
+#   (Stream/Output/Audio) shows up whose pipewire.sec.pid (on the node or on its client) is a process in the app's scope.
+#   uiSoundGain 0 in ui.json is a FAIL that says so (the cue is silent by design then).
+# `check` runs ui, pad and sound on one launch of the app. `clean` stops the app, deletes profile B if it is left and puts
+# ui.json back. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-flatpak-rt.sh):
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-kit-check.sh scripts/vm-platform-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-kit-check.sh check
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=vm-platform-check.sh
+. "$here/vm-platform-check.sh" || { echo "FAIL: vm-platform-check.sh must be next to this script"; exit 1; }
+
+# Where the shell writes ui.json (the compositor unit's RuntimeDirectory, RuyaKit::UiJson::Directory), the input devices'
+# sysfs, the check's own folder (the probe where a profile user can read it) and how long a wait is; the host tests move them.
+ui_dir="${KIT_UI_DIR:-/run/ruya-ui}"
+sys_input="${KIT_SYS_INPUT:-/sys/class/input}"
+kwork="${KIT_WORK:-/var/lib/ruya-kit-check}"
+kwait="${KIT_WAIT:-30}"
+khelp="$kwork/helpers"
+pad1_phys="ruya-input/pad1"
+k_inst=""; k_dir=""; k_sc=""; k_apid=""; k_t0=""; k_b=""; k_orig=""; k_padpid=""; k_standin=""
+
+kit_helpers() {
+    install -d -m 0755 "$kwork" "$khelp" || return 1
+    for f in vm-input-probe.py vm_dbus.py vm_uinput_trust.py; do
+        install -m 0644 "$here/$f" "$khelp/$f" || return 1
+    done
+}
+# The app's log since its launch: the journal of its Session1 unit and of its Flatpak scope (Qt writes to either).
+app_log() { journalctl -b --since "@$k_t0" -o cat --no-pager _SYSTEMD_USER_UNIT="$k_inst" + _SYSTEMD_USER_UNIT="$k_sc" 2>/dev/null; }
+# app_line <fixed text>: waits up to $kwait s for that line in the app's log.
+app_line() {
+    local n=0
+    until app_log | grep -qF "$1"; do
+        [ "$n" -ge "$kwait" ] && return 1
+        sleep 1; n=$((n + 1))
+    done
+}
+# The event nodes whose input device has the phys ruya-input/pad1, one a line.
+pad1_nodes() {
+    local d e
+    for d in "$sys_input"/input*; do
+        [ "$(cat "$d/phys" 2>/dev/null)" = "$pad1_phys" ] || continue
+        for e in "$d"/event*; do [ -e "$e" ] && echo "/dev/input/$(basename "$e")"; done
+    done
+}
+# The pad1 nodes the app's process holds open, one a line.
+app_pad1_fds() {
+    local nodes f t
+    nodes="$(pad1_nodes)"
+    [ -n "$nodes" ] && [ -n "$k_apid" ] || return 0
+    for f in "$proc/$k_apid"/fd/*; do
+        t="$(readlink "$f" 2>/dev/null)" || continue
+        echo "$nodes" | grep -qxF "$t" && echo "$t"
+    done
+}
+# kit_until <seconds> <command...>: the command once a second until it succeeds.
+kit_until() {
+    local n=0 s="$1"
+    shift
+    until "$@"; do
+        [ "$n" -ge "$s" ] && return 1
+        sleep 1; n=$((n + 1))
+    done
+}
+one_pad1_read() { [ "$(pad1_nodes | wc -l)" = 1 ] && [ "$(app_pad1_fds | wc -l)" = 1 ]; }
+two_pad1_none_read() { [ "$(pad1_nodes | wc -l)" = 2 ] && [ -z "$(app_pad1_fds)" ]; }
+# ui_set <key> <JSON value>: writes A's ui.json with that field changed, the way the shell's writer does (as ruya-shell, the
+# temporary file renamed over it).
+ui_set() {
+    as_shell python3 -I -c '
+import json, os, sys
+folder, key, value = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+doc = json.load(open(folder + "/ui.json", encoding="utf-8"))
+doc[key] = value
+tmp = folder + "/.ui.json.tmp"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+os.write(fd, json.dumps(doc, sort_keys=True, separators=(",", ":")).encode())
+os.close(fd)
+os.replace(tmp, folder + "/ui.json")
+' "$ui_dir/$user" "$1" "$2"
+}
+# ui_get <key>: the field of A's ui.json (as A's user reads it), "" when it is missing.
+ui_get() {
+    runuser -u "$user" -- python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2], ""))' \
+        "$ui_dir/$user/ui.json" "$1" 2>/dev/null | tr -d '\r'
+}
+# Puts the ui.json the check found back (as ruya-shell, through the temporary file).
+ui_restore() {
+    [ -n "$k_orig" ] || return 0
+    as_shell python3 -I -c '
+import os, sys
+folder = sys.argv[1]
+fd = os.open(folder + "/.ui.json.tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+os.write(fd, sys.stdin.buffer.read())
+os.close(fd)
+os.replace(folder + "/.ui.json.tmp", folder + "/ui.json")
+' "$ui_dir/$user" < "$kwork/ui.json.orig" && k_orig=""
+}
+sockets_in_ui() { find "$ui_dir" -type s 2>/dev/null; }
+
+# Before A's first app: the folder, its owner, mode and ACLs, A's ui.json; no socket anywhere in the directory.
+check_ui_before() {
+    local folder="$ui_dir/$user" running acl got
+    echo "--- before a first app of $pid: A's folder in $ui_dir"
+    running="$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1)"
+    [ "$running" = "aa{sv} 0" ] && ok "no app of $pid runs (ListRunning is empty)" || bad "an app of $pid still runs, so this is not before its first app: $running"
+    [ -d "$folder" ] && ok "$folder exists" || { bad "no $folder before $pid's first app (the shell writes it at the sign-in)"; return 1; }
+    got="$(stat -c '%U %a' "$folder" 2>&1)"
+    [ "$got" = "ruya-shell 750" ] && ok "$folder is ruya-shell's, 0750" || bad "$folder is '$got', want 'ruya-shell 750'"
+    acl="$(getfacl -cp "$folder" 2>&1)"
+    echo "$acl" | grep -qx "user:$user:r-x" && ok "its access ACL lets $user in (user:$user:r-x)" || bad "no access ACL entry user:$user:r-x on $folder: $(echo $acl)"
+    echo "$acl" | grep -qx "default:user:$user:r-x" && ok "its default ACL hands $user the files (default:user:$user:r-x)" || bad "no default ACL entry user:$user:r-x on $folder: $(echo $acl)"
+    [ "$(ui_get version)" = 1 ] && ok "$user reads $folder/ui.json, version 1" || bad "$user cannot read a ui.json of version 1 in $folder"
+    got="$(sockets_in_ui)"
+    [ -z "$got" ] && ok "$ui_dir holds no socket" || bad "sockets in $ui_dir: $(echo $got)"
+    cp "$folder/ui.json" "$kwork/ui.json.orig" && k_orig=yes
+}
+
+# The real app, launched through Session1 for A as the shell does; sets k_inst, k_dir, k_sc and k_apid.
+kit_launch() {
+    local out
+    echo "--- the real $image_app, launched through Session1"
+    k_t0="$(date +%s)"
+    out="$(launch "$image_app")"; k_inst="$(echo "$out" | inst_of)"
+    [ -n "$k_inst" ] && ok "Launch $image_app through Session1: $k_inst" || { bad "Launch $image_app: $out"; return 1; }
+    k_dir="$(mg_instance "$uid" "$image_app" "")"
+    [ -n "$k_dir" ] || { bad "no instance record of $image_app with its sandbox's process in $mg_wait s"; return 1; }
+    k_sc="$(mg_scope "$k_dir")"; k_apid="$(FP_PROC="$proc" fp_app_pid "$k_dir")"
+    ok "its scope is $k_sc, its process $k_apid"
+}
+
+# A running app follows ui.json: the theme, and again after a refresh of the profile list.
+check_ui_app() {
+    local folder="$ui_dir/$user" out ino1 ino2 bu got
+    echo "--- the running app follows A's ui.json"
+    app_line "ruya-apphost: $folder/ui.json: read" && ok "the app read $folder/ui.json (its log)" \
+        || bad "no 'ruya-apphost: $folder/ui.json: read' in the app's log in $kwait s: $(app_log | grep -F ruya-apphost | tail -3 | tr '\n' ' ')"
+    got="$(sockets_in_ui)"
+    [ -z "$got" ] && ok "$ui_dir holds no socket with the app running" || bad "sockets in $ui_dir with the app running: $(echo $got)"
+    ui_set theme '"vm-kit-check-1"' || bad "cannot write $folder/ui.json as ruya-shell"
+    app_line "ruya-apphost: theme vm-kit-check-1" && ok "a theme change reached the running app (its log: theme vm-kit-check-1)" \
+        || bad "no 'ruya-apphost: theme vm-kit-check-1' in the app's log $kwait s after the change"
+
+    echo "--- profile B: the profile list is refreshed, A's folder stays A's and the same"
+    ino1="$(stat -c %i "$folder" 2>&1)"
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$pid" "$admin_pin" "Check Kit" standard "" 2>&1)"
+    case "$out" in 'ssuu "ok" '*) k_b="$(echo "$out" | cut -d'"' -f4)" ;; esac
+    [ -n "$k_b" ] && ok "CreateProfile made profile B, $k_b" || { bad "CreateProfile Check Kit: $out"; return; }
+    bu="ruya-$k_b"
+    kit_until "$kwait" test -d "$ui_dir/$bu" && ok "the shell made B's folder $ui_dir/$bu (the profile list was refreshed)" \
+        || bad "no $ui_dir/$bu $kwait s after CreateProfile: the shell did not refresh its profile list"
+    ino2="$(stat -c %i "$folder" 2>&1)"
+    [ "$ino1" = "$ino2" ] && ok "A's folder is the same one after the refresh (inode $ino1): the app's folder watch holds" \
+        || bad "A's folder was made again by the refresh (inode $ino1, now $ino2): KitUiReader does not re-watch it"
+    out="$(runuser -u "$bu" -- ls "$folder" 2>&1)" && bad "B ($bu) lists A's folder: $out" || ok "B ($bu) cannot list A's folder"
+    out="$(runuser -u "$bu" -- cat "$folder/ui.json" 2>&1)" && bad "B ($bu) reads A's ui.json" || ok "B ($bu) cannot read A's ui.json"
+    ui_set theme '"vm-kit-check-2"' || bad "cannot write $folder/ui.json as ruya-shell"
+    app_line "ruya-apphost: theme vm-kit-check-2" && ok "after the refresh a theme change still reaches the running app (theme vm-kit-check-2)" \
+        || bad "no 'ruya-apphost: theme vm-kit-check-2' in the app's log $kwait s after the change that followed the refresh"
+}
+
+# The physical stand-in pad, seated as A's player 1, held until the end; taps on request (vm-input-probe.py pad --commands).
+pad_start() {
+    : > "$kwork/pad.cmd"
+    python3 "$khelp/vm-input-probe.py" pad 600 --join "$pid" --commands "$kwork/pad.cmd" > "$kwork/pad.out" 2>&1 &
+    k_padpid=$!
+    wait_file "$kwork/pad.out" '^joined ' "$kwait" && grep -q '^joined ok' "$kwork/pad.out" \
+        && ok "a uinput pad is seated as $pid's player 1" || { bad "the stand-in pad was not seated: $(tr '\n' ' ' < "$kwork/pad.out")"; return 1; }
+}
+# Ends the pad through its commands ("quit": its device and root's marker go with it); a kill only when it does not end.
+pad_stop() {
+    local n=0
+    [ -n "$k_padpid" ] || return 0
+    echo quit >> "$kwork/pad.cmd"
+    while kill -0 "$k_padpid" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+    kill "$k_padpid" 2>/dev/null; wait "$k_padpid" 2>/dev/null; k_padpid=""
+}
+standin_stop() { [ -n "$k_standin" ] && kill "$k_standin" 2>/dev/null; wait "$k_standin" 2>/dev/null; k_standin=""; }
+
+# The app reads ruya-input/pad1; with a second such node it reads none (one log line) until that one is gone.
+check_pad() {
+    local n
+    echo "--- the app's pad: ruya-input/pad1"
+    kit_until "$kwait" one_pad1_read && ok "the pad appears: one $pad1_phys node ($(pad1_nodes)), and the app reads it" \
+        || { bad "the app does not read the one $pad1_phys in $kwait s: nodes '$(pad1_nodes | tr '\n' ' ')', the app's '$(app_pad1_fds | tr '\n' ' ')'"; return 1; }
+    echo "--- a stand-in second $pad1_phys, made by $user"
+    runuser -u "$user" -- python3 "$khelp/vm-input-probe.py" mkdev pad --seconds 600 > "$kwork/standin.out" 2>&1 &
+    k_standin=$!
+    wait_file "$kwork/standin.out" '^(made|refused) ' "$kwait" && grep -q '^made ' "$kwork/standin.out" \
+        && ok "$user made a second $pad1_phys node ($(cut -d' ' -f3 "$kwork/standin.out"))" || { bad "no stand-in: $(tr '\n' ' ' < "$kwork/standin.out")"; return 1; }
+    kit_until "$kwait" two_pad1_none_read && ok "two $pad1_phys nodes: the app holds none open, so no key of either reaches it" \
+        || bad "two $pad1_phys nodes, but the app still holds '$(app_pad1_fds | tr '\n' ' ')'"
+    app_line "two ruya-input/pad1 nodes; reading none" || bad "no 'two ruya-input/pad1 nodes; reading none' in the app's log"
+    sleep 2
+    n="$(app_log | grep -cF "two ruya-input/pad1 nodes; reading none")"
+    [ "$n" = 1 ] && ok "the app logged 'two ruya-input/pad1 nodes; reading none' once" || bad "the app logged 'two ruya-input/pad1 nodes; reading none' $n times, want once"
+    standin_stop
+    kit_until "$kwait" one_pad1_read && ok "the stand-in gone, the app reads the one $pad1_phys again" \
+        || bad "the stand-in is gone but the app does not read the one $pad1_phys in $kwait s"
+}
+
+# AppSfx: a synthetic Accept plays a cue whose stream is the app's.
+sound_py='
+import json, os, sys
+text, scope, proc = open(sys.argv[1], encoding="utf-8").read(), sys.argv[2], sys.argv[3]
+dec, i, objs = json.JSONDecoder(), 0, {}
+while True:
+    while i < len(text) and text[i] in " \r\n\t":
+        i += 1
+    if i >= len(text):
+        break
+    try:
+        chunk, i = dec.raw_decode(text, i)
+    except ValueError:
+        break
+    for o in chunk if isinstance(chunk, list) else [chunk]:
+        if isinstance(o, dict) and "id" in o and o.get("info"):
+            objs.setdefault(o["id"], {}).update(o)
+props = lambda o: (o.get("info") or {}).get("props") or {}
+def in_scope(pid):
+    try:
+        return any(l.rstrip().endswith("/" + scope) for l in open("%s/%s/cgroup" % (proc, pid)))
+    except OSError:
+        return False
+streams = [o for o in objs.values() if o.get("type") == "PipeWire:Interface:Node" and props(o).get("media.class") == "Stream/Output/Audio"]
+for s in streams:
+    pids = {str(props(s).get("pipewire.sec.pid", ""))}
+    c = objs.get(props(s).get("client.id"))
+    if c:
+        pids.add(str(props(c).get("pipewire.sec.pid", "")))
+    pids.discard("")
+    mine = sorted(p for p in pids if in_scope(p))
+    print("stream %s binary=%s pids=%s app=%s" % (s.get("id"), props(s).get("application.process.binary", "?"), ",".join(sorted(pids)) or "-", ",".join(mine) or "-"))
+'
+check_sound() {
+    local confirm gain shell_uid out
+    echo "--- AppSfx: the app's cue on a synthetic Accept"
+    kit_until "$kwait" one_pad1_read || { bad "the app does not read the one $pad1_phys: no Accept can reach it"; return 1; }
+    confirm="$(ui_get pad1Confirm)"; [ -n "$confirm" ] || confirm=south
+    case "$confirm" in south|east) ;; *) bad "ui.json's pad1Confirm is '$confirm', not south, east or empty"; return 1 ;; esac
+    gain="$(ui_get uiSoundGain)"
+    case "$gain" in 0|0.0) bad "ui.json's uiSoundGain is $gain: the UI sounds channel is at 0, so the cue is silent by design"; return 1 ;; esac
+    shell_uid="$(id -u ruya-shell)"
+    as_shell env XDG_RUNTIME_DIR="/run/user/$shell_uid" timeout 8 pw-dump --monitor > "$kwork/pw.json" 2>/dev/null &
+    local mon=$!
+    sleep 2
+    echo "tap $confirm" >> "$kwork/pad.cmd"
+    wait_file "$kwork/pad.out" "^tapped $confirm\$" "$kwait" && ok "Accept ($confirm, ui.json's pad1Confirm) tapped on the pad" \
+        || bad "the stand-in pad did not tap $confirm: $(tr '\n' ' ' < "$kwork/pad.out")"
+    wait "$mon" 2>/dev/null
+    out="$(python3 -I -c "$sound_py" "$kwork/pw.json" "$k_sc" "$proc" 2>&1)"
+    echo "$out" | sed 's/^/    /'
+    echo "$out" | grep -q '^stream .* app=[0-9]' && ok "a Stream/Output/Audio whose pipewire.sec.pid is in $k_sc played: the app's cue" \
+        || bad "no output stream with a pipewire.sec.pid in $k_sc in the 8 s around the Accept (the lines above: every stream seen)"
+}
+
+# Everything the modes made, undone: the pads, the app, profile B (A signed in again), ui.json.
+kit_clean() {
+    local out
+    standin_stop; pad_stop
+    [ -n "$k_inst" ] && { stop_app "$k_inst" || bad "$image_app ($k_inst) is still in ListRunning 15 s after Stop"; k_inst=""; }
+    if [ -n "$k_b" ]; then
+        out="$(busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$pid" "$admin_pin" "$k_b" 2>&1)"
+        case "$out" in 'suu "ok"'*) ok "profile B ($k_b) is deleted"; k_b="" ;; *) bad "DeleteProfile $k_b: $out" ;; esac
+    fi
+    ui_restore || bad "cannot put $ui_dir/$user/ui.json back"
+}
+
+mode="${1:-check}"
+case "$mode" in
+clean)
+    if signed_in >/dev/null 2>&1; then
+        stop_all "$image_app"
+        for b in $(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>/dev/null | grep -oE '"p[0-9a-z]*" "Check Kit"' | cut -d'"' -f2); do
+            busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$pid" "$admin_pin" "$b" >/dev/null 2>&1
+        done
+        [ -f "$kwork/ui.json.orig" ] && k_orig=yes && ui_restore
+    fi
+    rm -rf "$kwork"
+    echo "removed the kit check's leftovers"; exit 0 ;;
+check|ui|pad|sound)
+    signed_in || exit 1
+    uid="$(id -u "$user")"
+    . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; exit 1; }
+    kit_helpers || { bad "cannot copy the probe to $khelp"; exit 1; }
+    stop_all "$image_app"
+    # An early end still undoes what the mode made.
+    trap kit_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
+    case "$mode" in check|ui) check_ui_before ;; esac
+    case "$mode" in check|pad|sound) pad_start ;; esac
+    if kit_launch; then
+        case "$mode" in check|ui) check_ui_app ;; esac
+        case "$mode" in check|pad) check_pad ;; esac
+        case "$mode" in check|sound) check_sound ;; esac
+    fi
+    kit_clean; trap - EXIT TERM INT
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+*) echo "usage: $0 [check|ui|pad|sound|clean]"; exit 2 ;;
+esac

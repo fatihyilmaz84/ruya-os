@@ -16,6 +16,7 @@
   ],
   "sources": [
     { "type": "dir", "path": ".", "dest": "kit" },
-    { "type": "dir", "path": "../cmake", "dest": "cmake" }
+    { "type": "dir", "path": "../cmake", "dest": "cmake" },
+    { "type": "dir", "path": "../sounds/dreamglass", "dest": "sounds/dreamglass", "skip": ["ambient.flac", "startup.wav"] }
   ]
 }

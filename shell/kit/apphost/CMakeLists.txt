@@ -1,11 +1,12 @@
 # RuyaAppHost (ADR-015 A4, RUY-1783): the kit's host for an app, the extension's third artifact beside the
 # RuyaKit and RuyaPlatform modules: a C++ library with no QML module. RuyaAppHost::install() (RuyaAppHost.h)
 # fills RuyaKit's host hooks: the ui.json ThemeSource and InputSource providers (KitUiReader, UiThemeSource,
-# UiInputSource) and starts the app's pad (PadKeys over the kit's RuyaKitPads, RUY-1788); the Sfx sink AppSfx
-# (Kit-3d, with Qt6::Multimedia) joins it. Built only with the
+# UiInputSource), the Sfx sink AppSfx over a CuePlayer (RUY-1785; Qt6::Multimedia, the runtime's, A4.2) and
+# starts the app's pad (PadKeys over the kit's RuyaKitPads, RUY-1788). Built only with the
 # SHARED kit (the extension, ../CMakeLists.txt); the shell never links it, and RuyaKit and RuyaPlatform never
-# include it (scripts/lint-kit-boundary.ps1 rule g). Qt6::Qml for the kit's API headers (ThemeSource.h).
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml)
+# include it nor a QtMultimedia header (scripts/lint-kit-boundary.ps1 rule g). Qt6::Qml for the kit's API
+# headers (ThemeSource.h).
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml Multimedia)
 
 qt_add_library(ruyaapphost SHARED
     RuyaAppHostGlobal.h
@@ -14,11 +15,14 @@ qt_add_library(ruyaapphost SHARED
     UiThemeSource.h UiThemeSource.cpp
     UiInputSource.h UiInputSource.cpp
     PadKeys.h PadKeys.cpp
+    CuePlayer.h CuePlayer.cpp
+    AppSfx.h AppSfx.cpp
 )
 set_target_properties(ruyaapphost PROPERTIES AUTOMOC ON)
 target_compile_definitions(ruyaapphost PRIVATE RUYAAPPHOST_BUILDING)
 target_include_directories(ruyaapphost PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ruyaapphost PUBLIC ruyakit Qt6::Gui Qt6::Qml)
+target_link_libraries(ruyaapphost PRIVATE Qt6::Multimedia)
 # The kit's private pad library (RUY-1784), taken into this one: PadKeys reads pad1 with it (RUY-1788).
 target_link_libraries(ruyaapphost PRIVATE RuyaKitPads)
 # Beside the kit's library (one folder per config), where an app's build finds it (RUYAKIT_IMPORT_DIR, as
@@ -31,9 +35,34 @@ set_target_properties(ruyaapphost PROPERTIES
 # In the extension's lib/ (the extension point's add-ld-path), beside libruyakit.
 install(TARGETS ruyaapphost LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
+# The cues AppSfx plays (ADR-015 A4.4): the bundled theme from its one source tree, shell/sounds/dreamglass
+# (the extension's flatpak module takes that folder as a source beside the kit), installed to
+# share/sounds/dreamglass: theme.json and every cue file it names but the startup cue; the ambient bed is not a
+# cue. AppSfx finds them there (RUYAAPPHOST_SOUNDS_DIR). Their licence goes beside the fonts' (../CMakeLists.txt).
+set(RUYAAPPHOST_SOUND_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../sounds")
+set(_theme_dir "${RUYAAPPHOST_SOUND_SOURCE}/dreamglass")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_theme_dir}/theme.json")
+file(READ "${_theme_dir}/theme.json" _theme)
+string(JSON _cue_count LENGTH "${_theme}" cues)
+math(EXPR _cue_last "${_cue_count} - 1")
+set(_cue_files "${_theme_dir}/theme.json")
+foreach(_i RANGE ${_cue_last})
+    string(JSON _cue MEMBER "${_theme}" cues ${_i})
+    if(NOT _cue STREQUAL "startup")
+        string(JSON _cue_file GET "${_theme}" cues ${_cue})
+        list(APPEND _cue_files "${_theme_dir}/${_cue_file}")
+    endif()
+endforeach()
+install(FILES ${_cue_files} DESTINATION ${CMAKE_INSTALL_DATADIR}/sounds/dreamglass)
+install(FILES "${_theme_dir}/LICENSE-Sounds.txt" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/ruyaos)
+target_compile_definitions(ruyaapphost PRIVATE
+    RUYAAPPHOST_SOUNDS_DIR="${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/sounds")
+
 # tst_ruyaapphost: the conformance tests of the ui.json providers (a good file, malformed, out of range,
 # missing, a rename seen live, another profile's folder never read; the InputSource), of the app's pad
-# (PadKeys: Accept by pad1Confirm, repeat, releases, no Guide) and of install() in an engine.
+# (PadKeys: Accept by pad1Confirm, repeat, releases, no Guide), of AppSfx through a recording CuePlayer (the
+# cue's file and gain, dry, no socket; every Sfx cue has a file in the source theme) and of install() in an
+# engine.
 if(RUYAKIT_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_executable(tst_ruyaapphost tests/tst_ruyaapphost.cpp ../tests/FakePadIo.h)
@@ -42,7 +71,8 @@ if(RUYAKIT_BUILD_TESTS)
     # PadKeys' pad is played through FakePadIo (RUY-1788): a plain PadIo interface (header-only) handed across
     # the library's boundary. The test links no RuyaKitPads code: only the host's one copy runs.
     target_include_directories(tst_ruyaapphost PRIVATE ../pads ../tests)
-    target_compile_definitions(tst_ruyaapphost PRIVATE RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}")
+    target_compile_definitions(tst_ruyaapphost PRIVATE RUYAKIT_IMPORT_DIR="${CMAKE_BINARY_DIR}"
+                               RUYA_SOUND_SOURCE="${RUYAAPPHOST_SOUND_SOURCE}")
     add_dependencies(tst_ruyaapphost ruyakitplugin)
     add_test(NAME ruyaapphost COMMAND tst_ruyaapphost)
 endif()

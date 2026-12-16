@@ -21,6 +21,7 @@
   },
   "finish-args": [
     "--socket=wayland",
+    "--socket=pulseaudio",
     "--device=dri",
     "--system-talk-name=org.ruyaos.Platform1",
     "--filesystem=/run/ruya-ui:ro",
