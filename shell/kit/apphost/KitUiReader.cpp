@@ -14,22 +14,10 @@
 #include <unistd.h>
 #endif
 
-namespace {
-
-// A plain path component: the folder can only be one directly under the directory (the shell's writer
-// refuses the same names for the folders it makes, UserAcl::plainName).
-bool plainName(const QString &user)
-{
-    return !user.isEmpty() && !user.startsWith(QLatin1Char('.')) && !user.contains(QLatin1Char('/'))
-        && !user.contains(QLatin1Char('\\')) && !user.contains(QChar(0));
-}
-
-}
-
 KitUiReader::KitUiReader(const QString &directory, const QString &user, QObject *parent)
     : QObject(parent)
 {
-    if (!plainName(user)) {
+    if (!RuyaKit::UiJson::plainName(user)) {   // the writer's rule for its folders
         qWarning("ruya-apphost: no ui.json folder for the user \"%s\": the kit's defaults stay", qPrintable(user));
         return;
     }
