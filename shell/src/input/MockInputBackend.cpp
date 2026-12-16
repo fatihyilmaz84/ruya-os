@@ -3,6 +3,7 @@
 #include "ProfileId.h"
 
 #include "InputProfileCalls.h"
+#include "InputSource.h"
 
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -872,9 +873,8 @@ int MockInputBackend::padButton(const QString &deviceId, const QString &button)
     if (m_route == QLatin1String("app") && !guide)
         return 0;
     // mapping.rs nav_key: the confirming button by the pad's Confirm choice and family (06 §11.2).
-    const QString mode = confirmButtonOf(m_profile, deviceId);
-    const bool eastConfirms = mode == QLatin1String("east")
-                              || (mode == QLatin1String("family") && family == QLatin1String("nintendo"));
+    const bool eastConfirms =
+        InputSource::acceptPositionOf(family, confirmButtonOf(m_profile, deviceId)) == QLatin1String("east");
     if (button == QLatin1String("south"))
         return eastConfirms ? Qt::Key_Escape : Qt::Key_Return;
     if (button == QLatin1String("east"))

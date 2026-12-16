@@ -32,11 +32,10 @@ QtObject {
         return "generic"
     }
 
-    // The position that confirms ("south" | "east") for a pad family under a Confirm mode.
+    // The position that confirms ("south" | "east") for a pad family under a Confirm mode: the one table,
+    // InputSource.acceptPosition (06 §11.2, the same as ruya-inputd's).
     function acceptPosition(family, confirmMode) {
-        if (confirmMode === "south" || confirmMode === "east")
-            return confirmMode
-        return setOf(family) === "nintendo" ? "east" : "south"
+        return InputSource.acceptPosition(String(family ?? ""), String(confirmMode ?? ""))
     }
 
     function textGlyph(t, name) { return { kind: "text", text: t, shape: "", position: "", name: name ?? t } }

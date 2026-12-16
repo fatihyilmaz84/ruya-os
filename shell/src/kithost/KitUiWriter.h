@@ -10,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantList>
 #include <QVariantMap>
 
 #include "UiJson.h"
@@ -17,6 +18,7 @@
 
 class Audio;
 class DeviceSettings;
+class Input;
 class InputSource;
 class ThemeSource;
 
@@ -56,8 +58,9 @@ public:
 // The shell's half of the kit's ThemeSource outside the shell (ADR-015 A2.3, A3.2; Kit-3a, RUY-1782): it
 // writes `<directory>/<user>/ui.json` (docs/specs/schemas/ui-v1.json) for every profile user it is given,
 // from the values the shell's own kit adapters hold: ThemeSource (theme, tier with the thermal limit,
-// uiScale, reducedMotion, safeArea, language), InputSource (confirmButton, padFamily), DeviceSettings
-// (soundTheme) and Audio (uiSoundGain, the "UI sounds" channel as SoundPlayer applies it). An app's kit
+// uiScale, reducedMotion, safeArea, language), InputSource (confirmButton, padFamily), Input (pad1Confirm:
+// the button that confirms on seat 1's pad, RUY-1788), DeviceSettings (soundTheme) and Audio (uiSoundGain,
+// the "UI sounds" channel as SoundPlayer applies it). An app's kit
 // (Kit-3b) reads it through `--filesystem=/run/ruya-ui:ro`. The fields are one table in document().
 //
 // Per user ("ruya-<id>", a plain name with a uid that is neither root nor the shell's): a folder of the
@@ -105,6 +108,12 @@ public:
     QByteArray document() const;
     // uiSoundGain from Audio.channelVolumes: `ui` / 100 clamped to 0..1, 1 when unset (SoundPlayer's gain).
     static double soundGain(const QVariantMap &channelVolumes);
+    // pad1Confirm from Input: the button that confirms ("south" | "east") on seat 1's pad (the player of
+    // slot 1 in `players`, its family from `devices`, its Confirm mode from `confirmButtons`, "family" when
+    // it has none), by InputSource::acceptPositionOf; "" when seat 1 has no pad (a keyboard sign-in, or
+    // nobody signed in): then no ruya-input/pad1 exists and nothing on a pad confirms.
+    static QString pad1Confirm(const QVariantList &players, const QVariantList &devices,
+                               const QVariantMap &confirmButtons);
 
     void classBegin() override {}
     void componentComplete() override;
@@ -130,6 +139,7 @@ private:
     QPointer<InputSource> m_input;
     QPointer<DeviceSettings> m_settings;
     QPointer<Audio> m_audio;
+    QPointer<Input> m_seats;   // the shell's Input: seat 1's pad and its Confirm mode
     QTimer m_timer;
     bool m_complete = false;
     QSet<QString> m_open;                 // the users whose folder is ready this run

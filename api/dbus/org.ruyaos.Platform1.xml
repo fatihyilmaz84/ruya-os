@@ -398,6 +398,14 @@
          an admin would; it can never import, delete or move a file, which only the shell asks
          GameData1 for.
 
+         Residual risk (accepted, ADR-015 A3.3 amendment, RUY-1790): a first-party UI app's pad
+         input carries the signed-in profile's authority, never more. Any process of the profile
+         can write events into the app's ruya-input/pad1 (its node is rw for the profile, for
+         rumble), so another app of the same admin profile can drive FixMatch, SetSetting and
+         CancelJob while the ROM Manager is focused; they are reversible and shown on screen.
+         Anything irreversible stays a request the shell confirms with its own card and input
+         (ADR-048 A12.4).
+
          Records carry no path, no mount and no volume: every record is rebuilt from its key
          table (a key not in its block below, or of another type, is dropped). Locations have
          opaque ids: "internal", or 32 lowercase hex digits.

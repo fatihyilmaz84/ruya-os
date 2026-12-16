@@ -41,6 +41,17 @@ public:
     QString activeFamily() const { return m_activeFamily; }
     QString confirmButton() const { return m_confirmButton; }
 
+    // The button that confirms, "south" or "east", on a pad of `family` under the Confirm `mode` (06 section
+    // 11.2): "south" and "east" are themselves, and any other mode ("family") gives east on a "nintendo" pad
+    // and south on every other, an unknown family included; back is the other one. ruya-inputd's table
+    // (mapping.rs, Confirm::accept_button), held once in the shell and the kit: Glyphs.acceptPosition and the
+    // ui.json writer's seat-1 field (KitUiWriter) ask it. Experimental (ADR-022), as the class.
+    static QString acceptPositionOf(const QString &family, const QString &mode);
+    Q_INVOKABLE QString acceptPosition(const QString &family, const QString &mode) const
+    {
+        return acceptPositionOf(family, mode);
+    }
+
 signals:
     void activeFamilyChanged();
     void confirmButtonChanged();

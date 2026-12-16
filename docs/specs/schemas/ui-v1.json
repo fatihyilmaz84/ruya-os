@@ -4,7 +4,7 @@
   "title": "RuyaOS kit UI settings, version 1 (experimental draft)",
   "description": "/run/ruya-ui/ruya-<id>/ui.json: the console's settings RuyaKit follows in an app (ADR-015 A2.3, A3.2; docs/specs/04-design-system.md section 3, 'Where the tokens come from'). Written by the shell (KitUiWriter, shell/src/kithost) for every profile user, replaced whole by a rename; read by the kit's app host (Kit-3b). Experimental (ADR-022): read it only through the kit. Every value is the console's (per device), so every profile's file holds the same content. The rule for change: a field added within version 1 is optional (it is not listed in `required`) and `additionalProperties` stays true; a change that renames, removes or re-types a field bumps `version`. A reader ignores a field it does not know and keeps its default for one that is missing or out of range.",
   "type": "object",
-  "required": ["version", "theme", "tier", "uiScale", "reducedMotion", "safeArea", "language", "confirmButton", "padFamily", "soundTheme", "uiSoundGain"],
+  "required": ["version", "theme", "tier", "uiScale", "reducedMotion", "safeArea", "language", "confirmButton", "padFamily", "pad1Confirm", "soundTheme", "uiSoundGain"],
   "additionalProperties": true,
   "properties": {
     "version": { "const": 1 },
@@ -16,6 +16,7 @@
     "language": { "type": "string", "description": "The UI language (\"en\", \"tr\", ...)." },
     "confirmButton": { "enum": ["family", "south", "east"], "description": "The Confirm button on the device of the last press: as on the controller, or the south or east face button." },
     "padFamily": { "type": "string", "description": "The family of the device of the last press (\"xbox\", \"playstation\", \"nintendo\", \"generic\", ..., or \"keyboard\"); \"\" before the first press." },
+    "pad1Confirm": { "enum": ["south", "east", ""], "description": "The button that confirms on seat 1's pad, the one an app reads (ruya-input/pad1; ADR-015 A3.3): \"south\" or \"east\", resolved from that pad's family and its Confirm in menus mode by the table of 06 section 11.2 (ruya-inputd's nav_key); the other of the two goes back. \"\" when seat 1 has no pad (a keyboard sign-in, or nobody signed in): then there is no pad1." },
     "soundTheme": { "type": "string", "description": "The UI sound theme (\"dreamglass\", or \"user:<name>\" for one of the owner's)." },
     "uiSoundGain": { "type": "number", "minimum": 0, "maximum": 1, "description": "The gain of the UI sounds: the shell's \"UI sounds\" volume channel / 100, 1 when it is unset." }
   }

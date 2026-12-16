@@ -3,6 +3,7 @@
 #include "AppGate.h"
 #include "Audio.h"
 #include "DeviceSettings.h"
+#include "Input.h"
 #include "InputSource.h"
 #include "ThemeSource.h"
 
@@ -163,6 +164,7 @@ void KitUiWriter::componentComplete()
         m_input = engine->singletonInstance<InputSource *>("RuyaKit", "InputSource");
         m_settings = engine->singletonInstance<DeviceSettings *>("RuyaShell", "DeviceSettings");
         m_audio = engine->singletonInstance<Audio *>("RuyaShell", "Audio");
+        m_seats = engine->singletonInstance<Input *>("RuyaShell", "Input");
     }
     if (m_theme) {
         for (auto signal : {&ThemeSource::themeChanged, &ThemeSource::tierChanged, &ThemeSource::uiScaleChanged,
@@ -178,7 +180,35 @@ void KitUiWriter::componentComplete()
         connect(m_settings, &DeviceSettings::soundThemeChanged, this, &KitUiWriter::schedule);
     if (m_audio)
         connect(m_audio, &Audio::channelVolumesChanged, this, &KitUiWriter::schedule);
+    if (m_seats) {
+        for (auto signal : {&Input::playersChanged, &Input::devicesChanged, &Input::confirmButtonsChanged})
+            connect(m_seats, signal, this, &KitUiWriter::schedule);
+    }
     schedule();
+}
+
+QString KitUiWriter::pad1Confirm(const QVariantList &players, const QVariantList &devices,
+                                 const QVariantMap &confirmButtons)
+{
+    QString pad;
+    for (const QVariant &player : players) {
+        const QVariantMap seat = player.toMap();
+        if (seat.value(QStringLiteral("slot")).toUInt() == 1) {
+            pad = seat.value(QStringLiteral("device_id")).toString();
+            break;
+        }
+    }
+    if (pad.isEmpty())
+        return QString();
+    QString family;
+    for (const QVariant &device : devices) {
+        const QVariantMap d = device.toMap();
+        if (d.value(QStringLiteral("id")).toString() == pad) {
+            family = d.value(QStringLiteral("family")).toString();
+            break;
+        }
+    }
+    return InputSource::acceptPositionOf(family, confirmButtons.value(pad, QStringLiteral("family")).toString());
 }
 
 double KitUiWriter::soundGain(const QVariantMap &channelVolumes)
@@ -193,7 +223,7 @@ double KitUiWriter::soundGain(const QVariantMap &channelVolumes)
 
 QByteArray KitUiWriter::document() const
 {
-    if (!m_theme || !m_input || !m_settings || !m_audio)
+    if (!m_theme || !m_input || !m_settings || !m_audio || !m_seats)
         return QByteArray();
     // ui-v1's fields, one row each (docs/specs/schemas/ui-v1.json): a new field is one row here, one in
     // the schema, and the connection of its change signal in componentComplete().
@@ -208,6 +238,9 @@ QByteArray KitUiWriter::document() const
         {"language", [](const KitUiWriter &w) { return QJsonValue(w.m_theme->language()); }},
         {"confirmButton", [](const KitUiWriter &w) { return QJsonValue(w.m_input->confirmButton()); }},
         {"padFamily", [](const KitUiWriter &w) { return QJsonValue(w.m_input->activeFamily()); }},
+        {"pad1Confirm", [](const KitUiWriter &w) {
+             return QJsonValue(pad1Confirm(w.m_seats->players(), w.m_seats->devices(), w.m_seats->confirmButtons()));
+         }},
         {"soundTheme", [](const KitUiWriter &w) { return QJsonValue(w.m_settings->soundTheme()); }},
         {"uiSoundGain", [](const KitUiWriter &w) { return QJsonValue(soundGain(w.m_audio->channelVolumes())); }},
     };

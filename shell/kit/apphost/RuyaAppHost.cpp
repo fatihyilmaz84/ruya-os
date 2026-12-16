@@ -1,7 +1,9 @@
 #include "RuyaAppHost.h"
 
 #include "KitUiReader.h"
+#include "PadKeys.h"
 #include "RuyaKit.h"
+#include "UiInputSource.h"
 #include "UiJson.h"
 #include "UiThemeSource.h"
 
@@ -19,10 +21,14 @@ void install()
 
 void install(KitUiReader *reader)
 {
-    // One hook per line: each provider is made per engine and follows the process's reader. A new hook (the
-    // InputSource, AppSfx) is one more RuyaKit::set...Provider line here.
+    // One hook per line: each provider is made per engine and follows the process's reader. A new hook (AppSfx)
+    // is one more RuyaKit::set...Provider line here.
     const QPointer<KitUiReader> ui(reader);
     RuyaKit::setThemeProvider([ui](QQmlEngine *) -> ThemeSource * { return new UiThemeSource(ui); });
+    RuyaKit::setInputProvider([ui](QQmlEngine *) -> InputSource * { return new UiInputSource(ui); });
+    // The app's pad: one for the process, started now (keys are dropped until there is a focus window).
+    auto *pad = new PadKeys(reader, nullptr, QCoreApplication::instance());
+    pad->start();
 }
 
 }

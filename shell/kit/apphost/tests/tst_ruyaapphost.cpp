@@ -5,22 +5,28 @@
 // ThemeSource, and the Theme tokens over it, follow the file. Files are written as the shell's writer does
 // (KitUiWriter): a temporary file renamed over ui.json.
 
+#include "FakePadIo.h"
 #include "KitUiReader.h"
+#include "PadKeys.h"
 #include "RuyaAppHost.h"
 #include "RuyaKit.h"
+#include "UiInputSource.h"
 #include "UiJson.h"
 #include "UiThemeSource.h"
 
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QRegularExpression>
 #include <QScopedPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QWindow>
 #include <QtTest>
 
 #include <filesystem>
@@ -34,7 +40,7 @@ QJsonObject document(const QJsonObject &changes = {})
     QJsonObject ui{{"version", 1},          {"theme", "midnight"}, {"tier", "balanced"},
                    {"uiScale", 1.5},        {"reducedMotion", true}, {"safeArea", 0.08},
                    {"language", "tr"},      {"confirmButton", "south"}, {"padFamily", "xbox"},
-                   {"soundTheme", "dreamglass"}, {"uiSoundGain", 0.5}};
+                   {"pad1Confirm", "south"}, {"soundTheme", "dreamglass"}, {"uiSoundGain", 0.5}};
     for (auto it = changes.begin(); it != changes.end(); ++it) {
         if (it.value().isNull())
             ui.remove(it.key());
@@ -53,6 +59,50 @@ void verifyDefaults(const ThemeSource &t)
     QCOMPARE(t.reducedMotion(), false);
     QCOMPARE(t.safeArea(), 0.05);
     QCOMPARE(t.language(), QStringLiteral("en"));
+}
+
+// The kernel's codes the pad tests send (linux/input-event-codes.h).
+constexpr int EvKey = FakePadIo::EvKey;
+constexpr int BtnSouth = 0x130;
+constexpr int BtnEast = 0x131;
+constexpr int BtnStart = 0x13b;
+constexpr int BtnMode = 0x13c;
+constexpr int DpadDown = 0x221;
+constexpr int DpadRight = 0x223;
+const QString Pad1 = QStringLiteral("/dev/input/event5");
+
+// A window that logs the key events it gets: "+Down" a press, "-Down" a release, "r" after an auto-repeat.
+class KeyLog : public QWindow
+{
+public:
+    QStringList keys;
+
+protected:
+    bool event(QEvent *e) override
+    {
+        if (e->type() == QEvent::KeyPress || e->type() == QEvent::KeyRelease) {
+            const auto *key = static_cast<QKeyEvent *>(e);
+            static const QHash<int, QString> names{{Qt::Key_Return, "Return"}, {Qt::Key_Escape, "Escape"},
+                                                   {Qt::Key_Menu, "Menu"},     {Qt::Key_HomePage, "HomePage"},
+                                                   {Qt::Key_Down, "Down"},     {Qt::Key_Right, "Right"}};
+            keys.append((e->type() == QEvent::KeyPress ? QStringLiteral("+") : QStringLiteral("-"))
+                        + names.value(key->key(), QString::number(key->key())) + (key->isAutoRepeat() ? "r" : ""));
+            return true;
+        }
+        return QWindow::event(e);
+    }
+};
+
+// A window shown and active (the focus window), or null.
+std::unique_ptr<KeyLog> activeWindow()
+{
+    auto window = std::make_unique<KeyLog>();
+    window->resize(64, 64);
+    window->show();
+    window->requestActivate();
+    if (!QTest::qWaitForWindowActive(window.get()))
+        return nullptr;
+    return window;
 }
 
 }
@@ -290,6 +340,179 @@ private slots:
 #endif
     }
 
+    // The InputSource provider follows the same reader: the glyphs' family and Confirm mode, live; an unknown
+    // mode is "family", and with no file both are the kit's defaults.
+    void inputSourceFollowsTheReader()
+    {
+        write(QStringLiteral("ruya-a"), document({{"padFamily", "playstation"}, {"confirmButton", "east"}}));
+        KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        UiInputSource input(&reader);
+        QCOMPARE(input.activeFamily(), QStringLiteral("playstation"));
+        QCOMPARE(input.confirmButton(), QStringLiteral("east"));
+        write(QStringLiteral("ruya-a"), document({{"padFamily", "nintendo"}, {"confirmButton", "sideways"}}));
+        QTRY_COMPARE(input.activeFamily(), QStringLiteral("nintendo"));
+        QCOMPARE(input.confirmButton(), QStringLiteral("family"));
+        write(QStringLiteral("ruya-a"), document({{"padFamily", "keyboard"}, {"confirmButton", "south"}}));
+        QTRY_COMPARE(input.confirmButton(), QStringLiteral("south"));
+        QCOMPARE(input.activeFamily(), QStringLiteral("keyboard"));
+
+        KitUiReader none(m_root->path(), QStringLiteral("ruya-b"));   // no file
+        UiInputSource defaults(&none);
+        QCOMPARE(defaults.activeFamily(), QString());
+        QCOMPARE(defaults.confirmButton(), QStringLiteral("family"));
+    }
+
+    // The app's pad: south confirms until ui.json's pad1Confirm says east, then east does; the other goes back.
+    void padAcceptFollowsPad1Confirm()
+    {
+        write(QStringLiteral("ruya-a"), document({{"pad1Confirm", "south"}}));
+        KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        FakePadIo io;
+        io.addNode(Pad1, "ruya-input/pad1");
+        PadKeys pad(&reader, &io);
+        pad.start();
+        const auto window = activeWindow();
+        QVERIFY(window);
+        for (int code : {BtnSouth, BtnEast}) {
+            io.send(Pad1, EvKey, code, 1);
+            io.send(Pad1, EvKey, code, 0);
+        }
+        QCOMPARE(window->keys, (QStringList{"+Return", "-Return", "+Escape", "-Escape"}));
+
+        window->keys.clear();
+        write(QStringLiteral("ruya-a"), document({{"pad1Confirm", "east"}}));
+        QTRY_COMPARE(reader.values().value("pad1Confirm").toString(), QStringLiteral("east"));
+        for (int code : {BtnEast, BtnSouth}) {
+            io.send(Pad1, EvKey, code, 1);
+            io.send(Pad1, EvKey, code, 0);
+        }
+        QCOMPARE(window->keys, (QStringList{"+Return", "-Return", "+Escape", "-Escape"}));
+
+        window->keys.clear();   // no seat-1 pad ("" ): south, the virtual pad's position
+        write(QStringLiteral("ruya-a"), document({{"pad1Confirm", ""}}));
+        QTRY_COMPARE(reader.values().value("pad1Confirm").toString(), QString());
+        io.send(Pad1, EvKey, BtnSouth, 1);
+        QCOMPARE(window->keys, QStringList{"+Return"});
+    }
+
+    // Guide is the shell's in an app: BTN_MODE gives nothing (ruya-inputd sends KEY_HOMEPAGE to the compositor).
+    void padGuideGivesNothing()
+    {
+        KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        FakePadIo io;
+        io.addNode(Pad1, "ruya-input/pad1");
+        PadKeys pad(&reader, &io);
+        pad.start();
+        const auto window = activeWindow();
+        QVERIFY(window);
+        io.send(Pad1, EvKey, BtnMode, 1);
+        io.send(Pad1, EvKey, BtnMode, 0);
+        io.send(Pad1, EvKey, BtnStart, 1);
+        QCOMPARE(window->keys, QStringList{"+Menu"});
+    }
+
+    // A held key repeats as under the console's Wayland compositor: Qt's QWaylandKeyboard defaults (400 ms,
+    // 40 a second), each repeat a release and a press marked auto-repeat; the last key pressed only.
+    void padRepeatsTheLastKeyLikeWayland()
+    {
+        QCOMPARE(PadKeys::RepeatDelayMs, 400);
+        QCOMPARE(PadKeys::RepeatIntervalMs, 25);
+        KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        FakePadIo io;
+        io.addNode(Pad1, "ruya-input/pad1");
+        PadKeys pad(&reader, &io);
+        pad.start();
+        const auto window = activeWindow();
+        QVERIFY(window);
+
+        io.send(Pad1, EvKey, DpadDown, 1);
+        QCOMPARE(window->keys, QStringList{"+Down"});
+        QCOMPARE(pad.repeatingKey(), int(Qt::Key_Down));
+        QTRY_VERIFY(window->keys.count(QStringLiteral("+Downr")) >= 3);
+        for (qsizetype i = 1; i + 1 < window->keys.size(); i += 2)
+            QCOMPARE(window->keys.mid(i, 2), (QStringList{"-Downr", "+Downr"}));
+
+        // A second key held: it repeats, the first no longer does.
+        io.send(Pad1, EvKey, DpadRight, 1);
+        const qsizetype rightAt = window->keys.indexOf(QStringLiteral("+Right"));
+        QVERIFY(rightAt > 0);
+        QCOMPARE(pad.repeatingKey(), int(Qt::Key_Right));
+        QTRY_VERIFY(window->keys.count(QStringLiteral("+Rightr")) >= 2);
+        QVERIFY(!window->keys.mid(rightAt).contains(QStringLiteral("+Downr")));
+        // The first key's release does not stop the second's repeat.
+        io.send(Pad1, EvKey, DpadDown, 0);
+        const qsizetype downUp = window->keys.indexOf(QStringLiteral("-Down"));
+        QVERIFY(downUp > rightAt);
+        QTRY_VERIFY(window->keys.mid(downUp).count(QStringLiteral("+Rightr")) >= 2);
+        // Its own release does.
+        io.send(Pad1, EvKey, DpadRight, 0);
+        QCOMPARE(window->keys.last(), QStringLiteral("-Right"));
+        QCOMPARE(pad.repeatingKey(), 0);
+    }
+
+    // Two pad1 nodes: the held key goes up, the repeat stops, one log line.
+    void padTwoPad1NodesReleaseHeldKeys()
+    {
+        KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        FakePadIo io;
+        io.addNode(Pad1, "ruya-input/pad1");
+        PadKeys pad(&reader, &io);
+        pad.start();
+        const auto window = activeWindow();
+        QVERIFY(window);
+        io.send(Pad1, EvKey, DpadDown, 1);
+        QCOMPARE(pad.repeatingKey(), int(Qt::Key_Down));
+        QTest::ignoreMessage(QtWarningMsg, "ruya-apphost: two ruya-input/pad1 nodes; reading none");
+        io.addNode(QStringLiteral("/dev/input/event9"), "ruya-input/pad1");
+        io.folderChanged();
+        QCOMPARE(window->keys.last(), QStringLiteral("-Down"));
+        QCOMPARE(pad.repeatingKey(), 0);
+        QCOMPARE(io.openCount(), 0);
+    }
+
+    // The focus moves to another window (the app is deactivated): the held key goes up in the window that got
+    // its press, the repeat stops, and the button still down gives nothing until it is pressed again.
+    void padReleasesOnDeactivate()
+    {
+        KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        FakePadIo io;
+        io.addNode(Pad1, "ruya-input/pad1");
+        PadKeys pad(&reader, &io);
+        pad.start();
+        const auto first = activeWindow();
+        QVERIFY(first);
+        io.send(Pad1, EvKey, DpadDown, 1);
+        QCOMPARE(first->keys, QStringList{"+Down"});
+        const auto second = activeWindow();
+        QVERIFY(second);
+        QCOMPARE(first->keys, (QStringList{"+Down", "-Down"}));
+        QCOMPARE(pad.repeatingKey(), 0);
+        io.send(Pad1, EvKey, DpadDown, 0);
+        QCOMPARE(first->keys, (QStringList{"+Down", "-Down"}));
+        QCOMPARE(second->keys, QStringList{});
+        io.send(Pad1, EvKey, DpadDown, 1);
+        QCOMPARE(second->keys, QStringList{"+Down"});
+    }
+
+    // No focus window: the key is dropped (no repeat, and its release is not sent later either).
+    void padDropsKeysWithoutAFocusWindow()
+    {
+        QTRY_VERIFY(!QGuiApplication::focusWindow());
+        KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        FakePadIo io;
+        io.addNode(Pad1, "ruya-input/pad1");
+        PadKeys pad(&reader, &io);
+        pad.start();
+        io.send(Pad1, EvKey, DpadDown, 1);
+        QCOMPARE(pad.repeatingKey(), 0);
+        const auto window = activeWindow();
+        QVERIFY(window);
+        io.send(Pad1, EvKey, DpadDown, 0);
+        QCOMPARE(window->keys, QStringList{});
+        io.send(Pad1, EvKey, DpadDown, 1);
+        QCOMPARE(window->keys, QStringList{"+Down"});
+    }
+
     // install(): an engine's ThemeSource is the app host's and follows the file live, and the Theme tokens
     // over it too (an unknown theme key shows the default theme: Themes.byKey, the one list of keys).
     void installInAnEngine()
@@ -310,6 +533,10 @@ private slots:
             std::unique_ptr<QObject> tokens(component.create());
             QVERIFY2(tokens, qPrintable(component.errorString()));
             QVERIFY(qobject_cast<UiThemeSource *>(engine.singletonInstance<ThemeSource *>("RuyaKit", "ThemeSource")));
+            // The InputSource is the app host's too, over the same reader (RUY-1788).
+            auto *input = qobject_cast<UiInputSource *>(engine.singletonInstance<InputSource *>("RuyaKit", "InputSource"));
+            QVERIFY(input);
+            QCOMPARE(input->activeFamily(), QStringLiteral("xbox"));
             QCOMPARE(tokens->property("key").toString(), QStringLiteral("midnight"));
             QCOMPARE(tokens->property("scale").toReal(), 1.5);
             QCOMPARE(tokens->property("blur").toReal(), 32.0);   // balanced
@@ -319,6 +546,7 @@ private slots:
             QCOMPARE(tokens->property("blur").toReal(), 0.0);
         }
         RuyaKit::setThemeProvider({});
+        RuyaKit::setInputProvider({});
     }
 };
 
