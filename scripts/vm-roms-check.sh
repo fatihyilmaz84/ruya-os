@@ -113,9 +113,10 @@
 #            file written into it as ruya-gamedata the way the store writes one (umask 077, then fchmod 0640) is 640
 #            ruya-gamedata:ruya-shell (the folder's setgid gives the group); ruya-shell opens it, a profile uid cannot
 #            (EACCES); with two planted entries (the service restarted around them) ListEntries carries the planted
-#            file's token as `art` and "" for the other; OpenArt hands out an O_RDONLY fd of the file that never
-#            reopens for writing (EROFS: the fd carries the read-only view /run/ruya-gamedata/art), answers no-art
-#            with an empty pipe for the entry without art, not-found and invalid-argument; ruya-platform may call
+#            file's token as `art` and "" for the other; OpenArt hands out exactly one O_RDONLY fd of the file that
+#            never reopens for writing (EROFS: the fd carries the read-only view /run/ruya-gamedata/art), answers
+#            no-art for the entry without art, not-found and invalid-argument, each with no fd at all (RUY-1826), and
+#            the service is still active after them; ruya-platform may call
 #            OpenArt and DeleteArtwork (its method_callers), a profile uid may not; DeleteArtwork as ruya-platform
 #            answers ok and EMPTIES THE FOLDER (every entry's art: it is rebuildable) and ListEntries then carries ""
 #   clean    removes what fd, inplace, xdev, manage, ident, art and seed planted (all but seed also clean up at the end and on exit)
@@ -664,12 +665,14 @@ check_art() {
     expect "ListEntries carries the planted file's token as art" "$out" "\"art\" s \"$art_token\""
     expect "and \"\" for the entry without art" "$out" '"art" s ""'
     out="$(probe gd-art "$art_one")"; echo "$out" | sed 's/^/    /'
-    expect "OpenArt of the entry with art: ok, an O_RDONLY fd of the file" "$out" '^ART status=ok kind=file flags=O_RDONLY mode=0640 bytes=14$'
+    expect "OpenArt of the entry with art: ok, exactly one O_RDONLY fd of the file" "$out" '^ART status=ok kind=file flags=O_RDONLY mode=0640 bytes=14 count=1$'
     expect "root cannot reopen it for writing: EROFS, the fd carries the read-only view" "$out" '^REOPEN art as root O_RDWR: EROFS'
-    expect "OpenArt of the entry without art: no-art and an empty pipe" "$(probe gd-art "$art_none")" '^ART status=no-art kind=pipe flags=O_RDONLY mode=[0-7]+ bytes=0$'
-    expect "OpenArt of an id no entry has: not-found" "$(probe gd-art "$art_ghost")" '^ART status=not-found kind=pipe'
-    expect "OpenArt of an id that is not one: invalid-argument" "$(probe gd-art "../$art_one")" '^ART status=invalid-argument kind=pipe'
-    expect "$user may call OpenArt (its method_callers; the service answers it)" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" OpenArt s not-an-id)" '^sh "invalid-argument"'
+    # RUY-1826: no fd on any other status (a placeholder pipe is a FIFO dbus-broker may not pass under SELinux).
+    expect "OpenArt of the entry without art: no-art and no fd" "$(probe gd-art "$art_none")" '^ART status=no-art kind=none count=0$'
+    expect "OpenArt of an id no entry has: not-found and no fd" "$(probe gd-art "$art_ghost")" '^ART status=not-found kind=none count=0$'
+    expect "OpenArt of an id that is not one: invalid-argument and no fd" "$(probe gd-art "../$art_one")" '^ART status=invalid-argument kind=none count=0$'
+    expect "$unit is still active after those answers (still on the bus)" "$(systemctl is-active "$unit")" '^active$'
+    expect "$user may call OpenArt (its method_callers; the service answers it)" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" OpenArt s not-an-id)" '^sah "invalid-argument" 0$'
     expect "a profile uid may not call OpenArt" "$(as "$profile_uid" busctl --system call "$dest" "$opath" "$dest" OpenArt s "$art_one")" 'Access denied|AccessDenied'
     expect "a profile uid may not call DeleteArtwork" "$(as "$profile_uid" busctl --system call "$dest" "$opath" "$dest" DeleteArtwork)" 'Access denied|AccessDenied'
     expect "$user may call DeleteArtwork (its method_callers): ok" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" DeleteArtwork)" '^s "ok"$'

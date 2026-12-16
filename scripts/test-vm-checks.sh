@@ -4767,7 +4767,8 @@ rt = os.environ["FAKE_RT"]
 line = " ".join(args)
 if tool == "systemctl":
     if args[0] == "is-active":
-        print("inactive" if "down" in bugs else "active")
+        # RUY-1826: art_cut, the image 0.0.121 failure: an answer of OpenArt without art cut the service off the bus.
+        print("inactive" if "down" in bugs or os.path.exists(os.path.join(rt, "art-cut")) else "active")
     elif "MainPID" in line:
         print("MainPID=100")
     elif "ReadWritePaths" in line:
@@ -4906,7 +4907,8 @@ if tool == "busctl":
         if not allowed:
             print(denied)
         elif member == "OpenArt":
-            print('sh "invalid-argument" 0')
+            # RUY-1826: `ah`, no fd on any status but ok; art_h_reply is the old `h` answer.
+            print('sh "invalid-argument" 0' if "art_h_reply" in bugs else 'sah "invalid-argument" 0')
         else:
             if "art_delete_keeps" not in bugs:
                 for name in os.listdir(art_dir):
@@ -5245,18 +5247,26 @@ if tool == "probe":
         print("CALL ok" if "sandbox_reaches" in bugs else "CALL org.freedesktop.DBus.Error.ServiceUnknown")
         sys.exit(0)
     if args[0] == "gd-art":
-        # RUY-1796: OpenArt as the service answers it: the planted entry's file, an empty pipe for the rest.
+        # RUY-1796, RUY-1826: OpenArt as the service answers it: the planted entry's file (one fd), no fd for
+        # the rest. art_pipe_on_empty and art_file_on_empty put a placeholder fd back (the image 0.0.121 bug);
+        # art_cut is what that did there: the service is off the bus afterwards.
         rid = args[1]
         n = int(rid[-2:], 16) if len(rid) == 32 else -1
         status = {31: "ok", 32: "no-art"}.get(n, "not-found") if n != -1 else "invalid-argument"
         if status == "ok":
             size = sum(os.path.getsize(os.path.join(os.environ["ROMS_ART"], f)) for f in os.listdir(os.environ["ROMS_ART"]) if f.startswith(rid))
-            print("ART status=ok kind=file flags=%s mode=0640 bytes=%d" % ("O_RDWR" if "art_rdwr" in bugs else "O_RDONLY", size))
+            print("ART status=ok kind=file flags=%s mode=0640 bytes=%d count=1" % ("O_RDWR" if "art_rdwr" in bugs else "O_RDONLY", size))
             print("REOPEN art as root O_RDONLY: ok")
             print("REOPEN art as root O_RDWR: %s" % ("ok" if "art_writable" in bugs else "EROFS"))
             print("REOPEN art as root O_WRONLY|O_APPEND: %s" % ("ok" if "art_writable" in bugs else "EROFS"))
+        elif "art_pipe_on_empty" in bugs:
+            print("ART status=%s kind=pipe flags=O_RDONLY mode=0600 bytes=0 count=1" % status)
+        elif "art_file_on_empty" in bugs:
+            print("ART status=%s kind=file flags=O_RDONLY mode=0640 bytes=0 count=1" % status)
         else:
-            print("ART status=%s kind=pipe flags=O_RDONLY mode=0600 bytes=0" % status)
+            print("ART status=%s kind=none count=0" % status)
+            if "art_cut" in bugs:
+                open(os.path.join(rt, "art-cut"), "w").close()
         sys.exit(0)
     rid = args[1]
     n = int(rid[-2:], 16) if len(rid) == 32 else -1
@@ -5364,7 +5374,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/unplugged"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/unplugged" "$rt/art-cut"; mkdir -p "$rt/gdrun" "$rt/romart"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" ROMS_IDENT_TRIES=1 ROMS_IDENT_PAUSE=0 \
         PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$@" 2>&1
@@ -5696,8 +5706,9 @@ out="$(roms art)"
 for want in "PASS: $rt/romart is 2750 ruya-gamedata:ruya-shell" "PASS: an art file is 640 ruya-gamedata:ruya-shell" \
     "PASS: ruya-shell opens the art file" "PASS: a profile uid cannot open it (EACCES)" "PASS: ListEntries carries the planted file's token as art" \
     "PASS: and \"\" for the entry without art" "PASS: OpenArt of the entry with art: ok" "PASS: root cannot reopen it for writing: EROFS" \
-    "PASS: OpenArt of the entry without art: no-art and an empty pipe" "PASS: OpenArt of an id no entry has: not-found" \
-    "PASS: OpenArt of an id that is not one: invalid-argument" "PASS: ruya-platform may call OpenArt" "PASS: a profile uid may not call OpenArt" \
+    "PASS: OpenArt of the entry without art: no-art and no fd" "PASS: OpenArt of an id no entry has: not-found and no fd" \
+    "PASS: OpenArt of an id that is not one: invalid-argument and no fd" "PASS: ruya-gamedata.service is still active after those answers" \
+    "PASS: ruya-platform may call OpenArt" "PASS: a profile uid may not call OpenArt" \
     "PASS: a profile uid may not call DeleteArtwork" "PASS: ruya-platform may call DeleteArtwork" "PASS: DeleteArtwork emptied $rt/romart" \
     "PASS: ListEntries then carries \"\" as art" "ALL CHECKS PASSED"; do
     expect_contains "roms art: $want" "$out" "$want"
@@ -5710,7 +5721,11 @@ for case in "art_open:FAIL: $rt/romart is '2755 ruya-gamedata ruya-shell'" "art_
     "art_rdwr:FAIL: OpenArt of the entry with art: ok" "art_writable:FAIL: root cannot reopen it for writing" \
     "art_platform_denied:FAIL: ruya-platform may call OpenArt" "art_platform_denied:FAIL: ruya-platform may call DeleteArtwork" \
     "art_profile_calls:FAIL: a profile uid may not call OpenArt" "art_profile_calls:FAIL: a profile uid may not call DeleteArtwork" \
-    "art_delete_keeps:FAIL: DeleteArtwork left in $rt/romart"; do
+    "art_delete_keeps:FAIL: DeleteArtwork left in $rt/romart" \
+    "art_pipe_on_empty:FAIL: OpenArt of the entry without art: no-art and no fd" "art_pipe_on_empty:FAIL: OpenArt of an id no entry has: not-found and no fd" \
+    "art_pipe_on_empty:FAIL: OpenArt of an id that is not one: invalid-argument and no fd" \
+    "art_file_on_empty:FAIL: OpenArt of the entry without art: no-art and no fd" "art_cut:FAIL: ruya-gamedata.service is still active after those answers" \
+    "art_h_reply:FAIL: ruya-platform may call OpenArt"; do
     out="$(FAKE_BUG="${case%%:*}" roms art)"
     expect_contains "roms art: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms art: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"

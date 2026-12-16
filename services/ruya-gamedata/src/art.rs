@@ -27,9 +27,10 @@
 //! and the start's [`sweep`] the temporary files, the older files of an entry and, only when the
 //! index read cleanly, every file that is not the art of an entry of the index.
 //!
-//! **OpenArt** ([`art_path`], then [`open`]): through the read-only view [`ART_VIEW_DIR`] by the fd
+//! **OpenArt** ([`art_path`], then [`reply`]): through the read-only view [`ART_VIEW_DIR`] by the fd
 //! door's one opener (`open.rs`, `fdrule::may_leave`), so a link, a FIFO or a group- or
-//! other-writable file is refused and the fd is read-only on a read-only mount.
+//! other-writable file is refused and the fd is read-only on a read-only mount. `ok` carries
+//! exactly that one fd, every other status none (`ah`; never a placeholder, RUY-1826).
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -468,18 +469,31 @@ pub fn art_path(collection: &Collection, tokens: &Tokens, id: &str) -> Result<Pa
     file_name(id, token).map(PathBuf::from).ok_or(Status::NoArt)
 }
 
-/// Open the art at `path` ([`art_path`]) through `opener` (the read-only view and the fd rule):
-/// `Failed` (logged) when it does not open or may not leave.
-pub fn open<O: Opener>(opener: &O, id: &str, path: &Path) -> Result<O::Fd, Status> {
+/// OpenArt's answer for `looked_up` (what [`art_path`] found): the art opened through `opener`
+/// (the read-only view and the fd rule) gives `Ok` and exactly that one fd; every other status
+/// gives no fd at all (ADR-048, RUY-1826: no fd leaves the service but one the fd rule passed,
+/// never a placeholder). An art that does not open or may not leave is `Failed` (logged).
+pub fn reply<O: Opener>(
+    opener: &O,
+    id: &str,
+    looked_up: Result<PathBuf, Status>,
+) -> (Status, Vec<O::Fd>) {
     let refused = |why: String| {
         eprintln!("ruya-gamedata: OpenArt {id}: no fd handed out: {why}");
-        Status::Failed
+        (Status::Failed, Vec::new())
     };
-    let mut fds = opener
-        .open_all(std::slice::from_ref(&path.to_path_buf()))
-        .map_err(refused)?;
-    fds.pop()
-        .ok_or_else(|| refused("the opener gave no fd".to_owned()))
+    let path = match looked_up {
+        Ok(path) => path,
+        Err(status) => return (status, Vec::new()),
+    };
+    match opener.open_all(std::slice::from_ref(&path)) {
+        Ok(mut fds) => match (fds.pop(), fds.is_empty()) {
+            (Some(fd), true) => (Status::Ok, vec![fd]),
+            (None, _) => refused("the opener gave no fd".to_owned()),
+            (Some(_), false) => refused("the opener gave more than one fd".to_owned()),
+        },
+        Err(why) => refused(why),
+    }
 }
 
 /// What the start's sweep removed.
@@ -834,18 +848,25 @@ pub(crate) mod tests {
         );
     }
 
-    /// OpenArt's lookup and open, with a fake opener: each status, and the art file's name below
-    /// the view.
+    /// OpenArt's lookup and reply, with a fake opener: each status, the art file's name below the
+    /// view, and the fds (RUY-1826): `Ok` carries exactly one, every other status none (an
+    /// opener asked for anything else, say a placeholder, would show here as a second fd).
     #[test]
     fn open_art_answers_each_status() {
-        struct Fake(bool);
+        /// Opens what it is asked for (`Open`), refuses it (`Refuse`), or gives one fd too many.
+        #[derive(Clone, Copy)]
+        enum Fake {
+            Open,
+            Refuse,
+            Twice,
+        }
         impl Opener for Fake {
             type Fd = PathBuf;
             fn open_all(&self, members: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
-                if self.0 {
-                    Ok(members.to_vec())
-                } else {
-                    Err("a link; links are not followed".into())
+                match self {
+                    Fake::Open => Ok(members.to_vec()),
+                    Fake::Refuse => Err("a link; links are not followed".into()),
+                    Fake::Twice => Ok([members, members].concat()),
                 }
             }
         }
@@ -865,24 +886,28 @@ pub(crate) mod tests {
         let (index, _) = Index::parse(&text, &systems).unwrap();
         let collection = Collection::new(systems.clone(), Ok(index));
         let tokens = classify([OsString::from(art(A, "t1"))], &|_| None).tokens;
-        let opened = |c: &Collection, ok: bool, id: &str| {
-            art_path(c, &tokens, id).and_then(|p| open(&Fake(ok), id, &p))
-        };
+        let opened =
+            |c: &Collection, fake: Fake, id: &str| reply(&fake, id, art_path(c, &tokens, id));
+        let none = |status: Status| (status, Vec::<PathBuf>::new());
         assert_eq!(
-            opened(&collection, true, A),
-            Ok(PathBuf::from(art(A, "t1")))
+            opened(&collection, Fake::Open, A),
+            (Status::Ok, vec![PathBuf::from(art(A, "t1"))])
         );
-        assert_eq!(opened(&collection, true, B), Err(Status::NoArt));
+        assert_eq!(opened(&collection, Fake::Open, B), none(Status::NoArt));
         assert_eq!(
-            opened(&collection, true, &"0".repeat(32)),
-            Err(Status::NotFound)
+            opened(&collection, Fake::Open, &"0".repeat(32)),
+            none(Status::NotFound)
         );
         for bad in ["../x", "", &A.to_uppercase()] {
-            assert_eq!(opened(&collection, true, bad), Err(Status::InvalidArgument));
+            assert_eq!(
+                opened(&collection, Fake::Open, bad),
+                none(Status::InvalidArgument)
+            );
         }
-        assert_eq!(opened(&collection, false, A), Err(Status::Failed));
+        assert_eq!(opened(&collection, Fake::Refuse, A), none(Status::Failed));
+        assert_eq!(opened(&collection, Fake::Twice, A), none(Status::Failed));
         let broken = Collection::new(systems, Err("garbled".into()));
-        assert_eq!(opened(&broken, true, A), Err(Status::Failed));
+        assert_eq!(opened(&broken, Fake::Open, A), none(Status::Failed));
     }
 }
 
@@ -961,7 +986,14 @@ mod linux_tests {
             assert_eq!(tokens.of(A), "t", "listed");
             let path = art_path(&collection, &tokens, A).unwrap();
             let meta = std::fs::symlink_metadata(&file).unwrap();
-            (open(store.view(), A, &path).map(drop), meta)
+            let (status, fds) = reply(store.view(), A, Ok(path));
+            assert_eq!(fds.len(), usize::from(status == Status::Ok), "{status:?}");
+            let got = if status == Status::Ok {
+                Ok(())
+            } else {
+                Err(status)
+            };
+            (got, meta)
         };
         // The positive control (the review of round 1): a good 0640 file opens through the same
         // view, so the refusals below are the rule's and not every open failing. It opens when the

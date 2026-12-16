@@ -58,7 +58,7 @@ Signals reach only a manager instance that called `Register` (the lifecycle inte
 - `org.ruyaos.Platform1.RomsManage.JobChanged`: a job's record, at most twice a second, its final state always.
 - `org.ruyaos.Platform1.RomsManage.ImportAvailableChanged`: a drive came or the last one went.
 
-Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`; the signal is never sent): `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation` (in-place locations, RUY-1420), `org.ruyaos.Platform1.RomsManage.OpenArt` (an entry's box art as a read-only fd) and `org.ruyaos.Platform1.RomsManage.LocationsChanged`.
+Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`; the signal is never sent): `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation` (in-place locations, RUY-1420), `org.ruyaos.Platform1.RomsManage.OpenArt` `(id s) -> (status s, art ah)` (an entry's box art as a read-only fd: exactly one on `ok`, an empty array on any other status) and `org.ruyaos.Platform1.RomsManage.LocationsChanged`.
 
 No record of the door carries a path, a mount or a volume; every record is rebuilt from its key table.
 

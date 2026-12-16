@@ -1212,31 +1212,19 @@ gamedata_interface! {
         }
     }
 
-    /// The lookup under the read locks, the open after them (no I/O under a lock). The fd is
-    /// dropped (closed) once the reply is sent. D-Bus has no empty `h`: any other status answers
-    /// the read end of an empty pipe closed for writing (`no_fd`).
-    fn open_art(&self, id: String) -> zbus::fdo::Result<(String, zbus::zvariant::OwnedFd)> {
+    /// The lookup under the read locks, the open after them (no I/O under a lock); the answer is
+    /// the core's (`art::reply`: one fd on `ok`, none on any other status). The fd is dropped
+    /// (closed) once the reply is sent.
+    fn open_art(&self, id: String) -> (String, Vec<zbus::zvariant::OwnedFd>) {
         let path = self
             .read()
             .and_then(|c| crate::art::art_path(&c, &*self.art.tokens()?, &id));
-        let reply = match path.and_then(|p| crate::art::open(self.art.view(), &id, &p)) {
-            Ok(fd) => (Status::Ok, fd),
-            Err(status) => (status, no_fd()?),
-        };
-        Ok((reply.0.as_str().to_owned(), zbus::zvariant::OwnedFd::from(reply.1)))
+        let (status, fds) = crate::art::reply(self.art.view(), &id, path);
+        (
+            status.as_str().to_owned(),
+            fds.into_iter().map(zbus::zvariant::OwnedFd::from).collect(),
+        )
     }
-}
-
-/// The `h` of an OpenArt that hands out nothing: the read end of a new pipe whose write end is
-/// closed, so it reads end-of-file at once and names no file. A pipe that cannot be made is a
-/// D-Bus error (no reply could carry the status).
-#[cfg(target_os = "linux")]
-fn no_fd() -> zbus::fdo::Result<std::os::fd::OwnedFd> {
-    let (reader, _writer) = std::io::pipe().map_err(|e| {
-        eprintln!("ruya-gamedata: OpenArt: no pipe for the empty answer: {e}");
-        zbus::fdo::Error::Failed("no fd for the answer".into())
-    })?;
-    Ok(std::os::fd::OwnedFd::from(reader))
 }
 
 #[cfg(not(target_os = "linux"))]

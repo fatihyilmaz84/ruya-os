@@ -53,7 +53,7 @@ The door tells your app nothing about the player's collection that the player di
   | `art` | s | the version token of the entry's box art (1 to 16 characters of `[0-9a-z]`), `""` when it has none. A new token means new art: drop a cover you cached under the old one. The art itself comes from `OpenRomArt`, which is **planned** (experimental, like the rest of `Roms`) |
 
 - `org.ruyaos.Platform1.Roms.OpenRom` `(id s) -> (status s, members a(sh))` gives one read-only fd per member, each with its file name, in the record's `members` order. A multi-disc or multi-track set is one entry and always comes whole, in one reply: at most **128 members** (a 99-track disc and its cue fit). The console keeps no fd after its reply. **Your fds stay valid until you close them**, also when the player takes the permission back while you play; the next `OpenRom` of that entry is then `not-allowed`. One `OpenRom` per instance at a time (`busy`), and the console holds at most 512 fds in flight for every app together (`rate-limited`: try again shortly).
-- `org.ruyaos.Platform1.Roms.OpenRomArt` `(id s) -> (status s, art h)` (box art) is declared and **planned**: today the call fails with the D-Bus error `UnknownMethod`.
+- `org.ruyaos.Platform1.Roms.OpenRomArt` `(id s) -> (status s, art ah)` (box art) is declared and **planned**: today the call fails with the D-Bus error `UnknownMethod`. When it is built, `ok` carries exactly one read-only fd in `art` and every other status an empty array: never a placeholder fd to close.
 
 The sample reads the record of what it holds with one `ListRoms("held", 0, 500)`, then opens each entry once. An fd that arrives in a message belongs to the message: duplicate it, with close-on-exec, before you let the message go:
 
