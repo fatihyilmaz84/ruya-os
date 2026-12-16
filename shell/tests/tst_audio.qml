@@ -408,6 +408,19 @@ Item {
             compare(Audio.channelVolumes.ui, 0)
         }
 
+        // Audio.uiSoundGain (RUY-1794): the one gain of the "UI sounds" channel, SoundPlayer's and ui.json's:
+        // `ui` / 100 clamped to 0..1, 1 while unset or not a number (the C++ check feeds raw maps in).
+        function test_ui_sound_gain_is_clamped() {
+            compare(audioUiSoundGainCheck, "")
+            Audio.setChannelVolume("ui", 40)
+            tryCompare(Audio, "uiSoundGain", 0.4)
+            compare(SoundPlayer.gain, 0.4)      // SoundPlayer reads the same property
+            Audio.setChannelVolume("ui", 0)
+            tryCompare(Audio, "uiSoundGain", 0)
+            Audio.setChannelVolume("ui", 100)
+            tryCompare(Audio, "uiSoundGain", 1)
+        }
+
         function test_volume_keys_while_muted() {
             const osd = find("volumeOsd")
             keyClick(Qt.Key_VolumeMute)

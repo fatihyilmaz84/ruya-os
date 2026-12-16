@@ -5,6 +5,17 @@
 #include "MockAudioBackend.h"
 
 #include <algorithm>
+#include <cmath>
+
+double Audio::uiGainOf(const QVariantMap &channels)
+{
+    const QVariant ui = channels.value(QStringLiteral("ui"));
+    bool ok = false;
+    const double percent = ui.toDouble(&ok);
+    if (!ui.isValid() || !ok || std::isnan(percent))
+        return 1.0;   // unset: full gain, so nothing is silenced before the first report
+    return std::clamp(percent / 100.0, 0.0, 1.0);
+}
 
 Audio::Audio(std::unique_ptr<AudioBackend> backend, QObject *parent)
     : QObject(parent)

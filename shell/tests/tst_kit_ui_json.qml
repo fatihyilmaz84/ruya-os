@@ -61,12 +61,9 @@ Item {
             return kitUiFs.calls().filter(c => c.split(" ").slice(1).some(t => t.split("/")[0] === user))
         }
 
-        // The C++ checks behind it: the ACL bytes and names, the plain-name rule, the sound gain's clamp.
+        // The C++ check behind it: the ACL bytes and names and the plain-name rule.
         function test_acl_bytes_and_plain_names() {
             compare(userAclCheck, "")
-        }
-        function test_ui_sound_gain_is_clamped() {
-            compare(kitUiSoundGainCheck, "")
         }
 
         // The writer's fields are the schema's, all required, nothing else.
@@ -196,6 +193,33 @@ Item {
             const others = kitUiFs.calls().filter(c => !/ ruya-[ab](\/| |$)/.test(c))
             compare(others, [], "nothing for the other names")
             verify(!kitUiFs.exists("ruya-root") && !kitUiFs.exists("ruya-nobody") && !kitUiFs.exists("ruya-a/x"))
+        }
+
+        // The writer's own plain-name guard (RUY-1794): a name that is not plain stops there even when it has a
+        // uid (the fake gives "ruya-a/x" and ".ruya-a" one), so no folder step reaches anything but ruya-a.
+        function test_a_name_that_is_not_plain_stops_at_the_guard_even_with_a_uid() {
+            makeWriter(["ruya-a/x", ".ruya-a", "ruya-a"])
+            tryVerify(() => ui("ruya-a") !== null)
+            compare(kitUiFs.calls(), ["mkdir ruya-a", "mode ruya-a 750", "acl access ruya-a " + folderAcl,
+                                      "acl default ruya-a " + folderAcl, "write ruya-a/.ui.json.tmp",
+                                      "rename ruya-a/.ui.json.tmp ruya-a/ui.json"])
+            verify(!kitUiFs.exists("ruya-a/x") && !kitUiFs.exists(".ruya-a"))
+        }
+
+        // A write that fails is tried again by the next write, which any later change starts (RUY-1794): the
+        // last good ui.json stays meanwhile.
+        function test_a_failed_write_is_retried_at_the_next_change() {
+            const w = makeWriter(["ruya-a"])
+            tryVerify(() => ui("ruya-a") !== null && !w.pending)
+            kitUiFs.failStep("write ruya-a")
+            DeviceSettings.reducedMotion = true
+            tryVerify(() => kitUiFs.calls().filter(c => c.startsWith("write")).length === 2 && !w.pending)
+            compare(ui("ruya-a").reducedMotion, false, "the last good file stays")
+            verify(!kitUiFs.exists("ruya-a/.ui.json.tmp"))
+            kitUiFs.failStep("")
+            DeviceSettings.language = "tr"        // any change: the next write
+            tryVerify(() => ui("ruya-a").language === "tr")
+            compare(ui("ruya-a").reducedMotion, true, "the file is the current document")
         }
 
         // A burst of changes is one write per user; a value set to what it already is writes nothing.

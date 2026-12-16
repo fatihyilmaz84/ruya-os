@@ -16,7 +16,8 @@
 // temporary folder, and a log of every step that changes something, its path relative to that folder
 // ("mkdir ruya-a", "mode ruya-a 750", "acl access ruya-a u::rwx,u:61001:r-x,g::---,m::r-x,o::---",
 // "write ruya-a/.ui.json.tmp", "rename ruya-a/.ui.json.tmp ruya-a/ui.json", "remove ...", "rmdir ...").
-// The host has no profile users: ruya-a is uid 61001, ruya-b 61002, ruya-root 0, any other unknown.
+// The host has no profile users: ruya-a is uid 61001, ruya-b 61002, ruya-root 0, "ruya-a/x" 61003 and
+// ".ruya-a" 61004 (not plain names, with a uid), any other unknown.
 // The ACL is decoded from the kernel's bytes here, independently of UserAcl::xattr().
 class TestKitUiFs : public KitUiFs
 {
@@ -65,8 +66,11 @@ public:
 
     qint64 uidOf(const QString &user) override
     {
+        // Two names that are not plain have a uid here, so that the writer's own plain-name guard (not this
+        // lookup's "unknown") is what keeps them out (RUY-1794).
         static const QHash<QString, qint64> uids{
-            {QStringLiteral("ruya-a"), 61001}, {QStringLiteral("ruya-b"), 61002}, {QStringLiteral("ruya-root"), 0}};
+            {QStringLiteral("ruya-a"), 61001}, {QStringLiteral("ruya-b"), 61002}, {QStringLiteral("ruya-root"), 0},
+            {QStringLiteral("ruya-a/x"), 61003}, {QStringLiteral(".ruya-a"), 61004}};
         return uids.value(user, -1);
     }
     bool makeDir(const QString &path) override

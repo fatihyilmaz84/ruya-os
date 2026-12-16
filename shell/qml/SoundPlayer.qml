@@ -21,7 +21,7 @@ QtObject {
 
     // The "UI sounds" channel (Settings -> Audio), 0..1; scales every cue. Reduced motion does not
     // silence sound; a channel at 0 does.
-    readonly property real gain: (Audio.channelVolumes.ui ?? 100) / 100
+    readonly property real gain: Audio.uiSoundGain
 
     // No cue sounds while the screen saver, the dark screen or sleep is up (T-202): nobody is looking,
     // and the input that wakes the console is eaten.

@@ -23,6 +23,9 @@ class Audio : public QObject
     Q_PROPERTY(bool playing READ isPlaying NOTIFY playingChanged)
     // channel name ("ui", "ambient", "media") -> 0-100
     Q_PROPERTY(QVariantMap channelVolumes READ channelVolumes NOTIFY channelVolumesChanged)
+    // The "UI sounds" channel as a gain, 0..1 (1 while it is unset): the one place that turns `ui` / 100 into
+    // what SoundPlayer applies to every cue and what the kit's ui.json carries as uiSoundGain (RUY-1794).
+    Q_PROPERTY(double uiSoundGain READ uiSoundGain NOTIFY channelVolumesChanged)
     // [{ id, name, kind, isDefault }]
     Q_PROPERTY(QVariantList sinks READ sinks NOTIFY sinksChanged)
     // Every output of the cards (T-322): [{ id, name, kind, card, port, available, active, isDefault, isSaved }]
@@ -46,6 +49,9 @@ public:
     bool isMuted() const { return m_muted; }
     bool isPlaying() const { return m_playing; }
     QVariantMap channelVolumes() const { return m_channels; }
+    double uiSoundGain() const { return uiGainOf(m_channels); }
+    // `ui` / 100 of a channel map, clamped to 0..1; 1 when `ui` is missing or not a number.
+    static double uiGainOf(const QVariantMap &channels);
     QVariantList sinks() const { return m_sinks; }
     QVariantList outputs() const { return m_outputs; }
     QVariantList inputs() const { return m_inputs; }
