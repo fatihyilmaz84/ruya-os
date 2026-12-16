@@ -11,7 +11,8 @@ class KitUiReader;
 // process's KitUiReader. Each change of ui.json sets all six fields from the document: `theme`, `tier`,
 // `uiScale`, `reducedMotion`, `safeArea` and `language`; a field that is missing or of the wrong type gives
 // the setter a value it refuses, so it falls back to the kit's default, and the setters clamp the rest
-// (ThemeSource.h). Before the reader has a good document every value is the kit's default.
+// (ThemeSource.h). Before the reader has a good document every value is the kit's default. A change of `theme`
+// logs one line, "ruya-apphost: theme <key>" (scripts/vm-kit-check.sh reads it).
 class RUYAAPPHOST_EXPORT UiThemeSource : public ThemeSource
 {
     Q_OBJECT

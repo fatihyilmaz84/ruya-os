@@ -10,7 +10,9 @@
   python3 vm-input-probe.py restart          (root) kill -9 ruya-inputd; prints "<old> <new> <ms>"
   python3 vm-input-probe.py pad <seconds> [--join PROFILE]    (root) holds a uinput "physical" pad for that long
       (RUY-409: the shell's route makes its virtual pad); prints "pad ready <node>" once it has a node;
-      --join seats it as that profile's player 1 first (only a seated pad has a virtual pad, RUY-121)
+      --join seats it as that profile's player 1 first (only a seated pad has a virtual pad, RUY-121);
+      --commands FILE taps a button for each new line "tap south|east" of FILE, printing "tapped <button>", and ends
+      the pad at a line "quit" (RUY-1785)
   python3 vm-input-probe.py confirm --profile p1
       (root; RUY-40, RUY-603) a uinput pad with Nintendo's vendor id: the Confirm button swaps Enter and
       Esc for BTN_EAST and BTN_SOUTH by mode; a second pad keeps its own mode (each pad confirms with
@@ -481,7 +483,34 @@ def cmd_pad(args):
             finally:
                 bus.close()
             print(f"joined {status} {slot}", flush=True)
-        time.sleep(args.seconds)
+        if not args.commands:
+            time.sleep(args.seconds)
+            return
+        # RUY-1785 (vm-kit-check.sh): taps on request. Each new line "tap south" or "tap east" of the file taps that
+        # button once and prints "tapped <button>"; "quit" ends the pad (its device and root's marker go, as at the
+        # end of the seconds); the file is read again every 0.1 s until the seconds ran out.
+        buttons = {"south": BTN_SOUTH, "east": BTN_EAST}
+        done = 0
+        end = time.monotonic() + args.seconds
+        while time.monotonic() < end:
+            try:
+                lines = open(args.commands).read().splitlines()
+            except OSError:
+                lines = []
+            for line in lines[done:]:
+                word = line.split()
+                if word == ["quit"]:
+                    print("quit", flush=True)
+                    return
+                if len(word) == 2 and word[0] == "tap" and word[1] in buttons:
+                    pad.emit(EV_KEY, buttons[word[1]], 1)
+                    time.sleep(0.1)
+                    pad.emit(EV_KEY, buttons[word[1]], 0)
+                    print(f"tapped {word[1]}", flush=True)
+                else:
+                    print(f"unknown command {line!r}", flush=True)
+            done = max(done, len(lines))
+            time.sleep(0.1)
     finally:
         pad.close()
 
@@ -2396,6 +2425,7 @@ def main():
     p = sub.add_parser("pad")
     p.add_argument("seconds", type=float)
     p.add_argument("--join", default="", help="seat the pad as this profile's player 1 first (RUY-121)")
+    p.add_argument("--commands", default="", help="a file whose new lines 'tap south|east' tap that button (RUY-1785)")
     cf = sub.add_parser("confirm")
     cf.add_argument("--profile", required=True)
     hd = sub.add_parser("hold")

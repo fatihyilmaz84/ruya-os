@@ -21,8 +21,10 @@
 #   (g) an include of an app-host header (a header under shell/kit/apphost, ADR-015 A4, RUY-1783) in a .h/.cpp
 #       under shell/ outside shell/kit/apphost (shell/src, shell/compositor, shell/tests, and the rest of the
 #       kit: src, platform, testsupport, tests): RuyaAppHost is the app's host, the shell never links it and
-#       RuyaKit and RuyaPlatform never include it. Its other half, a QtMultimedia header outside
-#       shell/kit/apphost, comes with AppSfx (RUY-1785). Only an app (apps/) includes RuyaAppHost.h.
+#       RuyaKit and RuyaPlatform never include it. Only an app (apps/) includes RuyaAppHost.h. Its other half
+#       (RUY-1785): a QtMultimedia header (`<QSoundEffect>`, `<QtMultimedia/...>`, `<QMediaPlayer>`, ...) in a
+#       kit .h/.cpp outside shell/kit/apphost: the kit stays player-free (A4), AppSfx is the app's player.
+#       The shell's own player (SoundPlayer.qml) is the shell's, not a kit file.
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).
@@ -44,6 +46,8 @@ $ImportRe = [regex]'(?m)^\s*import\s+RuyaShell\b'
 $IncludeRe = [regex]'(?m)^\s*#\s*include\s*([<"])([^>"]+)[>"]'
 # (d) A QtNetwork or QtDBus header, by module folder or by class header (case-insensitive: <qnetworkreply.h>).
 $NetDBusRe = [regex]::new('^(QtNetwork|QtDBus)(/|$)|^Q(Network|DBus)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+# (g) A QtMultimedia header, by module folder or by class header (<QSoundEffect>, <qmediaplayer.h>, <QAudioSink>, ...).
+$MultimediaRe = [regex]::new('^QtMultimedia(/|$)|^Q(SoundEffect|Media|Audio|Video|Camera|ImageCapture|ScreenCapture|WindowCapture)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
 
 function Get-Rel([string]$path, [string]$base) { return $path.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/' }
 
@@ -164,7 +168,17 @@ function Invoke-Lint([string]$repo) {
         }
     }
 
-    # (g) the app host is the app's: no include of one of its headers anywhere else under shell/.
+    # (g) the app host is the app's: no include of one of its headers anywhere else under shell/, and the rest of
+    # the kit includes no QtMultimedia header (A4: only the app host plays).
+    foreach ($f in ($kitFiles | Where-Object { ($_.Extension -eq ".h" -or $_.Extension -eq ".cpp") -and -not ((Get-Rel $_.FullName $repo) -like "shell/kit/apphost/*") })) {
+        $code = [IO.File]::ReadAllText($f.FullName)
+        foreach ($m in $IncludeRe.Matches($code)) {
+            $inc = $m.Groups[2].Value
+            if ($MultimediaRe.IsMatch($inc) -or $MultimediaRe.IsMatch((Split-Path -Leaf $inc))) {
+                $findings.Add("$(Get-Rel $f.FullName $repo):$(Get-LineOf $code $m.Index): includes $inc, a QtMultimedia header; the kit stays player-free, only the app host (shell/kit/apphost, AppSfx) plays")
+            }
+        }
+    }
     $appHost = Join-Path $kit "apphost"
     $appHostHeaders = @{}
     if (Test-Path $appHost) { foreach ($h in Get-ChildItem $appHost -Recurse -File -Filter *.h) { $appHostHeaders[$h.Name] = $true } }
@@ -244,6 +258,8 @@ if ($SelfTest) {
         # (g) The app host includes the kit; an app includes the app host.
         Write-Fx "shell/kit/apphost/RuyaAppHost.h" "#pragma once`n#include `"Kit.h`"`n"
         Write-Fx "shell/kit/apphost/RuyaAppHost.cpp" "#include `"RuyaAppHost.h`"`n"
+        # (g) The app host plays: its QtMultimedia includes are legal.
+        Write-Fx "shell/kit/apphost/CuePlayer.cpp" "#include <QSoundEffect>`n#include <QtMultimedia/QMediaDevices>`n"
     }
     $cases = [ordered]@{
         "a member access on a shell singleton" = @({ Write-Fx "shell/kit/qml/Bad.qml" "import QtQuick`nQtObject { readonly property real s: Display.uiScaleFactor }`n" }, 'reads Display\.\*')
@@ -264,6 +280,8 @@ if ($SelfTest) {
         "an app-host include in the kit" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include `"RuyaAppHost.h`"`n" }, '^shell/kit/src/Bad\.cpp:1: includes the app-host header RuyaAppHost\.h')
         "an app-host include in the platform module" = @({ Write-Fx "shell/kit/platform/Bad.h" "#include <apphost/RuyaAppHost.h>`n" }, '^shell/kit/platform/Bad\.h:1: includes the app-host header apphost/RuyaAppHost\.h')
         "an app-host include in the shell" = @({ Write-Fx "shell/src/kithost/Bad.cpp" "#include `"RuyaAppHost.h`"`n" }, '^shell/src/kithost/Bad\.cpp:1: includes the app-host header RuyaAppHost\.h')
+        "a QtMultimedia include in the kit" = @({ Write-Fx "shell/kit/src/Bad.cpp" "#include <QSoundEffect>`n" }, '^shell/kit/src/Bad\.cpp:1: includes QSoundEffect, a QtMultimedia header')
+        "a QtMultimedia module include in the platform module" = @({ Write-Fx "shell/kit/platform/Bad.h" "#include <QtMultimedia/qaudiosink.h>`n" }, '^shell/kit/platform/Bad\.h:1: includes QtMultimedia/qaudiosink\.h, a QtMultimedia header')
         "an app file copied from the kit" = @({ Write-Fx "apps/demo/qml/Tok.qml" "import QtQuick`nItem {}`n" }, '^apps/demo/qml/Tok\.qml: Tok\.qml is also shell/kit/qml/Tok\.qml')
     }
     try {

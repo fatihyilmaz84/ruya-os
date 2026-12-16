@@ -16,9 +16,11 @@ namespace RuyaAppHost {
 // first QML engine. Today the ThemeSource provider over ui.json (UiThemeSource: the console's theme, effects
 // tier, UI size, reduced motion, safe area and language, live) and the InputSource provider over the same
 // reader (UiInputSource: the glyphs' pad family and Confirm mode), read from the app's own user's folder
-// /run/ruya-ui/<user>/ (KitUiReader); and the app's pad: PadKeys reads ruya-input/pad1 and sends its navigation
-// keys to the focus window (RUY-1788). Planned: the Sfx sink AppSfx (Kit-3d). Without a folder (off the console)
-// every value stays the kit's default; without a pad1 (a keyboard sign-in) the app follows the keyboard.
+// /run/ruya-ui/<user>/ (KitUiReader); the Sfx provider over the same reader (AppSfx: the components' cues from
+// the extension's bundled theme at ui.json's uiSoundGain, through one process-wide CuePlayer; silent without a
+// sound server socket, RUY-1785); and the app's pad: PadKeys reads ruya-input/pad1 and sends its navigation
+// keys to the focus window (RUY-1788). Without a folder (off the console) every value stays the kit's default;
+// without a pad1 (a keyboard sign-in) the app follows the keyboard.
 RUYAAPPHOST_EXPORT void install();
 
 // The same with the ui.json reader given (a test's folder); the providers follow `reader`, which must outlive

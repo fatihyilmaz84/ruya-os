@@ -72,6 +72,11 @@
 #                          final, none), the shell's ok, ListRunning's rom:<id> and the door's launch record with that ROM, the
 #                          game stopped through Session1, and a clean VM (also after a TERM) each can FAIL; SKIPPED (exit 2)
 #                          without the sample or its ROM text; `clean` with and without a profile signed in
+#   - vm-kit-check.sh (RUY-1785) against a fake console and a played RomManager: A's ui.json folder before the first app
+#                          (owner, mode, both ACLs, version), no socket, the app's read and theme lines, profile B's refresh
+#                          (B's folder, A's folder the same, B refused), the pad read, two pad1 nodes read none with one log
+#                          line, the pad read again, the cue's stream in the app's scope on ui.json's pad1Confirm, uiSoundGain
+#                          0, and what the check undoes (also after a FAIL) each can FAIL; the `ui`, `pad`, `sound` and `clean` modes
 #   - vm-notifications-check.sh (RUY-730) against a fake Notifications1: each step (unit, exposure, Post and
 #                          Added, MarkRead, a restart that loses items, ids or the setting, the shell's journal
 #                          line and GetAll, the shell's Post, keyed replace, Withdraw, a switched-off source,
@@ -7013,10 +7018,11 @@ pin_case "no build (SDK) pin" "no build ref" "$ship_line"
 mk_inst() { # <root>
     local r="$1" a="$1/app/org.ruyaos.RomManager" x="$1/runtime/org.ruyaos.Platform/x86_64/0/active/files"
     rm -rf "$r"; mkdir -p "$r/repo/tmp" "$r/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/active/files" \
-        "$x/qml/RuyaKit" "$x/qml/RuyaPlatform" "$x/lib" "$a/x86_64/stable/active/files/ruyaos" "$a/current/active"
+        "$x/qml/RuyaKit" "$x/qml/RuyaPlatform" "$x/lib" "$x/share/sounds/dreamglass" "$a/x86_64/stable/active/files/ruyaos" "$a/current/active"
     printf '[core]\nrepo_version=1\nmode=bare-user-only\n' > "$r/repo/config"
     echo module > "$x/qml/RuyaKit/qmldir"; echo module > "$x/qml/RuyaPlatform/qmldir"
     echo elf > "$x/lib/libruyakit.so"; echo elf > "$x/lib/libruyaplatform.so"; echo elf > "$x/lib/libruyaapphost.so"
+    echo '{}' > "$x/share/sounds/dreamglass/theme.json"
     printf '[Application]\nname=org.ruyaos.RomManager\nruntime=org.fedoraproject.KDE6Platform/x86_64/f44\n\n[Extension org.ruyaos.Platform]\ndirectory=ruyaos\nversion=0\n' \
         > "$a/x86_64/stable/active/metadata"
     cp "$a/x86_64/stable/active/metadata" "$a/current/active/metadata"
@@ -7048,6 +7054,7 @@ assert_case "a non-empty /app/ruyaos" "/app/ruyaos is not an empty folder" "echo
 assert_case "an app without /app/ruyaos" "/app/ruyaos is not an empty folder" "rmdir \"\$fr/app/org.ruyaos.RomManager/x86_64/stable/active/files/ruyaos\""
 assert_case "an extension without libruyakit.so" "no lib/libruyakit.so" "rm \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyakit.so\""
 assert_case "an extension without libruyaapphost.so" "no lib/libruyaapphost.so" "rm \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/lib/libruyaapphost.so\""
+assert_case "an extension without the app host's cues" "no share/sounds/dreamglass/theme.json" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/share/sounds\""
 assert_case "an extension without RuyaPlatform" "no qml/RuyaPlatform/qmldir" "rm -r \"\$fr/runtime/org.ruyaos.Platform/x86_64/0/active/files/qml/RuyaPlatform\""
 printf 'org.ruyaos.RomManager\n%s.Other\n' "$fixture_ns" > "$fi_/manager-apps2"
 mk_inst "$fr"
@@ -8564,6 +8571,330 @@ FAKE_BUG=nobody rmclean clean-nobody
 grep -q '"installed": \[\]' "$rmx/clean-nobody/state.json" && grep -q '"remote": false' "$rmx/clean-nobody/state.json" && [ ! -e "$rmx/clean-nobody/coll" ] \
     && pass "rom manager: clean with nobody signed in still removes the fixture, the remote and the planted entry" \
     || fail "rom manager: clean (nobody signed in) left something: $(head -c 300 "$rmx/clean-nobody/state.json")"
+
+#@@ section kit uses door-fake
+# RUY-1785: vm-kit-check.sh (ADR-015 A2.3, A3.3, A4): the kit's app host in the real RomManager on an image. One fake console
+# over busctl (Session1's Launch, ListRunning and Stop; Profiles1's CreateProfile, DeleteProfile and ListProfiles), systemctl,
+# journalctl, date, stat, getfacl, find, readlink, runuser, pw-dump and vm-input-probe.py (a bash stand-in for its `pad` and
+# `mkdev pad`). The app is played by the fake at each `sleep` the check makes (`tick`): it logs that it read ui.json and each
+# theme it sees, holds the one ruya-input/pad1 node of the fake sysfs open, none (with one log line) when there are two, and
+# plays a cue (a stream of its pid in pw-dump) when the pad taps the button ui.json's pad1Confirm names. FAKE_BUG breaks one
+# fact (each assertion has its mutation).
+echo "== vm-kit-check.sh: the kit's app host in the real RomManager (RUY-1785) =="
+kx="$tmp/kit"; mkdir -p "$kx/bin"
+door_fake_lib "$kx"
+cat > "$kx/fake.py" <<'PYEOF'
+import glob, json, os
+from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
+MANAGER, UID, USER = "org.ruyaos.RomManager", 1001, "ruya-p1"
+UI, SYS, KX = os.environ["FAKE_UI"], os.environ["FAKE_SYS"], os.environ["FAKE_KX"]
+load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "b": "", "ino": {}, "app": {}})
+def unit(app):
+    return "ruya-app-ruya-p1-%s.service" % app
+def app():
+    return next((i for i in st["inst"].values() if i["app"] == MANAGER), None)
+def ui_doc():
+    try:
+        return json.load(open(os.path.join(UI, USER, "ui.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+def applog(line):
+    st["journal"].append([st["clock"], line])
+def pad1_nodes():
+    out = []
+    for d in sorted(glob.glob(SYS + "/input*")):
+        try:
+            phys = open(d + "/phys").read().strip()
+        except OSError:
+            continue
+        if phys == "ruya-input/pad1":
+            out += ["/dev/input/" + os.path.basename(e) for e in sorted(glob.glob(d + "/event*"))]
+    return out
+def tick():
+    """The running app: what it logs and which nodes it holds open since the last tick."""
+    i = app()
+    if i is None:
+        return
+    a = st["app"]
+    if not a.get("read") and "no_read_log" not in bugs:
+        applog("ruya-apphost: %s: read" % open(KX + "/ui-path.txt").read().strip())
+        a["read"] = True
+    theme = ui_doc().get("theme", "")
+    if theme != a.get("theme"):
+        a["theme"] = theme
+        if "no_theme_log" not in bugs and not ("stale_after_refresh" in bugs and st["b"]):
+            applog("ruya-apphost: theme %s" % theme)
+    nodes = pad1_nodes()
+    fd = "%s/%s/fd" % (proc, i["apid"])
+    os.makedirs(fd, exist_ok=True)
+    for f in os.listdir(fd):
+        os.remove(fd + "/" + f)
+    open(fd + "/1", "w").write("/dev/null")
+    if len(nodes) == 1:
+        a["two"] = False
+        if "no_pad_read" not in bugs and not ("no_reread" in bugs and a.get("was_two")):
+            open(fd + "/7", "w").write(nodes[0])
+    elif len(nodes) > 1:
+        a["was_two"] = True
+        if "reads_two" in bugs:
+            open(fd + "/7", "w").write(nodes[0])
+        if not a.get("two"):
+            a["two"] = True
+            for _ in range(0 if "no_two_log" in bugs else 2 if "two_log_twice" in bugs else 1):
+                applog("ruya-apphost: two ruya-input/pad1 nodes; reading none")
+common_tool()
+if tool == "tick":
+    tick()
+    save()
+    sys.exit(0)
+if tool == "stat":
+    # stat -c <format> <folder of FAKE_UI>: ruya-shell's, 0750; the inode the fake keeps per folder.
+    name = os.path.basename(args[-1].rstrip("/"))
+    if args[1] == "%i":
+        print(st["ino"].get(name, 1))
+    else:
+        print("ruya-shell %s" % ("755" if "mode" in bugs else "750"))
+    sys.exit(0)
+if tool == "getfacl":
+    name = os.path.basename(args[-1].rstrip("/"))
+    lines = ["user::rwx", "user:%s:r-x" % name, "group::---", "mask::r-x", "other::---",
+             "default:user::rwx", "default:user:%s:r-x" % name, "default:group::---", "default:mask::r-x", "default:other::---"]
+    if "no_acl" in bugs:
+        lines.remove("user:%s:r-x" % name)
+    if "no_default_acl" in bugs:
+        lines.remove("default:user:%s:r-x" % name)
+    print("\n".join(lines))
+    sys.exit(0)
+if tool == "pwdump":
+    # The graph around the tap: a stream of ruya-shell's (not the app's), and the app's cue when the tap was the Accept.
+    try:
+        tapped = open(KX + "/tapped").read().strip()
+    except OSError:
+        tapped = ""
+    doc = ui_doc()
+    objs = [{"id": 30, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 4242}}},
+            {"id": 31, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 30, "application.process.binary": "ruya-shell"}}}]
+    print(json.dumps(objs))
+    i = app()
+    if i and tapped == (doc.get("pad1Confirm") or "south") and doc.get("uiSoundGain", 1) > 0 and "no_stream" not in bugs:
+        print(json.dumps([{"id": 40, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": int(i["apid"])}}},
+                          {"id": 41, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 40, "application.process.binary": "rom-manager"}}}]))
+    sys.exit(0)
+if tool == "systemctl":
+    if "stop" in args:
+        for i in list(st["inst"].values()):
+            if scope(i) in args or "ruya-app-*.service" in args:
+                drop_instance(i, UID)
+    elif "list-units" in args:
+        list_units()
+    save()
+    sys.exit(0)
+if tool != "busctl":
+    sys.exit(0)
+if args[1] == "get-property":
+    print('s "p1"')
+    sys.exit(0)
+method, rest = args[5], args[6:]
+if method == "Launch":
+    iid, cpid, apid = new_ids()
+    i = {"app": rest[1], "iid": iid, "cpid": cpid, "apid": apid, "unit": unit(rest[1])}
+    make_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (rest[1], iid), ["QT_QPA_PLATFORM=wayland"])
+    sc = "app-flatpak-other-1.scope" if "other_scope" in bugs else scope(i)
+    open("%s/%s/cgroup" % (proc, apid), "w").write("0::/user.slice/user-1001.slice/user@1001.service/app.slice/%s\n" % sc)
+    st["app"] = {}
+    save()
+    print('ss "ok" "%s"' % i["unit"])
+elif method == "ListRunning":
+    items = ['"instance" s "%s" "app_id" s "%s" "item" s "flatpak:%s"' % (i["unit"], i["app"], i["app"]) for i in st["inst"].values()]
+    if "app_left" in bugs:
+        items.append('"instance" s "ruya-app-ruya-p1-x.service" "app_id" s "x" "item" s "flatpak:x"')
+    print("aa{sv} %d %s" % (len(items), " ".join("3 " + x for x in items)) if items else "aa{sv} 0")
+elif method == "Stop":
+    for i in list(st["inst"].values()):
+        if i["unit"] == rest[1]:
+            drop_instance(i, UID)
+    save()
+    print('s "ok"')
+elif method == "CreateProfile":
+    st["b"] = "p2"
+    if "no_refresh" not in bugs:
+        os.makedirs(os.path.join(UI, "ruya-p2"), exist_ok=True)
+    if "recreate" in bugs:
+        st["ino"]["ruya-p1"] = 2
+    save()
+    print('ssuu "ok" "p2" 1002 1002')
+elif method == "DeleteProfile":
+    if "delete_fails" in bugs:
+        print('suu "not-allowed" 0 0')
+    else:
+        st["b"] = ""
+        d = os.path.join(UI, "ruya-p2")
+        if os.path.isdir(d):
+            os.rmdir(d)
+        save()
+        print('suu "ok" 0 0')
+elif method == "ListProfiles":
+    print('a(ssssb) 2 "p1" "Admin" "#ffffff" "admin" true' + (' "p2" "Check Kit" "#ffffff" "standard" false' if st["b"] else ""))
+else:
+    print('s "ok"')
+PYEOF
+for t in systemctl journalctl busctl date getfacl; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$kx/fake.py" "$t" > "$kx/bin/$t"; chmod +x "$kx/bin/$t"
+done
+# sleep: the app runs a tick, then the check waits a tenth of a second (its waits are counted in calls, the fakes answer at once).
+printf '#!/bin/sh\n"%s" "%s" tick\nexec "%s" 0.1\n' "$realpy" "$kx/fake.py" "$real_sleep" > "$kx/bin/sleep"
+# stat and readlink of the fake folders and file descriptors; anything else is the real tool.
+printf '#!/bin/sh\ncase "$*" in *"$FAKE_UI"*) exec "%s" "%s" stat "$@" ;; esac\nexec /usr/bin/stat "$@"\n' "$realpy" "$kx/fake.py" > "$kx/bin/stat"
+printf '#!/bin/sh\ncase "$1" in "$FAKE_PROC"/*) cat "$1"; exit 0 ;; esac\nexec /usr/bin/readlink "$@"\n' > "$kx/bin/readlink"
+printf '#!/bin/sh\ncase ",${FAKE_BUG:-}," in *,socket,*) case "$*" in *"-type s"*) echo "$1/ruya-p1/bus"; exit 0 ;; esac ;; esac\nexec /usr/bin/find "$@"\n' > "$kx/bin/find"
+printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$kx/bin/getent"
+printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-p2) echo 1002 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$kx/bin/id"
+# pw-dump --monitor: the graph once the pad has tapped (or after 8 s, as the check's timeout ends it).
+printf '#!/bin/sh\nn=0\nwhile [ ! -e "$FAKE_KX/tapped" ] && [ "$n" -lt 80 ]; do "%s" 0.1; n=$((n + 1)); done\nexec "%s" "%s" pwdump\n' "$real_sleep" "$realpy" "$kx/fake.py" > "$kx/bin/pw-dump"
+# python3: the probe is the bash stand-in below; everything else is python.
+printf '#!/bin/sh\ncase "$1" in *vm-input-probe.py) shift; exec bash "%s" "$@" ;; esac\nexec "%s" "$@"\n' "$kx/probe.sh" "$realpy" > "$kx/bin/python3"
+# runuser -u <user> -- <command>: B (ruya-p2) is refused A's folder; anything else runs as it is.
+cat > "$kx/bin/runuser" <<'SHIMEOF'
+#!/bin/sh
+u=""
+while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do [ "$1" = -u ] && u="$2"; shift; done
+shift
+if [ "$u" = ruya-p2 ]; then
+    case "$*" in
+    *"$FAKE_UI/ruya-p1"*)
+        case "$1,${FAKE_BUG:-}" in ls,b_lists|cat,b_reads) ;; *) echo "$1: Permission denied" >&2; exit 1 ;; esac ;;
+    esac
+fi
+exec "$@"
+SHIMEOF
+# The probe: `pad <s> --join <p> --commands <file>` seats a pad (the profile's virtual pad1 appears in the fake sysfs) and taps
+# on request; `mkdev pad` makes a second ruya-input/pad1 node as the profile's user. Each removes its node when it is ended.
+cat > "$kx/probe.sh" <<SHIMEOF
+#!/bin/bash
+rs="$real_sleep"
+SHIMEOF
+cat >> "$kx/probe.sh" <<'SHIMEOF'
+bug() { case ",${FAKE_BUG:-}," in *,"$1",*) return 0 ;; esac; return 1; }
+node() { mkdir -p "$FAKE_SYS/$1/$2"; echo ruya-input/pad1 > "$FAKE_SYS/$1/phys"; }
+case "$1" in
+pad)
+    cmds=""; while [ "$#" -gt 0 ]; do [ "$1" = --commands ] && cmds="$2"; shift; done
+    echo "pad ready /dev/input/event40"
+    if bug no_seat; then echo "joined not-allowed 0"; exit 0; fi
+    trap 'rm -rf "$FAKE_SYS/input50"; exit 0' TERM
+    node input50 event50
+    echo "joined ok 1"
+    done=0
+    while :; do
+        n=0
+        while IFS= read -r line; do
+            n=$((n + 1)); [ "$n" -gt "$done" ] || continue
+            set -- $line
+            if [ "$1" = tap ]; then echo "$2" > "$FAKE_KX/tapped"; echo "tapped $2"
+            elif [ "$1" = quit ] && ! bug quit_ignored; then rm -rf "$FAKE_SYS/input50"; echo quit; touch "$FAKE_KX/quit"; exit 0
+            else echo "unknown command '$line'"; fi
+        done < "$cmds"
+        done=$n
+        "$rs" 0.1
+    done ;;
+mkdev)
+    if bug standin_refused; then echo "refused EACCES"; exit 0; fi
+    trap 'rm -rf "$FAKE_SYS/input51"; exit 0' TERM
+    node input51 event51
+    echo "made input51 /dev/input/event51"
+    while :; do "$rs" 0.1; done ;;
+esac
+SHIMEOF
+chmod +x "$kx/bin/"* "$kx/probe.sh"
+kitrun() { # <run folder> [<mode>], FAKE_BUG in the environment: one run of the check with a state of its own (runs go in parallel)
+    local rd="$1"
+    rm -rf "$rd"; mkdir -p "$rd/run" "$rd/proc" "$rd/home" "$rd/ui/ruya-p1" "$rd/sys" "$rd/kx"
+    case ",${FAKE_BUG:-}," in *,no_folder,*) rmdir "$rd/ui/ruya-p1" ;; esac
+    gain=0.5; case ",${FAKE_BUG:-}," in *,gain0,*) gain=0 ;; esac
+    [ ! -d "$rd/ui/ruya-p1" ] || printf '{"version":1,"theme":"dreamglass","tier":"high","pad1Confirm":"east","soundTheme":"dreamglass","uiSoundGain":%s}' "$gain" > "$rd/ui/ruya-p1/ui.json"
+    [ ! -f "$rd/ui/ruya-p1/ui.json" ] || cp "$rd/ui/ruya-p1/ui.json" "$rd/ui.json.first"
+    echo "$rd/ui/ruya-p1/ui.json" > "$rd/kx/ui-path.txt"
+    FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_UI="$rd/ui" FAKE_SYS="$rd/sys" FAKE_KX="$rd/kx" \
+        PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_MG_WAIT=3 KIT_UI_DIR="$rd/ui" KIT_SYS_INPUT="$rd/sys" KIT_WORK="$rd/work" KIT_WAIT=20 \
+        PATH="$kx/bin:$shims:$PATH" bash "$here/vm-kit-check.sh" "${2:-check}" > "$rd.out" 2>&1
+    echo "exit $?" >> "$rd.out"
+}
+kit_bugs="app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_scope gain0 delete_fails"
+kitrun "$kx/good" &
+for m in ui pad sound; do kitrun "$kx/mode-$m" "$m" & done
+for b in $kit_bugs quit_ignored; do FAKE_BUG="$b" kitrun "$kx/bug-$b" & done
+wait
+out="$(cat "$kx/good.out")"
+for want in "PASS: profile p1 is signed in" "PASS: no app of p1 runs (ListRunning is empty)" "PASS: $kx/good/ui/ruya-p1 is ruya-shell's, 0750" \
+    "PASS: its access ACL lets ruya-p1 in (user:ruya-p1:r-x)" "PASS: its default ACL hands ruya-p1 the files" "PASS: ruya-p1 reads $kx/good/ui/ruya-p1/ui.json, version 1" \
+    "PASS: $kx/good/ui holds no socket" "PASS: a uinput pad is seated as p1's player 1" "PASS: Launch org.ruyaos.RomManager through Session1: ruya-app-ruya-p1-org.ruyaos.RomManager.service" \
+    "PASS: the app read $kx/good/ui/ruya-p1/ui.json (its log)" "PASS: $kx/good/ui holds no socket with the app running" \
+    "PASS: a theme change reached the running app (its log: theme vm-kit-check-1)" "PASS: CreateProfile made profile B, p2" \
+    "PASS: the shell made B's folder $kx/good/ui/ruya-p2" "PASS: A's folder is the same one after the refresh" "PASS: B (ruya-p2) cannot list A's folder" \
+    "PASS: B (ruya-p2) cannot read A's ui.json" "PASS: after the refresh a theme change still reaches the running app (theme vm-kit-check-2)" \
+    "PASS: the pad appears: one ruya-input/pad1 node (/dev/input/event50), and the app reads it" "PASS: ruya-p1 made a second ruya-input/pad1 node (/dev/input/event51)" \
+    "PASS: two ruya-input/pad1 nodes: the app holds none open" "PASS: the app logged 'two ruya-input/pad1 nodes; reading none' once" \
+    "PASS: the stand-in gone, the app reads the one ruya-input/pad1 again" "PASS: Accept (east, ui.json's pad1Confirm) tapped on the pad" \
+    "binary=rom-manager" "PASS: a Stream/Output/Audio whose pipewire.sec.pid is in app-flatpak-org.ruyaos.RomManager-" "PASS: profile B (p2) is deleted" \
+    "ALL CHECKS PASSED" "exit 0"; do
+    expect_contains "kit: $want" "$out" "$want"
+done
+expect_lacks "kit: no FAIL when all is well" "$out" "FAIL"
+expect_contains "kit: the bystander stream is seen and not taken for the app's" "$out" "binary=ruya-shell pids=4242 app=-"
+cmp -s "$kx/good/ui/ruya-p1/ui.json" "$kx/good/ui.json.first" && pass "kit: A's ui.json is put back at the end" || fail "kit: A's ui.json is not the one the check found: $(cat "$kx/good/ui/ruya-p1/ui.json")"
+grep -q '"inst": {}' "$kx/good/state.json" && grep -q '"b": ""' "$kx/good/state.json" && [ ! -e "$kx/good/ui/ruya-p2" ] && [ -z "$(ls "$kx/good/sys")" ] \
+    && pass "kit: the app is stopped, profile B and its folder are gone, the pads' nodes are gone" || fail "kit: something the check made is left: $(head -c 300 "$kx/good/state.json"); sys: $(ls "$kx/good/sys" | tr '\n' ' ')"
+[ -e "$kx/good/kx/quit" ] && pass "kit: the seated pad is ended through its commands (quit), not killed" || fail "kit: the seated pad got no quit"
+# A pad that does not take the quit is killed: nothing is left either.
+[ -z "$(ls "$kx/bug-quit_ignored/sys")" ] && expect_contains "kit: a pad that ignores quit is killed, the check still passes" "$(cat "$kx/bug-quit_ignored.out")" "ALL CHECKS PASSED" \
+    || fail "kit: a pad that ignores quit is left: $(ls "$kx/bug-quit_ignored/sys" | tr '\n' ' ')"
+out="$(cat "$kx/mode-ui.out")"
+expect_contains "kit: ui mode passes" "$out" "ALL CHECKS PASSED"
+expect_lacks "kit: ui mode seats no pad" "$out" "a uinput pad is seated"
+out="$(cat "$kx/mode-pad.out")"
+expect_contains "kit: pad mode passes" "$out" "ALL CHECKS PASSED"
+expect_contains "kit: pad mode reads the pad" "$out" "PASS: the pad appears"
+expect_lacks "kit: pad mode makes no profile B" "$out" "CreateProfile"
+out="$(cat "$kx/mode-sound.out")"
+expect_contains "kit: sound mode passes" "$out" "ALL CHECKS PASSED"
+expect_contains "kit: sound mode taps ui.json's pad1Confirm" "$out" "PASS: Accept (east, ui.json's pad1Confirm) tapped on the pad"
+for case in "app_left:FAIL: an app of p1 still runs, so this is not before its first app" \
+    "no_folder:FAIL: no $kx/bug-no_folder/ui/ruya-p1 before p1's first app" \
+    "mode:FAIL: $kx/bug-mode/ui/ruya-p1 is 'ruya-shell 755', want 'ruya-shell 750'" \
+    "no_acl:FAIL: no access ACL entry user:ruya-p1:r-x" "no_default_acl:FAIL: no default ACL entry user:ruya-p1:r-x" \
+    "socket:FAIL: sockets in $kx/bug-socket/ui: $kx/bug-socket/ui/ruya-p1/bus" \
+    "no_read_log:FAIL: no 'ruya-apphost: $kx/bug-no_read_log/ui/ruya-p1/ui.json: read' in the app's log" \
+    "no_theme_log:FAIL: no 'ruya-apphost: theme vm-kit-check-1' in the app's log" \
+    "no_refresh:FAIL: no $kx/bug-no_refresh/ui/ruya-p2 20 s after CreateProfile" \
+    "recreate:FAIL: A's folder was made again by the refresh (inode 1, now 2)" \
+    "b_lists:FAIL: B (ruya-p2) lists A's folder" "b_reads:FAIL: B (ruya-p2) reads A's ui.json" \
+    "stale_after_refresh:FAIL: no 'ruya-apphost: theme vm-kit-check-2' in the app's log" \
+    "no_seat:FAIL: the stand-in pad was not seated" "no_pad_read:FAIL: the app does not read the one ruya-input/pad1 in 20 s" \
+    "standin_refused:FAIL: no stand-in: refused EACCES" "reads_two:FAIL: two ruya-input/pad1 nodes, but the app still holds '/dev/input/event50" \
+    "no_two_log:FAIL: no 'two ruya-input/pad1 nodes; reading none' in the app's log" \
+    "two_log_twice:FAIL: the app logged 'two ruya-input/pad1 nodes; reading none' 2 times, want once" \
+    "no_reread:FAIL: the stand-in is gone but the app does not read the one ruya-input/pad1" \
+    "no_stream:FAIL: no output stream with a pipewire.sec.pid in app-flatpak-org.ruyaos.RomManager-" \
+    "other_scope:FAIL: no output stream with a pipewire.sec.pid in app-flatpak-org.ruyaos.RomManager-" \
+    "gain0:FAIL: ui.json's uiSoundGain is 0: the UI sounds channel is at 0" \
+    "delete_fails:FAIL: DeleteProfile p2: suu \"not-allowed\" 0 0"; do
+    out="$(cat "$kx/bug-${case%%:*}.out" 2>&1)"
+    expect_contains "kit: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "kit: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+# A FAIL in the middle still undoes what the check made: the app, profile B, A's ui.json.
+grep -q '"inst": {}' "$kx/bug-no_two_log/state.json" && grep -q '"b": ""' "$kx/bug-no_two_log/state.json" && cmp -s "$kx/bug-no_two_log/ui/ruya-p1/ui.json" "$kx/bug-no_two_log/ui.json.first" \
+    && pass "kit: after a FAIL the app is stopped, B deleted and ui.json put back" || fail "kit: a failed run left something: $(head -c 300 "$kx/bug-no_two_log/state.json")"
+# `clean`: profile B left by an earlier run is deleted, its ui.json copy put back.
+rd="$kx/clean"; rm -rf "$rd"; mkdir -p "$rd/run" "$rd/proc" "$rd/home" "$rd/ui/ruya-p1" "$rd/ui/ruya-p2" "$rd/sys" "$rd/kx" "$rd/work"
+printf '{"n": 0, "clock": 1000, "inst": {}, "journal": [], "b": "p2", "ino": {}, "app": {}}' > "$rd/state.json"
+echo '{"version":1,"theme":"vm-kit-check-2"}' > "$rd/ui/ruya-p1/ui.json"; echo '{"version":1,"theme":"dreamglass"}' > "$rd/work/ui.json.orig"
+out="$(FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_UI="$rd/ui" FAKE_SYS="$rd/sys" FAKE_KX="$rd/kx" \
+    PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" KIT_UI_DIR="$rd/ui" KIT_SYS_INPUT="$rd/sys" KIT_WORK="$rd/work" \
+    PATH="$kx/bin:$shims:$PATH" bash "$here/vm-kit-check.sh" clean 2>&1)"
+expect_contains "kit: clean says what it removed" "$out" "removed the kit check's leftovers"
+grep -q '"b": ""' "$rd/state.json" && grep -q dreamglass "$rd/ui/ruya-p1/ui.json" && [ ! -e "$rd/work" ] \
+    && pass "kit: clean deletes profile B, puts ui.json back and removes its folder" || fail "kit: clean left something: $(head -c 200 "$rd/state.json"); ui.json: $(cat "$rd/ui/ruya-p1/ui.json")"
 
 #@@ end
 # What a section hands the runner: its number of FAIL lines (the runner prints the summary line).

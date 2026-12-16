@@ -5,6 +5,8 @@
 // ThemeSource, and the Theme tokens over it, follow the file. Files are written as the shell's writer does
 // (KitUiWriter): a temporary file renamed over ui.json.
 
+#include "AppSfx.h"
+#include "CuePlayer.h"
 #include "FakePadIo.h"
 #include "KitUiReader.h"
 #include "PadKeys.h"
@@ -20,6 +22,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QMetaEnum>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QRegularExpression>
@@ -70,6 +73,74 @@ constexpr int BtnMode = 0x13c;
 constexpr int DpadDown = 0x221;
 constexpr int DpadRight = 0x223;
 const QString Pad1 = QStringLiteral("/dev/input/event5");
+
+// A CuePlayer that records what AppSfx asks of it: the files preloaded, and each play as "<file name> <gain>".
+class RecordingPlayer : public CuePlayer
+{
+public:
+    QStringList preloaded;
+    QStringList played;
+
+    void preload(const QUrl &file) override { preloaded.append(file.fileName()); }
+    void play(const QUrl &file, qreal gain) override { played.append(file.fileName() + QLatin1Char(' ') + QString::number(gain)); }
+};
+
+// Sets (or, with a null value, unsets) an environment variable for a scope, and puts the old value back.
+class ScopedEnv
+{
+public:
+    ScopedEnv(const char *name, const QByteArray &value)
+        : m_name(name), m_had(qEnvironmentVariableIsSet(name)), m_old(qgetenv(name))
+    {
+        if (value.isNull())
+            qunsetenv(name);
+        else
+            qputenv(name, value);
+    }
+    ~ScopedEnv()
+    {
+        if (m_had)
+            qputenv(m_name, m_old);
+        else
+            qunsetenv(m_name);
+    }
+
+private:
+    const char *m_name;
+    bool m_had;
+    QByteArray m_old;
+};
+
+// The messages logged while it lives (one at a time).
+class LogCapture
+{
+public:
+    LogCapture() { s_lines = &lines; m_old = qInstallMessageHandler(handler); }
+    ~LogCapture() { qInstallMessageHandler(m_old); s_lines = nullptr; }
+    QStringList lines;
+
+private:
+    static void handler(QtMsgType, const QMessageLogContext &, const QString &message)
+    {
+        if (s_lines)
+            s_lines->append(message);
+    }
+    static inline QStringList *s_lines = nullptr;
+    QtMessageHandler m_old;
+};
+
+// A theme folder: a theme.json whose `cues` are `cues`, and an empty file for each name in `files`.
+void writeTheme(const QString &folder, const QJsonObject &cues, const QStringList &files)
+{
+    QVERIFY(QDir().mkpath(folder));
+    QFile json(folder + QStringLiteral("/theme.json"));
+    QVERIFY(json.open(QIODevice::WriteOnly));
+    json.write(QJsonDocument(QJsonObject{{"name", "t"}, {"cues", cues}}).toJson());
+    for (const QString &name : files) {
+        QFile f(folder + QLatin1Char('/') + name);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+    }
+}
 
 // A window that logs the key events it gets: "+Down" a press, "-Down" a release, "r" after an auto-repeat.
 class KeyLog : public QWindow
@@ -157,6 +228,21 @@ private slots:
         QCOMPARE(theme.language(), QStringLiteral("tr"));
         QCOMPARE(reader.watched(), QStringList{folder(QStringLiteral("ruya-a"))});
         QCOMPARE(reader.state(), QStringLiteral("read"));
+    }
+
+    // A change of the colour theme logs one line, a document with the same theme none (vm-kit-check.sh reads it).
+    void themeChangeLogsOneLine()
+    {
+        write(QStringLiteral("ruya-a"), document());
+        LogCapture log;
+        KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        UiThemeSource theme(&reader);
+        write(QStringLiteral("ruya-a"), document({{"tier", "high"}}));
+        QTRY_COMPARE(theme.tier(), QStringLiteral("high"));
+        write(QStringLiteral("ruya-a"), document({{"theme", "sunset"}}));
+        QTRY_COMPARE(theme.theme(), QStringLiteral("sunset"));
+        QCOMPARE(log.lines.filter(QStringLiteral("ruya-apphost: theme")),
+                 (QStringList{"ruya-apphost: theme midnight", "ruya-apphost: theme sunset"}));
     }
 
     // A malformed file, of any kind, keeps the kit's defaults; after a good one it keeps that one's values.
@@ -513,12 +599,144 @@ private slots:
         QCOMPARE(window->keys, QStringList{"+Down"});
     }
 
+    // AppSfx plays each cue's file of the bundled theme through the player, at the cue's base gain times
+    // uiSoundGain (live, clamped, missing = 1); a product of 0 plays nothing; every cue is preloaded once.
+    void sfxPlaysTheCueAtItsGain()
+    {
+        const ScopedEnv dry("RUYA_SOUNDS_DRY", QByteArray());
+        write(QStringLiteral("ruya-a"), document({{"uiSoundGain", 0.5}}));
+        KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        RecordingPlayer player;
+        AppSfx sfx(&reader, &player, QStringLiteral(RUYA_SOUND_SOURCE));
+        QCOMPARE(player.preloaded.size(), int(Sfx::Cue::ToggleOff) + 1);
+        QVERIFY(player.preloaded.contains(QStringLiteral("navigate.wav")));
+        QVERIFY(!player.preloaded.contains(QStringLiteral("startup.wav")));
+        sfx.select();
+        sfx.navigate();
+        sfx.volume();
+        sfx.toggled(false);
+        QCOMPARE(player.played, (QStringList{"select.wav 0.5", "navigate.wav 0.3", "volume.wav 0.4", "toggle-off.wav 0.5"}));
+
+        player.played.clear();
+        write(QStringLiteral("ruya-a"), document({{"uiSoundGain", 1}}));
+        QTRY_COMPARE(sfx.gain(), 1.0);
+        sfx.navigate();
+        write(QStringLiteral("ruya-a"), document({{"uiSoundGain", 0}}));
+        QTRY_COMPARE(sfx.gain(), 0.0);
+        sfx.select();                                    // silent
+        write(QStringLiteral("ruya-a"), document({{"uiSoundGain", 3}}));
+        QTRY_COMPARE(sfx.gain(), 1.0);                   // clamped
+        sfx.back();
+        write(QStringLiteral("ruya-a"), document({{"uiSoundGain", -1}}));
+        QTRY_COMPARE(sfx.gain(), 0.0);
+        sfx.back();                                      // silent
+        write(QStringLiteral("ruya-a"), document({{"uiSoundGain", QJsonValue::Null}}));
+        QTRY_COMPARE(sfx.gain(), 1.0);                   // missing
+        sfx.error();
+        QCOMPARE(player.played, (QStringList{"navigate.wav 0.6", "back.wav 1", "error.wav 1"}));
+        QCOMPARE(player.preloaded.size(), int(Sfx::Cue::ToggleOff) + 1);   // a gain change loads nothing again
+    }
+
+    // Which file: the chosen theme's when it is a folder of the sounds directory, the bundled theme's for a cue
+    // it does not name; a `user:` theme, a path and a file outside the folder play the bundled theme.
+    void sfxFollowsTheSoundTheme()
+    {
+        const ScopedEnv dry("RUYA_SOUNDS_DRY", QByteArray());
+        const QString sounds = m_root->filePath(QStringLiteral("sounds"));
+        writeTheme(sounds + QStringLiteral("/dreamglass"), {{"select", "select.wav"}, {"back", "back.wav"}},
+                   {"select.wav", "back.wav"});
+        writeTheme(sounds + QStringLiteral("/chime"), {{"select", "ding.wav"}, {"back", "../dreamglass/back.wav"}},
+                   {"ding.wav"});
+        write(QStringLiteral("ruya-a"), document({{"soundTheme", "chime"}}));
+        KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        RecordingPlayer player;
+        AppSfx sfx(&reader, &player, sounds);
+        QCOMPARE(sfx.file(Sfx::Cue::Select), QUrl::fromLocalFile(sounds + QStringLiteral("/chime/ding.wav")));
+        QCOMPARE(sfx.file(Sfx::Cue::Back), QUrl::fromLocalFile(sounds + QStringLiteral("/dreamglass/back.wav")));
+        QCOMPARE(sfx.file(Sfx::Cue::Navigate), QUrl());   // no theme names it: silent
+        sfx.navigate();
+        QCOMPARE(player.played, QStringList{});
+        for (const char *theme : {"user:chime", "../sounds/chime", ""}) {
+            write(QStringLiteral("ruya-a"), document({{"soundTheme", theme}}));
+            QTRY_COMPARE(sfx.file(Sfx::Cue::Select), QUrl::fromLocalFile(sounds + QStringLiteral("/dreamglass/select.wav")));
+            write(QStringLiteral("ruya-a"), document({{"soundTheme", "chime"}}));
+            QTRY_COMPARE(sfx.file(Sfx::Cue::Select), QUrl::fromLocalFile(sounds + QStringLiteral("/chime/ding.wav")));
+        }
+    }
+
+    // RUYA_SOUNDS_DRY: the player is never asked, neither to load nor to play.
+    void sfxDryMutes()
+    {
+        const ScopedEnv dry("RUYA_SOUNDS_DRY", "1");
+        write(QStringLiteral("ruya-a"), document());
+        KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        RecordingPlayer player;
+        AppSfx sfx(&reader, &player, QStringLiteral(RUYA_SOUND_SOURCE));
+        QVERIFY(!sfx.file(Sfx::Cue::Select).isEmpty());
+        sfx.select();
+        sfx.navigate();
+        QCOMPARE(player.preloaded, QStringList{});
+        QCOMPARE(player.played, QStringList{});
+    }
+
+    // No sound server socket (no --socket=pulseaudio, or the profile's pulse server is down): no player, one
+    // log line, and every cue is silent; with the socket there, the default player.
+    void sfxWithoutASocketStaysSilent()
+    {
+        QTemporaryDir runtime;
+        QVERIFY(runtime.isValid());
+        const ScopedEnv server("PULSE_SERVER", QByteArray());
+        const ScopedEnv xdg("XDG_RUNTIME_DIR", QFile::encodeName(runtime.path()));
+        const QString socket = runtime.path() + QStringLiteral("/pulse/native");
+        QCOMPARE(AppSfx::pulseSocket(), socket);
+        QTest::ignoreMessage(QtInfoMsg, qPrintable(QStringLiteral("ruya-apphost: no sound server socket (%1); the UI sounds are off").arg(socket)));
+        QObject owner;
+        QCOMPARE(AppSfx::defaultPlayer(&owner), nullptr);
+        {
+            const ScopedEnv dry("RUYA_SOUNDS_DRY", QByteArray());
+            AppSfx sfx(nullptr, nullptr, QStringLiteral(RUYA_SOUND_SOURCE));
+            sfx.select();   // nothing to play through, no crash
+        }
+        // Session1's PULSE_SERVER wins over the runtime folder; a missing socket there is no player either.
+        {
+            const ScopedEnv session("PULSE_SERVER", QFile::encodeName(QStringLiteral("unix:") + runtime.path() + QStringLiteral("/gone")));
+            QCOMPARE(AppSfx::pulseSocket(), runtime.path() + QStringLiteral("/gone"));
+            QTest::ignoreMessage(QtInfoMsg, QRegularExpression(QStringLiteral("no sound server socket .*/gone[)]")));
+            QCOMPARE(AppSfx::defaultPlayer(&owner), nullptr);
+        }
+        QVERIFY(QDir(runtime.path()).mkpath(QStringLiteral("pulse")));
+        QFile stand(socket);   // stands in for the socket: the check only looks for the path
+        QVERIFY(stand.open(QIODevice::WriteOnly));
+        stand.close();
+        QVERIFY(qobject_cast<EffectCuePlayer *>(AppSfx::defaultPlayer(&owner)));
+    }
+
+    // Every cue of the kit's Sfx has a file in the bundled theme the extension ships (shell/sounds/dreamglass,
+    // apphost/CMakeLists.txt installs its cue files but startup).
+    void everySfxCueHasAFile()
+    {
+        AppSfx sfx(nullptr, nullptr, QStringLiteral(RUYA_SOUND_SOURCE));
+        const QMetaEnum cues = QMetaEnum::fromType<Sfx::Cue>();
+        QCOMPARE(cues.keyCount(), int(Sfx::Cue::ToggleOff) + 1);
+        for (int i = 0; i < cues.keyCount(); ++i) {
+            const auto cue = Sfx::Cue(cues.value(i));
+            const QUrl file = sfx.file(cue);
+            QVERIFY2(!file.isEmpty(), qPrintable(QStringLiteral("%1 has no file in theme.json").arg(AppSfx::cueKey(cue))));
+            QVERIFY2(QFileInfo(file.toLocalFile()).isFile(), qPrintable(file.toLocalFile()));
+            QVERIFY(file.fileName() != QLatin1String("startup.wav"));
+        }
+    }
+
     // install(): an engine's ThemeSource is the app host's and follows the file live, and the Theme tokens
     // over it too (an unknown theme key shows the default theme: Themes.byKey, the one list of keys).
     void installInAnEngine()
     {
         write(QStringLiteral("ruya-a"), document());
         KitUiReader reader(m_root->path(), QStringLiteral("ruya-a"));
+        QTemporaryDir runtime;   // no sound server socket in it
+        const ScopedEnv server("PULSE_SERVER", QByteArray());
+        const ScopedEnv xdg("XDG_RUNTIME_DIR", QFile::encodeName(runtime.path()));
+        QTest::ignoreMessage(QtInfoMsg, QRegularExpression(QStringLiteral("^ruya-apphost: no sound server socket")));
         RuyaAppHost::install(&reader);
         {
             QQmlEngine engine;
@@ -537,6 +755,10 @@ private slots:
             auto *input = qobject_cast<UiInputSource *>(engine.singletonInstance<InputSource *>("RuyaKit", "InputSource"));
             QVERIFY(input);
             QCOMPARE(input->activeFamily(), QStringLiteral("xbox"));
+            // The Sfx sink is AppSfx over the same reader (RUY-1785): no socket here, so no player.
+            auto *sfx = qobject_cast<AppSfx *>(engine.singletonInstance<Sfx *>("RuyaKit", "Sfx"));
+            QVERIFY(sfx);
+            QCOMPARE(sfx->gain(), 0.5);
             QCOMPARE(tokens->property("key").toString(), QStringLiteral("midnight"));
             QCOMPARE(tokens->property("scale").toReal(), 1.5);
             QCOMPARE(tokens->property("blur").toReal(), 32.0);   // balanced
@@ -547,6 +769,7 @@ private slots:
         }
         RuyaKit::setThemeProvider({});
         RuyaKit::setInputProvider({});
+        RuyaKit::setSoundProvider({});
     }
 };
 

@@ -186,6 +186,34 @@ fn the_first_party_apps_pass_unnegated() {
     );
 }
 
+/// The ROM Manager plays the kit's cues (ADR-015 A4.6, RUY-1785): its one grant for sound is
+/// `--socket=pulseaudio`, which the classifier keeps and the baseline's global denies do not
+/// take away; nothing else for sound (no PipeWire socket, no pulse folder, no sound device).
+#[test]
+fn the_rom_manager_asks_pulseaudio_only_for_sound() {
+    let path = repo().join("apps/rom-manager/org.ruyaos.RomManager.json");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let args = manifest["finish-args"].as_array().unwrap();
+    let sound: Vec<&str> = args
+        .iter()
+        .filter_map(|a| a.as_str())
+        .filter(|a| {
+            ["pulse", "pipewire", "snd", "alsa", "audio"]
+                .iter()
+                .any(|w| a.contains(w))
+                || *a == "--device=all"
+        })
+        .collect();
+    assert_eq!(sound, ["--socket=pulseaudio"]);
+    assert!(floor(&metadata_of(args)).unwrap().is_empty());
+    let denies = listed("flatpak_global_denies", "token");
+    assert!(
+        !denies.iter().any(|t| t.contains("pulseaudio")),
+        "{denies:?}"
+    );
+}
+
 /// The control of the conversion above: an escape in the finish-args is caught.
 #[test]
 fn an_escape_in_finish_args_is_caught() {
