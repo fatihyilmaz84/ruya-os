@@ -16,9 +16,10 @@
 //!         the player's answer to the one ROM request waiting (of that app), waiting for it
 //!         (default 10 s): Manage.ListAccessRequests, then Manage.AnswerAccess (RUY-1307)
 //!     ruya-platform-mock remove-entry <entry-id>               the entry leaves the collection
+//!     ruya-platform-mock deliver-cover <entry-id>              a new box art cover, a new token
 //!
-//! `fire`, `switch-profile`, `fault`, `answer` and `remove-entry` print the answer and exit 0 once
-//! the mock answered; `launch` prints it too, and exits 1 when it is not `ok`.
+//! `fire`, `switch-profile`, `fault`, `answer`, `remove-entry` and `deliver-cover` print the answer
+//! and exit 0 once the mock answered; `launch` prints it too, and exits 1 when it is not `ok`.
 
 use std::error::Error;
 use std::time::{Duration, Instant};
@@ -39,7 +40,8 @@ const USAGE: &str = "usage: ruya-platform-mock --scenario <file> [--state <dir>]
        ruya-platform-mock switch-profile <profile-id>
        ruya-platform-mock fault <Register|SaveDone> [<status>]
        ruya-platform-mock answer <always|once|deny|cancel> [<entry-id>...] [--app <app-id>] [--wait <seconds>]
-       ruya-platform-mock remove-entry <entry-id>";
+       ruya-platform-mock remove-entry <entry-id>
+       ruya-platform-mock deliver-cover <entry-id>";
 const MANAGE_INTERFACE: &str = "org.ruyaos.Platform1.Manage";
 
 fn main() {
@@ -55,6 +57,7 @@ fn main() {
         ),
         Some("answer") => answer(&args[1..]),
         Some("remove-entry") if args.len() == 2 => control("RemoveEntry", (args[1].as_str(),)),
+        Some("deliver-cover") if args.len() == 2 => control("DeliverCover", (args[1].as_str(),)),
         Some("--help") | Some("-h") => {
             println!("{USAGE}");
             Ok(())

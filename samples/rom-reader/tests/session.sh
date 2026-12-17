@@ -88,6 +88,9 @@ if grep -qF "NOT as the record says" "$work/pick.log"; then fail "a member is no
 # The path to open is the cue's link (the first member), never the primary data track's.
 has pick.log "open this: $XDG_RUNTIME_DIR/ruya-roms/$cue/Mock Disc.cue"
 has pick.log "through the folder: Mock Disc (Track 2).bin reads as its fd"
+# Its record has a cover (the scenario's "art"): OpenRomArt gives one fd with those bytes.
+has pick.log "OpenRomArt $cue: ok"
+has pick.log "box art: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
 has pick.log "done"
 
 # 3. The same instance holds the set this time: --held reads it without asking.
@@ -95,6 +98,16 @@ has pick.log "done"
 has held.log "ListRoms(held): ok, 1 entries"
 has held.log "member Mock Disc (Track 1).bin: 10 bytes, sha1 $(sha1_of "data track"), as the record says"
 has held.log "done"
+
+# 3b. The cover's token stays until a new cover comes (the mock's deliver-cover, as the console's
+# cover fetch stores one): the record then has another token, and OpenRomArt serves that cover.
+token=$(grep -o 'token [0-9a-z]*' "$work/held.log") || fail "no box art token in held.log"
+grep -qF "$token" "$work/pick.log" || fail "the token changed without a new cover"
+cover=$("$mock" deliver-cover "$cue" 2>> "$work/mock.log") || fail "the mock could not deliver a cover"
+[ "$cover" = ok ] || fail "DeliverCover answered '$cover', not 'ok'"
+"$reader" --held > "$work/cover.log" 2>&1 || fail "the reader failed after a new cover"
+has cover.log "box art: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
+if grep -qF "$token" "$work/cover.log"; then fail "the new cover kept the old token"; fi
 
 # 4. Without permission: another app asks, the player says no. It exits 0 with no ROM.
 RUYA_MOCK_APP=other "$reader" --pick nes > "$work/deny.log" 2>&1 &

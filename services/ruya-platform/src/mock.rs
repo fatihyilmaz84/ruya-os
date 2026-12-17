@@ -118,7 +118,8 @@ pub struct Scenario {
 pub struct ScenarioEntry {
     /// Its entry id: 32 lowercase hex characters.
     pub id: String,
-    /// A system of the image's systems.toml.
+    /// A system of the image's systems.toml, or "": the entry needs a system (GameData1's
+    /// ListEntries, so ListRoms, never lists it; RomsManage's ListEntries does, RUY-1798).
     pub system: String,
     /// Its title; absent: the first member's name without its extension.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,6 +139,23 @@ pub struct ScenarioEntry {
     /// 1 to 128 members, in OpenRom's order: a set's descriptor (m3u, cue or gdi) first, then the
     /// files it names (ADR-048 A11 point 7).
     pub members: Vec<ScenarioMember>,
+    /// Its box art from the start (RUY-1798): the bytes OpenRomArt serves, its record's `art` a
+    /// token derived from them; absent: "" until `Platform1Mock.DeliverCover`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art: Option<ScenarioArt>,
+}
+
+/// A scenario entry's box art: its bytes, from exactly one of `file` and `text` (as a member's).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioArt {
+    /// A file whose bytes it serves (a WebP image, for an app that shows it), relative to the
+    /// scenario file's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Or these bytes: the text, UTF-8 (no image; for a test that only counts or hashes them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 fn is_first(n: &usize) -> bool {
@@ -193,8 +211,18 @@ fn entry_problem(e: &ScenarioEntry, systems: &Systems) -> Option<String> {
     if !valid_entry_id(&e.id) {
         return Some("its id is not an entry id (32 lowercase hex)".into());
     }
-    if !valid_system_id(&e.system) || !systems.contains(&e.system) {
-        return Some(format!("{:?} is not a system of systems.toml", e.system));
+    // "" is an entry that needs a system (GameData1's index keeps it, ListEntries does not list it).
+    if !e.system.is_empty() && (!valid_system_id(&e.system) || !systems.contains(&e.system)) {
+        return Some(format!(
+            "{:?} is not a system of systems.toml (nor \"\", one that needs a system)",
+            e.system
+        ));
+    }
+    if e.art
+        .as_ref()
+        .is_some_and(|a| a.file.is_some() == a.text.is_some())
+    {
+        return Some("its art needs exactly one of file and text".into());
     }
     for (what, text) in [("title", &e.title), ("region", &e.region)] {
         if text
@@ -645,8 +673,7 @@ door_dbus::lifecycle_interface!(
 /// announces each change as GameData1's signals would ([`MockGameData::announced`], for the door's
 /// one follower).
 pub struct MockGameData {
-    /// Read by `open_entry`, which opens files on Linux only.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// The mock's own folder: the entries' members, and its covers in [`ART_FOLDER`].
     dir: PathBuf,
     entries: Mutex<Vec<MockEntry>>,
     calls: AtomicU32,
@@ -667,6 +694,11 @@ struct MockEntry {
     members: Vec<(String, u64, String)>,
     /// The candidate FixMatch matched it to (its own primary SHA-1): `None` until then.
     matched: Option<String>,
+    /// Its box art: (token, bytes), its file `art/<id>-<token>.webp` in the mock's folder;
+    /// `None`: the record's `art` is "" (RUY-1798).
+    art: Option<(String, Vec<u8>)>,
+    /// How many covers it was given, so each gets a token of its own.
+    covers: u32,
 }
 
 /// The mock's GameData1 state besides its entries (RUY-1677).
@@ -778,8 +810,13 @@ impl MockEntry {
             ("discs", Some(Value::from(self.discs))),
             ("available", Some(Value::from(true))),
             ("identified", Some(Value::from(self.matched.is_some()))),
-            // The mock keeps no box art (RUY-1796): every entry's token is "".
-            ("art", Some(Value::from(""))),
+            // Its cover's token, "" without one (RUY-1798).
+            (
+                "art",
+                Some(Value::from(
+                    self.art.as_ref().map_or("", |(token, _)| token.as_str()),
+                )),
+            ),
         ];
         entries
             .into_iter()
@@ -787,6 +824,60 @@ impl MockEntry {
             .filter_map(|(k, v)| OwnedValue::try_from(v).ok().map(|v| (k.to_owned(), v)))
             .collect()
     }
+}
+
+/// The bytes of a scenario member or cover: `file`'s (relative to `base`, the scenario's folder),
+/// else `text`'s.
+fn scenario_bytes(
+    file: &Option<String>,
+    text: &Option<String>,
+    base: &Path,
+) -> io::Result<Vec<u8>> {
+    match (file, text) {
+        (Some(file), _) => {
+            let from = base.join(file);
+            std::fs::read(&from).map_err(|err| at(&from, err))
+        }
+        (None, text) => Ok(text.clone().unwrap_or_default().into_bytes()),
+    }
+}
+
+/// The folder of the mock's covers, beside the entries' folders (no entry id is "art").
+const ART_FOLDER: &str = "art";
+
+/// The bytes `DeliverCover` gives an entry the scenario gave no art: not an image.
+pub const PLACEHOLDER_COVER: &[u8] = b"ruya-platform-mock placeholder cover (not an image)";
+
+/// `entry` gets a new cover of `bytes` under a token of its own (as GameData1's cover fetch: a
+/// new file, a new token, the old file removed), written 0444 into the mock's art folder in `dir`.
+fn give_cover(dir: &Path, entry: &mut MockEntry, bytes: Vec<u8>) -> io::Result<()> {
+    use sha1::{Digest, Sha1};
+    entry.covers += 1;
+    let mut seed = Sha1::new();
+    seed.update(entry.id.as_bytes());
+    seed.update(entry.covers.to_le_bytes());
+    seed.update(&bytes);
+    let digest = seed.finalize();
+    let mut random = [0u8; ruya_ids::ART_TOKEN_BYTES];
+    random.copy_from_slice(&digest[..ruya_ids::ART_TOKEN_BYTES]);
+    let token = ruya_ids::art_token_from(random);
+    let folder = dir.join(ART_FOLDER);
+    std::fs::create_dir_all(&folder).map_err(|e| at(&folder, e))?;
+    let name = ruya_ids::art_file_name(&entry.id, &token)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no art file name"))?;
+    let path = folder.join(name);
+    std::fs::write(&path, &bytes).map_err(|err| at(&path, err))?;
+    read_only(&path)?;
+    if let Some(old) = entry
+        .art
+        .as_ref()
+        .and_then(|(old, _)| ruya_ids::art_file_name(&entry.id, old))
+    {
+        let old = folder.join(old);
+        std::fs::remove_file(&old).map_err(|err| at(&old, err))?;
+    }
+    entry.art = Some((token, bytes));
+    Ok(())
 }
 
 /// The SHA-1 of `bytes` in lowercase hex, as GameData1's records spell it.
@@ -817,19 +908,13 @@ impl MockGameData {
             std::fs::create_dir(&folder).map_err(|err| at(&folder, err))?;
             let mut members = Vec::with_capacity(e.members.len());
             for m in &e.members {
-                let bytes = match (&m.file, &m.text) {
-                    (Some(file), _) => {
-                        let from = base.join(file);
-                        std::fs::read(&from).map_err(|err| at(&from, err))?
-                    }
-                    (None, text) => text.clone().unwrap_or_default().into_bytes(),
-                };
+                let bytes = scenario_bytes(&m.file, &m.text, base)?;
                 let path = folder.join(&m.name);
                 std::fs::write(&path, &bytes).map_err(|err| at(&path, err))?;
                 read_only(&path)?;
                 members.push((m.name.clone(), bytes.len() as u64, sha1_hex(&bytes)));
             }
-            served.push(MockEntry {
+            let mut entry = MockEntry {
                 id: e.id.clone(),
                 system: e.system.clone(),
                 title: e.title(),
@@ -838,7 +923,14 @@ impl MockGameData {
                 discs: u32::try_from(e.discs).unwrap_or(u32::MAX),
                 members,
                 matched: None,
-            });
+                art: None,
+                covers: 0,
+            };
+            if let Some(art) = &e.art {
+                let bytes = scenario_bytes(&art.file, &art.text, base)?;
+                give_cover(dir, &mut entry, bytes)?;
+            }
+            served.push(entry);
         }
         let (announce, announced) = async_channel::unbounded();
         Ok(MockGameData {
@@ -874,6 +966,44 @@ impl MockGameData {
     /// Takes the entry `id` out of the collection (its files stay); false when it holds none.
     pub fn remove(&self, id: &str) -> bool {
         self.delete(&[id.to_owned()]) == 1
+    }
+
+    /// The member names OpenEntry opens for `id`, as GameData1's `served` finds the entry: one
+    /// that needs a system (system "") is not served and answers `not-found`, like a missing id.
+    /// Off Linux nothing is opened (no fd type), so only the tests call it there.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn served_members(&self, id: &str) -> Result<Vec<String>, GameDataStatus> {
+        let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        let entry = entries
+            .iter()
+            .find(|e| e.id == id && !e.system.is_empty())
+            .ok_or(GameDataStatus::NotFound)?;
+        Ok(entry.members.iter().map(|m| m.0.clone()).collect())
+    }
+
+    /// `DeliverCover`: the entry `id` gets a new cover (its scenario art's bytes, else a
+    /// placeholder) under a new token, announced as GameData1's cover fetch is (EntriesChanged
+    /// `changed`); false when the collection holds no such entry.
+    pub fn deliver_cover(&self, id: &str) -> Result<bool, io::Error> {
+        let Ok(mut entries) = self.entries.lock() else {
+            return Err(io::Error::other("the collection's lock is poisoned"));
+        };
+        let Some(entry) = entries.iter_mut().find(|e| e.id == id) else {
+            return Ok(false);
+        };
+        let bytes = entry
+            .art
+            .as_ref()
+            .map_or_else(|| PLACEHOLDER_COVER.to_vec(), |(_, bytes)| bytes.clone());
+        give_cover(&self.dir, entry, bytes)?;
+        drop(entries);
+        eprintln!("ruya-platform-mock: entry {id} has a new cover");
+        self.tell(Announced::EntriesChanged {
+            added: Vec::new(),
+            removed: Vec::new(),
+            changed: vec![id.to_owned()],
+        });
+        Ok(true)
     }
 
     /// Takes the entries `ids` out of the collection, as GameData1's Delete (their files stay), and
@@ -1200,8 +1330,10 @@ impl GameData for MockGameData {
     ) -> Result<Vec<Entry<Dict>>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        // An entry that needs a system is in no ListEntries page (GameData1.xml).
         let takes = |e: &&MockEntry| {
-            filter.system.as_ref().is_none_or(|s| *s == e.system)
+            !e.system.is_empty()
+                && filter.system.as_ref().is_none_or(|s| *s == e.system)
                 && filter
                     .sha1s
                     .as_ref()
@@ -1225,14 +1357,7 @@ impl GameData for MockGameData {
     #[cfg(target_os = "linux")]
     async fn open_entry(&self, id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let names: Vec<String> = {
-            let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
-            let entry = entries
-                .iter()
-                .find(|e| e.id == id)
-                .ok_or(GameDataStatus::NotFound)?;
-            entry.members.iter().map(|m| m.0.clone()).collect()
-        };
+        let names = self.served_members(id)?;
         let folder = self.dir.join(id);
         names
             .into_iter()
@@ -1249,6 +1374,35 @@ impl GameData for MockGameData {
     /// No fd type off Linux: nothing is opened.
     #[cfg(not(target_os = "linux"))]
     async fn open_entry(&self, _id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(GameDataStatus::Failed)
+    }
+
+    /// As GameData1's OpenArt: every entry of the collection is asked about, those that need a
+    /// system included; `no-art` without a cover.
+    #[cfg(target_os = "linux")]
+    async fn open_art(&self, id: &str) -> Result<BusFd, GameDataStatus> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let name = {
+            let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+            let entry = entries
+                .iter()
+                .find(|e| e.id == id)
+                .ok_or(GameDataStatus::NotFound)?;
+            let (token, _) = entry.art.as_ref().ok_or(GameDataStatus::NoArt)?;
+            ruya_ids::art_file_name(id, token).ok_or(GameDataStatus::Failed)?
+        };
+        let path = self.dir.join(ART_FOLDER).join(&name);
+        let file = std::fs::File::open(&path).map_err(|err| {
+            eprintln!("ruya-platform-mock: {name} not opened: {err}");
+            GameDataStatus::Failed
+        })?;
+        Ok(BusFd::from(std::os::fd::OwnedFd::from(file)))
+    }
+
+    /// No fd type off Linux: nothing is opened.
+    #[cfg(not(target_os = "linux"))]
+    async fn open_art(&self, _id: &str) -> Result<BusFd, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Err(GameDataStatus::Failed)
     }
@@ -1378,6 +1532,21 @@ impl MockIface {
                     Status::NotFound
                 }
             }
+            _ => Status::InvalidArgument,
+        }
+    }
+
+    /// `DeliverCover`: the entry `id` gets a new cover, announced.
+    fn cover(&self, id: &str) -> Status {
+        match arg(id, crate::limits::MAX_ROM_ID) {
+            Ok(id) if valid_entry_id(id) => match self.gd.deliver_cover(id) {
+                Ok(true) => Status::Ok,
+                Ok(false) => Status::NotFound,
+                Err(err) => {
+                    eprintln!("ruya-platform-mock: no cover for {id}: {err}");
+                    Status::Failed
+                }
+            },
             _ => Status::InvalidArgument,
         }
     }
@@ -1568,6 +1737,10 @@ impl MockIface {
 
     async fn remove_entry(&self, id: &str) -> String {
         self.remove(id).as_str().to_owned()
+    }
+
+    async fn deliver_cover(&self, id: &str) -> String {
+        self.cover(id).as_str().to_owned()
     }
 
     /// The shell's answer to a manage request, its GameData1 side carried out first (the XML).
@@ -2415,26 +2588,166 @@ mod tests {
         assert_eq!(identified(), (Ok(true), Ok(true)));
     }
 
-    /// RUY-1796: both the Entry record and the manager's serve `art` of signature s: "" for
-    /// every entry (the mock keeps no box art), what the conformance cases check the door passes.
+    /// [`with_entries`] with box art (RUY-1798): the cart has a cover from its text, and an entry
+    /// that needs a system (system "") one from a file beside the scenario.
+    fn with_art() -> serde_json::Value {
+        let mut v = with_entries();
+        v["entries"][2]["art"] = serde_json::json!({"text": "cart cover"});
+        v["entries"]
+            .as_array_mut()
+            .expect("entries")
+            .push(serde_json::json!(
+                {"id": ADRIFT, "system": "", "members": [{"name": "Adrift.bin", "text": "adrift"}],
+                 "art": {"file": "adrift.webp"}}
+            ));
+        v
+    }
+
+    const ADRIFT: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
+
+    /// The art token of `id` in a record, "" for none.
+    fn token_of<'a>(records: impl IntoIterator<Item = &'a Dict>, id: &str) -> Option<String> {
+        records
+            .into_iter()
+            .find(|r| r.get("id").and_then(|v| <&str>::try_from(&**v).ok()) == Some(id))
+            .and_then(|r| r.get("art").and_then(|v| <&str>::try_from(&**v).ok()))
+            .map(str::to_owned)
+    }
+
+    /// RUY-1796 and RUY-1798: both records serve `art` of signature s, the same token in each:
+    /// "" without a cover, a valid token with one (the scenario's `art`); an entry that needs a
+    /// system is in ManageList only, never in ListEntries; DeliverCover gives an entry a new cover
+    /// under a new token (its old file removed), announced as EntriesChanged `changed`; a scenario
+    /// art needs exactly one of file and text.
     #[test]
-    fn the_mock_serves_an_empty_art_token_in_both_records() {
+    fn the_mock_serves_covers_and_entries_that_need_a_system() {
         use futures_lite::future::block_on;
         let dir = tempfile::tempdir().expect("temp dir");
-        let gd = collection(&dir);
-        let entries = block_on(gd.list_entries(&Filter::default(), 0, 10)).expect("listed");
-        let manage = block_on(gd.manage_list(&ManageFilter::default(), 0, 10)).expect("listed");
-        assert!(!entries.is_empty());
-        assert_eq!(entries.len(), manage.len());
-        for e in &entries {
+        std::fs::write(dir.path().join("solo.bin"), b"solo bytes").expect("written");
+        std::fs::write(dir.path().join("adrift.webp"), b"adrift cover").expect("written");
+        let scenario = Scenario::parse(&with_art().to_string()).expect("valid");
+        let gd = MockGameData::new(&dir.path().join("roms"), &scenario.entries, dir.path())
+            .expect("served");
+        let listed = || -> Vec<Dict> {
+            block_on(gd.list_entries(&Filter::default(), 0, 10))
+                .expect("listed")
+                .into_iter()
+                .map(|e| e.record)
+                .collect()
+        };
+        let managed = || -> Vec<Dict> {
+            block_on(gd.manage_list(&ManageFilter::default(), 0, 10))
+                .expect("listed")
+                .into_iter()
+                .map(|r| r.into_iter().collect())
+                .collect()
+        };
+        let entries = listed();
+        assert_eq!(
+            entries.len(),
+            3,
+            "the entry that needs a system is not listed"
+        );
+        assert_eq!(managed().len(), 4, "ManageList lists it");
+        // OpenEntry serves it no more than ListEntries lists it (GameData1's `served`).
+        assert_eq!(gd.served_members(ADRIFT), Err(GameDataStatus::NotFound));
+        assert_eq!(
+            gd.served_members("ffffffffffffffffffffffffffffffff"),
+            Err(GameDataStatus::NotFound)
+        );
+        assert_eq!(gd.served_members(CART).map(|m| m.len()), Ok(1));
+        assert_eq!(token_of(&entries, SET).as_deref(), Some(""));
+        let cart = token_of(&entries, CART).expect("an art of signature s");
+        assert!(ruya_ids::valid_art_token(&cart), "{cart}");
+        assert_eq!(token_of(&managed(), CART), Some(cart.clone()), "one token");
+        assert!(ruya_ids::valid_art_token(
+            &token_of(&managed(), ADRIFT).expect("served")
+        ));
+        assert_eq!(token_of(&listed(), CART), Some(cart.clone()), "stable");
+        let art_files = || -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(dir.path().join("roms").join("art"))
+                .expect("the art folder")
+                .map(|e| {
+                    e.expect("an entry")
+                        .file_name()
+                        .into_string()
+                        .expect("utf-8")
+                })
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(art_files().len(), 2);
+        let _ = told(&gd);
+
+        assert_eq!(gd.deliver_cover(SET).ok(), Some(true));
+        let set = token_of(&listed(), SET).expect("served");
+        assert!(ruya_ids::valid_art_token(&set), "{set:?}");
+        assert_eq!(gd.deliver_cover(CART).ok(), Some(true));
+        let new_cart = token_of(&listed(), CART).expect("served");
+        assert!(ruya_ids::valid_art_token(&new_cart) && new_cart != cart);
+        assert_eq!(
+            told(&gd),
+            [
+                format!("entries [] [] [{SET:?}]"),
+                format!("entries [] [] [{CART:?}]")
+            ]
+        );
+        let files = art_files();
+        assert_eq!(
+            files.len(),
+            3,
+            "the old cover's file was removed: {files:?}"
+        );
+        assert!(files.contains(&ruya_ids::art_file_name(CART, &new_cart).expect("a name")));
+        assert_eq!(gd.deliver_cover(&"9".repeat(32)).ok(), Some(false));
+
+        #[cfg(target_os = "linux")]
+        {
+            use std::io::Read;
+            let read = |id: &str| -> Result<Vec<u8>, GameDataStatus> {
+                let fd = block_on(gd.open_art(id))?;
+                let mut bytes = Vec::new();
+                std::fs::File::from(std::os::fd::OwnedFd::from(fd))
+                    .read_to_end(&mut bytes)
+                    .expect("reads");
+                Ok(bytes)
+            };
+            assert_eq!(read(CART), Ok(b"cart cover".to_vec()));
             assert_eq!(
-                e.record.get("art").map(|v| <&str>::try_from(&**v)),
-                Some(Ok(""))
+                read(ADRIFT),
+                Ok(b"adrift cover".to_vec()),
+                "OpenArt finds it"
             );
+            assert_eq!(read(SET), Ok(PLACEHOLDER_COVER.to_vec()));
+            assert_eq!(read(ONE), Err(GameDataStatus::NoArt));
+            assert_eq!(read(&"9".repeat(32)), Err(GameDataStatus::NotFound));
         }
-        for r in &manage {
-            assert_eq!(r.get("art").map(|v| <&str>::try_from(&**v)), Some(Ok("")));
+
+        // A cover needs exactly one of file and text; "" is the only system outside the image's.
+        for art in [
+            serde_json::json!({}),
+            serde_json::json!({"file": "a", "text": "b"}),
+        ] {
+            let mut v = with_art();
+            v["entries"][0]["art"] = art;
+            let why = Scenario::parse(&v.to_string()).expect_err("refused");
+            assert!(why.contains("art needs exactly one"), "{why}");
         }
+        let mut v = with_art();
+        v["entries"][0]["system"] = serde_json::json!("nosuch");
+        assert!(Scenario::parse(&v.to_string()).is_err());
+    }
+
+    /// `DeliverCover`'s answers: an id that is no entry id is "invalid-argument", one the
+    /// collection lacks "not-found".
+    #[test]
+    fn deliver_cover_checks_its_id() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let m = mock(&dir);
+        assert_eq!(m.cover("xyz"), Status::InvalidArgument);
+        assert_eq!(m.cover(&"9".repeat(32)), Status::NotFound);
+        assert_eq!(m.cover(CART), Status::Ok);
     }
 
     /// RUY-1677: the mock's manager side over the collection: its entries as ManageEntry records,

@@ -7,7 +7,7 @@ rom-reader --pick psx    # ask the player to pick one ROM of a system, then read
 rom-reader --held        # read what this instance holds already (the ROM it was started with)
 ```
 
-For each entry it prints the record, then each member's name, size and SHA-1 read from its fd and whether they are as the record says, then the path an emulator core would open (`open this: ...`), and checks that every member opens by its name next to that path. Exit status 0, also when there is no ROM to read (no bus, no service, the player said no); 1 when a member does not read as its record says or the folder could not be made.
+For each entry it prints the record, then each member's name, size and SHA-1 read from its fd and whether they are as the record says, then the path an emulator core would open (`open this: ...`), and checks that every member opens by its name next to that path; when the record has box art, its size and SHA-1 read from the fd `OpenRomArt` gives. Exit status 0, also when there is no ROM to read (no bus, no service, the player said no); 1 when a member does not read as its record says or the folder could not be made.
 
 | What the guide asks | Where it is here |
 |---|---|
@@ -15,6 +15,7 @@ For each entry it prints the record, then each member's name, size and SHA-1 rea
 | One `ListRoms("held")` for every record | `list_held`, `read_record` |
 | Duplicate each fd (close-on-exec) before the reply goes | `open_rom` |
 | Read members from their fds, compare with the record | `read_entry`, `sha1_fd` |
+| Ask for the box art only when the record's `art` is not `""`; one fd, duplicated | `read_art`, `open_art` |
 | Open a set by path: the first member, never canonicalised | `ruya_rom_materialise_set` in `src/ruya-rom-set.c`, used in `read_entry` |
 | Run on with no service, no bus or no permission | `call_failed`, `main` |
 
@@ -35,6 +36,6 @@ On Linux, with a C compiler, `pkg-config`, sd-bus (`systemd-devel` on Fedora, `l
 make test
 ```
 
-`make test` runs the folder helper's test (no bus), then the reader with no Platform service (it must say so and exit 0), then starts the mock on a private bus with `tests/scenario.json` and checks a pick answered "only this time" (`ruya-platform-mock answer once`), read whole and as its record says; the same instance reading what it holds with `--held`; and another app that the player says no to (`answer deny`), which reads nothing and exits 0. Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.
+`make test` runs the folder helper's test (no bus), then the reader with no Platform service (it must say so and exit 0), then starts the mock on a private bus with `tests/scenario.json` and checks a pick answered "only this time" (`ruya-platform-mock answer once`), read whole and as its record says, with its cover; the same instance reading what it holds with `--held`; a new cover (`ruya-platform-mock deliver-cover`) read under a new token; and another app that the player says no to (`answer deny`), which reads nothing and exits 0. Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.
 
 As a Flatpak: `flatpak-builder` with `org.ruyaos.samples.RomReader.json` (its one permission is `--system-talk-name=org.ruyaos.Platform1`; the build runs the helper's test).

@@ -134,6 +134,8 @@
     "not-found"         the ROM door: OpenRom of an id the instance holds whose entry has since been
                         deleted; RomsManage (which sees the whole collection): no such entry or
                         job
+    "no-art"            OpenRomArt, RomsManage.OpenArt: the entry has no box art now (its record's
+                        `art` is "")
     "unavailable"       the ROM door and ManageResponse: a held id whose drive is absent; declared,
                         never returned until in-place locations exist (ADR-048 A11 point 10)
     "failed"            internal error (the permission file could not be read or written; a
@@ -294,7 +296,7 @@
            art        s         the version token of the entry's box art (1 to 16 characters of
                                 [0-9a-z]); "" when it has none. A new token means new art: a cover
                                 cached under the old token is not this entry's any more. The art
-                                itself is OpenRomArt's (planned)
+                                itself is OpenRomArt's
 
          Outside a grant "not-allowed", whether or not the system has entries. "ok",
          "not-an-app", "invalid-argument", "not-allowed", "rate-limited", "failed". -->
@@ -326,11 +328,21 @@
       <arg name="members" type="a(sh)" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet: a call is the D-Bus error UnknownMethod): a
-         read-only fd of the entry's box art, with OpenRom's grant rules. "ok" carries exactly
-         one fd in `art`, any other status an empty array (GameData1.OpenArt's rule).
-         "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "unavailable",
-         "rate-limited", "failed". -->
+    <!-- A read-only fd of the entry's box art (a WebP image, the file the record's `art` token
+         names), with OpenRom's grant rules: an id the instance holds this time, or an entry of a
+         system it may list ("roms.<system>" or "roms.all"). The id is looked up among the
+         entries ListRoms can list first, whatever the grant, so an id the instance holds no
+         grant for is "not-allowed" whether or not it exists, and so is an entry the collection
+         holds that no app can list (one that needs a system); "not-found" is only for an id the
+         instance holds whose entry has since been deleted. "no-art": the entry has no box art now
+         (its record's `art` is ""; an app that read "" there need not ask). "ok" carries exactly
+         one fd in `art`, any other status an empty array (GameData1.OpenArt's rule, never a
+         placeholder). The service keeps no fd after its reply; the app's fd stays valid until it
+         closes it, also when the art is replaced or removed later. A new cover comes with a new
+         `art` token, which the app sees when it reads ListRoms again: Roms sends no signal for
+         it. OpenRomArt is never busy: it may run beside the instance's OpenRom; each call counts
+         one fd of the door's 512 in flight ("rate-limited", as OpenRom). "ok", "not-an-app",
+         "invalid-argument", "not-allowed", "not-found", "no-art", "rate-limited", "failed". -->
     <method name="OpenRomArt">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>

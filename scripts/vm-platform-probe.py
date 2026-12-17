@@ -143,6 +143,23 @@ def members_line(members):
     return ",".join("%s=%s" % (name, hashlib.sha1(read_all(fd)).hexdigest()) for name, fd in members)
 
 
+def open_art(rp, conn, rom):
+    """OpenRomArt(rom) (RUY-1798): "<status> <fds>", then for each fd its access mode (its O_ word) and the
+    sha1 of its bytes; every fd received is closed."""
+    try:
+        (status, art), fds = conn.call(DEST, PATH, ROMS, "OpenRomArt", "s", (rom,))
+    except rp.DBusError as e:
+        return "error %s" % e.name
+    words = [status, str(len(art))]
+    for i in art:
+        if i >= len(fds):
+            words.append("no-such-fd")
+            continue
+        words += [rp.access_of(fds[i]), hashlib.sha1(read_all(fds[i])).hexdigest()]
+    close_all([(None, fd) for fd in fds])
+    return " ".join(words)
+
+
 def close_all(members):
     for _, fd in members:
         os.close(fd)
@@ -154,8 +171,10 @@ def roms(rp, conn, data, log):
     <ids, sorted>"), then "ready"; once the check made the file `go`: OpenRom of each `open` id ("open <id> <status>
     <count> <name=sha1,...>", and "rdwr <id> <errno>" for a reopen of its first member's /proc/self/fd/N for
     writing, "ok" when it opened), of the `ungranted` and the `missing` id ("ungranted <status>", "missing
-    <status>"), then "opened"; once the check made `withdrawn`: OpenRom of the first id again ("after <status>")
-    and what the fds of its first OpenRom, kept open, read now ("heldfd <name=sha1,...>"), "done"."""
+    <status>"); OpenRomArt (RUY-1798) of each `art` id ("art <id> <status> <fds> [<mode> <sha1>]") and of the
+    `ungranted` and `missing` id ("art-ungranted ...", "art-missing ..."), then "opened"; once the check made
+    `withdrawn`: OpenRom of the first id again ("after <status>") and what the fds of its first OpenRom, kept
+    open, read now ("heldfd <name=sha1,...>"), "done"."""
     args = json.load(open(os.path.join(data, "roms.json")))
     sha1s = [("system", ("s", args["system"])), ("sha1s", ("as", args["sha1s"]))]
     try:
@@ -198,6 +217,10 @@ def roms(rp, conn, data, log):
         status, members = open_rom(rp, conn, args[word])
         log.write("%s %s\n" % (word, status))
         close_all(members)
+    for rom in args.get("art", []):
+        log.write("art %s %s\n" % (rom, open_art(rp, conn, rom)))
+    for word in ("ungranted", "missing"):
+        log.write("art-%s %s\n" % (word, open_art(rp, conn, args[word])))
     log.write("opened\n")
     if not wait_file(os.path.join(data, "withdrawn"), 120):
         log.write("no withdrawn\n")

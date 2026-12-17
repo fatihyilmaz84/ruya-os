@@ -35,14 +35,13 @@ const ROMS: &str = "org.ruyaos.Platform1.Roms";
 const MANAGE: &str = "org.ruyaos.Platform1.Manage";
 const ROMS_MANAGE: &str = "org.ruyaos.Platform1.RomsManage";
 
-/// What the door serves but does not build yet: OpenRomArt is declared only (ADR-048 A11), and
-/// zvariant has no fd type off Unix, so the host build serves no OpenRom (the Linux build, CI and
-/// the image, compares it).
+/// What the door serves but does not build here: zvariant has no fd type off Unix, so the host
+/// build serves no OpenRom and no OpenRomArt (the Linux build, CI and the image, compares both).
 fn roms_not_built() -> &'static [&'static str] {
     if cfg!(target_os = "linux") {
-        &["OpenRomArt"]
+        &[]
     } else {
-        &["OpenRomArt", "OpenRom"]
+        &["OpenRom", "OpenRomArt"]
     }
 }
 
@@ -64,6 +63,10 @@ impl GameData for NoGameData {
     }
 
     async fn open_entry(&self, _id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+
+    async fn open_art(&self, _id: &str) -> Result<BusFd, GameDataStatus> {
         Err(GameDataStatus::Failed)
     }
 }
@@ -598,7 +601,7 @@ fn every_rom_member_documents_its_statuses() {
                 InvalidArgument,
                 NotAllowed,
                 NotFound,
-                Unavailable,
+                NoArt,
                 RateLimited,
                 Failed,
             ],

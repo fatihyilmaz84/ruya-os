@@ -23,7 +23,10 @@
 //!     open-rom-keep <n> <id>    -> as open-rom, and the fds are kept, by id (RUY-1307)
 //!     read-kept <n> <id>        -> reply <n> ok <sha1s>  |  error <n> not-kept   (each kept fd
 //!                                  read from its start: the SHA-1 of its bytes)
-//!     art <n> <id>              -> reply <n> <status>  |  error ... (OpenRomArt)
+//!     art <n> <id>              -> reply <n> <status> <fds> <sha1s>  (OpenRomArt: how many fds the
+//!                                  reply carried and the SHA-1 of each one's bytes, each checked
+//!                                  as open-rom's; RUY-1798)
+//!     art-keep <n> <id>         -> as art, and the fd is kept as `art:<id>` (read-kept <n> art:<id>)
 //!     close <n>                 -> closed <n>
 //!     (any time)                   signal <n> <Member> [<arguments>] unicast|broadcast
 //!
@@ -99,7 +102,8 @@ const MANAGE_COMMANDS: &[(&str, usize)] = &[
     ("planned", 3),
 ];
 
-/// The fds an `open-rom-keep` kept, by entry id: (member name, file).
+/// The fds an `open-rom-keep` kept, by entry id: (member name, file); an `art-keep`'s by
+/// `art:<id>`, its one fd named `art`.
 type Kept = HashMap<String, Vec<(String, std::fs::File)>>;
 
 /// Whether a received fd's reopen for writing is checked: not as root, which passes any file mode
@@ -285,37 +289,44 @@ fn body<T: serde::de::DeserializeOwned + zbus::zvariant::Type>(
         .map_err(|e| format!("not-its-shape:{e}"))
 }
 
-/// OpenRom's status and members, once every fd was checked to be a regular file opened read-only
-/// that does not reopen for writing through `/proc/self/fd` (ADR-048 A4, RUY-1307).
+/// The received fd `fd` (named `name` in an error) as a file, once checked to be a regular file
+/// opened read-only that does not reopen for writing through `/proc/self/fd` (ADR-048 A4,
+/// RUY-1307).
+#[cfg(target_os = "linux")]
+fn checked_file(name: &str, fd: &zbus::zvariant::OwnedFd) -> Result<std::fs::File, String> {
+    use std::os::fd::{AsFd, AsRawFd};
+    let owned = fd
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|e| format!("bad-fd:{e}"))?;
+    // SAFETY: F_GETFL only reads the flags of an fd this function owns.
+    let flags = unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_GETFL) };
+    let read_only = flags >= 0 && flags & libc::O_ACCMODE == libc::O_RDONLY;
+    let file = std::fs::File::from(owned);
+    let regular = file.metadata().map(|m| m.is_file()).unwrap_or(false);
+    if !regular || !read_only {
+        return Err(format!("not-read-only:{name}"));
+    }
+    let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    if write_reopen_checked()
+        && std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .is_ok()
+    {
+        return Err(format!("reopens-for-writing:{name}"));
+    }
+    Ok(file)
+}
+
+/// OpenRom's status and members, each fd a [`checked_file`].
 #[cfg(target_os = "linux")]
 fn members_of(msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>), String> {
-    use std::os::fd::{AsFd, AsRawFd};
     let (status, members): (String, Vec<(String, zbus::zvariant::OwnedFd)>) = body(msg)?;
     let mut files = Vec::with_capacity(members.len());
     for (name, fd) in &members {
-        let owned = fd
-            .as_fd()
-            .try_clone_to_owned()
-            .map_err(|e| format!("bad-fd:{e}"))?;
-        // SAFETY: F_GETFL only reads the flags of an fd this function owns.
-        let flags = unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_GETFL) };
-        let read_only = flags >= 0 && flags & libc::O_ACCMODE == libc::O_RDONLY;
-        let file = std::fs::File::from(owned);
-        let regular = file.metadata().map(|m| m.is_file()).unwrap_or(false);
-        if !regular || !read_only {
-            return Err(format!("not-read-only:{name}"));
-        }
-        let path = format!("/proc/self/fd/{}", file.as_raw_fd());
-        if write_reopen_checked()
-            && std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&path)
-                .is_ok()
-        {
-            return Err(format!("reopens-for-writing:{name}"));
-        }
-        files.push((name.clone(), file));
+        files.push((name.clone(), checked_file(name, fd)?));
     }
     Ok((status, files))
 }
@@ -323,6 +334,36 @@ fn members_of(msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File
 #[cfg(not(target_os = "linux"))]
 fn members_of(_msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>), String> {
     Err("no-fds-off-linux".to_owned())
+}
+
+/// OpenRomArt's status and its fds, each a [`checked_file`] named `art`.
+#[cfg(target_os = "linux")]
+fn art_of(msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>), String> {
+    let (status, art): (String, Vec<zbus::zvariant::OwnedFd>) = body(msg)?;
+    let mut files = Vec::with_capacity(art.len());
+    for fd in &art {
+        files.push(("art".to_owned(), checked_file("art", fd)?));
+    }
+    Ok((status, files))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn art_of(_msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>), String> {
+    Err("no-fds-off-linux".to_owned())
+}
+
+/// `OpenRomArt(id)`: `reply <status> <fds> <sha1s>`, the SHA-1 of each fd's bytes read from its
+/// start, or `error <why>`; with `keep`, the fds go into `kept` as `art:<id>`.
+async fn open_art(conn: &Connection, id: &str, keep: Option<&mut Kept>) -> String {
+    door_call(conn, ROMS, "OpenRomArt", &(id,), |msg| {
+        let (status, mut files) = art_of(msg)?;
+        let sha1s = sha1s_from_start(&mut files)?;
+        if let Some(kept) = keep {
+            kept.insert(format!("art:{id}"), files);
+        }
+        Ok(format!("{status} {} {}", sha1s.len(), joined(&sha1s)))
+    })
+    .await
 }
 
 /// `OpenRom(id)`: `reply <status> <names>` or `error <why>`; with `keep`, the fds go into `kept`.
@@ -347,24 +388,31 @@ async fn open_rom(conn: &Connection, id: &str, keep: Option<&mut Kept>) -> Strin
     }
 }
 
-/// The SHA-1s of the kept fds of `id`, each read from its start: `reply ok <sha1s>`.
-fn read_kept(kept: &mut Kept, id: &str) -> String {
+/// The SHA-1 of each file's bytes, read from its start; `unreadable:<name>:<why>` for one that
+/// cannot be.
+fn sha1s_from_start(files: &mut [(String, std::fs::File)]) -> Result<Vec<String>, String> {
     use std::io::{Read, Seek, SeekFrom};
-    let Some(files) = kept.get_mut(id) else {
-        return "error not-kept".to_owned();
-    };
     let mut sha1s = Vec::with_capacity(files.len());
     for (name, file) in files.iter_mut() {
         let mut bytes = Vec::new();
-        if let Err(err) = file
-            .seek(SeekFrom::Start(0))
+        file.seek(SeekFrom::Start(0))
             .and_then(|_| file.read_to_end(&mut bytes))
-        {
-            return format!("error unreadable:{name}:{err}");
-        }
+            .map_err(|err| format!("unreadable:{name}:{err}"))?;
         sha1s.push(ruya_platform::mock::sha1_hex(&bytes));
     }
-    format!("reply ok {}", joined(&sha1s))
+    Ok(sha1s)
+}
+
+/// The SHA-1s of the kept fds of `id` (`art:<id>` for an `art-keep`), each read from its start:
+/// `reply ok <sha1s>`.
+fn read_kept(kept: &mut Kept, id: &str) -> String {
+    let Some(files) = kept.get_mut(id) else {
+        return "error not-kept".to_owned();
+    };
+    match sha1s_from_start(files) {
+        Ok(sha1s) => format!("reply ok {}", joined(&sha1s)),
+        Err(err) => format!("error {err}"),
+    }
 }
 
 /// The Roms commands: the reply line's words after `reply`/`error`.
@@ -415,12 +463,7 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
             })
             .await
         }
-        ["art", _, id] => {
-            door_call(conn, ROMS, "OpenRomArt", &(*id,), |m| {
-                body::<(String,)>(m).map(|b| b.0)
-            })
-            .await
-        }
+        ["art", _, id] => open_art(conn, id, None).await,
         _ => "error unknown-command".to_owned(),
     }
 }
@@ -674,11 +717,16 @@ pub fn serve() -> ExitCode {
                 let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
                 say(&out, &format!("{kind} {} {rest}", n.unwrap_or(usize::MAX)));
             }
-            [command @ ("open-rom" | "open-rom-keep"), n, id] => {
+            [command @ ("open-rom" | "open-rom-keep" | "art-keep"), n, id] => {
                 let n = n.parse::<usize>().ok();
-                let keep = (*command == "open-rom-keep").then_some(&mut kept);
                 let reply = match n.and_then(|n| conns.get(n)).and_then(Option::as_ref) {
-                    Some(c) => futures_lite::future::block_on(open_rom(c, id, keep)),
+                    Some(c) if *command == "art-keep" => {
+                        futures_lite::future::block_on(open_art(c, id, Some(&mut kept)))
+                    }
+                    Some(c) => {
+                        let keep = (*command == "open-rom-keep").then_some(&mut kept);
+                        futures_lite::future::block_on(open_rom(c, id, keep))
+                    }
                     None => "error no-such-connection".into(),
                 };
                 let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));

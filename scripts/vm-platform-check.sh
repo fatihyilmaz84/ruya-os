@@ -64,7 +64,9 @@
 # planted bytes (128 fds in one reply), a reopen of a member's /proc/self/fd for writing is refused, an ungranted and
 # a missing id both answer not-allowed, and the door holds as many fds after the replies as before them; after root's
 # ClearPermission of the single file's key the next OpenRom of it is not-allowed while the fds A kept still read the
-# planted bytes. The keys, the apps and the seeded entries are removed at the end.
+# planted bytes. OpenRomArt (RUY-1798, ADR-048 A11.10): the single file's box art (the seeder's art file) is one
+# O_RDONLY fd of the planted bytes, the set of 128 (no art) answers no-art and no fd, an ungranted and a missing id
+# both not-allowed and no fd. The keys, the apps and the seeded entries are removed at the end.
 # Mode `rom-reader` (RUY-1308, ADR-048 A11 point 7): the sample samples/rom-reader, built on a Linux host (the image has
 # no compiler: `make -C samples/rom-reader rom-reader` in FedoraLinux-44) and copied next to this script as rom-reader
 # (without it the mode exits 2, SKIPPED, and says so). vm-roms-check.sh seed plants its nes entries as for `roms`; the
@@ -1208,7 +1210,7 @@ ro_clean() {
     bash "$roms_check" clean >/dev/null 2>&1
 }
 check_roms() {
-    local ids set one big missing p_one p_big k out dpid before after n line want log
+    local ids set one big missing p_one p_big k out dpid before after n line want log art
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
     ids="$(bash "$roms_check" seedids big)"; set="${ids%% *}"; big="${ids##* }"; one="${ids#* }"; one="${one%% *}"
     # vm-roms-check.sh plants c0ffee... ids and no import makes one of all f: an entry that is not there.
@@ -1216,7 +1218,7 @@ check_roms() {
     out="$(bash "$roms_check" seed big 2>&1)"
     echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries, one of 128 members" \
         || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
-    p_one="$(planted_of "$one")"; p_big="$(planted_of "$big")"
+    p_one="$(planted_of "$one")"; p_big="$(planted_of "$big")"; art="$(bash "$roms_check" seedart)"
     n="$(echo "$p_big" | tr ',' '\n' | grep -c .)"
     [ "$n" = 128 ] && ok "the plant of $big has 128 members" || { bad "the plant of $big has $n members, want 128"; return; }
 
@@ -1229,8 +1231,8 @@ check_roms() {
     setup_apps || return
     ro_data="$home/.var/app/$appa/data"; log="$(log_of "$appa")"
     runuser -u "$user" -- mkdir -p "$ro_data"
-    printf '{"system": "nes", "sha1s": ["%s", "%s"], "open": ["%s", "%s"], "ungranted": "%s", "missing": "%s"}\n' \
-        "$(primary_of "$p_one")" "$(primary_of "$p_big" 2)" "$one" "$big" "$set" "$missing" \
+    printf '{"system": "nes", "sha1s": ["%s", "%s"], "open": ["%s", "%s"], "art": ["%s", "%s"], "ungranted": "%s", "missing": "%s"}\n' \
+        "$(primary_of "$p_one")" "$(primary_of "$p_big" 2)" "$one" "$big" "$one" "$big" "$set" "$missing" \
         | runuser -u "$user" -- tee "$ro_data/roms.json" >/dev/null
     out="$(launch "$appa")"; ro_inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$ro_inst" ] && ok "Launch A: ok ($ro_inst)" || { bad "Launch A: $out"; return; }
@@ -1262,6 +1264,16 @@ check_roms() {
     line="$(grep -E '^(ungranted|missing) ' "$log" | tr '\n' ' ')"
     [ "$line" = "ungranted not-allowed missing not-allowed " ] && ok "an ungranted and a missing id answer alike: not-allowed" \
         || bad "the ungranted and the missing id: '$line', want both not-allowed"
+
+    # RUY-1798: the box art through the door, by the same grants.
+    line="$(grep "^art $one " "$log")"
+    [ "$line" = "art $one ok 1 O_RDONLY $art" ] && ok "OpenRomArt $one: one read-only fd, the planted cover" \
+        || bad "OpenRomArt of $one: '$line', want 'art $one ok 1 O_RDONLY $art'"
+    line="$(grep "^art $big " "$log")"
+    [ "$line" = "art $big no-art 0" ] && ok "OpenRomArt $big (no cover): no-art and no fd" || bad "OpenRomArt of $big: '$line', want 'art $big no-art 0'"
+    line="$(grep -E '^art-(ungranted|missing) ' "$log" | tr '\n' ' ')"
+    [ "$line" = "art-ungranted not-allowed 0 art-missing not-allowed 0 " ] && ok "OpenRomArt of an ungranted and a missing id: not-allowed alike, no fd" \
+        || bad "OpenRomArt of the ungranted and the missing id: '$line', want both 'not-allowed 0'"
 
     echo "--- the player withdrew $one: no new open, the fds A holds still read"
     k="$(primary_of "$p_one")"

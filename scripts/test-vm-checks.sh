@@ -5535,8 +5535,13 @@ expect_contains "roms seed big: the three entries are listed" "$out" "PASS: the 
 seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%d:%s:%d" % (e["id"][-2:], len(e["members"]), e["members"][0]["name"], e["primary"]) for e in d["entries"]))' "$rt/state/index.json" 2>&1)"
 [ "$seeded" = "16:5:set.m3u:2 17:1:one.nes:0 1c:128:m000.cue:1" ] && pass "roms seed big: the index holds the set of 128, the descriptor m000.cue first, m001.bin the primary" || fail "roms seed big: index '$seeded'"
 [ -f "$rt/coll/nes/c0ffee$(printf '%026x' 28)/m127.bin" ] && pass "roms seed big: its 128th member is planted" || fail "roms seed big: no m127.bin"
+# RUY-1798: and the single file's box art in the art store's form, the bytes seedart names.
+f="$rt/romart/c0ffee$(printf '%026x' 23)-c0ffee02.webp"
+[ -f "$f" ] && [ "$(sha1sum < "$f" | cut -d' ' -f1)" = "$(roms seedart)" ] && pass "roms seed big: the single file's cover is planted, the bytes seedart names" \
+    || fail "roms seed big: cover '$(ls "$rt/romart" 2>&1 | tr '\n' ' ')', seedart '$(roms seedart)'"
 roms clean >/dev/null
 [ ! -d "$rt/coll/nes" ] && pass "roms clean: the set of 128 is gone too" || fail "roms clean after seed big: $(ls "$rt/coll/nes" 2>&1 | tr '\n' ' ')"
+[ ! -e "$f" ] && pass "roms clean: the seeded cover is gone" || fail "roms clean after seed big: $f is left"
 # RUY-1534: seed chip8 <file> plants that file alone as an entry of the system chip8, its size and sha1 in the index (the
 # nes seed's members are 16 bytes); seedids chip8 names it; clean removes it and puts the real index back.
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
@@ -6436,6 +6441,12 @@ go)
     printf 'open %s ok 1 %s\nrdwr %s %s\n' "$FAKE_ONE" "$one" "$FAKE_ONE" "$(has rdwr_ok && echo ok || echo EACCES)" >> "$log"
     printf 'open %s ok %d %s\nrdwr %s EACCES\n' "$FAKE_BIG" "$n" "$big" "$FAKE_BIG" >> "$log"
     printf 'ungranted not-allowed\nmissing %s\n' "$(has missing_differs && echo not-found || echo not-allowed)" >> "$log"
+    # RUY-1798: OpenRomArt of the art ids roms.json names, then of the ungranted and the missing one.
+    if grep -q "\"art\": \[\"$FAKE_ONE\", \"$FAKE_BIG\"\]" "$d/roms.json"; then
+        printf 'art %s ok 1 %s %s\n' "$FAKE_ONE" "$(has art_writable && echo O_RDWR || echo O_RDONLY)" "$(has art_wrong && echo 0000 || echo "$FAKE_ART")" >> "$log"
+        printf 'art %s %s\n' "$FAKE_BIG" "$(has art_none_fd && echo 'no-art 1 O_RDONLY 0000' || echo 'no-art 0')" >> "$log"
+    fi
+    printf 'art-ungranted not-allowed 0\nart-missing %s\n' "$(has art_missing_differs && echo 'not-found 0' || echo 'not-allowed 0')" >> "$log"
     has fd_leak && : > "$FAKE_PROC/4242/fd/99"
     echo opened >> "$log" ;;
 withdrawn)
@@ -6465,12 +6476,13 @@ printf '#!/bin/sh\ncase "$*" in *MainPID*) echo 4242 ;; esac\nexit 0\n' > "$ro/b
 printf '#!/bin/sh\nexit 0\n' > "$ro/bin/ldd"
 printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$ro/bin/getent"
 # The seeder: the ids (the set's first), and a seed that plants the set of 128 only when asked for it.
-printf '#!/bin/sh\ncase "$1" in seedids) [ "$2" = big ] && echo "%s %s %s" ;; seed) [ "$2" = big ] && echo "ALL CHECKS PASSED" ;; esac\n' \
-    "$ro_set" "$ro_one" "$ro_big" > "$ro/roms-check.sh"
+ro_art=5eed00000000000000000000000000000000a17a
+printf '#!/bin/sh\ncase "$1" in seedids) [ "$2" = big ] && echo "%s %s %s" ;; seedart) echo %s ;; seed) [ "$2" = big ] && echo "ALL CHECKS PASSED" ;; esac\n' \
+    "$ro_set" "$ro_one" "$ro_big" "$ro_art" > "$ro/roms-check.sh"
 chmod +x "$ro/bin"/*
 platroms() { # FAKE_BUG in the environment
     rm -rf "$ro/work" "$ro/home/.var" "$ro/cleared" "$ro/running" "$ro/proc/4242/fd/99"
-    FAKE_DIR="$ro" FAKE_HOME="$ro/home" FAKE_PROC="$ro/proc" FAKE_ONE="$ro_one" FAKE_BIG="$ro_big" PLAT_WORK="$ro/work" \
+    FAKE_DIR="$ro" FAKE_HOME="$ro/home" FAKE_PROC="$ro/proc" FAKE_ONE="$ro_one" FAKE_BIG="$ro_big" FAKE_ART="$ro_art" PLAT_WORK="$ro/work" \
         PLAT_PROC="$ro/proc" PLAT_ROMS_CHECK="$ro/roms-check.sh" PLAT_ROMS_COLL="$ro/coll" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$ro/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" roms 2>&1
 }
@@ -6480,7 +6492,9 @@ for want in "GameData1 holds the seeded nes entries, one of 128 members" "the pl
     "the stored keys answer it with both entries, no card" "the door holds 5 fds after the replies, as before them" \
     "OpenRom $ro_one: its one member, the planted bytes" "OpenRom $ro_big: 128 members in one reply" \
     "a reopen of $ro_one's first fd for writing is refused (EACCES)" "an ungranted and a missing id answer alike: not-allowed" \
-    "OpenRom $ro_one after the withdrawal: not-allowed" "the fds of the earlier OpenRom still read the planted bytes" "ALL CHECKS PASSED"; do
+    "OpenRom $ro_one after the withdrawal: not-allowed" "the fds of the earlier OpenRom still read the planted bytes" \
+    "OpenRomArt $ro_one: one read-only fd, the planted cover" "OpenRomArt $ro_big (no cover): no-art and no fd" \
+    "OpenRomArt of an ungranted and a missing id: not-allowed alike, no fd" "ALL CHECKS PASSED"; do
     expect_contains "platform roms: $want" "$out" "$want"
 done
 expect_lacks "platform roms: no FAIL when all is well" "$out" "FAIL"
@@ -6490,7 +6504,10 @@ for case in "key_refused:FAIL: SetPermission rom." "response_none:FAIL: the hash
     "rdwr_ok:FAIL: a reopen of $ro_one's first fd for writing: 'rdwr $ro_one ok'" \
     "missing_differs:FAIL: the ungranted and the missing id: 'ungranted not-allowed missing not-found '" \
     "fd_leak:FAIL: the door's fds: 5 before the opens, 6 after" "clear_refused:FAIL: ClearPermission rom." \
-    "after_ok:FAIL: OpenRom of $ro_one after the withdrawal: 'after ok'" "heldfd_gone:FAIL: the held fds after the withdrawal: 'heldfd '"; do
+    "after_ok:FAIL: OpenRom of $ro_one after the withdrawal: 'after ok'" "heldfd_gone:FAIL: the held fds after the withdrawal: 'heldfd '" \
+    "art_writable:FAIL: OpenRomArt of $ro_one: 'art $ro_one ok 1 O_RDWR" "art_wrong:FAIL: OpenRomArt of $ro_one: 'art $ro_one ok 1 O_RDONLY 0000'" \
+    "art_none_fd:FAIL: OpenRomArt of $ro_big: 'art $ro_big no-art 1 O_RDONLY 0000'" \
+    "art_missing_differs:FAIL: OpenRomArt of the ungranted and the missing id: 'art-ungranted not-allowed 0 art-missing not-found 0 '"; do
     out="$(FAKE_BUG="${case%%:*}" platroms)"
     expect_contains "platform roms: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform roms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
