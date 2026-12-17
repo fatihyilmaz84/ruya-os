@@ -31,8 +31,12 @@ use crate::gamedata::{
 };
 use crate::limits::MANAGE_ARGS;
 use crate::roms::{ArgValue, Args};
+#[cfg(target_os = "linux")]
+use crate::roms::{FdLease, Held};
+#[cfg(target_os = "linux")]
+use crate::roms_dbus::BusFd;
 use crate::roms_dbus::{
-    answered as gamedata_answered, arg_value, args_dict, args_within, unicast, Dict,
+    answered as gamedata_answered, arg_value, args_dict, args_within, unicast, BusGameData, Dict,
     GameDataClient, GAMEDATA_NAME, GAMEDATA_PATH,
 };
 use crate::roms_manage::{
@@ -44,9 +48,10 @@ use crate::Status;
 pub type ManageRecord = Record<OwnedValue>;
 
 /// GameData1's manager side the adapter serves from: the bus client, or the developer mock's
-/// collection.
-pub trait BusManage: GameDataManage<Value = OwnedValue> + Send + Sync + 'static {}
-impl<T: GameDataManage<Value = OwnedValue> + Send + Sync + 'static> BusManage for T {}
+/// collection. It is the ROM door's GameData1 too ([`BusGameData`]): the manager's OpenArt is
+/// GameData1's one OpenArt (RUY-1834).
+pub trait BusManage: GameDataManage<Value = OwnedValue> + BusGameData {}
+impl<T: GameDataManage<Value = OwnedValue> + BusGameData> BusManage for T {}
 
 // ---- GameData1's manage methods on the bus (the one client, `roms_dbus::GameDataClient`) ----
 
@@ -153,6 +158,9 @@ impl GameDataManage for GameDataClient {
     }
     async fn list_locations(&self) -> Result<Vec<ManageRecord>, GameDataStatus> {
         reply_value("ListLocations", &self.call("ListLocations", &()).await?)
+    }
+    async fn delete_artwork(&self) -> Result<(), GameDataStatus> {
+        reply_status("DeleteArtwork", &self.call("DeleteArtwork", &()).await?)
     }
 }
 
@@ -466,200 +474,251 @@ impl<M: BusManage> RomsManageIface<M> {
         }
         (status.as_str().to_owned(), reply)
     }
+
+    /// OpenArt's one fd, holding its call's lease until it was sent (RUY-1834).
+    #[cfg(target_os = "linux")]
+    async fn art(
+        &self,
+        id: &str,
+        header: &Header<'_>,
+        conn: &Connection,
+    ) -> Result<Vec<Held<BusFd, FdLease>>, Status> {
+        let art = for_app!(self, header, conn, Err, |caller| {
+            roms_manage::open_art(&self.core, &*self.gd, &caller, id, Instant::now())
+        })?;
+        Ok(vec![art])
+    }
 }
 
-#[interface(name = "org.ruyaos.Platform1.RomsManage")]
-impl<M: BusManage> RomsManageIface<M> {
-    async fn list_entries(
-        &self,
-        filter: Dict,
-        offset: u32,
-        limit: u32,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> (String, Vec<ManageRecord>) {
-        answered(for_app!(self, &header, conn, Err, |caller| {
-            roms_manage::list_entries(
-                &self.core,
-                &*self.gd,
-                &caller,
-                &filter,
-                offset,
-                limit,
-                Instant::now(),
-            )
-        }))
-    }
+/// The RomsManage interface. zvariant has no fd type off Unix, so the host build serves no OpenArt
+/// (as the Roms interface serves no OpenRom there); the contract test lists it as not built there.
+/// One macro holds the shared methods, so both builds serve the same code.
+macro_rules! roms_manage_interface {
+    ($($linux_only:tt)*) => {
+        #[interface(name = "org.ruyaos.Platform1.RomsManage")]
+        impl<M: BusManage> RomsManageIface<M> {
+            async fn list_entries(
+                &self,
+                filter: Dict,
+                offset: u32,
+                limit: u32,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, Vec<ManageRecord>) {
+                answered(for_app!(self, &header, conn, Err, |caller| {
+                    roms_manage::list_entries(
+                        &self.core,
+                        &*self.gd,
+                        &caller,
+                        &filter,
+                        offset,
+                        limit,
+                        Instant::now(),
+                    )
+                }))
+            }
 
-    async fn list_systems(
-        &self,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> (String, Vec<SystemCount>) {
-        answered(for_app!(self, &header, conn, Err, |caller| {
-            roms_manage::list_systems(&self.core, &*self.gd, &caller, Instant::now())
-        }))
-    }
+            async fn list_systems(
+                &self,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, Vec<SystemCount>) {
+                answered(for_app!(self, &header, conn, Err, |caller| {
+                    roms_manage::list_systems(&self.core, &*self.gd, &caller, Instant::now())
+                }))
+            }
 
-    async fn candidates(
-        &self,
-        id: &str,
-        query: &str,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> (String, Vec<ManageRecord>) {
-        answered(for_app!(self, &header, conn, Err, |caller| {
-            roms_manage::candidates(&self.core, &*self.gd, &caller, id, query, Instant::now())
-        }))
-    }
+            async fn candidates(
+                &self,
+                id: &str,
+                query: &str,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, Vec<ManageRecord>) {
+                answered(for_app!(self, &header, conn, Err, |caller| {
+                    roms_manage::candidates(&self.core, &*self.gd, &caller, id, query, Instant::now())
+                }))
+            }
 
-    async fn fix_match(
-        &self,
-        id: &str,
-        fix: Dict,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> String {
-        let status = for_app!(self, &header, conn, |s| s, |caller| {
-            roms_manage::fix_match(&self.core, &*self.gd, &caller, id, &fix, Instant::now())
-        });
-        status.as_str().to_owned()
-    }
+            async fn fix_match(
+                &self,
+                id: &str,
+                fix: Dict,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> String {
+                let status = for_app!(self, &header, conn, |s| s, |caller| {
+                    roms_manage::fix_match(&self.core, &*self.gd, &caller, id, &fix, Instant::now())
+                });
+                status.as_str().to_owned()
+            }
 
-    /// The id is replied first; everything of the request is sent after that reply.
-    async fn delete(
-        &self,
-        ids: Vec<String>,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> (String, ResponseDispatchNotifier<String>) {
-        self.request(Asked::Delete(&ids), &header, conn).await
-    }
+            /// The id is replied first; everything of the request is sent after that reply.
+            async fn delete(
+                &self,
+                ids: Vec<String>,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, ResponseDispatchNotifier<String>) {
+                self.request(Asked::Delete(&ids), &header, conn).await
+            }
 
-    /// As [`Self::delete`].
-    async fn start_import(
-        &self,
-        args: Dict,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> (String, ResponseDispatchNotifier<String>) {
-        self.request(Asked::StartImport(&args), &header, conn).await
-    }
+            /// As [`Self::delete`].
+            async fn start_import(
+                &self,
+                args: Dict,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, ResponseDispatchNotifier<String>) {
+                self.request(Asked::StartImport(&args), &header, conn).await
+            }
 
-    /// As [`Self::delete`]: the door only forwards; the shell starts the game (A12.1 point 2).
-    async fn play(
-        &self,
-        id: &str,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> (String, ResponseDispatchNotifier<String>) {
-        self.request(Asked::Play(id), &header, conn).await
-    }
+            /// As [`Self::delete`]: the door only forwards; the shell starts the game (A12.1 point 2).
+            async fn play(
+                &self,
+                id: &str,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, ResponseDispatchNotifier<String>) {
+                self.request(Asked::Play(id), &header, conn).await
+            }
 
-    async fn list_locations(
-        &self,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> (String, Vec<ManageRecord>) {
-        answered(for_app!(self, &header, conn, Err, |caller| {
-            roms_manage::list_locations(&self.core, &*self.gd, &caller, Instant::now())
-        }))
-    }
+            async fn list_locations(
+                &self,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, Vec<ManageRecord>) {
+                answered(for_app!(self, &header, conn, Err, |caller| {
+                    roms_manage::list_locations(&self.core, &*self.gd, &caller, Instant::now())
+                }))
+            }
 
-    async fn get_settings(
-        &self,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> (String, ManageRecord) {
-        answered(for_app!(self, &header, conn, Err, |caller| {
-            roms_manage::get_settings(&self.core, &*self.gd, &caller, Instant::now())
-        }))
-    }
+            async fn get_settings(
+                &self,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, ManageRecord) {
+                answered(for_app!(self, &header, conn, Err, |caller| {
+                    roms_manage::get_settings(&self.core, &*self.gd, &caller, Instant::now())
+                }))
+            }
 
-    async fn set_setting(
-        &self,
-        key: &str,
-        value: OwnedValue,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> String {
-        let status = for_app!(self, &header, conn, |s| s, |caller| {
-            roms_manage::set_setting(&self.core, &*self.gd, &caller, key, &value, Instant::now())
-        });
-        status.as_str().to_owned()
-    }
+            async fn set_setting(
+                &self,
+                key: &str,
+                value: OwnedValue,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> String {
+                let status = for_app!(self, &header, conn, |s| s, |caller| {
+                    roms_manage::set_setting(&self.core, &*self.gd, &caller, key, &value, Instant::now())
+                });
+                status.as_str().to_owned()
+            }
 
-    async fn list_jobs(
-        &self,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> (String, Vec<ManageRecord>) {
-        answered(for_app!(self, &header, conn, Err, |caller| {
-            roms_manage::list_jobs(&self.core, &*self.gd, &caller, Instant::now())
-        }))
-    }
+            async fn list_jobs(
+                &self,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, Vec<ManageRecord>) {
+                answered(for_app!(self, &header, conn, Err, |caller| {
+                    roms_manage::list_jobs(&self.core, &*self.gd, &caller, Instant::now())
+                }))
+            }
 
-    async fn cancel_job(
-        &self,
-        job: &str,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> String {
-        let status = for_app!(self, &header, conn, |s| s, |caller| {
-            roms_manage::cancel_job(&self.core, &*self.gd, &caller, job, Instant::now())
-        });
-        status.as_str().to_owned()
-    }
+            async fn cancel_job(
+                &self,
+                job: &str,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> String {
+                let status = for_app!(self, &header, conn, |s| s, |caller| {
+                    roms_manage::cancel_job(&self.core, &*self.gd, &caller, job, Instant::now())
+                });
+                status.as_str().to_owned()
+            }
 
-    async fn import_available(
-        &self,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] conn: &Connection,
-    ) -> (String, bool) {
-        answered(for_app!(self, &header, conn, Err, |caller| {
-            roms_manage::import_available(&self.core, &*self.gd, &caller, Instant::now())
-        }))
-    }
+            async fn import_available(
+                &self,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> (String, bool) {
+                answered(for_app!(self, &header, conn, Err, |caller| {
+                    roms_manage::import_available(&self.core, &*self.gd, &caller, Instant::now())
+                }))
+            }
 
-    #[zbus(signal)]
-    pub async fn manage_response(
-        emitter: &SignalEmitter<'_>,
-        request: &str,
-        status: &str,
-        job: &str,
-    ) -> zbus::Result<()>;
+            async fn delete_artwork(
+                &self,
+                #[zbus(header)] header: Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> String {
+                let status = for_app!(self, &header, conn, |s| s, |caller| {
+                    roms_manage::delete_artwork(&self.core, &*self.gd, &caller, Instant::now())
+                });
+                status.as_str().to_owned()
+            }
 
-    /// GameData1's EntriesChanged passed on ([`follow_gamedata`]) through
-    /// `roms_manage::entries_changed` to `roms_manage::recipients`; all three empty after a
-    /// restart of GameData1 ("list again").
-    #[zbus(signal)]
-    pub async fn entries_changed(
-        emitter: &SignalEmitter<'_>,
-        added: &[String],
-        removed: &[String],
-        changed: &[String],
-    ) -> zbus::Result<()>;
+            #[zbus(signal)]
+            pub async fn manage_response(
+                emitter: &SignalEmitter<'_>,
+                request: &str,
+                status: &str,
+                job: &str,
+            ) -> zbus::Result<()>;
 
-    /// GameData1's JobChanged passed on ([`follow_gamedata`]), paced by `roms_manage::JobPacer`
-    /// and rebuilt per recipient's profile (`roms_manage::served_job`).
-    #[zbus(signal)]
-    pub async fn job_changed(
-        emitter: &SignalEmitter<'_>,
-        job: &BTreeMap<String, OwnedValue>,
-    ) -> zbus::Result<()>;
+            /// GameData1's EntriesChanged passed on ([`follow_gamedata`]) through
+            /// `roms_manage::entries_changed` to `roms_manage::recipients`; all three empty after a
+            /// restart of GameData1 ("list again").
+            #[zbus(signal)]
+            pub async fn entries_changed(
+                emitter: &SignalEmitter<'_>,
+                added: &[String],
+                removed: &[String],
+                changed: &[String],
+            ) -> zbus::Result<()>;
 
-    /// Declared; not sent while "internal" is the only location (RUY-1155).
-    #[zbus(signal)]
-    pub async fn locations_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+            /// GameData1's JobChanged passed on ([`follow_gamedata`]), paced by `roms_manage::JobPacer`
+            /// and rebuilt per recipient's profile (`roms_manage::served_job`).
+            #[zbus(signal)]
+            pub async fn job_changed(
+                emitter: &SignalEmitter<'_>,
+                job: &BTreeMap<String, OwnedValue>,
+            ) -> zbus::Result<()>;
 
-    /// GameData1's ImportAvailableChanged passed on ([`follow_gamedata`]); also after a restart
-    /// of GameData1, with what ImportAvailable answers then.
-    #[zbus(signal)]
-    pub async fn import_available_changed(
-        emitter: &SignalEmitter<'_>,
-        available: bool,
-    ) -> zbus::Result<()>;
+            /// Declared; not sent while "internal" is the only location (RUY-1155).
+            #[zbus(signal)]
+            pub async fn locations_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+            /// GameData1's ImportAvailableChanged passed on ([`follow_gamedata`]); also after a restart
+            /// of GameData1, with what ImportAvailable answers then.
+            #[zbus(signal)]
+            pub async fn import_available_changed(
+                emitter: &SignalEmitter<'_>,
+                available: bool,
+            ) -> zbus::Result<()>;
+
+            $($linux_only)*
+        }
+    };
 }
+
+#[cfg(target_os = "linux")]
+roms_manage_interface! {
+    /// One fd on "ok", none otherwise (never a placeholder); the fd drops once the reply was
+    /// sent, and only then its lease.
+    async fn open_art(
+        &self,
+        id: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, Vec<Held<BusFd, FdLease>>) {
+        answered(self.art(id, &header, conn).await)
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+roms_manage_interface! {}
 
 #[cfg(test)]
 mod tests {

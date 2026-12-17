@@ -39,6 +39,8 @@ RomsManage::RomsManage(std::unique_ptr<DoorBackend> backend, QObject *parent)
                     emit cancelJobFinished(call, status);
                 else if (member == QLatin1String("ImportAvailable"))
                     emit importAvailableFinished(call, status, v.value(0).toBool());
+                else if (member == QLatin1String("DeleteArtwork"))
+                    emit deleteArtworkFinished(call, status);
             });
     connect(m_door.backend(), &DoorBackend::signalled, this, [this](const QString &member, const QVariantList &a) {
         if (member == QLatin1String("ManageResponse"))
@@ -129,6 +131,11 @@ int RomsManage::cancelJob(const QString &job)
 int RomsManage::importAvailable()
 {
     return m_door.send("ImportAvailable", {});
+}
+
+int RomsManage::deleteArtwork()
+{
+    return m_door.send("DeleteArtwork", {});
 }
 
 template<typename Mock>

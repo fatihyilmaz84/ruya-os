@@ -68,6 +68,7 @@ const CANCEL_JOB: &str = "org.ruyaos.Platform1.RomsManage.CancelJob";
 const IMPORT_AVAILABLE: &str = "org.ruyaos.Platform1.RomsManage.ImportAvailable";
 const PLAY: &str = "org.ruyaos.Platform1.RomsManage.Play";
 const MANAGE_OPEN_ART: &str = "org.ruyaos.Platform1.RomsManage.OpenArt";
+const DELETE_ARTWORK: &str = "org.ruyaos.Platform1.RomsManage.DeleteArtwork";
 const MANAGE_RESPONSE: &str = "org.ruyaos.Platform1.RomsManage.ManageResponse";
 const ENTRIES_CHANGED: &str = "org.ruyaos.Platform1.RomsManage.EntriesChanged";
 const JOB_CHANGED: &str = "org.ruyaos.Platform1.RomsManage.JobChanged";
@@ -144,6 +145,13 @@ const FADED: &str = "fadefadefadefadefadefadefadefade";
 const ADRIFT: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
 /// The bytes of [`ONE`]'s cover.
 const ONE_COVER: &str = "Mock Cart cover";
+/// The bytes of [`ADRIFT`]'s cover.
+const ADRIFT_COVER: &str = "Adrift cover";
+/// A single `nes` file with a cover that the manager's art case takes out of the collection
+/// (RUY-1834).
+const PALE: &str = "9a1e9a1e9a1e9a1e9a1e9a1e9a1e9a1e";
+/// The bytes of [`PALE`]'s cover.
+const PALE_COVER: &str = "Pale cover";
 
 fn member(name: &str, text: &str) -> ScenarioMember {
     ScenarioMember {
@@ -172,8 +180,9 @@ fn rom_entry(
     }
 }
 
-/// The collection: [`SET3`], [`ONE`] (with a cover), [`BIG`], [`GONE`], [`DOOMED`], [`FADED`] and
-/// [`ADRIFT`] (needs a system, with a cover), every member's and cover's bytes inline.
+/// The collection: [`SET3`], [`ONE`] (with a cover), [`BIG`], [`GONE`], [`DOOMED`], [`FADED`],
+/// [`ADRIFT`] (needs a system, with a cover) and [`PALE`] (with a cover), every member's and
+/// cover's bytes inline.
 fn entries() -> Vec<ScenarioEntry> {
     let set = vec![
         member(
@@ -201,8 +210,12 @@ fn entries() -> Vec<ScenarioEntry> {
         ..rom_entry(ONE, "nes", 0, 1, vec![member("Mock Cart.nes", "cart")])
     };
     let adrift = ScenarioEntry {
-        art: cover("Adrift cover"),
+        art: cover(ADRIFT_COVER),
         ..rom_entry(ADRIFT, "", 0, 1, vec![member("Adrift.bin", "adrift")])
+    };
+    let pale = ScenarioEntry {
+        art: cover(PALE_COVER),
+        ..rom_entry(PALE, "nes", 0, 1, vec![member("Pale.nes", "pale")])
     };
     vec![
         rom_entry(SET3, SET3_SYSTEM, 1, 2, set),
@@ -212,6 +225,7 @@ fn entries() -> Vec<ScenarioEntry> {
         rom_entry(DOOMED, "nes", 0, 1, vec![member("Doomed.nes", "doomed")]),
         rom_entry(FADED, "nes", 0, 1, vec![member("Faded.nes", "faded")]),
         adrift,
+        pale,
     ]
 }
 
@@ -818,7 +832,32 @@ impl Ctx {
     /// regular file opened read-only whose bytes have the SHA-1 `sha1`; with any other status
     /// none (never a placeholder, ADR-048).
     fn art(&self, app: &mut App, id: &str, want: Status, sha1: &str) -> Result<(), String> {
-        let got = self.roms(app, &format!("art 0 {id}"), OPEN_ART, want)?;
+        self.art_fds(app, &format!("art 0 {id}"), OPEN_ART, want, sha1)
+    }
+
+    /// The manager door's OpenArt of `id` on the app's connection 0 (RUY-1834), checked as
+    /// [`Ctx::art`].
+    fn manage_art(&self, app: &mut App, id: &str, want: Status, sha1: &str) -> Result<(), String> {
+        self.art_fds(
+            app,
+            &format!("manage-art 0 {id}"),
+            MANAGE_OPEN_ART,
+            want,
+            sha1,
+        )
+    }
+
+    /// An art `command` answers `want` from `element`, with exactly one fd of the SHA-1 `sha1` on
+    /// "ok" and none otherwise.
+    fn art_fds(
+        &self,
+        app: &mut App,
+        command: &str,
+        element: &str,
+        want: Status,
+        sha1: &str,
+    ) -> Result<(), String> {
+        let got = self.roms(app, command, element, want)?;
         let expected = if want == Status::Ok {
             format!("1 {sha1}")
         } else {
@@ -828,7 +867,7 @@ impl Ctx {
             Ok(())
         } else {
             Err(format!(
-                "OpenRomArt {id} gave the fds {got:?}, expected {expected:?}"
+                "{element} ({command}) gave the fds {got:?}, expected {expected:?}"
             ))
         }
     }
@@ -1102,15 +1141,16 @@ const MANAGE_CALLS: &[(&str, &str)] = &[
     (LIST_JOBS, "jobs"),
     (CANCEL_JOB, "cancel-job x"),
     (IMPORT_AVAILABLE, "import-available"),
+    (MANAGE_OPEN_ART, "manage-art x"),
+    (DELETE_ARTWORK, "delete-artwork"),
 ];
 
 /// The declared members of the manager door that are not built: each call is the D-Bus error
-/// UnknownMethod (the OpenRomArt precedent), and LocationsChanged is never sent.
+/// UnknownMethod, and LocationsChanged is never sent.
 const MANAGE_PLANNED: &[(&str, &str)] = &[
     (MOVE, "Move"),
     (ADD_LOCATION, "AddLocation"),
     (REMOVE_LOCATION, "RemoveLocation"),
-    (MANAGE_OPEN_ART, "OpenArt"),
 ];
 
 pub const CASES: &[Case] = &[
@@ -1384,6 +1424,26 @@ pub const CASES: &[Case] = &[
             } else {
                 Err("a cleared roms.manage is still listed".into())
             }
+        },
+    },
+    Case {
+        name: "delete-artwork-needs-an-admin",
+        covers: &[DELETE_ARTWORK, MANAGE_OPEN_ART],
+        run: |ctx| {
+            // RUY-1834: the standard profile's manager is admitted (it reads the art) and may not
+            // remove the box art; nothing was removed.
+            let mut m = ctx.launched_manager()?;
+            let cover = sha1_hex(ONE_COVER.as_bytes());
+            ctx.as_standard(|| {
+                ctx.roms(
+                    &mut m,
+                    "delete-artwork 0",
+                    DELETE_ARTWORK,
+                    Status::NotAllowed,
+                )?;
+                ctx.manage_art(&mut m, ONE, Status::Ok, &cover)
+            })?;
+            ctx.manage_art(&mut m, ONE, Status::Ok, &cover)
         },
     },
     Case {
@@ -2323,14 +2383,98 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
-        name: "the-planned-manager-members-are-not-built",
+        name: "the-manager-opens-the-art-of-any-entry",
+        covers: &[MANAGE_OPEN_ART],
+        run: |ctx| {
+            // RUY-1834: the manager sees the whole collection, an entry that needs a system
+            // included; one fd of the cover's bytes, none for an entry without art, an id that is
+            // none, an unknown one and a deleted one.
+            let mut m = ctx.launched_manager()?;
+            ctx.manage_art(&mut m, ONE, Status::Ok, &sha1_hex(ONE_COVER.as_bytes()))?;
+            let adrift = sha1_hex(ADRIFT_COVER.as_bytes());
+            ctx.manage_art(&mut m, ADRIFT, Status::Ok, &adrift)?;
+            ctx.manage_art(&mut m, SET3, Status::NoArt, "")?;
+            ctx.manage_art(&mut m, "x", Status::InvalidArgument, "")?;
+            ctx.manage_art(&mut m, MISSING, Status::NotFound, "")?;
+            ctx.manage_art(&mut m, PALE, Status::Ok, &sha1_hex(PALE_COVER.as_bytes()))?;
+            ctx.remove_entry(PALE)?;
+            ctx.manage_art(&mut m, PALE, Status::NotFound, "")
+        },
+    },
+    Case {
+        name: "an-admin-deletes-the-artwork-and-the-manager-hears-it",
         covers: &[
-            MOVE,
-            ADD_LOCATION,
-            REMOVE_LOCATION,
+            DELETE_ARTWORK,
+            ENTRIES_CHANGED,
             MANAGE_OPEN_ART,
-            LOCATIONS_CHANGED,
+            LIST_ENTRIES,
         ],
+        run: |ctx| {
+            // RUY-1834: every cover goes, the entries stay; the entries that had one come in
+            // EntriesChanged `changed`. Self-contained: which entries have a cover now is read
+            // from ListEntries first (earlier cases deliver and remove some), and [`ONE`] and
+            // [`ADRIFT`] (needs a system) are given one by DeliverCover so both are among them.
+            // A repeat call is "ok" and announces nothing. DeliverCover then gives both their
+            // scenario covers back, for whatever runs after.
+            let mut m = ctx.registered_manager()?;
+            for id in [ONE, ADRIFT] {
+                ctx.deliver_cover(id)?;
+            }
+            ctx.signals_are(
+                &mut m,
+                0,
+                &[
+                    format!("EntriesChanged - - {ONE}"),
+                    format!("EntriesChanged - - {ADRIFT}"),
+                ],
+            )?;
+            let listed = ctx.roms(&mut m, "entries-art 0 {}", LIST_ENTRIES, Status::Ok)?;
+            let mut had: Vec<&str> = listed
+                .split('|')
+                .filter_map(|word| word.split_once(':'))
+                .filter(|(_, art)| *art != "-")
+                .map(|(id, _)| id)
+                .collect();
+            had.sort_unstable();
+            if !had.contains(&ONE) || !had.contains(&ADRIFT) {
+                return Err(format!("ListEntries art before DeleteArtwork: {listed}"));
+            }
+            ctx.roms(&mut m, "delete-artwork 0", DELETE_ARTWORK, Status::Ok)?;
+            let heard = m.peer.signal(0)?;
+            let mut changed: Vec<&str> = heard
+                .strip_prefix("EntriesChanged - - ")
+                .and_then(|rest| rest.strip_suffix(" unicast"))
+                .map(|ids| ids.split('|').collect())
+                .unwrap_or_default();
+            changed.sort_unstable();
+            if changed != had {
+                return Err(format!(
+                    "DeleteArtwork's EntriesChanged: {heard:?}, expected `changed` = {had:?}"
+                ));
+            }
+            ctx.manage_art(&mut m, ONE, Status::NoArt, "")?;
+            // Idempotent: nothing had art, so "ok" and no EntriesChanged (the fence below is
+            // the next signal).
+            ctx.roms(&mut m, "delete-artwork 0", DELETE_ARTWORK, Status::Ok)?;
+            ctx.fenced(&mut m)?;
+            for id in [ONE, ADRIFT] {
+                ctx.deliver_cover(id)?;
+            }
+            ctx.signals_are(
+                &mut m,
+                0,
+                &[
+                    format!("EntriesChanged - - {ONE}"),
+                    format!("EntriesChanged - - {ADRIFT}"),
+                ],
+            )?;
+            ctx.manage_art(&mut m, ONE, Status::Ok, &sha1_hex(ONE_COVER.as_bytes()))?;
+            ctx.fenced(&mut m)
+        },
+    },
+    Case {
+        name: "the-planned-manager-members-are-not-built",
+        covers: &[MOVE, ADD_LOCATION, REMOVE_LOCATION, LOCATIONS_CHANGED],
         run: |ctx| {
             let mut m = ctx.registered_manager()?;
             for (_, member) in MANAGE_PLANNED {
@@ -2360,6 +2504,8 @@ pub const CASES: &[Case] = &[
             LIST_JOBS,
             CANCEL_JOB,
             IMPORT_AVAILABLE,
+            MANAGE_OPEN_ART,
+            DELETE_ARTWORK,
         ],
         run: |ctx| {
             // Third-party apps the console launched: the launch record is not enough. Half the
@@ -2638,6 +2784,7 @@ mod tests {
         IMPORT_AVAILABLE,
         PLAY,
         MANAGE_OPEN_ART,
+        DELETE_ARTWORK,
         MANAGE_RESPONSE,
         ENTRIES_CHANGED,
         JOB_CHANGED,
@@ -2792,7 +2939,7 @@ mod tests {
     fn the_rom_cases_use_the_scenarios_collection() {
         let s = scenario();
         let ids: Vec<&str> = s.entries.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, [SET3, ONE, BIG, GONE, DOOMED, FADED, ADRIFT]);
+        assert_eq!(ids, [SET3, ONE, BIG, GONE, DOOMED, FADED, ADRIFT, PALE]);
         let count = |id: &str| rom(id).expect("there").members.len();
         assert_eq!(
             [
@@ -2802,16 +2949,17 @@ mod tests {
                 count(GONE),
                 count(DOOMED),
                 count(FADED),
-                count(ADRIFT)
+                count(ADRIFT),
+                count(PALE)
             ],
-            [3, 1, ruya_ids::MAX_ENTRY_MEMBERS, 1, 1, 1, 1]
+            [3, 1, ruya_ids::MAX_ENTRY_MEMBERS, 1, 1, 1, 1, 1]
         );
-        // The art cases' entries (RUY-1798): ONE and ADRIFT have a cover, FADED none until the
-        // case delivers it; ADRIFT needs a system.
+        // The art cases' entries (RUY-1798, RUY-1834): ONE, ADRIFT and PALE have a cover, FADED
+        // none until the case delivers it; ADRIFT needs a system.
         let art = |id: &str| rom(id).expect("there").art.is_some();
         assert_eq!(
-            [art(SET3), art(ONE), art(FADED), art(ADRIFT)],
-            [false, true, false, true]
+            [art(SET3), art(ONE), art(FADED), art(ADRIFT), art(PALE)],
+            [false, true, false, true, true]
         );
         assert_eq!(rom(ADRIFT).expect("there").system, "");
         assert_eq!(rom(FADED).expect("there").system, "nes");

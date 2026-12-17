@@ -93,15 +93,21 @@ fn roms(core: Shared) -> RomsIface<NoGameData> {
 }
 
 /// The manager door's members declared and not served (ADR-048 A12.1 points 1 and 2, A12.2): Move,
-/// AddLocation and RemoveLocation until in-place locations exist (RUY-1155), OpenArt until the
-/// fetch helper. Play is served since RUY-1416. DefaultApp and ChooseDefaultApp are not declared
-/// at all.
-const ROMS_MANAGE_NOT_BUILT: &[&str] = &["Move", "AddLocation", "RemoveLocation", "OpenArt"];
+/// AddLocation and RemoveLocation until in-place locations exist (RUY-1155). OpenArt is served
+/// since RUY-1834, but zvariant has no fd type off Unix, so the host build serves it not (the
+/// Linux build, CI and the image, compares it); DeleteArtwork is served everywhere. Play is served
+/// since RUY-1416. DefaultApp and ChooseDefaultApp are not declared at all.
+fn roms_manage_not_built() -> &'static [&'static str] {
+    if cfg!(target_os = "linux") {
+        &["Move", "AddLocation", "RemoveLocation"]
+    } else {
+        &["Move", "AddLocation", "RemoveLocation", "OpenArt"]
+    }
+}
 
-/// A GameData1 manager side that answers nothing: the interface's shape does not depend on it.
-struct NoManage;
-
-impl GameDataManage for NoManage {
+/// GameData1's manager side, which answers nothing either (the manager door's OpenArt is the ROM
+/// door's GameData1 OpenArt, so one fake is both).
+impl GameDataManage for NoGameData {
     type Value = zbus::zvariant::OwnedValue;
 
     async fn manage_list(
@@ -137,6 +143,9 @@ impl GameDataManage for NoManage {
         Err(GameDataStatus::Failed)
     }
     async fn list_locations(&self) -> Result<Vec<ManageRecord>, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
+    async fn delete_artwork(&self) -> Result<(), GameDataStatus> {
         Err(GameDataStatus::Failed)
     }
 }
@@ -175,8 +184,8 @@ fn platform1_matches_the_contract() {
     assert_serves(FILE, &roms(core.clone()), roms_not_built());
     assert_serves(
         FILE,
-        &roms_manage(core, Arc::new(NoManage)),
-        ROMS_MANAGE_NOT_BUILT,
+        &roms_manage(core, Arc::new(NoGameData)),
+        roms_manage_not_built(),
     );
     assert_interfaces_are(
         FILE,
@@ -194,7 +203,7 @@ fn the_manager_door_is_tagged_and_declares_no_default_app() {
     let members = &parse(&xml).expect("the contract parses")[ROMS_MANAGE];
     let stability = member_annotations(&xml, "org.ruyaos.Stability").expect("parses");
     let since = member_annotations(&xml, "org.ruyaos.Since").expect("parses");
-    assert_eq!(members.len(), 22, "the manager door's elements");
+    assert_eq!(members.len(), 23, "the manager door's elements");
     for key in members.keys() {
         let element = format!(
             "{ROMS_MANAGE}.{}",
@@ -718,7 +727,7 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
     assert_serves(FILE, &objects.lifecycle, &[]);
     assert_serves(FILE, &objects.manage, &[]);
     assert_serves(FILE, &objects.roms, roms_not_built());
-    assert_serves(FILE, &objects.roms_manage, ROMS_MANAGE_NOT_BUILT);
+    assert_serves(FILE, &objects.roms_manage, roms_manage_not_built());
     assert_serves(MOCK_FILE, &objects.control, &[]);
     assert_interfaces_are(MOCK_FILE, &["org.ruyaos.Platform1Mock"]);
 

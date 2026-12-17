@@ -52,6 +52,10 @@ public:
     Q_INVOKABLE int listJobs();
     Q_INVOKABLE int cancelJob(const QString &job);
     Q_INVOKABLE int importAvailable();
+    // An admin's (RUY-1834): every box art file goes, the entries stay; entriesChanged names the entries
+    // that had art in `changed`. Direct, no card. (OpenArt is served but not bound: an fd needs a kit
+    // image path.)
+    Q_INVOKABLE int deleteArtwork();
 
     // Tests only, and only with the mock (otherwise no-ops; MockRomsManageBackend.h has the collection and
     // the rules). mockFire(event, value): "entries-changed" ({added, removed, changed}), "job-changed" (a
@@ -95,6 +99,7 @@ signals:
     void listJobsFinished(int call, const QString &status, const QVariantList &jobs);
     void cancelJobFinished(int call, const QString &status);
     void importAvailableFinished(int call, const QString &status, bool available);
+    void deleteArtworkFinished(int call, const QString &status);
 
     // The outcome of the app's request (deleteEntries, startImport, play), always after its call answered the
     // request id; job: the import job's id for an "ok" startImport, else "".

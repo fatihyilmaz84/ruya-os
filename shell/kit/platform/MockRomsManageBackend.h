@@ -16,7 +16,10 @@ class MockDoorConnection;
 // over an in-memory collection of five entries in three systems (a three-file single ROM, a multi-disc
 // m3u set, an unidentified dump and an entry that needs a system). What the service does, the mock does:
 // - the gate on every member, before any argument is read: an admitted caller (mockAdmit) that is no
-//   guest (mockRole), then an admin for FixMatch, Delete and SetSetting; anything else "not-allowed";
+//   guest (mockRole), then an admin for FixMatch, Delete, SetSetting and DeleteArtwork; anything else
+//   "not-allowed";
+// - DeleteArtwork empties every entry's `art` (mockPut gives one a token) and names those entries in
+//   EntriesChanged's `changed`;
 // - the arguments' forms ("invalid-argument"), "not-found" for an unknown entry or job;
 // - requests (StartImport, Delete, Play) answer (status, request) at once, one open per instance ("busy");
 //   the shell's answer is the test's (answer()), and ManageResponse goes out only after the call

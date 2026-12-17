@@ -22,7 +22,7 @@ pub enum GameDataStatus {
     NotAllowed,
     /// FixMatch: an import or another change of the collection runs (RUY-1399).
     Busy,
-    /// OpenArt: the entry has no box art (RUY-1796; the doors that ask are RUY-1798's).
+    /// OpenArt: the entry has no box art (RUY-1796; the doors that ask: RUY-1798, RUY-1834).
     NoArt,
     Failed,
 }
@@ -167,7 +167,8 @@ pub type SystemCount = (String, String, u32, u64);
 
 /// The GameData1 methods the manager door forwards (ADR-048 A12.10, A12.1 and A12.2: ManageList,
 /// ManageSystems, Candidates, FixMatch, GetSettings, SetSetting, ListJobs, CancelJob,
-/// ImportAvailable, ListLocations), as a trait so the pure tests use a fake (RUY-1364), the
+/// ImportAvailable, ListLocations; DeleteArtwork since RUY-1834, whose OpenArt is the ROM door's
+/// [`GameData::open_art`]), as a trait so the pure tests use a fake (RUY-1364), the
 /// service the bus client (`roms_dbus::GameDataClient`, RUY-1677) and the developer mock its
 /// collection (`mock::MockGameData`).
 /// **GameData1's XML matches these names, arguments and records**: ManageList, ManageSystems,
@@ -231,6 +232,9 @@ pub trait GameDataManage: Sync {
     fn list_locations(
         &self,
     ) -> impl Future<Output = Result<Vec<Record<Self::Value>>, GameDataStatus>> + Send;
+
+    /// Every box art file goes (RUY-1834); GameData1 announces the entries that had art.
+    fn delete_artwork(&self) -> impl Future<Output = Result<(), GameDataStatus>> + Send;
 }
 
 #[cfg(test)]
@@ -600,6 +604,9 @@ pub(crate) mod fake {
         async fn list_locations(&self) -> Result<Vec<Record<FakeValue>>, GameDataStatus> {
             self.call("ListLocations".into())?;
             Ok(self.locations.lock().expect("fake").clone())
+        }
+        async fn delete_artwork(&self) -> Result<(), GameDataStatus> {
+            self.call("DeleteArtwork".into())
         }
     }
 }
