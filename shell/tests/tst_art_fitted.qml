@@ -311,7 +311,7 @@ Item {
             tryCompare(art, "scale", splash.shownZoom, 3000, "the zoom has run")
             const title = findChild(splash, "launchTitle")
             verify(title.lineCount === 2, "the title takes two lines: " + title.lineCount)
-            const bottom = () => f.mapToItem(splash, 0, f.height * art.scale).y
+            const bottom = () => f.mapToItem(splash, 0, f.height).y      // mapped: the art's scale is in it
             const top = title.mapToItem(splash, 0, 0).y
             verify(bottom() <= top - Theme.spaceL * splash.u + 0.5, "the cover ends above the title: " + bottom() + " <= " + top)
             const was = f.mapToItem(splash, 0, 0).y
@@ -322,6 +322,15 @@ Item {
             const grown = title.mapToItem(splash, 0, 0).y
             verify(bottom() <= grown - Theme.spaceL * splash.u + 0.5, "the cover still ends above it: " + bottom() + " <= " + grown)
             compare(f.mapToItem(splash, 0, 0).y, was, "the cover has not moved")
+            // The stuck close: the status line, the detail and the Force quit pill (a taller button than Close, no dots).
+            splash.closing = true
+            splash.stuck = true
+            tryVerify(() => splash.offersForceQuit && findChild(splash, "launchForceQuit").visible, 3000)
+            tryVerify(() => findChild(splash, "launchDetail").visible)
+            tryVerify(() => title.mapToItem(splash, 0, 0).y < grown, 3000, "the block is laid out again, taller")
+            const stuck = title.mapToItem(splash, 0, 0).y
+            verify(bottom() <= stuck - Theme.spaceL * splash.u + 0.5, "the cover ends a gap above the stuck block: " + bottom() + " <= " + stuck)
+            compare(f.mapToItem(splash, 0, 0).y, was, "and has not moved")
         }
 
         function test_the_launch_splash_does_not_blur_a_fitted_cover() {

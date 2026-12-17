@@ -49,12 +49,10 @@ FocusScope {
     // as laid out, a status line, the force-quit detail or the dots (never both: the dots stop when it is not responding), the
     // gap, the Close / Force quit button, and the gaps of the column between them.
     readonly property real textBottom: height * Theme.safeArea + Theme.spaceXxxl * u
-    readonly property real textReserve: launchTitle.implicitHeight + statusMetrics.height + Math.max(launchDetail.implicitHeight, Theme.spaceM * u)
-                                        + Theme.spaceS * u + Theme.buttonHeight * u + 4 * column.spacing
-    FontMetrics {
-        id: statusMetrics
-        font.pixelSize: Theme.typeBody * splash.u
-    }
+    readonly property real textReserve: launchTitle.implicitHeight + launchStatus.implicitHeight
+                                        + Math.max(launchDetail.implicitHeight, dotRow.implicitHeight)
+                                        + Theme.spaceS * u + Math.max(closeButton.implicitHeight, forceQuitButton.implicitHeight)
+                                        + 4 * column.spacing
     readonly property alias closeButton: closeButton
     readonly property alias forceQuitButton: forceQuitButton
     // The dots breathe while something is happening: not on a launch that is slow, not on a stuck close.
@@ -203,6 +201,7 @@ FocusScope {
             elide: Text.ElideRight
         }
         Text {
+            id: launchStatus
             objectName: "launchStatus"
             width: parent.width
             textFormat: Text.PlainText
