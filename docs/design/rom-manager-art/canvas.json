@@ -37,13 +37,21 @@
    "w": 1920,
    "h": 820,
    "title": "Screenshots · real shots with EN and TR captions"
+  },
+  "Rm-art-usage.dc.html": {
+   "x": 2000,
+   "y": 1480,
+   "w": 1920,
+   "h": 1360,
+   "title": "Where it shows · Apps, Home, Library, launch splash"
   }
  },
  "order": [
   "Main.dc.html",
   "Rm-art-icon.dc.html",
   "Rm-art-hero.dc.html",
-  "Rm-art-shots.dc.html"
+  "Rm-art-shots.dc.html",
+  "Rm-art-usage.dc.html"
  ],
  "notes": {
   "t1": {

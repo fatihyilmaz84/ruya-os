@@ -13,6 +13,7 @@ canvas hold the same bytes.
 | `hero.webp` | `hero` | Launch splash, Home hero, 16 : 9 card, page backdrop | 3840 x 2160 lossy WebP |
 | `cover.webp` | `cover` | The app's card in the Library grid | 1200 x 1800 lossy WebP, no text |
 | `screenshots/*.png` + `screenshots/captions.json` | `screenshots[]` | The app's detail page | 1920 x 1080, three real shots of the app (Systems, Import, Settings); EN and TR captions |
+| `usage-contact-sheet.png` | check | The icon in Apps, the hero on the Home card and the launch splash (scrim and logo), the cover in the Library grid | - |
 | `icon-contact-sheet.png` | check | The icon at 64, 128 and 256 px on the dark glass backdrop | - |
 | `hero-safe-areas.png` | check | The hero with the left third, the bottom quarter and the keep zone marked | - |
 

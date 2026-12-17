@@ -359,6 +359,84 @@ def make_hicolor(icon):
         icon.resize((n, n), Image.LANCZOS).save(d / "org.ruyaos.RomManager.png", optimize=True)
 
 
+def _paste(cv, im, x, y, radius=0):
+    """Paste an RGBA or RGB image (optionally with rounded corners) on the canvas."""
+    im = im.convert("RGBA")
+    arr = np.asarray(im, np.float32) / 255
+    alpha = arr[..., 3]
+    if radius:
+        _, _, m = Canvas.rr((0, 0, im.width, im.height), radius)
+        alpha = alpha * m
+    cv.over(arr[..., :3], alpha, int(x), int(y))
+
+
+def make_usage_sheet(icon, hero, cover, logo):
+    """Where the art shows: Apps, a Home card, the Library grid and the launch splash (a placement preview
+    drawn from the finished files; the real shell shots are the builder follow-on's)."""
+    W, H = 1920, 1240
+    cv = Canvas(W, H)
+    backdrop(cv, strength=1.0)
+    label = font("SemiBold", 28)
+    small = font("Regular", 24)
+    # launch splash: the hero with the heroScrim (night 75 % to 0 over 75 % of the width) and the logo
+    sx, sy, sw, sh = 60, 100, 1100, 619
+    cv.text((sx, sy - 18), "Launch splash: hero, scrim and logo", label, TEXT, anchor="ld")
+    hero_s = hero.resize((sw, sh), Image.LANCZOS).convert("RGB")
+    t = np.clip(1 - np.arange(sw, dtype=np.float32) / (0.75 * sw), 0, 1) * 0.75
+    harr = np.asarray(hero_s, np.float32) / 255
+    harr = harr * (1 - t[None, :, None]) + (np.array(NIGHT, np.float32) / 255) * t[None, :, None]
+    _paste(cv, Image.fromarray((harr * 255 + 0.5).astype(np.uint8), "RGB"), sx, sy, 18)
+    lw = 300
+    lg = logo.resize((lw, int(logo.height * lw / logo.width)), Image.LANCZOS)
+    _paste(cv, lg, sx + (sw // 3 - lw) // 2 + 20, sy + sh // 2 - lg.height // 2)
+    # Apps: three tiles in a glass pane, ours focused
+    ax, ay, aw, ah = 1230, 100, 630, 300
+    cv.text((ax, ay - 18), "Apps", label, TEXT, anchor="ld")
+    cv.glass((ax, ay, ax + aw, ay + ah), 28, 1.0, fill_a=0.10)
+    for i in range(3):
+        x = ax + 45 + i * 195
+        y = ay + 55
+        if i == 1:
+            cv.shadow((x, y, x + 150, y + 150), 24, 1.0, 0.45, dy=12, blur=20)
+            ring_o = Canvas.rr((x - 9, y - 9, x + 159, y + 159), 31)
+            ring_i = Canvas.rr((x - 5, y - 5, x + 155, y + 155), 28)
+            ring = ring_o[2].copy()
+            ring[4:4 + ring_i[2].shape[0], 4:4 + ring_i[2].shape[1]] -= ring_i[2]
+            cv.over((255, 255, 255), np.clip(ring, 0, 1), ring_o[0], ring_o[1])
+            _paste(cv, rounded(icon.resize((150, 150), Image.LANCZOS)), x, y)
+            cv.text((x + 75, y + 195), "ROM Manager", small, TEXT, anchor="mm")
+        else:
+            cv.glass((x, y, x + 150, y + 150), 24, 1.0, fill_a=0.12, shadow=False)
+            cv.glass((x + 25, y + 172, x + 125, y + 186), 7, 1.0, fill_a=0.18, shadow=False)
+    # Home: the 16:9 card
+    hx, hy, hw, hh = 1230, 470, 400, 225
+    cv.text((hx, hy - 18), "Home card (16:9)", label, TEXT, anchor="ld")
+    cv.shadow((hx, hy, hx + hw, hy + hh), 18, 1.0, 0.45, dy=14, blur=24)
+    card = hero.resize((hw, hh), Image.LANCZOS).convert("RGB")
+    carr = np.asarray(card, np.float32) / 255
+    fade = np.clip((np.arange(hh, dtype=np.float32) / hh - 0.55) / 0.45, 0, 1) * 0.85
+    carr = carr * (1 - fade[:, None, None]) + (np.array(NIGHT, np.float32) / 255) * fade[:, None, None]
+    _paste(cv, Image.fromarray((carr * 255 + 0.5).astype(np.uint8), "RGB"), hx, hy, 18)
+    cv.text((hx + 24, hy + hh - 38), "ROM Manager", font("SemiBold", 30), TEXT, anchor="lm")
+    # Library grid: the cover among blank cards
+    gx, gy = 60, 830
+    cv.text((gx, gy - 18), "Library grid", label, TEXT, anchor="ld")
+    cw, ch, gap = 200, 300, 36
+    for i in range(7):
+        x = gx + i * (cw + gap)
+        if i == 2:
+            cv.shadow((x, gy, x + cw, gy + ch), 18, 1.0, 0.45, dy=12, blur=22)
+            _paste(cv, cover.resize((cw, ch), Image.LANCZOS), x, gy, 18)
+            cv.text((x + 10, gy + ch + 34), "ROM Manager", small, TEXT, anchor="lm")
+        else:
+            tint = (INDIGO, VIOLET, GREEN, RED, GREY, INDIGO, VIOLET)[i]
+            cv.glass((x, gy, x + cw, gy + ch), 18, 1.0, tint=tint, tint_a=0.16, fill_a=0.10)
+            cv.glass((x + 12, gy + ch + 22, x + cw - 60, gy + ch + 36), 7, 1.0, fill_a=0.18, shadow=False)
+    cv.text((60, 1210), "A placement preview drawn from the finished files; the other tiles are blank stand-ins, not the shell's own shots.",
+            font("Regular", 22), TEXT, anchor="ls")
+    return cv.image()
+
+
 # The app's real screens, from the reviewed shots (dev.ps1 shots -App rom-manager). Only shots that show no console
 # maker's name and no third-party brand: the Systems tab with games and the running import show "PlayStation",
 # "Super Nintendo", game titles and a drive label, so they wait for a neutral fixture (RUY-1857 follow-on).
@@ -406,6 +484,8 @@ def main():
     hero.save(out / "hero.webp", quality=92, method=6)
     make_cover().save(out / "cover.webp", quality=92, method=6)
     make_contact_sheet(icon).save(out / "icon-contact-sheet.png", optimize=True)
+    make_usage_sheet(icon, hero, Image.open(out / "cover.webp"), Image.open(out / "logo-en.png")).save(
+        out / "usage-contact-sheet.png", optimize=True)
     hero_safe_overlay(hero).save(out / "hero-safe-areas.png", optimize=True)
     print("ok")
 
