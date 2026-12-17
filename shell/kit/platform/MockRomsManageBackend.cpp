@@ -425,7 +425,7 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
             e->insert(QStringLiteral("title"), value);
             m_ownTitles.insert(id);
         }
-        send("EntriesChanged", {QStringList(), QStringList(), QStringList{id}});
+        sendEntriesChanged(QStringList(), QStringList(), QStringList{id});
         return Ok;
     }
     if (name == QLatin1String("Delete")) {
@@ -562,7 +562,7 @@ bool MockRomsManageBackend::answer(const QString &status)
             }
         }
         if (!removed.isEmpty())
-            send("EntriesChanged", {QStringList(), removed, QStringList()});
+            sendEntriesChanged(QStringList(), removed, QStringList());
     } else if (status == Ok && request.action == QLatin1String("start-import")) {
         jobId = hexId(++m_nextId);
         const QVariantMap j{{QStringLiteral("id"), jobId},
