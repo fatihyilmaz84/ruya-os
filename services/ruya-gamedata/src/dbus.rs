@@ -1205,7 +1205,7 @@ gamedata_interface! {
                 Status::Ok.as_str().to_owned(),
                 members
                     .into_iter()
-                    .map(|(name, fd)| (name, zbus::zvariant::OwnedFd::from(fd)))
+                    .map(|(name, fd)| (name, fd.into()))
                     .collect(),
             ),
             Err(status) => (status.as_str().to_owned(), Vec::new()),
@@ -1222,7 +1222,7 @@ gamedata_interface! {
         let (status, fds) = crate::art::reply(self.art.view(), &id, path);
         (
             status.as_str().to_owned(),
-            fds.into_iter().map(zbus::zvariant::OwnedFd::from).collect(),
+            fds.into_iter().map(Into::into).collect(),
         )
     }
 }
