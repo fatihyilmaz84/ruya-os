@@ -270,14 +270,14 @@
          same fd rule on fstat of the fd (a regular file, not group- or other-writable, owned by no
          uid an app can run as), so a reopen of it for writing is EROFS. Every entry of the index
          is asked about, those that need a system included. The service keeps no fd after its
-         reply. D-Bus has no empty `h`: on any status but "ok" `art` is the read end of an empty
-         pipe already closed for writing (it reads end-of-file at once, names no file); the
-         caller closes it unread. Statuses: "ok", "invalid-argument", "not-found", "no-art",
-         "failed". -->
+         reply. "ok" carries exactly one fd in `art`; any other status an empty array (as
+         OpenEntry's `members`): no fd leaves the service except one the fd rule passed, never a
+         placeholder pipe or file (ADR-048). Statuses: "ok", "invalid-argument", "not-found",
+         "no-art", "failed". -->
     <method name="OpenArt">
       <arg name="id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
-      <arg name="art" type="h" direction="out"/>
+      <arg name="art" type="ah" direction="out"/>
     </method>
 
     <!-- Removes every box art file the service holds (the Settings card's "Delete artwork", ADR-048

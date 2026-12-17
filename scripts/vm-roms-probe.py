@@ -6,9 +6,11 @@ type), also inside a Flatpak sandbox through /run/host. Roles of vm-roms-check.s
                     members, each fd's flags, mode and owner, and whether /proc/self/fd/N reopens
                     read-only and for writing, first as the caller, then (with <user>) after dropping
                     to that user
-  gd-art <id>       OpenArt(id) of org.ruyaos.GameData1 as the caller (root; RUY-1796): ART status=<s>
-                    kind=file|pipe|other flags=<access> mode=<mode> bytes=<what the fd reads>, then for `ok`
-                    whether /proc/self/fd/N reopens read-only and for writing (the member named `art`)
+  gd-art <id>       OpenArt(id) of org.ruyaos.GameData1 as the caller (root; RUY-1796, `ah` since RUY-1826):
+                    ART status=<s> kind=none count=0 when the reply carries no fd, else ART status=<s>
+                    kind=file|pipe|other flags=<access> mode=<mode> bytes=<what the first fd reads>
+                    count=<fds>, then for `ok` with one fd whether /proc/self/fd/N reopens read-only and for
+                    writing (the member named `art`)
   gd-call <socket> <member>   one call without arguments to GameData1 over the bus at <socket> ("-" for
                     the system bus): prints CALL ok or CALL <error name>
   romimport <drive> <job> [<group>...]   one import job of the ROM import helper (RUY-1309, ADR-048 A11
@@ -542,23 +544,28 @@ def role_gd_art(rid):
 
     conn = Conn()
     try:
-        (status, idx), fds = conn.call(GD1, GD1_PATH, GD1, "OpenArt", "s", (rid,))
+        (status, idxs), fds = conn.call(GD1, GD1_PATH, GD1, "OpenArt", "s", (rid,))
     except DBusError as e:
         print(f"ART error={e.name}")
         return
-    fd = fds[idx]
-    st = os.fstat(fd)
-    kind = "file" if stat.S_ISREG(st.st_mode) else "pipe" if stat.S_ISFIFO(st.st_mode) else "other"
-    acc = ACCESS[fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE]
-    size = 0
-    while True:
-        chunk = os.read(fd, 65536)
-        if not chunk:
-            break
-        size += len(chunk)
-    print(f"ART status={status} kind={kind} flags={acc} mode={st.st_mode & 0o7777:04o} bytes={size}")
-    if status == "ok":
-        reopen_lines([("art", idx)], fds, "root" if os.getuid() == 0 else str(os.getuid()))
+    # `ah` (RUY-1826): exactly one fd on ok, none on any other status.
+    if not idxs:
+        print(f"ART status={status} kind=none count=0")
+    else:
+        fd = fds[idxs[0]]
+        st = os.fstat(fd)
+        kind = "file" if stat.S_ISREG(st.st_mode) else "pipe" if stat.S_ISFIFO(st.st_mode) else "other"
+        acc = ACCESS[fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE]
+        size = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            size += len(chunk)
+        print(f"ART status={status} kind={kind} flags={acc} mode={st.st_mode & 0o7777:04o} bytes={size} "
+              f"count={len(idxs)}")
+        if status == "ok" and len(idxs) == 1:
+            reopen_lines([("art", idxs[0])], fds, "root" if os.getuid() == 0 else str(os.getuid()))
     for f in fds:
         os.close(f)
 

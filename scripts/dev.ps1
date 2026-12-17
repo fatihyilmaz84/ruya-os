@@ -1371,13 +1371,14 @@ function Test-BusPolicies {
 }
 
 # The rules live in scripts\lint-shared-homes.ps1 (shared with CI): profile user names are built only by ruya-ids
-# (RUY-1021), every `flatpak run` only by ruya_flatpak::run_command (RUY-1453).
+# (RUY-1021), every `flatpak run` only by ruya_flatpak::run_command (RUY-1453), no pipe, memfd or socket pair
+# in a service outside its Allow table (RUY-1826: no fd leaves but one the fd rule passed).
 function Test-SharedHomes {
-    Step "shared-homes lint (no hand-built ruya-<id> user name outside ruya-ids, no flatpak run outside ruya-flatpak)"
+    Step "shared-homes lint (no hand-built ruya-<id> user name outside ruya-ids, no flatpak run outside ruya-flatpak, no fd maker outside the allow-list)"
     & (Join-Path $PSScriptRoot "lint-shared-homes.ps1")
     Record "shared-homes lint" ($LASTEXITCODE -eq 0)
     & (Join-Path $PSScriptRoot "lint-shared-homes.ps1") -SelfTest
-    Record "shared-homes lint self-test (each rule: hits, a marked line, test items, tests.rs, its home crate)" ($LASTEXITCODE -eq 0)
+    Record "shared-homes lint self-test (each rule: hits, a marked line, test items, tests.rs, its home crate or allow-list)" ($LASTEXITCODE -eq 0)
 }
 
 # The rules live in scripts\lint-regex-anchors.ps1 (shared with CI): whole-string regexes use anchoredPattern (RUY-709).

@@ -11,9 +11,17 @@
 #     string literal after "flatpak" (["flatpak", "run", ...], also across lines, Command::new("flatpak").arg("run")),
 #     or a string literal that starts with "flatpak run". Comments are not code here. Marker:
 #     `// flatpak-run-ok: <reason>`.
+#   fd-maker (RUY-1826, ADR-048 amended): no fd leaves a service but one the fd rule passed (ruya-gamedata
+#     open.rs, fdrule::may_leave), so no service code makes an fd of its own that could reach the bus: a pipe,
+#     memfd or socket pair is a FIFO or socket, which dbus-broker may not pass under SELinux (a placeholder pipe
+#     in OpenArt's reply cut the service off the bus, image 0.0.121). A hit is io::pipe, pipe2, libc::pipe,
+#     rustix's pipe::pipe, memfd_create, socketpair or UnixStream::pair / UnixDatagram::pair in code (a //
+#     comment is not code). No home crate and no line marker: the only exceptions are the files of $Rules'
+#     Allow table, each with its reason (a child process's pipe that never leaves the service).
 # Scanned: non-test Rust code under services\*\src. Allowed: a #[cfg(test)] module (from its `mod name {` line
 # to the end of the file), any other #[cfg(test)] item (only that item is skipped, the scan goes on), tests.rs
-# and *_tests.rs files, the rule's home crate, and a line that carries the rule's marker.
+# and *_tests.rs files, the rule's home crate, a line that carries the rule's marker, and a file in the rule's
+# Allow table (crate/src/... relative to services\).
 # -SelfTest proves each rule's hits, its marker, test items and modules and its home on a temporary tree.
 #
 #   .\scripts\lint-shared-homes.ps1 [-SelfTest]
@@ -100,6 +108,21 @@ $Rules = @(
                 elseif ($v -match '^flatpak\s+run(\s|$)') { $lits[$k].N }
             }
         }
+    },
+    @{
+        Name = "fd-maker"; Home = $null; Marker = $null
+        Allow = @{
+            "ruya-session/src/x11.rs" = "the X server's -displayfd pipe and app-run's instance-id pipe: a child process writes them, the service reads them; they never reach the bus"
+            "ruya-update/src/bootc.rs" = "bootc's progress pipe (fd 3 of the child): the service reads it; it never reaches the bus"
+        }
+        Fix = 'no fd leaves a service but one ruya-gamedata''s opener passed (fdrule::may_leave): a pipe, memfd or socket pair is a FIFO or socket the bus broker refuses under SELinux (ADR-048, RUY-1826). Answer no fd (an empty ah or a(sh)) instead; a child process''s own pipe goes into the fd-maker rule''s Allow table with its reason'
+        Find = {
+            param($lines)
+            foreach ($l in $lines) {
+                $code = ($l.Text -split '//', 2)[0]
+                if ($code -match '\bio::pipe\b|\bpipe2\b|\blibc::pipe\b|\bpipe::pipe\b|\bmemfd_create\b|\bsocketpair\b|\b(UnixStream|UnixDatagram)::pair\b') { $l.N }
+            }
+        }
     }
 )
 
@@ -145,10 +168,12 @@ function Find-SharedHomeCopies([string]$services) {
             foreach ($l in $scanned) { $text[$l.N] = $l.Text }
             $rel = $f.FullName.Substring($services.Length).TrimStart('\', '/') -replace '\\', '/'
             foreach ($rule in $Rules) {
-                if ($crate.Name -eq $rule.Home) { continue }
-                $marker = '//\s*' + [regex]::Escape($rule.Marker) + ':\s*\S'
+                if ($rule.Home -and $crate.Name -eq $rule.Home) { continue }
+                if ($rule.Allow -and $rule.Allow.ContainsKey($rel)) { continue }
+                $marker = $null
+                if ($rule.Marker) { $marker = '//\s*' + [regex]::Escape($rule.Marker) + ':\s*\S' }
                 foreach ($n in @(& $rule.Find $scanned | Sort-Object -Unique)) {
-                    if ($text[$n] -match $marker) { continue }
+                    if ($marker -and $text[$n] -match $marker) { continue }
                     $hits.Add(("services/{0}:{1}: {2} [{3}]" -f $rel, $n, $text[$n].Trim(), $rule.Name))
                 }
             }
@@ -206,15 +231,39 @@ if ($SelfTest) {
             '#[cfg(test)]',
             'mod tests { fn t() { let _ = ["flatpak", "run"]; } }'
         )
+        $fd = @(
+            '    let (reader, _writer) = std::io::pipe().map_err(|e| {',                          # 1 hit (OpenArt's old placeholder)
+            'fn b() { unsafe { libc::pipe2(fds.as_mut_ptr(), 0) }; }',                         # 2 hit
+            'fn c() { let _ = rustix::fs::memfd_create("x", flags); }',                         # 3 hit
+            'fn d() { let _ = rustix::net::socketpair(a, b, c, None); }',                       # 4 hit
+            'fn e() { let _ = UnixStream::pair(); }',                                          # 5 hit
+            '/// a pipe2(O_CLOEXEC) in a doc comment',                                         # 6
+            'fn f() { let _ = Command::new("x").stdout(Stdio::piped()); }',                    # 7 (a child's stdio)
+            'fn g() { let _ = pipeline(); let _ = repair(); }',                                # 8
+            '#[cfg(test)]',
+            'fn t() { let _ = std::io::pipe(); }',
+            'fn h() { let _ = UnixDatagram::pair(); }',                                        # 11 hit
+            'fn i() { let _ = libc::pipe(p); } // fd-maker-ok: no marker allows it',           # 12 hit
+            '#[cfg(test)]',
+            'mod tests { fn t() { let _ = rustix::pipe::pipe(); } }'
+        )
+        $sessionSrc = Join-Path $tmp "ruya-session\src"
+        New-Item -ItemType Directory -Force $sessionSrc | Out-Null
         [IO.File]::WriteAllLines((Join-Path $src "lib.rs"), $ids)
         [IO.File]::WriteAllLines((Join-Path $src "run.rs"), $run)
+        [IO.File]::WriteAllLines((Join-Path $src "fd.rs"), $fd)
+        # The Allow table: its file is exempt, the same crate's other files are not.
+        [IO.File]::WriteAllLines((Join-Path $sessionSrc "x11.rs"), @('fn p() { unsafe { libc::pipe2(fds.as_mut_ptr(), 0) }; }'))
+        [IO.File]::WriteAllLines((Join-Path $sessionSrc "other.rs"), @('fn p() { unsafe { libc::pipe2(fds.as_mut_ptr(), 0) }; }'))
         [IO.File]::WriteAllLines((Join-Path $src "tests.rs"), @('fn f(id: &str) -> String { format!("ruya-{id}") }', 'fn r() { let _ = ["flatpak", "run"]; }'))
         [IO.File]::WriteAllLines((Join-Path $idsSrc "lib.rs"), @('fn g(u: &str) -> Option<&str> { u.strip_prefix("ruya-") }'))
         [IO.File]::WriteAllLines((Join-Path $flatpakSrc "lib.rs"), @('fn run() -> Vec<&''static str> { vec!["flatpak", "run"] }'))
         $hits = @(Find-SharedHomeCopies $tmp)
         $cases = @(
             @{ What = "ids: hits, marker, ruya-app-, cfg(test) use/fn/mod, tests.rs, ruya-ids"; File = "lib.rs"; Rule = "ids"; Want = @(3, 4, 7, 8, 13, 17) },
-            @{ What = "flatpak-run: arrays across lines, Command, format, marker, comments, escapes, raw strings, char literals, cfg(test), tests.rs, ruya-flatpak"; File = "run.rs"; Rule = "flatpak-run"; Want = @(1, 3, 4, 5, 10, 11) }
+            @{ What = "flatpak-run: arrays across lines, Command, format, marker, comments, escapes, raw strings, char literals, cfg(test), tests.rs, ruya-flatpak"; File = "run.rs"; Rule = "flatpak-run"; Want = @(1, 3, 4, 5, 10, 11) },
+            @{ What = "fd-maker: pipe (the old OpenArt placeholder), pipe2, memfd, socket pairs, comments, a child's stdio, no marker, cfg(test)"; File = "ruya-x/src/fd.rs"; Rule = "fd-maker"; Want = @(1, 2, 3, 4, 5, 11, 12) },
+            @{ What = "fd-maker: the Allow table exempts its file (x11.rs) only, not its crate"; File = "ruya-session/src/other.rs"; Rule = "fd-maker"; Want = @(1) }
         )
         foreach ($case in $cases) {
             $pattern = [regex]::Escape($case.File) + ':(\d+):.*\[' + [regex]::Escape($case.Rule) + '\]$'
@@ -223,7 +272,7 @@ if ($SelfTest) {
             Write-Host ("    self-test {0}: {1} (lines {2}, want {3})" -f $case.What, $(if ($ok) { "ok" } else { "WRONG" }), ($got -join ","), ($case.Want -join ","))
             if (-not $ok) { $failed = $true }
         }
-        $stray = @($hits | Where-Object { $_ -notmatch '(lib\.rs:\d+:.*\[ids\]|run\.rs:\d+:.*\[flatpak-run\])$' })
+        $stray = @($hits | Where-Object { $_ -notmatch '(ruya-x/src/lib\.rs:\d+:.*\[ids\]|ruya-x/src/run\.rs:\d+:.*\[flatpak-run\]|ruya-x/src/fd\.rs:\d+:.*\[fd-maker\]|ruya-session/src/other\.rs:1:.*\[fd-maker\])$' })
         if ($stray.Count -gt 0) { Write-Host "    self-test: findings outside the fixtures' rules: WRONG"; $failed = $true }
         if ($failed) { $hits | ForEach-Object { Write-Host "      $_" }; exit 1 }
         exit 0

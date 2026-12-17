@@ -327,15 +327,16 @@
     </method>
 
     <!-- Planned (declared only, not served yet: a call is the D-Bus error UnknownMethod): a
-         read-only fd of the entry's box art, with OpenRom's grant rules. "ok", "not-an-app",
-         "invalid-argument", "not-allowed", "not-found", "unavailable", "rate-limited",
-         "failed". -->
+         read-only fd of the entry's box art, with OpenRom's grant rules. "ok" carries exactly
+         one fd in `art`, any other status an empty array (GameData1.OpenArt's rule).
+         "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found", "unavailable",
+         "rate-limited", "failed". -->
     <method name="OpenRomArt">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
-      <arg name="art" type="h" direction="out"/>
+      <arg name="art" type="ah" direction="out"/>
     </method>
 
     <!-- What this instance holds this time has changed: it grew when the ROM it was started with
@@ -686,13 +687,14 @@
     </method>
 
     <!-- Planned (declared only, not served yet; the fetch helper): a read-only fd of the entry's
-         box art. -->
+         box art. "ok" carries exactly one fd in `art`, any other status an empty array
+         (GameData1.OpenArt's rule). -->
     <method name="OpenArt">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
-      <arg name="art" type="h" direction="out"/>
+      <arg name="art" type="ah" direction="out"/>
     </method>
 
     <!-- The outcome of the instance's request, sent to its connections alone, always after the
