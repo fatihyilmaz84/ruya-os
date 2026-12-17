@@ -301,16 +301,6 @@ SettingsPane {
         return v ? v.label : ""
     }
 
-    function filesystemName(fs) {
-        switch (fs) {
-        case "exfat": return "exFAT"
-        case "vfat": return "FAT32"
-        case "ntfs": return "NTFS"
-        case "btrfs": return "Btrfs"
-        }
-        return fs
-    }
-
     // The single mapping from a service status to text.
     function statusText(status, label) {
         switch (status) {
@@ -328,7 +318,7 @@ SettingsPane {
     function volumeValue(fs, mounted, readOnly, free, size) {
         if (!mounted)
             return qsTr("Not supported")
-        const parts = [filesystemName(fs), qsTr("%1 free of %2").arg(Storage.formatBytes(free)).arg(Storage.formatBytes(size))]
+        const parts = [Storage.filesystemName(fs),qsTr("%1 free of %2").arg(Storage.formatBytes(free)).arg(Storage.formatBytes(size))]
         if (readOnly)
             parts.push(qsTr("Read-only"))
         return parts.join(" · ")

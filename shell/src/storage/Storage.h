@@ -58,6 +58,9 @@ public:
     // units (1 GB = 10^9 bytes) like disk makers and TVs. RuyaKit's Format::bytes (RUY-1568), the
     // one formatter, under the name shell QML has always called.
     Q_INVOKABLE static QString formatBytes(qint64 bytes);
+    // A volume's `filesystem` as the player reads it ("exfat" is "exFAT", "vfat" "FAT32"); an id
+    // without a name of its own is shown as it is. The Storage pane and the import sheet use it.
+    Q_INVOKABLE static QString filesystemName(const QString &filesystem);
 
     Q_INVOKABLE void eject(const QString &id);
     // Saves plain report files (a map of file name -> text; names `RuyaOS-...txt|json`, see the

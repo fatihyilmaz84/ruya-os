@@ -12,6 +12,7 @@
 
 namespace {
 constexpr qsizetype MaxManageIds = 500;     // Platform1 Delete: 1 to 500 distinct ids
+constexpr qsizetype MaxJobId = 64;          // Platform1 AnswerManage: a job id of at most 64 bytes
 
 // The words of AnswerAccess's `choice`.
 bool isAccessChoice(const QString &choice)
@@ -200,6 +201,17 @@ bool Platform::mayManage(const QString &profileId) const
     return profiles->active().value(QStringLiteral("role")).toString() == QLatin1String("admin");
 }
 
+bool Platform::mayImport(const QString &profileId) const
+{
+    auto *profiles = m_engine ? m_engine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr;
+    // Fails closed: an unknown profile list has no role. A temporary guest is the active profile but
+    // not in `profiles` (`active` is empty); a guest-role profile has the role "guest".
+    if (!profiles || profileId.isEmpty() || profiles->activeProfile() != profileId)
+        return false;
+    const QVariantMap active = profiles->active();
+    return !active.isEmpty() && active.value(QStringLiteral("role")).toString() != QLatin1String("guest");
+}
+
 QString Platform::activeProfile() const
 {
     auto *profiles = m_engine ? m_engine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr;
@@ -285,7 +297,11 @@ void Platform::takeManageRequest(const ManageRequestInfo &info)
         takePlay(info);
         return;
     }
-    // What the shell cannot execute yet is not left to wait its 600 s.
+    if (info.action == QLatin1String("start-import")) {
+        takeImport(info);
+        return;
+    }
+    // What the shell cannot execute is not left to wait its 600 s.
     if (info.action != QLatin1String("delete")) {
         answerManage(info.request, QStringLiteral("failed"));
         return;
@@ -301,6 +317,23 @@ void Platform::takeManageRequest(const ManageRequestInfo &info)
         return;
     }
     m_manage.queue.append({++m_seq, info, ids});
+    emit manageRequestChanged();
+}
+
+void Platform::takeImport(const ManageRequestInfo &info)
+{
+    // A12.3: anyone admitted but a guest; the sheet is never shown to one.
+    if (!mayImport(info.profile)) {
+        answerManage(info.request, QStringLiteral("not-allowed"));
+        return;
+    }
+    // v1 copies to "internal" only (in-place locations are RUY-1420's): another location is no
+    // place the sheet can import to.
+    if (info.args.value(QStringLiteral("location")).toString() != QLatin1String("internal")) {
+        answerManage(info.request, QStringLiteral("not-found"));
+        return;
+    }
+    m_manage.queue.append({++m_seq, info, {}});
     emit manageRequestChanged();
 }
 
@@ -349,13 +382,13 @@ void Platform::closeManage(const QString &request)
     }
 }
 
-void Platform::answerManage(const QString &request, const QString &status)
+void Platform::answerManage(const QString &request, const QString &status, const QString &job)
 {
     // At most one answer per request, and none for one the service closed.
     if (m_manage.handled(request))
         return;
     m_manage.rememberHandled(request);
-    m_backend->answerManage(request, status, QString());
+    m_backend->answerManage(request, status, job);
     // The status is kept for manageReplied. A queued request stays listed until the service replies,
     // `answering` now (the card hides).
     m_manage.answered.insert(request, status);
@@ -380,8 +413,8 @@ void Platform::confirmManage(const QString &request)
     if (index < 0 || !m_busyRequest.isEmpty())
         return;
     const ManageEntry entry = m_manage.queue.at(index);
-    if (m_manage.handled(entry.info.request))
-        return; // its answer is on its way
+    if (entry.info.action != QLatin1String("delete") || m_manage.handled(entry.info.request))
+        return; // the import sheet's (answerImport), or its answer is on its way
     auto *data = gameData();
     if (!mayManage(entry.info.profile)) {
         answerManage(entry.info.request, QStringLiteral("not-allowed"));
@@ -416,6 +449,32 @@ void Platform::cancelManage(const QString &request)
     if (m_manage.indexOf(request) < 0 || !m_busyRequest.isEmpty())
         return;
     answerManage(request, QStringLiteral("cancelled"));
+}
+
+bool Platform::answerImport(const QString &request, const QString &status, const QString &job)
+{
+    static const QStringList words{QStringLiteral("ok"),       QStringLiteral("cancelled"),   QStringLiteral("busy"),
+                                   QStringLiteral("not-found"), QStringLiteral("not-allowed"), QStringLiteral("failed")};
+    if (!words.contains(status)) {
+        qWarning("ruya-shell: a start-import answered '%s' refused", qUtf8Printable(status));
+        return false;
+    }
+    // The service's fit (AnswerManage): an "ok" start-import carries the job's id (at most 64 bytes),
+    // every other answer none. One that does not fit would leave the request open.
+    const bool ok = status == QLatin1String("ok");
+    if (ok ? job.isEmpty() || job.toUtf8().size() > MaxJobId : !job.isEmpty()) {
+        qWarning("ruya-shell: a start-import answered '%s' with a job that does not fit refused", qUtf8Printable(status));
+        return false;
+    }
+    const int index = m_manage.indexOf(request);
+    if (index < 0)
+        return false;
+    const ManageEntry &entry = m_manage.queue.at(index);
+    if (entry.info.action != QLatin1String("start-import") || m_manage.handled(request)
+        || !isOfActiveProfile(entry.info.profile))
+        return false;
+    answerManage(request, status, job);
+    return true;
 }
 
 QVariantList Platform::accessRequests() const

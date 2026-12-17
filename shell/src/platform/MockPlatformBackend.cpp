@@ -265,10 +265,15 @@ bool isAnswerStatus(const QString &status)
 
 void MockPlatformBackend::answerManage(const QString &request, const QString &status, const QString &job)
 {
-    // As the service: an unknown request or another status is "invalid-argument" and changes nothing.
+    // As the service: an unknown request, another status or a job that does not fit (an "ok"
+    // start-import carries its job's id, at most 64 bytes; every other answer none) is
+    // "invalid-argument" and changes nothing.
     const int index = indexOfRequest(request);
     QString result = QStringLiteral("invalid-argument");
-    if (index >= 0 && isAnswerStatus(status)) {
+    const bool carriesJob = index >= 0 && status == QLatin1String("ok")
+        && m_openRequests.at(index).value(QStringLiteral("action")).toString() == QLatin1String("start-import");
+    const bool fits = carriesJob ? !job.isEmpty() && job.toUtf8().size() <= 64 : job.isEmpty();
+    if (index >= 0 && isAnswerStatus(status) && fits) {
         m_openRequests.removeAt(index);
         result = QStringLiteral("ok");
     }

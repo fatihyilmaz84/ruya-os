@@ -3499,6 +3499,250 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>ImportSheet</name>
+    <message>
+        <location filename="../qml/ImportSheet.qml" line="+97"/>
+        <location line="+451"/>
+        <source>USB drive</source>
+        <translation>USB sürücü</translation>
+    </message>
+    <message>
+        <location line="-441"/>
+        <source>Needs a system</source>
+        <translation>Sistem gerekli</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+5"/>
+        <source>%n game(s)</source>
+        <translation>
+            <numerusform>%n oyun</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n has several discs</source>
+        <comment>Some of a group&apos;s games are sets of several discs</comment>
+        <translation>
+            <numerusform>çok diskli: %n</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>%1 free</source>
+        <comment>A drive&apos;s free space</comment>
+        <translation>%1 boş</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Import from USB</source>
+        <translation>USB&apos;den içe aktar</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Import from %1</source>
+        <translation>%1 sürücüsünden içe aktar</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>More than one drive is plugged in.</source>
+        <translation>Birden fazla sürücü takılı.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+5"/>
+        <source>%n file(s) in %1</source>
+        <comment>Files found on a drive; %1 is how many folders</comment>
+        <translation>
+            <numerusform>%1 %n dosya</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n folder(s)</source>
+        <comment>Where the files were found</comment>
+        <translation>
+            <numerusform>%n klasörde</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%n file(s) are not games and stay on the drive.</source>
+        <translation>
+            <numerusform>%n dosya oyun değil; sürücüde kalır.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+8"/>
+        <source>%n are already in your library and are skipped.</source>
+        <translation>
+            <numerusform>%n oyun zaten kitaplığınızda; atlanır.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>1 set is missing files and is skipped: %1.</source>
+        <translation>1 set eksik dosyalar yüzünden atlandı: %1.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n set(s) are missing files and are skipped.</source>
+        <translation>
+            <numerusform>%n set eksik dosyalar yüzünden atlandı.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>and %n more</source>
+        <translation>
+            <numerusform>ve %n tane daha</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>%1 free on this console</source>
+        <translation>Bu konsolda %1 boş</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Only %1 is free on this console. Turn a system off, or free some space.</source>
+        <translation>Bu konsolda yalnızca %1 boş. Bir sistemi kapatın ya da yer açın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only %1 is free on this console. Free some space first.</source>
+        <translation>Bu konsolda yalnızca %1 boş. Önce biraz yer açın.</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>No games found on this drive.</source>
+        <translation>Bu sürücüde oyun bulunamadı.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Everything on this drive is already in your library.</source>
+        <translation>Bu sürücüdeki her şey zaten kitaplığınızda.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 can&apos;t be read.</source>
+        <translation>%1 okunamıyor.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The drive was unplugged.</source>
+        <translation>Sürücü çıkarıldı.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The game library is busy. Try again in a moment.</source>
+        <translation>Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Something went wrong. Try again.</source>
+        <translation>Bir şeyler ters gitti. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Every folder was searched.</source>
+        <translation>Tüm klasörler arandı.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Try plugging it in again, or use another drive.</source>
+        <translation>Yeniden takmayı ya da başka bir sürücü kullanmayı deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Plug it in again to import from it.</source>
+        <translation>İçe aktarmak için yeniden takın.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <location line="+389"/>
+        <location line="+206"/>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+    <message>
+        <location line="-594"/>
+        <location line="+13"/>
+        <location line="+661"/>
+        <source>Close</source>
+        <translation>Kapat</translation>
+    </message>
+    <message>
+        <location line="-672"/>
+        <location line="+7"/>
+        <location line="+3"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="-6"/>
+        <source>Toggle</source>
+        <translation>Aç/Kapat</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <location line="+575"/>
+        <source>Import</source>
+        <translation>İçe aktar</translation>
+    </message>
+    <message>
+        <location line="-465"/>
+        <source>Follow it in ROM Manager.</source>
+        <translation>ROM Yöneticisi’nde izleyin.</translation>
+    </message>
+    <message>
+        <location line="+242"/>
+        <source>Looking at the drive…</source>
+        <translation>Sürücüye bakılıyor…</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Every folder is searched. Nothing on it is run.</source>
+        <translation>Tüm klasörler aranır. İçindeki hiçbir şey çalıştırılmaz.</translation>
+    </message>
+    <message>
+        <location line="+34"/>
+        <location line="+7"/>
+        <source>Found on the drive</source>
+        <translation>Sürücüde bulundu</translation>
+    </message>
+    <message>
+        <location line="+70"/>
+        <source>Not imported</source>
+        <translation>İçe aktarılmayacaklar</translation>
+    </message>
+    <message>
+        <location line="+53"/>
+        <source>To copy</source>
+        <translation>Kopyalanacak</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>The drive is not changed, and nothing on it is run.</source>
+        <translation>Sürücü değiştirilmez ve içindeki hiçbir şey çalıştırılmaz.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+12"/>
+        <source>Import %n game(s)</source>
+        <translation>
+            <numerusform>%n oyunu içe aktar</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+26"/>
+        <source>Games that need a system wait in ROM Manager until you pick one.</source>
+        <translation>Sistem gereken oyunlar, siz seçene kadar ROM Yöneticisi’nde bekler.</translation>
+    </message>
+    <message>
+        <location line="+57"/>
+        <source>Try again</source>
+        <translation>Yeniden dene</translation>
+    </message>
+</context>
+<context>
     <name>InstallConfirmSheet</name>
     <message>
         <location filename="../qml/InstallConfirmSheet.qml" line="+42"/>
@@ -3766,30 +4010,30 @@ Bu geri alınamaz.</translation>
 <context>
     <name>LaunchSplash</name>
     <message>
-        <location filename="../qml/LaunchSplash.qml" line="+41"/>
-        <location line="+204"/>
+        <location filename="../qml/LaunchSplash.qml" line="+42"/>
+        <location line="+222"/>
         <source>Force quit</source>
         <translation>Zorla kapat</translation>
     </message>
     <message>
-        <location line="-204"/>
+        <location line="-222"/>
         <source>Wait at Home</source>
         <translation>Ana ekranda bekle</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+195"/>
+        <location line="+213"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-150"/>
-        <location line="+103"/>
+        <location line="-160"/>
+        <location line="+112"/>
         <source>%1 is not responding</source>
         <translation>%1 yanıt vermiyor</translation>
     </message>
     <message>
-        <location line="-102"/>
+        <location line="-111"/>
         <source>Force quitting %1</source>
         <translation>%1 zorla kapatılıyor</translation>
     </message>
@@ -3809,7 +4053,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 kapanıyor</translation>
     </message>
     <message>
-        <location line="+102"/>
+        <location line="+111"/>
         <source>Force quitting %1…</source>
         <translation>%1 zorla kapatılıyor…</translation>
     </message>
@@ -3829,7 +4073,7 @@ Bu geri alınamaz.</translation>
         <translation>Başlıyor…</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+11"/>
         <source>Force quit loses unsaved progress.</source>
         <translation>Zorla kapatınca kaydedilmemiş ilerleme kaybolur.</translation>
     </message>
@@ -4250,6 +4494,12 @@ Bu geri alınamaz.</translation>
         <source>%1 was deleted</source>
         <comment>A profile was removed; %1 is its name</comment>
         <translation>%1 silindi</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Importing from %1</source>
+        <comment>An import of games started; %1 is the drive&apos;s label</comment>
+        <translation>İçe aktarım: %1</translation>
     </message>
     <message>
         <location line="+3"/>
@@ -6389,7 +6639,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>RomDoorHost</name>
     <message>
-        <location filename="../qml/RomDoorHost.qml" line="+145"/>
+        <location filename="../qml/RomDoorHost.qml" line="+154"/>
         <source>Saved for this time only</source>
         <translation>Bu seferlik kaydedildi</translation>
     </message>
@@ -6402,7 +6652,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>RomKeyChoices</name>
     <message>
-        <location filename="../qml/RomKeyChoices.qml" line="+64"/>
+        <location filename="../qml/RomKeyChoices.qml" line="+65"/>
         <source>Always allowed</source>
         <translation>Her zaman izinli</translation>
     </message>
@@ -6563,7 +6813,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ScreenSaver</name>
     <message>
-        <location filename="../qml/ScreenSaver.qml" line="+56"/>
+        <location filename="../qml/ScreenSaver.qml" line="+57"/>
         <source>Screen saver</source>
         <translation>Ekran koruyucu</translation>
     </message>
@@ -7020,7 +7270,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+413"/>
+        <location line="+420"/>
         <source>Continue playing</source>
         <translation>Oynamaya devam et</translation>
     </message>
@@ -7054,7 +7304,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2371"/>
+        <location line="-2378"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
@@ -7069,7 +7319,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1020"/>
+        <location line="+1027"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
@@ -7165,7 +7415,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2313"/>
+        <location line="-2320"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7186,7 +7436,7 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1081"/>
+        <location line="+1088"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
@@ -7478,7 +7728,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StoragePane</name>
     <message>
-        <location filename="../qml/StoragePane.qml" line="+317"/>
+        <location filename="../qml/StoragePane.qml" line="+307"/>
         <source>%1 is still in use. Close what uses it and try again.</source>
         <translation>%1 hâlâ kullanımda. Kullanan uygulamayı kapatıp tekrar deneyin.</translation>
     </message>
@@ -7503,13 +7753,13 @@ Bu geri alınamaz.</translation>
         <translation>Desteklenmiyor</translation>
     </message>
     <message>
-        <location line="-268"/>
-        <location line="+269"/>
+        <location line="-258"/>
+        <location line="+259"/>
         <source>%1 free of %2</source>
         <translation>%2 içinde %1 boş</translation>
     </message>
     <message>
-        <location line="-220"/>
+        <location line="-210"/>
         <source>Games</source>
         <translation>Oyunlar</translation>
     </message>
@@ -7554,7 +7804,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu sürücü okunamadı</translation>
     </message>
     <message>
-        <location line="+223"/>
+        <location line="+213"/>
         <source>Packages on this drive</source>
         <translation>Bu bellekteki paketler</translation>
     </message>
@@ -7609,13 +7859,13 @@ Bu geri alınamaz.</translation>
         <translation>Sistem</translation>
     </message>
     <message>
-        <location line="-323"/>
-        <location line="+323"/>
+        <location line="-313"/>
+        <location line="+313"/>
         <source>Other</source>
         <translation>Diğer</translation>
     </message>
     <message>
-        <location line="-334"/>
+        <location line="-324"/>
         <source>Plug it in again</source>
         <translation>Yeniden takın</translation>
     </message>
@@ -7630,7 +7880,7 @@ Bu geri alınamaz.</translation>
         <translation>Burada bir şey bulunamadı</translation>
     </message>
     <message>
-        <location line="+327"/>
+        <location line="+317"/>
         <source>Drives</source>
         <translation>Sürücüler</translation>
     </message>

@@ -323,13 +323,100 @@ Item {
             compare(Platform.mockManageAnswers().length, 0, "and not answered")
         }
 
-        function test_a_start_import_request_is_answered_failed_at_once() {
-            signIn("p1", "1234")
-            const id = Platform.mockManageRequest("p1", app, "start-import", { location: "internal" })
+        // ---- start-import (RUY-1740): the import sheet's request ----
+        function importRequest(profile, location) {
+            return Platform.mockManageRequest(profile, app, "start-import", { location: location ?? "internal" })
+        }
+
+        // A12.3: anyone admitted but a guest. A standard profile's start-import is queued for the sheet and not
+        // answered (it used to be answered failed at once).
+        function test_a_standard_profiles_start_import_is_queued_not_answered() {
+            signIn("p2", "")
+            const id = importRequest("p2")
+            waitCurrent(id)
+            compare(manageHead().action, "start-import")
+            compare(manageHead().args.location, "internal")
+            compare(manageHead().count, 0, "no entries")
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.mockManageAnswers().length, 0, "nothing is answered before the player decides")
+        }
+
+        function test_a_guests_start_import_is_not_allowed_at_once() {
+            signIn("p3", "")
+            const id = importRequest("p3")
             waitAnswers(1)
-            compare(answer(0).request, id)
-            compare(answer(0).status, "failed")
+            compare([answer(0).request, answer(0).status, answer(0).job], [id, "not-allowed", ""])
+            verify(noCurrent(), "a guest never gets the sheet")
+        }
+
+        // v1 copies to "internal" only: another location is answered not-found at once.
+        function test_another_location_is_not_found_at_once() {
+            signIn("p1", "1234")
+            const id = importRequest("p1", "0123456789abcdef0123456789abcdef")
+            waitAnswers(1)
+            compare([answer(0).request, answer(0).status], [id, "not-found"])
             verify(noCurrent())
+        }
+
+        function test_may_import_is_the_profile_that_asked_and_no_guest() {
+            verify(!Platform.mayImport("p1"), "nobody signed in")
+            signIn("p2", "")
+            verify(Platform.mayImport("p2"), "a standard profile")
+            verify(!Platform.mayImport("p1"), "not the active profile")
+            verify(!Platform.mayImport(""))
+            verify(!Platform.mayManage("p2"), "no admin: no delete, but an import")
+            signIn("p1", "1234")
+            verify(Platform.mayImport("p1"), "an admin")
+            signIn("p3", "")
+            verify(!Platform.mayImport("p3"), "a guest-role profile")
+            // A temporary guest only joins (it is never the active profile), so it never asks through the door.
+        }
+
+        // answerImport sends the job on ok, once.
+        function test_answer_import_sends_the_job_on_ok() {
+            signIn("p2", "")
+            const id = importRequest("p2")
+            waitCurrent(id)
+            verify(Platform.answerImport(id, "ok", "job-7"))
+            verify(manageHead().answering, "the sheet hides while the answer is on its way")
+            verify(!Platform.answerImport(id, "cancelled", ""), "answered once")
+            waitAnswers(1)
+            compare([answer(0).request, answer(0).status, answer(0).job, answer(0).result], [id, "ok", "job-7", "ok"])
+            verify(noCurrent())
+        }
+
+        // The service's fit: a job exactly with ok; a word that is no answer of the sheet's. Refused, nothing sent.
+        function test_answer_import_refuses_what_does_not_fit() {
+            signIn("p2", "")
+            const id = importRequest("p2")
+            waitCurrent(id)
+            verify(!Platform.answerImport(id, "ok", ""), "ok without a job")
+            verify(!Platform.answerImport(id, "ok", "j".repeat(65)), "a job longer than 64 bytes")
+            verify(!Platform.answerImport(id, "cancelled", "job-7"), "a job on another status")
+            verify(!Platform.answerImport(id, "invalid-argument", ""), "no word of the sheet's")
+            verify(!Platform.answerImport("nope", "cancelled", ""), "an unknown request")
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            compare(Platform.mockManageAnswers().length, 0, "nothing was sent")
+            compare(manageHead().request, id, "still open")
+            for (const word of ["busy", "not-found", "not-allowed", "failed", "cancelled"])
+                verify(Platform.answerImport(id, word, "") === (word === "busy"), word + ": the first one only")
+            waitAnswers(1)
+            compare([answer(0).status, answer(0).job], ["busy", ""])
+        }
+
+        // answerImport is the sheet's only: a delete request is refused, and confirmManage never runs a start-import.
+        function test_the_two_kinds_keep_to_their_calls() {
+            signIn("p1", "1234")
+            const del = deleteRequest("p1", [e1], false)
+            waitCurrent(del)
+            verify(!Platform.answerImport(del, "cancelled", ""), "a delete is not the sheet's")
+            const imp = importRequest("p1")
+            tryVerify(() => Platform.manageRequests.length === 2)
+            Platform.confirmManage(imp)
+            tryVerify(() => Platform.mockPendingReplies() === 0)
+            verify(!Platform.manageBusy, "no delete runs for an import")
+            compare(GameData.mockCalls().filter(c => c.op === "delete").length, 0)
+            compare(Platform.mockManageAnswers().length, 0)
         }
 
         // A play (RUY-1416) has no card and no admin rule: a standard profile's is handed to the Shell once (the read-back
