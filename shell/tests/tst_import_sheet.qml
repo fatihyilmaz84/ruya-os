@@ -659,10 +659,22 @@ Item {
                 waitView("gone")
             }
             if (b.started) {
-                NotificationCentre.setDontInterruptGames(false)
+                // An info toast waits while the app is in front: Home (from the Hub) is where the player meets it.
                 keyClick(Qt.Key_Return)
                 tryVerify(() => !door().shown)
-                tryVerify(() => Notifications.model.count > 0)
+                keyClick(Qt.Key_HomePage)
+                tryVerify(() => find("systemActions").activeFocus, 2000, "the Hub opens")
+                const menu = find("systemPanel")
+                const list = find("systemActions")
+                for (let i = 0; i < 30 && menu.currentKey !== "home"; ++i) {
+                    const row = menu.itemKeys.indexOf(menu.rowKeyOf("home"))
+                    keyClick(row > list.currentIndex ? Qt.Key_Down : row < list.currentIndex ? Qt.Key_Up
+                             : menu.columnOf("home") > menu.currentColumn ? Qt.Key_Right : Qt.Key_Left)
+                }
+                compare(menu.currentKey, "home")
+                keyClick(Qt.Key_Return)
+                tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
+                tryVerify(() => Notifications.model.count > 0, 3000, "the toast shows at Home")
             }
             wait(900)
         }
@@ -700,13 +712,14 @@ Item {
                 host.height = v[1]
                 for (const lang of ["en", "tr"]) {
                     DeviceSettings.language = lang
+                    Session.mockReset()         // i-started left the manager paused at Home
+                    launchedSpy.clear()
                     start()
                     openApp(manager)
                     for (const b of boards) {
                         showBoard(b)
                         grabImage(tc.shell).save(shotsDir + "/import-sheet-" + b.name + "-" + lang + "-" + host.height + "p.png")
                         GameData.mockHoldScan(false)
-                        NotificationCentre.setDontInterruptGames(true)
                     }
                     tc.shell.destroy()
                     wait(100)
