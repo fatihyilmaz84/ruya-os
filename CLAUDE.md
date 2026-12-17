@@ -4,7 +4,7 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
 
 ## Where the truth lives
 
-**Paper Plane is the source of truth for all work (owner, 2026-11-12):** http://192.168.178.164:8687, project `RUY`. Tickets `RUY-n` hold tasks, state, order (`next`), Outcomes and verdicts; labels mark the lists (`inbox`, `blocker`, `owner-decision`, `vm-queue`, `dell`). **Never create or edit `docs/tasks/*.md` or `docs/STATUS*.md`** (frozen archive up to T-472). Access: the `mcp__paperplane-<role>__*` tools, else curl with `C:\Users\FSYY\.paperplane\ruy-<role>.token` (never print or commit a token).
+**Paper Plane is the source of truth for all work (owner, 2026-11-12):** http://192.168.178.164:8687, project `RUY`. Tickets `RUY-n` hold tasks, state, order (`next`), Outcomes and verdicts; labels mark the lists (`inbox`, `blocker`, `owner-decision`, `vm-queue`, `dell`). **Never create or edit `docs/tasks/*.md` or `docs/STATUS*.md`** (frozen archive up to T-472). Access: the `mcp__paperplane-<role>__*` tools, else curl with `D:\dev\paperplane_tokens\ruyaos\ruy-<role>.token` (never print or commit a token). `helicopter.token` there is the lead's key to the ruyaos.org RO board (tickets the website needs).
 
 | What | Where |
 |---|---|
