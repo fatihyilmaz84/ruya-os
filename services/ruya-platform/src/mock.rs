@@ -77,6 +77,8 @@ fn arg_or_empty(s: &str, max: usize) -> Result<&str, Status> {
         arg(s, max)
     }
 }
+/// The most bytes of the text `DeliverCover` takes as a cover.
+const MAX_COVER_TEXT: usize = 256;
 /// The largest `/proc/<pid>/environ` read.
 pub const MAX_ENVIRON: u64 = 256 * 1024;
 
@@ -849,15 +851,15 @@ const ART_FOLDER: &str = "art";
 /// The bytes `DeliverCover` gives an entry the scenario gave no art: not an image.
 pub const PLACEHOLDER_COVER: &[u8] = b"ruya-platform-mock placeholder cover (not an image)";
 
-/// `entry` gets a new cover of its bytes under a token of its own (as GameData1's cover fetch: a
+/// `entry` gets a new cover of `bytes` under a token of its own (as GameData1's cover fetch: a
 /// new file, a new token, the old file removed), written 0444 into the mock's art folder in `dir`.
-fn give_cover(dir: &Path, entry: &mut MockEntry) -> io::Result<()> {
+fn give_cover(dir: &Path, entry: &mut MockEntry, bytes: &[u8]) -> io::Result<()> {
     use sha1::{Digest, Sha1};
     entry.covers += 1;
     let mut seed = Sha1::new();
     seed.update(entry.id.as_bytes());
     seed.update(entry.covers.to_le_bytes());
-    seed.update(&entry.cover);
+    seed.update(bytes);
     let digest = seed.finalize();
     let mut random = [0u8; ruya_ids::ART_TOKEN_BYTES];
     random.copy_from_slice(&digest[..ruya_ids::ART_TOKEN_BYTES]);
@@ -867,7 +869,7 @@ fn give_cover(dir: &Path, entry: &mut MockEntry) -> io::Result<()> {
     let name = ruya_ids::art_file_name(&entry.id, &token)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no art file name"))?;
     let path = folder.join(name);
-    std::fs::write(&path, &entry.cover).map_err(|err| at(&path, err))?;
+    std::fs::write(&path, bytes).map_err(|err| at(&path, err))?;
     read_only(&path)?;
     take_cover(dir, entry)?;
     entry.art = Some(token);
@@ -938,7 +940,8 @@ impl MockGameData {
             };
             if let Some(art) = &e.art {
                 entry.cover = scenario_bytes(&art.file, &art.text, base)?;
-                give_cover(dir, &mut entry)?;
+                let cover = entry.cover.clone();
+                give_cover(dir, &mut entry, &cover)?;
             }
             served.push(entry);
         }
@@ -991,17 +994,23 @@ impl MockGameData {
         Ok(entry.members.iter().map(|m| m.0.clone()).collect())
     }
 
-    /// `DeliverCover`: the entry `id` gets a new cover (its scenario art's bytes, else a
-    /// placeholder) under a new token, announced as GameData1's cover fetch is (EntriesChanged
-    /// `changed`); false when the collection holds no such entry.
-    pub fn deliver_cover(&self, id: &str) -> Result<bool, io::Error> {
+    /// `DeliverCover`: the entry `id` gets a new cover under a new token, announced as GameData1's
+    /// cover fetch is (EntriesChanged `changed`): the bytes of `text` when it is not empty (this
+    /// cover only; a later one with no text is the scenario's again), else its scenario art's
+    /// bytes, else a placeholder. False when the collection holds no such entry.
+    pub fn deliver_cover(&self, id: &str, text: &str) -> Result<bool, io::Error> {
         let Ok(mut entries) = self.entries.lock() else {
             return Err(io::Error::other("the collection's lock is poisoned"));
         };
         let Some(entry) = entries.iter_mut().find(|e| e.id == id) else {
             return Ok(false);
         };
-        give_cover(&self.dir, entry)?;
+        let bytes = if text.is_empty() {
+            entry.cover.clone()
+        } else {
+            text.as_bytes().to_vec()
+        };
+        give_cover(&self.dir, entry, &bytes)?;
         drop(entries);
         eprintln!("ruya-platform-mock: entry {id} has a new cover");
         self.tell(Announced::EntriesChanged {
@@ -1577,10 +1586,14 @@ impl MockIface {
         }
     }
 
-    /// `DeliverCover`: the entry `id` gets a new cover, announced.
-    fn cover(&self, id: &str) -> Status {
-        match arg(id, crate::limits::MAX_ROM_ID) {
-            Ok(id) if valid_entry_id(id) => match self.gd.deliver_cover(id) {
+    /// `DeliverCover`: the entry `id` gets a new cover (of the bytes of `text` when given),
+    /// announced.
+    fn cover(&self, id: &str, text: &str) -> Status {
+        match (
+            arg(id, crate::limits::MAX_ROM_ID),
+            arg_or_empty(text, MAX_COVER_TEXT),
+        ) {
+            (Ok(id), Ok(text)) if valid_entry_id(id) => match self.gd.deliver_cover(id, text) {
                 Ok(true) => Status::Ok,
                 Ok(false) => Status::NotFound,
                 Err(err) => {
@@ -1780,8 +1793,8 @@ impl MockIface {
         self.remove(id).as_str().to_owned()
     }
 
-    async fn deliver_cover(&self, id: &str) -> String {
-        self.cover(id).as_str().to_owned()
+    async fn deliver_cover(&self, id: &str, text: &str) -> String {
+        self.cover(id, text).as_str().to_owned()
     }
 
     /// The shell's answer to a manage request, its GameData1 side carried out first (the XML).
@@ -2711,10 +2724,10 @@ mod tests {
         assert_eq!(art_files().len(), 2);
         let _ = told(&gd);
 
-        assert_eq!(gd.deliver_cover(SET).ok(), Some(true));
+        assert_eq!(gd.deliver_cover(SET, "").ok(), Some(true));
         let set = token_of(&listed(), SET).expect("served");
         assert!(ruya_ids::valid_art_token(&set), "{set:?}");
-        assert_eq!(gd.deliver_cover(CART).ok(), Some(true));
+        assert_eq!(gd.deliver_cover(CART, "").ok(), Some(true));
         let new_cart = token_of(&listed(), CART).expect("served");
         assert!(ruya_ids::valid_art_token(&new_cart) && new_cart != cart);
         assert_eq!(
@@ -2731,7 +2744,7 @@ mod tests {
             "the old cover's file was removed: {files:?}"
         );
         assert!(files.contains(&ruya_ids::art_file_name(CART, &new_cart).expect("a name")));
-        assert_eq!(gd.deliver_cover(&"9".repeat(32)).ok(), Some(false));
+        assert_eq!(gd.deliver_cover(&"9".repeat(32), "").ok(), Some(false));
 
         #[cfg(target_os = "linux")]
         {
@@ -2789,7 +2802,7 @@ mod tests {
         assert_eq!(block_on(gd.delete_artwork()), Ok(()));
         assert!(told(&gd).is_empty(), "nothing had art: nothing announced");
 
-        assert_eq!(gd.deliver_cover(CART).ok(), Some(true));
+        assert_eq!(gd.deliver_cover(CART, "").ok(), Some(true));
         let cart = token_of(&managed(), CART).expect("served");
         assert!(ruya_ids::valid_art_token(&cart) && cart != old_cart);
         #[cfg(target_os = "linux")]
@@ -2833,14 +2846,54 @@ mod tests {
     }
 
     /// `DeliverCover`'s answers: an id that is no entry id is "invalid-argument", one the
-    /// collection lacks "not-found".
+    /// collection lacks "not-found"; so is a text with a control character or over the bound.
     #[test]
-    fn deliver_cover_checks_its_id() {
+    fn deliver_cover_checks_its_id_and_text() {
         let dir = tempfile::tempdir().expect("temp dir");
         let m = mock(&dir);
-        assert_eq!(m.cover("xyz"), Status::InvalidArgument);
-        assert_eq!(m.cover(&"9".repeat(32)), Status::NotFound);
-        assert_eq!(m.cover(CART), Status::Ok);
+        assert_eq!(m.cover("xyz", ""), Status::InvalidArgument);
+        assert_eq!(m.cover(&"9".repeat(32), ""), Status::NotFound);
+        assert_eq!(m.cover(CART, ""), Status::Ok);
+        assert_eq!(m.cover(CART, "a new picture"), Status::Ok);
+        assert_eq!(m.cover(CART, "a\u{1}b"), Status::InvalidArgument);
+        assert_eq!(
+            m.cover(CART, &"x".repeat(MAX_COVER_TEXT + 1)),
+            Status::InvalidArgument
+        );
+    }
+
+    /// RUY-1841: DeliverCover with a text gives the entry a cover of those bytes (not the
+    /// scenario's) under a new token, for this delivery only: a fd kept before reads the OLD
+    /// bytes, a new OpenArt the NEW, and a later delivery without text is the scenario's picture
+    /// again.
+    #[test]
+    fn deliver_cover_with_a_text_gives_those_bytes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = with_art_served(dir.path());
+        let token = || token_of(&managed_records(&gd), CART).expect("served");
+        // The cover file the token names (the mock's art folder), read off any host.
+        let bytes_of = |token: &str| {
+            let name = ruya_ids::art_file_name(CART, token).expect("a name");
+            std::fs::read(dir.path().join("roms").join("art").join(name)).expect("the cover file")
+        };
+        let old = token();
+        assert_eq!(bytes_of(&old), b"cart cover");
+        assert_eq!(gd.deliver_cover(CART, "a new picture").ok(), Some(true));
+        let new = token();
+        assert!(ruya_ids::valid_art_token(&new) && new != old);
+        assert_eq!(bytes_of(&new), b"a new picture");
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(art_bytes(&gd, CART), Ok(b"a new picture".to_vec()));
+        }
+        assert_eq!(gd.deliver_cover(CART, "").ok(), Some(true));
+        let again = token();
+        assert_ne!(again, new);
+        assert_eq!(
+            bytes_of(&again),
+            b"cart cover",
+            "the scenario's picture again"
+        );
     }
 
     /// RUY-1677: the mock's manager side over the collection: its entries as ManageEntry records,
