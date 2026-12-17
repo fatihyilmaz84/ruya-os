@@ -4,22 +4,12 @@
 <context>
     <name>RomCancelDialog</name>
     <message>
-        <location filename="../qml/RomCancelDialog.qml" line="+24"/>
-        <source>Select</source>
-        <translation>Select</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Back</source>
-        <translation>Back</translation>
-    </message>
-    <message>
-        <location line="+41"/>
+        <location filename="../qml/RomCancelDialog.qml" line="+27"/>
         <source>Cancel this import?</source>
         <translation>Cancel this import?</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+1"/>
         <source>Copying from %1 stops.</source>
         <translation>Copying from %1 stops.</translation>
     </message>
@@ -29,14 +19,27 @@
         <translation>Copying from the drive stops.</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+1"/>
         <source>Keep importing</source>
         <translation>Keep importing</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+1"/>
         <source>Cancel import</source>
         <translation>Cancel import</translation>
+    </message>
+</context>
+<context>
+    <name>RomConfirmDialog</name>
+    <message>
+        <location filename="../qml/RomConfirmDialog.qml" line="+30"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Select</source>
+        <translation>Select</translation>
     </message>
 </context>
 <context>
@@ -638,17 +641,32 @@
 <context>
     <name>RomSettingsPage</name>
     <message>
-        <location filename="../qml/RomSettingsPage.qml" line="+24"/>
+        <location filename="../qml/RomSettingsPage.qml" line="+27"/>
         <source>Settings</source>
         <translation>Settings</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>Change</source>
         <translation>Change</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+12"/>
+        <source>Deleting…</source>
+        <translation>Deleting…</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Deleted</source>
+        <translation>Deleted</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Could not delete</source>
+        <translation>Could not delete</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Could not change this. Try again.</source>
         <translation>Could not change this. Try again.</translation>
     </message>
@@ -679,17 +697,33 @@
         <translation>Delete downloaded artwork</translation>
     </message>
     <message>
+        <location line="+59"/>
+        <source>Delete downloaded artwork?</source>
+        <translation>Delete downloaded artwork?</translation>
+    </message>
+    <message>
         <location line="+1"/>
+        <source>The pictures are removed from this console. Your games are not touched.</source>
+        <translation>The pictures are removed from this console. Your games are not touched.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+3"/>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <location line="-2"/>
+        <source>Delete</source>
+        <translation>Delete</translation>
+    </message>
+    <message>
+        <location line="-163"/>
         <source>Admin only</source>
         <translation>Admin only</translation>
     </message>
     <message>
-        <location line="+0"/>
-        <source>Not available yet</source>
-        <translation>Not available yet</translation>
-    </message>
-    <message>
-        <location line="+7"/>
+        <location line="+115"/>
         <source>Storage</source>
         <translation>Storage</translation>
     </message>

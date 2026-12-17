@@ -4,22 +4,12 @@
 <context>
     <name>RomCancelDialog</name>
     <message>
-        <location filename="../qml/RomCancelDialog.qml" line="+24"/>
-        <source>Select</source>
-        <translation>Seç</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Back</source>
-        <translation>Geri</translation>
-    </message>
-    <message>
-        <location line="+41"/>
+        <location filename="../qml/RomCancelDialog.qml" line="+27"/>
         <source>Cancel this import?</source>
         <translation>Bu içe aktarma iptal edilsin mi?</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+1"/>
         <source>Copying from %1 stops.</source>
         <translation>%1 sürücüsünden kopyalama durur.</translation>
     </message>
@@ -29,14 +19,27 @@
         <translation>Sürücüden kopyalama durur.</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+1"/>
         <source>Keep importing</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+1"/>
         <source>Cancel import</source>
         <translation>İçe aktarmayı iptal et</translation>
+    </message>
+</context>
+<context>
+    <name>RomConfirmDialog</name>
+    <message>
+        <location filename="../qml/RomConfirmDialog.qml" line="+30"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Select</source>
+        <translation>Seç</translation>
     </message>
 </context>
 <context>
@@ -628,17 +631,32 @@
 <context>
     <name>RomSettingsPage</name>
     <message>
-        <location filename="../qml/RomSettingsPage.qml" line="+24"/>
+        <location filename="../qml/RomSettingsPage.qml" line="+27"/>
         <source>Settings</source>
         <translation>Ayarlar</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>Change</source>
         <translation>Değiştir</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+12"/>
+        <source>Deleting…</source>
+        <translation>Siliniyor…</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Deleted</source>
+        <translation>Silindi</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Could not delete</source>
+        <translation>Silinemedi</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Could not change this. Try again.</source>
         <translation>Bu değiştirilemedi. Yeniden deneyin.</translation>
     </message>
@@ -669,17 +687,33 @@
         <translation>İndirilen görselleri sil</translation>
     </message>
     <message>
+        <location line="+59"/>
+        <source>Delete downloaded artwork?</source>
+        <translation>İndirilen görseller silinsin mi?</translation>
+    </message>
+    <message>
         <location line="+1"/>
+        <source>The pictures are removed from this console. Your games are not touched.</source>
+        <translation>Görseller bu konsoldan kaldırılır. Oyunlarınıza dokunulmaz.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+3"/>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+    <message>
+        <location line="-2"/>
+        <source>Delete</source>
+        <translation>Sil</translation>
+    </message>
+    <message>
+        <location line="-163"/>
         <source>Admin only</source>
         <translation>Yalnızca yönetici</translation>
     </message>
     <message>
-        <location line="+0"/>
-        <source>Not available yet</source>
-        <translation>Henüz yok</translation>
-    </message>
-    <message>
-        <location line="+7"/>
+        <location line="+115"/>
         <source>Storage</source>
         <translation>Depolama</translation>
     </message>

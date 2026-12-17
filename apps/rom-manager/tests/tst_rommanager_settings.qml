@@ -5,8 +5,8 @@ import RuyaPlatform
 import RomManager
 
 // The ROM Manager's Settings tab (RUY-1412, RM-4): the artwork switch (optimistic, sprung back on a refusal, one call
-// at a time), the roles, Delete downloaded artwork (dimmed until DeleteArtwork is served), the storage figures and
-// the credits, on the mock backends. The screenshots (EN and TR, 720p and 1080p) are `dev.ps1 shots`'
+// at a time), the roles, Delete downloaded artwork (the confirm card, then DeleteArtwork; RUY-1842), the storage figures
+// and the credits, on the mock backends. The screenshots (EN and TR, 720p and 1080p) are `dev.ps1 shots`'
 // (rommanager-settings-<state>-*.png).
 Item {
     id: host
@@ -23,6 +23,8 @@ Item {
     SignalSpy { id: registerSpy; target: Lifecycle; signalName: "registerInstanceFinished" }
     SignalSpy { id: setSpy; target: RomsManage; signalName: "setSettingFinished" }
     SignalSpy { id: getSpy; target: RomsManage; signalName: "getSettingsFinished" }
+    SignalSpy { id: entriesSpy; target: RomsManage; signalName: "listEntriesFinished" }
+    SignalSpy { id: deleteSpy; target: RomsManage; signalName: "deleteArtworkFinished" }
     SignalSpy { id: locationsSpy; target: RomsManage; signalName: "listLocationsFinished" }
 
     TestCase {
@@ -39,6 +41,8 @@ Item {
             setSpy.clear()
             getSpy.clear()
             locationsSpy.clear()
+            deleteSpy.clear()
+            entriesSpy.clear()
         }
 
         // The app at a size, on its Settings tab with the focus on the first row (the switch).
@@ -98,16 +102,17 @@ Item {
             compare(child(app, "creditsLabel").text, "Credits")
         }
 
-        // A row that does something says Change; the dimmed delete row and the facts name no A (the resolver, ADR-054): Tabs only.
+        // A row that does something says Change, the delete row (live for an admin) too; a fact names no A (the
+        // resolver, ADR-054): Tabs only, and a dimmed row the same (test_a_refused_delete_...).
         function test_only_a_row_that_acts_says_change() {
             const app = openSettings()
             settled(app)
             verify(child(app, "artworkRow").activeFocus)
             compare(hintTexts(app).join("|"), "Change|Tabs")
             keyClick(Qt.Key_Down)
-            verify(child(app, "deleteArtworkRow").activeFocus, "the dimmed delete row is a stop")
-            verify(child(app, "deleteArtworkRow").dimmed)
-            compare(hintTexts(app).join("|"), "Tabs", "a dimmed row names no A")
+            verify(child(app, "deleteArtworkRow").activeFocus, "the delete row is a stop")
+            verify(!child(app, "deleteArtworkRow").dimmed)
+            compare(hintTexts(app).join("|"), "Change|Tabs", "a live row names its A")
             keyClick(Qt.Key_Down)
             verify(child(app, "storageGames").activeFocus)
             compare(hintTexts(app).join("|"), "Tabs", "a fact names no A")
@@ -242,8 +247,8 @@ Item {
             const remove = child(app, "deleteArtworkRow")
             settled(app)
             verify(row.visible && row.checked, "the switch shows its current state")
-            verify(remove.dimmed)
-            compare(remove.value, "Not available yet", "nothing says it is not an admin before the door does")
+            verify(!remove.dimmed)
+            compare(remove.value, "", "nothing says it is not an admin before the door does")
             compare(child(app, "storageGames").value, "5", "the facts are read as they are")
 
             const reads = getSpy.count
@@ -280,7 +285,8 @@ Item {
             tryCompare(setSpy, "count", 2)
             tryVerify(() => !app.page.settings.pending)
             verify(!row.checked)
-            compare(child(app, "deleteArtworkRow").value, "Not available yet")
+            compare(child(app, "deleteArtworkRow").value, "", "an ok clears what was learned")
+            verify(!child(app, "deleteArtworkRow").dimmed)
             verify(!child(app, "artworkProblem").visible)
         }
 
@@ -296,23 +302,197 @@ Item {
 
         // ---- Delete downloaded artwork ------------------------------------------------------------
 
-        // Dimmed, still a stop, with its reason as the value; A asks nothing of the door and opens nothing.
-        function test_delete_row_is_dimmed_and_does_nothing() {
-            const app = openSettings()
+        // The door's entries that still have art, asked fresh.
+        function entriesWithArt() {
+            const call = RomsManage.listEntries({}, 0, 100)
+            tryVerify(() => entriesSpy.signalArguments.some(a => a[0] === call), 2000, "the door listed the entries")
+            return entriesSpy.signalArguments.find(a => a[0] === call)[2].filter(e => e.art !== "").length
+        }
+
+        // The row is on the focus, with nothing asked of the door yet.
+        function onDeleteRow(app) {
             const remove = child(app, "deleteArtworkRow")
             settled(app)
-            compare(remove.label, "Delete downloaded artwork")
-            verify(remove.dimmed)
-            compare(remove.value, "Not available yet")
             keyClick(Qt.Key_Down)
-            verify(remove.activeFocus, "a dimmed row still takes the focus")
-            compare(hintTexts(app).join("|"), "Tabs", "nothing here for A to do")
+            verify(remove.activeFocus, "the delete row has the focus")
+            return remove
+        }
+
+        // For an admin the row is live and has no value; A opens the confirm card with Cancel focused, the door is
+        // not asked, and the card has the design's words, the dangerFill Delete and the hints Select and Cancel.
+        function test_a_opens_the_confirm_card() {
+            const app = openSettings()
+            const remove = onDeleteRow(app)
+            compare(remove.label, "Delete downloaded artwork")
+            verify(!remove.dimmed)
+            compare(remove.value, "")
+            compare(hintTexts(app).join("|"), "Change|Tabs")
+            const dialog = child(app, "artworkDialog")
+            verify(!dialog.shown)
             const calls = [getSpy.count, setSpy.count, locationsSpy.count]
             keyClick(Qt.Key_Return)
+            tryVerify(() => dialog.shown, 2000, "A opened the card")
+            verify(child(app, "artworkCancel").activeFocus, "Cancel has the focus")
+            compare(child(app, "artworkDialogTitle").text, "Delete downloaded artwork?")
+            compare(child(app, "artworkDialogDetail").text, "The pictures are removed from this console. Your games are not touched.")
+            compare(child(app, "artworkCancelLabel").text, "Cancel")
+            compare(child(app, "artworkDeleteLabel").text, "Delete")
+            compare(child(app, "artworkDelete").color, Theme.dangerFill, "Delete is a danger pill")
+            verify(child(app, "artworkCancel").color !== Theme.dangerFill)
+            compare(hintTexts(app).join("|"), "Select|Cancel", "the hint bar names the card's keys")
+            compare(deleteSpy.count, 0, "opening asks nothing")
+            compare([getSpy.count, setSpy.count, locationsSpy.count].join(), calls.join())
+
+            // A modal: Down and Up move nothing under it, Right and Left move between its buttons.
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Up)
+            verify(child(app, "artworkCancel").activeFocus, "the page under it did not move")
+            keyClick(Qt.Key_Right)
+            verify(child(app, "artworkDelete").activeFocus)
+            keyClick(Qt.Key_Left)
+            verify(child(app, "artworkCancel").activeFocus)
+        }
+
+        // Cancel and Back close the card with nothing asked and the focus on the row.
+        function test_cancel_and_back_close_the_card_with_the_focus_on_the_row() {
+            const app = openSettings()
+            const remove = onDeleteRow(app)
+            const dialog = child(app, "artworkDialog")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => dialog.shown)
+            keyClick(Qt.Key_Return)                     // Cancel
+            tryVerify(() => !dialog.shown, 2000, "Cancel closed it")
+            verify(remove.activeFocus, "the focus is back on the row")
+            compare(remove.value, "")
+            compare(hintTexts(app).join("|"), "Change|Tabs")
+
+            keyClick(Qt.Key_Return)
+            tryVerify(() => dialog.shown)
+            keyClick(Qt.Key_Back)
+            tryVerify(() => !dialog.shown, 2000, "Back closed it")
+            verify(remove.activeFocus, "the focus is back on the row")
+
+            keyClick(Qt.Key_Return)
+            tryVerify(() => dialog.shown)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Back)                       // Back is Cancel from the Delete button too
+            tryVerify(() => !dialog.shown)
+            verify(remove.activeFocus)
             wait(50)
-            compare([getSpy.count, setSpy.count, locationsSpy.count].join(), calls.join(), "the door was not asked")
-            verify(remove.activeFocus, "no dialog took the focus")
-            verify(child(app, "artworkRow").checked, "the switch is untouched")
+            compare(deleteSpy.count, 0, "nothing was asked of the door")
+        }
+
+        // Delete asks DeleteArtwork once, the art goes (the entries stay), and the row says "Deleted"; a repeat is the
+        // same, and the answer clears when the tab is opened again.
+        function test_delete_asks_the_door_once_and_the_row_says_deleted() {
+            RomsManage.mockPut([{ id: "00000000000000000000000000000001", art: "c0ver1" }])
+            const app = openSettings()
+            const remove = onDeleteRow(app)
+            const dialog = child(app, "artworkDialog")
+            verify(entriesWithArt() > 0, "the collection has art to begin with")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => dialog.shown)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)                     // Delete
+            tryVerify(() => !dialog.shown, 2000, "the card closed")
+            tryCompare(deleteSpy, "count", 1)
+            compare(deleteSpy.signalArguments[0][1], "ok")
+            tryCompare(remove, "value", "Deleted")
+            verify(remove.activeFocus, "the focus is on the row")
+            verify(!remove.dimmed, "an admin can do it again")
+            compare(entriesWithArt(), 0, "the door holds no art")
+            compare(hintTexts(app).join("|"), "Change|Tabs")
+
+            keyClick(Qt.Key_Return)
+            tryVerify(() => dialog.shown)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(deleteSpy, "count", 2)
+            tryCompare(remove, "value", "Deleted")
+
+            const tabs = child(app, "tabBar")
+            tabs.currentIndex = 0
+            tabs.currentIndex = 2
+            tryCompare(app.page, "title", "Settings")
+            compare(child(app, "deleteArtworkRow").value, "", "a new visit starts clean")
+        }
+
+        // While the call is open the row says "Deleting…", is dimmed and asks nothing more; the answer replaces it.
+        function test_delete_in_flight_says_deleting_and_takes_no_second_call() {
+            const app = openSettings()
+            const remove = onDeleteRow(app)
+            const settings = app.page.settings
+            RomsManage.mockHold("DeleteArtwork", true)
+            verify(settings.deleteArtwork(), "the first ask is made")
+            compare(remove.value, "Deleting…")
+            verify(remove.dimmed)
+            compare(hintTexts(app).join("|"), "Tabs", "a dimmed row names no A")
+            verify(!settings.deleteArtwork(), "a second ask is refused while one is open")
+            keyClick(Qt.Key_Return)
+            verify(!child(app, "artworkDialog").shown, "a dimmed row opens no card")
+            RomsManage.mockHold("DeleteArtwork", false)
+            tryCompare(remove, "value", "Deleted")
+            compare(deleteSpy.count, 1, "one call")
+            verify(!remove.dimmed)
+        }
+
+        // A refusal of a standard profile: "Admin only", the row dimmed, the cue and no card on A, no A on the hint bar.
+        function test_a_refused_delete_says_admin_only_and_dims_the_row() {
+            verify(RomsManage.mockRole("standard"))
+            const app = openSettings()
+            const remove = onDeleteRow(app)
+            const dialog = child(app, "artworkDialog")
+            verify(!remove.dimmed, "nothing says no before the door does")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => dialog.shown)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(deleteSpy, "count", 1)
+            compare(deleteSpy.signalArguments[0][1], "not-allowed")
+            tryCompare(remove, "value", "Admin only")
+            verify(remove.dimmed)
+            verify(remove.activeFocus)
+            compare(hintTexts(app).join("|"), "Tabs")
+            keyClick(Qt.Key_Return)
+            wait(50)
+            verify(!dialog.shown, "a dimmed row opens no card")
+            compare(deleteSpy.count, 1, "and asks nothing")
+        }
+
+        // Any other refusal or a failure: "Could not delete", the row stays live to try again.
+        function test_a_failed_delete_says_so_and_stays_live() {
+            const app = openSettings()
+            const remove = onDeleteRow(app)
+            const dialog = child(app, "artworkDialog")
+            for (const status of ["failed", "rate-limited", "busy"]) {
+                deleteSpy.clear()
+                RomsManage.mockFail("DeleteArtwork", status)
+                keyClick(Qt.Key_Return)
+                tryVerify(() => dialog.shown)
+                keyClick(Qt.Key_Right)
+                keyClick(Qt.Key_Return)
+                tryCompare(deleteSpy, "count", 1)
+                compare(deleteSpy.signalArguments[0][1], status)
+                tryCompare(remove, "value", "Could not delete", 2000, status)
+                verify(!remove.dimmed, status + ": the row stays live")
+                verify(remove.activeFocus)
+            }
+            RomsManage.mockFail("DeleteArtwork", "")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => dialog.shown)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(remove, "value", "Deleted", 2000, "a new try clears the old word")
+        }
+
+        // A reply of another call than the open one is dropped.
+        function test_a_late_delete_reply_is_dropped() {
+            const app = openSettings()
+            const settings = app.page.settings
+            settled(app)
+            RomsManage.deleteArtworkFinished(settings.deleteCall + 100, "not-allowed")
+            compare(settings.deleteResult, "")
+            verify(!settings.notAdmin)
         }
 
         // ---- the storage figures ------------------------------------------------------------------
@@ -457,6 +637,30 @@ Item {
             tryCompare(child(app, "artworkOffNote"), "text", "Bu kapalıyken oyunlar ad, bölge ya da görselle eşleştirilmez.")
         }
 
+        // The confirm card and the row's answers in Turkish (the design board's words).
+        function test_the_delete_card_speaks_turkish() {
+            const app = openSettings()
+            const remove = onDeleteRow(app)
+            hooks.setLanguage("tr")
+            tryCompare(app.page, "title", "Ayarlar")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => child(app, "artworkDialog").shown)
+            compare(child(app, "artworkDialogTitle").text, "İndirilen görseller silinsin mi?")
+            compare(child(app, "artworkDialogDetail").text, "Görseller bu konsoldan kaldırılır. Oyunlarınıza dokunulmaz.")
+            compare(child(app, "artworkCancelLabel").text, "İptal")
+            compare(child(app, "artworkDeleteLabel").text, "Sil")
+            compare(hintTexts(app).join("|"), "Seç|İptal")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(remove, "value", "Silindi")
+            RomsManage.mockFail("DeleteArtwork", "failed")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => child(app, "artworkDialog").shown)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(remove, "value", "Silinemedi")
+        }
+
         // ---- the shots ----------------------------------------------------------------------------
 
         // The tab in its four looks, EN and TR, at 1080p and 720p: admin on, admin off, a standard profile after the
@@ -471,8 +675,14 @@ Item {
                 { name: "settings-refused", prepare: () => RomsManage.mockFail("SetSetting", "failed"), act: true },
                 // The focus on the last fact: the pane has scrolled, the Credits group and its note are in view.
                 { name: "settings-end", prepare: () => {}, act: false, end: true, only1080: true },
-                // The focus on the dimmed delete row: the hint bar names Tabs only, no A (RUY-1734).
-                { name: "settings-delete", prepare: () => {}, act: false, onDelete: true, only1080: true }
+                // The focus on the delete row, live for an admin: the hint bar names A Change (RUY-1842).
+                { name: "settings-delete", prepare: () => {}, act: false, onDelete: true, only1080: true },
+                // The confirm card, Cancel focused (the design board's "Settings · Delete downloaded artwork confirm").
+                { name: "settings-delete-confirm", prepare: () => {}, act: false, onDelete: true, confirm: true },
+                // The row after a standard profile was refused: Admin only, dimmed, no A on the hint bar.
+                { name: "settings-delete-refused", prepare: () => RomsManage.mockRole("standard"), act: false, onDelete: true, confirm: true, refuse: true, only1080: true },
+                // The row after Delete: "Deleted".
+                { name: "settings-delete-done", prepare: () => {}, act: false, onDelete: true, confirm: true, accept: true, only1080: true }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
                 for (const setup of setups) {
@@ -491,7 +701,18 @@ Item {
                     if (setup.onDelete) {
                         keyClick(Qt.Key_Down)
                         verify(child(app, "deleteArtworkRow").activeFocus)
-                        compare(hintTexts(app).join("|"), "Tabs")
+                        compare(hintTexts(app).join("|"), "Change|Tabs")
+                    }
+                    if (setup.confirm) {
+                        keyClick(Qt.Key_Return)
+                        tryVerify(() => child(app, "artworkDialog").shown)
+                        verify(child(app, "artworkCancel").activeFocus)
+                        if (setup.refuse || setup.accept) {
+                            keyClick(Qt.Key_Right)
+                            keyClick(Qt.Key_Return)
+                            tryVerify(() => !child(app, "artworkDialog").shown)
+                            tryCompare(child(app, "deleteArtworkRow"), "value", setup.refuse ? "Admin only" : "Deleted")
+                        }
                     }
                     if (setup.end) {
                         for (let i = 0; i < 4; ++i)

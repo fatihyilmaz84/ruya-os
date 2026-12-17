@@ -95,7 +95,7 @@ RomPage {
         if (!row.running)
             return
         Sfx.select()
-        cancelDialog.open(row.model.jobId, row.model.title, row)
+        cancelDialog.openFor(row.model.jobId, row.model.title, row)
     }
 
     // Cancel import was chosen: ask the door; the answer is `cancelAnswered`.
@@ -238,6 +238,6 @@ RomPage {
         parent: page.overlay ?? page
         anchors.fill: parent
         u: page.u
-        onConfirmed: jobId => page.cancelJob(jobId)
+        onCancelRequested: jobId => page.cancelJob(jobId)
     }
 }
