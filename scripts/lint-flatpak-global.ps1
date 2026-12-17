@@ -74,6 +74,26 @@ function Get-DenyEntry([string]$token) {
     return $null
 }
 
+# The words of each line of the tmpfiles.d files in $folder that has at least $min of them.
+function Get-TmpfilesRows([string]$folder, [int]$min) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $folder -Filter *.conf -File -ErrorAction SilentlyContinue)) {
+        foreach ($line in [IO.File]::ReadAllLines($f.FullName)) {
+            $w = @($line.Trim() -split '\s+')
+            if ($w.Count -ge $min) { , $w }
+        }
+    }
+}
+
+# Does a tmpfiles.d file in $folder make the directory `d <path>`?
+function Test-TmpfilesDir([string]$folder, [string]$path) {
+    return @(Get-TmpfilesRows $folder 2 | Where-Object { $_[0] -eq "d" -and $_[1] -eq $path }).Count -gt 0
+}
+
+# Does a tmpfiles.d file in $folder link `L+ <path> - - - - <target>`?
+function Test-TmpfilesLink([string]$folder, [string]$path, [string]$target) {
+    return @(Get-TmpfilesRows $folder 7 | Where-Object { $_[0] -eq "L+" -and $_[1] -eq $path -and $_[6] -eq $target }).Count -gt 0
+}
+
 function Find-FlatpakGlobalProblems([string]$root) {
     $problems = New-Object System.Collections.Generic.List[string]
     $image = Join-Path $root "image"
@@ -187,27 +207,15 @@ function Find-FlatpakGlobalProblems([string]$root) {
     }
 
     # Rule 4: tmpfiles makes the folder and the link at every boot.
-    $hasDir = $false; $hasLink = $false
     $tmpfiles = Join-Path $image "rootfs/usr/lib/tmpfiles.d"
-    foreach ($f in @(Get-ChildItem -LiteralPath $tmpfiles -Filter *.conf -File -ErrorAction SilentlyContinue)) {
-        foreach ($line in [IO.File]::ReadAllLines($f.FullName)) {
-            $w = @($line.Trim() -split '\s+')
-            if ($w.Count -ge 2 -and $w[0] -eq "d" -and $w[1] -eq $OverridesDir) { $hasDir = $true }
-            if ($w.Count -ge 7 -and $w[0] -eq "L+" -and $w[1] -eq $GlobalLink -and $w[6] -eq $GlobalFile) { $hasLink = $true }
-        }
-    }
+    $hasDir = Test-TmpfilesDir $tmpfiles $OverridesDir
+    $hasLink = Test-TmpfilesLink $tmpfiles $GlobalLink $GlobalFile
     if (-not $hasDir) { $problems.Add("tmpfiles.d: no 'd $OverridesDir' line") }
     if (-not $hasLink) { $problems.Add("tmpfiles.d: no 'L+ $GlobalLink - - - - $GlobalFile' line") }
 
     # Rule 7: the installation file lives under /usr and tmpfiles links it into /etc at every boot.
-    $hasInstDir = $false; $hasInstLink = $false
-    foreach ($f in @(Get-ChildItem -LiteralPath $tmpfiles -Filter *.conf -File -ErrorAction SilentlyContinue)) {
-        foreach ($line in [IO.File]::ReadAllLines($f.FullName)) {
-            $w = @($line.Trim() -split '\s+')
-            if ($w.Count -ge 2 -and $w[0] -eq "d" -and $w[1] -eq $InstallationsDir) { $hasInstDir = $true }
-            if ($w.Count -ge 7 -and $w[0] -eq "L+" -and $w[1] -eq $InstallationLink -and $w[6] -eq $InstallationFile) { $hasInstLink = $true }
-        }
-    }
+    $hasInstDir = Test-TmpfilesDir $tmpfiles $InstallationsDir
+    $hasInstLink = Test-TmpfilesLink $tmpfiles $InstallationLink $InstallationFile
     if (-not $hasInstDir) { $problems.Add("tmpfiles.d: no 'd $InstallationsDir' line") }
     if (-not $hasInstLink) { $problems.Add("tmpfiles.d: no 'L+ $InstallationLink - - - - $InstallationFile' line") }
     $instFile = Join-Path $image ("rootfs" + $InstallationFile)
