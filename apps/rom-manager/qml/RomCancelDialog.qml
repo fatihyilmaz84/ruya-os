@@ -5,7 +5,7 @@ import RuyaKit
 // runs (RomConfirmDialog has the buttons, the keys and the focus). **Keep importing** is the safe one and closes it,
 // **Cancel import** asks the page to cancel the job (`cancelRequested(jobId)`, then it closes). Back is Keep importing.
 //
-//   open(jobId, driveName, returnTo)   opens it for the job (`driveName` is the drive's own label, "" when it has
+//   openFor(jobId, driveName, returnTo)   opens it for the job (`driveName` is the drive's own label, "" when it has
 //                                      none: the sentence then says "the drive"); the focus goes back to `returnTo`
 //                                      when it closes
 //   jobId                              the job it asks about

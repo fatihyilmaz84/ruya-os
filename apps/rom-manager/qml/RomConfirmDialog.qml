@@ -4,7 +4,7 @@ import RuyaKit
 // The ROM Manager's confirm card (04 §5.6, RUY-1411 "Cancel this import?", RUY-1842 "Delete downloaded artwork?"): a
 // DialogCard with a title, a detail and two buttons, the safe one first and focused. **The safe button** closes it;
 // **the confirm button** closes it and says `confirmed()`; Back is the safe answer. A page makes it the root of a
-// card for one question (RomCancelDialog, RomArtworkDialog) and puts it on `RomPage.overlay`, the frame's layer over
+// card for one question (RomCancelDialog, and the artwork card in RomSettingsPage) and puts it on `RomPage.overlay`, the frame's layer over
 // everything. It takes every key (a modal), so the tabs and the page under it do not move; a held A is taken before a
 // button sees it, so the card never answers itself.
 //
