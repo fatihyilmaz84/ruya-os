@@ -97,6 +97,9 @@ private:
     QString openRequestFor(const QString &action, const QStringList &ids, QVariantList &values);
     // A signal of the interface to this connection, if it registered and passes the gate now.
     void send(const char *name, const QVariantList &values);
+    // EntriesChanged with the contract's cap: more than MaxPage ids over the three lists send all three
+    // empty ("list again").
+    void sendEntriesChanged(QStringList added, QStringList removed, QStringList changed);
     void flushResponses();
     QVariantMap *entry(const QString &id);
     QVariantMap *job(const QString &id);
