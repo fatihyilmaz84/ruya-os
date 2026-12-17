@@ -4,14 +4,15 @@ import RuyaShell
 
 // The ROM door's cards over the app that asked (ADR-048 A11.3, A12.4; 04 §5.6 "The ROM door's shell surfaces";
 // RUY-1736, RUY-1738, RUY-1766, RUY-1770). One host in the Shell's modal layer for every request an app makes of the
-// player: it shows one card at a time and builds each card when the first request of its door comes. The cards: the
-// manager door's delete (ManageConfirm), the ROM access card (AccessCard: hash, system, all) and the ROM access picker
-// (AccessPicker: pick, and a hash that several entries match, which the access card reads and hands over here).
+// player: it shows one card at a time and builds each card when the first request of its kind comes. The cards: the
+// manager door's delete (ManageConfirm) and start-import (ImportSheet, RUY-1740), the ROM access card (AccessCard:
+// hash, system, all) and the ROM access picker (AccessPicker: pick, and a hash that several entries match, which the
+// access card reads and hands over here).
 //
-// Which request (RUY-1770): per door (Platform.manageRequests, Platform.accessRequests, both oldest first) the host
-// hands its cards one request, the oldest of `frontApp` (the app in front, the Shell's romDoorApp), else the oldest of
-// the door; of the cards that take theirs, the front app's goes first, then the oldest (one `seq` counter numbers both
-// doors). So an older request of an app that is not in front never holds the front app's: it keeps its place, and its
+// Which request (RUY-1770): per kind (Platform.manageRequests by action, Platform.accessRequests, all oldest first) the
+// host hands its cards one request, the oldest of `frontApp` (the app in front, the Shell's romDoorApp), else the
+// oldest of that kind; of the cards that take theirs, the front app's goes first, then the oldest (one `seq` counter
+// numbers both doors). So an older request of an app that is not in front never holds the front app's: it keeps its place, and its
 // card shows when its app comes to the front, until the service ends it (600 s, ManageClosed / AccessClosed: no shell
 // timer). The choice is a pure binding of the two lists and `frontApp`: the Hub or a modal over the app changes
 // neither, so a held card is handed nothing new and reads nothing again. Each answer names its request.
@@ -19,8 +20,8 @@ import RuyaShell
 // The host keeps the choice, the front-app rule and the one-card rule; each card reads its own words (from its
 // `request` only) and says when it is `ready` (before that nothing shows: nothing flashes), whether it takes its
 // request at all (`pending`: a `pick` is the picker's, a hash the access card's until its read finds several matches,
-// then the picker's) and whether the active profile may answer it (`allowed`: a manage request needs the admin who
-// asked, Platform.mayManage; an access request only needs to be the active profile's, guests and non-admins included).
+// then the picker's) and whether the active profile may answer it (`allowed`: a delete needs the admin who
+// asked, Platform.mayManage; an import the profile that asked, no guest, Platform.mayImport; an access request only needs to be the active profile's, guests and non-admins included).
 // A card is shown only while `canShowFor(app)` (the Shell's rule: that app is `frontApp`, with no Hub, other modal,
 // launch or screen saver over it); otherwise it is held. The app is not frozen while a card is up; the Shell routes its
 // pads to "overlay" and the card has the keys.
@@ -55,26 +56,34 @@ Item {
         const own = host.frontApp !== "" ? requests.find(r => r.app === host.frontApp) : undefined
         return own ?? requests[0] ?? ({})
     }
-    readonly property var manageRequest: choose(Platform.manageRequests)
+    // The manager door holds two kinds of card: the delete card and the import sheet each get the request of their
+    // action (one open request per instance, A12.4, so each kind is chosen the same way).
+    readonly property var deleteRequest: choose(Platform.manageRequests.filter(r => r.action === "delete"))
+    readonly property var importRequest: choose(Platform.manageRequests.filter(r => r.action === "start-import"))
     readonly property var accessRequest: choose(Platform.accessRequests)
 
     // Each card is built for the first request of its door, then kept (one card, reused by every request).
     property bool manageBuilt: false
+    property bool importBuilt: false
     property bool accessBuilt: false
     property bool pickerBuilt: false
     function build() {
-        if (manageRequest.request !== undefined)
+        if (deleteRequest.request !== undefined)
             manageBuilt = true
+        if (importRequest.request !== undefined)
+            importBuilt = true
         if (accessRequest.request !== undefined)
             accessBuilt = true
         if (accessRequest.scope === "pick" || severalHash !== null)
             pickerBuilt = true
     }
-    onManageRequestChanged: build()
+    onDeleteRequestChanged: build()
+    onImportRequestChanged: build()
     onAccessRequestChanged: build()
     Component.onCompleted: build()
 
     readonly property ManageConfirm manageCard: manageLoader.item as ManageConfirm
+    readonly property ImportSheet importSheet: importLoader.item as ImportSheet
     readonly property AccessCard accessCard: accessLoader.item as AccessCard
     readonly property AccessPicker accessPicker: pickerLoader.item as AccessPicker
     // The hash request that the access card found several matches for, with what it read: the picker's, which reads
@@ -90,7 +99,7 @@ Item {
     // The card of the request to show, or null: of the cards that take theirs, the front app's first, then the oldest.
     readonly property var current: {
         let best = null
-        for (const card of [manageCard, accessCard, accessPicker]) {
+        for (const card of [manageCard, importSheet, accessCard, accessPicker]) {
             if (!card || !card.pending)
                 continue
             const front = host.frontApp !== "" && card.appId === host.frontApp
@@ -149,8 +158,8 @@ Item {
     }
 
     // Counted by Shell.modalShown while a card is on screen (its fade-out too).
-    visible: (manageCard ? manageCard.opacity > 0 : false) || (accessCard ? accessCard.opacity > 0 : false)
-             || (accessPicker ? accessPicker.opacity > 0 : false)
+    visible: (manageCard ? manageCard.opacity > 0 : false) || (importSheet ? importSheet.opacity > 0 : false)
+             || (accessCard ? accessCard.opacity > 0 : false) || (accessPicker ? accessPicker.opacity > 0 : false)
 
     Loader {
         id: manageLoader
@@ -160,7 +169,19 @@ Item {
             objectName: "manageConfirm"
             u: host.u
             guideKey: host.guideKey
-            request: host.manageRequest
+            request: host.deleteRequest
+        }
+    }
+
+    Loader {
+        id: importLoader
+        anchors.fill: parent
+        active: host.importBuilt
+        sourceComponent: ImportSheet {
+            objectName: "importSheet"
+            u: host.u
+            guideKey: host.guideKey
+            request: host.importRequest
         }
     }
 

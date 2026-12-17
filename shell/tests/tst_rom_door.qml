@@ -361,6 +361,27 @@ Item {
             compare(GameData.mockCalls().filter(c => c.op === "delete").length, 1, "a held Accept deletes once")
         }
 
+        // RUY-1740: the manager door holds two kinds of card. A delete and a start-import from two apps each go to their
+        // own card (the delete card never takes a start-import), and each shows over its own app.
+        function test_a_delete_and_an_import_get_their_own_cards() {
+            start()
+            const racer = "org.example.Racer"
+            const managerRun = openApp(manager)
+            const del = ask([e1])
+            waitCard()
+            openApp(racer)
+            const imp = Platform.mockManageRequest("p1", racer, "start-import", { location: "internal" })
+            tryVerify(() => find("importSheet") !== null && door().shown && door().current === find("importSheet"), 2000,
+                      "the import sheet shows over its app")
+            compare(find("importSheet").requestId, imp)
+            compare(card().requestId, del, "the delete card keeps the delete")
+            tc.shell.focusApp(managerRun.app)
+            waitCard()
+            compare(door().current, card())
+            compare(find("importSheet").requestId, imp, "the import waits for its app")
+            compare(answers().length, 0)
+        }
+
         // Held while the Hub is open: the card shows when the app is in front again.
         function test_held_while_the_hub_is_open() {
             start()

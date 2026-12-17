@@ -23,15 +23,19 @@ class GameData;
 // the two rules it can tell itself as well (an admin-only key needs an admin signed in, a
 // temporary guest keeps nothing).
 //
-// Manager requests (ADR-048 A12.4, A12.9): an app of the manager door asks the shell to delete
-// entries of the ROM collection. The facade queues what the service announces (ManageRequested; read
+// Manager requests (ADR-048 A12.4, A12.6, A12.9): an app of the manager door asks the shell to delete
+// entries of the ROM collection (`delete`, the confirm card) or to open its import sheet
+// (`start-import`, RUY-1740). The facade queues what the service announces (ManageRequested; read
 // back with ListAccessRequests when the shell starts and when a profile signs in), oldest first, as
 // `manageRequests`. A request of a profile that is not the active one is
 // neither queued nor answered: the service ends it (a switch or a lock closes the profile's
 // requests, ManageClosed "profile"; RUY-1720). Another request that cannot be shown is answered at
-// once: of the active profile when it is no admin "not-allowed", an action the shell cannot
-// execute yet (start-import) "failed", ids that make no request "invalid-argument". The card calls
-// confirmManage(request) (the delete through GameData, then the answer) or cancelManage(request).
+// once: a delete of a profile that is no admin "not-allowed", a start-import of a guest
+// "not-allowed" (mayImport), a start-import to a location other than "internal" "not-found" (v1
+// copies to "internal" only, RUY-1420), an action the shell cannot execute "failed", ids that make
+// no request "invalid-argument". The delete card calls confirmManage(request) (the delete through
+// GameData, then the answer) or cancelManage(request); the import sheet runs the import itself
+// (ImportSession) and answers with answerImport(request, status, job).
 //
 // Both doors' queues are lists, not a head (RUY-1770): the card host picks which request to show
 // (RomDoorHost: the front app's oldest, else the oldest), and every answer names its request, so
@@ -65,7 +69,8 @@ class Platform : public QObject
     Q_PROPERTY(QString permissionsProfile READ permissionsProfile NOTIFY permissionsChanged)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
     // The manager requests waiting for the player, oldest first: { request, profile, app, action,
-    // args, ids, count, seq, answering }, `ids` the entry ids once each, `count` how many, and
+    // args, ids, count, seq, answering }, `ids` the entry ids once each (a delete; none for a
+    // start-import), `count` how many, and
     // `answering` true from the answer's send until the service's reply removes it (the card hides
     // then). Empty while none waits. A request whose profile left the active seat leaves the list
     // unanswered at the switch (the service closes it), so the card never shows it;
@@ -119,14 +124,24 @@ public:
     // May the active profile carry out a manager request of `profileId`? Only an admin who is the
     // profile that asked (the role may change within the request's 600 s: the card asks again).
     Q_INVOKABLE bool mayManage(const QString &profileId) const;
+    // May the active profile import for `profileId` (a start-import; A12.3 "anyone admitted, no
+    // guest")? Only the profile that asked, signed in, and neither a temporary guest nor a guest-role
+    // profile. Fails closed as mayManage(). ImportSession.importNow() checks the same owner again.
+    Q_INVOKABLE bool mayImport(const QString &profileId) const;
     // Asks the service for the open requests of both doors (a request outlives the shell). Done once
     // the facade exists and whenever a profile signs in; nothing is asked while nobody is signed in.
     Q_INVOKABLE void refreshRequests();
-    // The player confirmed `request`: checks mayManage again ("not-allowed" if it fails), deletes
-    // through GameData and answers the app with the outcome ("ok", or GameData's "busy",
-    // "invalid-argument", "failed"). Does nothing for an id not in `manageRequests`, one whose
-    // answer is on its way, or while a delete runs.
+    // The player confirmed the delete `request`: checks mayManage again ("not-allowed" if it fails),
+    // deletes through GameData and answers the app with the outcome ("ok", or GameData's "busy",
+    // "invalid-argument", "failed"). Does nothing for an id not in `manageRequests`, a request that
+    // is no delete, one whose answer is on its way, or while a delete runs.
     Q_INVOKABLE void confirmManage(const QString &request);
+    // The import sheet's answer to the start-import `request` (sent once): "ok" with the started
+    // job's id, or "cancelled", "busy", "not-found", "not-allowed", "failed" with no job (the
+    // service's own fit: a job exactly with "ok"). Returns false and sends nothing for another
+    // word, a job that does not fit, a request that is not a queued start-import of the active
+    // profile, or one already answered or closed.
+    Q_INVOKABLE bool answerImport(const QString &request, const QString &status, const QString &job = QString());
     // The player declined `request` (Back or Cancel): the app is answered "cancelled". Does nothing
     // as confirmManage() does.
     Q_INVOKABLE void cancelManage(const QString &request);
@@ -230,10 +245,11 @@ private:
 
     void takeManageRequest(const ManageRequestInfo &info);
     void takePlay(const ManageRequestInfo &info);
+    void takeImport(const ManageRequestInfo &info);
     void closeManage(const QString &request);
     void onActiveProfileChanged();
     void onRequestsListed(const QString &status, const QList<QVariantMap> &records);
-    void answerManage(const QString &request, const QString &status);
+    void answerManage(const QString &request, const QString &status, const QString &job = QString());
     void manageReplied(const QString &request, const QString &result);
     void deleteReplied(quint64 call, const QString &status);
     void takeAccessRequest(const AccessRequestInfo &info);

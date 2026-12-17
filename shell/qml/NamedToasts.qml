@@ -32,6 +32,7 @@ QtObject {
     readonly property string rolledBackTo: qsTr("Rolled back to %1", "Toast: the rollback finished; %1 is the version")
     readonly property string profileCreated: qsTr("%1 was created", "A profile was added; %1 is its name")
     readonly property string profileDeleted: qsTr("%1 was deleted", "A profile was removed; %1 is its name")
+    readonly property string importingFrom: qsTr("Importing from %1", "An import of games started; %1 is the drive's label")
 
     // The next steps that go in the detail line under a title (04 section 6); the compact card has no detail line.
     readonly property string tryAgain: qsTr("Try again.")
@@ -41,5 +42,6 @@ QtObject {
     // Every title above, for the test that measures them.
     readonly property var all: [stillClosing, busy, running, notReady, couldNotStart, crashed, couldNotClose, couldNotStop,
                                 didNotClose, notChanged, notRemoved, uninstalled, couldNotJoin, notSavedFor, connected,
-                                disconnected, batteryLow, notConnected, soundMovedTo, soundTheme, rolledBackTo, profileCreated, profileDeleted]
+                                disconnected, batteryLow, notConnected, soundMovedTo, soundTheme, rolledBackTo, profileCreated, profileDeleted,
+                                importingFrom]
 }

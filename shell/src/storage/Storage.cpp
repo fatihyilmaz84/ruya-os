@@ -210,6 +210,19 @@ QString Storage::formatBytes(qint64 bytes)
     return Format::bytes(bytes);   // RuyaKit's one size formatter (RUY-1568)
 }
 
+QString Storage::filesystemName(const QString &filesystem)
+{
+    if (filesystem == QLatin1String("exfat"))
+        return QStringLiteral("exFAT");
+    if (filesystem == QLatin1String("vfat"))
+        return QStringLiteral("FAT32");
+    if (filesystem == QLatin1String("ntfs"))
+        return QStringLiteral("NTFS");
+    if (filesystem == QLatin1String("btrfs"))
+        return QStringLiteral("Btrfs");
+    return filesystem;
+}
+
 void Storage::eject(const QString &id)
 {
     m_backend->eject(id);
