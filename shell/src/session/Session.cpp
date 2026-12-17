@@ -250,6 +250,12 @@ void Session::mockEndChild(const QString &instance)
         mock->endChild(instance);
 }
 
+void Session::mockEndFromOutside(const QString &instance)
+{
+    if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
+        mock->endFromOutside(instance);
+}
+
 void Session::mockChildLaunchWait(int ms)
 {
     if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))

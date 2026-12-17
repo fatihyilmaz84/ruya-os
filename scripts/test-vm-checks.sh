@@ -1161,9 +1161,35 @@ expect_contains "wait_unit_gone: a unit that stays deactivating fails, naming th
 expect_contains "wait_unit_gone: a unit that stays deactivating returns 1" "$out" "rc=1"
 out="$(FAKE_END=active scrun 3)"
 expect_contains "wait_unit_gone: an active unit is not gone" "$out" "FAIL: u.service is still 'active' after 3 s"
+# RUY-1551: an empty name (a launch that failed) fails at once and asks the manager nothing ("Failed to mangle name").
+out="$(rundrop "$SYSTEMCTL_FAKE"'; wait_unit_gone ruya-p1 "" 30; echo "rc=$?"; echo "asked=$(wc -l < "$work/sc.log")"')"
+expect_contains "wait_unit_gone: an empty unit name fails" "$out" "FAIL: wait_unit_gone: no unit name to wait for"
+expect_contains "wait_unit_gone: an empty unit name returns 1" "$out" "rc=1"
+expect_contains "wait_unit_gone: an empty unit name asks the manager nothing" "$out" "asked=0"
 # Every wait after a Stop in the restart mode goes through it (not through ListRunning, which hides Stopping).
-[ "$(grep -c 'wait_unit_gone "$user" "\$inst' "$here/vm-session-check.sh")" -eq 3 ] \
+restart_src="$(sed -n '/^restart)$/,/^[a-z-]*)$/p' "$here/vm-session-check.sh")"
+[ "$(printf '%s\n' "$restart_src" | grep -c 'wait_unit_gone "$user" "\$inst')" -eq 3 ] \
     && pass "vm-session-check.sh restart: the three waits after a Stop ask the unit" || fail "vm-session-check.sh restart: a wait after a Stop does not use wait_unit_gone"
+# RUY-1551: no Stop in the restart mode names an instance a failed launch left empty (each sits under its guard).
+# A guarded Stop is `[ -n "$v" ] && stop_app "$v"` on its line, or the line after `if [ -n "$v" ]; then`.
+for v in inst2 inst4; do
+    counts="$(printf '%s\n' "$restart_src" | awk -v v="$v" '
+        index($0, "stop_app \"$" v "\"") { n++; if (!index($0, "[ -n \"$" v "\" ] && stop_app") && !index(prev, "if [ -n \"$" v "\" ]; then")) bad++ }
+        { prev = $0 }
+        END { print n + 0, bad + 0 }')"
+    case "$counts" in
+        "0 "*) fail "vm-session-check.sh restart: no Stop of \$$v found" ;;
+        *" 0") pass "vm-session-check.sh restart: every Stop of \$$v is guarded against an empty name ($counts)" ;;
+        *) fail "vm-session-check.sh restart: a Stop of \$$v is not guarded against an empty name ($counts)" ;;
+    esac
+done
+# ADR-052 (RUY-1551): the frozen-kill mode is listed and judges what the ticket asks.
+grep -q '^# modes:.* frozen-kill ' "$here/vm-session-check.sh" && grep -q '^frozen-kill)$' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh has the frozen-kill mode" || fail "vm-session-check.sh: no frozen-kill mode"
+fk_src="$(sed -n '/^frozen-kill)$/,/^[a-z-]*)$/p' "$here/vm-session-check.sh")"
+for want in 'wait_sig "\"member\":\"AppExited\".*$finst" 10' 'FrozenChanged\".*$finst.*false' 'thawed $finst (scope gone)' 'wait_unit_gone "$user" "$finst" 10' "kill --signal=SIGKILL"; do
+    printf '%s\n' "$fk_src" | grep -q -F "$want" && pass "frozen-kill checks: $want" || fail "frozen-kill does not check: $want"
+done
 # RUY-1667: a failed LaunchItem has no unit: its stop and wait sit inside `if [ -n "$inst_item" ]` (no "Failed to mangle name").
 [ "$(grep -B1 'stop_app "\$inst_item"' "$here/vm-session-check.sh" | head -n 1)" = '    if [ -n "$inst_item" ]; then' ] \
     && [ "$(grep -A1 'stop_app "\$inst_item"' "$here/vm-session-check.sh" | tail -n 1 | tr -d ' ')" = 'wait_unit_gone"$user""$inst_item"30' ] \

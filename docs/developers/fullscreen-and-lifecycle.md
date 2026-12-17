@@ -120,7 +120,7 @@ Then it announces `AppExited(instance, app_id, exit_code, reason)` and the shell
 | reason | When | What the player sees |
 |---|---|---|
 | `quit` | after `Stop`, the app ended within the grace (by itself with any exit code, or by the SIGTERM); or, without a `Stop`, exit status 0 | nothing |
-| `killed` | the player chose Force quit, or the 30 seconds passed and the console had to kill it; or something outside killed it (a signal, the out-of-memory killer) | nothing in v1, an unsaved game may be lost |
+| `killed` | the player chose Force quit, or the 30 seconds passed and the console had to kill it; or something outside killed it (a signal, the out-of-memory killer), also while it was frozen (the console then ends it as any other run, ADR-052; built, not yet checked on a booted console) | nothing in v1, an unsaved game may be lost |
 | `crashed` | it exited with a non-zero status without being stopped | the toast "<name> crashed" |
 | `launch-failed` | it never got as far as running (for instance its Flatpak runtime is missing; a game that starts and then fails exits non-zero and is `crashed`), or the console could not tell which Flatpak instance the run is within about 5 seconds after the app started and stopped it, even if the app had begun running and its window showed (a fault of the console, not of the game) | the same toast |
 

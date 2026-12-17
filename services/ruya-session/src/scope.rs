@@ -48,6 +48,10 @@
 //!     the scope can keep the scope alive after the game has quit, and the record must not outlive
 //!     the run. Only a run that attached reports it, adopted ones too; one whose record was
 //!     refused does not (its `Ended` ends a record that landed late);
+//!   - reports an attached scope that is gone while its unit lives (nothing held) once, as
+//!     `UnitEvent::ScopeGone`, after the run's children's ends (ADR-052, RUY-1551): a frozen run
+//!     ended from outside cannot end by itself, so the core thaws it. Only a look that saw the
+//!     scope go reports it; `MAX_MISSES` failed looks do not (no manager to thaw anything);
 //!   - names the attached scope (`scope_of`, for a freeze, T-165);
 //!   - asks for the app's leftover scopes to be cleared when the run's end is handed on
 //!     (`take_sweeps`, T-435). A run can have more than one scope: an Electron app's sandboxed
@@ -689,7 +693,8 @@ impl RunScopes {
             UnitEvent::Started { .. }
             | UnitEvent::ChildStarted { .. }
             | UnitEvent::Identified { .. }
-            | UnitEvent::LaunchEnded { .. } => return Some(event),
+            | UnitEvent::LaunchEnded { .. }
+            | UnitEvent::ScopeGone { .. } => return Some(event),
         };
         let Some(run) = self.runs.get_mut(&unit) else {
             return Some(event);
@@ -1118,7 +1123,11 @@ impl RunScopes {
             return;
         };
         run.misses = 0;
+        // The attached scope went in this look (not a manager that stopped answering, `missed`).
+        let mut gone = false;
         let unit_show = shows.iter().find(|s| s.id == unit);
+        // Not seen to have ended: a unit the answer leaves out still counts as living.
+        let unit_lives = unit_show.is_none_or(|s| s.alive());
         if let Some(cpu) = unit_show.and_then(|s| s.cpu_nsec) {
             run.unit_cpu = Some(run.unit_cpu.map_or(cpu, |old| old.max(cpu)));
         }
@@ -1170,6 +1179,7 @@ impl RunScopes {
                         run.scope_cpu.len()
                     );
                     run.done = true;
+                    gone = true;
                     self.launch_ends.extend(run.close_record(unit));
                 }
             }
@@ -1233,6 +1243,12 @@ impl RunScopes {
             if let Some(event) = run.held.take() {
                 released.push(event);
                 self.end_run(unit);
+            } else if gone && unit_lives {
+                // The unit lives on without its game (ADR-052): ended from outside. A frozen
+                // app-run cannot end by itself, so the core is told, after the children's ends.
+                released.push(UnitEvent::ScopeGone {
+                    unit: unit.to_owned(),
+                });
             }
         }
     }
@@ -1276,6 +1292,13 @@ pub(crate) mod tests {
 
     pub(crate) fn launch_failed(unit: &str) -> UnitEvent {
         UnitEvent::ExecFailed {
+            unit: unit.to_owned(),
+        }
+    }
+
+    /// The attached scope of the run `unit` is gone while its unit lives (ADR-052).
+    pub(crate) fn scope_gone(unit: &str) -> UnitEvent {
+        UnitEvent::ScopeGone {
             unit: unit.to_owned(),
         }
     }
@@ -1742,9 +1765,13 @@ pub(crate) mod tests {
         mgr.set(scope_show(SCOPE, 1001, Some(5)));
         round(&mut scopes, &mut mgr, now + WATCH_EVERY * 2);
         assert_eq!(scopes.cpu_nsec(UNIT), Some(game + 28_000_000));
-        // The scope's last reading stays after it has gone, until the run's end.
+        // The scope's last reading stays after it has gone, until the run's end (the unit lives:
+        // the core hears of it, ADR-052).
         mgr.set(gone_scope(SCOPE));
-        assert!(round(&mut scopes, &mut mgr, now + WATCH_EVERY * 3).is_empty());
+        assert_eq!(
+            round(&mut scopes, &mut mgr, now + WATCH_EVERY * 3),
+            [scope_gone(UNIT)]
+        );
         assert_eq!(scopes.scope_of(UNIT), None);
         assert_eq!(scopes.cpu_nsec(UNIT), Some(game + 28_000_000));
     }
@@ -1950,16 +1977,47 @@ pub(crate) mod tests {
     }
 
     /// The scope ends first (the game quit, its front end still finishing): the launch ends at
-    /// the look that sees it, once; the unit's end then passes with nothing more.
+    /// the look that sees it, once, and the core hears that the scope is gone (ADR-052); the
+    /// unit's end then passes with nothing more.
     #[test]
     fn the_launch_ends_with_the_scope_when_it_goes_first() {
         let now = t0();
         let (mut scopes, mut mgr) = attached(now);
         mgr.set(gone_scope(SCOPE));
-        assert!(round(&mut scopes, &mut mgr, now + WATCH_EVERY).is_empty());
+        assert_eq!(
+            round(&mut scopes, &mut mgr, now + WATCH_EVERY),
+            [scope_gone(UNIT)]
+        );
         assert_eq!(scopes.take_launch_ends(), [launch_ended(UNIT, SCOPE)]);
         assert_eq!(scopes.on_unit_event(exited(0), now), Some(exited(0)));
         assert!(scopes.take_launch_ends().is_empty(), "once");
+    }
+
+    /// ADR-052 (RUY-1551): a frozen game killed from outside. Its scope goes, its unit (frozen,
+    /// app-run cannot reap the game) lives on: the core is told once, nothing is held, and the
+    /// unit's end that follows the core's thaw passes at once. It passes `on_unit_event` too.
+    #[test]
+    fn a_scope_gone_while_its_unit_lives_is_reported_once_and_its_end_then_passes() {
+        let now = t0();
+        let (mut scopes, mut mgr) = attached(now);
+        mgr.set(gone_scope(SCOPE));
+        let mut at = now + WATCH_EVERY;
+        assert_eq!(round(&mut scopes, &mut mgr, at), [scope_gone(UNIT)]);
+        for _ in 0..3 {
+            at += WATCH_EVERY;
+            assert!(round(&mut scopes, &mut mgr, at).is_empty(), "once");
+        }
+        assert_eq!(
+            scopes.on_unit_event(scope_gone(UNIT), at),
+            Some(scope_gone(UNIT))
+        );
+        let killed = UnitEvent::Exited {
+            unit: UNIT.to_owned(),
+            code: 9,
+            signaled: true,
+        };
+        assert_eq!(scopes.on_unit_event(killed.clone(), at), Some(killed));
+        assert_eq!(scopes.cpu_nsec(UNIT), None, "the run is forgotten");
     }
 
     /// Both ends in one look: the unit and its scope are gone together (an adopted run's watch
@@ -2401,6 +2459,29 @@ pub(crate) mod tests {
                     signaled: false
                 },
                 end
+            ]
+        );
+        assert_eq!(scopes.child(&child()), None);
+    }
+
+    /// ADR-052: Steam's sandbox killed from outside while its unit lives (frozen by a profile
+    /// that left): its children end first, then the core hears that Steam's scope is gone.
+    #[test]
+    fn a_steam_scope_killed_from_outside_ends_its_children_then_reports_the_scope_gone() {
+        let now = t0();
+        let (mut scopes, mut mgr) = steam(now);
+        mgr.game(scope_show(GAME, 1100, None), "70");
+        assert_eq!(round(&mut scopes, &mut mgr, now + ATTACH_EVERY).len(), 1);
+        mgr.gone(ATTACHED);
+        assert_eq!(
+            round(&mut scopes, &mut mgr, now + ATTACH_EVERY * 2),
+            [
+                UnitEvent::Exited {
+                    unit: child(),
+                    code: 0,
+                    signaled: false
+                },
+                scope_gone(STEAM_UNIT)
             ]
         );
         assert_eq!(scopes.child(&child()), None);

@@ -46,6 +46,12 @@ pub enum UnitEvent {
     /// ahead of the run's own end. The core tells Platform1 (`Manage.EndLaunch`), for adopted
     /// runs too.
     LaunchEnded { unit: String, scope: String },
+    /// The attached scope of the run `unit` is gone while its unit still lives and its manager
+    /// answers (ADR-052, RUY-1551): the game was ended from outside (a SIGKILL, the OOM killer).
+    /// Once per run, after its children's ends (`scope::RunScopes`). A frozen run cannot end on
+    /// its own (app-run, frozen, cannot reap its child), so the core thaws it, or kills it when the
+    /// thaw fails, and its `Exited` follows.
+    ScopeGone { unit: String },
     /// A Steam game's first scope appeared in the run of `parent` (ADR-041, RUY-1052): its child
     /// instance `child` (`child_name`) for Steam app `appid` starts. The child's end is an
     /// `Exited` of `child` (code 0, not signalled) once none of its scopes has existed for
@@ -446,6 +452,10 @@ fn named_command(
 
 /// The verb of a `Stop`, and of the stop of a run that could not be identified (RUY-1495).
 pub const STOP_VERB: &[&str] = &["stop", "--no-block"];
+
+/// The verb of a thaw (T-457), and of the thaw before the stop of a run that could not be
+/// identified (ADR-052: a frozen unit cannot handle the stop's SIGTERM).
+pub const THAW_VERB: &[&str] = &["thaw"];
 
 /// The verb of the kill (the backstop of a `Stop`, and `Kill`, RUY-736).
 pub const KILL_VERB: &[&str] = &["kill", "--signal=SIGKILL", "--kill-whom=all"];
@@ -1698,6 +1708,7 @@ struct FakeState {
     fail_start: bool,
     fail_sound: bool,
     fail_freeze: bool,
+    fail_thaw: bool,
     fail_kill: bool,
     fail_forward: bool,
     calls: Vec<String>,
@@ -1893,6 +1904,12 @@ impl FakeSpawner {
         self
     }
 
+    /// `thaw` fails (a manager that does not answer, ADR-052).
+    pub fn failing_thaw(self) -> Self {
+        self.lock().fail_thaw = true;
+        self
+    }
+
     /// `kill` fails (RUY-736).
     pub fn failing_kill(self) -> Self {
         self.lock().fail_kill = true;
@@ -2076,7 +2093,11 @@ impl Spawner for FakeSpawner {
     }
 
     fn thaw(&self, unit: &str) -> Result<(), String> {
-        self.lock().calls.push(format!("thaw {unit}"));
+        let mut state = self.lock();
+        state.calls.push(format!("thaw {unit}"));
+        if state.fail_thaw {
+            return Err("fake thaw failure".to_owned());
+        }
         Ok(())
     }
 

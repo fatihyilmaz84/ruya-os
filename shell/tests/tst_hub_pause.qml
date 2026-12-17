@@ -454,6 +454,31 @@ Item {
             tryVerify(() => recordOf(run.instance) === undefined, 2000, "the game quit")
         }
 
+        // ADR-052 (RUY-1551): the paused game is killed from outside (a SIGKILL, the OOM killer) while the
+        // Hub is open over it. Its window goes with its process, and ruya-session ends it with AppExited
+        // "killed" alone (no FrozenChanged). The Hub drops it: no Resume (no thaw), its game card goes, the
+        // focus stays in the Hub, and B then leaves to Home with no Running card for it.
+        function test_a_paused_game_killed_from_outside_is_dropped_from_the_hub_with_no_thaw() {
+            start()
+            const run = playRacer()
+            openHubAndPause(run.instance)
+            frozenSpy.clear()
+            run.app.destroy()
+            Session.mockEndFromOutside(run.instance)
+            tryVerify(() => recordOf(run.instance) === undefined, 2000, "ListRunning without it")
+            tryVerify(() => find("hubGameCard") === null || !find("hubGameCard").visible, 2000,
+                      "the Hub shows no card of the game")
+            verify(find("systemPanel").open, "the Hub stays open")
+            tryVerify(() => find("systemActions").activeFocus, 2000, "the focus stays in the Hub")
+            compare(frozenSpy.count, 0, "no FrozenChanged before or after its end")
+            compare(Session.mockCalls(), ["freeze " + run.instance], "no Resume: nothing is thawed")
+            keyClick(Qt.Key_Escape)                          // B
+            tryVerify(() => !find("systemPanel").open, 2000, "B closes the Hub")
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Home is in front, Play has the focus")
+            verify(!Session.running.some(r => r.instance === run.instance), "no Running card for it")
+            compare(Session.mockCalls(), ["freeze " + run.instance], "still nothing thawed")
+        }
+
         function test_switch_to_thaws_the_chosen_game_and_leaves_the_old_one_frozen() {
             start()
             const racer = playRacer()

@@ -360,7 +360,8 @@ pub fn deliver(sink: &dyn Sink, event: UnitEvent, now: Instant) -> Delivered {
             UnitEvent::Started { .. }
             | UnitEvent::ChildStarted { .. }
             | UnitEvent::Identified { .. }
-            | UnitEvent::LaunchEnded { .. } => None,
+            | UnitEvent::LaunchEnded { .. }
+            | UnitEvent::ScopeGone { .. } => None,
         };
         let passed = scopes.on_unit_event(event, now);
         (
@@ -1461,8 +1462,8 @@ mod tests {
 
     use crate::scope::tests::{
         child, child_started, exited as run_exited, identified, launch_ended, launch_failed,
-        scope_show, starting_unit, steam_unit, unit_show, APP, ATTACHED, GAME, ID, SCOPE, STEAM,
-        STEAM_UNIT, UNIT,
+        scope_gone, scope_show, starting_unit, steam_unit, unit_show, APP, ATTACHED, GAME, ID,
+        SCOPE, STEAM, STEAM_UNIT, UNIT,
     };
     use crate::scope::{CHILD_GRACE, CPU_EVERY, IDENTIFY_WINDOW};
 
@@ -1941,19 +1942,25 @@ READY=1"
     }
 
     /// RUY-1630: the scope ends before the unit: its `UnitRemoved` hands the launch's end on from
-    /// the watch (`settle`), and the unit's end after it passes alone.
+    /// the watch (`settle`), then that the scope is gone while the unit lives (ADR-052, RUY-1551:
+    /// the core thaws a frozen run so it can end), and the unit's end after it passes alone.
     #[test]
     fn a_scope_that_ends_first_hands_the_launch_end_on_from_the_watch() {
         let (mut w, mut link, sink) =
             launched(vec![unit_show(1000, None), scope_show(SCOPE, 1001, None)]);
         removed(&mut link, SCOPE);
-        assert_eq!(drain(&mut w, &mut link, &sink), [launch_ended(UNIT, SCOPE)]);
-        assert!(!deliver(&sink, run_exited(0), link.now()).held);
+        assert_eq!(
+            drain(&mut w, &mut link, &sink),
+            [launch_ended(UNIT, SCOPE), scope_gone(UNIT)]
+        );
+        let delivered = deliver(&sink, run_exited(0), link.now());
+        assert!(!delivered.held);
         assert_eq!(
             *sink.sent.borrow(),
             [
                 identified(UNIT, SCOPE),
                 launch_ended(UNIT, SCOPE),
+                scope_gone(UNIT),
                 run_exited(0)
             ]
         );

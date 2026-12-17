@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check clean display display-clean duplicate-id kill restart security shutdown shutdown-verify sleep steam-pause
+# modes: check clean display display-clean duplicate-id frozen-kill kill restart security shutdown shutdown-verify sleep steam-pause
 # signs-out: shutdown
 # Checks ruya-session (org.ruyaos.Session1, T-162) inside a running VM, as root. It builds a tiny
 # local Flatpak repository (one runtime made of the guest's own bash and sleep, two command-line
@@ -7,7 +7,11 @@
 # creates a profile through Profiles1 if there is none, and drives Launch / Stop over the system
 # bus as ruya-shell. Copy and run (boot with plain smoke-test.ps1 -Keep):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-session-check.sh scripts/vm-session-probe.qml root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|shutdown|shutdown-verify|sleep|security|display|display-clean|duplicate-id|clean|steam-pause]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|frozen-kill|shutdown|shutdown-verify|sleep|security|display|display-clean|duplicate-id|clean|steam-pause]
+# `frozen-kill` (ADR-052, RUY-1551) launches the sleeper as a profile that is not signed in (it locks the console when
+# that profile is, and signs it in again at the end), waits until ruya-session froze it, SIGKILLs its scopes and
+# checks that the run ends: AppExited "killed" within 10 s, no FrozenChanged(false) before it, ListRunning without it,
+# the unit gone, no scope of the app left, and the journal's "thawed <unit> (scope gone)". Needs a profile, like `kill`.
 # `sleep` (ADR-051, RUY-1548) checks ruya-session's sleep delay lock, then suspends twice through logind
 # (busctl Suspend) with the shell up and the saver running: stage_sleep moves the VM's no-suspend file
 # (vm-no-suspend.cred) aside and makes systemd-suspend.service run a stub in place of systemd-sleep; the
@@ -324,6 +328,8 @@ assert_fstate() {
 unit_state() { systemctl --user -M "$1@.host" is-active "$2" </dev/null 2>&1 | cat; }
 wait_unit_gone() {
     local n=0 got
+    # RUY-1551: no name (a launch that failed) is a FAIL at once, never a wait on "Failed to mangle name".
+    [ -n "$2" ] || { bad "wait_unit_gone: no unit name to wait for"; return 1; }
     while :; do
         got="$(unit_state "$1" "$2")"
         case "$got" in inactive|failed) ok "$2 is gone ($got, after $n s)"; return 0;; esac
@@ -926,6 +932,14 @@ restart)
     pid="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tail -1 | tr -d '"')"
     [ -n "$pid" ] && ok "profile $pid" || { bad "no profile: run 'check' on an empty store first"; exit 1; }
     user="ruya-$pid"
+    # RUY-1551: who is signed in decides how the steps below run: the apps of a profile that is not signed in
+    # are frozen as they start (RUY-568), so its Stops thaw first and its kill from outside ends a frozen run.
+    active="$(busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile | sed -n 's/^s "\(.*\)"$/\1/p')"
+    if [ "$active" = "$pid" ]; then
+        echo "info: $pid is signed in: its apps run"
+    else
+        echo "info: signed in: ${active:-nobody}, not $pid: $pid's apps are frozen as they start"
+    fi
     if ! flatpak info --system "$sleeper" >/dev/null 2>&1; then
         build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
         flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
@@ -985,10 +999,17 @@ restart)
     running | grep -q "$inst" && bad "ListRunning still lists it" || ok "ListRunning is empty again"
     out="$(launch "$sleeper" "$pid")"; inst2="$(echo "$out" | unit_of)"
     [ -n "$inst2" ] && ok "a new Launch works again ($inst2)" || bad "Launch after the stop: $out"
-    stop_app "$inst2" >/dev/null
-    wait_unit_gone "$user" "$inst2" 30
+    if [ -n "$inst2" ]; then
+        stop_app "$inst2" >/dev/null
+        wait_unit_gone "$user" "$inst2" 30
+    fi
     out="$(launch_item "flatpak:$sleeper" "$pid")"; inst_item="$(echo "$out" | unit_of)"
-    [ -n "$inst_item" ] && ok "LaunchItem flatpak:$sleeper launches as Launch does ($inst_item)" || bad "LaunchItem after the stop: $out"
+    [ -n "$inst_item" ] && ok "LaunchItem flatpak:$sleeper launches as Launch does ($inst_item)" || {
+        bad "LaunchItem after the stop: $out"
+        # RUY-1551: what still held the app (an "already-running" here was a lead-71 flake).
+        running | sed 's/^/    ListRunning: /'
+        journalctl -u ruya-session -b --no-pager -o cat -n 15 2>/dev/null | sed 's/^/    /'
+    }
     # A failed LaunchItem has no unit: nothing to stop or wait for (its FAIL above says why; "Failed to mangle name" hid it).
     if [ -n "$inst_item" ]; then
         stop_app "$inst_item" >/dev/null
@@ -999,17 +1020,22 @@ restart)
     out="$(launch "$sleeper" "$pid")"; inst4="$(echo "$out" | unit_of)"
     [ -n "$inst4" ] && ok "Launch answered ok ($inst4)" || bad "Launch before the quick relaunch: $out"
     sleep 3
-    stop_app "$inst4" >/dev/null
+    # RUY-1551: a launch that failed has no unit: nothing to stop (an empty name is "invalid").
+    [ -n "$inst4" ] && stop_app "$inst4" >/dev/null
     out="$(launch "$sleeper" "$pid")"; echo "$out"
     case "$out" in
-    *already-running*) bad "a launch right after Stop answered already-running";;
+    *already-running*) bad "a launch right after Stop answered already-running"
+        running | sed 's/^/    ListRunning: /'
+        journalctl -u ruya-session -b --no-pager -o cat -n 15 2>/dev/null | sed 's/^/    /';;
     *'s "ok"'*|*'ss "ok"'*) ok "a launch right after Stop worked: $(echo "$out" | unit_of)";;
     *) bad "a launch right after Stop: $out";;
     esac
     inst4="$(echo "$out" | unit_of)"
     sleep 3
-    stop_app "$inst4" >/dev/null
-    wait_unit_gone "$user" "$inst4" 30
+    if [ -n "$inst4" ]; then
+        stop_app "$inst4" >/dev/null
+        wait_unit_gone "$user" "$inst4" 30
+    fi
 
     echo "--- an adopted app killed from outside (real exit status, T-340)"
     out="$(launch "$sleeper" "$pid")"; inst3="$(echo "$out" | unit_of)"
@@ -1277,6 +1303,62 @@ kill)
     echo "$line" | grep -q '"killed"' && ok "reason killed" || bad "the backstop's AppExited is not killed: $line"
     gone "sleep 3006" && gone "sleep 3005" && ok "the app and its child are gone" || bad "the app or its child survived the backstop"
     kill "$mon" 2>/dev/null
+    drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    ;;
+frozen-kill)
+    # ADR-052 (RUY-1551): a frozen run killed from outside ends. The app of a profile that is not signed in is
+    # frozen as it starts (RUY-568); its scopes are then SIGKILLed (as the OOM killer would). Frozen, app-run
+    # cannot reap the game: ruya-session sees the scope go, thaws the unit ("thawed <unit> (scope gone)") and
+    # the run ends as any other: AppExited "killed" within 10 s, no FrozenChanged(false) before it, ListRunning
+    # without it, the unit gone, no scope of the app left (frozen or failed).
+    echo "--- a profile and the test apps (ADR-052)"
+    profile_and_test_apps
+    mkdir -p "$work"
+    systemctl --user -M "$user@.host" stop 'ruya-app-*.service' </dev/null 2>&1 | cat >/dev/null
+    pkill -KILL -u "$user" -f "sleep 3000" 2>/dev/null
+    active="$(busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile | sed -n 's/^s "\(.*\)"$/\1/p')"
+    if [ "$active" = "$pid" ]; then
+        busctl --system call "$psvc" "$ppath" "$psvc" Lock >/dev/null && ok "the console locked: $pid is not signed in" || { bad "Lock"; exit 1; }
+    else
+        echo "info: signed in: ${active:-nobody}, not $pid"
+    fi
+    start_monitor
+    t0="$(date +%s)"
+    out="$(launch "$sleeper" "$pid")"; finst="$(echo "$out" | unit_of)"
+    [ -n "$finst" ] && ok "Launch: $finst" || { bad "Launch of $sleeper: $out"; kill "$mon" 2>/dev/null; exit 1; }
+    n=0
+    until journalctl -u ruya-session -b --no-pager -o cat --since "@$t0" 2>/dev/null | grep -a -q -F "froze $finst: its profile is not signed in" \
+        || [ "$n" -ge 30 ]; do sleep 1; n=$((n + 1)); done
+    [ "$n" -lt 30 ] && ok "ruya-session froze it as it started (after $n s)" || bad "no 'froze $finst: its profile is not signed in' line within 30 s"
+    assert_fstate "$user" "$finst" frozen "the app-run unit is frozen" "before the kill"
+    n=0; until [ -n "$(app_scope_names "$user")" ] || [ "$n" -ge 10 ]; do sleep 1; n=$((n + 1)); done
+    scopes="$(app_scope_names "$user" | tr '\n' ' ')"
+    [ -n "$scopes" ] && ok "the app's scopes: $scopes" || bad "no active scope of $sleeper to kill"
+    tk="$(date +%s)"
+    # shellcheck disable=SC2086 # one argument per scope
+    systemctl --user -M "$user@.host" kill --signal=SIGKILL --kill-whom=all $scopes </dev/null 2>&1 | cat
+    wait_sig "\"member\":\"AppExited\".*$finst" 10 "AppExited of the killed frozen app"
+    line="$(grep -E "\"member\":\"AppExited\".*$finst" "$work/signals.log" | head -1)"; echo "$line"
+    echo "$line" | grep -q '"killed"' && ok "reason killed" || bad "the AppExited of the killed frozen app is not killed: $line"
+    grep -E "\"member\":\"FrozenChanged\".*$finst.*false" "$work/signals.log" | head -1 | grep -q . \
+        && bad "a FrozenChanged(false) was sent for it: an app that ends while frozen ends with AppExited alone" \
+        || ok "no FrozenChanged(false) for it: AppExited alone"
+    running | grep -q "$finst" && bad "ListRunning still lists the killed app" || ok "ListRunning no longer lists it"
+    wait_unit_gone "$user" "$finst" 10
+    n=0
+    until [ -z "$(systemctl --user -M "$user@.host" list-units --all --plain --no-legend "app-flatpak-$sleeper_glob-*.scope" </dev/null 2>&1 | grep scope)" ] \
+        || [ "$n" -ge 5 ]; do sleep 1; n=$((n + 1)); done
+    left="$(systemctl --user -M "$user@.host" list-units --all --plain --no-legend "app-flatpak-$sleeper_glob-*.scope" </dev/null 2>&1 | grep scope)"
+    [ -z "$left" ] && ok "no scope of $sleeper is left (frozen or failed)" || bad "scopes of $sleeper left after the end: $left"
+    flog="$(journalctl -u ruya-session -b --no-pager -o cat --since "@$tk" 2>/dev/null)"
+    echo "$flog" | grep -a -E "$finst: scope gone|$finst \(scope gone\)" | sed 's/^/    /'
+    echo "$flog" | grep -a -q -F "thawed $finst (scope gone)" && ok "the journal says the frozen run was thawed when its scope went" \
+        || bad "no 'thawed $finst (scope gone)' line"
+    kill "$mon" 2>/dev/null
+    if [ "$active" = "$pid" ]; then
+        out="$(sign_in "$pid")"
+        case "$out" in 'suu "ok"'*) ok "$pid signed in again";; *) bad "SwitchTo $pid at the end: $out";; esac
+    fi
     drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     ;;
 shutdown)
