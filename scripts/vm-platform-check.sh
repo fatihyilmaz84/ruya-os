@@ -1672,7 +1672,8 @@ ext_probe() {
 }
 # The /var extensions (only ones from the check's own remote) and the conf as the image ships it. The control run's copy
 # of the conf is kept next to it, outside $work (h.2's rt_init empties that), under a name Flatpak does not read (not
-# *.conf); the conf is written in place (same inode and SELinux label).
+# *.conf). On the image the conf is tmpfiles' LINK into read-only /usr (RUY-1855): a write through it is EROFS, so the
+# control replaces the link by a regular file in /etc and the restore renames the kept copy (a link as a link) back.
 image_conf_saved="$image_conf.ruya-check-saved"
 image_ext_clean() {
     local ref
@@ -1681,7 +1682,7 @@ image_ext_clean() {
             flatpak uninstall --system -y --noninteractive "$ref" >/dev/null 2>&1
         fi
     done
-    if [ -f "$image_conf_saved" ]; then cat "$image_conf_saved" > "$image_conf" && rm -f "$image_conf_saved"; fi
+    if [ -e "$image_conf_saved" ] || [ -L "$image_conf_saved" ]; then mv -f "$image_conf_saved" "$image_conf"; fi
 }
 # image_ext_install [<ref>]: a fake <ref> ($shadow_ext_ref when none is given) with the marker, from a repository of its
 # own through the check's remote, installed into /var (imageinst, manage); image_ext_clean removes it. A runtime's build
@@ -1698,10 +1699,14 @@ image_ext_install() {
         && flatpak install --system -y --noninteractive "$remote" "$ref" >>"$work/ext-install.log" 2>&1
 }
 # The conf with the installation below the default one (Priority=-1, the control that can see a shadow); the shipped conf
-# is kept beside it and image_ext_clean writes it back.
+# (a link on the image) is kept beside it as it is (cp -P) and image_ext_clean moves it back. The new conf is a regular
+# file: the link is removed first, never written through.
 image_conf_below() {
-    cp "$image_conf" "$image_conf_saved"
-    { grep -v '^Priority=' "$image_conf_saved"; echo 'Priority=-1'; } > "$image_conf"
+    local text
+    cp -P "$image_conf" "$image_conf_saved"
+    text="$({ grep -v '^Priority=' "$image_conf_saved"; echo 'Priority=-1'; })"
+    rm -f "$image_conf"
+    printf '%s\n' "$text" > "$image_conf"
 }
 # image_ext_run <label> <ref> <key> <folder>: the image's app started as the profile user with a console launch's context
 # (--device=input). Prints the raw [Instance] <key> of its record and the door's rule on the whole record

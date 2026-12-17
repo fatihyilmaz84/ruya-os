@@ -105,11 +105,11 @@
 #             /etc/flatpak/installations.d/ruyaos.conf is tmpfiles' link to /usr/share/ruyaos/flatpak/ruyaos.conf,
 #             `flatpak list --installation=ruyaos` has org.ruyaos.RomManager and Library1 ListItems (as
 #             ruya-shell) holds flatpak:org.ruyaos.RomManager once with the title "ROM Manager" (what the
-#             shell's Apps section shows). Then the Dell's case: the folder /etc/flatpak/installations.d is
-#             deleted, flatpak no longer finds the installation, a Rescan lists no first-party app and the
-#             journal has ruya-library's warning (it found no installation); `systemctl restart
-#             systemd-tmpfiles-setup.service` (the unit that runs at every boot) makes the link again and a
-#             Rescan lists the app once more. The folder and link are made again whatever happens (exit trap).
+#             shell's Apps section shows). Then the Dell's case: the link (and its folder, when it is then empty) is
+#             removed, flatpak no longer finds the installation, a Rescan lists no first-party app and the
+#             journal has ruya-library's warning (it found no installation); `systemd-tmpfiles --create
+#             /usr/lib/tmpfiles.d/ruyaos.conf` (what the boot unit does for this file, without its --remove
+#             lines) makes the link again and a Rescan lists the app once more. The folder and link are made again whatever happens (exit trap).
 #             Needs no profile and no fixture app.
 #   security  see vm-security-check.sh (unit hardening)
 # Boot the VM with plain smoke-test.ps1 -Keep (or -Work -Keep for the screenshot).
@@ -1084,13 +1084,19 @@ first_party_title="ROM Manager"
 first_party_target=/usr/share/ruyaos/flatpak/ruyaos.conf
 fp_removed=0
 # firstparty_restore: the folder and link, made again by the unit that makes them at every boot.
+# The repair at boot, run by hand for this file only and only `--create`: not `systemctl restart
+# systemd-tmpfiles-setup.service`, which on a live system also runs the `--remove --boot` lines of every file (the R lines of
+# ruya-play's staging folders, Fedora's `D! /tmp/.X11-unix`).
+firstparty_repair() {
+    systemd-tmpfiles --create /usr/lib/tmpfiles.d/ruyaos.conf
+}
 firstparty_restore() {
     [ "$fp_removed" = 1 ] || return 0
-    systemctl restart systemd-tmpfiles-setup.service
+    firstparty_repair
     fp_removed=0
 }
 firstparty_check() {
-    local since out
+    local since out n
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     echo "--- the real image installation lists the first-party app (RUY-1855)"
     [ "$(readlink "$image_conf" 2>/dev/null)" = "$first_party_target" ] && ok "$image_conf is the link to $first_party_target" \
@@ -1103,15 +1109,19 @@ firstparty_check() {
 
     echo "--- the installation's folder is deleted (the Dell's case): the repair at boot makes it again"
     fp_removed=1
-    rm -rf "$(dirname "$image_conf")"
+    rm -f "$image_conf"; rmdir "$(dirname "$image_conf")" 2>/dev/null
     flatpak list --installation=ruyaos --app >/dev/null 2>&1 && bad "flatpak still finds the installation without its folder" || ok "without the folder flatpak does not find the installation"
     since="$(date '+%Y-%m-%d %H:%M:%S')"
-    as_shell busctl --system call "$svc" "$path" "$ifc" Rescan >/dev/null 2>&1
-    sleep 2
+    n=0
+    while [ "$n" -lt 30 ]; do
+        as_shell busctl --system call "$svc" "$path" "$ifc" Rescan >/dev/null 2>&1
+        list_items | grep -q "\"flatpak:$first_party_app\"" || break
+        sleep 1; n=$((n + 1))
+    done
     list_items | grep -q "\"flatpak:$first_party_app\"" && bad "ListItems still lists $first_party_app without the installation" || ok "ListItems lists no $first_party_app without the installation"
     journalctl -u ruya-library --since "$since" --no-pager 2>/dev/null | grep -q 'found no installation' \
         && ok "ruya-library warned that it found no installation" || bad "no 'found no installation' line in the journal of ruya-library"
-    systemctl restart systemd-tmpfiles-setup.service
+    firstparty_repair
     [ "$(readlink "$image_conf" 2>/dev/null)" = "$first_party_target" ] && ok "the tmpfiles unit made the link again" || bad "the link is not back: $(ls -l "$image_conf" 2>&1)"
     fp_removed=0
     out="$(image_listed 30 "$first_party_app=$first_party_title")"

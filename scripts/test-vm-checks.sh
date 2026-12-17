@@ -3227,6 +3227,9 @@ expect_contains "vm-library-check.sh imagejudge: the first-party app missing fro
 fp_target="$(sed -n 's/^first_party_target=//p' "$here/vm-library-check.sh")"
 grep -qF "L+ /etc/flatpak/installations.d/ruyaos.conf - - - - $fp_target" "$here/../image/rootfs/usr/lib/tmpfiles.d/ruyaos.conf" && [ -f "$here/../image/rootfs$fp_target" ] \
     && pass "vm-library-check.sh firstparty: its link target is the one tmpfiles.d makes, and the file is in the image" || fail "vm-library-check.sh firstparty: '$fp_target' is not the target of the tmpfiles.d link"
+# RUY-1855 review: the repair is `systemd-tmpfiles --create` of the one file, never a restart of the boot unit (it would run the --remove --boot lines on a live system).
+grep -q '^    systemd-tmpfiles --create /usr/lib/tmpfiles.d/ruyaos.conf$' "$here/vm-library-check.sh" && ! grep -q '^[^#]*systemctl restart systemd-tmpfiles' "$here/vm-library-check.sh" \
+    && pass "vm-library-check.sh firstparty: the repair is systemd-tmpfiles --create of ruyaos.conf, no restart of the boot unit" || fail "vm-library-check.sh firstparty: the repair is not systemd-tmpfiles --create of ruyaos.conf"
 grep -q '"vm-library-check.sh firstparty"' "$here/vm-queue.ps1" && pass "vm-queue.ps1 runs vm-library-check.sh firstparty" || fail "vm-queue.ps1 does not run vm-library-check.sh firstparty"
 # The steam mode's unit properties are the reader's (spawner::PROFILE_SCAN_PROPERTIES), in order.
 code_props="$(sed -n '/^pub const PROFILE_SCAN_PROPERTIES/,/^];/p' "$here/../services/ruya-session/src/spawner.rs" | grep -o '"[^"]*"' | tr -d '"' | tr '\n' ' ')"
@@ -8123,6 +8126,16 @@ done
 [ "$(grep -v '^Path=' "$ii/ruyaos.conf")" = "$(grep -v '^Path=' "$here/../image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf")" ] && [ ! -e "$ii/ruyaos.conf.ruya-check-saved" ] \
     && pass "platform imageinst: the conf is as before, no saved copy left" || fail "platform imageinst: the conf changed or its saved copy is left"
 expect_lacks "platform imageinst: no FAIL when all is well" "$out" "FAIL"
+# RUY-1855: on the image the conf is tmpfiles' link into read-only /usr: the Priority=-1 control must not write through it.
+# The fixture's conf is a link to a read-only file (on a host where `ln -s` copies, a read-only copy: the write fails the same).
+mv "$ii/ruyaos.conf" "$ii/ruyaos.conf.target"; chmod 0444 "$ii/ruyaos.conf.target"; ln -s ruyaos.conf.target "$ii/ruyaos.conf"
+out="$(imginst)"
+expect_contains "platform imageinst: a conf that is a link to a read-only file: the control runs (Priority=-1)" "$out" "PASS: control: with ruyaos below the default installation the /var copy is mounted"
+expect_contains "platform imageinst: a conf that is a link to a read-only file is restored" "$out" "PASS: $ii/ruyaos.conf is restored (Priority=10)"
+expect_lacks "platform imageinst: a conf that is a link to a read-only file: no FAIL" "$out" "FAIL"
+[ "$(cat "$ii/ruyaos.conf.target")" = "$(cat "$ii/ruyaos.conf")" ] && grep -qx 'Priority=10' "$ii/ruyaos.conf.target" && [ ! -e "$ii/ruyaos.conf.ruya-check-saved" ] && [ ! -L "$ii/ruyaos.conf.ruya-check-saved" ] \
+    && pass "platform imageinst: the link's read-only target is untouched and no saved copy is left" || fail "platform imageinst: the link's target changed or a saved copy is left"
+rm -f "$ii/ruyaos.conf"; mv "$ii/ruyaos.conf.target" "$ii/ruyaos.conf"; chmod 0644 "$ii/ruyaos.conf"
 [ ! -e "$ii/state/shadow" ] && pass "platform imageinst: the /var runtime is removed at the end" || fail "platform imageinst: the /var runtime is still installed"
 out="$(FAKE_BUG=shadow_loses imginst)"
 expect_contains "platform imageinst: an image runtime that wins is recorded as well" "$out" "PASS: h.2: the image's own runtime wins"
