@@ -86,6 +86,7 @@ Item {
 
         function cleanup() {
             DeviceSettings.reducedMotion = false
+            DeviceSettings.language = "en"
             DeviceSettings.performanceIntervalMs = 1000
             Performance.frameSource = null
             Performance.frameWindow = null
@@ -175,7 +176,7 @@ Item {
             verify(!find("hubGameCard"), "the panel replaces the game card")
             compare(find("systemPanel").itemKeys, ["performance:overlay", "performance:interval"])
             compare(focusedKey(), "performance:overlay")
-            compare(find("quickMenuItem_performance:overlay").Accessible.name.indexOf("Performance overlay, "), 0)
+            compare(find("quickMenuItem_performance:overlay").Accessible.name.indexOf("Show over games, "), 0)
             // Back: the Quick Hub again, on the entry that was opened; the Hub stays open.
             keyClick(Qt.Key_Escape)
             tryCompare(find("systemPanel"), "panelId", "")
@@ -185,6 +186,28 @@ Item {
             // Back in the Quick Hub resumes the game.
             keyClick(Qt.Key_Escape)
             tryVerify(() => app.activeFocus && !find("systemPanel").open, 2000, "Back leaves the Hub")
+        }
+
+        // RUY-1856: the overlay is drawn only over games, so its panel is offered at Home and over a game, not over an app.
+        function test_the_entry_is_not_offered_over_an_app() {
+            start()
+            Session.launch("org.example.Player", "p2")                   // a Library item of kind "app"
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Player"), 2000)
+            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Player" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
+            verify(!tc.shell.frontIsGame)
+            openHub()
+            const keys = find("systemPanel").controlsOf("panels")
+            verify(keys.indexOf("panel:audio") >= 0 && keys.indexOf("panel:power") > 0, "the other panels are there: " + keys)
+            compare(keys.indexOf("panel:performance"), -1, "no Performance entry over an app: " + keys)
+            goTo("home")                                                 // the app stays running behind Home: nothing is in front
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
+            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is on the app's card")
+            openHub()
+            verify(find("systemPanel").controlsOf("panels").indexOf("panel:performance") >= 0, "the entry is offered at Home")
+            keyClick(Qt.Key_Escape)
         }
 
         function test_the_entries_come_in_the_order_of_the_spec() {
@@ -229,7 +252,7 @@ Item {
             verify(!Performance.polling, "the panel asks for nothing: the game is frozen, the overlay shows the numbers")
             verify(!Performance.counting)
             compare(hintVerbs(), "accept Toggle|back Back")
-            compare(rowName("performance:overlay"), "Performance overlay, Off")
+            compare(rowName("performance:overlay"), "Show over games, Off")
             keyClick(Qt.Key_Escape)
         }
 
@@ -239,13 +262,13 @@ Item {
             verify(!DeviceSettings.performanceOverlay("p2"))
             keyClick(Qt.Key_Return)
             tryVerify(() => DeviceSettings.performanceOverlay("p2"), 2000, "Accept turns it on")
-            compare(rowName("performance:overlay"), "Performance overlay, On")
+            compare(rowName("performance:overlay"), "Show over games, On")
             verify(!DeviceSettings.performanceOverlay("p1"), "another profile is not touched")
             compare(focusedKey(), "performance:overlay")
             verify(find("systemActions").activeFocus)
             keyClick(Qt.Key_Return)
             tryVerify(() => !DeviceSettings.performanceOverlay("p2"), 2000, "and off again")
-            compare(rowName("performance:overlay"), "Performance overlay, Off")
+            compare(rowName("performance:overlay"), "Show over games, Off")
             keyClick(Qt.Key_Escape)
         }
 
@@ -298,6 +321,25 @@ Item {
             tryCompare(DeviceSettings, "performanceIntervalMs", 1000)
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/hub-performance-4-interval.png")
+            DeviceSettings.language = "tr"                           // the row says "games" in Turkish too (RUY-1856)
+            wait(500)
+            grabImage(tc.shell).save(shotsDir + "/hub-performance-5-turkish.png")
+        }
+
+        // RUY-1856: over an app the Hub has no Performance entry.
+        function test_zz_screenshots_hub_over_an_app() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            start()
+            Session.launch("org.example.Player", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Player"), 2000)
+            const app = createTemporaryObject(pictureAppComponent, host, { appId: "org.example.Player" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("quickMenuItem_resume").focused, 2000)
+            wait(500)
+            grabImage(tc.shell).save(shotsDir + "/hub-performance-6-over-an-app.png")
         }
     }
 }
