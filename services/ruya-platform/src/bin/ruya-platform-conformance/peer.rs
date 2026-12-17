@@ -23,7 +23,9 @@
 //!     open-rom-keep <n> <id>    -> as open-rom, and the fds are kept, by id (RUY-1307)
 //!     read-kept <n> <id>        -> reply <n> ok <sha1s>  |  error <n> not-kept   (each kept fd
 //!                                  read from its start: the SHA-1 of its bytes)
-//!     art <n> <id>              -> reply <n> <status>  |  error ... (OpenRomArt)
+//!     art <n> <id>              -> reply <n> <status> <fds> <sha1s>  (OpenRomArt: how many fds the
+//!                                  reply carried and the SHA-1 of each one's bytes, each checked
+//!                                  as open-rom's; RUY-1798)
 //!     close <n>                 -> closed <n>
 //!     (any time)                   signal <n> <Member> [<arguments>] unicast|broadcast
 //!
@@ -285,43 +287,72 @@ fn body<T: serde::de::DeserializeOwned + zbus::zvariant::Type>(
         .map_err(|e| format!("not-its-shape:{e}"))
 }
 
-/// OpenRom's status and members, once every fd was checked to be a regular file opened read-only
-/// that does not reopen for writing through `/proc/self/fd` (ADR-048 A4, RUY-1307).
+/// The received fd `fd` (named `name` in an error) as a file, once checked to be a regular file
+/// opened read-only that does not reopen for writing through `/proc/self/fd` (ADR-048 A4,
+/// RUY-1307).
+#[cfg(target_os = "linux")]
+fn checked_file(name: &str, fd: &zbus::zvariant::OwnedFd) -> Result<std::fs::File, String> {
+    use std::os::fd::{AsFd, AsRawFd};
+    let owned = fd
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|e| format!("bad-fd:{e}"))?;
+    // SAFETY: F_GETFL only reads the flags of an fd this function owns.
+    let flags = unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_GETFL) };
+    let read_only = flags >= 0 && flags & libc::O_ACCMODE == libc::O_RDONLY;
+    let file = std::fs::File::from(owned);
+    let regular = file.metadata().map(|m| m.is_file()).unwrap_or(false);
+    if !regular || !read_only {
+        return Err(format!("not-read-only:{name}"));
+    }
+    let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    if write_reopen_checked()
+        && std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .is_ok()
+    {
+        return Err(format!("reopens-for-writing:{name}"));
+    }
+    Ok(file)
+}
+
+/// OpenRom's status and members, each fd a [`checked_file`].
 #[cfg(target_os = "linux")]
 fn members_of(msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>), String> {
-    use std::os::fd::{AsFd, AsRawFd};
     let (status, members): (String, Vec<(String, zbus::zvariant::OwnedFd)>) = body(msg)?;
     let mut files = Vec::with_capacity(members.len());
     for (name, fd) in &members {
-        let owned = fd
-            .as_fd()
-            .try_clone_to_owned()
-            .map_err(|e| format!("bad-fd:{e}"))?;
-        // SAFETY: F_GETFL only reads the flags of an fd this function owns.
-        let flags = unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_GETFL) };
-        let read_only = flags >= 0 && flags & libc::O_ACCMODE == libc::O_RDONLY;
-        let file = std::fs::File::from(owned);
-        let regular = file.metadata().map(|m| m.is_file()).unwrap_or(false);
-        if !regular || !read_only {
-            return Err(format!("not-read-only:{name}"));
-        }
-        let path = format!("/proc/self/fd/{}", file.as_raw_fd());
-        if write_reopen_checked()
-            && std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&path)
-                .is_ok()
-        {
-            return Err(format!("reopens-for-writing:{name}"));
-        }
-        files.push((name.clone(), file));
+        files.push((name.clone(), checked_file(name, fd)?));
     }
     Ok((status, files))
 }
 
 #[cfg(not(target_os = "linux"))]
 fn members_of(_msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>), String> {
+    Err("no-fds-off-linux".to_owned())
+}
+
+/// OpenRomArt's status and its fds, each a [`checked_file`]: `<status> <fds> <sha1s>`, the SHA-1
+/// of each fd's bytes read from its start.
+#[cfg(target_os = "linux")]
+fn art_of(msg: &zbus::Message) -> Result<String, String> {
+    use std::io::Read;
+    let (status, art): (String, Vec<zbus::zvariant::OwnedFd>) = body(msg)?;
+    let mut sha1s = Vec::with_capacity(art.len());
+    for fd in &art {
+        let mut bytes = Vec::new();
+        checked_file("art", fd)?
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("unreadable:art:{e}"))?;
+        sha1s.push(ruya_platform::mock::sha1_hex(&bytes));
+    }
+    Ok(format!("{status} {} {}", art.len(), joined(&sha1s)))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn art_of(_msg: &zbus::Message) -> Result<String, String> {
     Err("no-fds-off-linux".to_owned())
 }
 
@@ -415,12 +446,7 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
             })
             .await
         }
-        ["art", _, id] => {
-            door_call(conn, ROMS, "OpenRomArt", &(*id,), |m| {
-                body::<(String,)>(m).map(|b| b.0)
-            })
-            .await
-        }
+        ["art", _, id] => door_call(conn, ROMS, "OpenRomArt", &(*id,), art_of).await,
         _ => "error unknown-command".to_owned(),
     }
 }

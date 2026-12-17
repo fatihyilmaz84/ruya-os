@@ -8,8 +8,8 @@
 //!   response back until then (`roms::replied`), whoever drains it.
 //! - `OpenRom` replies with the fds GameData1 gave, unchanged; each member holds its call's seat
 //!   (`roms::Held`), so the fds close when the reply was sent and only then is the seat released.
-//!   GameData1's reply message, with its own copies of the fds, is dropped right after it was
-//!   read.
+//!   `OpenRomArt`'s one fd holds its call's lease (`roms::FdLease`) the same way. GameData1's
+//!   reply message, with its own copies of the fds, is dropped right after it was read.
 //! - Requests run out ([`watch_requests`]): the timer sleeps until the next deadline.
 
 use std::collections::HashMap;
@@ -30,6 +30,8 @@ use crate::gamedata::{Entry, Filter, GameData, GameDataStatus, RecordValue};
 use crate::limits::{DictBounds, ROM_ARGS};
 #[cfg(test)]
 use crate::limits::{MAX_ROM_ARG_KEY, MAX_ROM_ARG_TEXT, MAX_SHA1S};
+#[cfg(target_os = "linux")]
+use crate::roms::FdLease;
 use crate::roms::{self, ArgValue, Args, Held, Lookup, Notice, Opened, Pending};
 use crate::roms_manage;
 use crate::roms_manage_dbus::send_manage_pending;
@@ -211,6 +213,32 @@ impl GameData for GameDataClient {
     async fn open_entry(&self, _id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
         Err(GameDataStatus::Failed)
     }
+
+    #[cfg(target_os = "linux")]
+    async fn open_art(&self, id: &str) -> Result<BusFd, GameDataStatus> {
+        let reply = self.call("OpenArt", &(id,)).await?;
+        // As OpenEntry: the fd read is a copy of the message's own, which is dropped right here.
+        let read: Result<(String, Vec<BusFd>), _> = reply.body().deserialize();
+        drop(reply);
+        let (status, mut art) = read.map_err(|err| {
+            eprintln!("ruya-platform: GameData1.OpenArt: not its shape: {err}");
+            GameDataStatus::Failed
+        })?;
+        answered("OpenArt", &status)?;
+        // "ok" carries exactly one fd (GameData1.xml); any other count is refused, none kept.
+        match (art.pop(), art.is_empty()) {
+            (Some(fd), true) => Ok(fd),
+            _ => {
+                eprintln!("ruya-platform: GameData1.OpenArt: ok without exactly one fd: refused");
+                Err(GameDataStatus::Failed)
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    async fn open_art(&self, _id: &str) -> Result<BusFd, GameDataStatus> {
+        Err(GameDataStatus::Failed)
+    }
 }
 
 /// A request's `args` (a{sv}) for the core: a string, a boolean and a string array are what the
@@ -299,14 +327,14 @@ pub fn request_record(p: &Pending) -> Dict {
         .collect()
 }
 
-/// A member's fd goes on the bus as the fd itself (`h`); its seat share is not sent.
-impl<F: Serialize> Serialize for Held<F> {
+/// An fd goes on the bus as the fd itself (`h`); its share of the seat or lease is not sent.
+impl<F: Serialize, H> Serialize for Held<F, H> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.fd().serialize(serializer)
     }
 }
 
-impl<F: Type> Type for Held<F> {
+impl<F: Type, H> Type for Held<F, H> {
     const SIGNATURE: &'static Signature = F::SIGNATURE;
 }
 
@@ -528,9 +556,23 @@ impl<G: BusGameData> RomsIface<G> {
         app.settle(&self.core, conn).await;
         Ok(set?.into_members())
     }
+
+    #[cfg(target_os = "linux")]
+    async fn open_art(
+        &self,
+        id: &str,
+        header: &Header<'_>,
+        conn: &Connection,
+    ) -> Result<Vec<Held<BusFd, FdLease>>, Status> {
+        let app = AppCall::of(header, conn).await.ok_or(Status::NotAnApp)?;
+        let caller = app.caller();
+        let art = roms::open_rom_art(&self.core, &*self.gd, &caller, id, Instant::now()).await;
+        app.settle(&self.core, conn).await;
+        Ok(vec![art?])
+    }
 }
 
-/// A status and a list, the shape of ListRoms and OpenRom.
+/// A status and a list, the shape of ListRoms, OpenRom and OpenRomArt.
 fn listed<T>(answer: Result<Vec<T>, Status>) -> (String, Vec<T>) {
     match answer {
         Ok(list) => (Status::Ok.as_str().to_owned(), list),
@@ -538,9 +580,9 @@ fn listed<T>(answer: Result<Vec<T>, Status>) -> (String, Vec<T>) {
     }
 }
 
-/// The Roms interface. zvariant has no fd type off Unix, so the host build serves no OpenRom; the
-/// contract test lists it as not built there, and OpenRomArt (declared only) everywhere. One macro
-/// holds the shared methods, so both builds serve the same code (as ruya-gamedata's interface).
+/// The Roms interface. zvariant has no fd type off Unix, so the host build serves no OpenRom and no
+/// OpenRomArt; the contract test lists them as not built there. One macro holds the shared
+/// methods, so both builds serve the same code (as ruya-gamedata's interface).
 macro_rules! roms_interface {
     ($($linux_only:tt)*) => {
         #[interface(name = "org.ruyaos.Platform1.Roms")]
@@ -614,6 +656,17 @@ roms_interface! {
         #[zbus(connection)] conn: &Connection,
     ) -> (String, Vec<(String, Held<BusFd>)>) {
         listed(self.open(id, &header, conn).await)
+    }
+
+    /// One fd on "ok", none otherwise (never a placeholder); the fd drops once the reply was
+    /// sent, and only then its lease.
+    async fn open_rom_art(
+        &self,
+        id: &str,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (String, Vec<Held<BusFd, FdLease>>) {
+        listed(self.open_art(id, &header, conn).await)
     }
 }
 
@@ -727,6 +780,9 @@ mod tests {
                     return Err(GameDataStatus::Failed);
                 }
                 Ok(opened)
+            }
+            async fn open_art(&self, _: &str) -> Result<BusFd, GameDataStatus> {
+                Err(GameDataStatus::NoArt)
             }
         }
         let files = Files {

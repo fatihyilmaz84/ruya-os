@@ -4,7 +4,9 @@
  * (org.ruyaos.Platform1.Roms, experimental). It asks the player for one ROM of a system (or takes
  * the one it was started with), lists its record, opens it as read-only fds, prints each member's
  * name, size and SHA-1 read from its fd and checks them against the record, then makes the folder
- * an emulator core would open with ruya_rom_materialise_set() (ruya-rom-set.c, copy it).
+ * an emulator core would open with ruya_rom_materialise_set() (ruya-rom-set.c, copy it). When the
+ * record has box art (its `art` token is not ""), it opens the cover with OpenRomArt and prints its
+ * size and SHA-1.
  * Without a service, without a bus, or when the player gives nothing, it says so and exits 0.
  *
  * It talks to the system bus, as an app does on a console (through its one permission,
@@ -51,6 +53,7 @@ struct entry {
     char *id;
     char *title;
     char *system;
+    char *art; /* the box art's version token, "" for none: a cache of the cover is keyed by it */
     size_t n;
     struct member members[RUYA_ROM_MAX_MEMBERS];
 };
@@ -67,6 +70,7 @@ static void entry_free(struct entry *e)
     free(e->id);
     free(e->title);
     free(e->system);
+    free(e->art);
     for (i = 0; i < e->n; i++)
         free(e->members[i].name);
     memset(e, 0, sizeof *e);
@@ -233,6 +237,8 @@ static int read_record(sd_bus_message *m, struct entry *e)
             r = read_string_value(m, &e->title);
         else if (strcmp(key, "system") == 0)
             r = read_string_value(m, &e->system);
+        else if (strcmp(key, "art") == 0)
+            r = read_string_value(m, &e->art);
         else if (strcmp(key, "members") == 0)
             r = read_members(m, e);
         else
@@ -351,6 +357,63 @@ out:
     return n;
 }
 
+/* OpenRomArt(id): the cover's fd, duplicated (close-on-exec) before the reply goes, as OpenRom's;
+ * -1 after saying why. "ok" carries exactly one fd, any other status none ("no-art": the cover
+ * went since the record was read). The fd is a WebP image. */
+static int open_art(sd_bus *bus, const char *id)
+{
+    sd_bus_message *reply = NULL;
+    sd_bus_error error = SD_BUS_ERROR_NULL;
+    const char *status = NULL;
+    int fd = -1, out = -1, r;
+
+    r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, ROMS, "OpenRomArt", &error, &reply, "s",
+                           id);
+    if (r >= 0)
+        r = sd_bus_message_read(reply, "s", &status);
+    if (r < 0) {
+        call_failed("OpenRomArt", &error, r);
+        goto out;
+    }
+    printf("OpenRomArt %s: %s\n", id, status);
+    if (strcmp(status, "ok") != 0)
+        goto out;
+    r = sd_bus_message_read(reply, "ah", 1, &fd);
+    if (r >= 0)
+        out = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    if (r < 0 || out < 0)
+        printf("OpenRomArt %s: a reply I cannot read (%s)\n", id, strerror(r < 0 ? -r : errno));
+out:
+    sd_bus_error_free(&error);
+    sd_bus_message_unref(reply); /* closes the message's fd; ours stays */
+    return out;
+}
+
+/* The entry's box art, when its record has a token: its size and SHA-1, read from the fd. A cover
+ * is optional (none fetched yet, artwork off, offline), so no cover is never an error here. A new
+ * cover comes with a new token, which an app sees when it reads ListRoms again (Roms sends no
+ * signal for it). */
+static void read_art(sd_bus *bus, const struct entry *e)
+{
+    char hex[41];
+    uint64_t size = 0;
+    int fd, err;
+
+    if (!e->art || e->art[0] == '\0') {
+        printf("box art: none\n");
+        return;
+    }
+    fd = open_art(bus, e->id);
+    if (fd < 0)
+        return;
+    err = sha1_fd(fd, hex, &size);
+    if (err != 0)
+        printf("box art: cannot read (%s)\n", strerror(err));
+    else
+        printf("box art: %llu bytes, sha1 %s (token %s)\n", (unsigned long long)size, hex, e->art);
+    close(fd);
+}
+
 /* Reads the entry: each member from its fd, against the record; then the folder a core opens, and
  * each member read through it by its name. 0, or 1 when something did not match or failed. */
 static int read_entry(sd_bus *bus, const struct entry *e)
@@ -421,6 +484,8 @@ static int read_entry(sd_bus *bus, const struct entry *e)
                 close(fd);
         }
     }
+
+    read_art(bus, e);
 
     /* The game would keep the fds while it plays; this sample is done with them. */
     for (i = 0; i < n; i++) {

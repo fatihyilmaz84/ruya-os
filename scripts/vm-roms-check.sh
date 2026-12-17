@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan access manage ident art clean seed seedids
+# modes: check service policy fd inplace xdev import scan access manage ident art clean seed seedids seedart
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
 # needs: stick check import scan
@@ -125,11 +125,14 @@
 #            file; `clean` removes them and puts the real index back. A seed that fails cleans up itself.
 #            `seed big` also plants a third nes entry of 128 members, the descriptor m000.cue and the 127 files
 #            m001.bin to m127.bin, the primary m001.bin (the largest set, ADR-048 A10 point 3, in the order
-#            A11 point 7 says; for vm-platform-check.sh roms, RUY-1307)
+#            A11 point 7 says; for vm-platform-check.sh roms, RUY-1307), and box art for the single file, a
+#            file of the art store's form ($art_dir/<id>-c0ffee02.webp, 0640, written as ruya-gamedata) whose
+#            bytes `seedart` names (Roms.OpenRomArt, RUY-1798)
 #            `seed chip8 <file>` plants that one file as the only entry, of the system chip8 (ROM <file>'s own bytes
 #            and size in the index; vm-platform-check.sh chip8, RUY-1534), and `clean` removes it
 #   seedids  prints the two entries' ids, the set's first (no change on the system); `seedids big` adds the
 #            third's; `seedids chip8` prints the chip8 entry's alone
+#   seedart  prints the sha1 of the bytes `seed big` plants as the single file's box art (no change on the system)
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-roms-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-roms-check.sh
@@ -176,6 +179,8 @@ sc_dup="$(id_of 30)"
 # art: an entry with box art (its token), one without, and an id no entry has.
 art_one="$(id_of 31)"; art_none="$(id_of 32)"; art_ghost="$(id_of 33)"
 art_token=c0ffee01
+# seed big: the single file's box art (RUY-1798), its token and its bytes.
+seed_art_token=c0ffee02; seed_art_bytes=ruya-seed-art
 id_unknown="$(id_of 26)"; id_known="$(id_of 27)"
 # ident: the kept identification table of $sys (ident.rs); how many seconds to wait for the helper's fetch (it gives
 # up after 120 s) and for a restarted service's offline match; the pause that lets an off switch be seen.
@@ -303,7 +308,7 @@ unplant() {
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done
     # art: the planted file and its temp name (ruya_ids::art_temp_name), when DeleteArtwork did not remove them.
-    rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/.$art_one-"*
+    rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/.$art_one-"* "${art_dir:?}/$seed_one-"*
     rm -rf "${coll:?}/$seed_sys/$seed_c8"
     rmdir "$coll/$sys" "$coll/$needs" "$coll/$seed_sys" 2>/dev/null
     if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
@@ -551,6 +556,10 @@ seed() {
         entry "$coll" "$seed_big" || { bad "cannot make the entry of 128"; return; }
         for m in $(big_members | tr ',' ' '); do file "$coll" "$seed_big" "$m"; done
         specs+=("$seed_big:$(big_members)"); want=3; word=three
+        # The single file's box art, written as the art store writes (check_art); the restart below reads its token.
+        m="$art_dir/$seed_one-$seed_art_token.webp"
+        as "$gd_user" sh -c "umask 077; printf '%s' '$seed_art_bytes' > '$m' && chmod 0640 '$m'" >/dev/null \
+            || { bad "ruya-gamedata cannot write $m"; return; }
     fi
     write_index "$coll" "${specs[@]}" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
@@ -1269,10 +1278,11 @@ check_access() {
 
 case "$mode" in
 clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
+seedart) printf '%s' "$seed_art_bytes" | sha1sum | cut -d' ' -f1; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
 check|service|policy|fd|inplace|xdev|import|scan|access|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|access|manage|ident|art|clean|seed|seedids]"; exit 2 ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|access|manage|ident|art|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy

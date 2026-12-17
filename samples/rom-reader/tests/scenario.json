@@ -12,7 +12,8 @@
         { "name": "Mock Disc.cue", "text": "FILE \"Mock Disc (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\nFILE \"Mock Disc (Track 2).bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n" },
         { "name": "Mock Disc (Track 1).bin", "text": "data track" },
         { "name": "Mock Disc (Track 2).bin", "text": "audio track" }
-      ] },
+      ],
+      "art": { "text": "Mock Disc cover" } },
     { "id": "fedcba9876543210fedcba9876543210", "system": "nes", "members": [
         { "name": "Mock Cart.nes", "text": "cart" }
       ] }

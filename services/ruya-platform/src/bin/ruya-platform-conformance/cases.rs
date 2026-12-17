@@ -14,8 +14,8 @@ use ruya_platform::dbus::{BUS_NAME, OBJECT_PATH};
 use ruya_platform::lifecycle::{KEY, MAX_NAMES};
 use ruya_platform::limits::{CALLER_RATE, MAX_ROM_SCOPE};
 use ruya_platform::mock::{
-    sha1_hex, Scenario, ScenarioApp, ScenarioEntry, ScenarioMember, IMAGE_MANAGER_APPS,
-    MOCK_BUS_NAME, MOCK_PATH,
+    sha1_hex, Scenario, ScenarioApp, ScenarioArt, ScenarioEntry, ScenarioMember,
+    IMAGE_MANAGER_APPS, MOCK_BUS_NAME, MOCK_PATH,
 };
 use ruya_platform::roms_manage::ManagerApps;
 use ruya_platform::Status;
@@ -80,7 +80,7 @@ const ANSWER_MANAGE: &str = "org.ruyaos.Platform1.Manage.AnswerManage";
 const PROFILE: &str = "p1";
 const OTHER_PROFILE: &str = "p2";
 /// How many apps the scenario has (more than all cases take together).
-const APPS: usize = 160;
+const APPS: usize = 192;
 /// How many instances of the image's manager app the scenario has (`Ctx::manager`; no case takes
 /// more than two).
 const MANAGERS: usize = 64;
@@ -136,6 +136,14 @@ const GONE: &str = "60e060e060e060e060e060e060e060e0";
 const MISSING: &str = "ffffffffffffffffffffffffffffffff";
 /// A single `nes` file the manager's Delete takes out of the collection (RUY-1390).
 const DOOMED: &str = "d00d00d00d00d00d00d00d00d00d00d0";
+/// A single `nes` file without art that the art case gives a cover (`Platform1Mock.DeliverCover`)
+/// and then takes out of the collection (RUY-1798).
+const FADED: &str = "fadefadefadefadefadefadefadefade";
+/// An entry that needs a system (its system ""), with art: GameData1's OpenArt finds it, no app
+/// may learn that it exists (RUY-1798).
+const ADRIFT: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
+/// The bytes of [`ONE`]'s cover.
+const ONE_COVER: &str = "Mock Cart cover";
 
 fn member(name: &str, text: &str) -> ScenarioMember {
     ScenarioMember {
@@ -160,11 +168,12 @@ fn rom_entry(
         primary,
         discs,
         members,
+        art: None,
     }
 }
 
-/// The collection: [`SET3`], [`ONE`], [`BIG`], [`GONE`] and [`DOOMED`], every member's bytes
-/// inline.
+/// The collection: [`SET3`], [`ONE`] (with a cover), [`BIG`], [`GONE`], [`DOOMED`], [`FADED`] and
+/// [`ADRIFT`] (needs a system, with a cover), every member's and cover's bytes inline.
 fn entries() -> Vec<ScenarioEntry> {
     let set = vec![
         member(
@@ -181,12 +190,28 @@ fn entries() -> Vec<ScenarioEntry> {
                 .map(|n| member(&format!("Track {n:03}.bin"), &format!("track {n}"))),
         )
         .collect();
+    let cover = |text: &str| {
+        Some(ScenarioArt {
+            file: None,
+            text: Some(text.to_owned()),
+        })
+    };
+    let one = ScenarioEntry {
+        art: cover(ONE_COVER),
+        ..rom_entry(ONE, "nes", 0, 1, vec![member("Mock Cart.nes", "cart")])
+    };
+    let adrift = ScenarioEntry {
+        art: cover("Adrift cover"),
+        ..rom_entry(ADRIFT, "", 0, 1, vec![member("Adrift.bin", "adrift")])
+    };
     vec![
         rom_entry(SET3, SET3_SYSTEM, 1, 2, set),
-        rom_entry(ONE, "nes", 0, 1, vec![member("Mock Cart.nes", "cart")]),
+        one,
         rom_entry(BIG, "psx", 1, 1, big),
         rom_entry(GONE, "nes", 0, 1, vec![member("Gone.nes", "gone")]),
         rom_entry(DOOMED, "nes", 0, 1, vec![member("Doomed.nes", "doomed")]),
+        rom_entry(FADED, "nes", 0, 1, vec![member("Faded.nes", "faded")]),
+        adrift,
     ]
 }
 
@@ -782,6 +807,40 @@ impl Ctx {
     /// The mock's RemoveEntry: the entry `id` leaves the collection.
     fn remove_entry(&self, id: &str) -> Result<(), String> {
         self.mock_ok("RemoveEntry", &(id,))
+    }
+
+    /// The mock's DeliverCover: the entry `id` gets a new cover under a new token.
+    fn deliver_cover(&self, id: &str) -> Result<(), String> {
+        self.mock_ok("DeliverCover", &(id,))
+    }
+
+    /// OpenRomArt of `id` on the app's connection 0 answers `want`: with "ok" exactly one fd, a
+    /// regular file opened read-only whose bytes have the SHA-1 `sha1`; with any other status
+    /// none (never a placeholder, ADR-048).
+    fn art(&self, app: &mut App, id: &str, want: Status, sha1: &str) -> Result<(), String> {
+        let got = self.roms(app, &format!("art 0 {id}"), OPEN_ART, want)?;
+        let expected = if want == Status::Ok {
+            format!("1 {sha1}")
+        } else {
+            "0 -".to_owned()
+        };
+        if got == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "OpenRomArt {id} gave the fds {got:?}, expected {expected:?}"
+            ))
+        }
+    }
+
+    /// The `art` token of the entry `id` in the app's ListRoms `scope` ("-" for "").
+    fn art_token(&self, app: &mut App, scope: &str, id: &str) -> Result<String, String> {
+        let words = self.roms(app, &format!("art-token 0 {scope}"), LIST_ROMS, Status::Ok)?;
+        art_tokens_valid("ListRoms", &words, &[id])?;
+        words
+            .split('|')
+            .find_map(|w| w.strip_prefix(&format!("{id}:")).map(str::to_owned))
+            .ok_or_else(|| format!("ListRoms {scope}: {words}, expected {id} listed"))
     }
 
     /// A call of the mock's control interface that must answer "ok".
@@ -1659,18 +1718,110 @@ pub const CASES: &[Case] = &[
             ))
         },
     },
+    // ---- the box art door (RUY-1798, ADR-048 A14) ----
     Case {
-        name: "open-rom-art-is-not-built-yet",
-        covers: &[OPEN_ART],
+        name: "open-rom-art-outside-a-grant-answers-alike-existing-or-not",
+        covers: &[REQUEST, RESPONSE, OPEN_ART],
         run: |ctx| {
+            // Abuse case: an id the instance holds no grant for is "not-allowed" with no fd,
+            // whether it exists (with art or without) or not, after the same GameData1 calls (none
+            // without any grant; with a grant of another system, the one lookup of the id).
+            let mut none = ctx.app()?;
+            let mut nes = ctx.app()?;
+            none.peer.open()?;
+            nes.peer.open()?;
+            ctx.granted(&mut nes, "system", r#"{"system":"nes"}"#, "once", &[])?;
+            for (app, existing) in [(&mut none, ONE), (&mut nes, SET3)] {
+                let mut calls = Vec::new();
+                for id in [existing, MISSING] {
+                    calls.push(ctx.calls_of(|| ctx.art(app, id, Status::NotAllowed, ""))?);
+                }
+                if calls[0] != calls[1] {
+                    return Err(format!(
+                        "{}: GameData1 calls per answer {calls:?}: an existing and a missing id \
+                         must cost the same",
+                        app.name
+                    ));
+                }
+            }
+            // An entry that needs a system is in no app's view, even under roms.all: its art is
+            // never asked for, so it answers as a missing id (GameData1's OpenArt would find it).
+            let mut all = ctx.app()?;
+            all.peer.open()?;
+            ctx.granted(&mut all, "all", "{}", "once", &[])?;
+            let mut calls = Vec::new();
+            for id in [ADRIFT, MISSING] {
+                calls.push(ctx.calls_of(|| ctx.art(&mut all, id, Status::NotAllowed, ""))?);
+            }
+            if calls[0] != calls[1] {
+                return Err(format!(
+                    "roms.all: GameData1 calls per answer {calls:?}: an entry that needs a \
+                     system and a missing id must cost the same"
+                ));
+            }
+            // The granted entry with a cover: one fd, read-only, with the cover's bytes.
+            ctx.art(&mut all, ONE, Status::Ok, &sha1_hex(ONE_COVER.as_bytes()))
+        },
+    },
+    Case {
+        name: "open-rom-art-of-a-held-entry-follows-its-cover",
+        covers: &[REQUEST, RESPONSE, LIST_ROMS, OPEN_ART, ENTRIES_CHANGED],
+        run: |ctx| {
+            // RUY-1798 with lead-95: a held entry without a cover is "no-art" and lists `art`
+            // ""; the token is stable between reads and changes only after the cover came
+            // (GameData1's EntriesChanged `changed`, which a registered manager hears; Roms has no
+            // signal: the app reads ListRoms again). Deleted since, the held id is "not-found".
             let mut app = ctx.app()?;
             app.peer.open()?;
-            let got = app.peer.command(&format!("art 0 {SET3}"))?;
-            if got == "error org.freedesktop.DBus.Error.UnknownMethod" {
-                Ok(())
-            } else {
-                Err(format!("OpenRomArt answered {got:?}; it is declared only"))
+            ctx.granted(&mut app, "pick", r#"{"system":"nes"}"#, "once", &[FADED])?;
+            ctx.art(&mut app, FADED, Status::NoArt, "")?;
+            let before = ctx.art_token(&mut app, "held", FADED)?;
+            if before != "-" {
+                return Err(format!("{FADED} lists the art {before:?} before a cover"));
             }
+            // ONE's token is the same on every read.
+            let mut all = ctx.app()?;
+            all.peer.open()?;
+            ctx.granted(&mut all, "all", "{}", "once", &[])?;
+            let first = ctx.art_token(&mut all, "all", ONE)?;
+            let second = ctx.art_token(&mut all, "all", ONE)?;
+            if first == "-" || first != second {
+                return Err(format!("{ONE}'s token read {first:?}, then {second:?}"));
+            }
+            let mut m = ctx.registered_manager()?;
+            ctx.deliver_cover(FADED)?;
+            ctx.signal(&mut m, 0, &format!("EntriesChanged - - {FADED}"))?;
+            let after = ctx.art_token(&mut app, "held", FADED)?;
+            if after == "-" {
+                return Err(format!("{FADED} lists no art after its cover came"));
+            }
+            let cover = sha1_hex(ruya_platform::mock::PLACEHOLDER_COVER);
+            ctx.art(&mut app, FADED, Status::Ok, &cover)?;
+            if ctx.art_token(&mut all, "all", ONE)? != first {
+                return Err(format!("{ONE}'s token changed without a cover"));
+            }
+            // Deleted since: not-found for the instance that holds it, not-allowed for another.
+            ctx.remove_entry(FADED)?;
+            ctx.art(&mut app, FADED, Status::NotFound, "")?;
+            let mut other = ctx.app()?;
+            other.peer.open()?;
+            ctx.art(&mut other, FADED, Status::NotAllowed, "")
+        },
+    },
+    Case {
+        name: "an-open-rom-art-flood-is-rate-limited",
+        covers: &[OPEN_ART],
+        run: |ctx| {
+            // OpenRomArt counts in the caller's bucket like every call; the 512 fds in flight it
+            // shares with OpenRom are the core's tests (`roms.rs`).
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            for i in 1..=CALLER_RATE.capacity {
+                ctx.art(&mut app, MISSING, Status::NotAllowed, "")
+                    .map_err(|e| format!("call {i}: {e}"))?;
+            }
+            ctx.art(&mut app, MISSING, Status::RateLimited, "")
+                .map_err(|e| format!("call {}: {e}", CALLER_RATE.capacity + 1))
         },
     },
     Case {
@@ -2610,7 +2761,7 @@ mod tests {
     fn the_rom_cases_use_the_scenarios_collection() {
         let s = scenario();
         let ids: Vec<&str> = s.entries.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, [SET3, ONE, BIG, GONE, DOOMED]);
+        assert_eq!(ids, [SET3, ONE, BIG, GONE, DOOMED, FADED, ADRIFT]);
         let count = |id: &str| rom(id).expect("there").members.len();
         assert_eq!(
             [
@@ -2618,10 +2769,21 @@ mod tests {
                 count(ONE),
                 count(BIG),
                 count(GONE),
-                count(DOOMED)
+                count(DOOMED),
+                count(FADED),
+                count(ADRIFT)
             ],
-            [3, 1, ruya_ids::MAX_ENTRY_MEMBERS, 1, 1]
+            [3, 1, ruya_ids::MAX_ENTRY_MEMBERS, 1, 1, 1, 1]
         );
+        // The art cases' entries (RUY-1798): ONE and ADRIFT have a cover, FADED none until the
+        // case delivers it; ADRIFT needs a system.
+        let art = |id: &str| rom(id).expect("there").art.is_some();
+        assert_eq!(
+            [art(SET3), art(ONE), art(FADED), art(ADRIFT)],
+            [false, true, false, true]
+        );
+        assert_eq!(rom(ADRIFT).expect("there").system, "");
+        assert_eq!(rom(FADED).expect("there").system, "nes");
         assert_eq!(
             primary_sha1(SET3).expect("there"),
             sha1_hex(b"disc one"),

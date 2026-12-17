@@ -1,5 +1,6 @@
-//! The ROM door's view of `org.ruyaos.GameData1` (ADR-048 A10 point 9, internal): the two methods
-//! ruya-platform may call (`ListEntries`, `OpenEntry`; its `method_callers` allow-list), as a
+//! The ROM door's view of `org.ruyaos.GameData1` (ADR-048 A10 point 9, internal): the three methods
+//! ruya-platform may call for it (`ListEntries`, `OpenEntry`, `OpenArt`; its `method_callers`
+//! allow-list), as a
 //! trait the door's flows (`roms.rs`) take, so the pure tests use a fake and the adapter (RUY-1357)
 //! the bus. The records and the fds are opaque to the door: it reads an entry's id, system and
 //! primary SHA-1 to check a grant and forwards the record and the fds unchanged. The manager
@@ -103,6 +104,12 @@ pub trait GameData: Sync {
         &self,
         id: &str,
     ) -> impl Future<Output = Result<Vec<(String, Self::Fd)>, GameDataStatus>> + Send;
+
+    /// The read-only fd of the entry `id`'s box art (`OpenArt`, RUY-1796): `NoArt` when it has
+    /// none, `NotFound` when the index holds no such entry. GameData1 looks the id up in its whole
+    /// index, entries that need a system included: the door asks only after its own lookup in the
+    /// app's view (`roms::open_rom_art`).
+    fn open_art(&self, id: &str) -> impl Future<Output = Result<Self::Fd, GameDataStatus>> + Send;
 }
 
 /// A record GameData1 serves (`a{sv}`), its values as the client reads them.
@@ -286,14 +293,20 @@ pub(crate) mod fake {
     #[derive(Default)]
     pub struct FakeGameData {
         pub entries: Mutex<Vec<FakeEntry>>,
+        /// Entries of the index that need a system: GameData1's ListEntries never lists them, its
+        /// OpenArt finds them (RUY-1798).
+        pub unlisted: Mutex<Vec<FakeEntry>>,
         pub lists: AtomicUsize,
         pub opens: AtomicUsize,
+        pub art_opens: AtomicUsize,
+        /// `open_art` answers this status instead, when set (a cover removed meanwhile).
+        pub art_fail: Mutex<Option<GameDataStatus>>,
         /// The filters `list_entries` was given.
         pub filters: Mutex<Vec<Filter>>,
         pub live: Arc<AtomicUsize>,
         /// Every call answers this status instead, when set.
         pub fail: Mutex<Option<GameDataStatus>>,
-        /// Runs once inside the next `open_entry`, while the door waits for it (a withdrawal, an
+        /// Runs once inside the next `open_entry` or `open_art`, while the door waits for it (a withdrawal, an
         /// instance's end): it can take the core's lock only because the door does not hold it.
         pub on_open: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
@@ -328,8 +341,32 @@ pub(crate) mod fake {
                 .retain(|e| e.id != entry(n));
         }
 
+        /// Gives the entry `entry(n)` box art with `token` ("" takes it away).
+        pub fn set_art(&self, n: u8, token: &str) {
+            let id = entry(n);
+            for list in [&self.entries, &self.unlisted] {
+                let mut list = list.lock().expect("fake");
+                if let Some(e) = list.iter_mut().find(|e| e.id == id) {
+                    e.extra
+                        .insert("art".into(), FakeValue::Text(token.to_owned()));
+                }
+            }
+        }
+
+        /// Moves the entry `entry(n)` out of ListEntries' view: it needs a system now.
+        pub fn needs_system(&self, n: u8) {
+            let id = entry(n);
+            let mut entries = self.entries.lock().expect("fake");
+            if let Some(at) = entries.iter().position(|e| e.id == id) {
+                let e = entries.remove(at);
+                self.unlisted.lock().expect("fake").push(e);
+            }
+        }
+
         pub fn calls(&self) -> usize {
-            self.lists.load(Ordering::SeqCst) + self.opens.load(Ordering::SeqCst)
+            self.lists.load(Ordering::SeqCst)
+                + self.opens.load(Ordering::SeqCst)
+                + self.art_opens.load(Ordering::SeqCst)
         }
 
         pub fn live_fds(&self) -> usize {
@@ -405,6 +442,39 @@ pub(crate) mod fake {
                     )
                 })
                 .collect())
+        }
+
+        async fn open_art(&self, id: &str) -> Result<FakeFd, GameDataStatus> {
+            self.art_opens.fetch_add(1, Ordering::SeqCst);
+            let meanwhile = self.on_open.lock().expect("fake").take();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile();
+            }
+            if let Some(status) = *self.art_fail.lock().expect("fake") {
+                return Err(status);
+            }
+            // The whole index, entries that need a system included (GameData1's `index.get`).
+            let token = [&self.entries, &self.unlisted]
+                .into_iter()
+                .find_map(|list| {
+                    let list = list.lock().expect("fake");
+                    list.iter().find(|e| e.id == id).map(|e| {
+                        e.record()
+                            .get("art")
+                            .and_then(|v| v.text().map(str::to_owned))
+                    })
+                });
+            match token {
+                None => Err(GameDataStatus::NotFound),
+                Some(Some(token)) if !token.is_empty() => {
+                    self.live.fetch_add(1, Ordering::SeqCst);
+                    Ok(FakeFd {
+                        member: format!("{id}-{token}.webp"),
+                        live: self.live.clone(),
+                    })
+                }
+                Some(_) => Err(GameDataStatus::NoArt),
+            }
         }
     }
 
