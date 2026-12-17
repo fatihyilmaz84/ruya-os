@@ -1056,17 +1056,10 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             }
             let frozen_since = inst.frozen_at.take();
             inst.reclaim = Reclaim::Waiting;
-            match self.spawner.thaw(&inst.unit) {
-                Ok(()) => paused_since = earlier(held_since, frozen_since),
-                Err(err) => {
-                    // Still frozen: it is not told that it runs again.
-                    paused_since = None;
-                    eprintln!(
-                        "ruya-session: thawing {} before its stop failed: {err}",
-                        inst.unit
-                    );
-                }
-            }
+            // On a failed thaw it is still frozen: it is not told that it runs again.
+            paused_since = thaw_before_stop(&self.spawner, &inst.unit)
+                .then(|| earlier(held_since, frozen_since))
+                .flatten();
             inst.frozen = false;
             self.frozen_changes.push(FrozenChange::thawed(&inst.unit));
         }
@@ -1657,6 +1650,14 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 scope_gone: false,
             };
             if orphan {
+                if inst.frozen {
+                    // As `stop_at`: a frozen task never handles the SIGTERM (ADR-052), so it is
+                    // thawed first. A failed thaw still stops it; the kill after the grace time
+                    // ends even a frozen process. It is hidden, so no thaw is announced.
+                    thaw_before_stop(&self.spawner, &inst.unit);
+                    inst.frozen = false;
+                    inst.frozen_at = None;
+                }
                 match self.spawner.stop(&inst.unit) {
                     Ok(()) => {
                         inst.state = State::Stopping;
@@ -2152,6 +2153,18 @@ fn exit_reason(inst: &Instance, code: i32, signaled: bool) -> (i32, ExitReason) 
         ExitReason::Crashed
     };
     (code, reason)
+}
+
+/// The thaw before the stop of a frozen unit (ADR-052: a frozen run that must end is thawed
+/// first). A failure is logged and still lets the stop follow; true when it thawed.
+fn thaw_before_stop(spawner: &impl Spawner, unit: &str) -> bool {
+    match spawner.thaw(unit) {
+        Ok(()) => true,
+        Err(err) => {
+            eprintln!("ruya-session: thawing {unit} before its stop failed: {err}");
+            false
+        }
+    }
 }
 
 /// The earlier of two optional times.
@@ -3590,6 +3603,40 @@ mod tests {
         s.tick(t0 + STOP_GRACE);
         assert!(s.spawner.calls().contains(&format!("kill {orphan}")));
         assert!(s.on_event(exited(&orphan, 0, false)).is_empty());
+    }
+
+    /// A service restarted while `ruya-p9`'s Racer sits frozen and p9 is no profile any more.
+    fn adopted_frozen_orphan(
+        spawner: FakeSpawner,
+    ) -> (Session<FakeSpawner, ProfileSnapshot>, String) {
+        let spawner = spawner
+            .with_app(APP)
+            .with_frozen_running("ruya-p9", APP, 1_000);
+        let dir = ProfileSnapshot::new(["p1".to_owned()]);
+        let mut s = Session::new(spawner, dir, vec![]);
+        assert!(s.adopt(5_000, Instant::now(), true).is_empty());
+        (s, unit_name("ruya-p9", APP))
+    }
+
+    #[test]
+    fn a_frozen_unit_of_a_profile_that_is_gone_is_thawed_before_its_stop() {
+        let (mut s, orphan) = adopted_frozen_orphan(FakeSpawner::new());
+        assert_eq!(
+            s.spawner.calls()[1..],
+            [format!("thaw {orphan}"), format!("stop {orphan}")]
+        );
+        // Thawed and hidden: nothing of it is announced.
+        assert!(s.take_frozen_changes().is_empty());
+        assert!(s.list().is_empty());
+    }
+
+    #[test]
+    fn a_failed_thaw_of_a_unit_of_a_profile_that_is_gone_still_ends_in_the_stop() {
+        let (s, orphan) = adopted_frozen_orphan(FakeSpawner::new().failing_thaw());
+        assert_eq!(
+            s.spawner.calls()[1..],
+            [format!("thaw {orphan}"), format!("stop {orphan}")]
+        );
     }
 
     #[test]
