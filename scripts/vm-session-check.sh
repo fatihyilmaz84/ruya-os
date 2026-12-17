@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check clean display display-clean duplicate-id frozen-kill kill restart security shutdown shutdown-verify sleep steam-pause
+# modes: check clean display display-clean duplicate-id frozen-adopt frozen-kill kill restart security shutdown shutdown-verify sleep steam-pause
 # signs-out: shutdown
 # Checks ruya-session (org.ruyaos.Session1, T-162) inside a running VM, as root. It builds a tiny
 # local Flatpak repository (one runtime made of the guest's own bash and sleep, two command-line
@@ -7,11 +7,21 @@
 # creates a profile through Profiles1 if there is none, and drives Launch / Stop over the system
 # bus as ruya-shell. Copy and run (boot with plain smoke-test.ps1 -Keep):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-session-check.sh scripts/vm-session-probe.qml scripts/vm_pw_probe.py root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|frozen-kill|shutdown|shutdown-verify|sleep|security|display|display-clean|duplicate-id|clean|steam-pause]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|frozen-kill|frozen-adopt|shutdown|shutdown-verify|sleep|security|display|display-clean|duplicate-id|clean|steam-pause]
 # `frozen-kill` (ADR-052, RUY-1551) launches the sleeper as a profile that is not signed in (it locks the console when
 # that profile is, and signs it in again at the end), waits until ruya-session froze it, SIGKILLs its scopes and
 # checks that the run ends: AppExited "killed" within 10 s, no FrozenChanged(false) before it, ListRunning without it,
 # the unit gone, no scope of the app left, and the journal's "thawed <unit> (scope gone)". Needs a profile, like `kill`.
+# `frozen-adopt` (ADR-052, RUY-1838) does the same to a run that ruya-session ADOPTED: the frozen sleeper's run is
+# there when `systemctl restart ruya-session` runs, and it must still be listed (frozen true, its unit still frozen).
+# Two runs follow, each restarted over: a Stop (Session::stop_at thaws before it stops, thaw_before_stop: AppStopping,
+# FrozenChanged(false), AppExited "quit", the unit gone within 10 s, not at systemd's stop timeout) and the scope kill
+# of `frozen-kill` (the new service's scope watch sees the scope go and thaws the unit, then Gate::stop ends it:
+# AppExited "killed" within 10 s, no FrozenChanged(false), ListRunning without it, the unit gone, no scope left,
+# "thawed <unit> (scope gone)" in the journal of the new ruya-session). Needs a profile, like `frozen-kill`.
+# Not covered here: the unit of a profile that is gone (RUY-1833's orphan thaw; the store is private to ruya-profiles
+# and DeleteProfile ends the unit itself, so the check cannot make that state) and a Steam game's child scope (the VM
+# has no Steam).
 # `sleep` (ADR-051, RUY-1548) checks ruya-session's sleep delay lock, then suspends twice through logind
 # (busctl Suspend) with the shell up and the saver running: stage_sleep moves the VM's no-suspend file
 # (vm-no-suspend.cred) aside and makes systemd-suspend.service run a stub in place of systemd-sleep; the
@@ -112,6 +122,10 @@ bad() { echo "FAIL: $*"; fail=1; }
 # --- restore trap begin (test-vm-checks.sh sources these lines)
 stopped_compositor=no
 enabled_linger=no
+# ADR-052 (`frozen-kill`, `frozen-adopt`): frozen_sign_out locks the console of the signed-in profile $pid so that its
+# apps are frozen as they start; frozen_sign_in signs it in again. The flag is yes in between: an aborted run
+# (Ctrl-C, ssh drop, a failed step) must not leave the VM locked.
+locked_console=no
 # ADR-051 (`sleep`): the VM may not suspend (vm-no-suspend.cred puts AllowSuspend=no in vm_sleep_conf, RUY-459),
 # so the check moves that file aside and gives systemd-suspend.service a stub (sleep_stub, through
 # sleep_dropin) in place of systemd-sleep; unstage_sleep puts all of it back. The paths are variables so
@@ -141,6 +155,10 @@ restore_vm() {
     if [ "$enabled_linger" = yes ]; then
         echo "restore: taking back the linger of ruya-shell this run enabled"
         loginctl disable-linger ruya-shell && enabled_linger=no
+    fi
+    if [ "$locked_console" = yes ]; then
+        echo "restore: signing $pid in again (the run ended with the console locked)"
+        case "$(sign_in "$pid")" in 'suu "ok"'*) locked_console=no ;; esac
     fi
 }
 trap restore_vm EXIT
@@ -672,6 +690,115 @@ gone() {
         [ "$n" -ge 15 ] && return 1
         sleep 1; n=$((n + 1))
     done
+}
+
+# --- judge_killed_end begin (test-vm-checks.sh sources these lines)
+# judge_killed_end <signal log> <instance> (ADR-052, RUY-1551): a frozen run killed from outside ends with AppExited
+# "killed" and nothing of the freezer: PASS for the reason, FAIL for another one or for none, and FAIL when a
+# FrozenChanged(false) of the instance came (a thaw that no Thaw asked for is never announced). Prints the AppExited line.
+judge_killed_end() {
+    local line
+    line="$(grep -F '"member":"AppExited"' "$1" | grep -F "\"$2\"" | head -1)"
+    [ -n "$line" ] || { bad "no AppExited for $2 in the signals"; return 1; }
+    echo "$line"
+    case "$line" in
+        *'"killed"'*) ok "reason killed" ;;
+        *) bad "the AppExited of the killed frozen app is not killed: $line" ;;
+    esac
+    if grep -F '"member":"FrozenChanged"' "$1" | grep -q -F "\"$2\",false"; then
+        bad "a FrozenChanged(false) was sent for it: an app that ends while frozen ends with AppExited alone"
+    else
+        ok "no FrozenChanged(false) for it: AppExited alone"
+    fi
+}
+# --- judge_killed_end end
+# --- judge_adopted_frozen begin (test-vm-checks.sh sources these lines)
+# judge_adopted_frozen <instance> <FreezerState of its unit>, a ListRunning answer (busctl --json=short) on stdin
+# (ADR-052, RUY-1838): after the restart of ruya-session the run it adopted is listed, listed as frozen (the
+# adoption keeps what the profile's absence froze) and its unit is still frozen in the manager.
+judge_adopted_frozen() {
+    local json frozen
+    json="$(cat)"
+    printf '%s' "$json" | grep -q -F "\"$1\"" || { bad "ListRunning after the restart does not list $1"; return 1; }
+    frozen="$(printf '%s' "$json" | running_key "$1" frozen)"
+    [ "$frozen" = True ] || { bad "ListRunning lists $1 with frozen '$frozen', not True: the restart lost its frozen state"; return 1; }
+    [ "$2" = frozen ] || { bad "the unit of $1 has FreezerState '$2' after the restart, not frozen"; return 1; }
+    ok "the adopted $1 is listed frozen and its unit is still frozen"
+}
+# --- judge_adopted_frozen end
+# --- frozen_sign begin (test-vm-checks.sh sources these lines)
+# frozen_sign_out (`frozen-kill`, `frozen-adopt`): the apps of a profile that is not signed in are frozen as they
+# start (RUY-568). Sets $active; when $pid is the signed-in profile the console is locked and $locked_console is yes
+# (the EXIT trap signs it in again), else nothing changes.
+frozen_sign_out() {
+    active="$(busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile | sed -n 's/^s "\(.*\)"$/\1/p')"
+    if [ "$active" = "$pid" ]; then
+        busctl --system call "$psvc" "$ppath" "$psvc" Lock >/dev/null && ok "the console locked: $pid is not signed in" || { bad "Lock"; return 1; }
+        locked_console=yes
+    else
+        echo "info: signed in: ${active:-nobody}, not $pid"
+    fi
+}
+# frozen_sign_in: the end of `frozen_sign_out`: signs $pid in again when the console was locked, and clears
+# $locked_console only when the sign-in answered ok (a failed one is left for the EXIT trap to try again).
+frozen_sign_in() {
+    local out
+    [ "$locked_console" = yes ] || return 0
+    out="$(sign_in "$pid")"
+    case "$out" in 'suu "ok"'*) locked_console=no; ok "$pid signed in again";; *) bad "SwitchTo $pid at the end: $out";; esac
+}
+# --- frozen_sign end
+# start_frozen_run [context] (the apps of $pid must be frozen as they start: frozen_sign_out): launches the sleeper as
+# $pid and waits until ruya-session froze it as it started; the context (default "before the kill") ends the FAIL
+# line of the unit's FreezerState. Sets $finst; returns 1 when the launch or the freeze did not happen.
+start_frozen_run() {
+    local out t_launch n
+    t_launch="$(date +%s)"
+    out="$(launch "$sleeper" "$pid")"; finst="$(echo "$out" | unit_of)"
+    [ -n "$finst" ] && ok "Launch: $finst" || { bad "Launch of $sleeper: $out"; return 1; }
+    n=0
+    until journalctl -u ruya-session -b --no-pager -o cat --since "@$t_launch" 2>/dev/null | grep -a -q -F "froze $finst: its profile is not signed in" \
+        || [ "$n" -ge 30 ]; do sleep 1; n=$((n + 1)); done
+    [ "$n" -lt 30 ] && ok "ruya-session froze it as it started (after $n s)" || { bad "no 'froze $finst: its profile is not signed in' line within 30 s"; return 1; }
+    assert_fstate "$user" "$finst" frozen "the app-run unit is frozen" "${1:-before the kill}"
+}
+# kill_frozen_run <instance> (ADR-052, RUY-1551): SIGKILLs the scopes of the sleeper's frozen run (as the OOM killer
+# would) and judges how the run ends: AppExited "killed" within 10 s with no FrozenChanged(false), ListRunning
+# without it, the unit gone, no scope of the app left, and ruya-session's journal since the kill saying that it
+# thawed the unit because its scope went. Needs the signal monitor started before the run was launched.
+kill_frozen_run() {
+    local finst=$1 n scopes tk left flog
+    n=0; until [ -n "$(app_scope_names "$user")" ] || [ "$n" -ge 10 ]; do sleep 1; n=$((n + 1)); done
+    scopes="$(app_scope_names "$user" | tr '\n' ' ')"
+    [ -n "$scopes" ] && ok "the app's scopes: $scopes" || bad "no active scope of $sleeper to kill"
+    tk="$(date +%s)"
+    # shellcheck disable=SC2086 # one argument per scope
+    systemctl --user -M "$user@.host" kill --signal=SIGKILL --kill-whom=all $scopes </dev/null 2>&1 | cat
+    wait_sig "\"member\":\"AppExited\".*$finst" 10 "AppExited of the killed frozen app"
+    judge_killed_end "$work/signals.log" "$finst"
+    running | grep -q "$finst" && bad "ListRunning still lists the killed app" || ok "ListRunning no longer lists it"
+    wait_unit_gone "$user" "$finst" 10
+    n=0
+    until [ -z "$(systemctl --user -M "$user@.host" list-units --all --plain --no-legend "app-flatpak-$sleeper_glob-*.scope" </dev/null 2>&1 | grep scope)" ] \
+        || [ "$n" -ge 5 ]; do sleep 1; n=$((n + 1)); done
+    left="$(systemctl --user -M "$user@.host" list-units --all --plain --no-legend "app-flatpak-$sleeper_glob-*.scope" </dev/null 2>&1 | grep scope)"
+    [ -z "$left" ] && ok "no scope of $sleeper is left (frozen or failed)" || bad "scopes of $sleeper left after the end: $left"
+    flog="$(journalctl -u ruya-session -b --no-pager -o cat --since "@$tk" 2>/dev/null)"
+    echo "$flog" | grep -a -E "$finst: scope gone|$finst \(scope gone\)" | sed 's/^/    /'
+    echo "$flog" | grep -a -q -F "thawed $finst (scope gone)" && ok "the journal says the frozen run was thawed when its scope went" \
+        || bad "no 'thawed $finst (scope gone)' line"
+}
+# restart_adopting <instance> (ADR-052, RUY-1838): restarts ruya-session while the frozen run is there, waits (60 s)
+# until the new one lists it, and judges that it adopted the run as it was: listed frozen, its unit frozen still.
+restart_adopting() {
+    local n=0 t_restart
+    t_restart="$(date +%s)"
+    systemctl restart ruya-session && ok "ruya-session restarted" || { bad "restart of ruya-session failed"; return 1; }
+    until running 2>/dev/null | grep -q -F "\"$1\"" || [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done
+    echo "    ListRunning answered with it after $n s"
+    journalctl -u ruya-session -b --no-pager -o cat --since "@$t_restart" 2>/dev/null | grep -a -q -F "adopted $1" \
+        && ok "the journal says the new ruya-session adopted $1" || bad "no 'adopted $1' line since the restart"
+    running | judge_adopted_frozen "$1" "$(fstate "$user" "$1")"
 }
 
 build_repo() {
@@ -1295,49 +1422,53 @@ frozen-kill)
     mkdir -p "$work"
     systemctl --user -M "$user@.host" stop 'ruya-app-*.service' </dev/null 2>&1 | cat >/dev/null
     pkill -KILL -u "$user" -f "sleep 3000" 2>/dev/null
-    active="$(busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile | sed -n 's/^s "\(.*\)"$/\1/p')"
-    if [ "$active" = "$pid" ]; then
-        busctl --system call "$psvc" "$ppath" "$psvc" Lock >/dev/null && ok "the console locked: $pid is not signed in" || { bad "Lock"; exit 1; }
-    else
-        echo "info: signed in: ${active:-nobody}, not $pid"
-    fi
+    frozen_sign_out || exit 1
+    start_monitor
+    start_frozen_run || { kill "$mon" 2>/dev/null; frozen_sign_in; exit 1; }
+    kill_frozen_run "$finst"
+    kill "$mon" 2>/dev/null
+    frozen_sign_in
+    drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    ;;
+frozen-adopt)
+    # ADR-052 (RUY-1838, on RUY-1551's step): a frozen run that ruya-session ADOPTED (a restart of the service does
+    # not end the apps) ends like any other. Two runs of a profile that is not signed in, each frozen as it starts
+    # and each restarted over (restart_adopting: listed frozen, its unit frozen still). The first is stopped: Stop of
+    # a frozen unit thaws it before the stop (Session::stop_at, thaw_before_stop), so AppStopping, FrozenChanged(false), AppExited "quit"
+    # come within 10 s and the unit is gone, not hung until systemd's stop timeout. The second has its scopes
+    # SIGKILLed, as `frozen-kill` does (kill_frozen_run): the adopted run's scope watch thaws it and it ends "killed".
+    echo "--- a profile and the test apps (ADR-052, RUY-1838)"
+    profile_and_test_apps
+    mkdir -p "$work"
+    systemctl --user -M "$user@.host" stop 'ruya-app-*.service' </dev/null 2>&1 | cat >/dev/null
+    pkill -KILL -u "$user" -f "sleep 3000" 2>/dev/null
+    frozen_sign_out || exit 1
+
+    echo "--- a frozen run, ruya-session restarts, then Stop"
+    start_frozen_run "before the restart" || { frozen_sign_in; exit 1; }
+    restart_adopting "$finst"
     start_monitor
     t0="$(date +%s)"
-    out="$(launch "$sleeper" "$pid")"; finst="$(echo "$out" | unit_of)"
-    [ -n "$finst" ] && ok "Launch: $finst" || { bad "Launch of $sleeper: $out"; kill "$mon" 2>/dev/null; exit 1; }
-    n=0
-    until journalctl -u ruya-session -b --no-pager -o cat --since "@$t0" 2>/dev/null | grep -a -q -F "froze $finst: its profile is not signed in" \
-        || [ "$n" -ge 30 ]; do sleep 1; n=$((n + 1)); done
-    [ "$n" -lt 30 ] && ok "ruya-session froze it as it started (after $n s)" || bad "no 'froze $finst: its profile is not signed in' line within 30 s"
-    assert_fstate "$user" "$finst" frozen "the app-run unit is frozen" "before the kill"
-    n=0; until [ -n "$(app_scope_names "$user")" ] || [ "$n" -ge 10 ]; do sleep 1; n=$((n + 1)); done
-    scopes="$(app_scope_names "$user" | tr '\n' ' ')"
-    [ -n "$scopes" ] && ok "the app's scopes: $scopes" || bad "no active scope of $sleeper to kill"
-    tk="$(date +%s)"
-    # shellcheck disable=SC2086 # one argument per scope
-    systemctl --user -M "$user@.host" kill --signal=SIGKILL --kill-whom=all $scopes </dev/null 2>&1 | cat
-    wait_sig "\"member\":\"AppExited\".*$finst" 10 "AppExited of the killed frozen app"
-    line="$(grep -E "\"member\":\"AppExited\".*$finst" "$work/signals.log" | head -1)"; echo "$line"
-    echo "$line" | grep -q '"killed"' && ok "reason killed" || bad "the AppExited of the killed frozen app is not killed: $line"
-    grep -E "\"member\":\"FrozenChanged\".*$finst.*false" "$work/signals.log" | head -1 | grep -q . \
-        && bad "a FrozenChanged(false) was sent for it: an app that ends while frozen ends with AppExited alone" \
-        || ok "no FrozenChanged(false) for it: AppExited alone"
-    running | grep -q "$finst" && bad "ListRunning still lists the killed app" || ok "ListRunning no longer lists it"
-    wait_unit_gone "$user" "$finst" 10
-    n=0
-    until [ -z "$(systemctl --user -M "$user@.host" list-units --all --plain --no-legend "app-flatpak-$sleeper_glob-*.scope" </dev/null 2>&1 | grep scope)" ] \
-        || [ "$n" -ge 5 ]; do sleep 1; n=$((n + 1)); done
-    left="$(systemctl --user -M "$user@.host" list-units --all --plain --no-legend "app-flatpak-$sleeper_glob-*.scope" </dev/null 2>&1 | grep scope)"
-    [ -z "$left" ] && ok "no scope of $sleeper is left (frozen or failed)" || bad "scopes of $sleeper left after the end: $left"
-    flog="$(journalctl -u ruya-session -b --no-pager -o cat --since "@$tk" 2>/dev/null)"
-    echo "$flog" | grep -a -E "$finst: scope gone|$finst \(scope gone\)" | sed 's/^/    /'
-    echo "$flog" | grep -a -q -F "thawed $finst (scope gone)" && ok "the journal says the frozen run was thawed when its scope went" \
-        || bad "no 'thawed $finst (scope gone)' line"
-    kill "$mon" 2>/dev/null
-    if [ "$active" = "$pid" ]; then
-        out="$(sign_in "$pid")"
-        case "$out" in 'suu "ok"'*) ok "$pid signed in again";; *) bad "SwitchTo $pid at the end: $out";; esac
+    case "$(stop_app "$finst")" in 's "ok"') ok "Stop of the adopted frozen run answered ok";; *) bad "Stop of the adopted frozen run";; esac
+    if wait_sig "\"member\":\"AppExited\".*$finst" 10 "AppExited after the Stop of the adopted frozen run"; then
+        judge_secs "AppExited after the Stop of the adopted frozen run" "$(( $(date +%s) - t0 ))" 0 10
+    else
+        bad "no AppExited within 10 s of the Stop: the adopted frozen run was not thawed before its stop (systemd's stop timeout is longer)"
     fi
+    judge_stop_order "$work/signals.log" "$finst"
+    grep -E "\"member\":\"AppExited\".*$finst" "$work/signals.log" | head -1 | grep -q '"quit"' \
+        && ok "reason quit" || bad "the AppExited of the stopped adopted run is not quit"
+    wait_unit_gone "$user" "$finst" 10
+    running | grep -q "$finst" && bad "ListRunning still lists the stopped run" || ok "ListRunning no longer lists it"
+    kill "$mon" 2>/dev/null
+
+    echo "--- a frozen run, ruya-session restarts, then its scopes are killed"
+    start_frozen_run "before the restart" || { frozen_sign_in; exit 1; }
+    restart_adopting "$finst"
+    start_monitor
+    kill_frozen_run "$finst"
+    kill "$mon" 2>/dev/null
+    frozen_sign_in
     drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     ;;
 shutdown)

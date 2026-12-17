@@ -874,6 +874,43 @@ SESS_LOG="$tmp/sess.log"; : > "$SESS_LOG"
 out="$(cat "$SESS_LOG")"
 expect_contains "closed stdout: the compositor is still started" "$out" "systemctl start ruya-compositor@tty1"
 expect_contains "closed stdout: the linger is still taken back" "$out" "loginctl disable-linger ruya-shell"
+# RUY-1838 (ADR-052): frozen-kill and frozen-adopt lock the console; a run that aborts in between (Ctrl-C, an ssh drop,
+# a failed step) must sign the profile in again. sign_in is the script's own, defined after the block, so a fake stands in.
+signfake='sign_in() { echo "sign_in $1" >> "$SESS_LOG"; echo "suu \"ok\" 0 0"; }'
+out="$(runtrap "$signfake"'; pid=p1; locked_console=yes; exit 1')"
+expect_contains "abort with the console locked: the profile is signed in again" "$out" "sign_in p1"
+out="$(runtrap "$signfake"'; pid=p1; locked_console=yes; locked_console=no; exit 1')"
+expect_lacks "abort after the sign-in: nothing is signed in twice" "$out" "sign_in"
+out="$(runtrap "$signfake"'; pid=p1; exit 1')"
+expect_lacks "abort without a lock: nobody is signed in" "$out" "sign_in"
+grep -q '^locked_console=no$' "$trapsrc" && grep -q 'case "$(sign_in "$pid")" in' "$trapsrc" \
+    && pass "the restore trap block starts with the console unlocked and signs the profile in" || fail "the restore trap block does not sign the profile in"
+# frozen_sign_out / frozen_sign_in (the block between their markers), with a fake busctl that logs and answers ActiveProfile.
+fsrc="$tmp/frozen-sign.sh"
+sed -n '/^# --- frozen_sign begin/,/^# --- frozen_sign end/p' "$here/vm-session-check.sh" > "$fsrc"
+[ -s "$fsrc" ] && pass "vm-session-check.sh has the frozen_sign block" || fail "no frozen_sign block in vm-session-check.sh"
+printf '#!/bin/sh\necho "busctl $*" >> "$SESS_LOG"\ncase "$*" in *get-property*) echo "s \\"$FAKE_ACTIVE\\"" ;; esac\nexit 0\n' > "$tmp/sess-bin/busctl"; chmod +x "$tmp/sess-bin/busctl"
+runfs() { # <script text>: the block sourced with a fake sign_in (FAKE_SIGN_REPLY), the busctl above; prints the output, then the call log
+    SESS_LOG="$tmp/sess.log"; : > "$SESS_LOG"
+    SESS_LOG="$SESS_LOG" PATH="$tmp/sess-bin:$PATH" bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; psvc=P; ppath=/p; pid=p1; locked_console=no
+        sign_in() { echo \"sign_in \$1\" >> \"\$SESS_LOG\"; echo \"\${FAKE_SIGN_REPLY:-suu \\\"ok\\\" 0 0}\"; }; . '$fsrc'; $1" 2>&1
+    cat "$SESS_LOG"
+}
+out="$(FAKE_ACTIVE=p1 runfs 'frozen_sign_out; echo "locked=$locked_console"')"
+expect_contains "frozen_sign_out: the signed-in profile's console is locked" "$out" "busctl --system call P /p P Lock"
+expect_contains "frozen_sign_out: the lock is remembered for the trap" "$out" "locked=yes"
+out="$(FAKE_ACTIVE=p2 runfs 'frozen_sign_out; echo "locked=$locked_console"')"
+expect_lacks "frozen_sign_out: another profile's console is not locked" "$out" "Lock"
+expect_contains "frozen_sign_out: nothing is remembered then" "$out" "locked=no"
+out="$(runfs 'locked_console=yes; frozen_sign_in; echo "locked=$locked_console"')"
+expect_contains "frozen_sign_in: the locked console signs the profile in" "$out" "sign_in p1"
+expect_contains "frozen_sign_in: and says so" "$out" "PASS: p1 signed in again"
+expect_contains "frozen_sign_in: and forgets the lock" "$out" "locked=no"
+out="$(runfs 'frozen_sign_in; echo "locked=$locked_console"')"
+expect_lacks "frozen_sign_in: an unlocked console signs nobody in" "$out" "sign_in"
+out="$(FAKE_SIGN_REPLY='s "wrong-pin"' runfs 'locked_console=yes; frozen_sign_in; echo "locked=$locked_console"')"
+expect_contains "frozen_sign_in: a refused sign-in is a FAIL" "$out" "FAIL: SwitchTo p1 at the end"
+expect_contains "frozen_sign_in: a refused sign-in keeps the lock for the trap" "$out" "locked=yes"
 
 # --- vm-session-check.sh sleep: the staged suspend and its verdict (ADR-051, RUY-1548) --------------
 # stage_sleep moves the VM's no-suspend file aside and gives systemd-suspend.service a stub; an aborted
@@ -1183,12 +1220,100 @@ for v in inst2 inst4; do
         *) fail "vm-session-check.sh restart: a Stop of \$$v is not guarded against an empty name ($counts)" ;;
     esac
 done
-# ADR-052 (RUY-1551): the frozen-kill mode is listed and judges what the ticket asks.
+# ADR-052 (RUY-1551): the frozen-kill mode is listed and judges what the ticket asks. RUY-1838: its kill and judgement
+# are kill_frozen_run and judge_killed_end, which `frozen-adopt` uses too (one copy).
 grep -q '^# modes:.* frozen-kill ' "$here/vm-session-check.sh" && grep -q '^frozen-kill)$' "$here/vm-session-check.sh" \
     && pass "vm-session-check.sh has the frozen-kill mode" || fail "vm-session-check.sh: no frozen-kill mode"
 fk_src="$(sed -n '/^frozen-kill)$/,/^[a-z-]*)$/p' "$here/vm-session-check.sh")"
-for want in 'wait_sig "\"member\":\"AppExited\".*$finst" 10' 'FrozenChanged\".*$finst.*false' 'thawed $finst (scope gone)' 'wait_unit_gone "$user" "$finst" 10' "kill --signal=SIGKILL"; do
-    printf '%s\n' "$fk_src" | grep -q -F "$want" && pass "frozen-kill checks: $want" || fail "frozen-kill does not check: $want"
+for want in 'frozen_sign_out || exit 1' 'start_frozen_run || { kill "$mon" 2>/dev/null; frozen_sign_in; exit 1; }' 'kill_frozen_run "$finst"'; do
+    printf '%s\n' "$fk_src" | grep -q -F "$want" && pass "frozen-kill runs: $want" || fail "frozen-kill does not run: $want"
+done
+# The profile is signed in again on the failure branch (above) and at the end: two calls (RUY-1838 review).
+[ "$(printf '%s\n' "$fk_src" | grep -c -F 'frozen_sign_in')" -eq 2 ] \
+    && pass "frozen-kill signs the profile in again on both paths" || fail "frozen-kill: frozen_sign_in is not called on both the failure branch and the end"
+kfr_src="$(sed -n '/^kill_frozen_run() {$/,/^}$/p' "$here/vm-session-check.sh")"
+for want in 'wait_sig "\"member\":\"AppExited\".*$finst" 10' 'judge_killed_end "$work/signals.log" "$finst"' 'thawed $finst (scope gone)' 'wait_unit_gone "$user" "$finst" 10' "kill --signal=SIGKILL" 'running | grep -q "$finst"'; do
+    printf '%s\n' "$kfr_src" | grep -q -F "$want" && pass "kill_frozen_run checks: $want" || fail "kill_frozen_run does not check: $want"
+done
+# judge_killed_end: the signal log of a killed frozen run (lines of `busctl --json=short monitor`).
+killsrc="$tmp/killed-end.sh"
+{ sed -n '/^# --- judge_killed_end begin/,/^# --- judge_killed_end end/p' "$here/vm-session-check.sh"
+  sed -n '/^# --- judge_adopted_frozen begin/,/^# --- judge_adopted_frozen end/p' "$here/vm-session-check.sh"
+  sed -n '/^# --- running_item begin/,/^# --- running_item end/p' "$here/vm-session-check.sh"; } > "$killsrc"
+[ -s "$killsrc" ] && pass "vm-session-check.sh has the judge_killed_end and judge_adopted_frozen blocks" || fail "no judge_killed_end block in vm-session-check.sh"
+runkill() { bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$killsrc'; judge_killed_end '$tmp/killed.log' ruya-app-ruya-p1-a.service; echo \"rc=\$?\"" 2>&1; }
+k_exit='{"type":"signal","interface":"org.ruyaos.Session1","member":"AppExited","payload":{"signature":"ssis","data":["ruya-app-ruya-p1-a.service","a",137,"killed"]}}'
+k_crash='{"type":"signal","interface":"org.ruyaos.Session1","member":"AppExited","payload":{"signature":"ssis","data":["ruya-app-ruya-p1-a.service","a",1,"crashed"]}}'
+k_other='{"type":"signal","interface":"org.ruyaos.Session1","member":"AppExited","payload":{"signature":"ssis","data":["ruya-app-ruya-p1-b.service","b",137,"killed"]}}'
+k_thaw='{"type":"signal","interface":"org.ruyaos.Session1","member":"FrozenChanged","payload":{"signature":"sb","data":["ruya-app-ruya-p1-a.service",false]}}'
+k_thaw_b='{"type":"signal","interface":"org.ruyaos.Session1","member":"FrozenChanged","payload":{"signature":"sb","data":["ruya-app-ruya-p1-b.service",false]}}'
+printf '%s\n' "$k_exit" > "$tmp/killed.log"
+out="$(runkill)"
+expect_contains "judge_killed_end: AppExited killed alone passes the reason" "$out" "PASS: reason killed"
+expect_contains "judge_killed_end: no thaw announced passes" "$out" "PASS: no FrozenChanged(false) for it: AppExited alone"
+expect_lacks "judge_killed_end: a good run has no FAIL" "$out" "FAIL"
+printf '%s\n' "$k_thaw_b" "$k_exit" > "$tmp/killed.log"
+out="$(runkill)"
+expect_contains "judge_killed_end: another instance's thaw does not count" "$out" "PASS: no FrozenChanged(false) for it: AppExited alone"
+printf '%s\n' "$k_crash" > "$tmp/killed.log"
+out="$(runkill)"
+expect_contains "judge_killed_end: a reason other than killed fails" "$out" "FAIL: the AppExited of the killed frozen app is not killed"
+printf '%s\n' "$k_thaw" "$k_exit" > "$tmp/killed.log"
+out="$(runkill)"
+expect_contains "judge_killed_end: a FrozenChanged(false) fails" "$out" "FAIL: a FrozenChanged(false) was sent for it"
+printf '%s\n' "$k_other" "$k_thaw" > "$tmp/killed.log"
+out="$(runkill)"
+expect_contains "judge_killed_end: another instance's AppExited does not count" "$out" "FAIL: no AppExited for ruya-app-ruya-p1-a.service in the signals"
+expect_contains "judge_killed_end: no AppExited returns 1" "$out" "rc=1"
+# judge_adopted_frozen: what the restarted ruya-session lists of an adopted frozen run, and its unit's FreezerState.
+runadopt() { printf '%s' "$1" | bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; . '$killsrc'; judge_adopted_frozen ruya-app-ruya-p1-a.service $2; echo \"rc=\$?\"" 2>&1; }
+a_json() { printf '{"type":"aa{sv}","data":[[{"instance":{"type":"s","data":"ruya-app-ruya-p1-a.service"},"frozen":{"type":"b","data":%s}}]]}' "$1"; }
+out="$(runadopt "$(a_json true)" frozen)"
+expect_contains "judge_adopted_frozen: listed frozen, unit frozen passes" "$out" "PASS: the adopted ruya-app-ruya-p1-a.service is listed frozen and its unit is still frozen"
+expect_contains "judge_adopted_frozen: the good case returns 0" "$out" "rc=0"
+out="$(runadopt '{"type":"aa{sv}","data":[[]]}' frozen)"
+expect_contains "judge_adopted_frozen: a run the restart lost fails" "$out" "FAIL: ListRunning after the restart does not list ruya-app-ruya-p1-a.service"
+expect_contains "judge_adopted_frozen: a run the restart lost returns 1" "$out" "rc=1"
+out="$(runadopt "$(a_json false)" frozen)"
+expect_contains "judge_adopted_frozen: listed as running fails" "$out" "FAIL: ListRunning lists ruya-app-ruya-p1-a.service with frozen 'False', not True"
+out="$(runadopt "$(a_json true)" running)"
+expect_contains "judge_adopted_frozen: a thawed unit fails" "$out" "FAIL: the unit of ruya-app-ruya-p1-a.service has FreezerState 'running' after the restart, not frozen"
+out="$(runadopt "$(a_json true)" '')"
+expect_contains "judge_adopted_frozen: an unread FreezerState fails" "$out" "FAIL: the unit of ruya-app-ruya-p1-a.service has FreezerState '' after the restart, not frozen"
+# RUY-1838: the frozen-adopt mode is listed (header, usage, queue) and runs what the ticket asks, in order.
+grep -q '^# modes:.* frozen-adopt ' "$here/vm-session-check.sh" && grep -q '^frozen-adopt)$' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh has the frozen-adopt mode" || fail "vm-session-check.sh: no frozen-adopt mode"
+grep -q 'frozen-kill|frozen-adopt|shutdown' "$here/vm-session-check.sh" \
+    && pass "vm-session-check.sh's usage line names frozen-adopt" || fail "vm-session-check.sh's usage line does not name frozen-adopt"
+grep -q '"vm-session-check.sh frozen-adopt"' "$here/vm-queue.ps1" \
+    && pass "vm-queue.ps1's default list has vm-session-check.sh frozen-adopt" || fail "vm-queue.ps1's default list lacks vm-session-check.sh frozen-adopt"
+fa_src="$(sed -n '/^frozen-adopt)$/,/^[a-z-]*)$/p' "$here/vm-session-check.sh")"
+fa_want() { # <text of the mode, in order, one per line>: each must be found after the one before it
+    local at=0 line got
+    while IFS= read -r line; do
+        got="$(printf '%s\n' "$fa_src" | grep -n -F -- "$line" | cut -d: -f1 | awk -v at="$at" '$1 > at { print; exit }')"
+        if [ -n "$got" ]; then pass "frozen-adopt runs, in order: $line"; at="$got"; else fail "frozen-adopt does not run (after line $at): $line"; return 1; fi
+    done
+}
+fa_want <<'EOF'
+frozen_sign_out || exit 1
+start_frozen_run "before the restart"
+restart_adopting "$finst"
+stop_app "$finst"
+judge_secs "AppExited after the Stop of the adopted frozen run"
+judge_stop_order "$work/signals.log" "$finst"
+'"quit"'
+wait_unit_gone "$user" "$finst" 10
+start_frozen_run "before the restart"
+restart_adopting "$finst"
+kill_frozen_run "$finst"
+frozen_sign_in
+EOF
+fa_judge="$(printf '%s\n' "$fa_src" | grep -F 'judge_secs "AppExited after the Stop of the adopted frozen run"')"
+case "$fa_judge" in *'" 0 10') pass "frozen-adopt judges the Stop's end within 0-10 s";; *) fail "frozen-adopt: the Stop's window is not 0-10 s: $fa_judge";; esac
+ra_src="$(sed -n '/^restart_adopting() {$/,/^}$/p' "$here/vm-session-check.sh")"
+for want in 'systemctl restart ruya-session' 'adopted $1' 'running | judge_adopted_frozen "$1" "$(fstate "$user" "$1")"'; do
+    printf '%s\n' "$ra_src" | grep -q -F "$want" && pass "restart_adopting checks: $want" || fail "restart_adopting does not check: $want"
 done
 # RUY-1667: a failed LaunchItem has no unit: its stop and wait sit inside `if [ -n "$inst_item" ]` (no "Failed to mangle name").
 [ "$(grep -B1 'stop_app "\$inst_item"' "$here/vm-session-check.sh" | head -n 1)" = '    if [ -n "$inst_item" ]; then' ] \
