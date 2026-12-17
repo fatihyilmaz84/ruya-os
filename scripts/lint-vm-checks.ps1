@@ -238,6 +238,7 @@ foreach ($f in Get-ChildItem $Scripts -Filter "vm-*.sh") {
     # the `# needs:` lines (RUY-1163): readable, a known keyword, every mode named is one the script lists
     foreach ($p in @(Get-VmNeedsProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }
     foreach ($p in @(Get-VmSignsOutProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }
+    foreach ($p in @(Get-VmResetsHomeProblems $f.FullName)) { $problems.Add("scripts/$($f.Name): $p") }
 }
 
 # 1d. The queue's skip rules on a temporary tree: a mode not listed, no modes line, a missing script,
@@ -414,6 +415,7 @@ try {
     foreach ($fn in @("Get-QueueStickAction", "Start-QueueStick", "Stop-QueueStick", "Get-InnerSkips")) {
         if ($fn -notin $calls["vm-queue.ps1"]) { $problems.Add("scripts/vm-queue.ps1 does not call $fn (the stick or the inner SKIP lines would not reach the queue)") }
     }
+    if ("Get-CheckResetsHome" -notin $calls["vm-queue.ps1"]) { $problems.Add("scripts/vm-queue.ps1 does not call Get-CheckResetsHome (the '# resets-home:' headers would reset nothing)") }
     foreach ($fn in @("Send-StickMonitor", "New-StickImage", "Get-StickAttachCommands", "Get-StickDetachCommands")) {
         if ($fn -notin $calls["vm-storage-check.ps1"]) { $problems.Add("scripts/vm-storage-check.ps1 does not call $fn (it hot-plugs its own way)") }
     }
@@ -452,6 +454,21 @@ try {
     # the real scripts that sign out say so (the modes the 0.0.110 queue found), the default queue puts none before a needing check
     foreach ($e in @(@("vm-profiles-check.sh guests", $true), @("vm-profiles-check.sh follow", $true), @("vm-profiles-check.sh lifecycle", $false), @("vm-profiles-check.sh create", $false), @("vm-session-check.sh shutdown", $true), @("vm-session-check.sh check", $false), @("vm-input-check.sh shell", $true), @("vm-input-check.sh fallback", $true))) {
         if ((Get-CheckSignsOut $e[0] $Scripts) -ne $e[1]) { $problems.Add("signs-out: '$($e[0])' signs out = $(Get-CheckSignsOut $e[0] $Scripts), want $($e[1]) (its '# signs-out:' line)") }
+    }
+    # `# resets-home:` (RUY-1835): the queue runs vm-goto.ps1 home after exactly the modes a script names, none for another
+    # mode, the bare call's default mode counts, and a mode `# modes:` does not list is a lint finding. Same parser as `# signs-out:`.
+    [IO.File]::WriteAllText((Join-Path $qs "vm-r-check.sh"), "#!/usr/bin/env bash`n# modes: check pad other`n# resets-home: check pad`nmode=`"`${1:-check}`"`n")
+    [IO.File]::WriteAllText((Join-Path $qs "vm-g-check.sh"), "#!/usr/bin/env bash`n# modes: check`n# resets-home: ghost`n")
+    foreach ($e in @(@("vm-r-check.sh check", $true), @("vm-r-check.sh pad", $true), @("vm-r-check.sh other", $false), @("vm-r-check.sh", $true), @("vm-a-check.sh check", $false), @("vm-r-check.ps1", $false), @("vm-s-check.sh out", $false))) {
+        if ((Get-CheckResetsHome $e[0] $qs) -ne $e[1]) { $problems.Add("resets-home fixture: '$($e[0])' resets home = $(Get-CheckResetsHome $e[0] $qs), want $($e[1]) (its '# resets-home:' line)") }
+    }
+    if (-not (@(Get-VmResetsHomeProblems (Join-Path $qs "vm-g-check.sh")) -like "*does not list: ghost*")) { $problems.Add("resets-home fixture: the lint would not report an unlisted mode") }
+    if (@(Get-VmResetsHomeProblems (Join-Path $qs "vm-r-check.sh")).Count) { $problems.Add("resets-home fixture: the lint reports a listed mode") }
+    # `# resets-home:` and `# signs-out:` are the same header read by one parser: a mode named in one is not named in the other
+    if (Get-CheckSignsOut "vm-r-check.sh check" $qs) { $problems.Add("resets-home fixture: '# resets-home:' was read as '# signs-out:'") }
+    # the real scripts: the kit's pad modes end the seated pad while the app is in front, which opens a Hub over Home (RUY-1828)
+    foreach ($e in @(@("vm-kit-check.sh check", $true), @("vm-kit-check.sh pad", $true), @("vm-kit-check.sh sound", $true), @("vm-kit-check.sh ui", $false), @("vm-kit-check.sh clean", $false), @("vm-session-check.sh check", $false))) {
+        if ((Get-CheckResetsHome $e[0] $Scripts) -ne $e[1]) { $problems.Add("resets-home: '$($e[0])' resets home = $(Get-CheckResetsHome $e[0] $Scripts), want $($e[1]) (its '# resets-home:' line)") }
     }
     # the summary's key line and the exit codes (RUY-1318)
     $kl = Keyline @("PASS: a", "PASS: the helper reads the passed descriptor", "vm-play-check helper: PASS")

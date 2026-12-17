@@ -23,6 +23,9 @@
 # of vm-input-check.sh and vm-session-check.sh shutdown: each script's `# signs-out:` line) leaves the console locked, so
 # every `# needs: profile` check queued after it finds nobody signed in. Queue the signing-out checks LAST; the queue prints
 # a WARN line (and keeps it in the summary) for each check that comes after one that signs out.
+# A check whose mode can leave a Hub open over Home (vm-kit-check.sh check|pad|sound: the seated pad ends while the app is in front,
+# RUY-1828) declares `# resets-home: <modes>` (RUY-1835): the queue runs `vm-goto.ps1 home` (a guest check cannot) after exactly those
+# modes, pass or fail, so the next check does not meet the Hub. The log is output\vm-queue\vm-goto-home-<check>.log.
 # A USB STICK (RUY-1762). A check that declares `# needs: stick <mode>` (vm-roms-check.sh import and scan) finds a formatted exFAT
 # stick that Devices1 lists mounted: before the first such check (after the sign-in) the queue hot-plugs a blank 128 MiB image
 # through the QEMU monitor, has the guest format it (vm-storage-check.sh format), detaches it, attaches it again and waits
@@ -151,6 +154,16 @@ $signedIn = $false
 $stickImage = Join-Path $Repo "output\vm-queue-stick.img"
 $stickUp = $false
 $stickFailed = $false
+# Runs vm-goto.ps1 home (the console signed in at Home) and adds its PASS or FAIL line: the sign-in before the first check
+# that needs a profile, and the reset after a check whose `# resets-home:` line names its mode (RUY-1835).
+function Invoke-GotoHome([string]$Why, [string]$LogFile) {
+    Write-Host "== vm-goto.ps1 home ($Why)"
+    $gotoOut = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "vm-goto.ps1") home *>&1 | ForEach-Object { "$_" }
+    $gotoCode = $LASTEXITCODE
+    $gotoOut | Set-Content -Encoding UTF8 (Join-Path $outDir $LogFile)
+    if ($gotoCode -ne 0) { $lines.Add("FAIL vm-goto.ps1 home (exit $gotoCode): $(Keyline $gotoOut)"); $script:failed++ }
+    else { $lines.Add("PASS vm-goto.ps1 home ($Why)") }
+}
 $monitor = { param($commands) Send-StickMonitor $commands }
 $guestStep = {
     param($step)
@@ -160,14 +173,7 @@ $guestStep = {
 foreach ($c in $Checks) {
     if (-not $signedIn -and -not (Get-CheckNeedsNoProfile $c $PSScriptRoot)) {
         $signedIn = $true
-        if ($needsProfile) {
-            Write-Host "== vm-goto.ps1 home (a signed-in profile for the checks that declare '# needs: profile')"
-            $gotoOut = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "vm-goto.ps1") home *>&1 | ForEach-Object { "$_" }
-            $gotoCode = $LASTEXITCODE
-            $gotoOut | Set-Content -Encoding UTF8 (Join-Path $outDir "vm-goto-home.log")
-            if ($gotoCode -ne 0) { $lines.Add("FAIL vm-goto.ps1 home (exit $gotoCode): $(Keyline $gotoOut)"); $failed++ }
-            else { $lines.Add("PASS vm-goto.ps1 home (a signed-in profile for the checks that declare '# needs: profile')") }
-        }
+        if ($needsProfile) { Invoke-GotoHome "a signed-in profile for the checks that declare '# needs: profile'" "vm-goto-home.log" }
     }
     $parts = @($c -split "\s+" | Where-Object { $_ })
     $script = $parts[0]
@@ -235,6 +241,9 @@ foreach ($c in $Checks) {
             $lines.Add("SKIP-INSIDE $name : $($inner.Count) step(s) did not run, the check still passed: $first")
         }
     }
+    # A check whose mode can leave a Hub open over Home (`# resets-home:`, RUY-1835): the console is reset whatever the
+    # check said (a failed one is the likelier to have left it), so the next check does not meet the Hub.
+    if (Get-CheckResetsHome $c $PSScriptRoot) { Invoke-GotoHome "the console back at Home after $name, which declares '# resets-home'" "vm-goto-home-$logName.log" }
 }
 
 # ---- finish

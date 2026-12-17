@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # modes: check ui pad sound clean
 # needs: profile check ui pad sound
+# resets-home: check pad sound
 # Checks the kit's app host on an image (ADR-015 A2.3, A3.3, A4; RUY-1785, the Kit-3 VM check): the real org.ruyaos.RomManager,
 # launched through Session1 from the image's `ruyaos` installation as the shell does (a read-only /usr takes no fixture app,
 # RUY-1368 lead-78), with RuyaAppHost::install() in its main. The profile vm-queue.ps1 signed in is profile A (an admin
@@ -32,7 +33,8 @@
 # `check` runs ui, pad and sound on one launch of the app. At the end (and after a FAIL) the app is stopped first and the
 #   seated pad ends after it: with player 1's pad gone while the app is in front the shell opens the Hub over the game, and
 #   that Hub stays open over Home (RUY-1828). The check proves the shell opened none (its journal since the launch); a Hub
-#   that did open is a FAIL that says to run `vm-goto.ps1 home` (the host's reset of the console).
+#   that did open is a FAIL that says to run `vm-goto.ps1 home` (the host's reset of the console; vm-queue.ps1 runs it after
+#   check, pad and sound, the `# resets-home:` line above, RUY-1835).
 #   `clean` stops the app, deletes profile B if it is left and puts
 # ui.json back. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-flatpak-rt.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-kit-check.sh scripts/vm-platform-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py scripts/vm_pw_probe.py root@127.0.0.1:/root/
