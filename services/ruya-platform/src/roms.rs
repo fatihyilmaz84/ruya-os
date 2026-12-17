@@ -3541,13 +3541,13 @@ mod tests {
         let long = "9".repeat(MAX_ROM_ID + 1);
         let open = |who: &Caller<'_>| {
             block_on(open_rom(&t.core, &t.gd, who, &long, t.now))
-                .err()
-                .expect("refused")
+                .map(drop)
+                .expect_err("refused")
         };
         let art = |who: &Caller<'_>| {
             block_on(open_rom_art(&t.core, &t.gd, who, &long, t.now))
-                .err()
-                .expect("refused")
+                .map(drop)
+                .expect_err("refused")
         };
         assert_eq!(open(&stranger), Status::NotAnApp);
         assert_eq!(art(&stranger), Status::NotAnApp);
