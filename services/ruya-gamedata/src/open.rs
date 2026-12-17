@@ -11,6 +11,11 @@
 //! `RestrictSUIDSGID=yes` makes its seccomp filter answer it with ENOSYS (lead-57, image 0.0.111).
 //! Then `fstat` of the member's fd decides (`fdrule::may_leave`). Nothing looks at the path before
 //! the open. Off Linux there are no fds: `ViewOpener` refuses every open.
+//!
+//! What the door returns is a [`ViewFd`], not an `OwnedFd`: its field is private to this module and
+//! only `open_member` builds one, after `may_leave`, so no other fd reaches a bus reply by the
+//! types. `dbus.rs` turns it into the bus's `zvariant::OwnedFd` (`From<ViewFd>`) and never builds
+//! one from a raw fd: `no_other_fd_reaches_the_bus` reads its source for that.
 
 use std::path::{Path, PathBuf};
 
@@ -41,7 +46,26 @@ mod imp {
     use ruya_fs::{Dir, NotFollowed, OtherMount};
     use std::fmt;
     use std::io;
-    use std::os::fd::OwnedFd;
+    use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+
+    /// An fd the fd rule passed (`fdrule::may_leave`): the only fd the service puts on the bus.
+    /// The field is private to this module and no `From<OwnedFd>` exists, so `open_member` is the
+    /// one place that builds one (RUY-1831; `scripts/lint-shared-homes.ps1` `fd-maker` pins the
+    /// other crates).
+    #[derive(Debug)]
+    pub struct ViewFd(OwnedFd);
+
+    impl AsFd for ViewFd {
+        fn as_fd(&self) -> BorrowedFd<'_> {
+            self.0.as_fd()
+        }
+    }
+
+    impl From<ViewFd> for zbus::zvariant::OwnedFd {
+        fn from(fd: ViewFd) -> Self {
+            zbus::zvariant::OwnedFd::from(fd.0)
+        }
+    }
 
     /// Why one member does not leave.
     #[derive(Debug)]
@@ -103,11 +127,11 @@ mod imp {
 
     /// One member below the open view `root`: the confined open, then the rule on `fstat` of
     /// that fd.
-    pub(super) fn open_member(root: &Dir, rel: &Path) -> Result<OwnedFd, MemberError> {
+    pub(super) fn open_member(root: &Dir, rel: &Path) -> Result<ViewFd, MemberError> {
         let fd = OwnedFd::from(root.open_file_on_mount(rel).map_err(open_error)?);
         let stat = stat_of(&fd).map_err(MemberError::Stat)?;
         may_leave(&stat).map_err(MemberError::Refused)?;
-        Ok(fd)
+        Ok(ViewFd(fd))
     }
 
     /// The view's root as the service opens it.
@@ -121,9 +145,9 @@ mod imp {
     }
 
     impl Opener for ViewOpener {
-        type Fd = OwnedFd;
+        type Fd = ViewFd;
 
-        fn open_all(&self, members: &[PathBuf]) -> Result<Vec<OwnedFd>, String> {
+        fn open_all(&self, members: &[PathBuf]) -> Result<Vec<ViewFd>, String> {
             let root =
                 open_root(&self.root).map_err(|e| format!("{}: {e}", self.root.display()))?;
             members
@@ -133,6 +157,9 @@ mod imp {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+pub use imp::ViewFd;
 
 /// Off Linux there are no fds to hand out (development on the session bus).
 #[cfg(not(target_os = "linux"))]
@@ -161,7 +188,6 @@ mod tests {
     use super::*;
     use crate::fdrule::{may_leave, FileKind, FileStat, Refusal};
     use rustix::fs::{self as rfs, Mode, OFlags};
-    use std::os::fd::OwnedFd;
     use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 
     const ENTRY: &str = "0123456789abcdef0123456789abcdef";
@@ -184,7 +210,7 @@ mod tests {
 
     /// `Some(err)` on a kernel with unique mount ids; else the refusal (`Unsupported`) is asserted
     /// and `None` ends the case.
-    fn checked(r: Result<OwnedFd, MemberError>) -> Option<MemberError> {
+    fn checked(r: Result<ViewFd, MemberError>) -> Option<MemberError> {
         let err = r.map(drop).unwrap_err();
         if ruya_fs::unique_mount_ids() {
             return Some(err);
@@ -366,6 +392,64 @@ mod tests {
             (Ok(_), Ok(())) => {}
             (Err(MemberError::Refused(got)), Err(want)) => assert_eq!(got, want),
             (got, want) => panic!("{:?} against the rule's {want:?}", got.map(drop)),
+        }
+    }
+}
+
+/// The bus adapter takes the door's fd only (RUY-1831): `dbus.rs` names `OwnedFd` only as the bus's
+/// `zbus::zvariant::OwnedFd` in a reply type (never `OwnedFd::from`, `::new`, `from_raw_fd`), so an
+/// fd the fd rule has not passed has no way in by a line there. The conversion is `From<ViewFd>`
+/// in this file. A source read, host and Linux alike (the interface is Linux only).
+#[cfg(test)]
+mod bus_source {
+    /// The lines of `source` that build an fd by a route other than the door's `ViewFd`.
+    fn raw_fd_lines(source: &str) -> Vec<String> {
+        source
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .filter(|l| {
+                let mut rest = *l;
+                let mut raw = l.contains("from_raw_fd") || l.contains("FromRawFd");
+                while let Some(at) = rest.find("OwnedFd") {
+                    let (before, after) = rest.split_at(at);
+                    let after = &after["OwnedFd".len()..];
+                    raw |= !before.ends_with("zvariant::") || after.starts_with("::");
+                    rest = after;
+                }
+                raw
+            })
+            .map(|l| l.trim().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn no_other_fd_reaches_the_bus() {
+        let source = include_str!("dbus.rs");
+        let code = source.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+        assert!(
+            code.contains("zbus::zvariant::OwnedFd"),
+            "the reply types moved: update this test"
+        );
+        assert_eq!(raw_fd_lines(code), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_scan_sees_a_raw_fd() {
+        for line in [
+            "zbus::zvariant::OwnedFd::from(fd)",
+            "std::os::fd::OwnedFd::from(file)",
+            "let fd = unsafe { OwnedFd::from_raw_fd(3) };",
+            "use std::os::fd::FromRawFd;",
+            "fn f() -> Vec<OwnedFd> {",
+        ] {
+            assert_eq!(raw_fd_lines(line).len(), 1, "{line}");
+        }
+        for line in [
+            "fn f() -> (String, Vec<zbus::zvariant::OwnedFd>) {",
+            "// OwnedFd::from(fd) in a comment",
+            "fds.into_iter().map(Into::into).collect(),",
+        ] {
+            assert!(raw_fd_lines(line).is_empty(), "{line}");
         }
     }
 }
