@@ -148,6 +148,10 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     scene("playhero", 960, 540, QColor(10, 120, 130), QColor(20, 50, 90), QColor(255, 200, 80), 0);
     scene("playcard", 480, 270, QColor(240, 130, 40), QColor(170, 50, 30), QColor(255, 230, 150), 1);
     scene("playcover", 300, 450, QColor(120, 60, 200), QColor(50, 20, 110), QColor(240, 170, 255), 2);
+    // How AppArt fits or crops (RUY-1823): a ROM's 683 x 1024 portrait cover (2:3), a 4:3 box art and a 1920 x 1080 scene.
+    scene("romcover", 683, 1024, QColor(200, 60, 40), QColor(110, 20, 30), QColor(255, 220, 120), 2);
+    scene("fourthree", 640, 480, QColor(40, 150, 90), QColor(20, 70, 60), QColor(240, 240, 160), 1);
+    scene("widehd", 1920, 1080, QColor(10, 120, 130), QColor(20, 50, 90), QColor(255, 200, 80), 0);
     // A logo (RUY-856): white letters on a transparent ground, as a .play package's logo.webp.
     QImage logo(480, 120, QImage::Format_ARGB32);
     logo.fill(Qt::transparent);

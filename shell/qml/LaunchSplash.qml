@@ -18,6 +18,7 @@ FocusScope {
 
     property real u: 1
     property bool shown: false
+    readonly property real shownZoom: 1.04   // the art's scale once shown (`zoom` is its scale now)
     property string appId
     property string title
     property string picture       // hero or tile path, may be empty (then the generated art)
@@ -44,6 +45,14 @@ FocusScope {
     readonly property bool animating: dotsAnimation.running || zoomAnimation.running
                                       || fadeAnimation.running || blurAnimation.running
     readonly property real zoom: art.scale
+    // The text block's place (RUY-1823): it stands `textBottom` above the bottom edge and is at most `textReserve` high: the title
+    // as laid out, a status line, the force-quit detail or the dots (never both: the dots stop when it is not responding), the
+    // gap, the Close / Force quit button, and the gaps of the column between them.
+    readonly property real textBottom: height * Theme.safeArea + Theme.spaceXxxl * u
+    readonly property real textReserve: launchTitle.implicitHeight + launchStatus.implicitHeight
+                                        + Math.max(launchDetail.implicitHeight, dotRow.implicitHeight)
+                                        + Theme.spaceS * u + Math.max(closeButton.implicitHeight, forceQuitButton.implicitHeight)
+                                        + 4 * column.spacing
     readonly property alias closeButton: closeButton
     readonly property alias forceQuitButton: forceQuitButton
     // The dots breathe while something is happening: not on a launch that is slow, not on a stuck close.
@@ -102,10 +111,17 @@ FocusScope {
         clip: false
         monogram: false
         shimmer: false
+        // A fitted portrait cover is centred in the area above the text block (its tallest state, so it never moves when the
+        // status line, Close or Force quit come and go), inside the safe area, and stays there at the end of the zoom
+        // (RUY-1823, AppArt.fitZoom).
+        fitMarginX: splash.width * Theme.safeArea
+        fitMarginTop: splash.height * Theme.safeArea
+        fitMarginBottom: Math.max(splash.height * Theme.safeArea, splash.textBottom + splash.textReserve + Theme.spaceL * splash.u)
+        fitZoom: splash.shownZoom
         appId: splash.appId
         appName: splash.title
         picture: splash.picture
-        scale: splash.shown ? 1.04 : 1.0
+        scale: splash.shown ? splash.shownZoom : 1.0
         Behavior on scale {
             NumberAnimation { id: zoomAnimation; duration: Theme.launchMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
         }
@@ -121,7 +137,7 @@ FocusScope {
         id: blurLoader
         objectName: "launchBlurLoader"
         anchors.fill: parent
-        active: Theme.blurMax > 0 && splash.visible
+        active: Theme.blurMax > 0 && splash.visible && !art.fitted     // a fitted cover is sharp on every tier (04 §5.4)
         sourceComponent: Item {
             scale: art.scale
             ShaderEffectSource {
@@ -166,12 +182,13 @@ FocusScope {
         id: column
         anchors {
             left: parent.left; leftMargin: splash.width * Theme.safeArea
-            bottom: parent.bottom; bottomMargin: splash.height * Theme.safeArea + Theme.spaceXxxl * splash.u
+            bottom: parent.bottom; bottomMargin: splash.textBottom
         }
         width: Math.min(960 * splash.u, splash.width * 0.55)
         spacing: Theme.spaceS * splash.u
 
         Text {
+            id: launchTitle
             objectName: "launchTitle"
             width: parent.width
             textFormat: Text.PlainText
@@ -184,6 +201,7 @@ FocusScope {
             elide: Text.ElideRight
         }
         Text {
+            id: launchStatus
             objectName: "launchStatus"
             width: parent.width
             textFormat: Text.PlainText
@@ -197,6 +215,7 @@ FocusScope {
             elide: Text.ElideRight
         }
         Text {
+            id: launchDetail
             objectName: "launchDetail"
             width: parent.width
             textFormat: Text.PlainText
