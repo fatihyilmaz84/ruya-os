@@ -282,8 +282,10 @@
 
     <!-- Removes every box art file the service holds (the Settings card's "Delete artwork", ADR-048
          B10), and nothing else: the index, every entry's `match` and the identification tables
-         stay. The entries that had art go out in EntriesChanged's `changed` (their `art` is now "").
-         With `artwork` on, art is fetched again (RUY-1797). It waits for no import (the art is
+         stay. The entries that had art go out in EntriesChanged's `changed` (their `art` is now "");
+         after "failed" the entries whose art was removed are still announced. A repeat call is "ok"
+         with no EntriesChanged when no entry had art. It takes no actor: the caller's admin gate is
+         the caller's (ruya-platform's, ADR-048 A12). With `artwork` on, art is fetched again (RUY-1797). It waits for no import (the art is
          not the collection). Statuses: "ok", "failed" (the art folder could not be read or a file
          not removed; what was removed stays removed). -->
     <method name="DeleteArtwork">

@@ -411,8 +411,8 @@
          500.
 
          Residual risk (accepted, ADR-048 A12): ruya-platform may call GameData1's FixMatch,
-         SetSetting, DeleteArtwork and CancelJob (with the actor's admin flag) for whichever caller
-         it admits, so a compromised ruya-platform could change the collection's metadata, remove
+         SetSetting and CancelJob (with the actor's admin flag) and DeleteArtwork (which carries no
+         actor: the admin gate lives in ruya-platform alone) for whichever caller it admits, so a compromised ruya-platform could change the collection's metadata, remove
          its box art and cancel its jobs as an admin would; it can never import, delete or move a
          ROM file, which only the shell asks GameData1 for.
 
@@ -707,7 +707,12 @@
          an empty array (GameData1.OpenArt's rule, never a placeholder). The fd stays valid after
          the cover is replaced or removed; a new cover is a new token, announced in
          EntriesChanged's `changed`, and read with a new call. It is one fd of the door's 512 in
-         flight (shared with Roms.OpenRom and OpenRomArt). "ok", "not-an-app",
+         flight (shared with Roms.OpenRom and OpenRomArt). Every call also counts against the
+         caller's token bucket (Limits above: a burst of 10, then 2 per second), and that is the
+         limit a cover grid meets first: 40 covers asked at once are 10 "ok", then
+         "rate-limited", about 15 s for the rest. So ask for the visible covers only, cache each
+         picture by its `art` token, and ask again after a pause on "rate-limited" (which changes
+         nothing). "ok", "not-an-app",
          "invalid-argument" (not an entry id), "not-allowed", "not-found" (no entry has that id,
          or it was deleted), "no-art" (the entry has no box art now: its `art` is ""),
          "rate-limited" (also: 512 fds in flight), "failed". -->
@@ -721,11 +726,16 @@
 
     <!-- An admin's (RUY-1834): removes every box art file of the collection, and nothing else
          (GameData1's DeleteArtwork, the Settings tab's "Delete downloaded artwork", ADR-048 A14):
-         the entries, their matches and the identification tables stay. The entries that had art
-         are announced in EntriesChanged's `changed`, their `art` now "". With `artwork` on, the
-         art is fetched again. Direct: no card, no request. "ok", "not-an-app", "not-allowed"
-         (not admitted, a guest, or not an admin), "rate-limited", "failed" (also: a file could
-         not be removed; what was removed stays removed). -->
+         the entries, their matches and the identification tables stay. It is console-wide: the
+         collection is shared by every profile, so the art goes for all of them. The entries that
+         had art are announced in EntriesChanged's `changed`, their `art` now ""; after "failed"
+         the entries whose art was removed are still announced. A repeat call is "ok" with no
+         EntriesChanged when no entry had art (idempotent). An fd OpenArt already handed out
+         stays readable until it is closed. With `artwork` on, the art is fetched again. Direct:
+         no card, no request. The call counts against the caller's token bucket (Limits above);
+         "rate-limited" changes nothing. "ok", "not-an-app", "not-allowed" (not admitted, a
+         guest, or not an admin), "rate-limited", "failed" (also: a file could not be removed;
+         what was removed stays removed). -->
     <method name="DeleteArtwork">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>

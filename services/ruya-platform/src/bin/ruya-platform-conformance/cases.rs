@@ -2403,20 +2403,63 @@ pub const CASES: &[Case] = &[
     },
     Case {
         name: "an-admin-deletes-the-artwork-and-the-manager-hears-it",
-        covers: &[DELETE_ARTWORK, ENTRIES_CHANGED, MANAGE_OPEN_ART],
+        covers: &[
+            DELETE_ARTWORK,
+            ENTRIES_CHANGED,
+            MANAGE_OPEN_ART,
+            LIST_ENTRIES,
+        ],
         run: |ctx| {
-            // RUY-1834: every cover goes, the entries stay; the entries that had one ([`ONE`] and
-            // [`ADRIFT`]; [`PALE`] and [`FADED`] left the collection in earlier cases) come in
-            // EntriesChanged `changed`. The mock's DeliverCover then gives both their scenario
-            // covers back, for whatever runs after.
+            // RUY-1834: every cover goes, the entries stay; the entries that had one come in
+            // EntriesChanged `changed`. Self-contained: which entries have a cover now is read
+            // from ListEntries first (earlier cases deliver and remove some), and [`ONE`] and
+            // [`ADRIFT`] (needs a system) are given one by DeliverCover so both are among them.
+            // A repeat call is "ok" and announces nothing. DeliverCover then gives both their
+            // scenario covers back, for whatever runs after.
             let mut m = ctx.registered_manager()?;
-            ctx.roms(&mut m, "delete-artwork 0", DELETE_ARTWORK, Status::Ok)?;
-            let heard = ctx.signal(&mut m, 0, &format!("EntriesChanged - - {ONE}|{ADRIFT}"));
-            let none = heard.and_then(|()| ctx.manage_art(&mut m, ONE, Status::NoArt, ""));
             for id in [ONE, ADRIFT] {
                 ctx.deliver_cover(id)?;
             }
-            none?;
+            ctx.signals_are(
+                &mut m,
+                0,
+                &[
+                    format!("EntriesChanged - - {ONE}"),
+                    format!("EntriesChanged - - {ADRIFT}"),
+                ],
+            )?;
+            let listed = ctx.roms(&mut m, "entries-art 0 {}", LIST_ENTRIES, Status::Ok)?;
+            let mut had: Vec<&str> = listed
+                .split('|')
+                .filter_map(|word| word.split_once(':'))
+                .filter(|(_, art)| *art != "-")
+                .map(|(id, _)| id)
+                .collect();
+            had.sort_unstable();
+            if !had.contains(&ONE) || !had.contains(&ADRIFT) {
+                return Err(format!("ListEntries art before DeleteArtwork: {listed}"));
+            }
+            ctx.roms(&mut m, "delete-artwork 0", DELETE_ARTWORK, Status::Ok)?;
+            let heard = m.peer.signal(0)?;
+            let mut changed: Vec<&str> = heard
+                .strip_prefix("EntriesChanged - - ")
+                .and_then(|rest| rest.strip_suffix(" unicast"))
+                .map(|ids| ids.split('|').collect())
+                .unwrap_or_default();
+            changed.sort_unstable();
+            if changed != had {
+                return Err(format!(
+                    "DeleteArtwork's EntriesChanged: {heard:?}, expected `changed` = {had:?}"
+                ));
+            }
+            ctx.manage_art(&mut m, ONE, Status::NoArt, "")?;
+            // Idempotent: nothing had art, so "ok" and no EntriesChanged (the fence below is
+            // the next signal).
+            ctx.roms(&mut m, "delete-artwork 0", DELETE_ARTWORK, Status::Ok)?;
+            ctx.fenced(&mut m)?;
+            for id in [ONE, ADRIFT] {
+                ctx.deliver_cover(id)?;
+            }
             ctx.signals_are(
                 &mut m,
                 0,
