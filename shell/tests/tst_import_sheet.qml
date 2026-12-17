@@ -319,6 +319,11 @@ Item {
             compare(find("importSheetFree").color, Theme.errorText)
             verify(find("importSheetImport").dimmed)
             verify(!find("importSheetNeedsNote").visible)
+            keyClick(Qt.Key_Right)
+            verify(find("importSheetImport").activeFocus)
+            compare(hintTexts(), ["back Cancel"], "a dimmed Import shows no A (no space)")
+            keyClick(Qt.Key_Left)
+            verify(row("snes").activeFocus)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                 // PlayStation off: 712 MiB
             keyClick(Qt.Key_Down)
@@ -398,6 +403,8 @@ Item {
             GameData.mockReplyDelay(300)
             keyClick(Qt.Key_Return)
             verify(find("importSheet").sending)
+            verify(find("importSheetImport").dimmed, "Import is dimmed while on its way")
+            compare(hintTexts(), [], "neither A nor B acts: no hint")
             keyClick(Qt.Key_Return)
             keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Left)
@@ -451,16 +458,19 @@ Item {
 
         // ---- messages ----
 
+        // `head`: the caption under the title after the filesystem and size ("" for none: nothing was counted).
         function test_messages_data() {
             return [{ tag: "empty", scan: { systems: [], incomplete: [], result: { files: 5, folders: 1, not_games: 5 } },
-                      view: "empty", text: "No games found on this drive.",
+                      view: "empty", text: "No games found on this drive.", head: "5 files in 1 folder",
                       caption: "Every folder was searched. 5 files are not games and stay on the drive.", retry: false },
                     { tag: "duplicates", scan: { systems: [], incomplete: [], result: { files: 4, folders: 1, duplicates: 4 } },
-                      view: "duplicates", text: "Everything on this drive is already in your library.",
+                      view: "duplicates", text: "Everything on this drive is already in your library.", head: "4 files in 1 folder",
                       caption: "Every folder was searched.", retry: false },
                     { tag: "unreadable", scan: { systems: [], result: { status: "failed", reason: "drive-unreadable" } },
-                      view: "unreadable", text: "Ruya Stick can't be read.",
-                      caption: "Try plugging it in again, or use another drive.", retry: true }]
+                      view: "unreadable", text: "Ruya Stick can't be read.", head: "",
+                      caption: "Try plugging it in again, or use another drive.", retry: true },
+                    { tag: "failed", scan: { systems: [], result: { status: "failed", reason: "io-error" } },
+                      view: "failed", text: "Something went wrong. Try again.", head: "", caption: "", retry: true }]
         }
         function test_messages(data) {
             start()
@@ -471,6 +481,9 @@ Item {
             waitView(data.view)
             compare(text("importSheetMessageText"), data.text)
             compare(text("importSheetMessageCaption"), data.caption)
+            const stick = Storage.volumes.find(v => v.id === "vol-stick")
+            compare(text("importSheetCaption"), ["exFAT", Storage.formatBytes(stick.sizeBytes)].concat(data.head ? [data.head] : []).join(" · "),
+                    "the counts only where the scan counted")
             compare(find("importSheetTryAgain").visible, data.retry)
             tryVerify(() => find(data.retry ? "importSheetTryAgain" : "importSheetClose").activeFocus)
             if (data.retry) {
@@ -696,6 +709,7 @@ Item {
                   keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Return] },
                 { name: "i-needs", drives: ["vol-stick"], view: "preview", scan: preview, keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down] },
                 { name: "i-space", drives: ["vol-stick"], view: "preview", scan: preview, free: 1.1e9 },
+                { name: "i-many-top", drives: ["vol-stick"], view: "preview", scan: many, keys: [Qt.Key_Left] },
                 { name: "i-many", drives: ["vol-stick"], view: "preview", scan: many,
                   keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down] },
                 { name: "i-incomplete", drives: ["vol-stick"], view: "preview",

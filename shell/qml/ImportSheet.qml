@@ -132,7 +132,8 @@ FocusScope {
         if (step !== "session")
             return ""
         const parts = [Storage.filesystemName(drive.filesystem ?? ""), Storage.formatBytes(drive.sizeBytes ?? 0)]
-        if (result.files !== undefined)
+        // An unreadable or failed scan counted nothing: no "0 files in 0 folders".
+        if (result.files !== undefined && view !== "unreadable" && view !== "failed")
             parts.push(qsTr("%n file(s) in %1", "Files found on a drive; %1 is how many folders",
                             result.files).arg(qsTr("%n folder(s)", "Where the files were found", result.folders ?? 0)))
         return parts.join(" · ")
@@ -210,6 +211,8 @@ FocusScope {
         case "choose": return [{ action: "accept", text: qsTr("Select") }, cancel]
         case "scan": return [cancel]
         case "preview":
+            if (sending)
+                return []                   // Import is on its way: neither A nor B acts
             if (rows.activeFocus)
                 return [{ action: "accept", text: qsTr("Toggle") }, cancel]
             if (importButton.activeFocus)
@@ -789,7 +792,7 @@ FocusScope {
                     width: parent.width
                     u: sheet.u
                     text: sheet.toCopyGames > 0 ? qsTr("Import %n game(s)", "", sheet.toCopyGames) : qsTr("Import")
-                    dimmed: !sheet.canImport
+                    dimmed: !sheet.canImport || sheet.sending
                     onActiveFocusChanged: if (activeFocus) sheet.previewFocus = "import"
                     onAccepted: sheet.importNow()
                     onBlocked: Sfx.error()

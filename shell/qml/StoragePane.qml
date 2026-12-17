@@ -318,7 +318,7 @@ SettingsPane {
     function volumeValue(fs, mounted, readOnly, free, size) {
         if (!mounted)
             return qsTr("Not supported")
-        const parts = [Storage.filesystemName(fs),qsTr("%1 free of %2").arg(Storage.formatBytes(free)).arg(Storage.formatBytes(size))]
+        const parts = [Storage.filesystemName(fs), qsTr("%1 free of %2").arg(Storage.formatBytes(free)).arg(Storage.formatBytes(size))]
         if (readOnly)
             parts.push(qsTr("Read-only"))
         return parts.join(" · ")
