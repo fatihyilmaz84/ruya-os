@@ -37,6 +37,7 @@ Item {
     }
 
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
+    SignalSpy { id: finishedSpy; target: ImportSession; signalName: "finished" }
 
     TestCase {
         id: tc
@@ -411,19 +412,28 @@ Item {
 
         // The request ends (ManageClosed) while Import is on its way: the job runs, nothing is answered, no toast; the
         // late finished() of the detached Import is not the sheet's.
+        // ... and its late answer is not the next request's: a sheet opened again meanwhile stays open, unanswered.
         function test_a_request_closed_while_sending_gets_no_answer() {
             const open = openPreview()
             tryVerify(() => find("importSheetImport").activeFocus)
-            GameData.mockReplyDelay(200)
+            GameData.mockReplyDelay(1500)
             keyClick(Qt.Key_Return)
             Platform.mockCloseRequest(open.id, true, "timeout")
             tryVerify(() => !door().shown)
             verify(!sheet().sending)
-            tryVerify(() => GameData.mockPendingReplies() === 0, 3000)
-            tryVerify(() => GameData.jobs.length === 1, 2000, "the job runs")
-            wait(50)
-            compare(answers().length, 0)
+            finishedSpy.clear()
+            const next = ask()
+            tryVerify(() => sheet().requestId === next && sheet().shown, 3000, "the next request's sheet")
+            tryVerify(() => finishedSpy.count >= 1, 5000, "the first Import's late answer")
+            compare(finishedSpy.signalArguments[0][0], "ok")
+            tryVerify(() => GameData.mockPendingReplies() === 0, 5000)
+            // The next scan meets the running job (busy, as the service); the sheet stays open for the next request.
+            verify(door().shown && sheet().shown && sheet().requestId === next)
+            compare(answers().length, 0, "neither request is answered by the late job")
             verify(!toastTexts().some(t => t.startsWith("Importing")), "no toast for a gone request: " + JSON.stringify(toastTexts()))
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => answers().length === 1)
+            compare([answers()[0].request, answers()[0].status], [next, "cancelled"])
         }
 
         // Back from the preview answers cancelled; the held scan is dropped.
