@@ -125,7 +125,14 @@ fn candidates_are_the_apps_whose_metainfo_declares_the_system() {
         lib.play_with_choices("p1", item)
             .unwrap()
             .into_iter()
-            .map(|c| (c.candidate.app, c.candidate.name, c.chosen, c.default))
+            .map(|c| {
+                (
+                    c.candidate.app,
+                    c.candidate.name,
+                    c.chosen,
+                    c.default.is_some(),
+                )
+            })
             .collect()
     };
     // Two candidates, by name; none chosen, so neither is the default.
@@ -156,7 +163,7 @@ fn no_candidate_is_no_app_and_one_is_the_only_one() {
     lib.refresh();
     assert_eq!(app(lib.play_with_app("p1", ASHEN)), ok(DUCK, "only"));
     let only = lib.play_with_choices("p1", ASHEN).unwrap();
-    assert!(only[0].chosen && only[0].default);
+    assert!(only[0].chosen && only[0].default == Some(Origin::Only));
 }
 
 #[test]
@@ -179,7 +186,7 @@ fn the_choice_is_per_profile_and_the_item_beats_the_system() {
         Ok(true)
     );
     assert_eq!(app(lib.play_with_app("p1", ASHEN)), ok(BEETLE, "item"));
-    let marks: Vec<(String, bool, bool)> = lib
+    let marks: Vec<(String, bool, Option<Origin>)> = lib
         .play_with_choices("p1", ASHEN)
         .unwrap()
         .into_iter()
@@ -187,7 +194,10 @@ fn the_choice_is_per_profile_and_the_item_beats_the_system() {
         .collect();
     assert_eq!(
         marks,
-        [(BEETLE.into(), true, false), (DUCK.into(), false, true)],
+        [
+            (BEETLE.into(), true, None),
+            (DUCK.into(), false, Some(Origin::System))
+        ],
         "the game's choice is chosen, the system's is the default"
     );
     // Clearing the item's choice gives the system's back; a second clear changes nothing.
@@ -359,6 +369,110 @@ fn the_read_calls_check_their_arguments() {
         Some(Status::Unknown)
     );
     assert_eq!(app(lib.play_with_app("a/b", ASHEN)), Err(Status::Invalid));
+}
+
+/// ADR-048 A17.2 (RUY-1816): `system:<id>` as the item of the two read calls answers the system
+/// layers only, each origin and `no_app`; a system systems.toml does not name is `invalid`.
+#[test]
+fn a_system_key_reads_the_system_layers_only() {
+    let state = tempfile::tempdir().unwrap();
+    let fp = installation();
+    let lib = library(&fp, state.path());
+    let psx = "system:psx";
+    let default_of = |profile: &str| -> Vec<(String, bool, Option<Origin>)> {
+        lib.play_with_choices(profile, psx)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.candidate.app, c.chosen, c.default))
+            .collect()
+    };
+    // no_app: two candidates and nothing chosen.
+    assert_eq!(app(lib.play_with_app("p1", psx)), Err(Status::NoApp));
+    assert_eq!(
+        default_of("p1"),
+        [(BEETLE.into(), false, None), (DUCK.into(), false, None)]
+    );
+    // An item key never reaches a system read.
+    let item = format!("item:{ASHEN}");
+    lib.store_play_with("p1", &item, BEETLE, false, false)
+        .unwrap();
+    assert_eq!(app(lib.play_with_app("p1", psx)), Err(Status::NoApp));
+    lib.store_play_with("p1", &item, "", false, false).unwrap();
+    // system: the profile's layer.
+    lib.store_play_with("p1", psx, DUCK, false, false).unwrap();
+    assert_eq!(app(lib.play_with_app("p1", psx)), ok(DUCK, "system"));
+    assert_eq!(
+        default_of("p1"),
+        [
+            (BEETLE.into(), false, None),
+            (DUCK.into(), true, Some(Origin::System))
+        ]
+    );
+    assert_eq!(app(lib.play_with_app("p2", psx)), Err(Status::NoApp));
+    // system_all: the all-profiles layer beats the profile's.
+    lib.store_play_with("p3", psx, BEETLE, true, false).unwrap();
+    assert_eq!(app(lib.play_with_app("p1", psx)), ok(BEETLE, "system_all"));
+    assert_eq!(
+        default_of("p1"),
+        [
+            (BEETLE.into(), true, Some(Origin::SystemAll)),
+            (DUCK.into(), false, None)
+        ]
+    );
+    // only: nothing chosen and exactly one candidate.
+    lib.store_play_with("p3", psx, "", true, false).unwrap();
+    lib.store_play_with("p1", psx, "", false, false).unwrap();
+    *fp.rows.lock().unwrap() = "org.example.DuckStation\tDuckStation\tflathub\n".into();
+    lib.refresh();
+    assert_eq!(app(lib.play_with_app("p1", psx)), ok(DUCK, "only"));
+    assert_eq!(default_of("p1"), [(DUCK.into(), true, Some(Origin::Only))]);
+    // A system no app plays is ok and empty, and no_app.
+    assert_eq!(
+        app(lib.play_with_app("p1", "system:n64")),
+        Err(Status::NoApp)
+    );
+    assert!(lib
+        .play_with_choices("p1", "system:n64")
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn a_system_key_that_systems_toml_does_not_name_or_is_malformed_is_invalid() {
+    let state = tempfile::tempdir().unwrap();
+    let lib = library(&installation(), state.path());
+    for item in [
+        "system:gba",
+        "system:",
+        "system:PSX",
+        "system:ps-x",
+        "system:psx/..",
+        "item:rom:0123456789abcdef0123456789abcdef",
+    ] {
+        assert_eq!(app(lib.play_with_app("p1", item)), Err(Status::Invalid));
+        assert_eq!(
+            lib.play_with_choices("p1", item).err(),
+            Some(Status::Invalid),
+            "{item}"
+        );
+    }
+    assert_eq!(
+        app(lib.play_with_app("a/b", "system:psx")),
+        Err(Status::Invalid),
+        "a malformed profile is invalid first"
+    );
+    // Without a systems.toml nothing is named.
+    let none = LibraryIface::new(Sources {
+        lister: Box::new(installation()),
+        play_root: "/nonexistent".into(),
+        play_runners: "/nonexistent".into(),
+        choices_dir: state.path().to_path_buf(),
+        systems: None,
+    });
+    assert_eq!(
+        app(none.play_with_app("p1", "system:psx")),
+        Err(Status::Invalid)
+    );
 }
 
 #[test]

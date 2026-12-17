@@ -102,11 +102,13 @@ private:
     // Play with: the system of ROM item id ("" when the mock has no such ROM), the candidates for system (by name, then
     // app id), whether a system is known, and the app Play uses with its origin ({"", ""} when none).
     QString romSystemOf(const QString &item) const;
+    // The system a read call asks about: the ROM's, or the id of a "system:<id>" item (ADR-048 A17.2).
+    QString playWithSystemOf(const QString &item) const;
     QList<LibraryCandidate> candidatesFor(const QString &system) const;
     bool knownSystem(const QString &system) const;
     QPair<QString, QString> resolvePlayWith(const QString &profile, const QString &item, const QString &system,
                                             const QList<LibraryCandidate> &candidates, bool systemOnly) const;
-    // The status of a read call for profile and item ("ok" when it is a ROM item of the mock).
+    // The status of a read call for profile and item ("ok" when it is a ROM item of the mock or a system it knows).
     QString playWithStatus(const QString &profile, const QString &item) const;
 
     QList<LibraryItem> m_items; // every installed item, Steam ones included

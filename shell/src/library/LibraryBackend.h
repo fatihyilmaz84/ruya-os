@@ -218,16 +218,23 @@ struct LibraryCandidate
     QString kind = QStringLiteral("emulator");
     bool chosen = false;    // Play of the game uses it now
     bool isDefault = false; // the system's default (Library1 "default")
+    // Where the default comes from ("system_all", "system" or "only"; Library1 "origin", ADR-048 A17.2): "" except
+    // on the default's candidate.
+    QString origin;
 
     QVariantMap toVariant() const
     {
-        return {
+        QVariantMap v = {
             {QStringLiteral("app"), app},
             {QStringLiteral("name"), name},
             {QStringLiteral("kind"), kind},
             {QStringLiteral("chosen"), chosen},
             {QStringLiteral("isDefault"), isDefault},
         };
+        // As on the wire, the key is there only on the default's record.
+        if (!origin.isEmpty())
+            v.insert(QStringLiteral("origin"), origin);
+        return v;
     }
 };
 
@@ -269,7 +276,8 @@ public:
     virtual void setPreferredInstallation(const QString &profile, const QString &game, const QString &installation) = 0;
     virtual void linkInstallations(const QString &profile, const QString &a, const QString &b) = 0;
     virtual void unlinkInstallation(const QString &profile, const QString &installation) = 0;
-    // RUY-1413, Play with (ADR-048 A13): which app plays ROM item `item` ("rom:<entry-id>"). playWith answers
+    // RUY-1413, Play with (ADR-048 A13): which app plays ROM item `item` ("rom:<entry-id>", or "system:<id>" for the
+    // system's default, which only the system layers answer: A17.2). playWith answers
     // with playWithAnswered (app and origin "" unless status is "ok"), playWithCandidates with
     // playWithCandidatesListed, setPlayWith (key "system:<id>" or "item:rom:<entry-id>", app "" clears, allProfiles:
     // the console's all-profiles layer) with playWithSet. status: a Library1 status string ("ok", "no_app",

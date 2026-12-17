@@ -100,6 +100,7 @@ LibraryCandidate toCandidate(const QVariantMap &d)
     c.kind = d.value(QStringLiteral("kind"), c.kind).toString();
     c.chosen = d.value(QStringLiteral("chosen")).toBool();
     c.isDefault = d.value(QStringLiteral("default")).toBool();
+    c.origin = d.value(QStringLiteral("origin")).toString();
     return c;
 }
 

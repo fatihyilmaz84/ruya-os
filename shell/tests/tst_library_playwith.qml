@@ -147,6 +147,50 @@ Item {
             compare(resolve(kart), ["ok", mednafen, "only"])
         }
 
+        // The record of the default among Library.playWithCandidates(item)'s, or the keys of the others.
+        function originsOf(item) {
+            candidates(item)
+            return listed.signalArguments[listed.count - 1][2].map(c => ("origin" in c) ? c.origin : null)
+        }
+
+        // RUY-1816 (ADR-048 A17.2): "system:<id>" as the item reads the system layers only; each origin and no_app.
+        function test_a_system_key_reads_the_default_with_its_origin() {
+            compare(resolve("system:psx"), ["no_app", "", ""], "two candidates, nothing chosen")
+            compare(originsOf("system:psx"), [null, null], "no default, no origin")
+            compare(resolve("system:snes"), ["ok", mednafen, "only"])
+            compare(candidates("system:snes"), ["ok", [[mednafen, true, true]]])
+            compare(originsOf("system:snes"), ["only"])
+            // An item key is no part of a system read.
+            compare(set("item:" + ashen, mednafen, false), "ok")
+            compare(resolve("system:psx"), ["no_app", "", ""])
+            compare(set("item:" + ashen, "", false), "ok")
+            compare(set("system:psx", duck, false), "ok")
+            compare(resolve("system:psx"), ["ok", duck, "system"])
+            compare(candidates("system:psx"), ["ok", [[duck, true, true], [mednafen, false, false]]])
+            compare(originsOf("system:psx"), ["system", null], "origin only on the default's record")
+            compare(set("system:psx", mednafen, true), "ok")
+            compare(resolve("system:psx"), ["ok", mednafen, "system_all"])
+            compare(originsOf("system:psx"), [null, "system_all"])
+            Library.profile = "p2"
+            tryCompare(Library, "activeProfile", "p2")
+            compare(resolve("system:psx"), ["ok", mednafen, "system_all"], "for every profile")
+        }
+
+        // The ROM item's record carries the origin on the default too, and only there.
+        function test_a_rom_item_names_the_origin_of_its_default_only() {
+            compare(set("system:psx", duck, false), "ok")
+            compare(set("item:" + ashen, mednafen, false), "ok")
+            compare(candidates(ashen)[1], [[duck, false, true], [mednafen, true, false]])
+            compare(originsOf(ashen), ["system", null])
+        }
+
+        function test_a_system_key_the_library_does_not_know_is_invalid() {
+            for (const item of ["system:gba", "system:", "system:PSX", "system:all", "system:manage", "system:ps-x"]) {
+                compare(resolve(item), ["invalid", "", ""], item)
+                compare(candidates(item), ["invalid", []], item)
+            }
+        }
+
         function test_an_answer_for_another_profile_is_dropped() {
             Library.playWith(ashen) // for p1
             Library.profile = "p2"

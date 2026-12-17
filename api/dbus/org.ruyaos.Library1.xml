@@ -231,6 +231,10 @@
     chosen       b    Play of the game uses it now (PlayWith's answer)
     default      b    the system's default: what Play uses for a game of the system with no choice of
                       its own (the system keys, else the only candidate)
+    origin       s    where the default comes from ("system_all", "system" or "only"); absent except
+                      on the record with `default` true (ADR-048 A17.2)
+  For the item "system:<id>" (below) the one `chosen` record is the default: Play of a game of the
+  system with no choice of its own uses it.
   No path is served.
 
   Status strings (stable API):
@@ -243,8 +247,9 @@
                  PutProfileItems and SetActiveProfile a malformed profile id or a refused document;
                  for the installation calls an installation linked to itself, an installation of
                  another game (SetPreferredInstallation) or one no link holds (UnlinkInstallation:
-                 alone, or there by an identical key); for the Play with calls an item that is not
-                 "rom:<entry-id>", and for SetPlayWith a key outside the grammar, a system
+                 alone, or there by an identical key); for PlayWith and PlayWithCandidates an item
+                 that is neither "rom:<entry-id>" nor "system:<id>", or a system systems.toml does
+                 not name; and for SetPlayWith a key outside the grammar, a system
                  systems.toml does not name, or an app that is not a current candidate for it
     "failed"     the choice (or the link, the preference) could not be stored; SetPlayWith also when
                  the layer holds 1024 keys already, or Profiles1 did not answer (all_profiles)
@@ -394,7 +399,11 @@
 
     <!-- The app Play of ROM item `item` ("rom:<entry-id>") uses for `profile`, and where it comes
          from ("item_all", "item", "system_all", "system" or "only"). "ok", "no_app", "unknown",
-         "invalid" or "failed"; `app` and `origin` are "" unless "ok". Nothing is stored. -->
+         "invalid" or "failed"; `app` and `origin` are "" unless "ok". Nothing is stored.
+         `item` may also be "system:<id>" (SetPlayWith's key grammar, ADR-048 A17.2): the answer is
+         then the system's default, only the system layers read: `origin` is "system_all",
+         "system" or "only", else "no_app"; a system systems.toml does not name is "invalid".
+         Compatible extension: the answers for a ROM item are unchanged. -->
     <method name="PlayWith">
       <arg name="profile" type="s" direction="in"/>
       <arg name="item" type="s" direction="in"/>
@@ -405,7 +414,10 @@
 
     <!-- The candidates for ROM item `item` (Candidate records, by name then app id; empty when no
          app plays its system, which is "ok"), the one PlayWith answers and the system's default
-         marked. "ok", "unknown", "invalid" or "failed"; empty unless "ok". -->
+         marked, with its `origin`. "ok", "unknown", "invalid" or "failed"; empty unless "ok".
+         `item` may also be "system:<id>" (as for PlayWith): the system's candidates, the default
+         the one `chosen` and the one with `default` and `origin`; a system systems.toml does not
+         name is "invalid" (A17.2). -->
     <method name="PlayWithCandidates">
       <arg name="profile" type="s" direction="in"/>
       <arg name="item" type="s" direction="in"/>

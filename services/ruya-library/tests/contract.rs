@@ -275,7 +275,7 @@ fn library1_runner_and_resolution_records_have_the_documented_keys() {
 #[test]
 fn library1_candidate_record_and_play_with_keys_are_the_documented_ones() {
     use ruya_library::dbus::{candidate_record, CandidateChoice};
-    use ruya_library::play_with::{parse_key, Candidate, Key};
+    use ruya_library::play_with::{parse_key, Candidate, Key, Origin};
     let c = |chosen, default| CandidateChoice {
         candidate: Candidate {
             app: "org.example.Emu".into(),
@@ -284,20 +284,24 @@ fn library1_candidate_record_and_play_with_keys_are_the_documented_ones() {
         chosen,
         default,
     };
+    // `origin` is on the default's record and nowhere else (ADR-048 A17.2): the sample without a
+    // default serves no `origin`, the one with it serves it, and the contract marks it optional.
+    let plain = record_signatures(&candidate_record(&c(true, None)));
+    let default = record_signatures(&candidate_record(&c(false, Some(Origin::System))));
+    assert!(!plain.contains_key("origin"));
+    assert_eq!(default.get("origin").map(String::as_str), Some("s"));
     assert_record_served(
         "org.ruyaos.Library1.xml",
         "Candidate",
-        &[
-            (
-                "chosen",
-                record_signatures(&candidate_record(&c(true, false))),
-            ),
-            (
-                "default",
-                record_signatures(&candidate_record(&c(false, true))),
-            ),
-        ],
+        &[("chosen", plain), ("default", default)],
     );
+    for origin in [Origin::SystemAll, Origin::System, Origin::Only] {
+        let served = candidate_record(&c(false, Some(origin)));
+        assert_eq!(
+            String::try_from(served["origin"].try_clone().unwrap()).unwrap(),
+            origin.as_str()
+        );
+    }
     let xml = ruya_contract_test::read_contract("org.ruyaos.Library1.xml");
     let entry = "0123456789abcdef0123456789abcdef";
     for (documented, key, parsed) in [
