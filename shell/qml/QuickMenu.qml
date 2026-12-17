@@ -57,6 +57,8 @@ Item {
     property var guideKey: function (key) { return false }
 
     readonly property bool hasApp: app !== null
+    // The app in front is a game (the shell's `frontIsGame`, RUY-1856); read only while `hasApp`.
+    property bool appIsGame: true
     readonly property alias actions: actions
     readonly property alias panel: panel
 
@@ -259,7 +261,9 @@ Item {
 
     // ---- panels (T-450, T-452): a panel replaces the Quick Hub's rows in this same list ---------------------
     // The panels that exist, in the order of their icons (02 §1.6); an icon appears only when its panel is built.
-    readonly property var panelIds: ["audio", "controllers", "performance", "notifications"]
+    // The Performance icon is there while the numbers can be shown: over Home or over a game, not over an app
+    // (`appIsGame`, RUY-1856: the overlay is drawn only over games, so its switch is offered where it counts).
+    readonly property var panelIds: ["audio", "controllers"].concat(hasApp && !appIsGame ? [] : ["performance"], ["notifications"])
     onPanelIdsChanged: rebuild()
 
     // A panel is a table of row descriptors (T-452), the one place a row's behaviour is written:
@@ -315,7 +319,8 @@ Item {
         if (id === "performance") {
             return { title: qsTr("Performance"), rows: [
                 // The numbers are drawn over the game by PerformanceReadout (T-469), not here: the Hub freezes the game.
-                { key: "performance:overlay", label: qsTr("Performance overlay"), kind: "toggle",
+                // Only over games (RUY-1856): the row says so, and the panel is not offered over an app.
+                { key: "performance:overlay", label: qsTr("Show over games"), kind: "toggle",
                   value: () => perfOverlayOn() ? qsTr("On") : qsTr("Off"),
                   activate: () => DeviceSettings.setPerformanceOverlay(Profiles.activeProfile, !perfOverlayOn()) },
                 { key: "performance:interval", label: qsTr("Update every"), kind: "choice",

@@ -3502,12 +3502,12 @@ Bu geri alınamaz.</translation>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+97"/>
-        <location line="+451"/>
+        <location line="+454"/>
         <source>USB drive</source>
         <translation>USB sürücü</translation>
     </message>
     <message>
-        <location line="-441"/>
+        <location line="-444"/>
         <source>Needs a system</source>
         <translation>Sistem gerekli</translation>
     </message>
@@ -3548,7 +3548,7 @@ Bu geri alınamaz.</translation>
         <translation>Birden fazla sürücü takılı.</translation>
     </message>
     <message numerus="yes">
-        <location line="+5"/>
+        <location line="+6"/>
         <source>%n file(s) in %1</source>
         <comment>Files found on a drive; %1 is how many folders</comment>
         <translation>
@@ -3658,21 +3658,21 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+389"/>
+        <location line="+391"/>
         <location line="+206"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-594"/>
-        <location line="+13"/>
+        <location line="-596"/>
+        <location line="+15"/>
         <location line="+661"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-672"/>
-        <location line="+7"/>
+        <location line="-674"/>
+        <location line="+9"/>
         <location line="+3"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -6247,20 +6247,20 @@ Bu geri alınamaz.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+454"/>
+        <location filename="../qml/QuickMenu.qml" line="+459"/>
         <source>Bluetooth</source>
         <translation>Bluetooth</translation>
     </message>
     <message>
-        <location line="-170"/>
-        <location line="+260"/>
+        <location line="-171"/>
+        <location line="+261"/>
         <source>Mute</source>
         <translation>Sessiz</translation>
     </message>
     <message>
-        <location line="-259"/>
+        <location line="-260"/>
         <location line="+13"/>
-        <location line="+21"/>
+        <location line="+22"/>
         <location line="+23"/>
         <source>Off</source>
         <translation>Kapalı</translation>
@@ -6271,15 +6271,15 @@ Bu geri alınamaz.</translation>
         <translation>Bağlı değil</translation>
     </message>
     <message>
-        <location line="-529"/>
+        <location line="-530"/>
         <location line="+13"/>
-        <location line="+21"/>
+        <location line="+22"/>
         <location line="+23"/>
         <source>On</source>
         <translation>Açık</translation>
     </message>
     <message>
-        <location line="-254"/>
+        <location line="-257"/>
         <source>Could not switch the audio output</source>
         <translation>Ses çıkışı değiştirilemedi</translation>
     </message>
@@ -6289,7 +6289,7 @@ Bu geri alınamaz.</translation>
         <translation>Mikrofon değiştirilemedi</translation>
     </message>
     <message>
-        <location line="+189"/>
+        <location line="+191"/>
         <source>Audio</source>
         <translation>Ses</translation>
     </message>
@@ -6314,7 +6314,12 @@ Bu geri alınamaz.</translation>
         <translation>Performans</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+3"/>
+        <source>Show over games</source>
+        <translation>Oyunların üzerinde göster</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Update every</source>
         <translation>Yenileme aralığı</translation>
     </message>
@@ -6470,7 +6475,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="-297"/>
+        <location line="-298"/>
         <source>Output</source>
         <translation>Çıkış</translation>
     </message>
@@ -6485,12 +6490,7 @@ Bu geri alınamaz.</translation>
         <translation>Mikrofonu sustur</translation>
     </message>
     <message>
-        <location line="+21"/>
-        <source>Performance overlay</source>
-        <translation>Performans göstergesi</translation>
-    </message>
-    <message>
-        <location line="+247"/>
+        <location line="+269"/>
         <source>Switch</source>
         <translation>Geç</translation>
     </message>
@@ -7224,7 +7224,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+808"/>
+        <location filename="../qml/Shell.qml" line="+822"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -7400,7 +7400,7 @@ Bu geri alınamaz.</translation>
         <translation>Seçenekler</translation>
     </message>
     <message>
-        <location line="+208"/>
+        <location line="+209"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>Seçilen ses teması kullanılamıyor</translation>
     </message>
@@ -7410,7 +7410,7 @@ Bu geri alınamaz.</translation>
         <translation>Bunun yerine standart tema çalıyor.</translation>
     </message>
     <message>
-        <location line="-258"/>
+        <location line="-259"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
@@ -7449,7 +7449,7 @@ Bu geri alınamaz.</translation>
         <translation>Bölümler</translation>
     </message>
     <message>
-        <location line="+188"/>
+        <location line="+189"/>
         <source>mock services</source>
         <translation>sahte hizmetler</translation>
     </message>

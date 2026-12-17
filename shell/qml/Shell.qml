@@ -213,6 +213,20 @@ FocusScope {
         return run ? run.appId : record.appId
     }
 
+    // The app in front is a game (RUY-1856): the Library item of what its instance runs has kind "game". The
+    // instance's own `item` first ("steam:<appid>" of a Steam child, "rom:<id>" of a played ROM, "flatpak:<id>"),
+    // else the item that owns its application id (any installation, RUY-137). An instance no Library item names,
+    // or a window with no instance, is not a game: nothing is shown over what the shell cannot name. The
+    // Library kind is the only test, no application id is listed here. Reads `Library.items`, so it follows the list.
+    readonly property bool frontIsGame: {
+        const run = focusedApp ? instanceOfWindow(recordOf(focusedApp)) : undefined
+        if (!run || Library.items.length === 0)
+            return false
+        const own = Library.item(run.item)
+        const found = own.id !== undefined ? own : Library.itemForApp(run.appId)
+        return found.kind === "game"
+    }
+
     // An app the Hub froze stays frozen until the player resumes it (T-464): it is never the front app
     // by itself, or HubPause would thaw it behind the window that took the screen. A frozen app the Hub
     // did not freeze (its profile left and ruya-session froze it, T-165; a shell restart) is thawed by
@@ -3264,7 +3278,7 @@ FocusScope {
     }
 
     // The performance overlay (T-469): the Hub's switch for the signed-in profile, a game in front (not Home,
-    // not a page: appOpen), and nothing covering it: not the Hub, the launch or closing splash, the screen
+    // not a page: appOpen; not an app: frontIsGame, RUY-1856), and nothing covering it: not the Hub, the launch or closing splash, the screen
     // saver or the dark screen. Above the game, below the toasts; the right corner also gives way to a toast.
     PerformanceReadout {
         id: perfReadout
@@ -3275,7 +3289,7 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         shown: root.signedIn && DeviceSettings.performanceOverlayProfiles[Profiles.activeProfile] === true
-               && root.appOpen && root.focusedApp !== null && !systemPanel.open && !root.launching
+               && root.appOpen && root.frontIsGame && !systemPanel.open && !root.launching
                && !root.closingScreen && !IdleClock.covered
         rightBlocked: toasts.visibleCount > 0
     }
@@ -3301,6 +3315,7 @@ FocusScope {
         bottomReserve: hintBar.height + Theme.spaceM * root.u
         app: root.quickMenuApp
         others: root.quickMenuOthers
+        appIsGame: root.frontIsGame
         guideKey: key => root.isGuideKey(key)
         onSettledChanged: {
             if (settled)

@@ -22,6 +22,7 @@ Item {
         Item {
             objectName: "standInApp"
             property string appId: "org.example.Racer"
+            property int pid: 0
             property int lastKey: 0
             property int keys: 0
             Keys.onPressed: event => { lastKey = event.key; keys += 1; event.accepted = true }
@@ -119,6 +120,26 @@ Item {
             return app
         }
 
+        // Starts `appId` as Ada (Session1 launches any org.example.* id) and puts a window of it in front. A `pid`
+        // names the instance the window belongs to (a Steam game's window is the child's, not Steam's).
+        function frontApp(appId, pid) {
+            Session.launch(appId, "p2")
+            tryVerify(() => Session.running.some(r => r.appId === appId), 2000, appId + " runs")
+            const app = createTemporaryObject(appComponent, host, { appId: appId, pid: pid ?? 0 })
+            verify(app)
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
+            return app
+        }
+        // Nothing shown, nothing asked: `drawn` stays false and the service is not polled for a while.
+        function verifyNothingOver(what) {
+            verify(!drawn(), what)
+            verify(!Performance.polling, what + ": nothing is asked")
+            const before = Performance.pollCount
+            wait(700)
+            compare(Performance.pollCount, before, what + ": no polling")
+        }
+
         function overlay() { return find("perfOverlay") }
         function leftBlock() { return find("perfOverlayLeft") }
         function rightBlock() { return find("perfOverlayRight") }
@@ -198,6 +219,69 @@ Item {
             DeviceSettings.setPerformanceOverlay("p1", true)
             wait(200)
             verify(!drawn(), "another profile's switch does not show it")
+        }
+
+        // RUY-1856: only over games. An item of kind "app" in front shows nothing, with the switch on.
+        function test_an_app_in_front_shows_nothing_even_with_the_switch_on() {
+            start()
+            DeviceSettings.setPerformanceOverlay("p2", true)
+            const app = frontApp("org.example.Player")           // a Library item of kind "app"
+            verify(app.activeFocus)
+            verify(!tc.shell.frontIsGame, "the Library says app")
+            verifyNothingOver("an app in front")
+            const racer = frontApp("org.example.Racer")          // a kind "game": drawn as before
+            tryVerify(() => drawn(), 2000, "a game in front")
+            verify(tc.shell.frontIsGame)
+            tc.shell.focusApp(app)
+            tryVerify(() => !drawn(), 2000, "back to the app")
+            verify(!Performance.polling)
+            tc.shell.focusApp(racer)
+            tryVerify(() => drawn(), 2000, "and the game again")
+        }
+
+        // Nothing is shown over what the Library cannot name.
+        function test_an_app_the_library_does_not_know_shows_nothing() {
+            start()
+            DeviceSettings.setPerformanceOverlay("p2", true)
+            frontApp("org.example.Mystery")
+            verify(!tc.shell.frontIsGame)
+            verifyNothingOver("an unknown app id")
+        }
+
+        // A window with no running instance behind it is not a game either.
+        function test_a_window_without_an_instance_shows_nothing() {
+            start()
+            DeviceSettings.setPerformanceOverlay("p2", true)
+            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Racer" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000)
+            verify(!tc.shell.frontIsGame, "Session1 runs nothing for this window")
+            verifyNothingOver("no instance")
+        }
+
+        // ADR-041: a Steam game is a child of Steam's instance. Its window belongs to the child (item
+        // "steam:<appid>", a game); Steam's own window belongs to Steam (no game item).
+        function test_a_steam_game_is_a_game_and_steams_own_window_is_not() {
+            start()
+            DeviceSettings.setPerformanceOverlay("p2", true)
+            Session.launch("com.valvesoftware.Steam", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "com.valvesoftware.Steam"), 2000)
+            const steam = Session.running.find(r => r.appId === "com.valvesoftware.Steam")
+            const child = Session.mockStartChild(steam.instance, "steam:730")
+            verify(child !== "")
+            tryVerify(() => Session.running.some(r => r.instance === child && r.state === "running"), 2000)
+            const ui = createTemporaryObject(appComponent, host, { appId: "com.valvesoftware.Steam", pid: Session.mockPidOf(steam.instance) })
+            tc.shell.addApp(ui, "p2")
+            tryVerify(() => ui.activeFocus, 2000)
+            tryVerify(() => !tc.shell.recordOf(ui).pending && tc.shell.recordOf(ui).instance === steam.instance, 2000, "Steam answered for the window")
+            verifyNothingOver("Steam's own window")
+            const game = createTemporaryObject(appComponent, host, { appId: "com.valvesoftware.Steam", pid: Session.mockPidOf(child) })
+            tc.shell.addApp(game, "p2")
+            tryVerify(() => game.activeFocus, 2000)
+            tryVerify(() => drawn(), 2000, "the Steam game's window")
+            verify(tc.shell.frontIsGame)
+            tc.shell.focusApp(ui)
+            tryVerify(() => !drawn(), 2000, "back in Steam's own window")
         }
 
         function test_home_shows_nothing_and_asks_for_nothing() {
@@ -487,6 +571,23 @@ Item {
             tryVerify(() => line("Lows").indexOf("düşük") >= 0, 2000)
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/perf-overlay-4-turkish.png")
+        }
+
+        // RUY-1856: an app in front (a media player) with the switch on: no overlay.
+        function test_zz_screenshots_perf_overlay_not_over_an_app() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            start()
+            DeviceSettings.setPerformanceOverlay("p2", true)
+            Session.launch("org.example.Player", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Player"), 2000)
+            const app = createTemporaryObject(pictureAppComponent, host, { appId: "org.example.Player" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000)
+            verify(!tc.shell.frontIsGame)
+            wait(1200)
+            verify(!drawn())
+            grabImage(tc.shell).save(shotsDir + "/perf-overlay-5-over-an-app.png")
         }
     }
 }

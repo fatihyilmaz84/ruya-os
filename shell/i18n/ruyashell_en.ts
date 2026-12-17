@@ -3515,12 +3515,12 @@ This can&apos;t be undone.</translation>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+97"/>
-        <location line="+451"/>
+        <location line="+454"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
     <message>
-        <location line="-441"/>
+        <location line="-444"/>
         <source>Needs a system</source>
         <translation>Needs a system</translation>
     </message>
@@ -3563,7 +3563,7 @@ This can&apos;t be undone.</translation>
         <translation>More than one drive is plugged in.</translation>
     </message>
     <message numerus="yes">
-        <location line="+5"/>
+        <location line="+6"/>
         <source>%n file(s) in %1</source>
         <comment>Files found on a drive; %1 is how many folders</comment>
         <translation>
@@ -3679,21 +3679,21 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+389"/>
+        <location line="+391"/>
         <location line="+206"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-594"/>
-        <location line="+13"/>
+        <location line="-596"/>
+        <location line="+15"/>
         <location line="+661"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-672"/>
-        <location line="+7"/>
+        <location line="-674"/>
+        <location line="+9"/>
         <location line="+3"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -6287,20 +6287,20 @@ This can&apos;t be undone.</translation>
 <context>
     <name>QuickMenu</name>
     <message>
-        <location filename="../qml/QuickMenu.qml" line="+454"/>
+        <location filename="../qml/QuickMenu.qml" line="+459"/>
         <source>Bluetooth</source>
         <translation>Bluetooth</translation>
     </message>
     <message>
-        <location line="-170"/>
-        <location line="+260"/>
+        <location line="-171"/>
+        <location line="+261"/>
         <source>Mute</source>
         <translation>Mute</translation>
     </message>
     <message>
-        <location line="-259"/>
+        <location line="-260"/>
         <location line="+13"/>
-        <location line="+21"/>
+        <location line="+22"/>
         <location line="+23"/>
         <source>Off</source>
         <translation>Off</translation>
@@ -6311,15 +6311,15 @@ This can&apos;t be undone.</translation>
         <translation>Not connected</translation>
     </message>
     <message>
-        <location line="-529"/>
+        <location line="-530"/>
         <location line="+13"/>
-        <location line="+21"/>
+        <location line="+22"/>
         <location line="+23"/>
         <source>On</source>
         <translation>On</translation>
     </message>
     <message>
-        <location line="-254"/>
+        <location line="-257"/>
         <source>Could not switch the audio output</source>
         <translation>Could not switch the audio output</translation>
     </message>
@@ -6329,7 +6329,7 @@ This can&apos;t be undone.</translation>
         <translation>Could not switch the microphone</translation>
     </message>
     <message>
-        <location line="+189"/>
+        <location line="+191"/>
         <source>Audio</source>
         <translation>Audio</translation>
     </message>
@@ -6354,7 +6354,12 @@ This can&apos;t be undone.</translation>
         <translation>Performance</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+3"/>
+        <source>Show over games</source>
+        <translation>Show over games</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Update every</source>
         <translation>Update every</translation>
     </message>
@@ -6511,7 +6516,7 @@ This can&apos;t be undone.</translation>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="-297"/>
+        <location line="-298"/>
         <source>Output</source>
         <translation>Output</translation>
     </message>
@@ -6526,12 +6531,7 @@ This can&apos;t be undone.</translation>
         <translation>Mute microphone</translation>
     </message>
     <message>
-        <location line="+21"/>
-        <source>Performance overlay</source>
-        <translation>Performance overlay</translation>
-    </message>
-    <message>
-        <location line="+247"/>
+        <location line="+269"/>
         <source>Switch</source>
         <translation>Switch</translation>
     </message>
@@ -7269,7 +7269,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+808"/>
+        <location filename="../qml/Shell.qml" line="+822"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -7445,7 +7445,7 @@ This can&apos;t be undone.</translation>
         <translation>Options</translation>
     </message>
     <message>
-        <location line="+208"/>
+        <location line="+209"/>
         <source>The chosen sound theme can&apos;t be used</source>
         <translation>The chosen sound theme can&apos;t be used</translation>
     </message>
@@ -7455,7 +7455,7 @@ This can&apos;t be undone.</translation>
         <translation>The standard one plays instead.</translation>
     </message>
     <message>
-        <location line="-258"/>
+        <location line="-259"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -7494,7 +7494,7 @@ This can&apos;t be undone.</translation>
         <translation>Sections</translation>
     </message>
     <message>
-        <location line="+188"/>
+        <location line="+189"/>
         <source>mock services</source>
         <translation>mock services</translation>
     </message>
