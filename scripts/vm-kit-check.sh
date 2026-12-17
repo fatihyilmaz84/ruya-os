@@ -20,14 +20,22 @@
 #   with the app in front its virtual pad ruya-input/pad1 appears and the app reads it (one of its file descriptors is that
 #   node). A stand-in second node with the phys ruya-input/pad1, made by A's user (vm-input-probe.py mkdev pad): the app
 #   logs "two ruya-input/pad1 nodes; reading none" once and holds no pad1 node open (so no key of either reaches it); with
-#   the stand-in gone it reads the one pad1 again.
+#   the stand-in gone it reads the one pad1 again. The stand-in is made like the real pad1 (RUY-1828): the check prints
+#   `ls -lZ` and `getfacl` of both nodes and fails when their owner, group, mode, context or ACL differ (a node the app
+#   cannot open is no second pad1 for it).
 # Mode `sound` (AppSfx, A4.3): the pad as in `pad`; the button ui.json's pad1Confirm names (south when it is empty) is tapped
 #   on the physical pad while `pw-dump --monitor` (as ruya-shell, the console's PipeWire) runs: an output stream
-#   (Stream/Output/Audio) shows up whose pipewire.sec.pid (on the node or on its client) is a process in the app's scope.
-#   uiSoundGain 0 in ui.json is a FAIL that says so (the cue is silent by design then).
-# `check` runs ui, pad and sound on one launch of the app. `clean` stops the app, deletes profile B if it is left and puts
+#   (Stream/Output/Audio) shows up whose client is the app's sound server (ruya-pulse@<user>, in ruya-shell's manager:
+#   the app plays through it, so the client's pipewire.sec.pid is that server's MainPID, not the app's) and whose
+#   application.process.binary is the binary of the app's process (vm_pw_probe.py, the reader vm-session-check.sh parks a
+#   frozen app's sound by, RUY-1828). uiSoundGain 0 in ui.json is a FAIL that says so (the cue is silent by design then).
+# `check` runs ui, pad and sound on one launch of the app. At the end (and after a FAIL) the app is stopped first and the
+#   seated pad ends after it: with player 1's pad gone while the app is in front the shell opens the Hub over the game, and
+#   that Hub stays open over Home (RUY-1828). The check proves the shell opened none (its journal since the launch); a Hub
+#   that did open is a FAIL that says to run `vm-goto.ps1 home` (the host's reset of the console).
+#   `clean` stops the app, deletes profile B if it is left and puts
 # ui.json back. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-flatpak-rt.sh):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-kit-check.sh scripts/vm-platform-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py root@127.0.0.1:/root/
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-kit-check.sh scripts/vm-platform-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py scripts/vm_pw_probe.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-kit-check.sh check
 set -u
@@ -43,7 +51,7 @@ kwork="${KIT_WORK:-/var/lib/ruya-kit-check}"
 kwait="${KIT_WAIT:-30}"
 khelp="$kwork/helpers"
 pad1_phys="ruya-input/pad1"
-k_inst=""; k_dir=""; k_sc=""; k_apid=""; k_t0=""; k_b=""; k_orig=""; k_padpid=""; k_standin=""
+k_inst=""; k_dir=""; k_sc=""; k_apid=""; k_t0=""; k_b=""; k_orig=""; k_padpid=""; k_standin=""; k_real_node=""; k_standin_node=""
 
 kit_helpers() {
     install -d -m 0755 "$kwork" "$khelp" || return 1
@@ -203,17 +211,33 @@ pad_stop() {
 }
 standin_stop() { [ -n "$k_standin" ] && kill "$k_standin" 2>/dev/null; wait "$k_standin" 2>/dev/null; k_standin=""; }
 
+# node_perms <node>: owner, group, mode (with its ACL mark) and security context of a device node, from `ls -lZ`.
+node_perms() { ls -lZ "$1" 2>&1 | awk '{print $1, $3, $4, $5}'; }
+# standin_acl_same: the stand-in's node has the real pad1's owner, mode, context and ACL (RUY-1828: a stand-in the app cannot
+# open is not "a second pad1 node", and PadDevices counts it differently; so the stand-in is made like the real one).
+standin_acl_same() {
+    [ "$(node_perms "$k_real_node")" = "$(node_perms "$k_standin_node")" ] \
+        && [ "$(getfacl -cp "$k_real_node" 2>&1)" = "$(getfacl -cp "$k_standin_node" 2>&1)" ]
+}
 # The app reads ruya-input/pad1; with a second such node it reads none (one log line) until that one is gone.
 check_pad() {
     local n
     echo "--- the app's pad: ruya-input/pad1"
     kit_until "$kwait" one_pad1_read && ok "the pad appears: one $pad1_phys node ($(pad1_nodes)), and the app reads it" \
         || { bad "the app does not read the one $pad1_phys in $kwait s: nodes '$(pad1_nodes | tr '\n' ' ')', the app's '$(app_pad1_fds | tr '\n' ' ')'"; return 1; }
+    k_real_node="$(pad1_nodes)"
     echo "--- a stand-in second $pad1_phys, made by $user"
     runuser -u "$user" -- python3 "$khelp/vm-input-probe.py" mkdev pad --seconds 600 > "$kwork/standin.out" 2>&1 &
     k_standin=$!
     wait_file "$kwork/standin.out" '^(made|refused) ' "$kwait" && grep -q '^made ' "$kwork/standin.out" \
         && ok "$user made a second $pad1_phys node ($(cut -d' ' -f3 "$kwork/standin.out"))" || { bad "no stand-in: $(tr '\n' ' ' < "$kwork/standin.out")"; return 1; }
+    k_standin_node="$(cut -d' ' -f3 "$kwork/standin.out")"
+    echo "    real pad1 $k_real_node: $(node_perms "$k_real_node")"; getfacl -cp "$k_real_node" 2>&1 | sed 's/^/        /'
+    echo "    stand-in $k_standin_node: $(node_perms "$k_standin_node")"; getfacl -cp "$k_standin_node" 2>&1 | sed 's/^/        /'
+    getfacl -cp "$k_real_node" 2>&1 | grep -qx "user:$user:rw-" && ok "the real pad1 node has the access ACL user:$user:rw-" \
+        || bad "the real pad1 node $k_real_node has no ACL entry user:$user:rw-: $(getfacl -cp "$k_real_node" 2>&1 | tr '\n' ' ')"
+    kit_until "$kwait" standin_acl_same && ok "the stand-in $k_standin_node has the same owner, group, mode, context and ACL as the real pad1 $k_real_node" \
+        || bad "the stand-in $k_standin_node differs from the real pad1 $k_real_node: '$(node_perms "$k_standin_node")' against '$(node_perms "$k_real_node")'; ACL '$(getfacl -cp "$k_standin_node" 2>&1 | tr '\n' ' ')' against '$(getfacl -cp "$k_real_node" 2>&1 | tr '\n' ' ')'"
     kit_until "$kwait" two_pad1_none_read && ok "two $pad1_phys nodes: the app holds none open, so no key of either reaches it" \
         || bad "two $pad1_phys nodes, but the app still holds '$(app_pad1_fds | tr '\n' ' ')'"
     app_line "two ruya-input/pad1 nodes; reading none" || bad "no 'two ruya-input/pad1 nodes; reading none' in the app's log"
@@ -225,47 +249,23 @@ check_pad() {
         || bad "the stand-in is gone but the app does not read the one $pad1_phys in $kwait s"
 }
 
-# AppSfx: a synthetic Accept plays a cue whose stream is the app's.
-sound_py='
-import json, os, sys
-text, scope, proc = open(sys.argv[1], encoding="utf-8").read(), sys.argv[2], sys.argv[3]
-dec, i, objs = json.JSONDecoder(), 0, {}
-while True:
-    while i < len(text) and text[i] in " \r\n\t":
-        i += 1
-    if i >= len(text):
-        break
-    try:
-        chunk, i = dec.raw_decode(text, i)
-    except ValueError:
-        break
-    for o in chunk if isinstance(chunk, list) else [chunk]:
-        if isinstance(o, dict) and "id" in o and o.get("info"):
-            objs.setdefault(o["id"], {}).update(o)
-props = lambda o: (o.get("info") or {}).get("props") or {}
-def in_scope(pid):
-    try:
-        return any(l.rstrip().endswith("/" + scope) for l in open("%s/%s/cgroup" % (proc, pid)))
-    except OSError:
-        return False
-streams = [o for o in objs.values() if o.get("type") == "PipeWire:Interface:Node" and props(o).get("media.class") == "Stream/Output/Audio"]
-for s in streams:
-    pids = {str(props(s).get("pipewire.sec.pid", ""))}
-    c = objs.get(props(s).get("client.id"))
-    if c:
-        pids.add(str(props(c).get("pipewire.sec.pid", "")))
-    pids.discard("")
-    mine = sorted(p for p in pids if in_scope(p))
-    print("stream %s binary=%s pids=%s app=%s" % (s.get("id"), props(s).get("application.process.binary", "?"), ",".join(sorted(pids)) or "-", ",".join(mine) or "-"))
-'
+# AppSfx: a synthetic Accept plays a cue whose stream is the app's. The app plays through its profile's own sound server
+# (ruya-pulse@<user>, in ruya-shell's manager), so the stream's client in the console's PipeWire is that server's: its
+# pipewire.sec.pid is the server's MainPID, never the app's. The reader (vm_pw_probe.py, the one vm-session-check.sh parks
+# a frozen app's sound by) lists that server's output streams with their application.process.binary: the app's is the
+# binary of its own process.
 check_sound() {
-    local confirm gain shell_uid out
+    local confirm gain shell_uid out ppid bin want
     echo "--- AppSfx: the app's cue on a synthetic Accept"
     kit_until "$kwait" one_pad1_read || { bad "the app does not read the one $pad1_phys: no Accept can reach it"; return 1; }
     confirm="$(ui_get pad1Confirm)"; [ -n "$confirm" ] || confirm=south
     case "$confirm" in south|east) ;; *) bad "ui.json's pad1Confirm is '$confirm', not south, east or empty"; return 1 ;; esac
     gain="$(ui_get uiSoundGain)"
     case "$gain" in 0|0.0) bad "ui.json's uiSoundGain is $gain: the UI sounds channel is at 0, so the cue is silent by design"; return 1 ;; esac
+    ppid="$(systemctl --user -M ruya-shell@.host show -p MainPID --value "ruya-pulse@$user.service" </dev/null 2>/dev/null | cat)"
+    case "$ppid" in ''|0|*[!0-9]*) bad "ruya-pulse@$user has no MainPID ('$ppid'): the app's sound server is not running"; return 1 ;; esac
+    bin="$(readlink "$proc/$k_apid/exe" 2>/dev/null)"; want="${bin##*/}"
+    [ -n "$want" ] || { bad "cannot read the binary of the app's process $k_apid ($proc/$k_apid/exe)"; return 1; }
     shell_uid="$(id -u ruya-shell)"
     as_shell env XDG_RUNTIME_DIR="/run/user/$shell_uid" timeout 8 pw-dump --monitor > "$kwork/pw.json" 2>/dev/null &
     local mon=$!
@@ -274,17 +274,27 @@ check_sound() {
     wait_file "$kwork/pad.out" "^tapped $confirm\$" "$kwait" && ok "Accept ($confirm, ui.json's pad1Confirm) tapped on the pad" \
         || bad "the stand-in pad did not tap $confirm: $(tr '\n' ' ' < "$kwork/pad.out")"
     wait "$mon" 2>/dev/null
-    out="$(python3 -I -c "$sound_py" "$kwork/pw.json" "$k_sc" "$proc" 2>&1)"
+    out="$(python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json" "$ppid" 2>&1)"
     echo "$out" | sed 's/^/    /'
-    echo "$out" | grep -q '^stream .* app=[0-9]' && ok "a Stream/Output/Audio whose pipewire.sec.pid is in $k_sc played: the app's cue" \
-        || bad "no output stream with a pipewire.sec.pid in $k_sc in the 8 s around the Accept (the lines above: every stream seen)"
+    echo "$out" | awk -v w="$want" '$1 ~ /^stream_binary=[0-9]+$/ && $2 == w {f = 1} END {exit !f}' && ok "an output stream of ruya-pulse@$user (pid $ppid, the client's pipewire.sec.pid) whose application.process.binary is $want played: the app's cue" \
+        || bad "no output stream of ruya-pulse@$user (pid $ppid) with application.process.binary $want in the 8 s around the Accept (the lines above: every stream of that server)"
 }
 
-# Everything the modes made, undone: the pads, the app, profile B (A signed in again), ui.json.
+# Everything the modes made, undone: the app, the pads, profile B (A signed in again), ui.json. The app goes first: with
+# player 1's pad gone while the app is in front the shell opens the Hub over the game ("player 1's controller is gone",
+# Shell.qml player1Held), and that Hub stays open over Home after the game is gone, so the checks after this one find no
+# app in front (RUY-1828). With the app stopped first the pad's loss opens nothing; the journal proves it.
 kit_clean() {
-    local out
-    standin_stop; pad_stop
+    local out hub
+    standin_stop
     [ -n "$k_inst" ] && { stop_app "$k_inst" || bad "$image_app ($k_inst) is still in ListRunning 15 s after Stop"; k_inst=""; }
+    pad_stop
+    if [ -n "$k_t0" ]; then
+        sleep 2
+        hub="$(hub_opened_over_game "$k_t0")"
+        [ -z "$hub" ] && ok "the shell is at Home with no Hub: it opened none over the app since the check began" \
+            || bad "the shell opened a Hub (it stays open over Home and fails the checks after this one: reset it with vm-goto.ps1 home): $(echo "$hub" | tail -1)"
+    fi
     if [ -n "$k_b" ]; then
         out="$(busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$pid" "$admin_pin" "$k_b" 2>&1)"
         case "$out" in 'suu "ok"'*) ok "profile B ($k_b) is deleted"; k_b="" ;; *) bad "DeleteProfile $k_b: $out" ;; esac

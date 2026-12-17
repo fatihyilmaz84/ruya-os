@@ -10,7 +10,7 @@
 # on the launched instance's own xdg-dbus-proxy socket, its launch record, the Flatpak fixtures; RUY-1678). Not run here, for want
 # of the pieces: an import (the shell's import sheet, RUY-1740), an identified entry with its art (OpenArt, RUY-1450) and the
 # app's own screens (the app host, RUY-1406: the app cannot be driven honestly by keys until then).
-# Mode `play` (also `check`; a signed-in profile, a console that shows the shell, the sample binary and its ROM text): the sample
+# Mode `play` (also `check`; a signed-in profile, a console that shows the shell, nothing open over Home, the sample binary and its ROM text): the first assertion is that no Hub is open over Home (an earlier check, vm-kit-check.sh before RUY-1828, left one open when player 1's pad went with an app in front: then the shell never sees the app focus and Play answers `failed`): the shell's journal since its start has no 'the Hub opens over' line, else the FAIL says `a Hub is open over Home: an earlier check left it` and vm-goto.ps1 home resets the console; the sample
 # samples/chip8 (built in FedoraLinux-44 as for `vm-platform-check.sh chip8`, next to this script as chip8, env PLAT_CHIP8; its
 # ROM's text next to it as test.ch8.hex, env PLAT_CHIP8_HEX; without either the mode exits 2, SKIPPED, and says so) is installed
 # as a Flatpak that is an emulator of chip8 (x-ruya-systems) and runs the ROM it was started with, without a window
@@ -147,6 +147,7 @@ check|play)
     [ -x "$c8_bin" ] || { echo "SKIPPED: no chip8 at $c8_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
     [ -f "$c8_hex" ] || { echo "SKIPPED: no test ROM text at $c8_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; exit 2; }
     signed_in || exit 1
+    assert_nothing_over_home || { echo; echo "SOME CHECKS FAILED"; exit 1; }
     stop_all "$image_app" "$c8_app"; drop_apps
     # An early end still removes what the mode made.
     trap rm_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
