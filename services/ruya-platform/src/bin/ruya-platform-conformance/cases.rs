@@ -1537,7 +1537,7 @@ pub const CASES: &[Case] = &[
     // ---- the launch record's end (RUY-1630, ADR-048 A15 amendment e) ----
     Case {
         name: "the-launch-end-takes-the-launch-rom-only",
-        covers: &[HELD, LIST_ROMS, OPEN_ROM],
+        covers: &[HELD, LIST_ROMS, OPEN_ROM, OPEN_ART],
         run: |ctx| {
             // The launch ROM goes with the launch's end, and the app is told; its registration
             // stays (only NotifyLifecycle "ended" ends it), and a second end changes nothing.
@@ -1552,6 +1552,7 @@ pub const CASES: &[Case] = &[
             }
             let open = format!("open-rom 0 {ONE}");
             ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
+            ctx.art(&mut app, ONE, Status::NotAllowed, "")?;
             ctx.end_launch(&app)?;
             ctx.expect(NOTIFY, &ctx.fire(&app, "background", 0)?, Status::Ok)?;
             // Still registered, and the second end sent nothing: Background is the next signal.
@@ -1721,7 +1722,7 @@ pub const CASES: &[Case] = &[
     // ---- the box art door (RUY-1798, ADR-048 A14) ----
     Case {
         name: "open-rom-art-outside-a-grant-answers-alike-existing-or-not",
-        covers: &[REQUEST, RESPONSE, OPEN_ART],
+        covers: &[REQUEST, RESPONSE, OPEN_ART, OPEN_ROM],
         run: |ctx| {
             // Abuse case: an id the instance holds no grant for is "not-allowed" with no fd,
             // whether it exists (with art or without) or not, after the same GameData1 calls (none
@@ -1758,6 +1759,15 @@ pub const CASES: &[Case] = &[
                     "roms.all: GameData1 calls per answer {calls:?}: an entry that needs a \
                      system and a missing id must cost the same"
                 ));
+            }
+            // OpenRom alike: GameData1's OpenEntry serves no entry that needs a system.
+            for id in [ADRIFT, MISSING] {
+                ctx.roms(
+                    &mut all,
+                    &format!("open-rom 0 {id}"),
+                    OPEN_ROM,
+                    Status::NotAllowed,
+                )?;
             }
             // The granted entry with a cover: one fd, read-only, with the cover's bytes.
             ctx.art(&mut all, ONE, Status::Ok, &sha1_hex(ONE_COVER.as_bytes()))
@@ -1800,6 +1810,27 @@ pub const CASES: &[Case] = &[
             if ctx.art_token(&mut all, "all", ONE)? != first {
                 return Err(format!("{ONE}'s token changed without a cover"));
             }
+            // ONE's fd, kept, still reads the cover it was opened on after a new one replaced it
+            // (its old file removed): an fd stays valid until the app closes it.
+            let one = sha1_hex(ONE_COVER.as_bytes());
+            let kept = ctx.roms(&mut all, &format!("art-keep 0 {ONE}"), OPEN_ART, Status::Ok)?;
+            if kept != format!("1 {one}") {
+                return Err(format!("OpenRomArt {ONE} (kept) gave {kept:?}"));
+            }
+            ctx.deliver_cover(ONE)?;
+            let reread = all.peer.command(&format!("read-kept 0 art:{ONE}"))?;
+            if reread != format!("ok {one}") {
+                return Err(format!(
+                    "the kept fd of {ONE}'s cover read {reread:?} after a new cover"
+                ));
+            }
+            if ctx.art_token(&mut all, "all", ONE)? == first {
+                return Err(format!("{ONE}'s token did not change with its new cover"));
+            }
+            // While its profile is not the active one, the holder gets no art.
+            ctx.switch(OTHER_PROFILE)?;
+            ctx.art(&mut app, FADED, Status::NotAllowed, "")?;
+            ctx.switch(PROFILE)?;
             // Deleted since: not-found for the instance that holds it, not-allowed for another.
             ctx.remove_entry(FADED)?;
             ctx.art(&mut app, FADED, Status::NotFound, "")?;

@@ -136,7 +136,7 @@
                         job
     "no-art"            OpenRomArt, RomsManage.OpenArt: the entry has no box art now (its record's
                         `art` is "")
-    "unavailable"      the ROM door and ManageResponse: a held id whose drive is absent; declared,
+    "unavailable"       the ROM door and ManageResponse: a held id whose drive is absent; declared,
                         never returned until in-place locations exist (ADR-048 A11 point 10)
     "failed"            internal error (the permission file could not be read or written; a
                         corrupt file is never overwritten; SetPermission of a "roms.<system>"

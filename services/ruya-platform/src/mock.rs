@@ -968,6 +968,19 @@ impl MockGameData {
         self.delete(&[id.to_owned()]) == 1
     }
 
+    /// The member names OpenEntry opens for `id`, as GameData1's `served` finds the entry: one
+    /// that needs a system (system "") is not served and answers `not-found`, like a missing id.
+    /// Off Linux nothing is opened (no fd type), so only the tests call it there.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn served_members(&self, id: &str) -> Result<Vec<String>, GameDataStatus> {
+        let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        let entry = entries
+            .iter()
+            .find(|e| e.id == id && !e.system.is_empty())
+            .ok_or(GameDataStatus::NotFound)?;
+        Ok(entry.members.iter().map(|m| m.0.clone()).collect())
+    }
+
     /// `DeliverCover`: the entry `id` gets a new cover (its scenario art's bytes, else a
     /// placeholder) under a new token, announced as GameData1's cover fetch is (EntriesChanged
     /// `changed`); false when the collection holds no such entry.
@@ -1344,14 +1357,7 @@ impl GameData for MockGameData {
     #[cfg(target_os = "linux")]
     async fn open_entry(&self, id: &str) -> Result<Vec<(String, BusFd)>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let names: Vec<String> = {
-            let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
-            let entry = entries
-                .iter()
-                .find(|e| e.id == id)
-                .ok_or(GameDataStatus::NotFound)?;
-            entry.members.iter().map(|m| m.0.clone()).collect()
-        };
+        let names = self.served_members(id)?;
         let folder = self.dir.join(id);
         names
             .into_iter()
@@ -2643,6 +2649,13 @@ mod tests {
             "the entry that needs a system is not listed"
         );
         assert_eq!(managed().len(), 4, "ManageList lists it");
+        // OpenEntry serves it no more than ListEntries lists it (GameData1's `served`).
+        assert_eq!(gd.served_members(ADRIFT), Err(GameDataStatus::NotFound));
+        assert_eq!(
+            gd.served_members("ffffffffffffffffffffffffffffffff"),
+            Err(GameDataStatus::NotFound)
+        );
+        assert_eq!(gd.served_members(CART).map(|m| m.len()), Ok(1));
         assert_eq!(token_of(&entries, SET).as_deref(), Some(""));
         let cart = token_of(&entries, CART).expect("an art of signature s");
         assert!(ruya_ids::valid_art_token(&cart), "{cart}");

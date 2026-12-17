@@ -1617,15 +1617,7 @@ pub async fn open_rom<G: GameData>(
         None => {
             // Only the entry's system tells whether one of the instance's `roms.<system>` keys
             // covers it: one lookup, then that key.
-            let filter = Filter {
-                ids: Some(vec![rom.to_owned()]),
-                ..Filter::default()
-            };
-            let entries = gd
-                .list_entries(&filter, 0, 1)
-                .await
-                .map_err(|_| Status::Failed)?;
-            let Some(system) = entries.into_iter().find(|e| e.id == rom).map(|e| e.system) else {
+            let Some(system) = app_view_entry(gd, rom).await?.map(|e| e.system) else {
                 return Err(Status::NotAllowed);
             };
             let basis = Basis::System(system);
@@ -1724,6 +1716,23 @@ fn open_end(
     Ok(())
 }
 
+/// The entry `rom` as an app may see it, one `ListEntries` of that id (GameData1's app view):
+/// `None` when it lists none, a missing id and an entry that needs a system alike.
+async fn app_view_entry<G: GameData>(
+    gd: &G,
+    rom: &str,
+) -> Result<Option<Entry<G::Record>>, Status> {
+    let filter = Filter {
+        ids: Some(vec![rom.to_owned()]),
+        ..Filter::default()
+    };
+    let entries = gd
+        .list_entries(&filter, 0, 1)
+        .await
+        .map_err(|_| Status::Failed)?;
+    Ok(entries.into_iter().find(|e| e.id == rom))
+}
+
 /// `Roms.OpenRomArt(id)` from `caller` (RUY-1798): the read-only fd of the entry's box art,
 /// forwarded from GameData1 `OpenArt`, with OpenRom's grant rules and without its seat (no
 /// `busy`): one fd of the door's [`MAX_FDS_IN_FLIGHT`], counted by the call's own [`FdLease`].
@@ -1747,15 +1756,7 @@ pub async fn open_rom_art<G: GameData>(
     } else {
         Status::NotAllowed
     };
-    let filter = Filter {
-        ids: Some(vec![rom.to_owned()]),
-        ..Filter::default()
-    };
-    let entries = gd
-        .list_entries(&filter, 0, 1)
-        .await
-        .map_err(|_| Status::Failed)?;
-    let Some(entry) = entries.into_iter().find(|e| e.id == rom) else {
+    let Some(entry) = app_view_entry(gd, rom).await? else {
         return Err(gone);
     };
     let basis = match basis {
