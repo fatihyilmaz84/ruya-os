@@ -68,7 +68,7 @@ public:
     }
     void reset();
     // Empties the collection (a first run's library): no entry, the systems stay; EntriesChanged names the
-    // removed ids, as a Delete's does.
+    // removed ids, as a Delete's does (more than 500: all three empty, "list again").
     void clear();
     // Adds or changes entries: each record needs an `id` (32 hex digits) and may carry any ManageEntry key (title,
     // system, discs, available, identified, members, missing, ...); a new id starts from a one-file single ROM, a known

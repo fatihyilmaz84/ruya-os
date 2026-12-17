@@ -185,7 +185,7 @@ void MockRomsManageBackend::clear()
     m_entries.clear();
     m_ownTitles.clear();
     if (!removed.isEmpty())
-        send("EntriesChanged", {QStringList(), removed, QStringList()});
+        sendEntriesChanged(QStringList(), removed, QStringList());
 }
 
 void MockRomsManageBackend::put(const QVariantList &records)

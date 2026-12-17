@@ -418,6 +418,21 @@ TestCase {
         compare(ask("listEntries", {}, 0, 100)[2].length, 5, "mockReset brings the five entries back")
     }
 
+    // mockClear() of a library over the contract's 500 ids (RUY-1846): EntriesChanged says "list again", all
+    // three lists empty, as mockPut() does.
+    function test_mock_clear_of_more_than_500_entries_says_list_again() {
+        registerConnection()
+        const many = []
+        for (let i = 0; i < 501; ++i)
+            many.push({ id: String(i).padStart(32, "0"), title: "Bulk " + i, system: "nes" })
+        RomsManage.mockPut(many)
+        tryCompare(entriesSpy, "count", 1)
+        RomsManage.mockClear()
+        tryCompare(entriesSpy, "count", 2)
+        compare([0, 1, 2].map(i => entriesSpy.signalArguments[1][i].length), [0, 0, 0], "list again")
+        compare(ask("listEntries", {}, 0, 500)[2].length, 0, "and the collection is empty")
+    }
+
     // mockPut() and mockRemove() (RUY-1409): a library of any size and an incomplete set for an app's tests; a
     // registered connection hears the added, changed and removed ids as the door sends them.
     function test_mock_put_and_remove_edit_the_collection() {
