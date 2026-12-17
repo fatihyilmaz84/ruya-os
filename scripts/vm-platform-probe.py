@@ -37,7 +37,6 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 (services/ruya-platform-identify/src/wire.rs).
 """
 
-import fcntl
 import hashlib
 import importlib.util
 import json
@@ -145,8 +144,8 @@ def members_line(members):
 
 
 def open_art(rp, conn, rom):
-    """OpenRomArt(rom) (RUY-1798): "<status> <fds>", then for each fd its access mode (O_RDONLY, else
-    "writable") and the sha1 of its bytes; every fd received is closed."""
+    """OpenRomArt(rom) (RUY-1798): "<status> <fds>", then for each fd its access mode (its O_ word) and the
+    sha1 of its bytes; every fd received is closed."""
     try:
         (status, art), fds = conn.call(DEST, PATH, ROMS, "OpenRomArt", "s", (rom,))
     except rp.DBusError as e:
@@ -156,8 +155,7 @@ def open_art(rp, conn, rom):
         if i >= len(fds):
             words.append("no-such-fd")
             continue
-        mode = fcntl.fcntl(fds[i], fcntl.F_GETFL) & os.O_ACCMODE
-        words += ["O_RDONLY" if mode == os.O_RDONLY else "writable", hashlib.sha1(read_all(fds[i])).hexdigest()]
+        words += [rp.access_of(fds[i]), hashlib.sha1(read_all(fds[i])).hexdigest()]
     close_all([(None, fd) for fd in fds])
     return " ".join(words)
 

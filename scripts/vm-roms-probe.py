@@ -507,6 +507,11 @@ GD1_PATH = "/org/ruyaos/GameData1"
 ACCESS = {os.O_RDONLY: "O_RDONLY", os.O_WRONLY: "O_WRONLY", os.O_RDWR: "O_RDWR"}
 
 
+def access_of(fd):
+    """The access mode an fd was opened with, as its O_ word (O_RDONLY, O_WRONLY or O_RDWR)."""
+    return ACCESS[fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE]
+
+
 def reopen_lines(members, fds, who):
     """Whether each member's /proc/self/fd/N reopens read-only and for writing, as `who`."""
     for (name, idx) in members:

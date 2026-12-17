@@ -6417,7 +6417,7 @@ go)
     printf 'ungranted not-allowed\nmissing %s\n' "$(has missing_differs && echo not-found || echo not-allowed)" >> "$log"
     # RUY-1798: OpenRomArt of the art ids roms.json names, then of the ungranted and the missing one.
     if grep -q "\"art\": \[\"$FAKE_ONE\", \"$FAKE_BIG\"\]" "$d/roms.json"; then
-        printf 'art %s ok 1 %s %s\n' "$FAKE_ONE" "$(has art_writable && echo writable || echo O_RDONLY)" "$(has art_wrong && echo 0000 || echo "$FAKE_ART")" >> "$log"
+        printf 'art %s ok 1 %s %s\n' "$FAKE_ONE" "$(has art_writable && echo O_RDWR || echo O_RDONLY)" "$(has art_wrong && echo 0000 || echo "$FAKE_ART")" >> "$log"
         printf 'art %s %s\n' "$FAKE_BIG" "$(has art_none_fd && echo 'no-art 1 O_RDONLY 0000' || echo 'no-art 0')" >> "$log"
     fi
     printf 'art-ungranted not-allowed 0\nart-missing %s\n' "$(has art_missing_differs && echo 'not-found 0' || echo 'not-allowed 0')" >> "$log"
@@ -6479,7 +6479,7 @@ for case in "key_refused:FAIL: SetPermission rom." "response_none:FAIL: the hash
     "missing_differs:FAIL: the ungranted and the missing id: 'ungranted not-allowed missing not-found '" \
     "fd_leak:FAIL: the door's fds: 5 before the opens, 6 after" "clear_refused:FAIL: ClearPermission rom." \
     "after_ok:FAIL: OpenRom of $ro_one after the withdrawal: 'after ok'" "heldfd_gone:FAIL: the held fds after the withdrawal: 'heldfd '" \
-    "art_writable:FAIL: OpenRomArt of $ro_one: 'art $ro_one ok 1 writable" "art_wrong:FAIL: OpenRomArt of $ro_one: 'art $ro_one ok 1 O_RDONLY 0000'" \
+    "art_writable:FAIL: OpenRomArt of $ro_one: 'art $ro_one ok 1 O_RDWR" "art_wrong:FAIL: OpenRomArt of $ro_one: 'art $ro_one ok 1 O_RDONLY 0000'" \
     "art_none_fd:FAIL: OpenRomArt of $ro_big: 'art $ro_big no-art 1 O_RDONLY 0000'" \
     "art_missing_differs:FAIL: OpenRomArt of the ungranted and the missing id: 'art-ungranted not-allowed 0 art-missing not-found 0 '"; do
     out="$(FAKE_BUG="${case%%:*}" platroms)"
