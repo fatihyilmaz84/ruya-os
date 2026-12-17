@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check choicejudge clean guestid image imagejudge installations installjudge play playid playjudge playwith pwjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: check choicejudge clean firstparty guestid image imagejudge installations installjudge play playid playjudge playwith pwjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile installations steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -98,7 +98,19 @@
 #             under /usr/lib/ruyaos/flatpak, where the service reads desktop entries and metainfo of the
 #             image's apps, so titles are not judged here.
 #             `imagejudge <app id>...` judges ListItems as busctl --json=short on stdin: each id in exactly
-#             one record with one flatpak installation (host fixtures)
+#             one record with one flatpak installation (host fixtures); an argument `<app id>=<title>` also
+#             judges the record's title
+#   firstparty  RUY-1855: the REAL installation of the image (no fixture installation: it needs an image with
+#             RUY-1368's installation, like duplicate-id of vm-session-check.sh) lists the first-party app:
+#             /etc/flatpak/installations.d/ruyaos.conf is tmpfiles' link to /usr/share/ruyaos/flatpak/ruyaos.conf,
+#             `flatpak list --installation=ruyaos` has org.ruyaos.RomManager and Library1 ListItems (as
+#             ruya-shell) holds flatpak:org.ruyaos.RomManager once with the title "ROM Manager" (what the
+#             shell's Apps section shows). Then the Dell's case: the link (and its folder, when it is then empty) is
+#             removed, flatpak no longer finds the installation, a Rescan lists no first-party app and the
+#             journal has ruya-library's warning (it found no installation); `systemd-tmpfiles --create
+#             /usr/lib/tmpfiles.d/ruyaos.conf` (what the boot unit does for this file, without its --remove
+#             lines) makes the link again and a Rescan lists the app once more. The folder and link are made again whatever happens (exit trap).
+#             Needs no profile and no fixture app.
 #   security  see vm-security-check.sh (unit hardening)
 # Boot the VM with plain smoke-test.ps1 -Keep (or -Work -Keep for the screenshot).
 set -u
@@ -919,9 +931,9 @@ image_conf=/etc/flatpak/installations.d/ruyaos.conf
 image_marker="# vm-library-check.sh image: temporary, removed by clean"
 image_root="$work/image-installation"
 
-# image_judge <app id>...: ListItems (busctl --json=short) on stdin. Each id is held by exactly ONE
-# record (as its id or as an installation's id "flatpak:<id>"), that record has one installation, and
-# its source is flatpak. Prints PASS or FAIL: <why>.
+# image_judge <app id>[=<title>]...: ListItems (busctl --json=short) on stdin. Each id is held by exactly ONE
+# record (as its id or as an installation's id "flatpak:<id>"), that record has one installation, its
+# source is flatpak and, with `=<title>`, its title is that. Prints PASS or FAIL: <why>.
 image_judge() {
     python3 -c '
 import json, sys
@@ -938,7 +950,8 @@ if recs is None:
 elif not apps:
     why.append("no app id to judge")
 else:
-    for app in apps:
+    for arg in apps:
+        app, _, title = arg.partition("=")
         want = "flatpak:" + app
         held = []
         for r in recs:
@@ -953,6 +966,8 @@ else:
             why.append("%s holds %d installations, want 1" % (want, len(installs)))
         if val(rec.get("source")) != "flatpak":
             why.append("%s has the source %s" % (want, val(rec.get("source"))))
+        if title and val(rec.get("title")) != title:
+            why.append("%s is titled %r, want %r" % (want, val(rec.get("title")), title))
 print("FAIL: " + "; ".join(why) if why else "PASS")
 ' "$@"
 }
@@ -1063,6 +1078,56 @@ image_check() {
     image_no_errors "$since"
 }
 
+# RUY-1855: the first-party app of the REAL image installation and the repair of its configuration.
+first_party_app=org.ruyaos.RomManager
+first_party_title="ROM Manager"
+first_party_target=/usr/share/ruyaos/flatpak/ruyaos.conf
+fp_removed=0
+# firstparty_restore: the folder and link, made again by the unit that makes them at every boot.
+# The repair at boot, run by hand for this file only and only `--create`: not `systemctl restart
+# systemd-tmpfiles-setup.service`, which on a live system also runs the `--remove --boot` lines of every file (the R lines of
+# ruya-play's staging folders, Fedora's `D! /tmp/.X11-unix`).
+firstparty_repair() {
+    systemd-tmpfiles --create /usr/lib/tmpfiles.d/ruyaos.conf
+}
+firstparty_restore() {
+    [ "$fp_removed" = 1 ] || return 0
+    firstparty_repair
+    fp_removed=0
+}
+firstparty_check() {
+    local since out n
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    echo "--- the real image installation lists the first-party app (RUY-1855)"
+    [ "$(readlink "$image_conf" 2>/dev/null)" = "$first_party_target" ] && ok "$image_conf is the link to $first_party_target" \
+        || { bad "$image_conf is not a link to $first_party_target (an image with RUY-1855's tmpfiles line is needed): $(ls -l "$image_conf" 2>&1)"; return 1; }
+    flatpak list --installation=ruyaos --app --columns=application | grep -qx "$first_party_app" \
+        && ok "flatpak lists $first_party_app in the installation ruyaos" || { bad "flatpak does not list $first_party_app in the installation ruyaos"; return 1; }
+    out="$(image_listed 30 "$first_party_app=$first_party_title")"
+    [ "$out" = PASS ] && ok "Library1 ListItems holds flatpak:$first_party_app once, titled \"$first_party_title\"" || bad "ListItems: ${out#FAIL: }"
+    image_no_errors "$since"
+
+    echo "--- the installation's folder is deleted (the Dell's case): the repair at boot makes it again"
+    fp_removed=1
+    rm -f "$image_conf"; rmdir "$(dirname "$image_conf")" 2>/dev/null
+    flatpak list --installation=ruyaos --app >/dev/null 2>&1 && bad "flatpak still finds the installation without its folder" || ok "without the folder flatpak does not find the installation"
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    n=0
+    while [ "$n" -lt 30 ]; do
+        as_shell busctl --system call "$svc" "$path" "$ifc" Rescan >/dev/null 2>&1
+        list_items | grep -q "\"flatpak:$first_party_app\"" || break
+        sleep 1; n=$((n + 1))
+    done
+    list_items | grep -q "\"flatpak:$first_party_app\"" && bad "ListItems still lists $first_party_app without the installation" || ok "ListItems lists no $first_party_app without the installation"
+    journalctl -u ruya-library --since "$since" --no-pager 2>/dev/null | grep -q 'found no installation' \
+        && ok "ruya-library warned that it found no installation" || bad "no 'found no installation' line in the journal of ruya-library"
+    firstparty_repair
+    [ "$(readlink "$image_conf" 2>/dev/null)" = "$first_party_target" ] && ok "the tmpfiles unit made the link again" || bad "the link is not back: $(ls -l "$image_conf" 2>&1)"
+    fp_removed=0
+    out="$(image_listed 30 "$first_party_app=$first_party_title")"
+    [ "$out" = PASS ] && ok "after the repair ListItems holds $first_party_app again" || bad "after the repair: ${out#FAIL: }"
+}
+
 clean_all() {
     image_clean
     flatpak uninstall --system -y "$game" "$notes" "$rt" >/dev/null 2>&1
@@ -1087,6 +1152,7 @@ play_clean() {
 }
 on_exit() {
     [ -n "$mon" ] && kill "$mon" 2>/dev/null
+    firstparty_restore
     # installations stopped between its link and its unlink: the profile keeps no link to the test apps.
     [ -n "${installs_linked:-}" ] && install_call UnlinkInstallation ss ${installs_linked} >/dev/null
     steam_clean
@@ -1140,6 +1206,10 @@ guestid)
 image)
     image_check
     clean_all
+    ;;
+firstparty)
+    firstparty_check
+    firstparty_restore
     ;;
 imagejudge)
     image_verdict "${2:-}" "${3:-}" "${4:-}" "${5:-}"

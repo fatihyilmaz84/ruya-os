@@ -152,7 +152,7 @@ RUN bash /src/play/install-runners.sh check /tools/ruya-pack /out/usr/lib/ruyaos
 # list, the base of the delta (stage only).
 FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS flatpak-platform
 RUN dnf -y install --setopt=install_weak_deps=False flatpak && dnf clean all
-COPY image/rootfs/etc/flatpak/installations.d/ruyaos.conf /etc/flatpak/installations.d/ruyaos.conf
+COPY image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf /etc/flatpak/installations.d/ruyaos.conf
 COPY image/flatpak/build-installation.sh image/flatpak/pins /src/flatpak/
 RUN bash /src/flatpak/build-installation.sh platform /src/flatpak/pins /meta/flatpak-platform.list
 
@@ -199,7 +199,8 @@ RUN --mount=type=bind,source=image/build,target=/ctx/build \
 COPY --from=play-runners /out/ /
 # The ruyaos Flatpak installation (RUY-1643): the runtime layer (about 2.2 GB installed, the same while
 # image/flatpak/pins is), then the first-party delta (the extension, the apps, their new objects and refs).
-# /etc/flatpak/installations.d/ruyaos.conf comes with image/rootfs below.
+# The installation's configuration file ships as /usr/share/ruyaos/flatpak/ruyaos.conf (image/rootfs below);
+# tmpfiles.d/ruyaos.conf links it into /etc/flatpak/installations.d at every boot (RUY-1855).
 COPY --from=flatpak-platform /usr/lib/ruyaos/flatpak/ /usr/lib/ruyaos/flatpak/
 COPY --from=first-party /delta/ /
 COPY --from=shell-build /out/ /

@@ -43,7 +43,7 @@ Item {
             if (scenario === "empty")
                 tryVerify(() => Library.items.length === 0)
             else
-                tryVerify(() => Library.items.length === (scenario === "apps" ? 19 : 10))
+                tryVerify(() => Library.items.length === (scenario === "apps" ? 19 : scenario === "firstparty" ? 11 : 10))
         }
 
         // LB from Home is Games, once more Apps: the page opens with the focus on its first card.
@@ -224,6 +224,25 @@ Item {
             compare(launchSpy.signalArguments[0][0], "flatpak:org.example.Player")
         }
 
+        // RUY-1855: the image's own first-party app (Library1 lists it from the installation `ruyaos`) is a card in Apps,
+        // titled "ROM Manager", and A launches it with its own id (Session1.Launch takes the same id).
+        function test_the_first_party_rom_manager_is_in_apps_and_a_opens_it() {
+            start("firstparty")
+            openApps()
+            const grid = find("appsGrid")
+            tryVerify(() => grid.activeFocus && grid.count === 3, 2000)
+            compare(cardIds(grid), ["flatpak:org.example.Player", "flatpak:org.ruyaos.RomManager", "flatpak:org.example.Browser"])
+            compare(find("appCard_flatpak:org.ruyaos.RomManager").title, "ROM Manager")
+            keyClick(Qt.Key_Right)
+            tryCompare(grid, "currentIndex", 1)
+            compare(grid.currentItem.itemId, "flatpak:org.ruyaos.RomManager")
+            wait(50)                                    // the Return that may have opened it is released
+            launchSpy.clear()
+            keyClick(Qt.Key_Return)
+            tryCompare(launchSpy, "count", 1)
+            compare(launchSpy.signalArguments[0][0], "flatpak:org.ruyaos.RomManager")
+        }
+
         function test_back_goes_home() {
             start("")
             openApps()
@@ -350,6 +369,22 @@ Item {
             tryVerify(() => menu().opacity >= 1, 2000)
             settle()
             grabImage(tc.shell).save(shotsDir + "/apps-running-menu-1080.png")
+        }
+
+        function test_zz_screenshots_first_party() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            size(1920, 1080)
+            start("firstparty")
+            openApps()
+            tryVerify(() => find("appsGrid").activeFocus && find("appsGrid").count === 3, 2000)
+            keyClick(Qt.Key_Right)
+            tryCompare(find("appsGrid"), "currentIndex", 1)
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/apps-first-party-1080.png")
+            size(1280, 720)
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/apps-first-party-720.png")
         }
 
         function test_zz_screenshots_empty() {

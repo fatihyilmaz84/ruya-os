@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The image's own Flatpak installation `ruyaos` (ADR-048 A15.6, ADR-015 A1.2 and A2; RUY-1643): the KDE
 # runtime and its GL extension from Fedora, the org.ruyaos.Platform extension and the first-party apps,
-# built at image build time into the folder that image/rootfs/etc/flatpak/installations.d/ruyaos.conf
+# built at image build time into the folder that image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf
 # names (Path=), read-only on the console and with no remote. Run by two stages of image/Containerfile
 # and by the pre-stage of scripts/build.sh (scripts/lib-flatpak-repo.sh: flatpak-builder needs bwrap,
 # which cannot start inside `podman build`); the final image only copies the stages' results (it never
