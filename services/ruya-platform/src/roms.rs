@@ -1626,9 +1626,8 @@ pub async fn open_rom<G: GameData>(
     id: &str,
     now: Instant,
 ) -> Result<OpenedSet<G::Fd>, Status> {
-    let rom = arg(id, MAX_ROM_ID)?;
-    let (who, mut seat, basis) =
-        with(core, |door| open_begin(door, caller, rom, now)).ok_or(Status::Failed)??;
+    let (who, rom, mut seat, basis) =
+        with(core, |door| open_begin(door, caller, id, now)).ok_or(Status::Failed)??;
     let basis = match basis {
         Some(basis) => basis,
         None => {
@@ -1674,25 +1673,36 @@ pub async fn open_rom<G: GameData>(
     Ok(OpenedSet { members, seat })
 }
 
-/// The caller, its seat (`busy` when it has one) and the basis of its grant: `None` when only the
-/// entry's system can tell (the instance holds some `roms.<system>`); `not-allowed` when it holds
-/// nothing that could open it.
-fn open_begin(
+/// The caller, the checked entry id `id`, its seat (`busy` when it has one) and the basis of its
+/// grant: `None` when only the entry's system can tell (the instance holds some `roms.<system>`);
+/// `not-allowed` when it holds nothing that could open it. The caller is identified (and its
+/// bucket counted) before `id` is looked at, so an unknown caller is `not-an-app` and a flood
+/// `rate-limited` whatever `id` is.
+fn open_begin<'a>(
     door: &mut Platform,
     caller: &Caller<'_>,
-    rom: &str,
+    id: &'a str,
     now: Instant,
-) -> Result<(Identity, Seat, Option<Basis>), Status> {
+) -> Result<(Identity, &'a str, Seat, Option<Basis>), Status> {
     let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
-    if !valid_entry_id(rom) {
-        return Err(Status::InvalidArgument);
-    }
+    let rom = entry_id_arg(id)?;
     let seat = handler(door)?
         .flights
         .seat(&instance(&who))
         .ok_or(Status::Busy)?;
     let basis = basis_of(door, &who, rom)?;
-    Ok((who, seat, basis))
+    Ok((who, rom, seat, basis))
+}
+
+/// `id` as an entry id: `invalid-argument` when it is over [`MAX_ROM_ID`], has a control
+/// character or is no entry id. Asked after the caller is identified.
+fn entry_id_arg(id: &str) -> Result<&str, Status> {
+    let rom = arg(id, MAX_ROM_ID)?;
+    if valid_entry_id(rom) {
+        Ok(rom)
+    } else {
+        Err(Status::InvalidArgument)
+    }
 }
 
 /// The basis of the instance's grant for `rom`: `None` when only the entry's system can tell (the
@@ -1765,9 +1775,8 @@ pub async fn open_rom_art<G: GameData>(
     id: &str,
     now: Instant,
 ) -> Result<Held<G::Fd, FdLease>, Status> {
-    let rom = arg(id, MAX_ROM_ID)?;
-    let (who, basis, mut lease) =
-        with(core, |door| art_begin(door, caller, rom, now)).ok_or(Status::Failed)??;
+    let (who, rom, basis, mut lease) =
+        with(core, |door| art_begin(door, caller, id, now)).ok_or(Status::Failed)??;
     let gone = if basis == Some(Basis::Held) {
         Status::NotFound
     } else {
@@ -1813,21 +1822,19 @@ pub async fn open_rom_art<G: GameData>(
     Ok(Held::leased(fd, lease))
 }
 
-/// The caller, the basis of its grant (as [`open_begin`]) and its call's lease, which counts
-/// nothing yet.
-fn art_begin(
+/// The caller, the checked entry id `id`, the basis of its grant (as [`open_begin`], the caller
+/// identified before `id` is looked at) and its call's lease, which counts nothing yet.
+fn art_begin<'a>(
     door: &mut Platform,
     caller: &Caller<'_>,
-    rom: &str,
+    id: &'a str,
     now: Instant,
-) -> Result<(Identity, Option<Basis>, FdLease), Status> {
+) -> Result<(Identity, &'a str, Option<Basis>, FdLease), Status> {
     let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
-    if !valid_entry_id(rom) {
-        return Err(Status::InvalidArgument);
-    }
+    let rom = entry_id_arg(id)?;
     let basis = basis_of(door, &who, rom)?;
     let lease = fd_lease(door)?;
-    Ok((who, basis, lease))
+    Ok((who, rom, basis, lease))
 }
 
 #[cfg(test)]
@@ -3515,6 +3522,44 @@ mod tests {
         assert_eq!(t.art_opens(), 0, "OpenArt was never asked");
         // GameData1 itself would have served it.
         assert!(block_on(t.gd.open_art(&entry(1))).is_ok());
+    }
+
+    /// RUY-1841: OpenRom and OpenRomArt know who the caller is, and count its call in its bucket,
+    /// before they look at `id`: an oversized id from a caller that is no app is `not-an-app`, from
+    /// an app `invalid-argument`, and a flood of them from an app is `rate-limited` after its
+    /// burst, not `invalid-argument` for ever.
+    #[test]
+    fn open_rom_and_open_rom_art_identify_the_caller_before_the_id() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        let a = &apps[0];
+        let stranger = Caller {
+            name: ":1.999",
+            uid: Some(1001),
+            pid: Some(1),
+            pidfd: Some(1),
+        };
+        let long = "9".repeat(MAX_ROM_ID + 1);
+        let open = |who: &Caller<'_>| {
+            block_on(open_rom(&t.core, &t.gd, who, &long, t.now))
+                .err()
+                .expect("refused")
+        };
+        let art = |who: &Caller<'_>| {
+            block_on(open_rom_art(&t.core, &t.gd, who, &long, t.now))
+                .err()
+                .expect("refused")
+        };
+        assert_eq!(open(&stranger), Status::NotAnApp);
+        assert_eq!(art(&stranger), Status::NotAnApp);
+        assert_eq!(open(&a.caller()), Status::InvalidArgument);
+        assert_eq!(art(&a.caller()), Status::InvalidArgument);
+        // Two calls so far counted in a's bucket; the rest of its burst, then the refusal.
+        for _ in 2..crate::limits::CALLER_RATE.capacity {
+            assert_eq!(open(&a.caller()), Status::InvalidArgument);
+        }
+        assert_eq!(open(&a.caller()), Status::RateLimited);
+        assert_eq!(art(&a.caller()), Status::RateLimited);
+        assert_eq!(t.gd.calls(), 0, "GameData1 was never asked");
     }
 
     /// GameData1's answer after the lookup (the cover or the entry went meanwhile, a failure) and

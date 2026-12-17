@@ -140,6 +140,8 @@ const DOOMED: &str = "d00d00d00d00d00d00d00d00d00d00d0";
 /// A single `nes` file without art that the art case gives a cover (`Platform1Mock.DeliverCover`)
 /// and then takes out of the collection (RUY-1798).
 const FADED: &str = "fadefadefadefadefadefadefadefade";
+/// The bytes of a second cover [`FADED`] gets, other than the first (RUY-1841).
+const FADED_NEWER_COVER: &str = "Faded newer cover";
 /// An entry that needs a system (its system ""), with art: GameData1's OpenArt finds it, no app
 /// may learn that it exists (RUY-1798).
 const ADRIFT: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
@@ -825,7 +827,13 @@ impl Ctx {
 
     /// The mock's DeliverCover: the entry `id` gets a new cover under a new token.
     fn deliver_cover(&self, id: &str) -> Result<(), String> {
-        self.mock_ok("DeliverCover", &(id,))
+        self.mock_ok("DeliverCover", &(id, ""))
+    }
+
+    /// The mock's DeliverCover with `text`: the new cover's bytes are the text's, not the entry's
+    /// scenario picture (RUY-1841), so a reader can tell it from the old one.
+    fn deliver_cover_of(&self, id: &str, text: &str) -> Result<(), String> {
+        self.mock_ok("DeliverCover", &(id, text))
     }
 
     /// OpenRomArt of `id` on the app's connection 0 answers `want`: with "ok" exactly one fd, a
@@ -1867,6 +1875,30 @@ pub const CASES: &[Case] = &[
             }
             let cover = sha1_hex(ruya_platform::mock::PLACEHOLDER_COVER);
             ctx.art(&mut app, FADED, Status::Ok, &cover)?;
+            // A newer cover with other bytes (RUY-1841): the fd kept on the old one still reads the
+            // OLD bytes, a new OpenRomArt reads the NEW.
+            let kept = ctx.roms(
+                &mut app,
+                &format!("art-keep 0 {FADED}"),
+                OPEN_ART,
+                Status::Ok,
+            )?;
+            if kept != format!("1 {cover}") {
+                return Err(format!("OpenRomArt {FADED} (kept) gave {kept:?}"));
+            }
+            ctx.deliver_cover_of(FADED, FADED_NEWER_COVER)?;
+            let reread = app.peer.command(&format!("read-kept 0 art:{FADED}"))?;
+            if reread != format!("ok {cover}") {
+                return Err(format!(
+                    "the kept fd of {FADED}'s cover read {reread:?} after a newer cover, not its old bytes"
+                ));
+            }
+            ctx.art(
+                &mut app,
+                FADED,
+                Status::Ok,
+                &sha1_hex(FADED_NEWER_COVER.as_bytes()),
+            )?;
             if ctx.art_token(&mut all, "all", ONE)? != first {
                 return Err(format!("{ONE}'s token changed without a cover"));
             }

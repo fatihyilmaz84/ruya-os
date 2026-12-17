@@ -125,12 +125,17 @@
          the entry's scenario `art` bytes again, or a placeholder (a few bytes, no image) for an
          entry the scenario gave none, under a new token, so its record's `art` (ListRoms,
          RomsManage.ListEntries) changes and Roms.OpenRomArt serves it; the mock's GameData1
-         announces it (EntriesChanged `changed`). Until it is called a token never changes. For
-         testing an app's cache keyed by the token. Experimental, like the scenario's entries.
-         "ok", "invalid-argument", "not-found" (no such entry), "failed" (the cover could not be
-         written into the mock's state folder). -->
+         announces it (EntriesChanged `changed`). A non-empty `text` is the new cover's bytes
+         instead (its UTF-8, at most 256 bytes, no control character; for this cover only, a
+         later call with "" is the scenario's picture again), so a test can tell a new cover from
+         the old: an fd of the old one, kept, reads the old bytes while a new OpenRomArt reads the
+         new (RUY-1841). Until it is called a token never changes. For testing an app's cache
+         keyed by the token. Experimental, like the scenario's entries. "ok",
+         "invalid-argument" (also a bad `text`), "not-found" (no such entry), "failed" (the cover
+         could not be written into the mock's state folder). -->
     <method name="DeliverCover">
       <arg name="id" type="s" direction="in"/>
+      <arg name="text" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
 

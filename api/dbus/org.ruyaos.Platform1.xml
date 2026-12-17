@@ -317,7 +317,10 @@
          it closes them, also when the permission is taken back later. One OpenRom in flight per
          instance (a second is "busy"), and the door holds at most 512 fds in flight for every app
          together ("rate-limited"). An id the instance holds no grant for is "not-allowed", whether
-         or not it exists. "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found" (an
+         or not it exists. The caller is identified (and counted in its bucket) before `id` is
+         looked at: a caller that is no app is "not-an-app" and a flood "rate-limited" whatever
+         the id, "invalid-argument" is for an app's id that is too long, has a control character
+         or is no entry id. "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found" (an
          id the instance holds whose entry has since been deleted), "unavailable" (declared: a
          held id whose drive is absent; not returned yet), "busy", "rate-limited", "failed". -->
     <method name="OpenRom">
@@ -341,7 +344,8 @@
          closes it, also when the art is replaced or removed later. A new cover comes with a new
          `art` token, which the app sees when it reads ListRoms again: Roms sends no signal for
          it. OpenRomArt is never busy: it may run beside the instance's OpenRom; each call counts
-         one fd of the door's 512 in flight ("rate-limited", as OpenRom). "ok", "not-an-app",
+         one fd of the door's 512 in flight ("rate-limited", as OpenRom). The caller is
+         identified before `id` is looked at, as OpenRom's. "ok", "not-an-app",
          "invalid-argument", "not-allowed", "not-found", "no-art", "rate-limited", "failed". -->
     <method name="OpenRomArt">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
