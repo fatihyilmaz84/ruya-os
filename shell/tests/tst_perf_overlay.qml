@@ -260,8 +260,10 @@ Item {
         }
 
         // ADR-041: a Steam game is a child of Steam's instance. Its window belongs to the child (item
-        // "steam:<appid>", a game); Steam's own window belongs to Steam (no game item).
-        function test_a_steam_game_is_a_game_and_steams_own_window_is_not() {
+        // "steam:<appid>", a game). The parent's window belongs to the Steam instance, whose item the mock
+        // Library does not list: no Library item, so not a game. What the image's Library says of the Steam
+        // client (its kind follows its desktop Categories) is not tested here.
+        function test_a_steam_game_is_a_game_and_a_window_whose_instance_has_no_library_item_is_not() {
             start()
             DeviceSettings.setPerformanceOverlay("p2", true)
             Session.launch("com.valvesoftware.Steam", "p2")
@@ -274,14 +276,14 @@ Item {
             tc.shell.addApp(ui, "p2")
             tryVerify(() => ui.activeFocus, 2000)
             tryVerify(() => !tc.shell.recordOf(ui).pending && tc.shell.recordOf(ui).instance === steam.instance, 2000, "Steam answered for the window")
-            verifyNothingOver("Steam's own window")
+            verifyNothingOver("a window whose instance has no Library item")
             const game = createTemporaryObject(appComponent, host, { appId: "com.valvesoftware.Steam", pid: Session.mockPidOf(child) })
             tc.shell.addApp(game, "p2")
             tryVerify(() => game.activeFocus, 2000)
             tryVerify(() => drawn(), 2000, "the Steam game's window")
             verify(tc.shell.frontIsGame)
             tc.shell.focusApp(ui)
-            tryVerify(() => !drawn(), 2000, "back in Steam's own window")
+            tryVerify(() => !drawn(), 2000, "back in the window of the instance with no Library item")
         }
 
         function test_home_shows_nothing_and_asks_for_nothing() {
