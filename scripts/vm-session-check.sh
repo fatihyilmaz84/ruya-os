@@ -14,10 +14,11 @@
 # the unit gone, no scope of the app left, and the journal's "thawed <unit> (scope gone)". Needs a profile, like `kill`.
 # `frozen-adopt` (ADR-052, RUY-1838) does the same to a run that ruya-session ADOPTED: the frozen sleeper's run is
 # there when `systemctl restart ruya-session` runs, and it must still be listed (frozen true, its unit still frozen).
-# Two runs follow, each restarted over: a Stop (Gate::stop thaws before it stops: AppStopping, FrozenChanged(false),
-# AppExited "quit", the unit gone within 10 s, not at systemd's stop timeout) and the scope kill of
-# `frozen-kill` (AppExited "killed" within 10 s, no FrozenChanged(false), ListRunning without it, the unit gone, no
-# scope left, "thawed <unit> (scope gone)" in the journal of the new ruya-session). Needs a profile, like `frozen-kill`.
+# Two runs follow, each restarted over: a Stop (Session::stop_at thaws before it stops, thaw_before_stop: AppStopping,
+# FrozenChanged(false), AppExited "quit", the unit gone within 10 s, not at systemd's stop timeout) and the scope kill
+# of `frozen-kill` (the new service's scope watch sees the scope go and thaws the unit, then Gate::stop ends it:
+# AppExited "killed" within 10 s, no FrozenChanged(false), ListRunning without it, the unit gone, no scope left,
+# "thawed <unit> (scope gone)" in the journal of the new ruya-session). Needs a profile, like `frozen-kill`.
 # Not covered here: the unit of a profile that is gone (RUY-1833's orphan thaw; the store is private to ruya-profiles
 # and DeleteProfile ends the unit itself, so the check cannot make that state) and a Steam game's child scope (the VM
 # has no Steam).
@@ -121,6 +122,10 @@ bad() { echo "FAIL: $*"; fail=1; }
 # --- restore trap begin (test-vm-checks.sh sources these lines)
 stopped_compositor=no
 enabled_linger=no
+# ADR-052 (`frozen-kill`, `frozen-adopt`): frozen_sign_out locks the console of the signed-in profile $pid so that its
+# apps are frozen as they start; frozen_sign_in signs it in again. The flag is yes in between: an aborted run
+# (Ctrl-C, ssh drop, a failed step) must not leave the VM locked.
+locked_console=no
 # ADR-051 (`sleep`): the VM may not suspend (vm-no-suspend.cred puts AllowSuspend=no in vm_sleep_conf, RUY-459),
 # so the check moves that file aside and gives systemd-suspend.service a stub (sleep_stub, through
 # sleep_dropin) in place of systemd-sleep; unstage_sleep puts all of it back. The paths are variables so
@@ -150,6 +155,10 @@ restore_vm() {
     if [ "$enabled_linger" = yes ]; then
         echo "restore: taking back the linger of ruya-shell this run enabled"
         loginctl disable-linger ruya-shell && enabled_linger=no
+    fi
+    if [ "$locked_console" = yes ]; then
+        echo "restore: signing $pid in again (the run ended with the console locked)"
+        case "$(sign_in "$pid")" in 'suu "ok"'*) locked_console=no ;; esac
     fi
 }
 trap restore_vm EXIT
@@ -717,23 +726,28 @@ judge_adopted_frozen() {
     ok "the adopted $1 is listed frozen and its unit is still frozen"
 }
 # --- judge_adopted_frozen end
+# --- frozen_sign begin (test-vm-checks.sh sources these lines)
 # frozen_sign_out (`frozen-kill`, `frozen-adopt`): the apps of a profile that is not signed in are frozen as they
-# start (RUY-568). Sets $active; when $pid is the signed-in profile the console is locked, else nothing changes.
+# start (RUY-568). Sets $active; when $pid is the signed-in profile the console is locked and $locked_console is yes
+# (the EXIT trap signs it in again), else nothing changes.
 frozen_sign_out() {
     active="$(busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile | sed -n 's/^s "\(.*\)"$/\1/p')"
     if [ "$active" = "$pid" ]; then
         busctl --system call "$psvc" "$ppath" "$psvc" Lock >/dev/null && ok "the console locked: $pid is not signed in" || { bad "Lock"; return 1; }
+        locked_console=yes
     else
         echo "info: signed in: ${active:-nobody}, not $pid"
     fi
 }
-# frozen_sign_in: the end of `frozen_sign_out`: signs $pid in again when it was the signed-in profile.
+# frozen_sign_in: the end of `frozen_sign_out`: signs $pid in again when the console was locked, and clears
+# $locked_console only when the sign-in answered ok (a failed one is left for the EXIT trap to try again).
 frozen_sign_in() {
     local out
-    [ "$active" = "$pid" ] || return 0
+    [ "$locked_console" = yes ] || return 0
     out="$(sign_in "$pid")"
-    case "$out" in 'suu "ok"'*) ok "$pid signed in again";; *) bad "SwitchTo $pid at the end: $out";; esac
+    case "$out" in 'suu "ok"'*) locked_console=no; ok "$pid signed in again";; *) bad "SwitchTo $pid at the end: $out";; esac
 }
+# --- frozen_sign end
 # start_frozen_run [context] (the apps of $pid must be frozen as they start: frozen_sign_out): launches the sleeper as
 # $pid and waits until ruya-session froze it as it started; the context (default "before the kill") ends the FAIL
 # line of the unit's FreezerState. Sets $finst; returns 1 when the launch or the freeze did not happen.
@@ -1410,7 +1424,7 @@ frozen-kill)
     pkill -KILL -u "$user" -f "sleep 3000" 2>/dev/null
     frozen_sign_out || exit 1
     start_monitor
-    start_frozen_run || { kill "$mon" 2>/dev/null; exit 1; }
+    start_frozen_run || { kill "$mon" 2>/dev/null; frozen_sign_in; exit 1; }
     kill_frozen_run "$finst"
     kill "$mon" 2>/dev/null
     frozen_sign_in
@@ -1420,7 +1434,7 @@ frozen-adopt)
     # ADR-052 (RUY-1838, on RUY-1551's step): a frozen run that ruya-session ADOPTED (a restart of the service does
     # not end the apps) ends like any other. Two runs of a profile that is not signed in, each frozen as it starts
     # and each restarted over (restart_adopting: listed frozen, its unit frozen still). The first is stopped: Stop of
-    # a frozen unit thaws it before the stop (Gate::stop), so AppStopping, FrozenChanged(false), AppExited "quit"
+    # a frozen unit thaws it before the stop (Session::stop_at, thaw_before_stop), so AppStopping, FrozenChanged(false), AppExited "quit"
     # come within 10 s and the unit is gone, not hung until systemd's stop timeout. The second has its scopes
     # SIGKILLed, as `frozen-kill` does (kill_frozen_run): the adopted run's scope watch thaws it and it ends "killed".
     echo "--- a profile and the test apps (ADR-052, RUY-1838)"
