@@ -3215,6 +3215,19 @@ expect_contains "vm-library-check.sh imagejudge: a missing id fails" "$(imj "$(i
 expect_contains "vm-library-check.sh imagejudge: another source fails" "$(imj "$(ij_list "$(im_rec ${fixture_ns}.TestGame steam 1)")" ${fixture_ns}.TestGame)" "has the source steam"
 expect_contains "vm-library-check.sh imagejudge: no reply fails" "$(imj "" ${fixture_ns}.TestGame)" "no ListItems reply"
 expect_contains "vm-library-check.sh imagejudge: no id to judge fails (nothing vacuous)" "$(imj "$imok")" "no app id to judge"
+# RUY-1855: `<id>=<title>` also judges the title the shell's Apps section shows (the real image's first-party app).
+im_titled() { # <flatpak id> <title>
+    local id="flatpak:$1"
+    printf '{"id":{"type":"s","data":"%s"},"title":{"type":"s","data":"%s"},"source":{"type":"s","data":"flatpak"},"installations":{"type":"aa{sv}","data":[%s]}}' "$id" "$2" "$(ij_inst "$id" true)"
+}
+expect_contains "vm-library-check.sh imagejudge: the first-party app with its title passes" "$(imj "$(ij_list "$(im_titled org.ruyaos.RomManager 'ROM Manager')")" 'org.ruyaos.RomManager=ROM Manager')" "PASS: image_judge: each of org.ruyaos.RomManager=ROM Manager is listed once"
+expect_contains "vm-library-check.sh imagejudge: another title fails" "$(imj "$(ij_list "$(im_titled org.ruyaos.RomManager 'RomManager')")" 'org.ruyaos.RomManager=ROM Manager')" "is titled 'RomManager', want 'ROM Manager'"
+expect_contains "vm-library-check.sh imagejudge: the first-party app missing from ListItems fails" "$(imj "$imok" 'org.ruyaos.RomManager=ROM Manager')" "0 records hold flatpak:org.ruyaos.RomManager"
+# The firstparty mode is in the queue, and the link it expects is the one tmpfiles makes (one source: the repo's two files).
+fp_target="$(sed -n 's/^first_party_target=//p' "$here/vm-library-check.sh")"
+grep -qF "L+ /etc/flatpak/installations.d/ruyaos.conf - - - - $fp_target" "$here/../image/rootfs/usr/lib/tmpfiles.d/ruyaos.conf" && [ -f "$here/../image/rootfs$fp_target" ] \
+    && pass "vm-library-check.sh firstparty: its link target is the one tmpfiles.d makes, and the file is in the image" || fail "vm-library-check.sh firstparty: '$fp_target' is not the target of the tmpfiles.d link"
+grep -q '"vm-library-check.sh firstparty"' "$here/vm-queue.ps1" && pass "vm-queue.ps1 runs vm-library-check.sh firstparty" || fail "vm-queue.ps1 does not run vm-library-check.sh firstparty"
 # The steam mode's unit properties are the reader's (spawner::PROFILE_SCAN_PROPERTIES), in order.
 code_props="$(sed -n '/^pub const PROFILE_SCAN_PROPERTIES/,/^];/p' "$here/../services/ruya-session/src/spawner.rs" | grep -o '"[^"]*"' | tr -d '"' | tr '\n' ' ')"
 check_props="$(sed -n 's/^scan_properties="\(.*\)"$/\1/p' "$here/vm-library-check.sh") "
@@ -7496,7 +7509,7 @@ final="$(sed -n "$(grep -n '^FROM ' "$cf" | tail -1 | cut -d: -f1),\$p" "$cf")"
 grep -q '^COPY --from=flatpak-platform /usr/lib/ruyaos/flatpak/ /usr/lib/ruyaos/flatpak/$' <<<"$final" && grep -q '^COPY --from=first-party /delta/ /$' <<<"$final" \
     && pass "Containerfile: the final stage copies the runtime layer and the first-party delta" || fail "Containerfile: the final stage does not copy flatpak-platform and first-party"
 expect_lacks "Containerfile: the final stage runs no flatpak command" "$(grep -E '(^RUN|&&|;|\|)[[:space:]]*flatpak[[:space:]]' <<<"$final" || true)" "flatpak"
-conf="$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf"
+conf="$here/../image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf"
 [ "$(sed -n 's/^Path=//p' "$conf")" = /usr/lib/ruyaos/flatpak ] && grep -q '^\[Installation "ruyaos"\]$' "$conf" \
     && grep -q 'pub const IMAGE_ROOT: &str = "/usr/lib/ruyaos/flatpak";' "$here/../services/ruya-flatpak/src/lib.rs" \
     && pass "ruyaos.conf: the installation ruyaos at ruya_flatpak's IMAGE_ROOT" || fail "ruyaos.conf and ruya_flatpak's IMAGE_ROOT disagree (or no [Installation \"ruyaos\"])"
@@ -7619,7 +7632,7 @@ printf '[core]\nrepo_version=1\nmode=bare-user-only\n' > "$ii_root/repo/config"
 mkdir -p "$ii_root/exports/share/applications"
 printf '[Desktop Entry]\nName=ROM Manager\nName[de]=ROM-Verwaltung\nExec=rom-manager\nType=Application\n' > "$ii_root/exports/share/applications/$ii_app.desktop"
 # The conf and the manager door's list are the repository's own files (the checks read them as the image has them).
-sed "s|^Path=.*|Path=$ii_root|" "$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf" > "$ii/ruyaos.conf"
+sed "s|^Path=.*|Path=$ii_root|" "$here/../image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf" > "$ii/ruyaos.conf"
 cp "$here/../image/rootfs/usr/share/ruyaos/platform/manager-apps" "$ii/manager-apps"
 # The reserved refs as the image build writes them for the fake's installation (RUY-1668).
 printf '%s\n' "flathub org.freedesktop.Platform.GL." "name org.fedoraproject.KDE6Platform" "name org.fedoraproject.Platform.GL" "name org.fedoraproject.Platform.GL.default" \
@@ -8107,7 +8120,7 @@ for want in "PASS: $ii/ruyaos.conf is exactly the installation ruyaos at $ii_roo
     expect_contains "platform imageinst: $want" "$out" "$want"
 done
 [ ! -e "$ii/state/ext" ] && [ ! -e "$ii/state/pext" ] && pass "platform imageinst: the /var extensions are removed at the end" || fail "platform imageinst: a /var extension is still installed"
-[ "$(grep -v '^Path=' "$ii/ruyaos.conf")" = "$(grep -v '^Path=' "$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf")" ] && [ ! -e "$ii/ruyaos.conf.ruya-check-saved" ] \
+[ "$(grep -v '^Path=' "$ii/ruyaos.conf")" = "$(grep -v '^Path=' "$here/../image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf")" ] && [ ! -e "$ii/ruyaos.conf.ruya-check-saved" ] \
     && pass "platform imageinst: the conf is as before, no saved copy left" || fail "platform imageinst: the conf changed or its saved copy is left"
 expect_lacks "platform imageinst: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$ii/state/shadow" ] && pass "platform imageinst: the /var runtime is removed at the end" || fail "platform imageinst: the /var runtime is still installed"
@@ -8593,7 +8606,7 @@ case "\$3" in *vm-platform-probe.py) shift 3; exec "$realpy" "$mb/fake.py" probe
 FAKE_AS_USER=1 exec "\$@"
 SHIMEOF
 chmod +x "$mb/bin/"*
-sed "s|^Path=.*|Path=$mb/root|" "$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf" > "$mb/ruyaos.conf.good"
+sed "s|^Path=.*|Path=$mb/root|" "$here/../image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf" > "$mb/ruyaos.conf.good"
 # The ROM seeder (RUY-1834): its three nes ids, the single file's cover in the run's box art folder, `clean` empties it
 # and leaves a mark. A FAKE_BUG seed_failed seed fails.
 mb_set=c0ffee00000000000000000000000001; mb_one=c0ffee00000000000000000000000002; mb_big=c0ffee00000000000000000000000003

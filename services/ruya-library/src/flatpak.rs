@@ -122,6 +122,37 @@ pub fn installation_missing(stderr: &str) -> bool {
             .any(|m| text.contains(m))
 }
 
+/// The result of one `flatpak list` of `installation`, from its exit status and output. A failed list
+/// of the image's installation that says the installation is missing (`installation_missing`) is
+/// no failure: it lists no apps, but it is `warn`ed through `log`, with the installation's option and
+/// flatpak's own words, because an image that lost its `installations.d` file lists no first-party
+/// app and would otherwise say nothing (RUY-1855). One list per installation per scan, so one line
+/// per scan. Every other failure is an `Err` (`list_apps` logs it).
+pub fn list_result(
+    installation: Installation,
+    success: bool,
+    stdout: &str,
+    stderr: &str,
+    log: &mut dyn FnMut(&str),
+) -> Result<String, String> {
+    if success {
+        return Ok(stdout.to_owned());
+    }
+    if installation == Installation::Image && installation_missing(stderr) {
+        log(&format!(
+            "ruya-library: warning: flatpak list {} found no installation, so the image's apps are not listed: {}",
+            installation.option(),
+            stderr.trim()
+        ));
+        return Ok(String::new());
+    }
+    Err(format!(
+        "flatpak list {} failed: {}",
+        installation.option(),
+        stderr.trim()
+    ))
+}
+
 #[cfg(target_os = "linux")]
 pub struct FlatpakCli;
 
@@ -136,19 +167,13 @@ impl AppLister for FlatpakCli {
             .args(["--app", "--columns=application,name,origin"])
             .output()
             .map_err(|e| format!("cannot run flatpak: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            if installation == Installation::Image && installation_missing(&stderr) {
-                return Ok(String::new());
-            }
-            return Err(format!(
-                "flatpak list {} failed: {} {}",
-                installation.option(),
-                out.status,
-                stderr.trim()
-            ));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        list_result(
+            installation,
+            out.status.success(),
+            &String::from_utf8_lossy(&out.stdout),
+            &String::from_utf8_lossy(&out.stderr),
+            &mut |line| eprintln!("{line}"),
+        )
     }
 
     fn desktop_entry(&self, installation: Installation, id: &str) -> Option<String> {
@@ -918,6 +943,41 @@ mod tests {
         ] {
             assert!(!installation_missing(stderr), "{stderr}");
         }
+    }
+
+    /// RUY-1855: an image that lost its `installations.d` file lists no first-party app, so the
+    /// missing installation is warned about (the option and flatpak's words), and still no failure.
+    #[test]
+    fn a_missing_image_installation_is_logged_and_no_failure() {
+        let stderr = "error: Could not find installation ruyaos\n";
+        let mut lines = Vec::new();
+        let out = list_result(Installation::Image, false, "", stderr, &mut |l| {
+            lines.push(l.to_owned())
+        });
+        assert_eq!(out, Ok(String::new()), "no failure: it lists no apps");
+        assert_eq!(lines.len(), 1, "one line: {lines:?}");
+        assert!(
+            lines[0].contains("--installation=ruyaos")
+                && lines[0].contains("Could not find installation ruyaos"),
+            "{lines:?}"
+        );
+
+        // Any other failure is an error for `list_apps` to log, not a warning here; the system
+        // installation is never optional; a success says nothing.
+        let mut quiet = |l: &str| panic!("unexpected log line: {l}");
+        assert!(list_result(
+            Installation::Image,
+            false,
+            "",
+            "error: Permission denied",
+            &mut quiet
+        )
+        .is_err());
+        assert!(list_result(Installation::System, false, "", stderr, &mut quiet).is_err());
+        assert_eq!(
+            list_result(Installation::Image, true, "a\tb\tc\n", "", &mut quiet),
+            Ok("a\tb\tc\n".to_owned())
+        );
     }
 
     /// One installation failing does not take the other with it (and is logged).

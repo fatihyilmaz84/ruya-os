@@ -274,7 +274,7 @@ two folders of one major (counted by the `runner.json` family and version). Toda
 ## The ruyaos Flatpak installation (not packages)
 
 ADR-048 A15.6 and ADR-015 A1.2/A2 (RUY-1643): the image's own read-only Flatpak installation `ruyaos`, at
-`/usr/lib/ruyaos/flatpak` (`/etc/flatpak/installations.d/ruyaos.conf`), with no remote: it updates with the OS only.
+`/usr/lib/ruyaos/flatpak` (`/usr/share/ruyaos/flatpak/ruyaos.conf`, linked to `/etc/flatpak/installations.d/ruyaos.conf` by tmpfiles at every boot), with no remote: it updates with the OS only.
 How it is built and checked: [`01-platform.md`](specs/01-platform.md) §3 item 16; `scripts/build.sh`'s pre-stage
 (`scripts/lib-flatpak-repo.sh`) and the stages `flatpak-platform` and `first-party` of `image/Containerfile` run
 `image/flatpak/build-installation.sh`.

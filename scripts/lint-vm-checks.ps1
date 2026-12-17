@@ -498,7 +498,7 @@ try {
     foreach ($e in @(
         @("vm-x11-check.sh", $true), @("vm-x11-check.sh check", $true), @("vm-x11-check.sh clean", $true),
         @("vm-runner-check.sh check", $true), @("vm-runner-check.sh sample", $true), @("vm-runner-check.sh newest", $false), @("vm-runner-check.sh steam", $false),
-        @("vm-library-check.sh steam", $true), @("vm-library-check.sh installations", $true), @("vm-library-check.sh check", $false), @("vm-library-check.sh play", $false), @("vm-library-check.sh seed", $false),
+        @("vm-library-check.sh steam", $true), @("vm-library-check.sh firstparty", $false), @("vm-library-check.sh installations", $true), @("vm-library-check.sh check", $false), @("vm-library-check.sh play", $false), @("vm-library-check.sh seed", $false),
         @("vm-platform-check.sh check", $true), @("vm-platform-check.sh identity", $true), @("vm-platform-check.sh deputy", $true), @("vm-platform-check.sh clean", $false), @("vm-platform-check.sh", $true),
         @("vm-session-check.sh check", $false), @("vm-notifications-check.sh check", $false), @("vm-sounds-check.sh", $false), @("vm-storage-check.ps1 scan", $false), @("vm-reboot-check.ps1 -SavedOutput", $false)
     )) {

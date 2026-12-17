@@ -26,6 +26,11 @@
 #      only; build-installation.sh writes it into the reserved refs as `flathub <id>.`) is a list of
 #      extension ids (the app-id grammar), each once, none under org.ruyaos. or org.fedoraproject.
 #      (those the image owns: reserved from every remote);
+#   7. the image's own installation file (RUY-1855): Flatpak reads installations from /etc/flatpak/installations.d only
+#      and bootc keeps a local deletion of an /etc file over the image's copy, so the image ships NO file under
+#      rootfs/etc/flatpak: rootfs/usr/share/ruyaos/flatpak/ruyaos.conf holds `[Installation "ruyaos"]` with a
+#      Path=, and the tmpfiles.d file makes `d /etc/flatpak/installations.d` and links
+#      `L+ /etc/flatpak/installations.d/ruyaos.conf` to it at every boot (a deleted folder or link is back);
 #   5. a rootfs/usr/lib/systemd/user.conf.d file sets DefaultEnvironment=FLATPAK_USER_DIR=<no-user> in
 #      [Manager] (no user override can undo a deny, amendment (c)), the Containerfile makes that
 #      folder with mkdir, and rootfs ships nothing in it (it stays empty).
@@ -41,6 +46,9 @@ $GlobalFile = "/usr/share/ruyaos/flatpak/global-override"
 $GlobalLink = "/var/lib/flatpak/overrides/global"
 $OverridesDir = "/var/lib/flatpak/overrides"
 $NoUserDir = "/usr/share/ruyaos/flatpak/no-user"
+$InstallationsDir = "/etc/flatpak/installations.d"
+$InstallationLink = "/etc/flatpak/installations.d/ruyaos.conf"
+$InstallationFile = "/usr/share/ruyaos/flatpak/ruyaos.conf"
 
 # A keyfile as a list of @{ Group; Key; Value; Line }; comments and blank lines skipped.
 function Read-KeyFile([string]$path) {
@@ -191,6 +199,31 @@ function Find-FlatpakGlobalProblems([string]$root) {
     if (-not $hasDir) { $problems.Add("tmpfiles.d: no 'd $OverridesDir' line") }
     if (-not $hasLink) { $problems.Add("tmpfiles.d: no 'L+ $GlobalLink - - - - $GlobalFile' line") }
 
+    # Rule 7: the installation file lives under /usr and tmpfiles links it into /etc at every boot.
+    $hasInstDir = $false; $hasInstLink = $false
+    foreach ($f in @(Get-ChildItem -LiteralPath $tmpfiles -Filter *.conf -File -ErrorAction SilentlyContinue)) {
+        foreach ($line in [IO.File]::ReadAllLines($f.FullName)) {
+            $w = @($line.Trim() -split '\s+')
+            if ($w.Count -ge 2 -and $w[0] -eq "d" -and $w[1] -eq $InstallationsDir) { $hasInstDir = $true }
+            if ($w.Count -ge 7 -and $w[0] -eq "L+" -and $w[1] -eq $InstallationLink -and $w[6] -eq $InstallationFile) { $hasInstLink = $true }
+        }
+    }
+    if (-not $hasInstDir) { $problems.Add("tmpfiles.d: no 'd $InstallationsDir' line") }
+    if (-not $hasInstLink) { $problems.Add("tmpfiles.d: no 'L+ $InstallationLink - - - - $InstallationFile' line") }
+    $instFile = Join-Path $image ("rootfs" + $InstallationFile)
+    if (-not (Test-Path -LiteralPath $instFile)) {
+        $problems.Add("image/rootfs${InstallationFile}: missing (the installation's configuration file)")
+    } else {
+        $inst = @(Read-KeyFile $instFile)
+        if (-not ($inst | Where-Object { $_.Group -eq 'Installation "ruyaos"' -and $_.Key -eq "Path" -and $_.Value })) {
+            $problems.Add("image/rootfs${InstallationFile}: no [Installation `"ruyaos`"] group with a Path=")
+        }
+    }
+    $etcCopy = Join-Path $image "rootfs/etc/flatpak"
+    if (Test-Path -LiteralPath $etcCopy) {
+        $problems.Add("image/rootfs/etc/flatpak: the image ships no file under /etc/flatpak (a local deletion there outlives an update; the file is under /usr and tmpfiles links it)")
+    }
+
     # Rule 5: no user override is read: the user managers' environment, the empty folder.
     $hasEnv = $false
     $userConf = Join-Path $image "rootfs/usr/lib/systemd/user.conf.d"
@@ -231,7 +264,8 @@ if ($SelfTest) {
             @{ token = "/"; stored = $null; reason = "r" })
     }
     $goodGlobal = @("# a comment", "[Context]", "sockets=!session-bus;", "filesystems=!host;!xdg-run/bus;", "", "[Session Bus Policy]", "org.freedesktop.Flatpak=none")
-    $goodTmp = @("d /var/lib/flatpak/overrides 0755 root root -", "L+ /var/lib/flatpak/overrides/global - - - - /usr/share/ruyaos/flatpak/global-override")
+    $goodTmp = @("d /var/lib/flatpak/overrides 0755 root root -", "L+ /var/lib/flatpak/overrides/global - - - - /usr/share/ruyaos/flatpak/global-override", "d /etc/flatpak/installations.d 0755 root root -", "L+ /etc/flatpak/installations.d/ruyaos.conf - - - - /usr/share/ruyaos/flatpak/ruyaos.conf")
+    $goodInst = @('[Installation "ruyaos"]', "Path=/usr/lib/ruyaos/flatpak", "Priority=10")
     $goodUser = @("[Manager]", "DefaultEnvironment=A=b FLATPAK_USER_DIR=/usr/share/ruyaos/flatpak/no-user")
     $goodCf = @("RUN cp -r /ctx/rootfs/. / \", "    && mkdir -p /usr/lib/ruyaos /usr/share/ruyaos/flatpak/no-user \", "    && true")
     # Each case: a name, a change to the good tree, and how many findings it must give (each rule, both ways).
@@ -255,9 +289,15 @@ if ($SelfTest) {
         @{ Name = "run data outside /run, one with a mode, one not clean, one without a reason"; Want = 4; Do = { $b.flatpak_run_data_ro += @(@{ path = "xdg-run/x"; reason = "r" }, @{ path = "/run/x:ro"; reason = "r" }, @{ path = "/run/x/../y"; reason = "r" }, @{ path = "/run/y"; reason = "" }) } },
         @{ Name = "no shared extension points list"; Want = 1; Do = { $b.PSObject.Properties.Remove("flatpak_shared_extension_points") } },
         @{ Name = "a shared point that is no id, one the image owns, one listed twice"; Want = 3; Do = { $b.flatpak_shared_extension_points += @("org.freedesktop", "org.fedoraproject.Platform.GL", "org.freedesktop.Platform.GL") } },
-        @{ Name = "no tmpfiles link"; Want = 1; Do = { $t = @($t[0]) } },
+        @{ Name = "no tmpfiles link"; Want = 1; Do = { $t = @($t[0], $t[2], $t[3]) } },
         @{ Name = "a link to another file"; Want = 1; Do = { $t[1] = "L+ /var/lib/flatpak/overrides/global - - - - /etc/flatpak/global" } },
-        @{ Name = "no tmpfiles folder"; Want = 1; Do = { $t = @($t[1]) } },
+        @{ Name = "no tmpfiles folder"; Want = 1; Do = { $t = @($t[1], $t[2], $t[3]) } },
+        @{ Name = "no installation folder in tmpfiles"; Want = 1; Do = { $t = @($t[0], $t[1], $t[3]) } },
+        @{ Name = "no installation link in tmpfiles"; Want = 1; Do = { $t = @($t[0], $t[1], $t[2]) } },
+        @{ Name = "an installation link to a copy under /etc"; Want = 1; Do = { $t[3] = "L+ /etc/flatpak/installations.d/ruyaos.conf - - - - /etc/flatpak/ruyaos.conf" } },
+        @{ Name = "no installation file under /usr"; Want = 1; Do = { $script:noInst = $true } },
+        @{ Name = "an installation file without its group"; Want = 1; Do = { $i = @("[Installation `"other`"]", "Path=/x") } },
+        @{ Name = "a copy of the installation file under /etc"; Want = 1; Do = { $script:etcCopy = $true } },
         @{ Name = "no user.conf.d value"; Want = 1; Do = { $u[1] = "DefaultEnvironment=FLATPAK_USER_DIR=/var/empty" } },
         @{ Name = "the value outside [Manager]"; Want = 1; Do = { $u[0] = "[Unit]" } },
         @{ Name = "no mkdir of the folder"; Want = 1; Do = { $c[1] = "    && mkdir -p /usr/lib/ruyaos \" } },
@@ -266,7 +306,7 @@ if ($SelfTest) {
     foreach ($case in $cases) {
         $b = $goodBaseline | ConvertTo-Json -Depth 5 | ConvertFrom-Json
         $b.flatpak_global_denies = @($b.flatpak_global_denies); $b.flatpak_run_keep = @($b.flatpak_run_keep); $b.flatpak_run_data_ro = @($b.flatpak_run_data_ro); $b.flatpak_tokens = @($b.flatpak_tokens); $b.flatpak_shared_extension_points = @($b.flatpak_shared_extension_points)
-        $g = @($goodGlobal); $t = @($goodTmp); $u = @($goodUser); $c = @($goodCf); $script:extra = $false
+        $g = @($goodGlobal); $t = @($goodTmp); $u = @($goodUser); $c = @($goodCf); $i = @($goodInst); $script:extra = $false; $script:noInst = $false; $script:etcCopy = $false
         . $case.Do
         try {
             foreach ($d in "image/rootfs/usr/share/ruyaos/flatpak", "image/rootfs/usr/lib/tmpfiles.d", "image/rootfs/usr/lib/systemd/user.conf.d") { New-Item -ItemType Directory -Force (Join-Path $tmp $d) | Out-Null }
@@ -275,6 +315,11 @@ if ($SelfTest) {
             [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs/usr/lib/tmpfiles.d/x.conf"), [string[]]$t)
             [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs/usr/lib/systemd/user.conf.d/50-x.conf"), [string[]]$u)
             [IO.File]::WriteAllLines((Join-Path $tmp "image/Containerfile"), [string[]]$c)
+            if (-not $script:noInst) { [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf"), [string[]]$i) }
+            if ($script:etcCopy) {
+                New-Item -ItemType Directory -Force (Join-Path $tmp "image/rootfs/etc/flatpak/installations.d") | Out-Null
+                [IO.File]::WriteAllLines((Join-Path $tmp "image/rootfs/etc/flatpak/installations.d/ruyaos.conf"), [string[]]$i)
+            }
             if ($script:extra) {
                 New-Item -ItemType Directory -Force (Join-Path $tmp "image/rootfs/usr/share/ruyaos/flatpak/no-user") | Out-Null
                 [IO.File]::WriteAllText((Join-Path $tmp "image/rootfs/usr/share/ruyaos/flatpak/no-user/.keep"), "")
