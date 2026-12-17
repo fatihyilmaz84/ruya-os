@@ -69,6 +69,7 @@ qt_add_qml_module(rommanager
         qml/RomRequest.qml
         qml/RomJobs.qml
         qml/RomJobRow.qml
+        qml/RomConfirmDialog.qml
         qml/RomCancelDialog.qml
     IMPORT_PATH "${RUYAKIT_IMPORT_DIR}"
 )

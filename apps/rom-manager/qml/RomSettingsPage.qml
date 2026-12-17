@@ -8,9 +8,12 @@ import RuyaKit
 //   switch     "Download artwork and game info", the first stop. A flips it at once and asks the door (RomSettings
 //              keeps the state: optimistic, sprung back when the door refuses, one call at a time); a refusal is the
 //              caption under the switch, never a toast. A held A flips it once.
-//   delete     "Delete downloaded artwork": dimmed, still a stop, until the door serves DeleteArtwork (RUY-1418); its
-//              value says why ("Not available yet", "Admin only" once SetSetting has refused this profile). A plays
-//              the error cue and does nothing else.
+//   delete     "Delete downloaded artwork" (RUY-1842): live until a refusal says this profile is no admin. A opens the
+//              confirm card (RomConfirmDialog: Cancel, focused, and Delete; Back is Cancel); Delete asks the door once
+//              (DeleteArtwork, console-wide) and the row's value is the outcome: "Deleting…", "Deleted", "Admin only" or
+//              "Could not delete". The door answers "ok" the same whether or not an entry had art, so it says no
+//              more. Once SetSetting or DeleteArtwork has refused this profile the row is dimmed with "Admin only": A
+//              plays the error cue and opens nothing.
 //   storage    three fact rows from ListLocations' `internal` record, "–" while it has not answered
 //   credits    the libretro attribution
 //
@@ -28,12 +31,24 @@ RomPage {
     condition: library.problem === "not-allowed" ? "not-allowed" : "ready"
     // What A does in the pane: Change, while the pane has the focus and its hints (the focused row's own, by kind: a fact
     // says no A) have one. The dimmed delete row loses it in the frame's resolver (ControlState.resolveHints), not here.
-    readyHints: pane.activeFocus && pane.hints.some(h => h.action === "accept") ? [{ action: "accept", text: qsTr("Change") }] : []
+    readyHints: artworkDialog.shown ? artworkDialog.modalHints
+        : pane.activeFocus && pane.hints.some(h => h.action === "accept") ? [{ action: "accept", text: qsTr("Change") }] : []
+    modal: artworkDialog.shown
 
     // The column's width (04 §5.6 "Settings": 1100 u at 1080p).
     readonly property real columnWidth: 1100 * u     // token-ok: component-local, 04 §5.6 "Settings"
     // The storage figure of a record that is missing.
     readonly property string noFigure: "–"
+    // The delete row's value: what the last DeleteArtwork did, "" while the row has nothing to say.
+    readonly property string deleteValue: {
+        if (settings.notAdmin)
+            return qsTr("Admin only")
+        if (settings.deleting)
+            return qsTr("Deleting…")
+        if (settings.deleteResult === "")
+            return ""
+        return settings.deleteResult === "ok" ? qsTr("Deleted") : qsTr("Could not delete")
+    }
     // What a refusal of SetSetting says (04 §5.6: a status the player cannot act on is one sentence).
     readonly property string problemText: settings.problem === "" ? "" : qsTr("Could not change this. Try again.")
 
@@ -127,10 +142,16 @@ RomPage {
             objectName: "deleteArtworkRow"
             kind: "item"
             u: page.u
-            dimmed: true            // until DeleteArtwork is served (RUY-1418)
+            dimmed: page.settings.notAdmin || page.settings.deleting
             label: qsTr("Delete downloaded artwork")
-            value: page.settings.notAdmin ? qsTr("Admin only") : qsTr("Not available yet")
-            onActivated: Sfx.error()
+            value: page.deleteValue
+            // A dimmed row says no with the error cue (the hint bar names no A); a live one asks first.
+            onActivated: {
+                if (dimmed)
+                    Sfx.error()
+                else
+                    artworkDialog.open(deleteRow)
+            }
         }
 
         GroupLabel {
@@ -172,5 +193,25 @@ RomPage {
             rightPadding: Theme.spaceL * page.u
             text: qsTr("Game names and regions come from the libretro database (CC BY-SA 4.0).")
         }
+    }
+
+    // The question before DeleteArtwork asks anything (04 §5.6 "Settings"): Cancel is the focused, safe answer.
+    RomConfirmDialog {
+        id: artworkDialog
+        objectName: "artworkDialog"
+        parent: page.overlay ?? page
+        anchors.fill: parent
+        u: page.u
+        title: qsTr("Delete downloaded artwork?")
+        detail: qsTr("The pictures are removed from this console. Your games are not touched.")
+        safeText: qsTr("Cancel")
+        confirmText: qsTr("Delete")
+        danger: true
+        backText: qsTr("Cancel")
+        titleItem.objectName: "artworkDialogTitle"
+        detailItem.objectName: "artworkDialogDetail"
+        safeButton.objectName: "artworkCancel"
+        confirmButton.objectName: "artworkDelete"
+        onConfirmed: page.settings.deleteArtwork()
     }
 }
