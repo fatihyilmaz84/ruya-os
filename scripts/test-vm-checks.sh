@@ -887,8 +887,10 @@ grep -q '^locked_console=no$' "$trapsrc" && grep -q 'case "$(sign_in "$pid")" in
     && pass "the restore trap block starts with the console unlocked and signs the profile in" || fail "the restore trap block does not sign the profile in"
 # frozen_sign_out / frozen_sign_in (the block between their markers), with a fake busctl that logs and answers ActiveProfile.
 fsrc="$tmp/frozen-sign.sh"
-sed -n '/^# --- frozen_sign begin/,/^# --- frozen_sign end/p' "$here/vm-session-check.sh" > "$fsrc"
+{ sed -n '/^# --- frozen_sign begin/,/^# --- frozen_sign end/p' "$here/vm-session-check.sh"
+  sed -n '/^# --- ensure_signed_in begin/,/^# --- ensure_signed_in end/p' "$here/vm-session-check.sh"; } > "$fsrc"
 [ -s "$fsrc" ] && pass "vm-session-check.sh has the frozen_sign block" || fail "no frozen_sign block in vm-session-check.sh"
+grep -q '^ensure_signed_in() {$' "$fsrc" && pass "vm-session-check.sh has the ensure_signed_in block" || fail "no ensure_signed_in block in vm-session-check.sh"
 printf '#!/bin/sh\necho "busctl $*" >> "$SESS_LOG"\ncase "$*" in *get-property*) echo "s \\"$FAKE_ACTIVE\\"" ;; esac\nexit 0\n' > "$tmp/sess-bin/busctl"; chmod +x "$tmp/sess-bin/busctl"
 runfs() { # <script text>: the block sourced with a fake sign_in (FAKE_SIGN_REPLY), the busctl above; prints the output, then the call log
     SESS_LOG="$tmp/sess.log"; : > "$SESS_LOG"
@@ -911,6 +913,25 @@ expect_lacks "frozen_sign_in: an unlocked console signs nobody in" "$out" "sign_
 out="$(FAKE_SIGN_REPLY='s "wrong-pin"' runfs 'locked_console=yes; frozen_sign_in; echo "locked=$locked_console"')"
 expect_contains "frozen_sign_in: a refused sign-in is a FAIL" "$out" "FAIL: SwitchTo p1 at the end"
 expect_contains "frozen_sign_in: a refused sign-in keeps the lock for the trap" "$out" "locked=yes"
+# ensure_signed_in (`restart`, `check`; RUY-1852): the app of a profile that is not signed in is frozen before its process
+# exists, so the profile is signed in first (the same fake busctl and sign_in as above).
+out="$(FAKE_ACTIVE=p1 runfs 'ensure_signed_in; echo "rc=$?"')"
+expect_lacks "ensure_signed_in: the signed-in profile is left alone" "$out" "sign_in"
+expect_contains "ensure_signed_in: the signed-in profile returns 0" "$out" "rc=0"
+out="$(FAKE_ACTIVE=p2 runfs 'ensure_signed_in; echo "rc=$?"')"
+expect_contains "ensure_signed_in: another profile's console is signed over to the profile" "$out" "sign_in p1"
+expect_contains "ensure_signed_in: and says so" "$out" "PASS: p1 signed in"
+expect_contains "ensure_signed_in: and returns 0" "$out" "rc=0"
+out="$(FAKE_ACTIVE= runfs 'ensure_signed_in; echo "rc=$?"')"
+expect_contains "ensure_signed_in: nobody signed in: the profile signs in" "$out" "sign_in p1"
+out="$(FAKE_ACTIVE=p2 FAKE_SIGN_REPLY='s "wrong-pin"' runfs 'ensure_signed_in; echo "rc=$?"')"
+expect_contains "ensure_signed_in: a refused sign-in is a FAIL" "$out" "FAIL: SwitchTo p1"
+expect_contains "ensure_signed_in: a refused sign-in returns 1" "$out" "rc=1"
+for mode in restart check; do
+    ms="$(sed -n "/^$mode)\$/,/^[a-z-]*)\$/p" "$here/vm-session-check.sh")"
+    printf '%s\n' "$ms" | grep -q -F 'ensure_signed_in || exit 1' \
+        && pass "vm-session-check.sh $mode signs its profile in before it launches" || fail "vm-session-check.sh $mode does not call ensure_signed_in"
+done
 
 # --- vm-session-check.sh sleep: the staged suspend and its verdict (ADR-051, RUY-1548) --------------
 # stage_sleep moves the VM's no-suspend file aside and gives systemd-suspend.service a stub; an aborted
@@ -1164,6 +1185,29 @@ expect_contains "refused client: the frozen unit passes" "$out" "PASS: the clien
 expect_contains "refused client: the frozen unit returns 0" "$out" "rc=0"
 out="$(DROP_JOURNAL="$tmp/drop.journal" rundrop 'refused_client_ends ruya-app-2 0 "the client"; echo "rc=$?"')"
 expect_contains "refused client: another unit's frozen line does not count" "$out" "FAIL: the client neither ended nor was frozen"
+# RUY-1852: refused_or_frozen: the compositor's refusal or ruya-session's freeze of the unit; neither is a FAIL.
+echo "ruya-compositor: refused window of uid 1001 pid 5 profile - reason nobody-signed-in" > "$tmp/shell.log"
+rof='shell_log_since() { cat "$SHELL_LOG"; }; refused_or_frozen ruya-app-1 0 "refused (surface|window) of uid 1001 .*nobody-signed-in" 2 "the client"; echo "rc=$?"'
+out="$(SHELL_LOG="$tmp/shell.log" DROP_JOURNAL=/dev/null rundrop "$rof")"
+expect_contains "refused or frozen: the compositor's refusal passes" "$out" "PASS: the compositor refused the client"
+expect_contains "refused or frozen: the refusal returns 0" "$out" "rc=0"
+echo "ruya-compositor: refused window of uid 1002 pid 5 profile - reason other-user" > "$tmp/shell.log"
+out="$(SHELL_LOG="$tmp/shell.log" DROP_JOURNAL=/dev/null rundrop "$rof")"
+expect_contains "refused or frozen: a refusal of another uid or reason does not count" "$out" "FAIL: neither the compositor refused the client nor ruya-session froze it within 2 s"
+: > "$tmp/shell.log"
+echo "froze ruya-app-1: its profile is not signed in" > "$tmp/drop.journal"
+out="$(SHELL_LOG="$tmp/shell.log" DROP_JOURNAL="$tmp/drop.journal" rundrop "$rof")"
+expect_contains "refused or frozen: the freeze alone passes (no refusal is logged)" "$out" "PASS: ruya-session froze the client as it started"
+expect_contains "refused or frozen: the freeze returns 0" "$out" "rc=0"
+out="$(SHELL_LOG="$tmp/shell.log" DROP_JOURNAL=/dev/null rundrop "$rof")"
+expect_contains "refused or frozen: neither defence is a FAIL" "$out" "FAIL: neither the compositor refused the client nor ruya-session froze it within 2 s"
+expect_contains "refused or frozen: neither defence returns 1" "$out" "rc=1"
+out="$(SHELL_LOG="$tmp/shell.log" DROP_JOURNAL="$tmp/drop.journal" rundrop "${rof//ruya-app-1/ruya-app-2}")"
+expect_contains "refused or frozen: another unit's freeze does not count" "$out" "FAIL: neither the compositor refused the client"
+display_src="$(sed -n '/^display)$/,/^[a-z-]*)$/p' "$here/vm-session-check.sh")"
+for want in 'refused_or_frozen "$inst0" "$t0"' 'refused_or_frozen "$inst2" "$t4"' 'refused_client_ends "$inst0" "$t0"' 'refused_client_ends "$inst2" "$t4"'; do
+    printf '%s\n' "$display_src" | grep -q -F "$want" && pass "display checks: $want" || fail "display does not check: $want"
+done
 
 # --- vm-session-check.sh check: the sweep's FreezerState wait (RUY-708) ----------------------------
 # The first read caught the unit mid-thaw; the FAIL then printed `running`. wait_fstate waits, and

@@ -682,6 +682,22 @@ refused_client_ends() {
     bad "$3 neither ended nor was frozen within 30 s"
     return 1
 }
+# refused_or_frozen <unit> <since> <refusal pattern> <seconds> <label> (RUY-1852): the two defences against the client of
+# a profile that is not signed in. ruya-session freezes its unit as it starts (RUY-568), normally before the client
+# has connected, so the compositor logs no refusal; a client that connected first meets the refusal. PASS when the shell's
+# journal has the refusal (an extended-regex <refusal pattern>) or ruya-session's journal the freeze of <unit>; FAIL
+# when neither shows within <seconds> (both defences broken). Needs shell_log_since.
+refused_or_frozen() {
+    local n=0
+    while [ "$n" -lt "$4" ]; do
+        shell_log_since "$2" | grep -a -E -q "$3" && { ok "the compositor refused $5"; return 0; }
+        journalctl -u ruya-session -b --no-pager -o cat --since "@$2" 2>/dev/null | grep -a -q "froze $1: its profile is not signed in" \
+            && { ok "ruya-session froze $5 as it started: the compositor never saw it connect"; return 0; }
+        sleep 1; n=$((n + 1))
+    done
+    bad "neither the compositor refused $5 nor ruya-session froze it within $4 s"
+    return 1
+}
 # --- refused_client_ends end
 # Waits until `$1` (a command line) has no process of the profile user ($user, else ruya-p1) any more, up to 15 s.
 gone() {
@@ -748,6 +764,27 @@ frozen_sign_in() {
     case "$out" in 'suu "ok"'*) locked_console=no; ok "$pid signed in again";; *) bad "SwitchTo $pid at the end: $out";; esac
 }
 # --- frozen_sign end
+# --- ensure_signed_in begin (test-vm-checks.sh sources these lines)
+# ensure_signed_in (`restart`, `check`; RUY-1852): the app of a profile that is not signed in (another one, or nobody) is
+# frozen as it starts (RUY-568), before flatpak has exec'd its process, so a step that looks for "sleep 3000" or kills
+# it would find nothing. Signs $pid in when it is not the signed-in profile (the profile stays signed in afterwards, as
+# in `kill`), and returns 1 when the sign-in is refused. `frozen-kill` and `frozen-adopt` want the opposite
+# (frozen_sign_out) and keep their own way.
+ensure_signed_in() {
+    local active out
+    active="$(busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile | sed -n 's/^s "\(.*\)"$/\1/p')"
+    if [ "$active" = "$pid" ]; then
+        echo "info: $pid is signed in: its apps run"
+        return 0
+    fi
+    echo "info: signed in: ${active:-nobody}, not $pid: signing $pid in, its apps are frozen as they start otherwise"
+    out="$(sign_in "$pid")"
+    case "$out" in
+        'suu "ok"'*) ok "$pid signed in (its apps run as they start)" ;;
+        *) bad "SwitchTo $pid: $out"; return 1 ;;
+    esac
+}
+# --- ensure_signed_in end
 # start_frozen_run [context] (the apps of $pid must be frozen as they start: frozen_sign_out): launches the sleeper as
 # $pid and waits until ruya-session froze it as it started; the context (default "before the kill") ends the FAIL
 # line of the unit's FreezerState. Sets $finst; returns 1 when the launch or the freeze did not happen.
@@ -1038,14 +1075,10 @@ restart)
     pid="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tail -1 | tr -d '"')"
     [ -n "$pid" ] && ok "profile $pid" || { bad "no profile: run 'check' on an empty store first"; exit 1; }
     user="ruya-$pid"
-    # RUY-1551: who is signed in decides how the steps below run: the apps of a profile that is not signed in
-    # are frozen as they start (RUY-568), so its Stops thaw first and its kill from outside ends a frozen run.
-    active="$(busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile | sed -n 's/^s "\(.*\)"$/\1/p')"
-    if [ "$active" = "$pid" ]; then
-        echo "info: $pid is signed in: its apps run"
-    else
-        echo "info: signed in: ${active:-nobody}, not $pid: $pid's apps are frozen as they start"
-    fi
+    # RUY-1852: this mode is about a running app that a restart must not touch: the app of a profile that is not signed
+    # in is frozen as it starts (RUY-568, before it has exec'd), so $pid is signed in first. (RUY-1551: the frozen
+    # run's Stop and its kill from outside are covered by `frozen-kill` and `frozen-adopt`.)
+    ensure_signed_in || exit 1
     if ! flatpak info --system "$sleeper" >/dev/null 2>&1; then
         build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
         flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
@@ -1245,7 +1278,9 @@ display)
     t0="$(date +%s)"
     out="$(launch "$wclient" "$me")"; inst0="$(echo "$out" | unit_of)"
     [ -n "$inst0" ] && ok "Launch as $me while locked: $inst0" || bad "Launch while locked: $out"
-    wait_shell "refused (surface|window) of uid $muid .*nobody-signed-in" "$t0" 40 && ok "the compositor refused it (nobody signed in)" || bad "no refusal while nobody is signed in"
+    # RUY-1852: ruya-session freezes the unit of a profile that is not signed in as it starts; the compositor refuses
+    # (reason nobody-signed-in) only a client that connected before the freeze.
+    refused_or_frozen "$inst0" "$t0" "refused (surface|window) of uid $muid .*nobody-signed-in" 40 "the client of $user (nobody is signed in)"
     shell_log_since "$t0" | grep -a "ruya-compositor: refused" | head -2
     shell_log_since "$t0" | grep -a -q "ruya-compositor: app .* uid $muid " && bad "a window of $user was shown while nobody was signed in" || ok "no window was shown"
     refused_client_ends "$inst0" "$t0" "the refused client"
@@ -1323,7 +1358,7 @@ for n in nodes:
     t4="$(date +%s)"
     out="$(launch "$wclient" "$other")"; inst2="$(echo "$out" | unit_of)"
     [ -n "$inst2" ] && ok "Launch as $other: $inst2" || bad "Launch as $other: $out"
-    wait_shell "refused (surface|window) of uid $ouid .*other-user" "$t4" 60 && ok "the compositor refused $ouser's client (not the signed-in profile)" || bad "no refusal for $ouser"
+    refused_or_frozen "$inst2" "$t4" "refused (surface|window) of uid $ouid .*other-user" 60 "$ouser's client (not the signed-in profile)"
     shell_log_since "$t4" | grep -a -q "ruya-compositor: app .* uid $ouid " && bad "a window of $ouser was shown" || ok "no window of $ouser was shown"
     refused_client_ends "$inst2" "$t4" "$ouser's client"
     stop_app "$inst2" >/dev/null 2>&1
@@ -1696,6 +1731,8 @@ check)
     fi
     [ -n "$pid" ] && ok "profile $pid (created by the check: $created)" || { bad "no profile"; exit 1; }
     user="ruya-$pid"
+    # RUY-1852: the steps below look for the app's process: it is frozen as it starts unless $pid is signed in.
+    ensure_signed_in || exit 1
 
     echo "--- build and install the test apps"
     build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
