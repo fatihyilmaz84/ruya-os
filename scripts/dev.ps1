@@ -11,12 +11,13 @@
 #   .\scripts\dev.ps1 test -Shards 4    # the offscreen Qt Quick tests in 4 processes at a time (default 3)
 #   .\scripts\dev.ps1 qml tst_themes tst_glass   # PARTIAL: builds the test runner, runs only these files
 #   .\scripts\dev.ps1 qml -App rom-manager tst_rommanager_game   # the same for a file of apps\rom-manager\tests (shots takes -App too)
+#   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all six; RUY-1849)
 #   .\scripts\dev.ps1 docs      # the checks that read docs\ (text, board, developer guide, spec lint)
 #
 # Qt location: $env:RUYA_QT_DIR, default D:\dev\Qt\6.10.3\msvc2022_64.
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("check", "build", "test", "run", "shots", "rust", "shell", "qml", "docs")]
+    [ValidateSet("check", "build", "test", "run", "shots", "rust", "shell", "qml", "kit", "docs")]
     [string]$Command = "test",
     # qml only: test files of shell\tests by name (tst_themes, tst_themes.qml; several, or comma-separated).
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)]
@@ -616,7 +617,7 @@ function Test-RevertCheckPiping {
     # not return; it is CAUGHT, says "child aborted" and exits 0, in every mode; the same child with nothing to
     # throw about is NOT CAUGHT.
     $throwRunner = { if ((Get-Content -Raw -LiteralPath $target) -match 'value=bad') { throw "fixture child died (FAILED: cmake)" } else { "ALL GREEN" } }.GetNewClosure()
-    foreach ($mode in @("default", "docs", "vmchecks", "vmlint")) {
+    foreach ($mode in @("default", "docs", "vmchecks", "vmlint", "kit")) {
         foreach ($case in @(@{ New = "value=bad"; Caught = $true }, @{ New = "value=good"; Caught = $false })) {
             foreach ($piped in @($false, $true)) {
                 if (-not (Test-RevertCase "aborted child mode=$mode piped=$piped caught=$($case.Caught)" $script $target $case.New $piped $case.Caught @{ Mode = $mode; Runner = $throwRunner; Test = "tst_fixture"; LogDir = $fx } 'child aborted: fixture child died')) { $ok = $false }
@@ -706,18 +707,26 @@ function Test-RevertCheckRestore {
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
 }
 
+# A fixture checkout (a temp folder with a .git file, so it is a checkout of its own) holding copies of
+# revert-check.ps1 and lib-bash.ps1 in scripts\; the command-mode self-checks add their fake children. Returns its path.
+function New-RevertCheckFixture([string]$Name) {
+    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-revert-$Name-" + [guid]::NewGuid().ToString("N"))
+    $scripts = Join-Path $fx "scripts"
+    New-Item -ItemType Directory -Path $scripts | Out-Null
+    Set-Content -LiteralPath (Join-Path $fx ".git") -Value "gitdir: elsewhere"
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "revert-check.ps1") -Destination (Join-Path $scripts "revert-check.ps1")
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib-bash.ps1") -Destination (Join-Path $scripts "lib-bash.ps1")
+    return $fx
+}
+
 # RUY-1221: the command modes (vmchecks, vmlint) run their real $repoCommands rows, not a stand-in -Runner, in a
 # fixture checkout whose two child scripts are tiny fakes that print what the real ones print (an `ok` line that
 # mentions FAIL, then "    FAIL ..." lines or the lint's indented findings before "    VM check lint: N finding(s)").
 # So a wrong Label or Run in a row (another script, another directory) fails here, and the summary is asserted to
 # name the child's finding lines (capped at 10) when CAUGHT and to say it found none when NOT CAUGHT.
 function Test-RevertCheckCommandModes {
-    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-revert-cmd-" + [guid]::NewGuid().ToString("N"))
+    $fx = New-RevertCheckFixture "cmd"
     $scripts = Join-Path $fx "scripts"
-    New-Item -ItemType Directory -Path $scripts | Out-Null
-    Set-Content -LiteralPath (Join-Path $fx ".git") -Value "gitdir: elsewhere"
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "revert-check.ps1") -Destination (Join-Path $scripts "revert-check.ps1")
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib-bash.ps1") -Destination (Join-Path $scripts "lib-bash.ps1")
     # RUY-1231: the vmchecks row runs the helper's bash, and says which one on a "runs with" line.
     . (Join-Path $PSScriptRoot "lib-bash.ps1")
     $helperBash = Find-Bash
@@ -802,6 +811,55 @@ exit 0
     [IO.File]::WriteAllText($target, "value=good`n")
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
     Record "revert-check command modes self-check (each repoCommands row runs its own child; a CAUGHT names the child's finding lines, capped at 10; a NOT CAUGHT says it found none, RUY-1221)" $ok
+}
+
+# RUY-1849: -Mode kit runs the real `kit` branch of revert-check.ps1 against a fixture checkout whose dev.ps1 is a
+# tiny fake that prints what the real `dev.ps1 kit` prints (the call it got, "    FAIL: ..." and "FAILED: ..." on a
+# red runner, "FAILED: cmake build" on a build break, "no such test file" with exit 2 on an unknown name). So a row
+# that calls another command, drops the -Test names, reads a log instead of the exit code, or reads a build break as
+# a catch fails here. Resolve-KitRunners (the names `dev.ps1 kit` takes) is checked on its own below.
+function Test-RevertCheckKitMode {
+    $fx = New-RevertCheckFixture "kit"
+    $scripts = Join-Path $fx "scripts"
+    $target = Join-Path $scripts "target.txt"
+    [IO.File]::WriteAllText((Join-Path $scripts "dev.ps1"), @'
+param([Parameter(Position = 0)][string]$Command, [Parameter(ValueFromRemainingArguments = $true)][object[]]$Rest)
+Write-Host "fixture dev.ps1: $Command $($Rest -join ',')"
+if ($Command -ne "kit") { Write-Host "WRONG COMMAND: $Command"; exit 1 }
+if ($Rest -contains "tst_zz") { Write-Host "no such test file: tst_zz. Kit runners: tst_a, tst_b"; exit 2 }
+$t = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "target.txt"))
+if ($t -match 'value=nobuild') { Write-Host "    FAILED: cmake build (RuyaKit alone)"; Write-Host "FAILED: cmake build (RuyaKit alone)"; exit 1 }
+if ($t -match 'value=bad') { Write-Host "    FAIL!  : kit[$($Rest -join ',')]::test_value() wrong"; Write-Host "FAILED: fixture runner"; exit 1 }
+Write-Host "PARTIAL PASS (kit: $($Rest -join ', '))"
+exit 0
+'@, (New-Object Text.UTF8Encoding($false)))
+    $script = Join-Path $scripts "revert-check.ps1"
+    $ok = $true
+    $cases = @(
+        @{ Name = "red runner"; New = "value=bad"; Test = @("tst_a", "tst_b"); Code = 0; Want = @('(?m)^CAUGHT', '(?m)^    kit\[tst_a,tst_b\]::test_value\(\)\s*$', '(?m)^== mutated .*target\.txt; building the kit and running tst_a, tst_b \(dev\.ps1 kit\) =='); Lack = @('NOT CAUGHT', 'did not build') },
+        @{ Name = "all runners"; New = "value=bad"; Test = @(); Code = 0; Want = @('(?m)^CAUGHT', '(?m)^    kit\[\]::test_value\(\)\s*$', 'running all kit runners'); Lack = @('NOT CAUGHT') },
+        @{ Name = "green runner"; New = "value=good"; Test = @("tst_a"); Code = 1; Want = @('(?m)^NOT CAUGHT'); Lack = @('(?m)^CAUGHT', 'did not build') },
+        @{ Name = "build break"; New = "value=nobuild"; Test = @("tst_a"); Code = 1; Want = @('did not build'); Lack = @('(?m)^CAUGHT', '(?m)^NOT CAUGHT') },
+        @{ Name = "unknown runner"; New = "value=good"; Test = @("tst_zz"); Code = 2; Want = @('is not a kit runner', 'Kit runners: tst_a, tst_b'); Lack = @('(?m)^CAUGHT', '(?m)^NOT CAUGHT') }
+    )
+    foreach ($case in $cases) {
+        [IO.File]::WriteAllText($target, "value=good`n")
+        $text = (& $script -File $target -Old "value=good" -New $case.New -Mode kit -Test $case.Test *>&1 | Out-String -Width 4096)
+        $code = $LASTEXITCODE
+        $problems = @()
+        if ($code -ne $case.Code) { $problems += "exit $code, want $($case.Code)" }
+        foreach ($w in $case.Want) { if ($text -notmatch $w) { $problems += "missing /$w/" } }
+        foreach ($l in @($case.Lack) + 'WRONG COMMAND') { if ($text -match $l) { $problems += "must not print /$l/" } }
+        if ([IO.File]::ReadAllText($target) -ne "value=good`n") { $problems += "the file was not restored" }
+        if ($problems) { $ok = $false; Write-Host "    kit mode ($($case.Name)): $($problems -join '; '), output:`n$text" -ForegroundColor Yellow }
+    }
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    Record "revert-check kit mode self-check (dev.ps1 kit gets the -Test names; a red runner is CAUGHT, a green one NOT CAUGHT, a build break and an unknown runner are neither, RUY-1849)" $ok
+    $known = @($KitRunners.Keys)
+    $names = @(Resolve-KitRunners @("tst_ruyaplatform", "tst_platform_contract.exe"))
+    $okNames = ((Resolve-KitRunners @()) -join ",") -eq ($known -join ",") -and $known.Count -ge 6 -and ($names -join ",") -eq "tst_ruyaplatform,tst_platform_contract" -and
+        ((Resolve-KitRunners @("tst_ruyaplatform", "tst_zz")) -join ",") -eq "tst_ruyaplatform,unknown:tst_zz"
+    Record "kit runner names self-check (dev.ps1 kit: none named = all, .exe suffix, an unknown name, RUY-1849)" $okNames
 }
 
 # RUY-1231: the one Find-Bash (lib-bash.ps1) never returns the WSL launcher in System32 (a host script that ran in
@@ -1971,6 +2029,8 @@ function Test-ScriptSelfChecks {
     Test-RevertCheckRestore
     Step "Revert check command modes self-check (RUY-1221)"
     Test-RevertCheckCommandModes
+    Step "Revert check kit mode self-check (RUY-1849)"
+    Test-RevertCheckKitMode
     Step "Find-Bash self-check (RUY-1231)"
     Test-FindBash
     Step "VM check runner self-check (RUY-1393)"
@@ -2174,17 +2234,35 @@ function Test-RuyaKitModule {
     Step "RuyaKit, RuyaPlatform and RuyaAppHost (shell\kit alone, SHARED; their tests offscreen)"
     Build-RuyaKitModule
     if ($LASTEXITCODE -ne 0) { return }
-    $tests = [ordered]@{
-        "tst_ruyakit" = "RuyaKit dynamic module test (tst_ruyakit)"
-        "tst_ruyakit_hooks" = "RuyaKit host hooks test (tst_ruyakit_hooks: test theme, sound and input providers, art fetchers)"
-        "tst_kitpads" = "RuyaKit pad library (tst_kitpads: the navigation table, the device source's teardown, the app's pad1 mode)"
-        "tst_ruyaplatform" = "RuyaPlatform bindings on their mocks (tst_ruyaplatform: Lifecycle, RomsManage)"
-        "tst_platform_contract" = "RuyaPlatform contract (tst_platform_contract: member table = Platform1.xml, facades = table)"
-        "tst_ruyaapphost" = "RuyaAppHost conformance (tst_ruyaapphost: the ui.json ThemeSource and InputSource providers, the app's pad, the AppSfx cues, install())"
+    Invoke-KitRunners @($KitRunners.Keys)
+}
+
+# The kit build's test executables and their labels (RUY-1849: `dev.ps1 kit tst_x` and revert-check -Mode kit name them).
+# Not every one prints a Totals line: the exit code is the result.
+$KitRunners = [ordered]@{
+    "tst_ruyakit" = "RuyaKit dynamic module test (tst_ruyakit)"
+    "tst_ruyakit_hooks" = "RuyaKit host hooks test (tst_ruyakit_hooks: test theme, sound and input providers, art fetchers)"
+    "tst_kitpads" = "RuyaKit pad library (tst_kitpads: the navigation table, the device source's teardown, the app's pad1 mode)"
+    "tst_ruyaplatform" = "RuyaPlatform bindings on their mocks (tst_ruyaplatform: Lifecycle, RomsManage)"
+    "tst_platform_contract" = "RuyaPlatform contract (tst_platform_contract: member table = Platform1.xml, facades = table)"
+    "tst_ruyaapphost" = "RuyaAppHost conformance (tst_ruyaapphost: the ui.json ThemeSource and InputSource providers, the app's pad, the AppSfx cues, install())"
+}
+
+# Runs the named kit runners (keys of $KitRunners) from the kit build, offscreen on the mocks, one Record each.
+function Invoke-KitRunners([string[]]$Names) {
+    foreach ($exe in $Names) {
+        Invoke-OffscreenTestExe (Join-Path $KitBuild "Release\$exe.exe") (Join-Path $KitBuild "ruya-$exe.txt") $KitRunners[$exe]
     }
-    foreach ($exe in $tests.Keys) {
-        Invoke-OffscreenTestExe (Join-Path $KitBuild "Release\$exe.exe") (Join-Path $KitBuild "ruya-$exe.txt") $tests[$exe]
-    }
+}
+
+# The runner names of `dev.ps1 kit` (tst_ruyaplatform, tst_ruyaplatform.exe); none named = all of them. An unknown
+# name is "unknown:<base>" (the caller stops at once, exit 2, before anything is built).
+function Resolve-KitRunners([string[]]$Names) {
+    if ($Names.Count -eq 0) { return @($KitRunners.Keys) }
+    return @($Names | ForEach-Object {
+        $base = [IO.Path]::GetFileNameWithoutExtension($_.Trim())
+        if ($KitRunners.Contains($base)) { $base } else { "unknown:$base" }
+    })
 }
 
 # Configures (once) and builds RuyaKit and RuyaPlatform alone into $KitBuild; $LASTEXITCODE is the build's.
@@ -2343,14 +2421,25 @@ function Test-QmlNameParsing {
 }
 
 $PartialBanner = "PARTIAL: dev.ps1 qml ran only the named test files (no lints, no Rust, no other tests). NOT a substitute for dev.ps1 test."
+$KitPartialBanner = "PARTIAL: dev.ps1 kit ran only the named kit runners (no lints, no Rust, no shell tests). NOT a substitute for dev.ps1 test."
 $TestNames = @(ConvertTo-TestNames $Tests)
 if ($PSBoundParameters.ContainsKey("Repeat") -and $Command -ne "qml") {
     Write-Host "-Repeat only applies to 'qml': .\scripts\dev.ps1 qml tst_themes -Repeat 20" -ForegroundColor Red
     exit 2
 }
-if ($TestNames.Count -gt 0 -and $Command -ne "qml" -and $Command -ne "shots") {
-    Write-Host "Only 'qml' and 'shots' take test file names: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red
+if ($TestNames.Count -gt 0 -and $Command -ne "qml" -and $Command -ne "shots" -and $Command -ne "kit") {
+    Write-Host "Only 'qml', 'shots' and 'kit' take test names: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red
     exit 2
+}
+# RUY-1849: `kit` takes the kit build's runner names; an unknown one stops at once, before anything is built.
+$KitNames = @()
+if ($Command -eq "kit") {
+    $KitNames = @(Resolve-KitRunners $TestNames)
+    $unknownKit = @($KitNames | Where-Object { $_ -like "unknown:*" } | ForEach-Object { $_.Substring(8) })
+    if ($unknownKit.Count -gt 0) {
+        Write-Host "no such test file: $($unknownKit -join ', '). Kit runners: $(@($KitRunners.Keys) -join ', ')" -ForegroundColor Red
+        exit 2
+    }
 }
 # RUY-1649: -App names an app by its folder under apps\: `qml` and `shots` then take that app's test files.
 $AppRow = $null
@@ -2392,6 +2481,16 @@ switch ($Command) {
     "rust" { Do-Rust }
     "shell" { Do-Shell }
     "docs" { Do-Docs }
+    "kit" {
+        Write-Host $KitPartialBanner -ForegroundColor Yellow
+        Use-Qt     # the runners load the Qt DLLs from PATH (without it they die with exit -1073741515)
+        Step "Build the kit (shell\kit alone)"
+        Build-RuyaKitModule
+        if ($LASTEXITCODE -eq 0) {
+            Step "Kit runners (offscreen): $($KitNames -join ', ') only"
+            Invoke-KitRunners $KitNames
+        }
+    }
     "qml" {
         Write-Host $PartialBanner -ForegroundColor Yellow
         if ($TestNames.Count -eq 0) { Write-Host "Name at least one test file: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red; exit 2 }
@@ -2520,12 +2619,18 @@ if ($Command -ne "run" -and $script:StepTimes.Count -gt 0) {
 if ($script:Failures.Count -gt 0) {
     Write-Host "FAILED: $($script:Failures -join ', ')" -ForegroundColor Red
     if ($Command -eq "qml") { Write-Host $PartialBanner -ForegroundColor Yellow }
+    if ($Command -eq "kit") { Write-Host $KitPartialBanner -ForegroundColor Yellow }
     exit 1
 }
-# The fast mode never prints ALL GREEN: that phrase means a full gate (push-main.ps1 matches it).
+# The fast modes never print ALL GREEN: that phrase means a full gate (push-main.ps1 matches it).
 if ($Command -eq "qml") {
     Write-Host "PARTIAL PASS (qml: $($TestNames -join ', '))" -ForegroundColor Yellow
     Write-Host $PartialBanner -ForegroundColor Yellow
+    exit 0
+}
+if ($Command -eq "kit") {
+    Write-Host "PARTIAL PASS (kit: $($KitNames -join ', '))" -ForegroundColor Yellow
+    Write-Host $KitPartialBanner -ForegroundColor Yellow
     exit 0
 }
 if ($Command -ne "run") { Write-Host "ALL GREEN ($Command)" -ForegroundColor Green }

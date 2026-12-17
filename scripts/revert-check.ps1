@@ -27,6 +27,12 @@
 #   .\scripts\revert-check.ps1 -Mode docs -File scripts\lint-translations.ps1 -Old '<a Get-PadNameFindings rule>' -New '<nothing>'
 #   .\scripts\revert-check.ps1 -Mode docs -File scripts\lint-bus-policies.ps1 -Old '<a rule>' -New '<nothing>'
 #   .\scripts\revert-check.ps1 -Mode vmlint -File scripts\vm-queue-lib.ps1 -Old '<a Get-VmNeedsProblems rule>' -New '<nothing>'
+# -Mode kit (RUY-1849): a -File under shell\kit\ (RuyaKit, RuyaPlatform, RuyaAppHost, their mocks and tests), which the shell's
+# own `dev.ps1 qml` run never tests. Step 2 is `dev.ps1 kit <-Test names>`: it builds the kit alone (shell\build-kit-win) and runs
+# the named kit runners offscreen (tst_ruyakit, tst_ruyakit_hooks, tst_kitpads, tst_ruyaplatform, tst_platform_contract,
+# tst_ruyaapphost: dev.ps1's $KitRunners; none named: all). Not every runner prints a Totals line: their exit code is the verdict (nonzero = CAUGHT). A build
+# break is not a catch; an unknown -Test name is exit 2. Nothing is rebuilt afterwards (the next kit build takes the restored file).
+#   .\scripts\revert-check.ps1 -Mode kit -File shell\kit\platform\qml\Foo.qml -Old '<a rule>' -New '<nothing>' -Test tst_ruyaplatform
 # A -File under services\<crate>\ is Rust: step 2 is `cargo test -p <crate> --all-features -- <-Test name filters>`
 # (every feature, so code behind one, like ruya-platform's dev-mock, is tested too), e.g.
 #   .\scripts\revert-check.ps1 -File services\ruya-session\src\spawner.rs -Old '...' -New '...' -Test scope_names
@@ -35,7 +41,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Old,
     [Parameter(Mandatory = $true)][string]$New,
     [string[]]$Test = @(),
-    [ValidateSet("default", "docs", "vmchecks", "vmlint")][string]$Mode = "default",
+    [ValidateSet("default", "docs", "vmchecks", "vmlint", "kit")][string]$Mode = "default",
     # Self-check only (dev.ps1): a script block that stands in for the build and test run and returns its
     # console text, with "FAIL!  : name" lines for failed tests. Nothing is rebuilt afterwards.
     [scriptblock]$Runner,
@@ -118,7 +124,8 @@ $badName = $false
 # does fail, RUY-540, RUY-546, RUY-573): step 2 then runs `cargo test -p <crate>` (with -Test as name filters)
 # and reads cargo's "test <name> ... FAILED" lines; nothing needs rebuilding afterwards.
 $crate = if ($rel -match '^services\\([^\\]+)\\') { $Matches[1] } else { $null }
-$cmdMode = $Mode -ne "default"
+# kit is not one of them: like the default mode it builds, so a build break is told from a failed test (RUY-1849).
+$cmdMode = $Mode -ne "default" -and $Mode -ne "kit"
 # The modes whose step 2 is one command run from the checkout root (RUY-1216: vmlint joins vmchecks here, so a
 # mode is one table row and not a second copy of the exit-code plumbing).
 # RUY-1231: a row that runs bash names it (Exe) from the one Find-Bash (lib-bash.ps1), never `bash` from PATH, which
@@ -189,6 +196,12 @@ try {
             Push-Location $Repo
             try { $out = & $repoCommands[$Mode].Run *>&1 | Out-String -Width 4096; $childExit = $LASTEXITCODE } finally { Pop-Location }
             $logs = @()
+        } elseif ($Mode -eq "kit") {
+            Write-Host "== mutated ${File}; building the kit and running $(if ($Test.Count -gt 0) { $Test -join ', ' } else { 'all kit runners' }) (dev.ps1 kit) =="
+            # The runners print no Totals line and no test log is read: only the child's exit code judges.
+            $out = & (Join-Path $PSScriptRoot "dev.ps1") kit @Test *>&1 | Out-String -Width 4096
+            $childExit = $LASTEXITCODE
+            $logs = @()
         } elseif ($rust) {
             Write-Host "== mutated ${File}; cargo test -p $crate $($Test -join ' ') =="
             Push-Location (Join-Path $Repo "services")
@@ -227,6 +240,10 @@ try {
     if ($Runner) {
         $failed += @([regex]::Matches($out, '(?m)^FAIL!\s*:\s*(\S+)') | ForEach-Object { $_.Groups[1].Value })
     }
+    if ($Mode -eq "kit" -and -not $Runner) {
+        # The kit runners' failures come in the child's console text (dev.ps1 kit echoes each log's FAIL! lines, indented).
+        $failed += @([regex]::Matches($out, '(?m)^\s*FAIL!\s*:\s*(\S+)') | ForEach-Object { $_.Groups[1].Value })
+    }
     if ($rust) {
         # `cargo test -q` prints "<name> --- FAILED"; without -q it is "test <name> ... FAILED".
         $failed += @([regex]::Matches($out, '(?m)^\s*(?:test )?(\S+) (?:---|\.\.\.) FAILED') | ForEach-Object { $_.Groups[1].Value })
@@ -259,7 +276,7 @@ try {
     $buildBroke = (-not $cmdMode) -and -not $aborted -and (($out -match 'FAILED: cmake') -or ($rust -and $out -match 'could not compile'))
     if (-not $rust -and -not $cmdMode) { $badName = (-not $aborted) -and ($out -match 'no such test file') }
     if ($badName) {
-        if (-not $rust) { Write-Host "a -Test name is not a file in $(if ($appName) { "apps\$appName\tests" } else { 'shell\tests' }): nothing was tested" }
+        if (-not $rust) { Write-Host "a -Test name is not $(if ($Mode -eq 'kit') { 'a kit runner (the line above lists them)' } else { 'a file in ' + $(if ($appName) { "apps\$appName\tests" } else { 'shell\tests' }) }): nothing was tested" }
     } elseif ($buildBroke) {
         # Checked before the failures: `dev.ps1 shell` still runs the previous binary after a failed build.
         Write-Host "the mutated source did not build: that proves nothing about the tests. Choose a mutation that compiles."
@@ -280,6 +297,8 @@ try {
         Write-Host "== restored ${File} =="
     } elseif ($rust) {
         Write-Host "== restored ${File} (cargo rebuilds it on the next run) =="
+    } elseif ($Mode -eq "kit") {
+        Write-Host "== restored ${File} (the kit's build takes it on the next run) =="
     } elseif ($appName) {
         Write-Host "== restored ${File} (the app's build takes it on the next run) =="
     } else {
