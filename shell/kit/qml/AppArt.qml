@@ -4,7 +4,8 @@ import RuyaKit
 
 // Art of an app: a gradient whose hue comes from the app id (the ProfileCard idea), the first
 // letter of the name, and the service's picture on top when it has one. Used by the Store cards
-// and the detail page.
+// and the detail page. A picture is centre-cropped to fill; one much narrower than the art (a ROM's portrait
+// cover on a 16:9 surface) is `fitted` instead: drawn whole on a ground of its own colour (RUY-1823, 04 §5.4).
 Rectangle {
     id: art
 
@@ -20,6 +21,16 @@ Rectangle {
     property real monogramTop: -1                // the letter's top from the art's top, in u; negative: centred (a system tile's, 04 §5.6)
     property bool shimmer: true  // the gleam while loading; off for the Home hero (it fades in over the backdrop)
     property size decodeSize: Qt.size(0, 0)  // pixels the picture is decoded at (Qt crops to cover it); 0x0 is the file's size (the Home hero sets it, RUY-451)
+    // Where a fitted picture sits (`fitted`, RUY-1823, 04 §5.4): centred in the art (default), or against the right edge of
+    // the area for a whole-screen art with its text on the left (the Home hero, `fitAlign: Qt.AlignRight`). The area is the art
+    // less `fitMarginX` on both sides and `fitMarginTop` / `fitMarginBottom` (px; the safe area and the chrome of a whole screen).
+    // `fitZoom`: the largest scale the art itself is drawn at (a launch splash's 1.04, the saver's drift zoom): the area is
+    // kept at that scale, so the picture never leaves it while the art grows. One rule for every surface.
+    property int fitAlign: Qt.AlignHCenter
+    property real fitMarginX: 0
+    property real fitMarginTop: 0
+    property real fitMarginBottom: 0
+    property real fitZoom: 1
     property bool bare: false    // no fallback fill: the Home hero over a wallpaper shows the wallpaper until the picture is there (T-208)
 
     // The picture's load state. While it loads (not when it failed or is absent) a gleam crosses
@@ -44,6 +55,45 @@ Rectangle {
     // reads it). Not the Image's status alone: it describes `picture` only once showPicture() has handed it over.
     readonly property bool pictureReady: picture.length > 0 && image.shows === picture && image.status === Image.Ready
 
+    // The picture's shape, known once it has loaded: its aspect is the file's whatever `decodeSize` asks (the size is not:
+    // Qt scales it to cover the size asked for).
+    readonly property size naturalSize: pictureReady ? Qt.size(image.implicitWidth, image.implicitHeight) : Qt.size(0, 0)
+    // The picture is narrower than 0.75 x the art's aspect (4 nw h < 3 nh w, exact for whole pixels): a crop would keep
+    // less than 75 % of its height (a 2:3 cover on a 16:9 surface: 37.5 %, upscaled 2.8x). It is then drawn whole instead,
+    // on a ground of its own colour (04 §5.4). 4:3 and wider pictures on a 16:9 surface stay cropped.
+    readonly property bool fitted: naturalSize.width > 0 && naturalSize.height > 0 && width > 0 && height > 0
+                                   && 4 * naturalSize.width * height < 3 * naturalSize.height * width
+    // The area the fitted picture may fill, in the art's own coordinates: the margins' area, shrunk about the art's centre by
+    // `fitZoom` (the art's scale transform grows it back).
+    readonly property rect fitArea: {
+        const z = Math.max(1, fitZoom), cx = width / 2, cy = height / 2
+        const x0 = cx + (fitMarginX - cx) / z, x1 = cx + (width - fitMarginX - cx) / z
+        const y0 = cy + (fitMarginTop - cy) / z, y1 = cy + (height - fitMarginBottom - cy) / z
+        return Qt.rect(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0))
+    }
+    // `fitImage` is decoded no larger than the area at device pixels (Qt never decodes above the file's size, so a small file
+    // stays at 1:1 and a big one costs what it can show: the hero's RUY-451 cap holds for a fitted cover too).
+    readonly property size fitDecode: {
+        const bw = Math.max(1, Math.ceil(fitArea.width * Screen.devicePixelRatio))
+        const bh = Math.max(1, Math.ceil(fitArea.height * Screen.devicePixelRatio))
+        return naturalSize.width * bh > naturalSize.height * bw ? Qt.size(bw, 0) : Qt.size(0, bh)
+    }
+    // The fitted picture's place: whole, at most 1:1 of the file's pixels (device pixels; `fitImage`'s implicit size is its
+    // decoded size, the file's at most), inside `fitArea`.
+    readonly property real fitScale: fitImage.implicitWidth > 0 && fitImage.implicitHeight > 0
+                                     ? Math.min(fitArea.width / fitImage.implicitWidth, fitArea.height / fitImage.implicitHeight,
+                                                1 / Screen.devicePixelRatio) : 0
+    readonly property rect fitRect: {
+        const w = fitImage.implicitWidth * fitScale, h = fitImage.implicitHeight * fitScale
+        return Qt.rect(fitAlign === Qt.AlignRight ? fitArea.x + fitArea.width - w : fitArea.x + (fitArea.width - w) / 2,
+                       fitArea.y + (fitArea.height - h) / 2, w, h)
+    }
+    // The ground of a fitted picture: the placeholder tint (light 0.42 to 0.18) of the picture's own hue, the id's until it
+    // is sampled. An achromatic picture (no hue, -1) keeps the id's.
+    readonly property real groundHue: sampled && glowColor.hslHue >= 0 ? glowColor.hslHue : hue
+    // The picture is drawn: the cropped one or the fitted one.
+    readonly property bool pictureShown: fitted ? fitImage.status === Image.Ready : image.visible
+
     // Hands `picture` to the Image. Not a `source` binding: an Image announces a new source before it starts loading it,
     // so a reader woken by that change would still see the previous picture's Ready. Once the assignment returns the
     // load has started (or the picture came from Qt's pixmap cache) and `status` describes this picture.
@@ -55,8 +105,9 @@ Rectangle {
     // Asked once the picture itself has loaded (RUY-1480): a remote picture's bytes are then in the host's cache,
     // so the palette's fetch reads them there instead of downloading them a second time.
     function lookup() {
-        sample = glowing && pictureReady ? ArtPalette.colorsOf(picture) : ({})
+        sample = (glowing || fitted) && pictureReady ? ArtPalette.colorsOf(picture) : ({})
     }
+    onFittedChanged: lookup()
     onPictureReadyChanged: lookup()
     onPictureChanged: {
         showPicture()
@@ -96,11 +147,12 @@ Rectangle {
     // No fill under a masked picture (T-314): the picture covers the art, and the tint below it
     // would only show in the edge's half-covered pixels, as a coloured fringe round the corners and
     // a dark line under a picture that does not sit on a whole pixel.
-    readonly property bool fillClear: bare || (masked && image.visible)
+    // A fitted picture keeps its ground, `bare` or not: the ground is what the picture sits on.
+    readonly property bool fillClear: !fitted && (bare || (masked && image.visible))
     // Both stops clear. (Setting `gradient` to null instead leaves a white rectangle on a GPU window.)
     gradient: Gradient {
-        GradientStop { position: 0.0; color: art.fillClear ? "transparent" : Theme.artTop(art.hue) }
-        GradientStop { position: 1.0; color: art.fillClear ? "transparent" : Theme.artBottom(art.hue) }
+        GradientStop { position: 0.0; color: art.fillClear ? "transparent" : Theme.artTop(art.fitted ? art.groundHue : art.hue) }
+        GradientStop { position: 1.0; color: art.fillClear ? "transparent" : Theme.artBottom(art.fitted ? art.groundHue : art.hue) }
     }
 
     // A path (Linux "/..." or a Windows drive "C:/...") becomes a file URL; a URL stays as it is.
@@ -109,11 +161,11 @@ Rectangle {
     }
 
     // Shown once the icon has loaded and no picture covers the tint.
-    readonly property bool iconShown: icon.length > 0 && iconImage.status === Image.Ready && !image.visible
+    readonly property bool iconShown: icon.length > 0 && iconImage.status === Image.Ready && !pictureShown
 
     Text {
         objectName: "artMonogram"
-        visible: art.monogram && !art.iconShown && !image.visible   // not under a loaded picture: a card drawn at `peekOpacity` shows what lies beneath it
+        visible: art.monogram && !art.iconShown && !art.pictureShown   // not under a loaded picture: a card drawn at `peekOpacity` shows what lies beneath it
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: art.monogramTop < 0 ? parent.verticalCenter : undefined
         anchors.top: art.monogramTop < 0 ? undefined : parent.top
@@ -173,7 +225,7 @@ Rectangle {
         id: image
         objectName: "artImage"
         anchors.fill: parent
-        visible: status === Image.Ready
+        visible: status === Image.Ready && !art.fitted
         property string shows    // the picture `source` was last set from (AppArt.showPicture())
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
@@ -184,6 +236,40 @@ Rectangle {
         layer.effect: SmoothMask {
             maskSource: art.maskItem
         }
+    }
+
+    // The fitted picture (RUY-1823): the same file, drawn whole. Loaded only once `image` has told the picture's shape,
+    // decoded at most as large as the area can show it (`fitDecode`).
+    Image {
+        id: fitImage
+        objectName: "artFitImage"
+        visible: art.fitted && status === Image.Ready
+        x: art.fitRect.x
+        y: art.fitRect.y
+        width: art.fitRect.width
+        height: art.fitRect.height
+        source: art.fitted ? image.source : ""
+        sourceSize: art.fitDecode
+        fillMode: Image.Stretch      // the item has the picture's own aspect
+        asynchronous: true
+        layer.enabled: art.gpu && visible
+        layer.smooth: true
+        layer.effect: SmoothMask {
+            maskSource: fitMask
+        }
+    }
+
+    Rectangle {
+        id: fitMask
+        objectName: "artFitMask"
+        x: fitImage.x
+        y: fitImage.y
+        width: fitImage.width
+        height: fitImage.height
+        radius: Theme.radiusM * art.u
+        visible: false
+        layer.enabled: art.gpu && fitImage.visible
+        layer.smooth: true
     }
 
     Rectangle {

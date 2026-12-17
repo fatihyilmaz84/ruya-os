@@ -1693,6 +1693,12 @@ FocusScope {
                 clip: false
                 monogram: false
                 shimmer: false
+                // A fitted portrait cover (RUY-1823, 04 §5.4): against the right edge of the safe area, in the clear zone between the top
+                // bar and the Recent row (the line the hero text stands on), so no chrome or card covers it.
+                fitAlign: Qt.AlignRight
+                fitMarginX: root.marginX
+                fitMarginTop: Math.max(statusTray.y + statusTray.height, sectionNav.y + sectionNav.height) + Theme.spaceM * root.u
+                fitMarginBottom: Math.max(0, height - (recentRow.y - Theme.spaceL * root.u))
                 // Decoded at the drawn size, not the file's (up to ~19 MB a layer, two layers, held behind an app).
                 // At least 1 px a side: before layout it decodes tiny and again once sized, never at file size.
                 decodeSize: Qt.size(Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
@@ -1736,15 +1742,16 @@ FocusScope {
     // What lies behind the top bar (RUY-1117, RUY-1136, 04 §5.5), the one place that decides it: on Home the picture of
     // the hero layer in front (or the wallpaper while that item has none and a wallpaper shows through); on a page the
     // wallpaper, else the theme's Backdrop. { kind: "art" | "wallpaper" | "backdrop" | "unknown", source, aspect }
-    // ("unknown": a hero item drawn as its placeholder colour field, never measured; `aspect`: the drawn width / height,
+    // ("unknown": a hero item drawn as its placeholder colour field, or as a fitted picture on its ground (RUY-1823), never measured; `aspect`: the drawn width / height,
     // both pictures are a centred PreserveAspectCrop, so ArtPalette measures the band of the visible crop).
     function trayBackground() {
         if (!root.pageOpen) {
             const front = heroArt.showB ? artB : artA
-            if (front.picture.length > 0)
+            // A fitted picture (RUY-1823) is a colour ground with the picture inside the safe area: not measured, as a placeholder.
+            if (front.picture.length > 0 && !front.fitted)
                 return { kind: "art", source: front.picture, aspect: front.width / Math.max(1, front.height),
                          ready: front.pictureReady }
-            if (!wallpaperLayer.has)
+            if (front.fitted || !wallpaperLayer.has)
                 return { kind: "unknown", source: "", aspect: 0 }
         }
         if (wallpaperLayer.has)

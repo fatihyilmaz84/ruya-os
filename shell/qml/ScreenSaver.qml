@@ -44,6 +44,7 @@ Item {
 
     // Which art is in front.
     property int artIndex: 0
+    readonly property real zoomTo: 1.22   // the art's slow zoom ends at this scale (from 1.1)
 
     visible: active || opacity > 0
     opacity: active ? 1 : 0
@@ -89,6 +90,11 @@ Item {
                 monogram: false
                 shimmer: false
                 radius: 0
+                // A fitted portrait cover, whole and centred, inside the safe area even at the end of the zoom (RUY-1823).
+                fitMarginX: width * Theme.safeArea
+                fitMarginTop: height * Theme.safeArea
+                fitMarginBottom: height * Theme.safeArea
+                fitZoom: saver.zoomTo
                 opacity: front ? 1 : 0
                 property real drift: 0
                 scale: 1.1                   // already larger than the screen, so the drift never shows an edge
@@ -102,7 +108,7 @@ Item {
                 NumberAnimation on scale {
                     running: saver.animating && layer.front
                     from: 1.1
-                    to: 1.22
+                    to: saver.zoomTo
                     duration: Theme.saverZoomMs
                     easing.type: Easing.InOutSine
                 }

@@ -18,6 +18,7 @@ FocusScope {
 
     property real u: 1
     property bool shown: false
+    readonly property real shownZoom: 1.04   // the art's scale once shown (`zoom` is its scale now)
     property string appId
     property string title
     property string picture       // hero or tile path, may be empty (then the generated art)
@@ -102,10 +103,15 @@ FocusScope {
         clip: false
         monogram: false
         shimmer: false
+        // A fitted portrait cover stays inside the safe area even at the end of the zoom (RUY-1823, AppArt.fitZoom).
+        fitMarginX: splash.width * Theme.safeArea
+        fitMarginTop: splash.height * Theme.safeArea
+        fitMarginBottom: splash.height * Theme.safeArea
+        fitZoom: splash.shownZoom
         appId: splash.appId
         appName: splash.title
         picture: splash.picture
-        scale: splash.shown ? 1.04 : 1.0
+        scale: splash.shown ? splash.shownZoom : 1.0
         Behavior on scale {
             NumberAnimation { id: zoomAnimation; duration: Theme.launchMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
         }
@@ -121,7 +127,7 @@ FocusScope {
         id: blurLoader
         objectName: "launchBlurLoader"
         anchors.fill: parent
-        active: Theme.blurMax > 0 && splash.visible
+        active: Theme.blurMax > 0 && splash.visible && !art.fitted     // a fitted cover is sharp on every tier (04 §5.4)
         sourceComponent: Item {
             scale: art.scale
             ShaderEffectSource {

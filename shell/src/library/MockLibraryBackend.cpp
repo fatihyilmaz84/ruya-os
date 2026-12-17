@@ -435,6 +435,15 @@ void MockLibraryBackend::reset(const QString &scenario)
             m_items.append(cardOnly);
             m_items.append(coverOnly);
         }
+        // "romart:<dir>": the default library and one ROM entry with a portrait cover, 683 x 1024 as <dir>/romcover.png (tests
+        // and screenshots, RUY-1823): a surface wider than 0.75 x its aspect draws it fitted, not cropped (04 §5.4). Nothing
+        // is played yet, so the ROM is the first of Home's row and its hero.
+        const bool romArt = scenario.startsWith(QLatin1String("romart:"));
+        if (romArt) {
+            LibraryItem cover = rom("0123456789abcdef0123456789abcdef", "Ashen Odyssey", "psx", "PlayStation", 5, 2);
+            cover.art = {{QStringLiteral("cover"), scenario.mid(7) + QStringLiteral("/romcover.png")}};
+            m_items.append(cover);
+        }
         if (withArt) {
             const QString dir = scenario.mid(4);
             for (int i = 0; i < m_items.size(); ++i) {
@@ -443,7 +452,7 @@ void MockLibraryBackend::reset(const QString &scenario)
             }
         }
         // "unplayed": all installed, nothing started yet (a fresh image, Home's fallback row); "roms" too.
-        if (scenario == QLatin1String("unplayed") || scenario == QLatin1String("roms") || playWith) {
+        if (scenario == QLatin1String("unplayed") || scenario == QLatin1String("roms") || playWith || romArt) {
             for (LibraryItem &i : m_items)
                 i.lastPlayed = 0;
         }
