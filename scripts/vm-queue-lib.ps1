@@ -14,6 +14,9 @@
 # after such a mode would find nobody signed in: Get-QueueOrderWarnings names the pair (RUY-1318). The lint checks every
 # named mode is in `# modes:`.
 #
+# Resets home. A script whose modes can leave a Hub open over Home says so, `# resets-home: check pad sound` (RUY-1835);
+# vm-queue.ps1 runs vm-goto.ps1 home after exactly those modes. Same grammar and lint as `# signs-out:`.
+#
 # Needs no-profile. A script whose modes need an EMPTY profile store (they create and delete their own profiles) says so,
 # `# needs: no-profile check` (RUY-1667). vm-queue.ps1 runs those checks first and signs the profile in afterwards:
 # Get-QueueOrder puts them before every other check. A mode cannot need both a profile and none (the lint checks).
@@ -141,32 +144,50 @@ function Get-QueueOrder([string[]]$Checks, [string]$ScriptsDir) {
     return @($empty + $rest)
 }
 
-# The modes a script lists in its `# signs-out:` lines (RUY-1318); an empty array when it has none.
-function Get-VmSignsOut([string]$Path) {
+# The modes a script lists in its `# <keyword>:` lines, for the headers that only name modes: `signs-out` (RUY-1318) and
+# `resets-home` (RUY-1835). The one parser of those headers; an empty array when the script has none.
+function Get-VmHeaderModes([string]$Path, [string]$Keyword) {
     $out = New-Object System.Collections.Generic.List[string]
     foreach ($l in [IO.File]::ReadAllLines($Path)) {
-        if ($l -match '^#\s*signs-out:\s*(.*?)\s*$') { foreach ($m in @($Matches[1] -split '\s+' | Where-Object { $_ })) { $out.Add($m) } }
+        if ($l -match ('^#\s*' + [regex]::Escape($Keyword) + ':\s*(.*?)\s*$')) { foreach ($m in @($Matches[1] -split '\s+' | Where-Object { $_ })) { $out.Add($m) } }
     }
     return $out.ToArray()
 }
 
-# What is wrong with a script's `# signs-out:` lines (the lint's side): a mode that `# modes:` does not list.
-function Get-VmSignsOutProblems([string]$Path) {
+# What is wrong with a script's `# <keyword>:` lines (the lint's side): a mode that `# modes:` does not list.
+function Get-VmHeaderModesProblems([string]$Path, [string]$Keyword) {
     $listed = Get-VmModes $Path
-    return @(Get-VmSignsOut $Path | Where-Object { $null -eq $listed -or $_ -notin $listed } |
-        ForEach-Object { "'# signs-out:' names a mode that '# modes:' does not list: $_" })
+    return @(Get-VmHeaderModes $Path $Keyword | Where-Object { $null -eq $listed -or $_ -notin $listed } |
+        ForEach-Object { "'# ${Keyword}:' names a mode that '# modes:' does not list: $_" })
 }
 
-# Does this check leave nobody signed in? $Check is "<script> [mode ...]"; a bare call runs the default mode.
-function Get-CheckSignsOut([string]$Check, [string]$ScriptsDir) {
+# Does this check's mode appear in its script's `# <keyword>:` lines? $Check is "<script> [mode ...]"; a bare call runs the
+# default mode.
+function Test-CheckHeaderMode([string]$Check, [string]$ScriptsDir, [string]$Keyword) {
     $parts = @($Check -split "\s+" | Where-Object { $_ })
     $path = Join-Path $ScriptsDir $parts[0]
     if (-not $parts[0].EndsWith(".sh") -or -not (Test-Path $path)) { return $false }
-    $signsOut = @(Get-VmSignsOut $path)
-    if (-not $signsOut) { return $false }
+    $named = @(Get-VmHeaderModes $path $Keyword)
+    if (-not $named) { return $false }
     $mode = if ($parts.Count -ge 2) { $parts[1] } else { (Get-VmDispatchedModes $path).default }
-    return [bool]$mode -and ($mode -in $signsOut)
+    return [bool]$mode -and ($mode -in $named)
 }
+
+# The modes a script lists in its `# signs-out:` lines (RUY-1318).
+function Get-VmSignsOut([string]$Path) { return @(Get-VmHeaderModes $Path "signs-out") }
+function Get-VmSignsOutProblems([string]$Path) { return @(Get-VmHeaderModesProblems $Path "signs-out") }
+
+# Does this check leave nobody signed in?
+function Get-CheckSignsOut([string]$Check, [string]$ScriptsDir) { return Test-CheckHeaderMode $Check $ScriptsDir "signs-out" }
+
+# `# resets-home: <modes>` (RUY-1835). vm-goto.ps1 is host-side, so a guest check cannot put the console back at Home: a mode
+# that can leave a Hub open over Home (the kit's pad modes end the seated pad while the app is in front, Shell.qml player1Held)
+# says so, and vm-queue.ps1 runs `vm-goto.ps1 home` after exactly those modes, so the next check does not meet the Hub.
+function Get-VmResetsHome([string]$Path) { return @(Get-VmHeaderModes $Path "resets-home") }
+function Get-VmResetsHomeProblems([string]$Path) { return @(Get-VmHeaderModesProblems $Path "resets-home") }
+
+# Does the queue run vm-goto.ps1 home after this check?
+function Get-CheckResetsHome([string]$Check, [string]$ScriptsDir) { return Test-CheckHeaderMode $Check $ScriptsDir "resets-home" }
 
 # The warnings for a queue order that cannot work (RUY-1318): a check that needs a signed-in profile queued after one
 # that signs out, because vm-queue.ps1 signs in once, before its first check. One message per such check.
