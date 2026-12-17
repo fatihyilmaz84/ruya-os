@@ -213,11 +213,7 @@ void MockRomsManageBackend::put(const QVariantList &records)
     }
     if (added.isEmpty() && changed.isEmpty())
         return;
-    if (added.size() + changed.size() > MaxPage) {
-        added.clear();
-        changed.clear();
-    }
-    send("EntriesChanged", {added, QStringList(), changed});
+    sendEntriesChanged(added, QStringList(), changed);
 }
 
 void MockRomsManageBackend::remove(const QStringList &ids)
@@ -234,9 +230,7 @@ void MockRomsManageBackend::remove(const QStringList &ids)
     }
     if (removed.isEmpty())
         return;
-    if (removed.size() > MaxPage)
-        removed.clear();
-    send("EntriesChanged", {QStringList(), removed, QStringList()});
+    sendEntriesChanged(QStringList(), removed, QStringList());
 }
 
 bool MockRomsManageBackend::setRole(const QString &role)
@@ -535,7 +529,7 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
             changed.append(e.value(QStringLiteral("id")).toString());
         }
         if (!changed.isEmpty())
-            send("EntriesChanged", {QStringList(), QStringList(), changed.size() > MaxPage ? QStringList() : changed});
+            sendEntriesChanged(QStringList(), QStringList(), changed);
         return Ok;
     }
     return QStringLiteral("failed");
@@ -620,24 +614,30 @@ void MockRomsManageBackend::send(const char *name, const QVariantList &values)
     QTimer::singleShot(0, this, [this, m, values] { notify(*m, values); });
 }
 
+void MockRomsManageBackend::sendEntriesChanged(QStringList added, QStringList removed, QStringList changed)
+{
+    if (added.size() + removed.size() + changed.size() > MaxPage) {   // too many: all three empty, "list again"
+        added.clear();
+        removed.clear();
+        changed.clear();
+    }
+    send("EntriesChanged", {added, removed, changed});
+}
+
 bool MockRomsManageBackend::fire(const QString &event, const QVariant &value)
 {
     if (event == QLatin1String("entries-changed")) {
         const QVariantMap v = contractValue(value).toMap();
         QList<QStringList> lists;
-        qsizetype total = 0;
         for (const char *key : {"added", "removed", "changed"}) {
             QStringList ids;
             for (const QString &id : v.value(QLatin1String(key)).toStringList()) {
                 if (isEntryId(id))
                     ids.append(id);
             }
-            total += ids.size();
             lists.append(ids);
         }
-        if (total > MaxPage)   // more changed: all three empty, "list again"
-            lists = {QStringList(), QStringList(), QStringList()};
-        send("EntriesChanged", {lists.at(0), lists.at(1), lists.at(2)});
+        sendEntriesChanged(lists.at(0), lists.at(1), lists.at(2));
         return true;
     }
     if (event == QLatin1String("job-changed")) {
