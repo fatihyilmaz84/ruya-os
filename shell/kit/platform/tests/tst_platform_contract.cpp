@@ -18,12 +18,13 @@ using namespace ruya::platform1;
 
 namespace {
 
-// Declared in the XML, not served by ruya-platform, so not bound (a call is UnknownMethod): their
-// bindings come with the service (in-place locations RUY-1420, the art helper).
+// Not bound. Declared in the XML, not served by ruya-platform (a call is UnknownMethod): their bindings
+// come with the service (in-place locations RUY-1420). And one that is served but not bound (RUY-1834).
 const QStringList NotBuilt = {
     QStringLiteral("org.ruyaos.Platform1.RomsManage.Move"),
     QStringLiteral("org.ruyaos.Platform1.RomsManage.AddLocation"),
     QStringLiteral("org.ruyaos.Platform1.RomsManage.RemoveLocation"),
+    // served, not bound: an fd needs a kit image path
     QStringLiteral("org.ruyaos.Platform1.RomsManage.OpenArt"),
 };
 

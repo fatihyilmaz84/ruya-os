@@ -20,7 +20,7 @@ On every member, in this order, before any argument is read:
 4. Defence in depth: the instance's `.flatpak-info` says it was started from the image's read-only installation with the options the console passes, and nothing else (no extra filesystem, no development build, no extension the image did not ship, neither of the runtime nor of the app's own extension points such as `org.ruyaos.Platform`).
 5. The profile is no guest.
 6. The `roms.manage` permission is allowed for that profile and app ([Permissions and sandbox](permissions-and-sandbox.md#the-consoles-own-permissions-per-profile)): allowed while unset, and an admin may deny it.
-7. For the changing members (`org.ruyaos.Platform1.RomsManage.FixMatch`, `org.ruyaos.Platform1.RomsManage.SetSetting`, `org.ruyaos.Platform1.RomsManage.Delete`, and the planned `Move`, `AddLocation` and `RemoveLocation`) the profile is an admin.
+7. For the changing members (`org.ruyaos.Platform1.RomsManage.FixMatch`, `org.ruyaos.Platform1.RomsManage.SetSetting`, `org.ruyaos.Platform1.RomsManage.Delete`, `org.ruyaos.Platform1.RomsManage.DeleteArtwork`, and the planned `Move`, `AddLocation` and `RemoveLocation`) the profile is an admin.
 
 Anything else is `not-allowed`, the same answer for every reason, so a refused app learns nothing about the collection or the admission.
 
@@ -32,7 +32,8 @@ Before admission a call costs the service its one message and that message's dec
 
 Reads, for every admitted manager:
 
-- `org.ruyaos.Platform1.RomsManage.ListEntries`: a page of the collection (ManageEntry records), ordered by system, then title, filtered by system, ids, location or state. Each record carries `art`, the version token of the entry's box art (`""` for none; experimental; the art's fd, `OpenArt`, is planned).
+- `org.ruyaos.Platform1.RomsManage.ListEntries`: a page of the collection (ManageEntry records), ordered by system, then title, filtered by system, ids, location or state. Each record carries `art`, the version token of the entry's box art (`""` for none; experimental; the picture itself comes from `OpenArt`).
+- `org.ruyaos.Platform1.RomsManage.OpenArt` `(id s) -> (status s, art ah)` (experimental): the entry's box art as one read-only fd on `ok`, an empty array on any other status. A manager sees the whole collection, an entry that needs a system included, so the answer is `not-found` for an id no entry has (or one deleted since), `no-art` when the entry has no art now (its `art` is `""`: no need to ask), `invalid-argument` for an id that is none. The fd stays readable after the cover is replaced or removed; a new cover has a new `art` token, announced in `EntriesChanged` (`changed`), so cache a picture by its token and ask again when it changes. Each call holds one of the service's 512 fds in flight until its reply was sent (`rate-limited` past them).
 - `org.ruyaos.Platform1.RomsManage.ListSystems`: every system of the image with its entry count and bytes, as `a(ssut)` (id, name, entries, bytes). A catalogue record of the system's own facts is planned (RUY-1635); the struct stays as it is.
 - `org.ruyaos.Platform1.RomsManage.Candidates`: what an entry could be, from its system's identification table.
 - `org.ruyaos.Platform1.RomsManage.ListLocations`: where the collection lives; today `internal` only. Locations have opaque ids, never a path.
@@ -40,7 +41,7 @@ Reads, for every admitted manager:
 - `org.ruyaos.Platform1.RomsManage.ListJobs`: the collection's import jobs, each with `mine` (the caller's profile started it).
 - `org.ruyaos.Platform1.RomsManage.ImportAvailable`: whether a removable drive is mounted; no drive is read.
 
-Changes, an admin's: `org.ruyaos.Platform1.RomsManage.FixMatch` (a match, a system or a title, one at a time; `busy` while an import runs) and `org.ruyaos.Platform1.RomsManage.SetSetting`.
+Changes, an admin's: `org.ruyaos.Platform1.RomsManage.FixMatch` (a match, a system or a title, one at a time; `busy` while an import runs), `org.ruyaos.Platform1.RomsManage.SetSetting` and `org.ruyaos.Platform1.RomsManage.DeleteArtwork` (experimental: every box art file goes, nothing else; the entries that had art come in `EntriesChanged` (`changed`) with `art` `""`, and with `artwork` on the console fetches them again; no card, the call itself is the act, so ask the player first in your own UI).
 
 Requests, which return `ok` and a request id at once; the shell shows its own card or sheet over your app, acts itself and answers with `org.ruyaos.Platform1.RomsManage.ManageResponse`, sent to the calling instance alone. Your app is **not frozen** while the card is up: it keeps running, but it gets no keys and its controllers stay idle until the card closes, so do not wait on input meanwhile. The card shows only while your app is the one in front; while it is not (the Hub is open, a game or another app is in front) the request waits, and it shows when your app is in front again (the Delete card is built; the import sheet is planned, RUY-1740). A refusal is not shown by the shell: word the outcome yourself from the response.
 
@@ -58,17 +59,17 @@ Signals reach only a manager instance that called `Register` (the lifecycle inte
 - `org.ruyaos.Platform1.RomsManage.JobChanged`: a job's record, at most twice a second, its final state always.
 - `org.ruyaos.Platform1.RomsManage.ImportAvailableChanged`: a drive came or the last one went.
 
-Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`; the signal is never sent): `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation` (in-place locations, RUY-1420), `org.ruyaos.Platform1.RomsManage.OpenArt` `(id s) -> (status s, art ah)` (an entry's box art as a read-only fd: exactly one on `ok`, an empty array on any other status) and `org.ruyaos.Platform1.RomsManage.LocationsChanged`.
+Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`; the signal is never sent): `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation` (in-place locations, RUY-1420) and `org.ruyaos.Platform1.RomsManage.LocationsChanged`.
 
 No record of the door carries a path, a mount or a volume; every record is rebuilt from its key table.
 
 ## Residual risk
 
-The door is an admin's tool held by a service that every app can reach. The admission above is what keeps third-party apps out. What remains (accepted, ADR-048 A12): the service may ask the game data service to fix a match, change a setting or cancel a job with the admitted caller's admin flag, so a compromised `ruya-platform` could change the collection's metadata and cancel its jobs as an admin would. It can never import, delete or move a file: only the shell asks for those.
+The door is an admin's tool held by a service that every app can reach. The admission above is what keeps third-party apps out. What remains (accepted, ADR-048 A12): the service may ask the game data service to fix a match, change a setting, remove the box art or cancel a job with the admitted caller's admin flag, so a compromised `ruya-platform` could change the collection's metadata, remove its box art and cancel its jobs as an admin would. It can never import, delete or move a ROM file: only the shell asks for those.
 
 ## Testing
 
-The developer mock (`ruya-platform-mock`, [Testing and debugging](testing-and-debugging.md)) serves the door with the image's manager-apps list, a scenario collection and controls to play the shell's part. The conformance runner (`ruya-platform-conformance`) has a case for every element above, among them the refusals: an app that is no manager, a manager the console did not launch, a standard profile's changes, another profile's job, a denied `roms.manage`, oversized arguments, and a third-party app that must hear nothing.
+The developer mock (`ruya-platform-mock`, [Testing and debugging](testing-and-debugging.md)) serves the door with the image's manager-apps list, a scenario collection and controls to play the shell's part. The conformance runner (`ruya-platform-conformance`) has a case for every element above, among them the refusals: an app that is no manager, a manager the console did not launch, a standard profile's changes (`DeleteArtwork` among them), another profile's job, a denied `roms.manage`, oversized arguments, and a third-party app that must hear nothing.
 
 ## Sources
 

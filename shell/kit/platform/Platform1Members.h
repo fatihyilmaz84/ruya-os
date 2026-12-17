@@ -51,8 +51,8 @@ inline constexpr Member Members[] = {
     {LifecycleInterface, "Stopping", Kind::Signal, "deadline_ms:u", "", "stopping", ""},
 
     // org.ruyaos.Platform1.RomsManage (public, first-party only, experimental: RUY-1390). `delete` is reserved too.
-    // Declared in the XML, not served, so not bound: Move, AddLocation, RemoveLocation, OpenArt
-    // (tst_platform_contract's NotBuilt list).
+    // Declared in the XML, not served, so not bound: Move, AddLocation, RemoveLocation; OpenArt is served
+    // but not bound, an fd needs a kit image path (tst_platform_contract's NotBuilt list).
     {RomsManageInterface, "ListEntries", Kind::Method, "filter:a{sv} offset:u limit:u", "status:s entries:aa{sv}", "listEntries", "ManageEntry"},
     {RomsManageInterface, "ListSystems", Kind::Method, "", "status:s systems:a(ssut)", "listSystems", ""},
     {RomsManageInterface, "Candidates", Kind::Method, "id:s query:s", "status:s candidates:aa{sv}", "candidates", "Candidate"},
@@ -66,6 +66,7 @@ inline constexpr Member Members[] = {
     {RomsManageInterface, "ListJobs", Kind::Method, "", "status:s jobs:aa{sv}", "listJobs", "ManageJob"},
     {RomsManageInterface, "CancelJob", Kind::Method, "job:s", "status:s", "cancelJob", ""},
     {RomsManageInterface, "ImportAvailable", Kind::Method, "", "status:s available:b", "importAvailable", ""},
+    {RomsManageInterface, "DeleteArtwork", Kind::Method, "", "status:s", "deleteArtwork", ""},
     {RomsManageInterface, "ManageResponse", Kind::Signal, "request:s status:s job:s", "", "manageResponse", ""},
     {RomsManageInterface, "EntriesChanged", Kind::Signal, "added:as removed:as changed:as", "", "entriesChanged", ""},
     {RomsManageInterface, "JobChanged", Kind::Signal, "job:a{sv}", "", "jobChanged", "ManageJob"},

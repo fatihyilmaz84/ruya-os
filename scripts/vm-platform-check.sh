@@ -164,10 +164,16 @@
 # ManageRequested and ManageClosed(id, root) (RUY-1720: a live shell's card closes on it), a process of the profile with
 # the same match rules hears neither, and ListAccessRequests no longer lists the id. (k).6: ruya-session held (SIGSTOP),
 # ruya-platform restarted: the launched instance is not-allowed and the door holds no record of it; ruya-session goes
-# on (SIGCONT), re-grants, and it is admitted again. (m).5 (RUY-1673): a fake GL extension of the image's ref in /var, a
+# on (SIGCONT), re-grants, and it is admitted again. The box art (RUY-1834; the manage art criteria): vm-roms-check.sh seed
+# big plants its nes entries (it must be next to this script), the single file with a cover; the launched manager's OpenArt
+# of it is one O_RDONLY fd of the planted bytes, of the set (no cover) no-art and no fd; the admin's DeleteArtwork is ok,
+# the manager (its probe's connection registered) hears EntriesChanged with the single file in `changed`, its OpenArt is
+# then no-art, and /var/lib/ruyaos/romart is empty; the seed is removed. The mode's DeleteArtwork (the `invalid` calls
+# too) EMPTIES /var/lib/ruyaos/romart: the covers ruya-gamedata fetched are gone (with artwork on it fetches them again).
+# (m).5 (RUY-1673): a fake GL extension of the image's ref in /var, a
 # run with a console launch's context and a record root grants: admitted at Priority=10, not-allowed at Priority=-1 (the
 # /var copy shadows the image's); the conf is restored. A standard profile made for the check, signed in, launches the
-# manager: ListSystems ok, Delete not-allowed; the admin is signed in again and the profile deleted. A trap lets
+# manager: ListSystems ok, Delete and DeleteArtwork not-allowed; the admin is signed in again and the profile deleted. A trap lets
 # ruya-session go on and removes the runs, the apps, the extension and the profile on any end.
 # The first assertion of `manage` (RUY-1828): no Hub is open over Home (the shell's journal since its start has no 'the Hub opens over' line); an earlier
 # check that left one (the shell opens it over a game when player 1's pad goes) is named, `vm-goto.ps1 home` resets the console, nothing else runs.
@@ -1787,7 +1793,8 @@ image_shadow_build() {
 mg_fake_id=ffffffffffffffffffffffffffffffff
 # Every served RomsManage member and what the console's own instance gets for the probe's arguments that are not of
 # their form (vm-platform-probe.py INVALID; test-vm-checks.sh holds both to the XML's served members): the members
-# that take arguments judge them, the others answer. A caller that is not admitted gets not-allowed on each.
+# that take arguments judge them, the others answer. A caller that is not admitted gets not-allowed on each. DeleteArtwork
+# takes none: the console's own instance's call is the act (the admin's: the box art folder is emptied, RUY-1834).
 mg_invalid_want="ListEntries invalid-argument
 ListSystems ok
 Candidates invalid-argument
@@ -1800,7 +1807,12 @@ SetSetting invalid-argument
 ListJobs ok
 CancelJob invalid-argument
 ImportAvailable ok
-Play invalid-argument"
+Play invalid-argument
+OpenArt invalid-argument
+DeleteArtwork ok"
+# The box art folder (RUY-1834: the admin's DeleteArtwork empties it) and whether the mode seeded the collection.
+romart="${PLAT_ROMART:-/var/lib/ruyaos/romart}"
+mg_seeded=""
 # The PIN vm-goto.ps1 gives the admin it signs in (vm-input-check.sh uses the same).
 admin_pin="${PLAT_ADMIN_PIN:-1234}"
 # How many seconds an instance, a journal line or a probe's line gets (the host tests shorten it).
@@ -2068,6 +2080,40 @@ check_manage_restart() {
     mg_admitted "after the re-grant" "$user" "$mg_dir" ok
 }
 
+# RUY-1834 (ADR-048 A11.10, A14 point 4): the admin's manager reads any entry's box art and deletes all of it. vm-roms-check.sh
+# seed big plants its nes entries, the single file with a cover; the launched instance (a registered connection of its own)
+# gets one read-only fd of the planted bytes for it and no-art for the set, then its DeleteArtwork is ok, EntriesChanged
+# names the single file in `changed`, its OpenArt is no-art, and the box art folder is empty. `clean` removes the seed.
+check_manage_art() {
+    local ids set one art out line
+    echo "--- the manager's box art (RUY-1834): OpenArt of any entry; the admin's DeleteArtwork empties $romart"
+    [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
+    ids="$(bash "$roms_check" seedids big)"; set="${ids%% *}"; one="${ids#* }"; one="${one%% *}"
+    mg_seeded=1
+    out="$(bash "$roms_check" seed big 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries, $one with a cover" \
+        || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    art="$(bash "$roms_check" seedart)"
+    out="$(mg_ask "$user" "$mg_dir" register "OpenArt=$one" "OpenArt=$set" DeleteArtwork "entries=$mg_wait" "OpenArt=$one")"
+    line="$(echo "$out" | grep "^art $one " | head -1)"
+    [ "$line" = "art $one ok 1 O_RDONLY $art" ] && ok "the manager's OpenArt $one: one read-only fd, the planted cover" \
+        || bad "the manager's OpenArt of $one: '$line', want 'art $one ok 1 O_RDONLY $art'"
+    line="$(echo "$out" | grep "^art $set ")"
+    [ "$line" = "art $set no-art 0" ] && ok "the manager's OpenArt $set (no cover): no-art and no fd" || bad "the manager's OpenArt of $set: '$line', want 'art $set no-art 0'"
+    [ "$(echo "$out" | mg_status DeleteArtwork)" = ok ] && ok "the admin's DeleteArtwork: ok" || bad "the admin's DeleteArtwork: '$(echo $out)', want ok"
+    line="$(echo "$out" | grep '^entries ')"
+    case "$line" in
+        "entries - - "*) echo "${line#entries - - }" | tr '|' '\n' | grep -qxF "$one" \
+            && ok "the manager heard EntriesChanged with $one in changed" || bad "EntriesChanged: '$line', want $one in changed" ;;
+        *) bad "the manager's EntriesChanged after DeleteArtwork: '$line', want 'entries - - <changed, $one among them>'" ;;
+    esac
+    line="$(echo "$out" | grep "^art $one " | tail -1)"
+    [ "$line" = "art $one no-art 0" ] && ok "after it the manager's OpenArt $one: no-art and no fd" || bad "the manager's OpenArt of $one after DeleteArtwork: '$line', want 'art $one no-art 0'"
+    out="$(ls -A "$romart" 2>&1)"
+    [ -z "$out" ] && ok "DeleteArtwork emptied $romart" || bad "DeleteArtwork left in $romart: $(echo "$out" | tr '\n' ' ')"
+    bash "$roms_check" clean >/dev/null 2>&1 && mg_seeded=""
+}
+
 # (m).5, RUY-1673: a plain run with a console launch's context and a record root grants is admitted while the image's
 # extension is mounted, refused while a /var copy shadows it.
 check_manage_shadow() {
@@ -2109,10 +2155,10 @@ check_manage_standard() {
     if [ -n "$dir" ]; then
         sc="$(mg_scope "$dir")"
         mg_door_line "$t0" "$mg_std" "$sc" "launch record of $image_app (rom none)" || bad "no launch record of $sc for $mg_std"
-        out="$(mg_ask "$su" "$dir" ListSystems "Delete=$mg_fake_id" "Play=$mg_fake_id" "response=$mg_wait")"
-        [ "$(echo "$out" | mg_status ListSystems) $(echo "$out" | mg_status Delete) $(echo "$out" | mg_status Play)" = "ok not-allowed ok" ] \
-            && ok "the standard profile's manager: ListSystems ok, Delete not-allowed, Play ok (a request, RUY-1416)" \
-            || bad "the standard profile's manager: '$(echo $out)', want ListSystems ok, Delete not-allowed and Play ok"
+        out="$(mg_ask "$su" "$dir" ListSystems "Delete=$mg_fake_id" DeleteArtwork "Play=$mg_fake_id" "response=$mg_wait")"
+        [ "$(echo "$out" | mg_status ListSystems) $(echo "$out" | mg_status Delete) $(echo "$out" | mg_status DeleteArtwork) $(echo "$out" | mg_status Play)" = "ok not-allowed not-allowed ok" ] \
+            && ok "the standard profile's manager: ListSystems ok, Delete and DeleteArtwork not-allowed (RUY-1834), Play ok (a request, RUY-1416)" \
+            || bad "the standard profile's manager: '$(echo $out)', want ListSystems ok, Delete and DeleteArtwork not-allowed and Play ok"
         # The real shell takes the play (no card): the Library holds no rom:<the fake id>, so it answers not-found.
         req="$(echo "$out" | sed -n 's/^manage Play ok \([^ ]*\)$/\1/p')"
         [ -n "$req" ] && echo "$out" | grep -qx "response $req not-found" \
@@ -2143,6 +2189,7 @@ mg_clean() {
     image_ext_clean
     mg_std_drop >/dev/null
     drop_apps
+    [ -n "$mg_seeded" ] && bash "$roms_check" clean >/dev/null 2>&1 && mg_seeded=""
 }
 # mg_left: what the mode left on the VM, one word each: a fixture ref, the /var copy or extension, the remote, or a running
 # instance (scope) of the manager or a test app; nothing when it is clean.
@@ -2183,6 +2230,7 @@ check_manage() {
     check_manage_others
     check_manage_signals
     check_manage_restart
+    check_manage_art
     stop_all "$image_app"; drop_apps; put_helpers
     check_manage_shadow
     check_manage_standard

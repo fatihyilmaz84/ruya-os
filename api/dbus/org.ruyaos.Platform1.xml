@@ -396,7 +396,8 @@
          Flathub may supply. Then: the profile is no guest (a temporary guest or a kept
          guest-role profile); "roms.manage" is allowed for (profile, app) (allowed while unset: the
          admission list is the gate, an admin may deny it per profile); and for Delete, FixMatch,
-         SetSetting, Move, AddLocation and RemoveLocation the profile is an admin. Anything else
+         SetSetting, DeleteArtwork, Move, AddLocation and RemoveLocation the profile is an admin.
+         Anything else
          is "not-allowed", whatever the arguments were, so an app that is not admitted learns
          nothing. All of it holds only while no code runs unsandboxed as a profile user (ADR-048
          A15 point 2: the image's global Flatpak override withdraws what escapes the sandbox).
@@ -410,16 +411,17 @@
          500.
 
          Residual risk (accepted, ADR-048 A12): ruya-platform may call GameData1's FixMatch,
-         SetSetting and CancelJob (with the actor's admin flag) for whichever caller it admits, so
-         a compromised ruya-platform could change the collection's metadata and cancel its jobs as
-         an admin would; it can never import, delete or move a file, which only the shell asks
-         GameData1 for.
+         SetSetting, DeleteArtwork and CancelJob (with the actor's admin flag) for whichever caller
+         it admits, so a compromised ruya-platform could change the collection's metadata, remove
+         its box art and cancel its jobs as an admin would; it can never import, delete or move a
+         ROM file, which only the shell asks GameData1 for.
 
          Residual risk (accepted, ADR-015 A3.3 amendment, RUY-1790): a first-party UI app's pad
          input carries the signed-in profile's authority, never more. Any process of the profile
          can write events into the app's ruya-input/pad1 (its node is rw for the profile, for
-         rumble), so another app of the same admin profile can drive FixMatch, SetSetting and
-         CancelJob while the ROM Manager is focused; they are reversible and shown on screen.
+         rumble), so another app of the same admin profile can drive FixMatch, SetSetting,
+         DeleteArtwork and CancelJob while the ROM Manager is focused; they are reversible (with
+         artwork on, the box art is fetched again) and shown on screen.
          Anything irreversible stays a request the shell confirms with its own card and input
          (ADR-048 A12.4).
 
@@ -698,15 +700,36 @@
       <arg name="request" type="s" direction="out"/>
     </method>
 
-    <!-- Planned (declared only, not served yet; the fetch helper): a read-only fd of the entry's
-         box art. "ok" carries exactly one fd in `art`, any other status an empty array
-         (GameData1.OpenArt's rule). -->
+    <!-- A read-only fd of the box art of the entry `id` (RUY-1834), forwarded from GameData1's
+         OpenArt: any admitted manager may ask, and it sees the whole collection, entries that
+         need a system included. "ok" carries exactly one fd in `art` (a regular file opened
+         read-only, the picture whose token the entry's ManageEntry `art` names), any other status
+         an empty array (GameData1.OpenArt's rule, never a placeholder). The fd stays valid after
+         the cover is replaced or removed; a new cover is a new token, announced in
+         EntriesChanged's `changed`, and read with a new call. It is one fd of the door's 512 in
+         flight (shared with Roms.OpenRom and OpenRomArt). "ok", "not-an-app",
+         "invalid-argument" (not an entry id), "not-allowed", "not-found" (no entry has that id,
+         or it was deleted), "no-art" (the entry has no box art now: its `art` is ""),
+         "rate-limited" (also: 512 fds in flight), "failed". -->
     <method name="OpenArt">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="id" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="art" type="ah" direction="out"/>
+    </method>
+
+    <!-- An admin's (RUY-1834): removes every box art file of the collection, and nothing else
+         (GameData1's DeleteArtwork, the Settings tab's "Delete downloaded artwork", ADR-048 A14):
+         the entries, their matches and the identification tables stay. The entries that had art
+         are announced in EntriesChanged's `changed`, their `art` now "". With `artwork` on, the
+         art is fetched again. Direct: no card, no request. "ok", "not-an-app", "not-allowed"
+         (not admitted, a guest, or not an admin), "rate-limited", "failed" (also: a file could
+         not be removed; what was removed stays removed). -->
+    <method name="DeleteArtwork">
+      <annotation name="org.ruyaos.Stability" value="experimental"/>
+      <annotation name="org.ruyaos.Since" value="0"/>
+      <arg name="status" type="s" direction="out"/>
     </method>
 
     <!-- The outcome of the instance's request, sent to its connections alone, always after the

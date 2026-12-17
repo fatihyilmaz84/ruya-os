@@ -118,7 +118,8 @@ bool collectionOrder(const QVariantMap &a, const QVariantMap &b)
 
 bool isAdminOnly(const QString &member)
 {
-    return member == QLatin1String("FixMatch") || member == QLatin1String("Delete") || member == QLatin1String("SetSetting");
+    return member == QLatin1String("FixMatch") || member == QLatin1String("Delete") || member == QLatin1String("SetSetting")
+        || member == QLatin1String("DeleteArtwork");
 }
 
 } // namespace
@@ -519,6 +520,22 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
         if (!scripted.isEmpty())
             return scripted;
         values = {m_importAvailable};
+        return Ok;
+    }
+    if (name == QLatin1String("DeleteArtwork")) {
+        if (!scripted.isEmpty())
+            return scripted;
+        // GameData1's DeleteArtwork: every token goes, entries that need a system included; the entries
+        // that had one are announced in `changed`.
+        QStringList changed;
+        for (QVariantMap &e : m_entries) {
+            if (e.value(QStringLiteral("art")).toString().isEmpty())
+                continue;
+            e.insert(QStringLiteral("art"), QString());
+            changed.append(e.value(QStringLiteral("id")).toString());
+        }
+        if (!changed.isEmpty())
+            send("EntriesChanged", {QStringList(), QStringList(), changed.size() > MaxPage ? QStringList() : changed});
         return Ok;
     }
     return QStringLiteral("failed");

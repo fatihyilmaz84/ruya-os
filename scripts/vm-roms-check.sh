@@ -9,7 +9,8 @@
 # this check is scripts/spikes/rom-fd/spike-check.sh. Modes:
 #   check    (default) every mode below. Its art mode's DeleteArtwork EMPTIES /var/lib/ruyaos/romart: since RUY-1797 the
 #            covers ruya-gamedata fetched are gone after a check (with artwork on it fetches them again; on the Dell
-#            that is one helper run per identified entry)
+#            that is one helper run per identified entry). vm-platform-check.sh manage does the same through the manager
+#            door's DeleteArtwork (RUY-1834), with this script's seed
 #   service  the unit is active, every uid of it is ruya-gamedata's, CapEff, CapPrm, CapBnd and CapAmb are
 #            0, its network namespace has lo only, it is not dumpable (its own uid cannot open
 #            /proc/<pid>/root), /var/lib/ruyaos/roms and /var/lib/ruyaos/gamedata are 0700 ruya-gamedata,

@@ -8162,7 +8162,7 @@ mb="$tmp/manage"; mkdir -p "$mb/bin" "$mb/home" "$mb/root"
 mb_app=org.ruyaos.RomManager
 door_fake_lib "$mb"
 sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$mb/fake.py" <<'PYEOF'
-import os, re, time
+import hashlib, os, re, time
 from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
 MANAGER, APP_A, APP_B = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestPlatformA", "@FIXTURE_NS@.TestPlatformB"
 REMOTE, EXT = "ruya-platform-test", "org.fedoraproject.Platform.GL.default"
@@ -8170,9 +8170,11 @@ UIDS = {"p1": 1001, "p2": 1002}
 WANT = [("ListEntries", "invalid-argument"), ("ListSystems", "ok"), ("Candidates", "invalid-argument"), ("FixMatch", "invalid-argument"),
         ("Delete", "invalid-argument"), ("StartImport", "invalid-argument"), ("ListLocations", "ok"), ("GetSettings", "ok"),
         ("SetSetting", "invalid-argument"), ("ListJobs", "ok"), ("CancelJob", "invalid-argument"), ("ImportAvailable", "ok"),
-        ("Play", "invalid-argument")]
+        ("Play", "invalid-argument"), ("OpenArt", "invalid-argument"), ("DeleteArtwork", "ok")]
+# RUY-1834: the box art folder the fake roms-check.sh seeds and the fake DeleteArtwork empties.
+ROMART = os.environ.get("FAKE_ROMART", "")
 load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": False, "ext": False, "held": False,
-      "restarted": False, "request": "", "answered": False, "std": False})
+      "restarted": False, "request": "", "answered": False, "std": False, "changed": []})
 def blog(app):
     return "%s/.var/app/%s/data/platform.log" % (home, app)
 def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app"):
@@ -8212,9 +8214,35 @@ def call(i, member, user):
         return "not-allowed"
     if member == "Delete" and i["profile"] == "p2" and "role_ignored" not in bugs:
         return "not-allowed"
+    if member == "DeleteArtwork" and i["profile"] == "p2" and "art_role_ignored" not in bugs:
+        return "not-allowed"
     if member == "Play" and i["profile"] == "p2" and "play_admin_only" in bugs:
         return "not-allowed"
     return "ok"
+def covers():
+    """The fake GameData1's box art: {entry id: the bytes of its file} in ROMART (named <id>-<token>.webp)."""
+    if not ROMART or not os.path.isdir(ROMART):
+        return {}
+    return {f.split("-", 1)[0]: open(os.path.join(ROMART, f), "rb").read() for f in os.listdir(ROMART)}
+def open_art(i, entry, user):
+    """The manager's OpenArt line, as vm-platform-probe.py prints it."""
+    s = call(i, "OpenArt", user)
+    cover = covers().get(entry)
+    if s != "ok" or "art_refused" in bugs:
+        return "art %s %s 0" % (entry, "not-allowed" if s == "ok" else s)
+    if cover is None:
+        return "art %s no-art 0" % entry
+    return "art %s ok 1 %s %s" % (entry, "O_RDWR" if "art_rdwr" in bugs else "O_RDONLY", hashlib.sha1(cover).hexdigest())
+def delete_artwork(i, user):
+    """DeleteArtwork: an admin's empties ROMART and announces the entries that had a cover in `changed`."""
+    s = call(i, "DeleteArtwork", user)
+    if s == "ok" and "art_kept" not in bugs:
+        had = sorted(covers())
+        for f in os.listdir(ROMART) if ROMART and os.path.isdir(ROMART) else []:
+            os.remove(os.path.join(ROMART, f))
+        if had and "art_unannounced" not in bugs:
+            st["changed"] = had
+    return s
 common_tool()
 if tool == "probe":
     user, role, rest = args[0], args[1], args[2:]
@@ -8271,6 +8299,13 @@ if tool == "probe":
                 time.sleep(0.05)
             load()
             print("response none" if "no_response" in bugs or not st.get("answered") else "response req-1 cancelled")
+        elif word.startswith("OpenArt="):
+            print(open_art(i, word.split("=", 1)[1], user), flush=True)
+        elif word == "DeleteArtwork":
+            print("manage DeleteArtwork " + delete_artwork(i, user), flush=True)
+        elif word.startswith("entries="):
+            print("entries - - " + "|".join(st["changed"]) if st["changed"] else "entries none", flush=True)
+            st["changed"] = []
         else:
             print("manage %s %s" % (word, call(i, word, user)))
     save()
@@ -8434,17 +8469,30 @@ FAKE_AS_USER=1 exec "\$@"
 SHIMEOF
 chmod +x "$mb/bin/"*
 sed "s|^Path=.*|Path=$mb/root|" "$here/../image/rootfs/etc/flatpak/installations.d/ruyaos.conf" > "$mb/ruyaos.conf.good"
+# The ROM seeder (RUY-1834): its three nes ids, the single file's cover in the run's box art folder, `clean` empties it
+# and leaves a mark. A FAKE_BUG seed_failed seed fails.
+mb_set=c0ffee00000000000000000000000001; mb_one=c0ffee00000000000000000000000002; mb_big=c0ffee00000000000000000000000003
+cat > "$mb/roms-check.sh" <<SHEOF
+case "\$1" in
+seedids) echo "$mb_set $mb_one $mb_big" ;;
+seedart) printf '%s' ruya-seed-art | sha1sum | cut -d' ' -f1 ;;
+seed) case ",\${FAKE_BUG:-}," in *,seed_failed,*) echo "SOME CHECKS FAILED"; exit 1 ;; esac
+      mkdir -p "\$FAKE_ROMART" && printf '%s' ruya-seed-art > "\$FAKE_ROMART/$mb_one-c0ffee02.webp" && echo "ALL CHECKS PASSED" ;;
+clean) rm -rf "\$FAKE_ROMART" && touch "\$FAKE_ROMART.cleaned" ;;
+esac
+SHEOF
 manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with a state of its own (runs go in parallel)
     local rd="$1"
-    rm -rf "$rd"; mkdir -p "$rd/run" "$rd/proc" "$rd/home"
+    rm -rf "$rd" "$rd.romart" "$rd.romart.cleaned"; mkdir -p "$rd/run" "$rd/proc" "$rd/home"
     cp "$mb/ruyaos.conf.good" "$rd/ruyaos.conf"
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_CONF="$rd/ruyaos.conf" \
+        FAKE_ROMART="$rd.romart" PLAT_ROMART="$rd.romart" PLAT_ROMS_CHECK="$mb/roms-check.sh" \
         PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_IMAGE_ROOT="$mb/root" PLAT_IMAGE_CONF="$rd/ruyaos.conf" PLAT_MG_WAIT=3 \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$mb/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" manage > "$rd.out" 2>&1
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept play_admin_only play_unanswered hub_left"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only play_unanswered,seed_failed hub_left art_rdwr,art_unannounced art_refused art_role_ignored"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -8470,7 +8518,10 @@ for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-
     "ruya-session sent the record again to the restarted door" "after the re-grant: ListSystems is ok" \
     "Priority=10, a record granted: ListSystems is ok" "Priority=-1, a record granted: ListSystems is not-allowed" \
     "info: Priority=-1: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c8var" "$mb/good/ruyaos.conf is restored (Priority=10)" \
-    "CreateProfile made the standard profile p2" "the standard profile's manager: ListSystems ok, Delete not-allowed, Play ok (a request, RUY-1416)" \
+    "CreateProfile made the standard profile p2" "the standard profile's manager: ListSystems ok, Delete and DeleteArtwork not-allowed (RUY-1834), Play ok (a request, RUY-1416)" \
+    "GameData1 holds the seeded nes entries, $mb_one with a cover" "the manager's OpenArt $mb_one: one read-only fd, the planted cover" \
+    "the manager's OpenArt $mb_set (no cover): no-art and no fd" "the admin's DeleteArtwork: ok" "the manager heard EntriesChanged with $mb_one in changed" \
+    "after it the manager's OpenArt $mb_one: no-art and no fd" "DeleteArtwork emptied $mb/good.romart" \
     "the shell answered the standard profile's Play: ManageResponse(req-play, not-found), no such game in its Library" \
     "p1 is signed in again" "the standard profile p2 is deleted" "PASS: nothing is over Home: the shell has not opened a Hub over a game since it started" \
     "info: (vi) $mb_app exports no D-Bus name" "the VM is clean: no fixture ref, no ruya-platform-test remote" "ALL CHECKS PASSED"; do
@@ -8480,7 +8531,8 @@ expect_lacks "platform manage: no FAIL when all is well" "$out" "FAIL"
 [ "$(cat "$mb/good/ruyaos.conf")" = "$(cat "$mb/ruyaos.conf.good")" ] && [ ! -e "$mb/good/ruyaos.conf.ruya-check-saved" ] \
     && pass "platform manage: the conf is as shipped at the end" || fail "platform manage: the conf changed or its saved copy is left"
 grep -q '"var": false' "$mb/good/state.json" && grep -q '"ext": false' "$mb/good/state.json" && grep -q '"held": false' "$mb/good/state.json" && grep -q '"std": false' "$mb/good/state.json" \
-    && pass "platform manage: the /var copy and the extension are removed, ruya-session goes on, the profile is deleted" \
+    && [ -e "$mb/good.romart.cleaned" ] && [ -e "$mb/bug-play_unanswered,seed_failed.romart.cleaned" ] \
+    && pass "platform manage: the /var copy and the extension are removed, ruya-session goes on, the profile is deleted, the seed is removed (a failed one too)" \
     || fail "platform manage: something the mode made is left: $(head -c 300 "$mb/good/state.json")"
 for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impersonation:FAIL: (i) a plain run: the door has a launch record of" \
     "run_dead:FAIL: (i) a plain run: no instance with its sandbox's process came" \
@@ -8497,6 +8549,9 @@ for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impe
     "sandbox_gone:FAIL: (ii) --sandbox: no instance with its sandbox's process came" \
     "no_sandbox_key:FAIL: (ii) --sandbox (app-flatpak-$mb_app-" "no_sandbox_key:no system bus but no [Instance] sandbox=true" \
     "remote_kept:FAIL: left on the VM after the mode: " "remote_kept:remote:ruya-platform-test" "scope_kept:running:app-flatpak-$mb_app-" \
+    "art_rdwr:FAIL: the manager's OpenArt of $mb_one: 'art $mb_one ok 1 O_RDWR" "art_refused:FAIL: the manager's OpenArt of $mb_one: 'art $mb_one not-allowed 0'" \
+    "art_unannounced:FAIL: the manager's EntriesChanged after DeleteArtwork: 'entries none'" "art_kept:FAIL: DeleteArtwork left in $mb/bug-" \
+    "art_role_ignored:FAIL: the standard profile's manager: '" "seed_failed:FAIL: the seed failed" \
     "hub_left:FAIL: a Hub is open over Home: an earlier check left it (the shell logged 'ruya-shell: player 1's controller is gone: the Hub opens over the game')"; do
     g="$(for g in $mb_groups; do case ",$g," in *",${case%%:*},"*) echo "$g" ;; esac; done)"
     out="$(cat "$mb/bug-$g.out" 2>&1)"
@@ -8532,7 +8587,7 @@ print("probe", probe == served, len(served))
 print("mode", [m for m, _ in probe] == want)
 PYEOF
 )"
-expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 13"
+expect_contains "platform manage: the probe's INVALID table is every served RomsManage member with its XML signature" "$out" "probe True 15"
 expect_contains "platform manage: the mode's expectations name the probe's members in its order" "$out" "mode True"
 
 #@@ section rom-manager uses door-fake

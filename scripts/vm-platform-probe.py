@@ -22,7 +22,10 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 connection): `register` (Lifecycle.Register), a member without arguments by its name
                 (ListSystems, ListJobs), `Delete=<id>` (also prints the request id after the status),
                 `response=<seconds>` (waits for ManageResponse of the last Delete's request: "response
-                <request> <status>" or "response none"), `invalid` (every served member, INVALID below).
+                <request> <status>" or "response none"), `invalid` (every served member, INVALID below),
+                `OpenArt=<id>` (RUY-1834: "art <id> <status> <fds>", then each fd's O_ word and sha1, as the
+                roms flow's OpenRomArt line), `entries=<seconds>` (waits for the first EntriesChanged:
+                "entries <added> <removed> <changed>", ids joined with |, "-" when empty, or "entries none").
   spawn SOCK FLAGS ARGV...  (RUY-1678) the Flatpak portal's Spawn over the session bus at SOCK: prints
                 "spawn <pid>" or "spawn error <error name>".
   watch STOP RULE...  (RUY-1678) adds the match rules on this process's system bus, prints "watching", then
@@ -143,11 +146,12 @@ def members_line(members):
     return ",".join("%s=%s" % (name, hashlib.sha1(read_all(fd)).hexdigest()) for name, fd in members)
 
 
-def open_art(rp, conn, rom):
-    """OpenRomArt(rom) (RUY-1798): "<status> <fds>", then for each fd its access mode (its O_ word) and the
-    sha1 of its bytes; every fd received is closed."""
+def open_art(rp, conn, rom, iface=ROMS, member="OpenRomArt"):
+    """OpenRomArt(rom) (RUY-1798), or another member of the same form (the manager door's OpenArt, RUY-1834):
+    "<status> <fds>", then for each fd its access mode (its O_ word) and the sha1 of its bytes; every fd
+    received is closed."""
     try:
-        (status, art), fds = conn.call(DEST, PATH, ROMS, "OpenRomArt", "s", (rom,))
+        (status, art), fds = conn.call(DEST, PATH, iface, member, "s", (rom,))
     except rp.DBusError as e:
         return "error %s" % e.name
     words = [status, str(len(art))]
@@ -338,6 +342,8 @@ INVALID = [
     ("CancelJob", "s", (TOO_LONG,)),
     ("ImportAvailable", "", ()),
     ("Play", "s", (TOO_LONG,)),
+    ("OpenArt", "s", (TOO_LONG,)),
+    ("DeleteArtwork", "", ()),
 ]
 PACE = 0.6
 
@@ -379,8 +385,14 @@ def manage(sock, words):
             else:
                 request = reply[1] if reply[0] == "ok" else ""
                 print("manage %s %s%s" % (member, reply[0], " " + request if request else ""), flush=True)
+        elif word.startswith("OpenArt="):
+            entry = word.split("=", 1)[1]
+            time.sleep(PACE)
+            print("art %s %s" % (entry, open_art(rp, conn, entry, ROMS_MANAGE, "OpenArt")), flush=True)
         elif word.startswith("response="):
             print(response(conn, request, float(word[len("response="):])), flush=True)
+        elif word.startswith("entries="):
+            print(entries_changed(conn, float(word[len("entries="):])), flush=True)
         else:
             print(manage_line(word, manage_call(rp, conn, ROMS_MANAGE, word, "", ())), flush=True)
 
@@ -398,6 +410,21 @@ def response(conn, request, seconds):
     except OSError:
         pass  # nothing more within the time
     return "response none"
+
+
+def entries_changed(conn, seconds):
+    """The first RomsManage.EntriesChanged on `conn` (RUY-1834): "entries <added> <removed> <changed>", each
+    list joined with | ("-" when empty), or "entries none"."""
+    end = time.monotonic() + seconds
+    try:
+        while time.monotonic() < end:
+            conn.sock.settimeout(max(0.1, end - time.monotonic()))
+            m = conn.next()
+            if m["type"] == 4 and m["f"].get(2) == ROMS_MANAGE and m["f"].get(3) == "EntriesChanged":
+                return "entries " + " ".join("|".join(ids) or "-" for ids in m["args"][:3])
+    except OSError:
+        pass  # nothing more within the time
+    return "entries none"
 
 
 PORTAL = "org.freedesktop.portal.Flatpak"

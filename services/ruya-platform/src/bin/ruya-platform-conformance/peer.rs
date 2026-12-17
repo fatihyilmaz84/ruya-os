@@ -48,6 +48,9 @@
 //!     jobs <n>                  -> reply <n> <status> <id>:<state>:<mine>|...  (ListJobs)
 //!     cancel-job <n> <job>      -> reply <n> <status>              (CancelJob)
 //!     import-available <n>      -> reply <n> <status> <b>          (ImportAvailable)
+//!     manage-art <n> <id>       -> reply <n> <status> <fds> <sha1s>  (OpenArt, checked as art;
+//!                                  RUY-1834)
+//!     delete-artwork <n>        -> reply <n> <status>              (DeleteArtwork)
 //!     planned <n> <Member>      -> error <n> <D-Bus error name> | reply <n> <status>  (a declared
 //!                                  member that is not built, called with its declared arguments)
 //!
@@ -82,6 +85,9 @@ const ROMS_COMMANDS: &[&str] = &[
     "art",
 ];
 
+/// The ROM door's art member (`art`, `art-keep`); the manager door's is RomsManage `OpenArt`.
+const ROM_ART: (&str, &str) = (ROMS, "OpenRomArt");
+
 /// The peer's commands that call RomsManage, each with its number of words (a JSON argument is
 /// the last word and kept whole).
 const MANAGE_COMMANDS: &[(&str, usize)] = &[
@@ -99,6 +105,8 @@ const MANAGE_COMMANDS: &[(&str, usize)] = &[
     ("jobs", 2),
     ("cancel-job", 3),
     ("import-available", 2),
+    ("manage-art", 3),
+    ("delete-artwork", 2),
     ("planned", 3),
 ];
 
@@ -352,10 +360,16 @@ fn art_of(_msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>)
     Err("no-fds-off-linux".to_owned())
 }
 
-/// `OpenRomArt(id)`: `reply <status> <fds> <sha1s>`, the SHA-1 of each fd's bytes read from its
-/// start, or `error <why>`; with `keep`, the fds go into `kept` as `art:<id>`.
-async fn open_art(conn: &Connection, id: &str, keep: Option<&mut Kept>) -> String {
-    door_call(conn, ROMS, "OpenRomArt", &(id,), |msg| {
+/// `OpenRomArt(id)`, or the manager door's `OpenArt(id)` (`interface`, `member`): `reply <status>
+/// <fds> <sha1s>`, the SHA-1 of each fd's bytes read from its start, or `error <why>`; with
+/// `keep`, the fds go into `kept` as `art:<id>`.
+async fn open_art(
+    conn: &Connection,
+    (interface, member): (&str, &str),
+    id: &str,
+    keep: Option<&mut Kept>,
+) -> String {
+    door_call(conn, interface, member, &(id,), |msg| {
         let (status, mut files) = art_of(msg)?;
         let sha1s = sha1s_from_start(&mut files)?;
         if let Some(kept) = keep {
@@ -463,7 +477,7 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
             })
             .await
         }
-        ["art", _, id] => open_art(conn, id, None).await,
+        ["art", _, id] => open_art(conn, ROM_ART, id, None).await,
         _ => "error unknown-command".to_owned(),
     }
 }
@@ -638,6 +652,10 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
             })
             .await
         }
+        ["manage-art", _, id] => open_art(conn, (ROMS_MANAGE, "OpenArt"), id, None).await,
+        ["delete-artwork", _] => {
+            door_call(conn, ROMS_MANAGE, "DeleteArtwork", &(), body::<String>).await
+        }
         ["planned", _, member] => {
             let id = "0".repeat(32);
             let ids = vec![id.clone()];
@@ -649,7 +667,6 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
                 "RemoveLocation" => {
                     door_call(conn, ROMS_MANAGE, "RemoveLocation", &(id.as_str(),), status).await
                 }
-                "OpenArt" => door_call(conn, ROMS_MANAGE, "OpenArt", &(id.as_str(),), status).await,
                 _ => "error unknown-member".to_owned(),
             }
         }
@@ -721,7 +738,7 @@ pub fn serve() -> ExitCode {
                 let n = n.parse::<usize>().ok();
                 let reply = match n.and_then(|n| conns.get(n)).and_then(Option::as_ref) {
                     Some(c) if *command == "art-keep" => {
-                        futures_lite::future::block_on(open_art(c, id, Some(&mut kept)))
+                        futures_lite::future::block_on(open_art(c, ROM_ART, id, Some(&mut kept)))
                     }
                     Some(c) => {
                         let keep = (*command == "open-rom-keep").then_some(&mut kept);

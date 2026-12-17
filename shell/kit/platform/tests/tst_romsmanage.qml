@@ -77,7 +77,7 @@ TestCase {
         return [
             ["listEntries", {}, 0, 10], ["listSystems"], ["candidates", alpha, ""], ["fixMatch", dump, { title: "Mine" }],
             ["deleteEntries", [alpha]], ["startImport", {}], ["play", alpha], ["listLocations"], ["getSettings"],
-            ["setSetting", "artwork", false], ["listJobs"], ["cancelJob", "job"], ["importAvailable"]
+            ["setSetting", "artwork", false], ["listJobs"], ["cancelJob", "job"], ["importAvailable"], ["deleteArtwork"]
         ]
     }
 
@@ -169,17 +169,45 @@ TestCase {
         compare(RomsManage.mockOpenRequest(), "", "no request opened")
     }
 
-    // A standard profile may read, import and cancel its own jobs; FixMatch, Delete and SetSetting are an
-    // admin's.
+    // A standard profile may read, import and cancel its own jobs; FixMatch, Delete, SetSetting and
+    // DeleteArtwork are an admin's.
     function test_a_non_admin_is_refused_an_admins_members() {
         verify(RomsManage.mockRole("standard"))
         compare(ask("fixMatch", dump, { title: "Mine" })[1], "not-allowed")
         compare(ask("deleteEntries", [alpha])[1], "not-allowed")
         compare(ask("setSetting", "artwork", false)[1], "not-allowed")
+        compare(ask("deleteArtwork")[1], "not-allowed")
         compare(ask("fixMatch", dump, {})[1], "not-allowed", "the role comes before the arguments")
         compare(ask("listSystems")[1], "ok")
         compare(ask("startImport", {})[1], "ok")
         verify(!RomsManage.mockRole("owner"), "no such role")
+    }
+
+    // RUY-1834: DeleteArtwork (an admin's) empties every entry's `art`, an entry that needs a system's too, and
+    // names the entries that had art in entriesChanged's `changed`; the entries stay. A standard profile's call
+    // changes nothing.
+    function test_delete_artwork_clears_every_token_and_names_the_entries() {
+        RomsManage.mockPut([{ id: alpha, art: "c0ver1" }, { id: mystery, art: "c0ver5" }])
+        registerConnection()
+        verify(RomsManage.mockRole("standard"))
+        compare(ask("deleteArtwork")[1], "not-allowed")
+        compare(ask("listEntries", { ids: [alpha] }, 0, 1)[2][0].art, "c0ver1", "a refused call removed nothing")
+        verify(RomsManage.mockRole("admin"))
+        entriesSpy.clear()
+        const r = ask("deleteArtwork")
+        compare(r[1], "ok")
+        compare(r.length, 2, "DeleteArtwork answers its status only")
+        tryCompare(entriesSpy, "count", 1)
+        compare(entriesSpy.signalArguments[0][0], [])
+        compare(entriesSpy.signalArguments[0][1], [])
+        compare(entriesSpy.signalArguments[0][2].slice().sort(), [alpha, mystery].sort())
+        const after = ask("listEntries", {}, 0, 100)[2]
+        compare(after.length, 5, "the entries stay")
+        for (const e of after)
+            compare(e.art, "", e.id)
+        compare(ask("deleteArtwork")[1], "ok", "again: nothing had art")
+        // A signal is queued before its call's reply, so it would have arrived by now.
+        compare(entriesSpy.count, 1, "nothing announced when nothing had art")
     }
 
     function test_a_caller_that_is_not_admitted_is_refused() {

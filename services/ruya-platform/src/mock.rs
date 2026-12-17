@@ -694,9 +694,12 @@ struct MockEntry {
     members: Vec<(String, u64, String)>,
     /// The candidate FixMatch matched it to (its own primary SHA-1): `None` until then.
     matched: Option<String>,
-    /// Its box art: (token, bytes), its file `art/<id>-<token>.webp` in the mock's folder;
-    /// `None`: the record's `art` is "" (RUY-1798).
-    art: Option<(String, Vec<u8>)>,
+    /// Its box art's token, its file `art/<id>-<token>.webp` in the mock's folder; `None`: the
+    /// record's `art` is "" (RUY-1798).
+    art: Option<String>,
+    /// The bytes each of its covers has: the scenario's art, else [`PLACEHOLDER_COVER`] (so a
+    /// `DeliverCover` after `DeleteArtwork` brings the scenario's picture back, RUY-1834).
+    cover: Vec<u8>,
     /// How many covers it was given, so each gets a token of its own.
     covers: u32,
 }
@@ -813,9 +816,7 @@ impl MockEntry {
             // Its cover's token, "" without one (RUY-1798).
             (
                 "art",
-                Some(Value::from(
-                    self.art.as_ref().map_or("", |(token, _)| token.as_str()),
-                )),
+                Some(Value::from(self.art.as_deref().unwrap_or_default())),
             ),
         ];
         entries
@@ -848,15 +849,15 @@ const ART_FOLDER: &str = "art";
 /// The bytes `DeliverCover` gives an entry the scenario gave no art: not an image.
 pub const PLACEHOLDER_COVER: &[u8] = b"ruya-platform-mock placeholder cover (not an image)";
 
-/// `entry` gets a new cover of `bytes` under a token of its own (as GameData1's cover fetch: a
+/// `entry` gets a new cover of its bytes under a token of its own (as GameData1's cover fetch: a
 /// new file, a new token, the old file removed), written 0444 into the mock's art folder in `dir`.
-fn give_cover(dir: &Path, entry: &mut MockEntry, bytes: Vec<u8>) -> io::Result<()> {
+fn give_cover(dir: &Path, entry: &mut MockEntry) -> io::Result<()> {
     use sha1::{Digest, Sha1};
     entry.covers += 1;
     let mut seed = Sha1::new();
     seed.update(entry.id.as_bytes());
     seed.update(entry.covers.to_le_bytes());
-    seed.update(&bytes);
+    seed.update(&entry.cover);
     let digest = seed.finalize();
     let mut random = [0u8; ruya_ids::ART_TOKEN_BYTES];
     random.copy_from_slice(&digest[..ruya_ids::ART_TOKEN_BYTES]);
@@ -866,17 +867,25 @@ fn give_cover(dir: &Path, entry: &mut MockEntry, bytes: Vec<u8>) -> io::Result<(
     let name = ruya_ids::art_file_name(&entry.id, &token)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no art file name"))?;
     let path = folder.join(name);
-    std::fs::write(&path, &bytes).map_err(|err| at(&path, err))?;
+    std::fs::write(&path, &entry.cover).map_err(|err| at(&path, err))?;
     read_only(&path)?;
+    take_cover(dir, entry)?;
+    entry.art = Some(token);
+    Ok(())
+}
+
+/// `entry`'s cover file goes and its `art` is "" (a new cover's old file, `DeleteArtwork`); an
+/// entry without one is left as it is.
+fn take_cover(dir: &Path, entry: &mut MockEntry) -> io::Result<()> {
     if let Some(old) = entry
         .art
         .as_ref()
-        .and_then(|(old, _)| ruya_ids::art_file_name(&entry.id, old))
+        .and_then(|old| ruya_ids::art_file_name(&entry.id, old))
     {
-        let old = folder.join(old);
+        let old = dir.join(ART_FOLDER).join(old);
         std::fs::remove_file(&old).map_err(|err| at(&old, err))?;
     }
-    entry.art = Some((token, bytes));
+    entry.art = None;
     Ok(())
 }
 
@@ -924,11 +933,12 @@ impl MockGameData {
                 members,
                 matched: None,
                 art: None,
+                cover: PLACEHOLDER_COVER.to_vec(),
                 covers: 0,
             };
             if let Some(art) = &e.art {
-                let bytes = scenario_bytes(&art.file, &art.text, base)?;
-                give_cover(dir, &mut entry, bytes)?;
+                entry.cover = scenario_bytes(&art.file, &art.text, base)?;
+                give_cover(dir, &mut entry)?;
             }
             served.push(entry);
         }
@@ -991,11 +1001,7 @@ impl MockGameData {
         let Some(entry) = entries.iter_mut().find(|e| e.id == id) else {
             return Ok(false);
         };
-        let bytes = entry
-            .art
-            .as_ref()
-            .map_or_else(|| PLACEHOLDER_COVER.to_vec(), |(_, bytes)| bytes.clone());
-        give_cover(&self.dir, entry, bytes)?;
+        give_cover(&self.dir, entry)?;
         drop(entries);
         eprintln!("ruya-platform-mock: entry {id} has a new cover");
         self.tell(Announced::EntriesChanged {
@@ -1300,6 +1306,41 @@ impl GameDataManage for MockGameData {
             ("free", Value::from(MOCK_FREE)),
         ])])
     }
+
+    /// As GameData1's DeleteArtwork: every cover file goes and every token with it, entries that
+    /// need a system included; the entries that had one are announced (EntriesChanged `changed`),
+    /// also when a file could not be removed (`failed`: what was removed stays removed).
+    async fn delete_artwork(&self) -> Result<(), GameDataStatus> {
+        let mut entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        let mut changed = Vec::new();
+        let mut failed = false;
+        for entry in entries.iter_mut().filter(|e| e.art.is_some()) {
+            match take_cover(&self.dir, entry) {
+                Ok(()) => changed.push(entry.id.clone()),
+                Err(err) => {
+                    eprintln!("ruya-platform-mock: a cover of {} stayed: {err}", entry.id);
+                    failed = true;
+                }
+            }
+        }
+        drop(entries);
+        eprintln!(
+            "ruya-platform-mock: the art of {} entries deleted",
+            changed.len()
+        );
+        if !changed.is_empty() {
+            self.tell(Announced::EntriesChanged {
+                added: Vec::new(),
+                removed: Vec::new(),
+                changed,
+            });
+        }
+        if failed {
+            Err(GameDataStatus::Failed)
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// The mode the mock gives a member's file: 0444, readable and never writable (GameData1 hands out
@@ -1389,7 +1430,7 @@ impl GameData for MockGameData {
                 .iter()
                 .find(|e| e.id == id)
                 .ok_or(GameDataStatus::NotFound)?;
-            let (token, _) = entry.art.as_ref().ok_or(GameDataStatus::NoArt)?;
+            let token = entry.art.as_ref().ok_or(GameDataStatus::NoArt)?;
             ruya_ids::art_file_name(id, token).ok_or(GameDataStatus::Failed)?
         };
         let path = self.dir.join(ART_FOLDER).join(&name);
@@ -2623,11 +2664,7 @@ mod tests {
     fn the_mock_serves_covers_and_entries_that_need_a_system() {
         use futures_lite::future::block_on;
         let dir = tempfile::tempdir().expect("temp dir");
-        std::fs::write(dir.path().join("solo.bin"), b"solo bytes").expect("written");
-        std::fs::write(dir.path().join("adrift.webp"), b"adrift cover").expect("written");
-        let scenario = Scenario::parse(&with_art().to_string()).expect("valid");
-        let gd = MockGameData::new(&dir.path().join("roms"), &scenario.entries, dir.path())
-            .expect("served");
+        let gd = with_art_served(dir.path());
         let listed = || -> Vec<Dict> {
             block_on(gd.list_entries(&Filter::default(), 0, 10))
                 .expect("listed")
@@ -2635,13 +2672,7 @@ mod tests {
                 .map(|e| e.record)
                 .collect()
         };
-        let managed = || -> Vec<Dict> {
-            block_on(gd.manage_list(&ManageFilter::default(), 0, 10))
-                .expect("listed")
-                .into_iter()
-                .map(|r| r.into_iter().collect())
-                .collect()
-        };
+        let managed = || managed_records(&gd);
         let entries = listed();
         assert_eq!(
             entries.len(),
@@ -2704,15 +2735,7 @@ mod tests {
 
         #[cfg(target_os = "linux")]
         {
-            use std::io::Read;
-            let read = |id: &str| -> Result<Vec<u8>, GameDataStatus> {
-                let fd = block_on(gd.open_art(id))?;
-                let mut bytes = Vec::new();
-                std::fs::File::from(std::os::fd::OwnedFd::from(fd))
-                    .read_to_end(&mut bytes)
-                    .expect("reads");
-                Ok(bytes)
-            };
+            let read = |id: &str| art_bytes(&gd, id);
             assert_eq!(read(CART), Ok(b"cart cover".to_vec()));
             assert_eq!(
                 read(ADRIFT),
@@ -2737,6 +2760,76 @@ mod tests {
         let mut v = with_art();
         v["entries"][0]["system"] = serde_json::json!("nosuch");
         assert!(Scenario::parse(&v.to_string()).is_err());
+    }
+
+    /// RUY-1834: DeleteArtwork, as GameData1's: every cover file goes and every token is "" in
+    /// both records, the entry that needs a system included; the entries that had one are
+    /// announced in EntriesChanged `changed` (none when none had art); the entries stay. A
+    /// DeliverCover after it brings the scenario's picture back under a new token.
+    #[test]
+    fn delete_artwork_clears_every_cover_and_announces_the_entries() {
+        use futures_lite::future::block_on;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let gd = with_art_served(dir.path());
+        let managed = || managed_records(&gd);
+        let old_cart = token_of(&managed(), CART).expect("served");
+        let art_folder = dir.path().join("roms").join("art");
+        let files = || std::fs::read_dir(&art_folder).expect("the folder").count();
+        assert_eq!(files(), 2);
+        let _ = told(&gd);
+
+        assert_eq!(block_on(gd.delete_artwork()), Ok(()));
+        assert_eq!(files(), 0, "every cover file went");
+        let after = managed();
+        assert_eq!(after.len(), 4, "the entries stay");
+        for id in [CART, ADRIFT, SET, ONE] {
+            assert_eq!(token_of(&after, id).as_deref(), Some(""), "{id}");
+        }
+        assert_eq!(told(&gd), [format!("entries [] [] [{CART:?}, {ADRIFT:?}]")]);
+        assert_eq!(block_on(gd.delete_artwork()), Ok(()));
+        assert!(told(&gd).is_empty(), "nothing had art: nothing announced");
+
+        assert_eq!(gd.deliver_cover(CART).ok(), Some(true));
+        let cart = token_of(&managed(), CART).expect("served");
+        assert!(ruya_ids::valid_art_token(&cart) && cart != old_cart);
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(
+                art_bytes(&gd, CART),
+                Ok(b"cart cover".to_vec()),
+                "the scenario's picture, not the placeholder"
+            );
+            assert_eq!(art_bytes(&gd, ADRIFT), Err(GameDataStatus::NoArt));
+        }
+    }
+
+    /// The mock over [`with_art`]'s scenario, its files in `dir`.
+    fn with_art_served(dir: &std::path::Path) -> MockGameData {
+        std::fs::write(dir.join("solo.bin"), b"solo bytes").expect("written");
+        std::fs::write(dir.join("adrift.webp"), b"adrift cover").expect("written");
+        let scenario = Scenario::parse(&with_art().to_string()).expect("valid");
+        MockGameData::new(&dir.join("roms"), &scenario.entries, dir).expect("served")
+    }
+
+    /// The mock's ManageList, its first 10 records.
+    fn managed_records(gd: &MockGameData) -> Vec<Dict> {
+        futures_lite::future::block_on(gd.manage_list(&ManageFilter::default(), 0, 10))
+            .expect("listed")
+            .into_iter()
+            .map(|r| r.into_iter().collect())
+            .collect()
+    }
+
+    /// The bytes of `id`'s cover through the mock's OpenArt.
+    #[cfg(target_os = "linux")]
+    fn art_bytes(gd: &MockGameData, id: &str) -> Result<Vec<u8>, GameDataStatus> {
+        use std::io::Read;
+        let fd = futures_lite::future::block_on(gd.open_art(id))?;
+        let mut bytes = Vec::new();
+        std::fs::File::from(std::os::fd::OwnedFd::from(fd))
+            .read_to_end(&mut bytes)
+            .expect("reads");
+        Ok(bytes)
     }
 
     /// `DeliverCover`'s answers: an id that is no entry id is "invalid-argument", one the

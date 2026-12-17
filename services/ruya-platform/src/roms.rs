@@ -468,7 +468,8 @@ struct FlightState {
 }
 
 /// The door's fds in flight and its `OpenRom`s: [`MAX_FDS_IN_FLIGHT`] fds in all, counted by one
-/// [`FdLease`] per call whatever it opens (an `OpenRom`'s set, an `OpenRomArt`'s cover), and one
+/// [`FdLease`] per call whatever it opens (an `OpenRom`'s set, an `OpenRomArt`'s or a manager's
+/// `OpenArt`'s cover, [`fd_lease`]), and one
 /// `OpenRom` per instance (its [`Seat`]). Its own small lock, so a lease or a seat is released on
 /// drop without the core's; the core's lock may be held while this one is taken, never the other
 /// way round.
@@ -623,6 +624,22 @@ impl<F, H> Held<F, H> {
     pub fn fd(&self) -> &F {
         &self.fd
     }
+}
+
+impl<F> Held<F, FdLease> {
+    /// One box art fd with its call's lease (`Roms.OpenRomArt`, `RomsManage.OpenArt`).
+    pub(crate) fn leased(fd: F, lease: FdLease) -> Self {
+        Held {
+            fd,
+            _hold: Arc::new(lease),
+        }
+    }
+}
+
+/// A lease of the door's one fd budget (the Roms handler's [`Flights`]), counting nothing yet:
+/// every fd either ROM door hands out is drawn from it (the manager door's OpenArt too, RUY-1834).
+pub(crate) fn fd_lease(door: &mut Platform) -> Result<FdLease, Status> {
+    Ok(handler(door)?.flights.lease())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1793,10 +1810,7 @@ pub async fn open_rom_art<G: GameData>(
     if !with(core, |door| basis.holds(door, &who, rom)).ok_or(Status::Failed)?? {
         return Err(Status::NotAllowed);
     }
-    Ok(Held {
-        fd,
-        _hold: Arc::new(lease),
-    })
+    Ok(Held::leased(fd, lease))
 }
 
 /// The caller, the basis of its grant (as [`open_begin`]) and its call's lease, which counts
@@ -1812,7 +1826,7 @@ fn art_begin(
         return Err(Status::InvalidArgument);
     }
     let basis = basis_of(door, &who, rom)?;
-    let lease = handler(door)?.flights.lease();
+    let lease = fd_lease(door)?;
     Ok((who, basis, lease))
 }
 
