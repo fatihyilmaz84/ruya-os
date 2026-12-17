@@ -1,0 +1,81 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-17T20:30:00Z"
+ },
+ "title": "RuyaOS ROM Manager Art",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "ROM Manager art · every slot"
+  },
+  "Rm-art-icon.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1500,
+   "h": 900,
+   "title": "Icon · 64, 128, 256 px on dark glass"
+  },
+  "Rm-art-hero.dc.html": {
+   "x": 3580,
+   "y": 0,
+   "w": 1920,
+   "h": 1360,
+   "title": "Hero · text-safe areas"
+  },
+  "Rm-art-shots.dc.html": {
+   "x": 0,
+   "y": 1200,
+   "w": 1920,
+   "h": 820,
+   "title": "Screenshots · real shots with EN and TR captions"
+  },
+  "Rm-art-usage.dc.html": {
+   "x": 2000,
+   "y": 1480,
+   "w": 1920,
+   "h": 1360,
+   "title": "Where it shows · Apps, Home, Library, launch splash"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Rm-art-icon.dc.html",
+  "Rm-art-hero.dc.html",
+  "Rm-art-shots.dc.html",
+  "Rm-art-usage.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": -300,
+   "text": "ROM Manager artwork (RUY-1857)",
+   "kind": "title1",
+   "maxW": 5500
+  },
+  "stk": {
+   "x": 0,
+   "y": -160,
+   "text": "Art for the first-party app org.ruyaos.RomManager, drawn to the .play package art slots on the RuyaOS Dreamglass design system: Games indigo, text, night and glass only. No new token, typeface or icon set. The pictures are made by make-art.py (docs/design/rom-manager-art/), so the files in git and this canvas are the same bytes.",
+   "w": 1100,
+   "fill": "blue"
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-17T20:30:00Z"
+  }
+ ]
+}

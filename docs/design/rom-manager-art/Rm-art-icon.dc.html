@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Icon at 64, 128 and 256 px</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.cap{font-size:var(--typeCaption);line-height:1.25;color:var(--textDim);margin:0}
+.cap b{color:var(--text);font-weight:600}
+</style>
+</helmet>
+<div style="width:1500px;height:900px;box-sizing:border-box;padding:48px 60px;background:var(--background);color:var(--text);font-family:var(--font-sans);display:flex;flex-direction:column;gap:28px">
+<h1 style="margin:0;font-size:var(--typeTitle);font-weight:600;line-height:1.1">Icon on the dark glass backdrop</h1>
+<img src="/_blob/6527a917b5fa0a914935d2d8336499ab" alt="The icon at 64, 128 and 256 pixels on the Dreamglass backdrop" style="width:1380px;height:515px;display:block;border-radius:var(--radiusM)">
+<div style="display:flex;gap:48px">
+<p class="cap" style="flex:1"><b>Reads at 64 px:</b> one bright tile on three glass ones is the whole picture; the arrow is about 7 px wide there and still a mark.</p>
+<p class="cap" style="flex:1"><b>Safe area:</b> the subject sits inside the centre 80 % (102 to 922 of 1024); the ground runs to the edges so the shell can round the corners.</p>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1500,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

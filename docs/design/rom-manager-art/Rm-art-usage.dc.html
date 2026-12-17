@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Where the art shows</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.cap{font-size:var(--typeCaption);line-height:1.25;color:var(--textDim);margin:0}
+.cap b{color:var(--text);font-weight:600}
+</style>
+</helmet>
+<div style="width:1920px;height:1360px;box-sizing:border-box;padding:54px 96px;background:var(--background);color:var(--text);font-family:var(--font-sans);display:flex;flex-direction:column;gap:28px">
+<h1 style="margin:0;font-size:var(--typeTitle);font-weight:600;line-height:1.1">Icon, cover and hero in the shell</h1>
+<img src="/_blob/6369ba422336b509c054fedae566bb0d" alt="The ROM Manager icon in Apps, its card on Home, its cover in the Library grid and its hero with the logo as the launch splash" style="width:1728px;height:1116px;display:block;border-radius:var(--radiusM)">
+<p class="cap" style="max-width:1500px"><b>A placement preview</b> drawn from the finished files (usage-contact-sheet.png): the icon in Apps, the hero on the Home card and on the launch splash with its scrim and the logo, the cover in the Library grid. The other tiles are blank stand-ins; the real shell shots are the builder follow-on's.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1360}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
