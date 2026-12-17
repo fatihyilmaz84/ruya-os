@@ -214,9 +214,9 @@ Item {
 
         // The ROM's launch splash as Shell.launchApp() sets it up. Not through Library.launch(): the mock has no emulator for
         // this ROM, so the launch would end at once (the splash is the one thing under test).
-        function showSplash() {
+        function showSplash(title) {
             const item = Library.item(tc.romId)
-            tc.shell.launchState = { appId: "", item: tc.romId, title: item.title, picture: ArtRoles.wide(item.art), profile: "p2",
+            tc.shell.launchState = { appId: "", item: tc.romId, title: title ?? item.title, picture: ArtRoles.wide(item.art), profile: "p2",
                                      ok: false, instance: "", slow: false, restore: null, started: false }
         }
 
@@ -294,6 +294,34 @@ Item {
             fuzzyCompare(at.x + f.width * art.scale / 2, splash.width / 2, 1, "centred")
             verify(at.y >= splash.height * Theme.safeArea - 0.5 && at.y + f.height * art.scale <= splash.height * (1 - Theme.safeArea) + 0.5,
                    "inside the safe area, zoomed: " + at.y + " .. " + (at.y + f.height * art.scale))
+        }
+
+        function test_the_launch_splash_cover_ends_above_the_title_block_and_stays_put() {
+            compare(Screen.devicePixelRatio, 1, "the geometry is the console's")
+            host.width = 1920
+            host.height = 1080
+            start()
+            showSplash("A very long title that runs over two lines of the launch splash, as some game names do")
+            const splash = find("launchSplash")
+            tryVerify(() => splash.shown, 3000)
+            const art = findChild(splash, "launchArt")
+            tryVerify(() => art.fitted, 3000)
+            const f = fitImageOf(art)
+            tryVerify(() => f.visible, 3000)
+            tryCompare(art, "scale", splash.shownZoom, 3000, "the zoom has run")
+            const title = findChild(splash, "launchTitle")
+            verify(title.lineCount === 2, "the title takes two lines: " + title.lineCount)
+            const bottom = () => f.mapToItem(splash, 0, f.height * art.scale).y
+            const top = title.mapToItem(splash, 0, 0).y
+            verify(bottom() <= top - Theme.spaceL * splash.u + 0.5, "the cover ends above the title: " + bottom() + " <= " + top)
+            const was = f.mapToItem(splash, 0, 0).y
+            // The text block grows (Close joins it): the cover does not move, and the block still does not reach it.
+            tc.shell.launchState = Object.assign({}, tc.shell.launchState, { slow: true, started: true })
+            tryVerify(() => findChild(splash, "launchClose").visible, 3000)
+            tryVerify(() => title.mapToItem(splash, 0, 0).y < top, 3000, "the block grows upwards")
+            const grown = title.mapToItem(splash, 0, 0).y
+            verify(bottom() <= grown - Theme.spaceL * splash.u + 0.5, "the cover still ends above it: " + bottom() + " <= " + grown)
+            compare(f.mapToItem(splash, 0, 0).y, was, "the cover has not moved")
         }
 
         function test_the_launch_splash_does_not_blur_a_fitted_cover() {
