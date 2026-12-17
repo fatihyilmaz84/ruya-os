@@ -6316,7 +6316,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+3"/>
         <source>Show over games</source>
-        <translation>Oyunların üzerinde göster</translation>
+        <translation>Oyunlarda göster</translation>
     </message>
     <message>
         <location line="+3"/>
