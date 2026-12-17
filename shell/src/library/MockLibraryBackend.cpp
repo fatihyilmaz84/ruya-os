@@ -107,6 +107,13 @@ QList<MockLibraryBackend *> &liveBackends()
     static QList<MockLibraryBackend *> list;
     return list;
 }
+
+// SetPlayWith's system key, "system:<id>", which PlayWith and PlayWithCandidates also take as their item (ADR-048 A17.2).
+const QRegularExpression &systemKeyPattern()
+{
+    static const QRegularExpression pattern(QRegularExpression::anchoredPattern(QStringLiteral("system:([a-z0-9_]{1,32})")));
+    return pattern;
+}
 } // namespace
 
 MockLibraryBackend::~MockLibraryBackend()
@@ -655,6 +662,9 @@ QList<LibraryCandidate> MockLibraryBackend::candidatesFor(const QString &system)
 
 bool MockLibraryBackend::knownSystem(const QString &system) const
 {
+    // "all" and "manage" are no systems (ruya_ids::valid_system_id).
+    if (system == QLatin1String("all") || system == QLatin1String("manage"))
+        return false;
     for (const LibraryItem &i : m_items) {
         if (i.source == QLatin1String("rom") && i.romSystem == system)
             return true;
@@ -697,9 +707,22 @@ QString MockLibraryBackend::playWithStatus(const QString &profile, const QString
     static const QRegularExpression romId(QRegularExpression::anchoredPattern(QStringLiteral("rom:[0-9a-f]{32}")));
     if (m_failing.contains(QLatin1String("playwith")))
         return QStringLiteral("failed");
-    if (!validProfileId(profile) || !romId.match(item).hasMatch())
+    if (!validProfileId(profile))
+        return QStringLiteral("invalid");
+    // "system:<id>" asks about the system's default; one systems.toml (here: the mock's emulators and ROMs) does not
+    // name is "invalid".
+    const QRegularExpressionMatch bySystem = systemKeyPattern().match(item);
+    if (bySystem.hasMatch())
+        return knownSystem(bySystem.captured(1)) ? QStringLiteral("ok") : QStringLiteral("invalid");
+    if (!romId.match(item).hasMatch())
         return QStringLiteral("invalid");
     return romSystemOf(item).isEmpty() ? QStringLiteral("unknown") : QStringLiteral("ok");
+}
+
+QString MockLibraryBackend::playWithSystemOf(const QString &item) const
+{
+    const QRegularExpressionMatch bySystem = systemKeyPattern().match(item);
+    return bySystem.hasMatch() ? bySystem.captured(1) : romSystemOf(item);
 }
 
 PlayWithAnswer MockLibraryBackend::playWithAnswer(const QString &profile, const QString &item) const
@@ -707,8 +730,9 @@ PlayWithAnswer MockLibraryBackend::playWithAnswer(const QString &profile, const 
     PlayWithAnswer answer;
     answer.status = playWithStatus(profile, item);
     if (answer.status == QLatin1String("ok")) {
-        const QString system = romSystemOf(item);
-        const QPair<QString, QString> found = resolvePlayWith(profile, item, system, candidatesFor(system), false);
+        const QString system = playWithSystemOf(item);
+        const QPair<QString, QString> found =
+            resolvePlayWith(profile, item, system, candidatesFor(system), systemKeyPattern().match(item).hasMatch());
         answer.app = found.first;
         answer.origin = found.second;
         if (answer.app.isEmpty())
@@ -742,13 +766,18 @@ void MockLibraryBackend::playWithCandidates(const QString &profile, const QStrin
     const QString status = playWithStatus(profile, item);
     QList<LibraryCandidate> candidates;
     if (status == QLatin1String("ok")) {
-        const QString system = romSystemOf(item);
+        const QString system = playWithSystemOf(item);
         candidates = candidatesFor(system);
-        const QString chosen = resolvePlayWith(profile, item, system, candidates, false).first;
-        const QString byDefault = resolvePlayWith(profile, item, system, candidates, true).first;
+        // For a system key the one `chosen` is the default (Library1 Candidate record).
+        const bool ofSystem = systemKeyPattern().match(item).hasMatch();
+        const QString chosen = resolvePlayWith(profile, item, system, candidates, ofSystem).first;
+        const QPair<QString, QString> byDefault = resolvePlayWith(profile, item, system, candidates, true);
         for (LibraryCandidate &c : candidates) {
             c.chosen = c.app == chosen;
-            c.isDefault = c.app == byDefault;
+            c.isDefault = !byDefault.first.isEmpty() && c.app == byDefault.first;
+            // Only the default's record says where it comes from.
+            if (c.isDefault)
+                c.origin = byDefault.second;
         }
     }
     QTimer::singleShot(0, this, [this, profile, item, status, candidates] {
@@ -759,9 +788,8 @@ void MockLibraryBackend::playWithCandidates(const QString &profile, const QStrin
 void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles)
 {
     // Library1's checks in its order: the profile, the key's grammar, its system (or its game), the app, the guest rule.
-    static const QRegularExpression systemKey(QRegularExpression::anchoredPattern(QStringLiteral("system:([a-z0-9_]{1,32})")));
     static const QRegularExpression itemKey(QRegularExpression::anchoredPattern(QStringLiteral("item:(rom:[0-9a-f]{32})")));
-    const QRegularExpressionMatch bySystem = systemKey.match(key);
+    const QRegularExpressionMatch bySystem = systemKeyPattern().match(key);
     const QRegularExpressionMatch byItem = itemKey.match(key);
     QString status = QStringLiteral("ok");
     QString system;
@@ -769,7 +797,7 @@ void MockLibraryBackend::setPlayWith(const QString &profile, const QString &key,
         status = QStringLiteral("invalid");
     } else if (bySystem.hasMatch()) {
         system = bySystem.captured(1);
-        if (system == QLatin1String("all") || system == QLatin1String("manage") || !knownSystem(system))
+        if (!knownSystem(system))
             status = QStringLiteral("invalid");
     } else if (!app.isEmpty()) {
         system = romSystemOf(byItem.captured(1));

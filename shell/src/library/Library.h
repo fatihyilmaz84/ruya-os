@@ -86,8 +86,10 @@ public:
     // RUY-1413, Play with (Library1, ADR-048 A13), the signed-in profile's (`profile` as for the runner calls).
     // playWith asks which app Play of ROM item `item` ("rom:<entry-id>") uses (playWithAnswered: app and origin
     // "item_all" | "item" | "system_all" | "system" | "only", both "" unless status is "ok"; "no_app" when none).
-    // playWithCandidates lists the apps that can play it (playWithCandidatesListed: [{ app, name, kind, chosen,
-    // isDefault }]). setPlayWith stores app under key ("system:<id>" or "item:rom:<entry-id>"; app "" clears it) in
+    // `item` may also be "system:<id>": the system's default, from the system layers only (A17.2; "invalid" for a
+    // system the library does not know). playWithCandidates lists the apps that can play it
+    // (playWithCandidatesListed: [{ app, name, kind, chosen, isDefault, origin }], origin only on the default's
+    // record). setPlayWith stores app under key ("system:<id>" or "item:rom:<entry-id>"; app "" clears it) in
     // the profile's choices, or for every profile with allProfiles (a temporary guest gets "not_allowed").
     Q_INVOKABLE void playWith(const QString &item);
     Q_INVOKABLE void playWithCandidates(const QString &item);

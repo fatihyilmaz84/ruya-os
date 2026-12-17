@@ -67,13 +67,34 @@ fn scan(sources: &Sources) -> Vec<Item> {
     )
 }
 
-/// One candidate of PlayWithCandidates: the app, whether Play uses it now (`chosen`) and whether it
-/// is the system's default (`default`, what Play uses for a game with no choice of its own).
+/// One candidate of PlayWithCandidates: the app, whether Play uses it now (`chosen`) and, when it is
+/// the system's default (what Play uses for a game with no choice of its own), where that comes
+/// from (`default`: the Candidate record's `default` true and its `origin`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CandidateChoice {
     pub candidate: Candidate,
     pub chosen: bool,
-    pub default: bool,
+    pub default: Option<Origin>,
+}
+
+/// What a Play with read (PlayWith, PlayWithCandidates) asks about: one ROM game, or a system's
+/// default (`system:<id>`, ADR-048 A17.2). `candidates` are the apps that play its system.
+struct Subject {
+    /// The ROM item (`rom:<entry-id>`); `None` for a system.
+    item: Option<String>,
+    system: String,
+    candidates: Vec<Candidate>,
+}
+
+impl Subject {
+    /// The app Play uses for the subject and where it comes from: the game's own resolution, or
+    /// for a system only its default (the system layers).
+    fn resolve(&self, layers: &Layers) -> Option<(String, Origin)> {
+        match &self.item {
+            Some(item) => layers.resolve(item, &self.system, &self.candidates),
+            None => layers.default_app(&self.system, &self.candidates),
+        }
+    }
 }
 
 impl LibraryIface {
@@ -258,6 +279,14 @@ impl LibraryIface {
         })
     }
 
+    /// Whether `systems.toml` names `system`.
+    fn knows_system(&self, system: &str) -> bool {
+        self.sources
+            .systems
+            .as_ref()
+            .is_some_and(|s| s.contains(system))
+    }
+
     /// The system of ROM item `item` and its Play-with candidates, from the current view: `invalid`
     /// for an id that is not `rom:<entry-id>`, `unknown` for one the collection does not hold.
     fn rom_candidates(&self, item: &str) -> Result<(String, Vec<Candidate>), Status> {
@@ -274,6 +303,29 @@ impl LibraryIface {
         Ok((system, candidates))
     }
 
+    /// What a Play with read asks about (`item` of PlayWith and PlayWithCandidates): `system:<id>`
+    /// (the key grammar of SetPlayWith, read by `play_with::parse_key`; `invalid` for a system
+    /// `systems.toml` does not name) or else a ROM item (`rom_candidates`'s statuses).
+    fn subject(&self, item: &str) -> Result<Subject, Status> {
+        if let Some(Key::System(system)) = play_with::parse_key(item) {
+            if !self.knows_system(system) {
+                return Err(Status::Invalid);
+            }
+            let view = self.view.lock().map_err(|_| Status::Failed)?;
+            return Ok(Subject {
+                item: None,
+                system: system.to_owned(),
+                candidates: play_with::candidates(view.flatpak(), system),
+            });
+        }
+        let (system, candidates) = self.rom_candidates(item)?;
+        Ok(Subject {
+            item: Some(item.to_owned()),
+            system,
+            candidates,
+        })
+    }
+
     /// The all-profiles layer and `profile`'s (two small file reads).
     fn layers(&self, profile: &str) -> Result<(play_with::Layer, play_with::Layer), Status> {
         let mine = self.choices.state(profile)?.play_with;
@@ -287,19 +339,17 @@ impl LibraryIface {
         if !ruya_ids::valid_profile_id(profile) {
             return Err(Status::Invalid);
         }
-        let (system, candidates) = self.rom_candidates(item)?;
+        let subject = self.subject(item)?;
         let (all, mine) = self.layers(profile)?;
         let layers = Layers {
             all: &all,
             profile: &mine,
         };
-        layers
-            .resolve(item, &system, &candidates)
-            .ok_or(Status::NoApp)
+        subject.resolve(&layers).ok_or(Status::NoApp)
     }
 
-    /// `PlayWithCandidates`' rule: the apps that play ROM item `item`, the one Play uses for
-    /// `profile` and the system's default marked.
+    /// `PlayWithCandidates`' rule: the apps that play ROM item `item` (or system `system:<id>`), the
+    /// one Play uses for `profile` and the system's default marked with where it comes from.
     pub fn play_with_choices(
         &self,
         profile: &str,
@@ -308,21 +358,23 @@ impl LibraryIface {
         if !ruya_ids::valid_profile_id(profile) {
             return Err(Status::Invalid);
         }
-        let (system, candidates) = self.rom_candidates(item)?;
+        let subject = self.subject(item)?;
         let (all, mine) = self.layers(profile)?;
         let layers = Layers {
             all: &all,
             profile: &mine,
         };
-        let chosen = layers
-            .resolve(item, &system, &candidates)
-            .map(|(app, _)| app);
-        let default = layers.default_app(&system, &candidates).map(|(app, _)| app);
-        Ok(candidates
+        let chosen = subject.resolve(&layers).map(|(app, _)| app);
+        let default = layers.default_app(&subject.system, &subject.candidates);
+        Ok(subject
+            .candidates
             .into_iter()
             .map(|c| CandidateChoice {
                 chosen: chosen.as_deref() == Some(c.app.as_str()),
-                default: default.as_deref() == Some(c.app.as_str()),
+                default: default
+                    .as_ref()
+                    .filter(|(app, _)| *app == c.app)
+                    .map(|(_, origin)| *origin),
                 candidate: c,
             })
             .collect())
@@ -337,12 +389,7 @@ impl LibraryIface {
         }
         let system = match play_with::parse_key(key).ok_or(Status::Invalid)? {
             Key::System(system) => {
-                let known = self
-                    .sources
-                    .systems
-                    .as_ref()
-                    .is_some_and(|s| s.contains(system));
-                if !known {
+                if !self.knows_system(system) {
                     return Err(Status::Invalid);
                 }
                 system.to_owned()
@@ -662,13 +709,18 @@ pub fn resolution_record(r: &Resolution) -> Dict {
 
 /// The `a{sv}` record `PlayWithCandidates` serves for one candidate (public for the contract test).
 pub fn candidate_record(c: &CandidateChoice) -> Dict {
-    dict(vec![
+    let mut entries = vec![
         ("app", Value::from(c.candidate.app.clone())),
         ("name", Value::from(c.candidate.name.clone())),
         ("kind", Value::from(play_with::EMULATOR)),
         ("chosen", Value::from(c.chosen)),
-        ("default", Value::from(c.default)),
-    ])
+        ("default", Value::from(c.default.is_some())),
+    ];
+    // Only the default's record says where the default comes from (ADR-048 A17.2).
+    if let Some(origin) = c.default {
+        entries.push(("origin", Value::from(origin.as_str())));
+    }
+    dict(entries)
 }
 
 /// The `a{sv}` record `ListRunners` serves for one runner (public for the contract test).
