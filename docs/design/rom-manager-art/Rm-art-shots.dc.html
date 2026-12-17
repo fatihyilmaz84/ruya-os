@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Screenshots of the real app</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.cap{font-size:var(--typeCaption);line-height:1.25;color:var(--textDim);margin:0}
+.cap b{color:var(--text);font-weight:600}
+.shot{display:flex;flex-direction:column;gap:12px;width:560px}
+.shot img{width:560px;height:315px;display:block;border-radius:var(--radiusM);box-shadow:0 18px 40px rgba(0,0,0,0.5)}
+</style>
+</helmet>
+<div style="width:1920px;height:820px;box-sizing:border-box;padding:54px 96px;background:var(--background);color:var(--text);font-family:var(--font-sans);display:flex;flex-direction:column;gap:32px">
+<div style="display:flex;flex-direction:column;gap:8px">
+<h1 style="margin:0;font-size:var(--typeTitle);font-weight:600;line-height:1.1">Screenshots of the real app</h1>
+<p class="cap" style="max-width:1500px">Taken from the reviewed shots of the app (<b>dev.ps1 shots -App rom-manager</b>, 1080p, English), not drawn. Each has an English and a Turkish caption of at most 100 characters.</p>
+</div>
+<div style="display:flex;gap:48px;align-items:flex-start">
+<div class="shot">
+<img src="/_blob/e3a6f34b49555f020acd05142c9ba6ee" alt="The Systems tab of ROM Manager with no games yet">
+<p class="cap"><b>EN</b> Your library by system. Plug in a USB drive to add your game files.</p>
+<p class="cap"><b>TR</b> Kitaplığınız sisteme göre. Oyun dosyalarınızı eklemek için bir USB sürücü takın.</p>
+</div>
+<div class="shot">
+<img src="/_blob/889abbadd16d66d1a295af8344b5e901" alt="The Import tab of ROM Manager with a drive plugged in">
+<p class="cap"><b>EN</b> Import from USB. You choose what to copy.</p>
+<p class="cap"><b>TR</b> USB’den içe aktarın. Neyin kopyalanacağını siz seçersiniz.</p>
+</div>
+<div class="shot">
+<img src="/_blob/fcd34e1f6d7ce35892f67c3b18df35bc" alt="The Settings tab of ROM Manager">
+<p class="cap"><b>EN</b> Settings: artwork lookup by game name, and the space your library uses.</p>
+<p class="cap"><b>TR</b> Ayarlar: oyun adına göre görsel arama ve kitaplığınızın kapladığı yer.</p>
+</div>
+</div>
+<p class="cap" style="max-width:1500px"><b>Held back:</b> the Systems tab with games and the running import show console names, game titles and a drive label (mock data). They wait for a screenshot fixture with neutral names (follow-on ticket).</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":820}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

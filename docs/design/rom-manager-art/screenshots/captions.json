@@ -1,0 +1,20 @@
+[
+ {
+  "file": "01-systems.png",
+  "source": "rommanager-first-run-en-1080.png",
+  "en": "Your library by system. Plug in a USB drive to add your game files.",
+  "tr": "Kitaplığınız sisteme göre. Oyun dosyalarınızı eklemek için bir USB sürücü takın."
+ },
+ {
+  "file": "02-import.png",
+  "source": "rommanager-import-drive-en-1080.png",
+  "en": "Import from USB. You choose what to copy.",
+  "tr": "USB’den içe aktarın. Neyin kopyalanacağını siz seçersiniz."
+ },
+ {
+  "file": "03-settings.png",
+  "source": "rommanager-settings-on-en-1080.png",
+  "en": "Settings: artwork lookup by game name, and the space your library uses.",
+  "tr": "Ayarlar: oyun adına göre görsel arama ve kitaplığınızın kapladığı yer."
+ }
+]

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hero text-safe areas</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.cap{font-size:var(--typeCaption);line-height:1.25;color:var(--textDim);margin:0}
+.cap b{color:var(--text);font-weight:600}
+</style>
+</helmet>
+<div style="width:1920px;height:1360px;box-sizing:border-box;padding:54px 96px;background:var(--background);color:var(--text);font-family:var(--font-sans);display:flex;flex-direction:column;gap:28px">
+<h1 style="margin:0;font-size:var(--typeTitle);font-weight:600;line-height:1.1">Hero with the shell's text-safe areas</h1>
+<img src="/_blob/343d93cded168660d51ae3e3d86ebad3" alt="The hero at 1920 by 1080 with the left third, the bottom quarter and the keep zone marked" style="width:1728px;height:972px;display:block;border-radius:var(--radiusM)">
+<div style="display:flex;gap:48px">
+<p class="cap" style="flex:1"><b>Left third:</b> the title block and its dark scrim. Quiet: only the backdrop glow runs there.</p>
+<p class="cap" style="flex:1"><b>Bottom quarter:</b> the row of cards. Nothing but the backdrop below the second shelf.</p>
+<p class="cap" style="flex:1"><b>Keep zone (green):</b> two shelves of blank library cards and the bright arriving tile. The focal object is at 72 % across, 26 % down. No title in the hero: the logo goes on top.</p>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1360}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
