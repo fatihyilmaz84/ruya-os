@@ -106,12 +106,12 @@ def fake_err(fn):
         return "EROFS"
 
 
-rp = types.SimpleNamespace(DBusError=FakeError, err=fake_err)
+rp = types.SimpleNamespace(DBusError=FakeError, err=fake_err, access_of=lambda fd: "O_RDONLY")
 
 
 class FakeConn:
     """The door as the probe sees it: the request is allowed by the stored keys, ONE (until the withdrawal)
-    and BIG open, SET and GHOST do not."""
+    and BIG open, SET and GHOST do not; OpenRomArt (RUY-1798) gives ONE's cover, BIG has none."""
 
     def __init__(self, withdrawn, request_error=None, answer=True):
         self.withdrawn, self.request_error, self.answer = withdrawn, request_error, answer
@@ -125,6 +125,11 @@ class FakeConn:
                 raise FakeError(self.request_error)
             return ("ok", "req1"), []
         rom = args[0]
+        if member == "OpenRomArt":
+            if rom == ONE:
+                self.next_fd += 1
+                return ("ok", [0]), [self.next_fd - 1]
+            return ("no-art" if rom == BIG else "not-allowed", []), []
         if rom in (ONE, BIG) and not (rom == ONE and os.path.exists(self.withdrawn)):
             count = 1 if rom == ONE else 3
             fds = list(range(self.next_fd, self.next_fd + count))
@@ -146,7 +151,7 @@ def run_roms(**conn_args):
     """probe.roms over a FakeConn in a fresh data folder; returns (log lines, the conn, the fds closed)."""
     work = tempfile.mkdtemp()
     with open(os.path.join(work, "roms.json"), "w") as f:
-        json.dump({"system": "nes", "sha1s": ["ab" * 20, "cd" * 20], "open": [ONE, BIG], "ungranted": SET,
+        json.dump({"system": "nes", "sha1s": ["ab" * 20, "cd" * 20], "open": [ONE, BIG], "art": [ONE, BIG], "ungranted": SET,
                    "missing": GHOST}, f)
     open(os.path.join(work, "go"), "w").close()
     closed = []
@@ -178,14 +183,17 @@ want = [
     "request ok", "response ok %s,%s" % (ONE, BIG), "ready",
     "open %s ok 1 m0.bin=%s" % (ONE, sha(100)), "rdwr %s EROFS" % ONE,
     "open %s ok 3 m0.bin=%s,m1.bin=%s,m2.bin=%s" % (BIG, sha(101), sha(102), sha(103)), "rdwr %s EROFS" % BIG,
-    "ungranted not-allowed", "missing not-allowed", "opened", "after not-allowed", "heldfd m0.bin=%s" % sha(100), "done",
+    "ungranted not-allowed", "missing not-allowed",
+    "art %s ok 1 O_RDONLY %s" % (ONE, sha(104)), "art %s no-art 0" % BIG,
+    "art-ungranted not-allowed 0", "art-missing not-allowed 0",
+    "opened", "after not-allowed", "heldfd m0.bin=%s" % sha(100), "done",
 ]
-check("roms: the request, the opens, the two refusals, the withdrawal and the kept fd, in order", got == want,
+check("roms: the request, the opens, the two refusals, the covers, the withdrawal and the kept fd, in order", got == want,
       "\n".join(got))
 check("roms: the request is a hash of the given sha1s",
       conn.calls[0] == ("RequestRomAccess", "sa{sv}",
                         ("hash", [("system", ("s", "nes")), ("sha1s", ("as", ["ab" * 20, "cd" * 20]))])), conn.calls[0])
-check("roms: every fd is closed, the kept one last", closed == [101, 102, 103, 100], closed)
+check("roms: every fd is closed, the cover's too, the kept one last", closed == [101, 102, 103, 104, 100], closed)
 check("roms: the wait for the answer has a timeout, lifted after", conn.timeouts == [30, None], conn.timeouts)
 
 got, conn, closed = run_roms(request_error="org.freedesktop.DBus.Error.AccessDenied")
