@@ -1,0 +1,451 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-18T12:00:00Z"
+ },
+ "title": "RuyaOS Home",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Home-default.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "1 Home default: hero, three rows, focus on Play · 1080p",
+   "x": 0,
+   "y": 1400
+  },
+  "Home-row2.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "2 Focus in the Pinned row: the hero follows, rows scrolled up · 1080p",
+   "x": 2000,
+   "y": 1400
+  },
+  "Home-row3.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "2 Focus in Recently added: rows scrolled up again · 1080p",
+   "x": 4000,
+   "y": 1400
+  },
+  "Home-limit.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "3 A row at its 8-card limit (Continue playing, 8th card focused) · 1080p",
+   "x": 6000,
+   "y": 1400
+  },
+  "Home-pinned-scroll.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "3 Pinned has no cap: it scrolls sideways (9th of 12) · 1080p",
+   "x": 8000,
+   "y": 1400
+  },
+  "Home-only-continue.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "4 Only Continue playing (the other rows are empty, so not shown) · 1080p",
+   "x": 10000,
+   "y": 1400
+  },
+  "Menu-card.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Card Options menu: Pin to Home, Hide from Home · 1080p",
+   "x": 0,
+   "y": 2800
+  },
+  "Menu-card-pinned.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Card Options menu on a pinned card: Unpin, Move, Hide from Home · 1080p",
+   "x": 2000,
+   "y": 2800
+  },
+  "Menu-row.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Row Options menu: Move row, Hide row · 1080p",
+   "x": 4000,
+   "y": 2800
+  },
+  "Hold-card.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Hold ring on a card (held Accept opens its menu) · 1080p",
+   "x": 6000,
+   "y": 2800
+  },
+  "Reorder-card.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "6 Reorder: a pinned card picked up and moved one place · 1080p",
+   "x": 0,
+   "y": 4200
+  },
+  "Reorder-row.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "6 Reorder: a whole row picked up and moved up one place · 1080p",
+   "x": 2000,
+   "y": 4200
+  },
+  "Reorder-cancel.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "6 Cancelled with B: the row is back where it was · 1080p",
+   "x": 4000,
+   "y": 4200
+  },
+  "App-row.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "7 App row on Home (Jellyfin, after the built-in rows) · 1080p",
+   "x": 0,
+   "y": 5600
+  },
+  "Pinned-noart-running.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "10 No-art card (tint and initial) and a running card in Pinned · 1080p",
+   "x": 2000,
+   "y": 5600
+  },
+  "Empty-home.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "9 Empty Home (today, unchanged) · 1080p",
+   "x": 4000,
+   "y": 5600
+  },
+  "Settings-home.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "8 Settings > Home · 1080p",
+   "x": 0,
+   "y": 7000
+  },
+  "Settings-move.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "8 Settings > Home: focus on a row’s Move · 1080p",
+   "x": 2000,
+   "y": 7000
+  },
+  "Settings-reorder.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "8 Settings > Home: a row picked up (same reorder mode) · 1080p",
+   "x": 4000,
+   "y": 7000
+  },
+  "Settings-app-off.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "7 Settings > Home: the app row and Recently added switched off · 1080p",
+   "x": 6000,
+   "y": 7000
+  },
+  "Home-default-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish · 1 Home default: hero, three rows, focus on Play · 1080p",
+   "x": 0,
+   "y": 8700
+  },
+  "Home-row2-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish · 2 Focus in the Pinned row: the hero follows, rows scrolled up · 1080p",
+   "x": 2000,
+   "y": 8700
+  },
+  "Menu-card-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish · 5 Card Options menu: Pin to Home, Hide from Home · 1080p",
+   "x": 4000,
+   "y": 8700
+  },
+  "Menu-row-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish · 5 Row Options menu: Move row, Hide row · 1080p",
+   "x": 6000,
+   "y": 8700
+  },
+  "Reorder-card-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish · 6 Reorder: a pinned card picked up and moved one place · 1080p",
+   "x": 8000,
+   "y": 8700
+  },
+  "Reorder-row-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish · 6 Reorder: a whole row picked up and moved up one place · 1080p",
+   "x": 10000,
+   "y": 8700
+  },
+  "Reorder-cancel-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish · 6 Cancelled with B: the row is back where it was · 1080p",
+   "x": 12000,
+   "y": 8700
+  },
+  "Settings-home-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish · 8 Settings > Home · 1080p",
+   "x": 14000,
+   "y": 8700
+  },
+  "Home-default-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "1 Home default: hero, three rows, focus on Play · 720p",
+   "x": 0,
+   "y": 10100
+  },
+  "Home-row2-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "2 Focus in the Pinned row: the hero follows, rows scrolled up · 720p",
+   "x": 1360,
+   "y": 10100
+  },
+  "Menu-card-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "5 Card Options menu: Pin to Home, Hide from Home · 720p",
+   "x": 2720,
+   "y": 10100
+  },
+  "Menu-row-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "5 Row Options menu: Move row, Hide row · 720p",
+   "x": 4080,
+   "y": 10100
+  },
+  "Reorder-card-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "6 Reorder: a pinned card picked up and moved one place · 720p",
+   "x": 5440,
+   "y": 10100
+  },
+  "Reorder-row-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "6 Reorder: a whole row picked up and moved up one place · 720p",
+   "x": 6800,
+   "y": 10100
+  },
+  "Reorder-cancel-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "6 Cancelled with B: the row is back where it was · 720p",
+   "x": 8160,
+   "y": 10100
+  },
+  "Settings-home-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "8 Settings > Home · 720p",
+   "x": 9520,
+   "y": 10100
+  },
+  "Home-default-tr-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "Turkish · 1 Home default: hero, three rows, focus on Play · 720p",
+   "x": 0,
+   "y": 11000
+  },
+  "Menu-card-tr-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "Turkish · 5 Card Options menu: Pin to Home, Hide from Home · 720p",
+   "x": 1360,
+   "y": 11000
+  },
+  "Settings-home-tr-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "Turkish · 8 Settings > Home · 720p",
+   "x": 2720,
+   "y": 11000
+  },
+  "Overview.dc.html": {
+   "w": 3008,
+   "h": 700,
+   "title": "Home column: how rows scroll (three focus positions)",
+   "x": 2000,
+   "y": 0
+  },
+  "Main.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Home screen component (props: scene, lang, theme)",
+   "x": 0,
+   "y": 0
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Overview.dc.html",
+  "Home-default.dc.html",
+  "Home-row2.dc.html",
+  "Home-row3.dc.html",
+  "Home-limit.dc.html",
+  "Home-pinned-scroll.dc.html",
+  "Home-only-continue.dc.html",
+  "Menu-card.dc.html",
+  "Menu-card-pinned.dc.html",
+  "Menu-row.dc.html",
+  "Hold-card.dc.html",
+  "Reorder-card.dc.html",
+  "Reorder-row.dc.html",
+  "Reorder-cancel.dc.html",
+  "App-row.dc.html",
+  "Pinned-noart-running.dc.html",
+  "Empty-home.dc.html",
+  "Settings-home.dc.html",
+  "Settings-move.dc.html",
+  "Settings-reorder.dc.html",
+  "Settings-app-off.dc.html",
+  "Home-default-tr.dc.html",
+  "Home-row2-tr.dc.html",
+  "Menu-card-tr.dc.html",
+  "Menu-row-tr.dc.html",
+  "Reorder-card-tr.dc.html",
+  "Reorder-row-tr.dc.html",
+  "Reorder-cancel-tr.dc.html",
+  "Settings-home-tr.dc.html",
+  "Home-default-720.dc.html",
+  "Home-row2-720.dc.html",
+  "Menu-card-720.dc.html",
+  "Menu-row-720.dc.html",
+  "Reorder-card-720.dc.html",
+  "Reorder-row-720.dc.html",
+  "Reorder-cancel-720.dc.html",
+  "Settings-home-720.dc.html",
+  "Home-default-tr-720.dc.html",
+  "Menu-card-tr-720.dc.html",
+  "Settings-home-tr-720.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "kind": "title1",
+   "x": 0,
+   "y": -300,
+   "maxW": 3008,
+   "text": "Home: the three rows, scrolling, Continue playing at 8 cards, Pinned scrolls sideways (1080p)"
+  },
+  "t2": {
+   "kind": "title1",
+   "x": 0,
+   "y": 1100,
+   "maxW": 11000,
+   "text": "Home rows, focus and scrolling (1080p)"
+  },
+  "t3": {
+   "kind": "title1",
+   "x": 0,
+   "y": 2500,
+   "maxW": 8000,
+   "text": "Options menus with the new rows (1080p)"
+  },
+  "t4": {
+   "kind": "title1",
+   "x": 0,
+   "y": 3900,
+   "maxW": 6000,
+   "text": "Reorder mode (1080p)"
+  },
+  "t5": {
+   "kind": "title1",
+   "x": 0,
+   "y": 5300,
+   "maxW": 6000,
+   "text": "App row, no-art and running cards, empty Home (1080p)"
+  },
+  "t6": {
+   "kind": "title1",
+   "x": 0,
+   "y": 6700,
+   "maxW": 8000,
+   "text": "Settings > Home (1080p)"
+  },
+  "t7": {
+   "kind": "title1",
+   "x": 0,
+   "y": 8400,
+   "maxW": 16000,
+   "text": "Turkish (the longest strings) · 1080p"
+  },
+  "t8": {
+   "kind": "title1",
+   "x": 0,
+   "y": 9800,
+   "maxW": 16000,
+   "text": "720p (u = 0.667): the same screen at 2/3"
+  },
+  "s1": {
+   "x": 5100,
+   "y": 0,
+   "w": 900,
+   "fill": "blue",
+   "size": 24,
+   "text": "Every number is in 04 section 5.7 (planned) and 02 section 1.10. Home column, 1080p in u: row = title pill buttonHeight 76 + 16 + art cards 180 (cardWidthShelf 320, cardGap 24, step 344); pitch between rows 296; the first row's title top is at y 613, its cards at 705; the hero block ends 36 above it (y 577). Focus moves down: every row moves up by one pitch and the rows above leave. The hint shade covers what lies under the hint bar, so the next row's title peeks above it. No new tokens in the boards except the planned lift numbers of 04 5.7."
+  },
+  "s2": {
+   "x": 8100,
+   "y": 2800,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "Open for the lead and the owner: (1) the row title is a focus stop reached by Up from its cards (Down from the cards goes to the next row's cards); its menu is Move row / Hide row; (2) an app row's cards have no card menu: Start on one opens the row's menu; (3) the eyebrow above the hero title stays (it names the focused card's row) and repeats the row title below; the lead may drop it."
+  },
+  "s3": {
+   "x": 6100,
+   "y": 4200,
+   "w": 900,
+   "fill": "blue",
+   "size": 24,
+   "text": "Picked-up element: scale 1.14 for a card (focus is 1.08) and raised 16 u, 'Moving' badge, the ring stays, every other card and row at peekOpacity; a picked-up row sits on a glassOpaque tray with the ring on the tray and raised 12 u; the shadow is stronger than shadowLift. All three are PLANNED numbers (04 5.7), not tokens yet. Hint bar is only A Drop and B Cancel. Reduced motion: the same look, the move itself is instant."
+  },
+  "s4": {
+   "x": 6100,
+   "y": 5600,
+   "w": 900,
+   "fill": "blue",
+   "size": 24,
+   "text": "App row: its title comes from the app, its cards are the app's own content (no Details, no pin). It sits after the three built-in rows and moves and hides like any row. Switched off: it is simply not on Home (Settings board, right)."
+  },
+  "s5": {
+   "x": 8100,
+   "y": 7000,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "Settings > Home: each row has a switch and a Move chip (A on the row toggles; Right moves to Move; A on Move picks the row up). The Hidden items list shows an item again with A. The category goes after Display & motion in the list (the lead decides the place)."
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-18T12:00:00Z"
+  }
+ ]
+}
