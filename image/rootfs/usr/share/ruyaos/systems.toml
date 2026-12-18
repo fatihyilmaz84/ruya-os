@@ -325,3 +325,57 @@ id = "xbox360"
 name = "Xbox 360"
 libretro = "Microsoft - Xbox 360"
 dat = "redump"
+
+# NEC and SNK (RUY-1876)
+
+[[system]]
+id = "pcenginecd"
+name = "PC Engine CD / TurboGrafx-CD"
+libretro = "NEC - PC Engine CD - TurboGrafx-CD"
+dat = "redump"
+
+[[system]]
+id = "supergrafx"
+name = "PC Engine SuperGrafx"
+libretro = "NEC - PC Engine SuperGrafx"
+dat = "no-intro"
+extensions = ["sgx"]
+
+[[system]]
+id = "pcfx"
+name = "NEC PC-FX"
+libretro = "NEC - PC-FX"
+dat = "redump"
+
+[[system]]
+id = "pc98"
+name = "NEC PC-98"
+libretro = "NEC - PC-98"
+dat = "redump"
+extensions = ["hdi", "fdi", "nhd", "hdm", "nfd", "fdd"]
+
+[[system]]
+id = "neogeo"
+name = "Neo Geo AES / MVS (cartridge dumps)"
+libretro = "SNK - Neo Geo"
+extensions = ["neo"]
+
+[[system]]
+id = "neogeocd"
+name = "Neo Geo CD"
+libretro = "SNK - Neo Geo CD"
+dat = "redump"
+
+[[system]]
+id = "ngp"
+name = "Neo Geo Pocket"
+libretro = "SNK - Neo Geo Pocket"
+dat = "no-intro"
+extensions = ["ngp"]
+
+[[system]]
+id = "ngpc"
+name = "Neo Geo Pocket Color"
+libretro = "SNK - Neo Geo Pocket Color"
+dat = "no-intro"
+extensions = ["ngc"]
