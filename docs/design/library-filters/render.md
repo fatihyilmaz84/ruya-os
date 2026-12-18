@@ -13,11 +13,11 @@ class), so the expander needs nothing new.
 
 1. Save the three scripts from `../home/render.md` as `<work>/render-boards.js`, `<work>/capture.js` and
    `<work>/optimize.py`.
-2. `node <work>/render-boards.js docs/design/library-filters <work>/boards` (55 boards; `Main` is not a board).
+2. `node <work>/render-boards.js docs/design/library-filters <work>/boards` (43 boards; `Main` is not a board).
 3. `node <work>/capture.js <work>/boards <work>/png` (1920x1080 for a 1080p board, 1280x720 for a `-720` one; about two
    minutes).
-4. `python -I <work>/optimize.py <work>/png docs/design/library-filters/png 256`. Every PNG is under 330 KB (the largest
-   is `Result-empty.png`, 323 KB).
+4. `python -I <work>/optimize.py <work>/png docs/design/library-filters/png 256`. Every PNG is under 340 KB (the largest
+   is `Search-none.png`, 325 KB).
 5. Read the PNGs: the focus ring, the hint bar, the Turkish text on the `-tr` boards, the chips and the cut-off
    cards behind the sheet (a card or chip under the sheet is meant to be hidden by it).
 
@@ -28,6 +28,6 @@ class), so the expander needs nothing new.
   the chips are the browser's own (the fold decision uses an estimate of 16.5 u per character, which a builder replaces
   with the real text width).
 - Not reproduced: the real runtime, the glass blur and the liquid look (a flat translucent fill stands in), the fonts'
-  hinting. The Material Symbols and Inter faces are the ones the boards ask for; `tune`, `search`, `filter_list` and `sort` are **not** in the
+  hinting. The Material Symbols and Inter faces are the ones the boards ask for; `search`, `filter_list` and `sort` are **not** in the
   shell's icon subset yet (04 section 5.8 lists them as planned).
 - The library behind the boards is invented (game names, systems, 60+ systems for the long list).

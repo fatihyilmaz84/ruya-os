@@ -139,24 +139,24 @@ class Component extends DCLogic {
     const theme = this.props.theme ?? 'dreamglass';
     const E = {
       home: 'Home', games: 'Games', apps: 'Apps', media: 'Media', store: 'Store', running: 'Running',
-      fs: 'Filter & sort', source: 'Source', system: 'System', sort: 'Sort', view: 'View', cardSize: 'Card size',
+      source: 'Source', system: 'System', sort: 'Sort', view: 'View', cardSize: 'Card size',
       small: 'Small', medium: 'Medium', large: 'Large', played: 'Recently played', name: 'Name', added: 'Recently added',
       clearAll: 'Clear all', clearFilters: 'Clear filters', nothing: 'Nothing matches these filters.',
       rom: 'ROM', steam: 'Steam', flatpak: 'Store (Flatpak)', play: '.play', pc: 'PC', more: '+%1 more',
       open: 'Open', back: 'Back', remove: 'Remove', select: 'Select', close: 'Close', groups: 'Groups', change: 'Change', next: 'Next', sections: 'Sections', options: 'Options',
       filter: 'Filter', sv: 'Sort & view', search: 'Search', ariaSearch: 'Search', ariaSearchQ: 'Search: %1. Press A to change',
-      ariaChip: '%1, filter on. Press A to remove', ariaBtn: 'Filter & sort', ariaBtnN: 'Filter & sort, %1 filters on', ariaMore: '%1 more filters',
+      ariaChip: '%1, filter on. Press A to remove', ariaMore: '%1 more filters',
       ariaFilter: 'Filter', ariaFilterN: 'Filter, %1 filters on', ariaSv: 'Sort & view'
     };
     const T = {
       home: 'Ana ekran', games: 'Oyunlar', apps: 'Uygulamalar', media: 'Medya', store: 'Mağaza', running: 'Çalışıyor',
-      fs: 'Filtrele ve sırala', source: 'Kaynak', system: 'Sistem', sort: 'Sıralama', view: 'Görünüm', cardSize: 'Kart boyutu',
+      source: 'Kaynak', system: 'Sistem', sort: 'Sıralama', view: 'Görünüm', cardSize: 'Kart boyutu',
       small: 'Küçük', medium: 'Orta', large: 'Büyük', played: 'Son oynanan', name: 'Ad', added: 'Son eklenen',
       clearAll: 'Tümünü temizle', clearFilters: 'Filtreleri temizle', nothing: 'Bu filtrelerle eşleşen bir şey yok.',
       rom: 'ROM', steam: 'Steam', flatpak: 'Mağaza (Flatpak)', play: '.play', pc: 'PC', more: '+%1 daha',
       open: 'Aç', back: 'Geri', remove: 'Kaldır', select: 'Seç', close: 'Kapat', groups: 'Gruplar', change: 'Değiştir', next: 'Sonraki', sections: 'Bölümler', options: 'Seçenekler',
       filter: 'Filtre', sv: 'Sırala ve görünüm', search: 'Ara', ariaSearch: 'Ara', ariaSearchQ: 'Ara: %1. Değiştirmek için A’ya basın',
-      ariaChip: '%1, filtre açık. Kaldırmak için A’ya basın', ariaBtn: 'Filtrele ve sırala', ariaBtnN: 'Filtrele ve sırala, %1 filtre açık', ariaMore: '%1 filtre daha',
+      ariaChip: '%1, filtre açık. Kaldırmak için A’ya basın', ariaMore: '%1 filtre daha',
       ariaFilter: 'Filtre', ariaFilterN: 'Filtre, %1 filtre açık', ariaSv: 'Sırala ve görünüm'
     };
     const S = lang === 'tr' ? T : E;
@@ -191,34 +191,24 @@ class Component extends DCLogic {
     // ---- scenes -------------------------------------------------------------------------------
     // filters {src, sys}; size s|m|l; sort played|name|added; focus {bar | card | sheet | clear}; sheet {scroll, hide}; lib: restrict
     const SC = {
-      'default':  { page: 'games', f: {}, focus: { bar: 'btn' } },
+      'default':  { page: 'games', f: {}, focus: { bar: 'btnF' } },
       'one':      { page: 'games', f: { src: ['steam'] }, focus: { bar: 0 } },
       'three':    { page: 'games', f: { src: ['rom'], sys: ['Game Boy Advance', 'Nintendo 64'] }, focus: { bar: 1 } },
       'overflow': { page: 'games', f: { src: ['rom'], sys: ['Nintendo Entertainment System', 'Super Nintendo Entertainment System', 'Nintendo 64', 'Game Boy', 'Game Boy Color', 'Game Boy Advance'] }, focus: { bar: 'more' } },
-      'sheet-top': { page: 'games', f: { src: ['steam'] }, focus: { sheet: 'src:steam' }, sheet: { scroll: 0 } },
-      'sheet-system': { page: 'games', f: { sys: ['Game Boy', 'Game Boy Color'] }, focus: { sheet: 'sys:Game Boy Color' }, sheet: { scrollRow: 'sys:Game Boy', up: 2 } },
-      'sheet-sort': { page: 'games', f: { src: ['rom'], sys: ['Game Boy Advance'] }, sort: 'name', size: 'l', focus: { sheet: 'view' }, sheet: { scrollLabel: 'sort' } },
+      'filter-top':    { kind: 'filter', page: 'games', f: { src: ['steam'] }, focus: { sheet: 'src:steam' }, sheet: { scroll: 0 } },
+      'filter-system': { kind: 'filter', page: 'games', f: { sys: ['Game Boy', 'Game Boy Color'] }, focus: { sheet: 'sys:Game Boy Color' }, sheet: { scrollRow: 'sys:Game Boy', up: 2 } },
+      'sort-view': { kind: 'sv', page: 'games', f: { src: ['rom'], sys: ['Game Boy Advance'] }, sort: 'name', size: 'l', focus: { sheet: 'view' }, sheet: { scroll: 0 } },
+      'sort-row':  { kind: 'sv', page: 'games', f: {}, sort: 'name', focus: { sheet: 'sort:name' }, sheet: { scroll: 0 } },
       'size-s':   { page: 'games', f: {}, size: 's', focus: { card: 0 } },
       'size-m':   { page: 'games', f: {}, size: 'm', focus: { card: 0 } },
       'size-l':   { page: 'games', f: {}, size: 'l', focus: { card: 0 } },
       'filtered': { page: 'games', f: { sys: ['Game Boy Advance'] }, focus: { card: 0 } },
       'empty':    { page: 'games', f: { src: ['steam'], sys: ['Game Boy Advance'] }, focus: { clear: 1 } },
-      'apps':     { page: 'apps', f: { src: ['flatpak'] }, focus: { bar: 'btn' } },
-      'apps-sheet': { page: 'apps', f: { src: ['flatpak'] }, focus: { sheet: 'src:flatpak' }, sheet: { scroll: 0 } },
-      'one-source': { page: 'games', f: {}, only: 'flatpak', focus: { sheet: 'sort:played' }, sheet: { scroll: 0 } },
+      'apps':     { page: 'apps', f: { src: ['flatpak'] }, focus: { bar: 'btnF' } },
+      'apps-filter': { kind: 'filter', page: 'apps', f: { src: ['flatpak'] }, focus: { sheet: 'src:flatpak' }, sheet: { scroll: 0 } },
+      'one-source': { page: 'games', f: {}, only: 'flatpak', focus: { bar: 'btnS' } },
       'search':   { page: 'games', q: 'mo', f: { src: ['rom'] }, focus: { bar: 'search' } },
-      'search-none': { page: 'games', q: 'zelda', f: {}, focus: { clear: 1 } },
-      // the two-button variant (an open design question, 04 section 5.8 item 7): a Filter button and a Sort & view button
-      'two-search':   { two: true, page: 'games', q: 'mo', f: { src: ['rom'] }, focus: { bar: 'search' } },
-      'two-default':  { two: true, page: 'games', f: {}, focus: { bar: 'btnF' } },
-      'two-three':    { two: true, page: 'games', f: { src: ['rom'], sys: ['Game Boy Advance', 'Nintendo 64'] }, focus: { bar: 'btnS' } },
-      'two-overflow': { two: true, page: 'games', f: { src: ['rom'], sys: ['Nintendo Entertainment System', 'Super Nintendo Entertainment System', 'Nintendo 64', 'Game Boy', 'Game Boy Color', 'Game Boy Advance'] }, focus: { bar: 'more' } },
-      'two-filter':   { two: true, kind: 'filter', page: 'games', f: { src: ['steam'] }, focus: { sheet: 'src:steam' }, sheet: { scroll: 0 } },
-      'two-system':   { two: true, kind: 'filter', page: 'games', f: { sys: ['Game Boy', 'Game Boy Color'] }, focus: { sheet: 'sys:Game Boy Color' }, sheet: { scrollRow: 'sys:Game Boy', up: 2 } },
-      'two-sort':     { two: true, kind: 'sv', page: 'games', f: { src: ['rom'], sys: ['Game Boy Advance'] }, sort: 'name', size: 'l', focus: { sheet: 'view' }, sheet: { scroll: 0 } },
-      'two-sort-top': { two: true, kind: 'sv', page: 'games', f: {}, focus: { sheet: 'sort:name' }, sort: 'name', sheet: { scroll: 0 } },
-      'two-one-source': { two: true, page: 'games', f: {}, only: 'flatpak', focus: { bar: 'btnS' } },
-      'two-apps-filter': { two: true, kind: 'filter', page: 'apps', f: { src: ['flatpak'] }, focus: { sheet: 'src:flatpak' }, sheet: { scroll: 0 } }
+      'search-none': { page: 'games', q: 'zelda', f: {}, focus: { clear: 1 } }
     };
     const cfg = SC[scene] || SC['default'];
     const isApps = cfg.page === 'apps';
@@ -241,12 +231,10 @@ class Component extends DCLogic {
     // ---- chips --------------------------------------------------------------------------------
     const all = fs.src.map((k) => ({ label: srcName(k), key: 'src:' + k })).concat(fs.sys.map((k) => ({ label: sysName(k), key: 'sys:' + k })));
     const est = (label) => 36 + 8 + 40 + 24 + Math.min(320, label.length * 16.5);
-    const two = !!cfg.two;
     const valsOf = (field) => { const m = {}; lib.forEach((x) => { m[x[field]] = 1; }); return Object.keys(m); };
-    // two buttons: Filter only when a filter group exists (Source with 2+ values, or System), Sort & view always
+    // Filter only when a filter group exists (Source with 2+ values, or System), Sort & view always
     const hasFilter = valsOf('src').length >= 2 || (!isApps && !cfg.only);
-    const btnDefs = two ? (hasFilter ? [{ id: 'btnF', icon: 'filter_list', label: S.filter }] : []).concat([{ id: 'btnS', icon: 'sort', label: S.sv }])
-      : [{ id: 'btn', icon: 'tune', label: S.fs }];
+    const btnDefs = (hasFilter ? [{ id: 'btnF', icon: 'filter_list', label: S.filter }] : []).concat([{ id: 'btnS', icon: 'sort', label: S.sv }]);
     const btnW = btnDefs.reduce((s, b) => s + 36 + 40 + 16 + 36 + b.label.length * 17, 0) + (btnDefs.length - 1) * 16;
     const srchLabel = q || S.search;
     const srchW = 36 + 40 + 16 + 36 + Math.min(240, srchLabel.length * 17);
@@ -275,7 +263,7 @@ class Component extends DCLogic {
     const btns = btnDefs.map((b, i) => ({
       cls: 'ch btn' + (i === 0 ? ' first' : '') + (fb === b.id ? ' is-focus' : ''),
       icon: b.icon, label: b.label,
-      aria: b.id === 'btnF' ? (all.length ? S.ariaFilterN.replace('%1', all.length) : S.ariaFilter) : b.id === 'btnS' ? S.ariaSv : (all.length ? S.ariaBtnN.replace('%1', all.length) : S.ariaBtn)
+      aria: b.id === 'btnF' ? (all.length + (q ? 1 : 0) ? S.ariaFilterN.replace('%1', all.length + (q ? 1 : 0)) : S.ariaFilter) : S.ariaSv
     }));
 
     // ---- the grid -----------------------------------------------------------------------------
@@ -314,12 +302,12 @@ class Component extends DCLogic {
     if (sysVals.length >= 2 && !isApps && !cfg.only) groups.push({ key: 'sys', title: S.system, kind: 'toggle', rows: sysVals.map((k) => ({ k: k, label: sysName(k), on: fs.sys.indexOf(k) >= 0 })) });
     groups.push({ key: 'sort', title: S.sort, kind: 'single', rows: [{ k: 'played', label: S.played }, { k: 'name', label: S.name }, { k: 'added', label: S.added }].map((r) => Object.assign(r, { on: sort === r.k })) });
     groups.push({ key: 'view', title: S.view, kind: 'choice', rows: [{ k: 'size', label: S.cardSize, value: { s: S.small, m: S.medium, l: S.large }[size] }] });
-    // the two-button variant: each sheet holds only its own groups, and a sheet that fits is as high as its rows
-    if (two) {
+    // each sheet holds only its own groups; a sheet that fits is as high as its rows (at most 728)
+    {
       const keep = cfg.kind === 'filter' ? ['src', 'sys'] : ['sort', 'view'];
       for (let gi = groups.length - 1; gi >= 0; gi--) if (keep.indexOf(groups[gi].key) < 0) groups.splice(gi, 1);
     }
-    const shTitle = two ? (cfg.kind === 'filter' ? S.filter : S.sv) : S.fs;
+    const shTitle = cfg.kind === 'filter' ? S.filter : S.sv;
     const VP = 591;
     let y = 0; const ent = [];
     groups.forEach((g, gi) => {
@@ -332,7 +320,7 @@ class Component extends DCLogic {
       });
     });
     const total = y;
-    const shH = two ? Math.min(728, 101 + total + 36) : 728;
+    const shH = Math.min(728, 101 + total + 36);
     let sc = 0;
     const sh = cfg.sheet || {};
     if (sh.scroll === 'end') sc = Math.max(0, total - VP);
@@ -370,7 +358,7 @@ class Component extends DCLogic {
     if (sheetOpen) hints = sfocus === 'view' ? [H(['◀ ▶'], S.change), H(['A'], S.next), H(['B'], S.close)].concat(gH)
       : [H(['A'], S.select), H(['B'], S.close)].concat(gH);
     else if (cfg.focus.clear) hints = [H(['A'], S.clearFilters), H(['B'], S.back), SEC];
-    else if (fb === 'btn' || fb === 'btnF' || fb === 'btnS' || fb === 'search') hints = [H(['A'], S.open), H(['B'], S.back), SEC];
+    else if (fb === 'btnF' || fb === 'btnS' || fb === 'search') hints = [H(['A'], S.open), H(['B'], S.back), SEC];
     else if (fb === 'more') hints = [H(['A'], S.open), H(['B'], S.back), SEC];
     else if (fb !== undefined && chips[fb + 1] && chips[fb + 1].x) hints = [H(['A'], S.remove), H(['B'], S.back), SEC];
     else if (fb !== undefined) hints = [H(['A'], S.clearAll), H(['B'], S.back), SEC];
