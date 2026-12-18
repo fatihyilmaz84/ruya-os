@@ -53,7 +53,7 @@ kwork="${KIT_WORK:-/var/lib/ruya-kit-check}"
 kwait="${KIT_WAIT:-30}"
 khelp="$kwork/helpers"
 pad1_phys="ruya-input/pad1"
-k_inst=""; k_dir=""; k_sc=""; k_apid=""; k_t0=""; k_b=""; k_orig=""; k_padpid=""; k_standin=""; k_real_node=""; k_standin_node=""
+k_inst=""; k_dir=""; k_sc=""; k_apid=""; k_t0=""; k_b=""; k_orig=""; k_padpid=""; k_standin=""; k_hold=""; k_real_node=""; k_standin_node=""
 
 kit_helpers() {
     install -d -m 0755 "$kwork" "$khelp" || return 1
@@ -98,6 +98,8 @@ kit_until() {
         sleep 1; n=$((n + 1))
     done
 }
+running_list() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1; }
+kit_idle() { [ "$(running_list)" = "aa{sv} 0" ]; }
 one_pad1_read() { [ "$(pad1_nodes | wc -l)" = 1 ] && [ "$(app_pad1_fds | wc -l)" = 1 ]; }
 two_pad1_none_read() { [ "$(pad1_nodes | wc -l)" = 2 ] && [ -z "$(app_pad1_fds)" ]; }
 # ui_set <key> <JSON value>: writes A's ui.json with that field changed, the way the shell's writer does (as ruya-shell, the
@@ -138,8 +140,10 @@ sockets_in_ui() { find "$ui_dir" -type s 2>/dev/null; }
 check_ui_before() {
     local folder="$ui_dir/$user" running acl got
     echo "--- before a first app of $pid: A's folder in $ui_dir"
-    running="$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1)"
-    [ "$running" = "aa{sv} 0" ] && ok "no app of $pid runs (ListRunning is empty)" || bad "an app of $pid still runs, so this is not before its first app: $running"
+    # ListRunning holds every profile's apps: one an earlier check of the queue ended a moment ago (vm-platform-check.sh manage
+    # stops its app as another profile and deletes that profile) may still be "stopping": wait for the list to empty.
+    kit_until "$kwait" kit_idle && ok "no app runs (ListRunning is empty)" \
+        || bad "an app still runs (of any profile, the list says which), so this is not before $pid's first app: $(running_list)"
     [ -d "$folder" ] && ok "$folder exists" || { bad "no $folder before $pid's first app (the shell writes it at the sign-in)"; return 1; }
     got="$(stat -c '%U %a' "$folder" 2>&1)"
     [ "$got" = "ruya-shell 750" ] && ok "$folder is ruya-shell's, 0750" || bad "$folder is '$got', want 'ruya-shell 750'"
@@ -211,7 +215,26 @@ pad_stop() {
     while kill -0 "$k_padpid" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
     kill "$k_padpid" 2>/dev/null; wait "$k_padpid" 2>/dev/null; k_padpid=""
 }
-standin_stop() { [ -n "$k_standin" ] && kill "$k_standin" 2>/dev/null; wait "$k_standin" 2>/dev/null; k_standin=""; }
+# The stand-in second pad1 (vm-input-probe.py mkdev pad, as A's user). mkdev holds its device until its time ran out "or stdin
+# closes" (cmd_mkdev), and a background job of this script has /dev/null for stdin: it would see EOF at once and destroy the
+# device (0.0.123: the app's real pad1 was there, the stand-in was gone before the check looked). So the job's stdin is a fifo
+# this shell holds open (read-write, so opening it does not wait for a writer); the job gets no copy of that descriptor, or
+# closing ours would never be an EOF to it. vm-input-probe.py's own check gives mkdev a pipe the same way.
+standin_start() {
+    local hold="$kwork/standin.hold"
+    rm -f "$hold"; mkfifo -m 0600 "$hold" || return 1
+    exec {k_hold}<>"$hold"
+    runuser -u "$user" -- python3 "$khelp/vm-input-probe.py" mkdev pad --seconds 600 < "$hold" {k_hold}>&- > "$kwork/standin.out" 2>&1 &
+    k_standin=$!
+}
+# Ends the stand-in the way mkdev ends by design: its stdin closes, it destroys its device; a kill only when it does not end.
+standin_stop() {
+    local n=0
+    [ -n "$k_hold" ] && { exec {k_hold}>&-; k_hold=""; rm -f "$kwork/standin.hold"; }
+    [ -n "$k_standin" ] || return 0
+    while kill -0 "$k_standin" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+    kill "$k_standin" 2>/dev/null; wait "$k_standin" 2>/dev/null; k_standin=""
+}
 
 # node_perms <node>: owner, group, mode (with its ACL mark) and security context of a device node, from `ls -lZ`.
 node_perms() { ls -lZ "$1" 2>&1 | awk '{print $1, $3, $4, $5}'; }
@@ -229,8 +252,7 @@ check_pad() {
         || { bad "the app does not read the one $pad1_phys in $kwait s: nodes '$(pad1_nodes | tr '\n' ' ')', the app's '$(app_pad1_fds | tr '\n' ' ')'"; return 1; }
     k_real_node="$(pad1_nodes)"
     echo "--- a stand-in second $pad1_phys, made by $user"
-    runuser -u "$user" -- python3 "$khelp/vm-input-probe.py" mkdev pad --seconds 600 > "$kwork/standin.out" 2>&1 &
-    k_standin=$!
+    standin_start || { bad "cannot make the stand-in's stdin (mkfifo in $kwork)"; return 1; }
     wait_file "$kwork/standin.out" '^(made|refused) ' "$kwait" && grep -q '^made ' "$kwork/standin.out" \
         && ok "$user made a second $pad1_phys node ($(cut -d' ' -f3 "$kwork/standin.out"))" || { bad "no stand-in: $(tr '\n' ' ' < "$kwork/standin.out")"; return 1; }
     k_standin_node="$(cut -d' ' -f3 "$kwork/standin.out")"

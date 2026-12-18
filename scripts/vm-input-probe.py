@@ -36,7 +36,8 @@
       carry ruya-inputd's marker (vm-input-check.sh uinput runs it, with the shell up)
   python3 vm-input-probe.py mkdev keyboard|pad [--send] [--seconds S]
       (a profile user; RUY-1063) makes a uinput keyboard (digits, arrows, Enter, KEY_POWER) or a pad with phys
-      ruya-input/pad1 and holds it; --send presses each key once (the Dell's negative check)
+      ruya-input/pad1 and holds it until the time ran out or its stdin closes (a caller gives it a stdin it holds open: a
+      background job of a script has /dev/null, an end of file at once); --send presses each key once (the Dell's negative check)
 Root's stand-in devices are vouched for with vm_uinput_trust.py, which must be next to this script.
   python3 vm-input-probe.py navpad [--settle S] [--lefts N] [--rights M] [--start K] [--join PROFILE]
       (root; RUY-410) a uinput pad that, S seconds after it is ready, taps the D-pad left N times and
