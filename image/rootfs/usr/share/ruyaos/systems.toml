@@ -30,7 +30,7 @@
 # no app plays yet is still a block (its files are sorted and counted; Play says "no app yet").
 
 disc_images = ["bin", "iso", "img", "chd"]
-shared_extensions = ["pbp", "st", "rvz"]
+shared_extensions = ["pbp", "st", "rvz", "d64", "prg", "tap", "dsk", "cas"]
 
 [[system]]
 id = "nes"
@@ -450,3 +450,130 @@ name = "Pocket Challenge V2"
 libretro = "Benesse - Pocket Challenge V2"
 dat = "no-intro"
 extensions = ["pc2"]
+
+# Computers (RUY-1876)
+
+[[system]]
+id = "amiga"
+name = "Commodore Amiga"
+libretro = "Commodore - Amiga"
+dat = "no-intro"
+extensions = ["adf", "adz", "dms", "ipf", "hdf"]
+
+[[system]]
+id = "amigacd32"
+name = "Commodore Amiga CD32"
+libretro = "Commodore - CD32"
+dat = "redump"
+
+[[system]]
+id = "cdtv"
+name = "Commodore CDTV"
+libretro = "Commodore - CDTV"
+dat = "redump"
+
+[[system]]
+id = "c64"
+name = "Commodore 64"
+libretro = "Commodore - 64"
+dat = "no-intro"
+extensions = ["d64", "prg", "tap", "t64", "d71", "d81", "g64", "x64", "crt"]
+
+[[system]]
+id = "vic20"
+name = "Commodore VIC-20"
+libretro = "Commodore - VIC-20"
+dat = "no-intro"
+extensions = ["d64", "prg", "tap", "20", "40", "60", "a0", "b0"]
+
+[[system]]
+id = "plus4"
+name = "Commodore Plus/4"
+libretro = "Commodore - Plus-4"
+dat = "no-intro"
+extensions = ["d64", "prg", "tap"]
+
+[[system]]
+id = "pet"
+name = "Commodore PET"
+libretro = "Commodore - PET"
+extensions = ["d64", "prg", "tap"]
+
+[[system]]
+id = "cpc"
+name = "Amstrad CPC"
+libretro = "Amstrad - CPC"
+extensions = ["dsk", "cdt", "cpr"]
+
+[[system]]
+id = "zxspectrum"
+name = "Sinclair ZX Spectrum"
+libretro = "Sinclair - ZX Spectrum"
+extensions = ["tap", "dsk", "tzx", "z80", "sna", "szx"]
+
+[[system]]
+id = "zx81"
+name = "Sinclair ZX81"
+libretro = "Sinclair - ZX 81"
+
+[[system]]
+id = "msx"
+name = "MSX"
+libretro = "Microsoft - MSX"
+dat = "no-intro"
+extensions = ["dsk", "cas", "mx1"]
+
+[[system]]
+id = "msx2"
+name = "MSX2"
+libretro = "Microsoft - MSX2"
+dat = "no-intro"
+extensions = ["dsk", "cas", "mx2"]
+
+[[system]]
+id = "x68000"
+name = "Sharp X68000"
+libretro = "Sharp - X68000"
+dat = "no-intro"
+extensions = ["dim", "xdf", "2hd"]
+
+[[system]]
+id = "x1"
+name = "Sharp X1"
+libretro = "Sharp - X1"
+dat = "no-intro"
+extensions = ["dx1", "2d"]
+
+[[system]]
+id = "apple2"
+name = "Apple II"
+libretro = "Apple - II"
+extensions = ["dsk", "woz", "nib", "2mg", "po"]
+
+[[system]]
+id = "dragon"
+name = "Dragon 32 / 64"
+libretro = "Dragon Data - Dragon"
+extensions = ["vdk", "dgn"]
+
+[[system]]
+id = "coco"
+name = "Tandy Color Computer"
+libretro = "Tandy - Color Computer"
+extensions = ["ccc", "pak"]
+
+[[system]]
+id = "fmtowns"
+name = "Fujitsu FM Towns"
+libretro = "Fujitsu - FM Towns"
+dat = "redump"
+
+[[system]]
+id = "enterprise"
+name = "Enterprise 128"
+libretro = "Enterprise - 128"
+
+[[system]]
+id = "tvcomputer"
+name = "Videoton TV-Computer"
+libretro = "Videoton - TV-Computer"
