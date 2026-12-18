@@ -577,3 +577,213 @@ libretro = "Enterprise - 128"
 id = "tvcomputer"
 name = "Videoton TV-Computer"
 libretro = "Videoton - TV-Computer"
+
+# Other consoles, handhelds and discs (RUY-1876)
+
+[[system]]
+id = "colecovision"
+name = "ColecoVision"
+libretro = "Coleco - ColecoVision"
+dat = "no-intro"
+extensions = ["col"]
+
+[[system]]
+id = "intellivision"
+name = "Intellivision"
+libretro = "Mattel - Intellivision"
+dat = "no-intro"
+extensions = ["int"]
+
+[[system]]
+id = "vectrex"
+name = "Vectrex"
+libretro = "GCE - Vectrex"
+dat = "no-intro"
+extensions = ["vec"]
+
+[[system]]
+id = "odyssey2"
+name = "Magnavox Odyssey 2"
+libretro = "Magnavox - Odyssey2"
+dat = "no-intro"
+
+[[system]]
+id = "videopac"
+name = "Philips Videopac+"
+libretro = "Philips - Videopac+"
+dat = "no-intro"
+
+[[system]]
+id = "channelf"
+name = "Fairchild Channel F"
+libretro = "Fairchild - Channel F"
+dat = "no-intro"
+extensions = ["chf"]
+
+[[system]]
+id = "studio2"
+name = "RCA Studio II"
+libretro = "RCA - Studio II"
+dat = "no-intro"
+extensions = ["st2"]
+
+[[system]]
+id = "arcadia"
+name = "Emerson Arcadia 2001"
+libretro = "Emerson - Arcadia 2001"
+dat = "no-intro"
+
+[[system]]
+id = "adventurevision"
+name = "Entex Adventure Vision"
+libretro = "Entex - Adventure Vision"
+dat = "no-intro"
+
+[[system]]
+id = "scv"
+name = "Epoch Super Cassette Vision"
+libretro = "Epoch - Super Cassette Vision"
+dat = "no-intro"
+
+[[system]]
+id = "superacan"
+name = "Funtech Super Acan"
+libretro = "Funtech - Super Acan"
+dat = "no-intro"
+
+[[system]]
+id = "vc4000"
+name = "Interton VC 4000"
+libretro = "Interton - VC 4000"
+dat = "no-intro"
+
+[[system]]
+id = "creativision"
+name = "VTech CreatiVision"
+libretro = "VTech - CreatiVision"
+dat = "no-intro"
+
+[[system]]
+id = "vsmile"
+name = "VTech V.Smile"
+libretro = "VTech - V.Smile"
+dat = "no-intro"
+
+[[system]]
+id = "gamecom"
+name = "Tiger Game.com"
+libretro = "Tiger - Game.com"
+dat = "no-intro"
+extensions = ["tgc"]
+
+[[system]]
+id = "gamemaster"
+name = "Hartung Game Master"
+libretro = "Hartung - Game Master"
+dat = "no-intro"
+
+[[system]]
+id = "supervision"
+name = "Watara Supervision"
+libretro = "Watara - Supervision"
+dat = "no-intro"
+extensions = ["sv"]
+
+[[system]]
+id = "gamate"
+name = "Bit Corporation Gamate"
+libretro = "Bit Corporation - Gamate"
+
+[[system]]
+id = "megaduck"
+name = "Mega Duck / Cougar Boy"
+libretro = "Creatronic - Mega Duck - Cougar Boy"
+
+[[system]]
+id = "pv1000"
+name = "Casio PV-1000"
+libretro = "Casio - PV-1000"
+dat = "no-intro"
+
+[[system]]
+id = "loopy"
+name = "Casio Loopy"
+libretro = "Casio - Loopy"
+dat = "no-intro"
+
+[[system]]
+id = "gp32"
+name = "GamePark GP32"
+libretro = "GamePark - GP32"
+dat = "no-intro"
+extensions = ["gxb"]
+
+[[system]]
+id = "picno"
+name = "Konami Picno"
+libretro = "Konami - Picno"
+dat = "no-intro"
+
+[[system]]
+id = "leappad"
+name = "LeapFrog LeapPad"
+libretro = "LeapFrog - LeapPad"
+dat = "no-intro"
+
+[[system]]
+id = "leapster"
+name = "LeapFrog Leapster"
+libretro = "LeapFrog - Leapster Learning Game System"
+dat = "no-intro"
+
+[[system]]
+id = "arduboy"
+name = "Arduboy"
+libretro = "Arduboy Inc - Arduboy"
+dat = "no-intro"
+extensions = ["arduboy"]
+
+[[system]]
+id = "handheld"
+name = "Game & Watch and LCD handhelds"
+libretro = "Handheld Electronic Game"
+extensions = ["mgw"]
+
+[[system]]
+id = "threedo"
+name = "3DO"
+libretro = "The 3DO Company - 3DO"
+dat = "redump"
+
+[[system]]
+id = "cdi"
+name = "Philips CD-i"
+libretro = "Philips - CD-i"
+dat = "redump"
+
+[[system]]
+id = "j2me"
+name = "Java ME phones"
+libretro = "Mobile - J2ME"
+dat = "no-intro"
+extensions = ["jar", "jad"]
+
+[[system]]
+id = "palmos"
+name = "Palm OS"
+libretro = "Mobile - Palm OS"
+dat = "no-intro"
+extensions = ["prc"]
+
+[[system]]
+id = "symbian"
+name = "Symbian"
+libretro = "Mobile - Symbian"
+dat = "no-intro"
+extensions = ["sis", "sisx"]
+
+[[system]]
+id = "zeebo"
+name = "Zeebo"
+libretro = "Mobile - Zeebo"
+dat = "no-intro"

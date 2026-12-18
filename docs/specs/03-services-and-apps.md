@@ -251,7 +251,7 @@ Not every game will follow this; the defaults make the ones that do work well an
 
 ### 5.1 ROM systems and lanes
 
-*Built (RUY-1876; host-tested, VM check pending: the image's table loads in ruya-gamedata and the ROM Manager lists the systems).* The ROM collection's systems are one data file, `/usr/share/ruyaos/systems.toml` (`ruya-systems` reads it; ADR-048 A8). Every ROM or disc system a player can own is a `[[system]]` block, whether or not an app plays it yet: its files are sorted into `/var/lib/ruyaos/roms/<id>/`, counted and listed in the ROM Manager, and Play says "no app yet" until an app declares the system in `x-ruya-systems` (RUY-1873). The table has 81 systems.
+*Built (RUY-1876; host-tested, VM check pending: the image's table loads in ruya-gamedata and the ROM Manager lists the systems).* The ROM collection's systems are one data file, `/usr/share/ruyaos/systems.toml` (`ruya-systems` reads it; ADR-048 A8). Every ROM or disc system a player can own is a `[[system]]` block, whether or not an app plays it yet: its files are sorted into `/var/lib/ruyaos/roms/<id>/`, counted and listed in the ROM Manager, and Play says "no app yet" until an app declares the system in `x-ruya-systems` (RUY-1873). The table has 114 systems.
 
 - **Ids** are the community short name, lowercase letters and digits only (`sega32x`, `neogeocd`, `atari7800`); an id names the folder, the consent key `roms.<id>` and `requires.rom.system`. A test holds the first 18 systems unchanged (id, name, libretro name, dat, extensions).
 - **`libretro`** is the exact name in libretro-database: the dat is `metadat/<dat>/<libretro>.dat` and the art is the libretro-thumbnails folder of the same name with spaces as `_` (ruya-romfetch builds both from this one name). A system no catalogue lists (Dragon, Gamate, ...) has a descriptive vendor-and-system name and no `dat`. `tests/libretro-catalogue.txt` of `ruya-systems` is the list of catalogue names (no dat contents) the tests check every `dat` against; refresh it when a system is added.
@@ -259,9 +259,9 @@ Not every game will follow this; the defaults make the ones that do work well an
 - **`extensions`** are specific to one system. A name two systems both mean is written under each and in the top-level `shared_extensions` (`pbp`, `st`, `rvz`, `d64`, `prg`, `tap`, `dsk`, `cas`): such a file needs a system in the ROM Manager. The loader refuses an unlisted double claim, a system extension that is a disc image (`bin`, `iso`, `img`, `chd`), an archive (`zip`, `7z`) or `rom`, `cue`, `m3u`. Disc systems (PlayStation and the like) list none: their images are the shared disc extensions and need a system until the signature check of RUY-1886 resolves an `.iso` (an Xbox, Xbox 360, PS2 or GameCube image by its own magic). Arcade zips, DOS, ScummVM and the fantasy consoles are RUY-1887's, not in this table.
 - **Keys, BIOS and firmware are the player's**, never the image's; emulators are third-party Flatpaks; nothing here ships anything of a vendor's.
 
-Systems without a thumbnails folder: chip8, ereader, switch, beena, naomi, naomi2, psvita, pc98, jaguarcd, atari8bit, pocketchallenge, amiga, amigacd32, cdtv, pet, cpc, x68000, x1, apple2, dragon, coco, fmtowns, enterprise, tvcomputer.
+Systems without a thumbnails folder: chip8, ereader, switch, beena, naomi, naomi2, psvita, pc98, jaguarcd, atari8bit, pocketchallenge, amiga, amigacd32, cdtv, pet, cpc, x68000, x1, apple2, dragon, coco, fmtowns, enterprise, tvcomputer, vc4000, gamate, megaduck, picno, leappad, leapster, arduboy, cdi, j2me, palmos, symbian, zeebo.
 
-Systems without a dat: chip8, wiiu, switch, ps4, neogeo, pet, cpc, zxspectrum, zx81, apple2, dragon, coco, enterprise, tvcomputer.
+Systems without a dat: chip8, wiiu, switch, ps4, neogeo, pet, cpc, zxspectrum, zx81, apple2, dragon, coco, enterprise, tvcomputer, gamate, megaduck, handheld.
 
 **Lanes.** The last column is the libretro core that could play the system, from libretro's core list: *candidate*, not built, unverified until a lane ticket installs and tests it. No core ships in the image (emulators are Store apps, ADR-014); "none yet" is a system no libretro core plays that we know of. A system with a candidate and no app is still "no app yet" to Play.
 
@@ -348,6 +348,39 @@ Systems without a dat: chip8, wiiu, switch, ps4, neogeo, pet, cpc, zxspectrum, z
 | `fmtowns` | Fujitsu FM Towns | Fujitsu - FM Towns | redump | none yet |
 | `enterprise` | Enterprise 128 | Enterprise - 128 | none | none yet |
 | `tvcomputer` | Videoton TV-Computer | Videoton - TV-Computer | none | none yet |
+| `colecovision` | ColecoVision | Coleco - ColecoVision | no-intro | candidate: blueMSX, Gearcoleco |
+| `intellivision` | Intellivision | Mattel - Intellivision | no-intro | candidate: FreeIntv |
+| `vectrex` | Vectrex | GCE - Vectrex | no-intro | candidate: vecx |
+| `odyssey2` | Magnavox Odyssey 2 | Magnavox - Odyssey2 | no-intro | candidate: O2EM |
+| `videopac` | Philips Videopac+ | Philips - Videopac+ | no-intro | candidate: O2EM |
+| `channelf` | Fairchild Channel F | Fairchild - Channel F | no-intro | candidate: FreeChaF |
+| `studio2` | RCA Studio II | RCA - Studio II | no-intro | none yet |
+| `arcadia` | Emerson Arcadia 2001 | Emerson - Arcadia 2001 | no-intro | none yet |
+| `adventurevision` | Entex Adventure Vision | Entex - Adventure Vision | no-intro | none yet |
+| `scv` | Epoch Super Cassette Vision | Epoch - Super Cassette Vision | no-intro | none yet |
+| `superacan` | Funtech Super Acan | Funtech - Super Acan | no-intro | none yet |
+| `vc4000` | Interton VC 4000 | Interton - VC 4000 | no-intro | none yet |
+| `creativision` | VTech CreatiVision | VTech - CreatiVision | no-intro | none yet |
+| `vsmile` | VTech V.Smile | VTech - V.Smile | no-intro | none yet |
+| `gamecom` | Tiger Game.com | Tiger - Game.com | no-intro | none yet |
+| `gamemaster` | Hartung Game Master | Hartung - Game Master | no-intro | candidate: Gearsystem |
+| `supervision` | Watara Supervision | Watara - Supervision | no-intro | candidate: Potator |
+| `gamate` | Bit Corporation Gamate | Bit Corporation - Gamate | none | none yet |
+| `megaduck` | Mega Duck / Cougar Boy | Creatronic - Mega Duck - Cougar Boy | none | candidate: SameDuck |
+| `pv1000` | Casio PV-1000 | Casio - PV-1000 | no-intro | none yet |
+| `loopy` | Casio Loopy | Casio - Loopy | no-intro | none yet |
+| `gp32` | GamePark GP32 | GamePark - GP32 | no-intro | none yet |
+| `picno` | Konami Picno | Konami - Picno | no-intro | none yet |
+| `leappad` | LeapFrog LeapPad | LeapFrog - LeapPad | no-intro | none yet |
+| `leapster` | LeapFrog Leapster | LeapFrog - Leapster Learning Game System | no-intro | none yet |
+| `arduboy` | Arduboy | Arduboy Inc - Arduboy | no-intro | candidate: Arduous |
+| `handheld` | Game & Watch and LCD handhelds | Handheld Electronic Game | none | candidate: Game & Watch (gw) |
+| `threedo` | 3DO | The 3DO Company - 3DO | redump | candidate: Opera |
+| `cdi` | Philips CD-i | Philips - CD-i | redump | candidate: SAME CDi |
+| `j2me` | Java ME phones | Mobile - J2ME | no-intro | none yet |
+| `palmos` | Palm OS | Mobile - Palm OS | no-intro | none yet |
+| `symbian` | Symbian | Mobile - Symbian | no-intro | none yet |
+| `zeebo` | Zeebo | Mobile - Zeebo | no-intro | none yet |
 
 ## 6. Media
 
