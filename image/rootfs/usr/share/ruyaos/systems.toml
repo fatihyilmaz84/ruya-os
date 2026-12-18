@@ -292,3 +292,36 @@ id = "naomi2"
 name = "Sega NAOMI 2 (discs)"
 libretro = "Sega - Naomi 2"
 dat = "redump"
+
+# Sony and Microsoft (RUY-1876)
+
+[[system]]
+id = "ps3"
+name = "PlayStation 3"
+libretro = "Sony - PlayStation 3"
+dat = "redump"
+
+[[system]]
+id = "ps4"
+name = "PlayStation 4"
+libretro = "Sony - PlayStation 4"
+
+[[system]]
+id = "psvita"
+name = "PlayStation Vita"
+libretro = "Sony - PlayStation Vita"
+dat = "no-intro"
+extensions = ["vpk"]
+
+[[system]]
+id = "xbox"
+name = "Xbox"
+libretro = "Microsoft - Xbox"
+dat = "redump"
+extensions = ["xiso"]
+
+[[system]]
+id = "xbox360"
+name = "Xbox 360"
+libretro = "Microsoft - Xbox 360"
+dat = "redump"
