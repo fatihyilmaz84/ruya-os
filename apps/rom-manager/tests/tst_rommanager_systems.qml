@@ -406,22 +406,26 @@ Item {
             compare(card(5).opacity, 1)
         }
 
-        // A card: the title and, under it, the system's name; a set adds " · 2 discs" (the record's `discs`), one disc
-        // the system alone; in Turkish "2 disk". A set is one card.
-        function test_cards_say_the_system_and_the_discs() {
+        // A card: the title and, for a set, "2 discs" under it (the record's `discs`; in Turkish "2 disk"); never the
+        // system's name, the page is titled with it; a one-disc game has no second line. A set is one card.
+        function test_cards_say_the_discs_only() {
             const app = systemsApp()
             const grid = openSystem(app, "psx")
             compare(grid.count, 1, "a set is one card")
             const card = child(app, "entryCard_" + gamma)
+            const detail = findChild(card, "artCardDetail")
             compare(findChild(card, "artCardTitle").text, "Gamma Saga")
-            compare(findChild(card, "artCardDetail").text, "PlayStation · 2 discs")
+            compare(detail.text, "2 discs")
+            verify(detail.visible)
             hooks.setLanguage("tr")
-            tryCompare(findChild(card, "artCardDetail"), "text", "PlayStation · 2 disk")
+            tryCompare(detail, "text", "2 disk")
             hooks.setLanguage("en")
+            tryCompare(detail, "text", "2 discs")
             RomsManage.mockPut([{ id: gamma, discs: 1 }])
-            tryCompare(findChild(card, "artCardDetail"), "text", "PlayStation")
+            tryCompare(detail, "text", "")
+            verify(!detail.visible, "a one-disc game has no second line")
             RomsManage.mockPut([{ id: gamma, discs: 3 }])
-            tryCompare(findChild(card, "artCardDetail"), "text", "PlayStation · 3 discs")
+            tryCompare(detail, "text", "3 discs")
         }
 
         // The pills: Unavailable (neutral) on an entry that is not available, Not identified (warning) on one that is not

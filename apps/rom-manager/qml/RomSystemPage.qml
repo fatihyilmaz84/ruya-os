@@ -6,8 +6,8 @@ import RuyaKit
 // (`cardWidthHero`) `cardGap` apart, 4 columns with the leftover width split left and right (x 124 at 1080p), from y 258,
 // whole rows, the next row peeking (RomGrid). The frame creates it with `systemId` and `title` (the system's name). A card
 // is an ArtCard: the tint of the entry's id with the title's first letter until the door serves art, the title, and under
-// it the system's name, with " · 2 discs" for a set (the record's `discs`, one disc: the system alone); a pill says
-// Unavailable (a set with a member on a drive that is away) or, if that does not hold, Not identified. A set is one card.
+// it "2 discs" for a set (the record's `discs`; the page is titled with the system, so a card does not repeat it, and a
+// one-disc game has no second line); a pill says Unavailable (a set with a member on a drive that is away) or, if that does not hold, Not identified. A set is one card.
 //
 // The games are RomEntries: ListEntries by system, pages of 500, read again when EntriesChanged says the collection
 // changed. The grid keeps its rows by entry id (RomGrid.apply), so the focus stays on its card through every change; when
@@ -83,7 +83,7 @@ RomPage {
             width: grid.itemWidth * grid.u
             itemId: card.model.entryId
             title: card.model.title
-            detail: card.model.discs > 1 ? qsTr("%1 · %n disc(s)", "A game card's second line: the system, then how many discs the set has", card.model.discs).arg(page.title) : page.title
+            detail: card.model.discs > 1 ? qsTr("%n disc(s)", "A game card's second line: how many discs the set has", card.model.discs) : ""
             unavailable: !card.model.available
             unidentified: !card.model.identified
             focused: GridView.isCurrentItem && GridView.view.activeFocus
