@@ -30,7 +30,7 @@ shared `ds/` folder.
 | `rom-door/` | RuyaOS ROM Door | https://claude.ai/artifact/6Tqfesk9SsMpdrFp6VnVUb | `1797236476-1109` (2026-12-14) | 66 | `04-design-system.md` 5.6 (the ROM door's shell surfaces, RUY-1367; the import sheet's "Needs a system" group, RUY-1740) |
 | `rom-manager-art/` | RuyaOS ROM Manager Art | https://claude.ai/artifact/JsacQM8mQ5owrs5jAErffw | `1797536933-c7e2` (2026-12-17) | 26 | `04-design-system.md` 5.6 (the app's own artwork, RUY-1857); also holds the real image files and `make-art.py` |
 | `home/` | RuyaOS Home | https://claude.ai/artifact/HzokFJaEfYce9iesoK78ig | `1797582800-e8ab` (2026-12-18) | 42 | `02-shell.md` 1.10, `04-design-system.md` 5.7 (Home rows, pin, reorder, Settings > Home, RUY-932) |
-| `library-filters/` | RuyaOS Library Filters | https://claude.ai/artifact/TDdaSmkyuertsbopwKxbH3 | `1797602405-b21a` (2026-12-18) | 57 | `02-shell.md` 1.11, `04-design-system.md` 5.8 (chip bar, Filter & sort sheet, card sizes, empty result, RUY-934) |
+| `library-filters/` | RuyaOS Library Filters | https://claude.ai/artifact/TDdaSmkyuertsbopwKxbH3 | `1797604729-1574` (2026-12-18) | 57 | `02-shell.md` 1.11, `04-design-system.md` 5.8 (chip bar, Filter & sort sheet, card sizes, empty result, RUY-934) |
 
 In every folder: `Main.dc.html` is the canvas itself (the components and
 states), the other `*.dc.html` files are one frame each (`-720` is the 720p

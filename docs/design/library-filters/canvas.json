@@ -22,28 +22,28 @@
    "y": 0,
    "w": 1920,
    "h": 1080,
-   "title": "1 Games default: chip bar empty, focus on Filter & sort · 1080p"
+   "title": "1 Games default: Search field and Filter & sort, bar otherwise empty, button focused · 1080p"
   },
   "Games-default-tr.dc.html": {
    "x": 2000,
    "y": 0,
    "w": 1920,
    "h": 1080,
-   "title": "1 Games default: chip bar empty, focus on Filter & sort · Türkçe · 1080p"
+   "title": "1 Games default: Search field and Filter & sort, bar otherwise empty, button focused · Türkçe · 1080p"
   },
   "Games-default-720.dc.html": {
    "x": 4000,
    "y": 0,
    "w": 1280,
    "h": 720,
-   "title": "1 Games default: chip bar empty, focus on Filter & sort · 720p"
+   "title": "1 Games default: Search field and Filter & sort, bar otherwise empty, button focused · 720p"
   },
   "Games-default-tr-720.dc.html": {
    "x": 5360,
    "y": 0,
    "w": 1280,
    "h": 720,
-   "title": "1 Games default: chip bar empty, focus on Filter & sort · Türkçe · 720p"
+   "title": "1 Games default: Search field and Filter & sort, bar otherwise empty, button focused · Türkçe · 720p"
   },
   "Chips-one.dc.html": {
    "x": 0,
@@ -483,7 +483,7 @@
    "w": 900,
    "fill": "orange",
    "size": 24,
-   "text": "1 Bar with no filter: only the Filter & sort button (right edge). Same height as a chip (buttonHeight 76). Up goes to the nav, Down enters the grid."
+   "text": "1 Bar with no filter: the Search field (first item) and the Filter & sort button (right edge), both the height of a chip (buttonHeight 76). Up goes to the nav, Down enters the grid. Boards 1 to 8 draw the ONE-button rule of 02 1.11; boards 9 to 12 the two-button alternative; 13 the Search field."
   },
   "n2": {
    "x": -1100,
