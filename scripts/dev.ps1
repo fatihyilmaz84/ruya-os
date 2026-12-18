@@ -862,6 +862,114 @@ exit 0
     Record "kit runner names self-check (dev.ps1 kit: none named = all, .exe suffix, an unknown name, RUY-1849)" $okNames
 }
 
+# RUY-1891: -Mode image-data runs the real Rust branch of revert-check.ps1 for a file under image\, with the crate named by
+# -Crate. A fixture checkout (image\, services\) has a fake `cargo` first on PATH that prints the call it got and fails its
+# one test when the image file holds value=bad (and runs no test when -Test is "nomatch"), so a row that drops -p <crate> or
+# the -Test filters, runs another command, or lets a no-test run read as green fails here. The refusals (a file outside
+# image\, no -Crate, a file under image\ in the default mode) are asserted to exit 2 with the file untouched.
+function Test-RevertCheckImageDataMode {
+    $fx = New-RevertCheckFixture "imgdata"
+    $image = Join-Path $fx "image\rootfs\usr\share\ruyaos"
+    $shim = Join-Path $fx "shim"
+    New-Item -ItemType Directory -Path $image, $shim, (Join-Path $fx "services") -Force | Out-Null
+    $target = Join-Path $image "table.toml"
+    $outside = Join-Path $fx "scripts\target.txt"
+    # the shim finds the image file from its own folder (shim\..\image\...), like cargo would through include_str!
+    [IO.File]::WriteAllText((Join-Path $shim "cargo.cmd"), ("@echo off`r`n" +
+        "echo %* | findstr /c:nomatch >nul`r`nif not errorlevel 1 (`r`n  echo test result: ok. 0 passed; 0 failed`r`n  exit /b 0`r`n)`r`n" +
+        "echo %* | findstr /c:`"-p ruya-fixture --all-features -- the_table`" >nul`r`nif errorlevel 1 exit /b 0`r`n" +
+        "findstr /c:value=bad `"%~dp0..\image\rootfs\usr\share\ruyaos\table.toml`" >nul`r`nif not errorlevel 1 (`r`n  echo test the_table_is_good ... FAILED`r`n  echo test result: FAILED. 0 passed; 1 failed`r`n  exit /b 101`r`n)`r`n" +
+        "echo test result: ok. 1 passed; 0 failed`r`nexit /b 0`r`n"))
+    $script = Join-Path $fx "scripts\revert-check.ps1"
+    $oldPath = $env:PATH
+    $ok = $true
+    $cases = @(
+        @{ Name = "red test"; Mode = "image-data"; Crate = "ruya-fixture"; File = $target; New = "value=bad"; Test = @("the_table"); Code = 0; Want = @('(?m)^CAUGHT', '(?m)^    the_table_is_good\s*$'); Lack = @('NOT CAUGHT') },
+        @{ Name = "green test"; Mode = "image-data"; Crate = "ruya-fixture"; File = $target; New = "value=good"; Test = @("the_table"); Code = 1; Want = @('(?m)^NOT CAUGHT'); Lack = @('(?m)^CAUGHT') },
+        @{ Name = "no test matched"; Mode = "image-data"; Crate = "ruya-fixture"; File = $target; New = "value=good"; Test = @("nomatch"); Code = 2; Want = @('no test matched -Test nomatch in ruya-fixture'); Lack = @('(?m)^CAUGHT', '(?m)^NOT CAUGHT') },
+        @{ Name = "no -Crate"; Mode = "image-data"; Crate = ""; File = $target; New = "value=bad"; Test = @("the_table"); Code = 2; Want = @('needs -Crate'); Lack = @('(?m)^== mutated') },
+        @{ Name = "file outside image"; Mode = "image-data"; Crate = "ruya-fixture"; File = $outside; New = "value=bad"; Test = @("the_table"); Code = 2; Want = @('takes a file under image'); Lack = @('(?m)^== mutated') },
+        @{ Name = "image file, default mode"; Mode = "default"; Crate = ""; File = $target; New = "value=bad"; Test = @("the_table"); Code = 2; Want = @('use -Mode image-data'); Lack = @('(?m)^== mutated') }
+    )
+    foreach ($case in $cases) {
+        [IO.File]::WriteAllText($target, "value=good`n")
+        [IO.File]::WriteAllText($outside, "value=good`n")
+        $splat = @{ File = $case.File; Old = "value=good"; New = $case.New; Mode = $case.Mode; Test = $case.Test }
+        if ($case.Crate) { $splat.Crate = $case.Crate }
+        $env:PATH = "$shim;$oldPath"
+        try { $text = (& $script @splat *>&1 | Out-String -Width 4096) }
+        finally { $env:PATH = $oldPath }
+        $code = $LASTEXITCODE
+        $problems = @()
+        if ($code -ne $case.Code) { $problems += "exit $code, want $($case.Code)" }
+        foreach ($w in $case.Want) { if ($text -notmatch $w) { $problems += "missing /$w/" } }
+        foreach ($l in $case.Lack) { if ($text -match $l) { $problems += "must not print /$l/" } }
+        if ([IO.File]::ReadAllText($target) -ne "value=good`n" -or [IO.File]::ReadAllText($outside) -ne "value=good`n") { $problems += "a file was not restored or was changed" }
+        if ($problems) { $ok = $false; Write-Host "    image-data mode ($($case.Name)): $($problems -join '; '), output:`n$text" -ForegroundColor Yellow }
+    }
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    Record "revert-check image-data mode self-check (cargo test -p <-Crate> with the -Test filters; a red test is CAUGHT, a green one NOT CAUGHT, no test matched is exit 2; no -Crate, a file outside image\, an image file in the default mode are refused, RUY-1891)" $ok
+}
+
+# RUY-1891: scripts\refresh-libretro-catalogue.ps1 against a fake `gh` first on PATH (no network): it logs the calls it gets
+# and lists unsorted names (a non-dat file, the organisation's own repository and a -thumbnail-sources one among them). The
+# output must be exactly the sorted, LF, BOM-less text, the same for a second run, every call must page (--paginate), and a
+# failing or empty listing must leave the old file untouched with exit 1.
+function Test-RefreshLibretroCatalogue {
+    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-catalogue-" + [guid]::NewGuid().ToString("N"))
+    $shim = Join-Path $fx "shim"
+    New-Item -ItemType Directory -Path $shim | Out-Null
+    $log = Join-Path $shim "gh-calls.txt"
+    $ghLines = @("@echo off", "echo %* >> `"%~dp0gh-calls.txt`"", "if exist `"%~dp0fail.flag`" exit /b 1")
+    $ghLines += "echo %* | findstr /c:metadat/no-intro >nul"
+    $ghLines += "if not errorlevel 1 (`r`n  echo Nintendo - NES.dat`r`n  echo Atari - 2600.dat`r`n  echo Atari - 2600 ^(Extra^).dat`r`n  echo README.md`r`n  exit /b 0`r`n)"
+    $ghLines += "echo %* | findstr /c:metadat/redump >nul"
+    $ghLines += "if not errorlevel 1 (`r`n  if exist `"%~dp0empty.flag`" exit /b 0`r`n  echo Sony - PlayStation.dat`r`n  echo Sony - PlayStation.dat`r`n  exit /b 0`r`n)"
+    $ghLines += "echo %* | findstr /c:libretro-thumbnails >nul"
+    $ghLines += "if not errorlevel 1 (`r`n  echo Sony_-_PlayStation`r`n  echo mame2003-thumbnail-sources`r`n  echo libretro-thumbnails`r`n  echo Atari_-_2600`r`n  exit /b 0`r`n)"
+    $ghLines += "exit /b 3"
+    [IO.File]::WriteAllText((Join-Path $shim "gh.cmd"), ($ghLines -join "`r`n") + "`r`n")
+    $out = Join-Path $fx "catalogue.txt"
+    $script = Join-Path $PSScriptRoot "refresh-libretro-catalogue.ps1"
+    $oldPath = $env:PATH
+    $ok = $true
+    function Invoke-Refresh {
+        $env:PATH = "$shim;$oldPath"
+        try { $text = (& $script -Out $out *>&1 | Out-String -Width 4096) } finally { $env:PATH = $oldPath }
+        return @{ Text = $text; Code = $LASTEXITCODE }
+    }
+    $run = Invoke-Refresh
+    $bytes = if (Test-Path -LiteralPath $out) { [IO.File]::ReadAllBytes($out) } else { @() }
+    $text = [Text.Encoding]::UTF8.GetString($bytes)
+    $body = @($text -split "`n" | Where-Object { $_ -and -not $_.StartsWith("#") })
+    $want = @("no-intro/Atari - 2600", "no-intro/Atari - 2600 (Extra)", "no-intro/Nintendo - NES", "redump/Sony - PlayStation", "thumbnails/Atari - 2600", "thumbnails/Sony - PlayStation")
+    $problems = @()
+    if ($run.Code -ne 0) { $problems += "exit $($run.Code): $($run.Text)" }
+    if (($body -join "|") -ne ($want -join "|")) { $problems += "entries '$($body -join '|')'" }
+    if ($text.Contains("`r")) { $problems += "a CR in the file" }
+    if ($bytes.Count -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $problems += "a BOM" }
+    if ($text -notmatch '(?s)\A#.*\n$') { $problems += "the file does not start with the comment header and end with one LF" }
+    $calls = @(Get-Content -LiteralPath $log)
+    if ($calls.Count -ne 3) { $problems += "$($calls.Count) gh calls, want 3" }
+    foreach ($c in $calls) { if ($c -notmatch '--paginate') { $problems += "a gh call does not page: $c" } }
+    if (($calls -join "`n") -match '(?i)authorization|token') { $problems += "a gh call names a token" }
+    $first = $bytes
+    $run = Invoke-Refresh
+    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($out)) -ne [Convert]::ToBase64String([byte[]]$first)) { $problems += "a second run wrote other bytes" }
+    # a failing call and an empty set leave the file as it was
+    foreach ($flag in @("fail.flag", "empty.flag")) {
+        [IO.File]::WriteAllText((Join-Path $shim $flag), "x")
+        $run = Invoke-Refresh
+        Remove-Item -LiteralPath (Join-Path $shim $flag)
+        if ($run.Code -ne 1) { $problems += "$flag : exit $($run.Code), want 1" }
+        if ($run.Text -notmatch 'is unchanged') { $problems += "$flag : no 'is unchanged' line" }
+        if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($out)) -ne [Convert]::ToBase64String([byte[]]$first)) { $problems += "$flag : the file changed" }
+    }
+    if ($problems) { $ok = $false; Write-Host "    catalogue refresh: $($problems -join '; ')" -ForegroundColor Yellow }
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    Record "libretro catalogue refresh self-check (fake gh: every call pages; sorted, deduplicated, LF, no BOM, the same bytes twice; non-dat and non-art repositories left out; a failing or empty listing leaves the file as it was, RUY-1891)" $ok
+}
+
 # RUY-1231: the one Find-Bash (lib-bash.ps1) never returns the WSL launcher in System32 (a host script that ran in
 # WSL would break "builders run nothing in WSL"). Fake PATHs and a fake %ProgramFiles% (no Git in it): a PATH that
 # lists only System32\bash.exe finds nothing; one that lists it first and another bash second finds the second; and
@@ -2031,6 +2139,10 @@ function Test-ScriptSelfChecks {
     Test-RevertCheckCommandModes
     Step "Revert check kit mode self-check (RUY-1849)"
     Test-RevertCheckKitMode
+    Step "Revert check image-data mode self-check (RUY-1891)"
+    Test-RevertCheckImageDataMode
+    Step "Libretro catalogue refresh self-check (RUY-1891)"
+    Test-RefreshLibretroCatalogue
     Step "Find-Bash self-check (RUY-1231)"
     Test-FindBash
     Step "VM check runner self-check (RUY-1393)"
