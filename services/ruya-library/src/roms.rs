@@ -82,6 +82,16 @@ fn text<'a>(record: &'a Dict, key: &str) -> Option<&'a str> {
     <&str>::try_from(value).ok()
 }
 
+/// The art roles of entry `id`: its box art as `cover`, the file `ruya_ids::art_path` names (the
+/// record's `art` token; the shell reads the folder through its group, 01 §2). No roles when the
+/// record has no token ("") or one that is not a valid token (a hostile name never becomes a path).
+fn cover_of(id: &str, record: &Dict) -> Vec<(String, String)> {
+    text(record, "art")
+        .and_then(|token| ruya_ids::art_path(id, token))
+        .map(|path| vec![("cover".to_owned(), path)])
+        .unwrap_or_default()
+}
+
 /// The Library item of one `ListEntries` record (the GameData1 Entry record), or `None` when it is
 /// not an entry: an id that is not an entry id, a system id outside the grammar, a title that is
 /// empty once cleaned, no members, no `discs` (u32) of 1 to its members. The disc count is the
@@ -117,8 +127,7 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
         source: Source::Rom,
         // No Play yet (RUY-453, RUY-838): nothing for Session1 to start.
         launch: String::new(),
-        // A neutral placeholder until the artwork helper exists (ADR-048 A5).
-        art: Vec::new(),
+        art: cover_of(id, record),
         last_played: 0,
         play: None,
         declared: Vec::new(),
@@ -314,6 +323,41 @@ mod tests {
         bad.insert("discs".into(), owned(Value::from(2u32)));
         let (items, left_out) = items(&[bad, record(16, "Good", &["g.bin"], true)], &names());
         assert_eq!((items.len(), left_out), (1, 1));
+    }
+
+    /// RUY-1799: the record's `art` token makes the item's `cover`, the path `ruya_ids::art_path`
+    /// names under the art folder; no token, an empty one, one of another type or one that is not a
+    /// valid token leaves the item without any art key (and the record an item all the same).
+    #[test]
+    fn a_covers_path_is_the_art_folder_and_the_records_token() {
+        let with = |token: Option<Value<'static>>| {
+            let mut r = record(20, "Covered", &["c.bin"], true);
+            if let Some(v) = token {
+                r.insert("art".into(), owned(v));
+            }
+            item_of(&r, &names()).unwrap().art
+        };
+        assert_eq!(
+            with(Some(Value::from("182e8d6ec395c799"))),
+            vec![(
+                "cover".to_owned(),
+                format!(
+                    "/var/lib/ruyaos/romart/{}-182e8d6ec395c799.webp",
+                    entry_id(20)
+                )
+            )],
+            "the folder, the entry id, the token"
+        );
+        for none in [
+            None,
+            Some(Value::from("")),
+            Some(Value::from("../../etc/passwd")),
+            Some(Value::from("UPPER")),
+            Some(Value::from("a".repeat(ruya_ids::MAX_ART_TOKEN + 1))),
+            Some(Value::from(7u32)),
+        ] {
+            assert!(with(none.clone()).is_empty(), "{none:?}");
+        }
     }
 
     /// Paging past 500: a collection of 1201 entries is three calls (500, 500, 201), each asked

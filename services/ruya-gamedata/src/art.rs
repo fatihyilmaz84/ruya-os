@@ -47,7 +47,7 @@ use crate::status::Status;
 
 /// The art folder (tmpfiles.d/ruyaos.conf, 2750 ruya-gamedata:ruya-shell; the unit's
 /// `ReadWritePaths=`).
-pub const ART_DIR: &str = "/var/lib/ruyaos/romart";
+pub const ART_DIR: &str = ruya_ids::ART_DIR;
 /// The service's read-only view of it (the unit's `BindReadOnlyPaths=`), which OpenArt opens through.
 pub const ART_VIEW_DIR: &str = "/run/ruya-gamedata/art";
 /// The mode of an art file: the owner writes, the group ruya-shell reads (the folder's setgid

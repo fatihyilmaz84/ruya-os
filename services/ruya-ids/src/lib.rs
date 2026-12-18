@@ -326,6 +326,18 @@ pub fn art_file_name(entry: &str, token: &str) -> Option<String> {
         .then(|| format!("{entry}-{token}.{ART_EXTENSION}"))
 }
 
+/// The box art folder (tmpfiles.d/ruyaos.conf, 2750 ruya-gamedata:ruya-shell): the one place its path
+/// is written. ruya-gamedata stores art there; ruya-library serves [`art_path`] to the shell, which
+/// reads it through the folder's group.
+pub const ART_DIR: &str = "/var/lib/ruyaos/romart";
+
+/// The full path of an entry's box art, [`ART_DIR`] and its [`art_file_name`]; `None` when `entry`
+/// is not a [`valid_entry_id`] or `token` not a [`valid_art_token`] (so a token that is "" - no art
+/// - or hostile never names a file).
+pub fn art_path(entry: &str, token: &str) -> Option<String> {
+    art_file_name(entry, token).map(|name| format!("{ART_DIR}/{name}"))
+}
+
 /// The entry id and the token of a box art file name ([`art_file_name`]'s exact form); `None` for
 /// any other name, so an odd name in the art folder is never served.
 pub fn parse_art_file_name(name: &str) -> Option<(&str, &str)> {
@@ -715,6 +727,20 @@ mod tests {
             assert_eq!(parse_art_file_name(&odd), None, "{odd}");
             assert!(!is_art_temp_name(&odd), "{odd}");
         }
+    }
+
+    /// RUY-1799: the path a reader opens is the art folder and the one file name, and only a
+    /// valid entry and token make one.
+    #[test]
+    fn an_art_path_is_the_folder_and_the_file_name() {
+        let entry = entry_id_from([7; ENTRY_ID_BYTES]);
+        assert_eq!(
+            art_path(&entry, "3f2a9c01"),
+            Some(format!("/var/lib/ruyaos/romart/{entry}-3f2a9c01.webp"))
+        );
+        assert_eq!(art_path(&entry, ""), None, "no token, no art");
+        assert_eq!(art_path(&entry, "../x"), None);
+        assert_eq!(art_path("abc", "a"), None);
     }
 
     #[test]

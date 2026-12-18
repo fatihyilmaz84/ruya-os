@@ -48,7 +48,7 @@ int rank(const LibraryItem &i)
 }
 
 // A ROM entry of the console's collection as Library1 serves it (RUY-144): one item per entry, a set
-// included; no launch spec and no art (the neutral placeholder) yet.
+// included; no launch spec and no art (the "romart:<dir>" scenario gives one a cover).
 LibraryItem rom(const char *entry, const char *title, const char *system, const char *systemName,
                 int members, int discs)
 {

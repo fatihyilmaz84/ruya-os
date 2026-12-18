@@ -6031,6 +6031,20 @@ def restart():
     for name, lines in (("fake-journal-romfetch", rlines), ("fake-journal-gamedata", glines)):
         open(os.path.join(gd, name), "w").write("".join(l + "\n" for l in lines))
 if tool == "busctl":
+    if "ListItems" in args:
+        # RUY-1799: Library1 as ruya-shell sees it (busctl --json=short): each index entry one ROM item, its `art` the
+        # cover of the art folder's file when it has one ("no_cover": a library that does not list it).
+        recs = []
+        try:
+            entries = json.load(open(os.path.join(gd, "index.json")))["entries"]
+        except (OSError, ValueError):
+            entries = []
+        for e in entries:
+            files = art_of(e["id"])
+            cover = {"cover": art + "/" + files[0]} if files and "no_cover" not in bugs else {}
+            recs.append({"id": {"type": "s", "data": "rom:" + e["id"]}, "art": {"type": "a{ss}", "data": cover}})
+        print(json.dumps({"type": "aa{sv}", "data": [recs]}))
+        sys.exit(0)
     member = args[5]
     if member == "ListSystems":
         print('sa(sss) "ok" 0')
@@ -6131,6 +6145,8 @@ case "\$*" in *vm-roms-probe.py\ romfetch\ *) shift 2; exec "$realpy" "$rf/fake.
 exec "$realpy" "\$@"
 SHIMEOF
 chmod +x "$rf/bin/python3"
+# runuser -u <user> -- <command>: the command as itself (the host has no users).
+printf '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n' > "$rf/bin/runuser"; chmod +x "$rf/bin/runuser"
 # No users to own files on the host: chown does nothing.
 printf '#!/bin/sh\nexit 0\n' > "$rf/bin/chown"; chmod +x "$rf/bin/chown"
 # art (RUY-1797): ruya-gamedata's state folder holds an index of one entry before the check; the check puts it back.
@@ -6143,7 +6159,7 @@ rf_reset() {
 romfetch() { # <mode>; FAKE_BUG in the environment
     rf_reset
     ROMFETCH_SOCK="$rf/ruya-romfetch.sock" ROMFETCH_WORK="$rf/work" ROMFETCH_GD_STATE="$rf/gd" ROMFETCH_GD_COLL="$rf/coll" \
-        ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 \
+        ROMFETCH_ART="$rf/art" ROMFETCH_ART_BACKUP="$rf/art-backup" ROMFETCH_ART_TRIES=2 ROMFETCH_LIB_TRIES=2 \
         PATH="$rf/bin:$shims:$PATH" bash "$here/vm-romfetch-check.sh" "$1" 2>&1
 }
 out="$(romfetch check)"
@@ -6159,7 +6175,7 @@ for want in "PASS: ruya-romfetch.socket is active" "PASS: $rf/ruya-romfetch.sock
     "PASS: and the refused peer" "PASS: the helper's journal names no title" "PASS: no helper instance is left running" \
     "PASS: SetSetting turns artwork on" "PASS: the kept nes table has the row 'Super Mario Bros. (World)'" \
     "PASS: the identified entry's cover is stored as c0ffee" "PASS: the cover is 640 ruya-gamedata:ruya-shell" "PASS: the cover is a WebP" \
-    "PASS: ListEntries carries its token as art" "PASS: the helper's journal has the cover's line" "PASS: ruya-gamedata's journal has the stored line" \
+    "PASS: ListEntries carries its token as art" "PASS: Library1 lists rom:c0ffee" "PASS: the helper's journal has the cover's line" "PASS: ruya-gamedata's journal has the stored line" \
     "PASS: ruya-gamedata's journal names no title" "PASS: SetSetting turns artwork off" "PASS: DeleteArtwork answers ok" \
     "PASS: artwork off: no cover is fetched again" "PASS: artwork off: the helper is asked for no art" \
     "PASS: a multi-disc set's first disc title names a thumbnail" "ALL CHECKS PASSED"; do
@@ -6176,7 +6192,7 @@ expect_lacks "romfetch check: no FAIL when all is well" "$out" "FAIL"
 [ "$(cat "$rf/gd/fake-artwork")" = true ] && pass "romfetch art: puts the artwork setting back" || fail "romfetch art: artwork is '$(cat "$rf/gd/fake-artwork")'"
 for case in "no_row:FAIL: the kept nes table has no row 'Super Mario Bros. (World)'" "no_art:FAIL: no cover of the identified entry arrived" \
     "art_mode:FAIL: the cover is '644 ruya-gamedata ruya-shell'" "not_webp:FAIL: the cover is a WebP" "gd_title:FAIL: ruya-gamedata's journal names a title" \
-    "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail"; do
+    "no_cover:FAIL: Library1 ListItems: rom:c0ffee" "off_fetch:FAIL: artwork off: the helper was asked" "no_disc:FAIL: a multi-disc set's first disc title names a thumbnail"; do
     out="$(FAKE_BUG="${case%%:*}" romfetch art)"
     expect_contains "romfetch art: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "romfetch art: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
