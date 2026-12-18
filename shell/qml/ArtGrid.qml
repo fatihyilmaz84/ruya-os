@@ -115,8 +115,8 @@ RowGrid {
         holdProgress: hold.ringProgress
         running: runStateNow === "running"
         closing: runStateNow === "closing"
-        // A ROM game (RUY-144): its system and disc count under the title, the pill while its files are absent.
-        detail: InstallationText.romLine(entry)
+        // A ROM game (RUY-144): the title alone, as every game's card (RUY-1870: its system is on the game page and in
+        // the filters); the pill while its files are absent.
         unavailable: InstallationText.unavailable(entry)
         opacity: peek ? Theme.peekOpacity : 1
         Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }

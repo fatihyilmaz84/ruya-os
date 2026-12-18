@@ -114,8 +114,8 @@ Item {
             compare(launchSpy.count, 0)
         }
 
-        // Games: the set's card says its system and disc count, the cartridge's card its state; the ROM Manager
-        // filter shows the two; Accept opens the page and starts nothing.
+        // Games: a ROM's card is the title alone (RUY-1870: no system line, no disc count), the cartridge's card also
+        // its state; the ROM Manager filter shows the two; Accept opens the page and starts nothing.
         function test_games_shows_rom_cards_and_filters_them() {
             start()
             openGames()
@@ -123,13 +123,19 @@ Item {
             compare(grid.count, 10, "eight games and two ROMs")
             compare(grid.ids[0], tc.setId, "unplayed: by title")
             const set = find("gameCard_" + tc.setId)
-            compare(set.detail, "PlayStation · 2 discs")
+            compare(set.title, "Ashen Odyssey")
+            compare(set.detail, "", "a ROM's card has no system line")
             compare(set.stateText, "")
-            verify(findChild(set, "artCardDetail").visible)
+            verify(!findChild(set, "artCardDetail").visible, "no caption line under the title")
             const kart = find("gameCard_" + tc.kartId)
-            compare(kart.detail, "Super Nintendo")
+            compare(kart.detail, "")
+            verify(!findChild(kart, "artCardDetail").visible)
             compare(kart.stateText, "Unavailable")
-            compare(kart.Accessible.name, "Cosmic Kart, Super Nintendo, Unavailable")
+            compare(kart.Accessible.name, "Cosmic Kart, Unavailable")
+            DeviceSettings.language = "tr"
+            compare(set.detail, "", "also in Turkish")
+            verify(!findChild(set, "artCardDetail").visible)
+            DeviceSettings.language = "en"
             verify(!findChild(find("gameCard_steam:730"), "artCardDetail").visible, "no detail line for another game")
             keyClick(Qt.Key_Up)
             verify(find("gamesFilter").activeFocus)
