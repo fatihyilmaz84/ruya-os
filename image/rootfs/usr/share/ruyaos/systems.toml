@@ -1,25 +1,36 @@
-# The systems of the ROM collection (ADR-048 A8, A10 point 7; RUY-1153), read by ruya-gamedata at
-# start: one [[system]] per system, with three keys and two optional ones. `id` is [a-z0-9_]{1,32} (`all` and
-# `manage` are reserved) and names the collection's folder (/var/lib/ruyaos/roms/<id>/), the
-# consent key `roms.<id>`, `x-ruya-systems` and `requires.rom.system`, so an id is never renamed.
+# The systems of the ROM collection (ADR-048 A8, A10 point 7; RUY-1153, RUY-1876), read by
+# ruya-gamedata at start: one [[system]] per system, with three keys and two optional ones. `id` is
+# [a-z0-9]{1,32} here (the grammar also allows `_`; every id of this file is the community short name,
+# lowercase, no separator; `all` and `manage` are reserved) and names the collection's folder
+# (/var/lib/ruyaos/roms/<id>/), the consent key `roms.<id>`, `x-ruya-systems` and
+# `requires.rom.system`, so an id is never renamed.
 # `name` is the display name, `libretro` the libretro-database name of the system (owner decision
-# (b), RUY-1151: identification data, fetched later). `dat` (optional) is the libretro-database
-# folder that holds the system's identification dat, `no-intro` (cartridges, downloads) or `redump`
-# (discs); ruya-romfetch fetches `metadat/<dat>/<libretro>.dat` (ADR-048 A14); a system without
-# it has no dat to fetch. No BIOS: apps bring their own (owner decision
-# (a)). `extensions` (optional) lists the file extensions that name the system: lowercase
-# [a-z0-9]{1,8}, no dot. A file no database entry matched is imported under the one system its
-# extension names; one several systems list (`pbp` is the PlayStation's and the PSP's), or one in
-# `disc_images`, leaves it needing a system in the ROM Manager; a cue, gdi or m3u set is always a
-# game. A loose file with any other extension (a README.txt, a cover .jpg, a .srm save) is not a
-# game: the import never stages it (ADR-048 A11 point 6 as A16 point 3 amends it).
-# `disc_images` (the one top-level key) lists the disc images no single system owns, each one a
-# libretro core of a disc system below loads (RUY-1744): bin (a cue's tracks; PCSX2, the PC Engine
-# CD cores; also Mega Drive and Atari 2600 dumps), iso (PCSX2, PPSSPP, the PC Engine CD cores), img
-# (the PC Engine CD cores) and chd (every disc core). The file is data: a new system is a new block
-# here.
+# (b), RUY-1151: identification data, fetched later): the exact name of its dat in
+# libretro-database's metadat/ folders where it has one, else its libretro-thumbnails folder or its
+# dat/ name, else (a system the catalogues do not list) the vendor-and-system form they all use.
+# ruya-romfetch builds the dat URL and the thumbnails folder from this one name (spaces as `_`), so
+# where the two catalogues spell a system differently the dat wins and the art has no folder
+# (listed in docs/specs/03-services-and-apps.md, "ROM systems and lanes"). `dat` (optional) is the
+# libretro-database folder that holds the system's identification dat, `no-intro` (cartridges,
+# downloads) or `redump` (discs); ruya-romfetch fetches `metadat/<dat>/<libretro>.dat` (ADR-048
+# A14); a system without it has no dat to fetch. No BIOS, no keys, no firmware: apps and players
+# bring their own (owner decision (a)). `extensions` (optional) lists the file extensions that name
+# the system: lowercase [a-z0-9]{1,8}, no dot, only ones specific to it (never a generic one:
+# bin, iso, img, chd, rom, cue, m3u, zip, 7z). A file no database entry matched is imported under
+# the one system its extension names; one in `disc_images`, or one several systems list (`pbp` is
+# the PlayStation's and the PSP's), leaves it needing a system in the ROM Manager; a cue, gdi or m3u
+# set is always a game. A loose file with any other extension (a README.txt, a cover .jpg, a .srm
+# save) is not a game: the import never stages it (ADR-048 A11 point 6 as A16 point 3 amends it).
+# `shared_extensions` (top-level) names every extension two or more systems list: the loader
+# refuses a double claim the file does not say, and a name here that fewer than two systems claim.
+# `disc_images` (top-level) lists the disc images no single system owns, each one a libretro core
+# of a disc system below loads (RUY-1744): bin (a cue's tracks; PCSX2, the PC Engine CD cores; also
+# Mega Drive and Atari 2600 dumps), iso (PCSX2, PPSSPP, the PC Engine CD cores), img (the PC Engine
+# CD cores) and chd (every disc core). The file is data: a new system is a new block here. A system
+# no app plays yet is still a block (its files are sorted and counted; Play says "no app yet").
 
 disc_images = ["bin", "iso", "img", "chd"]
+shared_extensions = ["pbp"]
 
 [[system]]
 id = "nes"

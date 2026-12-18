@@ -249,6 +249,43 @@ Not every game will follow this; the defaults make the ones that do work well an
 
 **Acceptance (Phase 5):** a native Linux Steam game, a Proton game and a sample emulator app playing a public-domain ROM through the ROM door (ADR-048 A9) each launch from the RuyaOS library, play with a controller, open the Guide overlay and return, and keep their saves across an OS update and a rollback.
 
+### 5.1 ROM systems and lanes
+
+*Built (RUY-1876; host-tested, VM check pending: the image's table loads in ruya-gamedata and the ROM Manager lists the systems).* The ROM collection's systems are one data file, `/usr/share/ruyaos/systems.toml` (`ruya-systems` reads it; ADR-048 A8). Every ROM or disc system a player can own is a `[[system]]` block, whether or not an app plays it yet: its files are sorted into `/var/lib/ruyaos/roms/<id>/`, counted and listed in the ROM Manager, and Play says "no app yet" until an app declares the system in `x-ruya-systems` (RUY-1873). The table has 18 systems.
+
+- **Ids** are the community short name, lowercase letters and digits only (`sega32x`, `neogeocd`, `atari7800`); an id names the folder, the consent key `roms.<id>` and `requires.rom.system`. A test holds the first 18 systems unchanged (id, name, libretro name, dat, extensions).
+- **`libretro`** is the exact name in libretro-database: the dat is `metadat/<dat>/<libretro>.dat` and the art is the libretro-thumbnails folder of the same name with spaces as `_` (ruya-romfetch builds both from this one name). A system no catalogue lists (Dragon, Gamate, ...) has a descriptive vendor-and-system name and no `dat`. `tests/libretro-catalogue.txt` of `ruya-systems` is the list of catalogue names (no dat contents) the tests check every `dat` against; refresh it when a system is added.
+- **Where the two catalogues spell a system differently** the dat's name wins, so the art has no folder yet (PlayStation Vita is `Sony - PlayStation Vita` in No-Intro and `Sony - PlayStation Portable Vita` in libretro-thumbnails).
+- **`extensions`** are specific to one system. A name two systems both mean is written under each and in the top-level `shared_extensions` (`pbp`): such a file needs a system in the ROM Manager. The loader refuses an unlisted double claim, a system extension that is a disc image (`bin`, `iso`, `img`, `chd`), an archive (`zip`, `7z`) or `rom`, `cue`, `m3u`. Disc systems (PlayStation and the like) list none: their images are the shared disc extensions and need a system until the signature check of RUY-1886 resolves an `.iso` (an Xbox, Xbox 360, PS2 or GameCube image by its own magic). Arcade zips, DOS, ScummVM and the fantasy consoles are RUY-1887's, not in this table.
+- **Keys, BIOS and firmware are the player's**, never the image's; emulators are third-party Flatpaks; nothing here ships anything of a vendor's.
+
+Systems without a thumbnails folder: chip8.
+
+Systems without a dat: chip8.
+
+**Lanes.** The last column is the libretro core that could play the system, from libretro's core list: *candidate*, not built, unverified until a lane ticket installs and tests it. No core ships in the image (emulators are Store apps, ADR-014); "none yet" is a system no libretro core plays that we know of. A system with a candidate and no app is still "no app yet" to Play.
+
+| id | System | libretro name | dat | Lane |
+|---|---|---|---|---|
+| `nes` | Nintendo Entertainment System | Nintendo - Nintendo Entertainment System | no-intro | candidate: Mesen, Nestopia UE, FCEUmm |
+| `snes` | Super Nintendo Entertainment System | Nintendo - Super Nintendo Entertainment System | no-intro | candidate: Snes9x, bsnes |
+| `n64` | Nintendo 64 | Nintendo - Nintendo 64 | no-intro | candidate: Mupen64Plus-Next, ParaLLEl N64 |
+| `gb` | Game Boy | Nintendo - Game Boy | no-intro | candidate: Gambatte, mGBA |
+| `gbc` | Game Boy Color | Nintendo - Game Boy Color | no-intro | candidate: Gambatte, mGBA |
+| `gba` | Game Boy Advance | Nintendo - Game Boy Advance | no-intro | candidate: mGBA |
+| `nds` | Nintendo DS | Nintendo - Nintendo DS | no-intro | candidate: melonDS, DeSmuME |
+| `mastersystem` | Sega Master System | Sega - Master System - Mark III | no-intro | candidate: Genesis Plus GX, SMS Plus GX |
+| `megadrive` | Sega Mega Drive / Genesis | Sega - Mega Drive - Genesis | no-intro | candidate: Genesis Plus GX, PicoDrive |
+| `gamegear` | Sega Game Gear | Sega - Game Gear | no-intro | candidate: Genesis Plus GX, SMS Plus GX |
+| `saturn` | Sega Saturn | Sega - Saturn | redump | candidate: Beetle Saturn, Yabause |
+| `dreamcast` | Sega Dreamcast | Sega - Dreamcast | redump | candidate: Flycast |
+| `psx` | PlayStation | Sony - PlayStation | redump | candidate: Beetle PSX, PCSX ReARMed |
+| `ps2` | PlayStation 2 | Sony - PlayStation 2 | redump | candidate: LRPS2 (PCSX2) |
+| `psp` | PlayStation Portable | Sony - PlayStation Portable | redump | candidate: PPSSPP |
+| `pcengine` | PC Engine / TurboGrafx-16 | NEC - PC Engine - TurboGrafx 16 | no-intro | candidate: Beetle PCE, Beetle PCE Fast |
+| `atari2600` | Atari 2600 | Atari - 2600 | no-intro | candidate: Stella |
+| `chip8` | CHIP-8 | CHIP-8 | none | candidate: (the first-party sample, samples/chip8) |
+
 ## 6. Media
 
 | Need | Approach |
