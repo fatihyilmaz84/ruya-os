@@ -45,6 +45,15 @@ were copied from the ROM Manager canvas).
 sizes, the screenshots, `make-art.py` that draws them, `vet-art.rs` that vets them with the importer): its README
 lists each file. Its `.dc.html` boards show the same pictures, uploaded to the canvas.
 
+**`home/png/` (PNG renders).** One PNG per board of `home/` (40: 1920x1080 for a 1080p board, 1280x720 for a
+`-720` one, `Overview.png` 3008x700; named like the board, `-tr` kept), so the boards can be looked at without a
+claude.ai sign-in. They are **local approximations**, not the Claude Design runtime: a small script expands each
+board's `Main` import with `Main.dc.html`'s own template and script into a static page (same `bundle.css`, same
+fonts), headless Chrome takes the screenshot, and the PNGs are reduced to 256 colours (160 for `Empty-home.png`)
+with dithering to stay under 400 KB, so very smooth glows can show faint banding. Fonts come from Google Fonts at
+render time. The steps and the three scripts are in `home/render.md`. If a board in the runtime and its PNG
+differ, the canvas is right.
+
 ## What is not copied
 
 - The artifact type's own files (`app.js`, `app.css`, `dc-runtime.js`,
