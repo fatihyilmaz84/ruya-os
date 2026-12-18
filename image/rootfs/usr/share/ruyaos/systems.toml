@@ -1,25 +1,36 @@
-# The systems of the ROM collection (ADR-048 A8, A10 point 7; RUY-1153), read by ruya-gamedata at
-# start: one [[system]] per system, with three keys and two optional ones. `id` is [a-z0-9_]{1,32} (`all` and
-# `manage` are reserved) and names the collection's folder (/var/lib/ruyaos/roms/<id>/), the
-# consent key `roms.<id>`, `x-ruya-systems` and `requires.rom.system`, so an id is never renamed.
+# The systems of the ROM collection (ADR-048 A8, A10 point 7; RUY-1153, RUY-1876), read by
+# ruya-gamedata at start: one [[system]] per system, with three keys and two optional ones. `id` is
+# [a-z0-9]{1,32} here (the grammar also allows `_`; every id of this file is the community short name,
+# lowercase, no separator; `all` and `manage` are reserved) and names the collection's folder
+# (/var/lib/ruyaos/roms/<id>/), the consent key `roms.<id>`, `x-ruya-systems` and
+# `requires.rom.system`, so an id is never renamed.
 # `name` is the display name, `libretro` the libretro-database name of the system (owner decision
-# (b), RUY-1151: identification data, fetched later). `dat` (optional) is the libretro-database
-# folder that holds the system's identification dat, `no-intro` (cartridges, downloads) or `redump`
-# (discs); ruya-romfetch fetches `metadat/<dat>/<libretro>.dat` (ADR-048 A14); a system without
-# it has no dat to fetch. No BIOS: apps bring their own (owner decision
-# (a)). `extensions` (optional) lists the file extensions that name the system: lowercase
-# [a-z0-9]{1,8}, no dot. A file no database entry matched is imported under the one system its
-# extension names; one several systems list (`pbp` is the PlayStation's and the PSP's), or one in
-# `disc_images`, leaves it needing a system in the ROM Manager; a cue, gdi or m3u set is always a
-# game. A loose file with any other extension (a README.txt, a cover .jpg, a .srm save) is not a
-# game: the import never stages it (ADR-048 A11 point 6 as A16 point 3 amends it).
-# `disc_images` (the one top-level key) lists the disc images no single system owns, each one a
-# libretro core of a disc system below loads (RUY-1744): bin (a cue's tracks; PCSX2, the PC Engine
-# CD cores; also Mega Drive and Atari 2600 dumps), iso (PCSX2, PPSSPP, the PC Engine CD cores), img
-# (the PC Engine CD cores) and chd (every disc core). The file is data: a new system is a new block
-# here.
+# (b), RUY-1151: identification data, fetched later): the exact name of its dat in
+# libretro-database's metadat/ folders where it has one, else its libretro-thumbnails folder or its
+# dat/ name, else (a system the catalogues do not list) the vendor-and-system form they all use.
+# ruya-romfetch builds the dat URL and the thumbnails folder from this one name (spaces as `_`), so
+# where the two catalogues spell a system differently the dat wins and the art has no folder
+# (listed in docs/specs/03-services-and-apps.md, "ROM systems and lanes"). `dat` (optional) is the
+# libretro-database folder that holds the system's identification dat, `no-intro` (cartridges,
+# downloads) or `redump` (discs); ruya-romfetch fetches `metadat/<dat>/<libretro>.dat` (ADR-048
+# A14); a system without it has no dat to fetch. No BIOS, no keys, no firmware: apps and players
+# bring their own (owner decision (a)). `extensions` (optional) lists the file extensions that name
+# the system: lowercase [a-z0-9]{1,8}, no dot, only ones specific to it (never a generic one:
+# bin, iso, img, chd, rom, cue, m3u, zip, 7z). A file no database entry matched is imported under
+# the one system its extension names; one in `disc_images`, or one several systems list (`pbp` is
+# the PlayStation's and the PSP's), leaves it needing a system in the ROM Manager; a cue, gdi or m3u
+# set is always a game. A loose file with any other extension (a README.txt, a cover .jpg, a .srm
+# save) is not a game: the import never stages it (ADR-048 A11 point 6 as A16 point 3 amends it).
+# `shared_extensions` (top-level) names every extension two or more systems list: the loader
+# refuses a double claim the file does not say, and a name here that fewer than two systems claim.
+# `disc_images` (top-level) lists the disc images no single system owns, each one a libretro core
+# of a disc system below loads (RUY-1744): bin (a cue's tracks; PCSX2, the PC Engine CD cores; also
+# Mega Drive and Atari 2600 dumps), iso (PCSX2, PPSSPP, the PC Engine CD cores), img (the PC Engine
+# CD cores) and chd (every disc core). The file is data: a new system is a new block here. A system
+# no app plays yet is still a block (its files are sorted and counted; Play says "no app yet").
 
 disc_images = ["bin", "iso", "img", "chd"]
+shared_extensions = ["pbp", "st", "rvz", "d64", "prg", "tap", "dsk", "cas", "d88"]
 
 [[system]]
 id = "nes"
@@ -146,3 +157,655 @@ id = "chip8"
 name = "CHIP-8"
 libretro = "CHIP-8"
 extensions = ["ch8"]
+
+# Nintendo (RUY-1876)
+
+[[system]]
+id = "fds"
+name = "Famicom Disk System"
+libretro = "Nintendo - Family Computer Disk System"
+dat = "no-intro"
+extensions = ["fds", "qd"]
+
+[[system]]
+id = "satellaview"
+name = "Satellaview (BS-X)"
+libretro = "Nintendo - Satellaview"
+dat = "no-intro"
+extensions = ["bs"]
+
+[[system]]
+id = "sufami"
+name = "Sufami Turbo"
+libretro = "Nintendo - Sufami Turbo"
+dat = "no-intro"
+extensions = ["st"]
+
+[[system]]
+id = "n64dd"
+name = "Nintendo 64DD"
+libretro = "Nintendo - Nintendo 64DD"
+dat = "no-intro"
+extensions = ["ndd"]
+
+[[system]]
+id = "virtualboy"
+name = "Virtual Boy"
+libretro = "Nintendo - Virtual Boy"
+dat = "no-intro"
+extensions = ["vboy"]
+
+[[system]]
+id = "pokemini"
+name = "Pokemon Mini"
+libretro = "Nintendo - Pokemon Mini"
+dat = "no-intro"
+extensions = ["min"]
+
+[[system]]
+id = "dsi"
+name = "Nintendo DSi"
+libretro = "Nintendo - Nintendo DSi"
+dat = "no-intro"
+
+[[system]]
+id = "ereader"
+name = "e-Reader"
+libretro = "Nintendo - e-Reader"
+dat = "no-intro"
+
+[[system]]
+id = "gamecube"
+name = "Nintendo GameCube"
+libretro = "Nintendo - GameCube"
+dat = "redump"
+extensions = ["gcm", "gcz", "rvz"]
+
+[[system]]
+id = "wii"
+name = "Nintendo Wii"
+libretro = "Nintendo - Wii"
+dat = "redump"
+extensions = ["wbfs", "rvz"]
+
+[[system]]
+id = "wiiu"
+name = "Nintendo Wii U"
+libretro = "Nintendo - Wii U"
+extensions = ["wua", "wud", "wux", "rpx"]
+
+[[system]]
+id = "n3ds"
+name = "Nintendo 3DS"
+libretro = "Nintendo - Nintendo 3DS"
+dat = "no-intro"
+extensions = ["cci", "cia", "cxi", "3dsx"]
+
+[[system]]
+id = "switch"
+name = "Nintendo Switch"
+libretro = "Nintendo - Nintendo Switch"
+extensions = ["nsp", "xci"]
+
+# Sega (RUY-1876)
+
+[[system]]
+id = "sg1000"
+name = "Sega SG-1000"
+libretro = "Sega - SG-1000"
+dat = "no-intro"
+extensions = ["sg"]
+
+[[system]]
+id = "sega32x"
+name = "Sega 32X"
+libretro = "Sega - 32X"
+dat = "no-intro"
+extensions = ["32x"]
+
+[[system]]
+id = "segacd"
+name = "Sega CD / Mega-CD"
+libretro = "Sega - Mega-CD - Sega CD"
+dat = "redump"
+
+[[system]]
+id = "segapico"
+name = "Sega Pico"
+libretro = "Sega - PICO"
+dat = "no-intro"
+
+[[system]]
+id = "beena"
+name = "Sega Beena"
+libretro = "Sega - Beena"
+dat = "no-intro"
+
+[[system]]
+id = "naomi"
+name = "Sega NAOMI (discs)"
+libretro = "Sega - Naomi"
+dat = "redump"
+
+[[system]]
+id = "naomi2"
+name = "Sega NAOMI 2 (discs)"
+libretro = "Sega - Naomi 2"
+dat = "redump"
+
+# Sony and Microsoft (RUY-1876)
+
+[[system]]
+id = "ps3"
+name = "PlayStation 3"
+libretro = "Sony - PlayStation 3"
+dat = "redump"
+
+[[system]]
+id = "ps4"
+name = "PlayStation 4"
+libretro = "Sony - PlayStation 4"
+
+[[system]]
+id = "psvita"
+name = "PlayStation Vita"
+libretro = "Sony - PlayStation Vita"
+dat = "no-intro"
+
+[[system]]
+id = "xbox"
+name = "Xbox"
+libretro = "Microsoft - Xbox"
+dat = "redump"
+extensions = ["xiso"]
+
+[[system]]
+id = "xbox360"
+name = "Xbox 360"
+libretro = "Microsoft - Xbox 360"
+dat = "redump"
+
+# NEC and SNK (RUY-1876)
+
+[[system]]
+id = "pcenginecd"
+name = "PC Engine CD / TurboGrafx-CD"
+libretro = "NEC - PC Engine CD - TurboGrafx-CD"
+dat = "redump"
+
+[[system]]
+id = "supergrafx"
+name = "PC Engine SuperGrafx"
+libretro = "NEC - PC Engine SuperGrafx"
+dat = "no-intro"
+extensions = ["sgx"]
+
+[[system]]
+id = "pcfx"
+name = "NEC PC-FX"
+libretro = "NEC - PC-FX"
+dat = "redump"
+
+[[system]]
+id = "pc98"
+name = "NEC PC-98"
+libretro = "NEC - PC-98"
+dat = "redump"
+extensions = ["d88", "hdi", "fdi", "nhd", "hdm", "nfd", "fdd"]
+
+[[system]]
+id = "neogeo"
+name = "Neo Geo AES / MVS (cartridge dumps)"
+libretro = "SNK - Neo Geo"
+extensions = ["neo"]
+
+[[system]]
+id = "neogeocd"
+name = "Neo Geo CD"
+libretro = "SNK - Neo Geo CD"
+dat = "redump"
+
+[[system]]
+id = "ngp"
+name = "Neo Geo Pocket"
+libretro = "SNK - Neo Geo Pocket"
+dat = "no-intro"
+extensions = ["ngp"]
+
+[[system]]
+id = "ngpc"
+name = "Neo Geo Pocket Color"
+libretro = "SNK - Neo Geo Pocket Color"
+dat = "no-intro"
+extensions = ["ngc"]
+
+# Atari and Bandai (RUY-1876)
+
+[[system]]
+id = "atari5200"
+name = "Atari 5200"
+libretro = "Atari - 5200"
+dat = "no-intro"
+extensions = ["a52"]
+
+[[system]]
+id = "atari7800"
+name = "Atari 7800"
+libretro = "Atari - 7800"
+dat = "no-intro"
+extensions = ["a78"]
+
+[[system]]
+id = "lynx"
+name = "Atari Lynx"
+libretro = "Atari - Lynx"
+dat = "no-intro"
+extensions = ["lnx"]
+
+[[system]]
+id = "jaguar"
+name = "Atari Jaguar"
+libretro = "Atari - Jaguar"
+dat = "no-intro"
+extensions = ["j64", "jag"]
+
+[[system]]
+id = "jaguarcd"
+name = "Atari Jaguar CD"
+libretro = "Atari - Jaguar CD"
+dat = "redump"
+
+[[system]]
+id = "atarist"
+name = "Atari ST"
+libretro = "Atari - ST"
+dat = "no-intro"
+extensions = ["st", "msa", "stx"]
+
+[[system]]
+id = "atari8bit"
+name = "Atari 8-bit (400/800/XL/XE)"
+libretro = "Atari - 8-bit Family"
+dat = "no-intro"
+extensions = ["atr", "xex", "xfd", "car"]
+
+[[system]]
+id = "wonderswan"
+name = "WonderSwan"
+libretro = "Bandai - WonderSwan"
+dat = "no-intro"
+extensions = ["ws"]
+
+[[system]]
+id = "wonderswancolor"
+name = "WonderSwan Color"
+libretro = "Bandai - WonderSwan Color"
+dat = "no-intro"
+extensions = ["wsc"]
+
+[[system]]
+id = "pocketchallenge"
+name = "Pocket Challenge V2"
+libretro = "Benesse - Pocket Challenge V2"
+dat = "no-intro"
+extensions = ["pc2"]
+
+# Computers (RUY-1876)
+
+[[system]]
+id = "amiga"
+name = "Commodore Amiga"
+libretro = "Commodore - Amiga"
+dat = "no-intro"
+extensions = ["adf", "adz", "dms", "ipf", "hdf"]
+
+[[system]]
+id = "amigacd32"
+name = "Commodore Amiga CD32"
+libretro = "Commodore - CD32"
+dat = "redump"
+
+[[system]]
+id = "cdtv"
+name = "Commodore CDTV"
+libretro = "Commodore - CDTV"
+dat = "redump"
+
+[[system]]
+id = "c64"
+name = "Commodore 64"
+libretro = "Commodore - 64"
+dat = "no-intro"
+extensions = ["d64", "prg", "tap", "t64", "d71", "d81", "g64", "x64"]
+
+[[system]]
+id = "vic20"
+name = "Commodore VIC-20"
+libretro = "Commodore - VIC-20"
+dat = "no-intro"
+extensions = ["d64", "prg", "tap", "20", "40", "60", "a0", "b0"]
+
+[[system]]
+id = "plus4"
+name = "Commodore Plus/4"
+libretro = "Commodore - Plus-4"
+dat = "no-intro"
+extensions = ["d64", "prg", "tap"]
+
+[[system]]
+id = "pet"
+name = "Commodore PET"
+libretro = "Commodore - PET"
+extensions = ["d64", "prg", "tap"]
+
+[[system]]
+id = "cpc"
+name = "Amstrad CPC"
+libretro = "Amstrad - CPC"
+extensions = ["dsk", "cdt"]
+
+[[system]]
+id = "zxspectrum"
+name = "Sinclair ZX Spectrum"
+libretro = "Sinclair - ZX Spectrum"
+extensions = ["tap", "dsk", "tzx", "z80", "sna", "szx"]
+
+[[system]]
+id = "zx81"
+name = "Sinclair ZX81"
+libretro = "Sinclair - ZX 81"
+
+[[system]]
+id = "msx"
+name = "MSX"
+libretro = "Microsoft - MSX"
+dat = "no-intro"
+extensions = ["dsk", "cas", "mx1"]
+
+[[system]]
+id = "msx2"
+name = "MSX2"
+libretro = "Microsoft - MSX2"
+dat = "no-intro"
+extensions = ["dsk", "cas", "mx2"]
+
+[[system]]
+id = "x68000"
+name = "Sharp X68000"
+libretro = "Sharp - X68000"
+dat = "no-intro"
+extensions = ["dim", "xdf", "2hd"]
+
+[[system]]
+id = "x1"
+name = "Sharp X1"
+libretro = "Sharp - X1"
+dat = "no-intro"
+extensions = ["d88", "dx1", "2d"]
+
+[[system]]
+id = "apple2"
+name = "Apple II"
+libretro = "Apple - II"
+extensions = ["dsk", "woz", "nib", "2mg"]
+
+[[system]]
+id = "dragon"
+name = "Dragon 32 / 64"
+libretro = "Dragon Data - Dragon"
+extensions = ["vdk", "dgn"]
+
+[[system]]
+id = "coco"
+name = "Tandy Color Computer"
+libretro = "Tandy - Color Computer"
+extensions = ["ccc"]
+
+[[system]]
+id = "fmtowns"
+name = "Fujitsu FM Towns"
+libretro = "Fujitsu - FM Towns"
+dat = "redump"
+
+[[system]]
+id = "enterprise"
+name = "Enterprise 128"
+libretro = "Enterprise - 128"
+
+[[system]]
+id = "tvcomputer"
+name = "Videoton TV-Computer"
+libretro = "Videoton - TV-Computer"
+
+[[system]]
+id = "gx4000"
+name = "Amstrad GX4000"
+libretro = "Amstrad - GX4000"
+extensions = ["cpr"]
+
+[[system]]
+id = "pc88"
+name = "NEC PC-88"
+libretro = "NEC - PC-88"
+extensions = ["d88"]
+
+[[system]]
+id = "svi"
+name = "Spectravideo SVI-318 / SVI-328"
+libretro = "Spectravideo - SVI-318 - SVI-328"
+extensions = ["cas", "dsk"]
+
+[[system]]
+id = "thomson"
+name = "Thomson MO5 / TO7 (MOTO)"
+libretro = "Thomson - MOTO"
+extensions = ["k7", "sap", "m5", "m7"]
+
+# Other consoles, handhelds and discs (RUY-1876)
+
+[[system]]
+id = "colecovision"
+name = "ColecoVision"
+libretro = "Coleco - ColecoVision"
+dat = "no-intro"
+extensions = ["col"]
+
+[[system]]
+id = "intellivision"
+name = "Intellivision"
+libretro = "Mattel - Intellivision"
+dat = "no-intro"
+extensions = ["int"]
+
+[[system]]
+id = "vectrex"
+name = "Vectrex"
+libretro = "GCE - Vectrex"
+dat = "no-intro"
+extensions = ["vec"]
+
+[[system]]
+id = "odyssey2"
+name = "Magnavox Odyssey 2"
+libretro = "Magnavox - Odyssey2"
+dat = "no-intro"
+
+[[system]]
+id = "videopac"
+name = "Philips Videopac+"
+libretro = "Philips - Videopac+"
+dat = "no-intro"
+
+[[system]]
+id = "channelf"
+name = "Fairchild Channel F"
+libretro = "Fairchild - Channel F"
+dat = "no-intro"
+extensions = ["chf"]
+
+[[system]]
+id = "studio2"
+name = "RCA Studio II"
+libretro = "RCA - Studio II"
+dat = "no-intro"
+extensions = ["st2"]
+
+[[system]]
+id = "arcadia"
+name = "Emerson Arcadia 2001"
+libretro = "Emerson - Arcadia 2001"
+dat = "no-intro"
+
+[[system]]
+id = "adventurevision"
+name = "Entex Adventure Vision"
+libretro = "Entex - Adventure Vision"
+dat = "no-intro"
+
+[[system]]
+id = "scv"
+name = "Epoch Super Cassette Vision"
+libretro = "Epoch - Super Cassette Vision"
+dat = "no-intro"
+
+[[system]]
+id = "superacan"
+name = "Funtech Super Acan"
+libretro = "Funtech - Super Acan"
+dat = "no-intro"
+
+[[system]]
+id = "vc4000"
+name = "Interton VC 4000"
+libretro = "Interton - VC 4000"
+dat = "no-intro"
+
+[[system]]
+id = "creativision"
+name = "VTech CreatiVision"
+libretro = "VTech - CreatiVision"
+dat = "no-intro"
+
+[[system]]
+id = "vsmile"
+name = "VTech V.Smile"
+libretro = "VTech - V.Smile"
+dat = "no-intro"
+
+[[system]]
+id = "gamecom"
+name = "Tiger Game.com"
+libretro = "Tiger - Game.com"
+dat = "no-intro"
+extensions = ["tgc"]
+
+[[system]]
+id = "gamemaster"
+name = "Hartung Game Master"
+libretro = "Hartung - Game Master"
+dat = "no-intro"
+
+[[system]]
+id = "supervision"
+name = "Watara Supervision"
+libretro = "Watara - Supervision"
+dat = "no-intro"
+extensions = ["sv"]
+
+[[system]]
+id = "gamate"
+name = "Bit Corporation Gamate"
+libretro = "Bit Corporation - Gamate"
+
+[[system]]
+id = "megaduck"
+name = "Mega Duck / Cougar Boy"
+libretro = "Creatronic - Mega Duck - Cougar Boy"
+
+[[system]]
+id = "pv1000"
+name = "Casio PV-1000"
+libretro = "Casio - PV-1000"
+dat = "no-intro"
+
+[[system]]
+id = "loopy"
+name = "Casio Loopy"
+libretro = "Casio - Loopy"
+dat = "no-intro"
+
+[[system]]
+id = "gp32"
+name = "GamePark GP32"
+libretro = "GamePark - GP32"
+dat = "no-intro"
+extensions = ["gxb"]
+
+[[system]]
+id = "picno"
+name = "Konami Picno"
+libretro = "Konami - Picno"
+dat = "no-intro"
+
+[[system]]
+id = "leappad"
+name = "LeapFrog LeapPad"
+libretro = "LeapFrog - LeapPad"
+dat = "no-intro"
+
+[[system]]
+id = "leapster"
+name = "LeapFrog Leapster"
+libretro = "LeapFrog - Leapster Learning Game System"
+dat = "no-intro"
+
+[[system]]
+id = "arduboy"
+name = "Arduboy"
+libretro = "Arduboy Inc - Arduboy"
+dat = "no-intro"
+extensions = ["arduboy"]
+
+[[system]]
+id = "handheld"
+name = "Game & Watch and LCD handhelds"
+libretro = "Handheld Electronic Game"
+extensions = ["mgw"]
+
+[[system]]
+id = "threedo"
+name = "3DO"
+libretro = "The 3DO Company - 3DO"
+dat = "redump"
+
+[[system]]
+id = "cdi"
+name = "Philips CD-i"
+libretro = "Philips - CD-i"
+dat = "redump"
+
+[[system]]
+id = "j2me"
+name = "Java ME phones"
+libretro = "Mobile - J2ME"
+dat = "no-intro"
+extensions = ["jad"]
+
+[[system]]
+id = "palmos"
+name = "Palm OS"
+libretro = "Mobile - Palm OS"
+dat = "no-intro"
+
+[[system]]
+id = "symbian"
+name = "Symbian"
+libretro = "Mobile - Symbian"
+dat = "no-intro"
+extensions = ["sis", "sisx"]
+
+[[system]]
+id = "zeebo"
+name = "Zeebo"
+libretro = "Mobile - Zeebo"
+dat = "no-intro"

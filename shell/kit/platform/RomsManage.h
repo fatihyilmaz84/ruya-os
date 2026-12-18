@@ -72,6 +72,8 @@ public:
     // systems kept; EntriesChanged names the removed ids (RUY-1408). mockPut(records): adds or changes entries, each
     // a map with an `id` and any ManageEntry keys (a library of any size, an incomplete set: `available` false;
     // RUY-1409); mockRemove(ids): removes entries; both send EntriesChanged as the door does.
+    // mockSetSystems(records): the door's systems become these `{id, name}` records (the systems file's order; a library
+    // with the image's whole table of 100 and more systems, RUY-1876); the entries stay.
     Q_INVOKABLE bool mockFire(const QString &event, const QVariant &value = QVariant());
     Q_INVOKABLE bool mockRole(const QString &role);
     Q_INVOKABLE void mockAdmit(bool admitted);
@@ -84,6 +86,7 @@ public:
     Q_INVOKABLE void mockClear();
     Q_INVOKABLE void mockPut(const QVariantList &records);
     Q_INVOKABLE void mockRemove(const QStringList &ids);
+    Q_INVOKABLE void mockSetSystems(const QVariantList &records);
 
 signals:
     void listEntriesFinished(int call, const QString &status, const QVariantList &entries);

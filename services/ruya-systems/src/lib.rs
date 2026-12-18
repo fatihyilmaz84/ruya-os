@@ -16,8 +16,12 @@
 //! extensions = ["nes"]   # optional: lowercase [a-z0-9]{1,8}, each once per system
 //! ```
 //!
-//! An extension may be listed under several systems (`pbp` names the PlayStation and the PSP).
-//! The file's one top-level key, `disc_images` (ADR-048 A16 point 3), lists the extensions of the
+//! An extension names one system. One that two systems both mean (`pbp` names the PlayStation and
+//! the PSP) is written under each and listed in the top-level `shared_extensions`: the file says so,
+//! and a file with a double claim that does not (or a `shared_extensions` entry no two systems
+//! claim) is refused whole (RUY-1876). The extensions no system may list are `NOT_SYSTEM_EXTENSIONS`
+//! (archives, the generic `rom`, the set descriptors `cue` and `m3u`) and those of `disc_images`.
+//! The other top-level key, `disc_images` (ADR-048 A16 point 3), lists the extensions of the
 //! disc images no single system owns (`["bin", "iso", "img", "chd"]`).
 //!
 //! [`Systems::group`] is the one rule for what an entry is to the collection (A16 point 3, which
@@ -41,6 +45,10 @@ pub const MAX_SYSTEMS_FILE: usize = 64 * 1024;
 pub const MAX_NAME: usize = 128;
 /// The longest file extension, in bytes (`[a-z0-9]{1,MAX_EXTENSION}`).
 pub const MAX_EXTENSION: usize = 8;
+/// The extensions no system lists (RUY-1876): archives the import unpacks (`zip`, `7z`), the generic
+/// `rom` and the set descriptors `cue` and `m3u` (a set is always a game, A16 point 3). `gdi` is
+/// not here: it is the Dreamcast's alone.
+pub const NOT_SYSTEM_EXTENSIONS: [&str; 5] = ["zip", "7z", "rom", "cue", "m3u"];
 /// The most systems one app's `x-ruya-systems` value may name (ADR-048 A13.2).
 pub const MAX_DECLARED_SYSTEMS: usize = 32;
 /// The AppStream `<custom><value key=...>` an app names the systems it plays with (ADR-048
@@ -131,10 +139,12 @@ pub struct Systems {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)] // the file: `disc_images` and [[system]] blocks only
+#[serde(deny_unknown_fields)] // the file: `disc_images`, `shared_extensions` and [[system]] blocks only
 struct FileDoc {
     #[serde(default)]
     disc_images: Vec<String>,
+    #[serde(default)]
+    shared_extensions: Vec<String>,
     #[serde(default)]
     system: Vec<SystemDoc>,
 }
@@ -169,11 +179,14 @@ pub fn display_text(text: &str, max: usize) -> bool {
 
 impl Systems {
     /// The systems of the text of a systems file; every rule broken is the error: larger than
-    /// `MAX_SYSTEMS_FILE`, not TOML, a top-level key that is not `disc_images` or `system`, a
-    /// system key that is not `id`, `name`, `libretro`, `extensions` or `dat`, an id outside
-    /// `ruya_ids::valid_system_id` (so also `all` and `manage`), an id written twice, a name that is
-    /// not `display_text`, an extension outside `valid_extension` or listed twice by one system or in
-    /// `disc_images`, or no system at all.
+    /// `MAX_SYSTEMS_FILE`, not TOML, a top-level key that is not `disc_images`, `shared_extensions`
+    /// or `system`, a system key that is not `id`, `name`, `libretro`, `extensions` or `dat`, an id
+    /// outside `ruya_ids::valid_system_id` (so also `all` and `manage`), an id written twice, a name
+    /// that is not `display_text`, an extension outside `valid_extension`, listed twice by one
+    /// system or in `disc_images`, a system's extension that is in `disc_images` or
+    /// `NOT_SYSTEM_EXTENSIONS`, an extension two systems claim that `shared_extensions` does not
+    /// list (or a `shared_extensions` entry that is invalid, written twice or claimed by fewer than
+    /// two systems), or no system at all.
     pub fn parse(text: &str) -> Result<Systems, String> {
         if text.len() > MAX_SYSTEMS_FILE {
             return Err(format!(
@@ -214,6 +227,12 @@ impl Systems {
                         s.id
                     ));
                 }
+                if NOT_SYSTEM_EXTENSIONS.contains(&ext.as_str()) || doc.disc_images.contains(ext) {
+                    return Err(format!(
+                        "system {}: the extension {ext:?} names no single system (an archive, rom, a set descriptor or a disc image)",
+                        s.id
+                    ));
+                }
             }
             systems.push(System {
                 id: s.id,
@@ -236,6 +255,39 @@ impl Systems {
                 return Err(format!(
                     "disc_images: the extension {ext:?} is written twice"
                 ));
+            }
+        }
+        for (n, ext) in doc.shared_extensions.iter().enumerate() {
+            if !valid_extension(ext) {
+                return Err(format!(
+                    "shared_extensions: the extension {ext:?} is not [a-z0-9]{{1,{MAX_EXTENSION}}}"
+                ));
+            }
+            if doc.shared_extensions[..n].contains(ext) {
+                return Err(format!(
+                    "shared_extensions: the extension {ext:?} is written twice"
+                ));
+            }
+            let claims = systems
+                .iter()
+                .filter(|s| s.extensions.contains(ext))
+                .count();
+            if claims < 2 {
+                return Err(format!(
+                    "shared_extensions: the extension {ext:?} is claimed by {claims} systems, not two or more"
+                ));
+            }
+        }
+        for (n, system) in systems.iter().enumerate() {
+            for ext in &system.extensions {
+                if let Some(other) = systems[..n].iter().find(|o| o.extensions.contains(ext)) {
+                    if !doc.shared_extensions.contains(ext) {
+                        return Err(format!(
+                            "the extension {ext:?} is claimed by {} and {}: list it in shared_extensions if both mean it",
+                            other.id, system.id
+                        ));
+                    }
+                }
             }
         }
         Ok(Systems {
@@ -440,11 +492,15 @@ libretro = "Nintendo - Super Nintendo Entertainment System"
         assert!(Systems::parse("# nothing\n").is_err());
     }
 
-    /// A file of systems, each `(id, extensions as TOML)`.
+    /// A file of systems, each `(id, extensions as TOML)`, no extension shared.
     fn with_extensions(systems: &[(&str, &str)]) -> Systems {
-        let text: String = systems
-            .iter()
-            .map(|(id, ext)| {
+        with_shared("[]", systems)
+    }
+
+    /// The same with the file's `shared_extensions` (as TOML).
+    fn with_shared(shared: &str, systems: &[(&str, &str)]) -> Systems {
+        let text: String = std::iter::once(format!("shared_extensions = {shared}\n"))
+            .chain(systems.iter().map(|(id, ext)| {
                 format!(
                     "[[system]]
 id = \"{id}\"
@@ -453,7 +509,7 @@ libretro = \"L\"
 extensions = {ext}
 "
                 )
-            })
+            }))
             .collect();
         Systems::parse(&text).unwrap()
     }
@@ -533,26 +589,323 @@ extensions = {ext}
         }
     }
 
-    /// Every system the image ships names its dat set: the cartridge systems No-Intro, the disc
-    /// systems Redump (each checked against the database on 2026-11-30, RUY-1417). CHIP-8 has none
-    /// (the libretro database holds no CHIP-8 dat, RUY-1315): `None`, as ruya-romfetch treats it.
+    /// The names of the libretro catalogues (`tests/libretro-catalogue.txt`, the directory listings
+    /// of libretro-database's metadat folders and of libretro-thumbnails, fetched 2026-12-18).
+    const CATALOGUE: &str = include_str!("../tests/libretro-catalogue.txt");
+
+    /// Whether the catalogue lists `<set>/<name>`.
+    fn catalogued(set: &str, name: &str) -> bool {
+        let want = format!("{set}/{name}");
+        CATALOGUE.lines().any(|l| l == want)
+    }
+
+    fn image_systems() -> Systems {
+        Systems::parse(include_str!(
+            "../../../image/rootfs/usr/share/ruyaos/systems.toml"
+        ))
+        .unwrap()
+    }
+
+    /// Every dat the image names is a file the catalogue lists under that set (so ruya-romfetch's
+    /// `metadat/<set>/<libretro>.dat` exists: RUY-1417, RUY-1876), and a system without a dat is one
+    /// the catalogue has no dat for under its libretro name (CHIP-8, RUY-1315: nothing to fetch).
     #[test]
     fn the_image_file_names_a_dat_set_for_every_system() {
-        let text = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
-        let s = Systems::parse(text).unwrap();
+        for system in image_systems().list() {
+            match system.dat {
+                Some(set) => assert!(
+                    catalogued(set.as_str(), &system.libretro),
+                    "{}: {}/{} is not in the catalogue",
+                    system.id,
+                    set.as_str(),
+                    system.libretro
+                ),
+                None => assert!(
+                    !catalogued("no-intro", &system.libretro)
+                        && !catalogued("redump", &system.libretro),
+                    "{}: the catalogue has a dat for {:?}, name its set",
+                    system.id,
+                    system.libretro
+                ),
+            }
+        }
+    }
+
+    /// The spec's list (docs/specs/03-services-and-apps.md, "ROM systems and lanes") under `label`.
+    fn spec_list(label: &str) -> Vec<&'static str> {
+        let spec = include_str!("../../../docs/specs/03-services-and-apps.md");
+        let line = spec
+            .lines()
+            .find_map(|l| l.strip_prefix(label))
+            .unwrap_or_else(|| panic!("the spec has no {label:?} line"));
+        line.trim_end_matches('.').split(", ").collect()
+    }
+
+    /// The systems whose libretro name is no libretro-thumbnails folder (ruya-romfetch finds no art
+    /// for them yet) and those without a dat are the lists the spec states; a new system with none is
+    /// added to the spec on purpose, never by accident.
+    #[test]
+    fn the_systems_without_art_or_a_dat_are_the_ones_the_spec_lists() {
+        let s = image_systems();
+        let no_folder: Vec<&str> = s
+            .list()
+            .iter()
+            .filter(|s| !catalogued("thumbnails", &s.libretro))
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(
+            no_folder,
+            spec_list("Systems without a thumbnails folder: ")
+        );
+        let no_dat: Vec<&str> = s
+            .list()
+            .iter()
+            .filter(|s| s.dat.is_none())
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(no_dat, spec_list("Systems without a dat: "));
+    }
+
+    /// RUY-1876: the image's table follows its conventions: an id is the community short name
+    /// (`[a-z0-9]{1,32}`, no separator), a name and a libretro name are set, and a system's extension
+    /// is lowercase `[a-z0-9]{1,8}` and never a disc image, an archive, `rom`, `cue` or `m3u`.
+    #[test]
+    fn the_image_file_follows_the_table_conventions() {
+        let s = image_systems();
+        assert!(s.list().len() >= 100, "{}", s.list().len());
         for system in s.list() {
-            let want = match system.id.as_str() {
-                "saturn" | "dreamcast" | "psx" | "ps2" | "psp" => Some(DatSet::Redump),
-                "chip8" => None,
-                _ => Some(DatSet::NoIntro),
-            };
-            assert_eq!(system.dat, want, "{}", system.id);
+            let id = &system.id;
+            assert!(
+                id.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+                "{id}: an id has letters and digits only"
+            );
+            assert!(
+                !system.name.is_empty() && !system.libretro.is_empty(),
+                "{id}"
+            );
+            for ext in &system.extensions {
+                assert!(valid_extension(ext), "{id}: {ext}");
+                assert!(!s.disc_images().contains(ext), "{id}: {ext}");
+                assert!(
+                    !NOT_SYSTEM_EXTENSIONS.contains(&ext.as_str()),
+                    "{id}: {ext}"
+                );
+            }
+        }
+        // RUY-1876 round 2: extensions real non-game files carry stay out until RUY-1886's signature check
+        // (docs/specs/03 "Extensions dropped"): Doom WADs, Valve packages, 3D Studio models, VB.NET source,
+        // Java programs, certificates, Quake data, gettext, e-books.
+        for ext in ["wad", "vpk", "3ds", "vb", "jar", "crt", "pak", "po", "prc"] {
+            assert!(s.for_extension(ext).is_empty(), "{ext} names a system");
+        }
+        // Every extension a system lists is a lowercase file extension of its group.
+        for ext in ["bin", "iso", "img", "chd"] {
+            assert!(s.disc_images().iter().any(|d| d == ext), "{ext}");
+        }
+    }
+
+    /// The 18 systems of the table before RUY-1876 are unchanged: id, name, libretro name, dat set
+    /// and extensions (an id names a folder and a consent key; nothing here is renamed).
+    #[test]
+    fn the_first_eighteen_systems_are_unchanged() {
+        /// One system as the file wrote it before RUY-1876: id, name, libretro name, dat set, extensions.
+        type Old = (
+            &'static str,
+            &'static str,
+            &'static str,
+            Option<DatSet>,
+            &'static [&'static str],
+        );
+        let old: [Old; 18] = [
+            (
+                "nes",
+                "Nintendo Entertainment System",
+                "Nintendo - Nintendo Entertainment System",
+                Some(DatSet::NoIntro),
+                &["nes"],
+            ),
+            (
+                "snes",
+                "Super Nintendo Entertainment System",
+                "Nintendo - Super Nintendo Entertainment System",
+                Some(DatSet::NoIntro),
+                &["sfc", "smc"],
+            ),
+            (
+                "n64",
+                "Nintendo 64",
+                "Nintendo - Nintendo 64",
+                Some(DatSet::NoIntro),
+                &["z64", "n64", "v64"],
+            ),
+            (
+                "gb",
+                "Game Boy",
+                "Nintendo - Game Boy",
+                Some(DatSet::NoIntro),
+                &["gb"],
+            ),
+            (
+                "gbc",
+                "Game Boy Color",
+                "Nintendo - Game Boy Color",
+                Some(DatSet::NoIntro),
+                &["gbc"],
+            ),
+            (
+                "gba",
+                "Game Boy Advance",
+                "Nintendo - Game Boy Advance",
+                Some(DatSet::NoIntro),
+                &["gba"],
+            ),
+            (
+                "nds",
+                "Nintendo DS",
+                "Nintendo - Nintendo DS",
+                Some(DatSet::NoIntro),
+                &["nds"],
+            ),
+            (
+                "mastersystem",
+                "Sega Master System",
+                "Sega - Master System - Mark III",
+                Some(DatSet::NoIntro),
+                &["sms"],
+            ),
+            (
+                "megadrive",
+                "Sega Mega Drive / Genesis",
+                "Sega - Mega Drive - Genesis",
+                Some(DatSet::NoIntro),
+                &["md", "gen", "smd"],
+            ),
+            (
+                "gamegear",
+                "Sega Game Gear",
+                "Sega - Game Gear",
+                Some(DatSet::NoIntro),
+                &["gg"],
+            ),
+            (
+                "saturn",
+                "Sega Saturn",
+                "Sega - Saturn",
+                Some(DatSet::Redump),
+                &[],
+            ),
+            (
+                "dreamcast",
+                "Sega Dreamcast",
+                "Sega - Dreamcast",
+                Some(DatSet::Redump),
+                &["gdi", "cdi"],
+            ),
+            (
+                "psx",
+                "PlayStation",
+                "Sony - PlayStation",
+                Some(DatSet::Redump),
+                &["pbp"],
+            ),
+            (
+                "ps2",
+                "PlayStation 2",
+                "Sony - PlayStation 2",
+                Some(DatSet::Redump),
+                &[],
+            ),
+            (
+                "psp",
+                "PlayStation Portable",
+                "Sony - PlayStation Portable",
+                Some(DatSet::Redump),
+                &["pbp", "cso"],
+            ),
+            (
+                "pcengine",
+                "PC Engine / TurboGrafx-16",
+                "NEC - PC Engine - TurboGrafx 16",
+                Some(DatSet::NoIntro),
+                &["pce"],
+            ),
+            (
+                "atari2600",
+                "Atari 2600",
+                "Atari - 2600",
+                Some(DatSet::NoIntro),
+                &["a26"],
+            ),
+            ("chip8", "CHIP-8", "CHIP-8", None, &["ch8"]),
+        ];
+        let s = image_systems();
+        for (n, (id, name, libretro, dat, extensions)) in old.iter().enumerate() {
+            let got = s.get(id).unwrap_or_else(|| panic!("{id} is gone"));
+            assert_eq!(
+                (got.name.as_str(), got.libretro.as_str(), got.dat),
+                (*name, *libretro, *dat),
+                "{id}"
+            );
+            assert_eq!(got.extensions, *extensions, "{id}");
+            // The first eighteen keep their place in the file; new systems follow.
+            assert_eq!(s.list().iter().position(|x| x.id == *id), Some(n), "{id}");
+        }
+    }
+
+    /// A double claim of an extension is the file's to say (`shared_extensions`): refused when it is
+    /// not said, refused when a name there is claimed by fewer than two, valid when it matches.
+    #[test]
+    fn a_double_claimed_extension_must_be_listed_as_shared() {
+        let two = |shared: &str| {
+            format!(
+                "shared_extensions = {shared}\n{}extensions = [\"x1\"]\n{}extensions = [\"x1\"]\n",
+                one("a"),
+                one("b")
+            )
+        };
+        let err = Systems::parse(&two("[]")).unwrap_err();
+        assert!(err.contains("claimed by a and b"), "{err}");
+        assert!(Systems::parse(&two("[\"x1\"]")).is_ok());
+        // A shared name no two systems claim, a bad or doubled one.
+        for (shared, why) in [
+            ("[\"x2\"]", "claimed by 0 systems"),
+            ("[\"x1\", \"x2\"]", "claimed by 0 systems"),
+            ("[\"X1\"]", "is not [a-z0-9]"),
+            ("[\"x1\", \"x1\"]", "written twice"),
+        ] {
+            let err = Systems::parse(&two(shared)).unwrap_err();
+            assert!(err.contains(why), "{shared}: {err}");
+        }
+        let alone = format!(
+            "shared_extensions = [\"x1\"]\n{}extensions = [\"x1\"]\n",
+            one("a")
+        );
+        assert!(Systems::parse(&alone)
+            .unwrap_err()
+            .contains("claimed by 1 systems"));
+    }
+
+    /// An archive, `rom`, a set descriptor and a disc image name no single system: a system that
+    /// lists one is refused.
+    #[test]
+    fn an_extension_no_single_system_owns_is_refused() {
+        for ext in ["zip", "7z", "rom", "cue", "m3u", "iso"] {
+            let text = format!(
+                "disc_images = [\"iso\"]\n{}extensions = [\"{ext}\"]\n",
+                one("a")
+            );
+            let err = Systems::parse(&text).unwrap_err();
+            assert!(err.contains("names no single system"), "{ext}: {err}");
         }
     }
 
     #[test]
     fn the_same_extension_under_several_systems_is_legal() {
-        let s = with_extensions(&[("psx", r#"["pbp"]"#), ("psp", r#"["pbp", "cso"]"#)]);
+        let s = with_shared(
+            r#"["pbp"]"#,
+            &[("psx", r#"["pbp"]"#), ("psp", r#"["pbp", "cso"]"#)],
+        );
         let ids: Vec<&str> = s
             .for_extension("pbp")
             .iter()
@@ -573,12 +926,15 @@ extensions = {ext}
     /// lists, or none at all: not a game.
     #[test]
     fn an_unidentified_file_goes_under_the_one_system_its_extension_names() {
-        let mut s = with_extensions(&[
-            ("nes", r#"["nes"]"#),
-            ("psx", r#"["pbp"]"#),
-            ("psp", r#"["pbp", "cso"]"#),
-            ("gb", "[]"),
-        ]);
+        let mut s = with_shared(
+            r#"["pbp"]"#,
+            &[
+                ("nes", r#"["nes"]"#),
+                ("psx", r#"["pbp"]"#),
+                ("psp", r#"["pbp", "cso"]"#),
+                ("gb", "[]"),
+            ],
+        );
         s.disc_images = vec!["chd".into()];
         let system = Group::System;
         assert_eq!(

@@ -77,6 +77,9 @@ public:
     void put(const QVariantList &records);
     // Removes the entries with these ids (an unknown id is ignored); EntriesChanged names the removed ones.
     void remove(const QStringList &ids);
+    // Replaces the systems (`{id, name}` records, the systems file's order; a record with an id outside
+    // `[a-z0-9_]{1,32}` or no name is ignored). Entries are kept. Tests only: the image's table has more than a hundred.
+    void setSystems(const QVariantList &records);
 
 private:
     struct Request

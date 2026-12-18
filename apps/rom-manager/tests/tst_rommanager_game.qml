@@ -823,9 +823,11 @@ Item {
             tryVerify(() => sheet.rows.length === 3)
             compare(child(sheet, "fixTitle").text, "Which system is it?")
             verify(!child(sheet, "fixSub").visible, "an entry that has a system is not told it has none")
-            compare(child(sheet, "fixRow_0").label, "Nintendo Entertainment System")
-            verify(child(sheet, "fixRow_0").current, "the entry's own system is marked")
-            tryVerify(() => child(sheet, "fixRow_0").activeFocus, 2000, "the focus opens on it")
+            compare(child(sheet, "fixRow_0").label, "Mega Drive", "by name (RUY-1876)")
+            compare(child(sheet, "fixRow_1").label, "Nintendo Entertainment System")
+            verify(child(sheet, "fixRow_1").current, "the entry's own system is marked")
+            verify(!child(sheet, "fixRow_0").current)
+            tryVerify(() => child(sheet, "fixRow_1").activeFocus, 2000, "the focus opens on it")
             rowOf(sheet, "pick", "Mega Drive").forceActiveFocus()
             press(Qt.Key_Return)
             tryCompare(fixSpy, "count", 1)
@@ -853,6 +855,75 @@ Item {
             press(Qt.Key_Return)
             tryCompare(fixSpy, "count", 1)
             compare(JSON.stringify(sheet.lastFix), JSON.stringify({ system: "psx" }))
+            tryVerify(() => !sheet.shown, 2000)
+        }
+
+        // The image's table in the systems file's order (a part of it, the first of each group): [id, name], the ids of the mock's three first.
+        readonly property var systemTable: [
+            ["nes", "Nintendo Entertainment System"], ["snes", "Super Nintendo Entertainment System"], ["n64", "Nintendo 64"],
+            ["gb", "Game Boy"], ["gbc", "Game Boy Color"], ["gba", "Game Boy Advance"], ["nds", "Nintendo DS"],
+            ["mastersystem", "Sega Master System"], ["megadrive", "Sega Mega Drive / Genesis"], ["gamegear", "Sega Game Gear"],
+            ["saturn", "Sega Saturn"], ["dreamcast", "Sega Dreamcast"], ["psx", "PlayStation"], ["ps2", "PlayStation 2"],
+            ["psp", "PlayStation Portable"], ["pcengine", "PC Engine / TurboGrafx-16"], ["atari2600", "Atari 2600"],
+            ["chip8", "CHIP-8"], ["fds", "Famicom Disk System"], ["satellaview", "Satellaview (BS-X)"], ["sufami", "Sufami Turbo"],
+            ["n64dd", "Nintendo 64DD"], ["virtualboy", "Virtual Boy"], ["pokemini", "Pokemon Mini"], ["dsi", "Nintendo DSi"],
+            ["ereader", "e-Reader"], ["gamecube", "Nintendo GameCube"], ["wii", "Nintendo Wii"], ["wiiu", "Nintendo Wii U"],
+            ["n3ds", "Nintendo 3DS"], ["switch", "Nintendo Switch"], ["sg1000", "Sega SG-1000"], ["sega32x", "Sega 32X"],
+            ["segacd", "Sega CD / Mega-CD"], ["segapico", "Sega Pico"], ["beena", "Sega Beena"], ["naomi", "Sega NAOMI (discs)"],
+            ["ps3", "PlayStation 3"], ["ps4", "PlayStation 4"], ["psvita", "PlayStation Vita"], ["xbox", "Xbox"],
+            ["xbox360", "Xbox 360"], ["pcenginecd", "PC Engine CD / TurboGrafx-CD"], ["supergrafx", "PC Engine SuperGrafx"],
+            ["pcfx", "NEC PC-FX"], ["pc98", "NEC PC-98"], ["neogeo", "Neo Geo AES / MVS (cartridge dumps)"],
+            ["neogeocd", "Neo Geo CD"], ["ngp", "Neo Geo Pocket"], ["ngpc", "Neo Geo Pocket Color"], ["atari5200", "Atari 5200"],
+            ["atari7800", "Atari 7800"], ["lynx", "Atari Lynx"], ["jaguar", "Atari Jaguar"], ["jaguarcd", "Atari Jaguar CD"],
+            ["atarist", "Atari ST"], ["wonderswan", "WonderSwan"], ["wonderswancolor", "WonderSwan Color"],
+            ["amiga", "Commodore Amiga"], ["c64", "Commodore 64"], ["vic20", "Commodore VIC-20"], ["cpc", "Amstrad CPC"],
+            ["zxspectrum", "Sinclair ZX Spectrum"], ["msx", "MSX"], ["msx2", "MSX2"], ["x68000", "Sharp X68000"],
+            ["apple2", "Apple II"], ["colecovision", "ColecoVision"], ["intellivision", "Intellivision"], ["vectrex", "Vectrex"],
+            ["threedo", "3DO"], ["cdi", "Philips CD-i"], ["handheld", "Game & Watch and LCD handhelds"]
+        ]
+
+        // RUY-1876: the image's table has more than a hundred systems. The picker offers every one of them (a file may belong to a
+        // system that holds no game yet), sorted by name whatever the file's order is, scrolls by whole rows with the focus always
+        // inside the sheet, and a pick far down still sends exactly one key.
+        function test_the_picker_offers_every_system_by_name_and_keeps_its_focus_in_view() {
+            const table = systemTable
+            verify(table.length >= 60)
+            RomsManage.mockSetSystems(table.map(t => ({ id: t[0], name: t[1] })))
+            const sheet = fixApp("e5000000000000000000000000000005")      // the entry with no system: the picker opens at once
+            compare(sheet.mode, "system")
+            const sorted = table.map(t => t[1]).sort((a, b) => a.localeCompare(b))
+            compare(sheet.rows.length, table.length, "every system is a row, held or not")
+            compare(sheet.rows.map(r => r.name).join("|"), sorted.join("|"), "by name, not in the file's order")
+            tryVerify(() => child(sheet, "fixRow_0").activeFocus, 2000, "the focus opens on the first row")
+            const list = sheet.list
+            // Down through every row: the focused row is always inside the list's window, the list never jumps back.
+            for (let i = 1; i < table.length; ++i) {
+                press(Qt.Key_Down)
+                tryCompare(list, "currentIndex", i)
+                const item = list.currentItem
+                verify(item && item.activeFocus, "row " + i + " has the focus")
+                verify(item.y >= list.contentY - 1 && item.y + item.height <= list.contentY + list.height + 1,
+                       "row " + i + " is inside the window: y " + item.y + " h " + item.height + " contentY " + list.contentY + " h " + list.height)
+            }
+            verify(list.contentY > 0, "the list scrolled")
+            press(Qt.Key_Down)
+            compare(list.currentIndex, table.length - 1, "Down at the last row does nothing")
+            for (let i = table.length - 2; i >= 0; --i) {
+                press(Qt.Key_Up)
+                tryCompare(list, "currentIndex", i)
+                verify(list.currentItem.y >= list.contentY - 1 && list.currentItem.y + list.currentItem.height <= list.contentY + list.height + 1)
+            }
+            compare(list.contentY, 0, "back at the top")
+            // A row far down is made when the list scrolls to it (a ListView): walk the focus there with Down.
+            const at = sheet.rows.findIndex(r => r.id === "sega32x")
+            for (let i = 0; i < at; ++i)
+                press(Qt.Key_Down)
+            tryCompare(list, "currentIndex", at)
+            compare(list.currentItem.label, "Sega 32X")
+            press(Qt.Key_Return)
+            tryCompare(fixSpy, "count", 1)
+            compare(fixSpy.signalArguments[0][1], "ok")
+            compare(JSON.stringify(sheet.lastFix), JSON.stringify({ system: "sega32x" }), "exactly one key: system")
             tryVerify(() => !sheet.shown, 2000)
         }
 
@@ -966,7 +1037,7 @@ Item {
             rowOf(sheet, "system").forceActiveFocus()
             press(Qt.Key_Return)
             tryCompare(sheet, "mode", "system")
-            tryVerify(() => child(sheet, "fixRow_0").activeFocus)
+            tryVerify(() => rowOf(sheet, "pick", "Nintendo Entertainment System").activeFocus, 2000, "the focus opens on the entry's own system")
             compare(hintTexts(fixHost).join(), "Select,Back", "Back goes up, it does not close")
             press(Qt.Key_Escape)
             tryCompare(sheet, "mode", "match")
@@ -1436,7 +1507,7 @@ Item {
         // match), -std (a profile that is no admin), -busy (a refused Delete), -files (more than six files, the block focused)
         // -filesall (the Text sheet) and -fix, -fixempty, -fixsys, -fixrefused (a refused FixMatch: the caption), -fixentry (the text entry the
         // Search row opens, taken after its fade, in a language set before it opened), -fixmany (more candidates than fit: six in
-        // view, the sixth peeking), -fixworking (a Candidates call still open: the "Working…" line) and -fixnosystems (an entry with no
+        // view, the sixth peeking), -fixworking (a Candidates call still open: the "Working…" line), -fixsysmany (the picker with 73 systems, the focus 22 rows down) and -fixnosystems (an entry with no
         // system and no system to offer: "No systems yet.") (the Fix match sheet; RUY-1634, RUY-1649). The shell's delete card
         // (Rm-delone, Rm-del) is the shell's: this app draws none.
         // Fix match… pressed: the sheet is open and has faded in.
@@ -1510,6 +1581,17 @@ Item {
             tryVerify(() => sheet.list.currentItem !== null && sheet.list.currentItem.activeFocus)
         }
 
+        // The whole table in the picker (RUY-1876): an entry with no system, the focus 22 rows down (the list has scrolled, the
+        // rows above and below peek).
+        function finishFixSysMany(app) {
+            const sheet = openFixSheet(app)
+            focusOnFixRow(sheet)
+            for (let i = 0; i < 22; ++i)
+                press(Qt.Key_Down)
+            tryCompare(sheet.list, "currentIndex", 22)
+            tryVerify(() => sheet.list.currentItem !== null && sheet.list.currentItem.activeFocus)
+        }
+
         function shotSetups() {
             const many = ["Lanternfall.m3u", "Lanternfall (Disc 1).cue", "Lanternfall (Disc 1).bin", "Lanternfall (Disc 2).cue",
                           "Lanternfall (Disc 2).bin", "Lanternfall (Disc 3).cue", "Lanternfall (Disc 3).bin", "Lanternfall (Disc 4).cue",
@@ -1547,6 +1629,8 @@ Item {
                 { name: "fixmany", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => finishFixMany(app) },
                 { name: "fixworking", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockHold("Candidates", true),
                   finish: app => finishFixWorking(app) },
+                { name: "fixsysmany", id: "e5000000000000000000000000000005", title: "mystery",
+                  prepare: () => RomsManage.mockSetSystems(systemTable.map(t => ({ id: t[0], name: t[1] }))), finish: app => finishFixSysMany(app) },
                 { name: "fixnosystems", id: "e5000000000000000000000000000005", title: "mystery", prepare: () => {},
                   finish: app => finishFixNoSystems(app) },
                 { name: "filesall", id: gamma, title: "Lanternfall",

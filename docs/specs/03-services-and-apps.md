@@ -249,6 +249,144 @@ Not every game will follow this; the defaults make the ones that do work well an
 
 **Acceptance (Phase 5):** a native Linux Steam game, a Proton game and a sample emulator app playing a public-domain ROM through the ROM door (ADR-048 A9) each launch from the RuyaOS library, play with a controller, open the Guide overlay and return, and keep their saves across an OS update and a rollback.
 
+### 5.1 ROM systems and lanes
+
+*Built (RUY-1876; host-tested, VM check pending: the image's table loads in ruya-gamedata and the ROM Manager lists the systems).* The ROM collection's systems are one data file, `/usr/share/ruyaos/systems.toml` (`ruya-systems` reads it; ADR-048 A8). Every ROM or disc system a player can own is a `[[system]]` block, whether or not an app plays it yet: its files are sorted into `/var/lib/ruyaos/roms/<id>/`, counted and listed in the ROM Manager, and Play says "no app yet" until an app declares the system in `x-ruya-systems` (RUY-1873). The table has 118 systems.
+
+- **Ids** are the community short name, lowercase letters and digits only (`sega32x`, `neogeocd`, `atari7800`); an id names the folder, the consent key `roms.<id>` and `requires.rom.system`. A test holds the first 18 systems unchanged (id, name, libretro name, dat, extensions).
+- **`libretro`** is the exact name in libretro-database: the dat is `metadat/<dat>/<libretro>.dat` and the art is the libretro-thumbnails folder of the same name with spaces as `_` (ruya-romfetch builds both from this one name). A system no catalogue lists (Dragon, Gamate, ...) has a descriptive vendor-and-system name and no `dat`. `tests/libretro-catalogue.txt` of `ruya-systems` is the list of catalogue names (no dat contents) the tests check every `dat` against; refresh it when a system is added.
+- **Where the two catalogues spell a system differently** the dat's name wins, so the art has no folder yet (Videopac is `Philips - Videopac+` in No-Intro and `Philips - Videopac` in libretro-thumbnails; a GitHub repository name has no `+`). The thumbnails catalogue is the org's 133 repositories, read with pagination (a first page of 91 once hid 16 systems' folders: the catalogue fixture holds the full list).
+- **`extensions`** are specific to one system. A name two systems both mean is written under each and in the top-level `shared_extensions` (`pbp`, `st`, `rvz`, `d88`, `d64`, `prg`, `tap`, `dsk`, `cas`): such a file needs a system in the ROM Manager. The loader refuses an unlisted double claim, a system extension that is a disc image (`bin`, `iso`, `img`, `chd`), an archive (`zip`, `7z`) or `rom`, `cue`, `m3u`. Disc systems (PlayStation and the like) list none: their images are the shared disc extensions and need a system until the signature check of RUY-1886 resolves an `.iso` (an Xbox, Xbox 360, PS2 or GameCube image by its own magic). Arcade zips, DOS, ScummVM and the fantasy consoles are RUY-1887's, not in this table.
+- **Extensions dropped until a signature check (RUY-1886).** The import searches every folder of a drive, so an extension that real non-game files carry would copy them in as games. Not listed, on purpose: `wad` (Wii channels; also Doom WADs), `vpk` (PS Vita packages; also Valve Source packages), `3ds` (3DS ROMs; also 3D Studio models), `vb` (Virtual Boy; also VB.NET source, `vboy` stays), `jar` (Java ME; also any Java program, `jad` stays), `crt` (C64 cartridges; also X.509 certificates), `pak` (CoCo cartridges; also Quake and Unreal data), `po` (Apple II ProDOS disks; also gettext translations), `prc` (Palm OS; also Mobipocket e-books). A system with no extension is still in the table and the picker; its files need a system until the signature check lets RUY-1886 restore these. `md` (Mega Drive, an older extension, also Markdown) is RUY-1886's too.
+- **Keys, BIOS and firmware are the player's**, never the image's; emulators are third-party Flatpaks; nothing here ships anything of a vendor's.
+
+Systems without a thumbnails folder: chip8, ereader, switch, beena, pocketchallenge, apple2, dragon, coco, fmtowns, enterprise, tvcomputer, videopac, vc4000, gamate, megaduck, picno, leappad, j2me, palmos, symbian, zeebo.
+
+Systems without a dat: chip8, wiiu, switch, ps4, neogeo, pet, cpc, zxspectrum, zx81, apple2, dragon, coco, enterprise, tvcomputer, gx4000, pc88, svi, thomson, gamate, megaduck, handheld.
+
+**Lanes.** The last column is the libretro core that could play the system, from libretro's core list: *candidate*, not built, unverified until a lane ticket installs and tests it. No core ships in the image (emulators are Store apps, ADR-014); "none yet" is a system no libretro core plays that we know of. A system with a candidate and no app is still "no app yet" to Play.
+
+| id | System | libretro name | dat | Lane |
+|---|---|---|---|---|
+| `nes` | Nintendo Entertainment System | Nintendo - Nintendo Entertainment System | no-intro | candidate: Mesen, Nestopia UE, FCEUmm |
+| `snes` | Super Nintendo Entertainment System | Nintendo - Super Nintendo Entertainment System | no-intro | candidate: Snes9x, bsnes |
+| `n64` | Nintendo 64 | Nintendo - Nintendo 64 | no-intro | candidate: Mupen64Plus-Next, ParaLLEl N64 |
+| `gb` | Game Boy | Nintendo - Game Boy | no-intro | candidate: Gambatte, mGBA |
+| `gbc` | Game Boy Color | Nintendo - Game Boy Color | no-intro | candidate: Gambatte, mGBA |
+| `gba` | Game Boy Advance | Nintendo - Game Boy Advance | no-intro | candidate: mGBA |
+| `nds` | Nintendo DS | Nintendo - Nintendo DS | no-intro | candidate: melonDS, DeSmuME |
+| `mastersystem` | Sega Master System | Sega - Master System - Mark III | no-intro | candidate: Genesis Plus GX, SMS Plus GX |
+| `megadrive` | Sega Mega Drive / Genesis | Sega - Mega Drive - Genesis | no-intro | candidate: Genesis Plus GX, PicoDrive |
+| `gamegear` | Sega Game Gear | Sega - Game Gear | no-intro | candidate: Genesis Plus GX, SMS Plus GX |
+| `saturn` | Sega Saturn | Sega - Saturn | redump | candidate: Beetle Saturn, Yabause |
+| `dreamcast` | Sega Dreamcast | Sega - Dreamcast | redump | candidate: Flycast |
+| `psx` | PlayStation | Sony - PlayStation | redump | candidate: Beetle PSX, PCSX ReARMed |
+| `ps2` | PlayStation 2 | Sony - PlayStation 2 | redump | candidate: LRPS2 (PCSX2) |
+| `psp` | PlayStation Portable | Sony - PlayStation Portable | redump | candidate: PPSSPP |
+| `pcengine` | PC Engine / TurboGrafx-16 | NEC - PC Engine - TurboGrafx 16 | no-intro | candidate: Beetle PCE, Beetle PCE Fast |
+| `atari2600` | Atari 2600 | Atari - 2600 | no-intro | candidate: Stella |
+| `chip8` | CHIP-8 | CHIP-8 | none | candidate: (the first-party sample, samples/chip8) |
+| `fds` | Famicom Disk System | Nintendo - Family Computer Disk System | no-intro | candidate: Mesen, FCEUmm |
+| `satellaview` | Satellaview (BS-X) | Nintendo - Satellaview | no-intro | candidate: Snes9x, bsnes |
+| `sufami` | Sufami Turbo | Nintendo - Sufami Turbo | no-intro | candidate: Snes9x, bsnes |
+| `n64dd` | Nintendo 64DD | Nintendo - Nintendo 64DD | no-intro | candidate: Mupen64Plus-Next (the player brings the IPL) |
+| `virtualboy` | Virtual Boy | Nintendo - Virtual Boy | no-intro | candidate: Beetle VB |
+| `pokemini` | Pokemon Mini | Nintendo - Pokemon Mini | no-intro | candidate: PokeMini |
+| `dsi` | Nintendo DSi | Nintendo - Nintendo DSi | no-intro | candidate: melonDS DS |
+| `ereader` | e-Reader | Nintendo - e-Reader | no-intro | none yet |
+| `gamecube` | Nintendo GameCube | Nintendo - GameCube | redump | candidate: Dolphin |
+| `wii` | Nintendo Wii | Nintendo - Wii | redump | candidate: Dolphin |
+| `wiiu` | Nintendo Wii U | Nintendo - Wii U | none | none yet |
+| `n3ds` | Nintendo 3DS | Nintendo - Nintendo 3DS | no-intro | candidate: Citra (the lane decision is RUY-1875) |
+| `switch` | Nintendo Switch | Nintendo - Nintendo Switch | none | none yet |
+| `sg1000` | Sega SG-1000 | Sega - SG-1000 | no-intro | candidate: Genesis Plus GX, blueMSX |
+| `sega32x` | Sega 32X | Sega - 32X | no-intro | candidate: PicoDrive |
+| `segacd` | Sega CD / Mega-CD | Sega - Mega-CD - Sega CD | redump | candidate: Genesis Plus GX, PicoDrive |
+| `segapico` | Sega Pico | Sega - PICO | no-intro | candidate: PicoDrive |
+| `beena` | Sega Beena | Sega - Beena | no-intro | none yet |
+| `naomi` | Sega NAOMI (discs) | Sega - Naomi | redump | candidate: Flycast |
+| `naomi2` | Sega NAOMI 2 (discs) | Sega - Naomi 2 | redump | candidate: Flycast |
+| `ps3` | PlayStation 3 | Sony - PlayStation 3 | redump | none yet |
+| `ps4` | PlayStation 4 | Sony - PlayStation 4 | none | none yet |
+| `psvita` | PlayStation Vita | Sony - PlayStation Vita | no-intro | none yet |
+| `xbox` | Xbox | Microsoft - Xbox | redump | none yet |
+| `xbox360` | Xbox 360 | Microsoft - Xbox 360 | redump | none yet |
+| `pcenginecd` | PC Engine CD / TurboGrafx-CD | NEC - PC Engine CD - TurboGrafx-CD | redump | candidate: Beetle PCE, Beetle PCE Fast |
+| `supergrafx` | PC Engine SuperGrafx | NEC - PC Engine SuperGrafx | no-intro | candidate: Beetle SuperGrafx |
+| `pcfx` | NEC PC-FX | NEC - PC-FX | redump | candidate: Beetle PC-FX |
+| `pc98` | NEC PC-98 | NEC - PC-98 | redump | candidate: Neko Project II kai |
+| `neogeo` | Neo Geo AES / MVS (cartridge dumps) | SNK - Neo Geo | none | candidate: FBNeo, Geolith |
+| `neogeocd` | Neo Geo CD | SNK - Neo Geo CD | redump | candidate: NeoCD |
+| `ngp` | Neo Geo Pocket | SNK - Neo Geo Pocket | no-intro | candidate: Beetle NeoPop, RACE |
+| `ngpc` | Neo Geo Pocket Color | SNK - Neo Geo Pocket Color | no-intro | candidate: Beetle NeoPop, RACE |
+| `atari5200` | Atari 5200 | Atari - 5200 | no-intro | candidate: Atari800 |
+| `atari7800` | Atari 7800 | Atari - 7800 | no-intro | candidate: ProSystem |
+| `lynx` | Atari Lynx | Atari - Lynx | no-intro | candidate: Handy, Beetle Lynx |
+| `jaguar` | Atari Jaguar | Atari - Jaguar | no-intro | candidate: Virtual Jaguar |
+| `jaguarcd` | Atari Jaguar CD | Atari - Jaguar CD | redump | none yet |
+| `atarist` | Atari ST | Atari - ST | no-intro | candidate: Hatari |
+| `atari8bit` | Atari 8-bit (400/800/XL/XE) | Atari - 8-bit Family | no-intro | candidate: Atari800 |
+| `wonderswan` | WonderSwan | Bandai - WonderSwan | no-intro | candidate: Beetle Cygne |
+| `wonderswancolor` | WonderSwan Color | Bandai - WonderSwan Color | no-intro | candidate: Beetle Cygne |
+| `pocketchallenge` | Pocket Challenge V2 | Benesse - Pocket Challenge V2 | no-intro | candidate: Beetle Cygne |
+| `amiga` | Commodore Amiga | Commodore - Amiga | no-intro | candidate: PUAE |
+| `amigacd32` | Commodore Amiga CD32 | Commodore - CD32 | redump | candidate: PUAE |
+| `cdtv` | Commodore CDTV | Commodore - CDTV | redump | candidate: PUAE |
+| `c64` | Commodore 64 | Commodore - 64 | no-intro | candidate: VICE x64 |
+| `vic20` | Commodore VIC-20 | Commodore - VIC-20 | no-intro | candidate: VICE xvic |
+| `plus4` | Commodore Plus/4 | Commodore - Plus-4 | no-intro | candidate: VICE xplus4 |
+| `pet` | Commodore PET | Commodore - PET | none | candidate: VICE xpet |
+| `cpc` | Amstrad CPC | Amstrad - CPC | none | candidate: Caprice32, CrocoDS |
+| `zxspectrum` | Sinclair ZX Spectrum | Sinclair - ZX Spectrum | none | candidate: Fuse |
+| `zx81` | Sinclair ZX81 | Sinclair - ZX 81 | none | candidate: 81 |
+| `msx` | MSX | Microsoft - MSX | no-intro | candidate: blueMSX, fMSX |
+| `msx2` | MSX2 | Microsoft - MSX2 | no-intro | candidate: blueMSX, fMSX |
+| `x68000` | Sharp X68000 | Sharp - X68000 | no-intro | candidate: PX68k |
+| `x1` | Sharp X1 | Sharp - X1 | no-intro | candidate: X Millennium |
+| `apple2` | Apple II | Apple - II | none | none yet |
+| `dragon` | Dragon 32 / 64 | Dragon Data - Dragon | none | none yet |
+| `coco` | Tandy Color Computer | Tandy - Color Computer | none | none yet |
+| `fmtowns` | Fujitsu FM Towns | Fujitsu - FM Towns | redump | none yet |
+| `enterprise` | Enterprise 128 | Enterprise - 128 | none | none yet |
+| `tvcomputer` | Videoton TV-Computer | Videoton - TV-Computer | none | none yet |
+| `gx4000` | Amstrad GX4000 | Amstrad - GX4000 | none | none yet |
+| `pc88` | NEC PC-88 | NEC - PC-88 | none | none yet |
+| `svi` | Spectravideo SVI-318 / SVI-328 | Spectravideo - SVI-318 - SVI-328 | none | candidate: blueMSX |
+| `thomson` | Thomson MO5 / TO7 (MOTO) | Thomson - MOTO | none | candidate: Theodore |
+| `colecovision` | ColecoVision | Coleco - ColecoVision | no-intro | candidate: blueMSX, Gearcoleco |
+| `intellivision` | Intellivision | Mattel - Intellivision | no-intro | candidate: FreeIntv |
+| `vectrex` | Vectrex | GCE - Vectrex | no-intro | candidate: vecx |
+| `odyssey2` | Magnavox Odyssey 2 | Magnavox - Odyssey2 | no-intro | candidate: O2EM |
+| `videopac` | Philips Videopac+ | Philips - Videopac+ | no-intro | candidate: O2EM |
+| `channelf` | Fairchild Channel F | Fairchild - Channel F | no-intro | candidate: FreeChaF |
+| `studio2` | RCA Studio II | RCA - Studio II | no-intro | none yet |
+| `arcadia` | Emerson Arcadia 2001 | Emerson - Arcadia 2001 | no-intro | none yet |
+| `adventurevision` | Entex Adventure Vision | Entex - Adventure Vision | no-intro | none yet |
+| `scv` | Epoch Super Cassette Vision | Epoch - Super Cassette Vision | no-intro | none yet |
+| `superacan` | Funtech Super Acan | Funtech - Super Acan | no-intro | none yet |
+| `vc4000` | Interton VC 4000 | Interton - VC 4000 | no-intro | none yet |
+| `creativision` | VTech CreatiVision | VTech - CreatiVision | no-intro | none yet |
+| `vsmile` | VTech V.Smile | VTech - V.Smile | no-intro | none yet |
+| `gamecom` | Tiger Game.com | Tiger - Game.com | no-intro | none yet |
+| `gamemaster` | Hartung Game Master | Hartung - Game Master | no-intro | candidate: Gearsystem |
+| `supervision` | Watara Supervision | Watara - Supervision | no-intro | candidate: Potator |
+| `gamate` | Bit Corporation Gamate | Bit Corporation - Gamate | none | none yet |
+| `megaduck` | Mega Duck / Cougar Boy | Creatronic - Mega Duck - Cougar Boy | none | candidate: SameDuck |
+| `pv1000` | Casio PV-1000 | Casio - PV-1000 | no-intro | none yet |
+| `loopy` | Casio Loopy | Casio - Loopy | no-intro | none yet |
+| `gp32` | GamePark GP32 | GamePark - GP32 | no-intro | none yet |
+| `picno` | Konami Picno | Konami - Picno | no-intro | none yet |
+| `leappad` | LeapFrog LeapPad | LeapFrog - LeapPad | no-intro | none yet |
+| `leapster` | LeapFrog Leapster | LeapFrog - Leapster Learning Game System | no-intro | none yet |
+| `arduboy` | Arduboy | Arduboy Inc - Arduboy | no-intro | candidate: Arduous |
+| `handheld` | Game & Watch and LCD handhelds | Handheld Electronic Game | none | candidate: Game & Watch (gw) |
+| `threedo` | 3DO | The 3DO Company - 3DO | redump | candidate: Opera |
+| `cdi` | Philips CD-i | Philips - CD-i | redump | candidate: SAME CDi |
+| `j2me` | Java ME phones | Mobile - J2ME | no-intro | none yet |
+| `palmos` | Palm OS | Mobile - Palm OS | no-intro | none yet |
+| `symbian` | Symbian | Mobile - Symbian | no-intro | none yet |
+| `zeebo` | Zeebo | Mobile - Zeebo | no-intro | none yet |
+
 ## 6. Media
 
 | Need | Approach |
