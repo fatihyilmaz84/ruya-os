@@ -93,9 +93,9 @@ RomPage {
 
     // ---- the words ----
 
-    // The system's name (ListSystems holds it for every system with a game), the id while that has not come.
+    // The system's name (ListSystems holds it for every system), the id while that has not come.
     function systemName(id) {
-        const known = library.systems.find(s => s.id === id)
+        const known = library.allSystems.find(s => s.id === id)
         return known ? known.name : id
     }
 
@@ -600,7 +600,7 @@ RomPage {
                 u: page.u
                 entryId: page.entryId
                 record: page.record
-                systems: page.library.systems
+                systems: page.library.allSystems
                 systemName: id => page.systemName(id)
                 fileName: page.members.length > 0 ? page.baseName(page.members[0].name) : ""
                 caption: page.refusalCaption(problem, page.refusalWords)

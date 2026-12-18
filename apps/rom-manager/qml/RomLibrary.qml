@@ -23,6 +23,10 @@ QtObject {
     property string status: ""
     // The systems that hold at least one game, by entries descending, then name (04 §5.6 "Systems").
     property var systems: []
+    // Every system the door lists, held or not, by name (RUY-1876: the table has more than a hundred; the picker of the fix
+    // sheet offers all of them, a file may belong to a system that holds no game yet) and the names of those a candidate or
+    // an entry points at.
+    property var allSystems: []
     // What they hold: entries (a set counts once) and bytes, summed from ListSystems.
     property int games: 0
     property real bytes: 0
@@ -44,7 +48,7 @@ QtObject {
     // (RomPage). Cleared last by the answer, after `problem` and `phase`, so a reader of it sees the state the answer left.
     property bool reloading: false
 
-    // Asks the door again; the answer replaces `phase`, `systems` and `status`. Called at start, by the failed
+    // Asks the door again; the answer replaces `phase`, `systems`, `allSystems` and `status`. Called at start, by the failed
     // state's Try again and when EntriesChanged says the collection changed.
     function reload() {
         reloading = true
@@ -75,6 +79,10 @@ QtObject {
         return { id: record.id, name: record.name, entries: record.entries, bytes: record.bytes }
     }
 
+    function byName(a, b) {
+        return a.name.localeCompare(b.name)
+    }
+
     function sortSystems(a, b) {
         return b.entries !== a.entries ? b.entries - a.entries : a.name.localeCompare(b.name)
     }
@@ -87,7 +95,9 @@ QtObject {
                 return
             library.status = status
             if (status === "ok") {
-                const held = systems.map(library.ofSystem).filter(s => s.entries > 0).sort(library.sortSystems)
+                const all = systems.map(library.ofSystem)
+                const held = all.filter(s => s.entries > 0).sort(library.sortSystems)
+                library.allSystems = all.sort(library.byName)
                 library.systems = held
                 library.games = held.reduce((sum, s) => sum + s.entries, 0)
                 library.bytes = held.reduce((sum, s) => sum + s.bytes, 0)
@@ -96,6 +106,7 @@ QtObject {
                 library.phase = "ready"
             } else {
                 const phase = status === "not-allowed" ? "not-allowed" : "failed"
+                library.allSystems = []
                 library.systems = []
                 library.games = 0
                 library.bytes = 0

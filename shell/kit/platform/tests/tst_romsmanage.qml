@@ -134,6 +134,21 @@ TestCase {
         compare(r[2][2].bytes, 64 + 120 + 700000000 + 120 + 690000000, "every member of a set counts")
     }
 
+    // RUY-1876: the tests' own systems (a table of a hundred and more): the door lists them in the given order with no game, a
+    // record outside the id grammar or with no name is ignored, an entry keeps its system, and FixMatch knows the new ones.
+    function test_set_systems_replaces_the_systems() {
+        RomsManage.mockSetSystems([{ id: "sega32x", name: "Sega 32X" }, { id: "BAD", name: "Bad" }, { id: "nonames", name: "" },
+                                   { id: "nes", name: "NES" }])
+        const r = ask("listSystems")
+        compare(r[2].map(s => s.id), ["sega32x", "nes"])
+        compare(r[2][0].entries, 0)
+        compare(r[2][1].entries, 2, "the entries stay")
+        compare(ask("fixMatch", mystery, { system: "sega32x" })[1], "ok")
+        compare(ask("fixMatch", mystery, { system: "psx" })[1], "invalid-argument", "a system the door does not list")
+        RomsManage.mockReset()
+        compare(ask("listSystems")[2].map(s => s.id), ["nes", "megadrive", "psx"], "mockReset puts the three back")
+    }
+
     function test_candidates_and_fix_match() {
         let r = ask("candidates", alpha, "")
         compare(r[1], "ok")

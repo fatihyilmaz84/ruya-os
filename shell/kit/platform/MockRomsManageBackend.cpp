@@ -188,6 +188,19 @@ void MockRomsManageBackend::clear()
         sendEntriesChanged(QStringList(), removed, QStringList());
 }
 
+void MockRomsManageBackend::setSystems(const QVariantList &records)
+{
+    static const QRegularExpression grammar(QStringLiteral("^[a-z0-9_]{1,32}$"));
+    m_systems.clear();
+    for (const QVariant &r : records) {
+        const QVariantMap record = r.toMap();
+        const QString id = record.value(QStringLiteral("id")).toString();
+        const QString name = record.value(QStringLiteral("name")).toString();
+        if (grammar.match(id).hasMatch() && !name.isEmpty())
+            m_systems.append({id, name});
+    }
+}
+
 void MockRomsManageBackend::put(const QVariantList &records)
 {
     QStringList added;

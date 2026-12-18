@@ -744,3 +744,121 @@ fn a_sets_tracks_in_an_archive_are_read_whatever_their_names() {
     assert!(run.entries().is_empty());
     assert_eq!(run.stage.memory().creates, 0);
 }
+
+/// RUY-1876: a header-less file renamed to a system's own extension lands in that system, one group
+/// of the table at a time; an extension two systems share needs a system; a file that is not a game
+/// (a text file, a cover, a save, an executable) is never an entry. No signature is read yet (a text
+/// file renamed to `.32x` is a Sega 32X game by its name: RUY-1886 and the allowlist are the check),
+/// so what is refused here is what no system names.
+#[test]
+fn a_renamed_file_lands_in_the_system_its_extension_names_group_by_group() {
+    // (file, the system it lands in, "" when it needs one) per group of the table.
+    let groups: [(&str, &[(&str, &str)]); 7] = [
+        (
+            "Nintendo",
+            &[
+                ("Game.fds", "fds"),
+                ("Game.bs", "satellaview"),
+                ("Game.ndd", "n64dd"),
+                ("Game.vb", "virtualboy"),
+                ("Game.min", "pokemini"),
+                ("Game.3ds", "n3ds"),
+                ("Game.wbfs", "wii"),
+                ("Game.gcm", "gamecube"),
+                ("Game.nsp", "switch"),
+                ("Game.rvz", ""),
+            ],
+        ),
+        ("Sega", &[("Sonic.32x", "sega32x"), ("Game.sg", "sg1000")]),
+        (
+            "Sony and Microsoft",
+            &[("Game.vpk", "psvita"), ("Game.xiso", "xbox")],
+        ),
+        (
+            "NEC and SNK",
+            &[
+                ("Game.sgx", "supergrafx"),
+                ("Game.neo", "neogeo"),
+                ("Game.ngp", "ngp"),
+                ("Game.ngc", "ngpc"),
+                ("Game.hdi", "pc98"),
+            ],
+        ),
+        (
+            "Atari and Bandai",
+            &[
+                ("Game.a52", "atari5200"),
+                ("Game.a78", "atari7800"),
+                ("Game.lnx", "lynx"),
+                ("Game.j64", "jaguar"),
+                ("Game.xex", "atari8bit"),
+                ("Game.ws", "wonderswan"),
+                ("Game.wsc", "wonderswancolor"),
+                ("Game.st", ""),
+            ],
+        ),
+        (
+            "computers",
+            &[
+                ("Game.adf", "amiga"),
+                ("Game.t64", "c64"),
+                ("Game.tzx", "zxspectrum"),
+                ("Game.mx2", "msx2"),
+                ("Game.dim", "x68000"),
+                ("Game.woz", "apple2"),
+                ("Game.d64", ""),
+                ("Game.dsk", ""),
+                ("Game.cas", ""),
+            ],
+        ),
+        (
+            "other",
+            &[
+                ("Game.col", "colecovision"),
+                ("Game.int", "intellivision"),
+                ("Game.vec", "vectrex"),
+                ("Game.chf", "channelf"),
+                ("Game.sv", "supervision"),
+                ("Game.mgw", "handheld"),
+                ("Game.prc", "palmos"),
+            ],
+        ),
+    ];
+    for (group, files) in groups {
+        let mut d = FakeDrive::new();
+        for (name, _) in files {
+            d.file(*name, bytes(name, 64));
+        }
+        let run = scan(&d);
+        let mut got: Vec<(String, String)> = run
+            .scan_shapes()
+            .into_iter()
+            .map(|(system, _, members)| (members[0].0.clone(), system))
+            .collect();
+        got.sort();
+        let mut want: Vec<(String, String)> = files
+            .iter()
+            .map(|(name, system)| (name.to_string(), system.to_string()))
+            .collect();
+        want.sort();
+        assert_eq!(got, want, "{group}");
+        assert_eq!(run.scan_done().not_games, 0, "{group}");
+    }
+    // What no system names is not a game, whatever it was renamed from.
+    let mut d = FakeDrive::new();
+    for name in [
+        "notes.txt",
+        "notes.rtf",
+        "Game.32x.txt",
+        "Game.32x.bak",
+        "Setup.exe",
+        "cover.png",
+        "Game.sav",
+        "NoExtension",
+    ] {
+        d.file(name, "just text");
+    }
+    let run = scan(&d);
+    assert!(run.scan_shapes().is_empty(), "{:?}", run.scan_shapes());
+    assert_eq!(run.scan_done().not_games, 8);
+}

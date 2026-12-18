@@ -672,7 +672,7 @@ extensions = {ext}
     #[test]
     fn the_image_file_follows_the_table_conventions() {
         let s = image_systems();
-        assert!(s.list().len() >= 18, "{}", s.list().len());
+        assert!(s.list().len() >= 100, "{}", s.list().len());
         for system in s.list() {
             let id = &system.id;
             assert!(
