@@ -30,7 +30,7 @@ shared `ds/` folder.
 | `rom-door/` | RuyaOS ROM Door | https://claude.ai/artifact/6Tqfesk9SsMpdrFp6VnVUb | `1797236476-1109` (2026-12-14) | 66 | `04-design-system.md` 5.6 (the ROM door's shell surfaces, RUY-1367; the import sheet's "Needs a system" group, RUY-1740) |
 | `rom-manager-art/` | RuyaOS ROM Manager Art | https://claude.ai/artifact/JsacQM8mQ5owrs5jAErffw | `1797536933-c7e2` (2026-12-17) | 26 | `04-design-system.md` 5.6 (the app's own artwork, RUY-1857); also holds the real image files and `make-art.py` |
 | `home/` | RuyaOS Home | https://claude.ai/artifact/HzokFJaEfYce9iesoK78ig | `1797582800-e8ab` (2026-12-18) | 42 | `02-shell.md` 1.10, `04-design-system.md` 5.7 (Home rows, pin, reorder, Settings > Home, RUY-932) |
-| `library-filters/` | RuyaOS Library Filters | https://claude.ai/artifact/TDdaSmkyuertsbopwKxbH3 | `1797599847-f4a4` (2026-12-18) | 41 | `02-shell.md` 1.11, `04-design-system.md` 5.8 (chip bar, Filter & sort sheet, card sizes, empty result, RUY-934) |
+| `library-filters/` | RuyaOS Library Filters | https://claude.ai/artifact/TDdaSmkyuertsbopwKxbH3 | `1797600512-f0e1` (2026-12-18) | 53 | `02-shell.md` 1.11, `04-design-system.md` 5.8 (chip bar, Filter & sort sheet, card sizes, empty result, RUY-934) |
 
 In every folder: `Main.dc.html` is the canvas itself (the components and
 states), the other `*.dc.html` files are one frame each (`-720` is the 720p
@@ -52,7 +52,7 @@ claude.ai sign-in. They are **local approximations**, not the Claude Design runt
 board's `Main` import with `Main.dc.html`'s own template and script into a static page (same `bundle.css`, same
 fonts), headless Chrome takes the screenshot, and the PNGs are reduced to 256 colours (160 for `Empty-home.png`)
 with dithering to stay under 400 KB, so very smooth glows can show faint banding. Fonts come from Google Fonts at
-render time. The steps and the three scripts are in `home/render.md`; `library-filters/png/` (39 PNGs, same method, `library-filters/render.md`) was made the same way. If a board in the runtime and its PNG
+render time. The steps and the three scripts are in `home/render.md`; `library-filters/png/` (51 PNGs, same method, `library-filters/render.md`) was made the same way. If a board in the runtime and its PNG
 differ, the canvas is right.
 
 ## What is not copied

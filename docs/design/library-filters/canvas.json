@@ -289,6 +289,90 @@
    "w": 1920,
    "h": 1080,
    "title": "8 Library with one source: Source and System hidden, not empty · 1080p"
+  },
+  "Two-bar.dc.html": {
+   "x": 0,
+   "y": 18400,
+   "w": 1920,
+   "h": 1080,
+   "title": "9a Two buttons: Filter and Sort & view, empty bar, Filter focused · 1080p"
+  },
+  "Two-bar-tr.dc.html": {
+   "x": 2000,
+   "y": 18400,
+   "w": 1920,
+   "h": 1080,
+   "title": "9a Two buttons: Filter and Sort & view, empty bar, Filter focused · Türkçe · 1080p"
+  },
+  "Two-chips-three.dc.html": {
+   "x": 0,
+   "y": 19600,
+   "w": 1920,
+   "h": 1080,
+   "title": "9b Two buttons: three filters and Clear all, Sort & view focused · 1080p"
+  },
+  "Two-chips-overflow.dc.html": {
+   "x": 0,
+   "y": 20800,
+   "w": 1920,
+   "h": 1080,
+   "title": "9c Two buttons: the fold into +N more (less room for chips) · 1080p"
+  },
+  "Two-filter-source.dc.html": {
+   "x": 0,
+   "y": 22000,
+   "w": 1920,
+   "h": 1080,
+   "title": "10a Filter sheet: Source group, Steam toggled · 1080p"
+  },
+  "Two-filter-source-tr.dc.html": {
+   "x": 2000,
+   "y": 22000,
+   "w": 1920,
+   "h": 1080,
+   "title": "10a Filter sheet: Source group, Steam toggled · Türkçe · 1080p"
+  },
+  "Two-filter-system.dc.html": {
+   "x": 0,
+   "y": 23200,
+   "w": 1920,
+   "h": 1080,
+   "title": "10b Filter sheet scrolled in the long System group · 1080p"
+  },
+  "Two-sort-view.dc.html": {
+   "x": 0,
+   "y": 24400,
+   "w": 1920,
+   "h": 1080,
+   "title": "11a Sort & view sheet: card size row focused, the sheet is as high as its rows · 1080p"
+  },
+  "Two-sort-view-tr.dc.html": {
+   "x": 2000,
+   "y": 24400,
+   "w": 1920,
+   "h": 1080,
+   "title": "11a Sort & view sheet: card size row focused, the sheet is as high as its rows · Türkçe · 1080p"
+  },
+  "Two-sort-sort.dc.html": {
+   "x": 0,
+   "y": 25600,
+   "w": 1920,
+   "h": 1080,
+   "title": "11b Sort & view sheet: a sort row focused, no Groups hint · 1080p"
+  },
+  "Two-one-source.dc.html": {
+   "x": 0,
+   "y": 26800,
+   "w": 1920,
+   "h": 1080,
+   "title": "12a One-source library: no Filter button, only Sort & view · 1080p"
+  },
+  "Two-apps-filter.dc.html": {
+   "x": 0,
+   "y": 28000,
+   "w": 1920,
+   "h": 1080,
+   "title": "12b Apps: the Filter sheet with one group, short, no Groups hint · 1080p"
   }
  },
  "order": [
@@ -331,7 +415,19 @@
   "Result-empty-tr-720.dc.html",
   "Apps-bar.dc.html",
   "Apps-sheet.dc.html",
-  "One-source.dc.html"
+  "One-source.dc.html",
+  "Two-bar.dc.html",
+  "Two-bar-tr.dc.html",
+  "Two-chips-three.dc.html",
+  "Two-chips-overflow.dc.html",
+  "Two-filter-source.dc.html",
+  "Two-filter-source-tr.dc.html",
+  "Two-filter-system.dc.html",
+  "Two-sort-view.dc.html",
+  "Two-sort-view-tr.dc.html",
+  "Two-sort-sort.dc.html",
+  "Two-one-source.dc.html",
+  "Two-apps-filter.dc.html"
  ],
  "notes": {
   "title": {
@@ -396,6 +492,38 @@
    "fill": "orange",
    "size": 24,
    "text": "6: never an empty grid with no way out: the message and a focused primary Clear filters."
+  },
+  "n9": {
+   "x": -1100,
+   "y": 18400,
+   "w": 900,
+   "fill": "blue",
+   "size": 24,
+   "text": "OPEN QUESTION (04 section 5.8 item 7): the same page with TWO buttons, Filter (Source, System) and Sort & view (Sort, Card size), instead of one Filter & sort. 02 section 1.11 says one button (owner, 2026-12-18); these boards show the alternative so the owner can choose. Everything else on the page (chips, sizes, empty result) is unchanged."
+  },
+  "n10": {
+   "x": -1100,
+   "y": 22000,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "10: the Filter sheet holds Source and System only, so Sort is no longer buried under the 60-row System list. LB RB still jump Source / System."
+  },
+  "n11": {
+   "x": -1100,
+   "y": 24400,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "11: the Sort & view sheet is 4 rows and never scrolls: it is as high as its rows (no empty bottom), no LB RB Groups hint. Sort is one press from the bar."
+  },
+  "n12": {
+   "x": -1100,
+   "y": 26800,
+   "w": 900,
+   "fill": "blue",
+   "size": 24,
+   "text": "12: a library with one source and no System choice hides the Filter button (nothing to filter); Sort & view stays. Apps: the Filter sheet has one group and is short."
   },
   "n7": {
    "x": -1100,

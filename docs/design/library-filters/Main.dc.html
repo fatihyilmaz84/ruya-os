@@ -25,8 +25,8 @@ body{margin:0}
 .ch{position:relative;display:inline-flex;align-items:center;gap:8px;height:76px;box-sizing:border-box;padding:0 24px 0 36px;border-radius:38px;font-size:30px;font-weight:600;white-space:nowrap;flex:0 0 auto;background:var(--selectedFill);color:var(--text)}
 .ch .t{max-width:320px;overflow:hidden;text-overflow:ellipsis}
 .ch.ghost{background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);padding:0 36px;font-weight:400}
-.ch.btn{margin-left:auto;gap:16px;padding:0 36px;font-weight:600;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
-.ch.anch{background:var(--focusFill) !important;box-shadow:inset 0 0 0 1px var(--glassBorder) !important}
+.ch.btn{gap:16px;padding:0 36px;font-weight:600;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.ch.btn.first{margin-left:auto}
 .card{position:absolute;border-radius:18px}
 .card .art{position:absolute;inset:0;border-radius:18px;overflow:hidden}
 .card .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:96px;font-weight:300;color:var(--text)}
@@ -39,8 +39,8 @@ body{margin:0}
 .lf-hints{position:absolute;left:96px;top:986px;z-index:31}
 .sh{position:absolute;left:1184px;top:170px;width:640px;height:728px;border-radius:32px;background:var(--panel);overflow:hidden;z-index:20;box-shadow:0 10px 30px rgba(0,0,0,.35)}
 .sh::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 1px 1px 0 0 var(--glassRimLit),inset -1px -1px 0 0 var(--glassRim)}
-.sh-title{position:absolute;left:52px;right:52px;top:36px;font-size:34px;font-weight:600;line-height:41px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sh-vp{position:absolute;left:16px;top:93px;width:608px;height:619px;overflow:hidden}
+.sh-title{position:absolute;left:16px;right:16px;top:36px;font-size:34px;font-weight:600;line-height:41px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-vp{position:absolute;left:16px;top:113px;width:608px;height:599px;overflow:hidden}
 .sh-grp{position:absolute;left:0;font-size:34px;font-weight:600;line-height:41px;white-space:nowrap}
 .sr{position:absolute;left:0;width:608px;box-sizing:border-box}
 .tg{position:relative;width:96px;height:48px;border-radius:24px;box-shadow:inset 0 0 0 3px var(--text);flex:0 0 auto}
@@ -72,7 +72,9 @@ body{margin:0}
     <sc-for list="{{chips}}" as="c" hint-placeholder-count="3">
       <span class="{{c.cls}}" role="button" aria-label="{{c.aria}}"><span class="t">{{c.label}}</span><sc-if value="{{c.x}}" hint-placeholder-val="{{true}}"><span class="ms">close</span></sc-if></span>
     </sc-for>
-    <span class="{{btnCls}}" role="button" aria-label="{{btnAria}}"><span class="ms">tune</span><span>{{S.fs}}</span></span>
+    <sc-for list="{{btns}}" as="b" hint-placeholder-count="1">
+      <span class="{{b.cls}}" role="button" aria-label="{{b.aria}}"><span class="ms">{{b.icon}}</span><span>{{b.label}}</span></span>
+    </sc-for>
   </div>
 
   <sc-for list="{{cards}}" as="c" hint-placeholder-count="8">
@@ -97,8 +99,8 @@ body{margin:0}
   <div class="lf-shade"></div>
 
   <sc-if value="{{sheetShown}}" hint-placeholder-val="{{false}}">
-    <div class="sh" role="dialog" aria-label="{{S.fs}}">
-      <div class="sh-title">{{S.fs}}</div>
+    <div class="sh" role="dialog" aria-label="{{shTitle}}" style="height:{{shH}}px">
+      <div class="sh-title">{{shTitle}}</div>
       <div class="sh-vp">
         <sc-for list="{{sent}}" as="e" hint-placeholder-count="8">
           <sc-if value="{{e.isLabel}}" hint-placeholder-val="{{false}}"><div class="sh-grp" style="top:{{e.y}}px" role="heading">{{e.label}}</div></sc-if>
@@ -135,7 +137,9 @@ class Component extends DCLogic {
       clearAll: 'Clear all', clearFilters: 'Clear filters', nothing: 'Nothing matches these filters.',
       rom: 'ROM', steam: 'Steam', flatpak: 'Store (Flatpak)', play: '.play', pc: 'PC', more: '+%1 more',
       open: 'Open', back: 'Back', remove: 'Remove', select: 'Select', close: 'Close', groups: 'Groups', change: 'Change', next: 'Next', sections: 'Sections', options: 'Options',
-      ariaChip: '%1, filter on. Press A to remove', ariaBtn: 'Filter & sort', ariaBtnN: 'Filter & sort, %1 filters on', ariaMore: '%1 more filters'
+      filter: 'Filter', sv: 'Sort & view',
+      ariaChip: '%1, filter on. Press A to remove', ariaBtn: 'Filter & sort', ariaBtnN: 'Filter & sort, %1 filters on', ariaMore: '%1 more filters',
+      ariaFilter: 'Filter', ariaFilterN: 'Filter, %1 filters on', ariaSv: 'Sort & view'
     };
     const T = {
       home: 'Ana ekran', games: 'Oyunlar', apps: 'Uygulamalar', media: 'Medya', store: 'Mağaza', running: 'Çalışıyor',
@@ -144,7 +148,9 @@ class Component extends DCLogic {
       clearAll: 'Tümünü temizle', clearFilters: 'Filtreleri temizle', nothing: 'Bu filtrelerle eşleşen bir şey yok.',
       rom: 'ROM', steam: 'Steam', flatpak: 'Mağaza (Flatpak)', play: '.play', pc: 'PC', more: '+%1 daha',
       open: 'Aç', back: 'Geri', remove: 'Kaldır', select: 'Seç', close: 'Kapat', groups: 'Gruplar', change: 'Değiştir', next: 'Sonraki', sections: 'Bölümler', options: 'Seçenekler',
-      ariaChip: '%1, filtre açık. Kaldırmak için A’ya basın', ariaBtn: 'Filtrele ve sırala', ariaBtnN: 'Filtrele ve sırala, %1 filtre açık', ariaMore: '%1 filtre daha'
+      filter: 'Filtre', sv: 'Sırala ve görünüm',
+      ariaChip: '%1, filtre açık. Kaldırmak için A’ya basın', ariaBtn: 'Filtrele ve sırala', ariaBtnN: 'Filtrele ve sırala, %1 filtre açık', ariaMore: '%1 filtre daha',
+      ariaFilter: 'Filtre', ariaFilterN: 'Filtre, %1 filtre açık', ariaSv: 'Sırala ve görünüm'
     };
     const S = lang === 'tr' ? T : E;
 
@@ -192,7 +198,17 @@ class Component extends DCLogic {
       'empty':    { page: 'games', f: { src: ['steam'], sys: ['Game Boy Advance'] }, focus: { clear: 1 } },
       'apps':     { page: 'apps', f: { src: ['flatpak'] }, focus: { bar: 'btn' } },
       'apps-sheet': { page: 'apps', f: { src: ['flatpak'] }, focus: { sheet: 'src:flatpak' }, sheet: { scroll: 0 } },
-      'one-source': { page: 'games', f: {}, only: 'flatpak', focus: { sheet: 'sort:played' }, sheet: { scroll: 0 } }
+      'one-source': { page: 'games', f: {}, only: 'flatpak', focus: { sheet: 'sort:played' }, sheet: { scroll: 0 } },
+      // the two-button variant (an open design question, 04 section 5.8 item 7): a Filter button and a Sort & view button
+      'two-default':  { two: true, page: 'games', f: {}, focus: { bar: 'btnF' } },
+      'two-three':    { two: true, page: 'games', f: { src: ['rom'], sys: ['Game Boy Advance', 'Nintendo 64'] }, focus: { bar: 'btnS' } },
+      'two-overflow': { two: true, page: 'games', f: { src: ['rom'], sys: ['Nintendo Entertainment System', 'Super Nintendo Entertainment System', 'Nintendo 64', 'Game Boy', 'Game Boy Color', 'Game Boy Advance'] }, focus: { bar: 'more' } },
+      'two-filter':   { two: true, kind: 'filter', page: 'games', f: { src: ['steam'] }, focus: { sheet: 'src:steam' }, sheet: { scroll: 0 } },
+      'two-system':   { two: true, kind: 'filter', page: 'games', f: { sys: ['Game Boy', 'Game Boy Color'] }, focus: { sheet: 'sys:Game Boy Color' }, sheet: { scrollRow: 'sys:Game Boy', up: 2 } },
+      'two-sort':     { two: true, kind: 'sv', page: 'games', f: { src: ['rom'], sys: ['Game Boy Advance'] }, sort: 'name', size: 'l', focus: { sheet: 'view' }, sheet: { scroll: 0 } },
+      'two-sort-top': { two: true, kind: 'sv', page: 'games', f: {}, focus: { sheet: 'sort:name' }, sort: 'name', sheet: { scroll: 0 } },
+      'two-one-source': { two: true, page: 'games', f: {}, only: 'flatpak', focus: { bar: 'btnS' } },
+      'two-apps-filter': { two: true, kind: 'filter', page: 'apps', f: { src: ['flatpak'] }, focus: { sheet: 'src:flatpak' }, sheet: { scroll: 0 } }
     };
     const cfg = SC[scene] || SC['default'];
     const isApps = cfg.page === 'apps';
@@ -213,7 +229,13 @@ class Component extends DCLogic {
     // ---- chips --------------------------------------------------------------------------------
     const all = fs.src.map((k) => ({ label: srcName(k), key: 'src:' + k })).concat(fs.sys.map((k) => ({ label: sysName(k), key: 'sys:' + k })));
     const est = (label) => 36 + 8 + 40 + 24 + Math.min(320, label.length * 16.5);
-    const btnW = 30 + 40 + 16 + 36 + S.fs.length * 17;
+    const two = !!cfg.two;
+    const valsOf = (field) => { const m = {}; lib.forEach((x) => { m[x[field]] = 1; }); return Object.keys(m); };
+    // two buttons: Filter only when a filter group exists (Source with 2+ values, or System), Sort & view always
+    const hasFilter = valsOf('src').length >= 2 || (!isApps && !cfg.only);
+    const btnDefs = two ? (hasFilter ? [{ id: 'btnF', icon: 'filter_list', label: S.filter }] : []).concat([{ id: 'btnS', icon: 'sort', label: S.sv }])
+      : [{ id: 'btn', icon: 'tune', label: S.fs }];
+    const btnW = btnDefs.reduce((s, b) => s + 36 + 40 + 16 + 36 + b.label.length * 17, 0) + (btnDefs.length - 1) * 16;
     let budget = 1728 - btnW - 16;
     const showClear = all.length >= 2;
     const clearW = 72 + S.clearAll.length * 15.5;
@@ -233,8 +255,11 @@ class Component extends DCLogic {
     if (hiddenN > 0) chips.push({ label: S.more.replace('%1', hiddenN), x: false, aria: S.ariaMore.replace('%1', hiddenN), cls: 'ch ghost' + (fb === 'more' ? ' is-focus' : '') });
     if (showClear) chips.push({ label: S.clearAll, x: false, aria: S.clearAll, cls: 'ch ghost' + (fb === 'clear' ? ' is-focus' : '') });
     const sheetOpen = cfg.focus.sheet !== undefined;
-    const btnCls = 'ch btn' + (fb === 'btn' ? ' is-focus' : '') + (sheetOpen ? ' anch' : '');
-    const btnAria = all.length ? S.ariaBtnN.replace('%1', all.length) : S.ariaBtn;
+    const btns = btnDefs.map((b, i) => ({
+      cls: 'ch btn' + (i === 0 ? ' first' : '') + (fb === b.id ? ' is-focus' : ''),
+      icon: b.icon, label: b.label,
+      aria: b.id === 'btnF' ? (all.length ? S.ariaFilterN.replace('%1', all.length) : S.ariaFilter) : b.id === 'btnS' ? S.ariaSv : (all.length ? S.ariaBtnN.replace('%1', all.length) : S.ariaBtn)
+    }));
 
     // ---- the grid -----------------------------------------------------------------------------
     const CW = { s: 320, m: 400, l: 544 }[size];
@@ -272,7 +297,13 @@ class Component extends DCLogic {
     if (sysVals.length >= 2 && !isApps && !cfg.only) groups.push({ key: 'sys', title: S.system, kind: 'toggle', rows: sysVals.map((k) => ({ k: k, label: sysName(k), on: fs.sys.indexOf(k) >= 0 })) });
     groups.push({ key: 'sort', title: S.sort, kind: 'single', rows: [{ k: 'played', label: S.played }, { k: 'name', label: S.name }, { k: 'added', label: S.added }].map((r) => Object.assign(r, { on: sort === r.k })) });
     groups.push({ key: 'view', title: S.view, kind: 'choice', rows: [{ k: 'size', label: S.cardSize, value: { s: S.small, m: S.medium, l: S.large }[size] }] });
-    const VP = 619;
+    // the two-button variant: each sheet holds only its own groups, and a sheet that fits is as high as its rows
+    if (two) {
+      const keep = cfg.kind === 'filter' ? ['src', 'sys'] : ['sort', 'view'];
+      for (let gi = groups.length - 1; gi >= 0; gi--) if (keep.indexOf(groups[gi].key) < 0) groups.splice(gi, 1);
+    }
+    const shTitle = two ? (cfg.kind === 'filter' ? S.filter : S.sv) : S.fs;
+    const VP = 599;
     let y = 0; const ent = [];
     groups.forEach((g, gi) => {
       if (gi > 0) y += 48;
@@ -284,13 +315,15 @@ class Component extends DCLogic {
       });
     });
     const total = y;
+    const shH = two ? Math.min(728, 113 + total + 16) : 728;
     let sc = 0;
     const sh = cfg.sheet || {};
     if (sh.scroll === 'end') sc = Math.max(0, total - VP);
     if (sh.scrollLabel) { const e = ent.find((x) => x.type === 'label' && x.key === sh.scrollLabel); sc = e ? e.y : 0; }
     if (sh.scrollRow) { const e = ent.find((x) => x.id === sh.scrollRow); sc = e ? Math.max(0, e.y - (sh.up || 0) * 100) : 0; }
     const sfocus = cfg.focus.sheet;
-    const vis = ent.filter((e) => e.y - sc >= 0 && e.y - sc + (e.h || 41) <= VP);
+    // whole entries only; a group label shows only together with its first row (never a label alone at the clip)
+    const vis = ent.filter((e, ei) => e.y - sc >= 0 && e.y - sc + (e.h || 41) <= VP && (e.type !== 'label' || (ent[ei + 1] && ent[ei + 1].y - sc + ent[ei + 1].h <= VP)));
     const rowsVis = vis.filter((e) => e.type === 'row');
     const moreBelow = ent.some((e) => e.y - sc + (e.h || 41) > VP);
     const sent = vis.map((e) => {
@@ -315,10 +348,12 @@ class Component extends DCLogic {
     const H = (gs, text) => ({ glyphs: gs.map(glyph), text: text });
     const SEC = H(['LB', 'RB'], S.sections);
     let hints;
-    if (sheetOpen) hints = sfocus === 'view' ? [H(['◀ ▶'], S.change), H(['A'], S.next), H(['B'], S.close), H(['LB', 'RB'], S.groups)]
-      : [H(['A'], S.select), H(['B'], S.close), H(['LB', 'RB'], S.groups)];
+    const grp = H(['LB', 'RB'], S.groups);
+    const gH = groups.length > 1 && total > VP ? [grp] : [];   // LB RB jump a group: only when the sheet scrolls and holds two groups
+    if (sheetOpen) hints = sfocus === 'view' ? [H(['◀ ▶'], S.change), H(['A'], S.next), H(['B'], S.close)].concat(gH)
+      : [H(['A'], S.select), H(['B'], S.close)].concat(gH);
     else if (cfg.focus.clear) hints = [H(['A'], S.clearFilters), H(['B'], S.back), SEC];
-    else if (fb === 'btn') hints = [H(['A'], S.open), H(['B'], S.back), SEC];
+    else if (fb === 'btn' || fb === 'btnF' || fb === 'btnS') hints = [H(['A'], S.open), H(['B'], S.back), SEC];
     else if (fb === 'more') hints = [H(['A'], S.open), H(['B'], S.back), SEC];
     else if (fb !== undefined && chips[fb] && chips[fb].x) hints = [H(['A'], S.remove), H(['B'], S.back), SEC];
     else if (fb !== undefined) hints = [H(['A'], S.clearAll), H(['B'], S.back), SEC];
@@ -326,7 +361,7 @@ class Component extends DCLogic {
 
     const nav = [S.home, S.games, S.apps, S.media, S.store].map((l, i) => ({ label: l, cls: 'rw-navpill' + ((i === 1 && !isApps) || (i === 2 && isApps) ? ' current' : '') }));
     return {
-      theme: theme, S: S, nav: nav, pageTitle: isApps ? S.apps : S.games, chips: chips, btnCls: btnCls, btnAria: btnAria, cards: cards,
+      theme: theme, S: S, nav: nav, pageTitle: isApps ? S.apps : S.games, chips: chips, btns: btns, shTitle: shTitle, shH: shH, cards: cards,
       isEmpty: isEmpty, sheetShown: sheetShown, sent: sent, hints: hints
     };
   }
