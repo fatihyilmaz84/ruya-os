@@ -10,7 +10,10 @@
 //!    else `no-systems`; an import that names a group it does not is `bad-request`.
 //! 4. The job ([`crate::import::run`]) on those folders, its messages sent as they come.
 //!
-//! The journal gets one line ([`describe`]): codes and counts, never a name from the drive.
+//! The journal gets one line for the request ([`describe`]: codes and counts), and one per
+//! problem of its first [`crate::limits::MAX_JOURNALLED_PROBLEMS`] (the problem, the file and the
+//! entry as [`crate::names::shown`] makes them, and what a reader refused; RUY-1868), through the
+//! `journal` it is given.
 
 use std::io;
 
@@ -46,11 +49,18 @@ pub enum Served {
     Job(Ended),
 }
 
-struct ConnectionSink<'a, C>(&'a mut C);
+struct ConnectionSink<'a, C> {
+    conn: &'a mut C,
+    journal: &'a mut dyn FnMut(&str),
+}
 
 impl<C: Connection> Sink for ConnectionSink<'_, C> {
     fn send(&mut self, msg: &Message) -> io::Result<()> {
-        self.0.send(&encode(msg))
+        self.conn.send(&encode(msg))
+    }
+
+    fn journal(&mut self, line: &str) {
+        (self.journal)(line)
     }
 }
 
@@ -58,11 +68,12 @@ impl<C: Connection> Sink for ConnectionSink<'_, C> {
 /// such user: then every peer is refused). `systems` is the systems file as the helper read it
 /// (`None`: it could not). `job` runs the request on its descriptors (the drive's folder first,
 /// then an import's staging folder) with those systems; it answers `None` when one is not a
-/// folder.
+/// folder. `journal` takes the job's journal lines ([`Sink::journal`]).
 pub fn serve<C: Connection>(
     conn: &mut C,
     peer: Option<u32>,
     systems: Option<&Systems>,
+    journal: &mut dyn FnMut(&str),
     job: impl FnOnce(Request, Vec<C::Fd>, &Systems, &mut dyn Sink) -> Option<io::Result<Ended>>,
 ) -> io::Result<Served> {
     let uid = conn.peer_uid();
@@ -86,7 +97,10 @@ pub fn serve<C: Connection>(
         request,
         received.fds,
         systems,
-        &mut ConnectionSink(&mut *conn),
+        &mut ConnectionSink {
+            conn: &mut *conn,
+            journal,
+        },
     ) {
         None => refuse(conn, Refusal::BadRequest),
         Some(ended) => Ok(Served::Job(ended?)),
@@ -187,7 +201,7 @@ mod tests {
     /// One connection over `c`, the job answering `done` (and noting that it ran).
     fn serve_done(c: &mut Fake, peer: Option<u32>, systems: Option<&Systems>) -> (Served, bool) {
         let mut ran = false;
-        let served = serve(c, peer, systems, |_, _, _, _| {
+        let served = serve(c, peer, systems, &mut |_| {}, |_, _, _, _| {
             ran = true;
             Some(Ok(done()))
         })
@@ -239,7 +253,8 @@ mod tests {
         assert_eq!(served, Served::Refused(Refusal::BadRequest));
         // A descriptor that is not a folder.
         let mut c = Fake::new(Some(PEER), import(), vec![3, 4]);
-        let served = serve(&mut c, Some(PEER), Some(&s), |_, _, _, _| None).expect("served");
+        let served =
+            serve(&mut c, Some(PEER), Some(&s), &mut |_| {}, |_, _, _, _| None).expect("served");
         assert_eq!(served, Served::Refused(Refusal::BadRequest));
     }
 
@@ -247,15 +262,28 @@ mod tests {
     fn the_job_gets_the_drive_then_the_staging_folder_and_sends_on_the_connection() {
         let s = systems();
         let mut c = Fake::new(Some(PEER), import(), vec![3, 4]);
-        let served = serve(&mut c, Some(PEER), Some(&s), |request, fds, _, sink| {
-            assert_eq!(request, Request::Import(Wanted::Every));
-            assert_eq!(fds, [3, 4]);
-            sink.send(&Message::Failed(Failure::NoSpace)).expect("send");
-            Some(Ok(Ended::Failed(Failure::NoSpace)))
-        })
+        let mut journal = Vec::new();
+        let served = serve(
+            &mut c,
+            Some(PEER),
+            Some(&s),
+            &mut |line| journal.push(line.to_owned()),
+            |request, fds, _, sink| {
+                assert_eq!(request, Request::Import(Wanted::Every));
+                assert_eq!(fds, [3, 4]);
+                sink.journal("a problem");
+                sink.send(&Message::Failed(Failure::NoSpace)).expect("send");
+                Some(Ok(Ended::Failed(Failure::NoSpace)))
+            },
+        )
         .expect("served");
         assert_eq!(served, Served::Job(Ended::Failed(Failure::NoSpace)));
         assert_eq!(c.sent, [Message::Failed(Failure::NoSpace)]);
+        assert_eq!(
+            journal,
+            ["a problem"],
+            "the job's journal lines reach the journal"
+        );
         assert_eq!(describe(&served), "failed: no-space");
     }
 
@@ -264,18 +292,24 @@ mod tests {
     fn a_scan_gets_the_drive_alone() {
         let s = systems();
         let mut c = Fake::new(Some(PEER), encode_request(&Request::Scan), vec![3]);
-        let served = serve(&mut c, Some(PEER), Some(&s), |request, fds, systems, _| {
-            assert_eq!(request, Request::Scan);
-            assert_eq!(fds, [3]);
-            assert!(systems.contains("psx"));
-            Some(Ok(Ended::Scanned(ScanDone {
-                files: 3,
-                folders: 1,
-                not_games: 1,
-                incomplete: 0,
-                problems: 2,
-            })))
-        })
+        let served = serve(
+            &mut c,
+            Some(PEER),
+            Some(&s),
+            &mut |_| {},
+            |request, fds, systems, _| {
+                assert_eq!(request, Request::Scan);
+                assert_eq!(fds, [3]);
+                assert!(systems.contains("psx"));
+                Some(Ok(Ended::Scanned(ScanDone {
+                    files: 3,
+                    folders: 1,
+                    not_games: 1,
+                    incomplete: 0,
+                    problems: 2,
+                })))
+            },
+        )
         .expect("served");
         assert_eq!(
             describe(&served),

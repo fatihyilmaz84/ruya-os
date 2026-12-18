@@ -72,7 +72,8 @@ fn drive_letter(name: &str) -> bool {
 
 /// Somebody else's path as the job record may show it: every character `ruya_ids::plain_text`
 /// refuses becomes `?`, and it is cut to [`MAX_PATH`] bytes. The one form in which a name of the
-/// drive leaves the helper outside an entry; nothing of it is logged.
+/// drive leaves the helper outside an entry, and the one form a problem's journal line names it
+/// in (RUY-1868).
 pub fn shown(path: &str) -> String {
     let mut out = String::new();
     for c in path.chars() {

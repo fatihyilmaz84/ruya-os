@@ -56,6 +56,7 @@ mod linux {
             &mut conn,
             ruya_users::uid_of(PEER_USER),
             systems.as_ref(),
+            &mut |line| eprintln!("ruya-romimport: {line}"),
             |request, fds, systems, sink| {
                 let mut fds = fds.into_iter();
                 let drive = FdDrive::new(fds.next()?).ok()?;

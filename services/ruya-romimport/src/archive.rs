@@ -23,6 +23,11 @@
 //! archive whose header declares more than `MAX_ARCHIVE_BYTES` in all (the import counts what it
 //! writes instead); damage and the ratio are found only on the bytes read.
 //!
+//! A zip is read under [`rom_zip`]: the `.play.zip` reader's every structural rule, plus what the
+//! zip tools of ROM collections write (an archive comment, CP437 names, deflated folder entries;
+//! RUY-1868). Each refusal's journal line carries what the reader refused (its code and message),
+//! which `bad-archive` alone does not tell.
+//!
 //! An archive is refused as a whole (everything staged from it removed, one problem) when it is
 //! damaged, encrypted, too big, has too many entries, a dictionary over the cap or a member that
 //! expands past the ratio; an entry is refused alone (the rest imported) for its path, a link or
@@ -41,19 +46,26 @@ use ruya_play_format::{EntryKind as ZipKind, Source, ZipRules, ZipSource};
 use sevenz_rust2::{Archive, ArchiveEntry, BlockDecoder, Password};
 
 use crate::import::{fatal, member_fits, reads_member, Drive, Found, Job, Place, Stop};
-use crate::limits::{Limits, MAX_DICTIONARY};
+use crate::limits::{Limits, MAX_DICTIONARY, MAX_ZIP_COMMENT};
 use crate::names::{self, archive_kind, ArchiveKind, Names};
 use crate::problem::Problem;
 use crate::sets::{set_kind, ItemKind};
 use crate::stage::{drain, CopyError, Halt};
 use crate::wire::{Message, Request};
 
-/// The zip rules of a ROM archive: the job's entry cap, and no ratio check on the declared sizes
-/// (the ratio is counted on what is written).
+/// The zip rules of a ROM archive (ADR-048 A11 point 5, RUY-1868): the job's entry cap; no ratio
+/// check on the declared sizes (the ratio is counted on what is written); and what the zip tools
+/// of ROM collections write, which a `.play.zip` never needs: an archive comment of at most
+/// [`MAX_ZIP_COMMENT`] bytes (TorrentZip's), names that are not UTF-8 read as CP437, and folder
+/// entries stored deflated. A ROM zip's entries keep their names (no `.play` folder unwrapping).
 pub fn rom_zip(limits: &Limits) -> ZipRules {
     ZipRules {
         max_entries: limits.archive_entries,
         declared_ratio: false,
+        comment_max: MAX_ZIP_COMMENT,
+        legacy_names: true,
+        deflated_dirs: true,
+        unwrap_folder: false,
     }
 }
 
@@ -92,8 +104,9 @@ impl<R: Seek> Seek for Counting<R> {
 
 /// Why the work on an archive stopped.
 enum Refused {
-    /// The whole archive (with the entry it is about, when there is one).
-    Archive(Problem, String),
+    /// The whole archive (with the entry it is about, when there is one, and what the reader
+    /// refused for the journal, [`Job::problem_because`]).
+    Archive(Problem, String, String),
     /// The job.
     Job(Stop),
 }
@@ -222,7 +235,11 @@ impl Unpacker<'_> {
                 .filter(|(p, _)| matches!(p, Plan::File { .. }))
                 .fold(0u64, |sum, (_, h)| sum.saturating_add(h.declared));
             if declared > self.limits.archive_bytes {
-                return Err(Refused::Archive(Problem::ArchiveTooLarge, String::new()));
+                return Err(Refused::Archive(
+                    Problem::ArchiveTooLarge,
+                    String::new(),
+                    String::new(),
+                ));
             }
         }
         let descriptor_folders: HashSet<String> = plans
@@ -294,8 +311,8 @@ impl Unpacker<'_> {
                 Ok(())
             }
             // A zip member's data is its own: the rest of the archive is unharmed.
-            Err(CopyError::Read(_)) if !stream => {
-                job.problem(Problem::BadArchive, self.path, &inner)?;
+            Err(CopyError::Read(e)) if !stream => {
+                job.problem_because(Problem::BadArchive, self.path, &inner, &read_fault(&e))?;
                 Ok(())
             }
             Err(e) => Err(self.copy_error(e, &inner)),
@@ -332,8 +349,12 @@ impl Unpacker<'_> {
 
     fn copy_error(&self, e: CopyError, inner: &str) -> Refused {
         match e {
-            CopyError::Halt(Halt::Problem(p)) => Refused::Archive(p, inner.to_owned()),
-            CopyError::Read(_) => Refused::Archive(Problem::BadArchive, inner.to_owned()),
+            CopyError::Halt(Halt::Problem(p)) => {
+                Refused::Archive(p, inner.to_owned(), String::new())
+            }
+            CopyError::Read(e) => {
+                Refused::Archive(Problem::BadArchive, inner.to_owned(), read_fault(&e))
+            }
             e => Refused::Job(fatal(e)),
         }
     }
@@ -368,7 +389,11 @@ pub(crate) fn open<D: Drive>(
         ArchiveKind::Zip => zip(job, &mut u, &mut reader),
         ArchiveKind::SevenZ => seven_z(job, &mut u, &mut reader),
     }))
-    .unwrap_or(Err(Refused::Archive(Problem::BadArchive, String::new())));
+    .unwrap_or(Err(Refused::Archive(
+        Problem::BadArchive,
+        String::new(),
+        "the parser panicked".to_owned(),
+    )));
     let found = std::mem::take(&mut u.found);
     match outcome {
         Ok(()) => {
@@ -392,31 +417,40 @@ pub(crate) fn open<D: Drive>(
                 }
             }
             match refused {
-                Refused::Archive(p, inner) => job.problem(p, path, &inner),
+                Refused::Archive(p, inner, why) => job.problem_because(p, path, &inner, &why),
                 Refused::Job(stop) => Err(stop),
             }
         }
     }
 }
 
-/// What a `ZipSource` refusal is: the entry cap, a feature the helper does not read, else damage.
-fn zip_problem(problems: &[ruya_play_format::Problem]) -> Problem {
+/// A `ZipSource` refusal: the entry cap, a feature the helper does not read, else damage; and
+/// the reader's own problems for the journal (the first, and how many more).
+fn zip_problem(problems: &[ruya_play_format::Problem]) -> Refused {
     let has = |code: &str| problems.iter().any(|p| p.code == code);
-    if has("zip.too_many_entries") {
+    let problem = if has("zip.too_many_entries") {
         Problem::TooManyEntries
     } else if has("zip.encrypted") || has("zip.method") || has("zip.multi_disk") {
         Problem::UnsupportedArchive
     } else {
         Problem::BadArchive
+    };
+    let mut why = problems.first().map(|p| p.to_string()).unwrap_or_default();
+    if problems.len() > 1 {
+        why.push_str(&format!(" (and {} more)", problems.len() - 1));
     }
+    Refused::Archive(problem, String::new(), why)
+}
+
+/// What the zip reader found wrong with a member's data (its code and message), for the journal.
+fn read_fault(e: &io::Error) -> String {
+    ruya_play_format::ReadFault::from_io(e)
+        .map_or_else(|| format!("{:?}", e.kind()), |p| p.to_string())
 }
 
 fn zip<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: R) -> Result<(), Refused> {
-    let zip = ZipSource::with_rules(reader, rom_zip(&u.limits))
-        .map_err(|p| Refused::Archive(zip_problem(&p), String::new()))?;
-    let entries = zip
-        .entries()
-        .map_err(|p| Refused::Archive(zip_problem(&p), String::new()))?;
+    let zip = ZipSource::with_rules(reader, rom_zip(&u.limits)).map_err(|p| zip_problem(&p))?;
+    let entries = zip.entries().map_err(|p| zip_problem(&p))?;
     let headers: Vec<Header> = entries
         .iter()
         .map(|e| Header {
@@ -514,7 +548,7 @@ where
 }
 
 fn seven_z<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: &mut R) -> Result<(), Refused> {
-    let refuse = |p| Refused::Archive(p, String::new());
+    let refuse = |p| Refused::Archive(p, String::new(), String::new());
     // The header is read from the device once; the library reads the checked bytes.
     let mut reader = crate::header7z::check(reader, u.limits.archive_entries).map_err(refuse)?;
     let archive = read_7z(&mut reader).map_err(refuse)?;
@@ -567,7 +601,11 @@ fn seven_z<R: Read + Seek>(job: &mut Job, u: &mut Unpacker, reader: &mut R) -> R
                     }
                 }
                 // Not the entry the header listed there: the archive is not what it says.
-                _ => Err(Refused::Archive(Problem::BadArchive, String::new())),
+                _ => Err(Refused::Archive(
+                    Problem::BadArchive,
+                    String::new(),
+                    "the stream is not what the header lists".to_owned(),
+                )),
             };
             match step {
                 Ok(()) => Ok(i < last),

@@ -5331,7 +5331,23 @@ if tool == "busctl":
                    "Candidates": 'saa{sv} "not-found" 0', "GetSettings": 'sa{sv} "ok" 1 "artwork" b true',
                    "SetSetting": 's "invalid-argument"', "ListLocations": 'saa{sv} "ok" 1'}[member])
     sys.exit(0)
+zips_drive = [d for d in (os.path.join(rt, "work", "zips-drive"), os.path.join(os.environ.get("ROMS_MEDIA", ""), "STICK", "ruya-roms-zips"))
+              if os.path.isdir(d)]
+if tool == "journalctl" and "ruya-romimport@*" in line and zips_drive:
+    # RUY-1868 (zips): the scan's and the import's lines of the zip profile's drive; zip_refused: the old rules.
+    n = 1 if "zip_refused" in bugs else 0
+    if n:
+        print('ruya-romimport: problem bad-archive: "Goku.zip" (zip.trailing_data: The zip file has a comment.)')
+    print("ruya-romimport: scanned: 2 files, 0 folders, 0 not games, 0 incomplete, %d problems" % n)
+    print("ruya-romimport: done: 2 walked, %d entries, %d problems, 303120 bytes staged" % (2 - n, n))
+    sys.exit(0)
 if tool == "journalctl" and "ruya-romimport@*" in line:
+    # RUY-1868: a line per problem, with its file and entry (journal_silent: none).
+    if "journal_silent" not in bugs:
+        print('ruya-romimport: problem link-or-device: "link.nes"')
+        print('ruya-romimport: problem member-missing: "cue/Missing.cue"')
+        print('ruya-romimport: problem unsafe-path: "zip/Set.zip" entry "../evil.nes"')
+        print('ruya-romimport: problem nested-archive: "zip/Set.zip" entry "inner.zip"')
     print("ruya-romimport: done: 16 walked, 4 entries, 4 problems, 23176 bytes staged")
     print("ruya-romimport: refused: not-the-peer")
     # RUY-1744: the scan's line, its counts as the real helper's for the check's drive.
@@ -5370,6 +5386,23 @@ if tool == "journalctl":
     sys.exit(0)
 if tool == "systemd-analyze":
     print("-> Overall exposure level for ruya-gamedata.service: 0.8 SAFE")
+    sys.exit(0)
+if tool == "probe" and args[0] in ("romscan", "romimport") and zips_drive and os.path.samefile(args[1], zips_drive[0]):
+    # RUY-1868 (zips): what the real helper sends for the zip profile's drive (checked on the host against the
+    # helper itself); zip_refused: as the helper did before RUY-1868, the TorrentZip a problem.
+    bad_zip = "zip_refused" in bugs
+    if bad_zip:
+        print("PROBLEM bad-archive path=Goku.zip inner=")
+    if args[0] == "romscan":
+        if not bad_zip:
+            print("SCANENTRY file group=gba members=1 discs=1 bytes=262144 names=Goku (TorrentZip).gba")
+        print("SCANENTRY file group=nes members=1 discs=1 bytes=40976 names=Sonic (7z).nes")
+        print("SCANDONE files=2 folders=0 not_games=0 incomplete=0 problems=%d" % bad_zip)
+    else:
+        if not bad_zip:
+            print("ENTRY file path=Goku.zip inner=Goku (TorrentZip).gba members=1 discs=1 primary=%s names=Goku (TorrentZip).gba staged=1" % ("0" * 40))
+        print("ENTRY file path=Sonic.7z inner=Sonic (7z).nes members=1 discs=1 primary=%s names=Sonic (7z).nes staged=2" % ("0" * 40))
+        print("DONE walked=2 entries=%d problems=%d bytes=303120" % (2 - bad_zip, bad_zip))
     sys.exit(0)
 if tool == "probe" and args[0] == "romscan":
     # vm-roms-probe.py romscan <drive> (RUY-1744): what the real helper's scan sends for the check's fixture
@@ -5795,7 +5828,9 @@ for want in "PASS: ruya-romimport.socket is active" "PASS: $rt/ruya-romimport.so
     "PASS: the zip's ../ entry is refused" "PASS: the zip inside the zip is not unpacked" "PASS: the cue with a missing track is refused" \
     "PASS: the job is done with four entries" "PASS: no set member is an entry of its own" "PASS: the 12 members are staged" \
     "PASS: root is not the peer" "PASS: nobody cannot reach the socket" "PASS: the helper's journal line has the job's totals" \
-    "PASS: the helper's journal names no file of the drive" "PASS: ImportAvailable is true with the stick (stick-1)" \
+    "PASS: the helper's journal names no file that is no problem" "PASS: the helper's journal names the problem link-or-device with its file" \
+    "PASS: the helper's journal names the problem member-missing with its file" "PASS: the helper's journal names the problem nested-archive with its file" \
+    "PASS: ImportAvailable is true with the stick (stick-1)" \
     "PASS: an Import with no owner is not-allowed" "PASS: an Import of a volume Devices1 does not list is not-found" \
     "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the four new ids" \
     "PASS: JobChanged carried the owner and the final state" "PASS: ManageList (as ruya-platform) has the nes file" \
@@ -5819,7 +5854,8 @@ for case in "imp_caps:FAIL: the helper unit lacks CapabilityBoundingSet=" "imp_n
     "set_split:FAIL: 6 entries, want 4" "m3u_primary:FAIL: the m3u of two discs is one entry, its hash the first disc's" \
     "m3u_discs:FAIL: the m3u of two discs is one entry, its hash the first disc's, its disc count 2" \
     "staged_644:FAIL: the staged files:" "peer_ok:FAIL: root is not the peer" "nobody_connects:FAIL: nobody cannot reach the socket" \
-    "journal_names:FAIL: the helper's journal names a file of the drive" "down:FAIL: ruya-romimport.socket is not active" \
+    "journal_names:FAIL: the helper's journal names a file that is no problem" "down:FAIL: ruya-romimport.socket is not active" \
+    "journal_silent:FAIL: the helper's journal names the problem member-missing with its file" \
     "unavailable:FAIL: ImportAvailable is true with the stick" "job_failed:FAIL: the job finished ok in its copy phase" \
     "mine_served:FAIL: the job finished ok in its copy phase" "no_signals:FAIL: EntriesChanged carried 0 new ids" \
     "few_ids:FAIL: EntriesChanged carried 3 new ids" "no_signals:FAIL: JobChanged carried the owner" \
@@ -5837,7 +5873,8 @@ for want in "PASS: the loose file is one entry of its system" "PASS: the cue and
     "PASS: the cue with a missing track is incomplete" "PASS: the symlink is refused" "PASS: the zip's ../ entry is refused" \
     "PASS: the zip inside the zip is not opened" "PASS: the scan ends with its totals" "PASS: four entries" \
     "PASS: the scan sent no entry, progress or done of an import" "PASS: the scan left the staging folder as it was" \
-    "PASS: root is not the peer" "PASS: the helper's journal line has the scan's totals" "PASS: the helper's journal names no file of the drive" \
+    "PASS: root is not the peer" "PASS: the helper's journal line has the scan's totals" "PASS: the helper's journal names no file that is no problem" \
+    "PASS: the helper's journal names the problem unsafe-path with its file" \
     "PASS: ruya-platform may not call Scan" "PASS: ruya-platform may not call ScanResult" "PASS: ruya-platform may not call CancelScan" \
     "PASS: ruya-shell's Scan answers ok and a scan id (scan-1)" "PASS: the scan ended ok with exact counts" "PASS: its rows: nes, snes, gb, then the cue" \
     "PASS: the m3u is incomplete, named by its stem and its missing disc" "PASS: the scan staged nothing and wrote nothing of the collection" \
@@ -5862,7 +5899,8 @@ for case in "scan_group:FAIL: the loose file is one entry of its system" "m3u_di
     "scan_missing_problem:FAIL: the cue with a missing track is incomplete" "scan_missing_problem:FAIL: the scan ends with its totals" \
     "scan_games:FAIL: 5 entries, want 4" "scan_games:FAIL: the helper's journal line has the scan's totals" \
     "scan_staged:FAIL: the staging folder changed" "peer_ok:FAIL: root is not the peer" \
-    "journal_names:FAIL: the helper's journal names a file of the drive" \
+    "journal_names:FAIL: the helper's journal names a file that is no problem" \
+    "journal_silent:FAIL: the helper's journal names the problem link-or-device with its file" \
     "platform_scan:FAIL: ruya-platform may not call Scan" "scan_dup_missed:FAIL: the scan ended ok with exact counts" \
     "scan_order:FAIL: its rows: nes, snes, gb" "scan_path:FAIL: the m3u is incomplete" "scan_staged_bus:FAIL: the scan changed what gamedata writes" \
     "scan_keeps:FAIL: a second Scan replaces the first" "cancel_keeps:FAIL: a cancelled scan is not-found" \
@@ -5872,6 +5910,29 @@ for case in "scan_group:FAIL: the loose file is one entry of its system" "m3u_di
     rm -rf "$rt/romstage"
     expect_contains "roms scan: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms scan: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+# RUY-1868: zips, the ROM zip profile: a TorrentZip zip and a 7z written onto the stick (none: a folder of the
+# work folder), scanned and imported by the helper (the probe's answers faked for that drive), no problem anywhere.
+out="$(roms zips)"
+for want in "PASS: the zip is a TorrentZip: its end record's comment" "PASS: the scan lists the TorrentZip's gba game" \
+    "PASS: the scan lists the 7z's nes game" "PASS: the scan ends with two files and no problem" "PASS: the import stages the TorrentZip's game" \
+    "PASS: the import stages the 7z's game" "PASS: the import is done with two entries and no problem" \
+    "PASS: the helper's journal has the scan's totals, no problem" "PASS: and the import's, no problem" "PASS: the helper journalled no problem" \
+    "ALL CHECKS PASSED"; do
+    expect_contains "roms zips: $want" "$out" "$want"
+done
+expect_lacks "roms zips: no FAIL when all is well" "$out" "FAIL"
+[ ! -e "$rt/media/ruya-shell/STICK/ruya-roms-zips" ] && pass "roms zips: the drive is removed from the stick afterwards" \
+    || fail "roms zips: the stick keeps ruya-roms-zips"
+out="$(FAKE_BUG=no_stick roms zips)"
+expect_contains "roms zips: no stick reads a folder of the work folder" "$out" "no stick in $rt/media/ruya-shell"
+expect_contains "roms zips: no stick still passes" "$out" "ALL CHECKS PASSED"
+[ ! -d "$rt/work/zips-drive" ] && pass "roms zips: the work folder's drive is removed afterwards" || fail "roms zips: left $rt/work/zips-drive"
+for case in "zip_refused:FAIL: the scan lists the TorrentZip's gba game" "zip_refused:FAIL: the scan ends with two files and no problem" \
+    "zip_refused:FAIL: the import stages the TorrentZip's game" "zip_refused:FAIL: the helper journalled a problem"; do
+    out="$(FAKE_BUG="${case%%:*}" roms zips)"
+    expect_contains "roms zips: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms zips: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 # RUY-1449: access, what the image gives the import: the media folder's ACL, gamedata's search of a stick,
 # the staging folder it may write and the helper's group (the probe's answers faked per user and bug).

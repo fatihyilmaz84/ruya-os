@@ -11,7 +11,6 @@ use std::rc::Rc;
 use common::*;
 use ruya_romimport::archive;
 use ruya_romimport::header7z;
-use ruya_romimport::import;
 use ruya_romimport::import::Ended;
 use ruya_romimport::limits::{
     Limits, MAX_7Z_HEADER, MAX_DEPTH, MAX_DICTIONARY, MAX_NAME, MAX_PATH, RESERVE_BYTES,
@@ -27,24 +26,7 @@ fn run_limits(drive: &FakeDrive, limits: Limits) -> Run {
 }
 
 fn request_limits(drive: &FakeDrive, request: &Request, limits: Limits) -> Run {
-    let stage = MemoryStage::new();
-    let mut messages = Vec::new();
-    let mut s = stage.clone();
-    let ended = import::run_with(
-        drive,
-        &systems(),
-        request,
-        &mut s,
-        &mut messages,
-        &|| std::time::Duration::ZERO,
-        limits,
-    )
-    .expect("the sink");
-    Run {
-        messages,
-        ended,
-        stage,
-    }
+    request_with(drive, request, MemoryStage::new(), limits)
 }
 
 fn one_archive(name: &str, data: Vec<u8>) -> FakeDrive {
