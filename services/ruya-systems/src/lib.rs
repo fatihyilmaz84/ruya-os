@@ -703,7 +703,15 @@ extensions = {ext}
     /// and extensions (an id names a folder and a consent key; nothing here is renamed).
     #[test]
     fn the_first_eighteen_systems_are_unchanged() {
-        let old: [(&str, &str, &str, Option<DatSet>, &[&str]); 18] = [
+        /// One system as the file wrote it before RUY-1876: id, name, libretro name, dat set, extensions.
+        type Old = (
+            &'static str,
+            &'static str,
+            &'static str,
+            Option<DatSet>,
+            &'static [&'static str],
+        );
+        let old: [Old; 18] = [
             (
                 "nes",
                 "Nintendo Entertainment System",
