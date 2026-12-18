@@ -349,8 +349,8 @@ Systems without a dat: chip8, wiiu, switch, ps4, neogeo, pet, cpc, zxspectrum, z
 | `fmtowns` | Fujitsu FM Towns | Fujitsu - FM Towns | redump | none yet |
 | `enterprise` | Enterprise 128 | Enterprise - 128 | none | none yet |
 | `tvcomputer` | Videoton TV-Computer | Videoton - TV-Computer | none | none yet |
-| `gx4000` | Amstrad GX4000 | Amstrad - GX4000 | none | none yet |
-| `pc88` | NEC PC-88 | NEC - PC-88 | none | none yet |
+| `gx4000` | Amstrad GX4000 | Amstrad - GX4000 | none | candidate: Caprice32 (loads .cpr; unverified) |
+| `pc88` | NEC PC-88 | NEC - PC-88 | none | candidate: QUASI88 core (unverified) |
 | `svi` | Spectravideo SVI-318 / SVI-328 | Spectravideo - SVI-318 - SVI-328 | none | candidate: blueMSX |
 | `thomson` | Thomson MO5 / TO7 (MOTO) | Thomson - MOTO | none | candidate: Theodore |
 | `colecovision` | ColecoVision | Coleco - ColecoVision | no-intro | candidate: blueMSX, Gearcoleco |
@@ -368,7 +368,7 @@ Systems without a dat: chip8, wiiu, switch, ps4, neogeo, pet, cpc, zxspectrum, z
 | `creativision` | VTech CreatiVision | VTech - CreatiVision | no-intro | none yet |
 | `vsmile` | VTech V.Smile | VTech - V.Smile | no-intro | none yet |
 | `gamecom` | Tiger Game.com | Tiger - Game.com | no-intro | none yet |
-| `gamemaster` | Hartung Game Master | Hartung - Game Master | no-intro | candidate: Gearsystem |
+| `gamemaster` | Hartung Game Master | Hartung - Game Master | no-intro | none yet (only MAME runs it, RUY-1887) |
 | `supervision` | Watara Supervision | Watara - Supervision | no-intro | candidate: Potator |
 | `gamate` | Bit Corporation Gamate | Bit Corporation - Gamate | none | none yet |
 | `megaduck` | Mega Duck / Cougar Boy | Creatronic - Mega Duck - Cougar Boy | none | candidate: SameDuck |
