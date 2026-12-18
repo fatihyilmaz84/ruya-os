@@ -1,0 +1,418 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-18T14:00:00Z"
+ },
+ "title": "RuyaOS Library Filters",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": -2200,
+   "y": -1300,
+   "w": 1920,
+   "h": 1080,
+   "title": "Main: the parameterised screen (scene, lang)"
+  },
+  "Games-default.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 Games default: chip bar empty, focus on Filter & sort · 1080p"
+  },
+  "Games-default-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 Games default: chip bar empty, focus on Filter & sort · Türkçe · 1080p"
+  },
+  "Games-default-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 720,
+   "title": "1 Games default: chip bar empty, focus on Filter & sort · 720p"
+  },
+  "Games-default-tr-720.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1280,
+   "h": 720,
+   "title": "1 Games default: chip bar empty, focus on Filter & sort · Türkçe · 720p"
+  },
+  "Chips-one.dc.html": {
+   "x": 0,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "2a One filter: Steam chip focused · 1080p"
+  },
+  "Chips-one-tr.dc.html": {
+   "x": 2000,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "2a One filter: Steam chip focused · Türkçe · 1080p"
+  },
+  "Chips-one-720.dc.html": {
+   "x": 4000,
+   "y": 1200,
+   "w": 1280,
+   "h": 720,
+   "title": "2a One filter: Steam chip focused · 720p"
+  },
+  "Chips-one-tr-720.dc.html": {
+   "x": 5360,
+   "y": 1200,
+   "w": 1280,
+   "h": 720,
+   "title": "2a One filter: Steam chip focused · Türkçe · 720p"
+  },
+  "Chips-three.dc.html": {
+   "x": 0,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "2b Three filters and Clear all, a chip focused · 1080p"
+  },
+  "Chips-three-tr.dc.html": {
+   "x": 2000,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "2b Three filters and Clear all, a chip focused · Türkçe · 1080p"
+  },
+  "Chips-three-720.dc.html": {
+   "x": 4000,
+   "y": 2400,
+   "w": 1280,
+   "h": 720,
+   "title": "2b Three filters and Clear all, a chip focused · 720p"
+  },
+  "Chips-three-tr-720.dc.html": {
+   "x": 5360,
+   "y": 2400,
+   "w": 1280,
+   "h": 720,
+   "title": "2b Three filters and Clear all, a chip focused · Türkçe · 720p"
+  },
+  "Chips-overflow.dc.html": {
+   "x": 0,
+   "y": 3600,
+   "w": 1920,
+   "h": 1080,
+   "title": "2c Too many to fit: +N more chip and Clear all · 1080p"
+  },
+  "Sheet-source.dc.html": {
+   "x": 0,
+   "y": 4800,
+   "w": 1920,
+   "h": 1080,
+   "title": "3a Filter & sort sheet: Source group (top), Steam toggled · 1080p"
+  },
+  "Sheet-source-tr.dc.html": {
+   "x": 2000,
+   "y": 4800,
+   "w": 1920,
+   "h": 1080,
+   "title": "3a Filter & sort sheet: Source group (top), Steam toggled · Türkçe · 1080p"
+  },
+  "Sheet-source-720.dc.html": {
+   "x": 4000,
+   "y": 4800,
+   "w": 1280,
+   "h": 720,
+   "title": "3a Filter & sort sheet: Source group (top), Steam toggled · 720p"
+  },
+  "Sheet-source-tr-720.dc.html": {
+   "x": 5360,
+   "y": 4800,
+   "w": 1280,
+   "h": 720,
+   "title": "3a Filter & sort sheet: Source group (top), Steam toggled · Türkçe · 720p"
+  },
+  "Sheet-system.dc.html": {
+   "x": 0,
+   "y": 6000,
+   "w": 1920,
+   "h": 1080,
+   "title": "3b Sheet scrolled in the long System group, a value toggled · 1080p"
+  },
+  "Sheet-system-tr.dc.html": {
+   "x": 2000,
+   "y": 6000,
+   "w": 1920,
+   "h": 1080,
+   "title": "3b Sheet scrolled in the long System group, a value toggled · Türkçe · 1080p"
+  },
+  "Sheet-system-720.dc.html": {
+   "x": 4000,
+   "y": 6000,
+   "w": 1280,
+   "h": 720,
+   "title": "3b Sheet scrolled in the long System group, a value toggled · 720p"
+  },
+  "Sheet-system-tr-720.dc.html": {
+   "x": 5360,
+   "y": 6000,
+   "w": 1280,
+   "h": 720,
+   "title": "3b Sheet scrolled in the long System group, a value toggled · Türkçe · 720p"
+  },
+  "Sheet-sort.dc.html": {
+   "x": 0,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "3c Sheet: Sort (single choice) and View (card size row focused) · 1080p"
+  },
+  "Sheet-sort-tr.dc.html": {
+   "x": 2000,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "3c Sheet: Sort (single choice) and View (card size row focused) · Türkçe · 1080p"
+  },
+  "Sheet-sort-720.dc.html": {
+   "x": 4000,
+   "y": 7200,
+   "w": 1280,
+   "h": 720,
+   "title": "3c Sheet: Sort (single choice) and View (card size row focused) · 720p"
+  },
+  "Sheet-sort-tr-720.dc.html": {
+   "x": 5360,
+   "y": 7200,
+   "w": 1280,
+   "h": 720,
+   "title": "3c Sheet: Sort (single choice) and View (card size row focused) · Türkçe · 720p"
+  },
+  "Size-small.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1080,
+   "title": "4a Card size Small: 5 columns · 1080p"
+  },
+  "Size-medium.dc.html": {
+   "x": 0,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "4b Card size Medium (default): 4 columns · 1080p"
+  },
+  "Size-large.dc.html": {
+   "x": 0,
+   "y": 10800,
+   "w": 1920,
+   "h": 1080,
+   "title": "4c Card size Large: 3 columns · 1080p"
+  },
+  "Games-filtered.dc.html": {
+   "x": 0,
+   "y": 12000,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Filtered by System: chip visible, focus on a card · 1080p"
+  },
+  "Games-filtered-tr.dc.html": {
+   "x": 2000,
+   "y": 12000,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Filtered by System: chip visible, focus on a card · Türkçe · 1080p"
+  },
+  "Games-filtered-720.dc.html": {
+   "x": 4000,
+   "y": 12000,
+   "w": 1280,
+   "h": 720,
+   "title": "5 Filtered by System: chip visible, focus on a card · 720p"
+  },
+  "Games-filtered-tr-720.dc.html": {
+   "x": 5360,
+   "y": 12000,
+   "w": 1280,
+   "h": 720,
+   "title": "5 Filtered by System: chip visible, focus on a card · Türkçe · 720p"
+  },
+  "Result-empty.dc.html": {
+   "x": 0,
+   "y": 13200,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 Empty result: Clear filters focused · 1080p"
+  },
+  "Result-empty-tr.dc.html": {
+   "x": 2000,
+   "y": 13200,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 Empty result: Clear filters focused · Türkçe · 1080p"
+  },
+  "Result-empty-720.dc.html": {
+   "x": 4000,
+   "y": 13200,
+   "w": 1280,
+   "h": 720,
+   "title": "6 Empty result: Clear filters focused · 720p"
+  },
+  "Result-empty-tr-720.dc.html": {
+   "x": 5360,
+   "y": 13200,
+   "w": 1280,
+   "h": 720,
+   "title": "6 Empty result: Clear filters focused · Türkçe · 720p"
+  },
+  "Apps-bar.dc.html": {
+   "x": 0,
+   "y": 14400,
+   "w": 1920,
+   "h": 1080,
+   "title": "7a Apps page with the same bar · 1080p"
+  },
+  "Apps-sheet.dc.html": {
+   "x": 0,
+   "y": 15600,
+   "w": 1920,
+   "h": 1080,
+   "title": "7b Apps sheet: no System group (one value) · 1080p"
+  },
+  "One-source.dc.html": {
+   "x": 0,
+   "y": 16800,
+   "w": 1920,
+   "h": 1080,
+   "title": "8 Library with one source: Source and System hidden, not empty · 1080p"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Games-default.dc.html",
+  "Games-default-tr.dc.html",
+  "Games-default-720.dc.html",
+  "Games-default-tr-720.dc.html",
+  "Chips-one.dc.html",
+  "Chips-one-tr.dc.html",
+  "Chips-one-720.dc.html",
+  "Chips-one-tr-720.dc.html",
+  "Chips-three.dc.html",
+  "Chips-three-tr.dc.html",
+  "Chips-three-720.dc.html",
+  "Chips-three-tr-720.dc.html",
+  "Chips-overflow.dc.html",
+  "Sheet-source.dc.html",
+  "Sheet-source-tr.dc.html",
+  "Sheet-source-720.dc.html",
+  "Sheet-source-tr-720.dc.html",
+  "Sheet-system.dc.html",
+  "Sheet-system-tr.dc.html",
+  "Sheet-system-720.dc.html",
+  "Sheet-system-tr-720.dc.html",
+  "Sheet-sort.dc.html",
+  "Sheet-sort-tr.dc.html",
+  "Sheet-sort-720.dc.html",
+  "Sheet-sort-tr-720.dc.html",
+  "Size-small.dc.html",
+  "Size-medium.dc.html",
+  "Size-large.dc.html",
+  "Games-filtered.dc.html",
+  "Games-filtered-tr.dc.html",
+  "Games-filtered-720.dc.html",
+  "Games-filtered-tr-720.dc.html",
+  "Result-empty.dc.html",
+  "Result-empty-tr.dc.html",
+  "Result-empty-720.dc.html",
+  "Result-empty-tr-720.dc.html",
+  "Apps-bar.dc.html",
+  "Apps-sheet.dc.html",
+  "One-source.dc.html"
+ ],
+ "notes": {
+  "title": {
+   "x": 0,
+   "y": -300,
+   "text": "RuyaOS Library Filters (RUY-934)",
+   "kind": "title1",
+   "maxW": 1840
+  },
+  "n0": {
+   "x": 0,
+   "y": -220,
+   "w": 1100,
+   "fill": "blue",
+   "size": 24,
+   "text": "The rules are 02-shell 1.11; every number is 04 section 5.8 (planned). NO new visual language: the same art cards, glass pills, Options-menu family sheet, setting rows and tokens. Page = title, a chip bar (active filters as chips + the Filter & sort button), the art grid. The sheet is a right-docked side sheet (640 u wide, y 170 to 898), opens with A on the button, Back closes it and returns to the button."
+  },
+  "n1": {
+   "x": -1100,
+   "y": 0,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "1 Bar with no filter: only the Filter & sort button (right edge). Same height as a chip (buttonHeight 76). Up goes to the nav, Down enters the grid."
+  },
+  "n2": {
+   "x": -1100,
+   "y": 1200,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "2a/2b: a chip = one chosen value. A on a chip removes it; the focus goes to the next chip, else the previous, else the button. Clear all appears with 2 or more filters."
+  },
+  "n3": {
+   "x": -1100,
+   "y": 3600,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "2c: chips that do not fit the bar fold into one \"+N more\" chip (A opens the sheet); Clear all stays. Long system names elide at 320 u."
+  },
+  "n4": {
+   "x": -1100,
+   "y": 4800,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "3: the sheet keeps the page visible behind it, no scrim; the grid and chips update live. LB RB jump a group, Up/Down walk rows, the long System list scrolls by whole rows."
+  },
+  "n5": {
+   "x": -1100,
+   "y": 8400,
+   "w": 900,
+   "fill": "blue",
+   "size": 24,
+   "text": "4: the same card art at three sizes: 320 (cardWidthShelf, 5 columns), 400 (cardWidthHero, 4, the default), 544 (cardWidthLarge, 3, a planned token)."
+  },
+  "n6": {
+   "x": -1100,
+   "y": 13200,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "6: never an empty grid with no way out: the message and a focused primary Clear filters."
+  },
+  "n7": {
+   "x": -1100,
+   "y": 14400,
+   "w": 900,
+   "fill": "blue",
+   "size": 24,
+   "text": "7/8: a group shows only with 2 or more values: Apps have no System group; a one-source library has neither Source nor System, only Sort and View."
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-18T14:00:00Z"
+  }
+ ]
+}

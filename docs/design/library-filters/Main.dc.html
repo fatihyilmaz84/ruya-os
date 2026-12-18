@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Library filters · screen</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.lf{position:relative;width:1920px;height:1080px;overflow:hidden;background:var(--background)}
+.abs{position:absolute}
+.ms{font-family:"Material Symbols Rounded";font-weight:400;font-style:normal;font-size:40px;line-height:1;width:40px;display:inline-block;text-align:center;font-feature-settings:"liga" 1;font-variation-settings:"FILL" 0,"wght" 400,"opsz" 40;flex:0 0 auto}
+.ms.fil,.is-focus .ms.fil{font-variation-settings:"FILL" 1,"wght" 400,"opsz" 40}
+.lf-top{position:absolute;left:96px;top:54px}
+.lf-stat{position:absolute;right:96px;top:54px;gap:16px;padding:0 36px 0 16px}
+.lf-stat .rw-avatar{width:48px;height:48px;font-size:26px;font-weight:600}
+.lf-title{position:absolute;left:96px;top:164px;margin:0;font-size:64px;font-weight:300;line-height:77px;white-space:nowrap}
+.bar{position:absolute;left:96px;top:277px;width:1728px;height:76px;display:flex;align-items:center;gap:16px;z-index:12}
+.ch{position:relative;display:inline-flex;align-items:center;gap:8px;height:76px;box-sizing:border-box;padding:0 24px 0 36px;border-radius:38px;font-size:30px;font-weight:600;white-space:nowrap;flex:0 0 auto;background:var(--selectedFill);color:var(--text)}
+.ch .t{max-width:320px;overflow:hidden;text-overflow:ellipsis}
+.ch.ghost{background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);padding:0 36px;font-weight:400}
+.ch.btn{margin-left:auto;gap:16px;padding:0 36px;font-weight:600;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.ch.anch{background:var(--focusFill) !important;box-shadow:inset 0 0 0 1px var(--glassBorder) !important}
+.card{position:absolute;border-radius:18px}
+.card .art{position:absolute;inset:0;border-radius:18px;overflow:hidden}
+.card .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:96px;font-weight:300;color:var(--text)}
+.card .fade{position:absolute;left:0;right:0;bottom:0;height:50%;background:linear-gradient(180deg,transparent,var(--artCaptionFade))}
+.card .ttl{position:absolute;left:16px;right:16px;bottom:16px;font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .cring{position:absolute;inset:0;border-radius:18px;box-shadow:inset 0 0 0 4px var(--focusRing)}
+.card .pill{position:absolute;right:8px;top:8px;background:var(--toastBackground);color:var(--toastSuccess);box-shadow:none}
+.card .aicon{position:absolute;top:26px;width:128px;height:128px;border-radius:32px;display:flex;align-items:center;justify-content:center;font-size:64px;font-weight:700;color:#05070d;background:linear-gradient(160deg,#ffffff,#d9dde8);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.lf-shade{z-index:10;position:absolute;left:0;right:0;top:898px;bottom:0;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 44px,var(--background) 88px)}
+.lf-hints{position:absolute;left:96px;top:986px;z-index:31}
+.sh{position:absolute;left:1184px;top:170px;width:640px;height:728px;border-radius:32px;background:var(--panel);overflow:hidden;z-index:20;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.sh::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 1px 1px 0 0 var(--glassRimLit),inset -1px -1px 0 0 var(--glassRim)}
+.sh-title{position:absolute;left:52px;right:52px;top:36px;font-size:34px;font-weight:600;line-height:41px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-vp{position:absolute;left:16px;top:93px;width:608px;height:619px;overflow:hidden}
+.sh-grp{position:absolute;left:0;font-size:34px;font-weight:600;line-height:41px;white-space:nowrap}
+.sr{position:absolute;left:0;width:608px;box-sizing:border-box}
+.tg{position:relative;width:96px;height:48px;border-radius:24px;box-shadow:inset 0 0 0 3px var(--text);flex:0 0 auto}
+.tg>i{position:absolute;top:8px;left:8px;width:32px;height:32px;border-radius:50%;background:var(--text)}
+.tg.on{background:var(--primaryFill)}.tg.on>i{left:56px;background:var(--onPrimary)}
+.car{width:48px;height:48px;border-radius:50%;background:var(--selectedFill);display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+.car .ms{font-size:32px;width:32px}
+.empty{position:absolute;left:96px;width:1728px;top:579px;display:flex;flex-direction:column;align-items:center;gap:36px}
+.empty .msg{font-size:30px;color:var(--textDim)}
+.empty .rw-btn{width:480px}
+</style>
+</helmet>
+<div class="rw rw-screen lf" data-theme="{{theme}}">
+  <div class="rw-backdrop"></div>
+
+  <div class="rw-glass strong rw-pillbar rw-shadow-pill lf-top" style="z-index:30">
+    <sc-for list="{{nav}}" as="n" hint-placeholder-count="5"><span class="{{n.cls}}">{{n.label}}</span></sc-for>
+    <span class="rw-navpill"><span class="ms">settings</span></span>
+  </div>
+  <div class="rw-glass strong rw-pillbar rw-shadow-pill lf-stat" style="z-index:30">
+    <span class="rw-avatar" style="background: var(--tileSettings)">A</span>
+    <span class="t-body">Ada</span>
+    <span class="t-body">20:41</span>
+  </div>
+
+  <h1 class="lf-title">{{pageTitle}}</h1>
+
+  <div class="bar">
+    <sc-for list="{{chips}}" as="c" hint-placeholder-count="3">
+      <span class="{{c.cls}}" role="button" aria-label="{{c.aria}}"><span class="t">{{c.label}}</span><sc-if value="{{c.x}}" hint-placeholder-val="{{true}}"><span class="ms">close</span></sc-if></span>
+    </sc-for>
+    <span class="{{btnCls}}" role="button" aria-label="{{btnAria}}"><span class="ms">tune</span><span>{{S.fs}}</span></span>
+  </div>
+
+  <sc-for list="{{cards}}" as="c" hint-placeholder-count="8">
+    <div class="card" style="{{c.style}}">
+      <div class="art" style="{{c.artStyle}}">
+        <sc-if value="{{c.letter}}" hint-placeholder-val="{{false}}"><div class="ini">{{c.ini}}</div></sc-if>
+        <sc-if value="{{c.isIcon}}" hint-placeholder-val="{{false}}"><span class="aicon" style="{{c.iconStyle}}">{{c.ini}}</span></sc-if>
+        <div class="fade"></div><div class="ttl">{{c.title}}</div>
+      </div>
+      <sc-if value="{{c.ring}}" hint-placeholder-val="{{false}}"><div class="cring"></div></sc-if>
+      <sc-if value="{{c.running}}" hint-placeholder-val="{{false}}"><span class="rw-badge pill">{{S.running}}</span></sc-if>
+    </div>
+  </sc-for>
+
+  <sc-if value="{{isEmpty}}" hint-placeholder-val="{{false}}">
+    <div class="empty">
+      <div class="msg">{{S.nothing}}</div>
+      <span class="rw-btn primary is-focus">{{S.clearFilters}}</span>
+    </div>
+  </sc-if>
+
+  <div class="lf-shade"></div>
+
+  <sc-if value="{{sheetShown}}" hint-placeholder-val="{{false}}">
+    <div class="sh" role="dialog" aria-label="{{S.fs}}">
+      <div class="sh-title">{{S.fs}}</div>
+      <div class="sh-vp">
+        <sc-for list="{{sent}}" as="e" hint-placeholder-count="8">
+          <sc-if value="{{e.isLabel}}" hint-placeholder-val="{{false}}"><div class="sh-grp" style="top:{{e.y}}px" role="heading">{{e.label}}</div></sc-if>
+          <sc-if value="{{e.isRow}}" hint-placeholder-val="{{true}}">
+            <div class="{{e.cls}}" style="top:{{e.y}}px;opacity:{{e.op}}" role="{{e.role}}" aria-label="{{e.aria}}">
+              <span class="lbl">{{e.label}}</span>
+              <sc-if value="{{e.isToggle}}" hint-placeholder-val="{{false}}"><span class="{{e.tgCls}}"><i></i></span></sc-if>
+              <sc-if value="{{e.isMark}}" hint-placeholder-val="{{false}}"><span class="ms fil">check_circle</span></sc-if>
+              <sc-if value="{{e.isChoice}}" hint-placeholder-val="{{false}}"><span class="car"><span class="ms">chevron_left</span></span><span style="min-width:96px;text-align:center">{{e.value}}</span><span class="car"><span class="ms">chevron_right</span></span></sc-if>
+            </div>
+          </sc-if>
+        </sc-for>
+      </div>
+    </div>
+  </sc-if>
+
+  <div class="rw-hints lf-hints">
+    <sc-for list="{{hints}}" as="h" hint-placeholder-count="3">
+      <span class="rw-hint"><span class="pair"><sc-for list="{{h.glyphs}}" as="g" hint-placeholder-count="1"><span class="{{g.cls}}">{{g.t}}</span></sc-for></span>{{h.text}}</span>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"text","default":"default"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const scene = this.props.scene ?? 'default';
+    const lang = this.props.lang ?? 'en';
+    const theme = this.props.theme ?? 'dreamglass';
+    const E = {
+      home: 'Home', games: 'Games', apps: 'Apps', media: 'Media', store: 'Store', running: 'Running',
+      fs: 'Filter & sort', source: 'Source', system: 'System', sort: 'Sort', view: 'View', cardSize: 'Card size',
+      small: 'Small', medium: 'Medium', large: 'Large', played: 'Recently played', name: 'Name', added: 'Recently added',
+      clearAll: 'Clear all', clearFilters: 'Clear filters', nothing: 'Nothing matches these filters.',
+      rom: 'ROM', steam: 'Steam', flatpak: 'Store (Flatpak)', play: '.play', pc: 'PC', more: '+%1 more',
+      open: 'Open', back: 'Back', remove: 'Remove', select: 'Select', close: 'Close', groups: 'Groups', change: 'Change', next: 'Next', sections: 'Sections', options: 'Options',
+      ariaChip: '%1, filter on. Press A to remove', ariaBtn: 'Filter & sort', ariaBtnN: 'Filter & sort, %1 filters on', ariaMore: '%1 more filters'
+    };
+    const T = {
+      home: 'Ana ekran', games: 'Oyunlar', apps: 'Uygulamalar', media: 'Medya', store: 'Mağaza', running: 'Çalışıyor',
+      fs: 'Filtrele ve sırala', source: 'Kaynak', system: 'Sistem', sort: 'Sıralama', view: 'Görünüm', cardSize: 'Kart boyutu',
+      small: 'Küçük', medium: 'Orta', large: 'Büyük', played: 'Son oynanan', name: 'Ad', added: 'Son eklenen',
+      clearAll: 'Tümünü temizle', clearFilters: 'Filtreleri temizle', nothing: 'Bu filtrelerle eşleşen bir şey yok.',
+      rom: 'ROM', steam: 'Steam', flatpak: 'Mağaza (Flatpak)', play: '.play', pc: 'PC', more: '+%1 daha',
+      open: 'Aç', back: 'Geri', remove: 'Kaldır', select: 'Seç', close: 'Kapat', groups: 'Gruplar', change: 'Değiştir', next: 'Sonraki', sections: 'Bölümler', options: 'Seçenekler',
+      ariaChip: '%1, filtre açık. Kaldırmak için A’ya basın', ariaBtn: 'Filtrele ve sırala', ariaBtnN: 'Filtrele ve sırala, %1 filtre açık', ariaMore: '%1 filtre daha'
+    };
+    const S = lang === 'tr' ? T : E;
+
+    // ---- library (illustrative; the order is "Recently played") -------------------------------
+    // [title, source, system, hue, art, running]
+    const G = [
+      ['Starfall Drift','flatpak','PC',212,1,1], ['Moss Run','rom','Game Boy Advance',120,0], ['Lumen Caves','steam','PC',168,1],
+      ['Tin Harbor','rom','Super Nintendo Entertainment System',60,0], ['Harbor Lights','play','PC',28,1], ['Salt and Sparrow','rom','Game Boy Advance',20,0],
+      ['Copper Valley','flatpak','PC',8,1], ['Night Signal','steam','PC',262,1], ['Lantern Kid','rom','Game Boy Advance',300,1],
+      ['Paper Orbit','flatpak','PC',196,1], ['Brick Alley','rom','Nintendo Entertainment System',340,0], ['Tidewater','play','PC',140,1],
+      ['Mole Mine','rom','Game Boy Advance',90,1], ['Glass Garden','flatpak','PC',320,1], ['Sky Ferry','rom','Super Nintendo Entertainment System',230,1],
+      ['Echo Fields','flatpak','PC',48,1], ['Pocket Meadow','rom','Game Boy Advance',160,0], ['Drift Zero','rom','Nintendo 64',280,1],
+      ['Kite Story','steam','PC',300,1], ['Tiny Tides','rom','Game Boy Advance',200,1], ['Orchard Run','steam','PC',90,1],
+      ['Pixel Orchard','rom','Nintendo Entertainment System',110,0], ['Ferry Night','play','PC',200,1], ['Velvet Rally','steam','PC',340,1],
+      ['Mini Dungeon','rom','Game Boy',250,0], ['Bell Garden','rom','Game Boy Color',180,1], ['Sprout Smash','rom','Game Boy Color',70,0]
+    ].map((a, i) => ({ t: a[0], src: a[1], sys: a[2], h: a[3], art: !!a[4], run: !!a[5], i: i }));
+    const A = [
+      ['Jellyfin','flatpak',212,'J'], ['Kodi','flatpak',200,'K'], ['ROM Manager','flatpak',28,'R'], ['Firefox','flatpak',20,'F'],
+      ['Neon Radio','play',300,'N'], ['Podcasts','flatpak',160,'P'], ['Photo Wall','play',90,'P'], ['Music','flatpak',340,'M'],
+      ['Retro Clock','play',48,'R'], ['Calendar','flatpak',230,'C']
+    ].map((a, i) => ({ t: a[0], src: a[1], sys: 'PC', h: a[2], ini: a[3], i: i }));
+    const SYS = ['3DO','Amiga','Amstrad CPC','Arcade','Atari 2600','Atari 5200','Atari 7800','Atari Jaguar','Atari Lynx','CHIP-8','ColecoVision','Commodore 64',
+      'Famicom Disk System','Fairchild Channel F','Game Boy','Game Boy Advance','Game Boy Color','Intellivision','MSX','MSX2','Magnavox Odyssey²','Neo Geo','Neo Geo CD',
+      'Neo Geo Pocket','Neo Geo Pocket Color','Nintendo 64','Nintendo DS','Nintendo Entertainment System','Nintendo Virtual Boy','PC Engine / TurboGrafx-16','PC Engine CD',
+      'PC-FX','Philips CD-i','Pokémon Mini','PlayStation','PlayStation 2','PlayStation Portable','Sega 32X','Sega CD','Sega Dreamcast','Sega Game Gear','Sega Master System',
+      'Sega Mega Drive / Genesis','Sega Saturn','Sega SG-1000','Sharp X68000','Super Nintendo Entertainment System','SuperGrafx','Vectrex','WonderSwan','WonderSwan Color',
+      'ZX Spectrum','ZX81','Watara Supervision','Mattel Aquarius','Sinclair QL','Thomson MO5','Tiger Game.com','Texas Instruments TI-99/4A','Oric Atmos','Acorn Electron'
+    ].sort((a, b) => a.localeCompare(b, 'en'));
+    SYS.unshift('PC');
+
+    // ---- scenes -------------------------------------------------------------------------------
+    // filters {src, sys}; size s|m|l; sort played|name|added; focus {bar | card | sheet | clear}; sheet {scroll, hide}; lib: restrict
+    const SC = {
+      'default':  { page: 'games', f: {}, focus: { bar: 'btn' } },
+      'one':      { page: 'games', f: { src: ['steam'] }, focus: { bar: 0 } },
+      'three':    { page: 'games', f: { src: ['rom'], sys: ['Game Boy Advance', 'Nintendo 64'] }, focus: { bar: 1 } },
+      'overflow': { page: 'games', f: { src: ['rom'], sys: ['Nintendo Entertainment System', 'Super Nintendo Entertainment System', 'Nintendo 64', 'Game Boy', 'Game Boy Color', 'Game Boy Advance'] }, focus: { bar: 'more' } },
+      'sheet-top': { page: 'games', f: { src: ['steam'] }, focus: { sheet: 'src:steam' }, sheet: { scroll: 0 } },
+      'sheet-system': { page: 'games', f: { sys: ['Game Boy', 'Game Boy Color'] }, focus: { sheet: 'sys:Game Boy Color' }, sheet: { scrollRow: 'sys:Game Boy', up: 2 } },
+      'sheet-sort': { page: 'games', f: { src: ['rom'], sys: ['Game Boy Advance'] }, sort: 'name', size: 'l', focus: { sheet: 'view' }, sheet: { scrollLabel: 'sort' } },
+      'size-s':   { page: 'games', f: {}, size: 's', focus: { card: 0 } },
+      'size-m':   { page: 'games', f: {}, size: 'm', focus: { card: 0 } },
+      'size-l':   { page: 'games', f: {}, size: 'l', focus: { card: 0 } },
+      'filtered': { page: 'games', f: { sys: ['Game Boy Advance'] }, focus: { card: 0 } },
+      'empty':    { page: 'games', f: { src: ['steam'], sys: ['Game Boy Advance'] }, focus: { clear: 1 } },
+      'apps':     { page: 'apps', f: { src: ['flatpak'] }, focus: { bar: 'btn' } },
+      'apps-sheet': { page: 'apps', f: { src: ['flatpak'] }, focus: { sheet: 'src:flatpak' }, sheet: { scroll: 0 } },
+      'one-source': { page: 'games', f: {}, only: 'flatpak', focus: { sheet: 'sort:played' }, sheet: { scroll: 0 } }
+    };
+    const cfg = SC[scene] || SC['default'];
+    const isApps = cfg.page === 'apps';
+    const size = cfg.size || 'm';
+    const sort = cfg.sort || 'played';
+    const f = cfg.f || {};
+    const fs = { src: f.src || [], sys: f.sys || [] };
+    const srcName = (k) => ({ rom: S.rom, steam: S.steam, flatpak: S.flatpak, play: S.play })[k];
+    const sysName = (k) => (k === 'PC' ? S.pc : k);
+
+    // ---- items after filter and sort ----------------------------------------------------------
+    let lib = isApps ? A.slice() : G.slice();
+    if (cfg.only) lib = lib.filter((x) => x.src === cfg.only);
+    let items = lib.filter((x) => (fs.src.length === 0 || fs.src.indexOf(x.src) >= 0) && (fs.sys.length === 0 || fs.sys.indexOf(x.sys) >= 0));
+    if (sort === 'name') items.sort((a, b) => a.t.localeCompare(b.t, 'en'));
+    if (sort === 'added') items.sort((a, b) => b.i - a.i);
+
+    // ---- chips --------------------------------------------------------------------------------
+    const all = fs.src.map((k) => ({ label: srcName(k), key: 'src:' + k })).concat(fs.sys.map((k) => ({ label: sysName(k), key: 'sys:' + k })));
+    const est = (label) => 36 + 8 + 40 + 24 + Math.min(320, label.length * 16.5);
+    const btnW = 30 + 40 + 16 + 36 + S.fs.length * 17;
+    let budget = 1728 - btnW - 16;
+    const showClear = all.length >= 2;
+    const clearW = 72 + S.clearAll.length * 15.5;
+    let shown = [], used = 0;
+    const need = (n) => (showClear ? clearW + 16 : 0) + (n > 0 ? 190 + 16 : 0);
+    all.forEach((c, i) => {
+      const w = est(c.label) + 16;
+      const rest = all.length - i - 1;
+      if (used + w + need(rest) <= budget || (rest === 0 && used + w + need(0) <= budget)) { shown.push(c); used += w; }
+    });
+    const hiddenN = all.length - shown.length;
+    const fb = cfg.focus.bar;
+    const chips = shown.map((c, i) => ({
+      label: c.label, x: true, aria: S.ariaChip.replace('%1', c.label),
+      cls: 'ch' + (fb === i ? ' is-focus' : '')
+    }));
+    if (hiddenN > 0) chips.push({ label: S.more.replace('%1', hiddenN), x: false, aria: S.ariaMore.replace('%1', hiddenN), cls: 'ch ghost' + (fb === 'more' ? ' is-focus' : '') });
+    if (showClear) chips.push({ label: S.clearAll, x: false, aria: S.clearAll, cls: 'ch ghost' + (fb === 'clear' ? ' is-focus' : '') });
+    const sheetOpen = cfg.focus.sheet !== undefined;
+    const btnCls = 'ch btn' + (fb === 'btn' ? ' is-focus' : '') + (sheetOpen ? ' anch' : '');
+    const btnAria = all.length ? S.ariaBtnN.replace('%1', all.length) : S.ariaBtn;
+
+    // ---- the grid -----------------------------------------------------------------------------
+    const CW = { s: 320, m: 400, l: 544 }[size];
+    const CH = CW * 9 / 16;
+    const cols = Math.floor((1728 + 24) / (CW + 24));
+    const inset = (1728 - (cols * (CW + 24) - 24)) / 2;
+    const Y0 = 393;
+    const art = (h) => 'radial-gradient(ellipse at 72% 28%, hsl(' + h + ' 75% 58%) 0%, transparent 55%), radial-gradient(ellipse at 18% 82%, hsl(' + ((h + 50) % 360) + ' 60% 32%) 0%, transparent 62%), linear-gradient(135deg, hsl(' + h + ' 55% 30%), hsl(' + ((h + 25) % 360) + ' 55% 11%))';
+    const tint = (h) => 'linear-gradient(135deg, hsl(' + h + ', 55%, 42%), hsl(' + h + ', 55%, 18%))';
+    const isEmpty = items.length === 0;
+    const fc = cfg.focus.card;
+    const cards = [];
+    items.forEach((it, k) => {
+      const x = 96 + inset + (k % cols) * (CW + 24);
+      const y = Y0 + Math.floor(k / cols) * (CH + 24);
+      if (y >= 1000) return;
+      const focused = fc === k;
+      const peek = !focused && (y + CH > 898);
+      const st = 'left:' + x + 'px;top:' + y + 'px;width:' + CW + 'px;height:' + CH + 'px;z-index:' + (focused ? 3 : 1) + ';opacity:' + (peek ? 0.7 : 1) + ';' +
+        (focused ? 'transform:scale(1.08);box-shadow:0 14px 34px rgba(0,0,0,0.6), 0 0 120px hsla(' + it.h + ', 70%, 50%, 0.5);' : '');
+      cards.push({
+        style: st, artStyle: 'background:' + (isApps || it.art ? art(it.h) : tint(it.h)),
+        letter: !isApps && !it.art, ini: isApps ? it.ini : it.t.charAt(0), isIcon: isApps, iconStyle: 'left:' + ((CW - 128) / 2) + 'px',
+        title: it.t, ring: focused, running: !isApps && it.run && fs.src.length === 0 ? it.run : (!isApps && it.run)
+      });
+    });
+
+    // ---- the sheet ----------------------------------------------------------------------------
+    const sheetShown = sheetOpen;
+    const countOf = (field) => { const m = {}; lib.forEach((x) => { m[x[field]] = 1; }); return Object.keys(m); };
+    const srcVals = ['rom', 'steam', 'flatpak', 'play'].filter((k) => countOf('src').indexOf(k) >= 0);
+    const sysVals = SYS.filter((k) => countOf('sys').indexOf(k) >= 0 || (!isApps && !cfg.only && k !== 'PC'));
+    const groups = [];
+    if (srcVals.length >= 2) groups.push({ key: 'src', title: S.source, kind: 'toggle', rows: srcVals.map((k) => ({ k: k, label: srcName(k), on: fs.src.indexOf(k) >= 0 })) });
+    if (sysVals.length >= 2 && !isApps && !cfg.only) groups.push({ key: 'sys', title: S.system, kind: 'toggle', rows: sysVals.map((k) => ({ k: k, label: sysName(k), on: fs.sys.indexOf(k) >= 0 })) });
+    groups.push({ key: 'sort', title: S.sort, kind: 'single', rows: [{ k: 'played', label: S.played }, { k: 'name', label: S.name }, { k: 'added', label: S.added }].map((r) => Object.assign(r, { on: sort === r.k })) });
+    groups.push({ key: 'view', title: S.view, kind: 'choice', rows: [{ k: 'size', label: S.cardSize, value: { s: S.small, m: S.medium, l: S.large }[size] }] });
+    const VP = 619;
+    let y = 0; const ent = [];
+    groups.forEach((g, gi) => {
+      if (gi > 0) y += 48;
+      ent.push({ type: 'label', y: y, label: g.title, key: g.key });
+      y += 41 + 8;
+      g.rows.forEach((r, ri) => {
+        ent.push({ type: 'row', y: y, h: 84, g: g, r: r, id: g.key + ':' + r.k, first: ri === 0 });
+        y += 84 + (ri < g.rows.length - 1 ? 16 : 0);
+      });
+    });
+    const total = y;
+    let sc = 0;
+    const sh = cfg.sheet || {};
+    if (sh.scroll === 'end') sc = Math.max(0, total - VP);
+    if (sh.scrollLabel) { const e = ent.find((x) => x.type === 'label' && x.key === sh.scrollLabel); sc = e ? e.y : 0; }
+    if (sh.scrollRow) { const e = ent.find((x) => x.id === sh.scrollRow); sc = e ? Math.max(0, e.y - (sh.up || 0) * 100) : 0; }
+    const sfocus = cfg.focus.sheet;
+    const vis = ent.filter((e) => e.y - sc >= 0 && e.y - sc + (e.h || 41) <= VP);
+    const rowsVis = vis.filter((e) => e.type === 'row');
+    const moreBelow = ent.some((e) => e.y - sc + (e.h || 41) > VP);
+    const sent = vis.map((e) => {
+      if (e.type === 'label') return { isLabel: true, isRow: false, y: e.y - sc, label: e.label };
+      const foc = sfocus === e.id || (sfocus === 'view' && e.g.key === 'view');
+      let op = 1;
+      if (!foc && ((moreBelow && e === rowsVis[rowsVis.length - 1]) || (sc > 0 && e === rowsVis[0]))) op = 0.7;
+      const g = e.g, r = e.r;
+      const aria = g.kind === 'toggle' ? r.label + ', ' + (r.on ? (lang === 'tr' ? 'açık' : 'on') : (lang === 'tr' ? 'kapalı' : 'off'))
+        : g.kind === 'single' ? r.label + (r.on ? (lang === 'tr' ? ', seçili' : ', selected') : '') : r.label + ', ' + r.value;
+      return {
+        isLabel: false, isRow: true, y: e.y - sc, op: op, label: r.label, aria: aria,
+        role: g.kind === 'toggle' ? 'switch' : (g.kind === 'single' ? 'radio' : 'spinbutton'),
+        cls: 'rw-row rw-glass sr' + (foc ? ' is-focus' : ''),
+        isToggle: g.kind === 'toggle', tgCls: 'tg' + (r.on ? ' on' : ''),
+        isMark: g.kind === 'single' && r.on, isChoice: g.kind === 'choice', value: r.value
+      };
+    });
+
+    // ---- hints --------------------------------------------------------------------------------
+    const glyph = (t) => ({ t: t, cls: t.length > 1 ? 'rw-glyph pill' : 'rw-glyph' });
+    const H = (gs, text) => ({ glyphs: gs.map(glyph), text: text });
+    const SEC = H(['LB', 'RB'], S.sections);
+    let hints;
+    if (sheetOpen) hints = sfocus === 'view' ? [H(['◀ ▶'], S.change), H(['A'], S.next), H(['B'], S.close), H(['LB', 'RB'], S.groups)]
+      : [H(['A'], S.select), H(['B'], S.close), H(['LB', 'RB'], S.groups)];
+    else if (cfg.focus.clear) hints = [H(['A'], S.clearFilters), H(['B'], S.back), SEC];
+    else if (fb === 'btn') hints = [H(['A'], S.open), H(['B'], S.back), SEC];
+    else if (fb === 'more') hints = [H(['A'], S.open), H(['B'], S.back), SEC];
+    else if (fb !== undefined && chips[fb] && chips[fb].x) hints = [H(['A'], S.remove), H(['B'], S.back), SEC];
+    else if (fb !== undefined) hints = [H(['A'], S.clearAll), H(['B'], S.back), SEC];
+    else hints = [H(['A'], S.open), H(['Start'], S.options), H(['B'], S.back), SEC];
+
+    const nav = [S.home, S.games, S.apps, S.media, S.store].map((l, i) => ({ label: l, cls: 'rw-navpill' + ((i === 1 && !isApps) || (i === 2 && isApps) ? ' current' : '') }));
+    return {
+      theme: theme, S: S, nav: nav, pageTitle: isApps ? S.apps : S.games, chips: chips, btnCls: btnCls, btnAria: btnAria, cards: cards,
+      isEmpty: isEmpty, sheetShown: sheetShown, sent: sent, hints: hints
+    };
+  }
+}
+</script>
+</body>
+</html>
