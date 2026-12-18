@@ -908,6 +908,7 @@ mod tests {
                 "GameData1.xml ManageEntry",
                 "GameData1.xml Scan",
                 "GameData1.xml ScanIncomplete",
+                "GameData1.xml ScanProblem",
                 "GameData1.xml ScanSystem",
                 "GameData1.xml Settings",
                 "Input1.xml Device",

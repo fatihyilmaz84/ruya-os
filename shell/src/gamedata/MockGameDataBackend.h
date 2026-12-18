@@ -56,7 +56,7 @@ public:
     QVariantList calls() const { return m_calls; }
     void reset();
 
-    // What the next scans find: { result, systems, incomplete } with the XML's keys. `result` is
+    // What the next scans find: { result, systems, incomplete, problems } with the XML's keys. `result` is
     // laid over a finished "ok" Scan record with every count 0, except `games` and `bytes`, which
     // are the sums of `systems` unless given. An empty map is the default drive (three groups, a
     // duplicate, an incomplete set).
@@ -92,6 +92,7 @@ private:
         QVariantMap result;
         QList<QVariantMap> systems;
         QList<QVariantMap> incomplete;
+        QList<QVariantMap> problems;
     };
 
     template<typename F> void later(F &&reply);

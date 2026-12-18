@@ -52,10 +52,12 @@ class ImportSession : public QObject
     // The Scan record with the XML's keys (state, status, reason, files, folders, games, bytes,
     // duplicates, not_games, incomplete, problems); empty until the scan finished.
     Q_PROPERTY(QVariantMap result READ result NOTIFY changed)
-    // The ScanSystem records ({ system, games, multi_disc, bytes }; systems.toml's order, "" last)
-    // and the ScanIncomplete records ({ title, missing }).
+    // The ScanSystem records ({ system, games, multi_disc, bytes }; systems.toml's order, "" last),
+    // the ScanIncomplete records ({ title, missing }) and the ScanProblem records ({ file, member,
+    // reason, code }; the first 16, `result.problems` counts them all; ADR-048 A16 point 12).
     Q_PROPERTY(QVariantList systems READ systems NOTIFY changed)
     Q_PROPERTY(QVariantList incomplete READ incomplete NOTIFY changed)
+    Q_PROPERTY(QVariantList problems READ problems NOTIFY changed)
     // The free bytes of "internal" (ListLocations: already net of the import's reserve); -1 while
     // unknown.
     Q_PROPERTY(qint64 free READ free NOTIFY changed)
@@ -81,6 +83,7 @@ public:
     QVariantMap result() const { return m_result; }
     QVariantList systems() const { return m_systems; }
     QVariantList incomplete() const { return m_incomplete; }
+    QVariantList problems() const { return m_problems; }
     qint64 free() const { return m_free; }
     QStringList selected() const { return m_selected; }
     qint64 toCopyBytes() const;
@@ -110,7 +113,7 @@ signals:
 private:
     void onScanReply(quint64 call, const QString &status, const QString &scan);
     void onResult(quint64 call, const QString &status, const QVariantMap &result, const QVariantList &systems,
-                  const QVariantList &incomplete);
+                  const QVariantList &incomplete, const QVariantList &problems);
     void onScanFinished(const QString &scan);
     void onLocations(quint64 call, const QString &status, const QVariantList &locations);
     void onImported(quint64 call, const QString &status, const QString &job);
@@ -134,6 +137,7 @@ private:
     QVariantMap m_result;
     QVariantList m_systems;
     QVariantList m_incomplete;
+    QVariantList m_problems;
     qint64 m_free = -1;
     QStringList m_selected;
     QString m_jobId;

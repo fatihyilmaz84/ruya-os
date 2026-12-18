@@ -83,6 +83,7 @@ void ImportSession::start(const QString &volume)
     m_result.clear();
     m_systems.clear();
     m_incomplete.clear();
+    m_problems.clear();
     m_selected.clear();
     m_free = -1;
     m_resultCall = 0;
@@ -105,6 +106,7 @@ void ImportSession::cancel()
     m_result.clear();
     m_systems.clear();
     m_incomplete.clear();
+    m_problems.clear();
     m_selected.clear();
     m_free = -1;
     m_scanCall = 0;
@@ -181,7 +183,8 @@ void ImportSession::onScanFinished(const QString &scan)
 }
 
 void ImportSession::onResult(quint64 call, const QString &status, const QVariantMap &result,
-                             const QVariantList &systems, const QVariantList &incomplete)
+                             const QVariantList &systems, const QVariantList &incomplete,
+                             const QVariantList &problems)
 {
     if (call == 0 || call != m_resultCall)
         return;
@@ -204,6 +207,7 @@ void ImportSession::onResult(quint64 call, const QString &status, const QVariant
     m_result = result;
     m_systems = systems;
     m_incomplete = incomplete;
+    m_problems = problems;
     if (scanStatus == QLatin1String("ok")) {
         m_selected.clear();
         for (const QVariant &group : systems)

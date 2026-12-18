@@ -101,7 +101,7 @@ public:
     // { op: "listJobs" }, { op: "cancelJob", job, profile, admin }, { op: "importAvailable" } or
     // { op: "locations" }.
     Q_INVOKABLE QVariantList mockCalls() const;
-    // What the next scans find: { result, systems, incomplete } (MockGameDataBackend::setScan).
+    // What the next scans find: { result, systems, incomplete, problems } (MockGameDataBackend::setScan).
     Q_INVOKABLE void mockSetScan(const QVariantMap &scan);
     // A held scan stays "running" until mockFinishScan(); unheld, it finishes before its reply.
     Q_INVOKABLE void mockHoldScan(bool hold);
@@ -131,9 +131,10 @@ signals:
     void systemCountsFinished(quint64 call, const QString &status, const QVariantList &systems);
 
     void previewScanFinished(quint64 call, const QString &status, const QString &scan);
-    // The Scan record, the ScanSystem and ScanIncomplete records with the XML's keys.
+    // The Scan record, the ScanSystem, ScanIncomplete and ScanProblem records with the XML's keys.
     void previewResultFinished(quint64 call, const QString &status, const QVariantMap &result,
-                               const QVariantList &systems, const QVariantList &incomplete);
+                               const QVariantList &systems, const QVariantList &incomplete,
+                               const QVariantList &problems);
     void cancelPreviewFinished(quint64 call, const QString &status);
     void scanFinished(const QString &scan);
     void importFinished(quint64 call, const QString &status, const QString &job);

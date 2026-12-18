@@ -115,6 +115,51 @@ codes! {
     }
 }
 
+impl Problem {
+    /// The stable word a player-facing list shows for this problem (ADR-048 A16 point 12;
+    /// GameData1's ScanProblem `reason`): one of nine, several codes each. [`Problem::as_str`]
+    /// stays the exact name for a Details line. `too-many-files` and `too-deep` name a folder,
+    /// every other reason a file (or an entry of an archive).
+    pub fn reason(self) -> &'static str {
+        match self {
+            Problem::Unreadable | Problem::WalkIncomplete => "unreadable",
+            Problem::BadArchive | Problem::SetBad => "damaged",
+            Problem::UnsupportedArchive | Problem::NestedArchive => "unsupported",
+            Problem::TooManyEntries
+            | Problem::MemberTooLarge
+            | Problem::ArchiveTooLarge
+            | Problem::RatioBomb
+            | Problem::DictionaryTooLarge => "too-large",
+            Problem::PathTooLong | Problem::BadName | Problem::UnsafePath => "bad-name",
+            Problem::LinkOrDevice | Problem::MemberLink | Problem::MemberNotFile => "not-a-file",
+            Problem::SetEmpty
+            | Problem::MemberMissing
+            | Problem::MemberNotSibling
+            | Problem::MemberDuplicate
+            | Problem::MemberShared
+            | Problem::MemberAmbiguous
+            | Problem::SetNested
+            | Problem::TooManyMembers
+            | Problem::TooManySets => "bad-set",
+            Problem::TooManyFiles | Problem::TooDeep => "too-many-files",
+            Problem::Duplicate => "duplicate",
+        }
+    }
+}
+
+/// Every word [`Problem::reason`] gives, in GameData1.xml's order.
+pub const REASONS: &[&str] = &[
+    "unreadable",
+    "damaged",
+    "unsupported",
+    "too-large",
+    "bad-name",
+    "not-a-file",
+    "bad-set",
+    "too-many-files",
+    "duplicate",
+];
+
 codes! {
     /// Why the job ended before it was done (the last message of the connection).
     Failure {
@@ -174,5 +219,56 @@ mod tests {
         }
         assert_eq!(Problem::from_code(0), None);
         assert_eq!(Problem::from_code(200), None);
+    }
+
+    /// RUY-1885 (ADR-048 A16 point 12): every code has one of the nine reasons, every reason has
+    /// a code, and the groups are the ones GameData1.xml names.
+    #[test]
+    fn every_problem_has_a_reason() {
+        let used: HashSet<&str> = Problem::ALL.iter().map(|p| p.reason()).collect();
+        let listed: HashSet<&str> = REASONS.iter().copied().collect();
+        assert_eq!(listed.len(), REASONS.len(), "a reason is listed twice");
+        assert_eq!(used, listed);
+        let of = |reason: &str| -> Vec<&str> {
+            Problem::ALL
+                .iter()
+                .filter(|p| p.reason() == reason)
+                .map(|p| p.as_str())
+                .collect()
+        };
+        assert_eq!(of("unreadable"), ["unreadable", "walk-incomplete"]);
+        assert_eq!(of("damaged"), ["bad-archive", "set-bad"]);
+        assert_eq!(of("unsupported"), ["nested-archive", "unsupported-archive"]);
+        assert_eq!(
+            of("too-large"),
+            [
+                "archive-too-many-entries",
+                "member-too-large",
+                "archive-too-large",
+                "ratio-bomb",
+                "dictionary-too-large"
+            ]
+        );
+        assert_eq!(of("bad-name"), ["path-too-long", "bad-name", "unsafe-path"]);
+        assert_eq!(
+            of("not-a-file"),
+            ["link-or-device", "member-link", "member-not-file"]
+        );
+        assert_eq!(
+            of("bad-set"),
+            [
+                "set-empty",
+                "member-missing",
+                "member-not-sibling",
+                "member-duplicate",
+                "member-shared",
+                "member-ambiguous",
+                "set-nested",
+                "too-many-members",
+                "too-many-sets"
+            ]
+        );
+        assert_eq!(of("too-many-files"), ["too-many-files", "too-deep"]);
+        assert_eq!(of("duplicate"), ["duplicate"]);
     }
 }
