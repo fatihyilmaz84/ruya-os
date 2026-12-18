@@ -30,7 +30,7 @@
 # no app plays yet is still a block (its files are sorted and counted; Play says "no app yet").
 
 disc_images = ["bin", "iso", "img", "chd"]
-shared_extensions = ["pbp", "rvz"]
+shared_extensions = ["pbp", "st", "rvz"]
 
 [[system]]
 id = "nes"
@@ -379,3 +379,74 @@ name = "Neo Geo Pocket Color"
 libretro = "SNK - Neo Geo Pocket Color"
 dat = "no-intro"
 extensions = ["ngc"]
+
+# Atari and Bandai (RUY-1876)
+
+[[system]]
+id = "atari5200"
+name = "Atari 5200"
+libretro = "Atari - 5200"
+dat = "no-intro"
+extensions = ["a52"]
+
+[[system]]
+id = "atari7800"
+name = "Atari 7800"
+libretro = "Atari - 7800"
+dat = "no-intro"
+extensions = ["a78"]
+
+[[system]]
+id = "lynx"
+name = "Atari Lynx"
+libretro = "Atari - Lynx"
+dat = "no-intro"
+extensions = ["lnx"]
+
+[[system]]
+id = "jaguar"
+name = "Atari Jaguar"
+libretro = "Atari - Jaguar"
+dat = "no-intro"
+extensions = ["j64", "jag"]
+
+[[system]]
+id = "jaguarcd"
+name = "Atari Jaguar CD"
+libretro = "Atari - Jaguar CD"
+dat = "redump"
+
+[[system]]
+id = "atarist"
+name = "Atari ST"
+libretro = "Atari - ST"
+dat = "no-intro"
+extensions = ["st", "msa", "stx"]
+
+[[system]]
+id = "atari8bit"
+name = "Atari 8-bit (400/800/XL/XE)"
+libretro = "Atari - 8-bit Family"
+dat = "no-intro"
+extensions = ["atr", "xex", "xfd", "car"]
+
+[[system]]
+id = "wonderswan"
+name = "WonderSwan"
+libretro = "Bandai - WonderSwan"
+dat = "no-intro"
+extensions = ["ws"]
+
+[[system]]
+id = "wonderswancolor"
+name = "WonderSwan Color"
+libretro = "Bandai - WonderSwan Color"
+dat = "no-intro"
+extensions = ["wsc"]
+
+[[system]]
+id = "pocketchallenge"
+name = "Pocket Challenge V2"
+libretro = "Benesse - Pocket Challenge V2"
+dat = "no-intro"
+extensions = ["pc2"]
