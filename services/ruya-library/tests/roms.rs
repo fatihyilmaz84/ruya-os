@@ -17,6 +17,8 @@ const SYSTEMS: &str = "[[system]]\nid = \"psx\"\nname = \"PlayStation\"\nlibretr
                        [[system]]\nid = \"snes\"\nname = \"Super Nintendo\"\nlibretro = \"Nintendo - SNES\"\n";
 const SET: &str = "0123456789abcdef0123456789abcdef";
 const SINGLE: &str = "fedcba9876543210fedcba9876543210";
+/// The art token GameData1 serves for the set (a stored cover's, RUY-1796).
+const ART: &str = "182e8d6ec395c799";
 
 fn served() -> (Vec<ruya_library::dbus::Dict>, SystemNames) {
     let systems = Systems::parse(SYSTEMS).unwrap();
@@ -47,9 +49,11 @@ fn served() -> (Vec<ruya_library::dbus::Dict>, SystemNames) {
             .iter()
             .map(|s| (s.id.as_str(), s.name.as_str())),
     );
-    // No box art: the library reads no `art` yet (Library1's cover is RUY-1450's part D).
+    // The set has box art (the token GameData1 serves as `art`), the single file has none.
     (
-        page.into_iter().map(|e| entry_record(e, "")).collect(),
+        page.into_iter()
+            .map(|e| entry_record(e, if e.id == SET { ART } else { "" }))
+            .collect(),
         names,
     )
 }
@@ -98,6 +102,20 @@ fn gamedatas_records_are_one_item_per_entry() {
         !record(kart).contains_key("rom_region"),
         "no region: absent"
     );
+    // RUY-1799: the served `art` token is the item's cover, the file the art store named; the
+    // entry without art lists none (the a{ss} is empty).
+    let covers = |g: &ruya_library::games::Game| {
+        std::collections::HashMap::<String, String>::try_from(record(g)["art"].try_clone().unwrap())
+            .unwrap()
+    };
+    assert_eq!(
+        covers(game),
+        std::collections::HashMap::from([(
+            "cover".to_owned(),
+            format!("/var/lib/ruyaos/romart/{SET}-{ART}.webp")
+        )])
+    );
+    assert!(covers(kart).is_empty());
     // RUY-1590: one file is one disc, the count GameData1 served.
     let one = u32::try_from(record(kart)["rom_discs"].try_clone().unwrap()).unwrap();
     assert_eq!(one, 1);

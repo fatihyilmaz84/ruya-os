@@ -20,8 +20,9 @@
 #          artwork setting backed up first and put back after), its member's sha1 the kept table's row titled
 #          "Super Mario Bros. (World)" (the table is fetched first, through an unknown entry, when none is kept);
 #          after a restart the service identifies it and stores its cover in /var/lib/ruyaos/romart as
-#          <id>-<token>.webp, 640 ruya-gamedata:ruya-shell, a RIFF/WEBP file; ListEntries carries the token, the
-#          helper's journal has the WebP's line, ruya-gamedata's journal has the stored line and names no title;
+#          <id>-<token>.webp, 640 ruya-gamedata:ruya-shell, a RIFF/WEBP file; ListEntries carries the token, Library1
+#          ListItems (as ruya-shell) lists rom:<id> with `art` exactly {cover: <that file's path>} (RUY-1799, within
+#          30 s: ruya-library follows EntriesChanged), the helper's journal has the WebP's line, ruya-gamedata's journal has the stored line and names no title;
 #          then artwork off, DeleteArtwork and a restart: the cover is gone and the helper is asked for no art (0
 #          connections). Last, `art psx boxart Final Fantasy VII (USA) (Disc 1)`, a multi-disc set's first disc's
 #          raw dat title (what the service sends for an m3u set), answers a WebP (RUY-1797's Dell question)
@@ -47,6 +48,7 @@ gd_coll="${ROMFETCH_GD_COLL:-/var/lib/ruyaos/roms}"
 art_dir="${ROMFETCH_ART:-/var/lib/ruyaos/romart}"
 art_tries="${ROMFETCH_ART_TRIES:-150}"
 art_pause="${ROMFETCH_ART_PAUSE:-5}"
+lib_tries="${ROMFETCH_LIB_TRIES:-30}"
 gd_unit=ruya-gamedata.service
 gd_dest=org.ruyaos.GameData1
 gd_path=/org/ruyaos/GameData1
@@ -62,6 +64,30 @@ prop() { tr -d '\r' | sed -n "s/^$1=//p" | head -1; }
 expect() { if echo "$2" | grep -qE "$3"; then pass "$1"; else bad "$1: '$(echo "$2" | head -3 | tr '\n' ' ')' has no '$3'"; fi; }
 probe() { python3 -I "$helpers/vm-roms-probe.py" romfetch "$1" 2>&1 | tr -d '\r'; }
 gd_call() { busctl --system call "$gd_dest" "$gd_path" "$gd_dest" "$@" 2>&1 | tr -d '\r'; }
+
+# lib_cover <entry id> <path>: PASS when Library1's ListItems (as ruya-shell, the shell's view) has exactly one record
+# of the id "rom:<entry id>" and its `art` is {"cover": <path>}; else "FAIL: <why>".
+lib_cover() {
+    runuser -u ruya-shell -- busctl --system --json=short call org.ruyaos.Library1 /org/ruyaos/Library1 org.ruyaos.Library1 ListItems 2>&1 \
+        | python3 -I -c '
+import json, sys
+entry, path = sys.argv[1:3]
+def val(v):
+    return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
+try:
+    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or [[]])[0]]
+except (ValueError, AttributeError):
+    print("FAIL: no ListItems reply")
+    sys.exit(0)
+found = [r for r in recs if r.get("id") == "rom:" + entry]
+if len(found) != 1:
+    print("FAIL: %d records are rom:%s" % (len(found), entry))
+elif found[0].get("art") != {"cover": path}:
+    print("FAIL: rom:%s art is %s, want {cover: %s}" % (entry, found[0].get("art"), path))
+else:
+    print("PASS")
+' "$1" "$2"
+}
 
 check_unit() {
     local out props want words w
@@ -232,6 +258,13 @@ check_art() {
     token="${f#"$art_id"-}"
     token="${token%.webp}"
     expect "ListEntries carries its token as art" "$(gd_call ListEntries 'a{sv}uu' 1 ids as 1 "$art_id" 0 500)" "\"art\" s \"$token\""
+    # RUY-1799: Library1 lists the stored cover as the item's `cover` role (ruya-library follows GameData1's EntriesChanged).
+    for i in $(seq 1 "$lib_tries"); do
+        out="$(lib_cover "$art_id" "$art_dir/$f")"
+        [ "$out" = PASS ] && break
+        sleep 1
+    done
+    if [ "$out" = PASS ]; then pass "Library1 lists rom:$art_id with the cover $art_dir/$f"; else bad "Library1 ListItems: ${out#FAIL: }"; fi
     out="$(journalctl -u 'ruya-romfetch@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "the helper's journal has the cover's line" "$out" '^ruya-romfetch: art nes boxart: webp of [0-9]+ bytes$'
     out="$(journalctl -u "$gd_unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"

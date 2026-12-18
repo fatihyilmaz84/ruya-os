@@ -53,7 +53,12 @@
       trimmed, cut at 120 characters); an entry whose title is empty after that is left out;
     - "launch" is "": Session1 refuses a "rom:" id until it starts one through Play with (below,
       ADR-048 A13.3, a later ticket);
-    - "art" is empty until the artwork helper exists (ADR-048 A5).
+    - "art" is {"cover": <path>} when the entry has box art (ruya-gamedata's `art` token, ADR-048
+      A14; RUY-1799): the file /var/lib/ruyaos/romart/<entry-id>-<token>.webp, which the shell reads
+      through the folder's group (0640 ruya-gamedata:ruya-shell). The token is in the name, so a new
+      cover is a new path; no token (artwork off, not identified, nothing fetched yet) leaves "art"
+      empty. A cover is portrait: the shell's art rule fits it whole where a wide role is wanted
+      (04 section 5.4).
 
   Contract between shell (Qt/QML) and services (Rust); see docs/specs/03-services-and-apps.md §5.
 
@@ -98,7 +103,8 @@
                       for Steam, "flatpak:<application id>" for Flatpak, "" for a ROM (no Play yet)
     art          a{ss} artwork by role ("tile", "hero", "icon") -> file path or URL; may be empty.
                       A .play app (below) adds the roles "logo", "card", "cover", "preview" (a short
-                      video) and "trailer" (a video); each is present only when the package has it
+                      video) and "trailer" (a video); each is present only when the package has it.
+                      A ROM has "cover" only (its box art), present only when it has one
     last_played  x    unix seconds, 0 if unknown; the latest of its installations
     installations aa{sv} its installations (Installation records, below), at least one, in the fixed
                       order; exactly one is preferred
