@@ -30,7 +30,7 @@
 # no app plays yet is still a block (its files are sorted and counted; Play says "no app yet").
 
 disc_images = ["bin", "iso", "img", "chd"]
-shared_extensions = ["pbp"]
+shared_extensions = ["pbp", "rvz"]
 
 [[system]]
 id = "nes"
@@ -157,3 +157,92 @@ id = "chip8"
 name = "CHIP-8"
 libretro = "CHIP-8"
 extensions = ["ch8"]
+
+# Nintendo (RUY-1876)
+
+[[system]]
+id = "fds"
+name = "Famicom Disk System"
+libretro = "Nintendo - Family Computer Disk System"
+dat = "no-intro"
+extensions = ["fds", "qd"]
+
+[[system]]
+id = "satellaview"
+name = "Satellaview (BS-X)"
+libretro = "Nintendo - Satellaview"
+dat = "no-intro"
+extensions = ["bs"]
+
+[[system]]
+id = "sufami"
+name = "Sufami Turbo"
+libretro = "Nintendo - Sufami Turbo"
+dat = "no-intro"
+extensions = ["st"]
+
+[[system]]
+id = "n64dd"
+name = "Nintendo 64DD"
+libretro = "Nintendo - Nintendo 64DD"
+dat = "no-intro"
+extensions = ["ndd"]
+
+[[system]]
+id = "virtualboy"
+name = "Virtual Boy"
+libretro = "Nintendo - Virtual Boy"
+dat = "no-intro"
+extensions = ["vb", "vboy"]
+
+[[system]]
+id = "pokemini"
+name = "Pokemon Mini"
+libretro = "Nintendo - Pokemon Mini"
+dat = "no-intro"
+extensions = ["min"]
+
+[[system]]
+id = "dsi"
+name = "Nintendo DSi"
+libretro = "Nintendo - Nintendo DSi"
+dat = "no-intro"
+
+[[system]]
+id = "ereader"
+name = "e-Reader"
+libretro = "Nintendo - e-Reader"
+dat = "no-intro"
+
+[[system]]
+id = "gamecube"
+name = "Nintendo GameCube"
+libretro = "Nintendo - GameCube"
+dat = "redump"
+extensions = ["gcm", "gcz", "rvz"]
+
+[[system]]
+id = "wii"
+name = "Nintendo Wii"
+libretro = "Nintendo - Wii"
+dat = "redump"
+extensions = ["wbfs", "wad", "rvz"]
+
+[[system]]
+id = "wiiu"
+name = "Nintendo Wii U"
+libretro = "Nintendo - Wii U"
+extensions = ["wua", "wud", "wux", "rpx"]
+
+[[system]]
+id = "n3ds"
+name = "Nintendo 3DS"
+libretro = "Nintendo - Nintendo 3DS"
+dat = "no-intro"
+extensions = ["3ds", "cci", "cia", "cxi", "3dsx"]
+
+[[system]]
+id = "switch"
+name = "Nintendo Switch"
+libretro = "Nintendo - Nintendo Switch"
+extensions = ["nsp", "xci"]

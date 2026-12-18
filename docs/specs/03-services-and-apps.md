@@ -251,17 +251,17 @@ Not every game will follow this; the defaults make the ones that do work well an
 
 ### 5.1 ROM systems and lanes
 
-*Built (RUY-1876; host-tested, VM check pending: the image's table loads in ruya-gamedata and the ROM Manager lists the systems).* The ROM collection's systems are one data file, `/usr/share/ruyaos/systems.toml` (`ruya-systems` reads it; ADR-048 A8). Every ROM or disc system a player can own is a `[[system]]` block, whether or not an app plays it yet: its files are sorted into `/var/lib/ruyaos/roms/<id>/`, counted and listed in the ROM Manager, and Play says "no app yet" until an app declares the system in `x-ruya-systems` (RUY-1873). The table has 18 systems.
+*Built (RUY-1876; host-tested, VM check pending: the image's table loads in ruya-gamedata and the ROM Manager lists the systems).* The ROM collection's systems are one data file, `/usr/share/ruyaos/systems.toml` (`ruya-systems` reads it; ADR-048 A8). Every ROM or disc system a player can own is a `[[system]]` block, whether or not an app plays it yet: its files are sorted into `/var/lib/ruyaos/roms/<id>/`, counted and listed in the ROM Manager, and Play says "no app yet" until an app declares the system in `x-ruya-systems` (RUY-1873). The table has 31 systems.
 
 - **Ids** are the community short name, lowercase letters and digits only (`sega32x`, `neogeocd`, `atari7800`); an id names the folder, the consent key `roms.<id>` and `requires.rom.system`. A test holds the first 18 systems unchanged (id, name, libretro name, dat, extensions).
 - **`libretro`** is the exact name in libretro-database: the dat is `metadat/<dat>/<libretro>.dat` and the art is the libretro-thumbnails folder of the same name with spaces as `_` (ruya-romfetch builds both from this one name). A system no catalogue lists (Dragon, Gamate, ...) has a descriptive vendor-and-system name and no `dat`. `tests/libretro-catalogue.txt` of `ruya-systems` is the list of catalogue names (no dat contents) the tests check every `dat` against; refresh it when a system is added.
 - **Where the two catalogues spell a system differently** the dat's name wins, so the art has no folder yet (PlayStation Vita is `Sony - PlayStation Vita` in No-Intro and `Sony - PlayStation Portable Vita` in libretro-thumbnails).
-- **`extensions`** are specific to one system. A name two systems both mean is written under each and in the top-level `shared_extensions` (`pbp`): such a file needs a system in the ROM Manager. The loader refuses an unlisted double claim, a system extension that is a disc image (`bin`, `iso`, `img`, `chd`), an archive (`zip`, `7z`) or `rom`, `cue`, `m3u`. Disc systems (PlayStation and the like) list none: their images are the shared disc extensions and need a system until the signature check of RUY-1886 resolves an `.iso` (an Xbox, Xbox 360, PS2 or GameCube image by its own magic). Arcade zips, DOS, ScummVM and the fantasy consoles are RUY-1887's, not in this table.
+- **`extensions`** are specific to one system. A name two systems both mean is written under each and in the top-level `shared_extensions` (`pbp`, `rvz`): such a file needs a system in the ROM Manager. The loader refuses an unlisted double claim, a system extension that is a disc image (`bin`, `iso`, `img`, `chd`), an archive (`zip`, `7z`) or `rom`, `cue`, `m3u`. Disc systems (PlayStation and the like) list none: their images are the shared disc extensions and need a system until the signature check of RUY-1886 resolves an `.iso` (an Xbox, Xbox 360, PS2 or GameCube image by its own magic). Arcade zips, DOS, ScummVM and the fantasy consoles are RUY-1887's, not in this table.
 - **Keys, BIOS and firmware are the player's**, never the image's; emulators are third-party Flatpaks; nothing here ships anything of a vendor's.
 
-Systems without a thumbnails folder: chip8.
+Systems without a thumbnails folder: chip8, ereader, switch.
 
-Systems without a dat: chip8.
+Systems without a dat: chip8, wiiu, switch.
 
 **Lanes.** The last column is the libretro core that could play the system, from libretro's core list: *candidate*, not built, unverified until a lane ticket installs and tests it. No core ships in the image (emulators are Store apps, ADR-014); "none yet" is a system no libretro core plays that we know of. A system with a candidate and no app is still "no app yet" to Play.
 
@@ -285,6 +285,19 @@ Systems without a dat: chip8.
 | `pcengine` | PC Engine / TurboGrafx-16 | NEC - PC Engine - TurboGrafx 16 | no-intro | candidate: Beetle PCE, Beetle PCE Fast |
 | `atari2600` | Atari 2600 | Atari - 2600 | no-intro | candidate: Stella |
 | `chip8` | CHIP-8 | CHIP-8 | none | candidate: (the first-party sample, samples/chip8) |
+| `fds` | Famicom Disk System | Nintendo - Family Computer Disk System | no-intro | candidate: Mesen, FCEUmm |
+| `satellaview` | Satellaview (BS-X) | Nintendo - Satellaview | no-intro | candidate: Snes9x, bsnes |
+| `sufami` | Sufami Turbo | Nintendo - Sufami Turbo | no-intro | candidate: Snes9x, bsnes |
+| `n64dd` | Nintendo 64DD | Nintendo - Nintendo 64DD | no-intro | candidate: Mupen64Plus-Next (the player brings the IPL) |
+| `virtualboy` | Virtual Boy | Nintendo - Virtual Boy | no-intro | candidate: Beetle VB |
+| `pokemini` | Pokemon Mini | Nintendo - Pokemon Mini | no-intro | candidate: PokeMini |
+| `dsi` | Nintendo DSi | Nintendo - Nintendo DSi | no-intro | candidate: melonDS DS |
+| `ereader` | e-Reader | Nintendo - e-Reader | no-intro | none yet |
+| `gamecube` | Nintendo GameCube | Nintendo - GameCube | redump | candidate: Dolphin |
+| `wii` | Nintendo Wii | Nintendo - Wii | redump | candidate: Dolphin |
+| `wiiu` | Nintendo Wii U | Nintendo - Wii U | none | none yet |
+| `n3ds` | Nintendo 3DS | Nintendo - Nintendo 3DS | no-intro | candidate: Citra (the lane decision is RUY-1875) |
+| `switch` | Nintendo Switch | Nintendo - Nintendo Switch | none | none yet |
 
 ## 6. Media
 
