@@ -29,6 +29,7 @@ shared `ds/` folder.
 | `rom-manager/` | RuyaOS ROM Manager | https://claude.ai/artifact/LaWitSmKRxzRk3P34jinvY | `1796587176-5535` (2026-12-06) | 64 | `04-design-system.md` 5.6 (ROM Manager, redrawn by RUY-1403) |
 | `rom-door/` | RuyaOS ROM Door | https://claude.ai/artifact/6Tqfesk9SsMpdrFp6VnVUb | `1797236476-1109` (2026-12-14) | 66 | `04-design-system.md` 5.6 (the ROM door's shell surfaces, RUY-1367; the import sheet's "Needs a system" group, RUY-1740) |
 | `rom-manager-art/` | RuyaOS ROM Manager Art | https://claude.ai/artifact/JsacQM8mQ5owrs5jAErffw | `1797536933-c7e2` (2026-12-17) | 26 | `04-design-system.md` 5.6 (the app's own artwork, RUY-1857); also holds the real image files and `make-art.py` |
+| `home/` | RuyaOS Home | https://claude.ai/artifact/HzokFJaEfYce9iesoK78ig | `1797582800-e8ab` (2026-12-18) | 42 | `02-shell.md` 1.10, `04-design-system.md` 5.7 (Home rows, pin, reorder, Settings > Home, RUY-932) |
 
 In every folder: `Main.dc.html` is the canvas itself (the components and
 states), the other `*.dc.html` files are one frame each (`-720` is the 720p
@@ -37,7 +38,7 @@ frame, `-tr` the Turkish one), and `canvas.json` is the board layout.
 `ds/ruya/` is the RuyaOS design-system export that every canvas is built on:
 `tokens.json` and `components/bundle.css`. All eight older canvases carried the
 same two files (same sha256), so they are stored once here and not eight
-times; `rom-door/` and `rom-manager-art/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
+times; `rom-door/`, `rom-manager-art/` and `home/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
 were copied from the ROM Manager canvas).
 
 `rom-manager-art/` is the one folder that also holds **the art itself** (the PNG and WebP files, the Flatpak icon
