@@ -19,7 +19,8 @@ jobs:
   # Mirrors the `dev.ps1` steps "text lint", "token lint", "icon lint" and "font coverage". Outside the Fedora container: pwsh is on the runner.
   lint:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # The VM check lint alone runs several minutes (its fixtures grow with every check, RUY-1888 shortens it); 5 minutes cancelled the job on 2026-12-18.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
