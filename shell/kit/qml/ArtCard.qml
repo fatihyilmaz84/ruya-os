@@ -31,7 +31,8 @@ Item {
     // Its record has no match in the identification tables (a ROM game with `identified` false, RUY-1409): the pill says
     // so in `warning`. Unavailable wins over it (a state the player can fix by plugging a drive in comes first).
     property bool unidentified: false
-    // One caption line under the title (a ROM game's system and disc count, 04 §5.6); "" for none.
+    // One caption line under the title (the ROM Manager's system tile: the game count, 04 §5.6); "" for none. A game's
+    // card sets none (RUY-1870).
     property string detail
     // The tile caption (SystemTile, 04 §5.6): the title as a `typeHeadline` name over a 150 u fade, `spaceM` from the
     // sides and 20 u above the foot, the `detail` line under it, and the letter of a card with no art `monogramTop` from
