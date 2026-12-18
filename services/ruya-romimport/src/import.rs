@@ -41,7 +41,8 @@ use ruya_systems::{Group, Systems};
 
 use crate::digest::Hashes;
 use crate::limits::{
-    Limits, MAX_DEPTH, MAX_DESCRIPTOR, PROGRESS_EVERY, SPACE_CHECK_BYTES, WALK_TIME,
+    Limits, MAX_DEPTH, MAX_DESCRIPTOR, MAX_JOURNALLED_PROBLEMS, PROGRESS_EVERY, SPACE_CHECK_BYTES,
+    WALK_TIME,
 };
 use crate::names::{self, archive_kind, shown, Names};
 use crate::problem::{Failure, Problem};
@@ -59,16 +60,22 @@ pub trait Drive: ScanSource {
     fn open(&self, rel: &str) -> io::Result<Self::File>;
 }
 
-/// The connection to `ruya-gamedata`.
+/// The connection to `ruya-gamedata`, and the helper's journal.
 pub trait Sink {
     fn send(&mut self, msg: &Message) -> io::Result<()>;
+    /// One line for the journal: a problem, with the entry it is about as [`shown`] makes it
+    /// ([`Job::problem_because`]).
+    fn journal(&mut self, line: &str);
 }
 
+/// The messages alone (the journal lines are not kept).
 impl Sink for Vec<Message> {
     fn send(&mut self, msg: &Message) -> io::Result<()> {
         self.push(msg.clone());
         Ok(())
     }
+
+    fn journal(&mut self, _line: &str) {}
 }
 
 /// How a request ended (the last message sent).
@@ -475,11 +482,38 @@ impl Job<'_> {
         path: &str,
         inner: &str,
     ) -> Result<(), Stop> {
+        self.problem_because(problem, path, inner, "")
+    }
+
+    /// [`Self::problem`], and `why` in its journal line (what the reader refused, when the wire's
+    /// name says less: the zip reader's code and message behind a `bad-archive`). The first
+    /// [`MAX_JOURNALLED_PROBLEMS`] of a request are journalled with their entry (RUY-1868).
+    pub(crate) fn problem_because(
+        &mut self,
+        problem: Problem,
+        path: &str,
+        inner: &str,
+        why: &str,
+    ) -> Result<(), Stop> {
         self.problems += 1;
+        let (path, inner) = (shown(path), shown(inner));
+        if self.problems <= MAX_JOURNALLED_PROBLEMS {
+            let mut line = format!("problem {problem}: {path:?}");
+            if !inner.is_empty() {
+                line.push_str(&format!(" entry {inner:?}"));
+            }
+            if !why.is_empty() {
+                line.push_str(&format!(" ({})", shown(why)));
+            }
+            self.sink.journal(&line);
+        } else if self.problems == MAX_JOURNALLED_PROBLEMS + 1 {
+            self.sink
+                .journal("further problems are counted, not journalled");
+        }
         self.send(&Message::Problem {
             problem,
-            path: shown(path),
-            inner: shown(inner),
+            path,
+            inner,
         })
     }
 

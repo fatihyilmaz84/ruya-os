@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan access manage ident art clean seed seedids seedart
+# modes: check service policy fd inplace xdev import scan zips access manage ident art clean seed seedids seedart
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
-# needs: stick check import scan
+# needs: stick check import scan zips
 # (a formatted exFAT stick that Devices1 lists mounted: vm-queue.ps1 hot-plugs one before these modes, RUY-1762; check runs both)
 # Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
 # A10; RUY-1153) inside a running VM or on the Dell, as root. The RUY-1152 spike's stand-in version of
@@ -48,8 +48,9 @@
 #            symlink, a cue with a missing track): one entry per set with its members and the primary
 #            hash, the named problems (link-or-device, unsafe-path, nested-archive, member-missing),
 #            every staged file 640 ruya-romimport:ruya-romstage and named by a number; root is refused
-#            (not-the-peer), nobody cannot connect, and the helper's journal line names no file of the
-#            drive; prints its exposure. Then over the bus (RUY-1384, ADR-048 A11 point 5), with a BLANK USB stick
+#            (not-the-peer), nobody cannot connect, and the helper's journal has the job's totals and one line
+#            per problem naming it, the file and the entry (RUY-1868), and names no file that is no problem;
+#            prints its exposure. Then over the bus (RUY-1384, ADR-048 A11 point 5), with a BLANK USB stick
 #            Devices1 lists removable and mounted (QEMU: -drive if=none,id=u,file=stick.img,format=raw -device
 #            usb-storage,drive=u, a vfat or exFAT image; the Dell: a stick plugged in; none: SKIP): ImportAvailable
 #            is true, an Import without an owner is not-allowed and of an unlisted volume not-found; the fixture
@@ -64,8 +65,8 @@
 #            SCANENTRY per entry with its group (nes for the loose file, "-" for the sets that need a system),
 #            its members and sizes, the m3u's disc count 2; the cue with a missing track INCOMPLETE by its stem
 #            and the missing file; the problems as in import; SCANDONE with 2 not games, 1 incomplete, 3
-#            problems; no import message and the staging folder unchanged; root refused; the journal line has
-#            the scan's totals and names no file of the drive. Then over the bus (RUY-1745, ADR-048 A16), whatever the
+#            problems; no import message and the staging folder unchanged; root refused; the journal has the
+#            scan's totals and a line per problem (RUY-1868), and names no file that is no problem. Then over the bus (RUY-1745, ADR-048 A16), whatever the
 #            stick: as ruya-platform Scan, ScanResult and CancelScan are AccessDenied; with the BLANK stick of `import`
 #            (none: SKIP) and an nes entry planted in the collection (the service restarted around it), the architect's
 #            drive written onto it (an nes file, a gb file, a cue of three tracks, an m3u whose disc 2 is missing, a
@@ -79,6 +80,11 @@
 #            index gains exactly the gb entry (deleted again), the scan taken (not-found); CancelScan drops the held scan (ok, then not-found); the stick
 #            unmounted under the service (an unplug, as root) drops a third scan (ScanResult not-found), and once it
 #            is mounted again Import of that scan is not-found; busctl monitor saw ScanFinished once per scan
+#   zips     the ROM zip profile (RUY-1868, ADR-048 A11 point 5): on the stick `import` uses (none: a folder of the
+#            check's work folder instead) a TorrentZip zip of one gba game as No-Intro sets come (the end-record
+#            comment TORRENTZIPPED-<crc>, deflated with flag 0x2, made by MS-DOS, the fixed date) and a 7z of one nes
+#            game; the helper's scan as ruya-gamedata lists both games (gba, nes) and no problem, its import stages
+#            both entries and no problem, and the helper's journal has both totals with 0 problems and no problem line
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
@@ -813,6 +819,17 @@ PY
     [ "${2:-}" = nolink ] || ln -s /etc/shadow "$1/link.nes"
 }
 
+# journal_problems <journal> [member-missing]: the helper journalled each problem of the import's drive with its
+# file and entry (RUY-1868); the import's also its cue with a missing track (a scan tells that one as incomplete).
+journal_problems() {
+    local want wants=('link-or-device: "link\.nes"' 'unsafe-path: "zip/Set\.zip" entry "\.\./evil\.nes"'
+        'nested-archive: "zip/Set\.zip" entry "inner\.zip"')
+    [ "${2:-}" = member-missing ] && wants+=('member-missing: "cue/Missing\.cue"')
+    for want in "${wants[@]}"; do
+        expect "the helper's journal names the problem ${want%%:*} with its file" "$1" "^ruya-romimport: problem $want\$"
+    done
+}
+
 check_import() {
     local out props drive job since u name want sha
     echo "--- import: the ROM import helper (ruya-romimport@, ADR-048 A11 points 4-5)"
@@ -873,8 +890,9 @@ check_import() {
     out="$(journalctl -u 'ruya-romimport@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "the helper's journal line has the job's totals" "$out" '^ruya-romimport: done: [0-9]+ walked, 4 entries, 4 problems, [0-9]+ bytes staged$'
     expect "and the refused peer" "$out" '^ruya-romimport: refused: not-the-peer$'
-    if echo "$out" | grep -qE 'good\.nes|Game|Set\.zip|evil'; then bad "the helper's journal names a file of the drive: '$(echo "$out" | grep -E 'good|Game|Set|evil' | head -1)'"
-    else pass "the helper's journal names no file of the drive"; fi
+    journal_problems "$out" member-missing
+    if echo "$out" | grep -qE 'good\.nes|Game'; then bad "the helper's journal names a file that is no problem: '$(echo "$out" | grep -E 'good|Game' | head -1)'"
+    else pass "the helper's journal names no file that is no problem"; fi
     echo "    $(systemd-analyze security ruya-romimport@check.service --no-pager 2>&1 | grep -i 'overall exposure' | tr -d '\r')"
     rm -rf "${job:?}" "$job-root" "/tmp/ruya-romimport-nobody-$$" "$drive"
     check_import_bus
@@ -915,8 +933,9 @@ check_scan() {
     expect "root is not the peer" "$out" '^REFUSED not-the-peer$'
     out="$(journalctl -u 'ruya-romimport@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "the helper's journal line has the scan's totals" "$out" '^ruya-romimport: scanned: [0-9]+ files, [0-9]+ folders, 2 not games, 1 incomplete, 3 problems$'
-    if echo "$out" | grep -qE 'good\.nes|Game|Set\.zip|Missing|README'; then bad "the helper's journal names a file of the drive: '$(echo "$out" | grep -E 'good|Game|Set|Missing|README' | head -1)'"
-    else pass "the helper's journal names no file of the drive"; fi
+    journal_problems "$out"
+    if echo "$out" | grep -qE 'good\.nes|Game|README'; then bad "the helper's journal names a file that is no problem: '$(echo "$out" | grep -E 'good|Game|README' | head -1)'"
+    else pass "the helper's journal names no file that is no problem"; fi
     rm -rf "$drive"
     check_scan_bus
 }
@@ -1005,6 +1024,84 @@ gamedata_writes() {
     ls -A "$romstage" 2>&1 | tr -d '\r'
     du -sb "$romstage" "$coll" 2>&1 | tr -d '\r' | cut -f1
     sha256sum "$index" "$state/jobs" "$state/pending.json" 2>/dev/null | tr -d '\r' | cut -c1-64
+}
+
+# zips_drive <dir>: the zip profile's drive (RUY-1868): Goku.zip, a TorrentZip of one gba game (the comment
+# TORRENTZIPPED- and the central directory's CRC, deflated with flag 0x2, made by MS-DOS 0.0, 1996-12-24 23:32), and
+# Sonic.7z, one nes game through a copy coder (7z's simplest container; python3 writes no LZMA 7z).
+zips_drive() {
+    write_drive "$1" <<'PY'
+import struct, zlib
+def torrentzip(name, data):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        info = zipfile.ZipInfo(name, date_time=(1996, 12, 24, 23, 32, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.create_system = 0
+        info.create_version = 0
+        z.comment = b"TORRENTZIPPED-00000000"
+        z.writestr(info, data, compresslevel=9)
+    b = bytearray(out.getvalue())
+    end = len(b) - 22 - 22
+    size, at = struct.unpack_from("<II", b, end + 12)
+    # zipfile writes its own flags: TorrentZip's 0x2 (maximum compression) in both headers, then the CRC.
+    struct.pack_into("<H", b, 6, 0x02)
+    struct.pack_into("<H", b, at + 8, 0x02)
+    b[-8:] = b"%08X" % zlib.crc32(bytes(b[at:at + size]))
+    return bytes(b)
+def num(n):
+    if n < 0x80:
+        return bytes([n])
+    for i in range(1, 8):
+        if n < 1 << (7 * (i + 1)):
+            return bytes([((0xFF << (8 - i)) & 0xFF) | (n >> (8 * i))]) + (n & ((1 << (8 * i)) - 1)).to_bytes(i, "little")
+    return b"\xff" + n.to_bytes(8, "little")
+def seven_z(name, data):
+    h = b"\x01\x04"
+    h += b"\x06" + num(0) + num(1) + b"\x09" + num(len(data)) + b"\x00"
+    h += b"\x07\x0b" + num(1) + b"\x00" + num(1) + b"\x01\x00" + b"\x0c" + num(len(data)) + b"\x00"
+    h += b"\x08\x0a\x01" + struct.pack("<I", zlib.crc32(data)) + b"\x00"
+    h += b"\x00"
+    names = name.encode("utf-16-le") + b"\x00\x00"
+    h += b"\x05" + num(1) + b"\x11" + num(len(names) + 1) + b"\x00" + names + b"\x00"
+    h += b"\x00"
+    start = struct.pack("<QQI", len(data), len(h), zlib.crc32(h))
+    return b"7z\xbc\xaf\x27\x1c\x00\x04" + struct.pack("<I", zlib.crc32(start)) + start + data + h
+put("Goku.zip", torrentzip("Goku (TorrentZip).gba", bytes((n * 7 + n // 251) & 0xFF for n in range(262144))))
+put("Sonic.7z", seven_z("Sonic (7z).nes", os.urandom(40976)))
+PY
+}
+
+check_zips() {
+    local stick drive job out since
+    echo "--- zips: the ROM zip profile (RUY-1868, ADR-048 A11 point 5): a TorrentZip zip and a 7z"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    stick="$(import_stick)"
+    if [ -n "$stick" ]; then drive="${stick#* }/ruya-roms-zips"
+    else echo "    no stick in $media: the drive is a folder of $work"; drive="$work/zips-drive"; fi
+    job="$romstage/check-zips-$$"
+    rm -rf "$drive"; mkdir -p "$drive" && chmod 0755 "$drive"
+    [ -n "$stick" ] || chmod 0755 "$work"
+    zips_drive "$drive" || { bad "cannot write the zip profile's drive at $drive"; rm -rf "$drive"; return; }
+    sync
+    expect "the zip is a TorrentZip: its end record's comment" "$(tail -c 22 "$drive/Goku.zip" | tr -d '\0')" '^TORRENTZIPPED-[0-9A-F]{8}$'
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
+    echo "$out" | grep -E '^(SCANENTRY|PROBLEM|SCANDONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
+    expect "the scan lists the TorrentZip's gba game" "$out" '^SCANENTRY file group=gba members=1 discs=1 bytes=262144 names=Goku \(TorrentZip\)\.gba$'
+    expect "the scan lists the 7z's nes game" "$out" '^SCANENTRY file group=nes members=1 discs=1 bytes=40976 names=Sonic \(7z\)\.nes$'
+    expect "the scan ends with two files and no problem" "$out" '^SCANDONE files=2 folders=[0-9]+ not_games=0 incomplete=0 problems=0$'
+    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "$job" 2>&1 | tr -d '\r')"
+    echo "$out" | grep -E '^(ENTRY|PROBLEM|DONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
+    expect "the import stages the TorrentZip's game" "$out" '^ENTRY file path=Goku\.zip inner=Goku \(TorrentZip\)\.gba members=1 discs=1 '
+    expect "the import stages the 7z's game" "$out" '^ENTRY file path=Sonic\.7z inner=Sonic \(7z\)\.nes members=1 discs=1 '
+    expect "the import is done with two entries and no problem" "$out" '^DONE walked=[0-9]+ entries=2 problems=0 '
+    out="$(journalctl -u 'ruya-romimport@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
+    expect "the helper's journal has the scan's totals, no problem" "$out" '^ruya-romimport: scanned: 2 files, [0-9]+ folders, 0 not games, 0 incomplete, 0 problems$'
+    expect "and the import's, no problem" "$out" '^ruya-romimport: done: [0-9]+ walked, 2 entries, 0 problems, [0-9]+ bytes staged$'
+    if echo "$out" | grep -q '^ruya-romimport: problem '; then bad "the helper journalled a problem: '$(echo "$out" | grep '^ruya-romimport: problem ' | head -1)'"
+    else pass "the helper journalled no problem"; fi
+    rm -rf "${job:?}" "$drive"; sync
 }
 
 # scan over the bus (RUY-1745, ADR-048 A16): GameData1.Scan of the BLANK stick `import` uses (header, scan).
@@ -1282,8 +1379,8 @@ clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && plante
 seedart) printf '%s' "$seed_art_bytes" | sha1sum | cut -d' ' -f1; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|access|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|access|manage|ident|art|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|access|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|access|manage|ident|art|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -1292,6 +1389,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = xdev ] && check_xdev
 [ "$mode" = check ] || [ "$mode" = import ] && check_import
 [ "$mode" = check ] || [ "$mode" = scan ] && check_scan
+[ "$mode" = check ] || [ "$mode" = zips ] && check_zips
 [ "$mode" = check ] || [ "$mode" = access ] && check_access
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident

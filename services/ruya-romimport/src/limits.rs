@@ -74,3 +74,9 @@ pub const MAX_7Z_HEADER: u64 = 4 << 20;
 pub const SPACE_CHECK_BYTES: u64 = 256 << 20;
 /// Progress is told at most this often.
 pub const PROGRESS_EVERY: Duration = Duration::from_secs(1);
+/// The longest archive comment a ROM zip may have (TorrentZip's is 22 bytes; RUY-1868). A zip
+/// with a longer one, or with anything after it, is refused (`bad-archive`).
+pub const MAX_ZIP_COMMENT: u16 = 1024;
+/// Problems journalled per request, each with the entry it is about (RUY-1868); the rest are
+/// counted in the request's end line only, so a drive of broken names cannot flood the journal.
+pub const MAX_JOURNALLED_PROBLEMS: u32 = 256;

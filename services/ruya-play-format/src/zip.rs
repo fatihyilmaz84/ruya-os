@@ -13,7 +13,8 @@
 //! rule above is a line here and a test in `tests/hostile.rs`. It is the tree's one zip reader:
 //! the ROM import helper (`ruya-romimport`, RUY-1309) opens a player's ROM archives with it under
 //! its own [`ZipRules`] (its entry cap, and the expansion counted on the bytes it writes instead
-//! of on the declared sizes).
+//! of on the declared sizes, and what ROM collections' zip tools write and a package never needs:
+//! an archive comment, CP437 names, deflated folder entries; RUY-1868).
 
 use crate::limits::{expansion_exceeds, MAX_ZIP_ENTRIES};
 use crate::pinned::Pinned;
@@ -164,6 +165,8 @@ fn classify(made_by: u16, external: u32, dir_name: bool) -> Result<EntryKind, ()
 }
 
 /// What a caller of [`ZipSource::with_rules`] sets; every other rule of the reader holds for all.
+/// A `.play.zip` is [`ZipRules::PACKAGE`]; the ROM import helper's rules (`ruya-romimport`
+/// `archive::rom_zip`) accept what the zip tools of ROM collections write (RUY-1868).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ZipRules {
     /// The most entries the end record may declare (`zip.too_many_entries`, before the central
@@ -173,6 +176,25 @@ pub struct ZipRules {
     /// [`crate::limits::expansion_exceeds`]). A caller that counts the bytes it really unpacks
     /// against what it really read sets it off.
     pub declared_ratio: bool,
+    /// The longest archive comment accepted (0: none, `zip.trailing_data`). A comment is accepted
+    /// only where nothing else can be read: its end record is the one record whose comment ends
+    /// exactly at the end of the file, and the comment holds no end record, ZIP64 record or
+    /// locator signature (`zip.malformed`). It is never read.
+    pub comment_max: u16,
+    /// A name without the UTF-8 flag (0x800) that is not valid UTF-8 is CP437 (the zip format's
+    /// own encoding, which MS-DOS and older Windows tools write), each byte one character, the
+    /// control bytes kept as they are so the caller's name rule refuses them. Off: such a name is
+    /// `path.invalid_utf8`. A flagged name is always UTF-8; the Info-ZIP Unicode path field
+    /// (0x7075) is never read; the local header is compared on the raw bytes, duplicates on the
+    /// decoded names.
+    pub legacy_names: bool,
+    /// A folder entry may be stored deflated (Java's and some Windows tools' way): method 8,
+    /// size 0 and at most [`MAX_EMPTY_DEFLATE`] packed bytes, which are tiled like any entry's
+    /// and never read. Off: a folder with packed bytes is `zip.malformed`.
+    pub deflated_dirs: bool,
+    /// A zip whose every entry is in one top folder that holds `play.json` is read without that
+    /// folder (05 §2, a package zipped from its folder).
+    pub unwrap_folder: bool,
 }
 
 impl ZipRules {
@@ -180,7 +202,91 @@ impl ZipRules {
     pub const PACKAGE: ZipRules = ZipRules {
         max_entries: MAX_ZIP_ENTRIES,
         declared_ratio: true,
+        comment_max: 0,
+        legacy_names: false,
+        deflated_dirs: false,
+        unwrap_folder: true,
     };
+}
+
+/// The most packed bytes of an empty deflate stream a folder entry may have
+/// ([`ZipRules::deflated_dirs`]; the shortest is 2).
+pub const MAX_EMPTY_DEFLATE: u64 = 16;
+
+/// Characters 0x80-0xFF of code page 437.
+const CP437_HIGH: [char; 128] = [
+    'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å', //
+    'É', 'æ', 'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', '¢', '£', '¥', '₧', 'ƒ', //
+    'á', 'í', 'ó', 'ú', 'ñ', 'Ñ', 'ª', 'º', '¿', '⌐', '¬', '½', '¼', '¡', '«', '»', //
+    '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕', '╣', '║', '╗', '╝', '╜', '╛', '┐', //
+    '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦', '╠', '═', '╬', '╧', //
+    '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐', '▀', //
+    'α', 'ß', 'Γ', 'π', 'Σ', 'σ', 'µ', 'τ', 'Φ', 'Θ', 'Ω', 'δ', '∞', 'φ', 'ε', '∩', //
+    '≡', '±', '≥', '≤', '⌠', '⌡', '÷', '≈', '°', '∙', '·', '√', 'ⁿ', '²', '■', '\u{a0}',
+];
+
+/// An entry's name: UTF-8, or (with `legacy`, no UTF-8 flag, not valid UTF-8) CP437; `None` when
+/// it is neither.
+fn decode_name(raw: &[u8], flags: u16, legacy: bool) -> Option<String> {
+    match std::str::from_utf8(raw) {
+        Ok(name) => Some(name.to_owned()),
+        Err(_) if legacy && flags & 0x0800 == 0 => Some(
+            raw.iter()
+                .map(|&b| match b {
+                    0..=0x7F => char::from(b),
+                    _ => CP437_HIGH[usize::from(b - 0x80)],
+                })
+                .collect(),
+        ),
+        Err(_) => None,
+    }
+}
+
+/// The end record of a file whose last bytes (`tail`, read already) are not a plain end record,
+/// when [`ZipRules::comment_max`] allows a comment: `Ok(None)` when no record's comment ends at
+/// the end of the file within the cap. The record is found on one read of the file's last
+/// `22 + comment_max` bytes and checked again on the record and comment read once ([`read_once`]).
+fn commented_end<R: Read + Seek>(
+    reader: &mut Pinned<R>,
+    tail: &[u8],
+    comment_max: u16,
+) -> Result<Option<(u64, Vec<u8>)>, Vec<Problem>> {
+    let len = reader.size();
+    let near = len.min(EOCD_LEN + u64::from(comment_max));
+    let start = len - near;
+    // Read through the pins (the tail is one): what is decided here is decided again below.
+    let mut buf = vec![0u8; (near - EOCD_LEN) as usize];
+    reader
+        .seek(SeekFrom::Start(start))
+        .and_then(|_| reader.read_exact(&mut buf))
+        .map_err(|_| malformed("cannot read the end"))?;
+    buf.extend_from_slice(tail);
+    let ends = |b: &[u8], at: usize| {
+        le32(b, at) == EOCD_SIG && at + EOCD_LEN as usize + le16(b, at + 20) as usize == b.len()
+    };
+    let mut found = (0..=buf.len() - EOCD_LEN as usize).filter(|&at| ends(&buf, at));
+    let Some(at) = found.next() else {
+        return Ok(None);
+    };
+    if found.next().is_some() {
+        return Err(malformed("it has two end records"));
+    }
+    let eocd_pos = start + at as u64;
+    let mut record = read_once(reader, eocd_pos, len - EOCD_LEN - eocd_pos)
+        .map_err(|_| malformed("cannot read the end"))?;
+    record.extend_from_slice(tail);
+    if !ends(&record, 0) {
+        return Err(malformed("the end record changed while it was read"));
+    }
+    let records = [EOCD_SIG, EOCD64_SIG, LOCATOR64_SIG].map(u32::to_le_bytes);
+    if record[EOCD_LEN as usize..]
+        .windows(4)
+        .any(|w| records.iter().any(|r| r == w))
+    {
+        return Err(malformed("its comment holds a zip record"));
+    }
+    record.truncate(EOCD_LEN as usize);
+    Ok(Some((eocd_pos, record)))
 }
 
 impl<R: Read + Seek> ZipSource<R> {
@@ -203,7 +309,14 @@ impl<R: Read + Seek> ZipSource<R> {
         }
         let tail = read_once(&mut reader, len - EOCD_LEN, EOCD_LEN)
             .map_err(|_| malformed("cannot read the end"))?;
-        if le32(&tail, 0) != EOCD_SIG {
+        let end = if le32(&tail, 0) == EOCD_SIG && le16(&tail, 20) == 0 {
+            Some((len - EOCD_LEN, tail.clone()))
+        } else if rules.comment_max > 0 {
+            commented_end(&mut reader, &tail, rules.comment_max)?
+        } else {
+            None
+        };
+        let Some((eocd_pos, tail)) = end else {
             // Look for a record further back to tell "a comment or junk after the archive" from "not a zip".
             // The window's last bytes are the tail already read: only the rest is read now.
             let window = len.min(EOCD_LEN + 65_535 + 16);
@@ -220,20 +333,12 @@ impl<R: Read + Seek> ZipSource<R> {
             } else {
                 Problem::new(codes::ZIP_NOT_A_ZIP, "", "This is not a zip file.")
             }]);
-        }
-        let eocd_pos = len - EOCD_LEN;
+        };
         let (disk, cd_disk) = (le16(&tail, 4), le16(&tail, 6));
         let mut count = le16(&tail, 10) as u64;
         let mut cd_size = le32(&tail, 12) as u64;
         let mut cd_off = le32(&tail, 16) as u64;
         let mut cd_end_limit = eocd_pos;
-        if le16(&tail, 20) != 0 {
-            return Err(vec![Problem::new(
-                codes::ZIP_TRAILING_DATA,
-                "",
-                "The zip file has a comment; save it again without one.",
-            )]);
-        }
         let saturated =
             le16(&tail, 10) == 0xFFFF || le32(&tail, 12) == u32::MAX || le32(&tail, 16) == u32::MAX;
         // A plain end record whose directory ends where the record begins has no ZIP64 locator
@@ -351,13 +456,12 @@ impl<R: Read + Seek> ZipSource<R> {
             let extra = &cd[pos + 46 + nlen..pos + 46 + nlen + elen];
             pos = next;
 
-            let lossy = String::from_utf8_lossy(&raw_name).into_owned();
-            let name = match String::from_utf8(raw_name.clone()) {
-                Ok(n) => n,
-                Err(_) => {
+            let name = match decode_name(&raw_name, flags, rules.legacy_names) {
+                Some(n) => n,
+                None => {
                     problems.add(
                         codes::PATH_INVALID_UTF8,
-                        lossy,
+                        String::from_utf8_lossy(&raw_name).into_owned(),
                         "The name is not valid UTF-8; store names as UTF-8.",
                     );
                     continue;
@@ -430,7 +534,9 @@ impl<R: Read + Seek> ZipSource<R> {
                 );
                 continue;
             }
-            if kind == EntryKind::Dir && (size != 0 || compressed != 0) {
+            let empty_deflate =
+                rules.deflated_dirs && method == 8 && size == 0 && compressed <= MAX_EMPTY_DEFLATE;
+            if kind == EntryKind::Dir && (size != 0 || compressed != 0) && !empty_deflate {
                 problems.add(codes::ZIP_MALFORMED, name, "A directory entry has content.");
                 continue;
             }
@@ -650,7 +756,9 @@ impl<R: Read + Seek> ZipSource<R> {
             }
         }
 
-        unwrap_single_folder(&mut entries);
+        if rules.unwrap_folder {
+            unwrap_single_folder(&mut entries);
+        }
         let by_name = entries
             .iter()
             .enumerate()

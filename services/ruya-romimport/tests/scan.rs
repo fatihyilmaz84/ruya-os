@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 use common::*;
 use ruya_fs::walk::{Listing, Meta, ScanSource};
-use ruya_romimport::import::{self, Drive, Ended};
+use ruya_romimport::import::{Drive, Ended};
 use ruya_romimport::limits::Limits;
 use ruya_romimport::problem::Problem;
 use ruya_romimport::stage::MemoryStage;
@@ -76,24 +76,7 @@ impl Drive for Watched {
 }
 
 fn request_on(drive: &Watched, request: &Request, limits: Limits) -> Run {
-    let stage = MemoryStage::new();
-    let mut s = stage.clone();
-    let mut messages = Vec::new();
-    let ended = import::run_with(
-        drive,
-        &systems(),
-        request,
-        &mut s,
-        &mut messages,
-        &|| std::time::Duration::ZERO,
-        limits,
-    )
-    .expect("the sink");
-    Run {
-        messages,
-        ended,
-        stage,
-    }
+    request_with(drive, request, MemoryStage::new(), limits)
 }
 
 /// A player's stick: games of three kinds, sets on the drive and in archives, and what is not a
