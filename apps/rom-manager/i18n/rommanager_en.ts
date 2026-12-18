@@ -772,11 +772,11 @@
     </message>
     <message numerus="yes">
         <location line="+48"/>
-        <source>%1 · %n disc(s)</source>
-        <comment>A game card&apos;s second line: the system, then how many discs the set has</comment>
+        <source>%n disc(s)</source>
+        <comment>A game card&apos;s second line: how many discs the set has</comment>
         <translation>
-            <numerusform>%1 · %n disc</numerusform>
-            <numerusform>%1 · %n discs</numerusform>
+            <numerusform>%n disc</numerusform>
+            <numerusform>%n discs</numerusform>
         </translation>
     </message>
 </context>
