@@ -373,6 +373,34 @@
    "w": 1920,
    "h": 1080,
    "title": "12b Apps: the Filter sheet with one group, short, no Groups hint · 1080p"
+  },
+  "Search-filled.dc.html": {
+   "x": 0,
+   "y": 29200,
+   "w": 1920,
+   "h": 1080,
+   "title": "13a Search field filled (\"mo\") next to a Source chip, field focused · 1080p"
+  },
+  "Search-filled-tr.dc.html": {
+   "x": 2000,
+   "y": 29200,
+   "w": 1920,
+   "h": 1080,
+   "title": "13a Search field filled (\"mo\") next to a Source chip, field focused · Türkçe · 1080p"
+  },
+  "Two-search.dc.html": {
+   "x": 0,
+   "y": 30400,
+   "w": 1920,
+   "h": 1080,
+   "title": "13b Search field filled with the two-button bar · 1080p"
+  },
+  "Search-none.dc.html": {
+   "x": 0,
+   "y": 31600,
+   "w": 1920,
+   "h": 1080,
+   "title": "13c A search with no match: the empty result, Clear filters focused · 1080p"
   }
  },
  "order": [
@@ -427,7 +455,11 @@
   "Two-sort-view-tr.dc.html",
   "Two-sort-sort.dc.html",
   "Two-one-source.dc.html",
-  "Two-apps-filter.dc.html"
+  "Two-apps-filter.dc.html",
+  "Search-filled.dc.html",
+  "Search-filled-tr.dc.html",
+  "Two-search.dc.html",
+  "Search-none.dc.html"
  ],
  "notes": {
   "title": {
@@ -443,7 +475,7 @@
    "w": 1100,
    "fill": "blue",
    "size": 24,
-   "text": "The rules are 02-shell 1.11; every number is 04 section 5.8 (planned). NO new visual language: the same art cards, glass pills, Options-menu family sheet, setting rows and tokens. Page = title, a chip bar (active filters as chips + the Filter & sort button), the art grid. The sheet is a right-docked side sheet (640 u wide, y 170 to 898), opens with A on the button, Back closes it and returns to the button."
+   "text": "The rules are 02-shell 1.11; every number is 04 section 5.8 (planned). NO new visual language: the same art cards, glass pills, Options-menu family sheet, setting rows and tokens. Page = title, a chip bar (the Search field, the active filters as chips, the Filter & sort button), the art grid. The sheet is a right-docked side sheet (640 u wide, y 170 to 898), opens with A on the button, Back closes it and returns to the button."
   },
   "n1": {
    "x": -1100,
@@ -524,6 +556,14 @@
    "fill": "blue",
    "size": 24,
    "text": "12: a library with one source and no System choice hides the Filter button (nothing to filter); Sort & view stays. Apps: the Filter sheet has one group and is short."
+  },
+  "n13": {
+   "x": -1100,
+   "y": 29200,
+   "w": 900,
+   "fill": "blue",
+   "size": 24,
+   "text": "13: the Search field is the bar's first item (a pill, search icon + the words; A opens the existing on-screen keyboard TextEntry, title Search, an empty entry allowed; the grid filters when Done). A typed query shows in the field (filled look). Clear all and Clear filters clear it too."
   },
   "n7": {
    "x": -1100,
