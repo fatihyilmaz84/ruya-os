@@ -53,7 +53,9 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 pub const RECEIVE_RESPONSE_TIMEOUT: Duration = Duration::from_secs(20);
 /// The whole body (a 32 MiB dat at 512 KB/s).
 pub const RECEIVE_BODY_TIMEOUT: Duration = Duration::from_secs(90);
-/// The whole GET, from the first lookup to the last body byte.
+/// The whole request, from the first lookup to the last body byte of its last GET (a thumbnail
+/// that is a symlink takes two GETs, which share this one budget: `ruya-gamedata`'s wait of 150 s
+/// and the unit's `RuntimeMaxSec=3min` are sized on it).
 pub const GLOBAL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The timeouts of one GET (the tests shorten them; production uses [`Timeouts::NAMED`]).
@@ -196,13 +198,18 @@ impl std::error::Error for FetchError {}
 
 /// A GET of a URL with a body cap: what the helper's steps call (a fake in their tests).
 pub trait Fetch {
-    fn get(&self, url: &str, cap: usize) -> Result<Vec<u8>, FetchError>;
+    /// The whole time one request has, all its GETs together ([`Timeouts::global`]).
+    fn budget(&self) -> Duration;
+    /// One GET that ends within `within` (the request's budget less what its earlier GETs
+    /// used): a [`FetchError::Timeout`] when it takes longer.
+    fn get(&self, url: &str, cap: usize, within: Duration) -> Result<Vec<u8>, FetchError>;
 }
 
 /// The HTTPS client of one endpoint.
 pub struct Client {
     agent: Agent,
     endpoint: Endpoint,
+    global: Duration,
 }
 
 impl Client {
@@ -228,11 +235,14 @@ impl Client {
             .timeout_connect(Some(timeouts.connect))
             .timeout_recv_response(Some(timeouts.receive_response))
             .timeout_recv_body(Some(timeouts.receive_body))
-            .timeout_global(Some(timeouts.global))
             .tls_config(tls)
             .build()
             .into();
-        Client { agent, endpoint }
+        Client {
+            agent,
+            endpoint,
+            global: timeouts.global,
+        }
     }
 
     /// The URL's checks before anything is connected: [`SCHEME`], a host of the allow-list, the
@@ -276,11 +286,18 @@ fn in_body(e: ureq::Error) -> FetchError {
 }
 
 impl Fetch for Client {
-    fn get(&self, url: &str, cap: usize) -> Result<Vec<u8>, FetchError> {
+    fn budget(&self) -> Duration {
+        self.global
+    }
+
+    fn get(&self, url: &str, cap: usize, within: Duration) -> Result<Vec<u8>, FetchError> {
         self.check_url(url)?;
         let mut response = self
             .agent
             .get(url)
+            .config()
+            .timeout_global(Some(within))
+            .build()
             .header("Accept-Encoding", "identity")
             .call()
             .map_err(before_body)?;

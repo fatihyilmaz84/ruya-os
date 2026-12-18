@@ -111,7 +111,7 @@ fn get_with(response: Vec<u8>) -> Result<Vec<u8>, FetchError> {
     let (port, _) = serve_once(&pki, move |tls| {
         let _ = tls.write_all(&response);
     });
-    client(&pki, port, QUICK).get(&url(port), CAP)
+    client(&pki, port, QUICK).get(&url(port), CAP, QUICK.global)
 }
 
 fn head(status: &str, headers: &str) -> String {
@@ -125,7 +125,7 @@ fn a_200_with_its_length_is_the_body_and_the_request_asks_for_identity() {
         let _ = tls.write_all(head("200 OK", "Content-Length: 5\r\n").as_bytes());
         let _ = tls.write_all(b"hello");
     });
-    let body = client(&pki, port, QUICK).get(&url(port), CAP);
+    let body = client(&pki, port, QUICK).get(&url(port), CAP, QUICK.global);
     assert_eq!(body, Ok(b"hello".to_vec()));
     let request = heads.recv().unwrap().to_ascii_lowercase();
     assert!(
@@ -162,7 +162,7 @@ fn any_redirect_is_refused_and_never_followed() {
         });
         let code: u16 = status[..3].parse().unwrap();
         assert_eq!(
-            client(&pki, port, QUICK).get(&url(port), CAP),
+            client(&pki, port, QUICK).get(&url(port), CAP, QUICK.global),
             Err(FetchError::Redirect(code)),
             "{status}"
         );
@@ -216,7 +216,7 @@ fn an_off_list_host_or_port_and_http_are_refused_before_any_connection() {
         (format!("ftp://127.0.0.1:{port}/x"), FetchError::NotHttps),
         ("not a url".to_owned(), FetchError::OffList),
     ] {
-        assert_eq!(c.get(&u, CAP), Err(want), "{u}");
+        assert_eq!(c.get(&u, CAP, QUICK.global), Err(want), "{u}");
     }
     assert!(listener.accept().is_err(), "nothing connected");
 }
@@ -279,11 +279,30 @@ fn a_server_that_never_shakes_hands_is_a_connect_timeout() {
     });
     let started = Instant::now();
     assert_eq!(
-        client(&pki, port, QUICK).get(&url(port), CAP),
+        client(&pki, port, QUICK).get(&url(port), CAP, QUICK.global),
         Err(FetchError::Timeout)
     );
     assert!(
         started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// RUY-1854: a GET ends within the time its caller gives it, whatever the named timeouts are (the
+/// second GET of a followed link gets only what the request has left).
+#[test]
+fn a_get_ends_within_the_time_it_is_given() {
+    let pki = pki();
+    let (port, _) = serve_once(&pki, |_| thread::sleep(Duration::from_secs(5)));
+    let started = Instant::now();
+    // QUICK's receive timeout is 700 ms: only the given 150 ms can end this GET sooner.
+    assert_eq!(
+        client(&pki, port, QUICK).get(&url(port), CAP, Duration::from_millis(150)),
+        Err(FetchError::Timeout)
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(600),
         "{:?}",
         started.elapsed()
     );
@@ -296,7 +315,7 @@ fn a_server_that_stalls_is_a_receive_timeout() {
     let (port, _) = serve_once(&pki, |_| thread::sleep(Duration::from_secs(5)));
     let started = Instant::now();
     assert_eq!(
-        client(&pki, port, QUICK).get(&url(port), CAP),
+        client(&pki, port, QUICK).get(&url(port), CAP, QUICK.global),
         Err(FetchError::Timeout)
     );
     assert!(
@@ -313,7 +332,7 @@ fn a_server_that_stalls_is_a_receive_timeout() {
     });
     let started = Instant::now();
     assert_eq!(
-        client(&pki, port, QUICK).get(&url(port), CAP),
+        client(&pki, port, QUICK).get(&url(port), CAP, QUICK.global),
         Err(FetchError::Timeout)
     );
     assert!(
@@ -332,7 +351,7 @@ fn a_certificate_the_roots_do_not_trust_is_unreachable() {
         let _ = tls.write_all(b"ok");
     });
     assert_eq!(
-        client(&other, port, QUICK).get(&url(port), CAP),
+        client(&other, port, QUICK).get(&url(port), CAP, QUICK.global),
         Err(FetchError::Unreachable)
     );
 }

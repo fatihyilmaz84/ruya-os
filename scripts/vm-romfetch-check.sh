@@ -181,7 +181,7 @@ art_files() { ls -A "$art_dir" 2>/dev/null | grep "^$art_id-"; }
 
 # helper_art_lines: the helper's art request lines in the whole journal, newest last (a count taken before and after a
 # step is exact: journalctl --since cuts at whole seconds, and a line of the step before in the same second as the
-# mark is shown again, RUY-1854).
+# mark is shown again, RUY-1854). It assumes the journal is not rotated or vacuumed between the two counts.
 helper_art_lines() { journalctl -u 'ruya-romfetch@*' -o cat --no-pager 2>&1 | tr -d '\r' | grep '^ruya-romfetch: art '; }
 
 # art_unplant: puts back what check_art planted and restarts ruya-gamedata.

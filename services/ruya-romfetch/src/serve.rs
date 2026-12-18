@@ -22,6 +22,7 @@
 //! a title.
 
 use std::io;
+use std::time::{Duration, Instant};
 
 use ruya_romfetch_wire::reply::{chunks, encode_header, Header, Refusal, MAX_WEBP};
 use ruya_romfetch_wire::request::{Request, MAX_REQUEST};
@@ -138,12 +139,13 @@ pub fn serve<C: Connection>(
         Request::Art { .. } => ruya_play_art::THUMBNAIL_MAX_BYTES as usize,
     };
     let url = url_of(&request);
-    let mut body = match fetch.get(&url, cap) {
+    let deadline = Deadline::new(fetch.budget());
+    let mut body = match fetch.get(&url, cap, deadline.left()) {
         Ok(b) => b,
         Err(e) => return refuse(conn, Some(what), refusal_of(&e), Some(e.to_string())),
     };
     if matches!(request, Request::Art { .. }) {
-        body = match follow_symlink(fetch, &url, body, cap) {
+        body = match follow_symlink(fetch, &deadline, &url, body, cap) {
             Ok(b) => b,
             Err(e) => {
                 let detail = format!("the symlink's target: {e}");
@@ -189,16 +191,41 @@ pub fn serve<C: Connection>(
 /// A thumbnail's body that is a git symlink to a file of the same folder (`crate::url::symlink_name`)
 /// is replaced by that file, fetched once with the same cap, the same client (host list, https,
 /// timeouts) and no further hop: a second link is handed on as it is and the vetting refuses it.
-/// Any other body is returned untouched.
+/// The two GETs share the request's one [`Deadline`]: the second gets what is left, and none is
+/// made (a `timeout`) once it is spent. Any other body is returned untouched.
 fn follow_symlink(
     fetch: &impl Fetch,
+    deadline: &Deadline,
     url: &str,
     body: Vec<u8>,
     cap: usize,
 ) -> Result<Vec<u8>, FetchError> {
     match symlink_name(&body) {
-        Some(name) => fetch.get(&sibling_url(url, name), cap),
+        Some(name) => match deadline.left() {
+            left if left.is_zero() => Err(FetchError::Timeout),
+            left => fetch.get(&sibling_url(url, name), cap, left),
+        },
         None => Ok(body),
+    }
+}
+
+/// The one deadline of a request: its GETs share the fetch's budget, each gets what is left.
+struct Deadline {
+    started: Instant,
+    budget: Duration,
+}
+
+impl Deadline {
+    fn new(budget: Duration) -> Deadline {
+        Deadline {
+            started: Instant::now(),
+            budget,
+        }
+    }
+
+    /// The budget less the time since the request began (zero once it is spent).
+    fn left(&self) -> Duration {
+        self.budget.saturating_sub(self.started.elapsed())
     }
 }
 
@@ -350,7 +377,10 @@ libretro = "CHIP-8"
     }
 
     impl Fetch for Canned {
-        fn get(&self, url: &str, cap: usize) -> Result<Vec<u8>, FetchError> {
+        fn budget(&self) -> Duration {
+            Duration::from_secs(120)
+        }
+        fn get(&self, url: &str, cap: usize, _within: Duration) -> Result<Vec<u8>, FetchError> {
             self.asked.borrow_mut().push((url.to_owned(), cap));
             self.answer.clone()
         }
@@ -503,15 +533,24 @@ libretro = "CHIP-8"
         }
     }
 
-    /// A fetch that answers per URL (an unlisted one is 404) and records every URL and cap.
+    /// A fetch that answers per URL (an unlisted one is 404) after `delay` and records every URL,
+    /// cap and the time it was given.
     struct Routes {
         files: Vec<(String, Vec<u8>)>,
         asked: RefCell<Vec<(String, usize)>>,
+        within: RefCell<Vec<Duration>>,
+        budget: Duration,
+        delay: Duration,
     }
 
     impl Fetch for Routes {
-        fn get(&self, url: &str, cap: usize) -> Result<Vec<u8>, FetchError> {
+        fn budget(&self) -> Duration {
+            self.budget
+        }
+        fn get(&self, url: &str, cap: usize, within: Duration) -> Result<Vec<u8>, FetchError> {
             self.asked.borrow_mut().push((url.to_owned(), cap));
+            self.within.borrow_mut().push(within);
+            std::thread::sleep(self.delay);
             self.files
                 .iter()
                 .find(|(u, _)| u == url)
@@ -529,6 +568,9 @@ libretro = "CHIP-8"
                 .map(|(name, body)| (format!("{PSX}{name}"), body.clone()))
                 .collect(),
             asked: RefCell::new(Vec::new()),
+            within: RefCell::new(Vec::new()),
+            budget: Duration::from_secs(120),
+            delay: Duration::ZERO,
         }
     }
 
@@ -572,6 +614,45 @@ libretro = "CHIP-8"
         assert_eq!(
             describe(&served),
             format!("art psx boxart: webp of {} bytes", body.len())
+        );
+    }
+
+    /// RUY-1854, round 2: the two GETs of a followed link share the request's one budget, so the
+    /// helper never outlasts `ruya-gamedata`'s wait and the unit's `RuntimeMaxSec`.
+    #[test]
+    fn the_link_and_its_target_share_one_budget() {
+        let mut fetch = psx_routes(&[
+            (DISC_1, b"Final Fantasy VII (USA).png".to_vec()),
+            (SET, png()),
+        ]);
+        fetch.budget = Duration::from_secs(60);
+        fetch.delay = Duration::from_millis(50);
+        let (c, _) = serve_psx_disc_1(&fetch);
+        assert!(matches!(c.reply().0, Header::Webp(_)));
+        let within = fetch.within.borrow();
+        assert_eq!(within.len(), 2);
+        assert!(within[0] <= Duration::from_secs(60), "{within:?}");
+        // The first GET took the delay: the second has at most the budget less that.
+        assert!(
+            within[1] <= within[0] - fetch.delay && !within[1].is_zero(),
+            "{within:?}"
+        );
+    }
+
+    #[test]
+    fn a_spent_budget_is_a_timeout_without_the_second_get() {
+        let mut fetch = psx_routes(&[
+            (DISC_1, b"Final Fantasy VII (USA).png".to_vec()),
+            (SET, png()),
+        ]);
+        fetch.budget = Duration::from_millis(30);
+        fetch.delay = Duration::from_millis(60);
+        let (c, served) = serve_psx_disc_1(&fetch);
+        assert_eq!(fetch.asked.borrow().len(), 1, "the target is never asked");
+        assert_eq!(c.reply(), (Header::Refused(Refusal::Timeout), None));
+        assert_eq!(
+            describe(&served),
+            "art psx boxart: refused: timeout (the symlink's target: a timeout)"
         );
     }
 
