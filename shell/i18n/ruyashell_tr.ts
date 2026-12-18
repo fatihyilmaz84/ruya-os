@@ -6433,6 +6433,11 @@ Bu geri alınamaz.</translation>
         <translation>Oyunu kapat</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Close app</source>
+        <translation>Uygulamayı kapat</translation>
+    </message>
+    <message>
         <location line="-158"/>
         <source>Volume</source>
         <translation>Ses</translation>

@@ -637,6 +637,36 @@ Item {
             keyClick(Qt.Key_Escape)
         }
 
+        // RUY-1864: the leave pill, its accessible name and the A hint say "Close game" over a game and "Close app"
+        // over an app; the row key stays `closeGame`.
+        function test_the_leave_pill_says_game_over_a_game() {
+            start()
+            playRacer()
+            verify(tc.shell.frontIsGame)
+            openHub()
+            goTo("closeGame")
+            compare(find("quickMenuItem_closeGame").label, "Close game")
+            compare(find("quickMenuItem_closeGame").Accessible.name, "Close game")
+            compare(hintVerbs(), "accept Close game|back Resume")
+            keyClick(Qt.Key_Escape)
+        }
+
+        function test_the_leave_pill_says_app_over_an_app() {
+            start()
+            Session.launch("org.example.Player", "p2")                   // a Library item of kind "app"
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Player"), 2000)
+            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Player" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
+            verify(!tc.shell.frontIsGame)
+            openHub()
+            goTo("closeGame")
+            compare(find("quickMenuItem_closeGame").label, "Close app")
+            compare(find("quickMenuItem_closeGame").Accessible.name, "Close app")
+            compare(hintVerbs(), "accept Close app|back Resume")
+            keyClick(Qt.Key_Escape)
+        }
+
         // ---- Screenshots (dev.ps1 shots) ------------------------------------------------------------------
 
         function test_zz_screenshots_hub_over_the_app() {

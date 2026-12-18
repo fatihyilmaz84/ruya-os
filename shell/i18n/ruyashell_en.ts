@@ -6474,6 +6474,11 @@ This can&apos;t be undone.</translation>
         <translation>Close game</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Close app</source>
+        <translation>Close app</translation>
+    </message>
+    <message>
         <location line="-158"/>
         <source>Volume</source>
         <translation>Volume</translation>
