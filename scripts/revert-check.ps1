@@ -36,8 +36,9 @@
 # -Mode image-data (RUY-1891): a -File under image\ (the data the image ships and a service's tests read, e.g. the systems table
 # image\rootfs\usr\share\ruyaos\systems.toml, an include_str! of a crate's test). Step 2 is the Rust run below, for the crate named
 # with -Crate (mandatory: the file is not under services\<crate>\, so the crate cannot be read from the path), with -Test as name
-# filters; no build of the shell, nothing rebuilt afterwards. A -File under image\ in any other mode is refused (exit 2, "use -Mode
-# image-data"), and a -File outside image\ in this mode too.
+# filters; no build of the shell, nothing rebuilt afterwards. A -File under image\ in the default and kit modes (which build the
+# shell or the kit and never read it) is refused (exit 2, "use -Mode image-data"), as is a -File outside image\ in this mode; -Mode
+# vmchecks, docs and vmlint take image files as before.
 #   .\scripts\revert-check.ps1 -Mode image-data -Crate ruya-systems -File image\rootfs\usr\share\ruyaos\systems.toml -Old '<a row>' -New '<nothing>' -Test the_image_file
 # A -File under services\<crate>\ is Rust: step 2 is `cargo test -p <crate> --all-features -- <-Test name filters>`
 # (every feature, so code behind one, like ruya-platform's dev-mock, is tested too), e.g.
@@ -124,7 +125,9 @@ if ($Mode -eq "vmlint" -and -not $Runner -and $rel -notmatch '^scripts\\(lint-vm
 if ($Mode -eq "image-data") {
     if ($rel -notmatch '^image\\') { Write-Host "-Mode image-data takes a file under image\, not ${rel}"; exit 2 }
     if (-not $Crate) { Write-Host "-Mode image-data needs -Crate <cargo package>: the crate whose tests read ${rel}"; exit 2 }
-} elseif ($rel -match '^image\\') {
+} elseif ($rel -match '^image\\' -and ($Mode -eq "default" -or $Mode -eq "kit")) {
+    # Only the modes that build the shell or the kit: -Mode vmchecks (install-runners.sh, units, tmpfiles) and -Mode docs
+    # (security-baseline.json, system.d/*.conf) do read files under image\, so they take them.
     Write-Host "use -Mode image-data -Crate <cargo package>: ${rel} is image data a crate's tests read, which the $Mode mode does not run"; exit 2
 }
 

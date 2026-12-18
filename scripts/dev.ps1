@@ -883,19 +883,25 @@ function Test-RevertCheckImageDataMode {
     $script = Join-Path $fx "scripts\revert-check.ps1"
     $oldPath = $env:PATH
     $ok = $true
+    $imageRunner = { if ((Get-Content -Raw -LiteralPath $target) -match 'value=bad') { "FAILED: fixture lint" } else { "ALL GREEN" } }.GetNewClosure()
     $cases = @(
         @{ Name = "red test"; Mode = "image-data"; Crate = "ruya-fixture"; File = $target; New = "value=bad"; Test = @("the_table"); Code = 0; Want = @('(?m)^CAUGHT', '(?m)^    the_table_is_good\s*$'); Lack = @('NOT CAUGHT') },
         @{ Name = "green test"; Mode = "image-data"; Crate = "ruya-fixture"; File = $target; New = "value=good"; Test = @("the_table"); Code = 1; Want = @('(?m)^NOT CAUGHT'); Lack = @('(?m)^CAUGHT') },
         @{ Name = "no test matched"; Mode = "image-data"; Crate = "ruya-fixture"; File = $target; New = "value=good"; Test = @("nomatch"); Code = 2; Want = @('no test matched -Test nomatch in ruya-fixture'); Lack = @('(?m)^CAUGHT', '(?m)^NOT CAUGHT') },
         @{ Name = "no -Crate"; Mode = "image-data"; Crate = ""; File = $target; New = "value=bad"; Test = @("the_table"); Code = 2; Want = @('needs -Crate'); Lack = @('(?m)^== mutated') },
         @{ Name = "file outside image"; Mode = "image-data"; Crate = "ruya-fixture"; File = $outside; New = "value=bad"; Test = @("the_table"); Code = 2; Want = @('takes a file under image'); Lack = @('(?m)^== mutated') },
-        @{ Name = "image file, default mode"; Mode = "default"; Crate = ""; File = $target; New = "value=bad"; Test = @("the_table"); Code = 2; Want = @('use -Mode image-data'); Lack = @('(?m)^== mutated') }
+        @{ Name = "image file, default mode"; Mode = "default"; Crate = ""; File = $target; New = "value=bad"; Test = @("the_table"); Code = 2; Want = @('use -Mode image-data'); Lack = @('(?m)^== mutated') },
+        @{ Name = "image file, kit mode"; Mode = "kit"; Crate = ""; File = $target; New = "value=bad"; Test = @("tst_a"); Code = 2; Want = @('use -Mode image-data'); Lack = @('(?m)^== mutated') },
+        # -Mode docs and vmchecks test image files (security-baseline.json, install-runners.sh): taken, judged by the stand-in's "FAILED:" line
+        @{ Name = "image file, docs mode"; Mode = "docs"; Crate = ""; File = $target; New = "value=bad"; Test = @(); Code = 0; Runner = $imageRunner; Want = @('(?m)^CAUGHT', '(?m)^== mutated'); Lack = @('use -Mode image-data') },
+        @{ Name = "image file, vmchecks mode"; Mode = "vmchecks"; Crate = ""; File = $target; New = "value=good"; Test = @(); Code = 1; Runner = $imageRunner; Want = @('(?m)^NOT CAUGHT', '(?m)^== mutated'); Lack = @('use -Mode image-data') }
     )
     foreach ($case in $cases) {
         [IO.File]::WriteAllText($target, "value=good`n")
         [IO.File]::WriteAllText($outside, "value=good`n")
         $splat = @{ File = $case.File; Old = "value=good"; New = $case.New; Mode = $case.Mode; Test = $case.Test }
         if ($case.Crate) { $splat.Crate = $case.Crate }
+        if ($case.Runner) { $splat.Runner = $case.Runner }
         $env:PATH = "$shim;$oldPath"
         try { $text = (& $script @splat *>&1 | Out-String -Width 4096) }
         finally { $env:PATH = $oldPath }
@@ -908,7 +914,7 @@ function Test-RevertCheckImageDataMode {
         if ($problems) { $ok = $false; Write-Host "    image-data mode ($($case.Name)): $($problems -join '; '), output:`n$text" -ForegroundColor Yellow }
     }
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
-    Record "revert-check image-data mode self-check (cargo test -p <-Crate> with the -Test filters; a red test is CAUGHT, a green one NOT CAUGHT, no test matched is exit 2; no -Crate, a file outside image\, an image file in the default mode are refused, RUY-1891)" $ok
+    Record "revert-check image-data mode self-check (cargo test -p <-Crate> with the -Test filters; a red test is CAUGHT, a green one NOT CAUGHT, no test matched is exit 2; no -Crate, a file outside image\, an image file in the default or kit mode are refused; docs and vmchecks take one, RUY-1891)" $ok
 }
 
 # RUY-1891: scripts\refresh-libretro-catalogue.ps1 against a fake `gh` first on PATH (no network): it logs the calls it gets
