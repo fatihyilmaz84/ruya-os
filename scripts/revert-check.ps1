@@ -33,6 +33,13 @@
 # tst_ruyaapphost: dev.ps1's $KitRunners; none named: all). Not every runner prints a Totals line: their exit code is the verdict (nonzero = CAUGHT). A build
 # break is not a catch; an unknown -Test name is exit 2. Nothing is rebuilt afterwards (the next kit build takes the restored file).
 #   .\scripts\revert-check.ps1 -Mode kit -File shell\kit\platform\qml\Foo.qml -Old '<a rule>' -New '<nothing>' -Test tst_ruyaplatform
+# -Mode image-data (RUY-1891): a -File under image\ (the data the image ships and a service's tests read, e.g. the systems table
+# image\rootfs\usr\share\ruyaos\systems.toml, an include_str! of a crate's test). Step 2 is the Rust run below, for the crate named
+# with -Crate (mandatory: the file is not under services\<crate>\, so the crate cannot be read from the path), with -Test as name
+# filters; no build of the shell, nothing rebuilt afterwards. A -File under image\ in the default and kit modes (which build the
+# shell or the kit and never read it) is refused (exit 2, "use -Mode image-data"), as is a -File outside image\ in this mode; -Mode
+# vmchecks, docs and vmlint take image files as before.
+#   .\scripts\revert-check.ps1 -Mode image-data -Crate ruya-systems -File image\rootfs\usr\share\ruyaos\systems.toml -Old '<a row>' -New '<nothing>' -Test the_image_file
 # A -File under services\<crate>\ is Rust: step 2 is `cargo test -p <crate> --all-features -- <-Test name filters>`
 # (every feature, so code behind one, like ruya-platform's dev-mock, is tested too), e.g.
 #   .\scripts\revert-check.ps1 -File services\ruya-session\src\spawner.rs -Old '...' -New '...' -Test scope_names
@@ -41,7 +48,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Old,
     [Parameter(Mandatory = $true)][string]$New,
     [string[]]$Test = @(),
-    [ValidateSet("default", "docs", "vmchecks", "vmlint", "kit")][string]$Mode = "default",
+    [ValidateSet("default", "docs", "vmchecks", "vmlint", "kit", "image-data")][string]$Mode = "default",
+    [string]$Crate = "",   # -Mode image-data only: the cargo package whose tests read the image file
     # Self-check only (dev.ps1): a script block that stands in for the build and test run and returns its
     # console text, with "FAIL!  : name" lines for failed tests. Nothing is rebuilt afterwards.
     [scriptblock]$Runner,
@@ -112,6 +120,17 @@ if ($Mode -eq "vmlint" -and -not $Runner -and $rel -notmatch '^scripts\\(lint-vm
     exit 2
 }
 
+# RUY-1891: a file of the image's data is tested by a crate's cargo tests, not by the shell build the default mode would run
+# (which never reads it, so every mutation was NOT CAUGHT); the mode takes only such a file and says which crate runs.
+if ($Mode -eq "image-data") {
+    if ($rel -notmatch '^image\\') { Write-Host "-Mode image-data takes a file under image\, not ${rel}"; exit 2 }
+    if (-not $Crate) { Write-Host "-Mode image-data needs -Crate <cargo package>: the crate whose tests read ${rel}"; exit 2 }
+} elseif ($rel -match '^image\\' -and ($Mode -eq "default" -or $Mode -eq "kit")) {
+    # Only the modes that build the shell or the kit: -Mode vmchecks (install-runners.sh, units, tmpfiles) and -Mode docs
+    # (security-baseline.json, system.d/*.conf) do read files under image\, so they take them.
+    Write-Host "use -Mode image-data -Crate <cargo package>: ${rel} is image data a crate's tests read, which the $Mode mode does not run"; exit 2
+}
+
 $bytes = [IO.File]::ReadAllBytes($Path)
 $text = [Text.Encoding]::UTF8.GetString($bytes)
 $at = $text.IndexOf($Old, [StringComparison]::Ordinal)
@@ -123,9 +142,9 @@ $badName = $false
 # A file under services\<crate>\ is Rust (lead-18: three builders reported NOT CAUGHT for a Rust test that
 # does fail, RUY-540, RUY-546, RUY-573): step 2 then runs `cargo test -p <crate>` (with -Test as name filters)
 # and reads cargo's "test <name> ... FAILED" lines; nothing needs rebuilding afterwards.
-$crate = if ($rel -match '^services\\([^\\]+)\\') { $Matches[1] } else { $null }
+$crate = if ($Mode -eq "image-data") { $Crate } elseif ($rel -match '^services\\([^\\]+)\\') { $Matches[1] } else { $null }
 # kit is not one of them: like the default mode it builds, so a build break is told from a failed test (RUY-1849).
-$cmdMode = $Mode -ne "default" -and $Mode -ne "kit"
+$cmdMode = $Mode -ne "default" -and $Mode -ne "kit" -and $Mode -ne "image-data"
 # The modes whose step 2 is one command run from the checkout root (RUY-1216: vmlint joins vmchecks here, so a
 # mode is one table row and not a second copy of the exit-code plumbing).
 # RUY-1231: a row that runs bash names it (Exe) from the one Find-Bash (lib-bash.ps1), never `bash` from PATH, which
