@@ -827,7 +827,7 @@ fn a_renamed_file_lands_in_the_system_its_extension_names_group_by_group() {
     for (group, files) in groups {
         let mut d = FakeDrive::new();
         for (name, _) in files {
-            d.file(*name, bytes(name, 64));
+            d.file(name, bytes(name, 64));
         }
         let run = scan(&d);
         let mut got: Vec<(String, String)> = run
