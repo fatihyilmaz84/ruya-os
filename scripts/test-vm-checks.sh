@@ -8651,9 +8651,13 @@ elif method == "DeleteProfile":
     st["std"] = False
     save()
     print('suu "ok" 0 0')
+elif method == "ListRunning":
+    # the standard profile's launched manager (Session1 lists every profile's apps)
+    items = ['"instance" s "ruya-app-ruya-%s-%s.service"' % (i["profile"], i["app"]) for i in st["inst"].values() if i.get("unit") and i["profile"] != "p1"]
+    print("aa{sv} %d %s" % (len(items), " ".join("1 " + x for x in items)) if items else "aa{sv} 0")
 elif method == "Stop":
     for i in list(st["inst"].values()):
-        if i.get("unit") and i["profile"] != "p1":
+        if i.get("unit") and i["profile"] != "p1" and "std_stays" not in bugs:   # std_stays: the instance stays "stopping" in ListRunning
             drop(i)
     save()
     print('s "ok"')
@@ -8705,7 +8709,7 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only play_unanswered,seed_failed hub_left art_rdwr,art_unannounced art_refused art_role_ignored"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only play_unanswered,seed_failed hub_left art_rdwr,art_unannounced art_refused art_role_ignored std_stays"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -8765,6 +8769,7 @@ for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impe
     "art_rdwr:FAIL: the manager's OpenArt of $mb_one: 'art $mb_one ok 1 O_RDWR" "art_refused:FAIL: the manager's OpenArt of $mb_one: 'art $mb_one not-allowed 0'" \
     "art_unannounced:FAIL: the manager's EntriesChanged after DeleteArtwork: 'entries none'" "art_kept:FAIL: DeleteArtwork left in $mb/bug-" \
     "art_role_ignored:FAIL: the standard profile's manager: '" "seed_failed:FAIL: the seed failed" \
+    "std_stays:FAIL: org.ruyaos.RomManager (ruya-app-ruya-p2-org.ruyaos.RomManager.service) is still in ListRunning 15 s after Stop" \
     "hub_left:FAIL: a Hub is open over Home: an earlier check left it (the shell logged 'ruya-shell: player 1's controller is gone: the Hub opens over the game')"; do
     g="$(for g in $mb_groups; do case ",$g," in *",${case%%:*},"*) echo "$g" ;; esac; done)"
     out="$(cat "$mb/bug-$g.out" 2>&1)"
@@ -9263,8 +9268,12 @@ if method == "Launch":
     print('ss "ok" "%s"' % i["unit"])
 elif method == "ListRunning":
     items = ['"instance" s "%s" "app_id" s "%s" "item" s "flatpak:%s"' % (i["unit"], i["app"], i["app"]) for i in st["inst"].values()]
-    if "app_left" in bugs:
-        items.append('"instance" s "ruya-app-ruya-p1-x.service" "app_id" s "x" "item" s "flatpak:x"')
+    # app_left: an app that never goes; app_stopping: another profile's app a few reads from its end (vm-platform-check.sh manage
+    # stops its app and deletes the profile: the entry may stay a moment, RUY-1853)
+    st["lr"] = st.get("lr", 0) + 1
+    if "app_left" in bugs or ("app_stopping" in bugs and st["lr"] <= 3):
+        items.append('"instance" s "ruya-app-ruya-p3-x.service" "app_id" s "x" "item" s "flatpak:x"')
+    save()
     print("aa{sv} %d %s" % (len(items), " ".join("3 " + x for x in items)) if items else "aa{sv} 0")
 elif method == "Stop":
     for i in list(st["inst"].values()):
@@ -9360,10 +9369,15 @@ pad)
     done ;;
 mkdev)
     if bug standin_refused; then echo "refused EACCES"; exit 0; fi
+    # Like cmd_mkdev: the device is held until stdin closes (end of file) or the time runs out; a job started with stdin /dev/null
+    # has none (0.0.123), so the check must hand it a stdin it holds open.
     trap 'rm -rf "$FAKE_SYS/input51"; exit 0' TERM
     node input51 event51
     echo "made input51 /dev/input/event51"
-    while :; do "$rs" 0.1; done ;;
+    while :; do
+        read -r -t 0.1 -n 1 _ && continue
+        [ "$?" -gt 128 ] || { rm -rf "$FAKE_SYS/input51"; exit 0; }
+    done ;;
 esac
 SHIMEOF
 chmod +x "$kx/bin/"* "$kx/probe.sh"
@@ -9384,9 +9398,10 @@ kit_bugs="app_left no_folder mode no_acl no_default_acl socket no_read_log no_th
 kitrun "$kx/good" &
 for m in ui pad sound; do kitrun "$kx/mode-$m" "$m" & done
 for b in $kit_bugs quit_ignored; do FAKE_BUG="$b" kitrun "$kx/bug-$b" & done
+FAKE_BUG=app_stopping kitrun "$kx/stopping" &
 wait
 out="$(cat "$kx/good.out")"
-for want in "PASS: profile p1 is signed in" "PASS: no app of p1 runs (ListRunning is empty)" "PASS: $kx/good/ui/ruya-p1 is ruya-shell's, 0750" \
+for want in "PASS: profile p1 is signed in" "PASS: no app runs (ListRunning is empty)" "PASS: $kx/good/ui/ruya-p1 is ruya-shell's, 0750" \
     "PASS: its access ACL lets ruya-p1 in (user:ruya-p1:r-x)" "PASS: its default ACL hands ruya-p1 the files" "PASS: ruya-p1 reads $kx/good/ui/ruya-p1/ui.json, version 1" \
     "PASS: $kx/good/ui holds no socket" "PASS: a uinput pad is seated as p1's player 1" "PASS: Launch org.ruyaos.RomManager through Session1: ruya-app-ruya-p1-org.ruyaos.RomManager.service" \
     "PASS: the app read $kx/good/ui/ruya-p1/ui.json (its log)" "PASS: $kx/good/ui holds no socket with the app running" \
@@ -9424,7 +9439,12 @@ expect_lacks "kit: pad mode makes no profile B" "$out" "CreateProfile"
 out="$(cat "$kx/mode-sound.out")"
 expect_contains "kit: sound mode passes" "$out" "ALL CHECKS PASSED"
 expect_contains "kit: sound mode taps ui.json's pad1Confirm" "$out" "PASS: Accept (east, ui.json's pad1Confirm) tapped on the pad"
-for case in "app_left:FAIL: an app of p1 still runs, so this is not before its first app" \
+# Another profile's app still "stopping" when the check starts (the queue's earlier manage check) is waited for, not failed.
+out="$(cat "$kx/stopping.out")"
+expect_contains "kit: an app that leaves ListRunning within a few reads is waited for" "$out" "PASS: no app runs (ListRunning is empty)"
+expect_contains "kit: ... and the run passes" "$out" "ALL CHECKS PASSED"
+expect_lacks "kit: ... without a FAIL" "$out" "FAIL"
+for case in "app_left:FAIL: an app still runs (of any profile, the list says which), so this is not before p1's first app: aa{sv} 1 3 \"instance\" s \"ruya-app-ruya-p3-x.service\"" \
     "no_folder:FAIL: no $kx/bug-no_folder/ui/ruya-p1 before p1's first app" \
     "mode:FAIL: $kx/bug-mode/ui/ruya-p1 is 'ruya-shell 755', want 'ruya-shell 750'" \
     "no_acl:FAIL: no access ACL entry user:ruya-p1:r-x" "no_default_acl:FAIL: no default ACL entry user:ruya-p1:r-x" \

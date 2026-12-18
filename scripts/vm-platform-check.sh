@@ -2172,7 +2172,9 @@ check_manage_standard() {
     else
         bad "no instance of $image_app for $mg_std"
     fi
-    as_shell busctl --system call "$ssvc" "$spath" "$ssvc" Stop s "$inst" >/dev/null 2>&1
+    # The app is gone from ListRunning before its profile is deleted: a deleted profile's app left "stopping" there fails the
+    # next check of the queue (vm-kit-check.sh, "before its first app", RUY-1853).
+    stop_app "$inst" || bad "$image_app ($inst) is still in ListRunning 15 s after Stop"
     mg_std_drop
 }
 # Signs the admin in again and deletes the standard profile (also from the trap).
