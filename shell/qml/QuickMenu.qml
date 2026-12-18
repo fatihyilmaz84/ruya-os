@@ -581,7 +581,7 @@ Item {
         switch (key) {
         case "resume": return qsTr("Resume")
         case "home": return qsTr("Home")
-        case "closeGame": return qsTr("Close game")
+        case "closeGame": return appIsGame ? qsTr("Close game") : qsTr("Close app")   // the row key stays; the word follows the front window (RUY-1864)
         case "switch": return qsTr("Switch profile")
         case "suspend": return qsTr("Suspend")
         case "restart": return qsTr("Restart")
