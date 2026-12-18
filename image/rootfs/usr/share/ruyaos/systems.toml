@@ -30,7 +30,7 @@
 # no app plays yet is still a block (its files are sorted and counted; Play says "no app yet").
 
 disc_images = ["bin", "iso", "img", "chd"]
-shared_extensions = ["pbp", "st", "rvz", "d64", "prg", "tap", "dsk", "cas"]
+shared_extensions = ["pbp", "st", "rvz", "d64", "prg", "tap", "dsk", "cas", "d88"]
 
 [[system]]
 id = "nes"
@@ -193,7 +193,7 @@ id = "virtualboy"
 name = "Virtual Boy"
 libretro = "Nintendo - Virtual Boy"
 dat = "no-intro"
-extensions = ["vb", "vboy"]
+extensions = ["vboy"]
 
 [[system]]
 id = "pokemini"
@@ -226,7 +226,7 @@ id = "wii"
 name = "Nintendo Wii"
 libretro = "Nintendo - Wii"
 dat = "redump"
-extensions = ["wbfs", "wad", "rvz"]
+extensions = ["wbfs", "rvz"]
 
 [[system]]
 id = "wiiu"
@@ -239,7 +239,7 @@ id = "n3ds"
 name = "Nintendo 3DS"
 libretro = "Nintendo - Nintendo 3DS"
 dat = "no-intro"
-extensions = ["3ds", "cci", "cia", "cxi", "3dsx"]
+extensions = ["cci", "cia", "cxi", "3dsx"]
 
 [[system]]
 id = "switch"
@@ -311,7 +311,6 @@ id = "psvita"
 name = "PlayStation Vita"
 libretro = "Sony - PlayStation Vita"
 dat = "no-intro"
-extensions = ["vpk"]
 
 [[system]]
 id = "xbox"
@@ -352,7 +351,7 @@ id = "pc98"
 name = "NEC PC-98"
 libretro = "NEC - PC-98"
 dat = "redump"
-extensions = ["hdi", "fdi", "nhd", "hdm", "nfd", "fdd"]
+extensions = ["d88", "hdi", "fdi", "nhd", "hdm", "nfd", "fdd"]
 
 [[system]]
 id = "neogeo"
@@ -477,7 +476,7 @@ id = "c64"
 name = "Commodore 64"
 libretro = "Commodore - 64"
 dat = "no-intro"
-extensions = ["d64", "prg", "tap", "t64", "d71", "d81", "g64", "x64", "crt"]
+extensions = ["d64", "prg", "tap", "t64", "d71", "d81", "g64", "x64"]
 
 [[system]]
 id = "vic20"
@@ -503,7 +502,7 @@ extensions = ["d64", "prg", "tap"]
 id = "cpc"
 name = "Amstrad CPC"
 libretro = "Amstrad - CPC"
-extensions = ["dsk", "cdt", "cpr"]
+extensions = ["dsk", "cdt"]
 
 [[system]]
 id = "zxspectrum"
@@ -542,13 +541,13 @@ id = "x1"
 name = "Sharp X1"
 libretro = "Sharp - X1"
 dat = "no-intro"
-extensions = ["dx1", "2d"]
+extensions = ["d88", "dx1", "2d"]
 
 [[system]]
 id = "apple2"
 name = "Apple II"
 libretro = "Apple - II"
-extensions = ["dsk", "woz", "nib", "2mg", "po"]
+extensions = ["dsk", "woz", "nib", "2mg"]
 
 [[system]]
 id = "dragon"
@@ -560,7 +559,7 @@ extensions = ["vdk", "dgn"]
 id = "coco"
 name = "Tandy Color Computer"
 libretro = "Tandy - Color Computer"
-extensions = ["ccc", "pak"]
+extensions = ["ccc"]
 
 [[system]]
 id = "fmtowns"
@@ -577,6 +576,30 @@ libretro = "Enterprise - 128"
 id = "tvcomputer"
 name = "Videoton TV-Computer"
 libretro = "Videoton - TV-Computer"
+
+[[system]]
+id = "gx4000"
+name = "Amstrad GX4000"
+libretro = "Amstrad - GX4000"
+extensions = ["cpr"]
+
+[[system]]
+id = "pc88"
+name = "NEC PC-88"
+libretro = "NEC - PC-88"
+extensions = ["d88"]
+
+[[system]]
+id = "svi"
+name = "Spectravideo SVI-318 / SVI-328"
+libretro = "Spectravideo - SVI-318 - SVI-328"
+extensions = ["cas", "dsk"]
+
+[[system]]
+id = "thomson"
+name = "Thomson MO5 / TO7 (MOTO)"
+libretro = "Thomson - MOTO"
+extensions = ["k7", "sap", "m5", "m7"]
 
 # Other consoles, handhelds and discs (RUY-1876)
 
@@ -766,14 +789,13 @@ id = "j2me"
 name = "Java ME phones"
 libretro = "Mobile - J2ME"
 dat = "no-intro"
-extensions = ["jar", "jad"]
+extensions = ["jad"]
 
 [[system]]
 id = "palmos"
 name = "Palm OS"
 libretro = "Mobile - Palm OS"
 dat = "no-intro"
-extensions = ["prc"]
 
 [[system]]
 id = "symbian"

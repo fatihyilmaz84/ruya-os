@@ -693,6 +693,12 @@ extensions = {ext}
                 );
             }
         }
+        // RUY-1876 round 2: extensions real non-game files carry stay out until RUY-1886's signature check
+        // (docs/specs/03 "Extensions dropped"): Doom WADs, Valve packages, 3D Studio models, VB.NET source,
+        // Java programs, certificates, Quake data, gettext, e-books.
+        for ext in ["wad", "vpk", "3ds", "vb", "jar", "crt", "pak", "po", "prc"] {
+            assert!(s.for_extension(ext).is_empty(), "{ext} names a system");
+        }
         // Every extension a system lists is a lowercase file extension of its group.
         for ext in ["bin", "iso", "img", "chd"] {
             assert!(s.disc_images().iter().any(|d| d == ext), "{ext}");

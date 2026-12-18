@@ -760,9 +760,9 @@ fn a_renamed_file_lands_in_the_system_its_extension_names_group_by_group() {
                 ("Game.fds", "fds"),
                 ("Game.bs", "satellaview"),
                 ("Game.ndd", "n64dd"),
-                ("Game.vb", "virtualboy"),
+                ("Game.vboy", "virtualboy"),
                 ("Game.min", "pokemini"),
-                ("Game.3ds", "n3ds"),
+                ("Game.cci", "n3ds"),
                 ("Game.wbfs", "wii"),
                 ("Game.gcm", "gamecube"),
                 ("Game.nsp", "switch"),
@@ -770,10 +770,7 @@ fn a_renamed_file_lands_in_the_system_its_extension_names_group_by_group() {
             ],
         ),
         ("Sega", &[("Sonic.32x", "sega32x"), ("Game.sg", "sg1000")]),
-        (
-            "Sony and Microsoft",
-            &[("Game.vpk", "psvita"), ("Game.xiso", "xbox")],
-        ),
+        ("Sony and Microsoft", &[("Game.xiso", "xbox")]),
         (
             "NEC and SNK",
             &[
@@ -820,7 +817,9 @@ fn a_renamed_file_lands_in_the_system_its_extension_names_group_by_group() {
                 ("Game.chf", "channelf"),
                 ("Game.sv", "supervision"),
                 ("Game.mgw", "handheld"),
-                ("Game.prc", "palmos"),
+                ("Game.k7", "thomson"),
+                ("Game.cpr", "gx4000"),
+                ("Game.d88", ""),
             ],
         ),
     ];
@@ -855,10 +854,21 @@ fn a_renamed_file_lands_in_the_system_its_extension_names_group_by_group() {
         "cover.png",
         "Game.sav",
         "NoExtension",
+        // RUY-1876 round 2: extensions real files carry (Doom WADs, Valve packages, 3D Studio models, VB.NET
+        // source, Java programs, certificates, Quake data, gettext, e-books) are no system's until RUY-1886.
+        "Game.wad",
+        "Game.vpk",
+        "Game.3ds",
+        "Game.vb",
+        "Game.jar",
+        "Game.crt",
+        "Game.pak",
+        "Game.po",
+        "Game.prc",
     ] {
         d.file(name, "just text");
     }
     let run = scan(&d);
     assert!(run.scan_shapes().is_empty(), "{:?}", run.scan_shapes());
-    assert_eq!(run.scan_done().not_games, 8);
+    assert_eq!(run.scan_done().not_games, 17);
 }
