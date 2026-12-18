@@ -179,6 +179,11 @@ PY
 # art_files: the planted entry's art files, one name a line.
 art_files() { ls -A "$art_dir" 2>/dev/null | grep "^$art_id-"; }
 
+# helper_art_lines: the helper's art request lines in the whole journal, newest last (a count taken before and after a
+# step is exact: journalctl --since cuts at whole seconds, and a line of the step before in the same second as the
+# mark is shown again, RUY-1854).
+helper_art_lines() { journalctl -u 'ruya-romfetch@*' -o cat --no-pager 2>&1 | tr -d '\r' | grep '^ruya-romfetch: art '; }
+
 # art_unplant: puts back what check_art planted and restarts ruya-gamedata.
 art_unplant() {
     local f
@@ -241,12 +246,11 @@ check_art() {
     # Artwork off: the art goes (DeleteArtwork), and a restart asks the helper for nothing.
     expect "SetSetting turns artwork off" "$(gd_call SetSetting sv artwork b false)" '^s "ok"$'
     expect "DeleteArtwork answers ok" "$(gd_call DeleteArtwork)" '^s "ok"$'
-    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    asked="$(helper_art_lines | wc -l)"
     gd_restart || { bad "$gd_unit did not answer after the restart"; return; }
     sleep "$art_pause"
     if [ -z "$(art_files)" ]; then pass "artwork off: no cover is fetched again"; else bad "artwork off: a cover arrived: $(art_files | tr '\n' ' ')"; fi
-    out="$(journalctl -u 'ruya-romfetch@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
-    if echo "$out" | grep -q "^ruya-romfetch: art "; then bad "artwork off: the helper was asked: '$(echo "$out" | grep "^ruya-romfetch: art " | head -1)'"
+    if [ "$(helper_art_lines | wc -l)" -gt "$asked" ]; then bad "artwork off: the helper was asked: '$(helper_art_lines | tail -1)'"
     else pass "artwork off: the helper is asked for no art"; fi
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romfetch "art psx boxart $disc_title" 2>&1 | tr -d '\r')"
     expect "a multi-disc set's first disc title names a thumbnail ($disc_title)" "$out" '^HEADER ok webp [1-9][0-9]*$'

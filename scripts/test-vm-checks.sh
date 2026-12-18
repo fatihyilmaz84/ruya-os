@@ -5995,7 +5995,7 @@ bugs = set(os.environ.get("FAKE_BUG", "").split(","))
 who = os.environ.get("FAKE_AS", "root")
 # art (RUY-1797): ruya-gamedata as files. Its artwork setting is a file in its state folder; a restart does what the
 # service's start does (the nes table fetched for an unknown entry, the cover of the entry of the table's row stored)
-# and writes both journals anew (what --since would show).
+# and writes the journals (the helper's grows, ruya-gamedata's is what --since would show).
 import json, struct
 gd, art = os.environ.get("ROMFETCH_GD_STATE", ""), os.environ.get("ROMFETCH_ART", "")
 SMB = "ea343f4e445a9050d4b4fbac2c77d0693b1d0922"
@@ -6028,8 +6028,10 @@ def restart():
         glines.append("ruya-gamedata: art: %s: stored, %d bytes" % (e["id"], len(body)))
         if "gd_title" in bugs:
             glines.append("ruya-gamedata: art: Super Mario Bros. (World)")
-    for name, lines in (("fake-journal-romfetch", rlines), ("fake-journal-gamedata", glines)):
-        open(os.path.join(gd, name), "w").write("".join(l + "\n" for l in lines))
+    # The helper's journal only grows (the check counts its art lines before and after a restart); ruya-gamedata's is
+    # what --since would show.
+    for name, lines, mode in (("fake-journal-romfetch", rlines, "a"), ("fake-journal-gamedata", glines, "w")):
+        open(os.path.join(gd, name), mode).write("".join(l + "\n" for l in lines))
 if tool == "busctl":
     member = args[5]
     if member == "ListSystems":

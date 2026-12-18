@@ -7,7 +7,9 @@
 //! 2. One request message, at most `MAX_REQUEST` bytes and no descriptor, of the request grammar
 //!    (`ruya_romfetch_wire::request`); otherwise its refusal word.
 //! 3. One GET of the request's URL ([`crate::url::url_of`]) with its kind's cap: [`MAX_DAT_BYTES`]
-//!    for a dat, `ruya_play_art::THUMBNAIL_MAX_BYTES` for an image.
+//!    for a dat, `ruya_play_art::THUMBNAIL_MAX_BYTES` for an image. An image's body that is a git
+//!    symlink (libretro-thumbnails links a "(Disc 1)" title to the set's file, and GitHub serves
+//!    the link's text) is followed once, in the same folder ([`follow_symlink`], RUY-1854).
 //! 4. A dat is parsed into the bounded table ([`crate::dat::parse`]) and its encoding is the
 //!    body; an image is vetted in-process (`ruya_play_art::vet_thumbnail`) and its canonical WebP
 //!    is the body. The reply is the header and the body in chunks (`ruya_romfetch_wire::reply`).
@@ -28,7 +30,7 @@ use ruya_systems::Systems;
 
 use crate::dat::{self, MAX_DAT_BYTES};
 use crate::fetch::{Fetch, FetchError};
-use crate::url::url_of;
+use crate::url::{sibling_url, symlink_name, url_of};
 
 /// One request as the socket gave it.
 #[derive(Debug, Default)]
@@ -135,10 +137,20 @@ pub fn serve<C: Connection>(
         Request::Dat { .. } => MAX_DAT_BYTES,
         Request::Art { .. } => ruya_play_art::THUMBNAIL_MAX_BYTES as usize,
     };
-    let body = match fetch.get(&url_of(&request), cap) {
+    let url = url_of(&request);
+    let mut body = match fetch.get(&url, cap) {
         Ok(b) => b,
         Err(e) => return refuse(conn, Some(what), refusal_of(&e), Some(e.to_string())),
     };
+    if matches!(request, Request::Art { .. }) {
+        body = match follow_symlink(fetch, &url, body, cap) {
+            Ok(b) => b,
+            Err(e) => {
+                let detail = format!("the symlink's target: {e}");
+                return refuse(conn, Some(what), refusal_of(&e), Some(detail));
+            }
+        };
+    }
     match request {
         Request::Dat { .. } => match dat::parse(&body) {
             Ok(parsed) => {
@@ -171,6 +183,22 @@ pub fn serve<C: Connection>(
             ),
             Err(r) => refuse(conn, Some(what), Refusal::BadImage, Some(r.code.into())),
         },
+    }
+}
+
+/// A thumbnail's body that is a git symlink to a file of the same folder (`crate::url::symlink_name`)
+/// is replaced by that file, fetched once with the same cap, the same client (host list, https,
+/// timeouts) and no further hop: a second link is handed on as it is and the vetting refuses it.
+/// Any other body is returned untouched.
+fn follow_symlink(
+    fetch: &impl Fetch,
+    url: &str,
+    body: Vec<u8>,
+    cap: usize,
+) -> Result<Vec<u8>, FetchError> {
+    match symlink_name(&body) {
+        Some(name) => fetch.get(&sibling_url(url, name), cap),
+        None => Ok(body),
     }
 }
 
@@ -473,6 +501,136 @@ libretro = "CHIP-8"
             assert_eq!(c.reply(), (Header::Refused(Refusal::BadImage), None));
             assert!(describe(&served).starts_with("art nes snap: refused: bad-image (art."));
         }
+    }
+
+    /// A fetch that answers per URL (an unlisted one is 404) and records every URL and cap.
+    struct Routes {
+        files: Vec<(String, Vec<u8>)>,
+        asked: RefCell<Vec<(String, usize)>>,
+    }
+
+    impl Fetch for Routes {
+        fn get(&self, url: &str, cap: usize) -> Result<Vec<u8>, FetchError> {
+            self.asked.borrow_mut().push((url.to_owned(), cap));
+            self.files
+                .iter()
+                .find(|(u, _)| u == url)
+                .map(|(_, b)| b.clone())
+                .ok_or(FetchError::NotFound)
+        }
+    }
+
+    const PSX: &str = "https://raw.githubusercontent.com/libretro-thumbnails/Sony_-_PlayStation/master/Named_Boxarts/";
+
+    fn psx_routes(files: &[(&str, Vec<u8>)]) -> Routes {
+        Routes {
+            files: files
+                .iter()
+                .map(|(name, body)| (format!("{PSX}{name}"), body.clone()))
+                .collect(),
+            asked: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn serve_psx_disc_1(fetch: &Routes) -> (Fake, Served) {
+        let systems = Systems::parse(
+            "[[system]]\nid = \"psx\"\nname = \"PlayStation\"\nlibretro = \"Sony - PlayStation\"\ndat = \"redump\"\n",
+        )
+        .unwrap();
+        let mut c = Fake::new(
+            Some(PEER),
+            b"art psx boxart Final Fantasy VII (USA) (Disc 1)\n",
+        );
+        let served = serve(&mut c, Some(PEER), Some(&systems), fetch).unwrap();
+        (c, served)
+    }
+
+    const DISC_1: &str = "Final%20Fantasy%20VII%20%28USA%29%20%28Disc%201%29.png";
+    const SET: &str = "Final%20Fantasy%20VII%20%28USA%29.png";
+
+    /// RUY-1854: the Disc 1 file of libretro-thumbnails is a git symlink, served as its 27 bytes of
+    /// text with status 200.
+    #[test]
+    fn a_symlink_to_the_sets_file_is_followed_once() {
+        let fetch = psx_routes(&[
+            (DISC_1, b"Final Fantasy VII (USA).png".to_vec()),
+            (SET, png()),
+        ]);
+        let (c, served) = serve_psx_disc_1(&fetch);
+        let cap = ruya_play_art::THUMBNAIL_MAX_BYTES as usize;
+        assert_eq!(
+            fetch.asked.borrow().as_slice(),
+            [
+                (format!("{PSX}{DISC_1}"), cap),
+                (format!("{PSX}{SET}"), cap)
+            ]
+        );
+        let (header, body) = c.reply();
+        let body = body.unwrap();
+        assert_eq!(header, Header::Webp(body.len()));
+        assert!(ruya_romfetch_wire::reply::webp_header_ok(&body));
+        assert_eq!(
+            describe(&served),
+            format!("art psx boxart: webp of {} bytes", body.len())
+        );
+    }
+
+    #[test]
+    fn a_real_image_is_not_looked_at_for_a_link() {
+        let fetch = psx_routes(&[(DISC_1, png())]);
+        let (c, _) = serve_psx_disc_1(&fetch);
+        assert_eq!(fetch.asked.borrow().len(), 1);
+        assert!(matches!(c.reply().0, Header::Webp(_)));
+    }
+
+    #[test]
+    fn a_second_link_is_not_followed() {
+        let fetch = psx_routes(&[
+            (DISC_1, b"Final Fantasy VII (USA).png".to_vec()),
+            (SET, b"Final Fantasy VII (USA) (Rev 1).png".to_vec()),
+            (
+                "Final%20Fantasy%20VII%20%28USA%29%20%28Rev%201%29.png",
+                png(),
+            ),
+        ]);
+        let (c, served) = serve_psx_disc_1(&fetch);
+        assert_eq!(fetch.asked.borrow().len(), 2, "one hop, not two");
+        assert_eq!(c.reply(), (Header::Refused(Refusal::BadImage), None));
+        assert!(describe(&served).starts_with("art psx boxart: refused: bad-image (art."));
+        // A link to itself is the same refusal, not a loop.
+        let fetch = psx_routes(&[(DISC_1, b"Final Fantasy VII (USA) (Disc 1).png".to_vec())]);
+        let (c, _) = serve_psx_disc_1(&fetch);
+        assert_eq!(fetch.asked.borrow().len(), 2);
+        assert_eq!(c.reply(), (Header::Refused(Refusal::BadImage), None));
+    }
+
+    #[test]
+    fn a_body_that_leaves_the_folder_or_the_ascii_is_not_followed() {
+        for text in [
+            "../Other_System/Final Fantasy VII (USA).png",
+            "Named_Snaps/Final Fantasy VII (USA).png",
+            "..\\x.png",
+            "Final Fantasy VII (USA).png\n",
+            "Pok\u{e9}mon.png",
+            "Final Fantasy VII (USA).jpg",
+        ] {
+            let fetch = psx_routes(&[(DISC_1, text.as_bytes().to_vec()), (SET, png())]);
+            let (c, _) = serve_psx_disc_1(&fetch);
+            assert_eq!(fetch.asked.borrow().len(), 1, "{text:?}");
+            assert_eq!(c.reply(), (Header::Refused(Refusal::BadImage), None));
+        }
+    }
+
+    #[test]
+    fn a_link_to_a_missing_file_is_not_found() {
+        let fetch = psx_routes(&[(DISC_1, b"Final Fantasy VII (USA).png".to_vec())]);
+        let (c, served) = serve_psx_disc_1(&fetch);
+        assert_eq!(fetch.asked.borrow().len(), 2);
+        assert_eq!(c.reply(), (Header::Refused(Refusal::NotFound), None));
+        assert_eq!(
+            describe(&served),
+            "art psx boxart: refused: not-found (the symlink's target: not found)"
+        );
     }
 
     #[test]
