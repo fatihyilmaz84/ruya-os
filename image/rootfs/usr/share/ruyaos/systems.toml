@@ -246,3 +246,49 @@ id = "switch"
 name = "Nintendo Switch"
 libretro = "Nintendo - Nintendo Switch"
 extensions = ["nsp", "xci"]
+
+# Sega (RUY-1876)
+
+[[system]]
+id = "sg1000"
+name = "Sega SG-1000"
+libretro = "Sega - SG-1000"
+dat = "no-intro"
+extensions = ["sg"]
+
+[[system]]
+id = "sega32x"
+name = "Sega 32X"
+libretro = "Sega - 32X"
+dat = "no-intro"
+extensions = ["32x"]
+
+[[system]]
+id = "segacd"
+name = "Sega CD / Mega-CD"
+libretro = "Sega - Mega-CD - Sega CD"
+dat = "redump"
+
+[[system]]
+id = "segapico"
+name = "Sega Pico"
+libretro = "Sega - PICO"
+dat = "no-intro"
+
+[[system]]
+id = "beena"
+name = "Sega Beena"
+libretro = "Sega - Beena"
+dat = "no-intro"
+
+[[system]]
+id = "naomi"
+name = "Sega NAOMI (discs)"
+libretro = "Sega - Naomi"
+dat = "redump"
+
+[[system]]
+id = "naomi2"
+name = "Sega NAOMI 2 (discs)"
+libretro = "Sega - Naomi 2"
+dat = "redump"

@@ -251,7 +251,7 @@ Not every game will follow this; the defaults make the ones that do work well an
 
 ### 5.1 ROM systems and lanes
 
-*Built (RUY-1876; host-tested, VM check pending: the image's table loads in ruya-gamedata and the ROM Manager lists the systems).* The ROM collection's systems are one data file, `/usr/share/ruyaos/systems.toml` (`ruya-systems` reads it; ADR-048 A8). Every ROM or disc system a player can own is a `[[system]]` block, whether or not an app plays it yet: its files are sorted into `/var/lib/ruyaos/roms/<id>/`, counted and listed in the ROM Manager, and Play says "no app yet" until an app declares the system in `x-ruya-systems` (RUY-1873). The table has 31 systems.
+*Built (RUY-1876; host-tested, VM check pending: the image's table loads in ruya-gamedata and the ROM Manager lists the systems).* The ROM collection's systems are one data file, `/usr/share/ruyaos/systems.toml` (`ruya-systems` reads it; ADR-048 A8). Every ROM or disc system a player can own is a `[[system]]` block, whether or not an app plays it yet: its files are sorted into `/var/lib/ruyaos/roms/<id>/`, counted and listed in the ROM Manager, and Play says "no app yet" until an app declares the system in `x-ruya-systems` (RUY-1873). The table has 38 systems.
 
 - **Ids** are the community short name, lowercase letters and digits only (`sega32x`, `neogeocd`, `atari7800`); an id names the folder, the consent key `roms.<id>` and `requires.rom.system`. A test holds the first 18 systems unchanged (id, name, libretro name, dat, extensions).
 - **`libretro`** is the exact name in libretro-database: the dat is `metadat/<dat>/<libretro>.dat` and the art is the libretro-thumbnails folder of the same name with spaces as `_` (ruya-romfetch builds both from this one name). A system no catalogue lists (Dragon, Gamate, ...) has a descriptive vendor-and-system name and no `dat`. `tests/libretro-catalogue.txt` of `ruya-systems` is the list of catalogue names (no dat contents) the tests check every `dat` against; refresh it when a system is added.
@@ -259,7 +259,7 @@ Not every game will follow this; the defaults make the ones that do work well an
 - **`extensions`** are specific to one system. A name two systems both mean is written under each and in the top-level `shared_extensions` (`pbp`, `rvz`): such a file needs a system in the ROM Manager. The loader refuses an unlisted double claim, a system extension that is a disc image (`bin`, `iso`, `img`, `chd`), an archive (`zip`, `7z`) or `rom`, `cue`, `m3u`. Disc systems (PlayStation and the like) list none: their images are the shared disc extensions and need a system until the signature check of RUY-1886 resolves an `.iso` (an Xbox, Xbox 360, PS2 or GameCube image by its own magic). Arcade zips, DOS, ScummVM and the fantasy consoles are RUY-1887's, not in this table.
 - **Keys, BIOS and firmware are the player's**, never the image's; emulators are third-party Flatpaks; nothing here ships anything of a vendor's.
 
-Systems without a thumbnails folder: chip8, ereader, switch.
+Systems without a thumbnails folder: chip8, ereader, switch, beena, naomi, naomi2.
 
 Systems without a dat: chip8, wiiu, switch.
 
@@ -298,6 +298,13 @@ Systems without a dat: chip8, wiiu, switch.
 | `wiiu` | Nintendo Wii U | Nintendo - Wii U | none | none yet |
 | `n3ds` | Nintendo 3DS | Nintendo - Nintendo 3DS | no-intro | candidate: Citra (the lane decision is RUY-1875) |
 | `switch` | Nintendo Switch | Nintendo - Nintendo Switch | none | none yet |
+| `sg1000` | Sega SG-1000 | Sega - SG-1000 | no-intro | candidate: Genesis Plus GX, blueMSX |
+| `sega32x` | Sega 32X | Sega - 32X | no-intro | candidate: PicoDrive |
+| `segacd` | Sega CD / Mega-CD | Sega - Mega-CD - Sega CD | redump | candidate: Genesis Plus GX, PicoDrive |
+| `segapico` | Sega Pico | Sega - PICO | no-intro | candidate: PicoDrive |
+| `beena` | Sega Beena | Sega - Beena | no-intro | none yet |
+| `naomi` | Sega NAOMI (discs) | Sega - Naomi | redump | candidate: Flycast |
+| `naomi2` | Sega NAOMI 2 (discs) | Sega - Naomi 2 | redump | candidate: Flycast |
 
 ## 6. Media
 
