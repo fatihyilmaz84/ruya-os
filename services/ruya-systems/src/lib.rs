@@ -28,10 +28,22 @@
 //! amends A11 point 6): a system id, a game that needs a system, or not a game. The import
 //! helper's scan and staging filter and `ruya-gamedata`'s mover call it; [`title`] is an entry's
 //! title when no database entry matched it.
+//!
+//! A system may also carry `[[system.signature]]` blocks (ADR-048 A18; the grammar, limits and
+//! matcher are the `signature` module's): [`Systems::group_signed`] refines the group of a disc
+//! image that needs a system by its own bytes, read through [`ReadAt`] within fixed bounds.
 
+use std::io;
 use std::path::Path;
 
 use serde::Deserialize;
+
+mod signature;
+
+pub use signature::{
+    ReadAt, MAX_BLOCKS, MAX_MATCH, MAX_MATCHES, MAX_READ, MAX_READS, MAX_ROOT, READ_LIMIT,
+    XDVDFS_BASES, XDVDFS_MAGIC,
+};
 
 /// The image's systems file.
 pub const SYSTEMS_FILE: &str = "/usr/share/ruyaos/systems.toml";
@@ -121,6 +133,35 @@ impl<'a> Group<'a> {
     }
 }
 
+/// How [`Systems::group_signed`] decided an entry's group (ADR-048 A18 point 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decided {
+    /// By its names ([`Systems::group`]): no signature applied, none held, or several did.
+    Extension,
+    /// By the one system whose signature the primary member holds.
+    Signature,
+}
+
+impl Decided {
+    /// The value as a log or a scan entry writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Decided::Extension => "extension",
+            Decided::Signature => "signature",
+        }
+    }
+}
+
+/// An entry's group as [`Systems::group_signed`] decides it (ADR-048 A18 point 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signed<'a> {
+    pub group: Group<'a>,
+    pub by: Decided,
+    /// On a conflict (two or more systems' signatures held), those systems in the file's order;
+    /// the group then stays [`Group::NeedsSystem`]. Empty otherwise.
+    pub conflict: Vec<&'a str>,
+}
+
 /// The title of an entry no database entry matched (ADR-048 A11 point 6): the file stem of its
 /// first member (a set's descriptor), the name without its last extension. A name that only starts
 /// with a dot (`.nes`) is its own stem.
@@ -136,6 +177,8 @@ pub fn title(file_name: &str) -> &str {
 pub struct Systems {
     systems: Vec<System>,
     disc_images: Vec<String>,
+    /// The systems' signature blocks and the windows they read (ADR-048 A18).
+    signatures: signature::Table,
 }
 
 #[derive(Deserialize)]
@@ -150,7 +193,7 @@ struct FileDoc {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)] // a system: id, name, libretro and the optional extensions and dat
+#[serde(deny_unknown_fields)] // a system: id, name, libretro and the optional extensions, dat and signature
 struct SystemDoc {
     id: String,
     name: String,
@@ -159,6 +202,8 @@ struct SystemDoc {
     extensions: Vec<String>,
     #[serde(default)]
     dat: Option<DatSet>,
+    #[serde(default)]
+    signature: Vec<signature::SignatureDoc>,
 }
 
 /// An extension of the file's `extensions` or of a file name: `[a-z0-9]{1,MAX_EXTENSION}`.
@@ -196,6 +241,7 @@ impl Systems {
         }
         let doc: FileDoc = toml::from_str(text).map_err(|e| e.to_string())?;
         let mut systems: Vec<System> = Vec::with_capacity(doc.system.len());
+        let mut signed = Vec::new();
         for s in doc.system {
             if !ruya_ids::valid_system_id(&s.id) {
                 return Err(format!(
@@ -233,6 +279,21 @@ impl Systems {
                         s.id
                     ));
                 }
+            }
+            if s.signature.len() > MAX_BLOCKS {
+                return Err(format!(
+                    "system {}: {} signature blocks, more than {MAX_BLOCKS}",
+                    s.id,
+                    s.signature.len()
+                ));
+            }
+            if !s.signature.is_empty() {
+                let blocks = s
+                    .signature
+                    .into_iter()
+                    .map(|doc| signature::block(&s.id, doc))
+                    .collect::<Result<Vec<_>, String>>()?;
+                signed.push((systems.len(), blocks));
             }
             systems.push(System {
                 id: s.id,
@@ -290,9 +351,12 @@ impl Systems {
                 }
             }
         }
+        let ids: Vec<&str> = systems.iter().map(|s| s.id.as_str()).collect();
+        let signatures = signature::Table::new(signed, &ids)?;
         Ok(Systems {
             systems,
             disc_images: doc.disc_images,
+            signatures,
         })
     }
 
@@ -379,9 +443,57 @@ impl Systems {
             (Some(only), None) => Group::System(&only.id),
             (Some(_), Some(_)) => Group::NeedsSystem,
             (None, _) if ruya_ids::set_kind(first).is_some() => Group::NeedsSystem,
-            (None, _) if self.disc_images.iter().any(|d| d == ext) => Group::NeedsSystem,
+            (None, _) if self.is_disc_image(ext) => Group::NeedsSystem,
             (None, _) => Group::NotAGame,
         }
+    }
+
+    /// True when `ext` (lowercase) is one of `disc_images`.
+    fn is_disc_image(&self, ext: &str) -> bool {
+        self.disc_images.iter().any(|d| d == ext)
+    }
+
+    /// An entry's group refined by its primary member's signature (ADR-048 A18 point 2): the
+    /// helper (scan and import) and the mover call it; [`Systems::group`] stays the rule for names
+    /// only (an archive member, `reads_member`). Only an entry that needs a system and whose primary
+    /// member's extension is in `disc_images` is read (A18 point 1); any other gets `group` decided
+    /// by its extension, and `src` is not touched. Of a disc image, the one system whose signature
+    /// `src` holds is its group (decided by signature); two or more are a conflict (the group stays
+    /// `NeedsSystem`, `conflict` names them) and none leaves it `NeedsSystem`. Pure and bounded:
+    /// at most `MAX_READS` reads of at most `MAX_READ` bytes, plus one xdvdfs root of at most
+    /// `MAX_ROOT` bytes; a truncated file matches nothing; the error is `src`'s I/O error.
+    pub fn group_signed(
+        &self,
+        first: &str,
+        primary: &str,
+        src: &mut dyn ReadAt,
+    ) -> io::Result<Signed<'_>> {
+        let group = self.group(first, primary);
+        let by_name = Signed {
+            group,
+            by: Decided::Extension,
+            conflict: Vec::new(),
+        };
+        let disc_image = ruya_ids::extension(primary).is_some_and(|ext| self.is_disc_image(&ext));
+        if group != Group::NeedsSystem || !disc_image || self.signatures.is_empty() {
+            return Ok(by_name);
+        }
+        let matched = self.signatures.matching(src)?;
+        Ok(match matched.as_slice() {
+            [] => by_name,
+            [one] => Signed {
+                group: Group::System(&self.systems[*one].id),
+                by: Decided::Signature,
+                conflict: Vec::new(),
+            },
+            several => Signed {
+                conflict: several
+                    .iter()
+                    .map(|n| self.systems[*n].id.as_str())
+                    .collect(),
+                ..by_name
+            },
+        })
     }
 }
 

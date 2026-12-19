@@ -28,6 +28,14 @@
 # Mega Drive and Atari 2600 dumps), iso (PCSX2, PPSSPP, the PC Engine CD cores), img (the PC Engine
 # CD cores) and chd (every disc core). The file is data: a new system is a new block here. A system
 # no app plays yet is still a block (its files are sorted and counted; Play says "no app yet").
+# `[[system.signature]]` (optional, at most 4 per system; ADR-048 A18, RUY-1886) tells a disc image
+# that needs a system by its own bytes: `media = "file"` with `match = [{ offset, hex }]`, `media =
+# "cd"` with `match = [{ sector, at, text }]` or `{ sector, at, hex }` (cooked 2048, raw 2352 Mode 1
+# or Mode 2 Form 1 sectors), or `media = "xdvdfs"` with `root_file` (a file in the Xbox file system's
+# root). All of a block's 1-4 matches must hold; hex is lowercase, text printable ASCII, a match
+# 1-32 bytes, every read below 1 GiB, the whole table at most 16 merged reads of 64 bytes, and no
+# block under two systems. One system holding = that system; two = a conflict, still needs one.
+# Each block's public source is cited in ruya-systems' signature tests and docs/specs/03, 5.1.
 
 disc_images = ["bin", "iso", "img", "chd"]
 shared_extensions = ["pbp", "st", "rvz", "d64", "prg", "tap", "dsk", "cas", "d88"]
@@ -107,6 +115,10 @@ id = "saturn"
 name = "Sega Saturn"
 libretro = "Sega - Saturn"
 dat = "redump"
+
+[[system.signature]]
+media = "cd"
+match = [{ sector = 0, at = 0, text = "SEGA SEGASATURN " }]
 
 [[system]]
 id = "dreamcast"
@@ -221,12 +233,20 @@ libretro = "Nintendo - GameCube"
 dat = "redump"
 extensions = ["gcm", "gcz", "rvz"]
 
+[[system.signature]]
+media = "file"
+match = [{ offset = 0x1c, hex = "c2339f3d" }]
+
 [[system]]
 id = "wii"
 name = "Nintendo Wii"
 libretro = "Nintendo - Wii"
 dat = "redump"
 extensions = ["wbfs", "rvz"]
+
+[[system.signature]]
+media = "file"
+match = [{ offset = 0x18, hex = "5d1c9ea3" }]
 
 [[system]]
 id = "wiiu"
@@ -319,11 +339,19 @@ libretro = "Microsoft - Xbox"
 dat = "redump"
 extensions = ["xiso"]
 
+[[system.signature]]
+media = "xdvdfs"
+root_file = "default.xbe"
+
 [[system]]
 id = "xbox360"
 name = "Xbox 360"
 libretro = "Microsoft - Xbox 360"
 dat = "redump"
+
+[[system.signature]]
+media = "xdvdfs"
+root_file = "default.xex"
 
 # NEC and SNK (RUY-1876)
 
