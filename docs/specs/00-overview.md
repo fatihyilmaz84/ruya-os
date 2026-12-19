@@ -1067,6 +1067,18 @@ Replacement sentences (A20):
 
 Consequences: one contract commit (XML, service, mock, client and contract test); RUY-1898 reads JobProblems after an import; RUY-1386 closes.
 
+**A22. Whether a ROM can be played: one read and one named answer** (answers RUY-1873; amends A17.4, A17.6, A17.7 and the Play doc of A12.1.2; wins where they differ). *Accepted (architect, 2026-12-19)*
+
+Context: the game page dims Play when Library1's candidate set for the ROM's system is empty. The ROM Manager cannot see that set, so it offers Play and then gets `failed`. The candidate set depends only on the system (`play_with::candidates(view.flatpak(), system)`, the same for `rom:<id>` and `system:<id>`), not on the profile.
+
+1. The source of the fact is A17.3's one read and nothing else. `RomsManage.DefaultApp(system s) -> (status s, name s, chosen b, playable b)`: `playable` is true when PlayWithCandidates("system:<id>") holds at least one record. `name` is the default's title, or "" when there is no default (no app at all, or two or more apps and none chosen). The door adds no new Library1 member and no new bus edge, and never serves an app id.
+2. ManageEntry gets no playability key, and the shell answers no reads (a read answered by the shell would be a second route to the same fact, on the shell's UI thread).
+3. Play's answer is named. In the ManageResponse to a Play request the shell answers `no-app` (Platform1 vocabulary: no installed app plays the entry's system, because Library1's candidate set is empty; narrower than Session1's `no-app`) or `unavailable` (a member's drive is absent, that word's declared meaning). It answers `failed` only for the cases left: not in front, busy, or an error. Both words come from `PlayWithState.blockedReason`, the one rule. The shell shows no toast for an app's Play request: the app shows the sentence.
+4. The manager's game page reads DefaultApp for its entry's system when it opens, when it is shown again, and after a Play answer of `no-app`. It dims Play only when `playable` is false (04 copy "No app on this console plays %1 games yet."). While the read is loading, or when it fails, Play stays enabled and the shell's answer decides: a failure never dims Play. When Library1 fails, the door answers `failed`, never `playable` false.
+5. The 04 section 5.6 row shows "None installed" when `playable` is false, and "Choose" / "Not chosen yet" when `name` is "" or `chosen` is false.
+
+Consequences: the bus surface does not grow beyond A17.3. Freshness follows A17.5 (re-read when shown again). A later `DefaultAppChanged` signal remains a compatible addition. The system grid's "no app plays" badge is not covered (ListSystems is `a(ssut)`; it would need a new member). Tickets: RUY-1928 (Play answers), RUY-1817 (DefaultApp with `playable`), RUY-1929 (the game page), RUY-1819 (the row copy).
+
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
 **Context.** A root service with `dumpable=0` still has root children: after `execve` they are dumpable, live in its mount namespace and are readable through `/proc/<pid>/root` by any root peer whose capability set is a superset (ruya-play, ruya-store). `ruya-profiles` runs `useradd`, `userdel`, `loginctl` and `getent` as children (`accounts.rs`, `process.rs`), so hiding the store directory with `InaccessiblePaths` in other units is one layer, not the boundary (RUY-1130, security invariant: PIN hashes never leave `ruya-profiles`).
