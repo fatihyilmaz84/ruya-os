@@ -44,6 +44,7 @@ impl CollectionDir {
 impl CollectionFs for CollectionDir {
     type Set = OpenSet;
     type File = std::fs::File;
+    type Member = std::fs::File;
 
     fn start_set(&mut self, dir: &str, id: &str) -> io::Result<OpenSet> {
         let new_system = self.root.kind(Path::new(dir))?.is_none();
@@ -65,6 +66,12 @@ impl CollectionFs for CollectionDir {
 
     fn finish(&mut self, file: std::fs::File) -> io::Result<()> {
         file.sync_all()
+    }
+
+    fn open_member(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
+        // O_RDONLY | O_NOFOLLOW in the 0700 hidden folder, a regular file only (`ruya_fs`); the
+        // member was created write-only, and is never opened for writing again.
+        set.dir.open_file(Path::new(name))
     }
 
     fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {

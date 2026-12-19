@@ -33,7 +33,7 @@ ruya-users = { path = "../ruya-users" }  # the peer user's uid (getpwnam_r), the
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 
 [dev-dependencies]
-ruya-systems = { path = "../ruya-systems", features = ["image-copy"] }  # the image's systems file built in: the tests judge games as the image does (RUY-1744)
+ruya-systems = { path = "../ruya-systems", features = ["image-copy", "fixtures"] }  # the image's systems file built in: the tests judge games as the image does (RUY-1744); the xiso fixture (RUY-1899)
 ruya-contract-test = { path = "../ruya-contract-test" }  # unit_files: tests/units.rs reads the image's units (RUY-1389)
 # The 7z fixtures: the same crate with its LZMA2 encoder (test builds only).
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }

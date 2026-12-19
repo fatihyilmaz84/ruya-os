@@ -9,12 +9,19 @@
 //!    that is a file the descriptor names), a disc count the members hold
 //!    (`ruya_ids::check_disc_count`, RUY-1591), every name `ruya_fs::valid_file_name`
 //!    and `ruya_ids::plain_text`, written once, every sha1 40 lowercase hex, no staged number twice
-//!    (`bad-entry`, `member-name-twice`); its system is its group (`Systems::group`, the one rule
-//!    of ADR-048 A16 point 3: the system the primary member's extension names; `""`, an entry that
-//!    needs a system (A11 point 6, `index.rs`), for a set, a disc image or an extension several
+//!    (`bad-entry`, `member-name-twice`); its system is its group as [`decide`] reads it before
+//!    anything is planned (`Systems::group_signed`, the one rule of ADR-048 A16 point 3 refined by
+//!    A18 point 6: the system the primary member's extension names; for a disc image that needs a
+//!    system, the one system whose signature the staged primary holds, read from that file opened
+//!    with step 5's checks (`ruya_systems::OpenOnRead`: no other file is opened, and a failed check
+//!    is that check's problem, a failed read `staged-unreadable`); `""`, an entry that needs a
+//!    system (A11 point 6, `index.rs`), for a set, a disc image no signature or several signatures
+//!    name (several: journalled `signature-conflict <ids>`, no problem) or an extension several
 //!    systems list; a loose file of any other extension is `not-a-game`, which the helper should
-//!    have dropped; an entry of a group the import did not choose, `Job::wanted` from `Import`'s
-//!    `systems` (A16 point 6), is `not-chosen`, as the helper should have dropped it too) and its
+//!    have dropped; an entry the import did not choose, `Job::wanted` from `Import`'s `systems`
+//!    (A16 point 6), is `not-chosen`, as the helper should have dropped it too: a drive's entry is
+//!    chosen by its decided group, an archive's (`StagedEntry::from_archive`) by `""`, the scan's
+//!    row for it, and is still filed by its signature) and its
 //!    title the first member's file stem (`ruya_systems::title`; the first
 //!    member is the descriptor of a set), cut to `MAX_TITLE` at a character boundary;
 //! 2. a duplicate: the same system (or a new entry that needs one, or an entry that needs one is
@@ -33,8 +40,12 @@
 //!    (`staged-size`); it is copied into a new file (created exclusively, `fchmod` 0644 despite the
 //!    unit's `UMask=0077`) and hashed while it is copied; a sha1 that is not the helper's is
 //!    `hash-mismatch` (the helper's hash only previews identification); the copy is flushed and
-//!    the staged file removed. Then the folder is flushed, renamed to `<system>/<id>` and its
-//!    parent flushed. A set that fails at any member removes its hidden folder: no half set.
+//!    the staged file removed. Then the primary's copy, opened again read-only in the hidden folder
+//!    no other user can write (`CollectionFs::open_member`), must sign as the decided group
+//!    ([`confirm`], A18 point 6; only a file the decision read is read): another group is
+//!    `signature-mismatch` (the staged file changed after the decision). Then the folder is
+//!    flushed, renamed to `<system>/<id>` and its parent flushed. A set that fails at any member
+//!    or at the confirm removes its hidden folder: no half set.
 //!
 //! **One change at a time** (`Shared::job`, held for the whole of `import`; Delete and FixMatch,
 //! `manage.rs`, take it too; readers never take it). The change's `pending.json` ([`Plan`](crate::pending::Plan)) is the
@@ -53,7 +64,7 @@
 
 use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 
 use crate::collection::{IndexWrite, Shared};
 use crate::entry_rules::{self, EntryFault, MemberRef};
@@ -63,7 +74,7 @@ use crate::pending::{PendingSet, Plan, PENDING_FILE};
 use crate::status::Status;
 use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
 use ruya_romimport_wire::wire::Wanted;
-use ruya_systems::{display_text, Group, Systems};
+use ruya_systems::{display_text, Group, OpenOnRead, ReadAt, Signed, Systems};
 
 /// The import's staging folder (`tmpfiles.d/ruyaos.conf`, 2770 ruya-gamedata:ruya-romstage).
 pub const STAGE_DIR: &str = "/var/lib/ruyaos/romstage";
@@ -101,6 +112,9 @@ pub enum Problem {
     StagedSize,
     /// gamedata's sha1 of a staged file is not the helper's.
     HashMismatch,
+    /// The primary member's copy in the collection signs as another group than the staged file
+    /// did when the mover decided (ADR-048 A18 point 6): the file changed between the two reads.
+    SignatureMismatch,
     /// Writing the collection failed.
     CopyFailed,
     /// The set was copied, but the index could not be written: it was removed again.
@@ -123,6 +137,7 @@ impl Problem {
             Problem::StagedOwner => "staged-owner",
             Problem::StagedSize => "staged-size",
             Problem::HashMismatch => "hash-mismatch",
+            Problem::SignatureMismatch => "signature-mismatch",
             Problem::CopyFailed => "copy-failed",
             Problem::IndexFailed => "index-failed",
         }
@@ -149,6 +164,9 @@ pub struct StagedEntry {
     /// Its discs, the helper's count (`index.rs`, RUY-1591).
     pub discs: usize,
     pub members: Vec<StagedMember>,
+    /// Unpacked from an archive (the wire's `inner` is not empty): the helper never read its
+    /// signature, so it was chosen as `""` and is filed by the mover's (ADR-048 A18 point 6).
+    pub from_archive: bool,
 }
 
 /// What `fstat` of an opened staged file says.
@@ -162,7 +180,7 @@ pub struct StagedStat {
 
 /// The job's staging folder `<job>/` (`StageJob` on Linux, a fake in tests).
 pub trait Staging {
-    type File: Read;
+    type File: Read + Seek;
     /// Open `<job>/<staged>` for reading (never through a link) and `fstat` the handle.
     fn open(&mut self, staged: u32) -> io::Result<(Self::File, StagedStat)>;
     /// Remove `<job>/<staged>`.
@@ -175,12 +193,17 @@ pub trait CollectionFs {
     /// An open hidden set folder.
     type Set;
     type File: Write;
+    /// A member of an open set folder, opened again for reading.
+    type Member: Read + Seek;
     /// Make `<dir>/.<id>/` (0700) empty: whatever is there is removed first, never followed.
     fn start_set(&mut self, dir: &str, id: &str) -> io::Result<Self::Set>;
     /// Create the member `name` in the set folder, exclusively, with mode 0644.
     fn create(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::File>;
     /// Flush a member's bytes (`fsync`).
     fn finish(&mut self, file: Self::File) -> io::Result<()>;
+    /// Open the member `name` of the set folder for reading, never through a link (the mover's
+    /// confirm read of its own copy, ADR-048 A18 point 6).
+    fn open_member(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::Member>;
     /// Flush the set folder, rename `<dir>/.<id>` to `<dir>/<id>` and flush `<dir>`.
     fn commit_set(&mut self, set: Self::Set, dir: &str, id: &str) -> io::Result<()>;
     /// Remove `<dir>/<name>` (a set folder or a hidden one) and what is in it, never through a
@@ -226,6 +249,8 @@ pub struct Job<'a, C: CollectionFs, S: Staging> {
     /// The groups the import chose (`Import`'s `systems`, ADR-048 A16 point 6): an entry of
     /// another is `not-chosen`.
     pub wanted: &'a Wanted,
+    /// One line for the journal (`eprintln!` in the service; the tests keep them).
+    pub journal: &'a dyn Fn(&str),
 }
 
 /// What a job did: per entry given, its new id or its problem, in order; and the new ids (the
@@ -345,8 +370,8 @@ impl Known {
     }
 }
 
-/// Step 1 of the module docs: the entry's form, then its system and title.
-fn check_form(systems: &Systems, e: &StagedEntry) -> Result<(String, String), Problem> {
+/// Step 1 of the module docs: the entry's form and its title (its group is [`decide`]'s).
+fn check_form(e: &StagedEntry) -> Result<String, Problem> {
     // The shape rules the index is read with (`entry_rules.rs`, RUY-1532); the mover adds its
     // own: a staged file is one member.
     let refs: Vec<MemberRef<'_>> = e
@@ -363,17 +388,92 @@ fn check_form(systems: &Systems, e: &StagedEntry) -> Result<(String, String), Pr
     if !e.members.iter().all(|m| staged.insert(m.staged)) {
         return Err(Problem::BadEntry);
     }
-    let first = &e.members[0].name;
-    let system = match systems.group(first, &e.members[e.primary].name) {
-        Group::System(id) => id.to_owned(),
-        Group::NeedsSystem => String::new(),
-        Group::NotAGame => return Err(Problem::NotAGame),
-    };
-    let title = cut(ruya_systems::title(first), MAX_TITLE);
+    let title = cut(ruya_systems::title(&e.members[0].name), MAX_TITLE);
     if !display_text(title, MAX_TITLE) {
         return Err(Problem::BadEntry);
     }
-    Ok((system, title.to_owned()))
+    Ok(title.to_owned())
+}
+
+/// The group the mover files an entry under (ADR-048 A18 point 6), and the group the import's
+/// `systems` must take for it to be chosen.
+struct Decision<'s> {
+    /// A system id, or `""` (it needs one).
+    system: &'s str,
+    /// `system`, or `""` for an entry unpacked from an archive: the row the player saw (the
+    /// helper never signs an archive member).
+    chosen_by: &'s str,
+    /// The systems whose signatures all held (a conflict: `system` is then `""`).
+    conflict: Vec<&'s str>,
+}
+
+/// The entry's group by its primary member's signature: `Systems::group_signed` over `src`, the
+/// one call the decision and the confirm share.
+fn sign<'s>(systems: &'s Systems, e: &StagedEntry, src: &mut dyn ReadAt) -> io::Result<Signed<'s>> {
+    systems.group_signed(&e.members[0].name, &e.members[e.primary].name, src)
+}
+
+/// Step 1's group (ADR-048 A16 point 3 and A18 point 6): the staged primary, opened with the
+/// staged-file checks ([`open_staged`]) only when its signature is read, decides the entry's
+/// system. Not a game is `not-a-game` (the helper should have dropped it); a primary that fails a
+/// check is that check's problem, one that does not read `staged-unreadable`.
+fn decide<'s, S: Staging>(
+    systems: &'s Systems,
+    e: &StagedEntry,
+    staging: &mut S,
+    helper_uid: u32,
+) -> Result<Decision<'s>, Problem> {
+    let primary = &e.members[e.primary];
+    let refused = std::cell::Cell::new(None);
+    let mut src = OpenOnRead::new(|| {
+        open_staged(staging, primary, helper_uid).map_err(|p| {
+            refused.set(Some(p));
+            io::Error::other(p.code())
+        })
+    });
+    let signed = sign(systems, e, &mut src);
+    drop(src);
+    let signed = signed.map_err(|err| {
+        eprintln!(
+            "ruya-gamedata: import: staged file {} not read for its signature: {err}",
+            primary.staged
+        );
+        refused.get().unwrap_or(Problem::StagedUnreadable)
+    })?;
+    let system = match signed.group {
+        Group::System(id) => id,
+        Group::NeedsSystem => "",
+        Group::NotAGame => return Err(Problem::NotAGame),
+    };
+    Ok(Decision {
+        system,
+        chosen_by: if e.from_archive { "" } else { system },
+        conflict: signed.conflict,
+    })
+}
+
+/// Step 5's confirm (ADR-048 A18 point 6): the primary's copy in the set folder, which no other
+/// user can write, signs as the decided `system` again; another group is `signature-mismatch`.
+fn confirm<C: CollectionFs>(
+    fs: &mut C,
+    set: &C::Set,
+    systems: &Systems,
+    e: &StagedEntry,
+    system: &str,
+) -> Result<(), Problem> {
+    let name = &e.members[e.primary].name;
+    let mut src = OpenOnRead::new(|| fs.open_member(set, name));
+    let again = sign(systems, e, &mut src).map_err(|err| copy_failed(name, &err))?;
+    if again.group.id() == Some(system) {
+        Ok(())
+    } else {
+        eprintln!(
+            "ruya-gamedata: import: the copy of staged file {} signs as {:?}, not {system:?}",
+            e.members[e.primary].staged,
+            again.group.id()
+        );
+        Err(Problem::SignatureMismatch)
+    }
 }
 
 /// `text` cut to at most `max` bytes at a character boundary.
@@ -428,13 +528,15 @@ fn copy_failed(what: &str, e: &io::Error) -> Problem {
     Problem::CopyFailed
 }
 
-/// One member into the open set folder (module docs, step 5).
-fn copy_member<C: CollectionFs, S: Staging>(
-    job: &mut Job<'_, C, S>,
-    set: &C::Set,
+/// A staged member opened by the confined walk and checked on its handle (module docs, step 5):
+/// a regular file, one link, the helper's user's, the size the helper gave. The decision's read
+/// ([`decide`]) and the copy ([`copy_member`]) both open it here.
+fn open_staged<S: Staging>(
+    staging: &mut S,
     m: &StagedMember,
-) -> Result<(), Problem> {
-    let (mut file, stat) = job.staging.open(m.staged).map_err(|e| {
+    helper_uid: u32,
+) -> Result<S::File, Problem> {
+    let (file, stat) = staging.open(m.staged).map_err(|e| {
         eprintln!("ruya-gamedata: import: staged file {}: {e}", m.staged);
         Problem::StagedUnreadable
     })?;
@@ -444,12 +546,22 @@ fn copy_member<C: CollectionFs, S: Staging>(
     if stat.links != 1 {
         return Err(Problem::StagedLinks);
     }
-    if stat.uid != job.helper_uid {
+    if stat.uid != helper_uid {
         return Err(Problem::StagedOwner);
     }
     if stat.size != m.size {
         return Err(Problem::StagedSize);
     }
+    Ok(file)
+}
+
+/// One member into the open set folder (module docs, step 5).
+fn copy_member<C: CollectionFs, S: Staging>(
+    job: &mut Job<'_, C, S>,
+    set: &C::Set,
+    m: &StagedMember,
+) -> Result<(), Problem> {
+    let mut file = open_staged(job.staging, m, job.helper_uid)?;
     let mut out = job
         .fs
         .create(set, &m.name)
@@ -475,12 +587,13 @@ fn copy_member<C: CollectionFs, S: Staging>(
     Ok(())
 }
 
-/// One set into `<dir>/<id>`, all of it or nothing (module docs, step 5). A hidden folder that
-/// cannot be removed after a failure sets `left`: `pending.json` is then kept for the next start.
+/// One set into `<dir>/<id>`, all of it or nothing, its primary's copy signing as `system` before
+/// the folder is renamed in (module docs, step 5). A hidden folder that cannot be removed after a
+/// failure sets `left`: `pending.json` is then kept for the next start.
 fn copy_set<C: CollectionFs, S: Staging>(
     job: &mut Job<'_, C, S>,
-    dir: &str,
-    id: &str,
+    systems: &Systems,
+    (dir, id, system): (&str, &str, &str),
     staged: &StagedEntry,
     left: &mut bool,
 ) -> Result<(), Problem> {
@@ -495,11 +608,13 @@ fn copy_set<C: CollectionFs, S: Staging>(
             break;
         }
     }
-    let done = copied.and_then(|()| {
-        job.fs
-            .commit_set(set, dir, id)
-            .map_err(|e| copy_failed(&format!("{dir}/{id}"), &e))
-    });
+    let done = copied
+        .and_then(|()| confirm(job.fs, &set, systems, staged, system))
+        .and_then(|()| {
+            job.fs
+                .commit_set(set, dir, id)
+                .map_err(|e| copy_failed(&format!("{dir}/{id}"), &e))
+        });
     if done.is_err() {
         if let Err(e) = job.fs.remove_set(dir, &layout::temp_set_name(id)) {
             // The next start removes it (pending.json names it).
@@ -553,10 +668,19 @@ pub fn import<C: CollectionFs, S: Staging>(
     let mut outcomes: Vec<Result<String, Problem>> = vec![Err(Problem::BadEntry); entries.len()];
     let mut planned = Vec::new();
     for (at, e) in entries.iter().enumerate() {
-        let entry = check_form(&systems, e).and_then(|(system, title)| {
-            if !job.wanted.takes(&system) {
+        let entry = check_form(e).and_then(|title| {
+            let decision = decide(&systems, e, job.staging, job.helper_uid)?;
+            if !job.wanted.takes(decision.chosen_by) {
                 return Err(Problem::NotChosen);
             }
+            if !decision.conflict.is_empty() {
+                // ADR-048 A18 point 2: no problem, no refusal; the entry stays "".
+                (job.journal)(&format!(
+                    "ruya-gamedata: import: entry {at}: signature-conflict {}",
+                    decision.conflict.join(" ")
+                ));
+            }
+            let system = decision.system.to_owned();
             let members: Vec<Member> = e
                 .members
                 .iter()
@@ -633,7 +757,8 @@ pub fn import<C: CollectionFs, S: Staging>(
         } else if !room {
             Err(Problem::NoSpace)
         } else {
-            copy_set(job, &p.dir, &p.entry.id, staged, &mut left)
+            let at = (p.dir.as_str(), p.entry.id.as_str(), p.entry.system.as_str());
+            copy_set(job, &systems, at, staged, &mut left)
         };
         match done {
             Ok(()) => {
@@ -702,7 +827,9 @@ mod tests {
     use crate::index::{INDEX_FILE, MAX_INDEX, MAX_MEMBERS};
     use crate::layout::NEEDS_SYSTEM_DIR;
     use crate::pending::{pending_text, sweep, sweep_staging, Swept};
-    use crate::testsupport::{id, ok, problems, sha1_of, systems, FakeStage, World, ADDED, HELPER};
+    use crate::testsupport::{
+        id, ok, problems, sha1_of, signed_systems, systems, FakeStage, World, ADDED, HELPER,
+    };
     #[cfg(target_os = "linux")]
     use std::path::PathBuf;
 
@@ -1452,6 +1579,7 @@ mod tests {
                     index_cap: MAX_INDEX,
                     added: ADDED,
                     wanted: &Wanted::Every,
+                    journal: &|_| {},
                 };
                 import(&shared, &mut job, &[set]).unwrap()
             })
@@ -1509,5 +1637,179 @@ mod tests {
         );
         assert!(w.tree().contains(&b_dir));
         assert_eq!(w.reread().len(), 2);
+    }
+
+    /// ADR-048 A18 (RUY-1899): an xiso whose root holds `default.xbe`.
+    fn xbox_disc(tag: &str) -> Vec<u8> {
+        ruya_systems::fixture::xiso(&["default.xbe", tag])
+    }
+
+    /// The (system, first member) of every entry of the collection's index, sorted.
+    fn filed(w: &World) -> Vec<(String, String)> {
+        let c = w.collection.read().unwrap();
+        let mut out: Vec<(String, String)> = c
+            .index()
+            .unwrap()
+            .all()
+            .iter()
+            .map(|e| (e.system.clone(), e.members[0].name.clone()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn pairs(want: &[(&str, &str)]) -> Vec<(String, String)> {
+        want.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    }
+
+    /// A18 point 6: the mover decides a disc image's group by its staged primary's signature: the
+    /// xiso is filed under `xbox/` (chosen as `xbox`), the cue whose track is an xiso too; an
+    /// unsigned set stays `""`. The decision opens the staged primary of a disc image only (one
+    /// open more than its copy), never a cartridge's.
+    #[test]
+    fn a_disc_image_is_filed_by_its_staged_signature() {
+        let mut w = World::with_systems(signed_systems());
+        w.wanted = Wanted::Only(vec!["xbox".into(), "nes".into(), String::new()]);
+        let halo = w.stage.entry(0, &[("Halo.iso", &xbox_disc("halo"))]);
+        let set = w
+            .stage
+            .entry(1, &[("Set.cue", b"cue"), ("Set.bin", &xbox_disc("set"))]);
+        let plain = w
+            .stage
+            .entry(1, &[("Plain.cue", b"cue"), ("Plain.bin", b"data")]);
+        let nes = w.stage.entry(0, &[("Zelda.nes", b"rom")]);
+        let (halo_at, nes_at) = (halo.members[0].staged, nes.members[0].staged);
+        let moved = w.run(&[halo, set, plain, nes]).unwrap();
+        assert_eq!(problems(&moved), ["ok", "ok", "ok", "ok"]);
+        assert_eq!(
+            filed(&w),
+            pairs(&[
+                ("", "Plain.cue"),
+                ("nes", "Zelda.nes"),
+                ("xbox", "Halo.iso"),
+                ("xbox", "Set.cue"),
+            ])
+        );
+        assert!(w
+            .tree()
+            .contains(&format!("xbox/{}/Halo.iso", moved.added[0])));
+        assert_eq!(
+            w.stage.opens[&halo_at], 2,
+            "the decision's open and the copy's"
+        );
+        assert_eq!(
+            w.stage.opens[&nes_at], 1,
+            "a cartridge is opened for its copy only"
+        );
+        assert!(w.journal.lock().unwrap().is_empty());
+    }
+
+    /// A18 point 6 and A16 point 6: a loose entry is chosen by its decided group. The helper read
+    /// the drive file as an Xbox disc, but the bytes it staged are not one (the drive changed
+    /// between its read and its copy): the mover decides `""`, which the import did not choose.
+    #[test]
+    fn an_entry_whose_staged_bytes_sign_otherwise_is_not_chosen() {
+        let mut w = World::with_systems(signed_systems());
+        w.wanted = Wanted::Only(vec!["xbox".into()]);
+        let changed = w
+            .stage
+            .entry(0, &[("Halo.iso", b"not an xbox disc any more")]);
+        let halo = w.stage.entry(0, &[("Real.iso", &xbox_disc("real"))]);
+        assert_eq!(
+            problems(&w.run(&[changed, halo]).unwrap()),
+            ["not-chosen", "ok"]
+        );
+        // And the other way round: an xbox disc is not the "" row's.
+        w.wanted = Wanted::Only(vec![String::new()]);
+        let halo = w.stage.entry(0, &[("Other.iso", &xbox_disc("other"))]);
+        assert_eq!(problems(&w.run(&[halo]).unwrap()), ["not-chosen"]);
+        assert_eq!(filed(&w), pairs(&[("xbox", "Real.iso")]));
+    }
+
+    /// A18 point 6: an entry unpacked from an archive was the scan's `""` row (the helper never
+    /// signs an archive member), so `""` chooses it, and it is filed under its signature; `xbox`
+    /// does not choose it.
+    #[test]
+    fn an_archive_entry_is_chosen_as_empty_and_filed_by_its_signature() {
+        let mut w = World::with_systems(signed_systems());
+        w.wanted = Wanted::Only(vec!["xbox".into()]);
+        let mut packed = w.stage.entry(0, &[("Packed.iso", &xbox_disc("packed"))]);
+        packed.from_archive = true;
+        assert_eq!(problems(&w.run(&[packed.clone()]).unwrap()), ["not-chosen"]);
+        w.wanted = Wanted::Only(vec![String::new()]);
+        let mut packed = w.stage.entry(0, &[("Packed.iso", &xbox_disc("packed"))]);
+        packed.from_archive = true;
+        let mut plain = w.stage.entry(0, &[("Plain.iso", b"no signature")]);
+        plain.from_archive = true;
+        assert_eq!(problems(&w.run(&[packed, plain]).unwrap()), ["ok", "ok"]);
+        assert_eq!(
+            filed(&w),
+            pairs(&[("", "Plain.iso"), ("xbox", "Packed.iso")])
+        );
+    }
+
+    /// A18 point 6: the staged primary changed after the decision (an xbox disc at the decision's
+    /// read, other bytes of the same size at the copy, whose sha1 the helper gave): the copy signs
+    /// as `""`, so the entry is `signature-mismatch`, its hidden folder is removed, the index and
+    /// pending.json name nothing of it, and the job's other entries are in.
+    #[test]
+    fn a_primary_changed_after_the_decision_is_signature_mismatch() {
+        let mut w = World::with_systems(signed_systems());
+        let first = xbox_disc("halo");
+        let mut later = first.clone();
+        // The magic gone: the same size, no signature.
+        later[0x1_0000] = b'X';
+        let halo = w.stage.entry(0, &[("Halo.iso", &later)]);
+        let at = halo.members[0].staged;
+        w.stage.files.get_mut(&at).unwrap().0 = first;
+        w.stage.rewritten.insert(at, later);
+        let nes = w.stage.entry(0, &[("Zelda.nes", b"rom")]);
+        let moved = w.run(&[halo, nes]).unwrap();
+        assert_eq!(problems(&moved), ["signature-mismatch", "ok"]);
+        assert_eq!(filed(&w), pairs(&[("nes", "Zelda.nes")]));
+        assert!(
+            w.tree().iter().all(|p| !p.starts_with("xbox/")),
+            "nothing of the set is left: {:?}",
+            w.tree()
+        );
+        assert!(w.pending().is_empty());
+        assert_eq!(w.reread().len(), 1);
+    }
+
+    /// A18 point 2: a disc whose root holds both executables matches two systems: a conflict is no
+    /// problem and no refusal; the entry stays `""` and the journal names the systems.
+    #[test]
+    fn a_signature_conflict_stays_empty_and_is_journalled() {
+        let mut w = World::with_systems(signed_systems());
+        let both = ruya_systems::fixture::xiso(&["default.xbe", "default.xex"]);
+        let entry = w.stage.entry(0, &[("Both.iso", &both)]);
+        assert_eq!(problems(&w.run(&[entry]).unwrap()), ["ok"]);
+        assert_eq!(filed(&w), pairs(&[("", "Both.iso")]));
+        assert_eq!(
+            *w.journal.lock().unwrap(),
+            ["ruya-gamedata: import: entry 0: signature-conflict xbox xbox360"]
+        );
+    }
+
+    /// A18 point 6: the decision's read is the copy's: a staged primary that fails a check on its
+    /// handle is refused by that check's name before anything is planned, one that is gone is
+    /// `staged-unreadable`.
+    #[test]
+    fn a_staged_primary_that_fails_its_checks_is_refused_at_the_decision() {
+        let mut w = World::with_systems(signed_systems());
+        let theirs = w.stage.entry(0, &[("Theirs.iso", &xbox_disc("theirs"))]);
+        w.stage
+            .files
+            .get_mut(&theirs.members[0].staged)
+            .unwrap()
+            .1
+            .uid = HELPER + 1;
+        let gone = w.stage.entry(0, &[("Gone.iso", &xbox_disc("gone"))]);
+        w.stage.files.remove(&gone.members[0].staged);
+        let moved = w.run(&[theirs, gone]).unwrap();
+        assert_eq!(problems(&moved), ["staged-owner", "staged-unreadable"]);
+        assert!(w.tree().is_empty(), "{:?}", w.tree());
     }
 }

@@ -5179,6 +5179,15 @@ if tool == "busctl":
             print('s "ok"')
         elif "--json=short" not in args:
             print('sa{sv}aa{sv}aa{sv}aa{sv} "ok" 1 "state" s "finished" 0 0 0')
+        elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso")):
+            # RUY-1899 (signature): the synthetic xiso is the xbox row (sig_row: the "" row, as before the signature).
+            size = os.path.getsize(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso"))
+            rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}
+            for k, v in (("files", 1), ("folders", 1), ("games", 1), ("duplicates", 0), ("not_games", 0), ("incomplete", 0), ("problems", 0)):
+                rec[k] = var("u", v)
+            rec["bytes"] = var("t", size)
+            row = {"system": var("s", "" if "sig_row" in bugs else "xbox"), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", size)}
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [row], [], []])))
         else:
             d = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check")
             size = lambda rel: os.path.getsize(os.path.join(d, rel))
@@ -5225,10 +5234,25 @@ if tool == "busctl":
                 # alone (import_every: every group of the drive, as an import that ignored `systems`).
                 open(held_p, "w").write(" ".join(h for h in held if h != scan))
                 ip = os.path.join(rt, "state", "index.json")
-                doc = json.load(open(ip, encoding="utf-8"))
+                try:
+                    doc = json.load(open(ip, encoding="utf-8"))
+                except (OSError, ValueError):
+                    doc = {"version": 1, "entries": []}
                 one = lambda eid, system, name: {"id": eid, "system": system, "title": "t", "added": 0, "primary": 0, "discs": 1,
                                                  "members": [{"name": name, "size": 16, "sha1": "0" * 40}]}
-                doc["entries"].append(one("f" * 32, "gb", "game.gb"))
+                signed = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso")
+                if os.path.isfile(signed):
+                    # RUY-1899 (signature): the xiso filed under xbox and copied into xbox/<id>/ (sig_needs_system: under "",
+                    # as the mover did before the signature; sig_no_file: the index names it, the file is not there).
+                    eid = "d" * 32
+                    system = "" if "sig_needs_system" in bugs else "xbox"
+                    doc["entries"].append(one(eid, system, "Signed.iso"))
+                    if "sig_no_file" not in bugs:
+                        folder = os.path.join(rt, "coll", system or "needs-system", eid)
+                        os.makedirs(folder, exist_ok=True)
+                        open(os.path.join(folder, "Signed.iso"), "wb").write(open(signed, "rb").read())
+                else:
+                    doc["entries"].append(one("f" * 32, "gb", "game.gb"))
                 if "import_every" in bugs:
                     doc["entries"].append(one("f" * 31 + "e", "nes", "good.nes"))
                 json.dump(doc, open(ip, "w", encoding="utf-8"))
@@ -5419,6 +5443,13 @@ if tool == "probe" and args[0] in ("romscan", "romimport") and zips_drive and os
             print("ENTRY file path=Goku.zip inner=Goku (TorrentZip).gba members=1 discs=1 primary=%s names=Goku (TorrentZip).gba staged=1" % ("0" * 40))
         print("ENTRY file path=Sonic.7z inner=Sonic (7z).nes members=1 discs=1 primary=%s names=Sonic (7z).nes staged=2" % ("0" * 40))
         print("DONE walked=2 entries=%d problems=%d bytes=303120" % (2 - bad_zip, bad_zip))
+    sys.exit(0)
+if tool == "probe" and args[0] == "romscan" and os.path.isfile(os.path.join(args[1], "Signed.iso")):
+    # RUY-1899 (signature): what the real helper's scan sends for the synthetic xiso (checked on the host against the
+    # helper and its xiso fixture); sig_unsigned: as the helper did before RUY-1899, the xiso a "" entry.
+    size = os.path.getsize(os.path.join(args[1], "Signed.iso"))
+    print("SCANENTRY file group=%s members=1 discs=1 bytes=%d names=Signed.iso" % ("-" if "sig_unsigned" in bugs else "xbox", size))
+    print("SCANDONE files=1 folders=0 not_games=0 incomplete=0 problems=0")
     sys.exit(0)
 if tool == "probe" and args[0] == "romscan":
     # vm-roms-probe.py romscan <drive> (RUY-1744): what the real helper's scan sends for the check's fixture
@@ -5951,6 +5982,34 @@ for case in "zip_refused:FAIL: the scan lists the TorrentZip's gba game" "zip_re
     out="$(FAKE_BUG="${case%%:*}" roms zips)"
     expect_contains "roms zips: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms zips: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+# RUY-1899: signature, a disc image filed by its signature: a sparse synthetic xiso written onto the stick (none: a folder
+# of the work folder, and the bus part SKIPs), the helper's scan (faked for that drive) lists it as xbox, Scan's row is
+# xbox, Import with systems [xbox] files it under xbox/<id>/, and it is deleted again.
+out="$(roms signature)"
+for want in "PASS: the helper's scan files the synthetic xiso as xbox by its signature" "PASS: the scan ends with one file and no problem" \
+    "PASS: ruya-shell's Scan answers ok and a scan id" "PASS: the scan's one row is xbox, with the xiso's bytes" \
+    "PASS: Import of the scan with systems [xbox] answers ok and a job id" "PASS: its job finished ok in its copy phase" \
+    "PASS: the index gains exactly the xiso, filed under xbox" "PASS: its file is in the collection's xbox/<id>/" "ALL CHECKS PASSED"; do
+    expect_contains "roms signature: $want" "$out" "$want"
+done
+expect_lacks "roms signature: no FAIL when all is well" "$out" "FAIL"
+expect_contains "roms signature: the xiso is 542720 bytes, its root at sector 0x108" "$out" "bytes=542720 names=Signed.iso"
+[ ! -e "$rt/media/ruya-shell/STICK/ruya-roms-signature" ] && pass "roms signature: the drive is removed from the stick afterwards" \
+    || fail "roms signature: the stick keeps ruya-roms-signature"
+[ ! -e "$rt/coll/xbox/$(printf 'd%.0s' $(seq 1 32))" ] && pass "roms signature: the imported entry is deleted again" \
+    || fail "roms signature: the collection keeps the xbox entry"
+out="$(FAKE_BUG=no_stick roms signature)"
+expect_contains "roms signature: no stick reads a folder of the work folder" "$out" "no stick in $rt/media/ruya-shell"
+expect_contains "roms signature: no stick SKIPs the bus part" "$out" "SKIP: the import over the bus needs a mounted removable volume"
+expect_contains "roms signature: no stick still passes" "$out" "ALL CHECKS PASSED"
+[ ! -d "$rt/work/signature-drive" ] && pass "roms signature: the work folder's drive is removed afterwards" || fail "roms signature: left $rt/work/signature-drive"
+for case in "sig_unsigned:FAIL: the helper's scan files the synthetic xiso as xbox" "sig_row:FAIL: the scan's one row is xbox" \
+    "sig_needs_system:FAIL: the index gains exactly the xiso, filed under xbox" "sig_no_file:FAIL: no $rt/coll/xbox/"; do
+    out="$(FAKE_BUG="${case%%:*}" roms signature)"
+    rm -rf "$rt/coll/needs-system" "$rt/coll/xbox"
+    expect_contains "roms signature: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "roms signature: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 # RUY-1449: access, what the image gives the import: the media folder's ACL, gamedata's search of a stick,
 # the staging folder it may write and the helper's group (the probe's answers faked per user and bug).

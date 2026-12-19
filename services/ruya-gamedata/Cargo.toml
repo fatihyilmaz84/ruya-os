@@ -32,5 +32,6 @@ ruya-users = { path = "../ruya-users" }  # the import helper's uid by name, the 
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 
 [dev-dependencies]
+ruya-systems = { path = "../ruya-systems", features = ["fixtures"] }  # the xiso the mover's tests file by signature (RUY-1899)
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)
 tempfile = "3"

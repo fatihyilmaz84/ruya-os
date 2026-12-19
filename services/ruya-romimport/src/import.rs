@@ -1,7 +1,8 @@
 //! One request, an import job or a scan, over injected I/O ([`Drive`] for the drive's folder,
 //! [`Stage`] for `<job>/`, [`Sink`] for the connection, a clock), so every rule runs on every
 //! host; `main.rs` has the Linux implementations. The import's groups and the scan's records are
-//! ADR-048 A16; which file is a game, and of which group, is `ruya_systems::Systems::group`.
+//! ADR-048 A16; which file is a game, and of which group, is `ruya_systems::Systems::group_signed`
+//! for a file on the drive and `Systems::group` for an archive member (A18 point 5).
 //!
 //! 1. **Walk** the drive with `ruya_fs::walk` (the one bounded walker: names and sizes only, never
 //!    over a link or a mount) within `MAX_WALKED` entries, [`MAX_DEPTH`] levels and
@@ -14,8 +15,12 @@
 //!    descriptors are read (at most `MAX_DESCRIPTOR` each, and within `descriptor_text` for all the
 //!    job holds at once, else `too-many-sets`), into memory.
 //! 3. **Recognise** the folder's sets ([`crate::sets`]); each set and each loose file is one entry
-//!    to be, of the group `Systems::group` gives it. A loose file that is not a game is counted and
-//!    never staged (A16 point 3).
+//!    to be, of the group `Systems::group_signed` gives it on the drive: a disc image that needs a
+//!    system is opened and its signature read (A18 points 4 and 5, through
+//!    `ruya_systems::OpenOnRead`, so no other file is opened), and one whose primary does not open
+//!    or read is the problem `unreadable`. An archive member's group is its name's
+//!    (`Systems::group`, never signed: its bytes are known only once unpacked; the mover signs it).
+//!    A loose file that is not a game is counted and never staged (A16 point 3).
 //! 4. A **scan** sends each entry as `scan-entry` (its group, its members' names and sizes, never
 //!    their bytes), each set with a missing member as `scan-incomplete` (at most
 //!    `MAX_INCOMPLETE`), then `scan-done`. It copies, hashes and stages nothing (A16 point 2).
@@ -37,7 +42,7 @@ use std::time::Duration;
 
 use ruya_fs::walk::{self, walk, DirSource, ScanSource};
 use ruya_fs::Kind;
-use ruya_systems::{Group, Systems};
+use ruya_systems::{Group, OpenOnRead, Systems};
 
 use crate::digest::Hashes;
 use crate::limits::{
@@ -619,7 +624,7 @@ impl Job<'_> {
         found: Vec<Found>,
         drive: Option<&D>,
     ) -> Result<(), Stop> {
-        let candidates = self.recognise(place, &found)?;
+        let candidates = self.recognise(place, &found, drive)?;
         if self.scanning() {
             for c in candidates {
                 self.scan_entry(place, &found, c)?;
@@ -642,8 +647,17 @@ impl Job<'_> {
         Ok(())
     }
 
-    /// Step 3: the folder's entries to be, each with its group; the refused descriptors told.
-    fn recognise(&mut self, place: &Place, found: &[Found]) -> Result<Vec<Candidate>, Stop> {
+    /// Step 3: the folder's entries to be, each with its group; the refused descriptors told. An
+    /// entry of a folder on the drive (`drive` given) gets `Systems::group_signed`'s group, its
+    /// primary opened only when the matcher reads it (A18 point 5; a primary that does not open
+    /// or read is `unreadable`, and no entry); one of an archive's folder (`drive` none) its
+    /// name's, `Systems::group`: its bytes are known only once unpacked, and the mover signs it.
+    fn recognise<D: Drive>(
+        &mut self,
+        place: &Place,
+        found: &[Found],
+        drive: Option<&D>,
+    ) -> Result<Vec<Candidate>, Stop> {
         let items: Vec<Item> = found
             .iter()
             .map(|f| Item {
@@ -694,12 +708,28 @@ impl Job<'_> {
         let mut candidates = Vec::with_capacity(out.len());
         for (kind, members, primary, discs) in out {
             let first = &found[members[0]].name;
-            let group = match self.systems.group(first, &found[members[primary]].name) {
+            let name = &found[members[primary]].name;
+            let group = match drive {
+                Some(drive) => {
+                    let (path, _) = place.of(name);
+                    let mut src = OpenOnRead::new(|| drive.open(&path));
+                    match self.systems.group_signed(first, name, &mut src) {
+                        Ok(signed) => signed.group,
+                        Err(_) => {
+                            self.problem(Problem::Unreadable, &path, "")?;
+                            continue;
+                        }
+                    }
+                }
+                None => self.systems.group(first, name),
+            };
+            let group = match group {
+                Group::System(id) => id.to_owned(),
+                Group::NeedsSystem => String::new(),
                 Group::NotAGame => {
                     self.not_games += 1;
                     continue;
                 }
-                g => g.id().unwrap_or_default().to_owned(),
             };
             candidates.push(Candidate {
                 kind,

@@ -47,6 +47,11 @@ pub(crate) fn sha1_of(bytes: &[u8]) -> String {
 pub(crate) struct FakeStage {
     pub(crate) files: BTreeMap<u32, (Vec<u8>, StagedStat)>,
     pub(crate) removed: Vec<u32>,
+    /// The opens of each staged file.
+    pub(crate) opens: BTreeMap<u32, usize>,
+    /// The bytes a staged file holds after its first open: somebody rewrote it between the mover's
+    /// decision and its copy (ADR-048 A18 point 6).
+    pub(crate) rewritten: BTreeMap<u32, Vec<u8>>,
     next: u32,
 }
 
@@ -72,6 +77,7 @@ impl FakeStage {
     /// A staged entry of one disc (a test of an m3u sets its own count).
     pub(crate) fn entry(&mut self, primary: usize, members: &[(&str, &[u8])]) -> StagedEntry {
         StagedEntry {
+            from_archive: false,
             primary,
             discs: 1,
             members: members.iter().map(|(n, b)| self.put(n, b)).collect(),
@@ -87,6 +93,12 @@ impl Staging for FakeStage {
             .get(&staged)
             .cloned()
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        *self.opens.entry(staged).or_default() += 1;
+        if let Some(later) = self.rewritten.remove(&staged) {
+            if let Some(file) = self.files.get_mut(&staged) {
+                file.0 = later;
+            }
+        }
         Ok((io::Cursor::new(bytes), stat))
     }
     fn remove(&mut self, staged: u32) -> io::Result<()> {
@@ -146,6 +158,7 @@ impl Faulty {
 impl CollectionFs for Faulty {
     type Set = OpenSet;
     type File = std::fs::File;
+    type Member = std::fs::File;
     fn start_set(&mut self, dir: &str, id: &str) -> io::Result<OpenSet> {
         self.inner.start_set(dir, id)
     }
@@ -161,6 +174,9 @@ impl CollectionFs for Faulty {
     }
     fn finish(&mut self, file: std::fs::File) -> io::Result<()> {
         self.inner.finish(file)
+    }
+    fn open_member(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
+        self.inner.open_member(set, name)
     }
     fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {
         self.inner.commit_set(set, dir, id)
@@ -247,6 +263,21 @@ impl StateStore for Store {
     }
 }
 
+/// [`systems`] and two systems by signature (ADR-048 A18; the image's xdvdfs rows): an xiso whose
+/// root holds `default.xbe` is `xbox`, `default.xex` `xbox360`, both a conflict.
+pub(crate) fn signed_systems() -> Systems {
+    Systems::parse(
+        "disc_images = [\"bin\", \"iso\", \"img\", \"chd\"]\n\
+         [[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n\
+         [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\n\
+         [[system]]\nid = \"xbox\"\nname = \"X\"\nlibretro = \"L\"\n\
+         [[system.signature]]\nmedia = \"xdvdfs\"\nroot_file = \"default.xbe\"\n\
+         [[system]]\nid = \"xbox360\"\nname = \"X\"\nlibretro = \"L\"\n\
+         [[system.signature]]\nmedia = \"xdvdfs\"\nroot_file = \"default.xex\"\n",
+    )
+    .unwrap()
+}
+
 /// A collection folder, a state folder and the service's collection over them.
 pub(crate) struct World {
     pub(crate) coll: tempfile::TempDir,
@@ -263,6 +294,8 @@ pub(crate) struct World {
     /// The box art folder and its store (Delete's and FixMatch's removals, `manage.rs`).
     pub(crate) art_dir: tempfile::TempDir,
     pub(crate) art: std::sync::Arc<crate::art::ArtStore>,
+    /// The jobs' journal lines.
+    pub(crate) journal: std::sync::Mutex<Vec<String>>,
 }
 
 impl World {
@@ -302,6 +335,7 @@ impl World {
             wanted: Wanted::Every,
             art_dir,
             art,
+            journal: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -313,7 +347,9 @@ impl World {
             n = n.wrapping_add(1);
             Ok(draws.next().unwrap_or([n; ENTRY_ID_BYTES]))
         };
+        let journal = &self.journal;
         let mut job = Job {
+            journal: &|line| journal.lock().unwrap().push(line.to_owned()),
             fs: &mut self.fs,
             staging: &mut self.stage,
             store: &mut self.store,

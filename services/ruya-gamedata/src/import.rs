@@ -120,6 +120,7 @@ impl ImportArgs {
 /// A set as the mover takes it, from the helper's entry.
 pub fn staged(entry: wire::Entry) -> StagedEntry {
     StagedEntry {
+        from_archive: !entry.inner.is_empty(),
         primary: usize::from(entry.primary),
         discs: usize::from(entry.discs),
         members: entry
@@ -431,6 +432,7 @@ impl ImportIo for HelperRun {
             index_cap: crate::index::MAX_INDEX,
             added,
             wanted,
+            journal: &|line| eprintln!("{line}"),
         };
         mover::import(shared, &mut job, entries)
     }
