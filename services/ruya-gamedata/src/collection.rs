@@ -22,11 +22,12 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, TryLockError};
 
+use crate::fsio::poisoned;
 use crate::index::{
     Change, Entry, Filter, Index, ManageFilter, Member, INTERNAL_LOCATION, MAX_INDEX, MAX_PAGE,
 };
 use crate::layout;
-use crate::mover::{poisoned, StateStore};
+use crate::mover::StateStore;
 use crate::status::Status;
 use ruya_systems::{System, Systems};
 

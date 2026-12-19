@@ -191,7 +191,7 @@ pub enum Cover {
     Stop,
 }
 
-/// The random bytes of an art token (`mover::random_bytes`; a fake in tests).
+/// The random bytes of an art token (`fsio::random_bytes`; a fake in tests).
 pub type TokenBytes = Box<dyn FnMut() -> io::Result<[u8; ART_TOKEN_BYTES]> + Send>;
 /// Where the journal lines go (`eprintln!`; captured in tests).
 pub type Log = Box<dyn Fn(&str) + Send>;
@@ -228,7 +228,7 @@ impl Covers {
             settings,
             art,
             missed,
-            random: Box::new(crate::mover::random_bytes::<ART_TOKEN_BYTES>),
+            random: Box::new(crate::fsio::random_bytes::<ART_TOKEN_BYTES>),
             log: Box::new(|line| eprintln!("{line}")),
         }
     }

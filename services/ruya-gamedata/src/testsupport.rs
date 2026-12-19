@@ -1,0 +1,405 @@
+//! The mover's fakes around a real collection and state folder (`World`), shared with the tests of
+//! the mover, Delete and FixMatch (`manage.rs`), the identification and the bus (RUY-1809: moved out
+//! of `mover.rs`).
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::collection::{Collection, Shared};
+use crate::fsio::{CollectionDir, OpenSet, StateDir};
+use crate::index::{Index, MAX_INDEX};
+use crate::mover::{
+    copy_hashing, import, CollectionFs, Job, Moved, StagedEntry, StagedMember, StagedStat, Staging,
+    StateStore,
+};
+use crate::pending::{parse_pending, sweep, PendingSet, Swept};
+use crate::status::Status;
+use ruya_ids::ENTRY_ID_BYTES;
+use ruya_romimport_wire::wire::Wanted;
+use ruya_systems::Systems;
+
+/// ruya-romimport's uid in these tests.
+pub(crate) const HELPER: u32 = 977;
+/// The clock of the jobs in these tests: every entry they add has it as `added`.
+pub(crate) const ADDED: u64 = 1_764_460_800;
+
+pub(crate) fn systems() -> Systems {
+    // The image's disc images (ADR-048 A16 point 3): a loose `.bin` is a game that needs a
+    // system.
+    Systems::parse(
+        "disc_images = [\"bin\", \"iso\", \"img\", \"chd\"]\n\
+         [[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n\
+         [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\n",
+    )
+    .unwrap()
+}
+
+pub(crate) fn sha1_of(bytes: &[u8]) -> String {
+    let mut sink = Vec::new();
+    copy_hashing(&mut &bytes[..], &mut sink, bytes.len() as u64)
+        .unwrap()
+        .1
+}
+
+/// The staged files of one job, in memory: number -> bytes and what fstat says.
+#[derive(Default)]
+pub(crate) struct FakeStage {
+    pub(crate) files: BTreeMap<u32, (Vec<u8>, StagedStat)>,
+    pub(crate) removed: Vec<u32>,
+    next: u32,
+}
+
+impl FakeStage {
+    /// Stage `bytes` as the helper does; the member it describes.
+    pub(crate) fn put(&mut self, name: &str, bytes: &[u8]) -> StagedMember {
+        self.next += 1;
+        let stat = StagedStat {
+            regular: true,
+            links: 1,
+            uid: HELPER,
+            size: bytes.len() as u64,
+        };
+        self.files.insert(self.next, (bytes.to_vec(), stat));
+        StagedMember {
+            staged: self.next,
+            name: name.to_owned(),
+            size: bytes.len() as u64,
+            sha1: sha1_of(bytes),
+        }
+    }
+
+    /// A staged entry of one disc (a test of an m3u sets its own count).
+    pub(crate) fn entry(&mut self, primary: usize, members: &[(&str, &[u8])]) -> StagedEntry {
+        StagedEntry {
+            primary,
+            discs: 1,
+            members: members.iter().map(|(n, b)| self.put(n, b)).collect(),
+        }
+    }
+}
+
+impl Staging for FakeStage {
+    type File = io::Cursor<Vec<u8>>;
+    fn open(&mut self, staged: u32) -> io::Result<(io::Cursor<Vec<u8>>, StagedStat)> {
+        let (bytes, stat) = self
+            .files
+            .get(&staged)
+            .cloned()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        Ok((io::Cursor::new(bytes), stat))
+    }
+    fn remove(&mut self, staged: u32) -> io::Result<()> {
+        self.files.remove(&staged);
+        self.removed.push(staged);
+        Ok(())
+    }
+}
+
+/// What can go wrong around the real collection folder: a create that fails, or a panic (the
+/// process dies) at the n-th member create, a cleanup that cannot remove; a panic at the n-th
+/// set removal (a Delete), before or after a set's move (a FixMatch), a move that fails (once).
+pub(crate) struct Faulty {
+    inner: CollectionDir,
+    creates: usize,
+    pub(crate) fail_at: Option<usize>,
+    pub(crate) die_at: Option<usize>,
+    pub(crate) cleanup_fails: bool,
+    removes: usize,
+    pub(crate) die_at_remove: Option<usize>,
+    pub(crate) die_before_move: bool,
+    pub(crate) die_after_move: bool,
+    pub(crate) move_fails: bool,
+    moves: usize,
+    fail_move_at: Option<usize>,
+}
+
+impl Faulty {
+    fn new(root: &Path) -> Faulty {
+        Faulty {
+            inner: CollectionDir::open(root).unwrap(),
+            creates: 0,
+            fail_at: None,
+            die_at: None,
+            cleanup_fails: false,
+            removes: 0,
+            die_at_remove: None,
+            die_before_move: false,
+            die_after_move: false,
+            move_fails: false,
+            moves: 0,
+            fail_move_at: None,
+        }
+    }
+
+    /// The n-th move from now fails (1: the next), and only that one.
+    pub(crate) fn fail_next_move(&mut self, n: usize) {
+        self.fail_move_at = Some(self.moves + n);
+    }
+
+    /// The process dies at the n-th set removal from now (1: the next).
+    pub(crate) fn die_at_next_remove(&mut self, n: usize) {
+        self.die_at_remove = Some(self.removes + n);
+    }
+}
+
+impl CollectionFs for Faulty {
+    type Set = OpenSet;
+    type File = std::fs::File;
+    fn start_set(&mut self, dir: &str, id: &str) -> io::Result<OpenSet> {
+        self.inner.start_set(dir, id)
+    }
+    fn create(&mut self, set: &OpenSet, name: &str) -> io::Result<std::fs::File> {
+        self.creates += 1;
+        if self.die_at == Some(self.creates) {
+            panic!("the process dies at member {}", self.creates);
+        }
+        if self.fail_at == Some(self.creates) {
+            return Err(io::Error::other("disk error"));
+        }
+        self.inner.create(set, name)
+    }
+    fn finish(&mut self, file: std::fs::File) -> io::Result<()> {
+        self.inner.finish(file)
+    }
+    fn commit_set(&mut self, set: OpenSet, dir: &str, id: &str) -> io::Result<()> {
+        self.inner.commit_set(set, dir, id)
+    }
+    fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()> {
+        self.removes += 1;
+        if self.die_at_remove == Some(self.removes) {
+            panic!("the process dies at set removal {}", self.removes);
+        }
+        if self.cleanup_fails {
+            return Err(io::Error::other("cannot remove"));
+        }
+        self.inner.remove_set(dir, name)
+    }
+    fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()> {
+        if self.die_before_move {
+            panic!("the process dies before the move");
+        }
+        self.moves += 1;
+        if self.move_fails || self.fail_move_at == Some(self.moves) {
+            // Once: the take-back after it renames.
+            self.move_fails = false;
+            return Err(io::Error::other("cannot rename"));
+        }
+        self.inner.move_set(from, to, id)?;
+        if self.die_after_move {
+            panic!("the process dies after the move");
+        }
+        Ok(())
+    }
+}
+
+/// The state folder, with an index write that fails or kills the process, and a pending write
+/// that kills it.
+pub(crate) struct Store {
+    inner: StateDir,
+    pub(crate) index_fails: bool,
+    pub(crate) index_dies: bool,
+    /// The index is written, then its flush reports an error.
+    pub(crate) index_flush_fails: bool,
+    /// Reading the index back fails too.
+    pub(crate) index_unreadable: bool,
+    pending_writes: usize,
+    /// The process dies at the n-th write of pending.json (before it is written).
+    pub(crate) pending_dies_at: Option<usize>,
+}
+
+impl Store {
+    /// The process dies at the n-th write of pending.json from now (1: the next).
+    pub(crate) fn die_at_next_pending_write(&mut self, n: usize) {
+        self.pending_dies_at = Some(self.pending_writes + n);
+    }
+}
+
+impl StateStore for Store {
+    fn write_index(&mut self, text: &str) -> io::Result<()> {
+        if self.index_dies {
+            panic!("the process dies before the index is written");
+        }
+        if self.index_fails {
+            return Err(io::Error::other("read-only"));
+        }
+        self.inner.write_index(text)?;
+        if self.index_flush_fails {
+            return Err(io::Error::other("fsync of the folder failed"));
+        }
+        Ok(())
+    }
+    fn read_index(&self) -> io::Result<Option<String>> {
+        if self.index_unreadable {
+            return Err(io::Error::other("I/O error"));
+        }
+        self.inner.read_index()
+    }
+    fn write_pending(&mut self, text: &str) -> io::Result<()> {
+        self.pending_writes += 1;
+        if self.pending_dies_at == Some(self.pending_writes) {
+            panic!("the process dies at pending write {}", self.pending_writes);
+        }
+        self.inner.write_pending(text)
+    }
+    fn read_pending(&self) -> io::Result<Option<String>> {
+        self.inner.read_pending()
+    }
+}
+
+/// A collection folder, a state folder and the service's collection over them.
+pub(crate) struct World {
+    pub(crate) coll: tempfile::TempDir,
+    pub(crate) state: tempfile::TempDir,
+    pub(crate) collection: std::sync::Arc<Shared>,
+    pub(crate) stage: FakeStage,
+    pub(crate) fs: Faulty,
+    pub(crate) store: Store,
+    pub(crate) free: u64,
+    pub(crate) draws: Vec<[u8; ENTRY_ID_BYTES]>,
+    pub(crate) index_cap: u64,
+    /// The import's groups (`Wanted::Every` unless a test chooses).
+    pub(crate) wanted: Wanted,
+    /// The box art folder and its store (Delete's and FixMatch's removals, `manage.rs`).
+    pub(crate) art_dir: tempfile::TempDir,
+    pub(crate) art: std::sync::Arc<crate::art::ArtStore>,
+}
+
+impl World {
+    pub(crate) fn new() -> World {
+        World::with_systems(systems())
+    }
+
+    /// A world whose collection has `systems` (`reread` reads with this module's).
+    pub(crate) fn with_systems(systems: Systems) -> World {
+        let coll = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let fs = Faulty::new(coll.path());
+        let art_dir = tempfile::tempdir().unwrap();
+        let art = std::sync::Arc::new(crate::art::tests::store_in(art_dir.path()));
+        let store = Store {
+            inner: StateDir::open(state.path()).unwrap(),
+            index_fails: false,
+            index_dies: false,
+            index_flush_fails: false,
+            index_unreadable: false,
+            pending_writes: 0,
+            pending_dies_at: None,
+        };
+        World {
+            collection: std::sync::Arc::new(Shared::new(Collection::new(
+                systems,
+                Ok(Index::default()),
+            ))),
+            coll,
+            state,
+            stage: FakeStage::default(),
+            fs,
+            store,
+            free: u64::MAX,
+            draws: Vec::new(),
+            index_cap: MAX_INDEX,
+            wanted: Wanted::Every,
+            art_dir,
+            art,
+        }
+    }
+
+    pub(crate) fn run(&mut self, entries: &[StagedEntry]) -> Result<Moved, Status> {
+        let free = self.free;
+        let mut draws = std::mem::take(&mut self.draws).into_iter();
+        let mut n = 0u8;
+        let mut random = move || -> io::Result<[u8; ENTRY_ID_BYTES]> {
+            n = n.wrapping_add(1);
+            Ok(draws.next().unwrap_or([n; ENTRY_ID_BYTES]))
+        };
+        let mut job = Job {
+            fs: &mut self.fs,
+            staging: &mut self.stage,
+            store: &mut self.store,
+            helper_uid: HELPER,
+            free_bytes: &move || Ok(free),
+            random: &mut random,
+            index_cap: self.index_cap,
+            added: ADDED,
+            wanted: &self.wanted,
+        };
+        import(&self.collection, &mut job, entries)
+    }
+
+    pub(crate) fn path(&self, rel: &str) -> PathBuf {
+        self.coll.path().join(rel)
+    }
+
+    /// Every path below the collection folder, `/`-separated, sorted.
+    pub(crate) fn tree(&self) -> Vec<String> {
+        fn walk(base: &Path, at: &Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(at).unwrap() {
+                let p = e.unwrap().path();
+                let rel = p
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push(rel);
+                if p.is_dir() {
+                    walk(base, &p, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(self.coll.path(), self.coll.path(), &mut out);
+        out.sort();
+        out
+    }
+
+    /// The index file as a restarted service reads it.
+    pub(crate) fn reread(&self) -> Index {
+        Index::read(self.state.path(), &systems()).unwrap().0
+    }
+
+    pub(crate) fn pending(&self) -> Vec<PendingSet> {
+        self.store
+            .read_pending()
+            .unwrap()
+            .map(|t| parse_pending(&t).unwrap())
+            .unwrap_or_default()
+    }
+
+    /// A restart: the index read again, then the sweep.
+    pub(crate) fn restart(&mut self) -> Swept {
+        let (index, left_out) = Index::read(self.state.path(), &systems()).unwrap();
+        assert!(left_out.is_empty(), "{left_out:?}");
+        let mut fs = CollectionDir::open(self.coll.path()).unwrap();
+        let swept = sweep(&mut fs, &mut self.store, Some(&index));
+        // A new process: a lock the crash poisoned is a new one, and so are the fakes.
+        self.collection = std::sync::Arc::new(Shared::new(Collection::new(systems(), Ok(index))));
+        self.fs = Faulty::new(self.coll.path());
+        self.store.pending_dies_at = None;
+        self.store.index_dies = false;
+        swept
+    }
+}
+
+pub(crate) fn id(n: u8) -> String {
+    ruya_ids::entry_id_from([n; ENTRY_ID_BYTES])
+}
+
+pub(crate) fn ok(moved: &Moved) -> Vec<String> {
+    moved
+        .outcomes
+        .iter()
+        .map(|o| {
+            o.clone()
+                .unwrap_or_else(|p| panic!("refused: {}", p.code()))
+        })
+        .collect()
+}
+
+pub(crate) fn problems(moved: &Moved) -> Vec<&'static str> {
+    moved
+        .outcomes
+        .iter()
+        .map(|o| o.as_ref().err().map_or("ok", |p| p.code()))
+        .collect()
+}

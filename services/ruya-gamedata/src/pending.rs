@@ -1,0 +1,275 @@
+//! What a change plans and what the start-up sweep takes back (ADR-048 A11 point 4; split from
+//! `mover.rs`, RUY-1809): the sets of `pending.json` ([`PendingSet`], [`Plan`]), the sweep that
+//! removes or moves what a crash left ([`sweep`], [`sweep_staging`]) and [`moved_already`]. An import
+//! (`mover::import`), Delete and FixMatch (`manage.rs`) write their plan here before they touch a
+//! folder.
+
+use std::io;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::index::Index;
+use crate::layout::{self, NEEDS_SYSTEM_DIR};
+use crate::mover::{CollectionFs, StateStore};
+use crate::status::Status;
+
+/// The planned sets of the running job, in the service's state folder beside the index.
+pub const PENDING_FILE: &str = "pending.json";
+/// The largest pending file read (a job of 100 000 entries is about 7 MiB).
+pub const MAX_PENDING: u64 = 16 * 1024 * 1024;
+
+/// One planned set of `pending.json`: a set an import fills or a Delete removes is at `<dir>/<id>`
+/// (the sweep removes it when the index does not name it); a set FixMatch moves (`from`) goes from
+/// `<from>/<id>` to `<dir>/<id>` (the sweep puts it where the index says).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PendingSet {
+    pub dir: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingDoc {
+    version: u32,
+    sets: Vec<PendingSet>,
+}
+
+pub(crate) fn pending_text(sets: &[PendingSet]) -> String {
+    let doc = PendingDoc {
+        version: 1,
+        sets: sets.to_vec(),
+    };
+    // Strings only: serialising cannot fail.
+    serde_json::to_string(&doc).expect("the pending sets serialise")
+}
+
+/// The pending sets of `text`; the whole file is refused when one set is not a system folder and
+/// an entry id, or moves from a folder that is not a system folder (it is never acted on in part).
+pub(crate) fn parse_pending(text: &str) -> Result<Vec<PendingSet>, String> {
+    let doc: PendingDoc = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if doc.version != 1 {
+        return Err(format!("version {}, not 1", doc.version));
+    }
+    let folder = |dir: &str| dir == NEEDS_SYSTEM_DIR || ruya_ids::valid_system_id(dir);
+    for s in &doc.sets {
+        if !folder(&s.dir)
+            || !ruya_ids::valid_entry_id(&s.id)
+            || s.from.as_deref().is_some_and(|from| !folder(from))
+        {
+            return Err(format!("{:?}/{:?} is not a set folder", s.dir, s.id));
+        }
+    }
+    Ok(doc.sets)
+}
+
+/// The plan of the running change (an import job, a Delete, a FixMatch), in `pending.json`: the
+/// sets an earlier change or the sweep kept for the next start, which every write keeps.
+pub(crate) struct Plan {
+    kept: Vec<PendingSet>,
+}
+
+impl Plan {
+    /// The kept sets of `pending.json`. `Failed` (logged with `what`) when it does not read: it
+    /// may name folders to remove, so it is never overwritten (fail closed).
+    pub(crate) fn read(store: &dyn StateStore, what: &str) -> Result<Plan, Status> {
+        match store
+            .read_pending()
+            .map_err(|e| e.to_string())
+            .and_then(|t| t.map_or(Ok(Vec::new()), |t| parse_pending(&t)))
+        {
+            Ok(kept) => Ok(Plan { kept }),
+            Err(why) => {
+                eprintln!(
+                    "ruya-gamedata: {what}: {PENDING_FILE} is not usable, nothing changed: {why}"
+                );
+                Err(Status::Failed)
+            }
+        }
+    }
+
+    /// Write the kept sets and `own`, before anything of `own` is touched.
+    pub(crate) fn write(&self, store: &mut dyn StateStore, own: &[PendingSet]) -> io::Result<()> {
+        let pending: Vec<PendingSet> = self.kept.iter().chain(own).cloned().collect();
+        store.write_pending(&pending_text(&pending))
+    }
+
+    /// The change is done (or wholly taken back): `pending.json` back to the kept sets.
+    pub(crate) fn end(&self, store: &mut dyn StateStore) {
+        clear_pending(store, &self.kept);
+    }
+}
+
+/// Write `pending.json` back to `kept` (the sets an earlier change or the sweep left for the next
+/// start; empty when there are none). A failure is logged: the next start finds every set it
+/// names in the index, or removes it, and empties it then.
+fn clear_pending(store: &mut dyn StateStore, kept: &[PendingSet]) {
+    if let Err(e) = store.write_pending(&pending_text(kept)) {
+        eprintln!("ruya-gamedata: {PENDING_FILE} not emptied: {e}");
+    }
+}
+
+/// What the start-up sweep did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Swept {
+    /// The sets `pending.json` named whose hidden folders are gone now.
+    pub named: usize,
+    /// Of those, the ones the index does not name, whose set folders are gone now too.
+    pub unlisted: usize,
+    /// The sets a FixMatch moved whose folder is now where the index says (`PendingSet::from`).
+    pub moved: usize,
+    /// `pending.json` was kept for the next start (why, logged).
+    pub kept: bool,
+}
+
+/// The start-up sweep of the sets a change left (module docs): every set `pending.json` names loses
+/// its hidden folder `<dir>/.<id>` (never in the index), and its folder `<dir>/<id>` when `index`
+/// does not name it (an import's set the index never got, a Delete's set the index no longer
+/// names). A set a FixMatch moved is put where `index` says: its folder renamed back to `<from>`
+/// or on to `<dir>` (`CollectionFs::move_set`); when `index` no longer names it (a Delete after a
+/// move the plan kept), both `<from>/<id>` and `<dir>/<id>` are removed, as for any set the index
+/// does not name. `index` is `Some` only when the
+/// index read cleanly (the file read, and no entry left out): with a corrupt or partly read index
+/// nothing but hidden folders is removed or moved and `pending.json` is kept, so a sweep can never
+/// take a listed entry. A `pending.json` that does not read is kept and nothing is removed.
+/// Nothing outside what it names is ever looked at.
+pub fn sweep<C: CollectionFs>(
+    fs: &mut C,
+    store: &mut dyn StateStore,
+    index: Option<&Index>,
+) -> Swept {
+    let mut swept = Swept::default();
+    let sets = match store
+        .read_pending()
+        .map_err(|e| e.to_string())
+        .and_then(|text| text.map_or(Ok(Vec::new()), |text| parse_pending(&text)))
+    {
+        Ok(sets) => sets,
+        Err(why) => {
+            eprintln!("ruya-gamedata: {PENDING_FILE} is not usable, kept, nothing swept: {why}");
+            swept.kept = true;
+            return swept;
+        }
+    };
+    if sets.is_empty() {
+        return swept;
+    }
+    let mut all_done = true;
+    for s in &sets {
+        if let Some(from) = &s.from {
+            let Some(index) = index else { continue };
+            match sweep_move(fs, index, from, s) {
+                Ok(Settled::Moved) => swept.moved += 1,
+                Ok(Settled::Removed) => swept.unlisted += 1,
+                Err(why) => {
+                    eprintln!("ruya-gamedata: sweep: {}/{}: {why}", s.dir, s.id);
+                    all_done = false;
+                }
+            }
+            continue;
+        }
+        match fs.remove_set(&s.dir, &layout::temp_set_name(&s.id)) {
+            Ok(()) => swept.named += 1,
+            Err(e) => {
+                eprintln!("ruya-gamedata: sweep: {}/.{} not removed: {e}", s.dir, s.id);
+                all_done = false;
+            }
+        }
+        let Some(index) = index else { continue };
+        if index.get(&s.id).is_some() {
+            continue;
+        }
+        match fs.remove_set(&s.dir, &s.id) {
+            Ok(()) => swept.unlisted += 1,
+            Err(e) => {
+                eprintln!("ruya-gamedata: sweep: {}/{} not removed: {e}", s.dir, s.id);
+                all_done = false;
+            }
+        }
+    }
+    if index.is_none() {
+        eprintln!(
+            "ruya-gamedata: the index did not read cleanly: {PENDING_FILE} is kept, no set folder is removed"
+        );
+        swept.kept = true;
+    } else if all_done {
+        clear_pending(store, &[]);
+    } else {
+        swept.kept = true;
+    }
+    swept
+}
+
+/// A FixMatch's move between `<from>/<id>` and `<dir>/<id>` made to agree with `index`: the
+/// folder renamed to the system the index names (from wherever of the two it is); both folders
+/// removed when the index no longer names the entry. An entry the index names under a third
+/// folder is left as it is (an error: the plan is kept, nothing is guessed).
+fn sweep_move<C: CollectionFs>(
+    fs: &mut C,
+    index: &Index,
+    from: &str,
+    s: &PendingSet,
+) -> Result<Settled, String> {
+    let Some(entry) = index.get(&s.id) else {
+        // No entry names it any more (a Delete after the move): neither folder is a set.
+        for dir in [from, s.dir.as_str()] {
+            fs.remove_set(dir, &s.id)
+                .map_err(|e| format!("{dir}/{} not removed: {e}", s.id))?;
+        }
+        return Ok(Settled::Removed);
+    };
+    let want = layout::folder_of(&entry.system);
+    let other = if want == s.dir {
+        from
+    } else if want == from {
+        s.dir.as_str()
+    } else {
+        return Err(format!("the index files it under {want:?}: left as it is"));
+    };
+    moved_already(fs.move_set(other, want, &s.id))
+        .map(|()| Settled::Moved)
+        .map_err(|e| format!("not moved to {want}: {e}"))
+}
+
+/// What the sweep did with a planned move.
+enum Settled {
+    /// The folder is where the index says.
+    Moved,
+    /// The index no longer names the entry: both folders are gone.
+    Removed,
+}
+
+/// A move whose source is not there is one that happened already (the take-back and the sweep,
+/// which may run after the rename): `Ok`. Any other answer as it is.
+pub(crate) fn moved_already(moved: io::Result<()>) -> io::Result<()> {
+    match moved {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// The folders a job left in the staging folder, removed at start (no job runs then); their
+/// names, for the job table to mark those jobs interrupted (RUY-1384). A folder that cannot be
+/// removed is logged and left.
+pub fn sweep_staging(stage: &ruya_fs::Dir) -> Vec<String> {
+    let entries = match stage.entries(Path::new("")) {
+        Ok(entries) => entries,
+        Err(e) => {
+            eprintln!("ruya-gamedata: the staging folder is not readable, not swept: {e}");
+            return Vec::new();
+        }
+    };
+    let mut removed = Vec::new();
+    for (name, _) in entries {
+        let shown = name.to_string_lossy().into_owned();
+        // `<job>/<n>`: the job's folder and its files, one level.
+        match stage.remove(Path::new(&name), 1) {
+            Ok(()) => removed.push(shown),
+            Err(e) => eprintln!("ruya-gamedata: staging: a stale job folder is not removed: {e}"),
+        }
+    }
+    removed
+}

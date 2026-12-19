@@ -7,7 +7,7 @@
 //! folder `RUYA_GAMEDATA_STAGE` (else /var/lib/ruyaos/romstage), the box art folder
 //! `RUYA_GAMEDATA_ART` (else /var/lib/ruyaos/romart) and its read-only view `RUYA_GAMEDATA_ART_VIEW`
 //! (else /run/ruya-gamedata/art). Without a valid systems file it does not start. It runs no
-//! program. At start it sweeps what an import left (`mover::sweep`, `mover::sweep_staging`) and the
+//! program. At start it sweeps what an import left (`pending::sweep`, `pending::sweep_staging`) and the
 //! art folder (`art::sweep`). Its identification thread (`ident::Identifier`) asks the ROM fetch
 //! helper's socket `RUYA_GAMEDATA_ROMFETCH` (else /run/ruya-romfetch.sock) for the tables it needs,
 //! starting with every system that has an unidentified entry, and for the box art of identified
@@ -27,12 +27,14 @@ use ruya_gamedata::collection::Work;
 use ruya_gamedata::covers::Covers;
 use ruya_gamedata::dbus::{Folders, GameDataIface, ImportPlaces, BUS_NAME, OBJECT_PATH};
 use ruya_gamedata::fetch::Helper;
+use ruya_gamedata::fsio::{self, CollectionDir, StateDir};
 use ruya_gamedata::ident::Identifier;
 use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::jobs::{self, Change};
 use ruya_gamedata::layout;
-use ruya_gamedata::mover::{self, CollectionDir, StateDir};
+use ruya_gamedata::mover;
 use ruya_gamedata::open::{self, ViewOpener};
+use ruya_gamedata::pending;
 use ruya_gamedata::scan::Scans;
 use ruya_gamedata::settings::{SettingsFile, SettingsStore};
 use ruya_gamedata::{devices, volume};
@@ -67,15 +69,15 @@ fn close_to_peers() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// What an import left when the service stopped: the sets `pending.json` names (`mover::sweep`;
-/// `index` only when it read cleanly) and the job folders in staging (`mover::sweep_staging`); and
+/// What an import left when the service stopped: the sets `pending.json` names (`pending::sweep`;
+/// `index` only when it read cleanly) and the job folders in staging (`pending::sweep_staging`); and
 /// the art folder's stale files (`art::sweep`: the art of an entry the index does not name only
 /// with `index`). A folder that is not there (a development machine) is skipped without a word.
 fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) {
     let (state, collection) = (&folders.state, &folders.collection);
     match (CollectionDir::open(collection), StateDir::open(state)) {
         (Ok(mut fs), Ok(mut store)) => {
-            let swept = mover::sweep(&mut fs, &mut store, index);
+            let swept = pending::sweep(&mut fs, &mut store, index);
             if swept.named > 0 {
                 eprintln!(
                     "ruya-gamedata: swept an interrupted import: {} planned sets, {} of them not in the index removed",
@@ -90,7 +92,7 @@ fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) {
     }
     match ruya_fs::Dir::open(stage) {
         Ok(dir) => {
-            let jobs = mover::sweep_staging(&dir);
+            let jobs = pending::sweep_staging(&dir);
             if !jobs.is_empty() {
                 eprintln!(
                     "ruya-gamedata: {} interrupted import jobs' staging removed",
@@ -200,7 +202,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     let opener = ViewOpener::new(&path_from("RUYA_GAMEDATA_VIEW", open::VIEW_DIR));
     let settings = SettingsStore::load(SettingsFile::in_state(&state));
-    let free_bytes = Box::new(move || mover::free_bytes(&collection));
+    let free_bytes = Box::new(move || fsio::free_bytes(&collection));
     let places = ImportPlaces {
         media: path_from("RUYA_GAMEDATA_MEDIA", volume::MEDIA_DIR),
         stage: path_from("RUYA_GAMEDATA_STAGE", mover::STAGE_DIR),

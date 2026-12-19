@@ -2,8 +2,8 @@
 //! shell's, after the player confirmed) and `FixMatch` (an admin's, the door's or the shell's).
 //! Neither is a second writer: each takes the changes' lock (`Shared::try_job`, so a Delete or a
 //! FixMatch during an import answers `busy` and never waits), plans in `pending.json` what it will
-//! touch (`mover::Plan`), and writes the index through `Shared::write`, the one writer. The start-up
-//! sweep (`mover::sweep`) finishes or takes back a change a crash cut short.
+//! touch (`pending::Plan`), and writes the index through `Shared::write`, the one writer. The start-up
+//! sweep (`pending::sweep`) finishes or takes back a change a crash cut short.
 //!
 //! **Delete**, per call: the plan names every set to delete (`<system>/<id>`), then the index stops
 //! naming them (one write), then each set folder is removed with every member, never through a
@@ -37,9 +37,8 @@ use crate::collection::{IndexWrite, Shared};
 use crate::ident::Tables;
 use crate::index::{Change, MAX_PAGE, MAX_TITLE};
 use crate::layout;
-use crate::mover::{
-    moved_already, CollectionFs, Known, PendingSet, Plan, StateStore, PENDING_FILE,
-};
+use crate::mover::{CollectionFs, Known, StateStore};
+use crate::pending::{moved_already, PendingSet, Plan, PENDING_FILE};
 use crate::status::Status;
 use ruya_systems::display_text;
 
@@ -317,7 +316,7 @@ fn take_back<C: CollectionFs>(
 mod tests {
     use super::*;
     use crate::index::Filter;
-    use crate::mover::tests::{ok, World};
+    use crate::testsupport::{ok, World};
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
     /// A world with a needs-system cue set of three members (`.cue` names no system in the tests'

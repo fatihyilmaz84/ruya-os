@@ -31,7 +31,7 @@ use std::sync::{Mutex, RwLock};
 use ruya_jobs::table::{check_format, StateFile, StateRead, Unreadable};
 use zbus::zvariant::Value;
 
-use crate::mover::poisoned;
+use crate::fsio::poisoned;
 use crate::status::Status;
 
 /// The settings file in the service's state folder.

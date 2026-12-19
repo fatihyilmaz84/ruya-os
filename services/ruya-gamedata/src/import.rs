@@ -229,7 +229,7 @@ pub(crate) fn ask_helper(
 /// What one job does outside its own logic (module docs): [`HelperRun`] on Linux, a fake in tests.
 pub trait ImportIo {
     type Conn: Exchange;
-    /// The bytes free on /var for the service (`mover::free_bytes` of the collection).
+    /// The bytes free on /var for the service (`fsio::free_bytes` of the collection).
     fn free_bytes(&self) -> io::Result<u64>;
     /// Make the job's staging folder, connect to the helper and send `request` with the drive's
     /// and the folder's descriptors; `control` gets what ends the wait for the helper.
@@ -376,7 +376,7 @@ impl ImportIo for HelperRun {
     type Conn = NoConnection;
 
     fn free_bytes(&self) -> io::Result<u64> {
-        crate::mover::free_bytes(&self.folders.collection)
+        crate::fsio::free_bytes(&self.folders.collection)
     }
 
     #[cfg(target_os = "linux")]
@@ -409,7 +409,8 @@ impl ImportIo for HelperRun {
         added: u64,
         wanted: &Wanted,
     ) -> Result<Moved, Status> {
-        use crate::mover::{self, CollectionDir, Job, StageJob, StateDir};
+        use crate::fsio::{self, CollectionDir, StageJob, StateDir};
+        use crate::mover::{self, Job};
         let opened = CollectionDir::open(&self.folders.collection).and_then(|fs| {
             let store = StateDir::open(&self.folders.state)?;
             let staging = StageJob::open(&self.stage, &self.job)?;
@@ -425,8 +426,8 @@ impl ImportIo for HelperRun {
             staging: &mut staging,
             store: &mut store,
             helper_uid: self.helper_uid,
-            free_bytes: &move || mover::free_bytes(&collection),
-            random: &mut mover::random_id_bytes,
+            free_bytes: &move || fsio::free_bytes(&collection),
+            random: &mut fsio::random_id_bytes,
             index_cap: crate::index::MAX_INDEX,
             added,
             wanted,
@@ -739,7 +740,7 @@ pub(crate) mod tests {
     }
 
     fn shared() -> Shared {
-        let systems = crate::mover::tests::systems();
+        let systems = crate::testsupport::systems();
         Shared::new(Collection::new(systems, Ok(Index::default())))
     }
 

@@ -40,8 +40,8 @@ use std::sync::{Mutex, RwLock, RwLockReadGuard};
 use std::time::SystemTime;
 
 use crate::collection::{Collection, Opener};
+use crate::fsio::{free_bytes, poisoned, FreeBytes};
 use crate::index::Index;
-use crate::mover::{free_bytes, poisoned, FreeBytes};
 use crate::open::ViewOpener;
 use crate::status::Status;
 
@@ -195,7 +195,7 @@ pub struct ArtStore {
     writer: Mutex<()>,
     /// The most bytes the folder holds ([`ART_QUOTA`]).
     quota: u64,
-    /// The bytes free on the folder's file system (`mover::free_bytes`).
+    /// The bytes free on the folder's file system (`fsio::free_bytes`).
     free: FreeBytes,
 }
 
@@ -422,7 +422,7 @@ impl std::fmt::Display for StoreError {
 }
 
 /// Whether `len` more bytes fit: the art folder's `used` bytes plus them within `quota`
-/// ([`ART_QUOTA`]), and `free` (the file system's, `mover::free_bytes`) at least them plus the
+/// ([`ART_QUOTA`]), and `free` (the file system's, `fsio::free_bytes`) at least them plus the
 /// 2 GiB the collection keeps free (`ruya_ids::ROM_RESERVE_BYTES`, the import's rule). A free
 /// space that cannot be read is no room (never a guess). The art is never evicted to make room.
 pub fn room(len: u64, used: u64, quota: u64, free: io::Result<u64>) -> Result<(), String> {
