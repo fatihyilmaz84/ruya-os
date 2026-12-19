@@ -195,6 +195,7 @@ QtObject {
     // the profile card is a portrait with a round avatar. Design px (times `u`); corner radius is
     // `radiusM`, the gap between neighbours `cardGap`, the caption under a card that has one (Store)
     // `cardCaptionHeight`. A card's height comes from `cardArtHeight(width)`.
+    readonly property real cardWidthLarge: 544      // the large card size of a filtered grid (04 §5.8: 3 columns at 1080p)
     readonly property real cardWidthHero: 400       // Games grid
     readonly property real cardWidthShelf: 320      // Home "Recent" row
     readonly property real cardWidthCompact: 288    // Store rows and results
