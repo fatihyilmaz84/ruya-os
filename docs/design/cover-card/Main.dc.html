@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cover card · Games screen</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.lf{position:relative;width:1920px;overflow:hidden;background:var(--background);font-family:Inter,"Segoe UI",sans-serif;color:var(--text)}
+.ms{font-family:"Material Symbols Rounded";font-weight:400;font-size:40px;line-height:1;width:40px;display:inline-block;text-align:center;font-feature-settings:"liga" 1}
+.lf-top{position:absolute;left:96px;top:54px;z-index:30}
+.lf-tray{position:absolute;right:96px;top:54px;height:80px;display:flex;align-items:center;gap:24px;z-index:30}
+.lf-tray .rw-avatar{width:48px;height:48px;font-size:26px;font-weight:600}
+.lf-title{position:absolute;left:96px;top:164px;margin:0;font-size:64px;font-weight:300;line-height:77px}
+.bar{position:absolute;left:96px;top:277px;width:1728px;height:76px;display:flex;align-items:center;gap:16px;z-index:12}
+.ch{display:inline-flex;align-items:center;gap:16px;height:76px;box-sizing:border-box;padding:0 36px;border-radius:38px;font-size:30px;white-space:nowrap;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.ch.on{background:var(--selectedFill);box-shadow:none;font-weight:600;gap:8px;padding:0 24px 0 36px}
+.ch.on .t{max-width:320px;overflow:hidden;text-overflow:ellipsis}
+.ch.btn{font-weight:600}.ch.first{margin-left:auto}
+.ph{color:var(--textDim)}
+.cell{position:absolute}
+.tc{position:absolute;border-radius:18px;overflow:hidden}
+.tc .fade{position:absolute;left:0;right:0;bottom:0;height:50%;background:linear-gradient(180deg,transparent,var(--artCaptionFade))}
+.tc .ttl{position:absolute;left:16px;right:16px;bottom:16px;font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lf-shade{z-index:10;position:absolute;left:0;right:0;top:898px;height:182px;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 44px,var(--background) 88px)}
+.lf-hints{position:absolute;left:96px;top:986px;z-index:31}
+.note{position:absolute;font-size:24px;line-height:29px;color:var(--textDim)}
+.head{position:absolute;font-size:34px;font-weight:600;line-height:41px}
+</style>
+</helmet>
+<div class="rw rw-screen lf" data-theme="{{theme}}" style="height:{{rootH}}px">
+  <sc-if value="{{screen}}" hint-placeholder-val="{{true}}">
+    <div class="rw-backdrop"></div>
+    <div class="rw-glass strong rw-pillbar rw-shadow-pill lf-top">
+      <sc-for list="{{nav}}" as="n" hint-placeholder-count="5"><span class="{{n.cls}}">{{n.label}}</span></sc-for>
+      <span class="rw-navpill"><span class="ms">settings</span></span>
+    </div>
+    <div class="lf-tray">
+      <div class="rw-glass strong rw-pillbar rw-shadow-pill"><span class="rw-navpill"><span class="ms">notifications</span></span></div>
+      <span style="display:flex;align-items:center;gap:16px"><span class="rw-avatar" style="background: var(--tileSettings)">A</span><span class="t-body">Ada</span></span>
+      <span style="font-size:34px;font-weight:600">20:41</span>
+    </div>
+    <h1 class="lf-title">{{S.games}}</h1>
+    <div class="bar">
+      <span class="ch" role="button" aria-label="{{S.search}}"><span class="ms">search</span><span class="ph">{{S.search}}</span></span>
+      <sc-for list="{{chips}}" as="c" hint-placeholder-count="0"><span class="ch on" role="button" aria-label="{{c.label}}"><span class="t">{{c.label}}</span><span class="ms">close</span></span></sc-for>
+      <span class="ch btn first" role="button" aria-label="{{S.filter}}"><span class="ms">filter_list</span>{{S.filter}}</span>
+      <span class="ch btn" role="button" aria-label="{{S.sv}}"><span class="ms">sort</span>{{S.sv}}</span>
+    </div>
+  </sc-if>
+
+  <sc-for list="{{heads}}" as="hd" hint-placeholder-count="0"><div class="{{hd.cls}}" style="{{hd.style}}">{{hd.text}}</div></sc-for>
+
+  <sc-for list="{{covers}}" as="c" hint-placeholder-count="6">
+    <div class="cell" style="{{c.style}}"><dc-import name="Cover" item="{{c.item}}" w="{{c.w}}" ground="{{c.ground}}" focused="{{c.focused}}" hint-size="264px,468px"></dc-import></div>
+  </sc-for>
+
+  <sc-for list="{{wide}}" as="c" hint-placeholder-count="0">
+    <div class="tc" style="{{c.style}}">
+      <sc-if value="{{c.hasPic}}" hint-placeholder-val="{{true}}"><img src="{{c.url}}" alt="" style="{{c.picStyle}}"></sc-if>
+      <div class="fade"></div><div class="ttl">{{c.t}}</div>
+    </div>
+  </sc-for>
+
+  <sc-if value="{{screen}}" hint-placeholder-val="{{true}}">
+    <div class="lf-shade"></div>
+    <div class="rw-hints lf-hints">
+      <sc-for list="{{hints}}" as="h" hint-placeholder-count="4">
+        <span class="rw-hint"><span class="pair"><sc-for list="{{h.glyphs}}" as="g" hint-placeholder-count="1"><span class="{{g.cls}}">{{g.t}}</span></sc-for></span>{{h.text}}</span>
+      </sc-for>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["grid","row2","filtered","small","today","states","grounds"],"default":"grid"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"ground":{"editor":"enum","options":["blur","colour"],"default":"blur"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const scene = this.props.scene ?? 'grid';
+    const lang = this.props.lang ?? 'en';
+    const ground = this.props.ground ?? 'blur';
+    const theme = this.props.theme ?? 'dreamglass';
+    const E = { home: 'Home', games: 'Games', apps: 'Apps', media: 'Media', store: 'Store', search: 'Search', filter: 'Filter', sv: 'Sort & view',
+      open: 'Open', options: 'Options', back: 'Back', sections: 'Sections', running: 'Running', unavailable: 'Unavailable', unidentified: 'Not identified', discs: '%1 discs' };
+    const T = { home: 'Ana ekran', games: 'Oyunlar', apps: 'Uygulamalar', media: 'Medya', store: 'Mağaza', search: 'Ara', filter: 'Filtre', sv: 'Sırala ve görünüm',
+      open: 'Aç', options: 'Seçenekler', back: 'Geri', sections: 'Bölümler', running: 'Çalışıyor', unavailable: 'Kullanılamıyor', unidentified: 'Tanınmadı', discs: '%1 disk' };
+    const S = lang === 'tr' ? T : E;
+    const B = '/_blob/';
+    // The library, "Recently played" order. a = the picture's width / height (measured from the real files).
+    // Art: libretro-thumbnails Named_Boxarts (ROMs, the role `cover`), Steam library_600x900_2x (Steam games).
+    const G = [
+      { t: 'The Legend of Zelda: A Link to the Past', sys: 'snes', a: 1.434, h: 22, u: '730e360968a228ecde18270c7186a523' },
+      { t: 'Sonic 3 & Knuckles', sys: 'md', a: 0.704, h: 357, u: 'f060c3dacb65ffd1604813535603d717' },
+      { t: 'Hades', sys: 'steam', a: 0.667, h: 16, u: '57fcd66c8d182ebb66795d91d0f80a98', st: 'running' },
+      { t: 'Super Mario Kart', sys: 'snes', a: 0.553, h: 22, u: '0bd5e7b814a14bcc9ca4f5e5f92dfd7d' },
+      { t: 'Super Mario 64', sys: 'n64', a: 1.434, h: 356, u: 'd0359dcc423f32e1ecbf57054891a810' },
+      { t: 'Final Fantasy VII', sys: 'ps', a: 1.0, h: 186, u: 'ca3b875d698f9099e2d35aab77c597df', discs: 3 },
+      { t: 'Streets of Rage 2', sys: 'md', a: 0.718, h: 349, u: '65bc890e996ae18a57ebdade33e73bf2' },
+      { t: 'Hollow Knight', sys: 'steam', a: 0.667, h: 133, u: '02c4429e3a595447c21cac49492169e0' },
+      { t: 'Super Metroid', sys: 'snes', a: 1.434, h: 355, u: 'ceb84714d2f8f981bd0ca07c01cbc2bd' },
+      { t: 'Castlevania: Symphony of the Night', sys: 'ps', a: 1.0, h: 342, u: '34a27117a83ab573dd7adcc18da4b299' },
+      { t: 'The Legend of Zelda: Ocarina of Time', sys: 'n64', a: 1.434, h: 16, u: 'a4c4ee0e043327a76146f2229cd66b8e' },
+      { t: 'Gunstar Heroes', sys: 'md', a: 0.700, h: 345, u: '40a659426b22f819d94fd9554a60a580' },
+      { t: 'Crash Bandicoot', sys: 'ps', a: 1.0, h: 41, u: '48656360e21a7f0742bd50012ea8aeed' },
+      { t: 'Chrono Trigger', sys: 'snes', a: 1.407, h: 13, u: '2d609fb2040719aafb02e3e8a2376835' },
+      { t: 'Super Mario World', sys: 'snes', a: 1.434, h: 216, u: '1e578bf9828f3f57bcf8c664e430f835' },
+      { t: 'Zelda no Densetsu: Kamigami no Triforce', sys: 'snes', a: 0.553, h: 109, u: '7d5bc51caa60294728844dd827ee4176' },
+      { t: 'Tin Harbor', sys: 'pc', a: 0, h: 60, u: '' },
+      { t: 'Super Mario Kart (Hack)', sys: 'snes', a: 0, h: 300, u: '', st: 'unidentified' }
+    ];
+    const item = (g, extra) => {
+      const x = Object.assign({}, g, extra || {});
+      const pills = { running: S.running, unavailable: S.unavailable, unidentified: S.unidentified };
+      return { t: x.t, a: x.a, h: x.h, url: x.u ? B + x.u : '', st: x.st || '', pill: x.st ? pills[x.st] : '', d: x.discs ? S.discs.replace('%1', x.discs) : '' };
+    };
+    const by = (t) => G.find((g) => g.t === t);
+    const glyph = (t) => ({ t: t, cls: t.length > 1 ? 'rw-glyph pill' : 'rw-glyph' });
+    const H = (gs, text) => ({ glyphs: gs.map(glyph), text: text });
+    const nav = [S.home, S.games, S.apps, S.media, S.store].map((l, i) => ({ label: l, cls: 'rw-navpill' + (i === 1 ? ' current' : '') }));
+    const hints = [H(['A'], S.open), H(['Start'], S.options), H(['B'], S.back), H(['LB', 'RB'], S.sections)];
+    const out = { theme: theme, S: S, nav: nav, hints: hints, chips: [], covers: [], wide: [], heads: [], screen: true, rootH: 1080 };
+
+    if (scene === 'states' || scene === 'grounds') {
+      out.screen = false; out.rootH = 1260;
+      const place = (cards, x0, gap, y) => cards.forEach((c, i) => out.covers.push({ style: 'left:' + (x0 + i * (264 + gap)) + 'px;top:' + y + 'px', item: c.item, w: 264, ground: c.ground || ground, focused: !!c.focused }));
+      if (scene === 'states') {
+        const row1 = [
+          { label: 'Default', item: item(by('Sonic 3 & Knuckles')) },
+          { label: 'Focused (1.08, ring, glow)', item: item(by('The Legend of Zelda: A Link to the Past')), focused: true },
+          { label: 'Running', item: item(by('Hades')) },
+          { label: 'Unavailable', item: item(by('Super Metroid'), { st: 'unavailable' }) }];
+        const row2 = [
+          { label: 'Not identified (no art)', item: item(by('Super Mario Kart (Hack)')) },
+          { label: 'No art: tint + initial', item: item(by('Tin Harbor')) },
+          { label: 'Long title: two lines', item: item(by('Castlevania: Symphony of the Night')) },
+          { label: 'Detail: one line + detail', item: item(by('Final Fantasy VII')) }];
+        [row1, row2].forEach((row, r) => {
+          const y = r === 0 ? 150 : 740;
+          row.forEach((c, i) => out.heads.push({ cls: 'note', style: 'left:' + (192 + i * 424) + 'px;top:' + (y - 56) + 'px', text: c.label }));
+          place(row, 192, 160, y);
+        });
+        out.heads.push({ cls: 'head', style: 'left:192px;top:24px', text: 'CoverCard states · Medium 264 x 396 + caption 72 · ground: ' + ground });
+      } else {
+        const cols = [
+          { n: 'Steam 600 x 900: fills, no ground', g: by('Hades') },
+          { n: 'Mega Drive 0.70: cropped, keeps 95 %', g: by('Sonic 3 & Knuckles') },
+          { n: 'SNES (USA) 1.43: fitted', g: by('The Legend of Zelda: A Link to the Past') },
+          { n: 'Super Famicom 0.55: fitted', g: by('Super Mario Kart') },
+          { n: 'PlayStation 1.00: fitted', g: by('Final Fantasy VII') }];
+        [['blur', 'A  Blurred art: the picture itself, scaled to cover, blur 24 u, 35 % background veil'], ['colour', 'B  The art’s colours: AppArt’s two-stop ground, hue from ArtPalette, light 0.42 to 0.18']].forEach((v, r) => {
+          const y = r === 0 ? 190 : 840;
+          out.rootH = 1330;
+          out.heads.push({ cls: 'head', style: 'left:108px;top:' + (y - 160) + 'px', text: v[1] });
+          cols.forEach((c, i) => out.heads.push({ cls: 'note', style: 'left:' + (108 + i * 360) + 'px;top:' + (y - 82) + 'px;width:330px', text: c.n }));
+          place(cols.map((c) => ({ item: item(c.g), ground: v[0] })), 108, 96, y);
+        });
+      }
+      return out;
+    }
+
+    if (scene === 'today') {
+      // Today's 16:9 Art card grid (cardWidthHero 400 x 225, AppArt: crop when >= 75 % of the height survives, else fitted on the colour ground)
+      G.slice(0, 12).forEach((g, k) => {
+        const x = 96 + 28 + (k % 4) * 424, y = 393 + Math.floor(k / 4) * 249;
+        if (y >= 1000) return;
+        const crop = g.a >= 0.75 * 16 / 9;
+        let ps = 'position:absolute;left:0;top:0;width:400px;height:225px;object-fit:cover';
+        if (g.u && !crop) { const pw = 225 * g.a; ps = 'position:absolute;top:0;height:225px;width:' + pw + 'px;left:' + ((400 - pw) / 2) + 'px;border-radius:18px'; }
+        const foc = k === 0, peek = !foc && y + 225 > 898;
+        out.wide.push({ t: g.t, hasPic: !!g.u, url: B + g.u, picStyle: ps,
+          style: 'left:' + x + 'px;top:' + y + 'px;width:400px;height:225px;opacity:' + (peek ? 0.7 : 1) + ';background:linear-gradient(135deg, hsl(' + g.h + ', 55%, 42%), hsl(' + g.h + ', 55%, 18%));' +
+            (foc ? 'transform:scale(1.08);z-index:3;box-shadow:inset 0 0 0 4px var(--focusRing), 0 14px 34px rgba(0,0,0,0.6), 0 0 120px hsla(' + g.h + ', 70%, 50%, 0.5)' : '') });
+      });
+      return out;
+    }
+
+    // ---- the cover grid -----------------------------------------------------------------------
+    let lib = G;
+    if (scene === 'filtered') { lib = G.filter((g) => g.sys === 'snes'); out.chips = [{ label: 'Super Nintendo Entertainment System' }]; }
+    const W = scene === 'small' ? 224 : 264;          // Small 224 (7 columns), Medium = cardWidthCover 264 (6 columns)
+    const CH = W * 1.5 + 72;                           // art + cardCaptionHeight
+    const cols = Math.floor((1728 + 24) / (W + 24));
+    const inset = (1728 - (cols * (W + 24) - 24)) / 2;
+    const Y0 = 393;
+    const fc = scene === 'row2' ? 7 : 0;
+    const firstRow = Math.floor(fc / cols);            // whole-row scroll: the focused row is the first one shown
+    lib.forEach((g, k) => {
+      const r = Math.floor(k / cols) - firstRow;
+      if (r < 0) return;
+      const y = Y0 + r * (CH + 24);
+      if (y >= 1000) return;
+      const focused = k === fc;
+      const peek = !focused && y + CH > 898;
+      out.covers.push({ style: 'left:' + (96 + inset + (k % cols) * (W + 24)) + 'px;top:' + y + 'px;z-index:' + (focused ? 3 : 1) + ';opacity:' + (peek ? 0.7 : 1),
+        item: item(g), w: W, ground: ground, focused: focused });
+    });
+    return out;
+  }
+}
+</script>
+</body>
+</html>
