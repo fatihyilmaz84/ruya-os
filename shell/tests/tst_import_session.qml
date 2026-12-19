@@ -160,6 +160,22 @@ Item {
             compare(ImportSession.reason, "bad-archive")
         }
 
+        // RUY-1904: the service serves no system, set or problem for a scan that did not end "ok" (the mock
+        // did, from the spec); the default drive names two problems, so the sheet's shots show them.
+        function test_a_scan_that_failed_serves_no_problem_and_the_default_has_two() {
+            scanTo("ready")
+            compare(ImportSession.result.problems, 2)
+            compare(ImportSession.problems.length, 2)
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib }],
+                                   incomplete: [{ title: "Saga", missing: [] }],
+                                   problems: [{ file: "x.zip", member: "", reason: "damaged", code: "bad-archive" }],
+                                   result: { status: "failed", reason: "io-error" } })
+            scanTo("failed")
+            compare(ImportSession.systems.length, 0)
+            compare(ImportSession.incomplete.length, 0)
+            compare(ImportSession.problems.length, 0)
+        }
+
         function test_an_incomplete_set_is_named() {
             GameData.mockSetScan({
                 systems: [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib }],

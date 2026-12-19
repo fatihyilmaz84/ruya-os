@@ -247,6 +247,7 @@ qt_add_qml_module(ruyashell
         qml/AccessCard.qml
         qml/AccessPicker.qml
         qml/ImportSheet.qml
+        qml/WholeRowsList.qml
         qml/SearchText.qml
         qml/RomDoorHost.qml
         qml/HubPause.qml
