@@ -3501,13 +3501,13 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ImportSheet</name>
     <message>
-        <location filename="../qml/ImportSheet.qml" line="+97"/>
-        <location line="+454"/>
+        <location filename="../qml/ImportSheet.qml" line="+101"/>
+        <location line="+545"/>
         <source>USB drive</source>
         <translation>USB sürücü</translation>
     </message>
     <message>
-        <location line="-444"/>
+        <location line="-529"/>
         <source>Needs a system</source>
         <translation>Sistem gerekli</translation>
     </message>
@@ -3591,13 +3591,76 @@ Bu geri alınamaz.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
+        <location line="+888"/>
         <source>and %n more</source>
         <translation>
             <numerusform>ve %n tane daha</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location line="-881"/>
+        <source>%n file(s) can&apos;t be imported.</source>
+        <translation>
+            <numerusform>%n dosya içe aktarılamıyor.</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+7"/>
+        <location line="+4"/>
+        <source>The drive</source>
+        <translation>Sürücü</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>This file can&apos;t be read.</source>
+        <translation>Bu dosya okunamıyor.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This file is damaged.</source>
+        <translation>Bu dosya bozuk.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This archive is locked or packed in a way the console can&apos;t open.</source>
+        <translation>Bu arşiv kilitli ya da konsolun açamayacağı şekilde paketlenmiş.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This file is too big to import.</source>
+        <translation>Bu dosya içe aktarmak için çok büyük.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This name can&apos;t be used. Rename it on a computer.</source>
+        <translation>Bu ad kullanılamaz. Bir bilgisayarda yeniden adlandırın.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This is a link or a special file, not a game file.</source>
+        <translation>Bu bir bağlantı ya da özel bir dosya; oyun dosyası değil.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This disc list (cue, gdi or m3u) doesn&apos;t match the files beside it.</source>
+        <translation>Bu disk listesi (cue, gdi veya m3u) yanındaki dosyalarla uyuşmuyor.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Too many files or folders here. The rest was not looked at.</source>
+        <translation>Burada çok fazla dosya veya klasör var. Gerisine bakılmadı.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This file is on the drive twice.</source>
+        <translation>Bu dosya sürücüde iki kez var.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This file can&apos;t be imported.</source>
+        <translation>Bu dosya içe aktarılamıyor.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>%1 free on this console</source>
         <translation>Bu konsolda %1 boş</translation>
     </message>
@@ -3658,43 +3721,48 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+391"/>
-        <location line="+206"/>
+        <location line="+451"/>
+        <location line="+219"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-596"/>
-        <location line="+15"/>
-        <location line="+661"/>
+        <location line="-669"/>
+        <location line="+16"/>
+        <location line="+886"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-674"/>
-        <location line="+9"/>
+        <location line="-900"/>
+        <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="-6"/>
+        <location line="-11"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Toggle</source>
         <translation>Aç/Kapat</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+575"/>
+        <location line="+647"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
     </message>
     <message>
-        <location line="-465"/>
+        <location line="-517"/>
         <source>Follow it in ROM Manager.</source>
         <translation>ROM Yöneticisi’nde izleyin.</translation>
     </message>
     <message>
-        <location line="+242"/>
+        <location line="+281"/>
         <source>Looking at the drive…</source>
         <translation>Sürücüye bakılıyor…</translation>
     </message>
@@ -3710,12 +3778,18 @@ Bu geri alınamaz.</translation>
         <translation>Sürücüde bulundu</translation>
     </message>
     <message>
-        <location line="+70"/>
+        <location line="+71"/>
         <source>Not imported</source>
         <translation>İçe aktarılmayacaklar</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+31"/>
+        <location line="+311"/>
+        <source>Show problems</source>
+        <translation>Sorunları göster</translation>
+    </message>
+    <message>
+        <location line="-277"/>
         <source>To copy</source>
         <translation>Kopyalanacak</translation>
     </message>
@@ -3737,7 +3811,18 @@ Bu geri alınamaz.</translation>
         <translation>Sistem gereken oyunlar, siz seçene kadar ROM Yöneticisi’nde bekler.</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+26"/>
+        <location line="+6"/>
+        <source>Can&apos;t be imported</source>
+        <translation>İçe aktarılamayanlar</translation>
+    </message>
+    <message>
+        <location line="+86"/>
+        <source>Details: %1</source>
+        <translation>Ayrıntılar: %1</translation>
+    </message>
+    <message>
+        <location line="+83"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>

@@ -11,7 +11,8 @@ import RuyaShell
 // Mock profiles: p1 Player One (admin, PIN 1234), p2 Ada (standard). The stand-in ROM Manager is org.example.Retro
 // ("Retro Station"). Mock drives: vol-stick "Ruya Stick" (exFAT, 64 GB), vol-card "Camera Card" (FAT32). The mock
 // scan: Super Nintendo 3 games 12 MiB, PlayStation 2 games (one set) 1950 MiB, needs a system 1 game 700 MiB, a
-// duplicate, 2 files that are not games, an incomplete set "Mock Chronicle"; 64 GiB free.
+// duplicate, 2 files that are not games, an incomplete set "Mock Chronicle", 2 files the import would refuse
+// (zip/Locked.zip, a member of snes/Pack.7z); 64 GiB free.
 Item {
     id: host
     width: 1280
@@ -243,7 +244,8 @@ Item {
             verify(row("snes").checked && row("psx").checked && row("needs").checked, "every group on at first")
             compare(skipTexts(), ["1 is already in your library and is skipped.",
                                   "2 files are not games and stay on the drive.",
-                                  "1 set is missing files and is skipped: Mock Chronicle."])
+                                  "1 set is missing files and is skipped: Mock Chronicle.",
+                                  "2 files can't be imported."])
             compare(text("importSheetToCopy"), Storage.formatBytes((12 + 1950 + 700) * mib))
             compare(text("importSheetFree"), Storage.formatBytes(64 * 1024 * mib) + " free on this console")
             compare(text("importSheetImport"), "Import 6 games")
@@ -269,7 +271,9 @@ Item {
             keyClick(Qt.Key_Down)
             verify(row("needs").activeFocus)
             keyClick(Qt.Key_Down)
-            verify(row("needs").activeFocus, "Down from the last row stays")
+            verify(find("importSheetShowProblems").activeFocus, "Down from the last row reaches Show problems")
+            keyClick(Qt.Key_Up)
+            verify(row("needs").activeFocus, "Up goes back to the last row")
             keyClick(Qt.Key_Return)
             verify(!find("importSheetNeedsNote").visible, "no note while the group is off")
             compare(text("importSheetImport"), "Import 3 games")
@@ -530,6 +534,257 @@ Item {
             compare(skipTexts(), ["3 sets are missing files and are skipped.", "Saga", "Quest", "and 1 more"])
         }
 
+        // ---- the problems (RUY-1898) ----
+
+        function problemRow(i) { return find("importSheetProblem_" + i) }
+        function problemPart(i, name) { return findChild(problemRow(i), name) }
+        function problemRecord(file, reason, code, member) {
+            return { file: file, member: member ?? "", reason: reason, code: code ?? reason }
+        }
+        function oneGame() { return [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib }] }
+        // A preview (or a message) of a scan that carries `problems`; `served` of the `count` named.
+        function openWithProblems(problems, count, view, systems) {
+            start()
+            plug(["vol-stick"])
+            openApp(manager)
+            GameData.mockSetScan({ systems: systems ?? oneGame(), problems: problems,
+                                   result: { files: 9, folders: 2, problems: count ?? problems.length } })
+            ask()
+            waitView(view ?? "preview")
+            tryVerify(() => GameData.mockPendingReplies() === 0)
+        }
+
+        // The preview names the count in the Not imported lines and has one row to the list; the row, Down and Return
+        // open it, Escape comes back to that row and a second Escape cancels the sheet.
+        function test_the_problems_view_lists_each_file_and_why() {
+            openPreview()
+            compare(skipTexts()[3], "2 files can't be imported.")
+            const entry = find("importSheetShowProblems")
+            verify(entry.visible)
+            compare(entry.label, "Show problems")
+            tryVerify(() => find("importSheetImport").activeFocus)
+            keyClick(Qt.Key_Left)
+            for (let i = 0; i < 2; ++i)
+                keyClick(Qt.Key_Down)
+            verify(row("needs").activeFocus)
+            keyClick(Qt.Key_Down)
+            verify(entry.activeFocus, "Down from the last group reaches Show problems")
+            compare(hintTexts(), ["accept Select", "back Cancel"])
+            keyClick(Qt.Key_Return)
+            waitView("problems")
+            tryVerify(() => problemRow(0).activeFocus, 2000, "the first file has the focus")
+            compare(hintTexts(), ["back Back"])
+            compare(find("importSheetProblemList").count, 2)
+            compare(problemPart(0, "importSheetProblemFile").text, "zip/Locked.zip")
+            compare(problemPart(0, "importSheetProblemReason").text, "This archive is locked or packed in a way the console can't open.")
+            compare(problemPart(0, "importSheetProblemDetails").text, "Details: unsupported-archive")
+            compare(problemPart(1, "importSheetProblemFile").text, "snes/Pack.7z · Mock Quest (USA).sfc")
+            compare(problemPart(1, "importSheetProblemReason").text, "This file is too big to import.")
+            verify(!find("importSheetProblemsMore").visible, "all of them are named: no \"and N more\"")
+            keyClick(Qt.Key_Down)
+            verify(problemRow(1).activeFocus)
+            keyClick(Qt.Key_Down)
+            verify(problemRow(1).activeFocus, "Down from the last file stays")
+            keyClick(Qt.Key_Up)
+            verify(problemRow(0).activeFocus)
+            keyClick(Qt.Key_Escape)
+            waitView("preview")
+            tryVerify(() => entry.activeFocus, 2000, "Back lands on Show problems")
+            compare(answers().length, 0, "Back from the list does not leave the sheet")
+            keyClick(Qt.Key_Right)
+            verify(find("importSheetImport").activeFocus)
+            keyClick(Qt.Key_Left)
+            verify(entry.activeFocus, "Left from the buttons goes back to Show problems")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => answers().length === 1)
+            compare(answers()[0].status, "cancelled")
+        }
+
+        // A scan with no problem has neither the line nor the row; Down from the last group stays.
+        function test_no_problem_no_line_and_no_row() {
+            start()
+            plug(["vol-stick"])
+            openApp(manager)
+            GameData.mockSetScan({ systems: oneGame() })
+            ask()
+            waitView("preview")
+            verify(!find("importSheetShowProblems").visible)
+            compare(skipTexts(), [])
+            keyClick(Qt.Key_Left)
+            verify(row("snes").activeFocus)
+            keyClick(Qt.Key_Down)
+            verify(row("snes").activeFocus, "Down from the last group stays")
+        }
+
+        // The name is plain text, a member follows its archive, the drive as a whole is named, an unknown reason has words.
+        function test_names_are_plain_text_and_the_drive_has_a_name() {
+            openWithProblems([problemRecord("<b>x</b>.zip", "damaged", "bad-archive"),
+                              problemRecord("games/pack.7z", "unreadable", "unreadable", "<i>m</i>.sfc"),
+                              problemRecord("", "too-many-files"),
+                              problemRecord("odd.bin", "mystery", "odd-code")], 4, "preview")
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Down)
+            verify(find("importSheetShowProblems").activeFocus)
+            keyClick(Qt.Key_Return)
+            waitView("problems")
+            const first = problemPart(0, "importSheetProblemFile")
+            compare(first.text, "<b>x</b>.zip")
+            compare(first.textFormat, Text.PlainText, "a file name never renders as markup")
+            compare(first.elide, Text.ElideMiddle)
+            compare(problemPart(1, "importSheetProblemFile").text, "games/pack.7z · <i>m</i>.sfc")
+            compare(problemPart(2, "importSheetProblemFile").text, "The drive", "the drive as a whole is never an empty row")
+            compare(problemPart(2, "importSheetProblemReason").text, "Too many files or folders here. The rest was not looked at.")
+            compare(problemPart(3, "importSheetProblemReason").text, "This file can't be imported.", "an unknown word still has words")
+            compare(problemPart(3, "importSheetProblemDetails").text, "Details: odd-code")
+        }
+
+        // One sentence per reason, keyed off the reason (never the code), in English and in Turkish.
+        function test_every_reason_has_its_words_in_both_languages() {
+            const reasons = ["unreadable", "damaged", "unsupported", "too-large", "bad-name", "not-a-file", "bad-set",
+                             "too-many-files", "duplicate"]
+            const english = ["This file can't be read.", "This file is damaged.",
+                             "This archive is locked or packed in a way the console can't open.", "This file is too big to import.",
+                             "This name can't be used. Rename it on a computer.",
+                             "This is a link or a special file, not a game file.",
+                             "This disc list (cue, gdi or m3u) doesn't match the files beside it.",
+                             "Too many files or folders here. The rest was not looked at.", "This file is on the drive twice."]
+            openWithProblems(reasons.map((r, i) => problemRecord("f" + i + ".zip", r, "code-" + i)), 9, "preview")
+            const s = sheet()
+            for (let i = 0; i < reasons.length; ++i)
+                compare(s.reasonText(reasons[i]), english[i], reasons[i])
+            DeviceSettings.language = "tr"
+            const turkish = reasons.map(r => s.reasonText(r))
+            for (let i = 0; i < reasons.length; ++i)
+                verify(turkish[i] !== "" && turkish[i] !== english[i], reasons[i] + " is translated: " + turkish[i])
+            compare(new Set(turkish).size, reasons.length, "each reason reads differently")
+            compare(s.reasonText("mystery"), "Bu dosya içe aktarılamıyor.")
+            compare(s.problemName({ file: "", member: "" }), "Sürücü")
+            compare(skipTexts()[skipTexts().length - 1], "9 dosya içe aktarılamıyor.")
+            DeviceSettings.language = "en"
+        }
+
+        // More than the 16 served: the rest is counted in a last line; the list scrolls by whole rows with a peek.
+        function test_more_than_served_says_and_n_more() {
+            const many = []
+            for (let i = 0; i < 16; ++i)
+                many.push(problemRecord("zip/Pack " + (i + 1) + ".zip", "damaged"))
+            openWithProblems(many, 20, "preview")
+            compare(skipTexts(), ["20 files can't be imported."])
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Down)
+            verify(find("importSheetShowProblems").activeFocus)
+            keyClick(Qt.Key_Return)
+            waitView("problems")
+            const list = find("importSheetProblemList")
+            compare(list.count, 16)
+            const more = find("importSheetProblemsMore")
+            verify(more.visible)
+            compare(more.text, "and 4 more")
+            verify(list.scrolls, "16 rows do not fit the sheet")
+            compare(list.peekIndex, list.fullRows)
+            compare(problemRow(list.fullRows).opacity, Theme.peekOpacity, "the next file peeks")
+            for (let i = 0; i < 15; ++i)
+                keyClick(Qt.Key_Down)
+            verify(problemRow(15).activeFocus, "Down reaches the 16th file")
+            compare(list.firstRow, 16 - list.fullRows)
+            compare(list.peekIndex, -1)
+            const panel = find("importSheetPanel")
+            verify(panel.y + panel.height <= sheet().bandBottom + 0.5, "the sheet ends above the hint bar")
+            const moreBottom = more.mapToItem(panel, 0, more.height).y
+            verify(moreBottom <= panel.height, "the last line is inside the sheet")
+            keyClick(Qt.Key_Escape)
+            waitView("preview")
+            verify(find("importSheetShowProblems").activeFocus)
+        }
+
+        // The Not imported lines and the row grow the preview: with six groups it still ends above the hint bar.
+        function test_the_row_fits_beside_many_groups() {
+            start()
+            plug(["vol-stick"])
+            openApp(manager)
+            const ids = ["snes", "n64", "psx", "megadrive", "gba", ""]
+            GameData.mockSetScan({ systems: ids.map(s => ({ system: s, games: 2, multi_disc: 0, bytes: mib })),
+                                   incomplete: [{ title: "Saga", missing: [] }, { title: "Quest", missing: [] }],
+                                   problems: [problemRecord("a.zip", "damaged")],
+                                   result: { duplicates: 1, not_games: 2, incomplete: 2, problems: 1 } })
+            ask()
+            waitView("preview")
+            const panel = find("importSheetPanel")
+            const entry = find("importSheetShowProblems")
+            verify(entry.visible)
+            verify(panel.y + panel.height <= sheet().bandBottom + 0.5, "the sheet ends above the hint bar")
+            verify(entry.mapToItem(panel, 0, entry.height).y <= panel.height, "Show problems is inside the sheet")
+            verify(find("importSheetRows").height > 0)
+        }
+
+        // The empty and the all-duplicates messages say it too, with the way in beside Close.
+        function test_the_messages_name_the_problems_data() {
+            return [{ tag: "empty", view: "empty", result: { files: 5, folders: 1, not_games: 5 } },
+                    { tag: "duplicates", view: "duplicates", result: { files: 4, folders: 1, duplicates: 4 } }]
+        }
+        function test_the_messages_name_the_problems(data) {
+            start()
+            plug(["vol-stick"])
+            openApp(manager)
+            const result = Object.assign({ problems: 1 }, data.result)
+            GameData.mockSetScan({ systems: [], incomplete: [], problems: [problemRecord("zip/Locked.zip", "unsupported")], result: result })
+            const id = ask()
+            waitView(data.view)
+            const line = find("importSheetMessageProblems")
+            verify(line.visible)
+            compare(line.text, "1 file can't be imported.")
+            const button = find("importSheetShowProblemsButton")
+            verify(button.visible)
+            tryVerify(() => find("importSheetClose").activeFocus, 2000, "Close keeps the focus first")
+            compare(hintTexts(), ["accept Close", "back Close"])
+            keyClick(Qt.Key_Left)
+            verify(button.activeFocus)
+            compare(hintTexts(), ["accept Select", "back Close"])
+            keyClick(Qt.Key_Return)
+            waitView("problems")
+            tryVerify(() => problemRow(0).activeFocus)
+            compare(problemPart(0, "importSheetProblemFile").text, "zip/Locked.zip")
+            keyClick(Qt.Key_Escape)
+            waitView(data.view)
+            tryVerify(() => button.activeFocus, 2000, "Back lands on Show problems")
+            keyClick(Qt.Key_Right)
+            verify(find("importSheetClose").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => answers().length === 1)
+            compare([answers()[0].request, answers()[0].status], [id, "cancelled"])
+        }
+
+        // Without problems the messages are as they were: no line, no button.
+        function test_a_message_without_problems_has_no_line_and_no_button() {
+            start()
+            plug(["vol-stick"])
+            openApp(manager)
+            GameData.mockSetScan({ systems: [], incomplete: [], result: { files: 5, folders: 1, not_games: 5 } })
+            ask()
+            waitView("empty")
+            verify(!find("importSheetMessageProblems").visible)
+            verify(!find("importSheetShowProblemsButton").visible)
+        }
+
+        // Guide holds the sheet on the problems view; it comes back there, on the file it was on.
+        function test_guide_keeps_the_problems_view() {
+            openPreview()
+            keyClick(Qt.Key_Left)
+            for (let i = 0; i < 3; ++i)
+                keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            waitView("problems")
+            keyClick(Qt.Key_Down)
+            tryVerify(() => problemRow(1).activeFocus)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open, 2000, "Guide opens the Hub")
+            tryVerify(() => !door().shown, 2000, "the sheet is held")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("systemPanel").open)
+            waitView("problems")
+            tryVerify(() => problemRow(1).activeFocus, 2000, "back on the file it was on")
+        }
+
         // Five groups and more: a viewport of three whole rows and a peek, scrolled by whole rows.
         function test_many_groups_scroll_by_whole_rows() {
             start()
@@ -666,6 +921,8 @@ Item {
             tryVerify(() => GameData.mockPendingReplies() === 0)
             for (const k of b.keys ?? [])
                 keyClick(k)
+            if (b.after)
+                waitView(b.after)           // the view the keys open (the problems list)
             if (b.pull) {
                 Storage.eject(b.drives[0])
                 GameData.mockUnplug(b.drives[0])
@@ -701,6 +958,15 @@ Item {
                               incomplete: [{ title: "Hollow Lantern", missing: ["Hollow Lantern (Disc 2).chd"] }] }
             const many = { systems: ["snes", "n64", "psx", "megadrive", "gba", ""].map((s, i) => ({ system: s, games: 9 + i, multi_disc: 0, bytes: (i + 1) * 40e6 })),
                            result: { files: 120, folders: 9 } }
+            const named = [{ file: "zip/Locked.zip", member: "", reason: "unsupported", code: "unsupported-archive" },
+                           { file: "snes/Pack.7z", member: "Hollow Lantern (USA).sfc", reason: "too-large", code: "member-too-large" },
+                           { file: "<b>Nintendo 64</b>/Super Long Game Name With Many Words In It (Europe) (Rev 2).z64", member: "", reason: "damaged", code: "bad-header" },
+                           { file: "psx/Tidepool Tennis.cue", member: "", reason: "bad-set", code: "set-empty" },
+                           { file: "", member: "", reason: "too-many-files", code: "too-many-files" }]
+            const withProblems = { systems: four, result: { files: 51, folders: 6, duplicates: 2, not_games: 14, incomplete: 1, problems: 5 },
+                                   incomplete: preview.incomplete, problems: named }
+            const sixteen = Array.from({ length: 16 }, (_, i) => ({ file: "zip/Pack " + (i + 1) + ".zip", member: "", reason: "damaged", code: "bad-archive" }))
+            const toList = [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Return]
             const boards = [
                 { name: "i-choose", drives: ["vol-stick", "vol-card"], view: "choose" },
                 { name: "i-scan", drives: ["vol-stick"], view: "scan", hold: true },
@@ -712,6 +978,17 @@ Item {
                 { name: "i-many-top", drives: ["vol-stick"], view: "preview", scan: many, keys: [Qt.Key_Left] },
                 { name: "i-many", drives: ["vol-stick"], view: "preview", scan: many,
                   keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down] },
+                { name: "i-preview-problems", drives: ["vol-stick"], view: "preview", scan: withProblems },
+                { name: "i-problems-row", drives: ["vol-stick"], view: "preview", scan: withProblems,
+                  keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down] },
+                { name: "i-problems", drives: ["vol-stick"], view: "preview", scan: withProblems, keys: toList, after: "problems" },
+                { name: "i-problems-more", drives: ["vol-stick"], view: "preview", after: "problems", keys: toList,
+                  scan: { systems: four, result: { files: 51, folders: 6, problems: 20 }, problems: sixteen } },
+                { name: "i-problems-many", drives: ["vol-stick"], view: "preview",
+                  scan: Object.assign({}, many, { problems: named.slice(0, 2), result: { files: 120, folders: 9, problems: 2 } }),
+                  keys: [Qt.Key_Left, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down] },
+                { name: "i-empty-problems", drives: ["vol-stick"], view: "empty",
+                  scan: { systems: [], result: { files: 14, folders: 2, not_games: 13, problems: 1 }, problems: named.slice(0, 1) } },
                 { name: "i-incomplete", drives: ["vol-stick"], view: "preview",
                   scan: { systems: four.slice(0, 2), result: { files: 40, folders: 4, incomplete: 3 },
                           incomplete: [{ title: "Hollow Lantern", missing: [] }, { title: "Tidepool Tennis", missing: [] }, { title: "Kart", missing: [] }] } },

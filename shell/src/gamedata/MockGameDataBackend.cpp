@@ -87,20 +87,30 @@ QVariantMap scanSystem(const QString &system, quint32 games, quint32 multiDisc, 
 }
 
 // The default drive of a scan: three groups (one multi-disc set, an entry that needs a system), a
-// duplicate, two files that are not games and an incomplete set.
+// duplicate, two files that are not games, an incomplete set and two files the import would refuse.
 QVariantMap defaultScan()
 {
     return {{QStringLiteral("result"), QVariantMap{{QStringLiteral("files"), 14u},
                                                    {QStringLiteral("folders"), 3u},
                                                    {QStringLiteral("duplicates"), 1u},
                                                    {QStringLiteral("not_games"), 2u},
-                                                   {QStringLiteral("incomplete"), 1u}}},
+                                                   {QStringLiteral("incomplete"), 1u},
+                                                   {QStringLiteral("problems"), 2u}}},
             {QStringLiteral("systems"), QVariantList{scanSystem(QStringLiteral("snes"), 3, 0, 12 * MiB),
                                                      scanSystem(QStringLiteral("psx"), 2, 1, 1950 * MiB),
                                                      scanSystem(QString(), 1, 0, 700 * MiB)}},
             {QStringLiteral("incomplete"),
              QVariantList{QVariantMap{{QStringLiteral("title"), QStringLiteral("Mock Chronicle")},
-                                      {QStringLiteral("missing"), QStringList{QStringLiteral("Mock Chronicle (Disc 2).chd")}}}}}};
+                                      {QStringLiteral("missing"), QStringList{QStringLiteral("Mock Chronicle (Disc 2).chd")}}}}},
+            {QStringLiteral("problems"),
+             QVariantList{QVariantMap{{QStringLiteral("file"), QStringLiteral("zip/Locked.zip")},
+                                      {QStringLiteral("member"), QString()},
+                                      {QStringLiteral("reason"), QStringLiteral("unsupported")},
+                                      {QStringLiteral("code"), QStringLiteral("unsupported-archive")}},
+                          QVariantMap{{QStringLiteral("file"), QStringLiteral("snes/Pack.7z")},
+                                      {QStringLiteral("member"), QStringLiteral("Mock Quest (USA).sfc")},
+                                      {QStringLiteral("reason"), QStringLiteral("too-large")},
+                                      {QStringLiteral("code"), QStringLiteral("member-too-large")}}}}};
 }
 
 // A list of records from a QML array or a C++ list.
@@ -421,9 +431,12 @@ void MockGameDataBackend::setScan(const QVariantMap &scan)
 void MockGameDataBackend::endScan()
 {
     const QVariantMap spec = m_scanSpec.isEmpty() ? defaultScan() : m_scanSpec;
-    m_scan.systems = recordList(spec.value(QStringLiteral("systems")));
-    m_scan.incomplete = recordList(spec.value(QStringLiteral("incomplete")));
-    m_scan.problems = recordList(spec.value(QStringLiteral("problems")));
+    // A scan that did not end "ok" serves no system, incomplete set or problem (the service's rule).
+    const QString ended = spec.value(QStringLiteral("result")).toMap().value(QStringLiteral("status"), QStringLiteral("ok")).toString();
+    const bool served = ended == QLatin1String("ok");
+    m_scan.systems = served ? recordList(spec.value(QStringLiteral("systems"))) : QList<QVariantMap>();
+    m_scan.incomplete = served ? recordList(spec.value(QStringLiteral("incomplete"))) : QList<QVariantMap>();
+    m_scan.problems = served ? recordList(spec.value(QStringLiteral("problems"))) : QList<QVariantMap>();
     quint32 games = 0;
     quint64 bytes = 0;
     for (const QVariantMap &system : std::as_const(m_scan.systems)) {

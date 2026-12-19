@@ -3514,13 +3514,13 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ImportSheet</name>
     <message>
-        <location filename="../qml/ImportSheet.qml" line="+97"/>
-        <location line="+454"/>
+        <location filename="../qml/ImportSheet.qml" line="+101"/>
+        <location line="+545"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
     <message>
-        <location line="-444"/>
+        <location line="-529"/>
         <source>Needs a system</source>
         <translation>Needs a system</translation>
     </message>
@@ -3611,14 +3611,78 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
+        <location line="+888"/>
         <source>and %n more</source>
         <translation>
             <numerusform>and %n more</numerusform>
             <numerusform>and %n more</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location line="-881"/>
+        <source>%n file(s) can&apos;t be imported.</source>
+        <translation>
+            <numerusform>%n file can&apos;t be imported.</numerusform>
+            <numerusform>%n files can&apos;t be imported.</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+7"/>
+        <location line="+4"/>
+        <source>The drive</source>
+        <translation>The drive</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>This file can&apos;t be read.</source>
+        <translation>This file can&apos;t be read.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This file is damaged.</source>
+        <translation>This file is damaged.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This archive is locked or packed in a way the console can&apos;t open.</source>
+        <translation>This archive is locked or packed in a way the console can&apos;t open.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This file is too big to import.</source>
+        <translation>This file is too big to import.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This name can&apos;t be used. Rename it on a computer.</source>
+        <translation>This name can&apos;t be used. Rename it on a computer.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This is a link or a special file, not a game file.</source>
+        <translation>This is a link or a special file, not a game file.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This disc list (cue, gdi or m3u) doesn&apos;t match the files beside it.</source>
+        <translation>This disc list (cue, gdi or m3u) doesn&apos;t match the files beside it.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Too many files or folders here. The rest was not looked at.</source>
+        <translation>Too many files or folders here. The rest was not looked at.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This file is on the drive twice.</source>
+        <translation>This file is on the drive twice.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This file can&apos;t be imported.</source>
+        <translation>This file can&apos;t be imported.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>%1 free on this console</source>
         <translation>%1 free on this console</translation>
     </message>
@@ -3679,43 +3743,48 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+391"/>
-        <location line="+206"/>
+        <location line="+451"/>
+        <location line="+219"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-596"/>
-        <location line="+15"/>
-        <location line="+661"/>
+        <location line="-669"/>
+        <location line="+16"/>
+        <location line="+886"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-674"/>
-        <location line="+9"/>
+        <location line="-900"/>
+        <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="-6"/>
+        <location line="-11"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Toggle</source>
         <translation>Toggle</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+575"/>
+        <location line="+647"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
-        <location line="-465"/>
+        <location line="-517"/>
         <source>Follow it in ROM Manager.</source>
         <translation>Follow it in ROM Manager.</translation>
     </message>
     <message>
-        <location line="+242"/>
+        <location line="+281"/>
         <source>Looking at the drive…</source>
         <translation>Looking at the drive…</translation>
     </message>
@@ -3731,12 +3800,18 @@ This can&apos;t be undone.</translation>
         <translation>Found on the drive</translation>
     </message>
     <message>
-        <location line="+70"/>
+        <location line="+71"/>
         <source>Not imported</source>
         <translation>Not imported</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+31"/>
+        <location line="+311"/>
+        <source>Show problems</source>
+        <translation>Show problems</translation>
+    </message>
+    <message>
+        <location line="-277"/>
         <source>To copy</source>
         <translation>To copy</translation>
     </message>
@@ -3759,7 +3834,18 @@ This can&apos;t be undone.</translation>
         <translation>Games that need a system wait in ROM Manager until you pick one.</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+26"/>
+        <location line="+6"/>
+        <source>Can&apos;t be imported</source>
+        <translation>Can&apos;t be imported</translation>
+    </message>
+    <message>
+        <location line="+86"/>
+        <source>Details: %1</source>
+        <translation>Details: %1</translation>
+    </message>
+    <message>
+        <location line="+83"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
