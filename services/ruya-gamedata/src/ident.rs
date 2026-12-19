@@ -56,8 +56,9 @@ use ruya_seqpacket::WireError;
 use crate::collection::{Candidate, IndexWrite, Shared, Work};
 use crate::covers::{Cover, Covers};
 use crate::fetch::{ArtSource, DatSource};
+use crate::fsio::StateDir;
 use crate::index::{Change, Entry};
-use crate::mover::{StateDir, StateStore};
+use crate::mover::StateStore;
 use crate::settings::SettingsStore;
 
 /// The most rows one `Candidates` answer holds (Platform1's RomsManage states the same 50).
@@ -414,8 +415,8 @@ pub(crate) mod tests {
     use crate::collection::Collection;
     use crate::fetch::FetchError;
     use crate::index::Index;
-    use crate::mover::tests::{ok, World};
     use crate::settings::{Setting, SettingsFile};
+    use crate::testsupport::{ok, World};
     use ruya_romfetch_wire::reply::Refusal;
     use ruya_romfetch_wire::table::Row;
     use ruya_systems::{System, Systems};
@@ -978,7 +979,7 @@ pub(crate) mod tests {
                 added: entries,
                 ..Change::default()
             },
-            &mut crate::mover::StateDir::open(t.w.state.path()).unwrap(),
+            &mut crate::fsio::StateDir::open(t.w.state.path()).unwrap(),
         );
         assert_eq!(wrote, IndexWrite::Written);
         shared.wake_unidentified();

@@ -4,7 +4,8 @@
 //! (`index.rs`; the shape rules of an entry's members, which the mover shares, are
 //! `entry_rules.rs`), the one rule that decides whether an fd may leave (`fdrule.rs`) and the calls
 //! (`collection.rs`), and the mover that copies an import's staged sets in and writes the index
-//! (`mover.rs`, RUY-1310), the ROM Manager's settings file (`settings.rs`, RUY-1366) and its
+//! (`mover.rs`, RUY-1310; its plan and sweep `pending.rs`, its folders `fsio.rs`, RUY-1809), the ROM
+//! Manager's settings file (`settings.rs`, RUY-1366) and its
 //! changes, Delete and FixMatch through the mover's plan and the one index writer (`manage.rs`,
 //! RUY-1399), and the identification of the entries against each system's table, fetched through
 //! the helper ruya-romfetch (`ident.rs`, its client `fetch.rs`; RUY-1418), and the import jobs
@@ -25,6 +26,7 @@ pub mod devices;
 pub mod entry_rules;
 pub mod fdrule;
 pub mod fetch;
+pub mod fsio;
 pub mod helper;
 pub mod ident;
 pub mod import;
@@ -34,7 +36,10 @@ pub mod layout;
 pub mod manage;
 pub mod mover;
 pub mod open;
+pub mod pending;
 pub mod scan;
 pub mod settings;
 pub mod status;
+#[cfg(test)]
+pub(crate) mod testsupport;
 pub mod volume;

@@ -21,12 +21,12 @@ use zbus::zvariant::{OwnedValue, Value};
 use crate::art::ArtStore;
 use crate::collection::{self, Candidate, Collection, Location, Shared, SystemCount};
 use crate::covers::Missed;
+use crate::fsio::{CollectionDir, StateDir};
 use crate::ident::{self, Tables};
 use crate::import::{self, HelperRun, ImportArgs, ImportIo};
 use crate::index::{Entry, EntryState, Filter, ManageFilter, MAX_PAGE};
 use crate::jobs::{Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_HELPER};
 use crate::manage::{self, Fix};
-use crate::mover::{CollectionDir, StateDir};
 use crate::open::ViewOpener;
 use crate::scan::{self, HelperScan, Scans, SystemRow, View};
 use crate::settings::{Setting, Settings, SettingsStore};
@@ -42,7 +42,7 @@ pub type Dict = HashMap<String, OwnedValue>;
 pub type ScanResultReply = (String, Dict, Vec<Dict>, Vec<Dict>, Vec<Dict>);
 
 /// The bytes free on the collection's file system, for ListLocations' `free`.
-pub use crate::mover::FreeBytes;
+pub use crate::fsio::FreeBytes;
 
 /// The most ids one `EntriesChanged` carries across its three arrays (ADR-048 A12.2 point 5): a
 /// change of more is sent with all three empty, "list again" (a follower reads pages of
@@ -1316,7 +1316,7 @@ mod tests {
     /// The helper's side of an import (RUY-1745): the request it was sent, and what it then sends,
     /// staged in `world`'s staging folder; the mover runs over `world`.
     struct ImportByScan {
-        world: Arc<std::sync::Mutex<crate::mover::tests::World>>,
+        world: Arc<std::sync::Mutex<crate::testsupport::World>>,
         asked: Arc<std::sync::Mutex<Option<ruya_romimport_wire::wire::Request>>>,
         messages: Vec<std::io::Result<Vec<u8>>>,
     }
@@ -1353,7 +1353,7 @@ mod tests {
 
     /// An entry as the helper sends it of files staged in `world` (`members`: name and bytes).
     fn helper_entry(
-        world: &mut crate::mover::tests::World,
+        world: &mut crate::testsupport::World,
         kind: ruya_romimport_wire::wire::EntryKind,
         primary: u16,
         members: &[(&str, &[u8])],
@@ -1398,7 +1398,7 @@ mod tests {
     fn iface_in(state: &std::path::Path) -> GameDataIface {
         GameDataIface::new(
             Collection::new(
-                crate::mover::tests::systems(),
+                crate::testsupport::systems(),
                 Ok(crate::index::Index::default()),
             ),
             ViewOpener::new(std::path::Path::new("/nonexistent")),
@@ -1447,7 +1447,7 @@ mod tests {
 
     #[test]
     fn an_import_of_a_scan_asks_for_and_adds_only_the_chosen_systems() {
-        use crate::mover::tests::World;
+        use crate::testsupport::World;
         use ruya_romimport_wire::wire::{self, EntryKind, Message, Request};
         use zbus::zvariant::{OwnedValue, Value};
         let state = tempfile::tempdir().unwrap();
