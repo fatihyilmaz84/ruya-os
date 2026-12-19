@@ -4550,7 +4550,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>%1 disconnected</source>
-        <translation>%1 koptu</translation>
+        <translation>%1 ayrıldı</translation>
     </message>
     <message>
         <location line="+1"/>
