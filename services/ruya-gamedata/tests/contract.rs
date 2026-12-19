@@ -420,7 +420,12 @@ fn the_manager_serves_the_v1_values() {
         ("internal".into(), String::new(), "internal".into())
     );
     assert!(bool::try_from(&*l["present"]).unwrap());
-    assert_eq!(u32::try_from(&*l["entries"]).unwrap(), 3);
+    assert_eq!(u32::try_from(&*l["entries"]).unwrap(), 2, "the games");
+    assert_eq!(
+        u32::try_from(&*l["needs_system"]).unwrap(),
+        1,
+        "the entry that needs a system"
+    );
     assert_eq!(u64::try_from(&*l["bytes"]).unwrap(), 120 + 4096 + 1 + 7);
     assert_eq!(u64::try_from(&*l["free"]).unwrap(), 3 << 30);
     assert_eq!(
@@ -438,10 +443,15 @@ fn the_manager_serves_the_v1_values() {
         kind: LocationKind::Drive,
         present: false,
         entries: 4,
+        needs_system: 7,
         bytes: 5,
         free: 6,
     };
     assert_eq!(text(&location_record(&drive), "kind"), "drive");
+    assert_eq!(
+        u32::try_from(&*location_record(&drive)["needs_system"]).unwrap(),
+        7
+    );
     assert_eq!(manage_record(served[0], "").len(), 14);
 }
 

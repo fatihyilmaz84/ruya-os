@@ -141,7 +141,7 @@ Item {
             compare(text("manageConfirmTitle"), "Delete “Mock Quest”?")
             verify(!find("manageConfirmNames").visible, "no names line for one game")
             verify(!find("manageConfirmSets").visible, "no set line for one disc")
-            compare(text("manageConfirmLine"), "The files are removed from this console. This can't be undone.")
+            compare(text("manageConfirmLine"), "The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies.")
             compare(text("manageConfirmAsker"), "Asked by Retro Station.")
             compare(text("manageConfirmCancel"), "Cancel")
             compare(text("manageConfirmDelete"), "Delete")
@@ -209,7 +209,7 @@ Item {
             compare(text("manageConfirmTitle"), data.title)
             compare(text("manageConfirmDelete"), data.pill)
             compare(text("manageConfirmCancel"), "İptal")
-            compare(text("manageConfirmLine"), "Dosyalar bu konsoldan kaldırılır. Bu geri alınamaz.")
+            compare(text("manageConfirmLine"), "Dosyalar bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldikleri sürücü kendi kopyalarını korur.")
             compare(text("manageConfirmAsker"), "İsteyen: Retro Station.")
             if (data.sets !== "")
                 compare(text("manageConfirmSets"), data.sets)
@@ -513,8 +513,31 @@ Item {
             compare(text("manageConfirmTitle"), data.title)
             verify(!find("manageConfirmNames").visible, "no names")
             verify(!find("manageConfirmSets").visible)
-            compare(text("manageConfirmLine"), "The files are removed from this console. This can't be undone.")
+            compare(text("manageConfirmLine"), "The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies.")
             compare(text("manageConfirmDelete"), data.pill)
+        }
+
+        // RUY-1907: the ROM Manager's Remove all asks Delete for the files that need a system. GameData lists no such entry
+        // (A11.6), so the list answers "ok" with nothing: the card says the count, names no game, and carries the words every
+        // delete has (the collection is console-wide, the drive keeps its copies).
+        function pileIds(n) {
+            const ids = []
+            for (let i = 0; i < n; ++i)
+                ids.push("f" + String(i + 1).padStart(31, "0"))
+            return ids
+        }
+
+        function test_a_pile_the_list_does_not_hold_reads_by_its_count() {
+            start()
+            openApp(manager)
+            ask(pileIds(22))
+            waitCard()
+            compare(text("manageConfirmTitle"), "Delete 22 games?")
+            verify(!find("manageConfirmNames").visible, "no names: the list holds none of them")
+            verify(!find("manageConfirmSets").visible)
+            compare(text("manageConfirmLine"), "The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies.")
+            compare(text("manageConfirmDelete"), "Delete 22 games")
+            verify(find("manageConfirmCancel").activeFocus, "Cancel is the safe answer")
         }
 
         // A list answer for a request that is no longer current is dropped.
@@ -560,7 +583,9 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             const cards = [{ name: "one", ids: [e1], mode: "" }, { name: "set", ids: [e4], mode: "" },
                            { name: "three", ids: [e1, e2, e3], mode: "" }, { name: "long-name", ids: [e1], mode: "long" },
-                           { name: "generic", ids: [e1, e2], mode: "generic" }]
+                           { name: "generic", ids: [e1, e2], mode: "generic" },
+                           // Remove all of the ROM Manager's Settings (RUY-1907): 22 files that need a system, none listed.
+                           { name: "pile", ids: pileIds(22), mode: "" }]
             for (const v of [[1280, 720], [1920, 1080]]) {
                 host.width = v[0]
                 host.height = v[1]

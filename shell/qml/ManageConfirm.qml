@@ -190,7 +190,7 @@ RomDoorDialog {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
-        text: qsTr("The files are removed from this console. This can't be undone.")
+        text: qsTr("The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies.")
         color: Theme.textDim
         font.pixelSize: Theme.typeBody * card.u
     }

@@ -16,8 +16,15 @@ import RuyaPlatform
 // the next time the tab opens: "ok", or the status word the door sent. The door answers "ok" whether or not an entry had
 // art (it says no count), so "ok" is all the app can tell; "not-allowed" is also what `notAdmin` learns.
 //
-// The door serves no role. The app learns that this profile is no admin the only way the door tells it: SetSetting
-// or DeleteArtwork answering "not-allowed" (`notAdmin`, kept for the life of the app; an "ok" of SetSetting clears it). Until then it does not guess.
+// Remove all (RUY-1907, ADR-048 A20 point 8): the entries that need a system (`needsSystem`, ListLocations' own count, A11.6)
+// leave through Delete, the one door that deletes an entry. `removeNeedsSystem()` lists their ids (ListEntries with the state
+// "needs-system", a page of 500 at a time while a page is full) and asks Delete for them in chunks of at most 500, one chunk
+// after the other: each Delete is a request the shell answers with its own confirm card (the app draws none), and the next
+// chunk goes only after the player confirmed the one before. `removeResult` is the outcome until the next ask or the next
+// time the tab opens: "ok", "cancelled" (the player said no: no error) or the status word that stopped it.
+//
+// The door serves no role. The app learns that this profile is no admin the only way the door tells it: SetSetting,
+// DeleteArtwork or Delete answering "not-allowed" (`notAdmin`, kept for the life of the app; an "ok" of SetSetting clears it). Until then it does not guess.
 QtObject {
     id: settings
 
@@ -30,8 +37,11 @@ QtObject {
     // SetSetting or DeleteArtwork has answered "not-allowed": this profile is no admin.
     property bool notAdmin: false
 
-    // ListLocations' `internal` record ({ entries, bytes, free }), null while it has not answered "ok" with it.
+    // ListLocations' `internal` record ({ entries, needs_system, bytes, free }), null while it has not answered "ok" with it.
+    // `entries` counts the games (the entries that have a system); `needs_system` the others.
     property var internal: null
+    // How many entries need a system, 0 while the record is not there.
+    readonly property int needsSystem: internal ? (internal.needs_system ?? 0) : 0
 
     property int getCall: 0
     property int setCall: 0
@@ -46,12 +56,24 @@ QtObject {
     // tab opened.
     property string deleteResult: ""
 
+    // Remove all: the ids' list is being read (the call number, 0 when none), the ids found so far, the ids still to ask
+    // Delete for, and the request of the chunk the shell is asking the player about.
+    property int removeListCall: 0
+    property var removeFound: []
+    property var removeQueue: []
+    // The status word of the last removal ("ok", "cancelled", or what stopped it), "" when none was asked since the tab opened.
+    property string removeResult: ""
+    readonly property bool removing: removeListCall !== 0 || removeQueue.length > 0 || removal.open
+    // The most ids Delete takes in one call (ADR-048 A12), and the page ListEntries serves.
+    readonly property int chunk: 500
+
     // The Settings tab is open: only then do the figures follow the collection (the tab sets it).
     property bool shown: false
 
     // Reads both again each time the Settings tab opens.
     function reload() {
         deleteResult = ""
+        removeResult = ""
         readSettings()
         readStorage()
     }
@@ -83,6 +105,50 @@ QtObject {
         deleteResult = ""
         deleteCall = RomsManage.deleteArtwork()
         return true
+    }
+
+    // Removes every entry that needs a system. Returns whether it began (false: one removal is open).
+    function removeNeedsSystem() {
+        if (removing)
+            return false
+        removeResult = ""
+        removeFound = []
+        removeListCall = RomsManage.listEntries({ state: "needs-system" }, 0, chunk)
+        return true
+    }
+
+    // The next chunk of the ids found goes to Delete; none left is the end.
+    function askNextChunk() {
+        if (removeQueue.length === 0) {
+            removeResult = "ok"
+            return
+        }
+        const ids = removeQueue.slice(0, chunk)
+        removeQueue = removeQueue.slice(chunk)
+        removal.begin(RomsManage.deleteEntries(ids))
+    }
+
+    function stopRemoval(word) {
+        removeListCall = 0
+        removeQueue = []
+        removeResult = word
+    }
+
+    // The request of one chunk (RomRequest: the call's answer, then the shell's).
+    property RomRequest removal: RomRequest {
+        onProblemChanged: {
+            if (problem === "")
+                return
+            if (problem === "not-allowed")
+                settings.notAdmin = true
+            settings.stopRemoval(problem)
+        }
+        onOutcome: status => {
+            if (status === "ok")
+                settings.askNextChunk()
+            else if (status === "cancelled")
+                settings.stopRemoval("cancelled")
+        }
     }
 
     function internalOf(locations) {
@@ -123,6 +189,29 @@ QtObject {
             settings.deleteResult = status
             if (status === "not-allowed")
                 settings.notAdmin = true
+        }
+
+        function onListEntriesFinished(call, status, entries) {
+            if (call !== settings.removeListCall)
+                return
+            settings.removeListCall = 0
+            if (status !== "ok") {
+                settings.stopRemoval(status)
+                return
+            }
+            const found = settings.removeFound.concat(entries.map(e => e.id))
+            if (entries.length === settings.chunk) {
+                settings.removeFound = found                // a full page: there may be more
+                settings.removeListCall = RomsManage.listEntries({ state: "needs-system" }, found.length, settings.chunk)
+                return
+            }
+            settings.removeFound = []
+            settings.removeQueue = found
+            settings.askNextChunk()
+        }
+
+        function onDeleteEntriesFinished(call, status, request) {
+            settings.removal.answer(call, status, request)
         }
 
         function onListLocationsFinished(call, status, locations) {

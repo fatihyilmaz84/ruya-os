@@ -14,7 +14,14 @@ import RuyaKit
 //              "Could not delete". The door answers "ok" the same whether or not an entry had art, so it says no
 //              more. Once SetSetting or DeleteArtwork has refused this profile the row is dimmed with "Admin only": A
 //              plays the error cue and opens nothing.
-//   storage    three fact rows from ListLocations' `internal` record, "–" while it has not answered
+//   remove     "Remove all files that need a system" (RUY-1907, ADR-048 A20 point 8), shown while some entry needs a system
+//              and after a removal until the tab is opened again. A asks Delete for them (RomSettings.removeNeedsSystem):
+//              the shell draws the confirm card over the app (the count, every profile, the drive keeps its copies), the
+//              app none. The row's value is the outcome: "Removing…", "Removed", "Admin only" (a refusal: dimmed from then
+//              on, the error cue, no card) or "Could not remove"; the player saying no is no outcome. It sits with the other
+//              admin action; the list view for these files (RUY-1872) may take it over.
+//   storage    fact rows from ListLocations' `internal` record, "–" while it has not answered: Games (the entries that have
+//              a system), Needs a system (only while some do), Space used, Free space
 //   credits    the libretro attribution
 //
 // Up from the switch (the first row) goes to the tab pill: the pane takes every Up itself, so the row hands it to the
@@ -49,6 +56,16 @@ RomPage {
             return ""
         return settings.deleteResult === "ok" ? qsTr("Deleted") : qsTr("Could not delete")
     }
+    // The remove row's value: what the last removal did, "" while the row has nothing to say (the player's no is none).
+    readonly property string removeValue: {
+        if (settings.notAdmin)
+            return qsTr("Admin only")
+        if (settings.removing)
+            return qsTr("Removing…")
+        if (settings.removeResult === "" || settings.removeResult === "cancelled")
+            return ""
+        return settings.removeResult === "ok" ? qsTr("Removed") : qsTr("Could not remove")
+    }
     // What a refusal of SetSetting says (04 §5.6: a status the player cannot act on is one sentence).
     readonly property string problemText: settings.problem === "" ? "" : qsTr("Could not change this. Try again.")
 
@@ -58,7 +75,7 @@ RomPage {
         const record = settings.internal
         if (!record)
             return noFigure
-        const written = key === "entries" ? Number(record.entries).toLocaleString(Qt.locale(), "f", 0) : Format.bytes(record[key])
+        const written = key === "entries" || key === "needs_system" ? Number(record[key]).toLocaleString(Qt.locale(), "f", 0) : Format.bytes(record[key])
         return qsTr("%1", "A storage figure, a count or a size, already written for the language").arg(written)
     }
 
@@ -74,6 +91,9 @@ RomPage {
         target: page.settings
         function onArtworkChanged() { Qt.callLater(page.relayoutPane) }
         function onProblemChanged() { Qt.callLater(page.relayoutPane) }
+        // The remove row and the Needs a system line come and go with the pile.
+        function onInternalChanged() { Qt.callLater(page.relayoutPane) }
+        function onRemoveResultChanged() { Qt.callLater(page.relayoutPane) }
     }
 
     // The tab opens on what the door holds now, and the figures follow the collection while it is open.
@@ -154,6 +174,24 @@ RomPage {
             }
         }
 
+        SettingRow {
+            id: removeRow
+            objectName: "removeNeedsSystemRow"
+            kind: "item"
+            u: page.u
+            visible: page.settings.needsSystem > 0 || page.settings.removeResult !== ""
+            dimmed: page.settings.notAdmin || page.settings.removing
+            label: qsTr("Remove all files that need a system")
+            value: page.removeValue
+            // A dimmed row says no with the error cue; a live one asks Delete, and the shell asks the player.
+            onActivated: {
+                if (dimmed)
+                    Sfx.error()
+                else
+                    page.settings.removeNeedsSystem()
+            }
+        }
+
         GroupLabel {
             objectName: "storageLabel"
             u: page.u
@@ -165,6 +203,15 @@ RomPage {
             u: page.u
             label: qsTr("Games")
             value: page.figureText("entries")
+        }
+        // The files the import could not place (A11.6): a line of their own, none while there are none (A20 point 8).
+        SettingRow {
+            objectName: "storageNeedsSystem"
+            kind: "info"
+            u: page.u
+            visible: page.settings.needsSystem > 0
+            label: qsTr("Needs a system")
+            value: page.figureText("needs_system")
         }
         SettingRow {
             objectName: "storageUsed"

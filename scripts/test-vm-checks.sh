@@ -5286,6 +5286,15 @@ if tool == "busctl":
             entries = [{"id": var("s", i), "system": var("s", "nes" if k == 3 else ""),
                         "members": var("a(sta{ss})", [["m%d" % m, 1, {}] for m in range(members[k])])} for k, i in enumerate(bus_ids)]
             print(json.dumps(var("saa{sv}", ["ok", entries])))
+        elif member == "ListLocations" and os.path.exists(os.path.join(rt, "state", "index.json")):
+            # RUY-1907: the games and the entries that need a system, counted apart (ADR-048 A20 point 8); the bug counts all
+            # as games, as the door did before.
+            import json
+            held = json.load(open(os.path.join(rt, "state", "index.json"), encoding="utf-8"))["entries"]
+            needs = len([e for e in held if not e["system"]])
+            games = len(held) if "locations_all" in bugs else len(held) - needs
+            print('saa{sv} "ok" 1 8 "id" s "internal" "name" s "" "kind" s "internal" "present" b true "entries" u %d '
+                  '"needs_system" u %d "bytes" t 0 "free" t 0' % (games, needs))
         elif member == "SetSetting" and "artwork" in args:
             # RUY-1418 (ident): artwork off fetches nothing; on, the helper's table of one row is kept when an nes
             # entry waits (ident.rs's wake), written as ruya_romfetch_wire::table encodes it.
@@ -5957,6 +5966,7 @@ for want in "PASS: ruya-platform may not call CountEntries" "PASS: ruya-platform
     "PASS: ruya-platform may not call Import" "PASS: ruya-shell may call Delete" "PASS: ruya-shell reaches Move" "PASS: ruya-shell reaches AddLocation" "PASS: ruya-shell reaches RemoveLocation" \
     "PASS: ruya-platform may call ManageList" "PASS: ruya-platform may call ManageSystems" "PASS: ruya-platform may call Candidates" \
     "PASS: ruya-platform may call GetSettings" "PASS: ruya-platform may call SetSetting" "PASS: ruya-platform may call ListLocations" \
+    "PASS: ListLocations counts the one game" "PASS: and the one entry that needs a system apart" \
     "PASS: ruya-platform may call FixMatch" "PASS: FixMatch files the set that needs a system under nes" "PASS: the set's folder moved whole to nes/" \
     "PASS: FixMatch retitles the file" "PASS: the index files the set under nes and holds the new title" "PASS: Delete answers both ids" \
     "PASS: their folders are gone" "PASS: the index no longer names them" "ALL CHECKS PASSED"; do
@@ -5968,7 +5978,7 @@ expect_lacks "roms manage: no FAIL when all is well" "$out" "FAIL"
 for case in "platform_delete:FAIL: ruya-platform may not call Delete" "shell_denied:FAIL: ruya-shell may call Delete" \
     "platform_import:FAIL: ruya-platform may not call Import" \
     "platform_reads_denied:FAIL: ruya-platform may call ManageList" "fix_stays:FAIL: the set's folder did not move whole" \
-    "delete_keeps:FAIL: a deleted entry's folder is left"; do
+    "delete_keeps:FAIL: a deleted entry's folder is left" "locations_all:FAIL: ListLocations counts the one game"; do
     out="$(FAKE_BUG="${case%%:*}" roms manage)"
     expect_contains "roms manage: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms manage: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"

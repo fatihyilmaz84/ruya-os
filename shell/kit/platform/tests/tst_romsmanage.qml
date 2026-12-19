@@ -403,8 +403,9 @@ TestCase {
         const l = ask("listLocations")[2]
         compare(l.length, 1)
         compare(l[0].id, "internal")
-        compare(l[0].entries, 5)
-        compare(Object.keys(l[0]).sort(), ["bytes", "entries", "free", "id", "kind", "name", "present"])
+        compare(l[0].entries, 4, "the games: the entries that have a system")
+        compare(l[0].needs_system, 1, "the entry that needs one is counted apart (A20 point 8)")
+        compare(Object.keys(l[0]).sort(), ["bytes", "entries", "free", "id", "kind", "name", "needs_system", "present"])
         ignoreWarning(/mockFire: no RomsManage event "drive"/)
         verify(!RomsManage.mockFire("drive", true))
     }
@@ -421,6 +422,7 @@ TestCase {
         compare(systems.map(s => s.entries), [0, 0, 0])
         compare(systems.map(s => s.bytes), [0, 0, 0])
         compare(ask("listLocations")[2][0].entries, 0)
+        compare(ask("listLocations")[2][0].needs_system, 0)
         tryCompare(entriesSpy, "count", 1)
         compare(entriesSpy.signalArguments[0][0], [])
         compare(entriesSpy.signalArguments[0][1].slice().sort(), [alpha, beta, gamma, dump, mystery].sort())

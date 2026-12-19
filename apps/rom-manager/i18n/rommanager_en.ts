@@ -641,7 +641,7 @@
 <context>
     <name>RomSettingsPage</name>
     <message>
-        <location filename="../qml/RomSettingsPage.qml" line="+27"/>
+        <location filename="../qml/RomSettingsPage.qml" line="+34"/>
         <source>Settings</source>
         <translation>Settings</translation>
     </message>
@@ -666,6 +666,21 @@
         <translation>Could not delete</translation>
     </message>
     <message>
+        <location line="+7"/>
+        <source>Removing…</source>
+        <translation>Removing…</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Removed</source>
+        <translation>Removed</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Could not remove</source>
+        <translation>Could not remove</translation>
+    </message>
+    <message>
         <location line="+3"/>
         <source>Could not change this. Try again.</source>
         <translation>Could not change this. Try again.</translation>
@@ -677,7 +692,7 @@
         <translation>%1</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+43"/>
         <source>Download artwork and game info</source>
         <translation>Download artwork and game info</translation>
     </message>
@@ -697,7 +712,17 @@
         <translation>Delete downloaded artwork</translation>
     </message>
     <message>
-        <location line="+59"/>
+        <location line="+18"/>
+        <source>Remove all files that need a system</source>
+        <translation>Remove all files that need a system</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Needs a system</source>
+        <translation>Needs a system</translation>
+    </message>
+    <message>
+        <location line="+39"/>
         <source>Delete downloaded artwork?</source>
         <translation>Delete downloaded artwork?</translation>
     </message>
@@ -718,12 +743,13 @@
         <translation>Delete</translation>
     </message>
     <message>
-        <location line="-163"/>
+        <location line="-203"/>
+        <location line="+10"/>
         <source>Admin only</source>
         <translation>Admin only</translation>
     </message>
     <message>
-        <location line="+115"/>
+        <location line="+136"/>
         <source>Storage</source>
         <translation>Storage</translation>
     </message>
@@ -733,7 +759,7 @@
         <translation>Games</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+16"/>
         <source>Space used</source>
         <translation>Space used</translation>
     </message>

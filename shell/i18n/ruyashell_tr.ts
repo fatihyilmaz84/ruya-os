@@ -4125,8 +4125,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+11"/>
-        <source>The files are removed from this console. This can&apos;t be undone.</source>
-        <translation>Dosyalar bu konsoldan kaldırılır. Bu geri alınamaz.</translation>
+        <source>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies.</source>
+        <translation>Dosyalar bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldikleri sürücü kendi kopyalarını korur.</translation>
     </message>
     <message>
         <location line="+11"/>

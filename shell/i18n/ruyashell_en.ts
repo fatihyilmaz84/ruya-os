@@ -4153,8 +4153,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+11"/>
-        <source>The files are removed from this console. This can&apos;t be undone.</source>
-        <translation>The files are removed from this console. This can&apos;t be undone.</translation>
+        <source>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies.</source>
+        <translation>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies.</translation>
     </message>
     <message>
         <location line="+11"/>

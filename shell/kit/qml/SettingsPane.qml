@@ -152,6 +152,7 @@ FocusScope {
     // Scrolls so the focused row is fully visible and, when there is room, so is the row above
     // and the row below it (look-ahead, T-185): a focused row touches the pane edge only when it
     // is the first or last row, so the peek row (dimmed by updatePeek) is never the focused one.
+    // On the last stop, everything below it that fits (RUY-1907).
     // Scrolls in whole rows and as little as possible. Called after every move and when the pane
     // gains focus; call it after changing focus from code.
     function ensureFocusedVisible() {
@@ -182,7 +183,18 @@ FocusScope {
             }
             return -1
         }
-        let top = place(Math.max(0, i - 1), Math.min(list.length - 1, i + 1))
+        // The last stop shows what lies under it (a group label and its note, such as the credits of an app's Settings:
+        // nothing else can bring them into view) when that fits, with the row above first, else without it.
+        const lastStop = focusableRows().slice(-1)[0] === row
+        const tail = list.length - 1
+        let top = -1
+        if (lastStop && i < tail) {
+            top = place(Math.max(0, i - 1), tail)
+            if (top < 0)
+                top = place(i, tail)
+        }
+        if (top < 0)
+            top = place(Math.max(0, i - 1), Math.min(list.length - 1, i + 1))
         if (top < 0)
             top = place(i, i)
         flick.contentY = list[top < 0 ? i : top].y
