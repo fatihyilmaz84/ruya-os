@@ -18,8 +18,8 @@
 //!    title the first member's file stem (`ruya_systems::title`; the first
 //!    member is the descriptor of a set), cut to `MAX_TITLE` at a character boundary;
 //! 2. a duplicate: the same system (or a new entry that needs one, or an entry that needs one is
-//!    known: A18 point 7) and the same member sha1s as an entry of the index or an earlier one of this job (a set by its whole list of member sha1s,
-//!    never the primary alone; a single file also when it is a member of a known set, so it is not
+//!    known: A18 point 7) and the same member sha1s as an entry of the index or an earlier one of
+//!    this job (a set by its whole list of member sha1s, never the primary alone; a single file also when it is a member of a known set, so it is not
 //!    counted twice) is `duplicate`;
 //! 3. its id, from 16 bytes of `getrandom` through `ruya_ids::entry_id_from`, drawn again when an
 //!    entry has it; its `added` is the job's time (`Job::added`). Before anything is copied the job's planned sets are written to `pending.json`

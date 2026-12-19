@@ -706,6 +706,10 @@ mod tests {
             IndexWrite::Written
         );
         let loose = loose_id;
+        // Its folder too, as an older import would have left it.
+        let dir = w.path(&format!("needs-system/{loose}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Game.nes"), b"rom").unwrap();
         assert_eq!(
             fix_in(&mut w, &loose, "system", "nes"),
             Err(Status::InvalidArgument),
@@ -737,8 +741,12 @@ mod tests {
         ] {
             assert_eq!(Fix::new(key, value), Err(Status::InvalidArgument), "{key}");
         }
-        assert_eq!(w.reread().len(), 2);
+        assert_eq!(agrees(&w).len(), 2);
         assert_eq!(w.reread().get(&loose).unwrap().system, "");
+        // Another system is no duplicate: the twin of the nes entry is filed there.
+        assert_eq!(fix_in(&mut w, &loose, "system", "psx"), Ok(true));
+        assert_eq!(w.reread().get(&loose).unwrap().system, "psx");
+        assert_eq!(agrees(&w).len(), 2);
     }
 
     /// RUY-1911 (A18 point 7): a fix of an entry that needs a system to its system returns ok:
