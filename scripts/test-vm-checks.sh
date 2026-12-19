@@ -5173,12 +5173,12 @@ if tool == "busctl":
                 os.makedirs(os.path.join(rt, "romstage", "1"), exist_ok=True)
             print('ss "ok" "scan-%d"' % n)
         elif rest[1] not in held:
-            print('s "not-found"' if member == "CancelScan" else 'sa{sv}aa{sv}aa{sv} "not-found" 0 0 0')
+            print('s "not-found"' if member == "CancelScan" else 'sa{sv}aa{sv}aa{sv}aa{sv} "not-found" 0 0 0 0')
         elif member == "CancelScan":
             held = held if "cancel_keeps" in bugs else [h for h in held if h != rest[1]]
             print('s "ok"')
         elif "--json=short" not in args:
-            print('sa{sv}aa{sv}aa{sv} "ok" 1 "state" s "finished" 0 0')
+            print('sa{sv}aa{sv}aa{sv}aa{sv} "ok" 1 "state" s "finished" 0 0 0')
         else:
             d = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check")
             size = lambda rel: os.path.getsize(os.path.join(d, rel))
@@ -5193,13 +5193,20 @@ if tool == "busctl":
             games = sum(r[1] for r in rows)
             total = sum(r[3] for r in rows)
             rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}
-            for k, v in (("files", 12), ("folders", 4), ("games", games), ("duplicates", dup), ("not_games", 2), ("incomplete", 1), ("problems", 0)):
+            # RUY-1885: the encrypted zip is the one problem, named from the drive's root (scan_problem_lost: none
+            # named; scan_problem_path: by its path on the host).
+            locked = os.path.exists(os.path.join(d, "zip", "Locked.zip"))
+            file = os.path.join(d, "zip", "Locked.zip") if "scan_problem_path" in bugs else "ruya-roms-check/zip/Locked.zip"
+            problems = [] if not locked or "scan_problem_lost" in bugs else [
+                {"file": var("s", file), "member": var("s", ""), "reason": var("s", "unsupported"), "code": var("s", "unsupported-archive")}]
+            files = sum(len(f) for _, _, f in os.walk(d))
+            for k, v in (("files", files), ("folders", 4), ("games", games), ("duplicates", dup), ("not_games", 2), ("incomplete", 1), ("problems", int(locked))):
                 rec[k] = var("u", v)
             rec["bytes"] = var("t", total)
             systems = [{"system": var("s", r[0]), "games": var("u", r[1]), "multi_disc": var("u", r[2]), "bytes": var("t", r[3])} for r in rows]
             missing = "m3u/Two (Disc 2).chd" if "scan_path" in bugs else "Two (Disc 2).chd"
             incomplete = [{"title": var("s", "Two"), "missing": var("as", [missing])}]
-            print(json.dumps(var("sa{sv}aa{sv}aa{sv}", ["ok", rec, systems, incomplete])))
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, systems, incomplete, problems])))
         open(held_p, "w").write(" ".join(held))
     elif member == "Import":
         rest = args[args.index(member) + 1:]
@@ -5887,6 +5894,7 @@ for want in "PASS: the loose file is one entry of its system" "PASS: the cue and
     "PASS: ruya-platform may not call Scan" "PASS: ruya-platform may not call ScanResult" "PASS: ruya-platform may not call CancelScan" \
     "PASS: ruya-shell's Scan answers ok and a scan id (scan-1)" "PASS: the scan ended ok with exact counts" "PASS: its rows: nes, snes, gb, then the cue" \
     "PASS: the m3u is incomplete, named by its stem and its missing disc" "PASS: the scan staged nothing and wrote nothing of the collection" \
+    "PASS: the encrypted zip is the one problem, named from the drive's root" \
     "PASS: a second Scan replaces the first" "PASS: Import of the scan with systems [gb] answers ok and a job id" \
     "PASS: its job finished ok in its copy phase" "PASS: the index gains exactly the gb entry, nothing of the other groups" \
     "PASS: the import took the scan" "PASS: CancelScan of the held scan is ok" "PASS: a cancelled scan is not-found" \
@@ -5914,7 +5922,8 @@ for case in "scan_group:FAIL: the loose file is one entry of its system" "m3u_di
     "scan_order:FAIL: its rows: nes, snes, gb" "scan_path:FAIL: the m3u is incomplete" "scan_staged_bus:FAIL: the scan changed what gamedata writes" \
     "scan_keeps:FAIL: a second Scan replaces the first" "cancel_keeps:FAIL: a cancelled scan is not-found" \
     "unplug_keeps:FAIL: the unplug drops the held scan" "unplug_keeps:FAIL: Import of the dropped scan is not-found" \
-    "scan_twice:FAIL: ScanFinished came 2 times for 'scan-2'" "import_every:FAIL: the index gains exactly the gb entry"; do
+    "scan_twice:FAIL: ScanFinished came 2 times for 'scan-2'" "import_every:FAIL: the index gains exactly the gb entry" \
+    "scan_problem_lost:FAIL: the encrypted zip is the one problem" "scan_problem_path:FAIL: the encrypted zip is the one problem"; do
     out="$(FAKE_BUG="${case%%:*}" roms scan)"
     rm -rf "$rt/romstage"
     expect_contains "roms scan: ${case%%:*} FAILs" "$out" "${case#*:}"

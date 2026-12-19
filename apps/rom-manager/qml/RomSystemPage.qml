@@ -12,7 +12,9 @@ import RuyaKit
 // The games are RomEntries: ListEntries by system, pages of 500, read again when EntriesChanged says the collection
 // changed. The grid keeps its rows by entry id (RomGrid.apply), so the focus stays on its card through every change; when
 // the focused card goes the next one takes it, else the previous one; when the last game goes the page asks the frame
-// to take it away (`popRequested`) and the frame lands on the Systems tab. Within one row of the last card the next
+// to take it away (`popRequested`) and the frame lands on the Systems tab. A system that holds no game from the start (the
+// tab lists every system, RUY-1890) is the page's empty state instead (the first run's panel with its own sentence; the
+// Import button takes the focus, and the games that arrive bring the grid). Within one row of the last card the next
 // page is read.
 //
 // A opens the game over this page (`pushRequested("game", ...)`); until the first answer (`entries.loaded`) the grid has no
@@ -29,10 +31,15 @@ RomPage {
 
     // A has a card to open only once the first answer has come (before it the grid is empty).
     readyHints: entries.loaded ? [{ action: "accept", text: qsTr("Details") }] : []
-    condition: library.problem !== "" ? library.problem : (entries.problem !== "" ? entries.problem : "ready")
+    // A system that holds no game is "empty" (the tab lists every system, RUY-1890): the first run's panel with the system's own
+    // sentence, its Import button and the focus on it.
+    condition: library.problem !== "" ? library.problem : (entries.problem !== "" ? entries.problem : (entries.loaded && entries.list.length === 0 ? "empty" : "ready"))
     firstStop: grid
     reading: entries.call !== 0
     stateTexts: ({
+        empty: {
+            sentence: qsTr("No games in this system yet. Plug in a USB drive with your game files to add them.")
+        },
         failed: {
             sentence: qsTr("ROM Manager can't load these games."),
             detail: qsTr("Details: %1").arg(entries.problem !== "" ? entries.status : library.status)
@@ -45,12 +52,17 @@ RomPage {
         return entries.list.map(e => ({ entryId: e.id, title: e.title, discs: e.discs, available: e.available, identified: e.identified }))
     }
 
+    // A page that had games and has none left asks the frame to take it away; one that opens on a system with none (the
+    // tab lists them) is the empty state and stays.
     function sync() {
+        const had = grid.items.count > 0
         grid.apply(cards(), "entryId")
-        if (entries.loaded && entries.list.length === 0)
-            popRequested()
-        else
+        if (entries.loaded && entries.list.length === 0) {
+            if (had)
+                popRequested()
+        } else {
             grid.checkEnd()
+        }
     }
 
     onRetried: entries.reload()

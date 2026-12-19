@@ -70,10 +70,12 @@
 #            stick: as ruya-platform Scan, ScanResult and CancelScan are AccessDenied; with the BLANK stick of `import`
 #            (none: SKIP) and an nes entry planted in the collection (the service restarted around it), the architect's
 #            drive written onto it (an nes file, a gb file, a cue of three tracks, an m3u whose disc 2 is missing, a
-#            README.txt, a cover.jpg, a zip holding an sfc, and dup.nes, the planted entry's name and size):
-#            ruya-shell's Scan answers ok and a scan id; ScanResult ends finished ok with exactly 12 files, 4 folders,
-#            4 games and their bytes, 1 duplicate, 2 not games, 1 incomplete, 0 problems, the rows nes, snes, gb and
-#            "" (the cue) in that order, the m3u incomplete by its stem and its missing disc; no job folder in the
+#            README.txt, a cover.jpg, a zip holding an sfc, an encrypted zip, and dup.nes, the planted entry's name
+#            and size): ruya-shell's Scan answers ok and a scan id; ScanResult ends finished ok with exactly 13 files,
+#            4 folders, 4 games and their bytes, 1 duplicate, 2 not games, 1 incomplete, 1 problem, the rows nes, snes,
+#            gb and "" (the cue) in that order, the m3u incomplete by its stem and its missing disc, the encrypted zip
+#            its one ScanProblem record (its path from the drive's root, no member, unsupported, unsupported-archive;
+#            RUY-1885, A16 point 12); no job folder in the
 #            staging folder, and the bytes of the staging folder and the collection, the index, the job table and
 #            pending.json unchanged (the service's writable places: /var as a whole moves with the journal); a second
 #            Scan replaces the first (not-found); Import of that second scan with `systems` ["gb"] ends ok and the
@@ -946,7 +948,8 @@ check_scan() {
 
 # scan_drive <dir>: the drive of the scan over the bus (the architect's list, RUY-1745): an nes file (256 bytes), a gb
 # file (128), a cue of three tracks, an m3u whose second disc is missing, a README.txt and a cover.jpg (no games), a
-# zip holding an sfc (512 bytes), and dup.nes (64 bytes), the name and size of the entry check_scan_bus plants.
+# zip holding an sfc (512 bytes), Locked.zip (a zip whose entry is marked encrypted: the one problem a scan sees,
+# RUY-1885) and dup.nes (64 bytes), the name and size of the entry check_scan_bus plants.
 scan_drive() {
     write_drive "$1" <<'PY'
 tracks = [("Game (Track 1).bin", "MODE1/2352"), ("Game (Track 2).bin", "AUDIO"), ("Game (Track 3).bin", "AUDIO")]
@@ -963,16 +966,28 @@ archive = io.BytesIO()
 with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("Mario.sfc", os.urandom(512))
 put("zip/Mario.zip", archive.getvalue())
+locked = io.BytesIO()
+with zipfile.ZipFile(locked, "w") as z:
+    z.writestr("Locked.nes", b"locked" * 16)
+locked = bytearray(locked.getvalue())
+# Its entry marked encrypted (general purpose bit 0, in the local and the central header): unsupported-archive.
+for sig, at in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+    i = locked.find(sig)
+    while i >= 0:
+        locked[i + at] |= 1
+        i = locked.find(sig, i + 1)
+put("zip/Locked.zip", bytes(locked))
 put("dup.nes", os.urandom(64))
 PY
 }
 # $scan_result_of, ScanResult's JSON on stdin: "STATE <status> <state> <status> <reason> files=.. folders=.. games=..
 # bytes=.. duplicates=.. not_games=.. incomplete=.. problems=..", then "SYSTEM <id, - for ""> <games> <multi_disc> <bytes>"
-# per row and "INCOMPLETE <title>|<missing, comma-separated>" per incomplete set; nothing when it is no such answer.
+# per row, "INCOMPLETE <title>|<missing, comma-separated>" per incomplete set and "PROBLEM <file>|<member>|<reason>|<code>"
+# per named problem (RUY-1885); nothing when it is no such answer.
 scan_result_of='
 import json, sys
 try:
-    status, rec, systems, incomplete = json.load(sys.stdin)["data"]
+    status, rec, systems, incomplete, problems = json.load(sys.stdin)["data"]
 except (ValueError, KeyError, TypeError):
     sys.exit(0)
 get = lambda r, k: r.get(k, {}).get("data")
@@ -982,6 +997,8 @@ for s in systems:
     print("SYSTEM", get(s, "system") or "-", get(s, "games"), get(s, "multi_disc"), get(s, "bytes"))
 for i in incomplete:
     print("INCOMPLETE %s|%s" % (get(i, "title"), ",".join(get(i, "missing") or [])))
+for p in problems:
+    print("PROBLEM %s|%s|%s|%s" % (get(p, "file"), get(p, "member"), get(p, "reason"), get(p, "code")))
 '
 # The ScanFinished signals busctl monitor wrote: "FINISHED <scan>" per signal.
 scan_signals_of='
@@ -1142,11 +1159,14 @@ check_scan_bus() {
     echo "$out" | sed 's/^/    /'
     after="$(gamedata_writes)"
     cue_bytes=$(( $(wc -c < "$dir/cue/Game.cue" | tr -d ' \r') + 3 * 2352 ))
-    want="files=12 folders=4 games=4 bytes=$(( 256 + 512 + 128 + cue_bytes )) duplicates=1 not_games=2 incomplete=1 problems=0"
-    expect "the scan ended ok with exact counts: 4 games, dup.nes a predicted duplicate, 2 not games, 1 incomplete" "$out" "^STATE ok finished ok - $want\$"
+    want="files=13 folders=4 games=4 bytes=$(( 256 + 512 + 128 + cue_bytes )) duplicates=1 not_games=2 incomplete=1 problems=1"
+    expect "the scan ended ok with exact counts: 4 games, dup.nes a predicted duplicate, 2 not games, 1 incomplete, 1 problem" "$out" "^STATE ok finished ok - $want\$"
     expect "its rows: nes, snes, gb, then the cue that needs a system (systems.toml's order)" "$(echo "$out" | grep '^SYSTEM' | tr '\n' ' ')" \
         "^SYSTEM nes 1 0 256 SYSTEM snes 1 0 512 SYSTEM gb 1 0 128 SYSTEM - 1 0 $cue_bytes \$"
     expect "the m3u is incomplete, named by its stem and its missing disc" "$out" '^INCOMPLETE Two\|Two \(Disc 2\)\.chd$'
+    # RUY-1885 (A16 point 12): the one problem a scan sees, named from the drive's root, never by the mount point.
+    expect "the encrypted zip is the one problem, named from the drive's root" "$(echo "$out" | grep '^PROBLEM' | tr '\n' ';')" \
+        '^PROBLEM ruya-roms-check/zip/Locked\.zip\|\|unsupported\|unsupported-archive;$'
     if [ "$before" = "$after" ]; then pass "the scan staged nothing and wrote nothing of the collection (no job folder, the same bytes)"
     else bad "the scan changed what gamedata writes: '$(echo "$before" | tr '\n' ' ')' -> '$(echo "$after" | tr '\n' ' ')'"; fi
     s2="$(scan_as_shell "$vid")"

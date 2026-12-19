@@ -44,7 +44,7 @@ public:
 
     // Scan: starts the preview of the removable volume `volume`; answered with "scan-<n>".
     virtual void previewScan(quint64 call, const QString &volume) = 0;
-    // ScanResult: the Scan record (a{sv}), its ScanSystem and ScanIncomplete records.
+    // ScanResult: the Scan record (a{sv}), its ScanSystem, ScanIncomplete and ScanProblem records.
     virtual void previewResult(quint64 call, const QString &scan) = 0;
     // CancelScan: stops and drops the scan.
     virtual void cancelPreview(quint64 call, const QString &scan) = 0;
@@ -71,7 +71,8 @@ signals:
     void previewScanFinished(quint64 call, const QString &status, const QString &scan);
     // The records with the XML's keys (nested values plain); empty unless "ok".
     void previewResultFinished(quint64 call, const QString &status, const QVariantMap &result,
-                               const QList<QVariantMap> &systems, const QList<QVariantMap> &incomplete);
+                               const QList<QVariantMap> &systems, const QList<QVariantMap> &incomplete,
+                               const QList<QVariantMap> &problems);
     void cancelPreviewFinished(quint64 call, const QString &status);
     void importFinished(quint64 call, const QString &status, const QString &job);
     void jobsListed(quint64 call, const QString &status, const QList<GameDataJob> &jobs);

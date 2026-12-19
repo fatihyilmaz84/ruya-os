@@ -230,7 +230,7 @@ fn fix_entry<C: CollectionFs>(
                 if *system == entry.system {
                     return Ok(false);
                 }
-                if Known::of(index).duplicate(system, &entry.members) {
+                if Known::of_except(index, id).duplicate(system, &entry.members) {
                     return Err(Status::InvalidArgument);
                 }
                 entry.filed(system, systems)
@@ -685,11 +685,31 @@ mod tests {
     #[test]
     fn a_fix_is_refused_for_a_bad_id_a_system_not_listed_or_a_duplicate() {
         let mut w = World::new();
-        // The same bytes: once needing a system, once as nes (not a duplicate across systems).
-        let loose = w.stage.entry(0, &[("Game.bin", b"rom")]);
         let nes = w.stage.entry(0, &[("Game.nes", b"rom")]);
-        let ids = ok(&w.run(&[loose, nes]).unwrap());
-        let (loose, nes) = (ids[0].clone(), ids[1].clone());
+        let nes = ok(&w.run(&[nes]).unwrap()).remove(0);
+        // The same bytes again, needing a system: an import cannot make this pair any more (A18
+        // point 7), so the index gets it as an older one could have had it.
+        let loose = {
+            let c = w.collection.read().unwrap();
+            let mut twin = c.index().unwrap().get(&nes).unwrap().clone();
+            twin.id = id(9);
+            twin.system = String::new();
+            twin
+        };
+        let loose_id = loose.id.clone();
+        let planted = Change {
+            added: vec![loose],
+            ..Change::default()
+        };
+        assert_eq!(
+            w.collection.write(planted, &mut w.store),
+            IndexWrite::Written
+        );
+        let loose = loose_id;
+        // Its folder too, as an older import would have left it.
+        let dir = w.path(&format!("needs-system/{loose}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Game.nes"), b"rom").unwrap();
         assert_eq!(
             fix_in(&mut w, &loose, "system", "nes"),
             Err(Status::InvalidArgument),
@@ -723,8 +743,29 @@ mod tests {
         }
         assert_eq!(agrees(&w).len(), 2);
         assert_eq!(w.reread().get(&loose).unwrap().system, "");
-        // Another system is no duplicate.
+        // Another system is no duplicate: the twin of the nes entry is filed there.
         assert_eq!(fix_in(&mut w, &loose, "system", "psx"), Ok(true));
+        assert_eq!(w.reread().get(&loose).unwrap().system, "psx");
+        assert_eq!(agrees(&w).len(), 2);
+    }
+
+    /// RUY-1911 (A18 point 7): a fix of an entry that needs a system to its system returns ok:
+    /// the entry is no duplicate of itself (it is a twin of any system while it is `""`); a
+    /// different disc of the system and the other's own fix are unaffected.
+    #[test]
+    fn a_system_fix_of_a_needs_system_entry_is_no_duplicate_of_itself() {
+        let (mut w, set, one) = planted();
+        assert_eq!(w.reread().get(&set).unwrap().system, "");
+        assert_eq!(fix_in(&mut w, &set, "system", "psx"), Ok(true));
+        assert_eq!(w.reread().get(&set).unwrap().system, "psx");
+        // A single needing-a-system file, with another disc already under nes.
+        let other = w.stage.entry(0, &[("Other.bin", b"other")]);
+        let other = ok(&w.run(&[other]).unwrap()).remove(0);
+        assert_eq!(w.reread().get(&other).unwrap().system, "");
+        assert_eq!(fix_in(&mut w, &other, "system", "nes"), Ok(true));
+        let left = agrees(&w);
+        assert!(left.contains(&(other, "nes".to_owned())));
+        assert!(left.contains(&(one, "nes".to_owned())));
     }
 
     /// RUY-1418: a match is a row's sha1 of the entry's system's table: FixMatch sets `match`, the

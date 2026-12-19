@@ -1,7 +1,7 @@
 //! RUY-403: the interface ruya-gamedata serves is the one in api/dbus/org.ruyaos.GameData1.xml,
 //! and its records have exactly the documented keys (RUY-885): Entry, and the manager's
 //! ManageEntry, Candidate, Location and Settings (RUY-1366), the import's Job (RUY-1384), and the
-//! import preview's Scan, ScanSystem and ScanIncomplete (RUY-1745).
+//! import preview's Scan, ScanSystem and ScanIncomplete (RUY-1745) and ScanProblem (RUY-1885).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -17,10 +17,12 @@ use ruya_gamedata::dbus::{
 };
 use ruya_gamedata::index::{Filter, Index, ManageFilter};
 use ruya_gamedata::open::ViewOpener;
-use ruya_gamedata::scan::{Counts, Summary, SystemRow};
+use ruya_gamedata::scan::{Counts, ScanProblem, Summary, SystemRow};
 use ruya_gamedata::settings::{Settings, SettingsFile, SettingsStore};
 use ruya_gamedata::status::Status;
+use ruya_romimport_wire::problem::REASONS;
 use ruya_romimport_wire::wire::{ScanIncomplete, Wanted};
+use ruya_romimport_wire::Problem;
 use ruya_systems::Systems;
 use zbus::zvariant::{OwnedValue, Value};
 
@@ -1121,7 +1123,8 @@ fn the_scan_is_the_shells_alone() {
     );
 }
 
-/// A finished scan with a row per kind of group and an incomplete set.
+/// A finished scan with a row per kind of group, an incomplete set and two problems (a file, an
+/// archive's member).
 fn found() -> Summary {
     Summary {
         status: "ok",
@@ -1134,7 +1137,7 @@ fn found() -> Summary {
             duplicates: 1,
             not_games: 2,
             incomplete: 1,
-            problems: 0,
+            problems: 2,
         },
         systems: vec![
             SystemRow {
@@ -1154,27 +1157,32 @@ fn found() -> Summary {
             title: "Missing".into(),
             missing: vec!["Missing (Track 1).bin".into()],
         }],
+        problems: vec![
+            ScanProblem::new(Problem::UnsupportedArchive, "zip/Locked.zip", ""),
+            ScanProblem::new(Problem::NestedArchive, "zip/Set.zip", "inner.zip"),
+        ],
     }
 }
 
-/// RUY-1745 criterion 1: ScanResult's three records have exactly their blocks' keys (a running
-/// scan's Scan record with its counts 0 and no rows, a finished one's with its rows), and none
-/// names a path, a mount or a volume.
+/// RUY-1745 criterion 1: ScanResult's records have exactly their blocks' keys (a running scan's
+/// Scan record with its counts 0 and no rows, a finished one's with its rows), and none names a
+/// path, a mount or a volume. RUY-1885: the ScanProblem record, its reason the stable word and its
+/// code the helper's name.
 #[test]
 fn the_scan_records_have_the_documented_keys() {
     let state = tempfile::tempdir().unwrap();
     let iface = iface(state.path());
     let now = std::time::Instant::now();
     let (running, _) = iface.scans().start("v1", now).unwrap();
-    let (status, scan, systems, incomplete) = iface.scan_result_reply(&running);
+    let (status, scan, systems, incomplete, problems) = iface.scan_result_reply(&running);
     assert_eq!(status, "ok");
-    assert!(systems.is_empty() && incomplete.is_empty());
+    assert!(systems.is_empty() && incomplete.is_empty() && problems.is_empty());
     assert_eq!(<&str>::try_from(&*scan["state"]).unwrap(), "running");
     assert_eq!(<&str>::try_from(&*scan["status"]).unwrap(), "");
     assert_eq!(u32::try_from(&*scan["games"]).unwrap(), 0);
     let running_scan = record_signatures(&scan);
     iface.scans().finish(&running, found(), now);
-    let (status, scan, systems, incomplete) = iface.scan_result_reply(&running);
+    let (status, scan, systems, incomplete, problems) = iface.scan_result_reply(&running);
     assert_eq!(status, "ok");
     assert_eq!(<&str>::try_from(&*scan["state"]).unwrap(), "finished");
     assert_eq!(u64::try_from(&*scan["bytes"]).unwrap(), 1234);
@@ -1204,7 +1212,41 @@ fn the_scan_records_have_the_documented_keys() {
     let missing: Vec<String> =
         Vec::try_from(incomplete[0]["missing"].try_clone().unwrap()).unwrap();
     assert_eq!(missing, ["Missing (Track 1).bin"]);
-    for record in std::iter::once(&scan).chain(&systems).chain(&incomplete) {
+    assert_record_served(
+        FILE,
+        "ScanProblem",
+        &[
+            ("a file", record_signatures(&problems[0])),
+            ("an archive's member", record_signatures(&problems[1])),
+        ],
+    );
+    let text = |r: &Dict, k: &str| <&str>::try_from(&*r[k]).unwrap().to_owned();
+    let served: Vec<[String; 4]> = problems
+        .iter()
+        .map(|p| ["file", "member", "reason", "code"].map(|k| text(p, k)))
+        .collect();
+    assert_eq!(
+        served,
+        [
+            ["zip/Locked.zip", "", "unsupported", "unsupported-archive"],
+            ["zip/Set.zip", "inner.zip", "unsupported", "nested-archive"],
+        ]
+        .map(|r| r.map(str::to_owned))
+    );
+    assert_eq!(u32::try_from(&*scan["problems"]).unwrap(), 2);
+    // The XML names every reason the service can serve.
+    let contract = read_contract(FILE);
+    for reason in REASONS {
+        assert!(
+            contract.contains(&format!("\"{reason}\"")),
+            "GameData1.xml does not name the reason {reason}"
+        );
+    }
+    for record in std::iter::once(&scan)
+        .chain(&systems)
+        .chain(&incomplete)
+        .chain(&problems)
+    {
         for key in record.keys() {
             assert!(
                 !(key.contains("path") || key.starts_with("mount") || key.starts_with("volume")),
@@ -1212,7 +1254,7 @@ fn the_scan_records_have_the_documented_keys() {
             );
         }
     }
-    let empty = ("not-found".to_owned(), Dict::new(), vec![], vec![]);
+    let empty = ("not-found".to_owned(), Dict::new(), vec![], vec![], vec![]);
     assert_eq!(iface.scan_result_reply("scan-99"), empty);
     assert_eq!(iface.cancel_scan_reply("scan-99"), "not-found");
     assert_eq!(iface.cancel_scan_reply(&running), "ok");

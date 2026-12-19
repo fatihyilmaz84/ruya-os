@@ -143,17 +143,19 @@ void DBusGameDataBackend::previewResult(quint64 call, const QString &scan)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ScanResult"));
     msg << scan;
-    ask(m_bus, this, msg, 4, [this, call](const QString &status, const QDBusMessage &reply) {
+    ask(m_bus, this, msg, 5, [this, call](const QString &status, const QDBusMessage &reply) {
         QVariantMap result;
         QList<QVariantMap> systems;
         QList<QVariantMap> incomplete;
+        QList<QVariantMap> problems;
         if (status == QLatin1String("ok")) {
-            // (s, a{sv} Scan record, aa{sv} ScanSystem records, aa{sv} ScanIncomplete records)
+            // (s, a{sv} Scan record, aa{sv} ScanSystem, aa{sv} ScanIncomplete, aa{sv} ScanProblem records)
             result = ruya::dbus::parseDict(reply.arguments().at(1).value<QDBusArgument>());
             systems = ruya::dbus::parseDicts(reply.arguments().at(2).value<QDBusArgument>());
             incomplete = ruya::dbus::parseDicts(reply.arguments().at(3).value<QDBusArgument>());
+            problems = ruya::dbus::parseDicts(reply.arguments().at(4).value<QDBusArgument>());
         }
-        emit previewResultFinished(call, status, result, systems, incomplete);
+        emit previewResultFinished(call, status, result, systems, incomplete, problems);
     });
 }
 

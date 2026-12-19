@@ -913,6 +913,7 @@ m. **Extension points the image does not own** (*Accepted (architect, 2026-12-11
 9. **Caps.** The records are bounded by construction: at most systems.toml's count + 1 ScanSystem rows, at most 16 ScanIncomplete rows of at most 4 names each, and the full counts in the Scan record. A11's cap of 500 records does not apply.
 10. **ADR-020 (6) is unchanged.** Scan is the first read of a drive. Only the shell calls it, from the open import sheet. ImportAvailable still opens nothing. StartImport counts as the player's action only because the manager door admits first-party apps in front of the active profile (A12.2.3, A15). If admission ever widens, the sheet must wait for a press before it scans.
 11. **Checks.** The contract test covers the methods and the three records (assert_record_served). In a helper host test, the scan never calls Stage::create. A ruya-systems test runs the group function over the image's systems.toml. `vm-roms-check.sh scan` runs the scan on a real drive. RUY-1386 (the named problems of a job) is not answered here.
+12. **A scan names its problems** (RUY-1885; amends point 5 and point 9). *Accepted (lead, 2026-12-18)*. `ScanResult` gains a fifth out argument, `problems aa{sv}`: one ScanProblem record (`file`, `member`, `reason`, `code`) for each of the first 16 problems in walk order (`scan::MAX_PROBLEMS`), while the Scan record's `problems` still counts them all. `file` is a **drive-relative path** in the helper's `names::shown` form, and `member` is the archive entry or "". Each is cut to its last 255 bytes. `reason` is one of nine stable words (one exhaustive `Problem::reason()` in ruya-romimport-wire). `code` is the helper's exact problem name, for a Details line. What is new: point 5 says "names only, never a path", and this record carries a path relative to the drive's root. That is safe here because the scan lives in memory only, one is held at a time, it is dropped 15 minutes after it ends, and only the shell can call `ScanResult`, for the player in front, who owns the drive view. A host path, the mount point and the volume never leave the service. A scan sees only the limits that names, sizes, descriptors and archive headers show (point 2): damage and ratio bombs show at import. An entry of a group systems.toml does not name is counted only, because it has no file. A scan that did not end `ok` serves none. The job record keeps its rule: no path, and the job side and any app's view of problems wait for RUY-1386.
 
 XML, inserted before `Import` in `api/dbus/org.ruyaos.GameData1.xml`:
 
@@ -1055,6 +1056,17 @@ Replacement sentences (A20):
 - **A16.3, sentence 3:** "A file or archive member outside A20 point 1's allowlist, or one whose extension needs a signature that does not hold, is **not a game**: never staged, never an entry, only counted."
 - **A18 point 1:** "Only to an entry whose `Systems::group` is Unchecked, or a set that needs a system, whose primary member (A10.6) has an extension in `disc_images` or `signed_extensions` (A20)."
 
+**A21. Import outcomes: one vocabulary, served** (answers RUY-1386; amends A11.5, A12.1.5, A12.1.6, A16 and A20.6; wins where they differ). *Accepted (architect, 2026-12-19)*
+
+1. The mover's result per entry has three outcomes: filed; refused (a Problem); or dropped. A drop is either A20.6's unsigned archive member, counted in `not_games`, or `not-chosen`, the player's choice, counted nowhere. `check_form` and the copy return this type. Group matches have no `_` arms.
+2. Every mover Problem gets `reason()` from the helper's word list. GameData1.xml's REASONS gains "no-space" and "failed". The mapping: duplicate -> "duplicate"; staged-unreadable -> "unreadable"; staged-size, hash-mismatch and signature-mismatch -> "damaged"; no-space and index-full -> "no-space"; bad-entry, member-name-twice, staged-not-file, staged-links, staged-owner, copy-failed and index-failed -> "failed"; not-a-game (the helper and mover disagree) -> "failed". A gamedata test checks every code against the XML list, the way problem.rs does.
+3. The Job record gains `added u`, `duplicates u`, `not_games u` and `problems u`. They are 0 while the job runs and final once it has finished. RomsManage's job allow-list (A12.1.5) gains the same four; they carry no path.
+4. GameData1 gains `JobProblems(job) -> (status s, problems aa{sv})`, caller the shell only, never forwarded (it carries drive file names). The records have ScanProblem's shape (file, member, reason, code): the first 16, in the job's order, kept as long as the job record is. Statuses: "ok", "not-found".
+5. The ScanSystem "" record gains `unchecked u`: of its games, those whose primary is Unchecked by name (A20.3), whose system and game status only the import decides. gamedata computes it with `Systems::group`, so the wire does not change. The import sheet's copy for the "" row says so.
+6. `mine`: GameData1 never serves it. RomsManage serves `mine` b, which the door computes. A12.1.6's test covers GameData1's record, plus any non-boolean `mine` in RomsManage.
+
+Consequences: one contract commit (XML, service, mock, client and contract test); RUY-1898 reads JobProblems after an import; RUY-1386 closes.
+
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
 **Context.** A root service with `dumpable=0` still has root children: after `execve` they are dumpable, live in its mount namespace and are readable through `/proc/<pid>/root` by any root peer whose capability set is a superset (ruya-play, ruya-store). `ruya-profiles` runs `useradd`, `userdel`, `loginctl` and `getent` as children (`accounts.rs`, `process.rs`), so hiding the store directory with `InaccessiblePaths` in other units is one layer, not the boundary (RUY-1130, security invariant: PIN hashes never leave `ruya-profiles`).
@@ -1144,3 +1156,25 @@ Rejected: freezing only the scopes and not the unit (in X11 mode the unit holds 
 **Decision.** `scripts/vm-check-map.json` maps repository path globs to "<script> <mode>" checks. `vm-queue.ps1 -Since <commit>` runs the union of the checks whose globs match `git diff --name-only <commit>..HEAD`, plus the default list. The summary names each changed glob with no check as `UNMAPPED: <glob>`. `lint-vm-checks.ps1` refuses a `vm-*-check.sh` mode that is in no map entry and not listed as manual, with a reason (steam-pause, update). The commit of the last image whose queue passed is kept in `output/vm-queue/proved-commit`.
 
 **Consequences.** One data file, about 80 lines of PowerShell and a lint rule. RUY-1638-style accumulation tickets stop; ADR-055's `vm_proof` uses the same names.
+
+### ADR-058 — Host fixtures wait on events and run their fakes once — *Accepted (architect, 2026-12-19, audit lead-102)*
+
+**Context.** The fixture lint takes 25 of the 35 minutes of `dev.ps1 test` under load and flakes (RUY-1888, RUY-1895, RUY-1917): waits shrunk to 2-3 s double as "absence" timeouts, and every faked tool call starts a new Python process.
+
+1. A fixture never shortens a wait for an expected event. Waits are "until the event or a 60 s deadline", so a pass ends when the event arrives. A mutation (bug) variant ends on a sentinel line that its fake writes when the bug suppresses the event (for example `response none`), never on a deadline. An absence ("B heard no X") is proved with a fence event, as vm-platform-check.sh already does with Resume 1678, never with a quiet period.
+2. Each section starts one fake server (Python, started once) that holds the state. The tool shims are bash functions exported into the check (`export -f`) that pass each call to the server over a FIFO pair, so no process starts per faked call. The fake's behaviour and outputs stay the same.
+3. Sections stay as they are: every bug variant still runs, every assertion stays, and VMT_TIMEOUT stays at 1800 s. Splitting a slow section (RUY-1895) is allowed only by moving lines.
+4. No check is cached or skipped by this ADR, so the gate is unchanged. Choosing which checks run from the diff stays ADR-057's job, for the VM queue only.
+
+**Consequences.** One migration ticket per section group, the roms sections first. lint-vm-checks refuses short waits (waits under 10 s need a `# vmt-wait: <reason>` marker). Expected cost: section time drops by the per-call Python start-up, which is most of it.
+
+### ADR-059 — Specs merge by line — *Accepted (architect, 2026-12-19, audit lead-102)*
+
+**Context.** Spec lines of 36 KB (03 lines 210 and 244) conflict on every ROM ticket (a merge conflict on 2026-12-19), and ADR-048 is a chain of 21 amendments with "Replacement sentences", so the current rule exists only after applying A1 to A21 in order.
+
+1. A line in docs/specs/*.md (a paragraph, bullet or table row) is at most 4000 bytes. Today's longer lines are listed with their lengths in `scripts/spec-line-baseline.txt`, and a listed line may only get shorter (a ratchet).
+2. A table cell holds a summary of at most about 2 sentences plus a link. "As built" detail goes into a subsection with one bullet per feature, so two tickets edit two different lines.
+3. ROM rules as they hold now move to a new `docs/specs/08-rom-collection.md`, organised by topic: candidates and groups, signatures, helper, scan, mover, index, door, manager, art, checks. An amendment edits 08 in place. ADR-048 in 00 keeps the decision record: each amendment becomes a dated entry of at most 15 lines that points to the 08 sections it changed. "Replacement sentences" stop. 03 section 5.1 keeps only the systems.toml data rules.
+4. A spec section that is rewritten is wrapped one sentence per line.
+
+**Consequences.** One docs ticket moves 03:210, 03:244 and ADR-048 A10-A21 into the new layout without changing meaning (a reviewer checks every rule is still there). The lint runs in test and CI.

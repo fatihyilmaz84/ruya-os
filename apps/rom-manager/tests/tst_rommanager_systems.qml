@@ -151,8 +151,9 @@ Item {
             RomsManage.mockPut([{ id: idOf(1), title: "Lone Game", system: "psx" }])
             const app = systemsApp()
             const grid = child(app, "systemsGrid")
-            compare(grid.count, 1)
-            compare(grid.items.get(0).systemId, "psx")
+            compare(grid.count, 3, "every system is a tile")
+            compare(grid.items.get(0).systemId, "psx", "the one that holds the game first")
+            compare(grid.items.get(1).count, 0)
             press(Qt.Key_Return)
             tryCompare(app, "pushed", true)
             compare(app.page.title, "PlayStation")
@@ -208,19 +209,23 @@ Item {
             tryCompare(grid, "contentY", first)
         }
 
-        // A tile whose count goes from 0 to n appears, one that goes to 0 leaves, and the order follows the counts
-        // (entries descending): the focus stays on its tile by id when others move around it.
-        function test_tiles_come_and_go_with_their_counts_and_the_focus_follows_the_id() {
+        // Every system the door lists is a tile, the ones with no game last (RUY-1890): a tile whose count goes to 0 stays,
+        // dimmed, behind the used ones, and loses the dim when a game comes; the order follows the counts (entries
+        // descending); the focus stays on its tile by id when others move around it.
+        function test_tiles_stay_with_their_counts_and_the_focus_follows_the_id() {
             const app = systemsApp()
             const grid = child(app, "systemsGrid")
-            grid.currentIndex = 2                                   // PlayStation
-            compare(grid.currentKey("systemId"), "psx")
-            RomsManage.mockRemove([gamma])                           // psx goes to 0
-            tryCompare(grid, "count", 2)
-            compare(grid.currentKey("systemId"), "megadrive", "the focused tile left: the previous one, it was the last")
-            verify(grid.activeFocus)
+            grid.currentIndex = 1                                   // Mega Drive, one game, before PlayStation
+            compare(grid.currentKey("systemId"), "megadrive")
+            RomsManage.mockRemove([gamma])                           // psx goes to 0: it stays, last
+            tryVerify(() => grid.items.get(2).count === 0, 2000, "the count reached the tile")
+            compare(grid.count, 3, "no tile left")
+            compare(grid.items.get(2).systemId, "psx")
+            compare(grid.currentKey("systemId"), "megadrive", "the focus did not move")
+            tryCompare(child(app, "systemTile_psx"), "opacity", Theme.disabledOpacity, 2000, "psx is dimmed now")
             RomsManage.mockPut([{ id: gamma, system: "psx" }])       // and comes back
-            tryCompare(grid, "count", 3)
+            tryVerify(() => grid.items.get(2).count === 1, 2000)
+            tryCompare(child(app, "systemTile_psx"), "opacity", 1, 2000, "psx is lit again")
             compare(grid.currentKey("systemId"), "megadrive", "the focus did not move")
             compare(grid.items.get(2).systemId, "psx")
 
@@ -231,15 +236,77 @@ Item {
             compare(grid.items.get(1).systemId, "nes")
         }
 
-        // The focused tile that leaves hands the focus to the next tile, else the previous one.
-        function test_the_focused_tile_that_leaves_hands_the_focus_to_the_next() {
+        // The focused tile whose last game goes stays focused where it is: no tile leaves, it moves behind the used ones
+        // (a re-sort) and takes the focus with it.
+        function test_the_focused_tile_that_empties_keeps_the_focus_and_moves_last() {
             const app = systemsApp()
             const grid = child(app, "systemsGrid")
             grid.currentIndex = 1                                   // Mega Drive, between NES and PlayStation
             RomsManage.mockRemove([beta])
-            tryCompare(grid, "count", 2)
-            compare(grid.currentKey("systemId"), "psx", "the next tile")
-            compare(grid.currentIndex, 1)
+            tryVerify(() => grid.items.get(2).systemId === "megadrive", 2000, "Mega Drive moved behind PlayStation")
+            compare(grid.count, 3)
+            compare(grid.currentKey("systemId"), "megadrive", "the focus went with the tile")
+            compare(grid.currentIndex, 2)
+            verify(grid.activeFocus)
+            tryCompare(child(app, "systemTile_megadrive"), "opacity", 1, 2000, "a focused tile has full strength")
+            press(Qt.Key_Left)
+            compare(grid.currentKey("systemId"), "psx")
+            tryCompare(child(app, "systemTile_megadrive"), "opacity", Theme.disabledOpacity, 2000, "and is dimmed once the focus leaves it")
+        }
+
+        // A system with no game is a tile like the others (RUY-1890: a player sees "32X, 0 games" and knows it is supported):
+        // the count line says "0 games" (Turkish "0 oyun"), the tile is dimmed at rest, behind the used ones, takes the
+        // focus and A opens its page, which says it holds no game and offers the import.
+        function test_a_system_with_no_game_is_a_dimmed_focusable_tile() {
+            RomsManage.mockSetSystems([{ id: "nes", name: "Nintendo Entertainment System" }, { id: "megadrive", name: "Mega Drive" },
+                                       { id: "psx", name: "PlayStation" }, { id: "x32", name: "32X" }])
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            tryCompare(grid, "count", 4)
+            compare(grid.items.get(3).systemId, "x32", "last: the empty ones follow the used ones")
+            const tile = child(app, "systemTile_x32")
+            compare(findChild(tile, "artCardDetail").text, "0 games")
+            tryCompare(tile, "opacity", Theme.disabledOpacity, 2000, "dimmed at rest")
+            compare(child(app, "systemTile_psx").opacity, 1, "a used tile is not")
+            grid.currentIndex = 3
+            tryCompare(tile, "opacity", 1, 2000, "full strength while it has the focus")
+            verify(grid.activeFocus, "focusable")
+            compare(grid.currentKey("systemId"), "x32")
+            compare(hintTexts(app).join("|"), "Open|Tabs")
+            hooks.setLanguage("tr")
+            tryCompare(findChild(tile, "artCardDetail"), "text", "0 oyun")
+
+            hooks.setLanguage("en")
+            press(Qt.Key_Return)
+            tryCompare(app, "pushed", true)
+            compare(app.page.title, "32X")
+            tryCompare(app.page, "condition", "empty")
+            compare(findChild(app.page, "stateSentence").text, "No games in this system yet. Plug in a USB drive with your game files to add them.")
+            tryVerify(() => findChild(app.page, "stateButton").activeFocus, 2000, "the Import button has the focus")
+            compare(app.stack.length, 2, "the page stayed")
+            compare(hintTexts(app).join("|"), "Back|Tabs", "no drive: Import is dimmed, so the bar has no A")
+            press(Qt.Key_Escape)
+            compare(app.stack.length, 1)
+            tryVerify(() => grid.activeFocus, 2000)
+            compare(grid.currentKey("systemId"), "x32", "Back lands on the tile")
+        }
+
+        // The empty system's page lights up when a game arrives: the grid takes the focus.
+        function test_a_game_arriving_fills_the_empty_system_page() {
+            RomsManage.mockSetSystems([{ id: "nes", name: "Nintendo Entertainment System" }, { id: "megadrive", name: "Mega Drive" },
+                                       { id: "psx", name: "PlayStation" }, { id: "x32", name: "32X" }])
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            tryCompare(grid, "count", 4)
+            grid.currentIndex = 3
+            press(Qt.Key_Return)
+            tryCompare(app, "pushed", true)
+            tryCompare(app.page, "condition", "empty")
+            RomsManage.mockPut([{ id: idOf(40), title: "Star Fox 2", system: "x32" }])
+            tryCompare(app.page, "condition", "ready")
+            const cards = child(app, "entriesGrid")
+            tryVerify(() => cards.activeFocus && cards.count === 1, 2000, "the grid has the focus")
+            compare(app.stack.length, 2)
         }
 
         // The last tile gone: the tab is the first run's panel and the focus is on its button, not on a hidden grid; the
@@ -249,14 +316,14 @@ Item {
             const grid = child(app, "systemsGrid")
             RomsManage.mockClear()
             tryCompare(app.page, "condition", "empty")
-            tryVerify(() => child(app, "stateButton").activeFocus, 2000, "the panel's button has the focus")
+            tryVerify(() => findChild(app.page, "stateButton").activeFocus, 2000, "the panel's button has the focus")
             verify(!grid.visible)
             compare(grid.count, 0)
             verify(!child(app, "librarySize").visible)
 
             RomsManage.mockPut([{ id: idOf(1), title: "First", system: "psx" }, { id: idOf(2), title: "Second", system: "nes" }])
             tryCompare(app.page, "condition", "ready")
-            tryCompare(grid, "count", 2)
+            tryCompare(grid, "count", 3, 2000, "every system is a tile again")
             tryVerify(() => grid.activeFocus, 2000, "the focus is on the grid")
             compare(grid.currentIndex, 0, "on the first tile")
             fuzzyCompare(placeOf(app, grid, child(app, "systemTile_nes")).y, 258, 0.5, "the first row is at y 258 again")
@@ -493,11 +560,12 @@ Item {
             RomsManage.mockRemove([idOf(32), idOf(33), alpha])        // the last entry gone
             tryCompare(app, "pushed", false)
             tryVerify(() => child(app, "systemsGrid").activeFocus, 2000, "the Systems tab has the focus")
-            compare(child(app, "systemsGrid").currentKey("systemId") !== "nes", true, "the tile of the emptied system left")
+            compare(child(app, "systemsGrid").currentKey("systemId"), "nes", "the tile of the emptied system stays, focused")
+            compare(child(app, "systemsGrid").currentIndex, 2, "behind the systems that hold a game")
         }
 
-        // The last entry of a system gone while another system's tile exists: the tab has its focus on a tile (the
-        // neighbour of the one that left), and the page is gone, with the game page over it too.
+        // The last entry of a system gone: the tab has its focus on the system's tile (it stays, "0 games", behind the
+        // used ones), and the page is gone, with the game page over it too.
         function test_the_last_entry_gone_takes_pages_over_it_away() {
             const app = systemsApp()
             openSystem(app, "psx")
@@ -507,7 +575,9 @@ Item {
             tryVerify(() => app.stack.length === 1, 2000, "the system page and the game over it are gone")
             compare(app.page.title, "Systems")
             tryVerify(() => child(app, "systemsGrid").activeFocus, 2000)
-            compare(child(app, "systemsGrid").count, 2)
+            compare(child(app, "systemsGrid").count, 3, "no tile left")
+            compare(child(app, "systemsGrid").currentKey("systemId"), "psx")
+            tryCompare(child(app, "systemsGrid").items.get(2), "count", 0)
         }
 
         // Accept on a card opens the game page over the system with the entry's id and title; a held A opens it once; B
@@ -599,10 +669,10 @@ Item {
             compare(grid.currentKey("entryId"), alpha)
         }
 
-        // The system's last game went before its first answer came: that first answer is empty, and the page takes itself
-        // away as it does for a later change (the frame lands on the Systems tab, the focus on the next tile, else the
-        // previous one: PlayStation is the last tile, so Mega Drive).
-        function test_a_first_answer_that_is_empty_takes_the_page_away() {
+        // The system's last game went before its first answer came: the held answer still has it (a card), and the reload
+        // the signal asks for is empty, so the page takes itself away as it does for a later change (the frame lands on the
+        // Systems tab, the tile of the system stays, "0 games", last, and keeps the focus).
+        function test_a_system_emptied_before_its_first_answer_takes_the_page_away() {
             const app = systemsApp()
             const tiles = child(app, "systemsGrid")
             tiles.currentIndex = tiles.indexOfKey("systemId", "psx")
@@ -612,8 +682,9 @@ Item {
             tryVerify(() => app.stack.length === 1, 2000, "the empty page is gone")
             compare(app.page.title, "Systems")
             tryVerify(() => tiles.activeFocus, 2000, "the tiles have the focus")
-            tryCompare(tiles, "count", 2)
-            compare(tiles.currentKey("systemId"), "megadrive", "the previous tile took the focus")
+            tryCompare(tiles, "count", 3, 2000, "no tile left")
+            compare(tiles.currentKey("systemId"), "psx", "the tile of the emptied system keeps the focus")
+            tryCompare(tiles.items.get(2), "count", 0)
         }
 
         // A failing answer is the failed state as ever, hints and Try again included.
@@ -833,7 +904,15 @@ Item {
             return names.map((name, i) => ({ id: "sys" + i, name: name, entries: 214 - i * 19, bytes: 1e9 }))
         }
 
-        // The Systems tab (Rm-sys), a set card in a grid beside an incomplete set (Rm-grid-set), a grid with an incomplete
+        // Seven systems, three of them with no game (RUY-1890): the tab's second row has a used tile and the dimmed empty ones.
+        function shotEmptySystems() {
+            const names = [["PlayStation", 214], ["Super Nintendo", 195], ["Mega Drive", 176], ["Game Boy", 157], ["Saturn", 138],
+                           ["32X", 0], ["Atari Jaguar", 0], ["Vectrex", 0]]
+            return names.map((n, i) => ({ id: "sys" + i, name: n[0], entries: n[1], bytes: 1e9 * (n[1] > 0 ? 1 : 0) }))
+        }
+
+        // The Systems tab (Rm-sys) and with systems that hold no game (Rm-sys-empty), the page of a system with no game
+        // (Rm-grid-empty), a set card in a grid beside an incomplete set (Rm-grid-set), a grid with an incomplete
         // set and an unidentified game (Rm-grid-gone) and a system page whose ListEntries failed (Rm-grid-failed), EN and TR
         // at 1080p and 720p. One app per size and setup, the language switched
         // under it.
@@ -842,6 +921,8 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             const setups = [
                 { name: "systems", prepare: () => {} },
+                { name: "systems-empty", prepare: () => {} },
+                { name: "grid-empty", prepare: () => RomsManage.mockSetSystems([{ id: "psx", name: "PlayStation" }, { id: "x32", name: "32X" }]) },
                 { name: "grid-set", prepare: () => seedSet() },
                 { name: "grid-gone", prepare: () => seedGone() },
                 { name: "grid-failed", prepare: () => RomsManage.mockFail("ListEntries", "failed") }
@@ -857,6 +938,15 @@ Item {
                         answerSystems(app, shotSystems())
                         tryCompare(grid, "count", 10)
                         grid.currentIndex = 1
+                    } else if (setup.name === "systems-empty") {
+                        answerSystems(app, shotEmptySystems())
+                        tryCompare(grid, "count", 8)
+                        grid.currentIndex = 1
+                    } else if (setup.name === "grid-empty") {
+                        grid.currentIndex = grid.indexOfKey("systemId", "x32")
+                        press(Qt.Key_Return)
+                        tryCompare(app.page, "condition", "empty")
+                        tryVerify(() => findChild(app.page, "stateButton").activeFocus, 2000, "the Import button is focused")
                     } else if (setup.name === "grid-failed") {
                         press(Qt.Key_Return)
                         tryCompare(app.page, "condition", "failed")

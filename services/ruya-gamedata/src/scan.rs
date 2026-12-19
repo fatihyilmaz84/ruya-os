@@ -17,8 +17,10 @@
 //! a scan, so nothing can be staged; the helper copies and hashes nothing either, A16 point 2).
 //! The helper's messages are tallied as they arrive ([`Tally`]; no entry is kept): each
 //! `scan-entry` that is not a predicted duplicate counts as a game of its group, with its members'
-//! bytes and its discs; at most [`MAX_INCOMPLETE`] `scan-incomplete` are kept; `scan-done` brings
-//! the counts the service cannot make (files, folders, not games, incomplete sets, problems). It
+//! bytes and its discs; at most [`MAX_INCOMPLETE`] `scan-incomplete` and the first [`MAX_PROBLEMS`]
+//! `problem`s are kept (each name cut to its last [`MAX_PROBLEM_NAME`] bytes, A16 point 12);
+//! `scan-done` brings the counts the service cannot make (files, folders, not games, incomplete
+//! sets, problems). It
 //! ends `ok`, `cancelled` (CancelScan, a new Scan, an unplug), or `failed` with a reason:
 //! `drive-unreadable` (the helper's), `bad-archive` (the connection ended after an `archive`
 //! message), `helper-failed` (not reached, refused, `no-systems` included, a broken wire, any other
@@ -35,7 +37,7 @@
 //! Cost of one scan: one read lock over the index (one pass, 40 entries: 40 inserts), one
 //! connection and one `sendmsg`, then one `recvmsg` per helper message and one hash lookup per
 //! entry; no spawn, no bus call, no file read or written (the drive is the helper's to read). A
-//! `ScanResult` reads memory only (at most N+1 system rows and 16 incomplete sets).
+//! `ScanResult` reads memory only (at most N+1 system rows, 16 incomplete sets and 16 problems).
 
 use std::collections::HashMap;
 use std::io;
@@ -46,7 +48,7 @@ use std::time::{Duration, Instant};
 
 use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
 use ruya_romimport_wire::wire::{self, Message, ScanDone, ScanEntry, ScanIncomplete, ScanMember};
-use ruya_romimport_wire::Failure;
+use ruya_romimport_wire::{Failure, Problem};
 use ruya_systems::Systems;
 
 use crate::collection::Shared;
@@ -62,6 +64,10 @@ use crate::volume::{self, Volume};
 pub const KEEP: Duration = Duration::from_secs(15 * 60);
 /// The incomplete sets a result names (A16 point 9); all are counted.
 pub const MAX_INCOMPLETE: usize = wire::MAX_INCOMPLETE;
+/// The problems a result names (A16 point 12), the first in the walk's order; all are counted.
+pub const MAX_PROBLEMS: usize = 16;
+/// The bytes a problem's file or member name keeps: its last ones (A16 point 12).
+pub const MAX_PROBLEM_NAME: usize = 255;
 /// The scan record's `state` while the helper reads the drive, and after.
 pub const STATE_RUNNING: &str = "running";
 pub const STATE_FINISHED: &str = "finished";
@@ -89,6 +95,37 @@ pub struct SystemRow {
     pub bytes: u64,
 }
 
+/// One problem a result names (GameData1's ScanProblem record, A16 point 12): the helper's code
+/// and where, as the helper shows them (`names::shown`), each cut to its last
+/// [`MAX_PROBLEM_NAME`] bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanProblem {
+    pub problem: Problem,
+    /// The file (or folder) on the drive, relative to its root.
+    pub file: String,
+    /// The entry of the archive `file` it is about; `""` for the file itself.
+    pub member: String,
+}
+
+impl ScanProblem {
+    pub fn new(problem: Problem, file: &str, member: &str) -> ScanProblem {
+        ScanProblem {
+            problem,
+            file: tail(file, MAX_PROBLEM_NAME).to_owned(),
+            member: tail(member, MAX_PROBLEM_NAME).to_owned(),
+        }
+    }
+}
+
+/// `text` cut to its last `max` bytes at a character boundary (a path's end names the file).
+pub fn tail(text: &str, max: usize) -> &str {
+    let mut start = text.len().saturating_sub(max);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
 /// How a scan ended, and what it found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
@@ -101,6 +138,8 @@ pub struct Summary {
     pub systems: Vec<SystemRow>,
     /// At most [`MAX_INCOMPLETE`], in the walk's order.
     pub incomplete: Vec<ScanIncomplete>,
+    /// The first [`MAX_PROBLEMS`], in the walk's order (`counts.problems` counts them all).
+    pub problems: Vec<ScanProblem>,
 }
 
 impl Summary {
@@ -112,6 +151,7 @@ impl Summary {
             counts: Counts::default(),
             systems: Vec::new(),
             incomplete: Vec::new(),
+            problems: Vec::new(),
         }
     }
 }
@@ -328,6 +368,7 @@ pub struct Tally {
     /// A group's place in `rows`.
     at: HashMap<String, usize>,
     incomplete: Vec<ScanIncomplete>,
+    problems: Vec<ScanProblem>,
     /// Entries of a group systems.toml does not name (the helper reads the same file, so never):
     /// counted as problems.
     strays: u32,
@@ -360,6 +401,7 @@ impl Tally {
             rows,
             at,
             incomplete: Vec::new(),
+            problems: Vec::new(),
             strays: 0,
             done: None,
         }
@@ -396,6 +438,14 @@ impl Tally {
         }
     }
 
+    /// One problem the helper sent: kept while fewer than [`MAX_PROBLEMS`] are (scan-done counts
+    /// them all).
+    pub fn problem(&mut self, problem: Problem, file: &str, member: &str) {
+        if self.problems.len() < MAX_PROBLEMS {
+            self.problems.push(ScanProblem::new(problem, file, member));
+        }
+    }
+
     /// The scan's summary once the helper said `scan-done`.
     pub fn summary(self) -> Summary {
         let done = self.done.unwrap_or_default();
@@ -413,6 +463,7 @@ impl Tally {
             counts,
             systems: self.rows.into_iter().filter(|r| r.games > 0).collect(),
             incomplete: self.incomplete,
+            problems: self.problems,
         }
     }
 }
@@ -432,8 +483,15 @@ pub fn hear(conn: &mut dyn Exchange, tally: &mut Tally, prediction: &Prediction)
             tally.done = Some(d);
             Some(Ending::Done)
         }
-        // The problems are counted by the helper's scan-done.
-        Message::Problem { .. } => None,
+        // The first are kept; the helper's scan-done counts them all.
+        Message::Problem {
+            problem,
+            path,
+            inner,
+        } => {
+            tally.problem(problem, &path, &inner);
+            None
+        }
         _ => Some(Ending::Broken("an import's message in a scan".to_owned())),
     })
 }
@@ -986,12 +1044,94 @@ mod tests {
                 ],
             }]
         );
+        assert_eq!(
+            s.problems,
+            [ScanProblem {
+                problem: ruya_romimport_wire::Problem::LinkOrDevice,
+                file: "link.nes".into(),
+                member: String::new(),
+            }]
+        );
         assert_eq!(io.opened, 1);
+    }
+
+    /// RUY-1885 (A16 point 12): the first 16 problems are kept in the walk's order with their
+    /// archive member, the count is scan-done's (past the cap); a name over 255 bytes keeps its
+    /// last bytes, never half a character; a scan that did not end ok names none.
+    #[test]
+    fn the_first_sixteen_problems_are_kept_with_their_names_tails() {
+        let problem = |p: Problem, path: &str, inner: &str| Message::Problem {
+            problem: p,
+            path: path.into(),
+            inner: inner.into(),
+        };
+        // 300 bytes: "é" (2 bytes) 145 times, then "/Games.zip" (10 bytes).
+        let long = format!("{}/Games.zip", "\u{e9}".repeat(145));
+        assert_eq!(long.len(), 300);
+        let mut msgs = vec![
+            problem(Problem::UnsupportedArchive, "zip/Locked.zip", ""),
+            problem(Problem::NestedArchive, "zip/Set.zip", "inner.zip"),
+            problem(Problem::TooDeep, &long, &long),
+        ];
+        msgs.extend(
+            (0..MAX_PROBLEMS + 2).map(|n| problem(Problem::BadName, &format!("p{n:02}.nes"), "")),
+        );
+        msgs.push(done(ScanDone {
+            problems: (MAX_PROBLEMS + 5) as u32,
+            ..ScanDone::default()
+        }));
+        let (view, _) = run_scan(&mut FakeIo::new(msgs.clone()));
+        let View::Finished(s) = view else {
+            panic!("the scan ended")
+        };
+        assert_eq!(s.counts.problems as usize, MAX_PROBLEMS + 5);
+        assert_eq!(s.problems.len(), MAX_PROBLEMS);
+        assert_eq!(
+            s.problems[..2],
+            [
+                ScanProblem {
+                    problem: Problem::UnsupportedArchive,
+                    file: "zip/Locked.zip".into(),
+                    member: String::new(),
+                },
+                ScanProblem {
+                    problem: Problem::NestedArchive,
+                    file: "zip/Set.zip".into(),
+                    member: "inner.zip".into(),
+                },
+            ]
+        );
+        // 255 of 300 bytes from the end falls inside an "é": the cut starts after it (254).
+        let cut = format!("{}/Games.zip", "\u{e9}".repeat(122));
+        assert_eq!(cut.len(), 254);
+        assert_eq!(
+            (s.problems[2].file.as_str(), s.problems[2].member.as_str()),
+            (cut.as_str(), cut.as_str())
+        );
+        assert_eq!(s.problems[3].file, "p00.nes");
+        assert_eq!(s.problems[MAX_PROBLEMS - 1].file, "p12.nes");
+        assert_eq!(tail("abc", MAX_PROBLEM_NAME), "abc");
+        assert_eq!(
+            tail(&"a".repeat(300), MAX_PROBLEM_NAME).len(),
+            MAX_PROBLEM_NAME
+        );
+
+        // The same problems, then the helper fails: no problem is served.
+        msgs.pop();
+        msgs.push(Message::Failed(Failure::DriveUnreadable));
+        let (view, _) = run_scan(&mut FakeIo::new(msgs));
+        let View::Finished(s) = view else {
+            panic!("the scan ended")
+        };
+        assert_eq!((s.status, s.reason), (STATUS_FAILED, "drive-unreadable"));
+        assert!(s.problems.is_empty());
+        assert_eq!(s.counts.problems, 0);
     }
 
     /// A16 point 4: a duplicate is predicted by the members' names and sizes, never their bytes:
     /// a set by all its members whatever their order, a single file also as a known set's member,
-    /// within its group, and a group `""` against every system; a renamed or resized file is no
+    /// within its group, and a group `""` against every system and a known `""` entry against any
+    /// group (A18 point 7); a renamed or resized file is no
     /// duplicate, nor is a set that has only some of the members.
     #[test]
     fn duplicates_are_predicted_by_names_and_sizes_within_the_group() {
@@ -1030,8 +1170,13 @@ mod tests {
         );
         assert!(dup("", &[("Mystery.iso", 7)]));
         assert!(
-            !dup("nes", &[("Mystery.iso", 7)]),
-            "a known entry of \"\" is no nes one"
+            dup("nes", &[("Mystery.iso", 7)]),
+            "A18 point 7: a known entry of \"\" is a twin of a new entry of any system (the same disc \
+             imported once as \"\" and once signed is one disc)"
+        );
+        assert!(
+            !dup("nes", &[("Mystery.iso", 8)]),
+            "another size is another disc"
         );
         assert!(!Prediction::none().duplicate("nes", &[member("Dup.nes", 40)]));
     }

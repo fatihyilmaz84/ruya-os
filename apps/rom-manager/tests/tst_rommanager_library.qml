@@ -41,16 +41,29 @@ Item {
             return library
         }
 
-        // The systems with at least one game, by entries descending, then name; the library size is their sum.
-        function test_systems_with_games_by_entries_then_name() {
+        // Every system, by entries descending, then name (RUY-1890: the ones with no game come last, the Systems tab shows them);
+        // the library size is the sum of the entries; `allSystems` (the fix sheet's picker) is by name.
+        function test_systems_by_entries_then_name_the_empty_ones_last() {
             const library = makeLibrary()
             RomsManage.listSystemsFinished(library.listCall, "ok", [
                 { id: "a", name: "Zeta", entries: 3, bytes: 30 }, { id: "b", name: "Empty", entries: 0, bytes: 0 },
-                { id: "c", name: "Beta", entries: 3, bytes: 20 }, { id: "d", name: "Gamma", entries: 9, bytes: 5 }])
-            compare(library.systems.map(s => s.id).join(""), "dca", "Gamma (9), then Beta and Zeta (3 each, by name); none for 0")
+                { id: "c", name: "Beta", entries: 3, bytes: 20 }, { id: "d", name: "Gamma", entries: 9, bytes: 5 },
+                { id: "e", name: "Absent", entries: 0, bytes: 0 }])
+            compare(library.systems.map(s => s.id).join(""), "dcaeb", "Gamma (9), Beta and Zeta (3 each, by name), then Absent and Empty (0)")
+            compare(library.allSystems.map(s => s.id).join(""), "ecbda","the picker's list: by name")
             compare(library.games, 15)
             compare(library.bytes, 55)
             compare(library.empty, false)
+        }
+
+        // With no game anywhere the library is empty (the first run's panel), whatever number of systems it lists.
+        function test_no_game_in_any_system_is_empty() {
+            const library = makeLibrary()
+            RomsManage.listSystemsFinished(library.listCall, "ok", [
+                { id: "a", name: "Zeta", entries: 0, bytes: 0 }, { id: "b", name: "Empty", entries: 0, bytes: 0 }])
+            compare(library.systems.length, 2, "the systems are listed")
+            compare(library.empty, true)
+            compare(library.games, 0)
         }
 
         // The signal of a drive that came overtakes the call asked before it: the older reply, arriving after the signal,
