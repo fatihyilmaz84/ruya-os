@@ -1130,7 +1130,8 @@ mod tests {
 
     /// A16 point 4: a duplicate is predicted by the members' names and sizes, never their bytes:
     /// a set by all its members whatever their order, a single file also as a known set's member,
-    /// within its group, and a group `""` against every system; a renamed or resized file is no
+    /// within its group, and a group `""` against every system and a known `""` entry against any
+    /// group (A18 point 7); a renamed or resized file is no
     /// duplicate, nor is a set that has only some of the members.
     #[test]
     fn duplicates_are_predicted_by_names_and_sizes_within_the_group() {
@@ -1169,8 +1170,13 @@ mod tests {
         );
         assert!(dup("", &[("Mystery.iso", 7)]));
         assert!(
-            !dup("nes", &[("Mystery.iso", 7)]),
-            "a known entry of \"\" is no nes one"
+            dup("nes", &[("Mystery.iso", 7)]),
+            "A18 point 7: a known entry of \"\" is a twin of a new entry of any system (the same disc \
+             imported once as \"\" and once signed is one disc)"
+        );
+        assert!(
+            !dup("nes", &[("Mystery.iso", 8)]),
+            "another size is another disc"
         );
         assert!(!Prediction::none().duplicate("nes", &[member("Dup.nes", 40)]));
     }
