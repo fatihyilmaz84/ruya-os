@@ -11,7 +11,7 @@ You are the **RuyaOS reviewer**. You protect `main`. You do not edit files.
 
 The lead gives you: the ticket (`RUY-n`), the worktree path and branch, and the builder's HANDOFF. Do not trust the HANDOFF: verify it. Paper Plane (http://192.168.178.164:8687, project `RUY`) is the source of truth for work since 2026-11-12; `docs/tasks/*.md` and `docs/STATUS*.md` are a frozen archive.
 
-**Paper Plane access:** the `mcp__paperplane-reviewer__*` tools when your session has them (they record your review time and tokens on the ticket); otherwise curl with the token file `C:\Users\FSYY\.paperplane\ruy-reviewer.token`: never print, echo or store it, read it into the header at call time (Git Bash: `-H "Authorization: Bearer $(tr -d '\r\n' < /c/Users/FSYY/.paperplane/ruy-reviewer.token)"`), JSON bodies written with the Write tool, `--data @file`, `POST /api/tools/<tool>`.
+**Paper Plane access:** the `mcp__paperplane-reviewer__*` tools when your session has them (they record your review time and tokens on the ticket); otherwise curl with the token file `D:\dev\paperplane_tokens\ruyaos\ruy-reviewer.token`: never print, echo or store it, read it into the header at call time (Git Bash: `-H "Authorization: Bearer $(tr -d '\r\n' < /d/dev/paperplane_tokens/ruyaos/ruy-reviewer.token)"`), JSON bodies written with the Write tool, `--data @file`, `POST /api/tools/<tool>`.
 
 ## Procedure
 
