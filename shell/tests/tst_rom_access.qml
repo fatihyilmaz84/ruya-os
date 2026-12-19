@@ -481,10 +481,12 @@ Item {
                     ?? Notifications.pending.find(t => t.text === "Saved for this time only")
                 compare(toast.kind, "warning")
                 compare(toast.detail, "Retro Station can't keep more choices. Remove one in Settings, Privacy.")
-                // "Don't interrupt games" is on (the default): like every warning toast over an app it waits until
-                // the app is not in front.
+                // "Don't interrupt games" is on (the default), yet this answer to the player's own choice shows at
+                // once over the app (RUY-1772).
                 verify(NotificationCentre.dontInterruptGames)
-                verify(Notifications.pending.some(t => t.text === "Saved for this time only"), "held over the app")
+                verify(Notifications.appInFront, "the app is in front")
+                verify(!Notifications.pending.some(t => t.text === "Saved for this time only"), "not held")
+                verify(all.some(t => t.text === "Saved for this time only"), "on screen over the app")
             } else {
                 compare(toasts.indexOf("Saved for this time only"), -1, "no toast for a once: " + JSON.stringify(toasts))
             }
@@ -749,9 +751,7 @@ Item {
             ask(board.scope, board.args)
             waitCard(board.first)
             if (board.limit) {
-                // The toast over the app: with "Don't interrupt games" on (the default) it would wait until the app
-                // leaves the front.
-                NotificationCentre.setDontInterruptGames(false)
+                // The toast over the app with "Don't interrupt games" on (the default): it shows at once (RUY-1772).
                 Platform.mockAccessFault("limit-reached")
                 keyClick(card().stacked ? Qt.Key_Down : Qt.Key_Right)   // to Always allow (stacked in Turkish at 720p)
                 tryVerify(() => find("accessCard_always").activeFocus)

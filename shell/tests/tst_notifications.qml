@@ -650,6 +650,19 @@ Item {
             tryCompare(NotificationCentre, "dontInterruptGames", true)
         }
 
+        // RUY-1772: a toast that answers the player's own action shows at once over a game, not as critical; an
+        // ordinary warning still waits.
+        function test_a_toast_that_answers_the_player_shows_over_a_game() {
+            Notifications.appInFront = true
+            Notifications.show("Could not switch the audio output.", "warning")
+            compare(Notifications.model.count, 0, "an ordinary warning waits")
+            Notifications.show("Saved for this time only", "warning", "", "", "", { answersPlayer: true })
+            compare(Notifications.model.count, 1, "the answer shows over the game")
+            compare(Notifications.model.get(0).text, "Saved for this time only")
+            compare(Notifications.model.get(0).urgency, "normal")
+            compare(Notifications.pendingCount, 1, "the ordinary warning still waits")
+        }
+
         // The only controller's low battery is critical; with two pads it is not.
         function test_low_battery_of_the_only_controller_is_critical() {
             Notifications.appInFront = true
