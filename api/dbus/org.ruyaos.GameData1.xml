@@ -461,10 +461,12 @@
     <!-- The import preview (ADR-048 A16). Shell only; a scan is not a job (never in ListJobs). The shell
          scans `volume` (resolved exactly as Import: "not-found" for the same reasons) after the player
          opened the import sheet (ADR-020 (6)): the helper walks the drive and reads set descriptors,
-         archive headers and the signature reads of each disc image on the drive that is the primary of
-         an entry needing a system (ADR-048 A18: at most 16 small reads and one 64 KiB root, so such an
-         image is a system's row when its signature names one; an archive member never is) only;
-         nothing is copied, hashed or staged and /var is not written. Answers at once
+         archive headers and the signature reads of each file on the drive whose extension makes it a
+         game only through its bytes (a disc image or a signed_extensions one) and of each set's
+         primary that needs a system (ADR-048 A18 and A20: at most 16 small reads and one 64 KiB root,
+         so such a file is a system's row when one signature names it, "" on a conflict or for a CHD
+         container, and else not a game; an archive member is never read, it is "" and the import
+         decides) only; nothing is copied, hashed or staged and /var is not written. Answers at once
          with "scan-<n>"; ScanFinished tells when it stopped. One scan is held: a new Scan replaces it; it
          is dropped by CancelScan, by an Import naming it, when Devices1 no longer lists its volume
          removable and mounted, 15 minutes after it ended, and when the service stops.
@@ -487,7 +489,7 @@
            games       u  entries the import would add, each set once
            bytes       t  the bytes of their members
            duplicates  u  entries already in the collection (same group, same member names and sizes)
-           not_games   u  files that are not games (A16 point 3), on the drive or in an archive
+           not_games   u  files that are not games (A20 points 1 and 5), on the drive or in an archive
            incomplete  u  sets with a missing member (skipped)
            problems    u  everything else the import would refuse that the scan can see
          ScanSystem record (a{sv}), keys:
@@ -508,7 +510,7 @@
                           for the file itself
            reason      s  "unreadable", "damaged", "unsupported", "too-large", "bad-name",
                           "not-a-file", "bad-set", "too-many-files" or "duplicate"
-           code        s  the helper's exact problem name ("unsupported-archive", "set-empty", ...), for
+           code        s  the helper's exact problem name ("unsupported-archive", "set-bad", ...), for
                           a Details line
          The first 16 the import would refuse, in the walk's order; `problems` in the Scan record counts
          them all (an entry of a group systems.toml does not name is counted only, it has no file). A
@@ -562,7 +564,8 @@
          `args` names them (phase "scan"); the mover then checks every staged file (an entry of
          another group is refused, "not-chosen"; a disc image's group is decided again by the
          signature of its staged primary, and an archive's disc image, the scan's "" row, is filed
-         under that signature; ADR-048 A18), copies each set into the collection whole (a primary
+         under that signature, or, when none holds, dropped as not a game: its staged copy removed,
+         journalled "not-a-game", no problem; ADR-048 A18 and A20 point 6), copies each set into the collection whole (a primary
          whose copy then signs as another group is refused, "signature-mismatch", and nothing of its
          set is left) and writes the index once
          (phase "copy"); the added entries go out in EntriesChanged's `added`, each set once. A set

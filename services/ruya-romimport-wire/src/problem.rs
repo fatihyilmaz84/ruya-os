@@ -83,7 +83,8 @@ codes! {
         UnsupportedArchive = 16, "unsupported-archive";
         /// A cue, gdi or m3u that is too big, not UTF-8 or not its format.
         SetBad = 17, "set-bad";
-        /// A cue, gdi or m3u that names no member.
+        /// A cue, gdi or m3u that names no member. Since ADR-048 A20 point 5 the helper counts it
+        /// as not a game (`not_games`) and never sends it; the code stays, as every code does.
         SetEmpty = 18, "set-empty";
         /// A member a set names is not in its folder.
         MemberMissing = 19, "member-missing";

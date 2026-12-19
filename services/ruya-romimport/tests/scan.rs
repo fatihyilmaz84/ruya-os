@@ -7,73 +7,12 @@
 
 mod common;
 
-use std::collections::BTreeMap;
-use std::io::{self, Cursor};
-use std::sync::Mutex;
-
 use common::*;
-use ruya_fs::walk::{Listing, Meta, ScanSource};
-use ruya_romimport::import::{Drive, Ended};
+use ruya_romimport::import::Ended;
 use ruya_romimport::limits::Limits;
 use ruya_romimport::problem::Problem;
 use ruya_romimport::stage::MemoryStage;
 use ruya_romimport::wire::{Message, Request, ScanIncomplete, MAX_INCOMPLETE, MAX_MISSING};
-
-/// A drive that counts the opens of each file, and can serve another content from an open on.
-struct Watched {
-    drive: FakeDrive,
-    opens: Mutex<BTreeMap<String, usize>>,
-    /// From its n-th open, `path` reads as these bytes.
-    changes: Vec<(String, usize, Vec<u8>)>,
-}
-
-impl Watched {
-    fn new(drive: FakeDrive) -> Watched {
-        Watched {
-            drive,
-            opens: Mutex::new(BTreeMap::new()),
-            changes: Vec::new(),
-        }
-    }
-
-    fn opened(&self) -> Vec<String> {
-        self.opens
-            .lock()
-            .expect("the opens")
-            .keys()
-            .cloned()
-            .collect()
-    }
-}
-
-impl ScanSource for Watched {
-    fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String> {
-        self.drive.list(dir, max, stop)
-    }
-
-    fn stat(&self, path: &str) -> Result<Meta, String> {
-        self.drive.stat(path)
-    }
-}
-
-impl Drive for Watched {
-    type File = Cursor<Vec<u8>>;
-
-    fn open(&self, rel: &str) -> io::Result<Cursor<Vec<u8>>> {
-        let n = {
-            let mut opens = self.opens.lock().expect("the opens");
-            let n = opens.entry(rel.to_owned()).or_default();
-            *n += 1;
-            *n
-        };
-        for (path, from, bytes) in &self.changes {
-            if path == rel && n >= *from {
-                return Ok(Cursor::new(bytes.clone()));
-            }
-        }
-        self.drive.open(rel)
-    }
-}
 
 fn request_on(drive: &Watched, request: &Request, limits: Limits) -> Run {
     request_with(drive, request, MemoryStage::new(), limits)
@@ -100,7 +39,8 @@ fn stick() -> FakeDrive {
         .file("PSX/Two/Two.m3u", "Two (Disc 1).chd\nTwo (Disc 2).chd\n")
         .file("PSX/Two/Two (Disc 1).chd", bytes("d1", 700))
         .file("PSX/Two/Two (Disc 2).chd", bytes("d2", 800))
-        .file("PS2/Big.iso", bytes("iso", 900))
+        // A CHD container: a game that needs a system (ADR-048 A20 point 4).
+        .file("PS2/Big.chd", ruya_systems::fixture::chd_container("big"))
         .file(
             "Zips/Set.zip",
             zip(&[
@@ -170,7 +110,7 @@ fn a_scan_tells_each_entry_with_its_group_names_and_sizes() {
     let mut want = vec![
         shape("nes", "file", &[("Zelda.nes", 300)]),
         shape("snes", "file", &[("Mario.sfc", 500)]),
-        shape("", "file", &[("Big.iso", 900)]),
+        shape("", "file", &[("Big.chd", 1024)]),
         shape(
             "",
             "cue",
@@ -287,7 +227,7 @@ fn a_scan_opens_only_descriptors_archives_and_primary_disc_images() {
         drive.opened(),
         [
             "Broken/Missing.cue",
-            "PS2/Big.iso",
+            "PS2/Big.chd",
             "PSX/Game/Game (Track 1).bin",
             "PSX/Game/Game.cue",
             "PSX/Two/Two (Disc 1).chd",
@@ -417,7 +357,7 @@ fn hostile_drives_are_refused_by_name() {
         "FILE \"../secret.bin\" BINARY\n  TRACK 01 MODE1/2352\nFILE \"/etc/shadow\" BINARY\nFILE \"C:\\x.bin\" BINARY\n",
     )
     .file("b/Huge.m3u", huge)
-    .file("b/Disc.chd", "disc")
+    .file("b/Disc.chd", ruya_systems::fixture::chd_container("disc"))
     .file("c/a\u{0}b.nes", "nul")
     .file("c/a\u{202e}b.nes", "override")
     .file(
@@ -546,7 +486,7 @@ fn an_import_stages_its_wanted_groups_only() {
     assert_eq!(
         names,
         [
-            "Big.iso",
+            "Big.chd",
             "Bonus.gb",
             "Disc.cue",
             "Game.cue",
@@ -964,9 +904,10 @@ fn the_staging_filter_takes_the_signed_group_and_an_archive_members_name() {
     assert_eq!(run.staged().len(), kept, "nothing else is left staged");
 }
 
-/// A18 point 5: a disc image whose bytes cannot be read for its signature is `unreadable` and no
-/// entry; a truncated or garbage xiso (the root past the end, a root over 64 KiB, random bytes)
-/// is an unsigned `""` entry and never a panic.
+/// A18 point 5 and A20 point 3: a disc image whose bytes cannot be read for its signature is
+/// `unreadable` and no entry; a truncated or garbage xiso (the root past the end, a root over 64
+/// KiB, random bytes) holds no signature, so it is not a game (counted, no entry) and never a
+/// panic.
 #[test]
 fn a_disc_image_that_cannot_be_signed_is_unreadable_or_unsigned() {
     let mut d = FakeDrive::new();
@@ -987,15 +928,8 @@ fn a_disc_image_that_cannot_be_signed_is_unreadable_or_unsigned() {
         run.problems(),
         [(Problem::Unreadable, "Locked.iso".into(), String::new())]
     );
-    assert_eq!(
-        groups(&run),
-        pairs(&[
-            ("Cut.iso", ""),
-            ("Garbage.iso", ""),
-            ("Huge.iso", ""),
-            ("Past.iso", ""),
-        ])
-    );
+    assert_eq!(groups(&run), pairs(&[]));
+    assert_eq!(run.scan_done().not_games, 4);
 }
 
 /// A18 point 5: the scan's signature read and the import's copy are two opens; a disc image

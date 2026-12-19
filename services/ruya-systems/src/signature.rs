@@ -435,8 +435,9 @@ impl Table {
         })
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.signed.is_empty()
+    /// Whether the system of index `system` carries a block.
+    pub(crate) fn signs(&self, system: usize) -> bool {
+        self.signed.iter().any(|(s, _)| *s == system)
     }
 
     /// The merged windows the table reads, in file order.
@@ -655,11 +656,12 @@ mod tests {
         );
     }
 
+    /// No signature holds: a loose disc image is not a game (ADR-048 A20 point 3).
     fn unsigned(s: &Systems, src: &mut dyn ReadAt, why: &str) {
         let got = iso(s, src);
         assert_eq!(
             (got.group, got.by, got.conflict.as_slice()),
-            (Group::NeedsSystem, Decided::Extension, &[][..]),
+            (Group::NotAGame, Decided::Extension, &[][..]),
             "{why}"
         );
     }
@@ -844,6 +846,239 @@ mod tests {
         );
         assert_eq!(Decided::Signature.as_str(), "signature");
         assert_eq!(Decided::Extension.as_str(), "extension");
+    }
+
+    /// ADR-048 A20 point 3's table: `md` needs a signature (megadrive's `SEGA` at 0x100), the
+    /// disc images bin, iso and chd, and a Saturn row; nes signs nothing.
+    fn a20_table() -> Systems {
+        Systems::parse(
+            "disc_images = [\"bin\", \"iso\", \"chd\"]
+signed_extensions = [\"md\"]
+[[system]]
+id = \"megadrive\"
+name = \"M\"
+libretro = \"L\"
+extensions = [\"md\", \"gen\"]
+[[system.signature]]
+media = \"file\"
+match = [{ offset = 256, hex = \"53454741\" }]
+[[system]]
+id = \"saturn\"
+name = \"S\"
+libretro = \"L\"
+[[system.signature]]
+media = \"cd\"
+match = [{ sector = 0, at = 0, text = \"SEGA SEGASATURN \" }]
+[[system]]
+id = \"nes\"
+name = \"N\"
+libretro = \"L\"
+extensions = [\"nes\"]
+",
+        )
+        .unwrap()
+    }
+
+    /// `(group, by, conflict)` of a loose file or a set (`first`, `primary`) over `src`.
+    fn decided<'a>(
+        s: &'a Systems,
+        first: &str,
+        primary: &str,
+        src: &mut dyn ReadAt,
+    ) -> (Group<'a>, Decided, Vec<&'a str>) {
+        let got = s.group_signed(first, primary, src).unwrap();
+        (got.group, got.by, got.conflict)
+    }
+
+    const MD: (u64, &[u8]) = (0x100, b"SEGA");
+
+    /// ADR-048 A20 point 3: an Unchecked file is the one candidate whose signature holds; a
+    /// `signed_extensions` file's candidates are the systems that list it (a Saturn id does not
+    /// make a `.md` a game), a disc image's every signed system; several are a conflict; none is
+    /// not a game. `group_signed` never returns Unchecked.
+    #[test]
+    fn an_unchecked_file_is_its_one_candidate_or_not_a_game() {
+        let s = a20_table();
+        let sig = (Group::System("megadrive"), Decided::Signature, vec![]);
+        let none = (Group::NotAGame, Decided::Extension, vec![]);
+        let md = || Sparse::new(0x200).put(MD.0, MD.1);
+        assert_eq!(decided(&s, "Sonic.md", "Sonic.md", &mut md()), sig);
+        assert_eq!(
+            decided(&s, "notes.md", "notes.md", &mut Sparse::new(0x200)),
+            none
+        );
+        let saturn_only = || Sparse::new(0x200).put(0, SATURN);
+        assert_eq!(decided(&s, "x.md", "x.md", &mut saturn_only()), none);
+        // A disc image: every signed system is a candidate.
+        assert_eq!(decided(&s, "Sonic.bin", "Sonic.bin", &mut md()), sig);
+        assert_eq!(
+            decided(&s, "Both.bin", "Both.bin", &mut md().put(0, SATURN)),
+            (
+                Group::NeedsSystem,
+                Decided::Extension,
+                vec!["megadrive", "saturn"]
+            )
+        );
+        assert_eq!(
+            decided(&s, "boot.img", "boot.img", &mut md()),
+            (Group::NotAGame, Decided::Extension, vec![]),
+            "img is no disc image of this table"
+        );
+        assert_eq!(
+            decided(&s, "Linux.iso", "Linux.iso", &mut Sparse::new(0x9000)),
+            none
+        );
+        // A truncated or empty file holds nothing.
+        assert_eq!(
+            decided(
+                &s,
+                "Cut.md",
+                "Cut.md",
+                &mut Sparse::new(0x102).put(0x100, b"SE")
+            ),
+            none
+        );
+        assert_eq!(
+            decided(&s, "Empty.iso", "Empty.iso", &mut Sparse::new(0)),
+            none
+        );
+    }
+
+    /// ADR-048 A20 points 3 and 4: a `.chd` no signature names needs a system only when it starts
+    /// with `MComprHD` (MAME chd.h); with no candidate at all it is read for those 8 bytes alone,
+    /// and any other disc image of no candidate is not read.
+    #[test]
+    fn a_chd_container_needs_a_system_and_other_unsigned_chds_are_no_game() {
+        let s = a20_table();
+        let chd = |len| Sparse::new(len).put(0, crate::CHD_MAGIC);
+        let needs = (Group::NeedsSystem, Decided::Extension, vec![]);
+        let none = (Group::NotAGame, Decided::Extension, vec![]);
+        assert_eq!(decided(&s, "Game.chd", "Game.chd", &mut chd(1024)), needs);
+        assert_eq!(decided(&s, "Game.CHD", "Game.CHD", &mut chd(1024)), needs);
+        assert_eq!(
+            decided(&s, "Game.chd", "Game.chd", &mut Sparse::new(1024)),
+            none
+        );
+        assert_eq!(
+            decided(&s, "Game.chd", "Game.chd", &mut chd(7)),
+            none,
+            "cut short"
+        );
+        // The magic makes only a .chd a container.
+        assert_eq!(decided(&s, "Game.iso", "Game.iso", &mut chd(1024)), none);
+        // A table that signs nothing: a disc image is not read, a chd is read for 8 bytes.
+        let bare = Systems::parse(
+            "disc_images = [\"iso\", \"chd\"]\n[[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\n",
+        )
+        .unwrap();
+        let mut iso = Sparse::new(1024);
+        assert_eq!(decided(&bare, "Game.iso", "Game.iso", &mut iso), none);
+        assert!(iso.reads.is_empty(), "{:?}", iso.reads);
+        let mut container = chd(1024);
+        assert_eq!(
+            decided(&bare, "Game.chd", "Game.chd", &mut container),
+            needs
+        );
+        assert_eq!(container.reads, [(0, 8)]);
+    }
+
+    /// ADR-048 A20 point 3: a set is always a game. Its primary is signed when the set needs a
+    /// system and the primary's extension needs a signature; when nothing holds it keeps its
+    /// names' group. A set whose primary's extension names one system is not read.
+    #[test]
+    fn a_set_is_signed_when_it_needs_a_system_and_never_no_game() {
+        let s = a20_table();
+        assert_eq!(
+            decided(&s, "Game.cue", "Game (Track 1).bin", &mut Sparse::new(4096)),
+            (Group::NeedsSystem, Decided::Extension, vec![])
+        );
+        assert_eq!(
+            decided(
+                &s,
+                "Game.cue",
+                "Game (Track 1).bin",
+                &mut Sparse::new(4096).put(0, SATURN)
+            ),
+            (Group::System("saturn"), Decided::Signature, vec![])
+        );
+        let mut md = Sparse::new(0x200);
+        assert_eq!(
+            decided(&s, "Sonic.m3u", "Sonic (Disc 1).md", &mut md),
+            (Group::System("megadrive"), Decided::Extension, vec![])
+        );
+        assert!(md.reads.is_empty(), "{:?}", md.reads);
+        // An unsigned set's primary of no known kind is still a game.
+        assert_eq!(
+            decided(&s, "Game.cue", "Game.txt", &mut Sparse::new(16)),
+            (Group::NeedsSystem, Decided::Extension, vec![])
+        );
+    }
+
+    /// ADR-048 A20 point 10, the owner's live USB stick over the image's table: the boot tree
+    /// (isolinux.bin, kernel.img, pxeboot.img, efi/boot.img) and a Linux live ISO hold no
+    /// signature, so none is a game; the real-shaped games of four systems are theirs, and a CHD
+    /// container needs a system.
+    #[test]
+    fn the_boot_tree_is_no_game_and_real_games_are_their_systems() {
+        use crate::fixture::*;
+        let s = image();
+        for (name, bytes) in [
+            ("isolinux.bin", isolinux_bin()),
+            ("kernel.img", kernel_img()),
+            ("pxeboot.img", pxeboot_img()),
+            ("boot.img", efi_boot_img()),
+            ("Fedora-Live.iso", linux_iso()),
+        ] {
+            let got = s.group_signed(name, name, &mut Cursor::new(bytes)).unwrap();
+            assert_eq!(
+                (got.group, got.by),
+                (Group::NotAGame, Decided::Extension),
+                "{name}"
+            );
+        }
+        for (first, primary, bytes, want) in [
+            (
+                "Zelda.nes",
+                "Zelda.nes",
+                nes_rom("zelda"),
+                Group::System("nes"),
+            ),
+            (
+                "Advance.gba",
+                "Advance.gba",
+                gba_rom("ADVANCE"),
+                Group::System("gba"),
+            ),
+            (
+                "Panzer.cue",
+                "Panzer (Track 1).bin",
+                saturn_disc("panzer"),
+                Group::System("saturn"),
+            ),
+            (
+                "Cube.iso",
+                "Cube.iso",
+                gamecube_disc("cube"),
+                Group::System("gamecube"),
+            ),
+            (
+                "Halo.iso",
+                "Halo.iso",
+                xiso(&["default.xbe"]),
+                Group::System("xbox"),
+            ),
+            (
+                "Ps2.chd",
+                "Ps2.chd",
+                chd_container("ps2"),
+                Group::NeedsSystem,
+            ),
+        ] {
+            let got = s
+                .group_signed(first, primary, &mut Cursor::new(bytes))
+                .unwrap();
+            assert_eq!(got.group, want, "{first}");
+        }
     }
 
     /// The image's table: exactly the five signed systems of RUY-1886, under the limits.

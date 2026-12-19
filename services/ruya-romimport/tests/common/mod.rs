@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Cursor, Write};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use flate2::write::DeflateEncoder;
@@ -127,6 +128,62 @@ impl Drive for FakeDrive {
                 "not a regular file",
             )),
         }
+    }
+}
+
+/// A drive that counts the opens of each file, and can serve another content from an open on.
+pub struct Watched {
+    pub drive: FakeDrive,
+    pub opens: Mutex<BTreeMap<String, usize>>,
+    /// From its n-th open, `path` reads as these bytes.
+    pub changes: Vec<(String, usize, Vec<u8>)>,
+}
+
+impl Watched {
+    pub fn new(drive: FakeDrive) -> Watched {
+        Watched {
+            drive,
+            opens: Mutex::new(BTreeMap::new()),
+            changes: Vec::new(),
+        }
+    }
+
+    pub fn opened(&self) -> Vec<String> {
+        self.opens
+            .lock()
+            .expect("the opens")
+            .keys()
+            .cloned()
+            .collect()
+    }
+}
+
+impl ScanSource for Watched {
+    fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String> {
+        self.drive.list(dir, max, stop)
+    }
+
+    fn stat(&self, path: &str) -> Result<Meta, String> {
+        self.drive.stat(path)
+    }
+}
+
+impl Drive for Watched {
+    type File = Cursor<Vec<u8>>;
+
+    fn open(&self, rel: &str) -> io::Result<Cursor<Vec<u8>>> {
+        let n = {
+            let mut opens = self.opens.lock().expect("the opens");
+            let n = opens.entry(rel.to_owned()).or_default();
+            *n += 1;
+            *n
+        };
+        for (path, from, bytes) in &self.changes {
+            if path == rel && n >= *from {
+                return Ok(Cursor::new(bytes.clone()));
+            }
+        }
+        self.drive.open(rel)
     }
 }
 

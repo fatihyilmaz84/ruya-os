@@ -46,7 +46,7 @@ use crate::jobs::{
     Control, Jobs, PHASE_COPY, REASON_BAD_ARCHIVE, REASON_COLLECTION, REASON_HELPER,
     REASON_NO_SPACE,
 };
-use crate::mover::{Moved, StagedEntry, StagedMember};
+use crate::mover::{Moved, Outcome, StagedEntry, StagedMember};
 use crate::status::Status;
 use ruya_systems::Systems;
 
@@ -344,8 +344,10 @@ fn steps<I: ImportIo>(
     io.announce_added(&moved.added);
     jobs.update(id, false, |job| {
         job.added = u32::try_from(moved.added.len()).unwrap_or(u32::MAX);
-        for problem in moved.outcomes.iter().filter_map(|o| o.as_ref().err()) {
-            job.count_problem(problem.code());
+        for outcome in &moved.outcomes {
+            if let Outcome::Refused(problem) = outcome {
+                job.count_problem(problem.code());
+            }
         }
     });
     (STATUS_OK, "")
@@ -681,7 +683,10 @@ pub(crate) mod tests {
                 free: Ok(10 << 30),
                 open_fails: false,
                 moved: Ok(Moved {
-                    outcomes: vec![Ok("a".repeat(32)), Err(Problem::Duplicate)],
+                    outcomes: vec![
+                        Outcome::Filed("a".repeat(32)),
+                        Outcome::Refused(Problem::Duplicate),
+                    ],
                     added: vec!["a".repeat(32)],
                 }),
                 cancel_in_helper: false,

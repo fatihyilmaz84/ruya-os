@@ -5444,6 +5444,42 @@ if tool == "probe" and args[0] in ("romscan", "romimport") and zips_drive and os
         print("ENTRY file path=Sonic.7z inner=Sonic (7z).nes members=1 discs=1 primary=%s names=Sonic (7z).nes staged=2" % ("0" * 40))
         print("DONE walked=2 entries=%d problems=%d bytes=303120" % (2 - bad_zip, bad_zip))
     sys.exit(0)
+if tool == "probe" and args[0] in ("romscan", "romimport") and os.path.isfile(os.path.join(args[1], "isolinux", "isolinux.bin")):
+    # RUY-1871 (ADR-048 A20): what the real helper sends for the boot-tree stick (checked on the host against the
+    # helper itself: ruya-romimport's tests/allowlist.rs); boot_needs_system: as the helper did before A20, the boot
+    # files and the ISO entries that need a system; boot_staged: the import stages them too.
+    drive = args[1]
+    size = lambda rel: os.path.getsize(os.path.join(drive, rel))
+    junk = [("isolinux/isolinux.bin", "isolinux.bin"), ("isolinux/kernel.img", "kernel.img"), ("images/pxeboot.img", "pxeboot.img"),
+            ("efi/boot.img", "boot.img"), ("Fedora-Live.iso", "Fedora-Live.iso")]
+    games = [("file", "nes", "Games/Zelda.nes", ["Zelda.nes"]), ("file", "gba", "Games/Advance.gba", ["Advance.gba"]),
+             ("cue", "saturn", "Games/Panzer/Panzer.cue", ["Panzer.cue", "Panzer (Track 1).bin"]),
+             ("file", "gamecube", "Games/Cube.iso", ["Cube.iso"]), ("file", "megadrive", "notes.md", ["notes.md"])]
+    folder = lambda rel: os.path.dirname(rel)
+    if args[0] == "romscan":
+        print("ARCHIVE Documents.zip")
+        for kind, group, rel, names in games:
+            print("SCANENTRY %s group=%s members=%d discs=1 bytes=%d names=%s" % (kind, group, len(names),
+                  sum(size(os.path.join(folder(rel), n)) for n in names), ",".join(names)))
+        if "boot_needs_system" in bugs:
+            for rel, name in junk:
+                print("SCANENTRY file group=- members=1 discs=1 bytes=%d names=%s" % (size(rel), name))
+        print("SCANDONE files=15 folders=7 not_games=%d incomplete=0 problems=0" % (6 if "boot_needs_system" in bugs else 11))
+    else:
+        print("ARCHIVE Documents.zip")
+        entries = [(k, rel, names) for k, _, rel, names in games]
+        if "boot_staged" in bugs:
+            entries += [("file", rel, [name]) for rel, name in junk]
+        n = 0
+        for kind, rel, names in entries:
+            staged = list(range(n + 1, n + 1 + len(names)))
+            n += len(names)
+            print("ENTRY %s path=%s inner= members=%d discs=1 primary=%s names=%s staged=%s" % (kind, rel, len(names), "0" * 40,
+                  ",".join(names), ",".join(str(s) for s in staged)))
+        print("DONE walked=22 entries=%d problems=0 bytes=0" % len(entries))
+        for s in range(1, n + 1):
+            print("STAGED %d 640 ruya-romimport ruya-romstage 1" % s)
+    sys.exit(0)
 if tool == "probe" and args[0] == "romscan" and os.path.isfile(os.path.join(args[1], "Signed.iso")):
     # RUY-1899 (signature): what the real helper's scan sends for the synthetic xiso (checked on the host against the
     # helper and its xiso fixture); sig_unsigned: as the helper did before RUY-1899, the xiso a "" entry.
@@ -5922,6 +5958,12 @@ for want in "PASS: the loose file is one entry of its system" "PASS: the cue and
     "PASS: the scan sent no entry, progress or done of an import" "PASS: the scan left the staging folder as it was" \
     "PASS: root is not the peer" "PASS: the helper's journal line has the scan's totals" "PASS: the helper's journal names no file that is no problem" \
     "PASS: the helper's journal names the problem unsafe-path with its file" \
+    "PASS: the iNES cartridge is the nes game" "PASS: the GBA cartridge is the gba game" \
+    "PASS: the Saturn cue set is the saturn game by its track's signature" "PASS: the GameCube disc is the gamecube game by its signature" \
+    "PASS: notes.md is the Mega Drive's by its extension (until RUY-1903)" "PASS: five entries: no boot file, ISO, document or picture" \
+    "PASS: nothing on the stick needs a system" "PASS: the scan counts the other 11 files and zip members as not games, no problem" \
+    "PASS: the import is done with the five entries and no problem" "PASS: the import staged the games' 6 files only" \
+    "PASS: no boot file, ISO, document or picture is an entry" \
     "PASS: ruya-platform may not call Scan" "PASS: ruya-platform may not call ScanResult" "PASS: ruya-platform may not call CancelScan" \
     "PASS: ruya-shell's Scan answers ok and a scan id (scan-1)" "PASS: the scan ended ok with exact counts" "PASS: its rows: nes, snes, gb, then the cue" \
     "PASS: the m3u is incomplete, named by its stem and its missing disc" "PASS: the scan staged nothing and wrote nothing of the collection" \
@@ -5936,7 +5978,8 @@ for want in "PASS: the loose file is one entry of its system" "PASS: the cue and
 done
 expect_lacks "roms scan: no FAIL when all is well" "$out" "FAIL"
 expect_lacks "roms scan: a stick is there, so no SKIP" "$out" "SKIP"
-[ ! -d "$rt/work/scan-drive" ] && pass "roms scan: the fixture drive is removed afterwards" || fail "roms scan: the fixture drive is left in $rt/work"
+[ ! -d "$rt/work/scan-drive" ] && [ ! -d "$rt/work/boot-drive" ] && pass "roms scan: the fixture drives are removed afterwards" \
+    || fail "roms scan: a fixture drive is left in $rt/work"
 [ -z "$(ls -A "$rt/media/ruya-shell/STICK")" ] && [ ! -e "$rt/unplugged" ] && [ ! -d "$rt/work/index-backup" ] \
     && pass "roms scan: the stick is empty and mounted again, the real index back" || fail "roms scan: left $(ls -A "$rt/media/ruya-shell/STICK" "$rt/work" | tr '\n' ' ')"
 out="$(FAKE_BUG=no_stick roms scan)"
@@ -5960,6 +6003,19 @@ for case in "scan_group:FAIL: the loose file is one entry of its system" "m3u_di
     expect_contains "roms scan: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms scan: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
+# RUY-1871 (ADR-048 A20): the boot-tree stick as the helper did before A20 (its boot files and ISO entries that need a
+# system; the import stages them too): each of the check's assertions on it FAILs, one run per bug.
+out="$(FAKE_BUG=boot_needs_system roms scan)"
+for want in "FAIL: 10 entries, want 5" "FAIL: an entry needs a system" "FAIL: the scan counts the other 11 files and zip members as not games"; do
+    expect_contains "roms scan: boot_needs_system: $want" "$out" "$want"
+done
+expect_contains "roms scan: boot_needs_system ends failed" "$out" "SOME CHECKS FAILED"
+out="$(FAKE_BUG=boot_staged roms scan)"
+for want in "FAIL: the import is done with the five entries" "FAIL: 11 files staged, want 6" "FAIL: the import made an entry of a file that is no game"; do
+    expect_contains "roms scan: boot_staged: $want" "$out" "$want"
+done
+expect_contains "roms scan: boot_staged ends failed" "$out" "SOME CHECKS FAILED"
+rm -rf "$rt/romstage"
 # RUY-1868: zips, the ROM zip profile: a TorrentZip zip and a 7z written onto the stick (none: a folder of the
 # work folder), scanned and imported by the helper (the probe's answers faked for that drive), no problem anywhere.
 out="$(roms zips)"
