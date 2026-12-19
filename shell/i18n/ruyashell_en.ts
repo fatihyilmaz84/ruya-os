@@ -4130,6 +4130,14 @@ This can&apos;t be undone.</translation>
             <numerusform>Delete %n games?</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>Delete %n file(s)?</source>
+        <translation>
+            <numerusform>Delete %n file?</numerusform>
+            <numerusform>Delete %n files?</numerusform>
+        </translation>
+    </message>
     <message>
         <location line="+1"/>
         <source>Delete this game?</source>
@@ -4153,8 +4161,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+11"/>
-        <source>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies.</source>
-        <translation>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies.</translation>
+        <source>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</source>
+        <translation>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -4167,6 +4175,14 @@ This can&apos;t be undone.</translation>
         <translation>
             <numerusform>Delete %n game</numerusform>
             <numerusform>Delete %n games</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>Delete %n file(s)</source>
+        <translation>
+            <numerusform>Delete %n file</numerusform>
+            <numerusform>Delete %n files</numerusform>
         </translation>
     </message>
     <message>

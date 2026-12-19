@@ -166,6 +166,13 @@ quint64 GameData::listEntries(const QVariantMap &filter, int offset, int limit)
     return call;
 }
 
+quint64 GameData::listManagedEntries(const QVariantMap &filter, int offset, int limit)
+{
+    const quint64 call = ++m_calls;
+    m_backend->listManagedEntries(call, filter, quint32(qMax(0, offset)), quint32(qMax(0, limit)));
+    return call;
+}
+
 quint64 GameData::systemCounts()
 {
     const quint64 call = ++m_calls;
@@ -342,6 +349,12 @@ void GameData::mockSetEntries(const QVariantMap &entries)
     for (auto it = entries.cbegin(); it != entries.cend(); ++it)
         list.insert(it.key(), it.value().toULongLong());
     mock->setEntries(list);
+}
+
+void GameData::mockAddNeedsSystem(const QStringList &ids)
+{
+    if (auto *mock = qobject_cast<MockGameDataBackend *>(m_backend.get()))
+        mock->addNeedsSystem(ids);
 }
 
 QVariantMap GameData::mockEntries() const

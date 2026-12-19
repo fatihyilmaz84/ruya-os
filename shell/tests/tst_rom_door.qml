@@ -141,7 +141,7 @@ Item {
             compare(text("manageConfirmTitle"), "Delete “Mock Quest”?")
             verify(!find("manageConfirmNames").visible, "no names line for one game")
             verify(!find("manageConfirmSets").visible, "no set line for one disc")
-            compare(text("manageConfirmLine"), "The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies.")
+            compare(text("manageConfirmLine"), "The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies. This can't be undone.")
             compare(text("manageConfirmAsker"), "Asked by Retro Station.")
             compare(text("manageConfirmCancel"), "Cancel")
             compare(text("manageConfirmDelete"), "Delete")
@@ -209,7 +209,7 @@ Item {
             compare(text("manageConfirmTitle"), data.title)
             compare(text("manageConfirmDelete"), data.pill)
             compare(text("manageConfirmCancel"), "İptal")
-            compare(text("manageConfirmLine"), "Dosyalar bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldikleri sürücü kendi kopyalarını korur.")
+            compare(text("manageConfirmLine"), "Dosyalar bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldikleri sürücü kendi kopyalarını korur. Bu geri alınamaz.")
             compare(text("manageConfirmAsker"), "İsteyen: Retro Station.")
             if (data.sets !== "")
                 compare(text("manageConfirmSets"), data.sets)
@@ -513,13 +513,13 @@ Item {
             compare(text("manageConfirmTitle"), data.title)
             verify(!find("manageConfirmNames").visible, "no names")
             verify(!find("manageConfirmSets").visible)
-            compare(text("manageConfirmLine"), "The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies.")
+            compare(text("manageConfirmLine"), "The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies. This can't be undone.")
             compare(text("manageConfirmDelete"), data.pill)
         }
 
-        // RUY-1907: the ROM Manager's Remove all asks Delete for the files that need a system. GameData lists no such entry
-        // (A11.6), so the list answers "ok" with nothing: the card says the count, names no game, and carries the words every
-        // delete has (the collection is console-wide, the drive keeps its copies).
+        // RUY-1907: the ROM Manager's Remove all asks Delete for the files that need a system. The card lists them with the
+        // manager's read (ManageList: the plain list holds none of them, A11.6): when every id is one it says "files", not
+        // "games", names the first three and the count, and carries the words every delete has.
         function pileIds(n) {
             const ids = []
             for (let i = 0; i < n; ++i)
@@ -527,17 +527,52 @@ Item {
             return ids
         }
 
-        function test_a_pile_the_list_does_not_hold_reads_by_its_count() {
+        function test_a_pile_of_files_that_need_a_system_reads_files() {
             start()
             openApp(manager)
+            GameData.mockAddNeedsSystem(pileIds(22))
             ask(pileIds(22))
             waitCard()
-            compare(text("manageConfirmTitle"), "Delete 22 games?")
-            verify(!find("manageConfirmNames").visible, "no names: the list holds none of them")
+            compare(text("manageConfirmTitle"), "Delete 22 files?")
+            verify(find("manageConfirmNames").visible, "the first files are named")
             verify(!find("manageConfirmSets").visible)
-            compare(text("manageConfirmLine"), "The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies.")
-            compare(text("manageConfirmDelete"), "Delete 22 games")
+            compare(text("manageConfirmLine"), "The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies. This can't be undone.")
+            compare(text("manageConfirmDelete"), "Delete 22 files")
             verify(find("manageConfirmCancel").activeFocus, "Cancel is the safe answer")
+            const lists = GameData.mockCalls().filter(c => c.op === "list")
+            compare(lists.length, 1, "one list for the request")
+            verify(lists[0].managed, "the manager's list, which holds the files that need a system")
+        }
+
+        // One game among them: the words stay "games".
+        function test_a_mixed_request_still_reads_games() {
+            start()
+            openApp(manager)
+            GameData.mockAddNeedsSystem(pileIds(2))
+            ask([e1].concat(pileIds(2)))
+            waitCard()
+            compare(text("manageConfirmTitle"), "Delete 3 games?")
+            compare(text("manageConfirmDelete"), "Delete 3 games")
+        }
+
+        // Ids the list does not hold at all (gone meanwhile) are no files either.
+        function test_ids_the_list_does_not_hold_read_games() {
+            start()
+            openApp(manager)
+            ask(pileIds(2))
+            waitCard()
+            compare(text("manageConfirmTitle"), "Delete 2 games?")
+        }
+
+        function test_the_files_card_speaks_turkish() {
+            DeviceSettings.language = "tr"
+            start()
+            openApp(manager)
+            GameData.mockAddNeedsSystem(pileIds(22))
+            ask(pileIds(22))
+            waitCard()
+            compare(text("manageConfirmTitle"), "22 dosya silinsin mi?")
+            compare(text("manageConfirmDelete"), "22 dosyayı sil")
         }
 
         // A list answer for a request that is no longer current is dropped.
@@ -569,6 +604,8 @@ Item {
             launchedSpy.clear()
             if (mode === "generic")
                 GameData.mockFault("failed")
+            if (mode === "files")
+                GameData.mockAddNeedsSystem(ids)
             start()
             openApp(manager)
             ask(ids)
@@ -585,7 +622,7 @@ Item {
                            { name: "three", ids: [e1, e2, e3], mode: "" }, { name: "long-name", ids: [e1], mode: "long" },
                            { name: "generic", ids: [e1, e2], mode: "generic" },
                            // Remove all of the ROM Manager's Settings (RUY-1907): 22 files that need a system, none listed.
-                           { name: "pile", ids: pileIds(22), mode: "" }]
+                           { name: "pile", ids: pileIds(22), mode: "files" }]
             for (const v of [[1280, 720], [1920, 1080]]) {
                 host.width = v[0]
                 host.height = v[1]

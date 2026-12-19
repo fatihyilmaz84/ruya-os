@@ -7,7 +7,9 @@ import RuyaShell
 // RomDoorHost shows it, one request at a time, only while the app is in front. The card reads its own words: one
 // GameData list of the request's ids when the host hands it a request (`ready` once it is in; null entries when it
 // failed). With no entry known (a failed list, or entries gone meanwhile) the card says it without names: "Delete this
-// game?" / "Delete %n games?". RuyaKit's Dialog card, as UninstallConfirm, sharing nothing with it but DialogCard and
+// game?" / "Delete %n games?". The list is the manager's (GameData.listManagedEntries, RUY-1907): the entries that need
+// a system are in it, and when every id of the request is one (the ROM Manager's Remove all) several read "Delete %n
+// files?", since they are not games yet. RuyaKit's Dialog card, as UninstallConfirm, sharing nothing with it but DialogCard and
 // DialogButton.
 //
 // The card never deletes and never answers the app itself: Cancel and Back call Platform.cancelManage(requestId), the
@@ -61,7 +63,7 @@ RomDoorDialog {
         listCall = 0
         if (id === "")
             return
-        listCall = GameData.listEntries({ ids: r.ids }, 0, Math.min(r.count, 500))
+        listCall = GameData.listManagedEntries({ ids: r.ids }, 0, Math.min(r.count, 500))
     }
     onRequestChanged: read()
     Component.onCompleted: read()
@@ -90,6 +92,9 @@ RomDoorDialog {
     readonly property string firstTitle: ordered.length > 0 ? (ordered[0].title ?? "") : ""
     readonly property int firstDiscs: ordered.length > 0 ? (ordered[0].discs ?? 1) : 1
     readonly property int sets: ordered.filter(e => (e.discs ?? 1) > 1).length
+    // Every id of the request is an entry that needs a system (system ""): files, not games.
+    readonly property bool files: ordered.length > 0 && ordered.length === (asked.ids ?? []).length
+                                  && ordered.every(e => (e.system ?? "") === "")
 
     // ---- geometry (pixels): content 900 u, capped by the screen minus `spaceXl` each side; the band is DialogCard's ----
     readonly property real contentWidth: Math.max(240 * u, Math.min(900 * u, width - 2 * paddingX - 2 * Theme.spaceXl * u))
@@ -145,7 +150,7 @@ RomDoorDialog {
         width: parent.width
         horizontalAlignment: Text.AlignHCenter
         textFormat: Text.PlainText
-        text: card.several ? qsTr("Delete %n game(s)?", "", card.count)
+        text: card.several ? (card.files ? qsTr("Delete %n file(s)?", "", card.count) : qsTr("Delete %n game(s)?", "", card.count))
             : card.firstTitle === "" ? qsTr("Delete this game?")
             : card.titleText(nameMetrics.elidedText)
         color: Theme.text
@@ -190,7 +195,7 @@ RomDoorDialog {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
-        text: qsTr("The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies.")
+        text: qsTr("The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies. This can't be undone.")
         color: Theme.textDim
         font.pixelSize: Theme.typeBody * card.u
     }
@@ -232,7 +237,8 @@ RomDoorDialog {
             maxWidth: card.contentWidth - card.cancelWidth - Theme.spaceM * card.u
             width: card.stacked ? card.contentWidth : implicitWidth
             kind: "danger"
-            text: card.several ? qsTr("Delete %n game(s)", "", card.count) : qsTr("Delete")
+            text: card.several ? (card.files ? qsTr("Delete %n file(s)", "", card.count) : qsTr("Delete %n game(s)", "", card.count))
+                : qsTr("Delete")
             onActivated: Platform.confirmManage(card.requestId)
             Keys.onLeftPressed: if (!card.stacked) { Sfx.navigate(); cancelButton.forceActiveFocus() }
             Keys.onUpPressed: if (card.stacked) { Sfx.navigate(); cancelButton.forceActiveFocus() }

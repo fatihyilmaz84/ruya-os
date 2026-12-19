@@ -27,6 +27,7 @@ public:
     void deleteEntries(quint64 call, const QStringList &ids) override;
     void countEntries(quint64 call, const QVariantMap &filter) override;
     void listEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit) override;
+    void listManagedEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit) override;
     void systemCounts(quint64 call) override;
     void previewScan(quint64 call, const QString &volume) override;
     void previewResult(quint64 call, const QString &scan) override;
@@ -47,6 +48,8 @@ public:
     // The collection as entry id -> bytes (all members); setting it replaces the collection with one
     // single-file entry of the "snes" system per id.
     void setEntries(const QMap<QString, quint64> &entries);
+    // Adds one entry that needs a system (system "") for each id: only the managed list holds them.
+    void addNeedsSystem(const QStringList &ids);
     QMap<QString, quint64> entries() const;
     // The calls that reached the service, in order: {op: "delete", ids}, {op: "count", filter},
     // {op: "list", filter, offset, limit}, {op: "systems"}, {op: "scan", volume},
@@ -98,7 +101,9 @@ private:
     template<typename F> void later(F &&reply);
     // Does `filter` hold for every key it gives (false when the service would refuse the filter)?
     // `taken` gets the records it takes.
-    bool takes(const QVariantMap &filter, QList<QVariantMap> *taken) const;
+    // `managed`: the entries that need a system (system "") are taken too, as ManageList does; the plain calls never take them.
+    bool takes(const QVariantMap &filter, QList<QVariantMap> *taken, bool managed = false) const;
+    void list(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit, bool managed);
     // The held scan ends: its result is the scan set by setScan; ScanFinished follows.
     void endScan();
     // Drops the held scan; a running one sends ScanFinished first.

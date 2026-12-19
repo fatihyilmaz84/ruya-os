@@ -38,6 +38,9 @@ public:
     // capped at 500 by the service). The result carries the service's Entry records, their nested
     // values plain (ruya::dbus::plainValue).
     virtual void listEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit) = 0;
+    // As listEntries, the manager's read (ManageList): the entries that need a system are listed too, with
+    // system "". The same filter keys (system, ids), the same records, answered by entriesFinished.
+    virtual void listManagedEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit) = 0;
     // Every system with its entry count and bytes (ManageSystems), in systems.toml's order: one
     // call for what a count per system would take a call each.
     virtual void systemCounts(quint64 call) = 0;

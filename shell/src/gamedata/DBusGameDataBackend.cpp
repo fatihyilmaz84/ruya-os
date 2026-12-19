@@ -91,7 +91,18 @@ void DBusGameDataBackend::countEntries(quint64 call, const QVariantMap &filter)
 
 void DBusGameDataBackend::listEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit)
 {
-    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("ListEntries"));
+    listFrom(QStringLiteral("ListEntries"), call, filter, offset, limit);
+}
+
+void DBusGameDataBackend::listManagedEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit)
+{
+    listFrom(QStringLiteral("ManageList"), call, filter, offset, limit);
+}
+
+// ListEntries and ManageList take the same arguments and answer the same records (the second also those that need a system).
+void DBusGameDataBackend::listFrom(const QString &method, quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, method);
     msg.setArguments(gameDataListArguments(filter, offset, limit));
     ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
         QList<QVariantMap> records;

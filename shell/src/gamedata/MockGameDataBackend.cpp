@@ -275,6 +275,17 @@ void MockGameDataBackend::setEntries(const QMap<QString, quint64> &entries)
     sortLikeTheService(m_records);
 }
 
+void MockGameDataBackend::addNeedsSystem(const QStringList &ids)
+{
+    for (const QString &id : ids) {
+        QVariantMap record = recordOf(1, QString(), QStringLiteral("file-") + id.right(4), QString(),
+                                      {{QStringLiteral("file.bin"), 2048}}, 0, 1, true, true);
+        record.insert(QStringLiteral("id"), id);
+        m_records.append(record);
+    }
+    sortLikeTheService(m_records);
+}
+
 QMap<QString, quint64> MockGameDataBackend::entries() const
 {
     QMap<QString, quint64> out;
@@ -292,7 +303,7 @@ template<typename F> void MockGameDataBackend::later(F &&reply)
     });
 }
 
-bool MockGameDataBackend::takes(const QVariantMap &filter, QList<QVariantMap> *taken) const
+bool MockGameDataBackend::takes(const QVariantMap &filter, QList<QVariantMap> *taken, bool managed) const
 {
     QString system;
     QStringList sha1s;
@@ -320,6 +331,8 @@ bool MockGameDataBackend::takes(const QVariantMap &filter, QList<QVariantMap> *t
     }
     for (const QVariantMap &record : m_records) {
         const QString sha1 = record.value(QStringLiteral("hashes")).toMap().value(QStringLiteral("sha1")).toString();
+        if (!managed && record.value(QStringLiteral("system")).toString().isEmpty())
+            continue;                           // an entry that needs a system is in no plain list or count (A11.6)
         if ((!bySystem || record.value(QStringLiteral("system")).toString() == system)
             && (!bySha1 || sha1s.contains(sha1))
             && (!byId || ids.contains(record.value(QStringLiteral("id")).toString())))
@@ -370,15 +383,26 @@ void MockGameDataBackend::countEntries(quint64 call, const QVariantMap &filter)
 
 void MockGameDataBackend::listEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit)
 {
+    list(call, filter, offset, limit, false);
+}
+
+void MockGameDataBackend::listManagedEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit)
+{
+    list(call, filter, offset, limit, true);
+}
+
+void MockGameDataBackend::list(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit, bool managed)
+{
     m_calls.append(QVariantMap{{QStringLiteral("op"), QStringLiteral("list")},
                                {QStringLiteral("filter"), filter},
                                {QStringLiteral("offset"), offset},
-                               {QStringLiteral("limit"), limit}});
+                               {QStringLiteral("limit"), limit},
+                               {QStringLiteral("managed"), managed}});
     QString status = m_fault.isEmpty() ? QStringLiteral("ok") : m_fault;
     QList<QVariantMap> page;
     if (status == QLatin1String("ok")) {
         QList<QVariantMap> taken;
-        if (takes(filter, &taken)) {
+        if (takes(filter, &taken, managed)) {
             // A page past the end is "ok" and empty.
             const qsizetype first = qMin<qsizetype>(offset, taken.size());
             page = taken.mid(first, qsizetype(qMin(limit, MaxPage)));
@@ -743,13 +767,18 @@ void MockGameDataBackend::listLocations(quint64 call)
     QList<QVariantMap> locations;
     if (status == QLatin1String("ok")) {
         quint64 bytes = 0;
-        for (const QVariantMap &record : std::as_const(m_records))
+        quint32 needsSystem = 0;
+        for (const QVariantMap &record : std::as_const(m_records)) {
             bytes += bytesOf(record);
+            if (record.value(QStringLiteral("system")).toString().isEmpty())
+                ++needsSystem;
+        }
         locations.append({{QStringLiteral("id"), QStringLiteral("internal")},
                           {QStringLiteral("name"), QString()},
                           {QStringLiteral("kind"), QStringLiteral("internal")},
                           {QStringLiteral("present"), true},
-                          {QStringLiteral("entries"), quint32(m_records.size())},
+                          {QStringLiteral("entries"), quint32(m_records.size()) - needsSystem},
+                          {QStringLiteral("needs_system"), needsSystem},
                           {QStringLiteral("bytes"), bytes},
                           {QStringLiteral("free"), m_free}});
     }
