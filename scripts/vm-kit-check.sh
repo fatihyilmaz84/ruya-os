@@ -17,7 +17,8 @@
 #   app's folder watch holds; KitUiReader does not re-watch a folder that was removed and made again, which only happens
 #   to a profile that was deleted, whose apps are gone with it), B's user can neither list A's folder nor read A's ui.json,
 #   and a second theme change still reaches the running app. ui.json is put back and B deleted at the end.
-# Mode `pad` (the app's pad, A3.3, RUY-1788): a uinput "physical" pad seated as A's player 1 (vm-input-probe.py pad --join);
+# Mode `pad` (the app's pad, A3.3, RUY-1788): a uinput "physical" pad seated as A's player 1 (vm-input-probe.py pad: the
+#   shell asks "Who's playing?" for it as for any new controller, the pad answers Not now, then a JoinPlayer seats it; pad_start);
 #   with the app in front its virtual pad ruya-input/pad1 appears and the app reads it (one of its file descriptors is that
 #   node). A stand-in second node with the phys ruya-input/pad1, made by A's user (vm-input-probe.py mkdev pad): the app
 #   logs "two ruya-input/pad1 nodes; reading none" once and holds no pad1 node open (so no key of either reaches it); with
@@ -53,7 +54,7 @@ kwork="${KIT_WORK:-/var/lib/ruya-kit-check}"
 kwait="${KIT_WAIT:-30}"
 khelp="$kwork/helpers"
 pad1_phys="ruya-input/pad1"
-k_inst=""; k_dir=""; k_sc=""; k_apid=""; k_t0=""; k_b=""; k_orig=""; k_padpid=""; k_standin=""; k_hold=""; k_real_node=""; k_standin_node=""
+k_inst=""; k_dir=""; k_sc=""; k_apid=""; k_t0=""; k_b=""; k_orig=""; k_padpid=""; k_padid=""; k_standin=""; k_hold=""; k_real_node=""; k_standin_node=""
 
 kit_helpers() {
     install -d -m 0755 "$kwork" "$khelp" || return 1
@@ -199,13 +200,37 @@ check_ui_app() {
         || bad "no 'ruya-apphost: theme vm-kit-check-2' in the app's log $kwait s after the change that followed the refresh"
 }
 
+# Ruya Input's journal of this boot ([<since epoch>]), its own lines only.
+inputd_log() { journalctl -b ${1:+--since "@$1"} -u ruya-inputd.service -o cat --no-pager 2>/dev/null; }
+# The shell's "Who's playing?" opened for the probe's pad: it made that pad the navigator (SetNavigator, journal "navigator
+# <id>"; the id is the pad's own, new on every run). prompt_closed: the prompt let it go again after that (SetNavigator "").
+prompt_opened() { inputd_log | grep -qxF "ruya-inputd: navigator $k_padid"; }
+prompt_closed() {
+    inputd_log | awk -v o="ruya-inputd: navigator $k_padid" -v c='ruya-inputd: navigator cleared (SetNavigator "")' \
+        '$0 == o {s = 1; next} s && $0 == c {f = 1} END {exit !f}'
+}
 # The physical stand-in pad, seated as A's player 1, held until the end; taps on request (vm-input-probe.py pad --commands).
+# A pad that connects while a profile is signed in is a new controller with no player: the shell asks "Who's playing?" for
+# it (ADR-017 points 2-3, RUY-122) and the prompt covers the app, so Ruya Input's route is "overlay" and no virtual pad is
+# made. A JoinPlayer from here races that prompt (0.0.122, 0.0.124: in the queue it opened first and stayed open over the
+# app, RUY-1936), so the check answers it as a player does: Not now with the pad's Back (east: a new pad has no Confirm
+# choice of its own, so its family's applies, and the probe's pad is of the generic family, 06 section 11.2), and seats the
+# pad only once the prompt has let it go.
 pad_start() {
     : > "$kwork/pad.cmd"
-    python3 "$khelp/vm-input-probe.py" pad 600 --join "$pid" --commands "$kwork/pad.cmd" > "$kwork/pad.out" 2>&1 &
+    python3 "$khelp/vm-input-probe.py" pad 600 --commands "$kwork/pad.cmd" > "$kwork/pad.out" 2>&1 &
     k_padpid=$!
-    wait_file "$kwork/pad.out" '^joined ' "$kwait" && grep -q '^joined ok' "$kwork/pad.out" \
-        && ok "a uinput pad is seated as $pid's player 1" || { bad "the stand-in pad was not seated: $(tr '\n' ' ' < "$kwork/pad.out")"; return 1; }
+    wait_file "$kwork/pad.out" '^pad (id|not listed)' "$kwait"
+    k_padid="$(sed -n 's/^pad id //p' "$kwork/pad.out")"
+    [ -n "$k_padid" ] || { bad "the stand-in pad is not in Input1's device list: $(tr '\n' ' ' < "$kwork/pad.out")"; return 1; }
+    kit_until "$kwait" prompt_opened && ok "the shell asks Who's playing? for the new pad $k_padid (it made it the navigator)" \
+        || { bad "no 'navigator $k_padid' in Ruya Input's journal $kwait s after the pad came: the shell did not ask Who's playing? for a new controller (something covers Home?)"; return 1; }
+    echo "tap east" >> "$kwork/pad.cmd"
+    kit_until "$kwait" prompt_closed && ok "Not now on the pad (Back) closed the prompt (navigator cleared)" \
+        || { bad "the prompt for $k_padid is still open $kwait s after the pad's Back (no 'navigator cleared (SetNavigator \"\")' after its 'navigator' line): $(tr '\n' ' ' < "$kwork/pad.out")"; return 1; }
+    echo "join $pid" >> "$kwork/pad.cmd"
+    wait_file "$kwork/pad.out" '^joined ' "$kwait" && grep -q '^joined ok 1$' "$kwork/pad.out" \
+        && ok "the uinput pad is seated as $pid's player 1" || { bad "the stand-in pad was not seated as player 1: $(tr '\n' ' ' < "$kwork/pad.out")"; return 1; }
 }
 # Ends the pad through its commands ("quit": its device and root's marker go with it); a kill only when it does not end.
 pad_stop() {
@@ -249,7 +274,7 @@ check_pad() {
     local n
     echo "--- the app's pad: ruya-input/pad1"
     kit_until "$kwait" one_pad1_read && ok "the pad appears: one $pad1_phys node ($(pad1_nodes)), and the app reads it" \
-        || { bad "the app does not read the one $pad1_phys in $kwait s: nodes '$(pad1_nodes | tr '\n' ' ')', the app's '$(app_pad1_fds | tr '\n' ' ')'"; return 1; }
+        || { bad "the app does not read the one $pad1_phys in $kwait s: nodes '$(pad1_nodes | tr '\n' ' ')', the app's '$(app_pad1_fds | tr '\n' ' ')'; Ruya Input's routes since the launch (a route 'overlay': something of the shell covers the app): $(inputd_log "$k_t0" | grep -E '^ruya-inputd: (route|virtual pad|navigator)' | tr '\n' ' ')"; return 1; }
     k_real_node="$(pad1_nodes)"
     echo "--- a stand-in second $pad1_phys, made by $user"
     standin_start || { bad "cannot make the stand-in's stdin (mkfifo in $kwork)"; return 1; }
