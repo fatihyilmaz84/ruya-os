@@ -34,7 +34,11 @@ FocusScope {
     // The pill's width around a label of `textWidth` (the label's own width, as a TextMetrics in `labelFont` measures
     // it): the one formula of the pill and of the bar's fold (04 §5.8).
     function widthFor(textWidth) {
-        return padLeft + leading + (maxTextWidth > 0 ? Math.min(textWidth, maxTextWidth * u) : textWidth) + trailing + padRight
+        return padLeft + leading + labelWidthFor(textWidth) + trailing + padRight
+    }
+    // The room a label of `textWidth` gets: all of it, up to `maxTextWidth` (past it the label elides).
+    function labelWidthFor(textWidth) {
+        return maxTextWidth > 0 ? Math.min(textWidth, maxTextWidth * u) : textWidth
     }
     readonly property font labelFont: label.font
 
@@ -73,8 +77,8 @@ FocusScope {
         id: label
         objectName: "chipLabel"
         anchors { left: parent.left; leftMargin: chip.padLeft + chip.leading; verticalCenter: parent.verticalCenter }
-        // What widthFor() left for it: the label elides only past `maxTextWidth`.
-        width: Math.max(0, chip.width - chip.padLeft - chip.leading - chip.trailing - chip.padRight)
+        // Its own width, not what is left of the chip's (fractional paddings would leave it a hair short and elide it).
+        width: chip.labelWidthFor(implicitWidth)
         elide: Text.ElideRight
         maximumLineCount: 1
         textFormat: Text.PlainText        // a value's own name (a system, a search): never markup

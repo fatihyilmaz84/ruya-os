@@ -141,6 +141,8 @@ Item {
 
         function cleanup() {
             DeviceSettings.reducedMotion = false
+            host.width = 1920
+            host.height = 1080
         }
 
         function makeBar(props) {
@@ -533,6 +535,23 @@ Item {
                 { tag: "1080p filter, two sources only", w: 1920, h: 1080, button: 0, systems: 1 }
             ]
         }
+        function test_no_short_label_elides_data() {
+            return [ { tag: "1080p", w: 1920, h: 1080 }, { tag: "720p", w: 1280, h: 720 } ]
+        }
+        // At 720p the paddings are fractional: a label must still get its whole width (the Search placeholder once
+        // read "Sear...").
+        function test_no_short_label_elides(data) {
+            host.width = data.w
+            host.height = data.h
+            owner.set("source", "rom", true)
+            owner.set("system", "pc", true)
+            const bar = makeBar({ u: data.h / 1080 })
+            const labels = [findChild(bar, "filterSearch"), chip(bar, "source", "rom"), chip(bar, "system", "pc"),
+                            findChild(bar, "filterClear"), button(bar, 0), button(bar, 1)].map(p => findChild(p, "chipLabel"))
+            for (const l of labels)
+                verify(!l.truncated, l.text + " is whole at " + data.tag)
+        }
+
         function test_sheet_geometry(data) {
             host.width = data.w
             host.height = data.h
