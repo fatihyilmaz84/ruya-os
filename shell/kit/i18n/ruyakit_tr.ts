@@ -4,7 +4,7 @@
 <context>
     <name>ArtCard</name>
     <message>
-        <location filename="../qml/ArtCard.qml" line="+43"/>
+        <location filename="../qml/ArtCard.qml" line="+44"/>
         <source>Closing</source>
         <translation>Kapanıyor</translation>
     </message>
@@ -34,16 +34,123 @@
 <context>
     <name>ControlState</name>
     <message>
-        <location filename="../qml/ControlState.qml" line="+43"/>
+        <location filename="../qml/ControlState.qml" line="+57"/>
         <source>%1, unavailable</source>
         <comment>A dimmed button&apos;s accessible name: its label, then the state</comment>
         <translation>%1, kullanılamıyor</translation>
     </message>
 </context>
 <context>
+    <name>FilterBar</name>
+    <message>
+        <location filename="../qml/FilterBar.qml" line="+85"/>
+        <source>+%1 more</source>
+        <translation>+%1 daha</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <location line="+25"/>
+        <location line="+139"/>
+        <location line="+86"/>
+        <source>Clear all</source>
+        <translation>Tümünü temizle</translation>
+    </message>
+    <message>
+        <location line="-89"/>
+        <source>Back</source>
+        <translation>Geri</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sections</source>
+        <translation>Bölümler</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Remove</source>
+        <translation>Kaldır</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Open</source>
+        <translation>Aç</translation>
+    </message>
+    <message>
+        <location line="+52"/>
+        <location line="+4"/>
+        <source>Search</source>
+        <translation>Ara</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Search: %1. Press %2 to change</source>
+        <translation>Ara: %1. Değiştirmek için %2 düğmesine basın</translation>
+    </message>
+    <message>
+        <location line="+31"/>
+        <source>%1, filter on. Press %2 to remove</source>
+        <translation>%1, filtre açık. Kaldırmak için %2 düğmesine basın</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 more filters</source>
+        <translation>%1 filtre daha</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+38"/>
+        <source>%1, %n filter(s) on</source>
+        <translation>
+            <numerusform>%1, %n filtre açık</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
+    <name>FilterSheet</name>
+    <message>
+        <location filename="../qml/FilterSheet.qml" line="+50"/>
+        <source>Close</source>
+        <translation>Kapat</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Groups</source>
+        <translation>Gruplar</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Change</source>
+        <translation>Değiştir</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Next</source>
+        <translation>İleri</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+197"/>
+        <source>on</source>
+        <translation>açık</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>off</source>
+        <translation>kapalı</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>%1, selected</source>
+        <translation>%1, seçili</translation>
+    </message>
+</context>
+<context>
     <name>Glyphs</name>
     <message>
-        <location filename="../qml/Glyphs.qml" line="+59"/>
+        <location filename="../qml/Glyphs.qml" line="+58"/>
         <source>Nothing</source>
         <translation>Hiçbiri</translation>
     </message>
@@ -191,7 +298,7 @@
 <context>
     <name>SettingControl</name>
     <message>
-        <location filename="../qml/controls/SettingControl.qml" line="+91"/>
+        <location filename="../qml/controls/SettingControl.qml" line="+92"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>

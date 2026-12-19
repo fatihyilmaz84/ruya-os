@@ -4,7 +4,7 @@
 <context>
     <name>ArtCard</name>
     <message>
-        <location filename="../qml/ArtCard.qml" line="+43"/>
+        <location filename="../qml/ArtCard.qml" line="+44"/>
         <source>Closing</source>
         <translation>Closing</translation>
     </message>
@@ -34,16 +34,124 @@
 <context>
     <name>ControlState</name>
     <message>
-        <location filename="../qml/ControlState.qml" line="+43"/>
+        <location filename="../qml/ControlState.qml" line="+57"/>
         <source>%1, unavailable</source>
         <comment>A dimmed button&apos;s accessible name: its label, then the state</comment>
         <translation>%1, unavailable</translation>
     </message>
 </context>
 <context>
+    <name>FilterBar</name>
+    <message>
+        <location filename="../qml/FilterBar.qml" line="+85"/>
+        <source>+%1 more</source>
+        <translation>+%1 more</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <location line="+25"/>
+        <location line="+139"/>
+        <location line="+86"/>
+        <source>Clear all</source>
+        <translation>Clear all</translation>
+    </message>
+    <message>
+        <location line="-89"/>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sections</source>
+        <translation>Sections</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Remove</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Open</source>
+        <translation>Open</translation>
+    </message>
+    <message>
+        <location line="+52"/>
+        <location line="+4"/>
+        <source>Search</source>
+        <translation>Search</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Search: %1. Press %2 to change</source>
+        <translation>Search: %1. Press %2 to change</translation>
+    </message>
+    <message>
+        <location line="+31"/>
+        <source>%1, filter on. Press %2 to remove</source>
+        <translation>%1, filter on. Press %2 to remove</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 more filters</source>
+        <translation>%1 more filters</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+38"/>
+        <source>%1, %n filter(s) on</source>
+        <translation>
+            <numerusform>%1, %n filter on</numerusform>
+            <numerusform>%1, %n filters on</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
+    <name>FilterSheet</name>
+    <message>
+        <location filename="../qml/FilterSheet.qml" line="+50"/>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Groups</source>
+        <translation>Groups</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Change</source>
+        <translation>Change</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Next</source>
+        <translation>Next</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Select</source>
+        <translation>Select</translation>
+    </message>
+    <message>
+        <location line="+197"/>
+        <source>on</source>
+        <translation>on</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>off</source>
+        <translation>off</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>%1, selected</source>
+        <translation>%1, selected</translation>
+    </message>
+</context>
+<context>
     <name>Glyphs</name>
     <message>
-        <location filename="../qml/Glyphs.qml" line="+59"/>
+        <location filename="../qml/Glyphs.qml" line="+58"/>
         <source>Nothing</source>
         <translation>Nothing</translation>
     </message>
@@ -191,7 +299,7 @@
 <context>
     <name>SettingControl</name>
     <message>
-        <location filename="../qml/controls/SettingControl.qml" line="+91"/>
+        <location filename="../qml/controls/SettingControl.qml" line="+92"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>

@@ -41,6 +41,78 @@ FocusScope {
     property string optionsOpenFor: ""
     signal optionsRequested(string surface, string itemId, Item anchor)
 
+    // Grouped rows (RUY-1912, 04 §5.8 "the sheets"): a column of `GroupLabel`s, each over its rows. Off by default, so a
+    // Settings pane keeps its look. On:
+    //  - a label is drawn only together with its first row: the clip never ends on a label alone;
+    //  - a label on top of the view sits flush: the view starts at its text, its `headroom` is scrolled past (the
+    //    column's first label too);
+    //  - the scroll cue (the peek rows) is on rows, never on a label;
+    //  - LB/RB jump to the previous / next group's first row while the pane scrolls and holds two groups (`groupJumps`);
+    //    otherwise they bubble on.
+    property bool grouped: false
+    // Left hands the focus back as Back does (a Settings pane returns to its category list). A pane with nothing on its
+    // left (a sheet, where Left and Right act only on a row that uses them) sets it false: Left then does nothing.
+    property bool leftExits: true
+    // The headroom of the column's first item when it is a label of a grouped pane: the view never shows it.
+    readonly property real leadingHeadroom: {
+        if (!grouped)
+            return 0                   // an ungrouped pane (a 1000-row Activity list) never walks its rows here
+        column.height                  // read again after every layout
+        const list = laidOutRows()
+        return list.length > 0 ? headroomOf(list[0]) : 0
+    }
+    // The height the rows want: the view's height with nothing scrolled away (a sheet sizes itself by it).
+    readonly property real naturalHeight: Math.max(0, column.height - leadingHeadroom)
+    readonly property bool groupJumps: {
+        column.height
+        return grouped && naturalHeight > pane.height + 0.5 && laidOutRows().filter(isLabel).length >= 2
+    }
+
+    function isLabel(item) {
+        return grouped && (item as GroupLabel) !== null
+    }
+    function headroomOf(item) {
+        return isLabel(item) ? (item as GroupLabel).headroom : 0
+    }
+    // Where an item's top is for the scroll: a label's text, else its own top.
+    function topOf(item) {
+        return item.y + headroomOf(item)
+    }
+
+    // The first focusable row of each group, in column order.
+    function groupStarts() {
+        const starts = []
+        let afterLabel = false
+        for (const r of laidOutRows()) {
+            if (isLabel(r))
+                afterLabel = true
+            else if (afterLabel && (r as SettingControl) && r.enabled) {
+                starts.push(r)
+                afterLabel = false
+            }
+        }
+        return starts
+    }
+
+    // LB/RB: the first row of the group `step` groups away from the focused row's (clamped).
+    function jumpGroup(step) {
+        const row = focusableRows().find(r => r.activeFocus)
+        const starts = groupStarts()
+        if (!row || starts.length === 0)
+            return
+        let at = 0
+        for (let g = 0; g < starts.length; ++g) {
+            if (starts[g].y <= row.y + 0.5)
+                at = g
+        }
+        const next = Math.max(0, Math.min(starts.length - 1, at + step))
+        if (next === at)
+            return
+        starts[next].forceActiveFocus()
+        Sfx.navigate()
+        ensureFocusedVisible()
+    }
+
     // The visible part of the pane (Flickable plus clip). Rows are never drawn cut: scrolling
     // moves in whole rows (the top edge is always the top of a row) and the viewport ends at the
     // bottom of the last row that fits. Its height is therefore at most the pane's.
@@ -96,11 +168,14 @@ FocusScope {
     }
 
     // Height of the viewport for the current scroll position: down to the bottom of the last row
-    // that fits whole below the top edge.
+    // that fits whole below the top edge (grouped: a label only with its first row).
     function updateView() {
+        const fits = r => topOf(r) >= flick.contentY - 0.5 && r.y + r.height <= flick.contentY + pane.height + 0.5
+        const list = laidOutRows()
         let best = 0
-        for (const r of laidOutRows()) {
-            if (r.y >= flick.contentY - 0.5 && r.y + r.height <= flick.contentY + pane.height + 0.5)
+        for (let k = 0; k < list.length; ++k) {
+            const r = list[k]
+            if (fits(r) && !(isLabel(r) && !(k + 1 < list.length && fits(list[k + 1]))))
                 best = Math.max(best, r.y + r.height - flick.contentY)
         }
         view.height = best > 0 ? best : pane.height
@@ -111,6 +186,18 @@ FocusScope {
     // a peek row, or holds focus, is drawn whole. Rows ease their opacity (SettingControl).
     function updatePeek() {
         const list = laidOutRows()
+        if (grouped) {
+            // On rows only: the first and the last row in the view, while anything lies above / below the view.
+            const top = flick.contentY
+            const bottom = flick.contentY + view.height
+            const shown = list.filter(r => !isLabel(r) && topOf(r) >= top - 0.5 && r.y + r.height <= bottom + 0.5)
+            const first = shown.length > 0 ? shown[0] : null
+            const last = shown.length > 0 ? shown[shown.length - 1] : null
+            const above = list.length > 0 && top > topOf(list[0]) + 0.5 ? first : null
+            const below = list.some(r => r.y + r.height > bottom + 0.5) ? last : null
+            setPeek(above, below)
+            return
+        }
         let first = -1
         let last = -1
         for (let k = 0; k < list.length; ++k) {
@@ -120,8 +207,10 @@ FocusScope {
             if (r.y + r.height <= flick.contentY + view.height + 0.5)
                 last = k
         }
-        const above = first > 0 ? list[first] : null
-        const below = last >= 0 && last < list.length - 1 ? list[last] : null
+        setPeek(first > 0 ? list[first] : null, last >= 0 && last < list.length - 1 ? list[last] : null)
+    }
+
+    function setPeek(above, below) {
         peekAbove = above && !above.activeFocus ? above : null
         peekBelow = below && !below.activeFocus ? below : null
         for (let i = 0; i < column.children.length; ++i) {
@@ -133,10 +222,11 @@ FocusScope {
 
     // After the rows or the pane size changed: put the top edge on a row's top again.
     function relayout() {
-        let top = 0
-        for (const r of laidOutRows()) {
-            if (r.y <= flick.contentY + 0.5)
-                top = r.y
+        const list = laidOutRows()
+        let top = grouped && list.length > 0 ? topOf(list[0]) : 0
+        for (const r of list) {
+            if (topOf(r) <= flick.contentY + 0.5)
+                top = topOf(r)
         }
         if (Math.abs(flick.contentY - top) > 0.5)
             flick.contentY = top
@@ -165,13 +255,13 @@ FocusScope {
             return
         let cur = 0                                // the row on top now
         for (let k = 0; k < list.length; ++k) {
-            if (list[k].y <= flick.contentY + 0.5)
+            if (topOf(list[k]) <= flick.contentY + 0.5)
                 cur = k
         }
         // The last row that fits whole when row t is on top.
         const lastFit = t => {
             let b = t
-            for (let k = t; k < list.length && list[k].y + list[k].height <= list[t].y + pane.height + 0.5; ++k)
+            for (let k = t; k < list.length && list[k].y + list[k].height <= topOf(list[t]) + pane.height + 0.5; ++k)
                 b = k
             return b
         }
@@ -193,11 +283,15 @@ FocusScope {
             if (top < 0)
                 top = place(i, tail)
         }
+        // The look-ahead row; grouped, past a label to its first row (a label is never shown alone).
+        let ahead = Math.min(list.length - 1, i + 1)
+        if (isLabel(list[ahead]))
+            ahead = Math.min(list.length - 1, ahead + 1)
         if (top < 0)
-            top = place(Math.max(0, i - 1), Math.min(list.length - 1, i + 1))
+            top = place(Math.max(0, i - 1), ahead)
         if (top < 0)
             top = place(i, i)
-        flick.contentY = list[top < 0 ? i : top].y
+        flick.contentY = topOf(list[top < 0 ? i : top])
         updateView()
     }
     // On entering the pane, and whenever rows appear or hide: if no row that can hold the focus
@@ -402,8 +496,20 @@ FocusScope {
             break
         case Qt.Key_Right:
             break                      // nothing to the right of a row; stay put
+        case Qt.Key_PageUp:            // LB / RB: a grouped pane that scrolls jumps a group; else they bubble on
+        case Qt.Key_PageDown:
+            if (!groupJumps)
+                return
+            jumpGroup(event.key === Qt.Key_PageDown ? 1 : -1)
+            break
+        case Qt.Key_Left:
+            if (leftExits) {
+                Sfx.back()
+                exitRequested()
+            }
+            break
         default:
-            if (!BackKey.isBackOrBackspace(event.key) && event.key !== Qt.Key_Left)
+            if (!BackKey.isBackOrBackspace(event.key))
                 return                 // Guide/Menu and the rest bubble up
             Sfx.back()
             exitRequested()

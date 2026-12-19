@@ -143,6 +143,64 @@ Item {
         SystemTile { }          // no `name:` line here: dev.ps1 shots reads the first one as the TestCase's name
     }
 
+    // RUY-1912: the filter bar where the Games page will put it (x 96, y 277, 1728 wide), over a grid of cards (the first
+    // row at y 393), with its sheets in the stage; the state is the gallery's own, as a page's would be.
+    QtObject {
+        id: filters
+        property string lang: "en"
+        property var on: ({})
+        property string sort: "played"
+        property string size: "m"
+        property string query: ""
+        readonly property var systems: ["PC", "Atari 2600", "Atari Lynx", "ColecoVision", "Dreamcast", "Fairchild Channel F",
+            "Famicom Disk System", "Game Boy", "Game Boy Advance", "Game Boy Color", "Game Gear", "GameCube", "Intellivision",
+            "Master System", "Mega Drive", "MSX", "Neo Geo Pocket", "Nintendo 64", "Nintendo DS", "Nintendo Entertainment System",
+            "PC Engine", "PlayStation", "PlayStation 2", "PlayStation Portable", "Saturn", "Sega 32X", "Sega CD",
+            "Super Nintendo Entertainment System", "Vectrex", "Virtual Boy", "WonderSwan", "WonderSwan Color"]
+        readonly property var words: ({
+            en: { source: "Source", system: "System", sort: "Sort", view: "View", flatpak: "Store (Flatpak)",
+                  played: "Recently played", name: "Name", added: "Recently added", size: "Card size",
+                  s: "Small", m: "Medium", l: "Large", filter: "Filter", sv: "Sort & view" },
+            tr: { source: "Kaynak", system: "Sistem", sort: "Sıralama", view: "Görünüm", flatpak: "Mağaza (Flatpak)",
+                  played: "Son oynanan", name: "Ad", added: "Son eklenen", size: "Kart boyutu",
+                  s: "Küçük", m: "Orta", l: "Büyük", filter: "Filtre", sv: "Sırala ve görünüm" }
+        })
+        readonly property var w: words[lang]
+        readonly property var groups: [
+            { key: "source", title: w.source, kind: "multi", values: [
+                { key: "rom", label: "ROM", on: on["source:rom"] === true },
+                { key: "steam", label: "Steam", on: on["source:steam"] === true },
+                { key: "flatpak", label: w.flatpak, on: on["source:flatpak"] === true },
+                { key: "play", label: ".play", on: on["source:play"] === true }] },
+            { key: "system", title: w.system, kind: "multi",
+              values: systems.map(s => ({ key: s, label: s, on: on["system:" + s] === true })) },
+            { key: "sort", title: w.sort, kind: "single", values: ["played", "name", "added"].map(k => ({ key: k, label: w[k], on: sort === k })) },
+            { key: "view", title: w.view, kind: "choice", label: w.size, values: ["s", "m", "l"].map(k => ({ key: k, label: w[k], on: size === k })) }
+        ]
+        readonly property var buttons: [{ title: w.filter, icon: "filter_list", groupKeys: ["source", "system"] },
+                                        { title: w.sv, icon: "sort", groupKeys: ["sort", "view"] }]
+        function flip(group, value) {
+            const next = Object.assign({}, on)
+            if (next[group + ":" + value])
+                delete next[group + ":" + value]
+            else
+                next[group + ":" + value] = true
+            on = next
+        }
+    }
+    Component {
+        id: filterBarComponent
+        FilterBar {
+            overlay: stage
+            groups: filters.groups
+            buttons: filters.buttons
+            query: filters.query
+            onToggled: (group, value) => filters.flip(group, value)
+            onChosen: (group, value) => { if (group === "sort") filters.sort = value; else filters.size = value }
+            onCleared: { filters.on = ({}); filters.query = "" }
+        }
+    }
+
     SignalSpy { id: pillSpy; signalName: "activated" }
     SignalSpy { id: activatedSpy; signalName: "activated" }
     SignalSpy { id: stepSpy; signalName: "stepRequested" }
@@ -1281,6 +1339,124 @@ Item {
                         tile.destroy()
                 }
             }
+            stage.width = host.width
+            stage.height = host.height
+        }
+
+        // RUY-1912 (04 §5.8 boards 1, 2a to 2c, 3a to 3c, 9a): the filter bar and its sheets over a grid of cards, in
+        // English and Turkish, at 1080p and 720p. Each state sets the gallery's filters, then the focus.
+        function filterShot(state, bar) {
+            const on = {}
+            filters.query = ""
+            filters.sort = "played"
+            filters.size = "m"
+            switch (state) {
+            case "chips":
+                for (const k of ["source:rom", "system:Game Boy", "system:Game Boy Color"])
+                    on[k] = true
+                break
+            case "fold":
+                for (const k of ["source:rom", "system:Nintendo Entertainment System", "system:Super Nintendo Entertainment System",
+                                 "system:Nintendo 64", "system:Game Boy", "system:Game Boy Color", "system:Game Boy Advance"])
+                    on[k] = true
+                break
+            case "filter-top":
+                on["source:steam"] = true
+                break
+            case "filter-system":
+                on["system:Game Boy"] = true
+                on["system:Game Boy Color"] = true
+                break
+            case "sort-view":
+                on["source:rom"] = true
+                on["system:Game Boy Advance"] = true
+                filters.sort = "name"
+                filters.size = "l"
+                break
+            case "search":
+                on["source:steam"] = true
+                filters.query = "portal"
+                break
+            }
+            filters.on = on
+            switch (state) {
+            case "default":
+                return findChild(bar, "filterButton_0")
+            case "chips":
+                return findChild(bar, "filterChip_system_Game Boy")
+            case "fold":
+                return findChild(bar, "filterMore")
+            case "search":
+                return findChild(bar, "filterSearch")
+            }
+            return null
+        }
+        function filterSheetFocus(state, bar) {
+            if (state === "filter-top") {
+                findChild(bar, "filterButton_0").forceActiveFocus()
+                keyClick(Qt.Key_Return)
+                keyClick(Qt.Key_Down)
+            } else if (state === "filter-system") {
+                findChild(bar, "filterButton_0").forceActiveFocus()
+                keyClick(Qt.Key_Return)
+                const target = 4 + filters.systems.indexOf("Game Boy Color")
+                for (let i = 0; i < target; ++i)
+                    keyClick(Qt.Key_Down)
+            } else if (state === "sort-view") {
+                findChild(bar, "filterButton_1").forceActiveFocus()
+                keyClick(Qt.Key_Return)
+                for (let i = 0; i < 3; ++i)
+                    keyClick(Qt.Key_Down)
+            }
+        }
+        function test_zz_screenshots_filterbar() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const titles = ["Moss Run", "Tin Harbor", "Salt and Sparrow", "Lantern Kid", "Brick Alley", "Mole Mine", "Sky Ferry",
+                            "Pocket Meadow", "Bell Garden", "Sprout Smash", "Mini Dungeon", "Coral Kite"]
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                filters.lang = lang
+                for (const size of [[1920, 1080], [1280, 720]]) {
+                    const u = size[1] / 1080
+                    stage.width = size[0]
+                    stage.height = size[1]
+                    const cards = []
+                    for (let i = 0; i < titles.length; ++i) {
+                        const col = i % 4
+                        const rowAt = Math.floor(i / 4)
+                        cards.push(createTemporaryObject(artCardComponent, stage, {
+                            u: u, itemId: "gallery:" + i, title: titles[i], width: Theme.cardWidthHero * u,
+                            height: Theme.cardArtHeight(Theme.cardWidthHero) * u,
+                            x: (96 + 28 + col * (Theme.cardWidthHero + Theme.cardGap)) * u,
+                            y: (393 + rowAt * (Theme.cardArtHeight(Theme.cardWidthHero) + Theme.cardGap)) * u,
+                            opacity: rowAt === 2 ? Theme.peekOpacity : 1
+                        }))
+                    }
+                    for (const state of ["default", "chips", "fold", "search", "filter-top", "filter-system", "sort-view"]) {
+                        const bar = createTemporaryObject(filterBarComponent, stage, { u: u, x: 96 * u, y: 277 * u, width: 1728 * u })
+                        const target = filterShot(state, bar)
+                        bar.forceActiveFocus()
+                        if (target)
+                            target.forceActiveFocus()
+                        else
+                            filterSheetFocus(state, bar)
+                        const sheet = findChild(stage, "filterSheet")
+                        if (sheet && sheet.shown)
+                            tryCompare(sheet, "opacity", 1)
+                        wait(Theme.glideMs + 50)
+                        grabImage(stage).save(shotsDir + "/kit-filterbar-" + state + "-" + lang + "-" + size[1] + ".png")
+                        if (sheet && sheet.shown)
+                            sheet.close()
+                        bar.destroy()
+                        wait(0)
+                    }
+                    for (const card of cards)
+                        card.destroy()
+                }
+            }
+            filters.lang = "en"
+            filters.on = ({})
             stage.width = host.width
             stage.height = host.height
         }
