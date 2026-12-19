@@ -1315,6 +1315,9 @@ Item {
                 "not-found": ["Games doesn't list this game yet. Try again in a moment.", "Oyunlar bu oyunu henüz listelemiyor. Biraz sonra yeniden deneyin."],
                 "failed": ["The console can't start this game now. Try again.", "Konsol bu oyunu şu an başlatamıyor. Yeniden deneyin."],
                 "not-allowed": ["This profile can't start games from here.", "Bu profil buradan oyun başlatamaz."],
+                "no-app": ["No app on this console plays Nintendo Entertainment System games yet.",
+                           "Bu konsolda henüz Nintendo Entertainment System oyunlarını oynatan bir uygulama yok."],
+                "unavailable": ["Connect this game's drive.", "Oyunun sürücüsünü takın."],
                 "busy": ["The game library is busy. Try again in a moment.", "Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin."]
             }
             for (const status of Object.keys(words)) {

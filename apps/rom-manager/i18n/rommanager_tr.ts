@@ -235,12 +235,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+241"/>
+        <location line="+245"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir.</translation>
     </message>
     <message>
-        <location line="-236"/>
+        <location line="-238"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Oyunlar bu oyunu henüz listelemiyor. Biraz sonra yeniden deneyin.</translation>
     </message>
@@ -248,6 +248,16 @@
         <location line="+1"/>
         <source>This profile can&apos;t start games from here.</source>
         <translation>Bu profil buradan oyun başlatamaz.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No app on this console plays %1 games yet.</source>
+        <translation>Bu konsolda henüz %1 oyunlarını oynatan bir uygulama yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Connect this game&apos;s drive.</source>
+        <translation>Oyunun sürücüsünü takın.</translation>
     </message>
     <message>
         <location line="+1"/>

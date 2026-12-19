@@ -658,6 +658,7 @@ fn every_rom_member_documents_its_statuses() {
                 InvalidArgument,
                 NotFound,
                 Busy,
+                NoApp,
                 Unavailable,
                 Failed,
             ],

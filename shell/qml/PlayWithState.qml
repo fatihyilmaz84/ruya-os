@@ -48,8 +48,15 @@ PlayWithSource {
     // Why Play of `item` (this ROM's Library record) cannot start now, "" when it can: its drive first, then no app at
     // all. The game page dims Play with it (RUY-1702); the Shell's one Play decision refuses with it (RUY-1416).
     function blockedReason(item) {
-        return InstallationText.unavailable(item) ? InstallationText.romPlayReason(item)
-            : state === "none" ? statusLine : ""
+        const status = blockedStatus(item)
+        return status === "unavailable" ? InstallationText.romPlayReason(item)
+            : status === "no-app" ? statusLine : ""
+    }
+    // The same rule as a code, never the translated words (ADR-048 A22; a manager app's Play is answered
+    // with it, in Platform1's words): "unavailable" (its drive is absent), "no-app" (no app plays its system) or "" (it can start).
+    function blockedStatus(item) {
+        return InstallationText.unavailable(item) ? "unavailable"
+            : state === "none" ? "no-app" : ""
     }
 
     function nameOf(appId) {

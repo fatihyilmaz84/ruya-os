@@ -357,7 +357,9 @@ bool Platform::playOpen(const QString &request) const
 
 bool Platform::answerPlay(const QString &request, const QString &status)
 {
-    if (status != QLatin1String("ok") && status != QLatin1String("not-found") && status != QLatin1String("failed")) {
+    static const QStringList words = {QStringLiteral("ok"), QStringLiteral("not-found"), QStringLiteral("no-app"),
+                                      QStringLiteral("unavailable"), QStringLiteral("failed")};
+    if (!words.contains(status)) {
         qWarning("ruya-shell: a play answered '%s' refused", qUtf8Printable(status));
         return false;
     }

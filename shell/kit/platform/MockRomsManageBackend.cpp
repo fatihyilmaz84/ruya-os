@@ -28,7 +28,7 @@ const QString Internal = QStringLiteral("internal");
 
 // What ManageResponse may carry (the shell's answers; never the door's own not-an-app, rate-limited).
 const QStringList Answers = {Ok, QStringLiteral("cancelled"), NotAllowed, InvalidArgument, NotFound, Busy,
-                             QStringLiteral("unavailable"), QStringLiteral("failed")};
+                             QStringLiteral("no-app"), QStringLiteral("unavailable"), QStringLiteral("failed")};
 
 bool isEntryId(const QVariant &v)
 {

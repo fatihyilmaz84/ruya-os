@@ -420,7 +420,8 @@ Item {
         }
 
         // A play (RUY-1416) has no card and no admin rule: a standard profile's is handed to the Shell once (the read-back
-        // does not hand it over again), it is never queued, and it is answered once, with one of its three words only.
+        // does not hand it over again), it is never queued, and it is answered once, with one of its five words only
+        // (ok, not-found, no-app, unavailable, failed: ADR-048 A22).
         function test_a_play_is_handed_over_once_and_answered_once() {
             signIn("p2", "")
             const handed = []
@@ -441,6 +442,19 @@ Item {
             waitAnswers(1)
             compare([answer(0).request, answer(0).status], [id, "not-found"])
             Platform.playRequested.disconnect(take)
+        }
+
+        // A play is answered no-app (no installed app plays its system) or unavailable (a drive is absent): both reach the app.
+        function test_a_play_may_answer_no_app_or_unavailable() {
+            signIn("p2", "")
+            for (const word of ["no-app", "unavailable"]) {
+                const id = Platform.mockManageRequest("p2", app, "play", { id: e1 })
+                tryVerify(() => Platform.playOpen(id))
+                verify(Platform.answerPlay(id, word), word)
+                verify(!Platform.playOpen(id))
+            }
+            waitAnswers(2)
+            compare([answer(0).status, answer(1).status], ["no-app", "unavailable"])
         }
 
         // A play with no id (or not a string) is no request: invalid-argument at once, nothing handed over. One the service

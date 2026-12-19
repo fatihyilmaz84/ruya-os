@@ -8,10 +8,12 @@ import RuyaShell
 // and answers the app once (Platform.answerPlay):
 //   ok         the act was taken: the game is starting (the splash, then Session1), or the Play with picker is shown
 //   not-found  the Library holds no item "rom:<id>" (when asked, and again when the answer is in)
+//   no-app     no installed app plays the game's system (PlayWithState.blockedStatus; Platform1 A22)
+//   unavailable a member's drive is absent (the same rule); neither shows a toast: the app shows the sentence
 //   failed     the app that asked is not the one the player is using (`canStart(app)`: the Shell's front-app rule,
 //              the ROM door cards' own: its window in front, not frozen, nothing over it, no launch or close, the
 //              screen not covered), another play is being decided or its picker is open (until it has closed), or
-//              the decision refused it (its drive is absent, no app plays its system: a toast says why)
+//              the Shell's Play decision took no act
 // Consent follows a player act (lead, RUY-1416): an app behind a game or behind Home never pulls the player to Home or
 // starts a launch. A request the service closed meanwhile (its 600 s, a switch of profile) is dropped unanswered
 // (Platform.playOpen).
@@ -90,8 +92,12 @@ Item {
             idle()
             return
         }
+        // A game that cannot start is answered with its reason as a code (PlayWithState.blockedStatus, the game page's
+        // rule) and the shell says nothing: the app shows the sentence (A22 point 3).
+        const blocked = known(playWith.itemId) ? playWith.blockedStatus(Library.item(playWith.itemId)) : ""
         const status = !canStart(app) ? "failed"
             : !known(playWith.itemId) ? "not-found"
+            : blocked !== "" ? blocked
             : play(playWith.itemId, playWith, openPicker) ? "ok" : "failed"
         Platform.answerPlay(r, status)
         if (!picker || !picker.shown)
