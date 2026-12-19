@@ -497,8 +497,8 @@
          At most 16, in the walk's order.
          ScanProblem record (a{sv}), keys (ADR-048 A16 point 12):
            file        s  the file on the drive, relative to its root ("zip/Locked.zip"): characters
-                          that are not plain text are "?", cut to its last 255 bytes; a folder for
-                          "too-many-files" and "too-deep"
+                          that are not plain text are "?", cut to its last 255 bytes; "" when the
+                          problem is the drive as a whole ("too-many-files", "walk-incomplete")
            member      s  the entry in the archive `file` the problem is about, in the same form; ""
                           for the file itself
            reason      s  "unreadable", "damaged", "unsupported", "too-large", "bad-name",
