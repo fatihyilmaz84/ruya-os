@@ -746,12 +746,17 @@
 <context>
     <name>RomSystemPage</name>
     <message>
-        <location filename="../qml/RomSystemPage.qml" line="+31"/>
+        <location filename="../qml/RomSystemPage.qml" line="+33"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
+        <source>No games in this system yet. Plug in a USB drive with your game files to add them.</source>
+        <translation>Bu sistemde henüz oyun yok. Oyun dosyalarınızın bulunduğu bir USB sürücü takarak ekleyin.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>ROM Manager can&apos;t load these games.</source>
         <translation>ROM Yöneticisi bu oyunları yükleyemiyor.</translation>
     </message>
@@ -761,7 +766,7 @@
         <translation>Ayrıntılar: %1</translation>
     </message>
     <message numerus="yes">
-        <location line="+48"/>
+        <location line="+53"/>
         <source>%n disc(s)</source>
         <comment>A game card&apos;s second line: how many discs the set has</comment>
         <translation>
@@ -772,7 +777,7 @@
 <context>
     <name>RomSystemsPage</name>
     <message>
-        <location filename="../qml/RomSystemsPage.qml" line="+21"/>
+        <location filename="../qml/RomSystemsPage.qml" line="+24"/>
         <source>Systems</source>
         <translation>Sistemler</translation>
     </message>

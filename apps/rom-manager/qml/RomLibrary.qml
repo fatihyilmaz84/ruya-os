@@ -21,7 +21,9 @@ QtObject {
     property string phase: "loading"
     // The status word of the last answer, as the service sent it (the details line of the failed state).
     property string status: ""
-    // The systems that hold at least one game, by entries descending, then name (04 §5.6 "Systems").
+    // Every system the door lists, by entries descending, then name (04 §5.6 "Systems": the tab shows them all, the ones
+    // that hold no game last and dimmed, so a player can see that a system is known with "0 games", RUY-1890). What needs the
+    // systems that hold a game reads `entries > 0` from this list: it is the one place that says it.
     property var systems: []
     // Every system the door lists, held or not, by name (RUY-1876: the table has more than a hundred; the picker of the fix
     // sheet offers all of them, a file may belong to a system that holds no game yet) and the names of those a candidate or
@@ -96,12 +98,12 @@ QtObject {
             library.status = status
             if (status === "ok") {
                 const all = systems.map(library.ofSystem)
-                const held = all.filter(s => s.entries > 0).sort(library.sortSystems)
-                library.allSystems = all.sort(library.byName)
-                library.systems = held
-                library.games = held.reduce((sum, s) => sum + s.entries, 0)
-                library.bytes = held.reduce((sum, s) => sum + s.bytes, 0)
+                // `empty` before `systems`: the Systems tab reads both when `systems` changes.
+                library.games = all.reduce((sum, s) => sum + s.entries, 0)
+                library.bytes = all.reduce((sum, s) => sum + s.bytes, 0)
                 library.empty = library.games === 0
+                library.allSystems = all.slice().sort(library.byName)
+                library.systems = all.sort(library.sortSystems)
                 library.problem = ""
                 library.phase = "ready"
             } else {
