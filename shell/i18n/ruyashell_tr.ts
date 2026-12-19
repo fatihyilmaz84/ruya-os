@@ -4189,6 +4189,13 @@ Bu geri alınamaz.</translation>
             <numerusform>%n oyun silinsin mi?</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>Delete %n file(s)?</source>
+        <translation>
+            <numerusform>%n dosya silinsin mi?</numerusform>
+        </translation>
+    </message>
     <message>
         <location line="+1"/>
         <source>Delete this game?</source>
@@ -4210,8 +4217,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+11"/>
-        <source>The files are removed from this console. This can&apos;t be undone.</source>
-        <translation>Dosyalar bu konsoldan kaldırılır. Bu geri alınamaz.</translation>
+        <source>The files are removed from this console&apos;s ROM collection, for every profile. The drive they came from keeps its own copies. This can&apos;t be undone.</source>
+        <translation>Dosyalar bu konsolun ROM koleksiyonundan, tüm profiller için kaldırılır. Geldikleri sürücü kendi kopyalarını korur. Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -4223,6 +4230,13 @@ Bu geri alınamaz.</translation>
         <source>Delete %n game(s)</source>
         <translation>
             <numerusform>%n oyunu sil</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>Delete %n file(s)</source>
+        <translation>
+            <numerusform>%n dosyayı sil</numerusform>
         </translation>
     </message>
     <message>

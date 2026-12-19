@@ -719,10 +719,19 @@ impl Index {
         counts
     }
 
-    /// How many entries `location` holds and the bytes of all their members, those that need a
-    /// system included.
-    pub fn at_location(&self, location: &str) -> (u64, u64) {
-        count_of(self.entries.iter().filter(|e| e.location() == location))
+    /// What `location` holds: its games (entries with a system), the entries that need one, and
+    /// the bytes of every member of both (a set counts once; ADR-048 A20 point 8).
+    pub fn at_location(&self, location: &str) -> Held {
+        let mut held = Held::default();
+        for e in self.entries.iter().filter(|e| e.location() == location) {
+            if e.needs_system() {
+                held.needs_system += 1;
+            } else {
+                held.games += 1;
+            }
+            held.bytes = held.bytes.saturating_add(e.bytes());
+        }
+        held
     }
 
     pub fn len(&self) -> usize {
@@ -732,6 +741,17 @@ impl Index {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+}
+
+/// What one location holds (`Index::at_location`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Held {
+    /// The entries that have a system.
+    pub games: u64,
+    /// The entries that need one (A11.6, A20 point 4).
+    pub needs_system: u64,
+    /// The bytes of every member of both.
+    pub bytes: u64,
 }
 
 /// The filter of `ListEntries`: every key given must hold.
@@ -1618,7 +1638,8 @@ pub(crate) mod tests {
         assert!(manage(None, Some(vec![id(1); MAX_PAGE]), Some(&id(1)), None).is_ok());
     }
 
-    /// One pass gives every system's count and bytes; the location's count holds every entry.
+    /// One pass gives every system's count and bytes; the location's games and the entries that
+    /// need a system are counted apart.
     #[test]
     fn per_system_and_location_counts_take_each_set_once() {
         // Members are 0, 10 and 20 bytes (`entry_json`).
@@ -1631,7 +1652,14 @@ pub(crate) mod tests {
         assert_eq!(counts.get("psx"), Some(&(2, 30 + 10)));
         assert_eq!(counts.get(""), Some(&(1, 10)));
         assert_eq!(counts.get("nes"), None);
-        assert_eq!(index.at_location(INTERNAL_LOCATION), (3, 50));
-        assert_eq!(index.at_location(&id(9)), (0, 0));
+        assert_eq!(
+            index.at_location(INTERNAL_LOCATION),
+            Held {
+                games: 2,
+                needs_system: 1,
+                bytes: 50
+            }
+        );
+        assert_eq!(index.at_location(&id(9)), Held::default());
     }
 }

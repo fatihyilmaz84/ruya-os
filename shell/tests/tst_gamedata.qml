@@ -56,6 +56,25 @@ Item {
             compare(gameDataFilterCheck, "")
         }
 
+        // RUY-1907: the manager's list (ManageList) holds the entries that need a system, with system ""; the plain list and
+        // the count never do (ADR-048 A11.6).
+        function test_the_managed_list_holds_the_entries_that_need_a_system() {
+            const ids = ["f0000000000000000000000000000001", "f0000000000000000000000000000002"]
+            GameData.mockAddNeedsSystem(ids)
+            compare(listAll({ ids: ids }).length, 0, "the plain list holds none")
+            GameData.countEntries({ ids: ids })
+            tryCompare(countSpy, "count", 1)
+            compare(countSpy.signalArguments[0][2], 0, "nor does the count")
+            const before = listSpy.count
+            GameData.listManagedEntries({ ids: ids }, 0, 500)
+            tryCompare(listSpy, "count", before + 1)
+            compare(listSpy.signalArguments[before][1], "ok")
+            const found = listed(before)
+            compare(found.map(e => e.id).sort(), ids)
+            verify(found.every(e => e.system === ""), "each says it needs a system")
+            compare(listAll({}).length, total, "the plain list of the collection is as before")
+        }
+
         // The Entry record as the cards read it (size of every member, the sha1, the defaults).
         function test_an_entry_record_is_shaped_for_the_cards() {
             compare(gameDataEntryCheck, "")

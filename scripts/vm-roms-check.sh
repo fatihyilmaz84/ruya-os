@@ -644,6 +644,10 @@ check_manage() {
     write_index "$coll" "$mg_set:set.cue,set.bin:-" "$mg_one:one.nes" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
     restart_unit || { bad "$unit did not answer after the restart"; return; }
+    # ListLocations counts the games and the entries that need a system apart (A20 point 8, RUY-1907): one of each is planted.
+    out="$(call ListLocations)"
+    expect "ListLocations counts the one game (entries)" "$out" '"entries" u 1( |$)'
+    expect "and the one entry that needs a system apart (needs_system)" "$out" '"needs_system" u 1( |$)'
     expect "FixMatch files the set that needs a system under $sys" "$(call FixMatch 'sa{sv}' "$mg_set" 1 system s "$sys")" '^s "ok"$'
     if [ -f "$coll/$sys/$mg_set/set.cue" ] && [ -f "$coll/$sys/$mg_set/set.bin" ] && [ ! -e "$coll/$needs/$mg_set" ]; then
         pass "the set's folder moved whole to $sys/"

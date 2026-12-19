@@ -879,6 +879,7 @@ pub fn location_record(l: &Location) -> Dict {
         ("kind", Value::from(l.kind.as_str())),
         ("present", Value::from(l.present)),
         ("entries", Value::from(l.entries)),
+        ("needs_system", Value::from(l.needs_system)),
         ("bytes", Value::from(l.bytes)),
         ("free", Value::from(l.free)),
     ])

@@ -60,6 +60,10 @@ public:
     // { system, sha1s } (none, one or several entries: one per distinct primary sha1 it holds).
     // Answered by entriesFinished.
     Q_INVOKABLE quint64 listEntries(const QVariantMap &filter, int offset, int limit);
+    // As listEntries, the manager's read (ManageList, RUY-1907): the entries that need a system are listed too, with
+    // system "". The ROM door's delete card uses it, since the manager's Remove all asks to delete exactly those.
+    // Answered by entriesFinished.
+    Q_INVOKABLE quint64 listManagedEntries(const QVariantMap &filter, int offset, int limit);
     // Every system of systems.toml with its entry count and bytes (ManageSystems): the card's systems
     // line for "all" in one call. Answered by systemCountsFinished.
     Q_INVOKABLE quint64 systemCounts();
@@ -94,6 +98,8 @@ public:
     Q_INVOKABLE int mockPendingReplies() const;
     // The collection: { id: bytes }.
     Q_INVOKABLE void mockSetEntries(const QVariantMap &entries);
+    // One entry that needs a system for each id (only listManagedEntries holds them).
+    Q_INVOKABLE void mockAddNeedsSystem(const QStringList &ids);
     Q_INVOKABLE QVariantMap mockEntries() const;
     // The calls that reached the service, in order: { op: "delete", ids }, { op: "count", filter },
     // { op: "list", filter, offset, limit }, { op: "systems" }, { op: "scan", volume },

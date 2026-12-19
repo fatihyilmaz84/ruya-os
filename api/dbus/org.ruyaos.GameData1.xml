@@ -425,8 +425,10 @@
            name     s  a drive's label; "" for "internal", which the app names itself
            kind     s  "internal" or "drive"
            present  b  it can be read now
-           entries  u  how many entries are there, those that need a system included
-           bytes    t  how many bytes their members hold
+           entries  u  how many entries there have a system (the games)
+           needs_system u  how many entries there need one (ADR-048 A20 point 8); every entry is
+                       one or the other
+           bytes    t  how many bytes the members of both hold
            free     t  the bytes still usable there ("internal": the free bytes of /var above the
                        import's 2 GiB reserve, 0 below it)
 

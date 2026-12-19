@@ -19,6 +19,7 @@ public:
     void deleteEntries(quint64 call, const QStringList &ids) override;
     void countEntries(quint64 call, const QVariantMap &filter) override;
     void listEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit) override;
+    void listManagedEntries(quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit) override;
     void systemCounts(quint64 call) override;
     void previewScan(quint64 call, const QString &volume) override;
     void previewResult(quint64 call, const QString &scan) override;
@@ -34,6 +35,8 @@ private slots:
     void onJobChanged(const QString &owner, const QVariantMap &job);
 
 private:
+    void listFrom(const QString &method, quint64 call, const QVariantMap &filter, quint32 offset, quint32 limit);
+
     QDBusConnection m_bus;
     QDBusServiceWatcher m_watcher; // ruya-gamedata stopping or starting (serviceLost, serviceStarted)
 };

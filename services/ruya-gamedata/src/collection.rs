@@ -282,7 +282,10 @@ pub struct Location {
     pub name: String,
     pub kind: LocationKind,
     pub present: bool,
+    /// How many entries there have a system (the games).
     pub entries: u32,
+    /// How many more need one (ADR-048 A20 point 8): `entries` plus this is every entry.
+    pub needs_system: u32,
     pub bytes: u64,
     pub free: u64,
 }
@@ -399,12 +402,13 @@ impl Collection {
         self.index()?.get(id).cloned().ok_or(Status::NotFound)
     }
 
-    /// The collection's locations (`ListLocations`): in v1 the internal one, with every entry of
-    /// the index and `free`, the bytes `free_bytes` (statvfs of the collection's file system)
-    /// says are free above `ruya_ids::ROM_RESERVE_BYTES`. `Failed` when the index or the free
-    /// space cannot be read (logged).
+    /// The collection's locations (`ListLocations`): in v1 the internal one, with its games, the
+    /// entries that need a system (counted apart, A20 point 8), the bytes of both and `free`, the
+    /// bytes `free_bytes` (statvfs of the collection's file system) says are free above
+    /// `ruya_ids::ROM_RESERVE_BYTES`. `Failed` when the index or the free space cannot be read
+    /// (logged).
     pub fn locations(&self, free_bytes: io::Result<u64>) -> Result<Vec<Location>, Status> {
-        let (entries, bytes) = self.index()?.at_location(INTERNAL_LOCATION);
+        let held = self.index()?.at_location(INTERNAL_LOCATION);
         let free = free_bytes.map_err(|e| {
             eprintln!("ruya-gamedata: ListLocations: the free space is not known: {e}");
             Status::Failed
@@ -414,8 +418,9 @@ impl Collection {
             name: String::new(),
             kind: LocationKind::Internal,
             present: true,
-            entries: u32::try_from(entries).unwrap_or(u32::MAX),
-            bytes,
+            entries: u32::try_from(held.games).unwrap_or(u32::MAX),
+            needs_system: u32::try_from(held.needs_system).unwrap_or(u32::MAX),
+            bytes: held.bytes,
             free: free.saturating_sub(ruya_ids::ROM_RESERVE_BYTES),
         }])
     }
@@ -853,18 +858,24 @@ mod tests {
         }
     }
 
-    /// ListLocations: the one internal location holds every entry; `free` is above the 2 GiB
-    /// reserve (0 below it); a free space that cannot be read is `failed`.
+    /// ListLocations: the one internal location counts its games and the entries that need a
+    /// system apart (A20 point 8) and holds the bytes of both; `free` is above the 2 GiB reserve
+    /// (0 below it); a free space that cannot be read is `failed`.
     #[test]
-    fn the_internal_location_holds_every_entry_and_its_free_space() {
-        let c = collection(&[entry_json(1, "", "Needs", 3), entry_json(2, "nes", "A", 1)]);
+    fn the_internal_location_counts_games_and_the_needs_system_pile_apart() {
+        let c = collection(&[
+            entry_json(1, "", "Needs", 3),
+            entry_json(2, "nes", "A", 1),
+            entry_json(3, "", "Also needs", 1),
+        ]);
         let gib = 1u64 << 30;
         let want = Location {
             id: "internal".into(),
             name: String::new(),
             kind: LocationKind::Internal,
             present: true,
-            entries: 2,
+            entries: 1,
+            needs_system: 2,
             bytes: 30,
             free: 3 * gib,
         };

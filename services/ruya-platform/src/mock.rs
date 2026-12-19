@@ -1303,7 +1303,9 @@ impl GameDataManage for MockGameData {
 
     async fn list_locations(&self) -> Result<Vec<ManageRecord>, GameDataStatus> {
         let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
-        let count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+        let needs_system = entries.iter().filter(|e| e.system.is_empty()).count();
+        let count = u32::try_from(entries.len() - needs_system).unwrap_or(u32::MAX);
+        let needs_system = u32::try_from(needs_system).unwrap_or(u32::MAX);
         let bytes: u64 = entries.iter().map(MockEntry::bytes).sum();
         Ok(vec![record_of([
             ("id", Value::from(INTERNAL)),
@@ -1311,6 +1313,7 @@ impl GameDataManage for MockGameData {
             ("kind", Value::from(INTERNAL)),
             ("present", Value::from(true)),
             ("entries", Value::from(count)),
+            ("needs_system", Value::from(needs_system)),
             ("bytes", Value::from(bytes)),
             ("free", Value::from(MOCK_FREE)),
         ])])

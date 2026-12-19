@@ -120,6 +120,7 @@ pub const LOCATION_KEYS: Table = &[
     ("kind", "s"),
     ("present", "b"),
     ("entries", "u"),
+    ("needs_system", "u"),
     ("bytes", "t"),
     ("free", "t"),
 ];

@@ -467,7 +467,10 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
         if (!scripted.isEmpty())
             return scripted;
         qulonglong bytes = 0;
+        uint needsSystem = 0;
         for (const QVariantMap &e : m_entries) {
+            if (e.value(QStringLiteral("system")).toString().isEmpty())
+                ++needsSystem;
             for (const QVariant &m : e.value(QStringLiteral("members")).toList())
                 bytes += m.toMap().value(QStringLiteral("size")).toULongLong();
         }
@@ -475,7 +478,8 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
                                            {QStringLiteral("name"), QString()},
                                            {QStringLiteral("kind"), Internal},
                                            {QStringLiteral("present"), true},
-                                           {QStringLiteral("entries"), uint(m_entries.size())},
+                                           {QStringLiteral("entries"), uint(m_entries.size()) - needsSystem},
+                                           {QStringLiteral("needs_system"), needsSystem},
                                            {QStringLiteral("bytes"), bytes},
                                            {QStringLiteral("free"), qulonglong(64) * 1024 * 1024 * 1024}}})};
         return Ok;

@@ -789,7 +789,7 @@ Rejected: SIGSTOP of a subtree, and child cgroups inside a Flatpak scope (we do 
    - `Delete(ids as) -> (s, s)`, at most 500 ids.
    - `Move(ids as, location s) -> (s, s)`.
    - `StartImport(args a{sv}) -> (s, s)`, with `location` (the copy target, default `internal`).
-   - `ListLocations() -> (s, aa{sv})`: id, name, kind `internal` | `drive`, present b, entries u, bytes t, free t.
+   - `ListLocations() -> (s, aa{sv})`: id, name, kind `internal` | `drive`, present b, entries u (the games: entries that have a system), needs_system u (the others, A20 point 8; RUY-1907), bytes t (both), free t.
    - `AddLocation() -> (s, s)`: declared only, NOT_BUILT until in-place locations exist.
    - `RemoveLocation(location s) -> (s, s)`: drops index entries, never files.
    - `GetSettings() -> (s, a{sv})` with `artwork` b; `SetSetting(key s, value v) -> s`.
