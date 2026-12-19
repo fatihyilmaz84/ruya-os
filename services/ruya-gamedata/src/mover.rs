@@ -17,9 +17,9 @@
 //!    `systems` (A16 point 6), is `not-chosen`, as the helper should have dropped it too) and its
 //!    title the first member's file stem (`ruya_systems::title`; the first
 //!    member is the descriptor of a set), cut to `MAX_TITLE` at a character boundary;
-//! 2. a duplicate: the same system (or a new entry that needs one) and the same member sha1s as an
-//!    entry of the index or an earlier one of this job (a set by its whole list of member sha1s,
-//!    never the primary alone; a single file also when it is a member of a known set, so it is not
+//! 2. a duplicate: the same system (or a new entry that needs one, or an entry that needs one is
+//!    known: A18 point 7) and the same member sha1s as an entry of the index or an earlier one of
+//!    this job (a set by its whole list of member sha1s, never the primary alone; a single file also when it is a member of a known set, so it is not
 //!    counted twice) is `duplicate`;
 //! 3. its id, from 16 bytes of `getrandom` through `ruya_ids::entry_id_from`, drawn again when an
 //!    entry has it; its `added` is the job's time (`Job::added`). Before anything is copied the job's planned sets are written to `pending.json`
@@ -330,7 +330,8 @@ impl Plan {
 /// sha1, the scan's prediction its (name, size) (ADR-048 A16 point 4, `scan.rs`). A set is a
 /// duplicate by the sorted keys of all its members, never one alone; a single file also when it is
 /// a member of a known set; and only within its group: a known entry of the same system, or of any
-/// system for a new entry that needs one (`""`), as that entry could be filed under any.
+/// system for a new entry that needs one (`""`), as that entry could be filed under any; and a
+/// known entry that needs one (`""`) is a twin of a new entry of any system (A18 point 7).
 pub(crate) struct Twins<K> {
     /// A set's sorted member keys -> the systems of the entries that have them.
     sets: HashMap<Vec<K>, Vec<String>>,
@@ -369,9 +370,12 @@ impl<K: Clone + Eq + Ord + std::hash::Hash> Twins<K> {
     }
 
     /// An entry of `system` (`""`: a new one that needs a system) with members of `keys` would be
-    /// a duplicate.
+    /// a duplicate. A known entry of `""` is a twin of a new entry of any system (ADR-048 A18
+    /// point 7: the same disc imported once as `""` and once signed is one disc).
     pub(crate) fn duplicate(&self, system: &str, keys: &[K]) -> bool {
-        let same = |systems: &Vec<String>| system.is_empty() || systems.iter().any(|s| s == system);
+        let same = |systems: &Vec<String>| {
+            system.is_empty() || systems.iter().any(|s| s.is_empty() || s == system)
+        };
         match keys {
             [one] => self.files.get(one).is_some_and(same),
             _ => self.sets.get(&Self::set_key(keys)).is_some_and(same),
@@ -392,12 +396,27 @@ fn sha1s(members: &[Member]) -> Vec<String> {
 
 impl Known {
     pub(crate) fn of(index: &Index) -> Known {
+        Known::build(index, None)
+    }
+
+    /// As [`Self::of`], but entry `id` does not count as a twin: FixMatch's fix of that entry is
+    /// not a duplicate of itself (a needs-a-system entry is a twin of any system, A18 point 7).
+    /// Its id stays taken.
+    pub(crate) fn of_except(index: &Index, id: &str) -> Known {
+        Known::build(index, Some(id))
+    }
+
+    fn build(index: &Index, except: Option<&str>) -> Known {
         let mut known = Known {
             twins: Twins::new(),
             ids: HashSet::new(),
         };
         for e in index.all() {
-            known.remember(&e.system, &e.id, &e.members);
+            if except == Some(e.id.as_str()) {
+                known.ids.insert(e.id.clone());
+            } else {
+                known.remember(&e.system, &e.id, &e.members);
+            }
         }
         // A left-out entry's id stays its own: it is written back and may be read again.
         known.ids.extend(index.kept_ids().iter().cloned());
@@ -1861,6 +1880,31 @@ pub(crate) mod tests {
         let renamed = w.stage.entry(0, &[("Other name.nes", b"rom")]);
         assert_eq!(
             problems(&w.run(&[nes, renamed]).unwrap()),
+            ["ok", "duplicate"]
+        );
+        assert_eq!(w.reread().len(), 3);
+    }
+
+    /// RUY-1911 (A18 point 7): the same disc imported once as `""` (needs a system) and once under
+    /// a system is one disc, whichever came first: a known `""` entry is a twin of a new entry of
+    /// any system. A different disc under another system still imports.
+    #[test]
+    fn a_known_needs_system_entry_is_a_twin_of_a_new_entry_of_any_system() {
+        let mut w = World::new();
+        let loose = w.stage.entry(0, &[("Game.bin", b"rom")]);
+        assert_eq!(problems(&w.run(&[loose]).unwrap()), ["ok"]);
+        assert_eq!(w.reread().all()[0].system, "");
+        let signed = w.stage.entry(0, &[("Game.nes", b"rom")]);
+        let other = w.stage.entry(0, &[("Other.nes", b"other")]);
+        assert_eq!(
+            problems(&w.run(&[signed, other]).unwrap()),
+            ["duplicate", "ok"]
+        );
+        // The same inside one job.
+        let first = w.stage.entry(0, &[("Two.bin", b"two")]);
+        let second = w.stage.entry(0, &[("Two.nes", b"two")]);
+        assert_eq!(
+            problems(&w.run(&[first, second]).unwrap()),
             ["ok", "duplicate"]
         );
         assert_eq!(w.reread().len(), 3);
