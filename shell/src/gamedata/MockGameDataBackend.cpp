@@ -423,6 +423,7 @@ void MockGameDataBackend::endScan()
     const QVariantMap spec = m_scanSpec.isEmpty() ? defaultScan() : m_scanSpec;
     m_scan.systems = recordList(spec.value(QStringLiteral("systems")));
     m_scan.incomplete = recordList(spec.value(QStringLiteral("incomplete")));
+    m_scan.problems = recordList(spec.value(QStringLiteral("problems")));
     quint32 games = 0;
     quint64 bytes = 0;
     for (const QVariantMap &system : std::as_const(m_scan.systems)) {
@@ -515,6 +516,7 @@ void MockGameDataBackend::previewResult(quint64 call, const QString &scan)
     QVariantMap result;
     QList<QVariantMap> systems;
     QList<QVariantMap> incomplete;
+    QList<QVariantMap> problems;
     if (status == QLatin1String("ok")) {
         if (!m_hasScan || m_scan.id != scan) {
             status = QStringLiteral("not-found");
@@ -529,10 +531,11 @@ void MockGameDataBackend::previewResult(quint64 call, const QString &scan)
             result = m_scan.result;
             systems = m_scan.systems;
             incomplete = m_scan.incomplete;
+            problems = m_scan.problems;
         }
     }
-    later([this, call, status, result, systems, incomplete] {
-        emit previewResultFinished(call, status, result, systems, incomplete);
+    later([this, call, status, result, systems, incomplete, problems] {
+        emit previewResultFinished(call, status, result, systems, incomplete, problems);
     });
 }
 

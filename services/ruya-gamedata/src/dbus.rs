@@ -37,6 +37,9 @@ pub const BUS_NAME: &str = "org.ruyaos.GameData1";
 pub const OBJECT_PATH: &str = "/org/ruyaos/GameData1";
 
 pub type Dict = HashMap<String, OwnedValue>;
+/// ScanResult's reply: status, the Scan record, the ScanSystem, ScanIncomplete and ScanProblem
+/// records.
+pub type ScanResultReply = (String, Dict, Vec<Dict>, Vec<Dict>, Vec<Dict>);
 
 /// The bytes free on the collection's file system, for ListLocations' `free`.
 pub use crate::mover::FreeBytes;
@@ -262,13 +265,13 @@ impl GameDataIface {
         Ok(())
     }
 
-    /// ScanResult: the Scan record, its ScanSystem and ScanIncomplete records (empty while it
-    /// runs); `not-found` with empty records when no scan held has that id.
-    pub fn scan_result_reply(&self, id: &str) -> (String, Dict, Vec<Dict>, Vec<Dict>) {
+    /// ScanResult: the Scan record, its ScanSystem, ScanIncomplete and ScanProblem records (empty
+    /// while it runs); `not-found` with empty records when no scan held has that id.
+    pub fn scan_result_reply(&self, id: &str) -> ScanResultReply {
         match self.scans.result(id, Instant::now()) {
             Ok(view) => {
-                let (systems, incomplete) = match &view {
-                    View::Running => (Vec::new(), Vec::new()),
+                let (systems, incomplete, problems) = match &view {
+                    View::Running => (Vec::new(), Vec::new(), Vec::new()),
                     View::Finished(summary) => (
                         summary.systems.iter().map(scan_system_record).collect(),
                         summary
@@ -276,6 +279,7 @@ impl GameDataIface {
                             .iter()
                             .map(scan_incomplete_record)
                             .collect(),
+                        summary.problems.iter().map(scan_problem_record).collect(),
                     ),
                 };
                 (
@@ -283,11 +287,13 @@ impl GameDataIface {
                     scan_record(&view),
                     systems,
                     incomplete,
+                    problems,
                 )
             }
             Err(status) => (
                 status.as_str().to_owned(),
                 Dict::new(),
+                Vec::new(),
                 Vec::new(),
                 Vec::new(),
             ),
@@ -922,6 +928,17 @@ pub fn scan_incomplete_record(i: &ruya_romimport_wire::wire::ScanIncomplete) -> 
     ])
 }
 
+/// The ScanProblem record (public for the contract test): a drive-relative name, never a host
+/// path or a mount point (A16 point 12); `reason` the stable word, `code` the helper's name.
+pub fn scan_problem_record(p: &scan::ScanProblem) -> Dict {
+    dict([
+        ("file", Value::from(p.file.clone())),
+        ("member", Value::from(p.member.clone())),
+        ("reason", Value::from(p.problem.reason())),
+        ("code", Value::from(p.problem.as_str())),
+    ])
+}
+
 /// The `Settings` record `GetSettings` serves (public for the contract test).
 pub fn settings_record(s: Settings) -> Dict {
     dict([("artwork", Value::from(s.artwork))])
@@ -1107,7 +1124,8 @@ macro_rules! gamedata_interface {
                 reply(blocking::unblock(move || start_scan(start, &volumes, &volume)).await)
             }
 
-            fn scan_result(&self, scan: String) -> (String, Dict, Vec<Dict>, Vec<Dict>) {
+            // The tuple spelled out: the interface macro serves a written tuple as its out args.
+            fn scan_result(&self, scan: String) -> (String, Dict, Vec<Dict>, Vec<Dict>, Vec<Dict>) {
                 self.scan_result_reply(&scan)
             }
 

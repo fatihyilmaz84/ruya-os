@@ -9,8 +9,9 @@ import RuyaShell
 // scanning and after; Import's answers and the gate on its owner. GameData's job book: the
 // snapshot, a JobChanged that overtakes the Import reply or a ListJobs reply, `mine`, the final
 // state, CancelJob, ImportAvailable. Round 2: a GameData1 restart (scan ended, jobs read again),
-// a late Import answer after a new start, an empty selection never sent. Its own file: the session
-// is a singleton.
+// a late Import answer after a new start, an empty selection never sent. RUY-1885: the scan's
+// named problems, and a late ScanResult that keeps them to itself. Its own file: the session is a
+// singleton.
 Item {
     id: host
     width: 320
@@ -170,6 +171,56 @@ Item {
             compare(ImportSession.incomplete[0].title, "Saga")
             compare(ImportSession.incomplete[0].missing, ["Saga (Disc 2).chd", "Saga (Disc 3).chd"])
             compare(ImportSession.toCopyBytes, 4 * mib)
+        }
+
+        // RUY-1885 (A16 point 12): the ScanProblem records as the service serves them, beside the full
+        // count; none while the scan runs; a new start() forgets them.
+        function test_the_problems_are_named() {
+            const problems = [{ file: "zip/Locked.zip", member: "", reason: "unsupported", code: "unsupported-archive" },
+                              { file: "zip/Set.zip", member: "inner.zip", reason: "unsupported", code: "nested-archive" }]
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib }],
+                                   problems: problems, result: { problems: 20 } })
+            GameData.mockHoldScan(true)
+            ImportSession.start(drive)
+            tryVerify(() => calls("scanResult").length === 1)
+            tryVerify(() => GameData.mockPendingReplies() === 0)
+            compare(ImportSession.state, "scanning")
+            compare(ImportSession.problems, [], "a running scan names no problem")
+            GameData.mockFinishScan()
+            tryCompare(ImportSession, "state", "ready")
+            compare(ImportSession.result.problems, 20)
+            compare(ImportSession.problems, problems)
+            GameData.mockHoldScan(false)
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib }] })
+            ImportSession.start(drive)
+            compare(ImportSession.problems, [], "a new scan starts with none")
+            tryCompare(ImportSession, "state", "ready")
+            compare(ImportSession.problems, [])
+        }
+
+        // RUY-1885: the ScanResult of a scan the session left (a new start() before its reply) is not
+        // the new scan's: its problems never reach `problems`.
+        function test_a_late_result_keeps_its_problems_to_itself() {
+            const old = [{ file: "old.nes", member: "", reason: "bad-name", code: "bad-name" }]
+            const now = [{ file: "cue/Saga.cue", member: "", reason: "bad-set", code: "set-empty" }]
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib }],
+                                   problems: old, result: { problems: 1 } })
+            GameData.mockReplyDelay(50)
+            ImportSession.start(drive)
+            tryVerify(() => calls("scanResult").length === 1)
+            verify(GameData.mockPendingReplies() > 0, "the first ScanResult is still on its way")
+            GameData.mockSetScan({ systems: [{ system: "snes", games: 1, multi_disc: 0, bytes: 4 * mib }],
+                                   problems: now, result: { problems: 1 } })
+            // The new scan runs until released: every reply on its way arrives first, the late one too.
+            GameData.mockHoldScan(true)
+            ImportSession.start(drive)
+            tryVerify(() => calls("scanResult").length === 2)
+            tryVerify(() => GameData.mockPendingReplies() === 0)
+            compare(ImportSession.state, "scanning")
+            compare(ImportSession.problems, [], "the late result's problems are not the new scan's")
+            GameData.mockFinishScan()
+            tryCompare(ImportSession, "state", "ready")
+            compare(ImportSession.problems, now)
         }
 
         // Only entries that need a system: the "" group is chosen and goes out as "" in `systems`.

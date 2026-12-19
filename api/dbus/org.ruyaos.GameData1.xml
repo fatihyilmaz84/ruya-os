@@ -494,7 +494,22 @@
          ScanIncomplete record (a{sv}), keys:
            title       s  the set descriptor's file stem
            missing     as the file names of its missing members, at most 4
-         At most 16, in the walk's order. While running: the Scan record only, its counts 0.
+         At most 16, in the walk's order.
+         ScanProblem record (a{sv}), keys (ADR-048 A16 point 12):
+           file        s  the file on the drive, relative to its root ("zip/Locked.zip"): characters
+                          that are not plain text are "?", cut to its last 255 bytes; "" when the
+                          problem is the drive as a whole ("too-many-files", "walk-incomplete")
+           member      s  the entry in the archive `file` the problem is about, in the same form; ""
+                          for the file itself
+           reason      s  "unreadable", "damaged", "unsupported", "too-large", "bad-name",
+                          "not-a-file", "bad-set", "too-many-files" or "duplicate"
+           code        s  the helper's exact problem name ("unsupported-archive", "set-empty", ...), for
+                          a Details line
+         The first 16 the import would refuse, in the walk's order; `problems` in the Scan record counts
+         them all (an entry of a group systems.toml does not name is counted only, it has no file). A
+         scan sees what names, sizes, set descriptors and archive headers show: a damaged member or a
+         ratio bomb shows at import only. A scan that did not end "ok": none.
+         While running: the Scan record only, its counts 0.
          Statuses: "ok", "not-found" (no scan held has that id). -->
     <method name="ScanResult">
       <annotation name="org.ruyaos.Caller" value="shell"/>
@@ -503,6 +518,7 @@
       <arg name="result" type="a{sv}" direction="out"/>
       <arg name="systems" type="aa{sv}" direction="out"/>
       <arg name="incomplete" type="aa{sv}" direction="out"/>
+      <arg name="problems" type="aa{sv}" direction="out"/>
     </method>
     <!-- Stops a running scan (the helper's connection is closed) and drops it. Statuses: "ok", "not-found". -->
     <method name="CancelScan">

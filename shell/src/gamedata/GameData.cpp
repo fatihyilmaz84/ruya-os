@@ -6,6 +6,17 @@
 #include "MockGameDataBackend.h"
 #include "Profiles.h"
 
+namespace {
+// Records as QML reads them (a list of maps).
+QVariantList records(const QList<QVariantMap> &list)
+{
+    QVariantList out;
+    for (const QVariantMap &record : list)
+        out.append(record);
+    return out;
+}
+} // namespace
+
 GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
     : QObject(parent)
     , m_backend(std::move(backend))
@@ -21,22 +32,13 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
     });
     connect(m_backend.get(), &GameDataBackend::systemCountsFinished, this,
             [this](quint64 call, const QString &status, const QList<QVariantMap> &systems) {
-        QVariantList list;
-        for (const QVariantMap &system : systems)
-            list.append(system);
-        emit systemCountsFinished(call, status, list);
+        emit systemCountsFinished(call, status, records(systems));
     });
     connect(m_backend.get(), &GameDataBackend::previewScanFinished, this, &GameData::previewScanFinished);
     connect(m_backend.get(), &GameDataBackend::previewResultFinished, this,
             [this](quint64 call, const QString &status, const QVariantMap &result, const QList<QVariantMap> &systems,
-                   const QList<QVariantMap> &incomplete) {
-        QVariantList systemList;
-        for (const QVariantMap &system : systems)
-            systemList.append(system);
-        QVariantList incompleteList;
-        for (const QVariantMap &set : incomplete)
-            incompleteList.append(set);
-        emit previewResultFinished(call, status, result, systemList, incompleteList);
+                   const QList<QVariantMap> &incomplete, const QList<QVariantMap> &problems) {
+        emit previewResultFinished(call, status, result, records(systems), records(incomplete), records(problems));
     });
     connect(m_backend.get(), &GameDataBackend::cancelPreviewFinished, this, &GameData::cancelPreviewFinished);
     connect(m_backend.get(), &GameDataBackend::scanFinished, this, &GameData::scanFinished);
@@ -44,10 +46,7 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
     connect(m_backend.get(), &GameDataBackend::cancelJobFinished, this, &GameData::cancelJobFinished);
     connect(m_backend.get(), &GameDataBackend::locationsFinished, this,
             [this](quint64 call, const QString &status, const QList<QVariantMap> &locations) {
-        QVariantList list;
-        for (const QVariantMap &location : locations)
-            list.append(location);
-        emit locationsFinished(call, status, list);
+        emit locationsFinished(call, status, records(locations));
     });
     connect(m_backend.get(), &GameDataBackend::jobsListed, this, &GameData::onJobsListed);
     connect(m_backend.get(), &GameDataBackend::jobChanged, this, [this](const GameDataJob &job) {
