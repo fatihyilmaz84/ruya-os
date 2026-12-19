@@ -460,8 +460,11 @@
 
     <!-- The import preview (ADR-048 A16). Shell only; a scan is not a job (never in ListJobs). The shell
          scans `volume` (resolved exactly as Import: "not-found" for the same reasons) after the player
-         opened the import sheet (ADR-020 (6)): the helper walks the drive and reads set descriptors and
-         archive headers only; nothing is copied, hashed or staged and /var is not written. Answers at once
+         opened the import sheet (ADR-020 (6)): the helper walks the drive and reads set descriptors,
+         archive headers and the signature reads of each disc image on the drive that is the primary of
+         an entry needing a system (ADR-048 A18: at most 16 small reads and one 64 KiB root, so such an
+         image is a system's row when its signature names one; an archive member never is) only;
+         nothing is copied, hashed or staged and /var is not written. Answers at once
          with "scan-<n>"; ScanFinished tells when it stopped. One scan is held: a new Scan replaces it; it
          is dropped by CancelScan, by an Import naming it, when Devices1 no longer lists its volume
          removable and mounted, 15 minutes after it ended, and when the service stops.
@@ -557,8 +560,11 @@
          the drive's folder and the job's staging folder as descriptors (no path) and walks,
          unpacks, recognises the sets and stages their files, of the `systems` groups only when
          `args` names them (phase "scan"); the mover then checks every staged file (an entry of
-         another group is refused, "not-chosen"), copies each set into the collection whole and
-         writes the index once
+         another group is refused, "not-chosen"; a disc image's group is decided again by the
+         signature of its staged primary, and an archive's disc image, the scan's "" row, is filed
+         under that signature; ADR-048 A18), copies each set into the collection whole (a primary
+         whose copy then signs as another group is refused, "signature-mismatch", and nothing of its
+         set is left) and writes the index once
          (phase "copy"); the added entries go out in EntriesChanged's `added`, each set once. A set
          the helper or the mover refuses does not fail the job: it ends "ok" with the others in. Its
          staging folder is removed whatever happened. One import job runs at a time; Delete and

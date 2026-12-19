@@ -767,6 +767,36 @@ mod tests {
         assert!(left.contains(&(one, "nes".to_owned())));
     }
 
+    /// RUY-1899 (A18 points 6 and 7): a disc known as `""` (the unsigned track of a cue set here)
+    /// is the twin of the same disc signed: its import as an xiso is `duplicate`, filed nowhere;
+    /// FixMatch then files the `""` set under `xbox`, no duplicate of itself.
+    #[test]
+    fn a_known_empty_twin_refuses_the_signed_import_and_its_fix_still_files_it() {
+        let mut w = World::with_systems(crate::testsupport::signed_systems());
+        let disc = ruya_systems::fixture::xiso(&["default.xbe"]);
+        let set = w.stage.entry(
+            1,
+            &[
+                ("Halo.cue", b"cue"),
+                ("Halo (Track 1).bin", b"audio"),
+                ("Halo (Track 2).bin", &disc),
+            ],
+        );
+        let set = ok(&w.run(&[set]).unwrap()).remove(0);
+        let system_of = |w: &World, id: &str| {
+            let c = w.collection.read().unwrap();
+            let index = c.index().unwrap();
+            index.get(id).map(|e| e.system.clone())
+        };
+        assert_eq!(system_of(&w, &set).as_deref(), Some(""));
+        let signed = w.stage.entry(0, &[("Halo.iso", &disc)]);
+        let moved = w.run(&[signed]).unwrap();
+        assert_eq!(crate::testsupport::problems(&moved), ["duplicate"]);
+        assert_eq!(fix_in(&mut w, &set, "system", "xbox"), Ok(true));
+        assert_eq!(system_of(&w, &set).as_deref(), Some("xbox"));
+        assert!(w.path(&format!("xbox/{set}/Halo (Track 2).bin")).exists());
+    }
+
     /// RUY-1418: a match is a row's sha1 of the entry's system's table: FixMatch sets `match`, the
     /// row's title and region; the player's title (an earlier title fix) wins over a later match;
     /// a row of no table, or an entry that needs a system, is `not-found`; filing the entry under

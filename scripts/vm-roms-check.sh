@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# modes: check service policy fd inplace xdev import scan zips access manage ident art clean seed seedids seedart
+# modes: check service policy fd inplace xdev import scan zips signature access manage ident art clean seed seedids seedart
 # needs: profile check policy
 # (policy calls GameData1 as the signed-in profile's user; vm-queue.ps1 reads this line)
-# needs: stick check import scan zips
+# needs: stick check import scan zips signature
 # (a formatted exFAT stick that Devices1 lists mounted: vm-queue.ps1 hot-plugs one before these modes, RUY-1762; check runs both)
 # Checks ruya-gamedata (org.ruyaos.GameData1, the console's one shared ROM collection; ADR-048 A5, A8,
 # A10; RUY-1153) inside a running VM or on the Dell, as root. The RUY-1152 spike's stand-in version of
@@ -87,6 +87,13 @@
 #            comment TORRENTZIPPED-<crc>, deflated with flag 0x2, made by MS-DOS, the fixed date) and a 7z of one nes
 #            game; the helper's scan as ruya-gamedata lists both games (gba, nes) and no problem, its import stages
 #            both entries and no problem, and the helper's journal has both totals with 0 problems and no problem line
+#   signature a disc image filed by its signature (ADR-048 A18, RUY-1899): on the stick `import` uses (none: a folder
+#            of the check's work folder, and the bus part is SKIP) Signed.iso, a sparse synthetic xiso (the xdvdfs
+#            volume descriptor at 0x10000, its root at sector 0x108 naming default.xbe, zero elsewhere); the helper's
+#            scan as ruya-gamedata lists it as group xbox and no problem; then ruya-shell's Scan of the stick has the
+#            one row xbox, Import of that scan with `systems` ["xbox"] ends ok, the index gains exactly the xbox entry
+#            Signed.iso and its file is in the collection's xbox/<id>/ (deleted again). On the Dell, the owner's
+#            Burnout xiso on the stick lands in xbox the same way (by hand)
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
@@ -1125,6 +1132,67 @@ check_zips() {
     rm -rf "${job:?}" "$drive"; sync
 }
 
+# signature_drive <dir>: Signed.iso, a sparse synthetic xiso (RUY-1899): the xdvdfs volume descriptor at 0x10000
+# (MICROSOFT*XBOX*MEDIA, the root's sector 0x108 and size 2048, u32 LE), the root's one record default.xbe padded
+# with 0xff to its sector's end, zero elsewhere (written with seeks); the file ends after the root (542720 bytes). It is
+# byte for byte ruya_systems::fixture::xiso(&["default.xbe"]), the image that the helper's and the mover's tests file as xbox.
+signature_drive() {
+    write_drive "$1" <<'PY'
+import struct
+name = b"default.xbe"
+record = struct.pack("<HHIIBB", 0, 0, 0x30, 0x1000, 0x20, len(name)) + name
+record += b"\xff" * (-len(record) % 4)
+p = os.path.join(root, "Signed.iso")
+with open(p, "wb") as f:
+    f.seek(0x10000)
+    f.write(b"MICROSOFT*XBOX*MEDIA" + struct.pack("<II", 0x108, 2048))
+    f.seek(0x108 * 2048)
+    f.write(record + b"\xff" * (2048 - len(record)))
+os.chmod(p, 0o644)
+PY
+}
+
+check_signature() {
+    local stick vid mp drive out size s job before added id
+    echo "--- signature: a disc image filed by its signature (RUY-1899, ADR-048 A18)"
+    put_helpers || { bad "cannot copy the probe to $helpers"; return; }
+    stick="$(import_stick)"
+    if [ -n "$stick" ]; then vid="${stick%% *}"; mp="${stick#* }"; drive="$mp/ruya-roms-signature"
+    else echo "    no stick in $media: the drive is a folder of $work"; drive="$work/signature-drive"; fi
+    rm -rf "$drive"; mkdir -p "$drive" && chmod 0755 "$drive"
+    [ -n "$stick" ] || chmod 0755 "$work"
+    signature_drive "$drive" || { bad "cannot write the synthetic xiso at $drive"; rm -rf "$drive"; return; }
+    sync
+    size="$(wc -c < "$drive/Signed.iso" | tr -d ' \r')"
+    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
+    echo "$out" | grep -E '^(SCANENTRY|PROBLEM|SCANDONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
+    expect "the helper's scan files the synthetic xiso as xbox by its signature" "$out" "^SCANENTRY file group=xbox members=1 discs=1 bytes=$size names=Signed\.iso\$"
+    expect "the scan ends with one file and no problem" "$out" '^SCANDONE files=1 folders=[0-9]+ not_games=0 incomplete=0 problems=0$'
+    if [ -z "$stick" ]; then
+        echo "SKIP: the import over the bus needs a mounted removable volume in $media (see the header, import)"
+        rm -rf "$drive"; return
+    fi
+    s="$(scan_as_shell "$vid")"
+    if [ -n "$s" ]; then pass "ruya-shell's Scan answers ok and a scan id ($s)"; else bad "ruya-shell's Scan: '$(shell_call Scan s "$vid")'"; fi
+    out="$(scan_wait "$s")"
+    echo "$out" | sed 's/^/    /'
+    expect "the scan's one row is xbox, with the xiso's bytes" "$(echo "$out" | grep '^SYSTEM' | tr '\n' ' ')" "^SYSTEM xbox 1 0 $size \$"
+    before="$(index_entries)"
+    out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 1 xbox)"
+    job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
+    if [ -n "$job" ]; then pass "Import of the scan with systems [xbox] answers ok and a job id"; else bad "Import of the scan with systems [xbox]: '$out'"; fi
+    expect "its job finished ok in its copy phase" "$(job_wait "$job")" '^check rom-import finished ok - copy no-mine$'
+    added="$(index_entries | grep -vxF -f <(echo "$before"))"
+    echo "$added" | sed 's/^/    added: /'
+    expect "the index gains exactly the xiso, filed under xbox" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^xbox Signed\.iso;$'
+    id="$(echo "$added" | head -1 | cut -d' ' -f1)"
+    if [ -n "$id" ] && [ -f "$coll/xbox/$id/Signed.iso" ]; then pass "its file is in the collection's xbox/<id>/"
+    else bad "no $coll/xbox/${id:-<id>}/Signed.iso"; fi
+    # shellcheck disable=SC2046 # the added ids, split on purpose
+    [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
+    rm -rf "$drive"; sync
+}
+
 # scan over the bus (RUY-1745, ADR-048 A16): GameData1.Scan of the BLANK stick `import` uses (header, scan).
 check_scan_bus() {
     local stick vid mp dir out before after mon signals s1 s2 s3 s4 n src cue_bytes want i job added
@@ -1403,8 +1471,8 @@ clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && plante
 seedart) printf '%s' "$seed_art_bytes" | sha1sum | cut -d' ' -f1; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
-check|service|policy|fd|inplace|xdev|import|scan|zips|access|manage|ident|art) ;;
-*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|access|manage|ident|art|clean|seed|seedids|seedart]"; exit 2 ;;
+check|service|policy|fd|inplace|xdev|import|scan|zips|signature|access|manage|ident|art) ;;
+*) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|access|manage|ident|art|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
 [ "$mode" = check ] || [ "$mode" = service ] && check_service
 [ "$mode" = check ] || [ "$mode" = policy ] && check_policy
@@ -1414,6 +1482,7 @@ esac
 [ "$mode" = check ] || [ "$mode" = import ] && check_import
 [ "$mode" = check ] || [ "$mode" = scan ] && check_scan
 [ "$mode" = check ] || [ "$mode" = zips ] && check_zips
+[ "$mode" = check ] || [ "$mode" = signature ] && check_signature
 [ "$mode" = check ] || [ "$mode" = access ] && check_access
 [ "$mode" = check ] || [ "$mode" = manage ] && check_manage
 [ "$mode" = check ] || [ "$mode" = ident ] && check_ident

@@ -31,18 +31,21 @@
 //!
 //! A system may also carry `[[system.signature]]` blocks (ADR-048 A18; the grammar, limits and
 //! matcher are the `signature` module's): [`Systems::group_signed`] refines the group of a disc
-//! image that needs a system by its own bytes, read through [`ReadAt`] within fixed bounds.
+//! image that needs a system by its own bytes, read through [`ReadAt`] within fixed bounds; its
+//! callers hand it an [`OpenOnRead`], so a file it does not read is never opened.
 
 use std::io;
 use std::path::Path;
 
 use serde::Deserialize;
 
+#[cfg(any(test, feature = "fixtures"))]
+pub mod fixture;
 mod signature;
 
 pub use signature::{
-    ReadAt, MAX_BLOCKS, MAX_MATCH, MAX_MATCHES, MAX_READ, MAX_READS, MAX_ROOT, READ_LIMIT,
-    XDVDFS_BASES, XDVDFS_MAGIC,
+    OpenOnRead, ReadAt, MAX_BLOCKS, MAX_MATCH, MAX_MATCHES, MAX_READ, MAX_READS, MAX_ROOT,
+    READ_LIMIT, XDVDFS_BASES, XDVDFS_MAGIC,
 };
 
 /// The image's systems file.

@@ -274,10 +274,12 @@ fn a_set_with_a_missing_member_is_incomplete() {
     );
 }
 
-/// A16 point 2: of the drive's files only the descriptors and the archives are opened; of an
-/// archive only its header and its descriptors are read.
+/// A16 point 2 (amended by A18): of the drive's files only the descriptors, the archives and the
+/// disc images that are an entry's primary and need a system (their signature reads, RUY-1899) are
+/// opened; no cartridge, no not-a-game file, no set member that is not its primary; of an archive
+/// only its header and its descriptors are read.
 #[test]
-fn a_scan_opens_only_descriptors_and_archives() {
+fn a_scan_opens_only_descriptors_archives_and_primary_disc_images() {
     let drive = Watched::new(stick());
     let run = request_on(&drive, &Request::Scan, Limits::A11);
     assert_eq!(run.scan_done().problems, 0);
@@ -285,7 +287,10 @@ fn a_scan_opens_only_descriptors_and_archives() {
         drive.opened(),
         [
             "Broken/Missing.cue",
+            "PS2/Big.iso",
+            "PSX/Game/Game (Track 1).bin",
             "PSX/Game/Game.cue",
+            "PSX/Two/Two (Disc 1).chd",
             "PSX/Two/Two.m3u",
             "Zips/Set.zip",
             "Zips/Solid.7z",
@@ -854,4 +859,162 @@ fn a_renamed_file_lands_in_the_system_its_extension_names_group_by_group() {
     let run = scan(&d);
     assert!(run.scan_shapes().is_empty(), "{:?}", run.scan_shapes());
     assert_eq!(run.scan_done().not_games, 17);
+}
+
+/// The image's xiso fixture: an Xbox disc by its signature (`default.xbe` in its xdvdfs root).
+fn xbox_disc() -> Vec<u8> {
+    ruya_systems::fixture::xiso(&["default.xbe", "media"])
+}
+
+/// A drive of disc images: an xiso, an xiso in a cue set (its primary), one whose root holds both
+/// executables (a conflict), an unsigned cue set, a cartridge, and a zip holding an xiso.
+fn discs() -> FakeDrive {
+    let mut d = FakeDrive::new();
+    d.file("Halo.iso", xbox_disc())
+        .file("Set/Set.cue", cue(&[("Set.bin", "MODE1/2352")]))
+        .file(
+            "Set/Set.bin",
+            ruya_systems::fixture::xiso(&["DEFAULT.XBE", "set"]),
+        )
+        .file(
+            "Both.iso",
+            ruya_systems::fixture::xiso(&["default.xbe", "default.xex"]),
+        )
+        .file("Plain/Plain.cue", cue(&[("Plain.bin", "MODE1/2352")]))
+        .file("Plain/Plain.bin", bytes("plain", 4096))
+        .file("Zelda.nes", bytes("zelda", 300))
+        .file(
+            "Zips/Packed.zip",
+            zip(&[Z::file(
+                "Packed.iso",
+                ruya_systems::fixture::xiso(&["default.xbe", "packed"]),
+            )]),
+        );
+    d
+}
+
+/// The scan's (first member, group) pairs, sorted.
+fn groups(run: &Run) -> Vec<(String, String)> {
+    let mut got: Vec<(String, String)> = run
+        .scan_shapes()
+        .into_iter()
+        .map(|(group, _, members)| (members[0].0.clone(), group))
+        .collect();
+    got.sort();
+    got
+}
+
+fn pairs(want: &[(&str, &str)]) -> Vec<(String, String)> {
+    want.iter()
+        .map(|(n, g)| (n.to_string(), g.to_string()))
+        .collect()
+}
+
+/// A18 point 5 (RUY-1899): the scan gives a loose disc image and a set's primary on the drive
+/// their signed group: the xiso and the cue whose track is one are `xbox`; a disc that holds two
+/// systems' signatures (a conflict), an unsigned set and an archive member stay `""` (the member's
+/// bytes are known only once unpacked).
+#[test]
+fn a_scan_files_a_disc_image_on_the_drive_by_its_signature() {
+    let run = scan(&discs());
+    assert_eq!(
+        groups(&run),
+        pairs(&[
+            ("Both.iso", ""),
+            ("Halo.iso", "xbox"),
+            ("Packed.iso", ""),
+            ("Plain.cue", ""),
+            ("Set.cue", "xbox"),
+            ("Zelda.nes", "nes"),
+        ])
+    );
+    assert_eq!(run.scan_done().problems, 0, "{:?}", run.problems());
+}
+
+/// A18 points 5 and 6: the import's staging filter takes the signed group of a drive's disc image
+/// and the name's group of an archive member: `xbox` stages the xiso and the signed set only;
+/// `""` stages the conflict, the unsigned set and the zip's xiso (which the mover files by its
+/// signature), never the signed ones.
+#[test]
+fn the_staging_filter_takes_the_signed_group_and_an_archive_members_name() {
+    let d = discs();
+    let firsts = |run: &Run| {
+        let mut names: Vec<String> = run
+            .entries()
+            .iter()
+            .map(|e| e.members[0].name.clone())
+            .collect();
+        names.sort();
+        names
+    };
+    let run = request(&d, &only(&["xbox"]), MemoryStage::new());
+    assert_eq!(firsts(&run), ["Halo.iso", "Set.cue"]);
+    let run = request(&d, &only(&[""]), MemoryStage::new());
+    assert_eq!(firsts(&run), ["Both.iso", "Packed.iso", "Plain.cue"]);
+    let packed = run
+        .entries()
+        .into_iter()
+        .find(|e| e.members[0].name == "Packed.iso")
+        .expect("the zip's xiso");
+    assert_eq!(
+        (packed.path.as_str(), packed.inner.as_str()),
+        ("Zips/Packed.zip", "Packed.iso")
+    );
+    let kept: usize = run.entries().iter().map(|e| e.members.len()).sum();
+    assert_eq!(run.staged().len(), kept, "nothing else is left staged");
+}
+
+/// A18 point 5: a disc image whose bytes cannot be read for its signature is `unreadable` and no
+/// entry; a truncated or garbage xiso (the root past the end, a root over 64 KiB, random bytes)
+/// is an unsigned `""` entry and never a panic.
+#[test]
+fn a_disc_image_that_cannot_be_signed_is_unreadable_or_unsigned() {
+    let mut d = FakeDrive::new();
+    d.unreadable("Locked.iso");
+    let mut past = xbox_disc();
+    past.truncate(past.len() - 1);
+    d.file("Past.iso", past);
+    let mut huge = ruya_systems::fixture::xiso(&[]);
+    // The descriptor's root size (u32 LE at 0x10018) over 64 KiB, the file long enough for it.
+    huge[0x1_0018..0x1_001c].copy_from_slice(&(70_000u32).to_le_bytes());
+    huge.resize(huge.len() + 70_000, 0xff);
+    d.file("Huge.iso", huge);
+    d.file("Garbage.iso", bytes("garbage", 0x1_0040));
+    let cut = &xbox_disc()[..0x1_0010];
+    d.file("Cut.iso", cut.to_vec());
+    let run = scan(&d);
+    assert_eq!(
+        run.problems(),
+        [(Problem::Unreadable, "Locked.iso".into(), String::new())]
+    );
+    assert_eq!(
+        groups(&run),
+        pairs(&[
+            ("Cut.iso", ""),
+            ("Garbage.iso", ""),
+            ("Huge.iso", ""),
+            ("Past.iso", ""),
+        ])
+    );
+}
+
+/// A18 point 5: the scan's signature read and the import's copy are two opens; a disc image
+/// rewritten between them is staged for the group the scan read (the mover decides again on
+/// the staged bytes and refuses it `not-chosen` when its group is not the one chosen, RUY-1899).
+#[test]
+fn the_import_signs_the_drive_file_before_it_stages_it() {
+    let mut d = FakeDrive::new();
+    d.file("Halo.iso", xbox_disc());
+    let mut drive = Watched::new(d);
+    drive
+        .changes
+        .push(("Halo.iso".into(), 2, bytes("other", 4096)));
+    let run = request_on(&drive, &only(&["xbox"]), Limits::A11);
+    let entries = run.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].members[0].size, 4096,
+        "the bytes of the second open"
+    );
+    assert_eq!(drive.opens.lock().expect("the opens")["Halo.iso"], 2);
 }

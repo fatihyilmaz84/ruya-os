@@ -54,12 +54,12 @@ pub const XDVDFS_BASES: [u64; 4] = [0, 0x1830_0000, 0x0FD9_0000, 0x0208_0000];
 /// The xdvdfs volume descriptor's magic, at its start and 0x10000 bytes into the partition.
 pub const XDVDFS_MAGIC: &[u8; 20] = b"MICROSOFT*XBOX*MEDIA";
 /// Where the volume descriptor is in the partition (sector 32).
-const XDVDFS_DESCRIPTOR: u64 = 0x10000;
+pub(crate) const XDVDFS_DESCRIPTOR: u64 = 0x10000;
 /// The descriptor bytes read: the magic, the root directory's sector (u32 LE at 0x14) and its size
 /// in bytes (u32 LE at 0x18).
 const XDVDFS_WINDOW: u64 = 0x1c;
 /// An xdvdfs sector, and the alignment of the directory records inside it.
-const XDVDFS_SECTOR: usize = 2048;
+pub(crate) const XDVDFS_SECTOR: usize = 2048;
 /// An xdvdfs directory record's fixed part: left and right subtree (u16 each), start sector and
 /// size (u32 each), attributes and name length (u8 each); the name follows.
 const XDVDFS_RECORD: usize = 14;
@@ -99,6 +99,55 @@ impl<T: Read + Seek> ReadAt for T {
             }
         }
         Ok(filled)
+    }
+}
+
+/// A [`ReadAt`] that opens its source on its first use: [`crate::Systems::group_signed`] of an
+/// entry it does not read (not a disc image that needs a system, A18 point 1) opens nothing, so a
+/// caller never opens a file only to learn its name was enough (A16 point 2: the scan reads no
+/// other data byte). The open's error is the first use's; once an open failed, every later use
+/// fails too, and the open is never tried again.
+pub struct OpenOnRead<R, F> {
+    open: Option<F>,
+    src: Option<R>,
+}
+
+impl<R, F: FnOnce() -> io::Result<R>> OpenOnRead<R, F> {
+    /// A source `open` opens when it is first read.
+    pub fn new(open: F) -> OpenOnRead<R, F> {
+        OpenOnRead {
+            open: Some(open),
+            src: None,
+        }
+    }
+
+    /// Whether the source was opened (a test's question).
+    pub fn opened(&self) -> bool {
+        self.src.is_some()
+    }
+
+    fn source(&mut self) -> io::Result<&mut R> {
+        if self.src.is_none() {
+            let open = self
+                .open
+                .take()
+                .ok_or_else(|| io::Error::other("the source did not open"))?;
+            self.src = Some(open()?);
+        }
+        match &mut self.src {
+            Some(src) => Ok(src),
+            None => Err(io::Error::other("the source did not open")),
+        }
+    }
+}
+
+impl<R: ReadAt, F: FnOnce() -> io::Result<R>> ReadAt for OpenOnRead<R, F> {
+    fn size(&mut self) -> io::Result<u64> {
+        self.source()?.size()
+    }
+
+    fn fill_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        self.source()?.fill_at(offset, buf)
     }
 }
 
@@ -522,6 +571,7 @@ fn root_names(root: &[u8], name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixture::{xdvdfs_descriptor, xdvdfs_root as root};
     use crate::{Decided, Group, Systems};
     use std::io::Cursor;
 
@@ -693,30 +743,6 @@ mod tests {
     // "XEX"). The partition bases (0 for an xiso, XGD1/XGD2/XGD3 of a full disc image) are A18
     // point 3's fixed list.
 
-    /// One directory record: zero subtree pointers, a start sector and size, the name, 0xff
-    /// alignment padding.
-    fn record(name: &str) -> Vec<u8> {
-        let mut r = vec![0, 0, 0, 0, 0x30, 0, 0, 0, 0, 0x10, 0, 0, 0x20];
-        r.push(name.len() as u8);
-        r.extend(name.as_bytes());
-        while !r.len().is_multiple_of(4) {
-            r.push(0xff);
-        }
-        r
-    }
-
-    /// A root directory: the records of each sector, each sector padded with 0xff.
-    fn root(sectors: &[&[&str]]) -> Vec<u8> {
-        let mut out = Vec::new();
-        for names in sectors {
-            for name in *names {
-                out.extend(record(name));
-            }
-            out.resize(out.len().next_multiple_of(XDVDFS_SECTOR), 0xff);
-        }
-        out
-    }
-
     /// An image with an xdvdfs partition at `base` whose root (at `sector`) is `dir`; the source
     /// ends right after the root.
     fn xdvdfs(base: u64, sector: u32, dir: &[u8]) -> Sparse {
@@ -724,9 +750,7 @@ mod tests {
     }
 
     fn xdvdfs_sized(base: u64, sector: u32, root_len: u32, dir: &[u8]) -> Sparse {
-        let mut descriptor = XDVDFS_MAGIC.to_vec();
-        descriptor.extend(sector.to_le_bytes());
-        descriptor.extend(root_len.to_le_bytes());
+        let descriptor = xdvdfs_descriptor(sector, root_len);
         let start = base + u64::from(sector) * 2048;
         Sparse::new(start + dir.len() as u64)
             .put(base + XDVDFS_DESCRIPTOR, &descriptor)
@@ -1112,5 +1136,50 @@ mod tests {
         }
         // The random descriptors did reach the root scan, 64 KiB roots of random records included.
         assert!(roots_read >= 10, "{roots_read}");
+    }
+
+    /// RUY-1899: the lazy source opens only when the matcher reads it: a cartridge, a set's track
+    /// of a system or a disc image of a table without blocks never opens; a disc image opens once;
+    /// an open that fails is the matcher's error and is not tried again.
+    #[test]
+    fn open_on_read_opens_only_what_the_matcher_reads() {
+        let s = image();
+        let opens = std::cell::Cell::new(0);
+        let open = || {
+            opens.set(opens.get() + 1);
+            Ok(Cursor::new(crate::fixture::xiso(&["default.xbe"])))
+        };
+        let mut src = OpenOnRead::new(open);
+        let got = s.group_signed("Game.nes", "Game.nes", &mut src).unwrap();
+        assert_eq!(got.group, Group::System("nes"));
+        assert!(!src.opened());
+        let mut src = OpenOnRead::new(open);
+        assert_eq!(
+            s.group_signed("Game.iso", "Game.iso", &mut src)
+                .unwrap()
+                .group,
+            Group::System("xbox"),
+            "the fixture's xiso is an Xbox disc"
+        );
+        assert!(src.opened());
+        assert_eq!(opens.get(), 1, "one open for all the reads of one file");
+        let bare = Systems::parse(
+            "disc_images = [\"iso\"]\n[[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\n",
+        )
+        .unwrap();
+        let mut src = OpenOnRead::new(open);
+        let _ = bare.group_signed("Game.iso", "Game.iso", &mut src).unwrap();
+        assert!(!src.opened(), "no blocks: nothing to read");
+        let tries = std::cell::Cell::new(0);
+        let mut failing = OpenOnRead::new(|| -> io::Result<Cursor<Vec<u8>>> {
+            tries.set(tries.get() + 1);
+            Err(io::ErrorKind::PermissionDenied.into())
+        });
+        let err = s
+            .group_signed("Game.iso", "Game.iso", &mut failing)
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(failing.size().is_err(), "a failed open stays failed");
+        assert_eq!(tries.get(), 1);
     }
 }
