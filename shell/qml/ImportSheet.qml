@@ -1005,7 +1005,7 @@ FocusScope {
                     width: parent.width - 2 * Theme.spaceL * sheet.u
                     textFormat: Text.PlainText
                     text: qsTr("and %n more", "", sheet.problemsMore)
-                    color: Theme.textDim
+                    color: Theme.text
                     font.pixelSize: Theme.typeCaption * sheet.u
                 }
             }
