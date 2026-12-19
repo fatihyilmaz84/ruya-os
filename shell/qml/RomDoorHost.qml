@@ -153,7 +153,8 @@ Item {
         function onLimitReached(request, app) {
             Notifications.show(qsTr("Saved for this time only"), "warning", "", "",
                                qsTr("%1 can't keep more choices. Remove one in Settings, Privacy.")
-                                   .arg(host.titleOf ? host.titleOf(app) : app))
+                                   .arg(host.titleOf ? host.titleOf(app) : app),
+                               { answersPlayer: true })     // the answer to the player's own choice: shows at once (RUY-1772)
         }
     }
 
