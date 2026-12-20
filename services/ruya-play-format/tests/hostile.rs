@@ -1177,6 +1177,46 @@ fn disc_placeholder_without_discs() {
     assert_valid(check(&fx));
 }
 
+/// `${rom}` (ADR-039 amendment 2, RUY-1939) has a value only when `requires.rom` names the ROM,
+/// wherever a command uses it; `run.cwd` never starts with it, the ROM being a file.
+#[test]
+fn rom_placeholder_needs_requires_rom_and_is_no_working_folder() {
+    let cases = [
+        (
+            "command",
+            json!(["${payload}/game", "${rom}"]),
+            "/run/command/1",
+        ),
+        (
+            "command",
+            json!(["${payload}/game", "--rom=${rom}"]),
+            "/run/command/1",
+        ),
+        (
+            "setup",
+            json!([{"id": "unpack", "command": ["${payload}/game", "${rom}"], "once": true}]),
+            "/run/setup/0/command/1",
+        ),
+    ];
+    for (key, value, at) in cases {
+        let place = |fx: &mut Fx| fx.manifest["run"][key] = value.clone();
+        let mut without = Fx::minimal();
+        place(&mut without);
+        assert_rejected_at(check(&without), "run.rom_placeholder_without_requires", at);
+        let mut with = needing(rom_requires());
+        place(&mut with);
+        assert_valid(check(&with));
+    }
+    // A working folder is never the ROM, with requires.rom or without.
+    for fx in [needing(rom_requires()), Fx::minimal()] {
+        let mut fx = fx;
+        fx.manifest["run"]["cwd"] = json!("${rom}");
+        assert_rejected(check(&fx), "run.cwd");
+    }
+    // Without `${rom}` a package with requires.rom needs nothing more.
+    assert_valid(check(&needing(rom_requires())));
+}
+
 #[test]
 fn discs_must_be_payload_files_and_distinct() {
     let mut fx = Fx::wine_full();
@@ -1256,8 +1296,8 @@ fn command_and_cwd() {
     // Every placeholder the format knows starts a cwd, except those cwd may not use: a new entry
     // of PLACEHOLDERS needs no change in manifest.rs.
     for name in ruya_play_format::limits::PLACEHOLDERS {
-        if name == "disc" || name == "game" {
-            continue; // `disc` needs discs; `game` needs run.writable (own tests)
+        if name == "disc" || name == "game" || name == "rom" {
+            continue; // `disc` needs discs; `game` needs run.writable; `rom` is no folder (own tests)
         }
         fx.manifest["run"]["cwd"] = json!(format!("${{{name}}}/sub"));
         assert_valid(check(&fx));

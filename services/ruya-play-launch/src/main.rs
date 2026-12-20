@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
-    use ruya_play_launch::linux::{exec, LinuxOs};
+    use ruya_play_launch::linux::{exec, LinuxDoor, LinuxOs};
     use ruya_play_launch::os::LaunchOs;
     use std::collections::BTreeMap;
 
@@ -31,7 +31,9 @@ fn main() -> ExitCode {
             _ => os.log("a variable whose name is not UTF-8 text is left out"),
         }
     }
-    match ruya_play_launch::prepare(&mut os, &args, &base_env) {
+    // Holds the fds of the player's ROM (when the game needs it) until the exec.
+    let mut door = LinuxDoor::new();
+    match ruya_play_launch::prepare(&mut os, &mut door, &args, &base_env) {
         Ok(cmd) => {
             let err = exec(&cmd);
             os.log(&format!("The game could not be started ({err})."));

@@ -3,14 +3,22 @@
 //! processes in their own process group, so a setup step that runs out of time is killed with
 //! everything it started.
 
+use crate::door::{
+    DoorClient, DoorError, DoorEvent, HeldRom, RecordMember, BUS_NAME, INTERFACE, OBJECT_PATH,
+    SCOPE_HASH, SCOPE_HELD,
+};
 use crate::os::{Command, Exit, Kind, LaunchOs, MAX_COPY_DEPTH};
 use ruya_fs::Dir;
+use std::collections::HashMap;
 use std::io::{self, Read};
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
+use zbus::zvariant::OwnedValue;
 
 /// How often a running setup step is checked.
 const POLL: Duration = Duration::from_millis(100);
@@ -176,6 +184,19 @@ impl LaunchOs for LinuxOs {
         Ok((last, start.elapsed()))
     }
 
+    fn inherit(&mut self, fds: &[i32]) -> io::Result<()> {
+        for &fd in fds {
+            // SAFETY: fcntl(2) with F_GETFD and F_SETFD takes and returns plain integers; an fd
+            // that is not open is EBADF, which is returned.
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } < 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
     fn log(&self, line: &str) {
         eprintln!("ruya-play-launch: {line}");
     }
@@ -192,6 +213,234 @@ pub fn exec(cmd: &Command) -> io::Error {
         .envs(&cmd.env)
         .current_dir(&cmd.cwd)
         .exec()
+}
+
+// ---- the ROM door (ADR-039 amendment 2) ----
+
+/// The socket of the system bus at `address` (a D-Bus address, `zbus::Address`'s one reading):
+/// a local socket only, a path or an abstract name, opened close-on-exec (std's), so the bus is
+/// never a game's. Any other transport is refused: a TCP address would resolve a host name (NSS,
+/// which this static program cannot load), and `unixexec:` or `ibus` would start a program.
+pub fn connect_bus(address: &str) -> io::Result<UnixStream> {
+    use zbus::address::transport::{Transport, UnixSocket};
+    let address: zbus::Address = address
+        .parse()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{e}")))?;
+    let refused = |what: &str| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("the system bus address is {what}, not a local socket"),
+        )
+    };
+    match address.transport() {
+        Transport::Unix(unix) => match unix.path() {
+            UnixSocket::File(path) => UnixStream::connect(path),
+            UnixSocket::Abstract(name) => {
+                use std::os::linux::net::SocketAddrExt;
+                use std::os::unix::ffi::OsStrExt;
+                let name = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes())?;
+                UnixStream::connect_addr(&name)
+            }
+            _ => Err(refused("a folder to listen in")),
+        },
+        _ => Err(refused("another transport")),
+    }
+}
+
+/// The system bus address: `DBUS_SYSTEM_BUS_ADDRESS` (Flatpak sets it to the sandbox's proxy),
+/// else the default socket.
+fn system_bus_address() -> String {
+    std::env::var("DBUS_SYSTEM_BUS_ADDRESS")
+        .unwrap_or_else(|_| "unix:path=/var/run/dbus/system_bus_socket".to_string())
+}
+
+/// The real [`DoorClient`]: one zbus connection to the system bus (blocking on zbus's own
+/// executor), opened by [`DoorClient::open`] and closed by [`DoorClient::close`]. The fds of
+/// `OpenRom` are kept here until the process `exec`s or ends.
+#[derive(Default)]
+pub struct LinuxDoor {
+    proxy: Option<zbus::Proxy<'static>>,
+    signals: Option<zbus::proxy::SignalStream<'static>>,
+    members: Vec<OwnedFd>,
+}
+
+fn bus_error(e: zbus::Error) -> DoorError {
+    match e {
+        zbus::Error::Variant(_) => DoorError::Reply(format!("{e}")),
+        e => DoorError::Bus(format!("{e}")),
+    }
+}
+
+fn reply_error(e: impl std::fmt::Display) -> DoorError {
+    DoorError::Reply(format!("{e}"))
+}
+
+/// A record's value `key` as `T`; a missing key or another type is the door breaking its contract.
+fn field<T>(r: &mut HashMap<String, OwnedValue>, key: &str) -> Result<T, DoorError>
+where
+    T: TryFrom<OwnedValue>,
+    T::Error: std::fmt::Display,
+{
+    let v = r
+        .remove(key)
+        .ok_or_else(|| reply_error(format!("a ROM record has no {key}")))?;
+    T::try_from(v).map_err(|e| reply_error(format!("a ROM record's {key}: {e}")))
+}
+
+/// The keys of a `ListRoms` record the launcher reads (the Entry record of the contract).
+fn held_rom(mut r: HashMap<String, OwnedValue>) -> Result<HeldRom, DoorError> {
+    let id: String = field(&mut r, "id")?;
+    let system: String = field(&mut r, "system")?;
+    let hashes: HashMap<String, String> = field(&mut r, "hashes")?;
+    let members: Vec<(String, u64, HashMap<String, String>)> = field(&mut r, "members")?;
+    let sha1 = hashes
+        .get("sha1")
+        .cloned()
+        .ok_or_else(|| reply_error("a ROM record has no sha1"))?;
+    Ok(HeldRom {
+        id,
+        system,
+        sha1,
+        members: members
+            .into_iter()
+            .map(|(name, _size, hashes)| RecordMember {
+                name,
+                sha1: hashes.get("sha1").cloned(),
+            })
+            .collect(),
+    })
+}
+
+impl LinuxDoor {
+    /// A door not yet opened.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn proxy(&self) -> Result<&zbus::Proxy<'static>, DoorError> {
+        self.proxy
+            .as_ref()
+            .ok_or_else(|| DoorError::Bus("the door is not open".into()))
+    }
+
+    fn call<B, R>(&self, method: &str, body: &B) -> Result<R, DoorError>
+    where
+        B: serde::Serialize + zbus::zvariant::DynamicType,
+        R: serde::de::DeserializeOwned + zbus::zvariant::Type,
+    {
+        let proxy = self.proxy()?;
+        let msg = zbus::block_on(proxy.call_method(method, body)).map_err(bus_error)?;
+        msg.body().deserialize::<R>().map_err(reply_error)
+    }
+}
+
+impl DoorClient for LinuxDoor {
+    fn open(&mut self) -> Result<(), DoorError> {
+        let stream = connect_bus(&system_bus_address())
+            .map_err(|e| DoorError::Bus(format!("the system bus: {e}")))?;
+        zbus::block_on(async {
+            let conn = zbus::connection::Builder::async_io_unix_stream(stream)
+                .build()
+                .await
+                .map_err(bus_error)?;
+            let proxy: zbus::Proxy<'static> = zbus::proxy::Builder::new(&conn)
+                .destination(BUS_NAME)
+                .and_then(|b| b.path(OBJECT_PATH))
+                .and_then(|b| b.interface(INTERFACE))
+                .map_err(bus_error)?
+                .cache_properties(zbus::proxy::CacheProperties::No)
+                .build()
+                .await
+                .map_err(bus_error)?;
+            // Subscribed (the bus has the match) before any call: no answer is missed.
+            let signals = proxy.receive_all_signals().await.map_err(bus_error)?;
+            self.proxy = Some(proxy);
+            self.signals = Some(signals);
+            Ok(())
+        })
+    }
+
+    fn list_held(&mut self) -> Result<(String, Vec<HeldRom>), DoorError> {
+        let page = u32::try_from(ruya_ids::MAX_PAGE).unwrap_or(u32::MAX);
+        let (word, roms): (String, Vec<HashMap<String, OwnedValue>>) =
+            self.call("ListRoms", &(SCOPE_HELD, 0u32, page))?;
+        let roms = roms.into_iter().map(held_rom).collect::<Result<_, _>>()?;
+        Ok((word, roms))
+    }
+
+    fn request_hash(
+        &mut self,
+        system: &str,
+        sha1s: &[String],
+    ) -> Result<(String, String), DoorError> {
+        let mut args: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+        args.insert("system", system.into());
+        args.insert("sha1s", sha1s.to_vec().into());
+        self.call("RequestRomAccess", &(SCOPE_HASH, args))
+    }
+
+    fn cancel_request(&mut self, request: &str) -> Result<String, DoorError> {
+        self.call("CancelRomAccess", &(request,))
+    }
+
+    fn next_event(&mut self, within: Duration) -> Result<Option<DoorEvent>, DoorError> {
+        use futures_lite::StreamExt as _;
+        let signals = self
+            .signals
+            .as_mut()
+            .ok_or_else(|| DoorError::Bus("the door is not open".into()))?;
+        let deadline = Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let next = zbus::block_on(futures_lite::future::or(
+                async { Some(signals.next().await) },
+                async {
+                    async_io::Timer::after(left).await;
+                    None
+                },
+            ));
+            let msg = match next {
+                None => return Ok(None),
+                Some(None) => return Err(DoorError::Bus("the bus connection ended".into())),
+                Some(Some(msg)) => msg,
+            };
+            let header = msg.header();
+            match header.member().map(|m| m.as_str()) {
+                Some("RomAccessResponse") => {
+                    let (request, status, roms): (String, String, Vec<String>) =
+                        msg.body().deserialize().map_err(reply_error)?;
+                    return Ok(Some(DoorEvent::Response {
+                        request,
+                        status,
+                        roms,
+                    }));
+                }
+                Some("HeldChanged") => return Ok(Some(DoorEvent::HeldChanged)),
+                _ => {} // another member of the interface: not the launcher's
+            }
+        }
+    }
+
+    fn open_rom(&mut self, id: &str) -> Result<(String, Vec<(String, i32)>), DoorError> {
+        let (word, members): (String, Vec<(String, zbus::zvariant::OwnedFd)>) =
+            self.call("OpenRom", &(id,))?;
+        let mut out = Vec::with_capacity(members.len());
+        for (name, fd) in members {
+            let fd = OwnedFd::from(fd);
+            out.push((name, fd.as_raw_fd()));
+            self.members.push(fd);
+        }
+        Ok((word, out))
+    }
+
+    fn close(&mut self) {
+        self.signals = None;
+        if let Some(proxy) = self.proxy.take() {
+            let conn = proxy.connection().clone();
+            drop(proxy);
+            let _ = zbus::block_on(conn.close());
+        }
+    }
 }
 
 #[cfg(test)]

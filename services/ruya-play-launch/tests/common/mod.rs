@@ -2,7 +2,7 @@
 //! system runners under `/app/runners`, and the sandbox's environment.
 #![allow(dead_code)]
 
-use ruya_play_launch::fake::FakeOs;
+use ruya_play_launch::fake::{FakeDoor, FakeOs};
 use ruya_play_launch::os::Command;
 use ruya_play_launch::state::State;
 use ruya_play_launch::Failure;
@@ -192,7 +192,7 @@ pub fn base_env() -> BTreeMap<String, String> {
 /// `prepare` with these arguments and the default environment.
 pub fn launch(os: &mut FakeOs, args: &[&str]) -> Result<Command, Failure> {
     let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    ruya_play_launch::prepare(os, &args, &base_env())
+    ruya_play_launch::prepare(os, &mut FakeDoor::new(), &args, &base_env())
 }
 
 /// The status file as the launcher left it.

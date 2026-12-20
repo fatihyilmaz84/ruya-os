@@ -188,7 +188,7 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `run` | How to start. Exactly one per package. |
 | `run.runner` | `native`, `wine`, `proton`, `emulator` or `engine`. |
 | `run.component` | The `id` of the component that runs it (not for `native`). |
-| `run.command` | An **argument list**, never a shell string. Placeholders: `${payload}`, `${component:<id>}`, `${data}`, `${config}`, `${prefix}`, `${disc}`. |
+| `run.command` | An **argument list**, never a shell string. Placeholders: `${payload}`, `${component:<id>}`, `${data}`, `${config}`, `${prefix}`, `${disc}`, and *experimental* `${rom}` (only with `requires.rom`; [Ports that need the player's ROM](#ports-that-need-the-players-rom)). |
 | `run.cwd` | Working directory, usually `${payload}`. Must start with a placeholder (`${payload}`, `${data}`, `${config}`, `${prefix}`, `${game}` or `${component:<id>}`), optionally followed by `/` and a path without `..`. |
 | `run.writable` | *Experimental (ADR-040).* Folders of `payload/` the game writes into, such as `["System", "Save"]`; see [A game that writes next to its program](windows-games.md#a-game-that-writes-next-to-its-program). It adds the placeholder `${game}` and the save root `game:`. |
 | `run.env` | Extra environment variables. A deny list applies: the variables the platform sets (`PATH`, `HOME`, `WINEPREFIX`, `LD_*`, `XDG_*`, `SDL_*`, ...) are refused with `env.reserved`; `WINEDLLOVERRIDES`, `DXVK_*` and `PROTON_*` pass. Names match `[A-Z][A-Z0-9_]*` (at most 64 characters), values are at most 1024 bytes without control characters, at most 64 variables. The full deny list is `PATH`, `HOME`, `DISPLAY`, `XAUTHORITY`, `WINEPREFIX`, `WINESERVER`, `WINELOADER`, `WINEDLLPATH`, `WINEARCH`, `TMPDIR`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `PWD`, `UMU_ID` and every name starting `LD_`, `XDG_`, `FLATPAK_`, `DBUS_`, `WAYLAND_`, `PULSE_`, `PIPEWIRE_`, `SDL_`, `STEAM_COMPAT_`, `PRESSURE_VESSEL_`, `VK_`, `MESA_`, `LIBGL_`, `GST_`, `QT_`, `GTK_`, `GDK_`, `GIO_` or `RUYA_`. |
@@ -368,7 +368,7 @@ A Windows game keeps its saves in a Wine **prefix**, a fake `C:` drive. The cons
 
 - **No shell.** The launcher `exec`s a plain argument list: `run.command` after placeholder substitution, behind the runner's program for Windows games (Wine: `<wine> <your command>`; Proton: `<proton> waitforexitandrun <your command>`). Quotes, `*`, `;` and `$VAR` reach your program as written.
 - **Working folder:** `run.cwd`, else `${payload}` (`/app/payload`).
-- **Placeholders**, the only substitutions: `${payload}` (`/app/payload`), `${data}` (`$XDG_DATA_HOME`, your per-profile data folder), `${config}` (`$XDG_CONFIG_HOME`), `${prefix}` (the Wine or Proton prefix), `${disc}` (the first of `run.discs`) and `${component:<id>}` (the folder of the runner that component got). Anything else, `${HOME}` or `$data` for example, stays literal. A named placeholder with no value for your runner (`${prefix}` in a native game) stops the launch with `launch.placeholder`.
+- **Placeholders**, the only substitutions: `${payload}` (`/app/payload`), `${data}` (`$XDG_DATA_HOME`, your per-profile data folder), `${config}` (`$XDG_CONFIG_HOME`), `${prefix}` (the Wine or Proton prefix), `${disc}` (the first of `run.discs`), `${component:<id>}` (the folder of the runner that component got) and, *experimental*, `${rom}` (the player's own copy of the game your `requires.rom` names, opened by the console for this run: [below](#ports-that-need-the-players-rom); `run.rom_placeholder_without_requires` without `requires.rom`, and never your working folder). Anything else, `${HOME}` or `$data` for example, stays literal. A named placeholder with no value for your runner (`${prefix}` in a native game) stops the launch with `launch.placeholder`.
 - **Environment**, in this order: the sandbox's own variables, then your `run.env` (its deny list, see the [field reference](#field-reference)), then the launcher's. Wine gets `WINEPREFIX`, `WINESERVER` and `WINELOADER`, plus `WINEARCH` from `run.prefix.arch` only on the launch that creates the prefix. Proton gets `STEAM_COMPAT_DATA_PATH` (`${data}/proton`) and `STEAM_COMPAT_CLIENT_INSTALL_PATH` (`${data}/proton/client`), and no `WINEPREFIX`, because Proton derives its own (`${data}/proton/pfx`); it also gets `SteamAppId=0` and `SteamGameId=0`, because a game outside Steam has no Steam id and GE-Proton's `protonfixes` needs one (it applies only its defaults for `0`). Every game gets `PWD`, the working folder it is started in.
 - **Setup steps:** a step with `"once": true` runs once per prefix (once per profile for a runner without a prefix); a step without it runs at every launch, before the game. Each step gets 10 minutes.
 - **Failures are one sentence**, which the console shows, for example "The game's first-time setup step vcredist ended with code 3." After a failed setup step the game does not start, and the next launch tries the step again.
@@ -442,6 +442,26 @@ An update never runs while the game is running, and never adds a permission sile
 
 - **What it grants.** Your generated app gets exactly one more sandbox line, `[System Bus Policy] org.ruyaos.Platform1=talk`: the console's ROM door, the same one every sandboxed ROM app talks to ([ROMs](roms.md)). Nothing else: no bus name, policy or value is read from your package, and a package without `requires.rom` has no system bus at all. The player reads it as "Asks for your own copy of a game", low risk, so an unsigned package with it installs in developer mode; an update that adds it is shown as "The update adds: Asks for your own copy of a game".
 - **What it does not grant.** It pre-authorises nothing. Your game asks the door like any app: `org.ruyaos.Platform1.Roms.RequestRomAccess` with the scope `hash`, the `system` and your `sha1s`, then `OpenRom` of the entry the answer names, which gives read-only file descriptors ([ROMs](roms.md) has the calls, statuses and the order to set them up in). The player answers on the console's card, and that card is the only gate: your hash list tells the player which dumps your game can use, but it does not limit what your game may ask the door for. When the player's collection has no matching dump, your game gets no file: the card says so and offers only Cancel.
+- **Let the console open it: `${rom}`** (*experimental*, ADR-039 amendment 2). Name `${rom}` in `run.command` (or in a setup step) and your game needs no D-Bus code: the console's launcher, which starts your game inside its sandbox, asks the door for you before your program starts, with your game's own identity and the same card as above. It first uses a ROM your game already holds this time (one of your `sha1`s); else it asks by hash and waits for the player's answer. `${rom}` is then a path your program opens as it is, never canonicalised: `/proc/self/fd/<n>` for a single file, or, for a set (a cue, gdi or m3u with its files), the descriptor's link in `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>/`, where every member sits under its own name, as [Opening a set by path](roms.md#opening-a-set-by-path) describes. The file descriptors are your process's: keep the path's process (or a child it starts) the one that opens it. A setup step that names `${rom}` gets it too; a `once` step that is done asks for nothing, so a port that only unpacks the ROM once asks the player once. A port that calls the door itself leaves `${rom}` out: then the launcher asks nothing.
+
+  ```json
+  {
+    "run": { "runner": "native", "command": ["${payload}/bin/port", "--rom", "${rom}"] }
+  }
+  ```
+
+  When no ROM comes, your game does not start, and the launcher says why with one of these codes (fixed codes, which the console's own message for the player is keyed to):
+
+  | Code | Meaning |
+  |---|---|
+  | `launch.rom_cancelled` | No ROM was given: the player said no or cancelled, nothing matched, or the time ran out |
+  | `launch.rom_not_allowed` | The game's profile is not the one playing |
+  | `launch.rom_unavailable` | The ROM was deleted, or its drive is not connected |
+  | `launch.rom_failed` | The console's ROM door failed or was busy |
+  | `launch.rom_bus` | The console's ROM door could not be reached |
+  | `launch.rom_mismatch` | What the player gave is not one of your dumps |
+
+  Verified for native packages on the host; under Wine and Proton `${rom}` is not verified yet.
 - **Before the game runs.** The console checks the `system` against its `systems.toml` at install (`requires.system_unknown`); a port of a system the console has no ROMs of cannot be installed. **Planned (RUY-1938):** the game's page and the Library show "Needs your copy of <name>" until a matching dump is in the collection.
 - **Ship no game data.** RuyaOS ships, downloads and suggests no ROMs, BIOS or game data, and neither may your package: the hashes are only a description of what the player's own dump must be. A sample port (CHIP-8, with its CC0 test ROM) and a how-to for players who build a port themselves are **planned** (RUY-1946).
 
@@ -635,6 +655,7 @@ Common ones first:
 | `run.game_placeholder_without_writable` | List the folders the game writes into in run.writable, or use ${payload} and prefix:, data: or config: instead of ${game} and game:. |
 | `run.lib_i386_reserved` | Move the files out of lib/i386-linux-gnu/ (for example below payload/): a wine or proton package gets the runtime's 32-bit libraries mounted there. |
 | `run.placeholder_component` | Fix the run block of play.json (05 section 6.3). |
+| `run.rom_placeholder_without_requires` | Name the game whose ROM ${rom} is in requires.rom, or take ${rom} out of the commands. |
 | `run.unknown_key` | Fix the run block of play.json (05 section 6.3). |
 | `run.writable_needs_game` | With run.writable, start run.command[0] with ${game}/ and set run.cwd to a path that starts with ${game}. |
 | `run.writable_overlap` | List each writable folder once, and none inside another; the outer folder already covers the inner one. |

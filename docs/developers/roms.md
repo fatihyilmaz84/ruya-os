@@ -4,7 +4,7 @@ The console keeps one ROM collection for every profile (ADR-048): the player imp
 
 What you need:
 
-- The one bus permission every console app uses: `--system-talk-name=org.ruyaos.Platform1` in your manifest's `finish-args`. No `--filesystem` entry: a ROM never comes to you as a path in the collection. A `.play` package has no `finish-args`: it gets this one line from `requires.rom` in its `play.json` (*experimental*, [Ports that need the player's ROM](play-packages.md#ports-that-need-the-players-rom)).
+- The one bus permission every console app uses: `--system-talk-name=org.ruyaos.Platform1` in your manifest's `finish-args`. No `--filesystem` entry: a ROM never comes to you as a path in the collection. A `.play` package has no `finish-args`: it gets this one line from `requires.rom` in its `play.json` (*experimental*, [Ports that need the player's ROM](play-packages.md#ports-that-need-the-players-rom)). A `.play` port can also leave the door to the console: with `${rom}` in its command, the launcher asks the door for it (with the port's own identity, this page's calls and card) and hands it the ROM as a path.
 - Your profile must be the signed-in one. Your app is identified from its connection (its sandbox's app id and instance), never from an argument.
 - The player's answer. What they allow is stored per profile as the `rom.<sha1>`, `roms.<system>` and `roms.all` permissions ([Permissions and sandbox](permissions-and-sandbox.md#the-consoles-own-permissions-per-profile)); "Only this time" lasts until your app's instance ends.
 

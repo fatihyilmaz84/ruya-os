@@ -1712,11 +1712,17 @@ dependencies = [
 name = "ruya-play-launch"
 version = "0.1.0"
 dependencies = [
+ "async-io",
+ "futures-lite",
  "libc",
+ "ruya-contract-test",
  "ruya-fs",
+ "ruya-ids",
  "ruya-play-format",
+ "serde",
  "serde_json",
  "tempfile",
+ "zbus",
 ]
 
 [[package]]
