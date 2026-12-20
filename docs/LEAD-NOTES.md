@@ -18,7 +18,7 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 - **Stale processes:** two `python3 -` spinners (PIDs 131300, 249996, 1-2 days at 100 % CPU) and three 77 h shells stopped (owner approved and made it a rule); RUY-1839 can close once the next lead checks nothing returns.
 
 ## Owner topics this session
-- **Art (RUY-1951 Done):** canvas https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn, export `docs/design/cover-card/`, 04 section 5.9. Open owner choices: **fill vs fit** (Always fill crops US SNES/N64 boxes to 46 %; "crop near-2:3 (90 %)" keeps them whole on a ground) and, for fit, **ground A (blurred art) vs B (the art's colours)**. RUY-1954 waits for these.
+- **Art (RUY-1951 Done):** canvas https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn, export `docs/design/cover-card/`, 04 section 5.9. **Owner decided: Always fill** (every cover fills its 2:3 card, centre crop, no ground; US SNES/N64 keep 46 %), merged as 04 section 5.9. RUY-1954 (build) is ready to plan.
 - **Art source (RUY-1953):** terms read (IGDB/Twitch forbids re-distribution and storage beyond a 24 h cache; SteamGridDB personal non-commercial, no distribution; ScreenScraper per-user accounts, free software only, hash matching). Owner said "not yet" to the ScreenScraper recommendation, then gave the direction: **a ruyaos.org art catalog first** (keyed by sha1, IGDB id, Steam appid...), other sources as fallback; options (e) logo role and (f) LaunchBox/ES-DE folder import added. RUY-1956 asks the architect for the design; the rights question (publisher art on our server) is the owner's.
 
 ## Concerns (ranked)
