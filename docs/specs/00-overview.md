@@ -1069,6 +1069,15 @@ Replacement sentences (A20):
 
 Consequences: one contract commit (XML, service, mock, client and contract test); RUY-1898 reads JobProblems after an import; RUY-1386 closes.
 
+**A21.7 Counts, duplicates and drops** (amends A21.1-A21.4). *Accepted (architect, 2026-12-20)*
+1. The wire's Done gains `not_games u32`: the helper's count of not-games for the job, as in ScanDone. gamedata's `hear()` keeps it. The Job record's `not_games` is that count plus the mover's Dropped outcomes. Its meaning is the Scan record's.
+2. The mover's Dropped is only A20.6's unsigned archive member. `not-chosen` is a refusal, reason "failed", counted in `problems`: the helper stages only chosen groups, so at the mover it is a disagreement like not-a-game. The player's choice (a found entry of a group the import did not want) is dropped by the helper and counted nowhere.
+3. "duplicate" is one concept for the helper (code 28: the same hashes earlier in this job) and the mover (the same game already in the collection or earlier in this job). The Job record's `duplicates` counts both. `problems` counts every other refusal, from the helper and the mover; the two counts are disjoint, as in the Scan record. gamedata derives both from the records it holds, never from Done.problems. JobProblems lists the problems before the duplicates, each in the job's order, the first 16 in all.
+4. staged-unreadable maps to "failed", not "unreadable". "unreadable" stays a drive-side word.
+5. REASONS (ruya-romimport-wire) is the one word list. The helper's reasons are a subset of it. The helper's and the mover's reasons together equal it, and it equals GameData1.xml's record word list. The XML says a scan never gives "no-space" or "failed". Three tests check this: the wire crate (subset), gamedata (union), the contract test (XML).
+
+Consequences: the contract commit of A21 (RUY-1960) also carries the Done wire change (encode, decode and tests in wire.rs, and the helper's Done). RUY-1898 owns the "duplicate" sentence. RUY-1918 builds points 2, 4 and 5; RUY-1960 points 1 and 3.
+
 **A22. Whether a ROM can be played: one read and one named answer** (answers RUY-1873; amends A17.4, A17.6, A17.7 and the Play doc of A12.1.2; wins where they differ). *Accepted (architect, 2026-12-19)*
 
 Context: the game page dims Play when Library1's candidate set for the ROM's system is empty. The ROM Manager cannot see that set, so it offers Play and then gets `failed`. The candidate set depends only on the system (`play_with::candidates(view.flatpak(), system)`, the same for `rom:<id>` and `system:<id>`), not on the profile.
