@@ -426,15 +426,19 @@ An update never runs while the game is running, and never adds a permission sile
 *Experimental (ADR-039 and its amendment, RUY-1937); everything here may change before the first release.* A recompiled port or remake of a console game ships its own code and **no game data**: it reads the player's own copy of the game, which the player imported into the console's ROM collection. Say which game in `requires.rom` ([field reference](#field-reference)):
 
 ```json
-"requires": {
-  "rom": [{
-    "system": "n64",
-    "sha1": ["<40 hex digits of the dump you support>"],
-    "name": { "en": "The Game" },
-    "size": 8388608
-  }]
+{
+  "requires": {
+    "rom": [{
+      "system": "n64",
+      "sha1": ["0123456789abcdef0123456789abcdef01234567"],
+      "name": { "en": "The Game" },
+      "size": 8388608
+    }]
+  }
 }
 ```
+
+(the part of `play.json` it adds; the SHA-1 stands for the one of the dump you support)
 
 - **What it grants.** Your generated app gets exactly one more sandbox line, `[System Bus Policy] org.ruyaos.Platform1=talk`: the console's ROM door, the same one every sandboxed ROM app talks to ([ROMs](roms.md)). Nothing else: no bus name, policy or value is read from your package, and a package without `requires.rom` has no system bus at all. The player reads it as "Asks for your own copy of a game", low risk, so an unsigned package with it installs in developer mode; an update that adds it is shown as "The update adds: Asks for your own copy of a game".
 - **What it does not grant.** It pre-authorises nothing. Your game asks the door like any app: `org.ruyaos.Platform1.Roms.RequestRomAccess` with the scope `hash`, the `system` and your `sha1s`, then `OpenRom` of the entry the answer names, which gives read-only file descriptors ([ROMs](roms.md) has the calls, statuses and the order to set them up in). The player answers on the console's card; your hash list only says which dumps your game can use. When the player's collection has no matching dump, your game gets no file: the card says so and offers only Cancel.
