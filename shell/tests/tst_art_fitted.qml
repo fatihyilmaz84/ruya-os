@@ -289,7 +289,8 @@ Item {
             tryVerify(() => art.fitted, 3000)
             const f = fitImageOf(art)
             tryVerify(() => f.visible, 3000)
-            tryCompare(art, "scale", splash.shownZoom, 3000, "the zoom has run")
+            // Exactly: tryCompare accepts a real within 1e-5, which is the zoom's last frame, and 5e-6 of scale moves the cover 0.0025 px.
+            tryVerify(() => art.scale === splash.shownZoom, 3000, "the zoom has run to its end")
             const at = f.mapToItem(splash, 0, 0)       // as drawn: the art's scale is in it
             fuzzyCompare(at.x + f.width * art.scale / 2, splash.width / 2, 1, "centred")
             verify(at.y >= splash.height * Theme.safeArea - 0.5 && at.y + f.height * art.scale <= splash.height * (1 - Theme.safeArea) + 0.5,
@@ -308,7 +309,8 @@ Item {
             tryVerify(() => art.fitted, 3000)
             const f = fitImageOf(art)
             tryVerify(() => f.visible, 3000)
-            tryCompare(art, "scale", splash.shownZoom, 3000, "the zoom has run")
+            // Exactly: tryCompare accepts a real within 1e-5, which is the zoom's last frame, and 5e-6 of scale moves the cover 0.0025 px.
+            tryVerify(() => art.scale === splash.shownZoom, 3000, "the zoom has run to its end")
             const title = findChild(splash, "launchTitle")
             verify(title.lineCount === 2, "the title takes two lines: " + title.lineCount)
             const bottom = () => f.mapToItem(splash, 0, f.height).y      // mapped: the art's scale is in it
