@@ -4,16 +4,19 @@
 
 use ruya_play_format::manifest::Permissions;
 use ruya_play_trust::{
-    assess, ceiling, check_ceiling, Gate, Risk, Tier, CEILINGS, HIGH_RISK_PAIRS, PERMISSIONS,
+    assess, ceiling, check_ceiling, Asks, Gate, Risk, Tier, CEILINGS, HIGH_RISK_PAIRS, PERMISSIONS,
+    ROM_REQUEST,
 };
 
 const TIERS: [Tier; 3] = [Tier::Official, Tier::Developer, Tier::Unverified];
 
 /// Permissions that ask for `key` = `value` and nothing else that is not low (the default input
-/// mode is low and stays unless the row is an input mode).
-fn asking(key: &str, value: &str) -> Permissions {
+/// mode is low and stays unless the row is an input mode), and whether `requires.rom` names a ROM
+/// (the row of `ROM_REQUEST`, ADR-039 amendment).
+fn asking(key: &str, value: &str) -> (Permissions, bool) {
     let mut p = Permissions::default();
     match key {
+        ROM_REQUEST => return (p, true),
         "input" => p.input = value.to_string(),
         "removable_media" => p.removable_media = value.to_string(),
         "network" => p.network = true,
@@ -23,7 +26,7 @@ fn asking(key: &str, value: &str) -> Permissions {
         "devel" => p.devel = true,
         other => panic!("the test does not know {other}"),
     }
-    p
+    (p, false)
 }
 
 #[test]
@@ -32,9 +35,13 @@ fn every_tier_and_every_permission_meets_its_ceiling() {
     for tier in TIERS {
         let c = ceiling(tier);
         for row in PERMISSIONS {
-            let p = asking(row.key, row.value);
+            let (p, rom) = asking(row.key, row.value);
+            let asks = Asks {
+                permissions: &p,
+                rom,
+            };
             let want = c.gate(row.risk);
-            let a = assess(tier, &p);
+            let a = assess(tier, asks);
             let r = a
                 .requests
                 .iter()
@@ -42,7 +49,7 @@ fn every_tier_and_every_permission_meets_its_ceiling() {
                 .unwrap_or_else(|| panic!("{}={} is not a request", row.key, row.value));
             assert_eq!(r.risk, row.risk, "{}={}", row.key, row.value);
             assert_eq!(a.gate, want, "{} {}={}", tier.as_str(), row.key, row.value);
-            match check_ceiling(tier, &p) {
+            match check_ceiling(tier, asks) {
                 Ok(checked) => {
                     assert_ne!(want, Gate::Refused, "{} {}", tier.as_str(), row.key);
                     assert_eq!(checked.gate, want);
@@ -55,10 +62,10 @@ fn every_tier_and_every_permission_meets_its_ceiling() {
             cases += 1;
         }
         for pair in HIGH_RISK_PAIRS {
-            let mut p = asking(pair.a, "true");
-            let other = asking(pair.b, "read");
+            let (mut p, _) = asking(pair.a, "true");
+            let (other, _) = asking(pair.b, "read");
             p.removable_media = other.removable_media;
-            let a = assess(tier, &p);
+            let a = assess(tier, Asks::permissions_only(&p));
             let name = format!("{}+{}", pair.a, pair.b);
             assert!(a
                 .requests
@@ -66,7 +73,7 @@ fn every_tier_and_every_permission_meets_its_ceiling() {
                 .any(|r| r.key == name && r.risk == Risk::High));
             assert_eq!(a.gate, c.gate(Risk::High), "{} {name}", tier.as_str());
             assert_eq!(
-                check_ceiling(tier, &p).is_err(),
+                check_ceiling(tier, Asks::permissions_only(&p)).is_err(),
                 c.gate(Risk::High) == Gate::Refused
             );
             cases += 1;

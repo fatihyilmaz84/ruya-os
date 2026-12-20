@@ -6,6 +6,7 @@
 use ruya_play_trust::permissions::{display_socket, ALWAYS};
 use ruya_play_trust::{
     added_to, metadata_sections, parse_sections, widened, Grant, Granted, Section, PERMISSIONS,
+    PLATFORM_TALK, ROM_REQUEST,
 };
 
 /// One grant of the golden: `[Section] key=value`.
@@ -13,10 +14,14 @@ fn granted(text: &str) -> Granted {
     let (section, rest) = text.strip_prefix('[').unwrap().split_once("] ").unwrap();
     let (key, value) = rest.split_once('=').unwrap();
     Granted {
-        section: [Section::Context, Section::SessionBusPolicy]
-            .into_iter()
-            .find(|s| s.name() == section)
-            .unwrap_or_else(|| panic!("section of {text}")),
+        section: [
+            Section::Context,
+            Section::SessionBusPolicy,
+            Section::SystemBusPolicy,
+        ]
+        .into_iter()
+        .find(|s| s.name() == section)
+        .unwrap_or_else(|| panic!("section of {text}")),
         key: key.to_string(),
         value: value.to_string(),
     }
@@ -174,6 +179,52 @@ fn widened_finds_an_added_entry_or_bus_name_and_accepts_equal_and_narrower() {
         .len(),
         1
     );
+}
+
+/// ADR-039 amendment (RUY-1937): the table's one system-bus line is talk to the ROM door, granted
+/// by the `requires.rom` row only, never to every app; a deployed app without it gains it at no
+/// re-commit, and the parser reads the section the generator writes.
+#[test]
+fn the_rom_door_is_the_one_system_bus_line_and_a_recommit_never_adds_it() {
+    let system: Vec<(&str, &Grant)> = PERMISSIONS
+        .iter()
+        .flat_map(|row| row.grants.iter().map(move |g| (row.key, g)))
+        .filter(|(_, g)| g.section == Section::SystemBusPolicy)
+        .collect();
+    assert_eq!(system, [(ROM_REQUEST, &PLATFORM_TALK)]);
+    assert_eq!(
+        PLATFORM_TALK.text(),
+        "[System Bus Policy] org.ruyaos.Platform1=talk"
+    );
+    for runner in ["native", "wine"] {
+        assert!(!ALWAYS.contains(&PLATFORM_TALK) && display_socket(runner) != PLATFORM_TALK);
+    }
+    assert_eq!(listed("requires.rom="), [Granted::from(&PLATFORM_TALK)]);
+    // An app deployed without it: the re-commit would widen it (the app stays as deployed).
+    let without = metadata_sections(&ALWAYS);
+    assert_eq!(
+        added(&without, &[PLATFORM_TALK]),
+        vec!["[System Bus Policy] org.ruyaos.Platform1=talk".to_string()]
+    );
+    // With it, the same set again is within; the session bus's talk of the same name is not it.
+    let with = metadata_sections(&[ALWAYS[0], PLATFORM_TALK]);
+    assert!(
+        with.ends_with("[System Bus Policy]\norg.ruyaos.Platform1=talk\n\n"),
+        "{with}"
+    );
+    assert!(added(&with, &[PLATFORM_TALK]).is_empty());
+    let session = "[Session Bus Policy]\norg.ruyaos.Platform1=talk\n";
+    assert_eq!(added(session, &[PLATFORM_TALK]).len(), 1);
+    // `own` would cover it; a deployed system-bus section named twice is not read.
+    assert!(added(
+        "[System Bus Policy]\norg.ruyaos.Platform1=own\n",
+        &[PLATFORM_TALK]
+    )
+    .is_empty());
+    assert!(parse_sections(
+        "[System Bus Policy]\norg.ruyaos.Platform1=talk\n[System Bus Policy]\na.b.C=talk\n"
+    )
+    .is_none());
 }
 
 // Fail closed (ADR-038): a deployed value the generator never writes is covered by an equal grant

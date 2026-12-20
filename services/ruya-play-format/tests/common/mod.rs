@@ -282,6 +282,22 @@ impl Fx {
     }
 }
 
+/// The SHA-1 [`rom_requires`] names first (a CHIP-8 test ROM's, as a port would list it).
+pub const ROM_SHA1: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// A valid `requires` (ADR-039 amendment) with one `rom` entry and every optional key: a port
+/// that needs the player's copy of a chip8 game, by two good dumps.
+pub fn rom_requires() -> Value {
+    json!({
+        "rom": [{
+            "system": "chip8",
+            "sha1": [ROM_SHA1, "fedcba9876543210fedcba9876543210fedcba98"],
+            "name": {"en": "Test Game", "tr": "Deneme Oyunu"},
+            "size": 418
+        }]
+    })
+}
+
 /// A valid `runner.json` for [`Fx::wine_full`]'s bundled Wine, with every optional key.
 pub fn wine_runner_json() -> Value {
     json!({

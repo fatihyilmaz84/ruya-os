@@ -44,7 +44,7 @@ use crate::core::verify;
 use crate::service::commit::{METADATA_GENERATION, TRUST_RECORD_IN_APP};
 use ruya_jobs::table::TableFile;
 use ruya_play_format::limits::ROOT_FILES;
-use ruya_play_format::manifest::english;
+use ruya_play_format::manifest::{english, Manifest};
 use ruya_play_format::Problem;
 use ruya_play_format::Source;
 use ruya_play_trust::revocation::Selected;
@@ -54,6 +54,7 @@ use ruya_play_trust::{
     IdRecord, Inspection, ListCheck, PackageBytes, PackageFacts, PermissionDiff, StoreKeys, Tier,
     TrustError, TrustRecord, TrustStore,
 };
+use ruya_systems::Systems;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -291,6 +292,8 @@ pub struct Importer {
     held: Mutex<BTreeMap<String, String>>,
     /// Every id is held (the installed apps could not be reconciled at all), with why.
     held_all: Mutex<Option<String>>,
+    /// The systems `requires.rom` may name (`Deps::systems`).
+    systems: Option<Systems>,
 }
 
 /// What the records were before a job wrote them, to undo it ([`Importer::roll_back`]).
@@ -756,6 +759,7 @@ impl Importer {
             hooks: deps.hooks,
             held: Mutex::new(BTreeMap::new()),
             held_all: Mutex::new(None),
+            systems: deps.systems,
         })
     }
 
@@ -1073,6 +1077,9 @@ impl Importer {
             };
             inspect(source, &ctx).map_err(|r| Box::new((r.problems(), None)))?
         };
+        if let Some(problem) = self.unknown_system(&inspection.package.manifest) {
+            return Err(Box::new((vec![problem], Some(inspection))));
+        }
         let id = inspection.package.manifest.id.clone();
         let build = inspection.package.manifest.build;
         let held = self.held_all().or_else(|| {
@@ -1115,6 +1122,27 @@ impl Importer {
             selected,
             installed_build,
         })
+    }
+
+    /// The refusal of a `requires.rom` entry whose system the console does not know (ADR-039
+    /// amendment): the format accepts any system id, the image's `systems.toml` says which ones
+    /// the ROM door can answer. Without the file nothing is known, so every such entry is refused.
+    fn unknown_system(&self, manifest: &Manifest) -> Option<Problem> {
+        let known = |system: &str| self.systems.as_ref().is_some_and(|s| s.contains(system));
+        let (i, rom) = manifest
+            .requires
+            .rom
+            .iter()
+            .enumerate()
+            .find(|(_, rom)| !known(&rom.system))?;
+        Some(Problem::new(
+            codes::REQUIRES_SYSTEM_UNKNOWN,
+            format!("/requires/rom/{i}/system"),
+            format!(
+                "This console knows no system {}, so it cannot give the game its ROM.",
+                ruya_play_format::problem::quote(&rom.system)
+            ),
+        ))
     }
 
     /// A request for the helper, or `None` when a path is not plain text.
@@ -1408,8 +1436,8 @@ impl Importer {
         installed_build?;
         let id = &insp.package.manifest.id;
         let bytes = reconcile::deployed_play_json(&self.cfg.flatpak, id)?;
-        let installed = reconcile::permissions_in(&bytes, id)?;
-        let old = assess(insp.tier.tier, &installed);
+        let installed = reconcile::asks_in(&bytes, id)?;
+        let old = assess(insp.tier.tier, installed.asks());
         Some(diff(&old, &insp.assessment))
     }
 
@@ -1648,7 +1676,7 @@ impl Importer {
             .open_file("play.json")
             .ok()
             .and_then(reconcile::read_bounded)
-            .and_then(|b| reconcile::permissions_in(&b, id))
+            .and_then(|b| reconcile::asks_in(&b, id))
             .ok_or_else(|| failed("the installed play.json cannot be read"))?;
         let kept = self
             .commit
@@ -1662,12 +1690,14 @@ impl Importer {
             return Err(MethodStatus::NoPrevious);
         }
         let version = reconcile::version_in(&kept, id).ok_or_else(|| failed("the kept version"))?;
-        let requests =
-            reconcile::permissions_in(&kept, id).ok_or_else(|| failed("the kept requests"))?;
+        let requests = reconcile::asks_in(&kept, id).ok_or_else(|| failed("the kept requests"))?;
         Ok(Previous {
             version,
             build,
-            update: diff(&assess(tier, &installed), &assess(tier, &requests)),
+            update: diff(
+                &assess(tier, installed.asks()),
+                &assess(tier, requests.asks()),
+            ),
         })
     }
 

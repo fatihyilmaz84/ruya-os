@@ -71,6 +71,11 @@ pub const APP_RUNNING: &str = "app.running";
 /// answer could not be read): the job fails closed and changes nothing. Status `failed`.
 pub const SESSION_UNAVAILABLE: &str = "session.unavailable";
 
+/// The package's `requires.rom` names a system the console's `systems.toml` does not know (or the
+/// file could not be read at start): the ROM door could never give the game its ROM (ADR-039
+/// amendment, RUY-1937). Inspect and Install refuse it; the format accepts any system id.
+pub const REQUIRES_SYSTEM_UNKNOWN: &str = "requires.system_unknown";
+
 /// Every code, for the tests that keep the list, the tests and the spec in step.
 pub const ALL: &[&str] = &[
     BUILD_NOT_NEWER,
@@ -96,4 +101,5 @@ pub const ALL: &[&str] = &[
     ROLLBACK_KEY_CHANGED,
     APP_RUNNING,
     SESSION_UNAVAILABLE,
+    REQUIRES_SYSTEM_UNKNOWN,
 ];

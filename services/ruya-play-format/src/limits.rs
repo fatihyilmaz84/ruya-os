@@ -196,6 +196,20 @@ pub const PERMISSION_KEYS: [&str; 8] = [
     "devel",
     "reasons",
 ];
+/// Every key `requires` accepts (ADR-039 amendment). `requires` is strict: it carries a grant (the
+/// ROM door's), so a key this console does not know is refused, not ignored.
+pub const REQUIRES_KEYS: [&str; 1] = ["rom"];
+/// Every key a `requires.rom[]` entry accepts.
+pub const ROM_KEYS: [&str; 4] = ["system", "sha1", "name", "size"];
+/// Most entries in `requires.rom` (format 1: one game, a disc set being one entry).
+pub const MAX_REQUIRED_ROMS: usize = 1;
+/// Most `sha1` values of one `requires.rom` entry: the known good dumps, as many as the ROM door's
+/// `hash` scope takes (Platform1, `RequestRomAccess`).
+pub const MAX_ROM_SHA1S: usize = 16;
+/// Longest `requires.rom[].name`, in characters: a game's name, as long as the package's own.
+pub const MAX_ROM_NAME_CHARS: usize = MAX_NAME_CHARS;
+/// Largest `requires.rom[].size`, in bytes: the largest whole number JSON readers keep exactly.
+pub const MAX_ROM_SIZE_BYTES: u64 = 1 << 53;
 /// Every key `run` accepts.
 pub const RUN_KEYS: [&str; 10] = [
     "runner",

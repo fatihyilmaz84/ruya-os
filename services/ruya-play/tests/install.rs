@@ -128,6 +128,51 @@ fn a_zip_and_a_folder_install_the_same_way() {
     assert_eq!(codes(&r), vec!["build.not_newer"]);
 }
 
+/// `game()` needing the player's ROM of `system` (ADR-039 amendment, RUY-1937).
+fn needing_rom(system: &str) -> Pkg {
+    let mut fx = game();
+    let mut r = common::fx::rom_requires();
+    r["rom"][0]["system"] = json!(system);
+    fx.manifest["requires"] = r;
+    Pkg::signed(&fx)
+}
+
+/// A system the image's `systems.toml` does not know is `ruya-play`'s refusal at Inspect and at
+/// Install (the format accepts any system id); a known one installs; without a systems file no
+/// such package installs, and a package that needs no ROM is not affected.
+#[test]
+fn a_rom_of_a_system_the_console_does_not_know_is_refused() {
+    let mut h = Setup::with(needing_rom("zzzzz")).build();
+    let (status, report) = h.importer.inspect(&pkg_path("game.play"));
+    assert_eq!(status, MethodStatus::Ok);
+    let report = report.unwrap();
+    assert_eq!(report.verdict, JobStatus::InvalidPackage);
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    assert_eq!(report.problems[0].code, "requires.system_unknown");
+    assert_eq!(report.problems[0].path, "/requires/rom/0/system");
+    let r = h.install();
+    assert_eq!(r.status, JobStatus::InvalidPackage);
+    assert_eq!(codes(&r), vec!["requires.system_unknown"]);
+    assert!(h.commit.calls().is_empty(), "nothing was committed");
+
+    let mut h = Setup::with(needing_rom("chip8")).build();
+    let r = h.install();
+    assert_eq!(r.status, JobStatus::Ok, "{:?}", r.problems);
+
+    // Without a systems file nothing is known: a package that needs a ROM is refused, one that
+    // needs none installs.
+    let mut setup = Setup::with(needing_rom("chip8"));
+    setup.systems = None;
+    assert_eq!(
+        codes(&setup.build().install()),
+        vec!["requires.system_unknown"]
+    );
+    let mut setup = Setup::with(Pkg::signed(&game()));
+    setup.systems = None;
+    let r = setup.build().install();
+    assert_eq!(r.status, JobStatus::Ok, "{:?}", r.problems);
+}
+
 fn with_build(build: u64) -> Pkg {
     let mut fx = game();
     fx.manifest["build"] = json!(build);

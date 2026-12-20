@@ -14,7 +14,7 @@ use crate::read_once::ReadOnce;
 use crate::revocation::{is_revoked, ListCheck, PackageFacts};
 use crate::signing::{bind_to_manifest, verify_signatures, PackageBytes, Signatures, StoreKeys};
 use crate::store::TrustStore;
-use crate::tier::{check_ceiling, decide_tier, Assessment, TierDecision};
+use crate::tier::{check_ceiling, decide_tier, Asks, Assessment, TierDecision};
 use ruya_play_format::limits::{MAX_MANIFEST_BYTES, MAX_TABLE_BYTES};
 use ruya_play_format::sha256_hex;
 use ruya_play_format::{validate, EntryKind, Package, Problem, Source, ValidateOptions};
@@ -179,7 +179,7 @@ pub fn inspect(source: &dyn Source, ctx: &Context<'_>) -> Result<Inspection, Ref
     let package = validate(source, &opts(official)).map_err(Refusal::Format)?;
     bind_to_manifest(&signatures, &package.manifest)?;
     let continuity = continuity_of(ctx.trust, &package.manifest.id, &signatures)?;
-    let assessment = check_ceiling(tier.tier, &package.manifest.permissions)?;
+    let assessment = check_ceiling(tier.tier, Asks::of(&package.manifest))?;
     let inspection = Inspection {
         package,
         signatures,

@@ -2,9 +2,9 @@
 //! gates to the admin flow; this module only says what each tier allows.
 
 use crate::error::TrustError;
-use crate::permissions::{permission, HighRiskPair, HIGH_RISK_PAIRS};
+use crate::permissions::{permission, HighRiskPair, HIGH_RISK_PAIRS, ROM_REQUEST};
 use crate::signing::Signatures;
-use ruya_play_format::manifest::Permissions;
+use ruya_play_format::manifest::{Manifest, Permissions};
 
 /// How far a package is trusted. Write "third-party store" for the place a `developer` package
 /// comes from, never "developer remote" (05 §18 item 6).
@@ -176,7 +176,37 @@ pub struct Assessment {
     pub gate: Gate,
 }
 
-fn asked(p: &Permissions) -> Vec<(&'static str, String)> {
+/// What a package asks for, as [`assess`] reads it: its `permissions`, and whether its
+/// `requires.rom` names a ROM (ADR-039 amendment: the one request outside `permissions`, the
+/// table's [`ROM_REQUEST`] row).
+#[derive(Debug, Clone, Copy)]
+pub struct Asks<'a> {
+    /// The `permissions` object, defaults filled in.
+    pub permissions: &'a Permissions,
+    /// A non-empty `requires.rom`.
+    pub rom: bool,
+}
+
+impl<'a> Asks<'a> {
+    /// What `manifest` asks for.
+    pub fn of(manifest: &'a Manifest) -> Self {
+        Asks {
+            permissions: &manifest.permissions,
+            rom: !manifest.requires.rom.is_empty(),
+        }
+    }
+
+    /// `permissions` and no ROM.
+    pub fn permissions_only(permissions: &'a Permissions) -> Self {
+        Asks {
+            permissions,
+            rom: false,
+        }
+    }
+}
+
+fn asked(asks: Asks<'_>) -> Vec<(&'static str, String)> {
+    let p = asks.permissions;
     let mut out = vec![("input", p.input.clone())];
     let bools = [
         ("network", p.network),
@@ -193,15 +223,18 @@ fn asked(p: &Permissions) -> Vec<(&'static str, String)> {
     if p.removable_media != "none" {
         out.push(("removable_media", p.removable_media.clone()));
     }
+    if asks.rom {
+        out.push((ROM_REQUEST, String::new()));
+    }
     out.sort_by_key(|(k, _)| *k);
     out
 }
 
-/// Assess `perms` under the ceiling of `tier`, with the risks of the one permission table
-/// ([`crate::permissions::PERMISSIONS`]). A value missing from the table counts as high risk
+/// Assess what a package `asks` under the ceiling of `tier`, with the risks of the one permission
+/// table ([`crate::permissions::PERMISSIONS`]). A value missing from the table counts as high risk
 /// (a new vocabulary value must be classed before it can be installed).
-pub fn assess(tier: Tier, perms: &Permissions) -> Assessment {
-    let mut requests: Vec<Request> = asked(perms)
+pub fn assess(tier: Tier, asks: Asks<'_>) -> Assessment {
+    let mut requests: Vec<Request> = asked(asks)
         .into_iter()
         .map(|(key, value)| {
             let risk = permission(key, &value).map_or(Risk::High, |r| r.risk);
@@ -238,8 +271,8 @@ pub fn assess(tier: Tier, perms: &Permissions) -> Assessment {
 
 /// Refuse a package whose requests are above its tier's ceiling (`ceiling.refused`, naming the
 /// first such request); otherwise the assessment, whose `gate` the admin flow applies.
-pub fn check_ceiling(tier: Tier, perms: &Permissions) -> Result<Assessment, TrustError> {
-    let a = assess(tier, perms);
+pub fn check_ceiling(tier: Tier, asks: Asks<'_>) -> Result<Assessment, TrustError> {
+    let a = assess(tier, asks);
     let c = ceiling(tier);
     if let Some(r) = a.requests.iter().find(|r| c.gate(r.risk) == Gate::Refused) {
         return Err(TrustError::CeilingRefused {

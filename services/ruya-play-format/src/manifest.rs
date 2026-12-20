@@ -255,6 +255,31 @@ pub struct Update {
     pub channel: Option<String>,
 }
 
+/// One `requires.rom` entry (ADR-039 and its amendment): the player's own copy of a game the
+/// package needs, by the SHA-1s of its known good dumps. It pre-authorises nothing: the hashes are
+/// only what the app may ask the ROM door for (Platform1 `RequestRomAccess` scope `hash`), and the
+/// player's answer on the console's card stays the consent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RomRequirement {
+    /// A system id of the `ruya_ids::valid_system_id` grammar. Whether the console knows it
+    /// (`systems.toml`) is `ruya-play`'s check, not the format's.
+    pub system: String,
+    /// 1 to [`MAX_ROM_SHA1S`] distinct SHA-1s, 40 lowercase hex digits each (of a set: its
+    /// primary member's, as the collection keys it).
+    pub sha1: Vec<String>,
+    /// The game's name, per language, for "Needs your copy of <name>".
+    pub name: Localized,
+    /// The primary file's size in bytes, shown to the player; never checked against the file.
+    pub size: Option<u64>,
+}
+
+/// `requires`: what the package needs from the player's console besides its own files.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Requires {
+    /// The ROM it needs (at most [`MAX_REQUIRED_ROMS`]); empty when it needs none.
+    pub rom: Vec<RomRequirement>,
+}
+
 /// A validated `play.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
@@ -306,6 +331,8 @@ pub struct Manifest {
     pub run: Run,
     /// What it may do.
     pub permissions: Permissions,
+    /// What it needs from the console (a ROM of the player's).
+    pub requires: Requires,
     /// Saves and cache.
     pub data: DataPaths,
     /// Update feed.
@@ -1511,6 +1538,166 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// `requires` (ADR-039 amendment): a strict object whose `rom` is a list of exactly one strict
+    /// entry in format 1. It carries the ROM door's grant (05 section 8), so an unknown key inside it
+    /// is refused, unlike an unknown top-level key. Absent, the package needs nothing.
+    fn requires(&mut self, o: &Obj) -> Requires {
+        let mut out = Requires::default();
+        let Some(v) = o.get("requires") else {
+            return out;
+        };
+        let Some(r) = self.obj(v, "/requires") else {
+            return out;
+        };
+        self.strict_keys(
+            r,
+            &REQUIRES_KEYS,
+            "/requires",
+            codes::REQUIRES_UNKNOWN_KEY,
+            "requires",
+        );
+        let Some(v) = r.get("rom") else {
+            return out;
+        };
+        let Some(list) = v.as_array() else {
+            self.p.add(
+                codes::MANIFEST_TYPE,
+                "/requires/rom",
+                "This must be a list.",
+            );
+            return out;
+        };
+        if list.is_empty() {
+            self.p.add(
+                codes::REQUIRES_ROM_EMPTY,
+                "/requires/rom",
+                "The list names no ROM; leave \"requires\" out when the package needs none.",
+            );
+            return out;
+        }
+        if list.len() > MAX_REQUIRED_ROMS {
+            self.p.add(
+                codes::REQUIRES_ROM_TOO_MANY,
+                "/requires/rom",
+                format!(
+                    "The list has {} entries; a package needs at most {MAX_REQUIRED_ROMS} ROM (a set of discs is one entry).",
+                    list.len()
+                ),
+            );
+            return out;
+        }
+        for (i, item) in list.iter().enumerate() {
+            if let Some(rom) = self.rom(item, &format!("/requires/rom/{i}")) {
+                out.rom.push(rom);
+            }
+        }
+        out
+    }
+
+    /// One `requires.rom` entry: `system`, `sha1` and `name` required, `size` optional, nothing else.
+    fn rom(&mut self, v: &Value, at: &str) -> Option<RomRequirement> {
+        let o = self.obj(v, at)?;
+        self.strict_keys(
+            o,
+            &ROM_KEYS,
+            at,
+            codes::REQUIRES_UNKNOWN_KEY,
+            "a requires.rom entry",
+        );
+        let system = self.required(o, "system", at).and_then(|v| {
+            let here = pointer_join(at, "system");
+            let s = self.string(v, &here)?;
+            if ruya_ids::valid_system_id(s) {
+                return Some(s.to_string());
+            }
+            self.p.add(
+                codes::REQUIRES_SYSTEM_INVALID,
+                &here,
+                format!(
+                    "{sq} is not a system id: 1 to 32 of a-z, 0-9 and _, and not all or manage.",
+                    sq = crate::problem::quote(s)
+                ),
+            );
+            None
+        });
+        let sha1 = self
+            .required(o, "sha1", at)
+            .and_then(|v| self.rom_sha1s(v, &pointer_join(at, "sha1")));
+        let name = self
+            .required(o, "name", at)
+            .and_then(|v| self.localized(v, &pointer_join(at, "name"), MAX_ROM_NAME_CHARS, false));
+        let size = match o.get("size") {
+            None => Some(None),
+            Some(v) => self
+                .uint(v, &pointer_join(at, "size"), 1, MAX_ROM_SIZE_BYTES)
+                .map(Some),
+        };
+        Some(RomRequirement {
+            system: system?,
+            sha1: sha1?,
+            name: name?,
+            size: size?,
+        })
+    }
+
+    /// `requires.rom[].sha1`: 1 to [`MAX_ROM_SHA1S`] distinct SHA-1s in the one spelling the
+    /// collection and the door's keys use (`ruya_ids::valid_sha1`).
+    fn rom_sha1s(&mut self, v: &Value, at: &str) -> Option<Vec<String>> {
+        let Some(list) = v.as_array() else {
+            self.p.add(codes::MANIFEST_TYPE, at, "This must be a list.");
+            return None;
+        };
+        if list.is_empty() {
+            self.p.add(
+                codes::REQUIRES_SHA1_EMPTY,
+                at,
+                "Name the SHA-1 of at least one good dump.",
+            );
+            return None;
+        }
+        if list.len() > MAX_ROM_SHA1S {
+            self.p.add(
+                codes::REQUIRES_SHA1_TOO_MANY,
+                at,
+                format!(
+                    "The list has {} SHA-1s; at most {MAX_ROM_SHA1S}.",
+                    list.len()
+                ),
+            );
+            return None;
+        }
+        let mut out: Vec<String> = Vec::new();
+        let mut ok = true;
+        for (i, item) in list.iter().enumerate() {
+            let here = format!("{at}/{i}");
+            let Some(s) = self.string(item, &here) else {
+                ok = false;
+                continue;
+            };
+            if !ruya_ids::valid_sha1(s) {
+                self.p.add(
+                    codes::REQUIRES_SHA1_INVALID,
+                    &here,
+                    format!(
+                        "{sq} is not a SHA-1: write its 40 hex digits in lower case.",
+                        sq = crate::problem::quote(s)
+                    ),
+                );
+                ok = false;
+            } else if out.iter().any(|x| x == s) {
+                self.p.add(
+                    codes::REQUIRES_SHA1_DUPLICATE,
+                    &here,
+                    format!("{sq} appears twice.", sq = crate::problem::quote(s)),
+                );
+                ok = false;
+            } else {
+                out.push(s.to_string());
+            }
+        }
+        ok.then_some(out)
+    }
+
     fn command(&mut self, v: &Value, at: &str) -> Option<Vec<String>> {
         let a = self.array(v, at, MAX_COMMAND_ARGS)?;
         if a.is_empty() {
@@ -2274,6 +2461,7 @@ pub fn parse_manifest(
         c.game_roots_need_writable(&m.data);
     }
     let permissions = c.permissions(root);
+    let requires = c.requires(root);
     if c.p.len() > before {
         return None;
     }
@@ -2303,6 +2491,7 @@ pub fn parse_manifest(
         components,
         run: run?,
         permissions,
+        requires,
         data: m.data,
         update: m.update,
     })

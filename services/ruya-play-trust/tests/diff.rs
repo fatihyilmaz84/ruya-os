@@ -2,7 +2,7 @@
 //! added.
 
 use ruya_play_format::manifest::Permissions;
-use ruya_play_trust::{assess, diff, words, Risk, Tier};
+use ruya_play_trust::{assess, diff, words, Asks, Risk, Tier};
 
 fn keys(rs: &[ruya_play_trust::Request]) -> Vec<String> {
     rs.iter()
@@ -26,20 +26,20 @@ fn installed() -> Permissions {
 
 #[test]
 fn the_same_requests_change_nothing() {
-    let a = assess(Tier::Developer, &installed());
+    let a = assess(Tier::Developer, Asks::permissions_only(&installed()));
     let d = diff(&a, &a);
     assert!(d.added.is_empty() && d.removed.is_empty() && d.high_risk_added.is_empty());
 }
 
 #[test]
 fn adding_network_shows_it() {
-    let old = assess(Tier::Developer, &installed());
+    let old = assess(Tier::Developer, Asks::permissions_only(&installed()));
     let new = assess(
         Tier::Developer,
-        &Permissions {
+        Asks::permissions_only(&Permissions {
             network: true,
             ..installed()
-        },
+        }),
     );
     let d = diff(&old, &new);
     assert_eq!(keys(&d.added), ["network"]);
@@ -54,13 +54,13 @@ fn adding_network_shows_it() {
 
 #[test]
 fn adding_devel_is_high_risk() {
-    let old = assess(Tier::Developer, &installed());
+    let old = assess(Tier::Developer, Asks::permissions_only(&installed()));
     let new = assess(
         Tier::Developer,
-        &Permissions {
+        Asks::permissions_only(&Permissions {
             devel: true,
             ..installed()
-        },
+        }),
     );
     let d = diff(&old, &new);
     assert_eq!(keys(&d.added), ["devel"]);
@@ -69,13 +69,13 @@ fn adding_devel_is_high_risk() {
 
 #[test]
 fn removing_and_changing_a_mode_are_listed() {
-    let old = assess(Tier::Developer, &installed());
+    let old = assess(Tier::Developer, Asks::permissions_only(&installed()));
     let new = assess(
         Tier::Developer,
-        &Permissions {
+        Asks::permissions_only(&Permissions {
             input: "all-devices".into(),
             ..Permissions::default()
-        },
+        }),
     );
     let d = diff(&old, &new);
     assert_eq!(keys(&d.added), ["input:all-devices"]);
@@ -87,18 +87,18 @@ fn removing_and_changing_a_mode_are_listed() {
 fn a_pair_that_becomes_complete_is_a_high_risk_addition() {
     let old = assess(
         Tier::Developer,
-        &Permissions {
+        Asks::permissions_only(&Permissions {
             network: true,
             ..Permissions::default()
-        },
+        }),
     );
     let new = assess(
         Tier::Developer,
-        &Permissions {
+        Asks::permissions_only(&Permissions {
             network: true,
             removable_media: "read".into(),
             ..Permissions::default()
-        },
+        }),
     );
     let d = diff(&old, &new);
     assert_eq!(
@@ -110,4 +110,28 @@ fn a_pair_that_becomes_complete_is_a_high_risk_addition() {
         words("network+removable_media", ""),
         "Uses the network and reaches USB drives"
     );
+}
+
+#[test]
+fn an_update_that_needs_a_rom_adds_the_door_at_low_risk() {
+    // ADR-039 amendment (RUY-1937): "The update adds: Asks for your own copy of a game", no PIN.
+    let p = installed();
+    let old = assess(Tier::Developer, Asks::permissions_only(&p));
+    let new = assess(
+        Tier::Developer,
+        Asks {
+            permissions: &p,
+            rom: true,
+        },
+    );
+    let d = diff(&old, &new);
+    assert_eq!(keys(&d.added), ["requires.rom"]);
+    assert_eq!(d.added[0].risk, Risk::Low);
+    assert!(d.high_risk_added.is_empty() && d.removed.is_empty());
+    assert_eq!(
+        words(&d.added[0].key, &d.added[0].value),
+        "Asks for your own copy of a game"
+    );
+    // A build that no longer needs it drops it.
+    assert_eq!(keys(&diff(&new, &old).removed), ["requires.rom"]);
 }

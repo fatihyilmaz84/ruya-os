@@ -23,7 +23,7 @@ use ruya_play_format::resolve::{
 use ruya_play_format::runner::{
     is_system_runner_name, parse_runner, Pin, Prune, RunnerJson, FILE_NAME,
 };
-use ruya_play_trust::{check_ceiling, Tier};
+use ruya_play_trust::{check_ceiling, Asks, Tier};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -95,7 +95,7 @@ fn expected() -> Vec<Expected> {
     let mut out: Vec<Expected> = Vec::new();
     for fx in [Fx::minimal(), Fx::wine_full()] {
         let m = check(&fx).expect("the fixture validates").manifest;
-        let a = check_ceiling(Tier::Developer, &m.permissions).expect("under the ceiling");
+        let a = check_ceiling(Tier::Developer, Asks::of(&m)).expect("under the ceiling");
         for p in points(&metadata(&m, &a)) {
             if p.id.starts_with("org.ruyaos.") && !out.contains(&p) {
                 out.push(p);

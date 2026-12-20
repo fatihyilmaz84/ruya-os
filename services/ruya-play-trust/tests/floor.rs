@@ -4,6 +4,7 @@
 //! (amendment (i)).
 
 use ruya_flatpak::escape::floor;
+use ruya_play_trust::metadata_sections;
 use ruya_play_trust::permissions::{Section, PERMISSIONS};
 
 #[test]
@@ -11,12 +12,8 @@ fn every_grant_of_the_table_passes_the_floor_unnegated() {
     let mut files = 0;
     for permission in PERMISSIONS {
         for grant in permission.grants {
-            let keyfile = match grant.section {
-                Section::Context => format!("[Context]\n{}={};\n", grant.key, grant.value),
-                Section::SessionBusPolicy => {
-                    format!("[Session Bus Policy]\n{}={}\n", grant.key, grant.value)
-                }
-            };
+            // The grant as the generated metadata writes it, whichever section it is in.
+            let keyfile = metadata_sections(&[*grant]);
             assert_eq!(
                 floor(&keyfile).unwrap(),
                 Vec::<String>::new(),

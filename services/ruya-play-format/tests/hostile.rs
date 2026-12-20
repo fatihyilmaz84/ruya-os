@@ -4,6 +4,7 @@
 mod common;
 
 use common::*;
+use ruya_play_format::limits::{MAX_ROM_NAME_CHARS, MAX_ROM_SHA1S};
 use ruya_play_format::{validate, EntryKind, ValidateOptions};
 use serde_json::json;
 
@@ -705,6 +706,175 @@ fn unknown_run_key() {
     let mut fx = Fx::minimal();
     fx.manifest["run"]["shell"] = json!("sh -c 'rm -rf /'");
     assert_rejected_at(check(&fx), "run.unknown_key", "/run/shell");
+}
+
+// ----- requires.rom (ADR-039 amendment, RUY-1937) ------------------------------------------------
+
+/// The minimal package needing `requires` (each test changes one thing of [`rom_requires`]).
+fn needing(requires: serde_json::Value) -> Fx {
+    let mut fx = Fx::minimal();
+    fx.manifest["requires"] = requires;
+    fx
+}
+
+/// The minimal package with its one `rom` entry changed by `f`.
+fn rom_with(f: impl FnOnce(&mut serde_json::Value)) -> Fx {
+    let mut r = rom_requires();
+    f(&mut r["rom"][0]);
+    needing(r)
+}
+
+#[test]
+fn valid_requires_rom() {
+    let p = assert_valid(check(&needing(rom_requires())));
+    let rom = &p.manifest.requires.rom;
+    assert_eq!(rom.len(), 1);
+    assert_eq!(rom[0].system, "chip8");
+    assert_eq!(rom[0].sha1[0], ROM_SHA1);
+    assert_eq!(rom[0].sha1.len(), 2);
+    assert_eq!(rom[0].name["en"], "Test Game");
+    assert_eq!(rom[0].size, Some(418));
+    // Optional size; no `requires`, or one without `rom`, needs nothing.
+    let p = assert_valid(check(&rom_with(|e| {
+        e.as_object_mut().unwrap().remove("size");
+    })));
+    assert_eq!(p.manifest.requires.rom[0].size, None);
+    assert!(assert_valid(check(&Fx::minimal()))
+        .manifest
+        .requires
+        .rom
+        .is_empty());
+    assert!(assert_valid(check(&needing(json!({}))))
+        .manifest
+        .requires
+        .rom
+        .is_empty());
+}
+
+#[test]
+fn requires_is_strict_it_carries_a_grant() {
+    // A key of its own in `requires` would be ignored at the top level; here it is refused.
+    let mut r = rom_requires();
+    r["talk_name"] = json!("org.freedesktop.Flatpak");
+    assert_rejected_at(
+        check(&needing(r)),
+        "requires.unknown_key",
+        "/requires/talk_name",
+    );
+    // As in an entry: no bus name, policy or other key reaches past the parser.
+    for key in ["bus", "policy", "own", "sha256"] {
+        assert_rejected_at(
+            check(&rom_with(|e| e[key] = json!("org.ruyaos.Platform1"))),
+            "requires.unknown_key",
+            &format!("/requires/rom/0/{key}"),
+        );
+    }
+    assert_rejected(check(&needing(json!("rom"))), "manifest.type");
+    assert_rejected(check(&needing(json!({"rom": {}}))), "manifest.type");
+}
+
+#[test]
+fn requires_rom_names_exactly_one_entry() {
+    assert_rejected_at(
+        check(&needing(json!({"rom": []}))),
+        "requires.rom_empty",
+        "/requires/rom",
+    );
+    let one = rom_requires()["rom"][0].clone();
+    assert_rejected_at(
+        check(&needing(json!({"rom": [one.clone(), one]}))),
+        "requires.rom_too_many",
+        "/requires/rom",
+    );
+    for key in ["system", "sha1", "name"] {
+        assert_rejected_at(
+            check(&rom_with(|e| {
+                e.as_object_mut().unwrap().remove(key);
+            })),
+            "manifest.missing",
+            &format!("/requires/rom/0/{key}"),
+        );
+    }
+}
+
+#[test]
+fn requires_rom_system_is_a_system_id() {
+    let long = "x".repeat(33);
+    for bad in ["all", "manage", "NES", "", "a-b", "../nes", long.as_str()] {
+        assert_rejected_at(
+            check(&rom_with(|e| e["system"] = json!(bad))),
+            "requires.system_invalid",
+            "/requires/rom/0/system",
+        );
+    }
+    // A system the console does not know is ruya-play's check (systems.toml), not the format's:
+    // limits.rs `requires_rom_system_is_checked_by_grammar_alone` (this file also runs as a full
+    // install, `ruya-play`'s hostile_install.rs, which refuses it with `requires.system_unknown`).
+}
+
+#[test]
+fn requires_rom_sha1_hostile() {
+    let sha1 = |v: serde_json::Value| rom_with(|e| e["sha1"] = v);
+    assert_rejected_at(
+        check(&sha1(json!([]))),
+        "requires.sha1_empty",
+        "/requires/rom/0/sha1",
+    );
+    let many: Vec<String> = (0..MAX_ROM_SHA1S + 1)
+        .map(|i| format!("{i:040x}"))
+        .collect();
+    assert_rejected_at(
+        check(&sha1(json!(many))),
+        "requires.sha1_too_many",
+        "/requires/rom/0/sha1",
+    );
+    assert_valid(check(&sha1(json!(many[..MAX_ROM_SHA1S]))));
+    for bad in [
+        "abc".to_string(),
+        ROM_SHA1.to_uppercase(),
+        format!("{ROM_SHA1}0"),
+        format!(" {}", &ROM_SHA1[1..]),
+        "g".repeat(40),
+    ] {
+        assert_rejected_at(
+            check(&sha1(json!([bad]))),
+            "requires.sha1_invalid",
+            "/requires/rom/0/sha1/0",
+        );
+    }
+    assert_rejected_at(
+        check(&sha1(json!([ROM_SHA1, ROM_SHA1]))),
+        "requires.sha1_duplicate",
+        "/requires/rom/0/sha1/1",
+    );
+    assert_rejected(check(&sha1(json!([1]))), "manifest.type");
+}
+
+#[test]
+fn requires_rom_name_and_size_follow_the_text_rules() {
+    assert_rejected(
+        check(&rom_with(|e| e["name"] = json!({"en": "Game\u{202E}"}))),
+        "text.bidi",
+    );
+    assert_rejected(
+        check(&rom_with(|e| e["name"] = json!({"tr": "Oyun"}))),
+        "lang.missing_en",
+    );
+    assert_rejected(
+        check(&rom_with(|e| {
+            e["name"] = json!({"en": "x".repeat(MAX_ROM_NAME_CHARS + 1)})
+        })),
+        "text.too_long",
+    );
+    assert_rejected_at(
+        check(&rom_with(|e| e["size"] = json!(0))),
+        "value.range",
+        "/requires/rom/0/size",
+    );
+    assert_rejected(
+        check(&rom_with(|e| e["size"] = json!("418"))),
+        "manifest.type",
+    );
 }
 
 #[test]

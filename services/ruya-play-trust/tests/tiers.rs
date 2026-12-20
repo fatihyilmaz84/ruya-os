@@ -6,7 +6,7 @@ use common::*;
 use ruya_play_format::limits::{BOOL_PERMISSIONS, INPUT_MODES, REMOVABLE_MEDIA};
 use ruya_play_format::manifest::Permissions;
 use ruya_play_trust::{
-    assess, ceiling, check_ceiling, decide_tier, Gate, Risk, Signatures, Tier, TierReason,
+    assess, ceiling, check_ceiling, decide_tier, Asks, Gate, Risk, Signatures, Tier, TierReason,
     TrustStore, CEILINGS, HIGH_RISK_PAIRS, PERMISSIONS,
 };
 use serde_json::json;
@@ -153,6 +153,8 @@ fn the_risk_table_is_the_table_of_the_spec() {
             ("gamemode", "true", Risk::Low),
             ("realtime", "true", Risk::Low),
             ("devel", "true", Risk::High),
+            // ADR-039 amendment (RUY-1937): the ROM door, low (the door still asks the player).
+            ("requires.rom", "", Risk::Low),
         ]
     );
     let pairs: Vec<(&str, &str)> = HIGH_RISK_PAIRS.iter().map(|p| (p.a, p.b)).collect();
@@ -180,14 +182,14 @@ fn network_with_removable_media_counts_as_high_risk() {
         removable_media: "write".into(),
         ..Permissions::default()
     };
-    let a = assess(Tier::Developer, &p);
+    let a = assess(Tier::Developer, Asks::permissions_only(&p));
     assert_eq!(a.risk, Risk::High);
     assert!(a
         .requests
         .iter()
         .any(|r| r.key == "network+removable_media" && r.risk == Risk::High));
     assert_eq!(a.gate, Gate::AdminPinWithWarning);
-    let r = check_ceiling(Tier::Unverified, &p).unwrap_err();
+    let r = check_ceiling(Tier::Unverified, Asks::permissions_only(&p)).unwrap_err();
     assert_eq!(r.code(), "ceiling.refused");
     // Each alone is medium.
     for p in [
@@ -200,14 +202,20 @@ fn network_with_removable_media_counts_as_high_risk() {
             ..Permissions::default()
         },
     ] {
-        assert_eq!(assess(Tier::Unverified, &p).risk, Risk::Medium);
-        assert!(check_ceiling(Tier::Unverified, &p).is_ok());
+        assert_eq!(
+            assess(Tier::Unverified, Asks::permissions_only(&p)).risk,
+            Risk::Medium
+        );
+        assert!(check_ceiling(Tier::Unverified, Asks::permissions_only(&p)).is_ok());
     }
 }
 
 #[test]
 fn nothing_asked_is_low_and_allowed() {
-    let a = assess(Tier::Unverified, &Permissions::default());
+    let a = assess(
+        Tier::Unverified,
+        Asks::permissions_only(&Permissions::default()),
+    );
     assert_eq!(a.risk, Risk::Low);
     assert_eq!(a.gate, Gate::Allowed);
     assert_eq!(a.requests.len(), 1, "only the input mode: {:?}", a.requests);
@@ -219,5 +227,8 @@ fn a_value_missing_from_the_table_counts_as_high() {
         input: "a-future-mode".into(),
         ..Permissions::default()
     };
-    assert_eq!(assess(Tier::Developer, &p).risk, Risk::High);
+    assert_eq!(
+        assess(Tier::Developer, Asks::permissions_only(&p)).risk,
+        Risk::High
+    );
 }

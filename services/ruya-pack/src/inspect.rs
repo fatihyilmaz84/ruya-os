@@ -8,8 +8,8 @@ use crate::pkg::{self, OpenError};
 use crate::report::{items, Reply, Stop};
 use crate::validate::{self, RUNNER_VALUES};
 use crate::Context;
-use ruya_play_format::manifest::Permissions;
-use ruya_play_trust::tier::{Gate, Risk, Tier, TierReason};
+use ruya_play_format::manifest::{english, Requires};
+use ruya_play_trust::tier::{Assessment, Gate, Risk, TierReason};
 use ruya_play_trust::{inspect, ListCheck, MemoryTrustStore, StoreKeys, TrustStore};
 use serde_json::json;
 
@@ -42,12 +42,28 @@ fn gate_name(g: Gate) -> &'static str {
     }
 }
 
-/// The requests of `p` with their words, for the confirm page.
-pub fn permission_lines(p: &Permissions, tier: Tier) -> Vec<(String, String, Risk)> {
-    ruya_play_trust::assess(tier, p)
-        .requests
-        .into_iter()
+/// The requests of the console's assessment with their words, for the confirm page.
+pub fn permission_lines(a: &Assessment) -> Vec<(String, String, Risk)> {
+    a.requests
+        .iter()
         .map(|r| (r.key.clone(), plain_words(&r.key, &r.value), r.risk))
+        .collect()
+}
+
+/// The ROM a package needs (`requires.rom`, ADR-039), one text line each: what the console shows as
+/// "Needs your copy of <name>", with the system, how many good dumps it knows and the size.
+fn rom_lines(r: &Requires) -> String {
+    r.rom
+        .iter()
+        .map(|rom| {
+            let size = rom.size.map_or(String::new(), |b| format!("; {b} bytes"));
+            format!(
+                "  needs your copy of: {} (system {}; {} known good dump(s){size})\n",
+                english(&rom.name).unwrap_or_default(),
+                rom.system,
+                rom.sha1.len()
+            )
+        })
         .collect()
 }
 
@@ -113,10 +129,11 @@ pub fn run(args: &[String], _ctx: &Context) -> Result<Reply, Stop> {
         ruya_play_trust::permissions::ALWAYS_WORDS
     ));
     let mut perms = Vec::new();
-    for (key, words, risk) in permission_lines(&m.permissions, tier) {
+    for (key, words, risk) in permission_lines(&inspection.assessment) {
         text.push_str(&format!("    {words} [{}]\n", risk_name(risk)));
         perms.push(json!({"key": key, "words": words, "risk": risk_name(risk)}));
     }
+    text.push_str(&rom_lines(&m.requires));
     text.push_str(&format!(
         "  admin gate on a console: {}\n",
         gate_name(inspection.assessment.gate)
@@ -164,6 +181,13 @@ pub fn run(args: &[String], _ctx: &Context) -> Result<Reply, Stop> {
     f.insert("tier_reason".into(), json!(reason));
     f.insert("signer_key_id".into(), json!(signer));
     f.insert("permissions".into(), json!(perms));
+    let roms: Vec<serde_json::Value> = m
+        .requires
+        .rom
+        .iter()
+        .map(|r| json!({"system": r.system, "sha1": r.sha1, "name": r.name, "size": r.size}))
+        .collect();
+    f.insert("requires_rom".into(), json!(roms));
     f.insert("gate".into(), json!(gate_name(inspection.assessment.gate)));
     f.insert("installed_bytes".into(), json!(pk.installed_bytes));
     f.insert("package_bytes".into(), json!(opened.file_bytes));
