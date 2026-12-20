@@ -42,6 +42,7 @@ param(
 # Native tools write progress to stderr; never let PowerShell turn that into errors.
 $ErrorActionPreference = "Continue"
 $Repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot "green-marker.ps1")         # Format-GreenMarker / Read-GreenMarker / Select-GreenProof (RUY-1981)
 . (Join-Path $PSScriptRoot "lib-host-lock.ps1")      # Enter-HostLock / Exit-HostLock: the shots and full-test locks (RUY-1969)
 # The longest a full `test` waits for another worktree's full test (RUY-1969).
 $FullTestWaitMin = 90
@@ -1687,6 +1688,73 @@ Exit-HostLock $l
     Record "host lock self-check (two holders run one after the other, a wait over its limit fails, a killed holder's lock is taken over, a waiter can give up, RUY-1969)" (-not $problems)
 }
 
+# RUY-1981: the green marker records the tested tree, and the gates reuse a run by tree: the same tree on
+# another commit -> same; docs\*.md only -> docs; one code file -> full test; a dirty tree writes no marker; a train
+# reuses a run only for a tree equal to one tested tree. Real git, in a scratch repository.
+function Test-GreenMarker {
+    Step "green marker self-check (tree reuse: same / docs only / code changed / dirty / train)"
+    $dir = Join-Path $Repo "output\green-marker-check"
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir "docs") | Out-Null
+    function G { & $Git -C $dir -c user.name=check -c user.email=check@example.org -c core.autocrlf=false @args 2>&1 | Out-Null }
+    function Expect([string]$Name, $Proof, $Mode) {
+        if ($Proof.Mode -ne $Mode) { $script:gmProblems += "$Name : mode '$($Proof.Mode)', wanted '$Mode' ($($Proof.Why))" }
+    }
+    $script:gmProblems = @()
+    Push-Location $dir   # Read-GreenMarker asks the git of the current directory, as the gates do on main
+    try {
+        G init -q
+        Set-Content -LiteralPath (Join-Path $dir "code.txt") -Value "one"
+        Set-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "doc"
+        G add -A; G commit -q -m base
+        $state = [pscustomobject]@{ Head = "$(& $Git -C $dir rev-parse HEAD)".Trim(); Tree = "$(& $Git -C $dir rev-parse 'HEAD^{tree}')".Trim(); Clean = $true }
+        $mk = Join-Path $dir "marker.txt"
+        # A dirty tree, or a moved HEAD, writes no marker.
+        $dirty = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $false }
+        Write-GreenMarker $dirty $dirty $mk 6>$null
+        if (Test-Path -LiteralPath $mk) { $script:gmProblems += "a dirty tree wrote a marker" }
+        Write-GreenMarker $state $state $mk 6>$null
+        if (-not (Test-Path -LiteralPath $mk) -or ((Get-Content -LiteralPath $mk) -notcontains "tree $($state.Tree)")) { $script:gmProblems += "the marker does not record the tree" }
+        Expect "the tested commit itself" (Read-GreenMarker -Marker $mk -Head $state.Head -Git $Git) "same"
+        # Another commit with the same tree (a merge or rebase that added nothing).
+        G commit -q --allow-empty -m same-tree
+        $h1 = "$(& $Git -C $dir rev-parse HEAD)".Trim()
+        Expect "same tree, new commit" (Read-GreenMarker -Marker $mk -Head $h1 -Git $Git) "same"
+        # Docs only.
+        Add-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "more"
+        G commit -q -am docs
+        $h2 = "$(& $Git -C $dir rev-parse HEAD)".Trim()
+        Expect "docs only" (Read-GreenMarker -Marker $mk -Head $h2 -Git $Git) "docs"
+        # One code file.
+        Add-Content -LiteralPath (Join-Path $dir "code.txt") -Value "two"
+        G commit -q -am code
+        $h3 = "$(& $Git -C $dir rev-parse HEAD)".Trim()
+        Expect "one code file" (Read-GreenMarker -Marker $mk -Head $h3 -Git $Git) $null
+        # A marker from before the tree line still works (commit basis).
+        $old = Join-Path $dir "old.txt"
+        Set-Content -LiteralPath $old -Value @("commit $($state.Head)", "time $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))")
+        Expect "marker without a tree line" (Read-GreenMarker -Marker $old -Head $h1 -Git $Git) "same"
+        # A stale marker proves nothing.
+        $stale = Join-Path $dir "stale.txt"
+        Set-Content -LiteralPath $stale -Value @("commit $($state.Head)", "tree $($state.Tree)", "time 2020-01-01T00:00:00Z")
+        Expect "a marker over 24 hours old" (Read-GreenMarker -Marker $stale -Head $h1 -Git $Git) $null
+        # A train: the merged tree must equal one tested tree.
+        $other = Join-Path $dir "other.txt"
+        Set-Content -LiteralPath $other -Value @("commit $h3", "tree $("$(& $Git -C $dir rev-parse "$h3^{tree}")".Trim())", "time $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))")
+        Expect "train, head equals the second tested tree" (Select-GreenProof -Marker @($mk, $other) -Head $h3 -Git $Git) "same"
+        Expect "train, head equals neither tested tree" (Select-GreenProof -Marker @($mk, $other, (Join-Path $dir "missing.txt")) -Head $h2 -Git $Git) "docs"
+        Add-Content -LiteralPath (Join-Path $dir "code.txt") -Value "three"
+        G commit -q -am code2
+        $h4 = "$(& $Git -C $dir rev-parse HEAD)".Trim()
+        Expect "train, a code file differs from every tested tree" (Select-GreenProof -Marker @($mk, $other) -Head $h4 -Git $Git) $null
+    } finally {
+        Pop-Location
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($script:gmProblems) { Write-Host "    $($script:gmProblems -join "`n    ")" -ForegroundColor Yellow }
+    Record "green marker self-check (same tree, docs only, code changed, stale, dirty writes none, train, RUY-1981)" (-not $script:gmProblems)
+}
+
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
 function Test-VmChecks {
     Step "VM check lint (vm-*.sh syntax and exec bit, host tests on canned data, ISO check refusals)"
@@ -2549,19 +2617,20 @@ function Get-TreeState {
     $okHead = ($LASTEXITCODE -eq 0) -and ($head -match '^[0-9a-f]{40}$')
     $dirty = & $Git -C $Repo status --porcelain 2>$null
     $okStatus = ($LASTEXITCODE -eq 0)
-    return [pscustomobject]@{ Head = $head; Clean = $okHead -and $okStatus -and (-not $dirty) }
+    $tree = "$(& $Git -C $Repo rev-parse 'HEAD^{tree}' 2>$null)".Trim()
+    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and (-not $dirty) }
 }
 
-function Write-GreenMarker($Before, $After) {
+function Write-GreenMarker($Before, $After, [string]$Path = $GreenMarker) {
     $why = $null
     if (-not $Before.Clean) { $why = "the tree was not clean when the run started" }
     elseif (-not $After.Clean) { $why = "the tree changed during the run" }
     elseif ($Before.Head -ne $After.Head) { $why = "HEAD moved during the run" }
     if ($why) { Write-Host "    no green marker: $why (push-main.ps1 will run test itself)"; return }
-    New-Item -ItemType Directory -Force (Split-Path -Parent $GreenMarker) | Out-Null
+    New-Item -ItemType Directory -Force (Split-Path -Parent $Path) | Out-Null
     $stamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-    [IO.File]::WriteAllText($GreenMarker, "commit $($After.Head)`ntime $stamp`n", (New-Object Text.UTF8Encoding($false)))
-    Write-Host "    green marker: $($After.Head) ($GreenMarker)"
+    [IO.File]::WriteAllText($Path, (Format-GreenMarker $After.Head $After.Tree $stamp), (New-Object Text.UTF8Encoding($false)))
+    Write-Host "    green marker: $($After.Head) tree $($After.Tree) ($Path)"
 }
 
 # RUY-725: the one place that turns the test names of `qml` and `shots` into a flat list. PowerShell passes
@@ -2741,7 +2810,7 @@ switch ($Command) {
         if ($fullLock.State -ne "held") { Record "full test lock (waited $FullTestWaitMin min for another full test; none started)" $false } else {
             try {
                 $treeBefore = Get-TreeState
-                Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-VmChecks; Do-Rust; Test-Conformance; Do-Shell
+                Test-Text; Test-HostLock; Test-GreenMarker; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-VmChecks; Do-Rust; Test-Conformance; Do-Shell
                 if ($script:Failures.Count -eq 0) { Write-GreenMarker $treeBefore (Get-TreeState) }
             } finally { Exit-HostLock $fullLock }
         }

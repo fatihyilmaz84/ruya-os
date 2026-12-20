@@ -1,16 +1,17 @@
-# The lead's test gate after merging a builder branch into main (docs/LEAD.md 4b step 6), without
-# re-running a full `dev.ps1 test` that already passed on the same code. Run it on main, after the
-# merge and the `docs: T-nnn done` commit, BEFORE removing the builder's worktree:
-#   .\scripts\merge-gate.ps1 -Worktree D:\dev\RuyaOS-worktrees\T-nnn
-# The builder's `dev.ps1 test` wrote <worktree>\output\last-green-test.txt for its commit. When main's
-# HEAD differs from that commit only in docs\*.md (main moved only in docs since the branch began),
-# that run proves this code: only `dev.ps1 docs` runs, and the marker is copied to main's output\
-# so push-main.ps1 can use it too. Otherwise (no marker, older than 24 h, code on main moved, or a
-# fix committed after the green run) the full `dev.ps1 test` runs, as before. Exit 0 = green.
-# Without -Worktree (several branches merged, or the worktree already removed) it runs the full test.
+# The lead's test gate after merging builder branches into main (docs/LEAD.md 4b step 6), without
+# re-running a full `dev.ps1 test` that already passed on the same content. Run it on main, after the
+# merge(s) and the `docs: ... done` commit, BEFORE removing the builder worktrees:
+#   .\scripts\merge-gate.ps1 -Worktree D:\dev\RuyaOS-worktrees\RUY-n[,D:\dev\RuyaOS-worktrees\RUY-m]
+# The builder's `dev.ps1 test` wrote <worktree>\output\last-green-test.txt (commit, tree, time). Main's HEAD
+# tree equal to a tested tree (a branch merged with nothing new on main, or brought up to date before its
+# last test) proves the code: no test runs. A tree that differs only in docs\*.md runs `dev.ps1 docs`. The
+# marker is copied to main's output\ so push-main.ps1 can use it too. Otherwise (no marker, older than 24 h,
+# code differs) the full `dev.ps1 test` runs. Several worktrees (a merge train): reuse only when the merged
+# tree equals one tested tree. Without -Worktree it runs the full test. Exit 0 = green.
+# -DryRun says which path it takes and why, and runs nothing.
 # Not Mandatory: a mandatory parameter left out under `powershell -NonInteractive` printed nothing
 # and exited 0 without testing anything (lead-23).
-param([string]$Worktree = "")
+param([string[]]$Worktree = @(), [switch]$DryRun)
 
 $ErrorActionPreference = "Continue"
 $Repo = Split-Path -Parent $PSScriptRoot
@@ -27,18 +28,19 @@ if (& $git status --porcelain) { Say "FAIL: the working tree is not clean"; exit
 $head = "$(& $git rev-parse HEAD)".Trim()
 
 if ($Worktree) {
-    $proof = Read-GreenMarker -Marker (Join-Path $Worktree "output\last-green-test.txt") -Head $head -Git $git
+    $markers = @($Worktree | ForEach-Object { Join-Path $_ "output\last-green-test.txt" })
+    $proof = Select-GreenProof -Marker $markers -Head $head -Git $git
     Say "builder's run: $($proof.Why)"
 } else {
     $proof = $null
-    Say "no -Worktree given: running the full dev.ps1 test"
-}
-if ($proof.Mode -and $proof.Commit) {
-    & $git merge-base --is-ancestor $proof.Commit $head
-    if ($LASTEXITCODE -ne 0) { $proof = $null; Say "its commit is not merged into main: the proof does not apply" }
+    Say "no -Worktree given: the full dev.ps1 test is needed"
 }
 
 if ($proof -and $proof.Mode) {
+    if ($DryRun) {
+        Say "(dry run) path: $(if ($proof.Mode -eq 'docs') { 'dev.ps1 docs only' } else { 'no test' }) - $($proof.Mode): the builder's run covers this tree"
+        exit 0
+    }
     if ($proof.Mode -eq "docs") {
         $docs = & $dev docs *>&1 | Out-String
         if ($docs -notmatch "ALL GREEN \(docs\)") {
@@ -48,11 +50,12 @@ if ($proof -and $proof.Mode) {
         }
         Say "dev.ps1 docs ALL GREEN"
     }
-    Copy-Item -LiteralPath (Join-Path $Worktree "output\last-green-test.txt") -Destination (Join-Path $Repo "output\last-green-test.txt") -Force
+    Copy-Item -LiteralPath $proof.Marker -Destination (Join-Path $Repo "output\last-green-test.txt") -Force
     Say "GREEN: the full test was skipped (the builder's green run covers this code)"
     exit 0
 }
 
+if ($DryRun) { Say "(dry run) path: the full dev.ps1 test - $(if ($proof) { $proof.Why } else { 'no builder run to reuse' })"; exit 0 }
 Say "running the full dev.ps1 test"
 $test = & $dev test *>&1 | Out-String
 # The whole run is kept: a red step that prints no FAIL line (a lint, a build error) was lost before
