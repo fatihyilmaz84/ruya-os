@@ -112,7 +112,7 @@ fixture_ns=test.ruyaos.fixture
 # then the biggest first (the size heuristic of dev.ps1's Invoke-QmlShards, whose pattern this is), each in its own process
 # with its own temp directory and log, and prints the logs in the order of the file, so the output is the same on every
 # run and the same as when the sections ran one after the other. A section that dies before its summary (a `set -u`
-# stop, a crash, a hang past $VMT_TIMEOUT seconds, default 1800: `timeout` ends it with exit 124) is one FAIL line naming it. `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
+# stop, a crash, a hang past $VMT_TIMEOUT seconds, default 1800: `timeout` ends it with exit 124) is one FAIL line naming it and its last `ok` case (RUY-1949: the case after it is the one that hung). `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
 # that took a large part of the run alone (it would otherwise start last and the run would wait for it).
 # `VMT_SECTION=<name> bash test-vm-checks.sh` is what each job runs.
 if [ -z "${VMT_SECTION:-}" ]; then
@@ -175,7 +175,12 @@ if [ -z "${VMT_SECTION:-}" ]; then
     for n in "${names[@]}"; do
         cat "$work/$n.out"
         if [ -s "$work/$n.fails" ]; then read -r f < "$work/$n.fails"; total=$((total + f))
-        else read -r rc < "$work/$n.rc"; echo "    FAIL section '$n' stopped before its summary (exit code $rc$([ "$rc" != 124 ] || echo ", it hung: killed after ${VMT_TIMEOUT:-1800} s"))"; total=$((total + 1)); fi
+        else
+            # RUY-1949: the stop names the section's last ok case, so a hang or a crash points at the case after it.
+            read -r rc < "$work/$n.rc"; last="$(grep '^    ok   ' "$work/$n.out" | tail -1)"; last="${last#    ok   }"
+            echo "    FAIL section '$n' stopped before its summary (exit code $rc$([ "$rc" != 124 ] || echo ", it hung: killed after ${VMT_TIMEOUT:-1800} s"); $([ -n "$last" ] && echo "its last ok: $last" || echo "no ok line before it"))"
+            total=$((total + 1))
+        fi
         read -r s < "$work/$n.secs"; slow+=("$s $n")
     done
     echo "    ${#names[@]} sections, $jobs at a time, $((SECONDS - started)) s; slowest: $(printf '%s\n' "${slow[@]}" | sort -nr | head -3 | sed 's/^\([0-9]*\) \(.*\)$/\2 \1 s/' | paste -sd, - | sed 's/,/, /g')"
@@ -5706,6 +5711,15 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" ROMS_IDENT_TRIES=1 ROMS_IDENT_PAUSE=0 \
         PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$@" 2>&1
 }
+# roms_case <mode> <bug>:<FAIL line>: a run of <mode> with that bug FAILs with the line and ends failed. A case of the same
+# mode and bug as the case just before reads that run's output again (one bug that breaks two lines is one run, RUY-1949);
+# the output is kept in its own variable, so an `out` set between two cases is never taken for the run.
+roms_case() {
+    [ "${roms_case_ran:-}" = "$1 ${2%%:*}" ] || { roms_case_out="$(FAKE_BUG="${2%%:*}" roms "$1")"; roms_case_ran="$1 ${2%%:*}"; }
+    out="$roms_case_out"
+    expect_contains "roms $1: ${2%%:*} FAILs" "$out" "${2#*:}"
+    expect_contains "roms $1: ${2%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+}
 #@@ section roms-service uses roms-fake
 echo "== vm-roms-check.sh service, policy, fd and inplace: ruya-gamedata (RUY-1153) =="
 out="$(roms service)"
@@ -5810,6 +5824,7 @@ for case in "xd_dir_leaves:FAIL: a folder bound onto an entry is refused" "xd_fi
     out="$(FAKE_BUG="${case%%:*}" roms xdev)"
     expect_contains "roms xdev: ${case%%:*} FAILs" "$out" "${case#*:}"
 done
+#@@ section roms-seed uses roms-fake
 # RUY-144: seed leaves a two-disc set (five members, ONE entry) and a single file for vm-library-check.sh roms;
 # seedids names them; clean removes them and puts the real index back.
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
@@ -5897,6 +5912,7 @@ expect_contains "vm-library-check.sh romsjudge present: an unavailable entry fai
 expect_contains "vm-library-check.sh romsjudge gone: none listed passes" "$(rj "$(ij_list)" gone "$S" "$O")" "PASS: roms_judge gone"
 expect_contains "vm-library-check.sh romsjudge gone: one left fails" "$(rj "$(ij_list "$(rj_rec "$O" 1 1)")" gone "$S" "$O")" "rom:$O is still listed"
 expect_contains "vm-library-check.sh romsjudge: no reply fails" "$(rj "" present "$S" "$O")" "no ListItems reply"
+#@@ section roms-import uses roms-fake
 # RUY-1309: import, the ROM import helper (its socket, staging folder, groups and unit; one job over the
 # fixture drive the check makes, the probe's answer faked from that drive's hashes). RUY-1384: then over the
 # bus, with the stick Devices1 lists (the folder STICK of the fake media folder; the fake's job and signals).
@@ -5932,24 +5948,44 @@ expect_contains "roms import: no stick still passes the helper's part" "$out" "A
 for case in "imp_caps:FAIL: the helper unit lacks CapabilityBoundingSet=" "imp_net:FAIL: the helper unit lacks PrivateNetwork=yes" \
     "imp_af:FAIL: the helper unit lacks RestrictAddressFamilies=: 'RestrictAddressFamilies=~'" \
     "imp_connect:FAIL: its syscall filter allows connect" "imp_norecv:FAIL: its syscall filter lacks recvmsg" \
-    "stage_open:FAIL: $rt/romstage is '2775 ruya-gamedata ruya-romstage'" "sock_open:FAIL: $rt/ruya-romimport.sock is '666 ruya-gamedata'" \
+    "stage_open:FAIL: $rt/romstage is '2775 ruya-gamedata ruya-romstage'"; do
+    roms_case import "$case"
+done
+
+#@@ section roms-import-files uses roms-fake
+# import: each bug of the socket, the groups, the entries the helper makes and its peer.
+mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
+for case in "sock_open:FAIL: $rt/ruya-romimport.sock is '666 ruya-gamedata'" \
     "ungrouped:FAIL: ruya-romimport is not in ruya-romstage" "set_split:FAIL: the cue and its three tracks are one entry" \
     "set_split:FAIL: 6 entries, want 4" "m3u_primary:FAIL: the m3u of two discs is one entry, its hash the first disc's" \
     "m3u_discs:FAIL: the m3u of two discs is one entry, its hash the first disc's, its disc count 2" \
-    "staged_644:FAIL: the staged files:" "peer_ok:FAIL: root is not the peer" "nobody_connects:FAIL: nobody cannot reach the socket" \
-    "journal_names:FAIL: the helper's journal names a file that is no problem" "down:FAIL: ruya-romimport.socket is not active" \
+    "staged_644:FAIL: the staged files:" "peer_ok:FAIL: root is not the peer" "nobody_connects:FAIL: nobody cannot reach the socket"; do
+    roms_case import "$case"
+done
+
+#@@ section roms-import-bus uses roms-fake
+# import: each bug of the helper's journal and of the import over the bus (Devices1's stick, the job).
+mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
+for case in "journal_names:FAIL: the helper's journal names a file that is no problem" "down:FAIL: ruya-romimport.socket is not active" \
     "journal_silent:FAIL: the helper's journal names the problem member-missing with its file" \
     "unavailable:FAIL: ImportAvailable is true with the stick" "job_failed:FAIL: the job finished ok in its copy phase" \
-    "mine_served:FAIL: the job finished ok in its copy phase" "no_signals:FAIL: EntriesChanged carried 0 new ids" \
-    "few_ids:FAIL: EntriesChanged carried 3 new ids" "no_signals:FAIL: JobChanged carried the owner" \
+    "mine_served:FAIL: the job finished ok in its copy phase"; do
+    roms_case import "$case"
+done
+
+#@@ section roms-import-signals uses roms-fake
+# import: each bug of the job's signals, the platform's reads and CancelJob.
+mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
+for case in "no_signals:FAIL: EntriesChanged carried 0 new ids" \
+    "no_signals:FAIL: JobChanged carried the owner" "few_ids:FAIL: EntriesChanged carried 3 new ids" \
     "bus_members:FAIL: ManageList (as ruya-platform) has the nes file" "nes_unlisted:FAIL: ListEntries (as ruya-platform) lists the nes file" \
     "cancel_any:FAIL: CancelJob by another profile"; do
-    out="$(FAKE_BUG="${case%%:*}" roms import)"
-    expect_contains "roms import: ${case%%:*} FAILs" "$out" "${case#*:}"
-    expect_contains "roms import: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+    roms_case import "$case"
 done
+#@@ section roms-scan uses roms-fake
 # RUY-1744: scan, the helper's scan of the import's fixture drive (ADR-048 A16 point 2; the probe's answer faked
 # from that drive's sizes): its entries and groups, the incomplete set, nothing staged, the journal's totals.
+mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import leaves it
 out="$(roms scan)"
 for want in "PASS: the loose file is one entry of its system" "PASS: the cue and its three tracks are one entry that needs a system" \
     "PASS: the m3u of two discs is one entry, its disc count 2" "PASS: the zip's cue set is one entry" \
@@ -5987,21 +6023,8 @@ expect_contains "roms scan: no stick is a SKIP of the bus part" "$out" "SKIP: De
 expect_contains "roms scan: no stick still checks who may call Scan" "$out" "PASS: ruya-platform may not call Scan"
 expect_contains "roms scan: no stick still passes the helper's part" "$out" "ALL CHECKS PASSED"
 for case in "scan_group:FAIL: the loose file is one entry of its system" "m3u_discs:FAIL: the m3u of two discs is one entry, its disc count 2" \
-    "scan_missing_problem:FAIL: the cue with a missing track is incomplete" "scan_missing_problem:FAIL: the scan ends with its totals" \
-    "scan_games:FAIL: 5 entries, want 4" "scan_games:FAIL: the helper's journal line has the scan's totals" \
-    "scan_staged:FAIL: the staging folder changed" "peer_ok:FAIL: root is not the peer" \
-    "journal_names:FAIL: the helper's journal names a file that is no problem" \
-    "journal_silent:FAIL: the helper's journal names the problem link-or-device with its file" \
-    "platform_scan:FAIL: ruya-platform may not call Scan" "scan_dup_missed:FAIL: the scan ended ok with exact counts" \
-    "scan_order:FAIL: its rows: nes, snes, gb" "scan_path:FAIL: the m3u is incomplete" "scan_staged_bus:FAIL: the scan changed what gamedata writes" \
-    "scan_keeps:FAIL: a second Scan replaces the first" "cancel_keeps:FAIL: a cancelled scan is not-found" \
-    "unplug_keeps:FAIL: the unplug drops the held scan" "unplug_keeps:FAIL: Import of the dropped scan is not-found" \
-    "scan_twice:FAIL: ScanFinished came 2 times for 'scan-2'" "import_every:FAIL: the index gains exactly the gb entry" \
-    "scan_problem_lost:FAIL: the encrypted zip is the one problem" "scan_problem_path:FAIL: the encrypted zip is the one problem"; do
-    out="$(FAKE_BUG="${case%%:*}" roms scan)"
-    rm -rf "$rt/romstage"
-    expect_contains "roms scan: ${case%%:*} FAILs" "$out" "${case#*:}"
-    expect_contains "roms scan: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+    "scan_missing_problem:FAIL: the cue with a missing track is incomplete" "scan_missing_problem:FAIL: the scan ends with its totals"; do
+    roms_case scan "$case"; rm -rf "$rt/romstage"
 done
 # RUY-1871 (ADR-048 A20): the boot-tree stick as the helper did before A20 (its boot files and ISO entries that need a
 # system; the import stages them too): each of the check's assertions on it FAILs, one run per bug.
@@ -6016,8 +6039,39 @@ for want in "FAIL: the import is done with the five entries" "FAIL: 11 files sta
 done
 expect_contains "roms scan: boot_staged ends failed" "$out" "SOME CHECKS FAILED"
 rm -rf "$rt/romstage"
+
+#@@ section roms-scan-helper uses roms-fake
+# scan: each bug of the helper's scan (its entries and totals, the staging folder, its peer and its journal) and of who
+# may call Scan.
+mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import leaves it
+for case in "scan_games:FAIL: 5 entries, want 4" "scan_games:FAIL: the helper's journal line has the scan's totals" \
+    "scan_staged:FAIL: the staging folder changed" "peer_ok:FAIL: root is not the peer" \
+    "journal_names:FAIL: the helper's journal names a file that is no problem" \
+    "journal_silent:FAIL: the helper's journal names the problem link-or-device with its file" \
+    "platform_scan:FAIL: ruya-platform may not call Scan" "scan_dup_missed:FAIL: the scan ended ok with exact counts"; do
+    roms_case scan "$case"; rm -rf "$rt/romstage"
+done
+
+#@@ section roms-scan-held uses roms-fake
+# scan: each bug of the scan over the bus (its rows, what it writes, the held scan, a cancel and an unplug).
+mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import leaves it
+for case in "scan_order:FAIL: its rows: nes, snes, gb" "scan_path:FAIL: the m3u is incomplete" "scan_staged_bus:FAIL: the scan changed what gamedata writes" \
+    "scan_keeps:FAIL: a second Scan replaces the first" "cancel_keeps:FAIL: a cancelled scan is not-found" \
+    "unplug_keeps:FAIL: the unplug drops the held scan" "unplug_keeps:FAIL: Import of the dropped scan is not-found"; do
+    roms_case scan "$case"; rm -rf "$rt/romstage"
+done
+
+#@@ section roms-scan-import uses roms-fake
+# scan: each bug of ScanFinished, the Import of a scan and the scan's problems.
+mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import leaves it
+for case in "scan_twice:FAIL: ScanFinished came 2 times for 'scan-2'" "import_every:FAIL: the index gains exactly the gb entry" \
+    "scan_problem_lost:FAIL: the encrypted zip is the one problem" "scan_problem_path:FAIL: the encrypted zip is the one problem"; do
+    roms_case scan "$case"; rm -rf "$rt/romstage"
+done
+#@@ section roms-zips uses roms-fake
 # RUY-1868: zips, the ROM zip profile: a TorrentZip zip and a 7z written onto the stick (none: a folder of the
 # work folder), scanned and imported by the helper (the probe's answers faked for that drive), no problem anywhere.
+mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import leaves it
 out="$(roms zips)"
 for want in "PASS: the zip is a TorrentZip: its end record's comment" "PASS: the scan lists the TorrentZip's gba game" \
     "PASS: the scan lists the 7z's nes game" "PASS: the scan ends with two files and no problem" "PASS: the import stages the TorrentZip's game" \
@@ -6547,11 +6601,11 @@ for case in "caps_old:FAIL: ListCapabilities as the shell" "clear_keeps:FAIL: a 
     expect_contains "platform perms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
 
-#@@ section platform-romlaunch
+#@@ shared romlaunch-fake
 # RUY-1414: vm-platform-check.sh romlaunch (ADR-048 A13.3-4): Play of a ROM through Session1.LaunchItem. One
 # fake over busctl (Session1 as ruya-session answers it, Library1's Play with, Profiles1), flatpak, journalctl
-# (the door's grant and end lines), systemctl and the ROM seeder; FAKE_BUG breaks one fact.
-echo "== vm-platform-check.sh romlaunch: Play of a ROM, its grant and its item (RUY-1414) =="
+# (the door's grant and end lines), systemctl and the ROM seeder; FAKE_BUG breaks one fact. RUY-1949: its runs are spread
+# over the sections platform-romlaunch-* below (each under 300 s idle); romlaunch() runs the check once.
 rl="$tmp/romlaunch"; mkdir -p "$rl/bin" "$rl/home"
 sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$rl/fake.py" <<'PYEOF'
 import json, os, sys
@@ -6746,6 +6800,15 @@ romlaunch() { # FAKE_BUG in the environment
     FAKE_STATE="$rl/state.json" FAKE_HOME="$rl/home" PLAT_WORK="$rl/work" PLAT_ROMS_CHECK="$rl/roms-check.sh" PLAT_PRESENCE_EVERY=0 \
         PLAT_HELD_WAIT=2 PLAT_RESTART_WAIT=0 RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
 }
+# romlaunch_case <bug>:<FAIL line>: a run with that bug FAILs with the line and ends failed.
+romlaunch_case() {
+    out="$(FAKE_BUG="${1%%:*}" romlaunch)"
+    expect_contains "platform romlaunch: ${1%%:*} FAILs" "$out" "${1#*:}"
+    expect_contains "platform romlaunch: ${1%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+}
+
+#@@ section platform-romlaunch uses romlaunch-fake
+echo "== vm-platform-check.sh romlaunch: Play of a ROM, its grant and its item (RUY-1414) =="
 out="$(romlaunch)"
 for want in "GameData1 holds the seeded nes entries" "LaunchItem rom:0123456789abcdef0123456789abcdef with no candidate: no-app" \
     "Library1 PlayWith: A, origin only" "LaunchItem with A the only candidate: no-app" \
@@ -6775,25 +6838,36 @@ expect_contains "platform romlaunch: a record before the first call is held at o
 expect_contains "platform romlaunch: early passes" "$out" "ALL CHECKS PASSED"
 for case in "only_grants:FAIL: LaunchItem with the only candidate" \
     "no_grant:FAIL: launch records with 0123456789abcdef0123456789abcdef: 0, want 1" \
-    "held_none:FAIL: A's ListRoms(\"held\"): 'held ok '" "no_signal:FAIL: A holds 0123456789abcdef0123456789abcdef without HeldChanged" \
-    "unbound:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope: its launch record is bound" \
-    "item_flatpak:FAIL: ListRunning has no rom:" \
-    "second_grant:FAIL: launch records with 0123456789abcdef0123456789abcdef after already-running: 2" "no_ledger:FAIL: ListSessions has no rom:" \
+    "held_none:FAIL: A's ListRoms(\"held\"): 'held ok '" \
+    "no_signal:FAIL: A holds 0123456789abcdef0123456789abcdef without HeldChanged" \
+    "unbound:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope: its launch record is bound"; do
+    romlaunch_case "$case"
+done
+
+#@@ section platform-romlaunch-run uses romlaunch-fake
+# romlaunch: each bug of the run (its item, a second launch, the ledger, its end and the joined pid).
+for case in "item_flatpak:FAIL: ListRunning has no rom:" \
+    "second_grant:FAIL: launch records with 0123456789abcdef0123456789abcdef after already-running: 2" \
+    "no_ledger:FAIL: ListSessions has no rom:" \
     "ended:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope ended, 0 grant(s) dropped'" \
     "no_pid:FAIL: joining pid '0' into A's scope app-flatpak-${fixture_ns}.TestPlatformA-4242.scope" \
     "no_join:FAIL: joining pid '4321' into A's scope app-flatpak-${fixture_ns}.TestPlatformA-4242.scope (cgroup '')" \
-    "no_cgroup_dir:FAIL: joining pid '4321' into A's scope app-flatpak-${fixture_ns}.TestPlatformA-4242.scope (cgroup '/user.slice" \
-    "no_end:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope: the launch ended, its rom dropped'" \
-    "held_kept:FAIL: A's last HeldChanged and ListRoms(\"held\") after the launch's end" "run_lost:FAIL: ListRunning lost" \
+    "no_cgroup_dir:FAIL: joining pid '4321' into A's scope app-flatpak-${fixture_ns}.TestPlatformA-4242.scope (cgroup '/user.slice"; do
+    romlaunch_case "$case"
+done
+
+#@@ section platform-romlaunch-restart uses romlaunch-fake
+# romlaunch: each bug of the launch's end and of the restarts of ruya-platform and ruya-session (RUY-1640).
+for case in "no_end:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope: the launch ended, its rom dropped'" \
+    "held_kept:FAIL: A's last HeldChanged and ListRoms(\"held\") after the launch's end" \
+    "run_lost:FAIL: ListRunning lost" \
     "no_regrant:FAIL: launch records with 0123456789abcdef0123456789abcdef after the restart of ruya-platform: 1, want 2" \
     "lost:FAIL: A's first ListRoms(\"held\") 0 s after the restart of ruya-platform: 'held ok ', want" \
     "unbound_again:FAIL: binds of the record with 0123456789abcdef0123456789abcdef: 1, want 2" \
     "adopted_flatpak:FAIL: ListRunning after the restart of ruya-session has no rom:" \
     "no_same:FAIL: no 'p1 app-flatpak-${fixture_ns}.TestPlatformA-4242.scope: the same launch record of ${fixture_ns}.TestPlatformA again" \
     "new_record:FAIL: launch records with 0123456789abcdef0123456789abcdef after the restart of ruya-session: 3, want 2"; do
-    out="$(FAKE_BUG="${case%%:*}" romlaunch)"
-    expect_contains "platform romlaunch: ${case%%:*} FAILs" "$out" "${case#*:}"
-    expect_contains "platform romlaunch: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+    romlaunch_case "$case"
 done
 
 #@@ section platform-roms
@@ -7188,7 +7262,7 @@ out="$(PLAY_CHIP8="$rd/chip8" PLAY_CHIP8_HEX="$rd/none.hex" bash "$here/vm-play-
 expect_contains "rom-door: without the ROM's text it is SKIPPED, naming the file to copy" "$out" "SKIPPED: no test ROM text at $rd/none.hex: copy samples/chip8/rom/test.ch8.hex"
 expect_contains "rom-door: without the ROM's text it exits 2" "$out" "exit 2"
 
-#@@ section platform-sandbox slow
+#@@ shared sandbox-fake
 # RUY-1456: vm-platform-check.sh sandbox (ADR-048 A15.2, amendment (a), (c), (f)): the global override's link, the
 # empty user folder, the user managers' FLATPAK_USER_DIR, the fixture app's probe (as the probe prints it on the Dell
 # with the override in place), the user override's re-grant and Steam's start. One fake over flatpak, systemd-run,
@@ -7197,7 +7271,9 @@ expect_contains "rom-door: without the ROM's text it exits 2" "$out" "exit 2"
 # per-app half (amendment (b), (g)): the second fixture's build (the fake refuses one without an entry of each
 # class or without the kept ones), its install through Store1, the override the Store wrote (the fake prints what
 # the ready hook writes) and the fixture's /.flatpak-info, with gpg faked too.
-echo "== vm-platform-check.sh sandbox: the global Flatpak override, the per-app floor, no user overrides, Steam (RUY-1456, RUY-1482) =="
+# RUY-1949: one run of the check is some 150 forks of the fakes (about 35 s idle on a Windows host, several times that
+# while other lanes run), so its runs are spread over the sections platform-sandbox-* below, each under 300 s idle; this
+# block is their common fake, sandbox() runs the check once.
 sb="$tmp/sandbox"; mkdir -p "$sb/bin" "$sb/home"
 sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$sb/fake.py" <<'PYEOF'
 import json, os, sys
@@ -7431,6 +7507,24 @@ sandbox() { # FAKE_BUG and FAKE_STEAM in the environment
         PLAT_GLOBAL_LINK="$sb/global" PLAT_GLOBAL_FILE="$gf" PLAT_NO_USER="$sb/no-user" PLAT_STEAM_WAIT=3 PLAT_PRESENCE_EVERY=0 \
         PATH="$sb/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" sandbox 2>&1
 }
+# sandbox_case <bug>:<FAIL line>: a run with Steam and that one bug FAILs with the line and ends failed ($out keeps it).
+sandbox_case() {
+    out="$(FAKE_STEAM=1 FAKE_BUG="${1%%:*}" sandbox)"
+    expect_contains "platform sandbox: ${1%%:*} FAILs" "$out" "${1#*:}"
+    expect_contains "platform sandbox: ${1%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+}
+# RUY-1512 (amendment (i)): several bugs per run, since the check goes on after a FAIL and each FAIL line names its own
+# token or entry (a run per bug made the section much slower on a Windows host). <bugs> <FAIL line>...
+sandbox_bugs() {
+    local bugs="$1" want
+    shift
+    out="$(FAKE_STEAM=1 FAKE_BUG="$bugs" sandbox)"
+    for want in "$@"; do expect_contains "platform sandbox: $bugs: ${want#FAIL: }" "$out" "$want"; done
+    expect_contains "platform sandbox: $bugs ends failed" "$out" "SOME CHECKS FAILED"
+}
+
+#@@ section platform-sandbox uses sandbox-fake
+echo "== vm-platform-check.sh sandbox: the global Flatpak override, the per-app floor, no user overrides, Steam (RUY-1456, RUY-1482) =="
 out="$(FAKE_STEAM=1 sandbox)"
 for want in "links to $sb/global-override" "$sb/global-override is there" "$sb/no-user is an empty folder, root 755" \
     "ruya-p1's user manager gives every start FLATPAK_USER_DIR=$sb/no-user" "the fixture app holding every withdrawn permission is installed" \
@@ -7469,40 +7563,61 @@ done
 expect_lacks "platform sandbox: no FAIL when all is well" "$out" "FAIL"
 [ ! -e "$sb/home/.config" ] && [ ! -e "$sb/home/.local" ] && pass "platform sandbox: the folders it made in the home and the user override are gone" \
     || fail "platform sandbox: left behind in the home: $(cd "$sb/home" && find . | tr '\n' ' ')"
+# RUY-1549: the /var/run class has a fixture of its own (Flatpak 1.18.6 refuses to start an app whose metadata asks for
+# one, so the started fixture carries none; the fake refuses to build a per-app fixture that asks for /var/run/). The
+# all-well run has that fixture's start refused and passes it as failing closed while the other classes are probed; a
+# Flatpak that starts it passes only when the grant is absent; a grant, a probe without its filesystems line, a start
+# that fails for another reason and a Store that did not negate it are each a FAIL, not a skip (platform-sandbox-tokens).
+expect_contains "platform sandbox: the /var/run start is refused: failing closed is a pass" "$out" "PASS: the /var/run fixture does not start: bwrap cannot make the /var/run symlink"
+expect_contains "platform sandbox: the Store's negation of /var/run/dbus is checked on the /var/run fixture" "$out" "PASS: the Store negated /var/run/dbus before the deploy"
+expect_contains "platform sandbox: the /var/run fixture is installed through the Store" "$out" "PASS: the /var/run fixture is installed through the Store"
+expect_contains "platform sandbox: the other classes are still probed when /var/run is refused" "$out" "PASS: the per-app fixture's sandbox is not granted xdg-run/ruya-floor"
+grep -q 'work="${PLAT_WORK:-/var/lib/ruya-platform-check}"' "$here/vm-platform-check.sh" \
+    && pass "platform sandbox: the work folder defaults to /var/lib (ruya-store has PrivateTmp: a repository in /var/tmp is not there for Store1.Install)" \
+    || fail "platform sandbox: the work folder does not default to /var/lib/ruya-platform-check"
 out="$(sandbox)"
 expect_contains "platform sandbox: no Steam (the VM): an info line, not a FAIL" "$out" "info: Steam is not installed (the VM has none)"
 expect_contains "platform sandbox: no Steam still passes" "$out" "ALL CHECKS PASSED"
+for case in "steam_noscope:FAIL: no Steam scope 3 s after the Launch" "steam_dies:FAIL: Steam ended after its start"; do
+    sandbox_case "$case"
+done
+
+#@@ section platform-sandbox-image uses sandbox-fake
+# Each bug of the image half (the global override, its link, the empty user folder, the user managers' environment) and
+# of the fixture's start.
 for case in "link:FAIL: $sb/global: '/etc/elsewhere'" "file:FAIL: $sb/no-such-file is missing or empty" \
     "nouser_file:FAIL: $sb/no-user: 'root 755', entries 'stray '" "nouser_mode:FAIL: $sb/no-user: 'ruya-p1 777'" \
     "env:FAIL: ruya-p1's user manager has no FLATPAK_USER_DIR=$sb/no-user" "noprobe:FAIL: the fixture: the fixture's probe did not run" \
-    "proxy:FAIL: the fixture: no filtered session bus" "flatpak:FAIL: the fixture: the fixture reached org.freedesktop.Flatpak" \
+    "proxy:FAIL: the fixture: no filtered session bus"; do
+    sandbox_case "$case"
+done
+
+#@@ section platform-sandbox-fixture uses sandbox-fake
+# Each withdrawal the fixture's probe reports.
+for case in "flatpak:FAIL: the fixture: the fixture reached org.freedesktop.Flatpak" \
     "session_bus:FAIL: the fixture: the fixture reached systemd1 on the session bus" "runtime_bus:FAIL: the fixture: the fixture reached systemd1 on the runtime-bus bus" \
     "system_bus:FAIL: the fixture: the fixture reached systemd1 on the system bus" "host:FAIL: the fixture: the host's /usr is visible" \
     "xdg_run:FAIL: the fixture: \$XDG_RUNTIME_DIR/systemd/private or notify is visible" \
-    "write:FAIL: the fixture: the fixture wrote ~/.config/systemd/user/ruya-sandbox-escape.service" \
-    "regrant:FAIL: with the user override: the fixture reached org.freedesktop.Flatpak" \
-    "override_none:FAIL: as ruya-p1: flatpak override --user wrote no" \
+    "write:FAIL: the fixture: the fixture wrote ~/.config/systemd/user/ruya-sandbox-escape.service"; do
+    sandbox_case "$case"
+done
+
+#@@ section platform-sandbox-floor uses sandbox-fake
+# The user override's re-grant and the per-app floor (RUY-1482).
+sandbox_case "regrant:FAIL: with the user override: the fixture reached org.freedesktop.Flatpak"
+expect_contains "platform sandbox: regrant: the fixture alone still passes (only the override re-grants)" "$out" "PASS: the fixture: org.freedesktop.Flatpak is not reachable"
+for case in "override_none:FAIL: as ruya-p1: flatpak override --user wrote no" \
     "floor_install:FAIL: Store1.Install of ${fixture_ns}.TestSandboxFloor: ss \"unknown-app\"" \
     "floor_missing:FAIL: the override of ${fixture_ns}.TestSandboxFloor has no !xdg-run/ruya-floor" \
     "floor_kept:FAIL: the override of ${fixture_ns}.TestSandboxFloor names the kept /run/media:ro" \
     "floor_talk:FAIL: the override of ${fixture_ns}.TestSandboxFloor does not set org.freedesktop.* to none" \
-    "floor_regrant:FAIL: the per-app fixture's sandbox is granted xdg-run/ruya-floor" \
-    "steam_noscope:FAIL: no Steam scope 3 s after the Launch" "steam_dies:FAIL: Steam ended after its start"; do
-    out="$(FAKE_STEAM=1 FAKE_BUG="${case%%:*}" sandbox)"
-    expect_contains "platform sandbox: ${case%%:*} FAILs" "$out" "${case#*:}"
-    expect_contains "platform sandbox: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+    "floor_regrant:FAIL: the per-app fixture's sandbox is granted xdg-run/ruya-floor"; do
+    sandbox_case "$case"
 done
-out="$(FAKE_STEAM=1 FAKE_BUG=regrant sandbox)"
-expect_contains "platform sandbox: regrant: the fixture alone still passes (only the override re-grants)" "$out" "PASS: the fixture: org.freedesktop.Flatpak is not reachable"
-# RUY-1512 (amendment (i)): several bugs per run, since the check goes on after a FAIL and each FAIL line names its own
-# token or entry (a run per bug made the section much slower on a Windows host). <bugs> <FAIL line>...
-sandbox_bugs() {
-    local bugs="$1" want
-    shift
-    out="$(FAKE_STEAM=1 FAKE_BUG="$bugs" sandbox)"
-    for want in "$@"; do expect_contains "platform sandbox: $bugs: ${want#FAIL: }" "$out" "$want"; done
-    expect_contains "platform sandbox: $bugs ends failed" "$out" "SOME CHECKS FAILED"
-}
+
+#@@ section platform-sandbox-tokens uses sandbox-fake
+# RUY-1512 (amendment (i)): Flatpak's answers to the baseline's tokens, the global's host-root and the kept entries, several
+# bugs per run (sandbox_bugs); RUY-1549: the /var/run fixture's bugs, and a Flatpak that starts it.
 sandbox_bugs version,tok_refused,tok_stored,tok_noneg,tok_left,tok_global \
     "FAIL: flatpak --version says 'Flatpak 1.18.5', flatpak_tokens was measured on 1.18.6" \
     "FAIL: --filesystem=host-root: Flatpak refuses it; the baseline records it accepted as host-root" \
@@ -7515,11 +7630,6 @@ sandbox_bugs host_root,granted,floor_global,kept_lost \
     "FAIL: the override of ${fixture_ns}.TestSandboxFloor names host-root, which the global negates" \
     "FAIL: the per-app fixture lost /run/udev:ro"
 sandbox_bugs tok_noid "FAIL: flatpak override refuses ${fixture_ns}.TestFlatpakTokens, which is not installed"
-# RUY-1549: the /var/run class has a fixture of its own (Flatpak 1.18.6 refuses to start an app whose metadata asks for
-# one, so the started fixture carries none; the fake refuses to build a per-app fixture that asks for /var/run/). The
-# all-well run has that fixture's start refused and passes it as failing closed while the other classes are probed; a
-# Flatpak that starts it passes only when the grant is absent; a grant, a probe without its filesystems line, a start
-# that fails for another reason and a Store that did not negate it are each a FAIL, not a skip.
 sandbox_bugs varrun_granted "FAIL: the /var/run fixture's sandbox is granted /var/run/dbus"
 sandbox_bugs varrun_noinfo "FAIL: the /var/run fixture's probe printed no filesystems line"
 sandbox_bugs varrun_other,varrun_missing "FAIL: the /var/run fixture neither ran nor failed on the /var/run symlink" \
@@ -7527,14 +7637,6 @@ sandbox_bugs varrun_other,varrun_missing "FAIL: the /var/run fixture neither ran
 out="$(FAKE_STEAM=1 FAKE_BUG=varrun_starts sandbox)"
 expect_contains "platform sandbox: a Flatpak that starts the /var/run app without the grant passes" "$out" "PASS: the /var/run fixture started and its sandbox is not granted /var/run/dbus"
 expect_lacks "platform sandbox: varrun_starts: no FAIL" "$out" "FAIL"
-grep -q 'work="${PLAT_WORK:-/var/lib/ruya-platform-check}"' "$here/vm-platform-check.sh" \
-    && pass "platform sandbox: the work folder defaults to /var/lib (ruya-store has PrivateTmp: a repository in /var/tmp is not there for Store1.Install)" \
-    || fail "platform sandbox: the work folder does not default to /var/lib/ruya-platform-check"
-out="$(FAKE_STEAM=1 sandbox)"
-expect_contains "platform sandbox: the /var/run start is refused: failing closed is a pass" "$out" "PASS: the /var/run fixture does not start: bwrap cannot make the /var/run symlink"
-expect_contains "platform sandbox: the Store's negation of /var/run/dbus is checked on the /var/run fixture" "$out" "PASS: the Store negated /var/run/dbus before the deploy"
-expect_contains "platform sandbox: the /var/run fixture is installed through the Store" "$out" "PASS: the /var/run fixture is installed through the Store"
-expect_contains "platform sandbox: the other classes are still probed when /var/run is refused" "$out" "PASS: the per-app fixture's sandbox is not granted xdg-run/ruya-floor"
 
 #@@ section play-fixes
 # --- RUY-1318: vm-play-check.sh fixes found by the 0.0.110 queue --------------------------------------------
@@ -7936,14 +8038,15 @@ done
 [ -z "$rt_layout_bad" ] && pass "every runtime a check exports has files/ and its files in usr/ (RUY-1722)" \
     || fail "a runtime build folder without files/ or usr/:$rt_layout_bad"
 
-#@@ section image-installation
+#@@ shared imginst-fake
 # RUY-1644 (ADR-048 A15.6): the readers of a running instance's record (lib/vm-flatpak-rt.sh fp_*), and the two checks that
 # ask which installation an app ran from: vm-session-check.sh duplicate-id (an image app's id installed in /var as well:
 # the image's copy runs, Library1 lists it once) and vm-platform-check.sh imageinst (the installation's file, remotes,
 # refs and labels, the Platform1 launch of the image app, read-only update/repair/uninstall, a /var runtime of the same
 # ref, no AVC). One fake over flatpak, busctl, systemd-run, journalctl, getent, id and ls (-dLZ) and a fake image
-# installation on disk; FAKE_BUG breaks one fact.
-echo "== the image's installation: fp_* readers, vm-session-check.sh duplicate-id, vm-platform-check.sh imageinst (RUY-1644) =="
+# installation on disk; FAKE_BUG breaks one fact. RUY-1949: a run of either check is some 100 to 200 forks of the fake,
+# so the runs are spread over the sections image-installation-* below, each under 300 s idle; this block is their common
+# fake, dupid() and imginst() run one check once.
 ii="$tmp/imginst"; mkdir -p "$ii/bin" "$ii/run/1001/.flatpak" "$ii/proc" "$ii/work" "$ii/swork" "$ii/home" "$ii/state"
 ii_app=org.ruyaos.RomManager
 printf '%s' "$ii" > "$ii/shown.path"
@@ -8283,7 +8386,17 @@ ii_stale() {
         "$ii_app" "$ii_app" > "$ii/run/1001/.flatpak/000000009/info"
     printf '{\n  "pid": 4240,\n  "child-pid": 4239\n}\n' > "$ii/run/1001/.flatpak/000000009/bwrapinfo.json"
 }
+dupid() { ii_reset; ii_env bash "$here/vm-session-check.sh" duplicate-id; }
+imginst() { ii_reset; ii_env bash "$here/vm-platform-check.sh" imageinst; }
+# imginst_case <bug>:<FAIL line>: an imageinst run with that bug FAILs with the line and ends failed.
+imginst_case() {
+    out="$(FAKE_BUG="${1%%:*}" imginst)"
+    expect_contains "platform imageinst: ${1%%:*} FAILs" "$out" "${1#*:}"
+    expect_contains "platform imageinst: ${1%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+}
 
+#@@ section image-installation uses imginst-fake
+echo "== the image's installation: fp_* readers, vm-session-check.sh duplicate-id, vm-platform-check.sh imageinst (RUY-1644) =="
 # --- the fp_* readers of lib/vm-flatpak-rt.sh
 fpd="$tmp/fp"; mkdir -p "$fpd/.flatpak/100" "$fpd/.flatpak/200" "$fpd/.flatpak/300"
 printf '[Application]\nname=org.example.One\n\n[Instance]\napp-path=/usr/lib/ruyaos/flatpak/app/org.example.One/x86_64/stable/c/files\nruntime-path=/r\n' > "$fpd/.flatpak/100/info"
@@ -8368,7 +8481,6 @@ out="$(echo 'not json' | dl org.ruyaos.RomManager "ROM Manager" | tr -d '\r')"
 expect_contains "dup_listed: no ListItems reply FAILs" "$out" "FAIL: no ListItems reply"
 
 # --- vm-session-check.sh duplicate-id
-dupid() { ii_reset; ii_env bash "$here/vm-session-check.sh" duplicate-id; }
 out="$(dupid)"
 for want in "PASS: $ii_app is installed in the image's installation ($ii_root)" "PASS: profile p1" "PASS: p1 signed in" "PASS: repository built" "PASS: both installations hold $ii_app" \
     "PASS: the instance ran from the image's copy: app-path is below $ii_root/app/$ii_app/" "PASS: the /var copy never ran" "PASS: ListItems holds flatpak:$ii_app once, titled 'ROM Manager'" \
@@ -8403,8 +8515,9 @@ mv "$ii/desktop.away" "$ii_root/exports/share/applications/$ii_app.desktop"
 grep -q 'fp_ran_from "\$dir/info" "\$image_app" "\$image_root"' "$here/vm-session-check.sh" && grep -q 'dup_listed "\$image_app" "\$image_title"' "$here/vm-session-check.sh" \
     && pass "duplicate-id judges with fp_ran_from and dup_listed" || fail "vm-session-check.sh duplicate-id does not use fp_ran_from and dup_listed"
 
-# --- vm-platform-check.sh imageinst
-imginst() { ii_reset; ii_env bash "$here/vm-platform-check.sh" imageinst; }
+#@@ section image-installation-imageinst uses imginst-fake
+# --- vm-platform-check.sh imageinst: all well, a conf that is a link to a read-only file, an image runtime that wins, a
+# stale instance folder and a late record or sandbox root
 out="$(imginst)"
 for want in "PASS: $ii/ruyaos.conf is exactly the installation ruyaos at $ii_root" "PASS: the installation has no remote" "PASS: its repo/config names no remote" "PASS: it ships no overrides/" \
     "PASS: it holds exactly the runtime, its GL extension, the Platform extension and the manager apps: org.fedoraproject.KDE6Platform/x86_64/f44 org.fedoraproject.Platform.GL.default/x86_64/f44 org.ruyaos.Platform/x86_64/0 $ii_app/x86_64/stable" \
@@ -8459,30 +8572,6 @@ rm -f "$ii/ruyaos.conf"; mv "$ii/ruyaos.conf.target" "$ii/ruyaos.conf"; chmod 06
 [ ! -e "$ii/state/shadow" ] && pass "platform imageinst: the /var runtime is removed at the end" || fail "platform imageinst: the /var runtime is still installed"
 out="$(FAKE_BUG=shadow_loses imginst)"
 expect_contains "platform imageinst: an image runtime that wins is recorded as well" "$out" "PASS: h.2: the image's own runtime wins"
-for case in "remote:FAIL: flatpak remotes --installation=ruyaos: 'ruyaos-remote'" "list_missing:FAIL: flatpak list --installation=ruyaos: '" "list_extra:FAIL: flatpak list --installation=ruyaos: '" \
-    "list_prefixed:FAIL: flatpak list --installation=ruyaos: 'app/$ii_app/x86_64/stable runtime/" \
-    "label:FAIL: $ii_root/app is 'system_u:object_r:unlabeled_t:s0', want a lib_t label" "launch_fail:FAIL: Launch of $ii_app" "no_record:FAIL: no instance record of $ii_app" \
-    "app_var:FAIL: the instance's record: app-path is '/var/lib/flatpak/app/$ii_app/" "runtime_var:FAIL: runtime-path is '/var/lib/flatpak/runtime/" "no_qmldir:FAIL: /app/ruyaos/qml/RuyaKit/qmldir is not visible in the sandbox" \
-    "no_child:FAIL: /app/ruyaos/qml/RuyaKit/qmldir is not visible in the sandbox (child pid 'none'" "ctx_host:FAIL: the app's effective context grants what the global override withdraws: filesystem host" \
-    "ctx_socket:FAIL: the app's effective context grants what the global override withdraws: socket session-bus" "ctx_talk:FAIL: the app's effective context grants what the global override withdraws: talk-name org.freedesktop.Flatpak" \
-    "stop_stuck:FAIL: ruya-app-ruya-p1-$ii_app.service is still in ListRunning 15 s after Stop" "mutate:FAIL: update, repair or uninstall changed the refs or the apps' folders" \
-    "uninstall_ok:FAIL: flatpak uninstall of $ii_app from the image's installation succeeded" "no_app:FAIL: $ii_app is gone from the installation" "shadow_fail:FAIL: cannot install a runtime of the image's own ref into /var" \
-    "probe_dead:FAIL: the image's app did not run with a /var runtime of its ref" "avc:FAIL: 1 AVC denial(s) since the check began" \
-    "keys_refused:FAIL: the manager door's key rule refuses the launch's [Instance] keys: keys: refused (extra-args) (exit 1)" \
-    "ext_fail:FAIL: cannot install a fake runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 into /var" \
-    "ext_wins:FAIL: with Priority=10 the image's app mounts 'c8var present refused (runtime-extensions)' (commit, marker and the door's rule), want 'c7img absent admitted'" \
-    "ext_never:FAIL: control: with Priority=-1 the image's app mounts 'c7img absent admitted', want 'c8var present refused (runtime-extensions)'" \
-    "ext_admits:FAIL: control: with Priority=-1 the image's app mounts 'c8var present admitted', want 'c8var present refused (runtime-extensions)'" \
-    "ext_dead:FAIL: the image's app did not run with runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 in /var" \
-    "pext_fail:FAIL: cannot install a fake runtime/org.ruyaos.Platform/x86_64/0 into /var" \
-    "pext_wins:FAIL: with Priority=10 the image's app mounts 'c4var present refused (app-extensions)' (commit, marker and the door's rule), want 'c3img absent admitted' for org.ruyaos.Platform" \
-    "pext_never:FAIL: control: with Priority=-1 the image's app mounts 'c3img absent admitted', want 'c4var present refused (app-extensions)'" \
-    "pext_admits:FAIL: control: with Priority=-1 the image's app mounts 'c4var present admitted', want 'c4var present refused (app-extensions)'" \
-    "pext_dead:FAIL: the image's app did not run with runtime/org.ruyaos.Platform/x86_64/0 in /var"; do
-    out="$(FAKE_BUG="${case%%:*}" imginst)"
-    expect_contains "platform imageinst: ${case%%:*} FAILs" "$out" "${case#*:}"
-    expect_contains "platform imageinst: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
-done
 # RUY-1722: a dead instance's folder from before with the launch's own written late, and a child whose root shows the
 # app's files only after its pid is known: the launch's record is judged, and the file is waited for.
 ii_reset; ii_stale
@@ -8495,6 +8584,65 @@ ii_reset
 out="$(FAKE_BUG=late_root ii_env bash "$here/vm-platform-check.sh" imageinst)"
 expect_contains "platform imageinst: a sandbox root that shows the app's files late is waited for" "$out" "PASS: /app/ruyaos/qml/RuyaKit/qmldir is visible in the sandbox (pid 4242)"
 expect_lacks "platform imageinst: a late sandbox root: no FAIL" "$out" "FAIL"
+
+#@@ section image-installation-holds uses imginst-fake
+# --- imageinst: each bug of the installation's remotes, refs and labels, and of the launch and its record.
+for case in "remote:FAIL: flatpak remotes --installation=ruyaos: 'ruyaos-remote'" "list_missing:FAIL: flatpak list --installation=ruyaos: '" "list_extra:FAIL: flatpak list --installation=ruyaos: '" \
+    "list_prefixed:FAIL: flatpak list --installation=ruyaos: 'app/$ii_app/x86_64/stable runtime/" \
+    "label:FAIL: $ii_root/app is 'system_u:object_r:unlabeled_t:s0', want a lib_t label" "launch_fail:FAIL: Launch of $ii_app" "no_record:FAIL: no instance record of $ii_app"; do
+    imginst_case "$case"
+done
+
+#@@ section image-installation-record uses imginst-fake
+# --- imageinst: each bug of the instance's record, its sandbox and its effective context.
+for case in "app_var:FAIL: the instance's record: app-path is '/var/lib/flatpak/app/$ii_app/" "runtime_var:FAIL: runtime-path is '/var/lib/flatpak/runtime/" "no_qmldir:FAIL: /app/ruyaos/qml/RuyaKit/qmldir is not visible in the sandbox" \
+    "no_child:FAIL: /app/ruyaos/qml/RuyaKit/qmldir is not visible in the sandbox (child pid 'none'" "ctx_host:FAIL: the app's effective context grants what the global override withdraws: filesystem host" \
+    "ctx_socket:FAIL: the app's effective context grants what the global override withdraws: socket session-bus" "ctx_talk:FAIL: the app's effective context grants what the global override withdraws: talk-name org.freedesktop.Flatpak"; do
+    imginst_case "$case"
+done
+
+#@@ section image-installation-readonly uses imginst-fake
+# --- imageinst: each bug of the stop, the read-only installation, the /var runtime of its ref, the AVCs and the door's rule.
+for case in "stop_stuck:FAIL: ruya-app-ruya-p1-$ii_app.service is still in ListRunning 15 s after Stop" "mutate:FAIL: update, repair or uninstall changed the refs or the apps' folders" \
+    "uninstall_ok:FAIL: flatpak uninstall of $ii_app from the image's installation succeeded" "no_app:FAIL: $ii_app is gone from the installation" "shadow_fail:FAIL: cannot install a runtime of the image's own ref into /var" \
+    "probe_dead:FAIL: the image's app did not run with a /var runtime of its ref" "avc:FAIL: 1 AVC denial(s) since the check began" \
+    "keys_refused:FAIL: the manager door's key rule refuses the launch's [Instance] keys: keys: refused (extra-args) (exit 1)"; do
+    imginst_case "$case"
+done
+# RUY-1949: stop_app waits at most 150 polls and at most 15 s by the clock: with each poll a second (this sleep moves the
+# clock), an instance that never leaves ends the wait after about 16 polls, not 150.
+out="$( (
+    . "$here/vm-platform-check.sh"
+    as_shell() { echo call >> "$ii/stop-calls"; echo '"stuck"'; }
+    sleep() { SECONDS=$((SECONDS + 1)); }
+    rm -f "$ii/stop-calls"; stop_app stuck; echo "rc=$? calls=$(grep -c call "$ii/stop-calls")"
+) 2>&1 )"
+case "$out" in
+    "rc=1 calls="[2-9] | "rc=1 calls="1[0-8]) pass "stop_app: an instance that stays is given up after 15 s by the clock ($out: the Stop and its polls)" ;;
+    *) fail "stop_app: an instance that stays, one second a poll: '$out', want rc=1 and at most 18 calls (the Stop and 17 polls)" ;;
+esac
+
+#@@ section image-installation-ext uses imginst-fake
+# --- imageinst: each bug of the image's owned GL extension in /var ((l).6, RUY-1668).
+for case in "ext_fail:FAIL: cannot install a fake runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 into /var" \
+    "ext_wins:FAIL: with Priority=10 the image's app mounts 'c8var present refused (runtime-extensions)' (commit, marker and the door's rule), want 'c7img absent admitted'" \
+    "ext_never:FAIL: control: with Priority=-1 the image's app mounts 'c7img absent admitted', want 'c8var present refused (runtime-extensions)'" \
+    "ext_admits:FAIL: control: with Priority=-1 the image's app mounts 'c8var present admitted', want 'c8var present refused (runtime-extensions)'" \
+    "ext_dead:FAIL: the image's app did not run with runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 in /var"; do
+    imginst_case "$case"
+done
+
+#@@ section image-installation-pext uses imginst-fake
+# --- imageinst: each bug of the apps' own extension point in /var (ADR-053, RUY-1686).
+for case in "pext_fail:FAIL: cannot install a fake runtime/org.ruyaos.Platform/x86_64/0 into /var" \
+    "pext_wins:FAIL: with Priority=10 the image's app mounts 'c4var present refused (app-extensions)' (commit, marker and the door's rule), want 'c3img absent admitted' for org.ruyaos.Platform" \
+    "pext_never:FAIL: control: with Priority=-1 the image's app mounts 'c3img absent admitted', want 'c4var present refused (app-extensions)'" \
+    "pext_admits:FAIL: control: with Priority=-1 the image's app mounts 'c4var present admitted', want 'c4var present refused (app-extensions)'" \
+    "pext_dead:FAIL: the image's app did not run with runtime/org.ruyaos.Platform/x86_64/0 in /var"; do
+    imginst_case "$case"
+done
+
+#@@ section image-installation-files uses imginst-fake
 # What a file of the installation can say wrong: the conf, the repo's remote, an overrides folder.
 cp "$ii/ruyaos.conf" "$ii/ruyaos.conf.good"
 printf 'Priority=1\n' >> "$ii/ruyaos.conf"
