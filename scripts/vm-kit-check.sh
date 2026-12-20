@@ -54,7 +54,7 @@ kwork="${KIT_WORK:-/var/lib/ruya-kit-check}"
 kwait="${KIT_WAIT:-30}"
 khelp="$kwork/helpers"
 pad1_phys="ruya-input/pad1"
-k_inst=""; k_dir=""; k_sc=""; k_apid=""; k_t0=""; k_b=""; k_orig=""; k_padpid=""; k_padid=""; k_standin=""; k_hold=""; k_real_node=""; k_standin_node=""
+k_inst=""; k_dir=""; k_sc=""; k_apid=""; k_t0=""; k_b=""; k_orig=""; k_padpid=""; k_padid=""; k_padt0=""; k_standin=""; k_hold=""; k_real_node=""; k_standin_node=""
 
 kit_helpers() {
     install -d -m 0755 "$kwork" "$khelp" || return 1
@@ -203,10 +203,12 @@ check_ui_app() {
 # Ruya Input's journal of this boot ([<since epoch>]), its own lines only.
 inputd_log() { journalctl -b ${1:+--since "@$1"} -u ruya-inputd.service -o cat --no-pager 2>/dev/null; }
 # The shell's "Who's playing?" opened for the probe's pad: it made that pad the navigator (SetNavigator, journal "navigator
-# <id>"; the id is the pad's own, new on every run). prompt_closed: the prompt let it go again after that (SetNavigator "").
-prompt_opened() { inputd_log | grep -qxF "ruya-inputd: navigator $k_padid"; }
+# <id>"). prompt_closed: the prompt let it go again after that (SetNavigator ""). Both read only the journal since this
+# probe started (k_padt0): the id is stable_id(salt, phys vm-check/pad0) (identity.rs), the same on every run on one install
+# and for every check that uses the probe's pad0, so a whole-boot read would pass at once on an earlier run's pair (RUY-1936).
+prompt_opened() { inputd_log "$k_padt0" | grep -qxF "ruya-inputd: navigator $k_padid"; }
 prompt_closed() {
-    inputd_log | awk -v o="ruya-inputd: navigator $k_padid" -v c='ruya-inputd: navigator cleared (SetNavigator "")' \
+    inputd_log "$k_padt0" | awk -v o="ruya-inputd: navigator $k_padid" -v c='ruya-inputd: navigator cleared (SetNavigator "")' \
         '$0 == o {s = 1; next} s && $0 == c {f = 1} END {exit !f}'
 }
 # The physical stand-in pad, seated as A's player 1, held until the end; taps on request (vm-input-probe.py pad --commands).
@@ -218,6 +220,7 @@ prompt_closed() {
 # pad only once the prompt has let it go.
 pad_start() {
     : > "$kwork/pad.cmd"
+    k_padt0="$(date +%s)"
     python3 "$khelp/vm-input-probe.py" pad 600 --commands "$kwork/pad.cmd" > "$kwork/pad.out" 2>&1 &
     k_padpid=$!
     wait_file "$kwork/pad.out" '^pad (id|not listed)' "$kwait"

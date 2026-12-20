@@ -9244,7 +9244,8 @@ grep -q '"installed": \[\]' "$rmx/clean-nobody/state.json" && grep -q '"remote":
 # button ui.json's pad1Confirm names; the shell opens the Hub over the game when the seated pad goes while the app still runs
 # (RUY-1828). The shell asks "Who's playing?" for the new pad at once (Ruya Input's journal: "navigator <id>"), the pad's
 # Back (tap east) closes it ("navigator cleared"), and a pad seated while the prompt is still open gets no pad1: the prompt
-# covers the app (RUY-1936). FAKE_BUG breaks one fact (each assertion has its mutation).
+# covers the app (RUY-1936); a late prompt after an earlier run's prompt pair for the same pad id (late_prompt) is waited for.
+# FAKE_BUG breaks one fact (each assertion has its mutation).
 echo "== vm-kit-check.sh: the kit's app host in the real RomManager (RUY-1785) =="
 kx="$tmp/kit"; mkdir -p "$kx/bin"
 door_fake_lib "$kx"
@@ -9315,11 +9316,22 @@ def tick():
             for _ in range(0 if "no_two_log" in bugs else 2 if "two_log_twice" in bugs else 1):
                 applog("ruya-apphost: two ruya-input/pad1 nodes; reading none")
 if tool == "journalctl" and "ruya-inputd.service" in args:
-    # Ruya Input's own journal: the lines the probe's pad and the fake shell's "Who's playing?" wrote (RUY-1936)
+    # Ruya Input's own journal: the lines the probe's pad and the fake shell's "Who's playing?" wrote (RUY-1936). They are
+    # written unstamped; each gets the clock of the first read that sees it, and --since @<t> leaves out the lines before t
+    # (an earlier run's prompt pair for the same pad id, seeded in the state).
     try:
-        sys.stdout.write(open(KX + "/inputd.log").read())
+        lines = open(KX + "/inputd.log").read().splitlines()
     except OSError:
-        pass
+        lines = []
+    journal = st.setdefault("inputd", [])
+    for line in lines[st.get("inputd_n", 0):]:
+        journal.append([st["clock"], line])
+    st["inputd_n"] = len(lines)
+    save()
+    since = int(args[args.index("--since") + 1].lstrip("@")) if "--since" in args else 0
+    for t, line in journal:
+        if t >= since:
+            print(line)
     sys.exit(0)
 if tool == "journalctl" and any(a.startswith("_PID=") for a in args):
     # the shell's own journal: the line the Hub opening over a game logs, once the pad went with the app in front
@@ -9485,8 +9497,10 @@ exec "$@"
 SHIMEOF
 # The probe: `pad <s> [--join <p>] --commands <file>` holds a pad; the fake shell asks "Who's playing?" for it at once (Ruya
 # Input's journal names it the navigator), its Back (tap east) answers Not now (navigator cleared), and `join <p>` (or --join)
-# seats it: the profile's virtual pad1 appears in the fake sysfs, unless the prompt is still open over the app (RUY-1936). It
-# taps on request; `mkdev pad` makes a second ruya-input/pad1 node as the profile's user. Each removes its node when ended.
+# seats it: the profile's virtual pad1 is in the fake sysfs while the pad is seated and no prompt is open over the app
+# (RUY-1936). late_prompt: the shell asks only 1 s after the pad came, or at once when a join comes first (it has not seen
+# the seat yet: the race of 0.0.124), and that prompt covers the app (its pad1 goes). It taps on request; `mkdev pad` makes
+# a second ruya-input/pad1 node as the profile's user. Each removes its node when ended.
 cat > "$kx/probe.sh" <<SHIMEOF
 #!/bin/bash
 rs="$real_sleep"
@@ -9504,23 +9518,29 @@ pad)
     echo "pad ready /dev/input/event40"
     echo "pad id $id"
     log() { echo "ruya-inputd: $1" >> "$FAKE_KX/inputd.log"; }
-    bug no_prompt || { log "navigator $id"; touch "$FAKE_KX/prompt-open"; }
-    # A seat while the prompt is still open: the prompt covers the app (route overlay), so no pad1 is made.
+    ask() { log "navigator $id"; touch "$FAKE_KX/prompt-open"; asked=1; }
+    asked=0; seated=0; ticks=0
+    bug no_prompt || bug late_prompt || ask
+    # A seated pad has its pad1 only while no prompt is open: the prompt covers the app (route overlay), so no pad1.
+    sync() { if [ "$seated" = 1 ] && [ ! -e "$FAKE_KX/prompt-open" ]; then [ -e "$FAKE_SYS/input50" ] || node input50 event50; else rm -rf "$FAKE_SYS/input50"; fi; }
     join() {
         if bug no_seat; then echo "joined not-allowed 0"; return; fi
-        [ -e "$FAKE_KX/prompt-open" ] || node input50 event50
+        bug late_prompt && [ "$asked" = 0 ] && ask
+        seated=1; sync
         echo "joined ok 1"
     }
     trap 'lost; rm -rf "$FAKE_SYS/input50"; exit 0' TERM
     [ -z "$joinp" ] || join
     done=0
     while :; do
+        ticks=$((ticks + 1))
+        if bug late_prompt && [ "$asked" = 0 ] && [ "$ticks" -gt 10 ]; then ask; sync; fi
         n=0
         while IFS= read -r line; do
             n=$((n + 1)); [ "$n" -gt "$done" ] || continue
             set -- $line
             if [ "$1" = tap ] && [ "$2" = east ] && [ -e "$FAKE_KX/prompt-open" ]; then
-                bug prompt_stays || { rm "$FAKE_KX/prompt-open"; log 'navigator cleared (SetNavigator "")'; }
+                bug prompt_stays || { rm "$FAKE_KX/prompt-open"; log 'navigator cleared (SetNavigator "")'; sync; }
                 echo "tapped $2"
             elif [ "$1" = tap ]; then echo "$2" > "$FAKE_KX/tapped"; echo "tapped $2"
             elif [ "$1" = join ]; then join
@@ -9548,6 +9568,8 @@ kitrun() { # <run folder> [<mode>], FAKE_BUG in the environment: one run of the 
     local rd="$1"
     rm -rf "$rd"; mkdir -p "$rd/run" "$rd/proc" "$rd/home" "$rd/ui/ruya-p1" "$rd/sys" "$rd/kx"
     case ",${FAKE_BUG:-}," in *,no_folder,*) rmdir "$rd/ui/ruya-p1" ;; esac
+    # late_prompt: Ruya Input's journal of this boot already holds an earlier run's prompt pair for the same pad id (RUY-1936).
+    case ",${FAKE_BUG:-}," in *,late_prompt,*) printf '%s' '{"n": 0, "clock": 1000, "inst": {}, "journal": [], "b": "", "ino": {}, "app": {}, "inputd_n": 0, "inputd": [[900, "ruya-inputd: navigator usb-1234-5678-0123456789ab"], [901, "ruya-inputd: navigator cleared (SetNavigator \"\")"]]}' > "$rd/state.json" ;; esac
     gain=0.5; case ",${FAKE_BUG:-}," in *,gain0,*) gain=0 ;; esac
     [ ! -d "$rd/ui/ruya-p1" ] || printf '{"version":1,"theme":"dreamglass","tier":"high","pad1Confirm":"east","soundTheme":"dreamglass","uiSoundGain":%s}' "$gain" > "$rd/ui/ruya-p1/ui.json"
     [ ! -f "$rd/ui/ruya-p1/ui.json" ] || cp "$rd/ui/ruya-p1/ui.json" "$rd/ui.json.first"
@@ -9562,6 +9584,7 @@ kitrun "$kx/good" &
 for m in ui pad sound; do kitrun "$kx/mode-$m" "$m" & done
 for b in $kit_bugs quit_ignored; do FAKE_BUG="$b" kitrun "$kx/bug-$b" & done
 FAKE_BUG=app_stopping kitrun "$kx/stopping" &
+FAKE_BUG=late_prompt kitrun "$kx/stale" &
 wait
 out="$(cat "$kx/good.out")"
 for want in "PASS: profile p1 is signed in" "PASS: no app runs (ListRunning is empty)" "PASS: $kx/good/ui/ruya-p1 is ruya-shell's, 0750" \
@@ -9590,6 +9613,13 @@ cmp -s "$kx/good/ui/ruya-p1/ui.json" "$kx/good/ui.json.first" && pass "kit: A's 
 grep -q '"inst": {}' "$kx/good/state.json" && grep -q '"b": ""' "$kx/good/state.json" && [ ! -e "$kx/good/ui/ruya-p2" ] && [ -z "$(ls "$kx/good/sys")" ] \
     && pass "kit: the app is stopped, profile B and its folder are gone, the pads' nodes are gone" || fail "kit: something the check made is left: $(head -c 300 "$kx/good/state.json"); sys: $(ls "$kx/good/sys" | tr '\n' ' ')"
 [ -e "$kx/good/kx/quit" ] && pass "kit: the seated pad is ended through its commands (quit), not killed" || fail "kit: the seated pad got no quit"
+# An earlier run's prompt pair for the same pad id (the id is stable per install) is not taken for this run's: the check
+# waits for this run's late prompt and answers it before it seats the pad (RUY-1936).
+out="$(cat "$kx/stale.out")"
+expect_contains "kit: an earlier run's prompt lines are not this run's: the late prompt is answered" "$out" "PASS: Not now on the pad (Back) closed the prompt (navigator cleared)"
+expect_contains "kit: ... the pad is read after the late prompt" "$out" "PASS: the pad appears: one ruya-input/pad1 node (/dev/input/event50), and the app reads it"
+expect_contains "kit: ... and the run passes" "$out" "ALL CHECKS PASSED"
+expect_lacks "kit: ... without a FAIL" "$out" "FAIL"
 # A pad that does not take the quit is killed: nothing is left either.
 [ -z "$(ls "$kx/bug-quit_ignored/sys")" ] && expect_contains "kit: a pad that ignores quit is killed, the check still passes" "$(cat "$kx/bug-quit_ignored.out")" "ALL CHECKS PASSED" \
     || fail "kit: a pad that ignores quit is left: $(ls "$kx/bug-quit_ignored/sys" | tr '\n' ' ')"
