@@ -306,18 +306,24 @@ FocusScope {
         // sees a window without an instance.
         const pid = item.pid ?? 0
         const sibling = pid > 0 ? apps.find(r => r.pid === pid && r.instance !== "" && r.profile === (profile ?? "")) : undefined
-        const record = { item: item, id: ++appSerial, profile: profile ?? "", appId: item.appId ?? "",
-                         pid: pid, instance: sibling ? sibling.instance : "", pending: pid > 0 && !sibling }
-        item.visible = appShownTo(record.profile)
-        appGuard.createObject(item, { recordId: record.id, appItem: item })
-        apps = apps.concat([record])
         // The window of the app being launched ends the splash (T-147); any other window is added
         // behind it and takes the screen when the splash is gone.
         // A ROM's launch has no app before PlayWith answered: no window is its yet.
-        if (launchState && launchState.appId !== "" && appShownTo(record.profile)
-                && (record.appId === "" || record.appId === launchState.appId))
-            endLaunch(false)
+        const st = launchState
+        const endsLaunch = st !== null && st.appId !== "" && appShownTo(profile ?? "")
+                           && ((item.appId ?? "") === "" || item.appId === st.appId)
+        // `launched`: the ROM door's app in front of the launch this window ends (RUY-1940), which stays the app in
+        // front while the window's own instance is asked (`pending`), so a card over the splash is not dropped.
+        const record = { item: item, id: ++appSerial, profile: profile ?? "", appId: item.appId ?? "",
+                         pid: pid, instance: sibling ? sibling.instance : "", pending: pid > 0 && !sibling,
+                         launched: endsLaunch ? romDoorRun : null }
+        item.visible = appShownTo(record.profile)
+        appGuard.createObject(item, { recordId: record.id, appItem: item })
+        apps = apps.concat([record])
+        // In front first, then the splash ends: the app in front never passes through none (RUY-1940).
         focusApp(item)
+        if (endsLaunch)
+            endLaunch(false)
         if (record.pending)
             Session.instanceOfPid(record.pid)
     }
@@ -348,8 +354,8 @@ FocusScope {
         const st = launchState
         if (st && st.appId !== "" && appShownTo(record.profile)
                 && (st.instance === instance || appIdOf(recordOf(record.item)) === st.appId)) {
-            endLaunch(false)
             focusApp(record.item)
+            endLaunch(false)
         }
     }
 
@@ -430,10 +436,10 @@ FocusScope {
             return
         if (closeOffersForceQuit)
             launchSplash.focusForceQuit()           // back from the Hub to a stuck close (RUY-736)
+        else if (romDoor.shown)
+            romDoor.focusCard()                     // a ROM door card over the app in front, or over its launch splash, has the keys (RUY-1736, RUY-1940)
         else if (launchState || closeState)
             launchSplash.forceActiveFocus()         // input to the shell is locked while an app starts or closes
-        else if (romDoor.shown)
-            romDoor.focusCard()                     // a ROM door card over the app in front has the keys (RUY-1736)
         else if (focusedApp)
             focusedApp.forceActiveFocus()
         else if (pageOpen)
@@ -864,7 +870,8 @@ FocusScope {
     // the signed-in profile (at most 1 s later without Input's answer), and the splash goes when
     // the app's first window arrives (`addApp`). A failure answers with an error toast and the focus back
     // where Play was; after `launchStillMs` (20 s) without a window the splash says "Still starting"
-    // and offers Close. One launch at a time: a second Accept while one is pending is ignored. An item
+    // and offers Close (that count pauses while a ROM door card is up over the splash and starts afresh
+    // after it: the card keeps the keys, RUY-1940). One launch at a time: a second Accept while one is pending is ignored. An item
     // with no Session1 path (a Steam game: `Library.sessionAppId` is "") is never offered Play, so
     // nothing asks for it. A ROM (a "rom:" item, PW-3b) takes the same path: Library1 PlayWith names the
     // app first (the splash is up meanwhile), then the pads, then Session1.LaunchItem, which starts only a
@@ -1032,17 +1039,19 @@ FocusScope {
             launchState = Object.assign({}, st, { appId: run.appId })
     }
 
-    // Ends the splash. `restoreFocus`: it failed, so the focus goes back to where Play was.
+    // Ends the splash. `restoreFocus`: it failed, so the focus goes back to where Play was; otherwise a window took
+    // over (it is the focused app already: addApp, instanceArrived) and the focus goes to what is on top now, the app
+    // or a ROM door card over it (RUY-1940).
     function endLaunch(restoreFocus) {
         launchStillTimer.stop()
         const st = launchState
         launchState = null
-        if (!restoreFocus || !st || systemPanel.open)
+        if (!st || systemPanel.open)
             return
-        const target = st.restore
+        const target = restoreFocus ? st.restore : null
         if (target && target.visible && target.enabled)
             target.forceActiveFocus()
-        else
+        else if (restoreFocus || !whosPlaying.pausing)  // "Who's playing?" keeps the focus until it closes (focusApp)
             focusCurrent()
     }
 
@@ -2980,28 +2989,60 @@ FocusScope {
             if (!systemPanel.open && (f === null || f === root || (w && f === w.contentItem) || root.hasAncestor(f, romDoor)))
                 root.focusCurrent()
         }
+        // "Still starting" never takes the keys from a card over the splash (RUY-1940): its count pauses while a card
+        // is up and starts afresh after it. Once the splash says it, a card that comes leaves it as it is.
+        onShownChanged: {
+            if (!root.launchState || root.launchState.slow)
+                return
+            if (shown)
+                launchStillTimer.stop()
+            else
+                launchStillTimer.restart()
+        }
     }
-    // The app in front for the ROM door (RUY-1770): the app whose own window is in front for the signed-in profile, by
-    // the instance Session1 named for the window's process (a window that only calls itself by an app id gets no card:
-    // it could name itself after the ROM Manager); "" for none. Only who is in front: the Hub or a modal over it, and
-    // the freeze the Hub brings (pauseGamesInHub), do not change it, so RomDoorHost's choice of request (and the card's
-    // read) stays put.
-    readonly property string romDoorApp: {
-        if (!signedIn || !appOpen || !focusedApp)
-            return ""
+    // The app in front for the ROM door (RUY-1770, RUY-1940): { appId, instance }, or null for none.
+    //   - During a launch, the app being launched, once Session1 answered "ok" with its instance (a ROM's: once
+    //     Session1's record of that instance names the app, launchFollowsRecord); the splash is its, and the player's
+    //     own Play is the act consent follows (ADR-048 A11.4). Nothing else is in front meanwhile.
+    //   - Otherwise the app whose own window is in front for the signed-in profile, by the instance Session1 named for
+    //     the window's process (a window that only calls itself by an app id gets no card: it could name itself after
+    //     the ROM Manager). The window that ended a launch keeps that launch's app (`launched`) while its own instance
+    //     is still asked, so a card over the splash stays up through the handover.
+    // Only who is in front: the Hub or a modal over it, and the freeze the Hub brings (pauseGamesInHub), do not change
+    // it, so RomDoorHost's choice of request (and the card's read) stays put.
+    readonly property var romDoorRun: {
+        if (!signedIn)
+            return null
+        const st = launchState
+        if (st) {
+            if (!st.ok || st.instance === "" || st.appId === "" || !appShownTo(st.profile))
+                return null
+            if (st.item === "")
+                return { appId: st.appId, instance: st.instance }
+            const run = Session.running.find(r => r.instance === st.instance)
+            return run ? { appId: run.appId, instance: run.instance } : null
+        }
+        if (!appOpen || !focusedApp)
+            return null
         const record = recordOf(focusedApp)
+        if (!record)
+            return null
+        if (record.instance === "")
+            return record.pending ? record.launched : null
         const front = quickMenuApp
-        if (!record || record.instance === "" || !front || front.instance !== record.instance)
-            return ""
-        return front.appId
+        return front && front.instance === record.instance ? { appId: front.appId, instance: front.instance } : null
     }
+    readonly property string romDoorApp: romDoorRun ? romDoorRun.appId : ""
     // The front-app rule of the ROM door (RUY-1736; a manager's Play too, RUY-1416): a request of `appId` is shown (a
     // play: started) only while that app is `romDoorApp`, not frozen, and no Hub, "Who's playing?", resolution or
-    // power question, screen saver, launch or close screen and no other modal is over it.
+    // power question, screen saver, close screen and no other modal is over it. A launch splash holds every request
+    // but its own app's (romDoorRun names no other app meanwhile, RUY-1940).
     function romDoorFront(appId) {
-        return appId !== "" && appId === romDoorApp && !quickMenuApp.frozen && !systemPanel.open && !whosPlaying.pausing
-            && !IdleClock.covered && !modeConfirm.shown && !powerConfirm.shown && !launching && !closingScreen
-            && !modalShown(romDoor)
+        const run = romDoorRun
+        return appId !== "" && run !== null && appId === run.appId
+            && !Session.running.some(r => r.instance === run.instance && r.frozen === true)
+            && !systemPanel.open && !whosPlaying.pausing && !IdleClock.covered && !modeConfirm.shown
+            && !powerConfirm.shown && !closingScreen && !modalShown(romDoor)
     }
     // A manager app's RomsManage.Play (RUY-1416): no card; the one Play decision (playGame) starts the game, and with
     // nothing chosen its Play with picker opens over the shell (the app goes behind Home; Back gives it the front again).
@@ -3015,7 +3056,7 @@ FocusScope {
         height: parent ? parent.height : 0
         u: root.u
         play: (itemId, playWith, openPicker) => root.playGame(itemId, playWith, openPicker)
-        canStart: appId => root.romDoorFront(appId)
+        canStart: appId => root.romDoorFront(appId) && !root.launching     // never during a launch, its own app's included
         toFront: () => {
             if (root.appOpen)
                 root.sendAppsHome()
@@ -3186,10 +3227,10 @@ FocusScope {
             return systemPanel.hints
         if (powerConfirm.shown)           // the centre's Restart now asks here (RUY-413)
             return powerConfirm.modalHints
+        if (romDoor.shown)                  // a ROM door card over the app in front or its launch splash (RUY-1736, RUY-1940)
+            return romDoor.modalHints
         if (launching || closingScreen)
             return launchSplash.hints
-        if (romDoor.shown)                  // a ROM door card over the app in front (RUY-1736)
-            return romDoor.modalHints
         if (appOpen)
             return []
         const keyboard = activeItem as TextEntry     // Back deletes a letter or cancels: the keyboard says which
