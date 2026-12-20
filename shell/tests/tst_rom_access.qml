@@ -933,6 +933,15 @@ Item {
             compare(answers().length, 0)
         }
 
+        // Each change of the ROM door's app in front during a launch: { app, listed: Session1 listed the launch's instance
+        // with that app then }.
+        property var frontSeen: []
+        function noteFront() {
+            const st = tc.shell.launchState
+            const app = tc.shell.romDoorApp
+            tc.frontSeen.push({ app: app, listed: st !== null && Session.running.some(r => r.instance === st.instance && r.appId === app) })
+        }
+
         // A ROM tile's launch: the app is the one Session1's record of the instance names (launchFollowsRecord), so the
         // card shows only once that record is listed, never on PlayWith's word alone.
         function test_a_rom_launch_shows_the_card_once_the_record_names_the_app() {
@@ -955,18 +964,14 @@ Item {
             const id = Platform.mockAccessRequest("p2", emu, "all", {})
             settled(id)
             // Each time the app in front changes: was the instance's record listed then?
-            const seen = []
-            const note = () => {
-                const st = tc.shell.launchState
-                seen.push({ app: tc.shell.romDoorApp,
-                            listed: st !== null && Session.running.some(r => r.instance === st.instance && r.appId === emu) })
-            }
-            tc.shell.romDoorAppChanged.connect(note)
+            tc.frontSeen = []
+            tc.shell.romDoorAppChanged.connect(noteFront)
             Library.launch(rom)
             verify(tc.shell.launching)
             waitCard()
-            tc.shell.romDoorAppChanged.disconnect(note)
+            tc.shell.romDoorAppChanged.disconnect(noteFront)
             verify(tc.shell.launching, "over the splash")
+            const seen = tc.frontSeen
             compare(seen.length, 1, JSON.stringify(seen))
             compare(seen[0].app, emu)
             verify(seen[0].listed, "the record named the app first")
