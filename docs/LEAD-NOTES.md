@@ -9,7 +9,7 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 ## State after lead-105 (Opus 5.5, 2026-12-20)
 
 - **Pushed 1dbafb47** (push-main full test green, Qt 3235/0, the split VM-check sections passed): RUY-1928, 1871, 1936, 1937, 1949 merged and **Done**; their worktrees removed. A21.7 committed; RUY-1918 split (RUY-1960).
-- **Local main, not pushed:** RUY-1900 merged (approved by the Opus reviewer; follow-ups RUY-1971) plus LEAD.md 4b.8 and this file. Run `push-main.ps1` first thing (full test), then move RUY-1900 to Done and remove `D:\dev\RuyaOS-worktrees\RUY-1900` with worktree-done.ps1. No lane is in flight.
+- **Pushed a13772f5** (full test green): RUY-1900 merged and Done (follow-ups RUY-1971), LEAD.md 4b.8 and 8.6 (the next-lead prompt). Every lead-105 worktree is removed; no lane is in flight; nothing is unpushed.
 - **Image next (1900 + 1949 are in):** 0.0.125 (`image-chain.sh 0.0.125 oci`, detached worktree), VM queue on RUY-1638 (its lead-105 comment lists the checks: kit check, roms scan boot-tree stick, roms signature with PS1/PS2, play rom-door + platform chip8), `dell-update.sh`, re-import the owner's Burnout xiso (must land in `xbox`).
 - **Ready, reviewed:** RUY-1918 (A21 part a), RUY-1954 (CoverCard), RUY-1919. Then RUY-1960 (A21 part b), RUY-1901, 1903, mover chain 1930, 1943, 1944.
 - **Old design worktrees** under `.claude/worktrees/design-*` (5): check each is merged, then remove (`worktree-done.ps1`).

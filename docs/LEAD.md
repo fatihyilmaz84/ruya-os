@@ -146,6 +146,7 @@ Before the handoff, ask what made this range slower or worse than it needed to b
 3. **Decisions needed from the owner:** each a concrete question with your recommendation.
 4. What the next builder sessions will do (the top 3 of `next`), and when the next lead session is due.
 5. Process changes from step 6b (builders, lead, tests), or "none".
+6. **The prompt for the next lead (owner, 2026-12-20: every session).** End the report with a ready-to-paste prompt in one fenced block that starts a fresh lead session: "Run a lead session following docs/LEAD.md. Read docs/LEAD-NOTES.md (the lead-N handoff) first.", then the owner rules in force, the first checks (git state, what is unpushed, what to push or merge first), each lane in flight or stalled with its worktree and what it needs (review, round 2, resume), the next tickets in the owner's priority order with their dependencies, the image / VM queue / Dell steps due, and the open owner decisions that are not the lead's. It repeats only what the next lead needs to act; the detail stays in `LEAD-NOTES.md`.
 
 ## Budgets: when the lead must stop and hand off (owner, 2026-11-06)
 
