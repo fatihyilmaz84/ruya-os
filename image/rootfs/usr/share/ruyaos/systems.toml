@@ -36,8 +36,12 @@
 # `[[system.signature]]` (optional, at most 4 per system; ADR-048 A18, RUY-1886) tells a disc image
 # that needs a system by its own bytes: `media = "file"` with `match = [{ offset, hex }]`, `media =
 # "cd"` with `match = [{ sector, at, text }]` or `{ sector, at, hex }` (cooked 2048, raw 2352 Mode 1
-# or Mode 2 Form 1 sectors), or `media = "xdvdfs"` with `root_file` (a file in the Xbox file system's
-# root). All of a block's 1-4 matches must hold; hex is lowercase, text printable ASCII, a match
+# or Mode 2 Form 1 sectors), `media = "xdvdfs"` with `root_file` (a file in the Xbox file system's
+# root), or `media = "iso9660"` (ADR-048 A19, RUY-1900) with `system_id` (the primary volume
+# descriptor's system identifier, trailing spaces trimmed) and exactly one of `root_file` (a file in
+# the root, case-insensitive, its ;version ignored) or `boot_key` (a key of the root's SYSTEM.CNF,
+# at most 2 KiB of it read); the lookup reads at most three PVD sectors, a 64 KiB root and that
+# 2 KiB. All of a block's 1-4 matches must hold; hex is lowercase, text printable ASCII, a match
 # 1-32 bytes, every read below 1 GiB, the whole table at most 16 merged reads of 64 bytes, and no
 # block under two systems. One system holding = that system; two = a conflict, still needs one.
 # Each block's public source is cited in ruya-systems' signature tests and docs/specs/03, 5.1.
@@ -140,11 +144,26 @@ libretro = "Sony - PlayStation"
 dat = "redump"
 extensions = ["pbp"]
 
+[[system.signature]]
+media = "iso9660"
+system_id = "PLAYSTATION"
+boot_key = "BOOT"
+
+[[system.signature]]
+media = "iso9660"
+system_id = "PLAYSTATION"
+root_file = "PSX.EXE"
+
 [[system]]
 id = "ps2"
 name = "PlayStation 2"
 libretro = "Sony - PlayStation 2"
 dat = "redump"
+
+[[system.signature]]
+media = "iso9660"
+system_id = "PLAYSTATION"
+boot_key = "BOOT2"
 
 [[system]]
 id = "psp"
@@ -152,6 +171,11 @@ name = "PlayStation Portable"
 libretro = "Sony - PlayStation Portable"
 dat = "redump"
 extensions = ["pbp", "cso"]
+
+[[system.signature]]
+media = "iso9660"
+system_id = "PSP GAME"
+root_file = "UMD_DATA.BIN"
 
 [[system]]
 id = "pcengine"

@@ -5180,14 +5180,21 @@ if tool == "busctl":
         elif "--json=short" not in args:
             print('sa{sv}aa{sv}aa{sv}aa{sv} "ok" 1 "state" s "finished" 0 0 0')
         elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso")):
-            # RUY-1899 (signature): the synthetic xiso is the xbox row (sig_row: the "" row, as before the signature).
-            size = os.path.getsize(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso"))
+            # RUY-1899 (signature): the synthetic xiso is the xbox row (sig_row: the "" row, as before the signature);
+            # RUY-1900: the PlayStation discs are the psx and ps2 rows (sig_ps_row: one "" row of both, as before A19).
+            sig = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature")
+            sizes = {n: os.path.getsize(os.path.join(sig, n)) for n in ("Signed.iso", "Ps1.bin", "Ps2.iso")}
             rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}
-            for k, v in (("files", 1), ("folders", 1), ("games", 1), ("duplicates", 0), ("not_games", 0), ("incomplete", 0), ("problems", 0)):
+            for k, v in (("files", 3), ("folders", 1), ("games", 3), ("duplicates", 0), ("not_games", 0), ("incomplete", 0), ("problems", 0)):
                 rec[k] = var("u", v)
-            rec["bytes"] = var("t", size)
-            row = {"system": var("s", "" if "sig_row" in bugs else "xbox"), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", size)}
-            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [row], [], []])))
+            rec["bytes"] = var("t", sum(sizes.values()))
+            row = lambda system, games, size: {"system": var("s", system), "games": var("u", games), "multi_disc": var("u", 0), "bytes": var("t", size)}
+            rows = [row("" if "sig_row" in bugs else "xbox", 1, sizes["Signed.iso"])]
+            if "sig_ps_row" in bugs:
+                rows.append(row("", 2, sizes["Ps1.bin"] + sizes["Ps2.iso"]))
+            else:
+                rows += [row("psx", 1, sizes["Ps1.bin"]), row("ps2", 1, sizes["Ps2.iso"])]
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, rows, [], []])))
         else:
             d = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check")
             size = lambda rel: os.path.getsize(os.path.join(d, rel))
@@ -5240,17 +5247,20 @@ if tool == "busctl":
                     doc = {"version": 1, "entries": []}
                 one = lambda eid, system, name: {"id": eid, "system": system, "title": "t", "added": 0, "primary": 0, "discs": 1,
                                                  "members": [{"name": name, "size": 16, "sha1": "0" * 40}]}
-                signed = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso")
-                if os.path.isfile(signed):
+                sig = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature")
+                if os.path.isfile(os.path.join(sig, "Signed.iso")):
                     # RUY-1899 (signature): the xiso filed under xbox and copied into xbox/<id>/ (sig_needs_system: under "",
                     # as the mover did before the signature; sig_no_file: the index names it, the file is not there).
-                    eid = "d" * 32
-                    system = "" if "sig_needs_system" in bugs else "xbox"
-                    doc["entries"].append(one(eid, system, "Signed.iso"))
-                    if "sig_no_file" not in bugs:
-                        folder = os.path.join(rt, "coll", system or "needs-system", eid)
-                        os.makedirs(folder, exist_ok=True)
-                        open(os.path.join(folder, "Signed.iso"), "wb").write(open(signed, "rb").read())
+                    # RUY-1900: Ps1.bin under psx, Ps2.iso under ps2 (sig_ps2_as_psx: both under psx, a lookup that took
+                    # BOOT2 for BOOT).
+                    for eid, name, system in (("d" * 32, "Signed.iso", "xbox"), ("c" * 32, "Ps1.bin", "psx"),
+                                              ("b" * 32, "Ps2.iso", "psx" if "sig_ps2_as_psx" in bugs else "ps2")):
+                        system = "" if "sig_needs_system" in bugs else system
+                        doc["entries"].append(one(eid, system, name))
+                        if "sig_no_file" not in bugs:
+                            folder = os.path.join(rt, "coll", system or "needs-system", eid)
+                            os.makedirs(folder, exist_ok=True)
+                            open(os.path.join(folder, name), "wb").write(open(os.path.join(sig, name), "rb").read())
                 else:
                     doc["entries"].append(one("f" * 32, "gb", "game.gb"))
                 if "import_every" in bugs:
@@ -5483,9 +5493,13 @@ if tool == "probe" and args[0] in ("romscan", "romimport") and os.path.isfile(os
 if tool == "probe" and args[0] == "romscan" and os.path.isfile(os.path.join(args[1], "Signed.iso")):
     # RUY-1899 (signature): what the real helper's scan sends for the synthetic xiso (checked on the host against the
     # helper and its xiso fixture); sig_unsigned: as the helper did before RUY-1899, the xiso a "" entry.
-    size = os.path.getsize(os.path.join(args[1], "Signed.iso"))
-    print("SCANENTRY file group=%s members=1 discs=1 bytes=%d names=Signed.iso" % ("-" if "sig_unsigned" in bugs else "xbox", size))
-    print("SCANDONE files=1 folders=0 not_games=0 incomplete=0 problems=0")
+    # RUY-1900: the PlayStation discs by their iso9660 lookup (sig_ps_unsigned: as the helper did before A19, not games).
+    size = lambda n: os.path.getsize(os.path.join(args[1], n))
+    print("SCANENTRY file group=%s members=1 discs=1 bytes=%d names=Signed.iso" % ("-" if "sig_unsigned" in bugs else "xbox", size("Signed.iso")))
+    if "sig_ps_unsigned" not in bugs:
+        print("SCANENTRY file group=psx members=1 discs=1 bytes=%d names=Ps1.bin" % size("Ps1.bin"))
+        print("SCANENTRY file group=ps2 members=1 discs=1 bytes=%d names=Ps2.iso" % size("Ps2.iso"))
+    print("SCANDONE files=3 folders=0 not_games=%d incomplete=0 problems=0" % (2 if "sig_ps_unsigned" in bugs else 0))
     sys.exit(0)
 if tool == "probe" and args[0] == "romscan":
     # vm-roms-probe.py romscan <drive> (RUY-1744): what the real helper's scan sends for the check's fixture
@@ -6041,29 +6055,43 @@ for case in "zip_refused:FAIL: the scan lists the TorrentZip's gba game" "zip_re
 done
 # RUY-1899: signature, a disc image filed by its signature: a sparse synthetic xiso written onto the stick (none: a folder
 # of the work folder, and the bus part SKIPs), the helper's scan (faked for that drive) lists it as xbox, Scan's row is
-# xbox, Import with systems [xbox] files it under xbox/<id>/, and it is deleted again.
+# xbox, Import with systems [xbox] files it under xbox/<id>/, and it is deleted again. RUY-1900: with it a synthetic
+# PlayStation .bin and PS2 .iso (ADR-048 A19), filed under psx and ps2 the same way.
 out="$(roms signature)"
-for want in "PASS: the helper's scan files the synthetic xiso as xbox by its signature" "PASS: the scan ends with one file and no problem" \
-    "PASS: ruya-shell's Scan answers ok and a scan id" "PASS: the scan's one row is xbox, with the xiso's bytes" \
-    "PASS: Import of the scan with systems [xbox] answers ok and a job id" "PASS: its job finished ok in its copy phase" \
-    "PASS: the index gains exactly the xiso, filed under xbox" "PASS: its file is in the collection's xbox/<id>/" "ALL CHECKS PASSED"; do
+for want in "PASS: the helper's scan files the synthetic xiso as xbox by its signature" \
+    "PASS: the helper's scan files the synthetic PlayStation .bin as psx by its iso9660 lookup" \
+    "PASS: the helper's scan files the synthetic PS2 .iso as ps2 by its iso9660 lookup" "PASS: the scan ends with three files and no problem" \
+    "PASS: ruya-shell's Scan answers ok and a scan id" "PASS: the scan's rows are ps2, psx and xbox, with each disc's bytes" \
+    "PASS: Import of the scan with systems [xbox, psx, ps2] answers ok and a job id" "PASS: its job finished ok in its copy phase" \
+    "PASS: the index gains exactly the three discs, each under its system" "PASS: Signed.iso is in the collection's xbox/<id>/" \
+    "PASS: Ps1.bin is in the collection's psx/<id>/" "PASS: Ps2.iso is in the collection's ps2/<id>/" "ALL CHECKS PASSED"; do
     expect_contains "roms signature: $want" "$out" "$want"
 done
 expect_lacks "roms signature: no FAIL when all is well" "$out" "FAIL"
 expect_contains "roms signature: the xiso is 542720 bytes, its root at sector 0x108" "$out" "bytes=542720 names=Signed.iso"
+expect_contains "roms signature: the PlayStation .bin is 21 raw sectors (49392 bytes)" "$out" "bytes=49392 names=Ps1.bin"
+expect_contains "roms signature: the PS2 .iso is 21 cooked sectors (43008 bytes)" "$out" "bytes=43008 names=Ps2.iso"
 [ ! -e "$rt/media/ruya-shell/STICK/ruya-roms-signature" ] && pass "roms signature: the drive is removed from the stick afterwards" \
     || fail "roms signature: the stick keeps ruya-roms-signature"
-[ ! -e "$rt/coll/xbox/$(printf 'd%.0s' $(seq 1 32))" ] && pass "roms signature: the imported entry is deleted again" \
-    || fail "roms signature: the collection keeps the xbox entry"
+gone=yes
+for e in "xbox/$(printf 'd%.0s' $(seq 1 32))" "psx/$(printf 'c%.0s' $(seq 1 32))" "ps2/$(printf 'b%.0s' $(seq 1 32))"; do
+    [ ! -e "$rt/coll/$e" ] || gone="$e"
+done
+[ "$gone" = yes ] && pass "roms signature: the imported entries are deleted again" \
+    || fail "roms signature: the collection keeps $gone"
 out="$(FAKE_BUG=no_stick roms signature)"
 expect_contains "roms signature: no stick reads a folder of the work folder" "$out" "no stick in $rt/media/ruya-shell"
 expect_contains "roms signature: no stick SKIPs the bus part" "$out" "SKIP: the import over the bus needs a mounted removable volume"
 expect_contains "roms signature: no stick still passes" "$out" "ALL CHECKS PASSED"
 [ ! -d "$rt/work/signature-drive" ] && pass "roms signature: the work folder's drive is removed afterwards" || fail "roms signature: left $rt/work/signature-drive"
-for case in "sig_unsigned:FAIL: the helper's scan files the synthetic xiso as xbox" "sig_row:FAIL: the scan's one row is xbox" \
-    "sig_needs_system:FAIL: the index gains exactly the xiso, filed under xbox" "sig_no_file:FAIL: no $rt/coll/xbox/"; do
+for case in "sig_unsigned:FAIL: the helper's scan files the synthetic xiso as xbox" "sig_row:FAIL: the scan's rows are ps2, psx and xbox" \
+    "sig_needs_system:FAIL: the index gains exactly the three discs, each under its system" "sig_no_file:FAIL: no $rt/coll/xbox/" \
+    "sig_ps_unsigned:FAIL: the helper's scan files the synthetic PlayStation .bin as psx" \
+    "sig_ps_unsigned:FAIL: the helper's scan files the synthetic PS2 .iso as ps2" "sig_ps_unsigned:FAIL: the scan ends with three files and no problem" \
+    "sig_ps_row:FAIL: the scan's rows are ps2, psx and xbox" \
+    "sig_ps2_as_psx:FAIL: the index gains exactly the three discs, each under its system" "sig_ps2_as_psx:FAIL: no $rt/coll/ps2/"; do
     out="$(FAKE_BUG="${case%%:*}" roms signature)"
-    rm -rf "$rt/coll/needs-system" "$rt/coll/xbox"
+    rm -rf "$rt/coll/needs-system" "$rt/coll/xbox" "$rt/coll/psx" "$rt/coll/ps2"
     expect_contains "roms signature: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms signature: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done

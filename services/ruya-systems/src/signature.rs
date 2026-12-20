@@ -1,8 +1,10 @@
-//! Disc images by signature (ADR-048 A18): the `[[system.signature]]` blocks of systems.toml, their
-//! parse limits (A18 point 4) and the bounded matcher behind [`crate::Systems::group_signed`].
+//! Disc images by signature (ADR-048 A18 and A19): the `[[system.signature]]` blocks of
+//! systems.toml, their parse limits (A18 point 4, A19 point 1) and the bounded matcher behind
+//! [`crate::Systems::group_signed`].
 //!
-//! A block is `media = "file" | "cd" | "xdvdfs"` with `match = [...]` (1-4 items, all must hold) or,
-//! for xdvdfs, `root_file = "<name>"`:
+//! A block is `media = "file" | "cd" | "xdvdfs" | "iso9660"` with `match = [...]` (1-4 items, all
+//! must hold), for xdvdfs `root_file = "<name>"`, or for iso9660 `system_id` and one of
+//! `root_file` and `boot_key`:
 //!
 //! ```toml
 //! [[system.signature]]
@@ -16,19 +18,30 @@
 //! [[system.signature]]
 //! media = "xdvdfs"                                 # a file in an Xbox file system's root
 //! root_file = "default.xbe"
+//!
+//! [[system.signature]]
+//! media = "iso9660"                                # the volume's system identifier, and
+//! system_id = "PLAYSTATION"
+//! boot_key = "BOOT2"                               # a key of the root's SYSTEM.CNF (or root_file)
 //! ```
 //!
 //! The table is data and the code knows one lookup per media: a `file` match is read at its offset;
 //! a `cd` match in cooked 2048-byte sectors, raw 2352-byte Mode 1 sectors (sync and mode byte
 //! checked) or raw Mode 2 Form 1 sectors, any one framing holding all of a block's matches; an
 //! `xdvdfs` block finds `MICROSOFT*XBOX*MEDIA` at `base + 0x10000` for exactly one base of
-//! [`XDVDFS_BASES`] and scans that base's root directory for `root_file`, case-insensitively.
+//! [`XDVDFS_BASES`] and scans that base's root directory for `root_file`, case-insensitively; an
+//! `iso9660` block reads the primary volume descriptor at block 16 in the first framing that has
+//! one, and holds when its system identifier is `system_id` and the root names `root_file` (a
+//! file, case-insensitive, its version ignored) or SYSTEM.CNF has the key `boot_key`.
 //!
 //! Bounded: the windows every block may read are expanded and merged at parse time, and a table
 //! whose merged windows are more than [`MAX_READS`] reads or one longer than [`MAX_READ`] bytes is
 //! refused whole, as is a window that ends past [`READ_LIMIT`]. A match reads those windows only,
-//! plus at most one xdvdfs root of at most [`MAX_ROOT`] bytes into one buffer. A file a window does
-//! not fit into (truncated) matches nothing there.
+//! plus at most one xdvdfs root of at most [`MAX_ROOT`] bytes into one buffer, plus, when the table
+//! has an iso9660 block, one iso9660 lookup (at most three reads of sector 16, one root of at most
+//! [`MAX_ROOT`] bytes and 2048 bytes of SYSTEM.CNF; every offset and length it takes from the disc
+//! is checked against the file and [`READ_LIMIT`]). A file a window does not fit into (truncated)
+//! matches nothing there.
 
 use std::io::{self, Read, Seek, SeekFrom};
 
@@ -46,7 +59,7 @@ pub const READ_LIMIT: u64 = 1 << 30;
 pub const MAX_READS: usize = 16;
 /// The longest merged read, in bytes.
 pub const MAX_READ: u64 = 64;
-/// The largest xdvdfs root directory read, in bytes.
+/// The largest root directory read (xdvdfs, A18 point 4; iso9660, A19 point 3), in bytes.
 pub const MAX_ROOT: u64 = 64 * 1024;
 /// Where an xdvdfs game partition starts in an image (A18 point 3): an xiso (0), and the game
 /// partition of a full XGD1, XGD2 and XGD3 disc image.
@@ -64,13 +77,36 @@ pub(crate) const XDVDFS_SECTOR: usize = 2048;
 /// size (u32 each), attributes and name length (u8 each); the name follows.
 const XDVDFS_RECORD: usize = 14;
 /// A raw CD sector's sync pattern.
-const CD_SYNC: [u8; 12] = [
+pub(crate) const CD_SYNC: [u8; 12] = [
     0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00,
 ];
 /// A raw CD sector's sync and header (12 sync bytes, 3 address bytes, the mode byte).
 const CD_HEADER: u64 = 16;
 /// The user data bytes of a data sector: a cd match stays inside them.
 const CD_DATA: u64 = 2048;
+/// An iso9660 logical block, the only block size the lookup takes (ECMA-119 6.1.2; A19 point 2).
+const ISO_BLOCK: usize = 2048;
+/// The block that holds the primary volume descriptor (ECMA-119 6.2.1: the descriptors start at
+/// logical sector 16).
+const ISO_PVD_BLOCK: u64 = 16;
+/// The start of a primary volume descriptor: type 1, `CD001`, version 1 (ECMA-119 8.4.1-8.4.3).
+const ISO_PVD_MAGIC: &[u8; 7] = b"\x01CD001\x01";
+/// Where the system identifier is in the descriptor, and its length (ECMA-119 8.4.5).
+const ISO_SYSTEM_ID_AT: usize = 8;
+const ISO_SYSTEM_ID_LEN: usize = 32;
+/// Where the logical block size (u16 LE) is in the descriptor (ECMA-119 8.4.12).
+const ISO_BLOCK_SIZE_AT: usize = 128;
+/// Where the root directory record is in the descriptor (ECMA-119 8.4.18).
+const ISO_ROOT_RECORD_AT: usize = 156;
+/// A directory record's fixed part (ECMA-119 9.1): its length at 0, the extent's block (u32 LE)
+/// at 2, the data length (u32 LE) at 10, the flags at 25, the name's length at 32; the name at 33.
+const ISO_RECORD: usize = 33;
+/// A record's flag that marks a directory (ECMA-119 9.1.6, bit 1).
+const ISO_DIRECTORY: u8 = 0x02;
+/// The most bytes of SYSTEM.CNF read (A19 point 4).
+pub(crate) const MAX_SYSTEM_CNF: u64 = 2048;
+/// The longest `boot_key`.
+const MAX_BOOT_KEY: usize = 16;
 
 /// Where a byte source is read, by position: a disc image the helper or the mover opened. Every
 /// `Read + Seek` (a `File`, a `Cursor`) is one.
@@ -153,13 +189,17 @@ impl<R: ReadAt, F: FnOnce() -> io::Result<R>> ReadAt for OpenOnRead<R, F> {
 
 /// A `[[system.signature]]` block as the file writes it.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)] // a block: media, match and root_file only
+#[serde(deny_unknown_fields)] // a block: media, match, root_file, system_id and boot_key only
 pub(crate) struct SignatureDoc {
     media: Media,
     #[serde(default, rename = "match")]
     matches: Vec<MatchDoc>,
     #[serde(default)]
     root_file: Option<String>,
+    #[serde(default)]
+    system_id: Option<String>,
+    #[serde(default)]
+    boot_key: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -168,6 +208,7 @@ enum Media {
     File,
     Cd,
     Xdvdfs,
+    Iso9660,
 }
 
 /// One `match` item: `{offset, hex}` for a file, `{sector, at, text|hex}` for a cd.
@@ -190,6 +231,19 @@ pub(crate) enum Block {
     Cd(Vec<CdMatch>),
     /// The root directory names this file (kept lowercase, compared case-insensitively).
     Xdvdfs(String),
+    /// The primary volume descriptor's system identifier is `system_id` and the root holds the
+    /// probe (ADR-048 A19 point 1).
+    Iso9660 { system_id: String, probe: IsoProbe },
+}
+
+/// What an iso9660 block looks for once the system identifier holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum IsoProbe {
+    /// A file (not a directory) of the root by this name, kept lowercase and compared
+    /// case-insensitively, its `;<version>` ignored.
+    RootFile(String),
+    /// A line of the root's SYSTEM.CNF whose key is this, exactly.
+    BootKey(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -281,9 +335,33 @@ fn printable(text: &str) -> bool {
     text.bytes().all(|b| (0x20..=0x7e).contains(&b))
 }
 
-/// One parsed block of system `id`, every A18 point 4 rule of a single block checked.
+/// A `root_file`, lowercase: 1-`MAX_MATCH` bytes of printable ASCII without a slash, nor any of
+/// `also` (the xdvdfs and iso9660 rules).
+fn root_file(name: &str, also: &[char]) -> Result<String, String> {
+    if name.is_empty()
+        || name.len() > MAX_MATCH
+        || !printable(name)
+        || name.contains(['/', '\\'])
+        || name.contains(also)
+    {
+        let also: String = also.iter().map(|c| format!(" or {c}")).collect();
+        return Err(format!(
+            "root_file {name:?} is not 1-{MAX_MATCH} bytes of printable ASCII without a slash{also}"
+        ));
+    }
+    Ok(name.to_ascii_lowercase())
+}
+
+/// One parsed block of system `id`, every A18 point 4 and A19 point 1 rule of a single block
+/// checked.
 pub(crate) fn block(id: &str, doc: SignatureDoc) -> Result<Block, String> {
     let fail = |why: String| Err(format!("system {id}: a signature {why}"));
+    if let Media::Iso9660 = doc.media {
+        return iso9660_block(doc).or_else(fail);
+    }
+    if doc.system_id.is_some() || doc.boot_key.is_some() {
+        return fail("of media file, cd or xdvdfs has no system_id or boot_key".into());
+    }
     if let Media::Xdvdfs = doc.media {
         if !doc.matches.is_empty() {
             return fail("of media xdvdfs names a root_file, no match".into());
@@ -291,16 +369,7 @@ pub(crate) fn block(id: &str, doc: SignatureDoc) -> Result<Block, String> {
         let Some(name) = doc.root_file else {
             return fail("of media xdvdfs has no root_file".into());
         };
-        if name.is_empty()
-            || name.len() > MAX_MATCH
-            || !printable(&name)
-            || name.contains(['/', '\\'])
-        {
-            return fail(format!(
-                "root_file {name:?} is not 1-{MAX_MATCH} bytes of printable ASCII without a slash"
-            ));
-        }
-        return Ok(Block::Xdvdfs(name.to_ascii_lowercase()));
+        return root_file(&name, &[]).map(Block::Xdvdfs).or_else(fail);
     }
     if doc.root_file.is_some() {
         return fail("of media file or cd has no root_file".into());
@@ -361,7 +430,47 @@ pub(crate) fn block(id: &str, doc: SignatureDoc) -> Result<Block, String> {
     Ok(block)
 }
 
-/// The windows a block reads; `None` for one whose offset overflows.
+/// An iso9660 block (ADR-048 A19 point 1): no `match`, a `system_id` of 1-32 bytes of printable
+/// ASCII with no trailing space, and exactly one of `root_file` (no `;` either) and `boot_key`
+/// (`[A-Z0-9_]{1,16}`).
+fn iso9660_block(doc: SignatureDoc) -> Result<Block, String> {
+    if !doc.matches.is_empty() {
+        return Err("of media iso9660 names a system_id, no match".into());
+    }
+    let Some(system_id) = doc.system_id else {
+        return Err("of media iso9660 has no system_id".into());
+    };
+    if system_id.is_empty()
+        || system_id.len() > ISO_SYSTEM_ID_LEN
+        || !printable(&system_id)
+        || system_id.ends_with(' ')
+    {
+        return Err(format!(
+            "system_id {system_id:?} is not 1-{ISO_SYSTEM_ID_LEN} bytes of printable ASCII without a trailing space"
+        ));
+    }
+    let probe = match (doc.root_file, doc.boot_key) {
+        (Some(name), None) => IsoProbe::RootFile(root_file(&name, &[';'])?),
+        (None, Some(key)) => {
+            if key.is_empty()
+                || key.len() > MAX_BOOT_KEY
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            {
+                return Err(format!(
+                    "boot_key {key:?} is not [A-Z0-9_]{{1,{MAX_BOOT_KEY}}}"
+                ));
+            }
+            IsoProbe::BootKey(key)
+        }
+        _ => return Err("of media iso9660 has not exactly one of root_file and boot_key".into()),
+    };
+    Ok(Block::Iso9660 { system_id, probe })
+}
+
+/// The windows a block reads; `None` for one whose offset overflows. An iso9660 block reads none:
+/// its lookup's reads are its own, bounded apart (A19 point 6).
 fn windows(block: &Block) -> Vec<Option<Window>> {
     let window = |start: Option<u64>, len: u64| start.map(|start| Window { start, len });
     match block {
@@ -384,6 +493,7 @@ fn windows(block: &Block) -> Vec<Option<Window>> {
             .iter()
             .map(|base| window(Some(base + XDVDFS_DESCRIPTOR), XDVDFS_WINDOW))
             .collect(),
+        Block::Iso9660 { .. } => Vec::new(),
     }
 }
 
@@ -447,7 +557,8 @@ impl Table {
     }
 
     /// The indexes of the systems whose signature `src` holds, in the file's order: the table's
-    /// windows read once each, then at most one xdvdfs root.
+    /// windows read once each, then at most one xdvdfs root, then, when the table has an iso9660
+    /// block, one iso9660 lookup ([`iso9660`]).
     pub(crate) fn matching(&self, src: &mut dyn ReadAt) -> io::Result<Vec<usize>> {
         let size = src.size()?;
         let mut read = Bytes(Vec::with_capacity(self.windows.len()));
@@ -469,13 +580,41 @@ impl Table {
         } else {
             None
         };
+        let iso_blocks: Vec<(&str, &IsoProbe)> = self
+            .signed
+            .iter()
+            .flat_map(|(_, blocks)| blocks)
+            .filter_map(|b| match b {
+                Block::Iso9660 { system_id, probe } => Some((system_id.as_str(), probe)),
+                _ => None,
+            })
+            .collect();
+        let iso = if iso_blocks.is_empty() {
+            None
+        } else {
+            iso9660(&iso_blocks, size, src)?
+        };
+        let found = Found {
+            read: &read,
+            xdvdfs_root: root.as_deref(),
+            iso: iso.as_ref(),
+        };
         Ok(self
             .signed
             .iter()
-            .filter(|(_, blocks)| blocks.iter().any(|b| holds(b, &read, root.as_deref())))
+            .filter(|(_, blocks)| blocks.iter().any(|b| found.holds(b)))
             .map(|(system, _)| *system)
             .collect())
     }
+}
+
+/// What one file showed the table: the windows' bytes, the xdvdfs root (if one was found) and
+/// what the iso9660 lookup found (if the table has an iso9660 block and the file a volume
+/// descriptor).
+struct Found<'a> {
+    read: &'a Bytes,
+    xdvdfs_root: Option<&'a [u8]>,
+    iso: Option<&'a Iso9660>,
 }
 
 /// The bytes the windows read: `(start, bytes)`, a window cut short where the source ends.
@@ -491,28 +630,34 @@ impl Bytes {
     }
 }
 
-/// Whether a block holds in the bytes read and the xdvdfs root (if one was found).
-fn holds(block: &Block, read: &Bytes, root: Option<&[u8]>) -> bool {
-    match block {
-        Block::File(matches) => matches
-            .iter()
-            .all(|(offset, bytes)| read.at(*offset, bytes.len()) == Some(bytes)),
-        Block::Cd(matches) => FRAMINGS.iter().any(|f| {
-            matches.iter().all(|m| {
-                let header_ok = match f.mode {
-                    None => true,
-                    Some(mode) => f
-                        .header(m.sector)
-                        .and_then(|h| read.at(h, CD_HEADER as usize))
-                        .is_some_and(|h| h[..12] == CD_SYNC && h[15] == mode),
-                };
-                header_ok
-                    && f.data(m.sector, m.at)
-                        .and_then(|d| read.at(d, m.bytes.len()))
-                        == Some(&m.bytes)
-            })
-        }),
-        Block::Xdvdfs(name) => root.is_some_and(|root| root_names(root, name)),
+impl Found<'_> {
+    /// Whether a block holds in what the file showed.
+    fn holds(&self, block: &Block) -> bool {
+        let read = self.read;
+        match block {
+            Block::File(matches) => matches
+                .iter()
+                .all(|(offset, bytes)| read.at(*offset, bytes.len()) == Some(bytes)),
+            Block::Cd(matches) => FRAMINGS.iter().any(|f| {
+                matches.iter().all(|m| {
+                    let header_ok = match f.mode {
+                        None => true,
+                        Some(mode) => f
+                            .header(m.sector)
+                            .and_then(|h| read.at(h, CD_HEADER as usize))
+                            .is_some_and(|h| h[..12] == CD_SYNC && h[15] == mode),
+                    };
+                    header_ok
+                        && f.data(m.sector, m.at)
+                            .and_then(|d| read.at(d, m.bytes.len()))
+                            == Some(&m.bytes)
+                })
+            }),
+            Block::Xdvdfs(name) => self.xdvdfs_root.is_some_and(|root| root_names(root, name)),
+            Block::Iso9660 { system_id, probe } => {
+                self.iso.is_some_and(|iso| iso.holds(system_id, probe))
+            }
+        }
     }
 }
 
@@ -567,6 +712,221 @@ fn root_names(root: &[u8], name: &str) -> bool {
         at = name_end.next_multiple_of(4);
     }
     false
+}
+
+/// What the iso9660 lookup (ADR-048 A19 points 2-4) found in one file: the primary volume
+/// descriptor's system identifier, and, only when a block names that identifier, the root
+/// directory (only a well-formed one) and SYSTEM.CNF's first bytes (only when such a block names
+/// a `boot_key`).
+struct Iso9660 {
+    system_id: Vec<u8>,
+    root: Option<Vec<u8>>,
+    system_cnf: Option<Vec<u8>>,
+}
+
+impl Iso9660 {
+    /// Whether a block of this system identifier and probe holds.
+    fn holds(&self, system_id: &str, probe: &IsoProbe) -> bool {
+        self.system_id == system_id.as_bytes()
+            && match probe {
+                IsoProbe::RootFile(name) => self
+                    .root
+                    .as_deref()
+                    .and_then(|root| root_file_record(root, name.as_bytes()))
+                    .is_some(),
+                IsoProbe::BootKey(key) => self
+                    .system_cnf
+                    .as_deref()
+                    .is_some_and(|cnf| names_key(cnf, key.as_bytes())),
+            }
+    }
+}
+
+/// The iso9660 lookup of one file for the table's iso9660 `blocks` (system identifier, probe):
+/// `None` when no framing has a primary volume descriptor at block 16 or its block size is not
+/// 2048. Bounded (A19 point 6): at most three reads of sector 16 into one buffer (a raw framing's
+/// read also takes the sector's header, to check its sync and mode), one root of at most
+/// [`MAX_ROOT`] bytes (one read cooked, one per sector raw) and one read of at most
+/// [`MAX_SYSTEM_CNF`] bytes; every byte read ends at or below both `size` and [`READ_LIMIT`].
+/// Nothing from the disc is used as a path or followed: the root is scanned linearly and the
+/// lookup never descends into a directory.
+fn iso9660(
+    blocks: &[(&str, &IsoProbe)],
+    size: u64,
+    src: &mut dyn ReadAt,
+) -> io::Result<Option<Iso9660>> {
+    let mut sector = vec![0u8; (FRAMINGS[2].data + CD_DATA) as usize];
+    let mut framing = None;
+    for f in FRAMINGS {
+        let Some(start) = f.header(ISO_PVD_BLOCK) else {
+            continue;
+        };
+        let len = (f.data + CD_DATA) as usize;
+        if !within(start, len as u64, size) || src.fill_at(start, &mut sector[..len])? < len {
+            continue;
+        }
+        let header_ok = f
+            .mode
+            .is_none_or(|mode| sector[..12] == CD_SYNC && sector[15] == mode);
+        let data = f.data as usize;
+        if header_ok && sector[data..data + ISO_PVD_MAGIC.len()] == ISO_PVD_MAGIC[..] {
+            framing = Some(f);
+            break;
+        }
+    }
+    let Some(f) = framing else {
+        return Ok(None);
+    };
+    let pvd = &sector[f.data as usize..(f.data + CD_DATA) as usize];
+    if u16::from_le_bytes([pvd[ISO_BLOCK_SIZE_AT], pvd[ISO_BLOCK_SIZE_AT + 1]]) as usize
+        != ISO_BLOCK
+    {
+        return Ok(None);
+    }
+    let system_id = pvd[ISO_SYSTEM_ID_AT..ISO_SYSTEM_ID_AT + ISO_SYSTEM_ID_LEN]
+        .trim_ascii_end()
+        .to_vec();
+    let mut iso = Iso9660 {
+        system_id,
+        root: None,
+        system_cnf: None,
+    };
+    let ours: Vec<&IsoProbe> = blocks
+        .iter()
+        .filter(|(id, _)| id.as_bytes() == iso.system_id)
+        .map(|(_, probe)| *probe)
+        .collect();
+    if ours.is_empty() {
+        return Ok(Some(iso));
+    }
+    let root_record = &pvd[ISO_ROOT_RECORD_AT..ISO_ROOT_RECORD_AT + ISO_RECORD];
+    let (lba, len) = (u32_le(root_record, 2), u64::from(u32_le(root_record, 10)));
+    if len == 0 || len > MAX_ROOT {
+        return Ok(Some(iso));
+    }
+    let Some(root) = read_extent(f, lba, len, size, src)? else {
+        return Ok(Some(iso));
+    };
+    if root_records(&root).any(|r| r.is_none()) {
+        return Ok(Some(iso));
+    }
+    if ours.iter().any(|p| matches!(p, IsoProbe::BootKey(_))) {
+        if let Some(cnf) = root_file_record(&root, b"system.cnf") {
+            let len = u64::from(cnf.len).min(MAX_SYSTEM_CNF);
+            iso.system_cnf = read_extent(f, cnf.lba, len, size, src)?;
+        }
+    }
+    iso.root = Some(root);
+    Ok(Some(iso))
+}
+
+/// Whether `len` bytes at `start` end at or below both `size` and [`READ_LIMIT`].
+fn within(start: u64, len: u64, size: u64) -> bool {
+    start
+        .checked_add(len)
+        .is_some_and(|end| end <= size && end <= READ_LIMIT)
+}
+
+/// The u32 LE at `at` of a slice that holds it.
+fn u32_le(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"))
+}
+
+/// The first `len` bytes (at most [`MAX_ROOT`]) of the extent at logical block `lba` in framing
+/// `f`, into one buffer: one read cooked, one read of each sector's user data raw. `None` when a
+/// byte of it would end past `size` or [`READ_LIMIT`], or when the source ends short.
+fn read_extent(
+    f: Framing,
+    lba: u32,
+    len: u64,
+    size: u64,
+    src: &mut dyn ReadAt,
+) -> io::Result<Option<Vec<u8>>> {
+    debug_assert!(len <= MAX_ROOT, "the callers cap an extent at 64 KiB");
+    let mut out = vec![0u8; len as usize];
+    // A cooked extent is one run of bytes; a raw one is a run of 2048 user bytes per sector.
+    let run = if f.mode.is_none() {
+        out.len().max(1)
+    } else {
+        ISO_BLOCK
+    };
+    for (n, chunk) in out.chunks_mut(run).enumerate() {
+        // lba < 2^32 and n < 32 (len <= 64 KiB), times 2352: no overflow in u64.
+        let Some(start) = f.data(u64::from(lba) + n as u64, 0) else {
+            return Ok(None);
+        };
+        if !within(start, chunk.len() as u64, size) || src.fill_at(start, chunk)? < chunk.len() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(out))
+}
+
+/// One record of an iso9660 directory: its name without the `;<version>` suffix, whether it is a
+/// directory, and its extent.
+struct IsoRecord<'a> {
+    name: &'a [u8],
+    directory: bool,
+    lba: u32,
+    len: u32,
+}
+
+/// The records of a root directory, scanned linearly (A19 point 3): a length byte of 0 skips to
+/// the next 2048-byte boundary; `None` for a record that is shorter than its fixed part and name,
+/// or that crosses a block or the root's end (then the root is not trusted at all). Every record
+/// moves the scan forward, so it ends.
+fn root_records(root: &[u8]) -> impl Iterator<Item = Option<IsoRecord<'_>>> {
+    let mut at = 0;
+    std::iter::from_fn(move || loop {
+        if at >= root.len() {
+            return None;
+        }
+        let block_end = (at / ISO_BLOCK + 1) * ISO_BLOCK;
+        let len = usize::from(root[at]);
+        if len == 0 {
+            at = block_end;
+            continue;
+        }
+        let end = at + len;
+        let record = (end <= block_end.min(root.len()) && len >= ISO_RECORD)
+            .then(|| &root[at..end])
+            .and_then(|r| {
+                let name = r.get(ISO_RECORD..ISO_RECORD + usize::from(r[32]))?;
+                Some(IsoRecord {
+                    name: name.split(|b| *b == b';').next().unwrap_or(name),
+                    directory: r[25] & ISO_DIRECTORY != 0,
+                    lba: u32_le(r, 2),
+                    len: u32_le(r, 10),
+                })
+            });
+        // A broken record ends the scan: the caller refuses the whole root.
+        at = if record.is_some() { end } else { root.len() };
+        return Some(record);
+    })
+}
+
+/// The root's file (not a directory) named `name` (lowercase), case-insensitively, its version
+/// ignored.
+fn root_file_record<'a>(root: &'a [u8], name: &[u8]) -> Option<IsoRecord<'a>> {
+    root_records(root)
+        .map_while(|r| r)
+        .find(|r| !r.directory && r.name.eq_ignore_ascii_case(name))
+}
+
+/// Whether a line of SYSTEM.CNF has the key `key` (A19 point 4): lines split on LF with a CR
+/// trimmed, the key the text before the line's first `=` with spaces and tabs trimmed, compared
+/// exactly. The value is never looked at.
+fn names_key(cnf: &[u8], key: &[u8]) -> bool {
+    let blank = |b: &u8| *b == b' ' || *b == b'\t';
+    cnf.split(|b| *b == b'\n').any(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        line.iter().position(|b| *b == b'=').is_some_and(|eq| {
+            let k = &line[..eq];
+            let from = k.iter().position(|b| !blank(b)).unwrap_or(k.len());
+            let to = k.iter().rposition(|b| !blank(b)).map_or(from, |n| n + 1);
+            &k[from..to] == key
+        })
+    })
 }
 
 #[cfg(test)]
@@ -782,6 +1142,12 @@ mod tests {
         conflict(&s, &mut xdvdfs(0, 0x108, &both), &["xbox", "xbox360"]);
     }
 
+    /// Whether a read is one of the iso9660 lookup's three reads of sector 16 (ADR-048 A19 point
+    /// 6): cooked 2048 bytes; raw Mode 1 and Mode 2 Form 1, the header and the 2048 data bytes.
+    fn pvd_read((at, len): (u64, usize)) -> bool {
+        [(16 * 2048, 2048), (16 * 2352, 2064), (16 * 2352, 2072)].contains(&(at, len))
+    }
+
     #[test]
     fn an_xdvdfs_image_that_breaks_a_bound_matches_nothing() {
         let s = image();
@@ -812,14 +1178,13 @@ mod tests {
         assert_eq!(full.len() as u64, MAX_ROOT);
         let mut at_cap = xdvdfs(0, 0x108, &full);
         signed_as(&s, &mut at_cap, "xbox");
-        assert_eq!(
-            at_cap
-                .reads
-                .iter()
-                .filter(|r| r.1 as u64 > MAX_READ)
-                .count(),
-            1
-        );
+        // Beside the iso9660 lookup's three sector-16 reads (no volume descriptor here).
+        let long: Vec<_> = at_cap
+            .reads
+            .iter()
+            .filter(|r| r.1 as u64 > MAX_READ && !pvd_read(**r))
+            .collect();
+        assert_eq!(long, [&(0x108 * 2048, MAX_ROOT as usize)]);
     }
 
     #[test]
@@ -1081,9 +1446,10 @@ extensions = [\"nes\"]
         }
     }
 
-    /// The image's table: exactly the five signed systems of RUY-1886, under the limits.
+    /// The image's table: the five signed systems of RUY-1886 and the three iso9660 ones of
+    /// RUY-1900, under the limits (the iso9660 blocks add no window: A19 point 6).
     #[test]
-    fn the_image_table_signs_five_systems_under_the_limits() {
+    fn the_image_table_signs_eight_systems_under_the_limits() {
         let s = image();
         let signed: Vec<&str> = s
             .signatures
@@ -1091,7 +1457,10 @@ extensions = [\"nes\"]
             .iter()
             .map(|(n, _)| s.list()[*n].id.as_str())
             .collect();
-        assert_eq!(signed, ["saturn", "gamecube", "wii", "xbox", "xbox360"]);
+        assert_eq!(
+            signed,
+            ["saturn", "psx", "ps2", "psp", "gamecube", "wii", "xbox", "xbox360"]
+        );
         // The cost of one disc image: one read of 40 bytes at 0 (the GameCube and Wii words, the
         // Saturn identifier in its three framings) and one 28-byte descriptor read per xdvdfs base.
         let windows = s.signatures.windows();
@@ -1279,10 +1648,7 @@ extensions = [\"nes\"]
             &["media = \"xdvdfs\"\nroot_file = \"a/b\""],
             "without a slash",
         );
-        refused(
-            &["media = \"iso9660\"\nroot_file = \"a\""],
-            "unknown variant",
-        );
+        refused(&["media = \"udf\"\nroot_file = \"a\""], "unknown variant");
         refused(
             &["media = \"file\"\nmatch = [{ offset = 0, hex = \"00\" }]\nmask = \"ff\""],
             "unknown field",
@@ -1351,6 +1717,9 @@ extensions = [\"nes\"]
             let _ = s.group_signed("Game.iso", "Game.iso", &mut src).unwrap();
             let mut roots = 0;
             for (at, len) in &src.reads {
+                if pvd_read((*at, *len)) {
+                    continue;
+                }
                 let len = *len as u64;
                 if windows.iter().any(|w| w.start == *at && len <= w.len) {
                     continue;
@@ -1363,7 +1732,7 @@ extensions = [\"nes\"]
             }
             assert!(roots <= 1, "round {round}: {:?}", src.reads);
             assert!(
-                src.reads.len() <= MAX_READS + 1,
+                src.reads.len() <= MAX_READS + 1 + 3,
                 "round {round}: {:?}",
                 src.reads
             );
@@ -1416,5 +1785,496 @@ extensions = [\"nes\"]
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         assert!(failing.size().is_err(), "a failed open stays failed");
         assert_eq!(tries.get(), 1);
+    }
+
+    // PlayStation, PlayStation 2 and PSP discs (ADR-048 A19, RUY-1900). Sources: ECMA-119 (the
+    // volume descriptor, 8.4, and directory records, 9.1); psx-spx, "CDROM Disk Format", ISO
+    // volume descriptors (a PlayStation disc's system identifier is `PLAYSTATION`) and "CDROM
+    // File Formats", PlayStation EXE and SYSTEM.CNF (`BOOT = cdrom:\...`; `PSX.EXE` is the boot
+    // file when SYSTEM.CNF does not exist); PCSX2, `pcsx2/CDVD/CDVD.cpp`, `GetPS2ElfName` (a
+    // SYSTEM.CNF key `BOOT2` is a PS2 disc, `BOOT` a PS1 disc); PPSSPP, `Core/Loaders.cpp`,
+    // `Identify_File` (the system identifier `PSP GAME` is a PSP game) and `DetectUmdDiscType`
+    // (a pressed UMD carries `UMD_DATA.BIN` in its root).
+
+    use crate::fixture::{self as fx, Framing as Fr};
+
+    /// A source of exactly these bytes that records its reads.
+    fn sparse(bytes: &[u8]) -> Sparse {
+        Sparse::new(bytes.len() as u64).put(0, bytes)
+    }
+
+    /// A PlayStation disc whose root holds `entries` (besides `.` and `..`).
+    fn ps(framing: Fr, entries: &[(&str, &[u8])]) -> Vec<u8> {
+        fx::iso9660(framing, "PLAYSTATION", entries)
+    }
+
+    const BOOT: &[u8] = b"BOOT = cdrom:\\SLUS_000.01;1\r\nTCB = 4\r\n";
+    const BOOT2: &[u8] = b"BOOT2 = cdrom0:\\SLUS_200.01;1\r\nVER = 1.00\r\n";
+
+    /// Where the primary volume descriptor's byte `at` is in an image of `framing`.
+    fn pvd_at(framing: Fr, at: usize) -> usize {
+        framing.at(16, at)
+    }
+
+    fn put_u32(image: &mut [u8], at: usize, v: u32) {
+        image[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    /// A19 points 1, 2 and 5, in each framing: psx by its SYSTEM.CNF's BOOT and by PSX.EXE (any
+    /// case, any version), ps2 by BOOT2, psp by UMD_DATA.BIN; the fixtures' discs are theirs.
+    #[test]
+    fn an_iso9660_disc_is_psx_ps2_or_psp_in_each_framing() {
+        let s = image();
+        for f in Fr::ALL {
+            let why = format!("{f:?}");
+            signed_as(&s, &mut sparse(&ps(f, &[("SYSTEM.CNF;1", BOOT)])), "psx");
+            signed_as(
+                &s,
+                &mut sparse(&ps(f, &[("PSX.EXE;1", b"PS-X EXE")])),
+                "psx",
+            );
+            signed_as(&s, &mut sparse(&ps(f, &[("psx.exe", b"PS-X EXE")])), "psx");
+            signed_as(&s, &mut sparse(&ps(f, &[("SYSTEM.CNF;1", BOOT2)])), "ps2");
+            let umd = fx::iso9660(f, "PSP GAME", &[("UMD_DATA.BIN;1", b"ULUS-10041|0|0001|G")]);
+            signed_as(&s, &mut sparse(&umd), "psp");
+            // Keys: spaces and tabs around the key, a CR, a last line without LF.
+            let spaced = b"VMODE = NTSC\r\n \tBOOT2\t = cdrom0:\\X;1";
+            signed_as(&s, &mut sparse(&ps(f, &[("system.cnf", spaced)])), "ps2");
+            unsigned(&s, &mut sparse(&ps(f, &[])), &why);
+        }
+        signed_as(&s, &mut sparse(&fx::ps1_disc("ridge")), "psx");
+        signed_as(&s, &mut sparse(&fx::ps2_disc("gt3")), "ps2");
+        signed_as(&s, &mut sparse(&fx::psp_umd("loco")), "psp");
+        // The same disc in a cue set (its track the primary) and as a .bin.
+        let got = s
+            .group_signed(
+                "Ridge.cue",
+                "Ridge (Track 1).bin",
+                &mut sparse(&fx::ps1_disc("r")),
+            )
+            .unwrap();
+        assert_eq!(
+            (got.group, got.by),
+            (Group::System("psx"), Decided::Signature)
+        );
+    }
+
+    /// A19 points 1 and 5: what does not hold. A PC or Linux ISO, another system identifier (a
+    /// prefix, a suffix, another case, the PSP's identifier on a PlayStation root), a key only in
+    /// a value or of another case or a longer name, a PSX.EXE that is a directory, no SYSTEM.CNF;
+    /// BOOT and BOOT2 together are a conflict.
+    #[test]
+    fn an_iso9660_disc_that_names_no_row_is_not_a_game() {
+        let s = image();
+        unsigned(&s, &mut sparse(&fx::linux_iso()), "a Linux live ISO");
+        let pc = fx::iso9660(
+            Fr::Cooked,
+            "Win32",
+            &[("SETUP.EXE;1", b"MZ"), ("PSX.EXE;1", b"x")],
+        );
+        unsigned(&s, &mut sparse(&pc), "a PC ISO");
+        for id in ["PLAYSTATIO", "PLAYSTATION2", "playstation", " PLAYSTATION"] {
+            let disc = fx::iso9660(Fr::Cooked, id, &[("SYSTEM.CNF;1", BOOT2)]);
+            unsigned(&s, &mut sparse(&disc), id);
+        }
+        let swapped = fx::iso9660(Fr::Cooked, "PSP GAME", &[("SYSTEM.CNF;1", BOOT2)]);
+        unsigned(&s, &mut sparse(&swapped), "PSP GAME with a PS2 SYSTEM.CNF");
+        let psp_on_ps = ps(Fr::Cooked, &[("UMD_DATA.BIN;1", b"ULUS-10041|0|0001|G")]);
+        unsigned(
+            &s,
+            &mut sparse(&psp_on_ps),
+            "UMD_DATA.BIN on a PLAYSTATION disc",
+        );
+        for cnf in [
+            b"VER = BOOT2\r\n".as_slice(),
+            b"boot2 = cdrom0:\\X;1\r\n",
+            b"BOOT20 = cdrom0:\\X;1\r\n",
+            b"BOOT2 cdrom0:\\X;1\r\n",
+            b"",
+        ] {
+            let disc = ps(Fr::Cooked, &[("SYSTEM.CNF;1", cnf)]);
+            unsigned(&s, &mut sparse(&disc), &String::from_utf8_lossy(cnf));
+        }
+        let dir = ps(Fr::Cooked, &[("PSX.EXE/", b"")]);
+        unsigned(&s, &mut sparse(&dir), "a directory PSX.EXE");
+        let other = ps(Fr::Cooked, &[("PSX.EXE.BAK;1", b"x"), ("XPSX.EXE;1", b"x")]);
+        unsigned(&s, &mut sparse(&other), "no exact name");
+        let both = ps(Fr::Cooked, &[("SYSTEM.CNF;1", b"BOOT = a\nBOOT2 = b\n")]);
+        conflict(&s, &mut sparse(&both), &["psx", "ps2"]);
+    }
+
+    /// A19 points 2-4's bounds: a root of 64 KiB + 1, an extent past the end of the file or at
+    /// the largest block number, a block size of 512, a record across a block, a directory named
+    /// SYSTEM.CNF, a raw sector of the wrong mode and a cut image match nothing; a root of exactly
+    /// 64 KiB is read into one buffer, a length byte of 0 skips to the next block, and only 2 KiB
+    /// of a 4 KiB SYSTEM.CNF is read.
+    #[test]
+    fn an_iso9660_disc_that_breaks_a_bound_matches_nothing() {
+        let s = image();
+        for f in Fr::ALL {
+            let good = ps(f, &[("SYSTEM.CNF;1", BOOT2)]);
+            signed_as(&s, &mut sparse(&good), "ps2");
+            let root_len = pvd_at(f, 156 + 10);
+            let root_lba = pvd_at(f, 156 + 2);
+            let mut big = good.clone();
+            put_u32(&mut big, root_len, MAX_ROOT as u32 + 1);
+            unsigned(&s, &mut sparse(&big), "a root of 64 KiB + 1");
+            let mut zero = good.clone();
+            put_u32(&mut zero, root_len, 0);
+            unsigned(&s, &mut sparse(&zero), "a root of 0 bytes");
+            let blocks = (good.len() / f.sector()) as u32;
+            for lba in [blocks, u32::MAX] {
+                let mut past = good.clone();
+                put_u32(&mut past, root_lba, lba);
+                unsigned(&s, &mut sparse(&past), "a root past the end");
+            }
+            let mut small = good.clone();
+            small[pvd_at(f, 128)..pvd_at(f, 130)].copy_from_slice(&512u16.to_le_bytes());
+            unsigned(&s, &mut sparse(&small), "a block size of 512");
+            // The SYSTEM.CNF record's extent past the end of the file.
+            let mut cnf_past = good.clone();
+            let cnf_record = f.at(fx::ISO_ROOT_LBA, 68);
+            put_u32(&mut cnf_past, cnf_record + 2, blocks);
+            unsigned(&s, &mut sparse(&cnf_past), "SYSTEM.CNF past the end");
+            // Cut inside SYSTEM.CNF's sector.
+            let mut cut = good.clone();
+            cut.truncate(f.at(fx::ISO_ROOT_LBA + 1, 4));
+            unsigned(&s, &mut sparse(&cut), "cut inside SYSTEM.CNF");
+            let dir = ps(f, &[("SYSTEM.CNF;1/", BOOT2)]);
+            unsigned(&s, &mut sparse(&dir), "a directory SYSTEM.CNF");
+        }
+        // A raw sector 16 of the wrong mode: neither raw framing holds.
+        let mut mode = ps(Fr::Mode2Form1, &[("SYSTEM.CNF;1", BOOT)]);
+        signed_as(&s, &mut sparse(&mode), "psx");
+        mode[16 * 2352 + 15] = 1;
+        unsigned(&s, &mut sparse(&mode), "mode 1 header on Mode 2 data");
+        let mut sync = ps(Fr::Mode1, &[("SYSTEM.CNF;1", BOOT)]);
+        sync[16 * 2352 + 3] = 0;
+        unsigned(&s, &mut sparse(&sync), "no sync");
+    }
+
+    /// A record of exactly `len` bytes (even, 34-254) named with `len - 33` letters.
+    fn filler(len: usize) -> Vec<u8> {
+        let rec = fx::iso_record("F".repeat(len - 33).as_bytes(), false, 0, 0);
+        assert_eq!(rec.len(), len);
+        rec
+    }
+
+    /// A PlayStation disc in `framing` whose root is `root` (blocks of records, laid out by the
+    /// caller), the image `blocks` long.
+    fn ps_root(framing: Fr, root: &[u8], blocks: u32) -> Vec<u8> {
+        fx::iso9660_image(framing, "PLAYSTATION", root, &[], blocks)
+    }
+
+    /// A19 point 3: the root's records are scanned linearly, never across a block, and a broken
+    /// record (across a block, a name past its record, shorter than the fixed part) refuses the
+    /// whole root; a root of exactly 64 KiB is read into one buffer.
+    #[test]
+    fn an_iso9660_root_is_scanned_linearly_within_its_blocks() {
+        let s = image();
+        let lba = fx::ISO_ROOT_LBA;
+        let dots = [
+            fx::iso_record(&[0], true, lba, 4096),
+            fx::iso_record(&[1], true, lba, 4096),
+        ]
+        .concat();
+        let exe = fx::iso_record(b"PSX.EXE;1", false, lba, 8);
+        for f in Fr::ALL {
+            // A record that crosses the first block's end: the root is refused whole.
+            let mut across = dots.clone();
+            for _ in 0..7 {
+                across.extend(filler(246));
+            }
+            across.extend(filler(250));
+            assert_eq!(across.len(), 2040);
+            across.extend(&exe);
+            assert!(across.len() > 2048);
+            across.resize(4096, 0);
+            unsigned(
+                &s,
+                &mut sparse(&ps_root(f, &across, lba + 2)),
+                "a record across a block",
+            );
+            // The same record at the start of the next block, after a 0 length byte: found.
+            let mut next = dots.clone();
+            next.resize(2048, 0);
+            next.extend(&exe);
+            next.resize(4096, 0);
+            signed_as(&s, &mut sparse(&ps_root(f, &next, lba + 2)), "psx");
+            // A record whose name runs past its own length.
+            let mut long_name = dots.clone();
+            let mut bad = exe.clone();
+            bad[32] = 40;
+            long_name.extend(&bad);
+            long_name.extend(&exe);
+            long_name.resize(2048, 0);
+            unsigned(
+                &s,
+                &mut sparse(&ps_root(f, &long_name, lba + 1)),
+                "a name past its record",
+            );
+            // A record shorter than its fixed part.
+            let mut short = dots.clone();
+            short.extend([20u8; 20]);
+            short.extend(&exe);
+            short.resize(2048, 0);
+            unsigned(
+                &s,
+                &mut sparse(&ps_root(f, &short, lba + 1)),
+                "a record of 20 bytes",
+            );
+        }
+        // A root of exactly 64 KiB, PSX.EXE in its last block: read once into one buffer cooked.
+        let mut full = dots.clone();
+        full.resize(MAX_ROOT as usize - 2048, 0);
+        full.extend(&exe);
+        full.resize(MAX_ROOT as usize, 0);
+        let blocks = lba + (MAX_ROOT as u32) / 2048;
+        let mut cooked = sparse(&ps_root(Fr::Cooked, &full, blocks));
+        signed_as(&s, &mut cooked, "psx");
+        let root_reads: Vec<_> = cooked
+            .reads
+            .iter()
+            .filter(|r| r.0 == u64::from(lba) * 2048)
+            .collect();
+        assert_eq!(root_reads, [&(u64::from(lba) * 2048, MAX_ROOT as usize)]);
+        // Raw: one read of each sector's 2048 user bytes, 32 of them.
+        let mut raw = sparse(&ps_root(Fr::Mode2Form1, &full, blocks));
+        signed_as(&s, &mut raw, "psx");
+        let user: Vec<_> = raw
+            .reads
+            .iter()
+            .filter(|r| r.0 > 16 * 2352 && r.1 == 2048)
+            .collect();
+        assert_eq!(user.len(), 32);
+        assert!(user.iter().all(|r| (r.0 - 24) % 2352 == 0));
+    }
+
+    /// A19 point 4: SYSTEM.CNF is read only when a block of the disc's identifier names a key, at
+    /// most 2 KiB of it, from its extent: a BOOT2 line past 2 KiB is not seen.
+    #[test]
+    fn only_two_kib_of_system_cnf_are_read() {
+        let s = image();
+        let mut late = b"VER = 1.00\r\n".to_vec();
+        late.resize(2048, b' ');
+        late.extend(b"\nBOOT2 = cdrom0:\\X;1\r\n");
+        late.resize(4096, b' ');
+        let mut src = sparse(&ps(Fr::Cooked, &[("SYSTEM.CNF;1", &late)]));
+        unsigned(&s, &mut src, "BOOT2 past 2 KiB");
+        let cnf_at = u64::from(fx::ISO_ROOT_LBA + 1) * 2048;
+        assert_eq!(
+            src.reads
+                .iter()
+                .filter(|r| r.0 == cnf_at)
+                .collect::<Vec<_>>(),
+            [&(cnf_at, 2048)]
+        );
+        let mut early = BOOT2.to_vec();
+        early.resize(4096, b' ');
+        signed_as(
+            &s,
+            &mut sparse(&ps(Fr::Cooked, &[("SYSTEM.CNF;1", &early)])),
+            "ps2",
+        );
+    }
+
+    /// The cost of one disc with the image's table (A19 point 6): the five windows, then one read
+    /// of sector 16 per framing tried, then, only for a disc whose identifier a row names, one
+    /// root read (one per sector raw) and one SYSTEM.CNF read.
+    #[test]
+    fn an_iso9660_lookup_reads_what_its_disc_needs() {
+        let s = image();
+        let not_windows = |src: &Sparse| -> Vec<(u64, usize)> {
+            src.reads
+                .iter()
+                .copied()
+                .filter(|r| !s.signatures.windows().iter().any(|w| w.start == r.0))
+                .collect()
+        };
+        let mut ps2 = sparse(&fx::ps2_disc("cost"));
+        signed_as(&s, &mut ps2, "ps2");
+        let (root, cnf) = (18 * 2048, 19 * 2048);
+        assert_eq!(
+            not_windows(&ps2),
+            [(16 * 2048, 2048), (root, 2048), (cnf, 57)]
+        );
+        let mut ps1 = sparse(&fx::ps1_disc("cost"));
+        signed_as(&s, &mut ps1, "psx");
+        assert_eq!(
+            not_windows(&ps1),
+            [
+                (16 * 2048, 2048),
+                (16 * 2352, 2064),
+                (16 * 2352, 2072),
+                (18 * 2352 + 24, 2048),
+                (19 * 2352 + 24, 68),
+            ]
+        );
+        // A Linux ISO, or one whose identifier only starts like a row's, names no row's
+        // identifier: its root is never read.
+        let mut linux = sparse(&fx::linux_iso());
+        unsigned(&s, &mut linux, "linux");
+        assert_eq!(not_windows(&linux), [(16 * 2048, 2048)]);
+        let longer = fx::iso9660(Fr::Cooked, "PLAYSTATION2", &[("SYSTEM.CNF;1", BOOT2)]);
+        let mut longer = sparse(&longer);
+        unsigned(&s, &mut longer, "PLAYSTATION2");
+        assert_eq!(not_windows(&longer), [(16 * 2048, 2048)]);
+        // A PSP disc: no row of its identifier names a key, so no SYSTEM.CNF is read.
+        let mut psp = sparse(&fx::psp_umd("cost"));
+        signed_as(&s, &mut psp, "psp");
+        assert_eq!(not_windows(&psp), [(16 * 2048, 2048), (18 * 2048, 2048)]);
+    }
+
+    /// The iso9660 grammar (A19 point 1) and its refusals.
+    #[test]
+    fn each_iso9660_grammar_rule_is_refused() {
+        let iso = |rest: &str| format!("media = \"iso9660\"\n{rest}");
+        assert!(table(&[&iso("system_id = \"PLAYSTATION\"\nboot_key = \"BOOT2\"")]).is_ok());
+        assert!(table(&[&iso(
+            "system_id = \"PSP GAME\"\nroot_file = \"UMD_DATA.BIN\""
+        )])
+        .is_ok());
+        assert!(table(&[&iso(&format!(
+            "system_id = \"{}\"\nboot_key = \"{}\"",
+            "X".repeat(32),
+            "A_9".repeat(5) + "Z"
+        ))])
+        .is_ok());
+        refused(&[&iso("boot_key = \"BOOT\"")], "has no system_id");
+        refused(
+            &[&iso("system_id = \"P\"")],
+            "not exactly one of root_file and boot_key",
+        );
+        refused(
+            &[&iso(
+                "system_id = \"P\"\nroot_file = \"A\"\nboot_key = \"B\"",
+            )],
+            "not exactly one of root_file and boot_key",
+        );
+        refused(
+            &[&iso("system_id = \"P\"\nboot_key = \"B\"\nmatch = [{ sector = 16, at = 1, text = \"CD001\" }]")],
+            "no match",
+        );
+        for id in ["", "PLAYSTATION ", "PL\u{e9}Y"] {
+            refused(
+                &[&iso(&format!("system_id = \"{id}\"\nboot_key = \"B\""))],
+                "without a trailing space",
+            );
+        }
+        refused(
+            &[&iso(&format!(
+                "system_id = \"{}\"\nboot_key = \"B\"",
+                "X".repeat(33)
+            ))],
+            "not 1-32 bytes",
+        );
+        for key in ["", "boot", "BOOT-2", "BOOT 2", &"B".repeat(17)] {
+            refused(
+                &[&iso(&format!("system_id = \"P\"\nboot_key = \"{key}\""))],
+                "is not [A-Z0-9_]{1,16}",
+            );
+        }
+        for name in ["", "PSX.EXE;1", "A/B", "A\\\\B", &"x".repeat(33)] {
+            refused(
+                &[&iso(&format!("system_id = \"P\"\nroot_file = \"{name}\""))],
+                "without a slash or ;",
+            );
+        }
+        // system_id and boot_key belong to iso9660 only.
+        refused(
+            &["media = \"xdvdfs\"\nroot_file = \"a\"\nsystem_id = \"P\""],
+            "has no system_id or boot_key",
+        );
+        refused(
+            &["media = \"cd\"\nmatch = [{ sector = 0, at = 0, text = \"x\" }]\nboot_key = \"B\""],
+            "has no system_id or boot_key",
+        );
+        // Equal blocks on two systems (a root_file in another case is the same one).
+        let a = iso("system_id = \"P\"\nroot_file = \"psx.exe\"");
+        let b = iso("system_id = \"P\"\nroot_file = \"PSX.EXE\"");
+        let err = two_tables(&[&a], &[&b]).unwrap_err();
+        assert!(err.contains("carry the same signature"), "{err}");
+        assert!(two_tables(&[&a], &[&iso("system_id = \"Q\"\nroot_file = \"psx.exe\"")]).is_ok());
+        // The iso9660 blocks add no window.
+        let t = table(&[&a, &iso("system_id = \"P\"\nboot_key = \"BOOT\"")]).unwrap();
+        assert!(t.signatures.windows().is_empty());
+    }
+
+    /// Garbled and cut PlayStation, PS2 and PSP discs in each framing, and random u32s in the
+    /// root's and SYSTEM.CNF's records, never panic, and the reads outside the table's windows are
+    /// at most sector 16's three and then at most 33 more (a raw root's 32 sectors and SYSTEM.CNF)
+    /// of at most 64 KiB + 2 KiB in all, each ending inside the file.
+    #[test]
+    fn random_iso9660_discs_never_panic_or_read_past_the_caps() {
+        let s = image();
+        let windows = s.signatures.windows().to_vec();
+        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+        let mut deep = 0;
+        for round in 0..600 {
+            let f = Fr::ALL[round % 3];
+            let mut disc = match round / 3 % 4 {
+                0 => ps(f, &[("SYSTEM.CNF;1", BOOT2), ("PSX.EXE;1", b"x")]),
+                1 => ps(f, &[("SYSTEM.CNF;1", BOOT)]),
+                2 => fx::iso9660(f, "PSP GAME", &[("UMD_DATA.BIN;1", b"G")]),
+                _ => ps(f, &[("SYSTEM.CNF;1", &[b'='; 4096])]),
+            };
+            // Random u32s into the root record's extent and length, and the second root record's.
+            let root_record = pvd_at(f, 156);
+            let first = f.at(fx::ISO_ROOT_LBA, 68);
+            for at in [root_record + 2, root_record + 10, first + 2, first + 10] {
+                if rng.next().is_multiple_of(3) {
+                    let v = match rng.next() % 3 {
+                        0 => rng.next() as u32,
+                        1 => (rng.next() % (MAX_ROOT + 4096)) as u32,
+                        _ => (rng.next() % 64) as u32,
+                    };
+                    put_u32(&mut disc, at, v);
+                }
+            }
+            // Random bytes over the descriptor's head, the root, or anywhere.
+            for _ in 0..rng.next() % 8 {
+                let at = match rng.next() % 3 {
+                    0 => pvd_at(f, (rng.next() % 200) as usize),
+                    1 => f.at(fx::ISO_ROOT_LBA, (rng.next() % 2048) as usize),
+                    _ => (rng.next() % disc.len() as u64) as usize,
+                };
+                disc[at] = rng.next() as u8;
+            }
+            if rng.next().is_multiple_of(4) {
+                disc.truncate((rng.next() % disc.len() as u64) as usize);
+            }
+            let mut src = sparse(&disc);
+            let _ = s.group_signed("Game.iso", "Game.iso", &mut src).unwrap();
+            let (mut pvd, mut other, mut bytes) = (0, 0, 0u64);
+            for (at, len) in &src.reads {
+                if windows
+                    .iter()
+                    .any(|w| w.start == *at && *len as u64 <= w.len)
+                {
+                    continue;
+                }
+                if pvd_read((*at, *len)) {
+                    pvd += 1;
+                    continue;
+                }
+                assert!(
+                    *at + *len as u64 <= src.size,
+                    "round {round}: read {len} at {at:#x}"
+                );
+                other += 1;
+                bytes += *len as u64;
+            }
+            // A19 point 6: three sector-16 reads, then the root (one read cooked, one per sector
+            // raw, 64 KiB at most) and one SYSTEM.CNF read of at most 2 KiB.
+            assert!(
+                pvd <= 3 && other <= 32 + 1 && bytes <= MAX_ROOT + MAX_SYSTEM_CNF,
+                "round {round}: {:?}",
+                src.reads
+            );
+            if other > 0 {
+                deep += 1;
+            }
+        }
+        assert!(deep >= 100, "{deep}");
     }
 }

@@ -871,6 +871,38 @@ fn a_scan_files_a_disc_image_on_the_drive_by_its_signature() {
     assert_eq!(run.scan_done().problems, 0, "{:?}", run.problems());
 }
 
+/// A19 (RUY-1900): a loose PlayStation `.bin` (raw Mode 2), a PS2 `.iso`, a PSP `.iso` and a cue
+/// set whose track is a PlayStation disc are filed by their iso9660 lookup; a Linux live ISO and a
+/// PlayStation disc whose root names neither key nor PSX.EXE are not games. These are the discs
+/// `vm-roms-check.sh signature` writes onto the stick (`ps1_disc("ridge")`, `ps2_disc("gt3")`).
+#[test]
+fn a_scan_files_playstation_discs_by_their_iso9660_lookup() {
+    use ruya_systems::fixture::{iso9660, linux_iso, ps1_disc, ps2_disc, psp_umd, Framing};
+    let mut d = FakeDrive::new();
+    d.file("Ps1.bin", ps1_disc("ridge"))
+        .file("Ps2.iso", ps2_disc("gt3"))
+        .file("Psp.iso", psp_umd("loco"))
+        .file("Cue/Ridge.cue", cue(&[("Ridge.bin", "MODE2/2352")]))
+        .file("Cue/Ridge.bin", ps1_disc("cue"))
+        .file("Fedora-Live.iso", linux_iso())
+        .file(
+            "Blank.iso",
+            iso9660(Framing::Cooked, "PLAYSTATION", &[("README.TXT;1", b"x")]),
+        );
+    let run = scan(&d);
+    assert_eq!(
+        groups(&run),
+        pairs(&[
+            ("Ps1.bin", "psx"),
+            ("Ps2.iso", "ps2"),
+            ("Psp.iso", "psp"),
+            ("Ridge.cue", "psx"),
+        ])
+    );
+    assert_eq!(run.scan_done().not_games, 2);
+    assert_eq!(run.scan_done().problems, 0, "{:?}", run.problems());
+}
+
 /// A18 points 5 and 6: the import's staging filter takes the signed group of a drive's disc image
 /// and the name's group of an archive member: `xbox` stages the xiso and the signed set only;
 /// `""` stages the conflict, the unsigned set and the zip's xiso (which the mover files by its

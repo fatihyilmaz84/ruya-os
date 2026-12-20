@@ -91,13 +91,16 @@
 #            comment TORRENTZIPPED-<crc>, deflated with flag 0x2, made by MS-DOS, the fixed date) and a 7z of one nes
 #            game; the helper's scan as ruya-gamedata lists both games (gba, nes) and no problem, its import stages
 #            both entries and no problem, and the helper's journal has both totals with 0 problems and no problem line
-#   signature a disc image filed by its signature (ADR-048 A18, RUY-1899): on the stick `import` uses (none: a folder
-#            of the check's work folder, and the bus part is SKIP) Signed.iso, a sparse synthetic xiso (the xdvdfs
-#            volume descriptor at 0x10000, its root at sector 0x108 naming default.xbe, zero elsewhere); the helper's
-#            scan as ruya-gamedata lists it as group xbox and no problem; then ruya-shell's Scan of the stick has the
-#            one row xbox, Import of that scan with `systems` ["xbox"] ends ok, the index gains exactly the xbox entry
-#            Signed.iso and its file is in the collection's xbox/<id>/ (deleted again). On the Dell, the owner's
-#            Burnout xiso on the stick lands in xbox the same way (by hand)
+#   signature disc images filed by their signature (ADR-048 A18, RUY-1899; A19, RUY-1900): on the stick `import` uses
+#            (none: a folder of the check's work folder, and the bus part is SKIP) Signed.iso, a sparse synthetic xiso
+#            (the xdvdfs volume descriptor at 0x10000, its root at sector 0x108 naming default.xbe, zero elsewhere),
+#            Ps1.bin, a synthetic PlayStation disc in raw Mode 2 Form 1 sectors (the iso9660 system identifier
+#            PLAYSTATION, a SYSTEM.CNF with a BOOT line), and Ps2.iso, a synthetic PS2 disc in 2048-byte sectors (the
+#            same identifier, a SYSTEM.CNF with a BOOT2 line); the helper's scan as ruya-gamedata lists them as groups
+#            xbox, psx and ps2 and no problem; then ruya-shell's Scan of the stick has the rows ps2, psx and xbox,
+#            Import of that scan with `systems` ["xbox", "psx", "ps2"] ends ok, the index gains exactly the three
+#            entries, each under its system, and each file is in the collection's <system>/<id>/ (deleted again). On
+#            the Dell, the owner's Burnout xiso on the stick lands in xbox the same way (by hand)
 #   access   what the image gives the import before any code runs (ADR-048 A11.4 and A11.5, RUY-1449): the
 #            media folder /run/media/ruya-shell is 750 root:root with the ACL entries user:ruya-shell:r-x and
 #            user:ruya-gamedata:--x; ruya-shell lists it, ruya-gamedata (in the service's namespace) cannot
@@ -1213,6 +1216,11 @@ check_zips() {
 # (MICROSOFT*XBOX*MEDIA, the root's sector 0x108 and size 2048, u32 LE), the root's one record default.xbe padded
 # with 0xff to its sector's end, zero elsewhere (written with seeks); the file ends after the root (542720 bytes). It is
 # byte for byte ruya_systems::fixture::xiso(&["default.xbe"]), the image that the helper's and the mover's tests file as xbox.
+# Ps1.bin and Ps2.iso (RUY-1900) are byte for byte ruya_systems::fixture::ps1_disc("ridge") and ps2_disc("gt3"), the
+# discs the helper's scan test files as psx and ps2 (ECMA-119: the primary volume descriptor at block 16, the terminator
+# at 17, the root at 18 holding ".", "..", SYSTEM.CNF;1 and the executable, each file from the next free block; a raw
+# sector has the sync, its BCD address of block + 150, mode 2 and a data subheader): 21 sectors each, 49392 and 43008
+# bytes.
 signature_drive() {
     write_drive "$1" <<'PY'
 import struct
@@ -1226,25 +1234,85 @@ with open(p, "wb") as f:
     f.seek(0x108 * 2048)
     f.write(record + b"\xff" * (2048 - len(record)))
 os.chmod(p, 0o644)
+def both(v):
+    return struct.pack("<I", v) + struct.pack(">I", v)
+def rec(name, directory, lba, n):
+    r = bytearray(33)
+    r[2:10] = both(lba)
+    r[10:18] = both(n)
+    r[25] = 2 if directory else 0
+    r[28:32] = b"\x01\x00\x00\x01"
+    r[32] = len(name)
+    r += name
+    if len(r) % 2:
+        r += b"\x00"
+    r[0] = len(r)
+    return bytes(r)
+def iso(raw, system_id, entries):
+    root = rec(b"\x00", True, 18, 2048) + rec(b"\x01", True, 18, 2048)
+    nxt, files = 19, []
+    for n, data in entries:
+        root += rec(n, False, nxt, len(data))
+        files.append((nxt, data))
+        nxt += max(1, -(-len(data) // 2048))
+    root += b"\x00" * (2048 - len(root))
+    pvd = bytearray(2048)
+    pvd[0:7] = b"\x01CD001\x01"
+    pvd[8:40] = system_id.ljust(32)
+    pvd[40:72] = b"RUYA".ljust(32)
+    pvd[80:88] = both(nxt)
+    pvd[120:128] = b"\x01\x00\x00\x01" * 2
+    pvd[128:132] = b"\x00\x08\x08\x00"
+    r = rec(b"\x00", True, 18, len(root))
+    pvd[156:156 + len(r)] = r
+    pvd[881] = 1
+    sector, at0 = (2352, 24) if raw else (2048, 0)
+    img = bytearray(nxt * sector)
+    bcd = lambda v: (v // 10) << 4 | v % 10
+    for lba in range(nxt if raw else 0):
+        a, fr = lba * 2352, lba + 150
+        img[a:a + 12] = b"\x00" + b"\xff" * 10 + b"\x00"
+        img[a + 12:a + 16] = bytes([bcd(fr // 75 // 60), bcd(fr // 75 % 60), bcd(fr % 75), 2])
+        img[a + 16:a + 24] = bytes([0, 0, 8, 0, 0, 0, 8, 0])
+    def put(lba, data):
+        for k in range(0, len(data), 2048):
+            a = (lba + k // 2048) * sector + at0
+            img[a:a + len(data[k:k + 2048])] = data[k:k + 2048]
+    put(16, pvd)
+    put(17, b"\xffCD001\x01")
+    put(18, root)
+    for lba, data in files:
+        put(lba, data)
+    return bytes(img)
+put("Ps1.bin", iso(True, b"PLAYSTATION", [
+    (b"SYSTEM.CNF;1", b"BOOT = cdrom:\\SLUS_000.01;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFFF0\r\n"),
+    (b"SLUS_000.01;1", b"PS-X EXEridge")]))
+put("Ps2.iso", iso(False, b"PLAYSTATION", [
+    (b"SYSTEM.CNF;1", b"BOOT2 = cdrom0:\\SLUS_200.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n"),
+    (b"SLUS_200.01;1", b"\x7fELFgt3")]))
 PY
 }
 
 check_signature() {
-    local stick vid mp drive out size s job before added id
-    echo "--- signature: a disc image filed by its signature (RUY-1899, ADR-048 A18)"
+    local stick vid mp drive out size ps1 ps2 s job before added id sys file
+    echo "--- signature: disc images filed by their signature (RUY-1899, ADR-048 A18; RUY-1900, A19)"
     put_helpers || { bad "cannot copy the probe to $helpers"; return; }
     stick="$(import_stick)"
     if [ -n "$stick" ]; then vid="${stick%% *}"; mp="${stick#* }"; drive="$mp/ruya-roms-signature"
     else echo "    no stick in $media: the drive is a folder of $work"; drive="$work/signature-drive"; fi
     rm -rf "$drive"; mkdir -p "$drive" && chmod 0755 "$drive"
     [ -n "$stick" ] || chmod 0755 "$work"
-    signature_drive "$drive" || { bad "cannot write the synthetic xiso at $drive"; rm -rf "$drive"; return; }
+    signature_drive "$drive" || { bad "cannot write the synthetic discs at $drive"; rm -rf "$drive"; return; }
     sync
     size="$(wc -c < "$drive/Signed.iso" | tr -d ' \r')"
+    ps1="$(wc -c < "$drive/Ps1.bin" | tr -d ' \r')"
+    ps2="$(wc -c < "$drive/Ps2.iso" | tr -d ' \r')"
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(SCANENTRY|PROBLEM|SCANDONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
     expect "the helper's scan files the synthetic xiso as xbox by its signature" "$out" "^SCANENTRY file group=xbox members=1 discs=1 bytes=$size names=Signed\.iso\$"
-    expect "the scan ends with one file and no problem" "$out" '^SCANDONE files=1 folders=[0-9]+ not_games=0 incomplete=0 problems=0$'
+    expect "the helper's scan files the synthetic PlayStation .bin as psx by its iso9660 lookup" "$out" "^SCANENTRY file group=psx members=1 discs=1 bytes=$ps1 names=Ps1\.bin\$"
+    expect "the helper's scan files the synthetic PS2 .iso as ps2 by its iso9660 lookup" "$out" "^SCANENTRY file group=ps2 members=1 discs=1 bytes=$ps2 names=Ps2\.iso\$"
+    expect "the scan ends with three files and no problem" "$out" '^SCANDONE files=3 folders=[0-9]+ not_games=0 incomplete=0 problems=0$'
     if [ -z "$stick" ]; then
         echo "SKIP: the import over the bus needs a mounted removable volume in $media (see the header, import)"
         rm -rf "$drive"; return
@@ -1253,18 +1321,23 @@ check_signature() {
     if [ -n "$s" ]; then pass "ruya-shell's Scan answers ok and a scan id ($s)"; else bad "ruya-shell's Scan: '$(shell_call Scan s "$vid")'"; fi
     out="$(scan_wait "$s")"
     echo "$out" | sed 's/^/    /'
-    expect "the scan's one row is xbox, with the xiso's bytes" "$(echo "$out" | grep '^SYSTEM' | tr '\n' ' ')" "^SYSTEM xbox 1 0 $size \$"
+    expect "the scan's rows are ps2, psx and xbox, with each disc's bytes" "$(echo "$out" | grep '^SYSTEM' | sort | tr '\n' ' ')" \
+        "^SYSTEM ps2 1 0 $ps2 SYSTEM psx 1 0 $ps1 SYSTEM xbox 1 0 $size \$"
     before="$(index_entries)"
-    out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 1 xbox)"
+    out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 3 xbox psx ps2)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
-    if [ -n "$job" ]; then pass "Import of the scan with systems [xbox] answers ok and a job id"; else bad "Import of the scan with systems [xbox]: '$out'"; fi
+    if [ -n "$job" ]; then pass "Import of the scan with systems [xbox, psx, ps2] answers ok and a job id"; else bad "Import of the scan with systems [xbox, psx, ps2]: '$out'"; fi
     expect "its job finished ok in its copy phase" "$(job_wait "$job")" '^check rom-import finished ok - copy no-mine$'
     added="$(index_entries | grep -vxF -f <(echo "$before"))"
     echo "$added" | sed 's/^/    added: /'
-    expect "the index gains exactly the xiso, filed under xbox" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^xbox Signed\.iso;$'
-    id="$(echo "$added" | head -1 | cut -d' ' -f1)"
-    if [ -n "$id" ] && [ -f "$coll/xbox/$id/Signed.iso" ]; then pass "its file is in the collection's xbox/<id>/"
-    else bad "no $coll/xbox/${id:-<id>}/Signed.iso"; fi
+    expect "the index gains exactly the three discs, each under its system" "$(echo "$added" | cut -d' ' -f2- | sort | tr '\n' ';')" \
+        '^ps2 Ps2\.iso;psx Ps1\.bin;xbox Signed\.iso;$'
+    for file in xbox:Signed.iso psx:Ps1.bin ps2:Ps2.iso; do
+        sys="${file%%:*}"; file="${file#*:}"
+        id="$(echo "$added" | awk -v f="$file" '$3 == f { print $1 }' | head -1)"
+        if [ -n "$id" ] && [ -f "$coll/$sys/$id/$file" ]; then pass "$file is in the collection's $sys/<id>/"
+        else bad "no $coll/$sys/${id:-<id>}/$file"; fi
+    done
     # shellcheck disable=SC2046 # the added ids, split on purpose
     [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
     rm -rf "$drive"; sync
