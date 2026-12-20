@@ -1,33 +1,43 @@
 # Lead notes (handoff between lead sessions)
 
-The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-alive rule: never 60 min without a model turn, Monitors of at most 29 min, re-armed; `lead-clock.ps1 -Seen` when the owner writes; **`stale-procs.ps1 -Stop` at the start and the handoff**; **4b.8 pace and machine load**, owner 2026-12-20). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`; tokens in `D:\dev\paperplane_tokens\ruyaos\`); goals are formations; `changes` cursor 17968. Context window 400k. Weekly usage 20 % on 2026-12-20 (resets 12-25 18:00 UTC). The Dell: `ssh -i ~/.ssh/ruyaos_dev root@192.168.178.109` (Git Bash), image 0.0.124.
+The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-alive rule: never 60 min without a model turn, Monitors of at most 29 min, re-armed; `lead-clock.ps1 -Seen` when the owner writes; **`stale-procs.ps1 -Stop` at the start and the handoff**; **4b.8 pace and machine load**). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`; tokens in `D:\dev\paperplane_tokens\ruyaos\`); goals are formations; `changes` cursor 18088. Context window 400k. Weekly usage 25 % on 2026-12-20 (resets 12-25 18:00 UTC). The Dell: `ssh -i ~/.ssh/ruyaos_dev root@192.168.178.109` (Git Bash), image 0.0.124.
 
-**OWNER RULES (2026-12-19/20):** fix the findings, then mature the ROM service; at least two lanes; Opus builders and Opus reviews for complex tickets; review each ticket against main before dispatch. One image per batch after its merges.
+**OWNER RULES (2026-12-19/20):** the RUY-1931 findings first (deps before them), then the ROM service chain; at least two lanes; Opus builders and Opus reviews for complex tickets; review each ticket against main before dispatch; LEAD.md 4b.8 (keep-awake, one full test at a time, check old agents, test-speed lane). One image per batch after its merges.
 
-**OWNER PRIORITY (2026-12-20 14:00): the RUY-1931 findings come first, before the ROM chain; anything they depend on goes before them.** Order (Paper Plane sort_order, all urgent): **RUY-1940** (ROM card behind the launch splash: the first start deadlocks 600 s; a port exiting before its window gives no reason; a launch-flow change: design + Opus pre-build review) -> **RUY-1939** (ruya-play-launch resolves requires.rom, `${rom}` fd placeholder; A15 launch record; contract: Opus) -> **RUY-1962** (PlayTrust qsTr) -> **RUY-1938** (Library "Needs your copy" + port <-> ROM link; new state and copy: design first) -> **RUY-1946** (hello-recomp sample + how-to; after 1939) -> **RUY-1941** (headered .smc, megadrive .bin). Blocks are set in Paper Plane (1939 -> 1946). All are Backlog: review each against main and make it Ready; parallel lanes where files do not overlap (1940 shell, 1939 services). **Beside them (owner): RUY-1919** (ADR-058 FIFO fake servers, a scripts lane) and the speed-ups **RUY-1968** (VM-check fixtures in the Fedora WSL via dev.ps1; owner allowed it; same runner as 1919: one after the other), **RUY-1969** (host lock: one full test at a time), **RUY-1970** (lead: keep-awake; now in LEAD.md 4b.8, close it once checked). Then RUY-1918, 1954 and the rest of the ROM chain.
+## State after lead-106 (Opus 5.5, 2026-12-20)
 
-## State after lead-105 (Opus 5.5, 2026-12-20)
+- **Unpushed on main:** d4411c48 (merge RUY-1962, approved; **its merge gate has not run**) and 7648f5fd (docs: ADR-058 transport amendment and ADR-048 A23, both Accepted (architect, 2026-12-20), verbatim). Lead-106 handed off at 60 % context while two lanes ran full tests, so it did not gate or push (4b.8). **First:** when no full test runs, `merge-gate.ps1` on main (full test), then RUY-1962 to Done, then `push-main.ps1`.
+- **Lanes in flight (Opus builders were this session's subagents: their HANDOFFs will not reach you; read the ticket state, Outcome comment and branch):**
+  - RUY-1940 (shell, ROM card over the launch splash) `D:\dev\RuyaOS-worktrees\RUY-1940`, `t/RUY-1940-rom-card-over-splash`, commit c30d0bca. Post-build: ruya-reviewer (Opus) + design reviewer.
+  - RUY-1939 (services, the .play launcher is the ROM door client, `${rom}`, launch_failed codes) `...\RUY-1939`, `t/RUY-1939-launcher-rom-door`, 31e36d56. Post-build: ruya-reviewer (Opus) + ruya-api-reviewer (public format).
+  - RUY-1919 part a (scripts, event waits + short-wait lint; fixes CI lint red) `...\RUY-1919`, `t/RUY-1919-vmcheck-event-waits`, a8b14741. Post-build: ruya-reviewer (Opus); after the push check `gh run list -L 3`.
+  - RUY-1969 (scripts, full-test named-mutex lock; Sonnet) in the reused worktree **`...\RUY-1962`**, `t/RUY-1969-fulltest-lock`, 570a5580. Post-build: ruya-reviewer.
+  If a ticket is still In Progress with no new commit for over an hour, check ListAgents and this session before re-dispatching (4b.8).
+- **Image 0.0.125:** the build PASSED (119 min; podman storage in WSL has it) but make-disk FAILED: `cp: ... disk.qcow2: Cannot allocate memory` (make-disk beside full tests, dev-setup.md). Redo when no full test runs: `wsl -d FedoraLinux-44 -- bash -lc 'cd /mnt/d/dev/RuyaOS-worktrees/image-0.0.125 && SKIP_BUILD=1 scripts/image-chain.sh 0.0.125 oci'` (detached worktree at f27d249e; it lacks the lead-106 merges, which need no VM check). Then the VM queue on RUY-1638 (its lead-105 comment lists the checks), `dell-update.sh 0.0.125`, re-import the owner's Burnout xiso (must land in `xbox`), `free-space.ps1`, remove the image worktree.
 
-- **Pushed 1dbafb47** (push-main full test green, Qt 3235/0, the split VM-check sections passed): RUY-1928, 1871, 1936, 1937, 1949 merged and **Done**; their worktrees removed. A21.7 committed; RUY-1918 split (RUY-1960).
-- **Pushed a13772f5** (full test green): RUY-1900 merged and Done (follow-ups RUY-1971), LEAD.md 4b.8 and 8.6 (the next-lead prompt). Every lead-105 worktree is removed; no lane is in flight; nothing is unpushed.
-- **Image next (1900 + 1949 are in):** 0.0.125 (`image-chain.sh 0.0.125 oci`, detached worktree), VM queue on RUY-1638 (its lead-105 comment lists the checks: kit check, roms scan boot-tree stick, roms signature with PS1/PS2, play rom-door + platform chip8), `dell-update.sh`, re-import the owner's Burnout xiso (must land in `xbox`).
-- **Ready, reviewed:** RUY-1918 (A21 part a), RUY-1954 (CoverCard), RUY-1919. Then RUY-1960 (A21 part b), RUY-1901, 1903, mover chain 1930, 1943, 1944.
-- **Old design worktrees** under `.claude/worktrees/design-*` (5): check each is merged, then remove (`worktree-done.ps1`).
+## Decisions and splits in lead-106
+- RUY-1939: the launcher is the door client inside the app's sandbox (ADR-039 amendment 2, Accepted (lead); the builder writes the text). Split off: RUY-1972 (AppExited carries the launch_failed reason; ruya-session + Session1 + shell; after 1939), RUY-1973 (vm-play-check rom-door with `${rom}`; after 1939 and 1919), `--rom-launch` hint to RUY-1938.
+- RUY-1940 part (2) is RUY-1972 (incl. a Dell repro of "no sentence at all").
+- RUY-1919 split: part a in flight; RUY-1974 (fake server, roms-fake) and RUY-1975 (door-fake) follow the ADR-058 amendment (127.0.0.1 TCP via bash /dev/tcp, Linux only) **after RUY-1968**. So the order is 1919a -> 1968 -> 1974 -> 1975 (a change to the owner's "1968 after 1919": the FIFO design cannot run on this host).
+- RUY-1941: SNES copier header = ADR-048 A23 (Accepted, committed); the Mega Drive `.bin` half folded into RUY-1903 (comment has the criteria). 1941 needs its final criteria written from A23 (its lead-106 comments have the doc text); after RUY-1903. RUY-1977 inbox (other headers, .smd).
+- RUY-1962 approved and merged; RUY-1970 Done; RUY-1976 inbox (load flakes, relates 1950).
+
+## Next, in order
+RUY-1938 (design first; carries the `--rom-launch` hint), RUY-1946 (after 1939), RUY-1972, RUY-1973, RUY-1968 (after 1919a), RUY-1903 then RUY-1941, RUY-1918, RUY-1954, RUY-1960, RUY-1901, mover chain 1930, 1943, 1944.
 
 ## Owner topics
 - RUY-1953 art source (owner's direction: ruyaos.org art catalog first; RUY-1956 asks the architect; hosting publisher art is the owner's rights call). RUY-1942 decided (no third-party ports).
-- Close the old lead-104 session "ROM service maturity" (idle; its builder came back after the PC's sleep and amended a commit in a worktree another builder used).
 
 ## Concerns (ranked)
-1. Test time dominates every ticket (a full test 40-85 min, paid 3-4 times): RUY-1919, 1968, 1969 and LEAD.md 4b.8.
-2. RUY-1940 and RUY-1938 need designs before builders (a new flow, a new Library state).
+1. Test load: builders still ran full tests side by side (RUY-1962 saw a 3-wide run); RUY-1969's lock fixes it once merged.
+2. Image builds collide with full tests (make-disk out of memory); run the chain's make-disk only when no full test runs.
 
-## Process in lead-105
-- Process: LEAD.md 4b.8 (owner: every lead works this way): keep-awake, one full test at a time, check old agents before re-dispatch, wait on a script's process or log (never a marker written after it), a test-speed lane beside product lanes. Tickets RUY-1968, 1969, 1970.
+## Process in lead-106
+- Opus pre-build reviews ran in parallel (4 tickets in about 3 min each) and found two designs that could not work as written (ADR-058 FIFO, A23's member field); a focused architect run answered both. `worktree-done.ps1` refuses `.claude\worktrees\*` (design worktrees): removed with `git worktree remove` after checking them merged.
 
 ## Quality signals (earlier rows are in `git log -p docs/LEAD-NOTES.md`)
 
 | Date | Range reviewed | Tasks | Findings (fixed / filed) | `dev.ps1 test` | VM |
 |---|---|---|---|---|---|
-| 2026-12-20 (lead-104) | 544d3254..dda7feee | 1772, 1716, 1927 merged; 1951 design | 0 blocking; 11 filed | gate 1772 RED (VM lint hangs only; Qt 3233/0) | none |
-| 2026-12-20 (lead-105) | dda7feee..HEAD | 1928, 1871, 1936, 1937, 1949, 1900 merged; A21.7; 1918 split (1960) | 4 blocking fixed (1936 journal, 1871 XML, 1949 stop_app, 1937 doc); 14 filed (1958-1971) | gate 1928+1871 RED (hangs); push 1dbafb47 GREEN (Qt 3235/0) | 1936: kit check PASS on 0.0.124 |
+| 2026-12-20 (lead-105) | dda7feee..a13772f5 | 1928, 1871, 1936, 1937, 1949, 1900 merged | 4 blocking fixed; 14 filed | push 1dbafb47 GREEN (Qt 3235/0) | kit check PASS on 0.0.124 |
+| 2026-12-20 (lead-106) | f27d249e..HEAD | 1962 merged; 1940, 1939, 1919a, 1969 dispatched; 2 architect ADRs | 2 designs fixed before build (ADR-058, A23); 7 filed (1972-1977) | builder 1962 RED (2 load flakes, green alone); gate not run | 0.0.125 build PASS, make-disk FAIL (memory) |
