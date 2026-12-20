@@ -497,6 +497,22 @@ wait_file() {
 }
 # Waits up to $3 s until the log of app $1 has a line matching $2.
 wait_line() { wait_file "$(log_of "$1")" "$2" "$3"; }
+# wait_for <seconds> <command...>: the command once a second until it succeeds; 1 once <seconds> s passed by the clock.
+# ADR-058: a wait ends on its event, never on a count of tries (a poll through a loaded host's fakes costs seconds), and
+# a host fake that withholds the event on purpose (a bug variant) writes a sentinel the command also takes, so no
+# variant runs into the deadline (a host fixture names a file in VMT_DEADLINES and fails on any wait written there).
+# SECONDS counts whole seconds, so the bound is -gt: never less than <seconds> s.
+wait_for() {
+    local end=$((SECONDS + $1))
+    shift
+    until "$@"; do
+        if [ "$SECONDS" -gt "$end" ]; then
+            [ -z "${VMT_DEADLINES:-}" ] || echo "vm-platform-check.sh: $(printf '%s' "$*" | tr '\n' ' ' | cut -c1-300)" >> "$VMT_DEADLINES"
+            return 1
+        fi
+        sleep 1
+    done
+}
 # The Flatpak scope of the running instance of app $1 (one instance at a time here).
 scope_of() {
     systemctl --user -M "$user@.host" list-units --state=active --plain --no-legend --full "app-flatpak-$1-*.scope" </dev/null 2>&1 \
@@ -1831,8 +1847,10 @@ romart="${PLAT_ROMART:-/var/lib/ruyaos/romart}"
 mg_seeded=""
 # The PIN vm-goto.ps1 gives the admin it signs in (vm-input-check.sh uses the same).
 admin_pin="${PLAT_ADMIN_PIN:-1234}"
-# How many seconds an instance, a journal line or a probe's line gets (the host tests shorten it).
-mg_wait="${PLAT_MG_WAIT:-30}"
+# How many seconds an instance, a journal line or a probe's line gets (ADR-058: a deadline only; every wait of the mode
+# ends on its event or a sentinel, wait_for). A host fake that withholds a door line on purpose (a bug variant) writes
+# "withheld: <the line>" in the door's journal instead, which ends mg_door_line's wait without the line.
+mg_wait="${PLAT_MG_WAIT:-60}"
 # What a run holds itself with: the image's runtime has sleep, the fixture runtime python3.
 mg_pyhold='import time; time.sleep(300)'
 # The portal's Spawn flags (org.freedesktop.portal.Flatpak): SANDBOX and EMPTY_APP.
@@ -1841,9 +1859,21 @@ mg_flag_empty_app=256
 mg_units=""; mg_n=0; mg_std=""; mg_dir=""; mg_sc=""; mg_inst=""
 
 mg_probe() { local who="$1"; shift; runuser -u "$who" -- python3 -I "$helpers/vm-platform-probe.py" "$@" 2>&1; }
-# mg_instance <uid> <app id> <a folder it must not be>: the newest running instance's folder of the app once it is
-# another than $3 and its sandbox runs the app (fp_app_pid, up to $mg_wait s); nothing when none came.
-mg_instance() { FP_PROC="$proc" fp_launch_dir "$run_user/$1" "$2" "$3" "$mg_wait" app; }
+# mg_instance <uid> <app id> <a folder it must not be> [<unit>]: the newest instance's folder of the app once it is another
+# than $3 and its sandbox runs the app (fp_app_pid); nothing when that sandbox ended before its app ran (its first process
+# is gone), when the run's unit (mg_run's) ended with no instance, or after $mg_wait s.
+mg_instance() { mg_got=""; wait_for "$mg_wait" mg_look "$@"; echo "$mg_got"; }
+# mg_look: one look for mg_instance; true once there is an answer (mg_got: the folder, or nothing when none will come).
+mg_look() {
+    local dir cpid
+    dir="$(FP_PROC="$proc" fp_launch_dir "$run_user/$1" "$2" "$3" 0)"
+    if [ -n "$dir" ]; then
+        [ -n "$(FP_PROC="$proc" fp_app_pid "$dir")" ] && { mg_got="$dir"; return 0; }
+        cpid="$(fp_child_pid "$dir")"
+        [ -n "$cpid" ] && [ ! -e "$proc/$cpid" ] && return 0
+    fi
+    [ -n "${4:-}" ] && ! systemctl --user -M "$user@.host" is-active --quiet "$4.service" </dev/null 2>/dev/null
+}
 mg_scope() { echo "app-flatpak-$(fp_info_key "$1/info" Application name)-$(basename "$1").scope"; }
 # mg_sock <instance folder> <SYSTEM|SESSION>: the instance's bus socket, as the environment of its app's process
 # (fp_app_pid: bwrap's own first process has none, RUY-1723) names it in DBUS_<bus>_BUS_ADDRESS, through
@@ -1869,18 +1899,17 @@ mg_ask() {
 }
 # mg_status <member>: its status in the probe's lines on stdin.
 mg_status() { sed -n "s/^manage $1 \([^ ]*\).*/\1/p" | head -1; }
-# mg_door_line <t0> <profile> <scope> <text>: waits up to $mg_wait s for the door's "<profile> <scope>: <text>".
+# mg_door_line <t0> <profile> <scope> <text>: waits up to $mg_wait s for the door's "<profile> <scope>: <text>"; true when
+# the door wrote it (a fake's "withheld: <the line>" ends the wait, but it is not the line).
 mg_door_line() {
-    local n=0
-    until door_since "$1" | grep -qF "ruya-platform: $2 $3: $4"; do
-        [ "$n" -ge "$mg_wait" ] && return 1
-        sleep 1; n=$((n + 1))
-    done
+    wait_for "$mg_wait" mg_door_said "$@"
+    door_since "$1" | grep -F "ruya-platform: $2 $3: $4" | grep -qv '^withheld: '
 }
+mg_door_said() { door_since "$1" | grep -qF "ruya-platform: $2 $3: $4"; }
 # mg_no_record <t0> <scope>: the door got no launch record of the scope since t0 and bound none to it.
-mg_no_record() { ! door_since "$1" | grep -qF -e "ruya-platform: $pid $2: launch record of " -e "ruya-platform: $pid $2: its launch record is bound"; }
-# mg_wait_out <file> <regex>: waits up to $mg_wait s for a line of a background probe.
-mg_wait_out() { wait_file "$1" "$2" "$mg_wait"; }
+mg_no_record() { ! door_since "$1" | grep -v '^withheld: ' | grep -qF -e "ruya-platform: $pid $2: launch record of " -e "ruya-platform: $pid $2: its launch record is bound"; }
+# mg_wait_out <file> <regex>: waits up to $mg_wait s for a line of a background probe or an app's log.
+mg_wait_out() { wait_for "$mg_wait" grep -sqE "$2" "$1"; }
 mg_stop() { [ -n "$1" ] && systemctl --user -M "$user@.host" stop "$(mg_scope "$1")" </dev/null >/dev/null 2>&1; }
 # mg_run <flatpak run arguments...>: a run of the manager's id as the profile user that the console did not start, in a
 # unit of its own (offscreen: a Qt app needs no display); prints the new instance's folder, nothing when none came.
@@ -1890,14 +1919,14 @@ mg_run() {
     unit="ruya-check-manage-$mg_n"; mg_n=$((mg_n + 1)); mg_units="$mg_units $unit"
     systemd-run --machine="$user@.host" --user --quiet --collect --no-ask-password --unit="$unit" -E QT_QPA_PLATFORM=offscreen \
         flatpak run "$@" </dev/null >/dev/null 2>&1
-    mg_instance "$uid" "$image_app" "$before"
+    mg_instance "$uid" "$image_app" "$before" "$unit"
 }
 # mg_refused <label> <instance folder> <t0> [nobus]: the instance is refused a read and a request (not-allowed) and the
 # door got no launch record of its scope; with nobus a sandbox without a system bus counts as refused when its
 # [Instance] says sandbox=true (a --sandbox run). A gone process is a failure, never a refusal.
 mg_refused() {
     local scope out
-    [ -n "$2" ] || { bad "$1: no instance with its sandbox's process came in $mg_wait s (the run ended first?)"; return; }
+    [ -n "$2" ] || { bad "$1: no instance with its sandbox's process came (its run or sandbox ended first, or $mg_wait s passed)"; return; }
     scope="$(mg_scope "$2")"
     out="$(mg_ask "$user" "$2" ListSystems "Delete=$mg_fake_id")"
     if [ "$out" = "manage connect gone" ]; then
@@ -1944,7 +1973,7 @@ check_manage_launch() {
     out="$(launch "$image_app")"; mg_inst="$(echo "$out" | inst_of)"
     [ -n "$mg_inst" ] && ok "Launch $image_app through Session1: $mg_inst" || { bad "Launch $image_app: $out"; return 1; }
     mg_dir="$(mg_instance "$uid" "$image_app" "")"
-    [ -n "$mg_dir" ] || { bad "no instance record of $image_app with its sandbox's process in $mg_wait s"; return 1; }
+    [ -n "$mg_dir" ] || { bad "no instance record of $image_app with its sandbox's process (it ended first, or $mg_wait s passed)"; return 1; }
     mg_sc="$(mg_scope "$mg_dir")"
     mg_door_line "$t0" "$pid" "$mg_sc" "launch record of $image_app (rom none)" && ok "ruya-session sent the door its launch record ($mg_sc)" \
         || bad "no '$pid $mg_sc: launch record of $image_app (rom none)' in the door's journal"
@@ -2057,7 +2086,7 @@ check_manage_signals() {
     sb="$(scope_of "$appb")"
     out="$(notify "$sb" resume 1678)"
     [ "$out" = 's "ok"' ] || bad "NotifyLifecycle resume for B: $out"
-    wait_line "$appb" '^signal org[.]ruyaos[.]Platform1[.]Lifecycle[.]Resume 1678$' "$mg_wait" && ok "B heard the fence (Resume 1678)" || bad "B did not hear the fence"
+    mg_wait_out "$(log_of "$appb")" '^signal org[.]ruyaos[.]Platform1[.]Lifecycle[.]Resume 1678$' && ok "B heard the fence (Resume 1678)" || bad "B did not hear the fence"
     out="$(grep -E '^signal org[.]ruyaos[.]Platform1[.](RomsManage|Manage)[.]' "$(log_of "$appb")")"
     [ -z "$out" ] && ok "B heard no RomsManage signal (no ManageResponse) and no ManageRequested" || bad "B heard: $(echo "$out" | tr '\n' ' ')"
     : > "$stop"
@@ -2081,13 +2110,13 @@ check_manage_signals() {
 
 # A15 (k).6: after a restart of the door, the manager is admitted again only once ruya-session's re-grant came.
 check_manage_restart() {
-    local t1 n
+    local t1
     echo "--- (k).6: ruya-platform restarted while the manager runs; admitted again after the re-grant"
     systemctl kill --kill-whom=main --signal=SIGSTOP ruya-session.service && ok "ruya-session is held (SIGSTOP), it cannot re-grant yet" \
         || { bad "cannot hold ruya-session"; return; }
     t1="$(date +%s)"
     systemctl restart ruya-platform.service
-    n=0; until [ "$(systemctl is-active ruya-platform.service)" = active ] || [ "$n" -ge "$mg_wait" ]; do sleep 1; n=$((n + 1)); done
+    wait_for "$mg_wait" systemctl is-active --quiet ruya-platform.service
     mg_admitted "before the re-grant" "$user" "$mg_dir" not-allowed
     mg_no_record "$t1" "$mg_sc" && ok "the restarted door holds no record of $mg_sc yet" || bad "the restarted door has a record of $mg_sc while ruya-session is held"
     systemctl kill --kill-whom=main --signal=SIGCONT ruya-session.service
@@ -2242,7 +2271,7 @@ check_manage() {
     for id in "$appa" "$appb"; do
         out="$(launch "$id")"; echo "$out" | grep -q '"ok"' && ok "Launch $id" || bad "Launch $id: $out"
     done
-    wait_line "$appb" '^listening' "$mg_wait" || bad "B did not get to listening: $(cat "$(log_of "$appb")" 2>&1 | tr '\n' ' ')"
+    mg_wait_out "$(log_of "$appb")" '^listening' || bad "B did not get to listening: $(cat "$(log_of "$appb")" 2>&1 | tr '\n' ' ')"
     check_manage_launch || return
     check_manage_impersonations
     check_manage_others

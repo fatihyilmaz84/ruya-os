@@ -165,7 +165,7 @@ kit_launch() {
     out="$(launch "$image_app")"; k_inst="$(echo "$out" | inst_of)"
     [ -n "$k_inst" ] && ok "Launch $image_app through Session1: $k_inst" || { bad "Launch $image_app: $out"; return 1; }
     k_dir="$(mg_instance "$uid" "$image_app" "")"
-    [ -n "$k_dir" ] || { bad "no instance record of $image_app with its sandbox's process in $mg_wait s"; return 1; }
+    [ -n "$k_dir" ] || { bad "no instance record of $image_app with its sandbox's process (it ended first, or $mg_wait s passed)"; return 1; }
     k_sc="$(mg_scope "$k_dir")"; k_apid="$(FP_PROC="$proc" fp_app_pid "$k_dir")"
     ok "its scope is $k_sc, its process $k_apid"
 }

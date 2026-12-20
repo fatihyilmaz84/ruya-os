@@ -164,6 +164,65 @@ try {
     }
 } finally { Remove-Item $hu -ErrorAction SilentlyContinue }
 
+# 1b3b. No short wait (ADR-058): a `<NAME>_WAIT=<n>` below 10 s (also a `"${1:-<n>}"` default) in test-vm-checks.sh or a
+# vm-*.sh is a wait a loaded host misses (RUY-1917, RUY-1893) or a quiet period that stands in for a fence; a wait ends
+# on its event or a sentinel its fake writes, and the deadline only bounds it. A line that must keep one says why and
+# names the ticket that removes it, `# vmt-wait: RUY-<n> <why>`, at its end or on the comment line right above the command
+# (it covers the lines the command continues onto with \, which cannot carry a comment); a marker without a ticket and a
+# reason does not count.
+function Get-VmShortWaitProblems([string]$Path) {
+    $found = New-Object System.Collections.Generic.List[string]
+    $marker = '#\s*vmt-wait:\s*RUY-\d+\s+\S'
+    $above = $false
+    $command = $false
+    $n = 0
+    foreach ($l in [IO.File]::ReadAllLines($Path)) {
+        $n++
+        if ($l -match '^\s*#') { $above = $l -match $marker; $command = $false; continue }
+        $marked = $above -or $command -or ($l -match $marker)
+        $above = $false
+        $command = $marked -and ($l -match '\\$')
+        if ($marked) { continue }
+        foreach ($m in [regex]::Matches($l, '\b([A-Z0-9_]+_WAIT)=("?)(\$\{[0-9]+:-)?([0-9]+(\.[0-9]+)?)')) {
+            if ([double]::Parse($m.Groups[4].Value, [Globalization.CultureInfo]::InvariantCulture) -ge 10) { continue }
+            $found.Add("${n}: $($m.Groups[1].Value)=$($m.Groups[4].Value) is a wait under 10 s (ADR-058: wait for the event or a sentinel; a line that must keep it carries # vmt-wait: RUY-<n> <why>)")
+        }
+    }
+    return $found
+}
+foreach ($f in @(Get-ChildItem $Scripts -Filter "vm-*.sh") + @(Get-Item (Join-Path $Scripts "test-vm-checks.sh"))) {
+    foreach ($p in @(Get-VmShortWaitProblems $f.FullName)) { $problems.Add("scripts/$($f.Name):$p") }
+}
+# the rule on fixtures: a short value and a short default fail, 10 s and more pass, a marker with a ticket and a reason on
+# the line or on the comment line right above passes, a bare marker or one without a ticket does not, nor one two lines up;
+# a comment does not count, a variable is no number, and each short wait of a line is one finding
+$sw = Join-Path ([IO.Path]::GetTempPath()) ("ruya-shortwait-" + [guid]::NewGuid().ToString("N") + ".sh")
+try {
+    $swCases = @(
+        @{ name = "short"; want = 1; lines = @('PLAT_MG_WAIT=3 bash "$here/vm-platform-check.sh" manage') },
+        @{ name = "short-default"; want = 1; lines = @('    NOTIF_WAIT="${1:-3}" \', '        bash x.sh') },
+        @{ name = "fraction"; want = 1; lines = @('X_WAIT=0.5 run') },
+        @{ name = "zero"; want = 1; lines = @('PLAT_RESTART_WAIT=0 run') },
+        @{ name = "ten"; want = 0; lines = @('X_WAIT=10 run') },
+        @{ name = "long-default"; want = 0; lines = @('X_WAIT="${2:-60}" run') },
+        @{ name = "variable"; want = 0; lines = @('X_WAIT="$wait" run') },
+        @{ name = "marked"; want = 0; lines = @('X_WAIT=2 run   # vmt-wait: RUY-1 the fake answers at once') },
+        @{ name = "marked-above"; want = 0; lines = @('# vmt-wait: RUY-1 the fake answers at once', 'X_WAIT=2 Y=1 \', '    run') },
+        @{ name = "marked-above-continued"; want = 0; lines = @('# vmt-wait: RUY-1 the fake answers at once', 'A=1 \', '    X_WAIT=2 \', '    run') },
+        @{ name = "after-the-command"; want = 1; lines = @('# vmt-wait: RUY-1 the fake answers at once', 'A=1 run', 'X_WAIT=2 run') },
+        @{ name = "bare-marker"; want = 1; lines = @('X_WAIT=2 run   # vmt-wait:') },
+        @{ name = "marker-no-ticket"; want = 1; lines = @('X_WAIT=2 run   # vmt-wait: the fake answers at once') },
+        @{ name = "marker-two-up"; want = 1; lines = @('# vmt-wait: RUY-1 the fake answers at once', 'other', 'X_WAIT=2 run') },
+        @{ name = "comment"; want = 0; lines = @('# the old fixture had X_WAIT=2') },
+        @{ name = "two-on-a-line"; want = 2; lines = @('A_WAIT=2 B_WAIT=3 KIT_WAIT=20 run') }
+    )
+    foreach ($c in $swCases) {
+        [IO.File]::WriteAllText($sw, "#!/usr/bin/env bash`n" + ($c.lines -join "`n") + "`n")
+        $got = @(Get-VmShortWaitProblems $sw).Count
+        if ($got -ne $c.want) { $problems.Add("short-wait fixture '$($c.name)': $got finding(s), want $($c.want)") }
+    }
+} finally { Remove-Item $sw -ErrorAction SilentlyContinue }
+
 # 1b4. No fixture app under the image's namespace (RUY-1642): ruya_flatpak::installation_for answers the image installation
 # for every org.ruyaos.* id (RUY-1368), so a fixture installed into /var under one would be launched from the wrong
 # installation. A VM check spells an org.ruyaos.* name only when it is a bus name or interface of api/dbus (every file

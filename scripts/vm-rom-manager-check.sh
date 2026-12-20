@@ -40,15 +40,6 @@ rm_pause="${PLAT_RM_PAUSE:-3}"
 rm_lib_wait="${PLAT_RM_LIB_WAIT:-60}"
 rm_out=""; rm_req=""; rm_status=""
 
-# wait_for <seconds> <command...>: the command once a second, until it succeeds (up to <seconds> s).
-wait_for() {
-    local n=0 s="$1"
-    shift
-    until "$@"; do
-        [ "$n" -ge "$s" ] && return 1
-        sleep 1; n=$((n + 1))
-    done
-}
 # The game's item as Library1 and Session1 name it; the conditions the mode waits for.
 rm_candidate() { play_with_as_shell PlayWithCandidates ss "$pid" "$rm_item" | grep -qF "\"$c8_app\""; }
 rm_running() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1 | grep -qF "\"$rm_item\""; }
@@ -104,7 +95,7 @@ check_rom_manager_play() {
     out="$(launch "$image_app")"; inst="$(echo "$out" | inst_of)"
     [ -n "$inst" ] && ok "Launch $image_app through Session1: $inst" || { bad "Launch $image_app: $out"; return; }
     dir="$(mg_instance "$uid" "$image_app" "")"
-    [ -n "$dir" ] || { bad "no instance record of $image_app with its sandbox's process in $mg_wait s"; return; }
+    [ -n "$dir" ] || { bad "no instance record of $image_app with its sandbox's process (it ended first, or $mg_wait s passed)"; return; }
     sc="$(mg_scope "$dir")"
     mg_door_line "$t0" "$pid" "$sc" "launch record of $image_app (rom none)" && ok "ruya-session sent the door its launch record ($sc)" \
         || bad "no '$pid $sc: launch record of $image_app (rom none)' in the door's journal"
