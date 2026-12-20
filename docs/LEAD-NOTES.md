@@ -4,6 +4,8 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 
 **OWNER RULES (2026-12-19/20):** fix the findings, then mature the ROM service; at least two lanes; Opus builders and Opus reviews for complex tickets; review each ticket against main before dispatch. One image per batch after its merges.
 
+**OWNER PRIORITY (2026-12-20 14:00): the RUY-1931 findings come first, before the ROM chain; anything they depend on goes before them.** Order (Paper Plane sort_order, all urgent): RUY-1949 (gates) -> push main with RUY-1937 -> **RUY-1940** (ROM card behind the launch splash: the first start deadlocks 600 s; a port exiting before its window gives no reason; a launch-flow change: design + Opus pre-build review) -> **RUY-1939** (ruya-play-launch resolves requires.rom, `${rom}` fd placeholder; A15 launch record; contract: Opus) -> **RUY-1962** (PlayTrust qsTr) -> **RUY-1938** (Library "Needs your copy" + port <-> ROM link; new state and copy: design first) -> **RUY-1946** (hello-recomp sample + how-to; after 1939) -> **RUY-1941** (headered .smc, megadrive .bin; first in the serial mover chain). Blocks are set in Paper Plane (1937 -> 1939/1938/1946/1962, 1939 -> 1946). All are Backlog: review each against main and make it Ready; run them in parallel lanes where files do not overlap (1940 shell, 1939 services). Then RUY-1918, 1954 and the rest of the ROM chain.
+
 ## State after lead-105 (Opus 5.5, 2026-12-20, handed off at 59 % context)
 
 - **Pushed** dda7feee at 09:36 (full test green, Linux CI job PASSED). Worktrees RUY-1772 and RUY-1927 removed.
