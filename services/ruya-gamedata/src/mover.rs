@@ -1766,7 +1766,7 @@ mod tests {
     /// changed between its read and its copy): the mover finds no game where the helper saw one,
     /// so the helper and the mover disagree, `not-a-game`. An Xbox disc is not the `""` row's.
     #[test]
-    fn an_entry_whose_staged_bytes_sign_otherwise_is_not_chosen() {
+    fn staged_bytes_that_lost_their_signature_are_no_game_and_an_xbox_disc_is_not_the_empty_rows() {
         let mut w = World::with_systems(signed_systems());
         w.wanted = Wanted::Only(vec!["xbox".into()]);
         let changed = w
