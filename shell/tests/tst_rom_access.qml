@@ -37,6 +37,8 @@ Item {
     }
 
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
+    SignalSpy { id: setSpy; target: Library; signalName: "playWithSet" }
+    SignalSpy { id: shownSpy; signalName: "shownChanged" }
 
     TestCase {
         id: tc
@@ -79,6 +81,10 @@ Item {
             GameData.mockFault("")
             GameData.mockReplyDelay(0)
             Platform.mockAccessFault("")
+            Input.mockPrepareDelayMs(0)
+            // A launch held in PreparePads by a test must not time out (1 s, real time) into the next.
+            Input.mockResetPrepares()
+            shownSpy.target = null
             host.width = 1280
             host.height = 720
         }
@@ -111,6 +117,25 @@ Item {
                       "the window takes the instance of its process")
             tryVerify(() => app.activeFocus || door().shown, 2000, "the app takes the focus")
             return { app: app, instance: instance }
+        }
+
+        // Plays `appId` as Play does (Shell.launchApp: the splash, the pads, Session1.Launch) and waits for Session1's
+        // "ok": the splash is up and no window has come. Returns the instance.
+        function launch(appId) {
+            const n = launchedSpy.count
+            tc.shell.launchApp(appId, "Retro Station", "")
+            verify(tc.shell.launching, "the splash is up")
+            tryCompare(launchedSpy, "count", n + 1)
+            const instance = launchedSpy.signalArguments[n][3]
+            verify(instance !== "")
+            tryVerify(() => tc.shell.launchState !== null && tc.shell.launchState.ok, 2000, "Session1 answered ok")
+            return instance
+        }
+        // The first window of `instance` arrives (its client's pid, so InstanceOfPid names the instance).
+        function windowOf(appId, instance) {
+            const app = createTemporaryObject(appComponent, host, { appId: appId, pid: Session.mockPidOf(instance) })
+            tc.shell.addApp(app, tc.profile)
+            return app
         }
 
         function ask(scope, args, who) {
@@ -738,8 +763,229 @@ Item {
             compare(Platform.mockManageAnswers().length, 0)
         }
 
+        // ---- over the launch splash (RUY-1940): a port asks for its ROM before its first window ----
+
+        // The app being launched is the app in front once Session1 answered "ok": its request shows over the splash with
+        // the focus and the card's hints; before "ok" it is held. The answer goes out once and the focus goes back to
+        // the splash, which still waits for the window.
+        function test_a_card_shows_over_the_launch_splash_of_its_app() {
+            start()
+            const splash = find("launchSplash")
+            const id = askHash([questSha1])
+            settled(id)
+            verify(!door().shown, "held at Home")
+            Input.mockPrepareDelayMs(300)                   // the launch is held in its pads step: no "ok" yet
+            tc.shell.launchApp(retro, "Retro Station", "")
+            verify(tc.shell.launching)
+            verify(!tc.shell.launchState.ok, "Session1 has not answered")
+            verify(!door().shown, "no card before the launch is ok, its reads in and all")
+            tryVerify(() => splash.activeFocus, 2000, "the splash holds the focus")
+            tryCompare(launchedSpy, "count", 1)
+            waitCard()
+            verify(tc.shell.launching && splash.shown, "the splash stays under the card")
+            compare(tc.shell.apps.length, 0, "no window yet")
+            compare(text("accessCardTitle"), "Allow Retro Station to use your copy of Mock Quest?")
+            compare(JSON.stringify(tc.shell.declaredHints), JSON.stringify(door().modalHints), "the card's hints")
+            const hints = tc.shell.hintList
+            verify(hints.some(h => h.action === "accept" && h.text === "Select"), JSON.stringify(hints))
+            verify(hints.some(h => h.action === "back" && h.text === "Cancel"), JSON.stringify(hints))
+            keyClick(Qt.Key_Return)
+            tryVerify(() => answers().length === 1)
+            compare(answers()[0].request, id)
+            compare(answers()[0].choice, "once")
+            compare(JSON.stringify(answers()[0].ids), JSON.stringify([e1]))
+            tryVerify(() => !door().shown, 2000, "the card closes")
+            tryVerify(() => splash.activeFocus, 2000, "the focus goes back to the splash")
+            verify(tc.shell.launching, "the launch still waits for its window")
+            compare(JSON.stringify(tc.shell.declaredHints), JSON.stringify(splash.hints), "the splash's hints again")
+            wait(50)
+            compare(answers().length, 1, "once")
+        }
+
+        // During a launch every other app's request is held, also that of the app whose window is behind the splash;
+        // it stays held after the launched app's window took the front.
+        function test_another_apps_request_is_held_during_a_launch() {
+            start()
+            const racer = "org.example.Racer"
+            openApp(racer)
+            const instance = launch(retro)
+            const id = Platform.mockAccessRequest(tc.profile, racer, "all", {})
+            settled(id)
+            verify(!door().shown, "the Racer is behind the splash: held")
+            compare(tc.shell.romDoorApp, retro, "the launched app is in front")
+            const app = windowOf(retro, instance)
+            tryVerify(() => !tc.shell.launching)
+            tryVerify(() => app.activeFocus, 2000, "the Retro Station window takes the focus")
+            verify(!door().shown, "still held: the Racer is not in front")
+            compare(answers().length, 0)
+        }
+
+        // The close screen holds a card as before: the request of the app being closed is not shown over it.
+        function test_the_close_screen_holds_the_card() {
+            start()
+            openApp(retro)
+            const id = ask("all", {})
+            waitCard()
+            Session.mockStopDelay(700)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("quickMenuItem_resume").focused, 2000, "the Hub over the card")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)                           // Home | Close game is one row (T-471)
+            verify(find("quickMenuItem_closeGame").focused)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => tc.shell.closingScreen, 2000)
+            tryVerify(() => !find("systemPanel").open)
+            verify(!door().shown, "the close screen holds the card")
+            verify(find("launchSplash").activeFocus, "the close screen has the focus")
+            compare(answers().length, 0)
+            compare(accessHead().request, id)
+        }
+
+        // With a card up the "Still starting" count waits: the splash never takes the focus from it, and after the
+        // answer "Still starting" comes only after a fresh launchStillMs.
+        function test_still_starting_waits_while_the_card_is_up() {
+            start()
+            tc.shell.launchStillMs = 400
+            const splash = find("launchSplash")
+            launch(retro)
+            ask("all", {})
+            waitCard()
+            wait(700)                                       // past launchStillMs with the card up
+            verify(!splash.slow, "no Still starting under the card")
+            verify(find("accessCard_once").activeFocus, "the card keeps the focus")
+            verify(door().shown)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => answers().length === 1)
+            const answered = Date.now()
+            tryVerify(() => !door().shown)
+            tryVerify(() => splash.activeFocus, 2000, "the focus goes back to the splash")
+            verify(!splash.slow, "not at once after the answer")
+            tryVerify(() => splash.slow, 3000, "Still starting, a fresh launchStillMs later")
+            verify(Date.now() - answered >= 350, "a fresh count: " + (Date.now() - answered) + " ms")
+            tryVerify(() => find("launchClose").activeFocus, 2000, "then Close has the focus, as without a card")
+        }
+
+        // The window arrives while the card is up: the splash ends, the card stays up (never hidden in between, also
+        // while the window's InstanceOfPid is pending) with the focus, and its answer gives the focus to the app. Played
+        // from Home, and over another app's window (Shell.addApp brings the new window to the front before the splash
+        // ends, so the app behind never counts as in front in between).
+        function test_the_window_arriving_under_the_card_keeps_it_up_data() {
+            return [{ tag: "from Home", behind: false }, { tag: "over another app", behind: true }]
+        }
+
+        function test_the_window_arriving_under_the_card_keeps_it_up(data) {
+            start()
+            if (data.behind)
+                openApp("org.example.Racer")
+            const instance = launch(retro)
+            ask("all", {})
+            waitCard()
+            shownSpy.target = door()
+            shownSpy.clear()
+            Session.mockDelayPidAnswers(300)
+            const app = windowOf(retro, instance)
+            verify(!tc.shell.launching, "the window ends the splash")
+            verify(tc.shell.apps.some(r => r.item === app && r.pending), "its InstanceOfPid is on its way")
+            verify(door().shown, "the card stays up")
+            verify(find("accessCard_once").activeFocus, "the card keeps the focus")
+            tryVerify(() => tc.shell.apps.some(r => r.item === app && r.instance === instance), 2000,
+                      "the window takes the instance of its process")
+            compare(shownSpy.count, 0, "the card never went away")
+            verify(find("accessCard_once").activeFocus)
+            compare(find("inputRoute").route, "overlay", "the card holds the app's pads")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => answers().length === 1)
+            tryVerify(() => !door().shown)
+            tryVerify(() => app.activeFocus, 2000, "the focus goes to the app")
+            compare(app.presses, 0)
+        }
+
+        // Another app's window arriving during the launch is added behind the splash (it is not the launch's): the
+        // card over the splash keeps the focus (Shell.focusCurrent puts a card before the splash).
+        function test_another_window_during_the_launch_leaves_the_card_the_focus() {
+            start()
+            launch(retro)
+            ask("all", {})
+            waitCard()
+            const stray = createTemporaryObject(appComponent, host, { appId: "org.example.Racer" })
+            tc.shell.addApp(stray, tc.profile)
+            verify(tc.shell.launching, "not the launch's window: the splash stays")
+            verify(door().shown)
+            verify(find("accessCard_once").activeFocus, "the card keeps the focus")
+            verify(!stray.activeFocus)
+        }
+
+        // The Hub opened over the splash holds the card; Back brings the card back with the focus.
+        function test_the_hub_over_the_splash_holds_the_card() {
+            start()
+            launch(retro)
+            const id = ask("all", {})
+            waitCard()
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open, 2000, "Guide opens the Hub")
+            tryVerify(() => !door().shown, 2000, "the card is held")
+            compare(answers().length, 0, "Guide answers nothing")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("systemPanel").open)
+            waitCard("once")
+            verify(tc.shell.launching, "over the splash again")
+            compare(accessHead().request, id)
+            compare(answers().length, 0)
+        }
+
+        // A ROM tile's launch: the app is the one Session1's record of the instance names (launchFollowsRecord), so the
+        // card shows only once that record is listed, never on PlayWith's word alone.
+        function test_a_rom_launch_shows_the_card_once_the_record_names_the_app() {
+            Library.resetMockForTests("playwith")
+            const rom = "rom:0123456789abcdef0123456789abcdef"  // Ashen Odyssey (PlayStation)
+            const emu = "org.example.Mednafen"
+            // Ada (p2) signed in; Home's hero is a ROM here, so Home's focus is not on Play (start() waits for it).
+            tc.profile = "p2"
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = createTemporaryObject(shellComponent, host)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            Profiles.switchTo("p2", "")
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryCompare(Library, "profile", "p2")
+            tryVerify(() => Library.item(rom).id === rom)
+            Library.setPlayWith("item:" + rom, emu, false)
+            tryCompare(setSpy, "count", 1)
+            const id = Platform.mockAccessRequest("p2", emu, "all", {})
+            settled(id)
+            // Each time the app in front changes: was the instance's record listed then?
+            const seen = []
+            const note = () => {
+                const st = tc.shell.launchState
+                seen.push({ app: tc.shell.romDoorApp,
+                            listed: st !== null && Session.running.some(r => r.instance === st.instance && r.appId === emu) })
+            }
+            tc.shell.romDoorAppChanged.connect(note)
+            Library.launch(rom)
+            verify(tc.shell.launching)
+            waitCard()
+            tc.shell.romDoorAppChanged.disconnect(note)
+            verify(tc.shell.launching, "over the splash")
+            compare(seen.length, 1, JSON.stringify(seen))
+            compare(seen[0].app, emu)
+            verify(seen[0].listed, "the record named the app first")
+            compare(tc.shell.apps.length, 0)
+        }
+
+        // A manager's Play from the app being launched is answered failed (ManagePlay: never during a launch).
+        function test_a_manager_play_during_its_own_launch_is_answered_failed() {
+            start()
+            launch(retro)
+            const request = Platform.mockManageRequest(tc.profile, retro, "play", { id: e1 })
+            tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
+            compare(Platform.mockManageAnswers()[0].request, request)
+            compare(Platform.mockManageAnswers()[0].status, "failed")
+            verify(tc.shell.launching, "the launch goes on")
+        }
+
         // ---- screenshots: EN and TR at 720p and 1080p (the canvas boards a-hash, a-hash-none, a-sys, a-all,
-        // a-all-guest, a-limit) ----
+        // a-all-guest, a-limit; a-launch: the card over the launch splash, RUY-1940) ----
         function showCard(board, lang) {
             DeviceSettings.language = lang
             Platform.mockReset()
@@ -747,7 +993,10 @@ Item {
             Session.mockReset()
             launchedSpy.clear()
             start(board.who)
-            openApp(retro)
+            if (board.launch)
+                launch(retro)                               // over the launch splash, no window yet (RUY-1940)
+            else
+                openApp(retro)
             ask(board.scope, board.args)
             waitCard(board.first)
             if (board.limit) {
@@ -770,7 +1019,9 @@ Item {
                 { name: "a-sys", scope: "system", args: { system: "psx" }, who: "p1", first: "once" },
                 { name: "a-all", scope: "all", args: {}, who: "p1", first: "once" },
                 { name: "a-all-guest", scope: "all", args: {}, who: "p3", first: "once" },
-                { name: "a-limit", scope: "all", args: {}, who: "p1", first: "once", limit: true }
+                { name: "a-limit", scope: "all", args: {}, who: "p1", first: "once", limit: true },
+                { name: "a-launch", scope: "hash", args: { system: "snes", sha1s: [questSha1] }, who: "p1", first: "once",
+                  launch: true }
             ]
             for (const v of [[1280, 720], [1920, 1080]]) {
                 host.width = v[0]
