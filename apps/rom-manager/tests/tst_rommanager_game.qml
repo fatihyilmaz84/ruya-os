@@ -1603,6 +1603,9 @@ Item {
                 { name: "game", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => {} },
                 { name: "playrefused", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockFail("Play", "failed"),
                   finish: app => { keyClick(Qt.Key_Return); tryVerify(() => app.page.playing.problem === "failed", 2000) } },
+                { name: "playnoapp", id: alpha, title: "Alpha Quest", prepare: () => {},
+                  finish: app => { keyClick(Qt.Key_Return); tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+                                   RomsManage.mockAnswer("no-app"); tryVerify(() => app.page.playing.problem === "no-app", 2000) } },
                 { name: "set", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 5)) }]), finish: app => {} },
                 { name: "set-end", id: gamma, title: "Lanternfall",
