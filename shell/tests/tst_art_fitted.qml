@@ -28,6 +28,9 @@ Item {
         when: windowShown
 
         property Shell shell: null
+        // The deadline for an asynchronous picture decode (and what follows it: the fitted image, the palette sample).
+        // Every wait below is on its condition; this only bounds a hang. 3000 ms ran out in 3-wide full runs (RUY-1950).
+        readonly property int decodeMs: 20000
         readonly property string romId: "rom:0123456789abcdef0123456789abcdef"
         readonly property string cover: artFixtures + "/romcover.png"      // 683 x 1024
         readonly property string wide: artFixtures + "/widehd.png"         // 1920 x 1080
@@ -63,7 +66,7 @@ Item {
         function artOn(picture, props) {
             const a = createTemporaryObject(artComponent, host, Object.assign({ picture: picture }, props ?? {}))
             verify(a)
-            tryVerify(() => a.pictureReady, 3000, "the picture " + picture + " loads")
+            tryVerify(() => a.pictureReady, tc.decodeMs, "the picture " + picture + " loads")
             return a
         }
 
@@ -76,14 +79,14 @@ Item {
             const a = artOn(cover)
             compare(a.fitted, true)
             compare(cropImageOf(a).visible, false, "the crop is not drawn")
-            tryVerify(() => fitImageOf(a).visible, 3000, "the whole picture is")
+            tryVerify(() => fitImageOf(a).visible, tc.decodeMs, "the whole picture is")
         }
 
         function test_nothing_is_fitted_without_a_picture() {
             const a = createTemporaryObject(artComponent, host)
             compare(a.fitted, false)
             a.picture = cover
-            tryVerify(() => a.fitted, 3000)
+            tryVerify(() => a.fitted, tc.decodeMs)
             a.picture = ""
             tryCompare(a, "fitted", false)
         }
@@ -115,7 +118,7 @@ Item {
         function test_the_fitted_picture_is_whole_inside_the_art_and_keeps_its_shape() {
             const a = artOn(cover)
             const f = fitImageOf(a)
-            tryVerify(() => f.visible && f.width > 0, 3000)
+            tryVerify(() => f.visible && f.width > 0, tc.decodeMs)
             compare(f.height, a.height, "as high as the art")
             fuzzyCompare(f.width / f.height, 683 / 1024, 0.001, "never stretched")
             verify(f.x >= 0 && f.x + f.width <= a.width && f.y >= 0 && f.y + f.height <= a.height, "inside the art")
@@ -125,7 +128,7 @@ Item {
         function test_the_fitted_picture_is_never_drawn_larger_than_its_pixels() {
             const a = artOn(cover, { width: 3000, height: 2000 })
             const f = fitImageOf(a)
-            tryVerify(() => f.visible && f.width > 0, 3000)
+            tryVerify(() => f.visible && f.width > 0, tc.decodeMs)
             verify(f.width <= 683 / Screen.devicePixelRatio + 0.01 && f.height <= 1024 / Screen.devicePixelRatio + 0.01,
                    "drawn " + f.width + " x " + f.height + " from 683 x 1024")
             compare(f.height, 1024 / Screen.devicePixelRatio, "1:1 on an art that is bigger")
@@ -134,7 +137,7 @@ Item {
         function test_the_fitted_picture_keeps_its_margins_and_sits_right_on_request() {
             const a = artOn(cover, { width: 1920, height: 1080, fitAlign: Qt.AlignRight, fitMarginX: 96, fitMarginTop: 200, fitMarginBottom: 300 })
             const f = fitImageOf(a)
-            tryVerify(() => f.visible && f.width > 0, 3000)
+            tryVerify(() => f.visible && f.width > 0, tc.decodeMs)
             fuzzyCompare(f.height, 580 / 1, 1, "as high as the area between the margins (580), the 1024 file scaled down")
             fuzzyCompare(f.y, 200, 1, "from the top margin, centred in the area")
             fuzzyCompare(f.x + f.width, 1920 - 96, 0.5, "against the right edge, inside the side margin")
@@ -143,18 +146,18 @@ Item {
         function test_a_fitted_picture_is_decoded_no_larger_than_it_can_be_shown() {
             const a = artOn(cover, { width: 160, height: 90 })
             const f = fitImageOf(a)
-            tryVerify(() => f.visible && f.height > 0, 3000)
+            tryVerify(() => f.visible && f.height > 0, tc.decodeMs)
             verify(f.implicitHeight <= 90 * Screen.devicePixelRatio + 1, "decoded " + f.implicitHeight + " high, not the file's 1024")
             fuzzyCompare(f.height, 90, 1, "and drawn at the art's height")
             const big = artOn(cover, { width: 3000, height: 2000 })
-            tryVerify(() => fitImageOf(big).visible && fitImageOf(big).height > 0, 3000)
+            tryVerify(() => fitImageOf(big).visible && fitImageOf(big).height > 0, tc.decodeMs)
             compare(fitImageOf(big).implicitHeight, 1024, "a big art decodes the file as it is, never above")
         }
 
         function test_the_zoom_shrinks_the_area_about_the_centre() {
             const a = artOn(cover, { width: 1000, height: 1000, fitMarginTop: 100, fitMarginBottom: 100, fitMarginX: 100, fitZoom: 1.25 })
             const f = fitImageOf(a)
-            tryVerify(() => f.visible && f.height > 0, 3000)
+            tryVerify(() => f.visible && f.height > 0, tc.decodeMs)
             a.scale = 1.25
             const top = f.mapToItem(a.parent, 0, 0).y
             const mid = a.parent.mapFromItem(a, 500, 500)
@@ -165,7 +168,7 @@ Item {
 
         function test_the_ground_is_the_pictures_colour_once_sampled() {
             const a = artOn(cover, { appId: "rom:ground" })
-            tryVerify(() => a.sampled, 3000, "the palette samples it")
+            tryVerify(() => a.sampled, tc.decodeMs, "the palette samples it")
             verify(a.glowColor.hslHue >= 0, "the cover has a hue")
             compare(a.groundHue, a.glowColor.hslHue)
             verify(Math.abs(a.groundHue - a.hue) > 0.01, "not the id's hue: the test would prove nothing")
@@ -175,19 +178,19 @@ Item {
 
         function test_the_ground_is_the_ids_tint_until_the_picture_is_sampled() {
             const a = artOn(cover, { appId: "rom:ground" })
-            tryVerify(() => a.sampled, 3000)
+            tryVerify(() => a.sampled, tc.decodeMs)
             a.sample = ({})                            // as before the palette has answered
             compare(a.fitted, true)
             compare(a.groundHue, a.hue)
             compare(a.gradient.stops[0].color, Theme.artTop(a.hue))
             compare(a.gradient.stops[1].color, Theme.artBottom(a.hue))
             a.lookup()
-            tryVerify(() => a.sampled, 3000, "and the colour comes back")
+            tryVerify(() => a.sampled, tc.decodeMs, "and the colour comes back")
         }
 
         function test_a_fitted_art_keeps_its_ground_when_bare_and_has_no_letter() {
             const a = artOn(cover, { bare: true, monogram: true })
-            tryVerify(() => fitImageOf(a).visible, 3000)
+            tryVerify(() => fitImageOf(a).visible, tc.decodeMs)
             compare(a.fillClear, false, "a bare art has no ground, a fitted one needs it")
             compare(findChild(a, "artMonogram").visible, false)
             const b = artOn(wide, { bare: true })
@@ -237,7 +240,7 @@ Item {
             compare(hero.picture, tc.cover)
             compare(hero.fitAlign, Qt.AlignRight)
             const f = fitImageOf(hero)
-            tryVerify(() => f.visible && f.height > 0, 3000)
+            tryVerify(() => f.visible && f.height > 0, tc.decodeMs)
             tryVerify(() => f.mapToItem(tc.shell, 0, 0).y > 0)
             const sh = tc.shell
             const at = f.mapToItem(sh, 0, 0)
@@ -260,7 +263,7 @@ Item {
             start()
             const heroes = [find("heroArtA"), find("heroArtB")]
             tryVerify(() => heroes.some(h => h.fitted), 5000)
-            tryVerify(() => find("wallpaperLayer").has, 3000, "the wallpaper is up")
+            tryVerify(() => find("wallpaperLayer").has, tc.decodeMs, "the wallpaper is up")
             compare(tc.shell.trayBackground().kind, "unknown", "its ground covers the wallpaper: the wallpaper is not what lies behind the bar")
         }
 
@@ -274,7 +277,7 @@ Item {
             verify(art, "the header's art")
             tryVerify(() => art.fitted, 5000)
             const f = fitImageOf(art)
-            tryVerify(() => f.visible, 3000)
+            tryVerify(() => f.visible, tc.decodeMs)
             fuzzyCompare(f.x + f.width / 2, art.width / 2, 0.5, "centred in its box, whose own place is clear of the text")
         }
 
@@ -284,13 +287,13 @@ Item {
             start()
             showSplash()
             const splash = find("launchSplash")
-            tryVerify(() => splash.shown, 3000, "the splash comes up")
+            tryVerify(() => splash.shown, tc.decodeMs, "the splash comes up")
             const art = findChild(splash, "launchArt")
-            tryVerify(() => art.fitted, 3000)
+            tryVerify(() => art.fitted, tc.decodeMs)
             const f = fitImageOf(art)
-            tryVerify(() => f.visible, 3000)
+            tryVerify(() => f.visible, tc.decodeMs)
             // Exactly: tryCompare accepts a real within 1e-5, which is the zoom's last frame, and 5e-6 of scale moves the cover 0.0025 px.
-            tryVerify(() => art.scale === splash.shownZoom, 3000, "the zoom has run to its end")
+            tryVerify(() => art.scale === splash.shownZoom, tc.decodeMs, "the zoom has run to its end")
             const at = f.mapToItem(splash, 0, 0)       // as drawn: the art's scale is in it
             fuzzyCompare(at.x + f.width * art.scale / 2, splash.width / 2, 1, "centred")
             verify(at.y >= splash.height * Theme.safeArea - 0.5 && at.y + f.height * art.scale <= splash.height * (1 - Theme.safeArea) + 0.5,
@@ -304,13 +307,13 @@ Item {
             start()
             showSplash("A very long title that runs over two lines of the launch splash, as some game names do")
             const splash = find("launchSplash")
-            tryVerify(() => splash.shown, 3000)
+            tryVerify(() => splash.shown, tc.decodeMs)
             const art = findChild(splash, "launchArt")
-            tryVerify(() => art.fitted, 3000)
+            tryVerify(() => art.fitted, tc.decodeMs)
             const f = fitImageOf(art)
-            tryVerify(() => f.visible, 3000)
+            tryVerify(() => f.visible, tc.decodeMs)
             // Exactly: tryCompare accepts a real within 1e-5, which is the zoom's last frame, and 5e-6 of scale moves the cover 0.0025 px.
-            tryVerify(() => art.scale === splash.shownZoom, 3000, "the zoom has run to its end")
+            tryVerify(() => art.scale === splash.shownZoom, tc.decodeMs, "the zoom has run to its end")
             const title = findChild(splash, "launchTitle")
             verify(title.lineCount === 2, "the title takes two lines: " + title.lineCount)
             const bottom = () => f.mapToItem(splash, 0, f.height).y      // mapped: the art's scale is in it
@@ -319,17 +322,17 @@ Item {
             const was = f.mapToItem(splash, 0, 0).y
             // The text block grows (Close joins it): the cover does not move, and the block still does not reach it.
             tc.shell.launchState = Object.assign({}, tc.shell.launchState, { slow: true, started: true })
-            tryVerify(() => findChild(splash, "launchClose").visible, 3000)
-            tryVerify(() => title.mapToItem(splash, 0, 0).y < top, 3000, "the block grows upwards")
+            tryVerify(() => findChild(splash, "launchClose").visible, tc.decodeMs)
+            tryVerify(() => title.mapToItem(splash, 0, 0).y < top, tc.decodeMs, "the block grows upwards")
             const grown = title.mapToItem(splash, 0, 0).y
             verify(bottom() <= grown - Theme.spaceL * splash.u + 0.5, "the cover still ends above it: " + bottom() + " <= " + grown)
             compare(f.mapToItem(splash, 0, 0).y, was, "the cover has not moved")
             // The stuck close: the status line, the detail and the Force quit pill (a taller button than Close, no dots).
             splash.closing = true
             splash.stuck = true
-            tryVerify(() => splash.offersForceQuit && findChild(splash, "launchForceQuit").visible, 3000)
+            tryVerify(() => splash.offersForceQuit && findChild(splash, "launchForceQuit").visible, tc.decodeMs)
             tryVerify(() => findChild(splash, "launchDetail").visible)
-            tryVerify(() => title.mapToItem(splash, 0, 0).y < grown, 3000, "the block is laid out again, taller")
+            tryVerify(() => title.mapToItem(splash, 0, 0).y < grown, tc.decodeMs, "the block is laid out again, taller")
             const stuck = title.mapToItem(splash, 0, 0).y
             verify(bottom() <= stuck - Theme.spaceL * splash.u + 0.5, "the cover ends a gap above the stuck block: " + bottom() + " <= " + stuck)
             compare(f.mapToItem(splash, 0, 0).y, was, "and has not moved")
@@ -342,8 +345,8 @@ Item {
             start()
             showSplash()
             const splash = find("launchSplash")
-            tryVerify(() => splash.visible, 3000)
-            tryVerify(() => findChild(splash, "launchArt").fitted, 3000)
+            tryVerify(() => splash.visible, tc.decodeMs)
+            tryVerify(() => findChild(splash, "launchArt").fitted, tc.decodeMs)
             verify(Theme.blurMax > 0, "this tier blurs the splash's art")
             compare(find("launchBlurLoader").active, false, "a fitted cover is sharp")
         }
@@ -354,7 +357,7 @@ Item {
             const layer = findChild(saver, "saverLayer0")
             tryVerify(() => layer.fitted, 5000)
             const f = fitImageOf(layer)
-            tryVerify(() => f.width > 0, 3000)
+            tryVerify(() => f.width > 0, tc.decodeMs)
             layer.scale = saver.zoomTo                 // the end of the zoom
             const at = f.mapToItem(saver, 0, 0)
             verify(at.y >= saver.height * Theme.safeArea - 0.5 && at.y + f.height * layer.scale <= saver.height * (1 - Theme.safeArea) + 0.5,
@@ -373,12 +376,12 @@ Item {
             compare(find("sectionNav").currentKey, "games")
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "games")
-            tryVerify(() => find("gameCard_" + tc.romId), 3000, "the ROM's card is in the grid")
+            tryVerify(() => find("gameCard_" + tc.romId), tc.decodeMs, "the ROM's card is in the grid")
             const card = find("gameCard_" + tc.romId)
             const art = findChild(card, "artFitImage").parent
-            tryVerify(() => art.fitted, 3000)
+            tryVerify(() => art.fitted, tc.decodeMs)
             const f = fitImageOf(art)
-            tryVerify(() => f.visible, 3000)
+            tryVerify(() => f.visible, tc.decodeMs)
             fuzzyCompare(f.x + f.width / 2, art.width / 2, 0.5, "centred")
         }
 
@@ -422,7 +425,7 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             open(data)
             showSplash()
-            tryVerify(() => find("launchSplash").shown, 3000)
+            tryVerify(() => find("launchSplash").shown, tc.decodeMs)
             wait(1500)
             grabImage(tc.shell).save(shotsDir + "/" + "fitted-splash-" + data.tag + ".png")
         }
@@ -443,7 +446,7 @@ Item {
                 IdleClock.evaluate()
             }
             compare(IdleClock.stage, "saver")
-            tryVerify(() => find("screenSaver").visible, 3000)
+            tryVerify(() => find("screenSaver").visible, tc.decodeMs)
             wait(1500)
             grabImage(tc.shell).save(shotsDir + "/" + "fitted-saver-" + data.tag + ".png")
         }
@@ -457,7 +460,7 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "games")
-            tryVerify(() => find("gameCard_" + tc.romId), 3000)
+            tryVerify(() => find("gameCard_" + tc.romId), tc.decodeMs)
             wait(1200)
             grabImage(tc.shell).save(shotsDir + "/" + "fitted-games-" + data.tag + ".png")
         }
