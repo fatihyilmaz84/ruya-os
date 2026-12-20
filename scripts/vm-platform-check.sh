@@ -181,13 +181,15 @@
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh image/security-baseline.json root@127.0.0.1:/root/
 #   (rom-reader also: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/rom-reader/rom-reader root@127.0.0.1:/root/)
 #   (chip8 also: the queue copies chip8 and test.ch8.hex; by hand: scp -i ~/.ssh/ruyaos_dev -P 2222 samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/)
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-platform-check.sh
 set -u
 # The ids of this check's fixture apps share one prefix that is not org.ruyaos.* (RUY-1642): that namespace is the image's
 # (ruya_flatpak::installation_for), so a fixture under it would be launched from the image installation. lint-vm-checks.ps1 enforces it.
 fixture_ns=test.ruyaos.fixture
 here="$(cd "$(dirname "$0")" && pwd)"
+# wait_for (ADR-058): lib/vm-wait.sh, next to this script (vm-queue.ps1 copies it to /root/lib/).
+. "$here/lib/vm-wait.sh" || { echo "FAIL: lib/vm-wait.sh must be next to this script"; exit 1; }
 dest=org.ruyaos.Platform1
 opath=/org/ruyaos/Platform1
 manage=org.ruyaos.Platform1.Manage
@@ -497,22 +499,6 @@ wait_file() {
 }
 # Waits up to $3 s until the log of app $1 has a line matching $2.
 wait_line() { wait_file "$(log_of "$1")" "$2" "$3"; }
-# wait_for <seconds> <command...>: the command once a second until it succeeds; 1 once <seconds> s passed by the clock.
-# ADR-058: a wait ends on its event, never on a count of tries (a poll through a loaded host's fakes costs seconds), and
-# a host fake that withholds the event on purpose (a bug variant) writes a sentinel the command also takes, so no
-# variant runs into the deadline (a host fixture names a file in VMT_DEADLINES and fails on any wait written there).
-# SECONDS counts whole seconds, so the bound is -gt: never less than <seconds> s.
-wait_for() {
-    local end=$((SECONDS + $1))
-    shift
-    until "$@"; do
-        if [ "$SECONDS" -gt "$end" ]; then
-            [ -z "${VMT_DEADLINES:-}" ] || echo "vm-platform-check.sh: $(printf '%s' "$*" | tr '\n' ' ' | cut -c1-300)" >> "$VMT_DEADLINES"
-            return 1
-        fi
-        sleep 1
-    done
-}
 # The Flatpak scope of the running instance of app $1 (one instance at a time here).
 scope_of() {
     systemctl --user -M "$user@.host" list-units --state=active --plain --no-legend --full "app-flatpak-$1-*.scope" </dev/null 2>&1 \
@@ -1856,12 +1842,15 @@ mg_pyhold='import time; time.sleep(300)'
 # The portal's Spawn flags (org.freedesktop.portal.Flatpak): SANDBOX and EMPTY_APP.
 mg_flag_sandbox=4
 mg_flag_empty_app=256
-mg_units=""; mg_n=0; mg_std=""; mg_dir=""; mg_sc=""; mg_inst=""
+mg_units=""; mg_n=0; mg_std=""; mg_dir=""; mg_sc=""; mg_inst=""; mg_a_before=""
 
 mg_probe() { local who="$1"; shift; runuser -u "$who" -- python3 -I "$helpers/vm-platform-probe.py" "$@" 2>&1; }
 # mg_instance <uid> <app id> <a folder it must not be> [<unit>]: the newest instance's folder of the app once it is another
 # than $3 and its sandbox runs the app (fp_app_pid); nothing when that sandbox ended before its app ran (its first process
-# is gone), when the run's unit (mg_run's) ended with no instance, or after $mg_wait s.
+# is gone), when the run's unit (mg_run's) ended with no instance, or after $mg_wait s. Every caller that starts a run
+# passes as $3 the app's newest folder from before the start (fp_instance_dir "$run_user/<uid>" <app id>): Flatpak removes
+# a dead instance's folder only at its next run, and a run's own folder may come after the start answered (RUY-1722), so
+# with "" a stopped run's folder would be read as this run's sandbox that ended.
 mg_instance() { mg_got=""; wait_for "$mg_wait" mg_look "$@"; echo "$mg_got"; }
 # mg_look: one look for mg_instance; true once there is an answer (mg_got: the folder, or nothing when none will come).
 mg_look() {
@@ -1967,12 +1956,13 @@ mg_admitted() {
 
 # The console's own launch: its record binds it, and its arguments are judged.
 check_manage_launch() {
-    local t0 out
+    local t0 out before
     echo "--- the console's launch of $image_app is admitted: the launch record is the binding"
     t0="$(date +%s)"
+    before="$(fp_instance_dir "$run_user/$uid" "$image_app")"
     out="$(launch "$image_app")"; mg_inst="$(echo "$out" | inst_of)"
     [ -n "$mg_inst" ] && ok "Launch $image_app through Session1: $mg_inst" || { bad "Launch $image_app: $out"; return 1; }
-    mg_dir="$(mg_instance "$uid" "$image_app" "")"
+    mg_dir="$(mg_instance "$uid" "$image_app" "$before")"
     [ -n "$mg_dir" ] || { bad "no instance record of $image_app with its sandbox's process (it ended first, or $mg_wait s passed)"; return 1; }
     mg_sc="$(mg_scope "$mg_dir")"
     mg_door_line "$t0" "$pid" "$mg_sc" "launch record of $image_app (rom none)" && ok "ruya-session sent the door its launch record ($mg_sc)" \
@@ -2039,7 +2029,7 @@ check_manage_others() {
         mg_stop "$dir"
     fi
     echo "--- a third-party app (A, launched by the console) is refused on every served member"
-    dir="$(mg_instance "$uid" "$appa" "")"
+    dir="$(mg_instance "$uid" "$appa" "$mg_a_before")"
     want="$(echo "$mg_invalid_want" | awk '{print $1, "not-allowed"}')"
     if [ -z "$dir" ]; then
         bad "no instance of $appa"
@@ -2185,7 +2175,7 @@ check_manage_shadow() {
 
 # A12 point 3: the role is the profile's, read at the call: a standard profile's Delete is refused, its reads are not.
 check_manage_standard() {
-    local out su suid t0 inst dir sc req
+    local out su suid t0 inst dir sc req before
     echo "--- a standard profile's manager: its reads admitted, its Delete not-allowed, its Play the shell's (RUY-1416)"
     out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$pid" "$admin_pin" "Check Manager" standard "" 2>&1)"
     case "$out" in 'ssuu "ok" '*) mg_std="$(echo "$out" | cut -d'"' -f4)" ;; esac
@@ -2194,9 +2184,10 @@ check_manage_standard() {
     case "$out" in 'suu "ok"'*) ok "$mg_std is signed in" ;; *) bad "SwitchTo $mg_std: $out"; return ;; esac
     su="ruya-$mg_std"; suid="$(id -u "$su")"
     t0="$(date +%s)"
+    before="$(fp_instance_dir "$run_user/$suid" "$image_app")"
     out="$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" Launch ss "$image_app" "$mg_std" 2>&1)"; inst="$(echo "$out" | inst_of)"
     [ -n "$inst" ] && ok "Launch $image_app for $mg_std: $inst" || { bad "Launch $image_app for $mg_std: $out"; return; }
-    dir="$(mg_instance "$suid" "$image_app" "")"
+    dir="$(mg_instance "$suid" "$image_app" "$before")"
     if [ -n "$dir" ]; then
         sc="$(mg_scope "$dir")"
         mg_door_line "$t0" "$mg_std" "$sc" "launch record of $image_app (rom none)" || bad "no launch record of $sc for $mg_std"
@@ -2268,6 +2259,7 @@ check_manage() {
     # B adds match rules for the manager door's and Manage's signals (vm-platform-probe.py reads "match" beside its log).
     runuser -u "$user" -- sh -c 'mkdir -p "$1" && printf "%s\n" "$2" "$3" > "$1/match"' _ "$(dirname "$(log_of "$appb")")" \
         "type='signal',interface='$dest.RomsManage'" "type='signal',interface='$manage'"
+    mg_a_before="$(fp_instance_dir "$run_user/$uid" "$appa")"   # A's instance is read later (check_manage_others, mg_instance)
     for id in "$appa" "$appb"; do
         out="$(launch "$id")"; echo "$out" | grep -q '"ok"' && ok "Launch $id" || bad "Launch $id: $out"
     done

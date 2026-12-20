@@ -156,11 +156,14 @@
 #   seedids  prints the two entries' ids, the set's first (no change on the system); `seedids big` adds the
 #            third's; `seedids chip8` prints the chip8 entry's alone
 #   seedart  prints the sha1 of the bytes `seed big` plants as the single file's box art (no change on the system)
-# Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
+# Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-roms-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-roms-check.sh
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
+# wait_for (ADR-058): lib/vm-wait.sh, next to this script (vm-queue.ps1 copies it to /root/lib/).
+. "$here/lib/vm-wait.sh" || { echo "FAIL: lib/vm-wait.sh must be next to this script"; exit 1; }
 mode="${1:-check}"
 dest=org.ruyaos.GameData1
 opath=/org/ruyaos/GameData1
@@ -249,20 +252,6 @@ put_helpers() {
     install -d -m 0755 "$work" "$helpers" && install -m 0644 "$here/vm-roms-probe.py" "$helpers/"
 }
 
-# wait_for <seconds> <command...>: the command once a second until it succeeds; 1 once <seconds> s passed by the clock
-# (SECONDS counts whole seconds, so the bound is -gt: never less than <seconds> s). A host fixture names a file in
-# VMT_DEADLINES and fails on any wait written there. vm-platform-check.sh has the same.
-wait_for() {
-    local end=$((SECONDS + $1))
-    shift
-    until "$@"; do
-        if [ "$SECONDS" -gt "$end" ]; then
-            [ -z "${VMT_DEADLINES:-}" ] || echo "vm-roms-check.sh: $(printf '%s' "$*" | tr '\n' ' ' | cut -c1-300)" >> "$VMT_DEADLINES"
-            return 1
-        fi
-        sleep 1
-    done
-}
 answers() { call ListSystems | grep -q '"ok"'; }
 # journal_says <since> <unit> <extended regex>: the unit's journal since then has a matching line (a fake's "withheld:
 # <the line>" matches too: it ends a wait, and the check's verdict reads what it checks itself).

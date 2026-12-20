@@ -23,9 +23,9 @@
 # Play answers ok with a request id; the shell's ManageResponse for it is ok; Session1.ListRunning has rom:<id>; the door's
 # journal shows ruya-session's launch record of the chip8 fixture with that ROM. The fixtures, the choice and the planted entry
 # are removed at the end (also on an early end), and the VM is clean (no fixture ref, no remote, nothing of the fixtures runs).
-# `clean` removes every fixture. Copy and run (vm-queue.ps1 copies every vm-* file, the samples' files and lib/vm-flatpak-rt.sh):
+# `clean` removes every fixture. Copy and run (vm-queue.ps1 copies every vm-* file, the samples' files and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-rom-manager-check.sh scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-rom-manager-check.sh play
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -67,7 +67,7 @@ rm_play() {
 }
 
 check_rom_manager_play() {
-    local rom id out t0 inst dir sc game
+    local rom id out t0 inst dir sc game before
     . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*, rt_init
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
     uid="$(id -u "$user")"
@@ -92,9 +92,10 @@ check_rom_manager_play() {
 
     echo "--- the real RomManager, launched through Session1 as the shell does"
     t0="$(date +%s)"
+    before="$(fp_instance_dir "$run_user/$uid" "$image_app")"
     out="$(launch "$image_app")"; inst="$(echo "$out" | inst_of)"
     [ -n "$inst" ] && ok "Launch $image_app through Session1: $inst" || { bad "Launch $image_app: $out"; return; }
-    dir="$(mg_instance "$uid" "$image_app" "")"
+    dir="$(mg_instance "$uid" "$image_app" "$before")"
     [ -n "$dir" ] || { bad "no instance record of $image_app with its sandbox's process (it ended first, or $mg_wait s passed)"; return; }
     sc="$(mg_scope "$dir")"
     mg_door_line "$t0" "$pid" "$sc" "launch record of $image_app (rom none)" && ok "ruya-session sent the door its launch record ($sc)" \

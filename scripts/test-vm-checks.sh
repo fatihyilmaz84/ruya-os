@@ -8831,6 +8831,28 @@ def make_instance(i, uid, info, environ):
     open("%s/%s/task/%s/children" % (proc, i["cpid"], i["cpid"]), "w").write(i["apid"] + " ")
     os.makedirs("%s/%s" % (proc, i["apid"]), exist_ok=True)
     open("%s/%s/environ" % (proc, i["apid"]), "w").write("\0".join(environ) + "\0")
+def launch_instance(i, uid, info, environ):
+    """make_instance for a Session1 Launch. The variant leftover is Flatpak on an image: an earlier run of the app left
+    its dead instance's folder (the runner's dead_instance: Flatpak removes it only at the app's next run), and this run's
+    own folder comes after Launch answered (RUY-1722), at the check's next sleep (land_later). A check that skips no
+    folder reads the dead one as this run's sandbox that ended (vm-platform-check.sh mg_instance); it is no bug, so the
+    variant passes."""
+    if "leftover" not in bugs:
+        make_instance(i, uid, info, environ)
+        return
+    st["inst"][i["cpid"]] = i   # Session1 knows the run at once; only its folder and processes come later
+    st.setdefault("later", []).append([i["cpid"], uid, info, environ])
+    open(run + "/.later", "w").close()
+def land_later():
+    """The folders launch_instance held back, written now: the sleep shim runs `fake.py tick` while <run>/.later exists."""
+    later = st.pop("later", [])
+    for cpid, uid, info, environ in later:
+        st["n"] += 1   # newer than the dead folder written at the launch
+        if cpid in st["inst"]:
+            make_instance(st["inst"][cpid], uid, info, environ)
+    if os.path.exists(run + "/.later"):
+        os.remove(run + "/.later")
+    return bool(later)
 def drop_instance(i, uid):
     d = "%s/%d/.flatpak/%s" % (run, uid, i["iid"])
     for f in ("info", "bwrapinfo.json"):
@@ -8845,7 +8867,10 @@ def list_units():
         if any(a == "app-flatpak-%s-*.scope" % i["app"] for a in args):
             print(scope(i) + " loaded active running app")
 def common_tool():
-    """date +%s (a clock that goes up by one at each call) and journalctl --since @<t> (the journal's lines from then on)."""
+    """date +%s (a clock that goes up by one at each call), journalctl --since @<t> (the journal's lines from then on) and
+    tick's land_later (a fake with its own tick, the kit's, goes on to it)."""
+    if tool == "tick" and land_later():
+        save()
     if tool == "date":
         st["clock"] += 1
         save()
@@ -8860,6 +8885,19 @@ def common_tool():
             print("ruya-shell: player 1's controller is gone: the Hub opens over the game")
         sys.exit(0)
 PYEOF
+}
+# dead_instance <runtime dir> <app id>: an earlier run of the app that ended, as Flatpak leaves it until the app's next run
+# (the variant leftover of the door fakes): its instance folder, whose child-pid is gone, older than any the fake makes.
+dead_instance() {
+    local d="$1/.flatpak/1"
+    mkdir -p "$d" && printf '[Application]\nname=%s\n\n[Instance]\ninstance-id=1\n' "$2" > "$d/info" \
+        && printf '{\n  "pid": 1,\n  "child-pid": 9\n}\n' > "$d/bwrapinfo.json" && touch -d @1000000 "$d/info"
+}
+# door_sleep <bin folder> <fake.py>: the real sleep, after the fake wrote what a launch held back (land_later; a test
+# of a file, no process, while nothing is held back).
+door_sleep() {
+    printf '#!/bin/sh\n[ ! -e "$FAKE_RUN/.later" ] || "%s" "%s" tick\nexec "%s" "$@"\n' "$realpy" "$2" "$real_sleep" > "$1/sleep"
+    chmod +x "$1/sleep"
 }
 
 #@@ section platform-manage uses door-fake
@@ -8888,14 +8926,15 @@ load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": F
       "restarted": False, "request": "", "answered": False, "std": False, "changed": []})
 def blog(app):
     return "%s/.var/app/%s/data/platform.log" % (home, app)
-def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app"):
+def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app", launched=False):
+    """A run of app: a Session1 Launch (launched: launch_instance), else a run the check started itself."""
     iid, cpid, apid = new_ids()
     i = {"app": app, "iid": iid, "cpid": cpid, "apid": apid, "profile": profile, "record": record, "keys": keys_ok, "bound": False}
     ext = "%s=%s" % (EXT, "c8var" if not keys_ok and st["ext"] else "c7img")
     sandboxed = "" if system_bus or "no_sandbox_key" in bugs else "sandbox=true\n"
     env = ["DBUS_SESSION_BUS_ADDRESS=unix:path=/run/flatpak/bus"] + (["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] if system_bus else [])
     # sandbox_gone: a sandbox without a system bus whose app never ran
-    make_instance(i, UIDS[profile], "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n%s" % (app, iid, path, app, ext, sandboxed),
+    (launch_instance if launched else make_instance)(i, UIDS[profile], "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n%s" % (app, iid, path, app, ext, sandboxed),
                   env if system_bus or "sandbox_gone" not in bugs else None)
     if record:
         log("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
@@ -9113,7 +9152,7 @@ if method == "ListProfiles":
     print('a(ssssb) %d "p1" "Player One" "#ff7a00" "admin" true%s' % (2 if st["std"] else 1, ' "p2" "Check Manager" "#000000" "standard" false' if st["std"] else ""))
 elif method == "Launch":
     app, profile = rest[1], rest[2]
-    i = new_instance(app, profile, "no_record" not in bugs or app != MANAGER, True)
+    i = new_instance(app, profile, "no_record" not in bugs or app != MANAGER, True, launched=True)
     i["unit"] = True
     if not i["record"]:   # no_record: ruya-session sends none, so the door never writes these lines
         withhold("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
@@ -9185,7 +9224,7 @@ printf '#!/bin/sh\nexit 0\n' > "$mb/bin/ldd"
 # sleep: the real one (RUY-1755). The prelude's `sleep` does not wait, so the check's `wait_file <file> <re> 3` was three
 # greps in a row, a few milliseconds: Git Bash on Windows spawns so slowly that the fake watcher had printed "watching" by
 # then, a Linux host does not (the runner, WSL: "the watchers did not start"). The check's waits are real seconds on an image.
-printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_sleep" > "$mb/bin/sleep"
+door_sleep "$mb/bin" "$mb/fake.py"
 printf '#!/bin/sh\nif [ "$1" = +%%s ]; then exec "%s" "%s" date; fi\nexec /usr/bin/date "$@"\n' "$realpy" "$mb/fake.py" > "$mb/bin/date"
 printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$mb/bin/getent"
 printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-p2) echo 1002 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$mb/bin/id"
@@ -9216,6 +9255,7 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
     local rd="$1"
     rm -rf "$rd" "$rd.romart" "$rd.romart.cleaned"; mkdir -p "$rd/run" "$rd/proc" "$rd/home"
     cp "$mb/ruyaos.conf.good" "$rd/ruyaos.conf"
+    case ",${FAKE_BUG:-}," in *,leftover,*) dead_instance "$rd/run/1001" "$mb_app"; dead_instance "$rd/run/1002" "$mb_app" ;; esac
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_CONF="$rd/ruyaos.conf" \
         FAKE_ROMART="$rd.romart" PLAT_ROMART="$rd.romart" PLAT_ROMS_CHECK="$mb/roms-check.sh" \
         PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_IMAGE_ROOT="$mb/root" PLAT_IMAGE_CONF="$rd/ruyaos.conf" VMT_DEADLINES="$vmt_deadlines" \
@@ -9223,7 +9263,7 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only play_unanswered,seed_failed hub_left art_rdwr,art_unannounced art_refused art_role_ignored std_stays"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only play_unanswered,seed_failed hub_left art_rdwr,art_unannounced art_refused art_role_ignored std_stays leftover"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -9294,6 +9334,17 @@ done
 out="$(cat "$mb/bug-hub_left.out" 2>&1)"
 expect_contains "platform manage: hub_left says to reset the console" "$out" "vm-goto.ps1 home"
 expect_lacks "platform manage: hub_left runs nothing after the first assertion" "$out" "Launch"
+# leftover (no bug): a dead instance folder of the manager from an earlier run, and each Launch's folder written only after
+# Launch answered, as Flatpak does on an image. The mode skips the newest folder from before each Launch, so it finds
+# the run's own instance and passes; one that skipped nothing read the dead folder as a sandbox that ended.
+out="$(cat "$mb/bug-leftover.out" 2>&1)"
+expect_contains "platform manage: leftover: the launched instance is found past the dead folder" "$out" "ruya-session sent the door its launch record (app-flatpak-$mb_app-"
+expect_contains "platform manage: leftover: the standard profile's launched manager is found too" "$out" "the standard profile's manager: ListSystems ok"
+expect_contains "platform manage: leftover ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "platform manage: leftover: no FAIL" "$out" "FAIL"
+[ -e "$mb/bug-leftover/run/1001/.flatpak/1/info" ] && [ ! -e "$mb/bug-leftover/run/.later" ] \
+    && pass "platform manage: leftover: the dead folder stayed and every held-back folder was written" \
+    || fail "platform manage: leftover: the dead folder is gone or a launch's folder was never written"
 # A sandbox whose app never ran is a failure, never a refusal (no "has no system bus" for the --sandbox runs).
 g="$(for g in $mb_groups; do case ",$g," in *,sandbox_gone,*) echo "$g" ;; esac; done)"
 expect_lacks "platform manage: sandbox_gone is never counted as a sandbox without a system bus" "$(cat "$mb/bug-$g.out" 2>&1)" "its sandbox has no system bus"
@@ -9342,10 +9393,11 @@ REMOTE, UID = "ruya-platform-test", 1001
 load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "choice": "", "plays": 0, "game": False})
 def unit(app):
     return "ruya-app-ruya-p1-%s.service" % app
-def new_instance(app):
+def new_instance(app, launched=False):
+    """A run of app: a Session1 Launch (launched: launch_instance), else the game the shell starts."""
     iid, cpid, apid = new_ids()
     i = {"app": app, "iid": iid, "cpid": cpid, "apid": apid, "unit": unit(app)}
-    make_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (app, iid), ["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"])
+    (launch_instance if launched else make_instance)(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (app, iid), ["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"])
     return i
 common_tool()
 if tool == "probe":
@@ -9433,7 +9485,7 @@ if args[1] == "get-property":
 method, rest = args[5], args[6:]
 if method == "Launch":
     app = rest[1]
-    i = new_instance(app)
+    i = new_instance(app, launched=True)
     if app == MANAGER and "no_manager_record" not in bugs:
         log("p1 %s: launch record of %s (rom none)" % (scope(i), app))
     save()
@@ -9470,7 +9522,7 @@ for t in flatpak systemctl journalctl busctl; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$rmx/fake.py" "$t" > "$rmx/bin/$t"; chmod +x "$rmx/bin/$t"
 done
 printf '#!/bin/sh\nexit 0\n' > "$rmx/bin/ldd"
-printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_sleep" > "$rmx/bin/sleep"
+door_sleep "$rmx/bin" "$rmx/fake.py"
 printf '#!/bin/sh\nif [ "$1" = +%%s ]; then exec "%s" "%s" date; fi\nexec /usr/bin/date "$@"\n' "$realpy" "$rmx/fake.py" > "$rmx/bin/date"
 printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$rmx/bin/getent"
 printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$rmx/bin/id"
@@ -9506,6 +9558,7 @@ chmod +x "$rmx/bin/"* "$rmx/chip8"
 rmplay() { # <run folder> [<chip8 binary> [<ROM text>]], FAKE_BUG in the environment: one run of the mode with a state of its own (runs go in parallel)
     local rd="$1" pidfile
     rm -rf "$rd"; mkdir -p "$rd/run" "$rd/proc" "$rd/home"
+    case ",${FAKE_BUG:-}," in *,leftover,*) dead_instance "$rd/run/1001" "$rm_app" ;; esac
     pidfile="$rd/script.pid"
     # vmt-wait: RUY-1975 rom-manager: the door-fake bug variants still end on these deadlines, not on a sentinel (ADR-058 part c)
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_COLL="$rd/coll" FAKE_PIDFILE="$pidfile" \
@@ -9517,7 +9570,7 @@ rmplay() { # <run folder> [<chip8 binary> [<ROM text>]], FAKE_BUG in the environ
     echo "exit $?" >> "$rd.out"
 }
 # The good run and the mutation runs at once. Each FAKE_BUG breaks one fact and fails its own line.
-rm_bugs="seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left"
+rm_bugs="seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left leftover"
 rmplay "$rmx/good" &
 for b in $rm_bugs; do FAKE_BUG="$b" rmplay "$rmx/bug-$b" & done
 (MODE=check rmplay "$rmx/check") &
@@ -9576,6 +9629,11 @@ out="$(cat "$rmx/bug-late_front.out")"
 expect_contains "rom manager: a shell that answers failed at first and ok at the second ask passes" "$out" "the shell answered the request: ManageResponse(req-play, ok)"
 expect_contains "rom manager: late_front ends passed" "$out" "ALL CHECKS PASSED"
 grep -q '"plays": 2' "$rmx/bug-late_front/state.json" && pass "rom manager: late_front asked twice" || fail "rom manager: plays with late_front: $(grep -o '"plays": [0-9]*' "$rmx/bug-late_front/state.json")"
+# leftover (no bug): a dead RomManager folder from an earlier run and the Launch's folder written after Launch answered;
+# the mode skips the newest folder from before the Launch, so it finds the run's own instance.
+out="$(cat "$rmx/bug-leftover.out")"
+expect_contains "rom manager: leftover: the launched instance is found past the dead folder" "$out" "ruya-session sent the door its launch record (app-flatpak-$rm_app-"
+expect_contains "rom manager: leftover ends passed" "$out" "ALL CHECKS PASSED"
 # A TERM in the middle of the mode: the trap still removes the fixtures, the remote, the choice and the entry.
 out="$(cat "$rmx/bug-term.out")"
 expect_contains "rom manager: a TERM ends the mode with 143" "$out" "exit 143"

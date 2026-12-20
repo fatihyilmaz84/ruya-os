@@ -37,9 +37,9 @@
 #   that did open is a FAIL that says to run `vm-goto.ps1 home` (the host's reset of the console; vm-queue.ps1 runs it after
 #   check, pad and sound, the `# resets-home:` line above, RUY-1835).
 #   `clean` stops the app, deletes profile B if it is left and puts
-# ui.json back. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-flatpak-rt.sh):
+# ui.json back. Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-kit-check.sh scripts/vm-platform-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py scripts/vm_pw_probe.py root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-kit-check.sh check
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -159,12 +159,13 @@ check_ui_before() {
 
 # The real app, launched through Session1 for A as the shell does; sets k_inst, k_dir, k_sc and k_apid.
 kit_launch() {
-    local out
+    local out before
     echo "--- the real $image_app, launched through Session1"
     k_t0="$(date +%s)"
+    before="$(fp_instance_dir "$run_user/$uid" "$image_app")"
     out="$(launch "$image_app")"; k_inst="$(echo "$out" | inst_of)"
     [ -n "$k_inst" ] && ok "Launch $image_app through Session1: $k_inst" || { bad "Launch $image_app: $out"; return 1; }
-    k_dir="$(mg_instance "$uid" "$image_app" "")"
+    k_dir="$(mg_instance "$uid" "$image_app" "$before")"
     [ -n "$k_dir" ] || { bad "no instance record of $image_app with its sandbox's process (it ended first, or $mg_wait s passed)"; return 1; }
     k_sc="$(mg_scope "$k_dir")"; k_apid="$(FP_PROC="$proc" fp_app_pid "$k_dir")"
     ok "its scope is $k_sc, its process $k_apid"
