@@ -41,7 +41,7 @@ body{margin:0}
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"item":{"editor":null},"w":{"editor":"int","default":264},"ground":{"editor":"enum","options":["blur","colour"],"default":"blur"},"focused":{"editor":"boolean","default":false},"$preview":{"width":264,"height":468}}'>
+<script type="text/x-dc" data-dc-script data-props='{"item":{"editor":null},"w":{"editor":"int","default":264},"ground":{"editor":"enum","options":["blur","colour"],"default":"blur"},"focused":{"editor":"boolean","default":false},"fit":{"editor":"enum","options":["crop90","whole"],"default":"crop90"},"$preview":{"width":264,"height":468}}'>
 class Component extends DCLogic {
   renderVals() {
     // One CoverCard (RUY-1951). Sizes in 1080p design px (x u in the shell).
@@ -54,9 +54,12 @@ class Component extends DCLogic {
     const focused = !!this.props.focused;
     const hasPic = !!it.url;
     const tint = (h) => 'linear-gradient(135deg, hsl(' + h + ', 55%, 42%), hsl(' + h + ', 55%, 18%))';
-    // crop only when the crop keeps at least 90 % of the picture (aspect 0.600 .. 0.741), else fit
+    // fit 'crop90': crop when the crop keeps at least 90 % of the picture (aspect 0.600 .. 0.741), else fit.
+    // fit 'whole': never cut a picture; only one within 1 % of 2:3 fills the art (nothing is lost), any other is fitted.
+    const fit = this.props.fit ?? 'crop90';
+    const keep = fit === 'whole' ? 0.99 : 0.9;
     const a = it.a || 0.667;
-    const crop = hasPic && a >= (2 / 3) * 0.9 && a <= (2 / 3) / 0.9;
+    const crop = hasPic && a >= (2 / 3) * keep && a <= (2 / 3) / keep;
     let picStyle = '', picCls = 'pic', artBg = tint(it.h);
     if (hasPic && crop) {
       picStyle = 'left:0;top:0;width:' + W + 'px;height:' + H + 'px';

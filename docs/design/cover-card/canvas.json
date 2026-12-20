@@ -8,7 +8,16 @@
  "launch": {
   "view": "canvas"
  },
- "pages": [],
+ "pages": [
+  {
+   "id": "crop",
+   "name": "Crop near-2:3 (90 %)"
+  },
+  {
+   "id": "whole",
+   "name": "Always whole"
+  }
+ ],
  "boards": {
   "Grounds.dc.html": {
    "x": 0,
@@ -122,6 +131,70 @@
    "h": 1080,
    "title": "6 Card size Small: 224 x 336, 7 covers a row · 1080p"
   },
+  "Whole-grounds.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1330,
+   "title": "Always whole: A vs B with no picture ever cut (only an exact 2:3 fills) · 1080p",
+   "page": "whole"
+  },
+  "Whole-grid-blur.dc.html": {
+   "x": 0,
+   "y": 1450,
+   "w": 1920,
+   "h": 1080,
+   "title": "Always whole: Games grid, ground A · 1080p",
+   "page": "whole"
+  },
+  "Whole-grid-blur-tr.dc.html": {
+   "x": 2000,
+   "y": 1450,
+   "w": 1920,
+   "h": 1080,
+   "title": "Always whole: Games grid, ground A · Türkçe · 1080p",
+   "page": "whole"
+  },
+  "Whole-grid-blur-720.dc.html": {
+   "x": 4000,
+   "y": 1450,
+   "w": 1280,
+   "h": 720,
+   "title": "Always whole: Games grid, ground A · 720p",
+   "page": "whole"
+  },
+  "Whole-grid-blur-tr-720.dc.html": {
+   "x": 5360,
+   "y": 1450,
+   "w": 1280,
+   "h": 720,
+   "title": "Always whole: Games grid, ground A · Türkçe · 720p",
+   "page": "whole"
+  },
+  "Whole-grid-colour.dc.html": {
+   "x": 0,
+   "y": 2650,
+   "w": 1920,
+   "h": 1080,
+   "title": "Always whole: Games grid, ground B · 1080p",
+   "page": "whole"
+  },
+  "Whole-states.dc.html": {
+   "x": 0,
+   "y": 3850,
+   "w": 1920,
+   "h": 1260,
+   "title": "Always whole: States, ground A · 1080p",
+   "page": "whole"
+  },
+  "Whole-small.dc.html": {
+   "x": 0,
+   "y": 5230,
+   "w": 1920,
+   "h": 1080,
+   "title": "Always whole: Card size Small, 7 a row · 1080p",
+   "page": "whole"
+  },
   "Today-16x9.dc.html": {
    "x": 0,
    "y": 10210,
@@ -163,6 +236,14 @@
   "Filtered.dc.html",
   "Filtered-720.dc.html",
   "Small.dc.html",
+  "Whole-grounds.dc.html",
+  "Whole-grid-blur.dc.html",
+  "Whole-grid-blur-tr.dc.html",
+  "Whole-grid-blur-720.dc.html",
+  "Whole-grid-blur-tr-720.dc.html",
+  "Whole-grid-colour.dc.html",
+  "Whole-states.dc.html",
+  "Whole-small.dc.html",
   "Today-16x9.dc.html"
  ],
  "notes": {
@@ -228,6 +309,23 @@
    "fill": "gray",
    "size": 24,
    "text": "For comparison only: the grid as built today, 400 x 225 cards, the same art through AppArt (crop when 75 % of the height survives, else fitted on the colour ground)."
+  },
+  "w1": {
+   "x": -1100,
+   "y": 0,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "ALWAYS WHOLE: the same card, with one rule changed. No picture is ever cropped: only a picture within 1 % of 2:3 (Steam 600x900, a .play cover-900) fills the art edge to edge, which cuts nothing. Every other picture, Mega Drive and Genesis boxes (0.70 to 0.72) included, is fitted whole, 16 u in from every edge, on the ground (A or B, still the owner's choice). The cost: a Mega Drive box no longer fills the card; it shows a ground band of about 16 u at the sides and about 30 u above and below. Compare with the page “Crop near-2:3 (90 %)”.",
+   "page": "whole"
+  },
+  "title-whole": {
+   "x": 0,
+   "y": -300,
+   "text": "Always whole: no libretro box is ever cut (RUY-1951, the alternative to the 90 % crop)",
+   "kind": "title1",
+   "maxW": 3920,
+   "page": "whole"
   }
  },
  "designSystems": [
