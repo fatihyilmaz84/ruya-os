@@ -571,7 +571,8 @@ impl Systems {
     /// holds, a set keeps its names' group (`NeedsSystem`), a `.chd` that starts with
     /// [`CHD_MAGIC`] needs a system, and anything else is not a game. Pure and bounded: at most
     /// `MAX_READS` reads of at most `MAX_READ` bytes, plus one xdvdfs root of at most `MAX_ROOT`
-    /// bytes, plus one 8-byte read of a `.chd`; nothing is read for an extension no signed system
+    /// bytes, plus one iso9660 lookup (A19 point 6: three reads of sector 16, one root of at most
+    /// `MAX_ROOT` bytes, 2048 bytes of SYSTEM.CNF), plus one 8-byte read of a `.chd`; nothing is read for an extension no signed system
     /// can decide but that 8-byte read; a truncated file matches nothing; the error is `src`'s
     /// I/O error.
     pub fn group_signed(
