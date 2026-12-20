@@ -32,6 +32,7 @@ shared `ds/` folder.
 | `home/` | RuyaOS Home | https://claude.ai/artifact/HzokFJaEfYce9iesoK78ig | `1797582800-e8ab` (2026-12-18) | 42 | `02-shell.md` 1.10, `04-design-system.md` 5.7 (Home rows, pin, reorder, Settings > Home, RUY-932) |
 | `library-filters/` | RuyaOS Library Filters | https://claude.ai/artifact/TDdaSmkyuertsbopwKxbH3 | `1797605032-cf68` (2026-12-18) | 45 | `02-shell.md` 1.11, `04-design-system.md` 5.8 (Search, Filter and Sort & view, chip bar, sheets, card sizes, empty result, RUY-934) |
 | `cover-card/` | RuyaOS Cover Card | https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn | `1797725655-ee4b` (2026-12-20) | 28 | `04-design-system.md` 5.9 (the 2:3 Cover card and the cover grid of Games, RUY-1951); its README lists the art's sources (the pictures are uploads to the canvas, not in git) |
+| `library-needs-copy/` | RuyaOS Library Needs Copy | https://claude.ai/artifact/RhBbEcZeWi2wnSUjWdPJ9r | `1797800320-df03` (2026-12-20) | 18 | `04-design-system.md` 5.10 (a `.play` port's "Needs your copy", the Your copy section and the port <-> ROM link, RUY-1938) |
 
 In every folder: `Main.dc.html` is the canvas itself (the components and
 states), the other `*.dc.html` files are one frame each (`-720` is the 720p
@@ -40,7 +41,7 @@ frame, `-tr` the Turkish one), and `canvas.json` is the board layout.
 `ds/ruya/` is the RuyaOS design-system export that every canvas is built on:
 `tokens.json` and `components/bundle.css`. All eight older canvases carried the
 same two files (same sha256), so they are stored once here and not eight
-times; `rom-door/`, `rom-manager-art/`, `home/` and `library-filters/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
+times; `rom-door/`, `rom-manager-art/`, `home/`, `library-filters/` and `library-needs-copy/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
 were copied from the ROM Manager canvas).
 
 `rom-manager-art/` is the one folder that also holds **the art itself** (the PNG and WebP files, the Flatpak icon
