@@ -197,6 +197,10 @@ fixture_pids=""
 cleanup_section() { [ -z "$fixture_pids" ] || kill $fixture_pids 2>/dev/null; rm -rf "$tmp"; }
 trap cleanup_section EXIT
 fails=0
+# ADR-058: a fixture that makes this file and passes it to its check as VMT_DEADLINES has every wait of the check that ran
+# to its deadline written there (wait_for of vm-roms-check.sh and vm-platform-check.sh); the summary fails on any line,
+# since a pass ends on its event and a bug variant on the sentinel its fake writes, never on a deadline.
+vmt_deadlines="$tmp/wait-deadlines"
 pass() { echo "    ok   $*"; }
 fail() { echo "    FAIL $*"; fails=$((fails + 1)); }
 expect_contains() { # <name> <text> <needle>
@@ -1042,6 +1046,7 @@ printf '#!/bin/sh\nexec grep -a "froze" "$DROP_JOURNAL" 2>/dev/null\n' > "$tmp/d
 chmod +x "$tmp/drop-bin/flatpak" "$tmp/drop-bin/journalctl"
 rundrop() { # <script text> (DROP_* env set by the caller): runs it with the blocks sourced; prints the output and the log
     DROP_LOG="$tmp/drop.log"; : > "$DROP_LOG"
+    # vmt-wait: RUY-1919 follow-up (its inbox): session drop: "neither defence within 2 s" is a quiet period, not a fence
     DROP_LOG="$DROP_LOG" PATH="$tmp/drop-bin:$PATH" bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; wclient=${fixture_ns}.TestWaylandClient; work='$tmp/drop-work'; REFUSED_WAIT=2; . '$dropsrc'; $1" 2>&1
     cat "$DROP_LOG"
 }
@@ -3078,6 +3083,7 @@ FAKEEOF
 # the bug run is expected to FAIL and waits the whole bound, so it keeps a short one.
 runnotif() {
     rm -rf "$nt/st"; mkdir -p "$nt/st"; : > "$nt/bus.log"
+    # vmt-wait: RUY-1919 follow-up (its inbox): notifications: a wait of 3 s for the fake monitor, not its event or a sentinel
     NOTIF_ST="$nt/st" NOTIF_BUSLOG="$nt/bus.log" NOTIF_SLEEP="$real_sleep" \
         NOTIF_BASELINE="$here/../image/security-baseline.json" NOTIF_WAIT="${1:-3}" \
         bash -c '. "$1"; export -f $(compgen -A function); exec bash "$2" check' \
@@ -5016,7 +5022,10 @@ if tool == "systemctl":
         # RUY-1418 (ident): the start's offline match of the kept table, as ident.rs makes it.
         import json, struct
         tp, ip = os.path.join(rt, "state", "dat-nes.table"), os.path.join(rt, "state", "index.json")
-        if os.path.exists(tp) and os.path.exists(ip) and "ident_nomatch" not in bugs:
+        if os.path.exists(tp) and os.path.exists(ip) and "ident_nomatch" in bugs:
+            # the pass matches nothing and says nothing: the line the check waits for is withheld (ADR-058)
+            open(os.path.join(rt, "ident-log"), "a").write("withheld: ruya-gamedata: identification: nes: 1 entries identified\n")
+        elif os.path.exists(tp) and os.path.exists(ip):
             b = open(tp, "rb").read()
             sha, n = b[9:49].decode(), struct.unpack_from("<H", b, 54)[0]
             title = b[56:56 + n].decode()
@@ -5084,12 +5093,16 @@ if tool == "busctl":
     def var(sig, value):
         return {"type": sig, "data": value}
     if "monitor" in args and "ScanFinished" in line:
-        # RUY-1745: a ScanFinished per scan the check makes (scan-1 to scan-4), at once.
+        # RUY-1745: a ScanFinished per scan the check makes as root or ruya-shell (its four, after the monitor starts), at
+        # once; they are numbered on from ruya-platform's admitted ones (platform_scan: scan-1), which come before.
+        made = len(open(os.path.join(rt, "scan-platform")).read().split()) if os.path.exists(os.path.join(rt, "scan-platform")) else 0
         for n in (1, 2, 2, 3, 4) if "scan_twice" in bugs else (1, 2, 3, 4):
-            print(json.dumps({"type": "signal", "member": "ScanFinished", "payload": var("s", ["scan-%d" % n])}))
+            print(json.dumps({"type": "signal", "member": "ScanFinished", "payload": var("s", ["scan-%d" % (made + n)])}))
         sys.exit(0)
     if "monitor" in args:
-        if "no_signals" not in bugs:
+        if "no_signals" in bugs:
+            print("withheld: JOB check job-1 finished ok")   # the line the check waits for (ADR-058); none of the job's signals
+        else:
             ids = bus_ids[:3] if "few_ids" in bugs else bus_ids
             print(json.dumps({"type": "signal", "member": "EntriesChanged", "payload": var("asasas", [ids, [], []])}))
             print(json.dumps({"type": "signal", "member": "JobChanged", "payload": var("sa{sv}", [
@@ -5165,7 +5178,11 @@ if tool == "busctl":
         rest = args[args.index(member) + 1:]
         held_p = os.path.join(rt, "scan-held")
         held = open(held_p).read().split() if os.path.exists(held_p) else []
-        if os.path.exists(os.path.join(rt, "unplugged")) and "unplug_keeps" not in bugs:
+        if os.path.exists(os.path.join(rt, "unplugged")) and "unplug_keeps" in bugs and held:
+            # the service keeps them, so it never says "dropped": the line the check waits for is withheld (ADR-058)
+            with open(os.path.join(rt, "ident-log"), "a") as log:
+                log.write("".join("withheld: ruya-gamedata: scan %s: dropped (unplug)\n" % h for h in held))
+        elif os.path.exists(os.path.join(rt, "unplugged")):
             held = []
         if not (who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_scan" in bugs)):
             print(denied)
@@ -5173,6 +5190,8 @@ if tool == "busctl":
             n_p = os.path.join(rt, "scan-n")
             n = int(open(n_p).read()) + 1 if os.path.exists(n_p) else 1
             open(n_p, "w").write(str(n))
+            if who == "ruya-platform":
+                open(os.path.join(rt, "scan-platform"), "a").write("scan-%d\n" % n)
             held = (held if "scan_keeps" in bugs else []) + ["scan-%d" % n]
             if "scan_staged_bus" in bugs:
                 os.makedirs(os.path.join(rt, "romstage", "1"), exist_ok=True)
@@ -5355,6 +5374,8 @@ if tool == "busctl":
                 row += struct.pack("<H", 5) + b"World" + struct.pack("<H", 0)
                 open(os.path.join(rt, "state", "dat-nes.table"), "wb").write(b"RFTB" + bytes([1]) + struct.pack("<I", 1) + row)
                 log.write("ruya-gamedata: identification: nes: table of 1 rows\n")
+            elif on and waiting:   # ident_nofetch: the helper's fetch failed, as the service says it
+                log.write("ruya-gamedata: identification: nes: no table (ident_nofetch); not asked again until the next start\n")
             elif not on:
                 log.write("ruya-gamedata: identification: nes: no table, and artwork is off: nothing fetched\n")
             print('s "ok"')
@@ -5706,6 +5727,10 @@ SHIMEOF
 printf '#!/bin/sh\necho "/dev/sdb1 vfat rw,nosuid,nodev,relatime"\n' > "$rt/bin/findmnt"
 chmod +x "$rt/bin/mount" "$rt/bin/umount" "$rt/bin/findmnt"
 printf '#!/bin/sh\nexit 1\n' > "$rt/bin/xdg-dbus-proxy"; chmod +x "$rt/bin/xdg-dbus-proxy"
+# sleep: the real one (ADR-058). The check's waits end on their event or a sentinel the fake writes (withheld: ...), so
+# they poll once and the real sleep costs nothing; a wait whose end never came idles to its deadline instead of spawning
+# fakes in a loop (the prelude's sleep returns at once). The monitors' $mon_pause is a real second.
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_sleep" > "$rt/bin/sleep"; chmod +x "$rt/bin/sleep"
 # ls of the fake /proc/<pid>/root: closed to the service's own uid (not dumpable) unless FAKE_BUG=dumpable.
 printf '#!/bin/sh\ncase "$*" in *"%s/proc/"*/root*) case ",$FAKE_BUG," in *,dumpable,*) echo bin; echo usr; exit 0 ;; esac; echo "ls: cannot open directory: Permission denied"; exit 2 ;; esac\nexec "%s" "$@"\n' "$rt" "$(command -v ls)" > "$rt/bin/ls"; chmod +x "$rt/bin/ls"
 cat > "$rt/bin/python3" <<SHIMEOF
@@ -5715,14 +5740,15 @@ exec "$realpy" "\$@"
 SHIMEOF
 chmod +x "$rt/bin/python3"
 : > "$rt/systems.toml"
+: > "$vmt_deadlines"   # every roms run passes it to the check (ADR-058; the summary fails on a line in it)
 roms() { # <mode> [<argument>]; FAKE_BUG in the environment
     printf 'Name:\truya-gamedata\nUid:\t%s\t%s\t%s\t%s\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t%s\nCapBnd:\t%s\nCapAmb:\t0000000000000000\n' \
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/unplugged" "$rt/art-cut"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut"; mkdir -p "$rt/gdrun" "$rt/romart"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
-        ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" ROMS_IDENT_TRIES=1 ROMS_IDENT_PAUSE=0 \
+        ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" VMT_DEADLINES="$vmt_deadlines" \
         PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$@" 2>&1
 }
 # roms_case <mode> <bug>:<FAIL line>: a run of <mode> with that bug FAILs with the line and ends failed. A case of the same
@@ -6824,6 +6850,7 @@ romlaunch() { # FAKE_BUG in the environment
         mkdir -p "$rl/cgroup/user.slice/user-1001.slice/user@1001.service/app.slice/app-flatpak-${fixture_ns}.TestPlatformA-4242.scope"
         : > "$rl/cgroup/user.slice/user-1001.slice/user@1001.service/app.slice/app-flatpak-${fixture_ns}.TestPlatformA-4242.scope/cgroup.procs"
     fi
+    # vmt-wait: RUY-1919 follow-up (its inbox): platform-romlaunch: the held ROM and the restart are awaited 2 s and 0 s, not on their event or a sentinel
     FAKE_CGROUP="$rl/cgroup" PLAT_CGROUP_ROOT="$rl/cgroup" \
     FAKE_STATE="$rl/state.json" FAKE_HOME="$rl/home" PLAT_WORK="$rl/work" PLAT_ROMS_CHECK="$rl/roms-check.sh" PLAT_PRESENCE_EVERY=0 \
         PLAT_HELD_WAIT=2 PLAT_RESTART_WAIT=0 RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
@@ -7094,6 +7121,7 @@ printf '#!/bin/sh\ncase "$1" in seedids) [ -z "$2" ] && echo "%s %s" ;; seed) [ 
 chmod +x "$rr/bin"/* "$rr/rom-reader"
 platrr() { # FAKE_BUG in the environment; $1: the sample's binary (default the fake one)
     rm -rf "$rr/work" "$rr/home/.var" "$rr/running" "$rr/answers"
+    # vmt-wait: RUY-1919 follow-up (its inbox): platform-rom-reader: the sample's lines are awaited 2 s, not on their event or a sentinel
     FAKE_APP=${fixture_ns}.TestRomReader FAKE_DIR="$rr" FAKE_HOME="$rr/home" FAKE_SET="$rr_set" PLAT_WORK="$rr/work" PLAT_RR_WAIT=2 PLAT_ROM_READER="${1:-$rr/rom-reader}" \
         PLAT_ROMS_CHECK="$rr/roms-check.sh" PLAT_ROMS_COLL="$rr/coll" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rr/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" rom-reader 2>&1
@@ -7184,6 +7212,7 @@ platc8() { # FAKE_BUG in the environment; $1: the sample's binary (default the f
         mkdir -p "$c8/home/.var/app/${fixture_ns}.TestChip8/data/saves"
         : > "$c8/home/.var/app/${fixture_ns}.TestChip8/data/saves/$c8_id.state"; echo 0 > "$c8/home/.var/app/${fixture_ns}.TestChip8/data/frames"
     fi
+    # vmt-wait: RUY-1919 follow-up (its inbox): platform-chip8: the sample's lines are awaited 2 s, not on their event or a sentinel
     FAKE_APP=${fixture_ns}.TestChip8 FAKE_DIR="$c8" FAKE_HOME="$c8/home" FAKE_ID="$c8_id" PLAT_WORK="$c8/work" PLAT_C8_WAIT=2 PLAT_CHIP8="${1:-$c8/chip8}" \
         PLAT_CHIP8_HEX="${2:-$c8_hex}" PLAT_ROMS_CHECK="$c8/roms-check.sh" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$c8/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" chip8 2>&1
@@ -7531,6 +7560,7 @@ sandbox() { # FAKE_BUG and FAKE_STEAM in the environment
     printf '[Context]\nsockets=!session-bus;\n' > "$sb/global-override"
     case ",${FAKE_BUG:-}," in *,nouser_file,*) : > "$sb/no-user/stray" ;; esac
     local gf="$sb/global-override"; case ",${FAKE_BUG:-}," in *,file,*) gf="$sb/no-such-file" ;; esac
+    # vmt-wait: RUY-1919 follow-up (its inbox): platform-sandbox: Steam's start is awaited 3 s, not on its event or a sentinel
     FAKE_STATE="$sb/state.json" FAKE_HOME="$sb/home" FAKE_BASELINE="$here/../image/security-baseline.json" PLAT_WORK="$sb/work" \
         PLAT_GLOBAL_LINK="$sb/global" PLAT_GLOBAL_FILE="$gf" PLAT_NO_USER="$sb/no-user" PLAT_STEAM_WAIT=3 PLAT_PRESENCE_EVERY=0 \
         PATH="$sb/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" sandbox 2>&1
@@ -8724,28 +8754,59 @@ grep -q '"$plat_bin" --check-instance < "$dir/info"' "$here/vm-platform-check.sh
 # list-units.
 door_fake_lib() {
 cat > "$1/doorfake.py" <<'PYEOF'
-import json, os, sys
+import json, os, sys, time
 sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
 tool, args = sys.argv[1], sys.argv[2:]
 bugs = set(os.environ.get("FAKE_BUG", "").split(","))
 state_file, run, proc, home = os.environ["FAKE_STATE"], os.environ["FAKE_RUN"], os.environ["FAKE_PROC"], os.environ["FAKE_HOME"]
 st = {}
 first = {}
+class StateLock:
+    """The state file's lock (<state>.lock): one fake reads or writes the file at a time, so a read never meets a write half
+    done (RUY-1917: the probe polling for its answer read the file while AnswerManage rewrote it, died on the cut JSON and
+    printed no response line). flock on Linux; on Windows msvcrt has no blocking lock but one that retries each second, so
+    the non-blocking one is taken again a few milliseconds apart."""
+    def __enter__(self):
+        self.f = open(state_file + ".lock", "a+b")
+        if os.name != "nt":
+            import fcntl
+            fcntl.flock(self.f, fcntl.LOCK_EX)
+            return self
+        import msvcrt
+        while True:
+            try:
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+                return self
+            except OSError:
+                time.sleep(0.005)
+    def __exit__(self, *exc):
+        if os.name == "nt":
+            import msvcrt
+            self.f.seek(0)
+            msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+        self.f.close()   # (flock: closing releases it)
 def load(default=None):
     """The state file's content in st, or the default (given at the first call) when there is none yet."""
     if default is not None:
         first.update(default)
     try:
-        new = json.load(open(state_file))
+        with StateLock(), open(state_file) as f:
+            new = json.load(f)
     except OSError:
         new = json.loads(json.dumps(first))
     st.clear()
     st.update(new)
     return st
 def save():
-    json.dump(st, open(state_file, "w"))
+    with StateLock(), open(state_file, "w") as f:
+        json.dump(st, f)
 def log(line):
     st["journal"].append([st["clock"], "ruya-platform: " + line])
+def withhold(line):
+    """A bug variant leaves the door's line out: "withheld: <the line>" in its place ends the check's wait for it at once
+    (vm-platform-check.sh mg_door_line, ADR-058), and the check still finds no such line."""
+    st["journal"].append([st["clock"], "withheld: ruya-platform: " + line])
 def scope(i):
     return "app-flatpak-%s-%s.scope" % (i["app"], i["iid"])
 def new_ids():
@@ -8754,20 +8815,44 @@ def new_ids():
 def make_instance(i, uid, info, environ):
     """The instance i of user uid: its record folder with `info` as its info file, and its processes as on an image
     (RUY-1723): child-pid is bwrap's own process in the sandbox, with an empty environment; the app runs as its first child,
-    with `environ` (a list of NAME=value; None: the app never ran, no environment to read)."""
+    with `environ` (a list of NAME=value; None: the sandbox ended before its app ran, so none of its processes is left,
+    as the kernel shows a run that died at its start: the check's wait for the app ends on that, ADR-058)."""
     d = "%s/%d/.flatpak/%s" % (run, uid, i["iid"])
     os.makedirs(d, exist_ok=True)
     open(d + "/info", "w").write(info)
     open(d + "/bwrapinfo.json", "w").write('{\n  "pid": 1,\n  "child-pid": %s\n}\n' % i["cpid"])
     t = 1000000 + st["n"]
     os.utime(d + "/info", (t, t))
+    st["inst"][i["cpid"]] = i
+    if environ is None:
+        return
     os.makedirs("%s/%s/task/%s" % (proc, i["cpid"], i["cpid"]), exist_ok=True)
     open("%s/%s/environ" % (proc, i["cpid"]), "w").write("")
     open("%s/%s/task/%s/children" % (proc, i["cpid"], i["cpid"]), "w").write(i["apid"] + " ")
     os.makedirs("%s/%s" % (proc, i["apid"]), exist_ok=True)
-    if environ is not None:
-        open("%s/%s/environ" % (proc, i["apid"]), "w").write("\0".join(environ) + "\0")
-    st["inst"][i["cpid"]] = i
+    open("%s/%s/environ" % (proc, i["apid"]), "w").write("\0".join(environ) + "\0")
+def launch_instance(i, uid, info, environ):
+    """make_instance for a Session1 Launch. The variant leftover is Flatpak on an image: an earlier run of the app left
+    its dead instance's folder (the runner's dead_instance: Flatpak removes it only at the app's next run), and this run's
+    own folder comes after Launch answered (RUY-1722), at the check's next sleep (land_later). A check that skips no
+    folder reads the dead one as this run's sandbox that ended (vm-platform-check.sh mg_instance); it is no bug, so the
+    variant passes."""
+    if "leftover" not in bugs:
+        make_instance(i, uid, info, environ)
+        return
+    st["inst"][i["cpid"]] = i   # Session1 knows the run at once; only its folder and processes come later
+    st.setdefault("later", []).append([i["cpid"], uid, info, environ])
+    open(run + "/.later", "w").close()
+def land_later():
+    """The folders launch_instance held back, written now: the sleep shim runs `fake.py tick` while <run>/.later exists."""
+    later = st.pop("later", [])
+    for cpid, uid, info, environ in later:
+        st["n"] += 1   # newer than the dead folder written at the launch
+        if cpid in st["inst"]:
+            make_instance(st["inst"][cpid], uid, info, environ)
+    if os.path.exists(run + "/.later"):
+        os.remove(run + "/.later")
+    return bool(later)
 def drop_instance(i, uid):
     d = "%s/%d/.flatpak/%s" % (run, uid, i["iid"])
     for f in ("info", "bwrapinfo.json"):
@@ -8782,7 +8867,10 @@ def list_units():
         if any(a == "app-flatpak-%s-*.scope" % i["app"] for a in args):
             print(scope(i) + " loaded active running app")
 def common_tool():
-    """date +%s (a clock that goes up by one at each call) and journalctl --since @<t> (the journal's lines from then on)."""
+    """date +%s (a clock that goes up by one at each call), journalctl --since @<t> (the journal's lines from then on) and
+    tick's land_later (a fake with its own tick, the kit's, goes on to it)."""
+    if tool == "tick" and land_later():
+        save()
     if tool == "date":
         st["clock"] += 1
         save()
@@ -8798,6 +8886,19 @@ def common_tool():
         sys.exit(0)
 PYEOF
 }
+# dead_instance <runtime dir> <app id>: an earlier run of the app that ended, as Flatpak leaves it until the app's next run
+# (the variant leftover of the door fakes): its instance folder, whose child-pid is gone, older than any the fake makes.
+dead_instance() {
+    local d="$1/.flatpak/1"
+    mkdir -p "$d" && printf '[Application]\nname=%s\n\n[Instance]\ninstance-id=1\n' "$2" > "$d/info" \
+        && printf '{\n  "pid": 1,\n  "child-pid": 9\n}\n' > "$d/bwrapinfo.json" && touch -d @1000000 "$d/info"
+}
+# door_sleep <bin folder> <fake.py>: the real sleep, after the fake wrote what a launch held back (land_later; a test
+# of a file, no process, while nothing is held back).
+door_sleep() {
+    printf '#!/bin/sh\n[ ! -e "$FAKE_RUN/.later" ] || "%s" "%s" tick\nexec "%s" "$@"\n' "$realpy" "$2" "$real_sleep" > "$1/sleep"
+    chmod +x "$1/sleep"
+}
 
 #@@ section platform-manage uses door-fake
 # RUY-1678: vm-platform-check.sh manage (ADR-048 A15.8, A15 (l).7, (k).6, (m).5): the manager door on an image. One fake
@@ -8808,6 +8909,7 @@ echo "== vm-platform-check.sh manage: the manager door on an image (RUY-1678) ==
 mb="$tmp/manage"; mkdir -p "$mb/bin" "$mb/home" "$mb/root"
 mb_app=org.ruyaos.RomManager
 door_fake_lib "$mb"
+: > "$vmt_deadlines"   # every run passes it to the mode (ADR-058; the summary fails on a line in it)
 sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$mb/fake.py" <<'PYEOF'
 import hashlib, os, re, time
 from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
@@ -8824,14 +8926,15 @@ load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": F
       "restarted": False, "request": "", "answered": False, "std": False, "changed": []})
 def blog(app):
     return "%s/.var/app/%s/data/platform.log" % (home, app)
-def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app"):
+def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app", launched=False):
+    """A run of app: a Session1 Launch (launched: launch_instance), else a run the check started itself."""
     iid, cpid, apid = new_ids()
     i = {"app": app, "iid": iid, "cpid": cpid, "apid": apid, "profile": profile, "record": record, "keys": keys_ok, "bound": False}
     ext = "%s=%s" % (EXT, "c8var" if not keys_ok and st["ext"] else "c7img")
     sandboxed = "" if system_bus or "no_sandbox_key" in bugs else "sandbox=true\n"
     env = ["DBUS_SESSION_BUS_ADDRESS=unix:path=/run/flatpak/bus"] + (["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] if system_bus else [])
     # sandbox_gone: a sandbox without a system bus whose app never ran
-    make_instance(i, UIDS[profile], "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n%s" % (app, iid, path, app, ext, sandboxed),
+    (launch_instance if launched else make_instance)(i, UIDS[profile], "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n%s" % (app, iid, path, app, ext, sandboxed),
                   env if system_bus or "sandbox_gone" not in bugs else None)
     if record:
         log("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
@@ -8918,6 +9021,7 @@ if tool == "probe":
     if m and i is None:
         print("manage connect FileNotFoundError")
         sys.exit(0)
+    request = ""   # the request of this probe's last Delete (the probe's own)
     for word in rest[1:]:
         if word == "register":
             print("manage Register ok")
@@ -8927,8 +9031,9 @@ if tool == "probe":
                 print("manage %s %s" % (member, ("ok" if "args_unread" in bugs else want) if st_ == "ok" else st_))
         elif word.startswith("Delete="):
             s = call(i, "Delete", user)
-            if s == "ok":
-                st["request"] = "req-1"
+            request = "req-1" if s == "ok" else ""
+            if request:
+                st["request"] = request
             save()  # before the line: the check answers the request once it reads it
             print("manage Delete " + s + (" req-1" if s == "ok" else ""), flush=True)
         elif word.startswith("Play="):
@@ -8940,8 +9045,11 @@ if tool == "probe":
         elif word.startswith("response=") and st.get("play"):
             print("response none" if "play_unanswered" in bugs else "response %s not-found" % st["play"], flush=True)
             st["play"] = ""
+        elif word.startswith("response=") and not request:
+            print("response none", flush=True)   # as the probe: no request of its own, nothing to wait for
         elif word.startswith("response="):
-            end = time.monotonic() + 20
+            # as the probe: up to the seconds it is given for the answer (a pass ends when the check answers)
+            end = time.monotonic() + float(word.split("=", 1)[1])
             while time.monotonic() < end and not load().get("answered"):
                 time.sleep(0.05)
             load()
@@ -8970,7 +9078,9 @@ if tool == "systemd-run":
     keys = "--device=input" in opts and not shadow and not var and not any(o.split("=")[0] in (
         "--env", "--runtime", "--app-path", "--usr-path", "--devel", "--sandbox", "--nosocket") for o in opts)
     if "run_dead" in bugs and not [o for o in opts if o.startswith("--command")] and not var:
-        sys.exit(0)
+        sys.exit(0)   # the run ended at once: its unit is gone (systemctl is-active below), no instance came
+    unit = next((a.split("=", 1)[1] for a in args if a.startswith("--unit=")), "")
+    st.setdefault("units", []).append(unit + ".service")
     new_instance(app, "p1", False, keys, system_bus="--sandbox" not in opts, path="/var/lib/flatpak/app" if var else "/usr/lib/ruyaos/flatpak/app")
     save()
     sys.exit(0)
@@ -9011,10 +9121,16 @@ if tool == "systemctl":
                 for i in st["inst"].values():
                     if i["app"] == MANAGER and i["record"] and "no_regrant" not in bugs:
                         log("%s %s: launch record of %s (rom none)" % (i["profile"], scope(i), MANAGER))
+                    elif i["app"] == MANAGER and i.get("unit"):   # a run ruya-session started gets no record again
+                        withhold("%s %s: launch record of %s (rom none)" % (i["profile"], scope(i), MANAGER))
     elif "restart" in args:
         st["restarted"], st["regranted"] = True, not st["held"]
     elif "is-active" in args:
-        print("active")
+        # A run the check started (systemd-run --unit=ruya-check-manage-<n>) is active while the fake ran it; the rest is.
+        up = not any(a.startswith("ruya-check-manage-") and a not in st.get("units", []) for a in args)
+        if "--quiet" not in args:
+            print("active" if up else "inactive")
+        sys.exit(0 if up else 3)
     elif "show" in args:
         print("4321")
     elif "stop" in args:
@@ -9036,8 +9152,11 @@ if method == "ListProfiles":
     print('a(ssssb) %d "p1" "Player One" "#ff7a00" "admin" true%s' % (2 if st["std"] else 1, ' "p2" "Check Manager" "#000000" "standard" false' if st["std"] else ""))
 elif method == "Launch":
     app, profile = rest[1], rest[2]
-    i = new_instance(app, profile, "no_record" not in bugs or app != MANAGER, True)
+    i = new_instance(app, profile, "no_record" not in bugs or app != MANAGER, True, launched=True)
     i["unit"] = True
+    if not i["record"]:   # no_record: ruya-session sends none, so the door never writes these lines
+        withhold("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
+        withhold("%s %s: its launch record is bound (rom none)" % (profile, scope(i)))
     if app in (APP_A, APP_B):
         os.makedirs(os.path.dirname(blog(app)), exist_ok=True)
         lines = ["register ok"]
@@ -9105,7 +9224,7 @@ printf '#!/bin/sh\nexit 0\n' > "$mb/bin/ldd"
 # sleep: the real one (RUY-1755). The prelude's `sleep` does not wait, so the check's `wait_file <file> <re> 3` was three
 # greps in a row, a few milliseconds: Git Bash on Windows spawns so slowly that the fake watcher had printed "watching" by
 # then, a Linux host does not (the runner, WSL: "the watchers did not start"). The check's waits are real seconds on an image.
-printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_sleep" > "$mb/bin/sleep"
+door_sleep "$mb/bin" "$mb/fake.py"
 printf '#!/bin/sh\nif [ "$1" = +%%s ]; then exec "%s" "%s" date; fi\nexec /usr/bin/date "$@"\n' "$realpy" "$mb/fake.py" > "$mb/bin/date"
 printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$mb/bin/getent"
 printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-p2) echo 1002 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$mb/bin/id"
@@ -9136,14 +9255,15 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
     local rd="$1"
     rm -rf "$rd" "$rd.romart" "$rd.romart.cleaned"; mkdir -p "$rd/run" "$rd/proc" "$rd/home"
     cp "$mb/ruyaos.conf.good" "$rd/ruyaos.conf"
+    case ",${FAKE_BUG:-}," in *,leftover,*) dead_instance "$rd/run/1001" "$mb_app"; dead_instance "$rd/run/1002" "$mb_app" ;; esac
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_CONF="$rd/ruyaos.conf" \
         FAKE_ROMART="$rd.romart" PLAT_ROMART="$rd.romart" PLAT_ROMS_CHECK="$mb/roms-check.sh" \
-        PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_IMAGE_ROOT="$mb/root" PLAT_IMAGE_CONF="$rd/ruyaos.conf" PLAT_MG_WAIT=3 \
+        PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_IMAGE_ROOT="$mb/root" PLAT_IMAGE_CONF="$rd/ruyaos.conf" VMT_DEADLINES="$vmt_deadlines" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$mb/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" manage > "$rd.out" 2>&1
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only play_unanswered,seed_failed hub_left art_rdwr,art_unannounced art_refused art_role_ignored std_stays"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only play_unanswered,seed_failed hub_left art_rdwr,art_unannounced art_refused art_role_ignored std_stays leftover"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -9214,6 +9334,17 @@ done
 out="$(cat "$mb/bug-hub_left.out" 2>&1)"
 expect_contains "platform manage: hub_left says to reset the console" "$out" "vm-goto.ps1 home"
 expect_lacks "platform manage: hub_left runs nothing after the first assertion" "$out" "Launch"
+# leftover (no bug): a dead instance folder of the manager from an earlier run, and each Launch's folder written only after
+# Launch answered, as Flatpak does on an image. The mode skips the newest folder from before each Launch, so it finds
+# the run's own instance and passes; one that skipped nothing read the dead folder as a sandbox that ended.
+out="$(cat "$mb/bug-leftover.out" 2>&1)"
+expect_contains "platform manage: leftover: the launched instance is found past the dead folder" "$out" "ruya-session sent the door its launch record (app-flatpak-$mb_app-"
+expect_contains "platform manage: leftover: the standard profile's launched manager is found too" "$out" "the standard profile's manager: ListSystems ok"
+expect_contains "platform manage: leftover ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "platform manage: leftover: no FAIL" "$out" "FAIL"
+[ -e "$mb/bug-leftover/run/1001/.flatpak/1/info" ] && [ ! -e "$mb/bug-leftover/run/.later" ] \
+    && pass "platform manage: leftover: the dead folder stayed and every held-back folder was written" \
+    || fail "platform manage: leftover: the dead folder is gone or a launch's folder was never written"
 # A sandbox whose app never ran is a failure, never a refusal (no "has no system bus" for the --sandbox runs).
 g="$(for g in $mb_groups; do case ",$g," in *,sandbox_gone,*) echo "$g" ;; esac; done)"
 expect_lacks "platform manage: sandbox_gone is never counted as a sandbox without a system bus" "$(cat "$mb/bug-$g.out" 2>&1)" "its sandbox has no system bus"
@@ -9262,10 +9393,11 @@ REMOTE, UID = "ruya-platform-test", 1001
 load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "choice": "", "plays": 0, "game": False})
 def unit(app):
     return "ruya-app-ruya-p1-%s.service" % app
-def new_instance(app):
+def new_instance(app, launched=False):
+    """A run of app: a Session1 Launch (launched: launch_instance), else the game the shell starts."""
     iid, cpid, apid = new_ids()
     i = {"app": app, "iid": iid, "cpid": cpid, "apid": apid, "unit": unit(app)}
-    make_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (app, iid), ["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"])
+    (launch_instance if launched else make_instance)(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (app, iid), ["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"])
     return i
 common_tool()
 if tool == "probe":
@@ -9353,7 +9485,7 @@ if args[1] == "get-property":
 method, rest = args[5], args[6:]
 if method == "Launch":
     app = rest[1]
-    i = new_instance(app)
+    i = new_instance(app, launched=True)
     if app == MANAGER and "no_manager_record" not in bugs:
         log("p1 %s: launch record of %s (rom none)" % (scope(i), app))
     save()
@@ -9390,7 +9522,7 @@ for t in flatpak systemctl journalctl busctl; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$rmx/fake.py" "$t" > "$rmx/bin/$t"; chmod +x "$rmx/bin/$t"
 done
 printf '#!/bin/sh\nexit 0\n' > "$rmx/bin/ldd"
-printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_sleep" > "$rmx/bin/sleep"
+door_sleep "$rmx/bin" "$rmx/fake.py"
 printf '#!/bin/sh\nif [ "$1" = +%%s ]; then exec "%s" "%s" date; fi\nexec /usr/bin/date "$@"\n' "$realpy" "$rmx/fake.py" > "$rmx/bin/date"
 printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$rmx/bin/getent"
 printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$rmx/bin/id"
@@ -9426,7 +9558,9 @@ chmod +x "$rmx/bin/"* "$rmx/chip8"
 rmplay() { # <run folder> [<chip8 binary> [<ROM text>]], FAKE_BUG in the environment: one run of the mode with a state of its own (runs go in parallel)
     local rd="$1" pidfile
     rm -rf "$rd"; mkdir -p "$rd/run" "$rd/proc" "$rd/home"
+    case ",${FAKE_BUG:-}," in *,leftover,*) dead_instance "$rd/run/1001" "$rm_app" ;; esac
     pidfile="$rd/script.pid"
+    # vmt-wait: RUY-1975 rom-manager: the door-fake bug variants still end on these deadlines, not on a sentinel (ADR-058 part c)
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_COLL="$rd/coll" FAKE_PIDFILE="$pidfile" \
         PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_MG_WAIT=3 PLAT_RM_TRIES=2 PLAT_RM_PAUSE=1 PLAT_RM_LIB_WAIT=3 \
         PLAT_CHIP8="${2:-$rmx/chip8}" PLAT_CHIP8_HEX="${3:-$here/../samples/chip8/rom/test.ch8.hex}" PLAT_ROMS_CHECK="$rmx/roms-check.sh" \
@@ -9436,7 +9570,7 @@ rmplay() { # <run folder> [<chip8 binary> [<ROM text>]], FAKE_BUG in the environ
     echo "exit $?" >> "$rd.out"
 }
 # The good run and the mutation runs at once. Each FAKE_BUG breaks one fact and fails its own line.
-rm_bugs="seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left"
+rm_bugs="seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left leftover"
 rmplay "$rmx/good" &
 for b in $rm_bugs; do FAKE_BUG="$b" rmplay "$rmx/bug-$b" & done
 (MODE=check rmplay "$rmx/check") &
@@ -9495,6 +9629,11 @@ out="$(cat "$rmx/bug-late_front.out")"
 expect_contains "rom manager: a shell that answers failed at first and ok at the second ask passes" "$out" "the shell answered the request: ManageResponse(req-play, ok)"
 expect_contains "rom manager: late_front ends passed" "$out" "ALL CHECKS PASSED"
 grep -q '"plays": 2' "$rmx/bug-late_front/state.json" && pass "rom manager: late_front asked twice" || fail "rom manager: plays with late_front: $(grep -o '"plays": [0-9]*' "$rmx/bug-late_front/state.json")"
+# leftover (no bug): a dead RomManager folder from an earlier run and the Launch's folder written after Launch answered;
+# the mode skips the newest folder from before the Launch, so it finds the run's own instance.
+out="$(cat "$rmx/bug-leftover.out")"
+expect_contains "rom manager: leftover: the launched instance is found past the dead folder" "$out" "ruya-session sent the door its launch record (app-flatpak-$rm_app-"
+expect_contains "rom manager: leftover ends passed" "$out" "ALL CHECKS PASSED"
 # A TERM in the middle of the mode: the trap still removes the fixtures, the remote, the choice and the entry.
 out="$(cat "$rmx/bug-term.out")"
 expect_contains "rom manager: a TERM ends the mode with 143" "$out" "exit 143"
@@ -9869,6 +10008,7 @@ kitrun() { # <run folder> [<mode>], FAKE_BUG in the environment: one run of the 
     [ ! -d "$rd/ui/ruya-p1" ] || printf '{"version":1,"theme":"dreamglass","tier":"high","pad1Confirm":"east","soundTheme":"dreamglass","uiSoundGain":%s}' "$gain" > "$rd/ui/ruya-p1/ui.json"
     [ ! -f "$rd/ui/ruya-p1/ui.json" ] || cp "$rd/ui/ruya-p1/ui.json" "$rd/ui.json.first"
     echo "$rd/ui/ruya-p1/ui.json" > "$rd/kx/ui-path.txt"
+    # vmt-wait: RUY-1975 kit: the door-fake bug variants still end on this deadline, not on a sentinel (ADR-058 part c)
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_UI="$rd/ui" FAKE_SYS="$rd/sys" FAKE_KX="$rd/kx" \
         PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_MG_WAIT=3 KIT_UI_DIR="$rd/ui" KIT_SYS_INPUT="$rd/sys" KIT_WORK="$rd/work" KIT_WAIT=20 \
         PATH="$kx/bin:$shims:$PATH" bash "$here/vm-kit-check.sh" "${2:-check}" > "$rd.out" 2>&1
@@ -10019,6 +10159,10 @@ grep -q 'python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json"' "$here/vm-sess
     && pass "pw probe: vm-session-check.sh and vm-kit-check.sh both read the dump through vm_pw_probe.py (one copy)" || fail "pw probe: a check carries its own reader of pw-dump"
 
 #@@ end
+if [ -e "$vmt_deadlines" ]; then
+    [ -s "$vmt_deadlines" ] && fail "a check's wait ran to its deadline, not to its event or a sentinel (ADR-058): $(sort -u "$vmt_deadlines" | head -5 | tr '\n' ';')" \
+        || pass "no check's wait ran to its deadline: each ended on its event or a sentinel (ADR-058)"
+fi
 # What a section hands the runner: its number of FAIL lines (the runner prints the summary line).
 echo "$fails" > "$VMT_RESULT"
 exit 0

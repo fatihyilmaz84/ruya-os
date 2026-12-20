@@ -156,11 +156,14 @@
 #   seedids  prints the two entries' ids, the set's first (no change on the system); `seedids big` adds the
 #            third's; `seedids chip8` prints the chip8 entry's alone
 #   seedart  prints the sha1 of the bytes `seed big` plants as the single file's box art (no change on the system)
-# Copy and run (vm-queue.ps1 copies every vm-*/vm_* file):
+# Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-roms-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-roms-check.sh
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
+# wait_for (ADR-058): lib/vm-wait.sh, next to this script (vm-queue.ps1 copies it to /root/lib/).
+. "$here/lib/vm-wait.sh" || { echo "FAIL: lib/vm-wait.sh must be next to this script"; exit 1; }
 mode="${1:-check}"
 dest=org.ruyaos.GameData1
 opath=/org/ruyaos/GameData1
@@ -181,9 +184,15 @@ media="${ROMS_MEDIA:-/run/media/ruya-shell}"
 gd_run="${ROMS_GD_RUN:-/run/ruya-gamedata}"
 imp_sock="${ROMS_IMPORT_SOCK:-/run/ruya-romimport.sock}"
 imp_user=ruya-romimport
-# import over the bus: how many polls of ListJobs (one a pause) before the job counts as stuck, and the pause.
-imp_tries="${ROMS_IMPORT_TRIES:-300}"
-imp_pause="${ROMS_IMPORT_PAUSE:-1}"
+# Waits (ADR-058): each ends on its event, polled once a second (wait_for), with a deadline by the clock, never a count
+# of tries. A host fixture's fake that withholds an awaited event on purpose (a bug variant) writes "withheld: <the line>"
+# where the check looks for the line (the journal, a monitor's output), which ends the wait at once; the check still
+# finds no such line. roms_wait: a restart, a socket, a mount; imp_wait: a scan or an import job of the fixture drive
+# and the drop of a held scan (the 300 polls of 1 s it had); mon_pause: what busctl monitor gets to add its match before
+# the call it listens for (it prints nothing when it is ready, so this is a pause, not a wait).
+roms_wait="${ROMS_WAIT:-60}"
+imp_wait="${ROMS_IMPORT_WAIT:-300}"
+mon_pause=1
 stage_group=ruya-romstage
 helpers="$work/helpers"
 index="$state/index.json"
@@ -205,11 +214,10 @@ art_token=c0ffee01
 # seed big: the single file's box art (RUY-1798), its token and its bytes.
 seed_art_token=c0ffee02; seed_art_bytes=ruya-seed-art
 id_unknown="$(id_of 26)"; id_known="$(id_of 27)"
-# ident: the kept identification table of $sys (ident.rs); how many seconds to wait for the helper's fetch (it gives
-# up after 120 s) and for a restarted service's offline match; the pause that lets an off switch be seen.
+# ident: the kept identification table of $sys (ident.rs); how many seconds the service's identification of $sys gets
+# (the helper's fetch gives up after 120 s).
 table="$state/dat-$sys.table"
-ident_tries="${ROMS_IDENT_TRIES:-150}"
-ident_pause="${ROMS_IDENT_PAUSE:-3}"
+ident_wait="${ROMS_IDENT_WAIT:-150}"
 # The folder of the entries that need a system (layout::NEEDS_SYSTEM_DIR).
 needs=needs-system
 # A uid of the profile range and one of the guest range (ruya_accounts::account: 1000-49999, 50000-59999).
@@ -244,18 +252,18 @@ put_helpers() {
     install -d -m 0755 "$work" "$helpers" && install -m 0644 "$here/vm-roms-probe.py" "$helpers/"
 }
 
-# restart_unit: restart the service and wait until it answers on the bus (at most 10 s).
+answers() { call ListSystems | grep -q '"ok"'; }
+# journal_says <since> <unit> <extended regex>: the unit's journal since then has a matching line (a fake's "withheld:
+# <the line>" matches too: it ends a wait, and the check's verdict reads what it checks itself).
+journal_says() { journalctl -u "$2" --since "$1" -o cat --no-pager 2>&1 | grep -qE "$3"; }
+
+# restart_unit: restart the service and wait until it answers on the bus (at most $roms_wait s).
 restart_unit() {
-    local i
     # Six restarts in a few seconds (fd, inplace, xdev and their clean-ups) pass systemd's start limit (5 in 10 s):
     # without this the unit stays failed and every later mode finds it dead (lead-58, the 0.0.112 queue).
     systemctl reset-failed "$unit" 2>/dev/null
     systemctl restart "$unit" || return 1
-    for i in $(seq 1 50); do
-        call ListSystems | grep -q '"ok"' && return 0
-        sleep 0.2
-    done
-    return 1
+    wait_for "$roms_wait" answers
 }
 
 # The view's file system type and options in the service's own mount namespace. findmnt --target prints every
@@ -387,8 +395,10 @@ signed_in_user() {
     [ -n "$p" ] && echo "ruya-$p"
 }
 
+# proxy_up_or_gone <socket>: the proxy listens on its socket, or it has exited (it never will).
+proxy_up_or_gone() { [ -S "$1" ] || ! kill -0 "$proxy_pid" 2>/dev/null; }
 check_policy() {
-    local out user sock i
+    local out user sock
     echo "--- policy: who may call GameData1"
     put_helpers || { bad "cannot copy the probe to $helpers"; return; }
     expect "root may call ListSystems" "$(call ListSystems)" '^sa\(sss\) "ok"'
@@ -440,7 +450,7 @@ check_policy() {
     rm -f "$sock"
     setpriv --reuid=nobody --regid=nobody --clear-groups -- xdg-dbus-proxy unix:path=/run/dbus/system_bus_socket "$sock" --filter --talk=org.ruyaos.Platform1 &
     proxy_pid=$!
-    for i in $(seq 1 50); do { [ -S "$sock" ] || ! kill -0 "$proxy_pid" 2>/dev/null; } && break; sleep 0.1; done
+    wait_for "$roms_wait" proxy_up_or_gone "$sock"
     out="$(as nobody python3 -I "$helpers/vm-roms-probe.py" gd-call "$sock" ListSystems)"
     expect "a sandbox cannot reach GameData1 (the proxy's filter)" "$out" '^CALL org\.freedesktop\.DBus\.Error\.(ServiceUnknown|NameHasNoOwner)'
     kill "$proxy_pid" 2>/dev/null; proxy_pid=""
@@ -740,7 +750,7 @@ match_of() {
 }
 
 check_ident() {
-    local props want out since was row sha title i
+    local props want out since was row sha title
     echo "--- ident: identification through ruya-romfetch (ADR-048 A14, RUY-1418; needs the Internet)"
     props="$(systemctl show "$unit" -p PrivateNetwork -p RestrictAddressFamilies 2>&1 | tr -d '\r')"
     for want in PrivateNetwork=yes RestrictAddressFamilies=AF_UNIX; do
@@ -761,7 +771,8 @@ check_ident() {
     expect "SetSetting turns artwork off" "$(call SetSetting sv artwork b false)" '^s "ok"$'
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     restart_unit || { bad "$unit did not answer after the restart"; return; }
-    sleep "$ident_pause"
+    # The fence: the start's pass of $sys says what it did (fetched nothing, or a table); no table before that proves nothing.
+    wait_for "$ident_wait" journal_says "$since" "$unit" "identification: $sys: "
     if [ -e "$table" ]; then bad "artwork off: a table of $sys was fetched"; else pass "artwork off: no table of $sys is fetched"; fi
     out="$(journalctl -u "$unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "artwork off: the service says it fetches nothing" "$out" "^ruya-gamedata: identification: $sys: no table, and artwork is off: nothing fetched$"
@@ -770,7 +781,8 @@ check_ident() {
     else pass "artwork off: the helper is not asked"; fi
     # Artwork on: the service asks the helper through its path socket, PrivateNetwork=yes and AF_UNIX only.
     expect "SetSetting turns artwork on" "$(call SetSetting sv artwork b true)" '^s "ok"$'
-    for i in $(seq 1 "$ident_tries"); do [ -f "$table" ] && break; sleep 1; done
+    # The fetch's outcome: the table it kept, or the reason it has none ("...; not asked again until the next start").
+    wait_for "$ident_wait" journal_says "$since" "$unit" "identification: $sys: (table of [0-9]+ rows|.*; not asked again until the next start)$"
     expect_modes "$table" "600 $gd_user"
     out="$(journalctl -u "$unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "the service kept the table the helper sent" "$out" "^ruya-gamedata: identification: $sys: table of [1-9][0-9]* rows$"
@@ -786,7 +798,8 @@ check_ident() {
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     restart_unit || { bad "$unit did not answer after the restart"; return; }
-    for i in $(seq 1 "$ident_tries"); do match_of "$id_known" | grep -q "^$sha " && break; sleep 1; done
+    # The offline match writes the index, then says so (a pass that matched nothing says nothing: a fake withholds the line).
+    wait_for "$ident_wait" journal_says "$since" "$unit" "identification: $sys: [0-9]+ entries identified"
     expect "a known sha1 identifies: its match and title are the row's" "$(match_of "$id_known")" "^$sha $(printf '%s' "$title" | sed 's/[][\.*^$()+?{}|]/\\&/g')$"
     out="$(journalctl -u "$unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "the service says it identified it" "$out" "^ruya-gamedata: identification: $sys: 1 entries identified$"
@@ -1103,15 +1116,16 @@ for line in sys.stdin:
 shell_call() { as ruya-shell busctl --system call "$dest" "$opath" "$dest" "$@"; }
 # scan_as_shell <volume>: ruya-shell's Scan; prints the scan id, or nothing.
 scan_as_shell() { shell_call Scan s "$1" | sed -n 's/^ss "ok" "\(scan-[0-9]*\)"$/\1/p'; }
-# scan_wait <scan>: ScanResult (as $scan_result_of prints it) once the scan ended, or its last answer after $imp_tries polls.
+# scan_wait <scan>: ScanResult (as $scan_result_of prints it) once the scan ended or is no longer held (an answer that is
+# not ok: it never ends then), or its last answer after $imp_wait s.
 scan_wait() {
-    local i out
-    for i in $(seq 1 "$imp_tries"); do
-        out="$(as ruya-shell busctl --system --json=short call "$dest" "$opath" "$dest" ScanResult s "$1" | bus_json "$scan_result_of")"
-        case "$out" in "STATE ok finished "*) break ;; esac
-        sleep "$imp_pause"
-    done
-    echo "$out"
+    scan_out=""
+    wait_for "$imp_wait" scan_ended "$1"
+    echo "$scan_out"
+}
+scan_ended() {
+    scan_out="$(as ruya-shell busctl --system --json=short call "$dest" "$opath" "$dest" ScanResult s "$1" | bus_json "$scan_result_of")"
+    case "$scan_out" in "STATE ok finished "*) return 0 ;; "STATE ok "*|"") return 1 ;; *) return 0 ;; esac
 }
 # index_entries: "<id> <system or -> <member names, comma-separated>" per entry of the index, sorted.
 index_entries() {
@@ -1345,7 +1359,7 @@ check_signature() {
 
 # scan over the bus (RUY-1745, ADR-048 A16): GameData1.Scan of the BLANK stick `import` uses (header, scan).
 check_scan_bus() {
-    local stick vid mp dir out before after mon signals s1 s2 s3 s4 n src cue_bytes want i job added
+    local stick vid mp dir out before after mon signals s1 s2 s3 s4 n src cue_bytes want i job added since
     echo "--- scan over the bus: GameData1.Scan of a USB stick (RUY-1745)"
     platform_denied "${scan_members[@]}"
     stick="$(import_stick)"
@@ -1369,7 +1383,7 @@ check_scan_bus() {
     signals="$work/scan-signals"
     busctl --system monitor --json=short --match "type='signal',sender='$dest',path='$opath',member='ScanFinished'" > "$signals" 2>&1 &
     mon=$!
-    sleep "$imp_pause"
+    sleep "$mon_pause"
     before="$(gamedata_writes)"
     s1="$(scan_as_shell "$vid")"
     if [ -n "$s1" ]; then pass "ruya-shell's Scan answers ok and a scan id ($s1)"; else bad "ruya-shell's Scan: '$(shell_call Scan s "$vid")'"; fi
@@ -1412,23 +1426,22 @@ check_scan_bus() {
     rm -rf "$dir"; sync
     # The unplug: the stick unmounted under the service (as root); Devices1 no longer lists it mounted.
     src="$(findmnt -n -o SOURCE,FSTYPE,OPTIONS --target "$mp" 2>&1 | tr -d '\r' | tail -1)"
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
     if umount "$mp"; then
-        for i in $(seq 1 "$imp_tries"); do
-            case "$(shell_call ScanResult s "$s4")" in *'"not-found"'*) break ;; esac
-            sleep "$imp_pause"
-        done
+        # The drop is the event: ScanResult not-found, or the service's "scan <id>: dropped" line.
+        wait_for "$imp_wait" scan_dropped "$s4" "$since"
         expect "the unplug drops the held scan: ScanResult is not-found" "$(shell_call ScanResult s "$s4")" '"not-found"'
         # Mounted again as it was (source, file system, options), so Import finds the volume and only the scan is gone.
         # shellcheck disable=SC2086 # source, type and options, split on purpose
         set -- $src
         mkdir -p "$mp"
         if mount -t "$2" -o "$3" "$1" "$mp"; then
-            for i in $(seq 1 "$imp_tries"); do [ -n "$(import_stick)" ] && break; sleep "$imp_pause"; done
-            if [ -n "$(import_stick)" ]; then pass "the stick is mounted again"; else bad "Devices1 does not list the stick again after the mount"; fi
+            if wait_for "$roms_wait" stick_listed; then pass "the stick is mounted again"; else bad "Devices1 does not list the stick again after the mount"; fi
             expect "Import of the dropped scan is not-found" "$(shell_call Import 'ssa{sv}' "$vid" check 1 scan s "$s4")" '^ss "not-found" ""$'
         else bad "the stick is not mounted again ($src): attach it again before the next run"; fi
     else bad "cannot unmount the stick at $mp (the unplug case)"; fi
-    sleep "$imp_pause"
+    # The last scan's ScanFinished is in the monitor's output before it ends (the ones before it came first).
+    [ -z "$s4" ] || wait_for "$roms_wait" signals_have "$signals" "$scan_signals_of" "FINISHED $s4"
     kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
     out="$(bus_json "$scan_signals_of" < "$signals")"
     for i in "$s1" "$s2" "$s3" "$s4"; do
@@ -1459,6 +1472,15 @@ for v in volumes:
         break
 ' "$media"
 }
+stick_listed() { [ -n "$(import_stick)" ]; }
+# scan_dropped <scan> <since>: the service no longer holds the scan (ScanResult not-found, or its "scan <id>: dropped" line).
+scan_dropped() {
+    case "$(shell_call ScanResult s "$1")" in *'"not-found"'*) return 0 ;; esac
+    journal_says "$2" "$unit" "scan $1: dropped"
+}
+# signals_have <file> <program> <extended regex>: a line of what the program reads from a monitor's output matches (the
+# whole line), or the output has the fake's "withheld: <such a line>".
+signals_have() { grep -qE "^withheld: $3\$" "$1" 2>/dev/null || bus_json "$2" < "$1" | grep -qE "^$3\$"; }
 # $import_job_of <job>, ListJobs' JSON on stdin: "<owner> <kind> <state> <status> <reason> <phase> <mine?>", or nothing.
 import_job_of='
 import json, sys
@@ -1472,17 +1494,18 @@ for owner, rec in jobs:
         print(owner, get("kind"), get("state"), get("status") or "-", get("reason") or "-", get("phase"),
               "mine" if "mine" in rec else "no-mine")
 '
-# job_wait <job>: its ListJobs line ($import_job_of) once it finished, or the last one after $imp_tries polls
-# (nothing without a job).
+# job_wait <job>: its ListJobs line ($import_job_of) once it finished, or the last one after $imp_wait s (nothing without
+# a job).
 job_wait() {
-    local i state=""
+    job_state=""
     [ -n "$1" ] || return 0
-    for i in $(seq 1 "$imp_tries"); do
-        state="$(busctl --system --json=short call "$dest" "$opath" "$dest" ListJobs 2>/dev/null | bus_json "$import_job_of" "$1")"
-        case "$state" in *" finished "*) break ;; esac
-        sleep "$imp_pause"
-    done
-    echo "$state"
+    wait_for "$imp_wait" job_finished "$1"
+    echo "$job_state"
+}
+job_finished() {
+    job_state="$(busctl --system --json=short call "$dest" "$opath" "$dest" ListJobs 2>/dev/null | bus_json "$import_job_of" "$1")"
+    case "$job_state" in *" finished "*) return 0 ;; esac
+    return 1
 }
 # The signals busctl monitor wrote (one JSON object a line): "ENTRIES <added ids, space-separated>" per
 # EntriesChanged and "JOB <owner> <id> <state> <status>" per JobChanged.
@@ -1535,12 +1558,13 @@ check_import_bus() {
     signals="$work/import-signals"
     busctl --system monitor --json=short --match "type='signal',sender='$dest',path='$opath'" > "$signals" 2>&1 &
     mon=$!
-    sleep "$imp_pause"
+    sleep "$mon_pause"
     out="$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Import 'ssa{sv}' "$vid" check 0)"
     expect "ruya-shell's Import answers ok with a job id" "$out" '^ss "ok" "job-[0-9]+"$'
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     state="$(job_wait "$job")"
-    sleep "$imp_pause"
+    # The job's last signal (JobChanged, finished) is in the monitor's output before it ends; EntriesChanged came before it.
+    [ -z "$job" ] || wait_for "$roms_wait" signals_have "$signals" "$import_signals_of" "JOB [^ ]+ $job finished [^ ]+"
     kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
     echo "    ListJobs: ${state:-no record of $job}"
     expect "the job finished ok in its copy phase, its owner kept, no mine (the door's key)" "$state" \
