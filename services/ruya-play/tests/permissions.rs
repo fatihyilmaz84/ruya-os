@@ -121,3 +121,41 @@ fn no_update_keys_when_nothing_is_installed_or_it_cannot_be_read() {
     assert!(!r.contains_key("permissions_added"));
     assert!(r.contains_key("gate"));
 }
+
+/// ADR-039 amendment (RUY-1937): Inspect names the ROM door's request in the table's words, low
+/// risk, so an unsigned package that needs a ROM is not gated; an update that starts needing one
+/// shows it as an addition ("The update adds: ..."), not a high-risk one, and one that stops
+/// needing it as removed.
+#[test]
+fn inspect_names_the_rom_door_and_an_update_that_adds_or_drops_it() {
+    let rom = || {
+        let mut fx = asking(json!({}), 2);
+        fx.manifest["requires"] = common::fx::rom_requires();
+        fx
+    };
+    let door = (
+        "requires.rom".to_string(),
+        "Asks for your own copy of a game".to_string(),
+        "low".to_string(),
+    );
+    let h = Setup::with(Pkg::signed(&rom())).build();
+    let r = record_of(&h);
+    assert!(triples(&r["permissions"]).contains(&door), "{:?}", r);
+    assert_eq!(&*r["gate"], &Value::from("allowed"));
+
+    let h = installed_with(json!({}), rom());
+    let r = record_of(&h);
+    assert_eq!(triples(&r["permissions_added"]), vec![door.clone()]);
+    assert!(triples(&r["permissions_removed"]).is_empty());
+    assert_eq!(&*r["adds_high_risk"], &Value::from(false));
+
+    // The installed build needed it, the new one does not.
+    let h = installed_with(json!({}), asking(json!({}), 2));
+    let files = ruya_play::core::reconcile::deployment_files(&h.cfg.flatpak, "com.example.mini");
+    let play_json = json!({"format": 1, "id": "com.example.mini", "build": 1,
+        "requires": common::fx::rom_requires()});
+    std::fs::write(files.join("play.json"), play_json.to_string()).unwrap();
+    let r = record_of(&h);
+    assert!(triples(&r["permissions_added"]).is_empty());
+    assert_eq!(triples(&r["permissions_removed"]), vec![door]);
+}

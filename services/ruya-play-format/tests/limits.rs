@@ -644,3 +644,24 @@ fn writable_file_count() {
     assert!(!too_many(MAX_WRITABLE_FILES - 1));
     assert!(too_many(MAX_WRITABLE_FILES));
 }
+
+/// RUY-1937: the format checks a `requires.rom` system against the id grammar alone, at its
+/// longest; whether the console knows it is `ruya-play`'s check at Inspect and Install
+/// (`requires.system_unknown`, against the image's `systems.toml`), so an id no console has is
+/// valid here.
+#[test]
+fn requires_rom_system_is_checked_by_grammar_alone() {
+    let with = |system: &str| {
+        let mut fx = Fx::minimal();
+        let mut r = rom_requires();
+        r["rom"][0]["system"] = json!(system);
+        fx.manifest["requires"] = r;
+        fx
+    };
+    assert_valid(check(&with("zzzzz")));
+    assert_valid(check(&with(&a(ruya_ids::MAX_SYSTEM_ID))));
+    assert_rejected(
+        check(&with(&a(ruya_ids::MAX_SYSTEM_ID + 1))),
+        "requires.system_invalid",
+    );
+}

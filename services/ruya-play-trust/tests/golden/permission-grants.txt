@@ -14,3 +14,4 @@ multiarch=true => [Context] features=multiarch
 gamemode=true => [Session Bus Policy] com.feralinteractive.GameMode=talk
 realtime=true =>
 devel=true => [Context] features=devel
+requires.rom= => [System Bus Policy] org.ruyaos.Platform1=talk

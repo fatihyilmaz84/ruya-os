@@ -8,6 +8,7 @@
 //!   `RUYA_PLAY_ROOT` (else a folder in the temporary directory), a commit that only logs, and
 //!   every caller counts as an admin.
 
+use ruya_systems::{Systems, SYSTEMS_FILE};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -346,6 +347,17 @@ fn watch_mounts(env: Arc<dyn Environment>, events: async_channel::Sender<Signal>
     });
 }
 
+/// The systems a package's `requires.rom` may name: the image's `systems.toml`, read once through
+/// its one reader. Without a readable file (logged) every package that needs a ROM is refused
+/// (`requires.system_unknown`); the others install as before.
+fn systems() -> Option<Systems> {
+    Systems::read(Path::new(SYSTEMS_FILE))
+        .map_err(|err| {
+            eprintln!("ruya-play: no systems ({err}): a package that needs a ROM is refused")
+        })
+        .ok()
+}
+
 fn run(session: bool) -> Result<(), Box<dyn Error>> {
     let root = root_dir(session);
     std::fs::create_dir_all(&root)?;
@@ -378,6 +390,7 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
         installed: Box::new(installed),
         running: running_for(session),
         hooks: Box::new(NoHooks),
+        systems: systems(),
     };
     let importer = Importer::open(cfg.clone(), deps).map_err(|p| p.message)?;
     let recommits = start_up(&importer, &cfg, session);

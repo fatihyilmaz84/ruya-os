@@ -14,7 +14,7 @@ use ruya_play::service::commit::{
     extension_points, metadata, EXTENSION_DIRS, LAUNCHER_DIR, LAUNCH_COMMAND,
 };
 use ruya_play_format::Manifest;
-use ruya_play_trust::{assess, check_ceiling, Assessment, Tier};
+use ruya_play_trust::{assess, check_ceiling, Asks, Assessment, Tier};
 use serde_json::json;
 
 fn manifest_of(fx: &Fx) -> Manifest {
@@ -26,7 +26,7 @@ fn manifest_of(fx: &Fx) -> Manifest {
 
 fn assessed(fx: &Fx, tier: Tier) -> (Manifest, Assessment) {
     let m = manifest_of(fx);
-    let a = check_ceiling(tier, &m.permissions).expect("under the ceiling");
+    let a = check_ceiling(tier, Asks::of(&m)).expect("under the ceiling");
     (m, a)
 }
 
@@ -258,7 +258,7 @@ fn microphone_camera_and_bluetooth_are_refused_by_the_parser() {
 #[test]
 fn a_request_without_a_row_grants_nothing() {
     let m = manifest_of(&Fx::minimal());
-    let mut a = assess(Tier::Official, &m.permissions);
+    let mut a = assess(Tier::Official, Asks::of(&m));
     a.requests.push(ruya_play_trust::Request {
         key: "filesystems".into(),
         value: "host".into(),
@@ -266,7 +266,7 @@ fn a_request_without_a_row_grants_nothing() {
     });
     assert_eq!(
         metadata(&m, &a),
-        metadata(&m, &assess(Tier::Official, &m.permissions))
+        metadata(&m, &assess(Tier::Official, Asks::of(&m)))
     );
 }
 
@@ -280,4 +280,87 @@ fn the_gl32_folder_is_inside_the_compat_i386_folder() {
         Some("/GL"),
         "GL32_DIR must be COMPAT_I386_DIR + \"/GL\""
     );
+}
+
+/// ADR-039 amendment (RUY-1937): a package that needs the player's ROM gets exactly the one
+/// system-bus line, talk to the ROM door; one that does not gets no system-bus section at all.
+#[test]
+fn requires_rom_adds_exactly_the_door_talk_line() {
+    let base = "[Context]\n\
+                shared=ipc;\n\
+                sockets=wayland;pulseaudio;\n\
+                devices=dri;\n\
+                \n";
+    let (m, a) = assessed(&Fx::minimal(), Tier::Unverified);
+    let without = metadata(&m, &a);
+    assert_eq!(without, around("com.example.mini", base));
+    assert!(!without.contains("System Bus"), "{without}");
+
+    let mut fx = Fx::minimal();
+    fx.manifest["requires"] = common::fx::rom_requires();
+    // Low risk: even an unsigned package installs with it.
+    let (m, a) = assessed(&fx, Tier::Unverified);
+    assert_eq!(
+        metadata(&m, &a),
+        around(
+            "com.example.mini",
+            &format!(
+                "{base}\
+                 [System Bus Policy]\n\
+                 org.ruyaos.Platform1=talk\n\
+                 \n"
+            )
+        )
+    );
+    // After the session bus's lines, as the generator orders the sections.
+    fx.manifest["permissions"] = json!({"gamemode": true});
+    let (m, a) = assessed(&fx, Tier::Developer);
+    assert!(metadata(&m, &a).contains(
+        "[Session Bus Policy]\n\
+         com.feralinteractive.GameMode=talk\n\
+         \n\
+         [System Bus Policy]\n\
+         org.ruyaos.Platform1=talk\n\
+         \n"
+    ));
+}
+
+/// The ROM's own text (its name, system and hashes) and anything a package writes elsewhere never
+/// becomes a bus line: the parser refuses a key of its own inside `requires`, and the line is the
+/// table's constant.
+#[test]
+fn no_bus_name_or_policy_comes_from_package_text() {
+    let mut fx = Fx::minimal();
+    let mut r = common::fx::rom_requires();
+    r["rom"][0]["name"] = json!({"en": "org.freedesktop.Flatpak=talk"});
+    fx.manifest["requires"] = r;
+    fx.manifest["system_bus"] = json!({"org.freedesktop.systemd1": "talk"});
+    fx.manifest["finish-args"] = json!(["--system-talk-name=org.freedesktop.Flatpak"]);
+    let (m, a) = assessed(&fx, Tier::Developer);
+    let got = metadata(&m, &a);
+    assert!(
+        got.ends_with(&format!(
+            "[System Bus Policy]\norg.ruyaos.Platform1=talk\n\n{PLAY_POINTS}"
+        )),
+        "{got}"
+    );
+    for smuggled in ["Flatpak", "systemd1", "=own"] {
+        assert!(!got.contains(smuggled), "{smuggled}: {got}");
+    }
+    // A bus name or policy inside `requires` is refused before anything is assessed.
+    for (key, value) in [
+        ("talk_name", json!("org.freedesktop.Flatpak")),
+        ("system_bus_policy", json!({"org.ruyaos.Platform1": "own"})),
+    ] {
+        let mut fx = Fx::minimal();
+        let mut r = common::fx::rom_requires();
+        r[key] = value;
+        fx.manifest["requires"] = r;
+        assert_rejected(check(&fx), "requires.unknown_key");
+    }
+    let mut fx = Fx::minimal();
+    let mut r = common::fx::rom_requires();
+    r["rom"][0]["policy"] = json!("own");
+    fx.manifest["requires"] = r;
+    assert_rejected(check(&fx), "requires.unknown_key");
 }

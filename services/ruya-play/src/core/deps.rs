@@ -13,6 +13,7 @@ use ruya_play_format::manifest::Manifest;
 use ruya_play_format::{Problem, Source};
 use ruya_play_trust::time::UnixSeconds;
 use ruya_play_trust::{Assessment, Signatures, StoreKeys, Tier, TrustStore};
+use ruya_systems::Systems;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -293,6 +294,10 @@ pub struct Deps {
     pub running: Box<dyn RunningApps>,
     /// Step observers.
     pub hooks: Box<dyn Hooks>,
+    /// The systems the console's ROM collection knows (`systems.toml`, read once at start):
+    /// a package whose `requires.rom` names another is refused (`requires.system_unknown`).
+    /// `None` when the file could not be read: every such package is refused.
+    pub systems: Option<Systems>,
 }
 
 /// The real art step: `ruya_play_art::vet`.

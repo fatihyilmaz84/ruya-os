@@ -3509,7 +3509,7 @@ out="$(bash "$here/vm-play-check.sh" runid "$short" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && [ "${#out}" -le "$rust_max" ] && pass "vm-play-check.sh runid: an id that fits the limit passes" || fail "vm-play-check.sh runid: '$out' (rc $rc)"
 grep -q 'appid="\$(run_id "\$appid")"' "$here/vm-play-check.sh" && grep -q 'with_id "\$zip" "\$work/run.play.zip"' "$here/vm-play-check.sh" && pass "vm-play-check.sh check builds every package from the run-id copy (RUY-879)" || fail "vm-play-check.sh check: not built from the run-id copy"
 ids="$(grep -o 'appid="\$(pkg_id "\$appid" [a-z]*)"' "$here/vm-play-check.sh" | sort | tr '\n' ' ')"
-[ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" rollback)" appid="$(pkg_id "$appid" running)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, rollback, running, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887, RUY-1245, RUY-1265)" || fail "vm-play-check.sh: mode ids '$ids'"
+[ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" rollback)" appid="$(pkg_id "$appid" romdoor)" appid="$(pkg_id "$appid" running)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, rollback, rom-door, running, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887, RUY-1245, RUY-1265)" || fail "vm-play-check.sh: mode ids '$ids'"
 ! grep -Eq 'appid="\$appid\.|run_id\(\) \{ echo' "$here/vm-play-check.sh" && pass "vm-play-check.sh: no id is made by appending a dotted part (RUY-887)" || fail "vm-play-check.sh: an id with an appended dotted part"
 # RUY-887: every mode's id keeps a last part with '-' valid (verify, perms, the library check, check).
 for part in verify perms library; do
@@ -7125,6 +7125,69 @@ out="$(platc8 "" "$c8/none.hex"; echo "exit $?")"
 expect_contains "platform chip8: without the ROM's text it is SKIPPED, naming the file to copy" "$out" "SKIPPED: no test ROM text at $c8/none.hex: copy samples/chip8/rom/test.ch8.hex"
 expect_contains "platform chip8: without the ROM's text it exits 2" "$out" "exit 2"
 
+#@@ section play-rom-door
+# RUY-1937: vm-play-check.sh rom-door (ADR-039 amendment). The source folder it builds (rompkg) from the sample package,
+# a fake chip8 and the libraries a fake ldd names; the one system-bus line it expects is the trust crate's golden grant;
+# the parse of `flatpak info --show-permissions` keeps that line; without the sample or its ROM text it is SKIPPED.
+echo "== vm-play-check.sh rom-door: chip8 as a .play, requires.rom and the door's one line (RUY-1937) =="
+rd="$tmp/romdoor"; mkdir -p "$rd/bin" "$rd/libs"
+python3 - "$rd/in.zip" <<'PY'
+import json, sys, zipfile
+m = {"format": 1, "id": "org.example.helloplaynative", "build": 1, "name": {"en": "Hello"},
+     "run": {"runner": "native", "command": ["${payload}/hello-game"], "cwd": "${payload}"},
+     "requires": {"rom": [{"system": "nes", "sha1": ["0" * 40], "name": {"en": "Old"}}]},
+     "permissions": {"network": False}, "art": {"icon": "art/icon.png"}}
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("play.json", json.dumps(m))
+    z.writestr("play.files", "{}\n")
+    z.writestr("art/icon.png", b"PNG")
+    z.writestr("payload/hello-game", b"ELF")
+PY
+printf '#!/bin/sh\necho the sample\n' > "$rd/chip8"
+printf 'libsdl\n' > "$rd/libs/libSDL3.so.0.2.10"
+printf 'loader\n' > "$rd/libs/ld-linux-x86-64.so.2"
+cat > "$rd/bin/ldd" <<LDDEOF
+#!/bin/sh
+printf '\tlinux-vdso.so.1 (0x00007ffc00000000)\n'
+printf '\tlibSDL3.so.0 => $rd/libs/libSDL3.so.0.2.10 (0x00007f0000000000)\n'
+printf '\t$rd/libs/ld-linux-x86-64.so.2 (0x00007f0000001000)\n'
+LDDEOF
+chmod +x "$rd/bin/ldd"
+rdpkg() { PATH="$rd/bin:$PATH" bash "$here/vm-play-check.sh" rompkg "$rd/in.zip" "$rd/out" org.example.x_romdoor "$rd/chip8" "$@"; }
+rdjson() { python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); print(m["id"], m["run"]["command"], m.get("requires"))' "$rd/out/play.json" 2>&1; }
+if rdpkg; then pass "rompkg: the folder is written"; else fail "rompkg: status $?"; fi
+got="$(rdjson)"
+[ "$got" = "org.example.x_romdoor ['\${payload}/run'] None" ] && pass "rompkg: the id set, payload/run the command, no requires without one (the sample's own dropped)" || fail "rompkg without requires: '$got'"
+[ -f "$rd/out/art/icon.png" ] && [ ! -e "$rd/out/play.files" ] && [ ! -e "$rd/out/payload/hello-game" ] \
+    && pass "rompkg: the art is kept, the sample's table and game are not" || fail "rompkg: $(cd "$rd/out" && find . -type f | sort | tr '\n' ' ')"
+cmp -s "$rd/chip8" "$rd/out/payload/chip8" && [ "$(cat "$rd/out/payload/lib/libSDL3.so.0")" = libsdl ] && [ "$(cat "$rd/out/payload/lib/ld-linux-x86-64.so.2")" = loader ] \
+    && pass "rompkg: chip8, each library under the name it is loaded by, and the loader are in payload/" || fail "rompkg payload: $(cd "$rd/out/payload" && find . -type f | sort | tr '\n' ' ')"
+[ ! -e "$rd/out/libs" ] && pass "rompkg: its list of libraries is not left in the package" || fail "rompkg left its list of libraries"
+grep -qxF 'exec "$d/lib/ld-linux-x86-64.so.2" --library-path "$d/lib" "$d/chip8" --pick --headless 60 > "$XDG_DATA_HOME/platform.log" 2>&1' "$rd/out/payload/run" \
+    && pass "rompkg: payload/run starts chip8 on its own libraries, headless with a pick, into platform.log" || fail "rompkg payload/run: $(cat "$rd/out/payload/run")"
+grep -q '"\$d/chip8" --pick' "$rd/out/payload/run" && grep -q 'grep -qxF "\$line" "\$log"' "$here/vm-play-check.sh" && grep -q '"ROM \$id: ' "$here/vm-play-check.sh" \
+    && grep -q 'printf("ROM %s: %zu bytes\\n"' "$here/../samples/chip8/src/main.c" && grep -q '"no system bus: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" \
+    && grep -q '"no Platform service: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" && grep -q '"--pick"' "$here/../samples/chip8/src/main.c" \
+    && pass "rom-door reads the lines samples/chip8 prints (ROM, no system bus, no Platform service) and starts it with an option it has" || fail "rom-door and samples/chip8 disagree on an option or a line"
+want='{"rom": [{"system": "chip8", "sha1": ["'"$(printf 'a%.0s' $(seq 40))"'"], "name": {"en": "T"}, "size": 418}]}'
+rdpkg "$want" || fail "rompkg with requires: status $?"
+got="$(rdjson)"
+[ "$got" = "org.example.x_romdoor ['\${payload}/run'] {'rom': [{'system': 'chip8', 'sha1': ['$(printf 'a%.0s' $(seq 40))'], 'name': {'en': 'T'}, 'size': 418}]}" ] \
+    && pass "rompkg: with requires it is the manifest's requires, as given" || fail "rompkg with requires: '$got'"
+# The line the check wants is the one the trust crate grants for requires.rom (its golden file), and the parse keeps it.
+line="$(sed -n "s/^ROM_DOOR_LINE='\(.*\)'$/\1/p" "$here/vm-play-check.sh")"
+grep -qxF "requires.rom= => $line" "$here/../services/ruya-play-trust/tests/golden/permission-grants.txt" \
+    && pass "rom-door wants the golden grant of requires.rom: $line" || fail "rom-door's ROM_DOOR_LINE '$line' is not the golden grant of requires.rom"
+got="$(printf '[Context]\nshared=ipc;\n\n[System Bus Policy]\norg.ruyaos.Platform1=talk\n' | bash "$here/vm-play-check.sh" parse perms | tr -d '\r' | grep '^\[System Bus Policy\]')"
+[ "$got" = "$line" ] && pass "parse perms reads the door's line as rom-door compares it" || fail "parse perms of the door's section: '$got'"
+out="$(PLAY_CHIP8="$rd/none" bash "$here/vm-play-check.sh" rom-door 2>&1; echo "exit $?")"
+expect_contains "rom-door: without the built sample it is SKIPPED with the build command" "$out" "SKIPPED: no chip8 at $rd/none: build it in FedoraLinux-44"
+expect_contains "rom-door: without the built sample it exits 2" "$out" "exit 2"
+chmod +x "$rd/chip8"
+out="$(PLAY_CHIP8="$rd/chip8" PLAY_CHIP8_HEX="$rd/none.hex" bash "$here/vm-play-check.sh" rom-door 2>&1; echo "exit $?")"
+expect_contains "rom-door: without the ROM's text it is SKIPPED, naming the file to copy" "$out" "SKIPPED: no test ROM text at $rd/none.hex: copy samples/chip8/rom/test.ch8.hex"
+expect_contains "rom-door: without the ROM's text it exits 2" "$out" "exit 2"
+
 #@@ section platform-sandbox slow
 # RUY-1456: vm-platform-check.sh sandbox (ADR-048 A15.2, amendment (a), (c), (f)): the global override's link, the
 # empty user folder, the user managers' FLATPAK_USER_DIR, the fixture app's probe (as the probe prints it on the Dell
@@ -7521,7 +7584,7 @@ got="$(fin busy pass)"
     && pass "play: a failed cleanup makes the verdict FAIL (no FAIL after a PASS line) and exit 1" || fail "play: a failed cleanup: $got"
 got="$(fin ok fail)"
 [ "$(echo "$got" | tail -2 | head -1)" = "vm-play-check perms: FAIL" ] && [ "$(echo "$got" | tail -1)" = "rc=1" ] && pass "play: a failed step ends with the FAIL verdict and exit 1" || fail "play: a failed step: $got"
-grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 8 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
+grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 9 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
     && pass "play: every mode with the EXIT trap ends through finish" || fail "play: a mode prints its verdict before the cleanup"
 # the check mode stops the app it launched and waits for its end before the cleanup removes it
 stop_fn="$(sed -n '/^stop_wait() {/,/^}/p' "$pcs")"

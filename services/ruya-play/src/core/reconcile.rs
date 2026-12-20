@@ -34,7 +34,9 @@ use ruya_play_format::problem::Problems;
 use ruya_play_format::table::TableIndex;
 use ruya_play_format::Problem;
 use ruya_play_trust::trust_record::MAX_TRUST_RECORD_BYTES;
-use ruya_play_trust::{check_ceiling, parse_sections, Assessment, Granted, Tier, TrustRecord};
+use ruya_play_trust::{
+    check_ceiling, parse_sections, Asks, Assessment, Granted, Tier, TrustRecord,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
@@ -289,7 +291,7 @@ pub fn installed_app(files: &Dir) -> Result<(Manifest, Assessment), Problem> {
         (_, Some(p)) => return Err(p),
         (None, None) => return Err(unreadable("its play.json does not parse")),
     };
-    let assessment = check_ceiling(tier, &manifest.permissions).map_err(|e| e.to_problem())?;
+    let assessment = check_ceiling(tier, Asks::of(&manifest)).map_err(|e| e.to_problem())?;
     Ok((manifest, assessment))
 }
 
@@ -324,17 +326,67 @@ pub fn installed_tier(files: &Dir) -> Result<Tier, Problem> {
         .ok_or_else(|| unreadable("its trust record cannot be read"))
 }
 
-/// The `permissions` of a committed app's `play.json` bytes, when its `id` is `id` (case folded):
-/// the vocabulary's values with the defaults filled in, `reasons` left out. `None` for anything
-/// the format would not have accepted (a key or value outside the vocabulary, a wrong type): the
-/// commit was validated, so that means it cannot be trusted to say what it asked for.
-pub fn permissions_in(play_json: &[u8], id: &str) -> Option<Permissions> {
+/// What a committed app's `play.json` asked for ([`asks_in`]): owned, so the update diff can assess
+/// it ([`InstalledAsks::asks`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledAsks {
+    /// Its `permissions`, the defaults filled in, `reasons` left out.
+    pub permissions: Permissions,
+    /// Its `requires.rom` names a ROM (ADR-039 amendment).
+    pub rom: bool,
+}
+
+impl InstalledAsks {
+    /// The view `ruya_play_trust::assess` reads.
+    pub fn asks(&self) -> Asks<'_> {
+        Asks {
+            permissions: &self.permissions,
+            rom: self.rom,
+        }
+    }
+}
+
+/// What a committed app's `play.json` bytes ask for, when its `id` is `id` (case folded): the
+/// `permissions` vocabulary's values with the defaults filled in (`reasons` left out), and whether
+/// `requires.rom` names a ROM. `None` for anything the format would not have accepted (a key or
+/// value outside the vocabulary, a wrong type, an empty `rom` list): the commit was validated, so
+/// that means it cannot be trusted to say what it asked for.
+pub fn asks_in(play_json: &[u8], id: &str) -> Option<InstalledAsks> {
     let v: serde_json::Value = serde_json::from_slice(play_json).ok()?;
     if !v.get("id")?.as_str()?.eq_ignore_ascii_case(id) {
         return None;
     }
+    Some(InstalledAsks {
+        permissions: permissions_of(v.get("permissions"))?,
+        rom: rom_of(v.get("requires"))?,
+    })
+}
+
+/// `requires` of a committed `play.json`: whether its `rom` names a ROM (the entries' own rules
+/// were the commit's validation; only the request matters here).
+fn rom_of(requires: Option<&serde_json::Value>) -> Option<bool> {
+    let Some(r) = requires else {
+        return Some(false);
+    };
+    let mut rom = false;
+    for (key, value) in r.as_object()? {
+        match key.as_str() {
+            "rom" => {
+                if value.as_array()?.is_empty() {
+                    return None;
+                }
+                rom = true;
+            }
+            _ => return None,
+        }
+    }
+    Some(rom)
+}
+
+/// `permissions` of a committed `play.json`, see [`asks_in`].
+fn permissions_of(p: Option<&serde_json::Value>) -> Option<Permissions> {
     let mut out = Permissions::default();
-    let Some(p) = v.get("permissions") else {
+    let Some(p) = p else {
         return Some(out);
     };
     for (key, value) in p.as_object()? {
@@ -547,6 +599,34 @@ mod tests {
         );
         assert_eq!(build_in(br#"{"id":"a","build":"12"}"#, "a"), None);
         assert_eq!(build_in(b"not json", "a"), None);
+    }
+
+    /// RUY-1937: the installed app's ROM request is read with its permissions, for the update
+    /// diff; what the format would have refused cannot say what the app asked for.
+    #[test]
+    fn the_installed_asks_include_a_rom_request() {
+        let asks = |text: &str| asks_in(text.as_bytes(), "a.b.c").map(|a| a.rom);
+        assert_eq!(asks(r#"{"id":"a.b.c"}"#), Some(false));
+        assert_eq!(asks(r#"{"id":"a.b.c","requires":{}}"#), Some(false));
+        assert_eq!(
+            asks(r#"{"id":"a.b.c","requires":{"rom":[{"system":"nes"}]}}"#),
+            Some(true)
+        );
+        for bad in [
+            r#"{"id":"a.b.c","requires":{"rom":[]}}"#,
+            r#"{"id":"a.b.c","requires":{"rom":{}}}"#,
+            r#"{"id":"a.b.c","requires":{"bus":"x"}}"#,
+            r#"{"id":"a.b.c","requires":[]}"#,
+        ] {
+            assert_eq!(asks(bad), None, "{bad}");
+        }
+        let a = asks_in(
+            br#"{"id":"a.b.c","permissions":{"network":true},"requires":{"rom":[1]}}"#,
+            "a.b.c",
+        )
+        .unwrap();
+        assert!(a.permissions.network && a.rom);
+        assert!(a.asks().rom);
     }
 
     #[test]

@@ -242,6 +242,8 @@ pub struct Setup {
     pub rollbacks: bool,
     /// Replaces the recording commit the importer gets (the harness's `commit` is then unused).
     pub commit: Option<Box<dyn ruya_play::Commit>>,
+    /// The systems `requires.rom` may name: the image's `systems.toml` unless a test says else.
+    pub systems: Option<ruya_systems::Systems>,
 }
 
 /// Turns the harness's in-process helper into the helper the importer gets.
@@ -266,6 +268,10 @@ impl Default for Setup {
             wrap_helper: None,
             rollbacks: false,
             commit: None,
+            systems: Some(
+                ruya_systems::Systems::parse(ruya_systems::IMAGE_SYSTEMS)
+                    .expect("the image's systems.toml parses"),
+            ),
         }
     }
 }
@@ -373,6 +379,7 @@ impl Harness {
             installed,
             running: Box::new(Arc::clone(&running)),
             hooks: Box::new(hooks),
+            systems: setup.systems,
         };
         let importer = Importer::open(cfg.clone(), deps).expect("the importer opens");
         Harness {

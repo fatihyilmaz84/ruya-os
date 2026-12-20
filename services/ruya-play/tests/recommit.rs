@@ -322,6 +322,28 @@ fn a_recommit_that_adds_a_bus_name_is_refused() {
     );
 }
 
+/// ADR-039 amendment (RUY-1937): an app deployed without the ROM door's line (committed before
+/// `requires.rom` granted it) never gains it at a re-commit; only an update that adds it does.
+#[test]
+fn a_recommit_never_adds_the_rom_door() {
+    let mut fx = Fx::minimal();
+    fx.manifest["requires"] = common::fx::rom_requires();
+    refused_after(
+        &fx,
+        |t| t.replace("[System Bus Policy]\norg.ruyaos.Platform1=talk\n\n", ""),
+        &["[System Bus Policy] org.ruyaos.Platform1=talk"],
+    );
+    // With the line deployed, the same set again goes ahead.
+    let (h, installed) = deployed(&fx, 0);
+    let text = std::fs::read_to_string(deployed_metadata(&h)).unwrap();
+    assert!(
+        text.contains("[System Bus Policy]\norg.ruyaos.Platform1=talk\n"),
+        "{text}"
+    );
+    assert_eq!(h.importer.recommit(ID), Ok(Recommitted::Done));
+    assert_eq!(generation(&installed), METADATA_GENERATION);
+}
+
 #[test]
 fn a_recommit_that_equals_or_narrows_the_deployed_grants_goes_ahead() {
     // Equal: the fixture's own metadata (an_app_of_an_older_generation... covers it too).

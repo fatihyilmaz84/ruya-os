@@ -107,6 +107,53 @@ fn unknown_run_key() {
 }
 
 #[test]
+fn requires_rom_is_strict_in_the_schema_too() {
+    assert_schema_ok(&with("requires", rom_requires()));
+    let mut no_size = rom_requires();
+    no_size["rom"][0].as_object_mut().unwrap().remove("size");
+    assert_schema_ok(&with("requires", no_size));
+    // An unknown key in `requires` or in an entry, as the crate refuses it (requires.unknown_key).
+    let mut m = rom_requires();
+    m["talk_name"] = json!("org.freedesktop.Flatpak");
+    assert_schema_rejects(&with("requires", m), "/requires/talk_name");
+    let mut m = rom_requires();
+    m["rom"][0]["bus"] = json!("org.ruyaos.Platform1");
+    assert_schema_rejects(&with("requires", m), "/requires/rom/0/bus");
+    // The lists: none, two, no hash, 17 hashes, a bad, an upper-case and a repeated hash.
+    assert_schema_rejects(&with("requires", json!({"rom": []})), "/requires/rom");
+    let two = rom_requires()["rom"][0].clone();
+    assert_schema_rejects(
+        &with("requires", json!({"rom": [two.clone(), two]})),
+        "/requires/rom",
+    );
+    let sha1 = |v: Value| {
+        let mut m = rom_requires();
+        m["rom"][0]["sha1"] = v;
+        with("requires", m)
+    };
+    assert_schema_rejects(&sha1(json!([])), "/requires/rom/0/sha1");
+    let many: Vec<String> = (0..17).map(|i| format!("{i:040x}")).collect();
+    assert_schema_rejects(&sha1(json!(many)), "/requires/rom/0/sha1");
+    assert_schema_ok(&sha1(json!(many[..16])));
+    assert_schema_rejects(&sha1(json!(["abc"])), "/requires/rom/0/sha1/0");
+    assert_schema_rejects(
+        &sha1(json!([ROM_SHA1.to_uppercase()])),
+        "/requires/rom/0/sha1/0",
+    );
+    assert_schema_rejects(&sha1(json!([ROM_SHA1, ROM_SHA1])), "/requires/rom/0/sha1");
+    // The system: the grammar of ruya_ids::valid_system_id, the two key words refused.
+    let long = "x".repeat(33);
+    for bad in ["all", "manage", "NES", "", "a-b", long.as_str()] {
+        let mut m = rom_requires();
+        m["rom"][0]["system"] = json!(bad);
+        assert_schema_rejects(&with("requires", m), "/requires/rom/0/system");
+    }
+    let mut m = rom_requires();
+    m["rom"][0].as_object_mut().unwrap().remove("name");
+    assert_schema_rejects(&with("requires", m), "name");
+}
+
+#[test]
 fn format_from_the_future() {
     assert_schema_rejects(&with("format", json!(2)), "/format");
     assert_schema_rejects(&with("format", json!(0)), "/format");
@@ -286,6 +333,34 @@ fn the_schema_states_the_same_limits_as_the_crate() {
     assert_eq!(n("/$defs/run/properties/setup/maxItems"), MAX_SETUP_STEPS);
     assert_eq!(n("/$defs/run/properties/discs/maxItems"), MAX_DISCS);
     assert_eq!(n("/$defs/run/properties/writable/maxItems"), MAX_WRITABLE);
+    // requires (ADR-039 amendment, RUY-1937).
+    assert_eq!(
+        n("/$defs/requires/properties/rom/maxItems"),
+        MAX_REQUIRED_ROMS
+    );
+    assert_eq!(n("/$defs/requires/properties/rom/minItems"), 1);
+    assert_eq!(
+        n("/$defs/romRequirement/properties/sha1/maxItems"),
+        MAX_ROM_SHA1S
+    );
+    assert_eq!(n("/$defs/romRequirement/properties/sha1/minItems"), 1);
+    assert_eq!(
+        at("/$defs/romRequirement/properties/sha1/items/pattern"),
+        json!(format!("^[0-9a-f]{{{}}}$", ruya_ids::SHA1_HEX))
+    );
+    assert_eq!(
+        at("/$defs/romRequirement/properties/system/pattern"),
+        json!(format!("^[a-z0-9_]{{1,{}}}$", ruya_ids::MAX_SYSTEM_ID))
+    );
+    assert_eq!(
+        n("/$defs/localizedRomName/additionalProperties/maxLength"),
+        MAX_ROM_NAME_CHARS
+    );
+    assert_eq!(n("/$defs/localizedRomName/maxProperties"), MAX_LANGUAGES);
+    assert_eq!(
+        at("/$defs/romRequirement/properties/size/maximum"),
+        json!(MAX_ROM_SIZE_BYTES)
+    );
 
     // The env deny table, character for character.
     let exact = ENV_DENY_EXACT.join("|");
@@ -370,7 +445,17 @@ fn the_schema_states_the_same_limits_as_the_crate() {
         keys("/$defs/run/properties/setup/items/properties"),
         sorted(strs(&SETUP_KEYS))
     );
+    assert_eq!(
+        keys("/$defs/requires/properties"),
+        sorted(strs(&REQUIRES_KEYS))
+    );
+    assert_eq!(
+        keys("/$defs/romRequirement/properties"),
+        sorted(strs(&ROM_KEYS))
+    );
     for p in [
+        "/$defs/requires",
+        "/$defs/romRequirement",
         "/$defs/permissions",
         "/$defs/run",
         "/$defs/component",

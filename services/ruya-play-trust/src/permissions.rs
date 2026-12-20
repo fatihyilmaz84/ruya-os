@@ -13,6 +13,9 @@ pub enum Section {
     Context,
     /// `[Session Bus Policy]`: one bus name per key.
     SessionBusPolicy,
+    /// `[System Bus Policy]`: one bus name per key. The table holds exactly one such line,
+    /// [`PLATFORM_TALK`] (ADR-039 amendment); no other system bus name is in the vocabulary.
+    SystemBusPolicy,
 }
 
 impl Section {
@@ -21,6 +24,7 @@ impl Section {
         match self {
             Section::Context => "Context",
             Section::SessionBusPolicy => "Session Bus Policy",
+            Section::SystemBusPolicy => "System Bus Policy",
         }
     }
 }
@@ -59,6 +63,19 @@ const fn bus(name: &'static str, policy: &'static str) -> Grant {
     }
 }
 
+/// The one system-bus line of the table (ADR-039 amendment, RUY-1937): talk to the ROM door,
+/// `org.ruyaos.Platform1`, the grant a sandboxed ROM app has. It is a constant of this crate, never
+/// text of a package: [`Section::SystemBusPolicy`] has no other grant.
+pub const PLATFORM_TALK: Grant = Grant {
+    section: Section::SystemBusPolicy,
+    key: "org.ruyaos.Platform1",
+    value: "talk",
+};
+
+/// The key of the request a non-empty `requires.rom` makes (its value is empty: the request is
+/// the list's presence, not a `permissions` value).
+pub const ROM_REQUEST: &str = "requires.rom";
+
 /// One value of the vocabulary that asks for something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Permission {
@@ -92,8 +109,8 @@ const fn p(
 }
 
 /// The table of 05 §8, one row per value that asks for something. Values not listed
-/// (`network: false`, `removable_media: none`, a `false` bool) ask for nothing.
-pub const PERMISSIONS: [Permission; 10] = [
+/// (`network: false`, `removable_media: none`, a `false` bool, no `requires.rom`) ask for nothing.
+pub const PERMISSIONS: [Permission; 11] = [
     p("input", "controllers", Risk::Low, "Uses controllers", &[]),
     p(
         "input",
@@ -157,6 +174,15 @@ pub const PERMISSIONS: [Permission; 10] = [
         Risk::High,
         "Can inspect other programs",
         &[ctx("features", "devel")],
+    ),
+    // Not in ALWAYS: only a package that names a ROM talks to the door, and an installed app gains
+    // it only through an update that adds `requires.rom` (ADR-038: no widening at a re-commit).
+    p(
+        ROM_REQUEST,
+        "",
+        Risk::Low,
+        "Asks for your own copy of a game",
+        &[PLATFORM_TALK],
     ),
 ];
 
@@ -250,8 +276,8 @@ pub fn grants(runner: &str, assessment: &Assessment) -> Vec<Grant> {
 const CONTEXT_KEYS: [&str; 5] = ["shared", "sockets", "devices", "filesystems", "features"];
 
 /// The permission sections of a Flatpak metadata file for `grants`: `[Context]` with each list
-/// key once (`shared=ipc;network;`), then `[Session Bus Policy]` when a bus name is granted.
-/// Every section ends with an empty line.
+/// key once (`shared=ipc;network;`), then `[Session Bus Policy]` and `[System Bus Policy]`, each
+/// when a bus name of its bus is granted. Every section ends with an empty line.
 pub fn metadata_sections(grants: &[Grant]) -> String {
     let mut out = String::from("[Context]\n");
     for key in CONTEXT_KEYS {
@@ -265,19 +291,21 @@ pub fn metadata_sections(grants: &[Grant]) -> String {
         }
     }
     out.push('\n');
-    let names: Vec<&Grant> = grants
-        .iter()
-        .filter(|g| g.section == Section::SessionBusPolicy)
-        .collect();
-    if !names.is_empty() {
-        out.push_str("[Session Bus Policy]\n");
-        for g in names {
-            out.push_str(&format!("{}={}\n", g.key, g.value));
+    for section in BUS_SECTIONS {
+        let names: Vec<&Grant> = grants.iter().filter(|g| g.section == section).collect();
+        if !names.is_empty() {
+            out.push_str(&format!("[{}]\n", section.name()));
+            for g in names {
+                out.push_str(&format!("{}={}\n", g.key, g.value));
+            }
+            out.push('\n');
         }
-        out.push('\n');
     }
     out
 }
+
+/// The bus policy sections, in the order the generated metadata writes them.
+const BUS_SECTIONS: [Section; 2] = [Section::SessionBusPolicy, Section::SystemBusPolicy];
 
 /// One grant read back from a metadata file: [`Grant`] with owned text, as [`parse_sections`]
 /// finds it.
@@ -310,9 +338,9 @@ impl From<&Grant> for Granted {
 
 /// The grants of the permission sections of a Flatpak metadata file: the inverse of
 /// [`metadata_sections`] (`tests/permissions_golden.rs` holds the round trip). `[Context]` list
-/// keys give one grant per entry, `[Session Bus Policy]` one per key; every other section and
-/// every `[Context]` key outside [`CONTEXT_KEYS`] is not a permission this table can grant and is
-/// skipped. `None` when the file says something the generator never writes and the comparison
+/// keys give one grant per entry, `[Session Bus Policy]` and `[System Bus Policy]` one per key;
+/// every other section and every `[Context]` key outside [`CONTEXT_KEYS`] is not a permission this
+/// table can grant and is skipped. `None` when the file says something the generator never writes and the comparison
 /// cannot read safely (fail closed, ADR-038): a `!` entry in a list (Flatpak's removal), or a
 /// permission section or a key in it that appears twice (the key file keeps only the last one, so
 /// a union would invent grants).
@@ -323,9 +351,13 @@ pub fn parse_sections(text: &str) -> Option<Vec<Granted>> {
     let mut seen_keys: Vec<(Section, String)> = Vec::new();
     for line in text.lines().map(str::trim) {
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = [Section::Context, Section::SessionBusPolicy]
-                .into_iter()
-                .find(|s| s.name() == name);
+            section = [
+                Section::Context,
+                Section::SessionBusPolicy,
+                Section::SystemBusPolicy,
+            ]
+            .into_iter()
+            .find(|s| s.name() == name);
             if let Some(s) = section {
                 if seen_sections.contains(&s) {
                     return None;
@@ -358,7 +390,7 @@ pub fn parse_sections(text: &str) -> Option<Vec<Granted>> {
                     });
                 }
             }
-            Section::SessionBusPolicy => out.push(Granted {
+            Section::SessionBusPolicy | Section::SystemBusPolicy => out.push(Granted {
                 section,
                 key: key.to_string(),
                 value: value.to_string(),
@@ -387,7 +419,9 @@ fn covers(have: &Granted, want: &Granted) -> bool {
             let (have_path, have_mode) = split_mode(&have.value);
             path == have_path && at_least(fs_rank(have_mode), fs_rank(mode))
         }
-        (Section::SessionBusPolicy, _) => at_least(bus_rank(&have.value), bus_rank(&want.value)),
+        (Section::SessionBusPolicy | Section::SystemBusPolicy, _) => {
+            at_least(bus_rank(&have.value), bus_rank(&want.value))
+        }
         _ => false,
     }
 }

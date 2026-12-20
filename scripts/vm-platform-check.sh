@@ -1399,21 +1399,28 @@ EOF
 }
 c8_inst=""
 c8_clean() { sample_clean "$c8_app" "$c8_inst"; }
-# c8_run <what>: starts the app, waits for its request, has the shell answer it once with entry $2, and waits for it to
-# finish; sets c8_inst and leaves the log in place. $1 names the run in the messages.
-c8_run() {
-    local out req="" n=0 log="$(log_of "$c8_app")"
-    rm -f "$log"
-    out="$(launch "$c8_app")"; c8_inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
-    [ -n "$c8_inst" ] && ok "Launch chip8 ($1): ok ($c8_inst)" || { bad "Launch chip8 ($1): $out"; return 1; }
-    # The sample prints nothing before it has a ROM: the request is what the shell sees, so ask for it until it is there.
+# answer_once <entry> <what> <log>: waits up to $c8_wait s for the first open ROM request the shell lists (the sample prints
+# nothing before it has a ROM, so the request is what the shell sees) and answers it once with <entry>, as the shell does
+# (AnswerAccess, as ruya-shell, never root). <what> names the run in the messages; <log> is the app's output, shown when
+# nothing was asked. vm-play-check.sh rom-door sources this file for it (RUY-1937: the same answer, for a .play).
+answer_once() {
+    local out req="" n=0
     while [ -z "$req" ] && [ "$n" -lt "$c8_wait" ]; do
         req="$(manage_as_shell ListAccessRequests | grep -o '"request" s "[0-9a-f]\{32\}"' | head -1 | grep -o '[0-9a-f]\{32\}')"
         [ -n "$req" ] || { sleep 1; n=$((n + 1)); }
     done
-    [ -n "$req" ] && ok "ListAccessRequests as the shell names the request ($1)" || { bad "chip8 ($1) asked for nothing: $(tr '\n' ' ' < "$log" 2>&1)"; return 1; }
-    out="$(manage_as_shell AnswerAccess ssas "$req" once 1 "$2")"
-    [ "$out" = 's "ok"' ] && ok "AnswerAccess once $2 ($1): ok" || { bad "AnswerAccess once $2 ($1): $out"; return 1; }
+    [ -n "$req" ] && ok "ListAccessRequests as the shell names the request ($2)" || { bad "chip8 ($2) asked for nothing: $(tr '\n' ' ' < "$3" 2>&1)"; return 1; }
+    out="$(manage_as_shell AnswerAccess ssas "$req" once 1 "$1")"
+    [ "$out" = 's "ok"' ] && ok "AnswerAccess once $1 ($2): ok" || { bad "AnswerAccess once $1 ($2): $out"; return 1; }
+}
+# c8_run <what>: starts the app, waits for its request, has the shell answer it once with entry $2, and waits for it to
+# finish; sets c8_inst and leaves the log in place. $1 names the run in the messages.
+c8_run() {
+    local out log="$(log_of "$c8_app")"
+    rm -f "$log"
+    out="$(launch "$c8_app")"; c8_inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
+    [ -n "$c8_inst" ] && ok "Launch chip8 ($1): ok ($c8_inst)" || { bad "Launch chip8 ($1): $out"; return 1; }
+    answer_once "$2" "$1" "$log" || return 1
     wait_line "$c8_app" '^(saved |chip8: )' "$c8_wait" \
         || { bad "chip8 ($1) did not finish: $(tail -n 5 "$log" 2>&1 | tr '\n' ' ')"; return 1; }
 }

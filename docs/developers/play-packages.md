@@ -211,6 +211,12 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `permissions.realtime` | `true`, same effect as `gamemode`. |
 | `permissions.devel` | `true` to allow ptrace (rare anti-tamper). High risk. |
 | `permissions.reasons` | A map of permission key to a short localized reason (at most 120 characters), shown next to it. |
+| `requires` | *Experimental.* What your package needs from the player's console; see [Ports that need the player's ROM](#ports-that-need-the-players-rom). Strict: a key the console does not know is refused (`requires.unknown_key`). |
+| `requires.rom` | A list of exactly one entry (`requires.rom_empty`, `requires.rom_too_many`): the game whose ROM you need. A disc set is one entry. |
+| `requires.rom[].system` | A system id of the console's `systems.toml` (`nes`, `chip8`, ...): 1 to 32 of `a-z`, `0-9` and `_`, not `all` or `manage` (`requires.system_invalid`); one the console does not know is refused at install (`requires.system_unknown`). |
+| `requires.rom[].sha1` | 1 to 16 distinct SHA-1s of the good dumps you support, 40 lowercase hex digits each (`requires.sha1_*`). For a set, its primary member's (a cue set's first data track, an m3u set's first disc's), the hash the console keys the game by. |
+| `requires.rom[].name` | The game's name, a localized map (`en` required, at most 60 characters, plain text), for "Needs your copy of <name>". |
+| `requires.rom[].size` | Optional: the primary file's size in bytes, shown to the player. Never checked. |
 | `data` | Where your saves are, for backup. |
 | `data.saves` | Up to 32 paths with a root name: `data:` (your `$XDG_DATA_HOME`), `config:`, `prefix:` (inside the Wine prefix) or `game:` (inside the `run.writable` folder tree, *experimental*). Each is at most 1030 bytes and has no `..` or `.` part and no `\`. |
 | `data.cache` | The same rules, for things that can be rebuilt (never backed up). |
@@ -381,8 +387,9 @@ The vocabulary is closed and static: you **request**, the shell shows each entry
 | `multiarch` | bool | "Runs 32-bit programs" | medium | only for 32-bit Windows code |
 | `gamemode`, `realtime` | bool | "Asks the system to prioritise it" | low | none |
 | `devel` | bool | "Can inspect other programs" | **high** | only for rare anti-tamper code; expect the admin gate |
+| `requires.rom` (*experimental*) | one entry, not a `permissions` key | "Asks for your own copy of a game" | low | none: it lets your game talk to the console's ROM door, which still asks the player for the game |
 
-`microphone`, `camera` and `bluetooth` are **not in the vocabulary yet**: a package that asks is refused with `permissions.unknown_key`. There is no host filesystem access, no bus name and no `--talk-name` to ask for.
+`microphone`, `camera` and `bluetooth` are **not in the vocabulary yet**: a package that asks is refused with `permissions.unknown_key`. There is no host filesystem access, no bus name and no `--talk-name` to ask for; the one bus line a package can have is the ROM door's, and it comes from `requires.rom`, not from a name you write ([below](#ports-that-need-the-players-rom)).
 
 By trust tier: a `developer` (signed) package gets low and medium freely, and high with the admin's PIN and a warning; an `unverified` (unsigned) package gets low and medium only, and a high request makes it uninstallable (`ceiling.refused`), not quietly reduced. `permissions.reasons` lets you put a short sentence next to a permission; the shell does not show it yet (RUY-803, RUY-805). Ask for the least you need: the page the player sees is the whole of your pitch.
 
@@ -413,6 +420,28 @@ Updates are ordered by `build`, signed, and run by the OS, never by the game. **
 3. **By hand:** the player installs a newer `.play` over the old one. The same key rule applies, and the saves stay.
 
 An update never runs while the game is running, and never adds a permission silently.
+
+## Ports that need the player's ROM
+
+*Experimental (ADR-039 and its amendment, RUY-1937); everything here may change before the first release.* A recompiled port or remake of a console game ships its own code and **no game data**: it reads the player's own copy of the game, which the player imported into the console's ROM collection. Say which game in `requires.rom` ([field reference](#field-reference)):
+
+```json
+"requires": {
+  "rom": [{
+    "system": "n64",
+    "sha1": ["<40 hex digits of the dump you support>"],
+    "name": { "en": "The Game" },
+    "size": 8388608
+  }]
+}
+```
+
+- **What it grants.** Your generated app gets exactly one more sandbox line, `[System Bus Policy] org.ruyaos.Platform1=talk`: the console's ROM door, the same one every sandboxed ROM app talks to ([ROMs](roms.md)). Nothing else: no bus name, policy or value is read from your package, and a package without `requires.rom` has no system bus at all. The player reads it as "Asks for your own copy of a game", low risk, so an unsigned package with it installs in developer mode; an update that adds it is shown as "The update adds: Asks for your own copy of a game".
+- **What it does not grant.** It pre-authorises nothing. Your game asks the door like any app: `org.ruyaos.Platform1.Roms.RequestRomAccess` with the scope `hash`, the `system` and your `sha1s`, then `OpenRom` of the entry the answer names, which gives read-only file descriptors ([ROMs](roms.md) has the calls, statuses and the order to set them up in). The player answers on the console's card; your hash list only says which dumps your game can use. When the player's collection has no matching dump, your game gets no file: the card says so and offers only Cancel.
+- **Before the game runs.** The console checks the `system` against its `systems.toml` at install (`requires.system_unknown`); a port of a system the console has no ROMs of cannot be installed. **Planned (RUY-1938):** the game's page and the Library show "Needs your copy of <name>" until a matching dump is in the collection.
+- **Ship no game data.** RuyaOS ships, downloads and suggests no ROMs, BIOS or game data, and neither may your package: the hashes are only a description of what the player's own dump must be. A sample port (CHIP-8, with its CC0 test ROM) and a how-to for players who build a port themselves are **planned** (RUY-1946).
+
+`ruya-pack inspect` prints the ROM your package needs and its line in the permissions.
 
 ## Legal duties for what you bundle
 
@@ -567,6 +596,14 @@ Common ones first:
 | `prefix.template_missing` | Fix run.prefix; the launcher creates dosdevices itself. |
 | `problems.truncated` | Fix the problems listed first, then run the command again. |
 | `requirements.arch` | Set requirements.arch to x86_64. |
+| `requires.rom_empty` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
+| `requires.rom_too_many` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
+| `requires.sha1_duplicate` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
+| `requires.sha1_empty` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
+| `requires.sha1_invalid` | Write each SHA-1 as its 40 hex digits in lower case, as sha1sum prints it. |
+| `requires.sha1_too_many` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
+| `requires.system_invalid` | Use a system id of the console's systems.toml, such as nes or chip8. |
+| `requires.unknown_key` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
 | `resolve.no_bundled` | Add the bundled block (path, version, licence) and the files under components/, or choose source system. |
 | `resolve.no_system_runner` | Give the component a bundled copy and source prefer-system or newest, or accept that the installer fetches the runner. |
 | `resolve.not_checked` | Pass --system-wine &lt;version&gt; (or --system-proton-ge, --system-runner family=version) to check the dry run. |

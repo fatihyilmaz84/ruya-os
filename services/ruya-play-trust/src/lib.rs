@@ -42,7 +42,7 @@ pub use inspect::{inspect, Context, Inspection, Refusal};
 pub use keys::{generate_key, PublicKey, SecretKey};
 pub use permissions::{
     added_to, diff, grants, metadata_sections, parse_sections, widened, words, Grant, Granted,
-    Permission, PermissionDiff, Section, HIGH_RISK_PAIRS, PERMISSIONS,
+    Permission, PermissionDiff, Section, HIGH_RISK_PAIRS, PERMISSIONS, PLATFORM_TALK, ROM_REQUEST,
 };
 pub use read_once::ReadOnce;
 pub use revocation::{
@@ -55,7 +55,7 @@ pub use signing::{
 };
 pub use store::{FileTrustStore, IdRecord, MemoryTrustStore, TrustStore};
 pub use tier::{
-    assess, ceiling, check_ceiling, decide_tier, Assessment, Ceiling, Gate, Request, Risk, Tier,
-    TierDecision, TierReason, CEILINGS,
+    assess, ceiling, check_ceiling, decide_tier, Asks, Assessment, Ceiling, Gate, Request, Risk,
+    Tier, TierDecision, TierReason, CEILINGS,
 };
 pub use trust_record::TrustRecord;

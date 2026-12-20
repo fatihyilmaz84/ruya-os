@@ -110,6 +110,7 @@
     "components": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/component" } },
     "run": { "$ref": "#/$defs/run" },
     "permissions": { "$ref": "#/$defs/permissions" },
+    "requires": { "$ref": "#/$defs/requires" },
     "data": {
       "type": "object",
       "properties": {
@@ -166,6 +167,12 @@
       "type": "object", "required": ["en"], "maxProperties": 30,
       "propertyNames": { "$ref": "#/$defs/languageTag" },
       "additionalProperties": { "$ref": "#/$defs/line", "maxLength": 120 }
+    },
+    "localizedRomName": {
+      "description": "The name of the game a requires.rom entry needs, per language; en is required.",
+      "type": "object", "required": ["en"], "maxProperties": 30,
+      "propertyNames": { "$ref": "#/$defs/languageTag" },
+      "additionalProperties": { "$ref": "#/$defs/line", "maxLength": 60 }
     },
     "credit": {
       "type": "object",
@@ -291,6 +298,26 @@
           "propertyNames": { "enum": ["network", "input", "removable_media", "multiarch", "gamemode", "realtime", "devel"] },
           "additionalProperties": { "$ref": "#/$defs/localizedReason" }
         }
+      }
+    },
+    "requires": {
+      "description": "What the package needs from the console (ADR-039). Strict, unlike the top level: it carries the ROM door's grant (05 section 8), so a key this console does not know is refused.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rom": { "type": "array", "minItems": 1, "maxItems": 1, "items": { "$ref": "#/$defs/romRequirement" } }
+      }
+    },
+    "romRequirement": {
+      "description": "The player's own copy of a game, by the SHA-1s of its good dumps (of a set: its primary member's). It pre-authorises nothing: the player answers the console's card. Whether the console knows the system is checked at install, not here.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["system", "sha1", "name"],
+      "properties": {
+        "system": { "type": "string", "pattern": "^[a-z0-9_]{1,32}$", "not": { "enum": ["all", "manage"] } },
+        "sha1": { "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": { "type": "string", "pattern": "^[0-9a-f]{40}$" } },
+        "name": { "$ref": "#/$defs/localizedRomName" },
+        "size": { "description": "The primary file's size in bytes, shown to the player.", "type": "integer", "minimum": 1, "maximum": 9007199254740992 }
       }
     }
   }

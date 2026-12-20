@@ -298,3 +298,58 @@ fn a_second_rotation_carries_the_first_and_numbers_itself_two() {
         i.continuity
     );
 }
+
+/// RUY-1937 (ADR-039 amendment): `inspect` prints the ROM a package needs and the request it makes
+/// in the console's words, the one the console's own inspect assessed.
+#[test]
+fn inspect_prints_the_rom_a_package_needs() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("game");
+    native(&dir);
+    let path = dir.join("play.json");
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    m["requires"] = json!({"rom": [{
+        "system": "chip8",
+        "sha1": ["0123456789abcdef0123456789abcdef01234567"],
+        "name": {"en": "Test Game"},
+        "size": 418
+    }]});
+    std::fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+    assert_ok(&build(&dir, &[]).0);
+    let o = run_p(&["inspect", "--json"], &[&dir]);
+    assert_ok(&o);
+    assert_eq!(o.json["requires_rom"][0]["system"], json!("chip8"));
+    assert_eq!(o.json["requires_rom"][0]["size"], json!(418));
+    let door = o.json["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["key"] == json!("requires.rom"))
+        .cloned();
+    assert_eq!(
+        door,
+        Some(
+            json!({"key": "requires.rom", "words": "Asks for your own copy of a game", "risk": "low"})
+        )
+    );
+    let text = run_p(&["inspect"], &[&dir]).text;
+    assert!(
+        text.contains(
+            "needs your copy of: Test Game (system chip8; 1 known good dump(s); 418 bytes)"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("Asks for your own copy of a game [low]"),
+        "{text}"
+    );
+    // Without requires nothing of it is printed.
+    m.as_object_mut().unwrap().remove("requires");
+    std::fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+    assert_ok(&build(&dir, &[]).0);
+    let text = run_p(&["inspect"], &[&dir]).text;
+    assert!(
+        !text.contains("needs your copy") && !text.contains("own copy"),
+        "{text}"
+    );
+}
