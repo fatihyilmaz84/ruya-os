@@ -31,7 +31,7 @@ shared `ds/` folder.
 | `rom-manager-art/` | RuyaOS ROM Manager Art | https://claude.ai/artifact/JsacQM8mQ5owrs5jAErffw | `1797536933-c7e2` (2026-12-17) | 26 | `04-design-system.md` 5.6 (the app's own artwork, RUY-1857); also holds the real image files and `make-art.py` |
 | `home/` | RuyaOS Home | https://claude.ai/artifact/HzokFJaEfYce9iesoK78ig | `1797582800-e8ab` (2026-12-18) | 42 | `02-shell.md` 1.10, `04-design-system.md` 5.7 (Home rows, pin, reorder, Settings > Home, RUY-932) |
 | `library-filters/` | RuyaOS Library Filters | https://claude.ai/artifact/TDdaSmkyuertsbopwKxbH3 | `1797605032-cf68` (2026-12-18) | 45 | `02-shell.md` 1.11, `04-design-system.md` 5.8 (Search, Filter and Sort & view, chip bar, sheets, card sizes, empty result, RUY-934) |
-| `cover-card/` | RuyaOS Cover Card | https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn | `1797725266-762b` (2026-12-20) | 29 | `04-design-system.md` 5.9 (the 2:3 Cover card and the cover grid of Games, RUY-1951); its README lists the art's sources (the pictures are uploads to the canvas, not in git) |
+| `cover-card/` | RuyaOS Cover Card | https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn | `1797725484-5ec0` (2026-12-20) | 28 | `04-design-system.md` 5.9 (the 2:3 Cover card and the cover grid of Games, RUY-1951); its README lists the art's sources (the pictures are uploads to the canvas, not in git) |
 
 In every folder: `Main.dc.html` is the canvas itself (the components and
 states), the other `*.dc.html` files are one frame each (`-720` is the 720p

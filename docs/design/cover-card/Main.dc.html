@@ -79,14 +79,15 @@ body{margin:0}
   </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["grid","row2","filtered","small","today","states","grounds"],"default":"grid"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"ground":{"editor":"enum","options":["blur","colour"],"default":"blur"},"fit":{"editor":"enum","options":["crop90","whole"],"default":"crop90"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["grid","row2","filtered","small","today","states","grounds"],"default":"grid"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"ground":{"editor":"enum","options":["blur","colour"],"default":"blur"},"fit":{"editor":"enum","options":["crop90","fill"],"default":"crop90"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
 class Component extends DCLogic {
   renderVals() {
     const scene = this.props.scene ?? 'grid';
     const lang = this.props.lang ?? 'en';
     const ground = this.props.ground ?? 'blur';
     const fit = this.props.fit ?? 'crop90';
-    const whole = fit === 'whole';
+    const fill = fit === 'fill';
+    const kept = (a) => Math.round(100 * Math.min(a / (2 / 3), (2 / 3) / a)) + ' %';
     const theme = this.props.theme ?? 'dreamglass';
     const E = { home: 'Home', games: 'Games', apps: 'Apps', media: 'Media', store: 'Store', search: 'Search', filter: 'Filter', sv: 'Sort & view',
       open: 'Open', options: 'Options', back: 'Back', sections: 'Sections', running: 'Running', unavailable: 'Unavailable', unidentified: 'Not identified', discs: '%1 discs' };
@@ -147,17 +148,17 @@ class Component extends DCLogic {
           row.forEach((c, i) => out.heads.push({ cls: 'note', style: 'left:' + (192 + i * 424) + 'px;top:' + (y - 56) + 'px', text: c.label }));
           place(row, 192, 160, y);
         });
-        out.heads.push({ cls: 'head', style: 'left:192px;top:24px', text: 'CoverCard states · Medium 264 x 396 + caption 72 · ground: ' + ground + (whole ? ' · always whole' : '') });
+        out.heads.push({ cls: 'head', style: 'left:192px;top:24px', text: 'CoverCard states · Medium 264 x 396 + caption 72 · ground: ' + (fill ? 'none, always fill' : ground) });
       } else {
         const cols = [
           { n: 'Steam 600 x 900: fills, no ground', g: by('Hades') },
-          { n: whole ? 'Mega Drive 0.70: fitted whole, nothing cut' : 'Mega Drive 0.70: cropped, keeps 95 %', g: by('Sonic 3 & Knuckles') },
-          { n: 'SNES (USA) 1.43: fitted', g: by('The Legend of Zelda: A Link to the Past') },
-          { n: 'Super Famicom 0.55: fitted', g: by('Super Mario Kart') },
-          { n: 'PlayStation 1.00: fitted', g: by('Final Fantasy VII') }];
-        [['blur', 'A  Blurred art: the picture itself, scaled to cover, blur 24 u, 35 % background veil'], ['colour', 'B  The art’s colours: AppArt’s two-stop ground, hue from ArtPalette, light 0.42 to 0.18']].forEach((v, r) => {
+          { n: 'Mega Drive 0.70: cropped, keeps 95 %', g: by('Sonic 3 & Knuckles') },
+          { n: fill ? 'SNES (USA) 1.43: cropped, keeps ' + kept(1.434) : 'SNES (USA) 1.43: fitted', g: by('The Legend of Zelda: A Link to the Past') },
+          { n: fill ? 'Super Famicom 0.55: cropped, keeps ' + kept(0.553) : 'Super Famicom 0.55: fitted', g: by('Super Mario Kart') },
+          { n: fill ? 'PlayStation 1.00: cropped, keeps ' + kept(1.0) : 'PlayStation 1.00: fitted', g: by('Final Fantasy VII') }];
+        (fill ? [['blur', 'Always fill: every picture cropped to the whole 2:3 card, centred; no ground']] : [['blur', 'A  Blurred art: the picture itself, scaled to cover, blur 24 u, 35 % background veil'], ['colour', 'B  The art’s colours: AppArt’s two-stop ground, hue from ArtPalette, light 0.42 to 0.18']]).forEach((v, r) => {
           const y = r === 0 ? 190 : 840;
-          out.rootH = 1330;
+          out.rootH = fill ? 700 : 1330;
           out.heads.push({ cls: 'head', style: 'left:108px;top:' + (y - 160) + 'px', text: v[1] });
           cols.forEach((c, i) => out.heads.push({ cls: 'note', style: 'left:' + (108 + i * 360) + 'px;top:' + (y - 82) + 'px;width:330px', text: c.n }));
           place(cols.map((c) => ({ item: item(c.g), ground: v[0] })), 108, 96, y);

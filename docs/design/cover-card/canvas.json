@@ -14,8 +14,8 @@
    "name": "Crop near-2:3 (90 %)"
   },
   {
-   "id": "whole",
-   "name": "Always whole"
+   "id": "fill",
+   "name": "Always fill"
   }
  ],
  "boards": {
@@ -131,69 +131,61 @@
    "h": 1080,
    "title": "6 Card size Small: 224 x 336, 7 covers a row · 1080p"
   },
-  "Whole-grounds.dc.html": {
+  "Fill-shapes.dc.html": {
    "x": 0,
    "y": 0,
    "w": 1920,
-   "h": 1330,
-   "title": "Always whole: A vs B with no picture ever cut (only an exact 2:3 fills) · 1080p",
-   "page": "whole"
+   "h": 700,
+   "title": "Always fill: the five box shapes, each cropped to the whole card · 1080p",
+   "page": "fill"
   },
-  "Whole-grid-blur.dc.html": {
+  "Fill-grid.dc.html": {
    "x": 0,
-   "y": 1450,
+   "y": 820,
    "w": 1920,
    "h": 1080,
-   "title": "Always whole: Games grid, ground A · 1080p",
-   "page": "whole"
+   "title": "Always fill: Games grid, every cover fills its card · 1080p",
+   "page": "fill"
   },
-  "Whole-grid-blur-tr.dc.html": {
+  "Fill-grid-tr.dc.html": {
    "x": 2000,
-   "y": 1450,
+   "y": 820,
    "w": 1920,
    "h": 1080,
-   "title": "Always whole: Games grid, ground A · Türkçe · 1080p",
-   "page": "whole"
+   "title": "Always fill: Games grid, every cover fills its card · Türkçe · 1080p",
+   "page": "fill"
   },
-  "Whole-grid-blur-720.dc.html": {
+  "Fill-grid-720.dc.html": {
    "x": 4000,
-   "y": 1450,
+   "y": 820,
    "w": 1280,
    "h": 720,
-   "title": "Always whole: Games grid, ground A · 720p",
-   "page": "whole"
+   "title": "Always fill: Games grid, every cover fills its card · 720p",
+   "page": "fill"
   },
-  "Whole-grid-blur-tr-720.dc.html": {
+  "Fill-grid-tr-720.dc.html": {
    "x": 5360,
-   "y": 1450,
+   "y": 820,
    "w": 1280,
    "h": 720,
-   "title": "Always whole: Games grid, ground A · Türkçe · 720p",
-   "page": "whole"
+   "title": "Always fill: Games grid, every cover fills its card · Türkçe · 720p",
+   "page": "fill"
   },
-  "Whole-grid-colour.dc.html": {
+  "Fill-states.dc.html": {
    "x": 0,
-   "y": 2650,
-   "w": 1920,
-   "h": 1080,
-   "title": "Always whole: Games grid, ground B · 1080p",
-   "page": "whole"
-  },
-  "Whole-states.dc.html": {
-   "x": 0,
-   "y": 3850,
+   "y": 2020,
    "w": 1920,
    "h": 1260,
-   "title": "Always whole: States, ground A · 1080p",
-   "page": "whole"
+   "title": "Always fill: States · 1080p",
+   "page": "fill"
   },
-  "Whole-small.dc.html": {
+  "Fill-small.dc.html": {
    "x": 0,
-   "y": 5230,
+   "y": 3400,
    "w": 1920,
    "h": 1080,
-   "title": "Always whole: Card size Small, 7 a row · 1080p",
-   "page": "whole"
+   "title": "Always fill: Card size Small, 7 a row · 1080p",
+   "page": "fill"
   },
   "Today-16x9.dc.html": {
    "x": 0,
@@ -236,14 +228,13 @@
   "Filtered.dc.html",
   "Filtered-720.dc.html",
   "Small.dc.html",
-  "Whole-grounds.dc.html",
-  "Whole-grid-blur.dc.html",
-  "Whole-grid-blur-tr.dc.html",
-  "Whole-grid-blur-720.dc.html",
-  "Whole-grid-blur-tr-720.dc.html",
-  "Whole-grid-colour.dc.html",
-  "Whole-states.dc.html",
-  "Whole-small.dc.html",
+  "Fill-shapes.dc.html",
+  "Fill-grid.dc.html",
+  "Fill-grid-tr.dc.html",
+  "Fill-grid-720.dc.html",
+  "Fill-grid-tr-720.dc.html",
+  "Fill-states.dc.html",
+  "Fill-small.dc.html",
   "Today-16x9.dc.html"
  ],
  "notes": {
@@ -310,22 +301,22 @@
    "size": 24,
    "text": "For comparison only: the grid as built today, 400 x 225 cards, the same art through AppArt (crop when 75 % of the height survives, else fitted on the colour ground)."
   },
-  "w1": {
+  "f1": {
    "x": -1100,
    "y": 0,
    "w": 900,
    "fill": "orange",
    "size": 24,
-   "text": "ALWAYS WHOLE: the same card, with one rule changed. No picture is ever cropped: only a picture within 1 % of 2:3 (Steam 600x900, a .play cover-900) fills the art edge to edge, which cuts nothing. Every other picture, Mega Drive and Genesis boxes (0.70 to 0.72) included, is fitted whole, 16 u in from every edge, on the ground (A or B, still the owner's choice). The cost: a Mega Drive box no longer fills the card; it shows a ground band of about 16 u at the sides and about 30 u above and below. Compare with the page “Crop near-2:3 (90 %)”.",
-   "page": "whole"
+   "text": "ALWAYS FILL: every picture is scaled to cover the whole 2:3 art and centred; whatever is outside is cut. No ground ever, so the A or B choice falls away. What survives of each box (share of the picture kept): Steam 600x900 and .play cover-900 100 %; Mega Drive 0.70 95 %; PlayStation 1.00 67 % (the PlayStation spine and the case's edges go); Super Famicom 0.55 83 % (top and bottom bands go); US SNES and N64 1.43 46 % (a little under half: the box's left and right, often the title's ends, go). Compare with the page “Crop near-2:3 (90 %)”.",
+   "page": "fill"
   },
   "title-whole": {
    "x": 0,
    "y": -300,
-   "text": "Always whole: no libretro box is ever cut (RUY-1951, the alternative to the 90 % crop)",
+   "text": "Always fill: every cover fills its whole card (RUY-1951, the alternative to fitting)",
    "kind": "title1",
    "maxW": 3920,
-   "page": "whole"
+   "page": "fill"
   }
  },
  "designSystems": [
