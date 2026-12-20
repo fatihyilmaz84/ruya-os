@@ -10,12 +10,12 @@
  },
  "pages": [
   {
-   "id": "crop",
-   "name": "Crop near-2:3 (90 %)"
+   "id": "fill",
+   "name": "Always fill (chosen)"
   },
   {
-   "id": "fill",
-   "name": "Always fill"
+   "id": "crop",
+   "name": "Crop near-2:3 (rejected)"
   }
  ],
  "boards": {
@@ -24,112 +24,128 @@
    "y": 0,
    "w": 1920,
    "h": 1330,
-   "title": "A vs B: the ground behind a cover that does not fill 2:3 (owner picks one) · 1080p"
+   "title": "A vs B: the ground behind a cover that does not fill 2:3 (owner picks one) · 1080p",
+   "page": "crop"
   },
   "Grid-blur.dc.html": {
    "x": 0,
    "y": 1450,
    "w": 1920,
    "h": 1080,
-   "title": "1 Games grid, 6 covers a row, first card focused, ground A (blurred art) · 1080p"
+   "title": "1 Games grid, 6 covers a row, first card focused, ground A (blurred art) · 1080p",
+   "page": "crop"
   },
   "Grid-blur-tr.dc.html": {
    "x": 2000,
    "y": 1450,
    "w": 1920,
    "h": 1080,
-   "title": "1 Games grid, 6 covers a row, first card focused, ground A (blurred art) · Türkçe · 1080p"
+   "title": "1 Games grid, 6 covers a row, first card focused, ground A (blurred art) · Türkçe · 1080p",
+   "page": "crop"
   },
   "Grid-blur-720.dc.html": {
    "x": 4000,
    "y": 1450,
    "w": 1280,
    "h": 720,
-   "title": "1 Games grid, 6 covers a row, first card focused, ground A (blurred art) · 720p"
+   "title": "1 Games grid, 6 covers a row, first card focused, ground A (blurred art) · 720p",
+   "page": "crop"
   },
   "Grid-blur-tr-720.dc.html": {
    "x": 5360,
    "y": 1450,
    "w": 1280,
    "h": 720,
-   "title": "1 Games grid, 6 covers a row, first card focused, ground A (blurred art) · Türkçe · 720p"
+   "title": "1 Games grid, 6 covers a row, first card focused, ground A (blurred art) · Türkçe · 720p",
+   "page": "crop"
   },
   "Grid-colour.dc.html": {
    "x": 0,
    "y": 2650,
    "w": 1920,
    "h": 1080,
-   "title": "2 Games grid, 6 covers a row, first card focused, ground B (art colours) · 1080p"
+   "title": "2 Games grid, 6 covers a row, first card focused, ground B (art colours) · 1080p",
+   "page": "crop"
   },
   "Grid-colour-tr.dc.html": {
    "x": 2000,
    "y": 2650,
    "w": 1920,
    "h": 1080,
-   "title": "2 Games grid, 6 covers a row, first card focused, ground B (art colours) · Türkçe · 1080p"
+   "title": "2 Games grid, 6 covers a row, first card focused, ground B (art colours) · Türkçe · 1080p",
+   "page": "crop"
   },
   "Grid-colour-720.dc.html": {
    "x": 4000,
    "y": 2650,
    "w": 1280,
    "h": 720,
-   "title": "2 Games grid, 6 covers a row, first card focused, ground B (art colours) · 720p"
+   "title": "2 Games grid, 6 covers a row, first card focused, ground B (art colours) · 720p",
+   "page": "crop"
   },
   "Grid-colour-tr-720.dc.html": {
    "x": 5360,
    "y": 2650,
    "w": 1280,
    "h": 720,
-   "title": "2 Games grid, 6 covers a row, first card focused, ground B (art colours) · Türkçe · 720p"
+   "title": "2 Games grid, 6 covers a row, first card focused, ground B (art colours) · Türkçe · 720p",
+   "page": "crop"
   },
   "States.dc.html": {
    "x": 0,
    "y": 3850,
    "w": 1920,
    "h": 1260,
-   "title": "3 States: default, focused, Running, Unavailable, Not identified, no art, long title, detail · 1080p"
+   "title": "3 States: default, focused, Running, Unavailable, Not identified, no art, long title, detail · 1080p",
+   "page": "crop"
   },
   "States-tr.dc.html": {
    "x": 2000,
    "y": 3850,
    "w": 1920,
    "h": 1260,
-   "title": "3 States: default, focused, Running, Unavailable, Not identified, no art, long title, detail · Türkçe · 1080p"
+   "title": "3 States: default, focused, Running, Unavailable, Not identified, no art, long title, detail · Türkçe · 1080p",
+   "page": "crop"
   },
   "States-colour.dc.html": {
    "x": 0,
    "y": 5230,
    "w": 1920,
    "h": 1260,
-   "title": "3b States on ground B · 1080p"
+   "title": "3b States on ground B · 1080p",
+   "page": "crop"
   },
   "Row2.dc.html": {
    "x": 0,
    "y": 6610,
    "w": 1920,
    "h": 1080,
-   "title": "4 Second row focused: the grid scrolled one whole row, the next row peeks · 1080p"
+   "title": "4 Second row focused: the grid scrolled one whole row, the next row peeks · 1080p",
+   "page": "crop"
   },
   "Filtered.dc.html": {
    "x": 0,
    "y": 7810,
    "w": 1920,
    "h": 1080,
-   "title": "5 Filtered to one system (SNES): the chip bar of 04 5.8 over the covers · 1080p"
+   "title": "5 Filtered to one system (SNES): the chip bar of 04 5.8 over the covers · 1080p",
+   "page": "crop"
   },
   "Filtered-720.dc.html": {
    "x": 2000,
    "y": 7810,
    "w": 1280,
    "h": 720,
-   "title": "5 Filtered to one system (SNES): the chip bar of 04 5.8 over the covers · 720p"
+   "title": "5 Filtered to one system (SNES): the chip bar of 04 5.8 over the covers · 720p",
+   "page": "crop"
   },
   "Small.dc.html": {
    "x": 0,
    "y": 9010,
    "w": 1920,
    "h": 1080,
-   "title": "6 Card size Small: 224 x 336, 7 covers a row · 1080p"
+   "title": "6 Card size Small: 224 x 336, 7 covers a row · 1080p",
+   "page": "crop"
   },
   "Fill-shapes.dc.html": {
    "x": 0,
@@ -192,21 +208,24 @@
    "y": 10210,
    "w": 1920,
    "h": 1080,
-   "title": "7 For comparison: today’s 16:9 grid with the same real art (AppArt fitted, colour ground) · 1080p"
+   "title": "7 For comparison: today’s 16:9 grid with the same real art (AppArt fitted, colour ground) · 1080p",
+   "page": "crop"
   },
   "Main.dc.html": {
    "x": 0,
    "y": 11410,
    "w": 1920,
    "h": 1080,
-   "title": "Main: the parameterised screen (scene, lang, ground, theme)"
+   "title": "Main: the parameterised screen (scene, lang, ground, theme)",
+   "page": "crop"
   },
   "Cover.dc.html": {
    "x": 2000,
    "y": 11410,
    "w": 264,
    "h": 468,
-   "title": "Cover: one CoverCard (item, w, ground, focused)"
+   "title": "Cover: one CoverCard (item, w, ground, focused)",
+   "page": "crop"
   }
  },
  "order": [
@@ -243,7 +262,8 @@
    "y": -300,
    "text": "RuyaOS Cover Card (RUY-1951): the Games grid on 2:3 covers",
    "kind": "title1",
-   "maxW": 3920
+   "maxW": 3920,
+   "page": "crop"
   },
   "n0": {
    "x": -1100,
@@ -251,7 +271,8 @@
    "w": 900,
    "fill": "orange",
    "size": 24,
-   "text": "OWNER'S CHOICE: A or B. A box that is not 2:3 (a US SNES or N64 box, a Super Famicom box, a PlayStation case) is fitted whole, 16 u (spaceS) from every edge, radiusS 12, shadowPanel, centred; the ground fills the rest. A: the same picture blurred behind itself (24 u, a 35 % veil of background); on the Performance tier, which has no blur, A falls back to B. B: AppArt's existing fitted ground (RUY-1823): two stops of the picture's own hue, no blur, the same on every tier. A cover within 10 % of 2:3 (Steam 600x900, a .play cover-900, Mega Drive boxes at 0.70) is cropped to fill and shows no ground in either."
+   "text": "OWNER'S CHOICE: A or B. A box that is not 2:3 (a US SNES or N64 box, a Super Famicom box, a PlayStation case) is fitted whole, 16 u (spaceS) from every edge, radiusS 12, shadowPanel, centred; the ground fills the rest. A: the same picture blurred behind itself (24 u, a 35 % veil of background); on the Performance tier, which has no blur, A falls back to B. B: AppArt's existing fitted ground (RUY-1823): two stops of the picture's own hue, no blur, the same on every tier. A cover within 10 % of 2:3 (Steam 600x900, a .play cover-900, Mega Drive boxes at 0.70) is cropped to fill and shows no ground in either.",
+   "page": "crop"
   },
   "n0b": {
    "x": -1100,
@@ -259,7 +280,8 @@
    "w": 900,
    "fill": "gray",
    "size": 24,
-   "text": "Box art: libretro-thumbnails Named_Boxarts (the URL ruya-romfetch asks: raw.githubusercontent.com/libretro-thumbnails/<System>/master/Named_Boxarts/<No-Intro name>.png; thumbnails.libretro.com answered 404 on 2026-12-20), Steam's library_600x900_2x for Hades and Hollow Knight. Uploaded to this canvas only to draw it; publishers' art, never in git."
+   "text": "Box art: libretro-thumbnails Named_Boxarts (the URL ruya-romfetch asks: raw.githubusercontent.com/libretro-thumbnails/<System>/master/Named_Boxarts/<No-Intro name>.png; thumbnails.libretro.com answered 404 on 2026-12-20), Steam's library_600x900_2x for Hades and Hollow Knight. Uploaded to this canvas only to draw it; publishers' art, never in git.",
+   "page": "crop"
   },
   "n1": {
    "x": -1100,
@@ -267,7 +289,8 @@
    "w": 900,
    "fill": "blue",
    "size": 24,
-   "text": "Medium cover = cardWidthCover 264 x 396 (2:3) + the caption 72 (cardCaptionHeight) under the art, not on it: the box art stays whole and the title reads on the page ground. 6 columns at every resolution (floor((1728 + 24) / (264 + 24)) = 6, 12 u left and right). One whole row fits between the bar (y 393) and the shade (y 898): row pitch 492; the second row peeks at peekOpacity. 720p is the same layout x 2/3."
+   "text": "Medium cover = cardWidthCover 264 x 396 (2:3) + the caption 72 (cardCaptionHeight) under the art, not on it: the box art stays whole and the title reads on the page ground. 6 columns at every resolution (floor((1728 + 24) / (264 + 24)) = 6, 12 u left and right). One whole row fits between the bar (y 393) and the shade (y 898): row pitch 492; the second row peeks at peekOpacity. 720p is the same layout x 2/3.",
+   "page": "crop"
   },
   "n2": {
    "x": -1100,
@@ -275,7 +298,8 @@
    "w": 900,
    "fill": "orange",
    "size": 24,
-   "text": "Caption: the title typeCaption DemiBold text, 8 u (spaceXs) under the art, up to two lines then elided; with a detail (a disc set's \"3 discs\") the title takes one line and the detail typeCaption textDim the second. Pills are the Art card's (solid Badge, top-right 8 u in): Running success, Unavailable neutral, Not identified warning. No art: the id-hash tint and the initial typeHero Light, centred in the art. Focus: the whole card x 1.08, ring 4 u on the art, lift shadow and glow of the art's hue."
+   "text": "Caption: the title typeCaption DemiBold text, 8 u (spaceXs) under the art, up to two lines then elided; with a detail (a disc set's \"3 discs\") the title takes one line and the detail typeCaption textDim the second. Pills are the Art card's (solid Badge, top-right 8 u in): Running success, Unavailable neutral, Not identified warning. No art: the id-hash tint and the initial typeHero Light, centred in the art. Focus: the whole card x 1.08, ring 4 u on the art, lift shadow and glow of the art's hue.",
+   "page": "crop"
   },
   "n3": {
    "x": -1100,
@@ -283,7 +307,8 @@
    "w": 900,
    "fill": "blue",
    "size": 24,
-   "text": "Scroll rule unchanged (RowGrid, RUY-1336): by whole rows, the focused row always whole above the shade. With one whole row a screen, Down scrolls one row (492 u)."
+   "text": "Scroll rule unchanged (RowGrid, RUY-1336): by whole rows, the focused row always whole above the shade. With one whole row a screen, Down scrolls one row (492 u).",
+   "page": "crop"
   },
   "n4": {
    "x": -1100,
@@ -291,7 +316,8 @@
    "w": 900,
    "fill": "blue",
    "size": 24,
-   "text": "Card size on Games: Small 224 x 336 (7 columns) and Medium 264 x 396 (6, the default). There is no Large cover: a taller row would push the focused caption into the shade (the clear zone is 505 u high); Large stays a 16:9 size for Apps."
+   "text": "Card size on Games: Small 224 x 336 (7 columns) and Medium 264 x 396 (6, the default). There is no Large cover: a taller row would push the focused caption into the shade (the clear zone is 505 u high); Large stays a 16:9 size for Apps.",
+   "page": "crop"
   },
   "n5": {
    "x": -1100,
@@ -299,7 +325,8 @@
    "w": 900,
    "fill": "gray",
    "size": 24,
-   "text": "For comparison only: the grid as built today, 400 x 225 cards, the same art through AppArt (crop when 75 % of the height survives, else fitted on the colour ground)."
+   "text": "For comparison only: the grid as built today, 400 x 225 cards, the same art through AppArt (crop when 75 % of the height survives, else fitted on the colour ground).",
+   "page": "crop"
   },
   "f1": {
    "x": -1100,
@@ -307,13 +334,13 @@
    "w": 900,
    "fill": "orange",
    "size": 24,
-   "text": "ALWAYS FILL: every picture is scaled to cover the whole 2:3 art and centred; whatever is outside is cut. No ground ever, so the A or B choice falls away. What survives of each box (share of the picture kept): Steam 600x900 and .play cover-900 100 %; Mega Drive 0.70 95 %; PlayStation 1.00 67 % (the PlayStation spine and the case's edges go); Super Famicom 0.55 83 % (top and bottom bands go); US SNES and N64 1.43 46 % (a little under half: the box's left and right, often the title's ends, go). Compare with the page “Crop near-2:3 (90 %)”.",
+   "text": "ALWAYS FILL: every picture is scaled to cover the whole 2:3 art and centred; whatever is outside is cut. No ground ever, so the A or B choice falls away. What survives of each box (share of the picture kept): Steam 600x900 and .play cover-900 100 %; Mega Drive 0.70 95 %; PlayStation 1.00 67 % (the PlayStation spine and the case's edges go); Super Famicom 0.55 83 % (top and bottom bands go); US SNES and N64 1.43 46 % (a little under half: the box's left and right, often the title's ends, go). CHOSEN by the owner, 2026-12-20. The page “Crop near-2:3 (rejected)” keeps the alternative for the record.",
    "page": "fill"
   },
   "title-whole": {
    "x": 0,
    "y": -300,
-   "text": "Always fill: every cover fills its whole card (RUY-1951, the alternative to fitting)",
+   "text": "Always fill: every cover fills its whole card (RUY-1951; the owner chose this, 2026-12-20)",
    "kind": "title1",
    "maxW": 3920,
    "page": "fill"
