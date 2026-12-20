@@ -33,6 +33,7 @@ The lead follows the root `CLAUDE.md` (rules, commit format, definition of done)
 - Paper Plane (the source of truth since 2026-11-12, `CLAUDE.md`): `summary usage=true` (counts, in flight, blocked, waiting on the owner, stale claims, tokens), `list label=inbox`, `list label=owner-decision`, `list label=vm-queue`, `formation` with no arguments (the goals and their progress; `PLANNING.md` step 4), `changes` since the cursor in `LEAD-NOTES.md`. Pick builder work goal by goal: finish a formation's ready tickets before opening the next one. `docs/STATUS*.md` and `docs/tasks/` are a frozen archive: never edit them.
 - `git log --oneline <last-reviewed>..HEAD`: everything since the last lead review.
 - `git status` must be clean (see the rule above).
+- `scripts\stale-procs.ps1 -Stop`: processes earlier Claude sessions left behind (a tool call's shell and everything under it, older than 6 h) are the lead's to stop, without asking (owner, 2026-12-20: two `python3 -` spinners at 100 % CPU for a day made the VM check lint hang). Again at the handoff (step 7). Never the owner's own programs.
 
 ### 2. Verify independently (never trust an Outcome on its own)
 - `.\scripts\dev.ps1 test` → must be ALL GREEN.

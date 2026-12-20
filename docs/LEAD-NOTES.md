@@ -1,37 +1,37 @@
 # Lead notes (handoff between lead sessions)
 
-The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-alive rule: never 60 min without a model turn, Monitors of at most 29 min, re-armed; `lead-clock.ps1 -Seen` when the owner writes). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`; tokens in `D:\dev\paperplane_tokens\ruyaos\`); goals are formations. Context window 400k; a fresh lead starts at about 25-30 %. Weekly usage 10 % on 2026-12-19 (resets 12-25 18:00 UTC). The Dell: `ssh -i ~/.ssh/ruyaos_dev root@192.168.178.109` (Git Bash), **image 0.0.124** (rollback 0.0.123); the owner's ROMs (Zelda 3 US, Sonic 3 & Knuckles) are imported in its ROM Manager.
+The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-alive rule: never 60 min without a model turn, Monitors of at most 29 min, re-armed; `lead-clock.ps1 -Seen` when the owner writes; **`stale-procs.ps1 -Stop` at the start and the handoff**, owner 2026-12-20). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`; tokens in `D:\dev\paperplane_tokens\ruyaos\`); goals are formations. Context window 400k. Weekly usage 14 % on 2026-12-20 (resets 12-25 18:00 UTC). The Dell: `ssh -i ~/.ssh/ruyaos_dev root@192.168.178.109` (Git Bash), image 0.0.124; it keeps the RUY-1931 spike apps and developer mode.
 
-**OWNER RULES NOW (2026-12-19):** ROM tickets first, at least two lanes, keep the session alive. One image per batch after its merges. New owner interest: open-source ports fed by the ROM Manager (RUY-1931 spike below); arcade sets later (RUY-1887).
+**OWNER RULES (2026-12-19):** fix the findings, then mature the ROM service; at least two lanes; Opus builders and Opus reviews for complex tickets; review each ticket against main before dispatch. One image per batch after its merges.
 
-## State after lead-103 (Opus 5.5, 2026-12-19)
+## State after lead-104 (Opus 5.5, 2026-12-20, handed off at 60 % context)
 
-- **Pushed:** 756cdcc0 (GitHub CI green). Everything up to this handoff is pushed (920ec65e; the first push-main run was stopped by a `tst_art_fitted` flake in the Linux job, and the re-run passed: RUY-1927, now high).
-- **Merged and Done:** RUY-1809 (mover.rs split: pending.rs, fsio.rs, testsupport.rs; gate GREEN 3192/0). **RUY-1912** (kit FilterBar/FilterChip/FilterSheet) merged with three APPROVEs; gate GREEN, Done, worktree removed.
-- **Merged and Done after the handoff:** RUY-1899 (A18 b2, group_signed; Opus review APPROVE; gate GREEN 3232/0; worktree removed). Its VM check `vm-roms-check.sh signature` and the Dell Burnout xiso re-import are queued on RUY-1638. Inbox: RUY-1943, 1944. **No builder is in flight.**
-- **RUY-1931 spike Done (owner's ports):** Zelda 3 (snesrev, a first-start asset extraction) and Sonic 3 A.I.R. (a 22-line patch) built in a podman container on the Dell, packaged as local .play and launched from Games with the owner's ROMs through OpenRom. Dell-only workarounds: a flatpak override for Platform1 and root answering the ROM card. The gaps are RUY-1937 (high: .play has no Platform1 route; requires.rom not implemented) to 1941; owner decision RUY-1942 (shipping ports; recommendation: ship none). The files are in `D:\dev\recomp-spike\ruya-port\` (never in git).
-- **Image 0.0.124** (main 756cdcc0, built from a detached worktree (removed); CHAIN OK, 133 min build, slow Fedora mirror). VM queue 11 PASS / 1 FAIL (RUY-1638 comment): `vm-kit-check.sh check` has no ruya-input/pad1 node, the same as on 0.0.122 -> **RUY-1936** (high). Dell degraded only by `bootloader-update.service` (Secure Boot CA 2023 missing in firmware; also 0.0.123; RUY-24 comment).
-- **RUY-1873 answered:** ADR-048 **A22** (architect): playability is read through A17.3's DefaultApp (gains `playable b`), with no new edge. Split into RUY-1928 (Play answers no-app/unavailable, can go now) and RUY-1929 (after RUY-1817). RUY-1817 and RUY-1819 are amended by comments.
-- **ROM chain next:** RUY-1899 (in flight) -> RUY-1871 (A20 part a, Opus) -> RUY-1918 (A21, Opus) -> RUY-1900 (A19 iso9660, Opus) -> 1901, 1903. Library filters: RUY-1913 (needs RUY-1880) -> 1915, 1916 -> 1914. Then RUY-1910, 1919 (ADR-058 fixtures), 1921 (lint-adr-refs), 1928.
-- **Filed this session:** RUY-1923-1927 (lead-102 inbox), 1930 (fsio traits), 1932-1935 (RUY-1912 reviews), 1936 (kit pad1).
-- **Worktree `...\RUY-1740`:** git no longer knows it; remove it with `worktree-done.ps1 -Leftovers -Remove`.
-- **Owner decided 2026-12-19 (late):** RUY-1942 ship no third-party ports (player-built local .play only, plus a how-to); arcade sets later (RUY-1887); RUY-1772 the limit-reached toast shows at once, even over a game; RUY-1716 "%1 ayrıldı", the rest as listed. Owner goal for lead-104: fix the findings (RUY-1936, 1927 first) and mature the ROM service.
-- **Open owner questions:** Paper Plane 0.38.0 upgrade; default store hosting RUY-65; 5a roadmap status not recorded in 00 section 6.
+- **NOT PUSHED.** origin/main = 544d3254. Local main has: RUY-1772+1716 merge, RUY-1951 design (two merges), RUY-1927 merge, and this handoff commit (stale-procs.ps1, LEAD.md rule).
+- **RUY-1772 merge gate RED only in the VM check lint:** sections roms-drive, platform-sandbox, image-installation hung to 1800 s under 4-lane load (Qt Quick 3233/0, Rust green; the branch touched no VM script). A re-run of the three sections alone was started (results in `output\vmt-rerun.txt`, logs `output\vmt-<section>.log`). **First thing:** read it. Green -> the gate counts; run `push-main.ps1` (it runs the full test: do it when no lane is building, or it hangs the same way). Red for a real reason -> revert the RUY-1772 merge and reopen 1772/1716. RUY-1927 (Done, approved) is merged on top and rides on the same push gate.
+- **In flight (builders were dispatched by lead-104; their HANDOFFs return to that session; if it is gone, read the tickets' handoff comments and worktrees):**
+  - RUY-1936 (kit pad1, Opus, VM + Dell rights) `D:\dev\RuyaOS-worktrees\RUY-1936`.
+  - RUY-1871 (ROM allowlist A20a, Opus) `...\RUY-1871`, had a commit b2eba951. Needs an Opus `ruya-reviewer`.
+  - RUY-1928 (Play no-app/unavailable, Sonnet, public API) `...\RUY-1928`: needs `ruya-api-reviewer` beside the code review.
+  - Worktrees `...\RUY-1772` and `...\RUY-1927` are merged: remove with `worktree-done.ps1` after the push gate.
+- **Ready next (reviewed before the build this session):** RUY-1937 (ROM-door ports: requires.rom + the Platform1 talk grant, ADR-039 amendment; Opus pre-build review done, split into 1937 / 1938 / 1946; Opus builder). ROM chain after RUY-1871 merges: RUY-1918 -> 1900 -> 1901, 1903; then RUY-1930, 1943, 1944, 1941 (same mover/systems files: serial).
+- **Filed:** RUY-1946 (hello-recomp sample + how-to), 1947 (high: forget an app's ROM choices on removal), 1948 (Store refuses `play.*`), 1949 (high: VM-check sections hang under load; relates 1832, 1697, 1839), 1950 (tst_art_fitted 3 s picture waits), 1952 (libretro Snaps/Titles as ROM heroes), 1953 (owner-decision: art source), 1954 (build the CoverCard), 1956 (architect: ruyaos.org art catalog).
+- **Stale processes:** two `python3 -` spinners (PIDs 131300, 249996, 1-2 days at 100 % CPU) and three 77 h shells stopped (owner approved and made it a rule); RUY-1839 can close once the next lead checks nothing returns.
+
+## Owner topics this session
+- **Art (RUY-1951 Done):** canvas https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn, export `docs/design/cover-card/`, 04 section 5.9. Open owner choices: **fill vs fit** (Always fill crops US SNES/N64 boxes to 46 %; "crop near-2:3 (90 %)" keeps them whole on a ground) and, for fit, **ground A (blurred art) vs B (the art's colours)**. RUY-1954 waits for these.
+- **Art source (RUY-1953):** terms read (IGDB/Twitch forbids re-distribution and storage beyond a 24 h cache; SteamGridDB personal non-commercial, no distribution; ScreenScraper per-user accounts, free software only, hash matching). Owner said "not yet" to the ScreenScraper recommendation, then gave the direction: **a ruyaos.org art catalog first** (keyed by sha1, IGDB id, Steam appid...), other sources as fallback; options (e) logo role and (f) LaunchBox/ES-DE folder import added. RUY-1956 asks the architect for the design; the rights question (publisher art on our server) is the owner's.
 
 ## Concerns (ranked)
-1. **The harness's auto-mode check denied a builder's `git commit` twice** (RUY-1809, Sonnet; reason "Deception or Mistreatment of Humans" on an ordinary message). The lead does not commit after a denial without the owner, who approved it once for 1809. If it repeats, ask the owner, and look for a pattern (message text, `git add -A`).
-2. The vm-kit-check pad1 failure recurs across images (RUY-1853, RUY-1936).
-3. Gate time under lanes; RUY-1919 is the fix.
-4. Spec lines of 36 KB conflict (ADR-059, RUY-1920).
+1. Lanes + full `dev.ps1 test` overload the machine: VM-check sections hang at 1800 s (RUY-1949). Run gates and push-main with at most two lanes building.
+2. The harness denied a builder's `git commit` twice before (RUY-1809); not seen this session.
+3. vm-kit-check pad1 (RUY-1936 in flight).
 
-## Process in lead-103
-- The image was built from a detached worktree, so merges could continue during the 2.5 h build. `image-chain` then prints "at unknown" (WSL cannot read the worktree gitdir): cosmetic.
-- The VM queue went to a Sonnet agent: lean, and it worked. Note: `vm-queue.ps1 -Checks` needs a real array (a comma list given to a child powershell is one string).
-- Process: none enforced.
+## Process in lead-104
+- Process: `scripts/stale-procs.ps1` + LEAD.md step 1 (owner rule: stop what Claude sessions left behind).
 
 ## Quality signals (earlier rows are in `git log -p docs/LEAD-NOTES.md`)
 
 | Date | Range reviewed | Tasks | Findings (fixed / filed) | `dev.ps1 test` | VM |
 |---|---|---|---|---|---|
-| 2026-12-19 (lead-102) | 77f5e6fd..756cdcc0 | 1885, 1886, 1890, 1911, 1898, 1907 + A19-A21 | 0 blocking; 22 filed | gates GREEN | none |
-| 2026-12-19 (lead-103) | 756cdcc0..HEAD | 1809, 1912, 1899 merged; 1931 spike Done; A22 | 0 blocking; 3 spec gaps fixed; 20 filed | gate 1809 GREEN 3192/0 | 0.0.124: 11 PASS / 1 FAIL (kit pad1) |
+| 2026-12-19 (lead-103) | 756cdcc0..544d3254 | 1809, 1912, 1899 merged; 1931 spike Done; A22 | 0 blocking; 3 spec gaps fixed; 20 filed | gate 1809 GREEN 3192/0 | 0.0.124: 11 PASS / 1 FAIL (kit pad1) |
+| 2026-12-20 (lead-104) | 544d3254..HEAD | 1772, 1716, 1927 merged; 1951 design | 0 blocking; 11 filed | gate 1772 RED (VM lint hangs only; Qt 3233/0) | none |
