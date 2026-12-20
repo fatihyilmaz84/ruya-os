@@ -254,12 +254,12 @@
     <message>
         <location line="+1"/>
         <source>No app on this console plays %1 games yet.</source>
-        <translation type="unfinished"></translation>
+        <translation>No app on this console plays %1 games yet.</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Connect this game&apos;s drive.</source>
-        <translation type="unfinished"></translation>
+        <translation>Connect this game&apos;s drive.</translation>
     </message>
     <message>
         <location line="+1"/>
