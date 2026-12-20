@@ -237,12 +237,12 @@
     </message>
     <message>
         <location line="+1"/>
-        <location line="+241"/>
+        <location line="+245"/>
         <source>Only an admin can fix a match or delete a game.</source>
         <translation>Only an admin can fix a match or delete a game.</translation>
     </message>
     <message>
-        <location line="-236"/>
+        <location line="-238"/>
         <source>Games doesn&apos;t list this game yet. Try again in a moment.</source>
         <translation>Games doesn&apos;t list this game yet. Try again in a moment.</translation>
     </message>
@@ -250,6 +250,16 @@
         <location line="+1"/>
         <source>This profile can&apos;t start games from here.</source>
         <translation>This profile can&apos;t start games from here.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No app on this console plays %1 games yet.</source>
+        <translation>No app on this console plays %1 games yet.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Connect this game&apos;s drive.</source>
+        <translation>Connect this game&apos;s drive.</translation>
     </message>
     <message>
         <location line="+1"/>

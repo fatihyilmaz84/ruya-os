@@ -171,10 +171,14 @@ RomPage {
         "not-allowed": qsTr("Only an admin can fix a match or delete a game.")
     })
     // A refused Play has its own words: its "not-found" is the console's Games not holding the game (yet), its
-    // "not-allowed" a profile that may not play from here; "failed" is the shell not starting a game now.
+    // "not-allowed" a profile that may not play from here; "no-app" no installed app plays its system and "unavailable" a
+    // member's drive is absent (the shell answers both, ADR-048 A22, and shows nothing itself); "failed" is the shell not
+    // starting a game now.
     readonly property var playWords: ({
         "not-found": qsTr("Games doesn't list this game yet. Try again in a moment."),
         "not-allowed": qsTr("This profile can't start games from here."),
+        "no-app": qsTr("No app on this console plays %1 games yet.").arg(page.systemName(page.record.system ?? "")),
+        "unavailable": qsTr("Connect this game's drive."),
         "failed": qsTr("The console can't start this game now. Try again.")
     })
     readonly property string refusalText: starting.problem !== "" ? refusalCaption(starting.problem, playWords)

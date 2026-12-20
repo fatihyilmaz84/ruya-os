@@ -735,6 +735,7 @@ const ANSWERS: &[Status] = &[
     Status::InvalidArgument,
     Status::NotFound,
     Status::Busy,
+    Status::NoApp,
     Status::Unavailable,
     Status::Failed,
 ];
@@ -3024,6 +3025,29 @@ mod tests {
         let (status, job, names) = response(&drain(&mut door));
         assert_eq!((status, job.as_str()), (Status::Ok, "job-7"));
         assert_eq!(names, [apps[0].name.clone()]);
+    }
+
+    /// ADR-048 A22: a Play the shell cannot start is answered `no-app` (Library1's candidate set for the
+    /// system is empty) or `unavailable` (a member's drive is absent); both reach the instance as they are.
+    #[test]
+    fn a_play_is_answered_no_app_or_unavailable() {
+        let (t, apps) = setup(&[(1, MANAGER, "1")]);
+        for (word, expected) in [
+            ("no-app", Status::NoApp),
+            ("unavailable", Status::Unavailable),
+        ] {
+            let id = t.ask(&apps[0], Asked::Play(&entry(1))).expect("opens");
+            t.notices();
+            assert_eq!(
+                answer(&mut t.door(), &id, word, "", Manager::Shell),
+                Status::Ok,
+                "{word}"
+            );
+            assert_eq!(
+                response(&t.notices()),
+                (expected, String::new(), vec![apps[0].name.clone()])
+            );
+        }
     }
 
     #[test]

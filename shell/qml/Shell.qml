@@ -918,7 +918,8 @@ FocusScope {
     // The one Play decision (RUY-1416, 02 §1.8): the game page's Play (and its picker's choice) and a manager app's
     // RomsManage.Play (ManagePlay) call it, so both start a game the same way. `playWith`: the ROM's PlayWithState when
     // its answer counts (the game page's Play of a ROM, a manager's Play), else null. A ROM that cannot start says why
-    // (its drive, no app at all); one with nothing chosen ("choose") opens the Play with picker (`openPicker`) and starts
+    // (its drive, no app at all), as a toast: a manager's Play never gets here with such a game (ManagePlay answers it
+    // first, ADR-048 A22); one with nothing chosen ("choose") opens the Play with picker (`openPicker`) and starts
     // on the choice; anything else starts through Library.launch (launchApp: the splash, PlayWith, the pads, Session1).
     // True when the act was taken: the picker is open or the launch is on its way.
     property int playDecisions: 0           // how often it decided (tests: both callers come through here)

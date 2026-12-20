@@ -115,7 +115,7 @@ check_rom_manager_play() {
     [ -n "$rm_req" ] && ok "RomsManage.Play($id) from the manager: ok, request $rm_req" \
         || { bad "the manager's Play: '$(echo $rm_out)', want ok and a request id"; return; }
     [ "$rm_status" = ok ] && ok "the shell answered the request: ManageResponse($rm_req, ok), the game is starting" \
-        || { bad "the shell's answer to the Play: '${rm_status:-none}' (the lines: '$(echo $rm_out)'), want ok (failed: the manager was not the app in front, the game could not start, or Library1 does not know the entry; none: no live shell took the request)"; return; }
+        || { bad "the shell's answer to the Play: '${rm_status:-none}' (the lines: '$(echo $rm_out)'), want ok (failed: the manager was not the app in front or the shell erred; no-app: Library1 lists no candidate for chip8; unavailable: a member's drive is absent; not-found: Library1 does not know the entry; none: no live shell took the request)"; return; }
     wait_for "$mg_wait" rm_running && ok "Session1.ListRunning has $rm_item: the game runs" \
         || bad "ListRunning has no $rm_item $mg_wait s after the shell's ok"
     wait_for "$mg_wait" rm_record "$t0" "$id" && ok "the door's journal has ruya-session's launch record of $c8_app (rom $id)" \

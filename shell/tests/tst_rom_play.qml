@@ -894,20 +894,37 @@ Item {
             verify(tc.shell.launching, "the first launch goes on")
         }
 
-        // A game that cannot start (its drive is absent): the app hears failed and nothing starts; the toast that says why
-        // (an info toast) waits while the app is in front, which words the refusal itself, and shows once it is not.
-        function test_a_manager_play_of_a_blocked_game_says_why_and_answers_failed() {
+        // A game that cannot start is answered with the reason as a code (ADR-048 A22, PlayWithState.blockedStatus): its
+        // drive absent is "unavailable", no app for its system "no-app". Nothing starts and the shell shows no toast,
+        // neither over the app nor once it is not in front: the app shows the sentence.
+        function test_a_manager_play_of_a_blocked_game_answers_unavailable_with_no_toast() {
             start()
             const app = openManager()
             const shown = Notifications.shownCount
             const request = askPlay(tc.kart)
             tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
-            compare(answersTo(request), ["failed"])
+            compare(answersTo(request), ["unavailable"])
             compare(requestedSpy.count, 0)
-            compare(Notifications.shownCount, shown, "nothing over the app")
             sendHome(app)
-            tryCompare(Notifications, "shownCount", shown + 1)
-            compare(toastTexts(), ["Connect this game's drive."])
+            wait(200)
+            compare(Notifications.shownCount, shown, "no toast, in front or not")
+            compare(toastTexts(), [])
+        }
+
+        function test_a_manager_play_of_a_system_no_app_plays_answers_no_app_with_no_toast() {
+            start()
+            removeEmulators()
+            const app = openManager()
+            const shown = Notifications.shownCount
+            const request = askPlay(tc.rom)
+            tryVerify(() => Platform.mockManageAnswers().length === 1, 2000, "answered")
+            compare(answersTo(request), ["no-app"])
+            compare(requestedSpy.count, 0)
+            compare(find("managePlayPicker"), null, "no picker")
+            sendHome(app)
+            wait(200)
+            compare(Notifications.shownCount, shown, "no toast")
+            compare(toastTexts(), [])
         }
 
         // Another profile's request is neither started nor answered (the service ends it), and so is one that comes while

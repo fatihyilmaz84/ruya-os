@@ -136,8 +136,12 @@
                         job
     "no-art"            OpenRomArt, RomsManage.OpenArt: the entry has no box art now (its record's
                         `art` is "")
+    "no-app"            ManageResponse of Play (ADR-048 A22): no installed app plays the entry's
+                        system, Library1's candidate set for it is empty; narrower than Session1's
+                        "no-app" (which also covers an app the player has not chosen)
     "unavailable"       the ROM door and ManageResponse: a held id whose drive is absent; declared,
-                        never returned until in-place locations exist (ADR-048 A11 point 10)
+                        never returned until in-place locations exist (ADR-048 A11 point 10);
+                        ManageResponse of Play: a member of the entry is on a drive that is absent
     "failed"            internal error (the permission file could not be read or written; a
                         corrupt file is never overwritten; SetPermission of a "roms.<system>"
                         while the systems file was not read when the service started; the ROM
@@ -690,10 +694,12 @@
          player's choice) as soon as it has read the game's Play-with answer, and answers.
          ManageResponse tells "ok" (the shell took the act: the game is starting, or the picker
          is shown; how the launch ends is the shell's to show, not the app's), "not-found" (the
-         Library holds no such game) or "failed" (the asking app is not the one in front, as the
+         Library holds no such game), "no-app" (no installed app plays the entry's system:
+         Library1's candidate set is empty), "unavailable" (a member's drive is absent: the
+         game cannot start now) or "failed" (the asking app is not the one in front, as the
          player uses it: behind a game or Home, under the shell's menu, the screen covered;
-         another launch or play in progress; or the game cannot start: a set not all present,
-         no app plays its system). Only the app in front may start a game: consent follows a
+         another launch or play in progress; or an error). The shell shows no notice for a
+         refused Play of an app: the app tells the player. Only the app in front may start a game: consent follows a
          player act. A request of a profile that is no longer the active one is not answered
          by the shell: the door closes it ("cancelled"). Any admitted profile but a guest may
          ask. The answer: "ok" and the request id, "not-an-app",
@@ -750,7 +756,7 @@
 
     <!-- The outcome of the instance's request, sent to its connections alone, always after the
          request's call replied its id. `status`: "ok", "cancelled", "not-allowed",
-         "invalid-argument", "not-found", "busy", "unavailable" or "failed". `job` is the import
+         "invalid-argument", "not-found", "busy", "no-app" (Play only), "unavailable" or "failed". `job` is the import
          job's id for an "ok" StartImport, else "". A "cancelled" after the profile left the
          active seat (a switch or a lock) does not say the action did not run: a confirmed
          delete may have finished, a started import may still run; list the entries again

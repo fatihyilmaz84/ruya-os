@@ -1315,6 +1315,9 @@ Item {
                 "not-found": ["Games doesn't list this game yet. Try again in a moment.", "Oyunlar bu oyunu henüz listelemiyor. Biraz sonra yeniden deneyin."],
                 "failed": ["The console can't start this game now. Try again.", "Konsol bu oyunu şu an başlatamıyor. Yeniden deneyin."],
                 "not-allowed": ["This profile can't start games from here.", "Bu profil buradan oyun başlatamaz."],
+                "no-app": ["No app on this console plays Nintendo Entertainment System games yet.",
+                           "Bu konsolda henüz Nintendo Entertainment System oyunlarını oynatan bir uygulama yok."],
+                "unavailable": ["Connect this game's drive.", "Oyunun sürücüsünü takın."],
                 "busy": ["The game library is busy. Try again in a moment.", "Oyun kitaplığı meşgul. Biraz sonra yeniden deneyin."]
             }
             for (const status of Object.keys(words)) {
@@ -1600,6 +1603,9 @@ Item {
                 { name: "game", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => {} },
                 { name: "playrefused", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockFail("Play", "failed"),
                   finish: app => { keyClick(Qt.Key_Return); tryVerify(() => app.page.playing.problem === "failed", 2000) } },
+                { name: "playnoapp", id: alpha, title: "Alpha Quest", prepare: () => {},
+                  finish: app => { keyClick(Qt.Key_Return); tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+                                   RomsManage.mockAnswer("no-app"); tryVerify(() => app.page.playing.problem === "no-app", 2000) } },
                 { name: "set", id: gamma, title: "Lanternfall",
                   prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", members: filesOf(many.slice(0, 5)) }]), finish: app => {} },
                 { name: "set-end", id: gamma, title: "Lanternfall",
