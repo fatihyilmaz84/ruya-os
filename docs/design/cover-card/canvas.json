@@ -8,7 +8,16 @@
  "launch": {
   "view": "canvas"
  },
- "pages": [],
+ "pages": [
+  {
+   "id": "crop",
+   "name": "Crop near-2:3 (90 %)"
+  },
+  {
+   "id": "fill",
+   "name": "Always fill"
+  }
+ ],
  "boards": {
   "Grounds.dc.html": {
    "x": 0,
@@ -122,6 +131,62 @@
    "h": 1080,
    "title": "6 Card size Small: 224 x 336, 7 covers a row · 1080p"
   },
+  "Fill-shapes.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 700,
+   "title": "Always fill: the five box shapes, each cropped to the whole card · 1080p",
+   "page": "fill"
+  },
+  "Fill-grid.dc.html": {
+   "x": 0,
+   "y": 820,
+   "w": 1920,
+   "h": 1080,
+   "title": "Always fill: Games grid, every cover fills its card · 1080p",
+   "page": "fill"
+  },
+  "Fill-grid-tr.dc.html": {
+   "x": 2000,
+   "y": 820,
+   "w": 1920,
+   "h": 1080,
+   "title": "Always fill: Games grid, every cover fills its card · Türkçe · 1080p",
+   "page": "fill"
+  },
+  "Fill-grid-720.dc.html": {
+   "x": 4000,
+   "y": 820,
+   "w": 1280,
+   "h": 720,
+   "title": "Always fill: Games grid, every cover fills its card · 720p",
+   "page": "fill"
+  },
+  "Fill-grid-tr-720.dc.html": {
+   "x": 5360,
+   "y": 820,
+   "w": 1280,
+   "h": 720,
+   "title": "Always fill: Games grid, every cover fills its card · Türkçe · 720p",
+   "page": "fill"
+  },
+  "Fill-states.dc.html": {
+   "x": 0,
+   "y": 2020,
+   "w": 1920,
+   "h": 1260,
+   "title": "Always fill: States · 1080p",
+   "page": "fill"
+  },
+  "Fill-small.dc.html": {
+   "x": 0,
+   "y": 3400,
+   "w": 1920,
+   "h": 1080,
+   "title": "Always fill: Card size Small, 7 a row · 1080p",
+   "page": "fill"
+  },
   "Today-16x9.dc.html": {
    "x": 0,
    "y": 10210,
@@ -163,6 +228,13 @@
   "Filtered.dc.html",
   "Filtered-720.dc.html",
   "Small.dc.html",
+  "Fill-shapes.dc.html",
+  "Fill-grid.dc.html",
+  "Fill-grid-tr.dc.html",
+  "Fill-grid-720.dc.html",
+  "Fill-grid-tr-720.dc.html",
+  "Fill-states.dc.html",
+  "Fill-small.dc.html",
   "Today-16x9.dc.html"
  ],
  "notes": {
@@ -228,6 +300,23 @@
    "fill": "gray",
    "size": 24,
    "text": "For comparison only: the grid as built today, 400 x 225 cards, the same art through AppArt (crop when 75 % of the height survives, else fitted on the colour ground)."
+  },
+  "f1": {
+   "x": -1100,
+   "y": 0,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "ALWAYS FILL: every picture is scaled to cover the whole 2:3 art and centred; whatever is outside is cut. No ground ever, so the A or B choice falls away. What survives of each box (share of the picture kept): Steam 600x900 and .play cover-900 100 %; Mega Drive 0.70 95 %; PlayStation 1.00 67 % (the PlayStation spine and the case's edges go); Super Famicom 0.55 83 % (top and bottom bands go); US SNES and N64 1.43 46 % (a little under half: the box's left and right, often the title's ends, go). Compare with the page “Crop near-2:3 (90 %)”.",
+   "page": "fill"
+  },
+  "title-whole": {
+   "x": 0,
+   "y": -300,
+   "text": "Always fill: every cover fills its whole card (RUY-1951, the alternative to fitting)",
+   "kind": "title1",
+   "maxW": 3920,
+   "page": "fill"
   }
  },
  "designSystems": [
