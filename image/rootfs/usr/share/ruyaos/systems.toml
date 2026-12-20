@@ -17,10 +17,15 @@
 # bring their own (owner decision (a)). `extensions` (optional) lists the file extensions that name
 # the system: lowercase [a-z0-9]{1,8}, no dot, only ones specific to it (never a generic one:
 # bin, iso, img, chd, rom, cue, m3u, zip, 7z). A file no database entry matched is imported under
-# the one system its extension names; one in `disc_images`, or one several systems list (`pbp` is
-# the PlayStation's and the PSP's), leaves it needing a system in the ROM Manager; a cue, gdi or m3u
-# set is always a game. A loose file with any other extension (a README.txt, a cover .jpg, a .srm
-# save) is not a game: the import never stages it (ADR-048 A11 point 6 as A16 point 3 amends it).
+# the one system its extension names; one several systems list (`pbp` is the PlayStation's and the
+# PSP's) leaves it needing a system in the ROM Manager; a cue, gdi or m3u set is always a game. A
+# loose file in `disc_images` or `signed_extensions` is a game only through its bytes: the one
+# system whose signature it holds, a conflict or a CHD container needs a system, anything else is
+# not a game (ADR-048 A20). A loose file with any other extension (a README.txt, a cover .jpg, a
+# .srm save, a .rom) is not a game: the import never stages it (A11 point 6 as A20 amends it).
+# `signed_extensions` (top-level, ADR-048 A20 point 2) names system extensions that make a file a
+# game only through its bytes: each listed by a system, every such system with a signature block,
+# never a disc image, an archive, rom, cue or m3u. Empty until RUY-1903 cites a source per row.
 # `shared_extensions` (top-level) names every extension two or more systems list: the loader
 # refuses a double claim the file does not say, and a name here that fewer than two systems claim.
 # `disc_images` (top-level) lists the disc images no single system owns, each one a libretro core
@@ -39,6 +44,7 @@
 
 disc_images = ["bin", "iso", "img", "chd"]
 shared_extensions = ["pbp", "st", "rvz", "d64", "prg", "tap", "dsk", "cas", "d88"]
+signed_extensions = []
 
 [[system]]
 id = "nes"

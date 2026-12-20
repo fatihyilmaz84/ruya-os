@@ -66,7 +66,11 @@
 #            its members and sizes, the m3u's disc count 2; the cue with a missing track INCOMPLETE by its stem
 #            and the missing file; the problems as in import; SCANDONE with 2 not games, 1 incomplete, 3
 #            problems; no import message and the staging folder unchanged; root refused; the journal has the
-#            scan's totals and a line per problem (RUY-1868), and names no file that is no problem. Then over the bus (RUY-1745, ADR-048 A16), whatever the
+#            scan's totals and a line per problem (RUY-1868), and names no file that is no problem. Then the owner's
+#            boot-tree stick (ADR-048 A20, RUY-1871: a boot tree, a Linux live ISO, notes.md, documents, pictures, a
+#            zip of documents and real-shaped games of four systems) scanned and imported by the helper: the five
+#            entries (nes, gba, saturn, gamecube, and notes.md as megadrive until RUY-1903), none that needs a system,
+#            11 not games, no problem; the import stages the games' 6 files only. Then over the bus (RUY-1745, ADR-048 A16), whatever the
 #            stick: as ruya-platform Scan, ScanResult and CancelScan are AccessDenied; with the BLANK stick of `import`
 #            (none: SKIP) and an nes entry planted in the collection (the service restarted around it), the architect's
 #            drive written onto it (an nes file, a gb file, a cue of three tracks, an m3u whose disc 2 is missing, a
@@ -950,7 +954,80 @@ check_scan() {
     if echo "$out" | grep -qE 'good\.nes|Game|README'; then bad "the helper's journal names a file that is no problem: '$(echo "$out" | grep -E 'good|Game|README' | head -1)'"
     else pass "the helper's journal names no file that is no problem"; fi
     rm -rf "$drive"
+    check_scan_boot_tree
     check_scan_bus
+}
+
+# boot_tree_drive <dir>: the owner's live USB stick (ADR-048 A20 point 10, RUY-1871; the shapes are
+# ruya_systems::fixture's): a boot tree (isolinux.bin, kernel.img, pxeboot.img, efi/boot.img), a Linux live ISO, notes.md,
+# a document, two pictures, a zip of three documents, and real-shaped games of four systems: an iNES cartridge, a GBA
+# cartridge, a Saturn cue set (its track's System ID) and a GameCube disc (its magic word).
+boot_tree_drive() {
+    write_drive "$1" <<'PY'
+def shaped(n, pieces):
+    b = bytearray(n)
+    for at, data in pieces:
+        b[at:at + len(data)] = data
+    return bytes(b)
+put("isolinux/isolinux.bin", shaped(2048, [(0, b"\xfa\xea\x40\x7c"), (0x40, b"ISOLINUX 6.04")]))
+put("isolinux/kernel.img", shaped(8192, [(0, b"MZ"), (0x1fe, b"\x55\xaa"), (0x202, b"HdrS")]))
+put("images/pxeboot.img", shaped(4096, [(0, b"\x1f\x8b\x08\x00")]))
+put("efi/boot.img", shaped(8192, [(0, b"\xeb\x3c\x90mkfs.fat"), (0x36, b"FAT12   "), (0x1fe, b"\x55\xaa")]))
+pvd = 16 * 2048
+put("Fedora-Live.iso", shaped(18 * 2048, [(pvd, b"\x01CD001\x01"), (pvd + 8, b"LINUX".ljust(32)),
+    (pvd + 40, b"Fedora-WS-Live-44".ljust(32)), (17 * 2048, b"isolinux")]))
+put("notes.md", b"# Notes\n\nBuy milk.\n")
+put("Documents/report.pdf", b"%PDF-1.7 report")
+put("Pictures/photo.jpg", b"\xff\xd8\xff\xe0\x00\x10")
+put("Pictures/screen.png", b"\x89PNG\r\n\x1a\n")
+docs = io.BytesIO()
+with zipfile.ZipFile(docs, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("report.pdf", b"%PDF-1.7 report")
+    z.writestr("budget.xlsx", b"PK budget")
+    z.writestr("Letters/readme.txt", b"read me")
+put("Documents.zip", docs.getvalue())
+put("Games/Zelda.nes", shaped(16 + 16384 + 8192, [(0, b"NES\x1a\x01\x01"), (16, b"zelda")]))
+put("Games/Advance.gba", shaped(32 * 1024, [(0xa0, b"ADVANCE"), (0xb2, b"\x96")]))
+put("Games/Panzer/Panzer.cue", cue([("Panzer (Track 1).bin", "MODE1/2352")]))
+put("Games/Panzer/Panzer (Track 1).bin", shaped(2 * 2048, [(0, b"SEGA SEGASATURN "), (0x20, b"panzer")]))
+put("Games/Cube.iso", shaped(4096, [(0, b"GRUY01"), (0x1c, b"\xc2\x33\x9f\x3d"), (0x20, b"cube")]))
+PY
+}
+
+# check_scan_boot_tree: the helper's scan and import of the boot-tree stick (ADR-048 A20, RUY-1871): the games of the four
+# systems are entries, nothing needs a system, the boot tree, the ISO, the documents, the pictures and the zip's three
+# members are 11 not games, no problem; the import stages the games' 6 files only. notes.md is the Mega Drive's by its
+# extension until RUY-1903 makes `md` need a signature.
+check_scan_boot_tree() {
+    local out drive job
+    echo "--- scan: the owner's boot-tree stick (ADR-048 A20, RUY-1871)"
+    drive="$work/boot-drive"
+    job="$romstage/check-boot-$$"
+    rm -rf "$drive"; mkdir -p "$drive" && chmod 0755 "$work" "$drive"
+    boot_tree_drive "$drive" || { bad "cannot make the boot-tree drive"; return; }
+    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
+    echo "$out" | grep -E '^(SCANENTRY|INCOMPLETE|PROBLEM|SCANDONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
+    expect "the iNES cartridge is the nes game" "$out" '^SCANENTRY file group=nes members=1 discs=1 bytes=[0-9]+ names=Zelda\.nes$'
+    expect "the GBA cartridge is the gba game" "$out" '^SCANENTRY file group=gba members=1 discs=1 bytes=[0-9]+ names=Advance\.gba$'
+    expect "the Saturn cue set is the saturn game by its track's signature" "$out" \
+        '^SCANENTRY cue group=saturn members=2 discs=1 bytes=[0-9]+ names=Panzer\.cue,Panzer \(Track 1\)\.bin$'
+    expect "the GameCube disc is the gamecube game by its signature" "$out" '^SCANENTRY file group=gamecube members=1 discs=1 bytes=4096 names=Cube\.iso$'
+    expect "notes.md is the Mega Drive's by its extension (until RUY-1903)" "$out" '^SCANENTRY file group=megadrive members=1 discs=1 bytes=[0-9]+ names=notes\.md$'
+    if [ "$(echo "$out" | grep -c '^SCANENTRY')" = 5 ]; then pass "five entries: no boot file, ISO, document or picture among them"
+    else bad "$(echo "$out" | grep -c '^SCANENTRY') entries, want 5"; fi
+    if echo "$out" | grep -q '^SCANENTRY .* group=- '; then bad "an entry needs a system: '$(echo "$out" | grep '^SCANENTRY .* group=- ' | head -1)'"
+    else pass "nothing on the stick needs a system"; fi
+    expect "the scan counts the other 11 files and zip members as not games, no problem" "$out" \
+        '^SCANDONE files=[0-9]+ folders=[0-9]+ not_games=11 incomplete=0 problems=0$'
+    out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "$job" 2>&1 | tr -d '\r')"
+    echo "$out" | grep -E '^(ENTRY|PROBLEM|DONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
+    expect "the import is done with the five entries and no problem" "$out" '^DONE walked=[0-9]+ entries=5 problems=0 '
+    if [ "$(echo "$out" | grep -c '^STAGED')" = 6 ]; then pass "the import staged the games' 6 files only"
+    else bad "$(echo "$out" | grep -c '^STAGED') files staged, want 6"; fi
+    if echo "$out" | grep -qE '^ENTRY .*names=(isolinux\.bin|kernel\.img|pxeboot\.img|boot\.img|Fedora-Live\.iso|report\.pdf|photo\.jpg|screen\.png)'; then
+        bad "the import made an entry of a file that is no game: '$(echo "$out" | grep -E '^ENTRY .*names=(isolinux|kernel|pxeboot|boot|Fedora|report|photo|screen)' | head -1)'"
+    else pass "no boot file, ISO, document or picture is an entry"; fi
+    rm -rf "${job:?}" "$drive"
 }
 
 # scan_drive <dir>: the drive of the scan over the bus (the architect's list, RUY-1745): an nes file (256 bytes), a gb

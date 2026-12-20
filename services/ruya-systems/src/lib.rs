@@ -24,15 +24,20 @@
 //! The other top-level key, `disc_images` (ADR-048 A16 point 3), lists the extensions of the
 //! disc images no single system owns (`["bin", "iso", "img", "chd"]`).
 //!
-//! [`Systems::group`] is the one rule for what an entry is to the collection (A16 point 3, which
-//! amends A11 point 6): a system id, a game that needs a system, or not a game. The import
+//! [`Systems::group`] is the one rule for what an entry is to the collection by its names (A16
+//! point 3 and A20, which amend A11 point 6): a system id, a game that needs a system, an entry
+//! only its bytes can tell (Unchecked), or not a game. It is the allowlist of A20 point 1: a file
+//! is a ROM candidate only when a system lists its extension, it is a disc image, or it is a set
+//! (the archives the helper unpacks are the helper's own `names::archive_kind`). The import
 //! helper's scan and staging filter and `ruya-gamedata`'s mover call it; [`title`] is an entry's
 //! title when no database entry matched it.
 //!
 //! A system may also carry `[[system.signature]]` blocks (ADR-048 A18; the grammar, limits and
-//! matcher are the `signature` module's): [`Systems::group_signed`] refines the group of a disc
-//! image that needs a system by its own bytes, read through [`ReadAt`] within fixed bounds; its
-//! callers hand it an [`OpenOnRead`], so a file it does not read is never opened.
+//! matcher are the `signature` module's), and the top-level `signed_extensions` names the system
+//! extensions that make a file a game only through its bytes (A20 point 2), as `disc_images` does:
+//! [`Systems::group_signed`] decides such an entry by its own bytes, read through [`ReadAt`]
+//! within fixed bounds; its callers hand it an [`OpenOnRead`], so a file it does not read is never
+//! opened.
 
 use std::io;
 use std::path::Path;
@@ -64,6 +69,12 @@ pub const MAX_EXTENSION: usize = 8;
 /// `rom` and the set descriptors `cue` and `m3u` (a set is always a game, A16 point 3). `gdi` is
 /// not here: it is the Dreamcast's alone.
 pub const NOT_SYSTEM_EXTENSIONS: [&str; 5] = ["zip", "7z", "rom", "cue", "m3u"];
+/// The first 8 bytes of a CHD container (MAME's `src/lib/util/chd.h`, the header's tag): a `.chd`
+/// that holds no system's signature is still a game that needs a system when it starts with them
+/// (ADR-048 A20 point 3, until the CHD amendment: owner question RUY-1906).
+pub const CHD_MAGIC: &[u8; 8] = b"MComprHD";
+/// The disc-image extension of a CHD container.
+const CHD_EXTENSION: &str = "chd";
 /// The most systems one app's `x-ruya-systems` value may name (ADR-048 A13.2).
 pub const MAX_DECLARED_SYSTEMS: usize = 32;
 /// The AppStream `<custom><value key=...>` an app names the systems it plays with (ADR-048
@@ -108,29 +119,36 @@ impl DatSet {
     }
 }
 
-/// What an entry is to the collection (ADR-048 A16 point 3, amending A11 point 6), as
-/// [`Systems::group`] decides it.
+/// What an entry is to the collection (ADR-048 A16 point 3 and A20, amending A11 point 6), as
+/// [`Systems::group`] decides it by its names and [`Systems::group_signed`] by its bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group<'a> {
-    /// A game of the one system its extension names (an unidentified one is imported there).
+    /// A game of the one system its extension names (an unidentified one is imported there), or of
+    /// the one system whose signature its primary holds.
     System(&'a str),
-    /// A game whose system the player gives in the ROM Manager: a disc image, an extension several
-    /// systems list, or a set whose primary member names no single system. Its index `system` is
-    /// `""`.
+    /// A game whose system the player gives in the ROM Manager (A20 point 4): a set no signature
+    /// or extension decides, a file of an extension several systems list that no signature
+    /// decides, a signature conflict, or a CHD container. Its index `system` is `""`.
     NeedsSystem,
-    /// A loose file (on the drive or in an archive) whose extension no system lists and that is no
-    /// disc image (a `README.txt`, a `.jpg`, a `.srm` save): never staged, never an entry, only
-    /// counted.
+    /// By its names only (`Systems::group`; `group_signed` never returns it): an entry that is not
+    /// a set and whose primary's extension is in `disc_images` or `signed_extensions` (A20 point
+    /// 3). Only its bytes tell its system, or that it is not a game. An archive member of this
+    /// group is `""` in the scan and the staging filter, and the mover signs it once unpacked.
+    Unchecked,
+    /// A file (on the drive or in an archive) outside A20 point 1's allowlist (a `README.txt`, a
+    /// `.jpg`, a `.srm` save, a `.rom`), or one whose extension needs a signature that does not
+    /// hold: never staged, never an entry, only counted.
     NotAGame,
 }
 
 impl<'a> Group<'a> {
     /// The group as the wire and the index write it: a system id, `""` for a game that needs a
-    /// system, `None` for not a game.
+    /// system and for one only its bytes can tell (the archive preview's row), `None` for not a
+    /// game.
     pub fn id(self) -> Option<&'a str> {
         match self {
             Group::System(id) => Some(id),
-            Group::NeedsSystem => Some(""),
+            Group::NeedsSystem | Group::Unchecked => Some(""),
             Group::NotAGame => None,
         }
     }
@@ -139,7 +157,9 @@ impl<'a> Group<'a> {
 /// How [`Systems::group_signed`] decided an entry's group (ADR-048 A18 point 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decided {
-    /// By its names ([`Systems::group`]): no signature applied, none held, or several did.
+    /// By its names ([`Systems::group`]) and, for an extension that needs a signature, by none
+    /// holding: no signature applied, none held (not a game, or the set's or CHD's group), or
+    /// several did.
     Extension,
     /// By the one system whose signature the primary member holds.
     Signature,
@@ -175,22 +195,27 @@ pub fn title(file_name: &str) -> &str {
     }
 }
 
-/// The systems, in the file's order, and the disc-image extensions.
+/// The systems, in the file's order, the disc-image extensions and the extensions that need a
+/// signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Systems {
     systems: Vec<System>,
     disc_images: Vec<String>,
+    /// System extensions that make a file a game only through its bytes (ADR-048 A20 point 2).
+    signed_extensions: Vec<String>,
     /// The systems' signature blocks and the windows they read (ADR-048 A18).
     signatures: signature::Table,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)] // the file: `disc_images`, `shared_extensions` and [[system]] blocks only
+#[serde(deny_unknown_fields)] // the file: `disc_images`, `shared_extensions`, `signed_extensions` and [[system]] blocks only
 struct FileDoc {
     #[serde(default)]
     disc_images: Vec<String>,
     #[serde(default)]
     shared_extensions: Vec<String>,
+    #[serde(default)]
+    signed_extensions: Vec<String>,
     #[serde(default)]
     system: Vec<SystemDoc>,
 }
@@ -225,6 +250,52 @@ pub fn display_text(text: &str, max: usize) -> bool {
     !text.is_empty() && text.len() <= max && ruya_ids::plain_text(text)
 }
 
+/// The file's `signed_extensions` held to ADR-048 A20 point 2: each a valid extension written
+/// once, neither in `NOT_SYSTEM_EXTENSIONS` nor in `disc_images`, listed by at least one system,
+/// and every system that lists it carries a signature block (else no file of it could ever be a
+/// game).
+fn check_signed_extensions(
+    signed_extensions: &[String],
+    disc_images: &[String],
+    systems: &[System],
+    signatures: &signature::Table,
+) -> Result<(), String> {
+    for (n, ext) in signed_extensions.iter().enumerate() {
+        if !valid_extension(ext) {
+            return Err(format!(
+                "signed_extensions: the extension {ext:?} is not [a-z0-9]{{1,{MAX_EXTENSION}}}"
+            ));
+        }
+        if signed_extensions[..n].contains(ext) {
+            return Err(format!(
+                "signed_extensions: the extension {ext:?} is written twice"
+            ));
+        }
+        if NOT_SYSTEM_EXTENSIONS.contains(&ext.as_str()) || disc_images.contains(ext) {
+            return Err(format!(
+                "signed_extensions: the extension {ext:?} is an archive, rom, a set descriptor or a disc image"
+            ));
+        }
+        let mut listing = systems
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.extensions.contains(ext))
+            .peekable();
+        if listing.peek().is_none() {
+            return Err(format!(
+                "signed_extensions: the extension {ext:?} is listed by no system"
+            ));
+        }
+        if let Some((_, unsigned)) = listing.find(|(n, _)| !signatures.signs(*n)) {
+            return Err(format!(
+                "signed_extensions: system {} lists {ext:?} and carries no signature block",
+                unsigned.id
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Systems {
     /// The systems of the text of a systems file; every rule broken is the error: larger than
     /// `MAX_SYSTEMS_FILE`, not TOML, a top-level key that is not `disc_images`, `shared_extensions`
@@ -234,7 +305,9 @@ impl Systems {
     /// system or in `disc_images`, a system's extension that is in `disc_images` or
     /// `NOT_SYSTEM_EXTENSIONS`, an extension two systems claim that `shared_extensions` does not
     /// list (or a `shared_extensions` entry that is invalid, written twice or claimed by fewer than
-    /// two systems), or no system at all.
+    /// two systems), a `signed_extensions` entry that is invalid, written twice, in
+    /// `NOT_SYSTEM_EXTENSIONS` or `disc_images`, listed by no system, or listed by a system without
+    /// a signature block (ADR-048 A20 point 2), or no system at all.
     pub fn parse(text: &str) -> Result<Systems, String> {
         if text.len() > MAX_SYSTEMS_FILE {
             return Err(format!(
@@ -356,9 +429,16 @@ impl Systems {
         }
         let ids: Vec<&str> = systems.iter().map(|s| s.id.as_str()).collect();
         let signatures = signature::Table::new(signed, &ids)?;
+        check_signed_extensions(
+            &doc.signed_extensions,
+            &doc.disc_images,
+            &systems,
+            &signatures,
+        )?;
         Ok(Systems {
             systems,
             disc_images: doc.disc_images,
+            signed_extensions: doc.signed_extensions,
             signatures,
         })
     }
@@ -384,6 +464,11 @@ impl Systems {
     /// The file's `disc_images`, in its order.
     pub fn disc_images(&self) -> &[String] {
         &self.disc_images
+    }
+
+    /// The file's `signed_extensions`, in its order (ADR-048 A20 point 2).
+    pub fn signed_extensions(&self) -> &[String] {
+        &self.signed_extensions
     }
 
     /// True when `id` is one of the systems.
@@ -430,41 +515,65 @@ impl Systems {
             .filter(move |s| s.extensions.iter().any(|e| e == ext))
     }
 
-    /// The one rule for an entry's group (ADR-048 A16 point 3, amending A11 point 6), given its
-    /// first member's name and its primary member's (a loose file is both). The system is the one
-    /// the primary's extension (any case, `ruya_ids::extension`) names. Otherwise a set (its
-    /// first member a cue, gdi or m3u: `ruya_ids::set_kind`) is always a game, and so is a file
-    /// whose extension several systems list or that `disc_images` names: they need a system.
-    /// Anything else (another extension, none at all) is not a game. Its one allocation is the
-    /// lowercased extension (`ruya_ids::extension`); the import helper asks it for every file of
-    /// a drive.
+    /// The one rule for an entry's group by its names (ADR-048 A16 point 3 and A20, amending A11
+    /// point 6), given its first member's name and its primary member's (a loose file is both),
+    /// and A20 point 1's allowlist. An entry that is not a set and whose primary's extension (any
+    /// case, `ruya_ids::extension`) is in `disc_images` or `signed_extensions` is Unchecked: only
+    /// its bytes tell ([`Systems::group_signed`]). Otherwise the system is the one the primary's
+    /// extension names; a set (its first member a cue, gdi or m3u: `ruya_ids::set_kind`) is always
+    /// a game, and so is a file whose extension several systems list: they need a system.
+    /// Anything else (another extension, `rom`, none at all) is not a game. Its one allocation is
+    /// the lowercased extension (`ruya_ids::extension`); the import helper asks it for every file
+    /// of a drive.
     pub fn group(&self, first: &str, primary: &str) -> Group<'_> {
         let ext = ruya_ids::extension(primary);
         let ext = ext.as_deref().unwrap_or("");
+        let set = ruya_ids::set_kind(first).is_some();
+        if !set && self.needs_signature(ext) {
+            return Group::Unchecked;
+        }
         let mut listing = self.listing(ext);
         match (listing.next(), listing.next()) {
             (Some(only), None) => Group::System(&only.id),
             (Some(_), Some(_)) => Group::NeedsSystem,
-            (None, _) if ruya_ids::set_kind(first).is_some() => Group::NeedsSystem,
-            (None, _) if self.is_disc_image(ext) => Group::NeedsSystem,
+            (None, _) if set => Group::NeedsSystem,
             (None, _) => Group::NotAGame,
         }
     }
 
-    /// True when `ext` (lowercase) is one of `disc_images`.
-    fn is_disc_image(&self, ext: &str) -> bool {
-        self.disc_images.iter().any(|d| d == ext)
+    /// True when `ext` (lowercase) makes a file a game only through its bytes: it is in
+    /// `disc_images` or `signed_extensions` (ADR-048 A20 point 2).
+    fn needs_signature(&self, ext: &str) -> bool {
+        self.disc_images.iter().any(|d| d == ext) || self.signed_extensions.iter().any(|s| s == ext)
     }
 
-    /// An entry's group refined by its primary member's signature (ADR-048 A18 point 2): the
-    /// helper (scan and import) and the mover call it; [`Systems::group`] stays the rule for names
-    /// only (an archive member, `reads_member`). Only an entry that needs a system and whose primary
-    /// member's extension is in `disc_images` is read (A18 point 1); any other gets `group` decided
-    /// by its extension, and `src` is not touched. Of a disc image, the one system whose signature
-    /// `src` holds is its group (decided by signature); two or more are a conflict (the group stays
-    /// `NeedsSystem`, `conflict` names them) and none leaves it `NeedsSystem`. Pure and bounded:
-    /// at most `MAX_READS` reads of at most `MAX_READ` bytes, plus one xdvdfs root of at most
-    /// `MAX_ROOT` bytes; a truncated file matches nothing; the error is `src`'s I/O error.
+    /// The systems whose signature can decide a file of `ext` (ADR-048 A20 point 3), as indexes:
+    /// every signed system for a disc image, the systems that list it for a `signed_extensions`
+    /// one (each carries a block: `parse` holds that).
+    fn candidates(&self, ext: &str) -> Vec<usize> {
+        let disc_image = self.disc_images.iter().any(|d| d == ext);
+        (0..self.systems.len())
+            .filter(|&n| {
+                self.signatures.signs(n)
+                    && (disc_image || self.systems[n].extensions.iter().any(|e| e == ext))
+            })
+            .collect()
+    }
+
+    /// An entry's group decided by its primary member's bytes where its names cannot decide it
+    /// (ADR-048 A18 point 2 as A20 point 3 amends it): the helper (scan and import) and the mover
+    /// call it; [`Systems::group`] stays the rule for names only (an archive member,
+    /// `reads_member`). It never returns Unchecked. Only an Unchecked entry, or a set that needs a
+    /// system whose primary's extension needs a signature, is read; any other gets `group`
+    /// decided by its names, and `src` is not touched. Of one that is read, the one candidate
+    /// system ([`Systems::candidates`]) whose signature `src` holds is its group (decided by
+    /// signature); two or more are a conflict (`NeedsSystem`, `conflict` names them). When none
+    /// holds, a set keeps its names' group (`NeedsSystem`), a `.chd` that starts with
+    /// [`CHD_MAGIC`] needs a system, and anything else is not a game. Pure and bounded: at most
+    /// `MAX_READS` reads of at most `MAX_READ` bytes, plus one xdvdfs root of at most `MAX_ROOT`
+    /// bytes, plus one 8-byte read of a `.chd`; nothing is read for an extension no signed system
+    /// can decide but that 8-byte read; a truncated file matches nothing; the error is `src`'s
+    /// I/O error.
     pub fn group_signed(
         &self,
         first: &str,
@@ -472,32 +581,52 @@ impl Systems {
         src: &mut dyn ReadAt,
     ) -> io::Result<Signed<'_>> {
         let group = self.group(first, primary);
-        let by_name = Signed {
+        let decided = |group| Signed {
             group,
             by: Decided::Extension,
             conflict: Vec::new(),
         };
-        let disc_image = ruya_ids::extension(primary).is_some_and(|ext| self.is_disc_image(&ext));
-        if group != Group::NeedsSystem || !disc_image || self.signatures.is_empty() {
-            return Ok(by_name);
+        let ext = ruya_ids::extension(primary).unwrap_or_default();
+        let set_to_sign = group == Group::NeedsSystem
+            && ruya_ids::set_kind(first).is_some()
+            && self.needs_signature(&ext);
+        if group != Group::Unchecked && !set_to_sign {
+            return Ok(decided(group));
         }
-        let matched = self.signatures.matching(src)?;
+        let candidates = self.candidates(&ext);
+        let matched: Vec<usize> = if candidates.is_empty() {
+            Vec::new()
+        } else {
+            let held = self.signatures.matching(src)?;
+            held.into_iter()
+                .filter(|n| candidates.contains(n))
+                .collect()
+        };
         Ok(match matched.as_slice() {
-            [] => by_name,
             [one] => Signed {
                 group: Group::System(&self.systems[*one].id),
                 by: Decided::Signature,
                 conflict: Vec::new(),
             },
+            [] if set_to_sign => decided(Group::NeedsSystem),
+            [] if ext == CHD_EXTENSION && chd_container(src)? => decided(Group::NeedsSystem),
+            [] => decided(Group::NotAGame),
             several => Signed {
                 conflict: several
                     .iter()
                     .map(|n| self.systems[*n].id.as_str())
                     .collect(),
-                ..by_name
+                ..decided(Group::NeedsSystem)
             },
         })
     }
+}
+
+/// Whether `src` starts with [`CHD_MAGIC`] (one 8-byte read at 0; a shorter file does not).
+fn chd_container(src: &mut dyn ReadAt) -> io::Result<bool> {
+    let mut magic = [0u8; CHD_MAGIC.len()];
+    let n = src.fill_at(0, &mut magic)?;
+    Ok(n == magic.len() && &magic == CHD_MAGIC)
 }
 
 #[cfg(test)]
@@ -1036,9 +1165,9 @@ extensions = {ext}
         (s.group(name, name), title(name))
     }
 
-    /// ADR-048 A11 point 6 as A16 point 3 amends it: the one system the extension names, the file
-    /// stem as the title; several systems or a disc image: it needs a system; an extension nobody
-    /// lists, or none at all: not a game.
+    /// ADR-048 A11 point 6 as A16 point 3 and A20 amend it: the one system the extension names,
+    /// the file stem as the title; several systems: it needs a system; a disc image: only its
+    /// bytes tell (Unchecked, `""` by name); an extension nobody lists, or none at all: not a game.
     #[test]
     fn an_unidentified_file_goes_under_the_one_system_its_extension_names() {
         let mut s = with_shared(
@@ -1059,9 +1188,10 @@ extensions = {ext}
         // The extension is read in any case; only the last one counts, the rest is the title.
         assert_eq!(loose(&s, "a.b.NES"), (system("nes"), "a.b"));
         assert_eq!(loose(&s, "Game.cso"), (system("psp"), "Game"));
-        // Several systems name pbp, and chd is a disc image: it needs a system, and keeps its stem.
+        // Several systems name pbp: it needs a system; chd is a disc image: its bytes tell. Both
+        // keep their stem.
         assert_eq!(loose(&s, "Game.pbp"), (Group::NeedsSystem, "Game"));
-        assert_eq!(loose(&s, "Game.CHD"), (Group::NeedsSystem, "Game"));
+        assert_eq!(loose(&s, "Game.CHD"), (Group::Unchecked, "Game"));
         // None names zip or gb: not a game.
         assert_eq!(loose(&s, "Game.zip"), (Group::NotAGame, "Game"));
         assert_eq!(loose(&s, "Game.gb"), (Group::NotAGame, "Game"));
@@ -1072,6 +1202,7 @@ extensions = {ext}
         assert_eq!(loose(&s, "Game.nes-old"), (Group::NotAGame, "Game"));
         assert_eq!(Group::System("nes").id(), Some("nes"));
         assert_eq!(Group::NeedsSystem.id(), Some(""));
+        assert_eq!(Group::Unchecked.id(), Some(""));
         assert_eq!(Group::NotAGame.id(), None);
     }
 
@@ -1113,9 +1244,9 @@ extensions = {ext}
         assert_eq!(s.for_extension("ch8").len(), 1);
     }
 
-    /// ADR-048 A16 point 3 and 11 over the image's own file: what a drive's other files are (a
-    /// readme, a cover, a save: not games), what a disc image is (it needs a system) and that a set
-    /// is a game whatever its tracks are called.
+    /// ADR-048 A16 point 3, A20 points 1 and 3 over the image's own file: what a drive's other
+    /// files are (a readme, a cover, a save, a `.rom`: not games), what a disc image is (only its
+    /// bytes tell) and that a set is a game whatever its tracks are called.
     #[test]
     fn the_image_files_groups_tell_games_from_the_rest() {
         let text = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
@@ -1128,14 +1259,25 @@ extensions = {ext}
             "Game.sav",
             "notes.pdf",
             "Thumbs.db",
+            "Game.rom",
             "Game",
         ] {
             assert_eq!(s.group(name, name), Group::NotAGame, "{name}");
         }
-        for name in [
-            "Game.cue", "Game.iso", "Game.chd", "Game.bin", "Game.img", "Game.pbp",
-        ] {
+        for name in ["Game.cue", "Game.pbp"] {
             assert_eq!(s.group(name, name), Group::NeedsSystem, "{name}");
+        }
+        // `md` is the Mega Drive's by extension until RUY-1903 lists it in `signed_extensions`.
+        assert_eq!(s.group("notes.md", "notes.md"), Group::System("megadrive"));
+        for name in [
+            "Game.iso",
+            "Game.chd",
+            "Game.bin",
+            "Game.img",
+            "isolinux.bin",
+            "kernel.img",
+        ] {
+            assert_eq!(s.group(name, name), Group::Unchecked, "{name}");
         }
         // Sets: a cue with its bin, a gdi with its raw track, an m3u of chds: games.
         assert_eq!(
@@ -1218,6 +1360,127 @@ extensions = {ext}
         let many = |n: usize| vec!["nes"; n].join(",");
         assert_eq!(s.declared(&many(MAX_DECLARED_SYSTEMS)), ["nes"]);
         assert!(s.declared(&many(MAX_DECLARED_SYSTEMS + 1)).is_empty());
+    }
+
+    /// The Mega Drive's `SEGA` at 0x100 as a signature block (a test's; RUY-1903 cites the row the
+    /// image gets).
+    const SEGA_BLOCK: &str =
+        "[[system.signature]]\nmedia = \"file\"\nmatch = [{ offset = 256, hex = \"53454741\" }]\n";
+
+    /// A file whose system `a` lists `md` and `gen` (signed when `a_signs`) and system `b` lists
+    /// `x1` (never signed), with this `signed_extensions` (as TOML).
+    fn signed_file(signed: &str, a_signs: bool) -> String {
+        format!(
+            "disc_images = [\"iso\"]\nsigned_extensions = {signed}\n{}extensions = [\"md\", \"gen\"]\n{}{}extensions = [\"x1\"]\n",
+            one("a"),
+            if a_signs { SEGA_BLOCK } else { "" },
+            one("b")
+        )
+    }
+
+    /// ADR-048 A20 point 2: `signed_extensions` is read, and each of its rules refuses the file
+    /// whole: the grammar, written twice, an archive, `rom`, a descriptor or a disc image, listed
+    /// by no system, listed by a system without a signature block.
+    #[test]
+    fn signed_extensions_are_read_and_each_rule_refuses_the_file() {
+        let s = Systems::parse(&signed_file("[\"md\"]", true)).unwrap();
+        assert_eq!(s.signed_extensions(), ["md"]);
+        assert!(Systems::parse(&signed_file("[]", false))
+            .unwrap()
+            .signed_extensions()
+            .is_empty());
+        assert!(Systems::parse(&one("a"))
+            .unwrap()
+            .signed_extensions()
+            .is_empty());
+        for (signed, a_signs, why) in [
+            ("[\"MD\"]", true, "is not [a-z0-9]{1,8}"),
+            ("[\"\"]", true, "is not [a-z0-9]{1,8}"),
+            ("[\"md\", \"md\"]", true, "written twice"),
+            (
+                "[\"rom\"]",
+                true,
+                "an archive, rom, a set descriptor or a disc image",
+            ),
+            (
+                "[\"zip\"]",
+                true,
+                "an archive, rom, a set descriptor or a disc image",
+            ),
+            (
+                "[\"cue\"]",
+                true,
+                "an archive, rom, a set descriptor or a disc image",
+            ),
+            (
+                "[\"iso\"]",
+                true,
+                "an archive, rom, a set descriptor or a disc image",
+            ),
+            ("[\"x2\"]", true, "listed by no system"),
+            (
+                "[\"x1\"]",
+                true,
+                "system b lists \"x1\" and carries no signature block",
+            ),
+            (
+                "[\"md\"]",
+                false,
+                "system a lists \"md\" and carries no signature block",
+            ),
+            ("\"md\"", true, "invalid type"),
+        ] {
+            let err = Systems::parse(&signed_file(signed, a_signs)).unwrap_err();
+            assert!(err.contains(why), "{signed} {a_signs}: {err}");
+        }
+    }
+
+    /// ADR-048 A20 point 3: by its names, an entry that is not a set and whose primary's extension
+    /// is in `disc_images` or `signed_extensions` is Unchecked (`""`); in a set the same extension
+    /// keeps its names' group; an extension no one signs keeps its system.
+    #[test]
+    fn an_extension_that_needs_a_signature_is_unchecked_unless_in_a_set() {
+        let s = Systems::parse(&signed_file("[\"md\"]", true)).unwrap();
+        for name in ["Game.md", "notes.MD", "Game.iso"] {
+            assert_eq!(s.group(name, name), Group::Unchecked, "{name}");
+        }
+        assert_eq!(s.group("Game.gen", "Game.gen"), Group::System("a"));
+        assert_eq!(s.group("Game.m3u", "Disc 1.md"), Group::System("a"));
+        assert_eq!(s.group("Game.m3u", "Disc 1.iso"), Group::NeedsSystem);
+        assert_eq!(s.group("Game.rom", "Game.rom"), Group::NotAGame);
+        assert_eq!(s.group("Game.txt", "Game.txt"), Group::NotAGame);
+    }
+
+    /// ADR-048 A20 point 10 over the image's table: every system that lists a `signed_extensions`
+    /// extension carries a block, and every signed system's id is named in 03 section 5.1's
+    /// Signatures point, where its row cites its source (the lanes table names every id, so it
+    /// does not count).
+    #[test]
+    fn the_image_tables_signed_systems_have_blocks_and_are_in_the_spec() {
+        let s = image_systems();
+        for ext in s.signed_extensions() {
+            for system in s.for_extension(ext) {
+                let n = s.list().iter().position(|x| x.id == system.id).unwrap();
+                assert!(s.signatures.signs(n), "{} lists {ext}", system.id);
+            }
+        }
+        let spec = include_str!("../../../docs/specs/03-services-and-apps.md");
+        let from = spec.find("### 5.1 ").expect("03 section 5.1");
+        let section = spec[from..]
+            .lines()
+            .find(|l| l.starts_with("- **Signatures**"))
+            .expect("03 section 5.1's Signatures point");
+        let signed: Vec<&str> = (0..s.list().len())
+            .filter(|&n| s.signatures.signs(n))
+            .map(|n| s.list()[n].id.as_str())
+            .collect();
+        assert!(!signed.is_empty());
+        for id in signed {
+            assert!(
+                section.contains(&format!("`{id}`")),
+                "03 section 5.1 does not name {id}"
+            );
+        }
     }
 
     #[test]

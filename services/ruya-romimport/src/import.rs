@@ -15,12 +15,15 @@
 //!    descriptors are read (at most `MAX_DESCRIPTOR` each, and within `descriptor_text` for all the
 //!    job holds at once, else `too-many-sets`), into memory.
 //! 3. **Recognise** the folder's sets ([`crate::sets`]); each set and each loose file is one entry
-//!    to be, of the group `Systems::group_signed` gives it on the drive: a disc image that needs a
-//!    system is opened and its signature read (A18 points 4 and 5, through
+//!    to be, of the group `Systems::group_signed` gives it on the drive: a file whose name needs its
+//!    bytes (A20: a disc image or a `signed_extensions` one, and a set's primary that needs a
+//!    system) is opened and its signature read (A18 points 4 and 5, through
 //!    `ruya_systems::OpenOnRead`, so no other file is opened), and one whose primary does not open
 //!    or read is the problem `unreadable`. An archive member's group is its name's
-//!    (`Systems::group`, never signed: its bytes are known only once unpacked; the mover signs it).
-//!    A loose file that is not a game is counted and never staged (A16 point 3).
+//!    (`Systems::group`, never signed: its bytes are known only once unpacked; an Unchecked member
+//!    is `""` and the mover signs it, A20 point 6). A file or archive member that is not a game
+//!    (outside A20 point 1's allowlist, or no signature held) is counted in `not_games`, one each,
+//!    and never staged; so is a descriptor that names nothing (A20 point 5).
 //! 4. A **scan** sends each entry as `scan-entry` (its group, its members' names and sizes, never
 //!    their bytes), each set with a missing member as `scan-incomplete` (at most
 //!    `MAX_INCOMPLETE`), then `scan-done`. It copies, hashes and stages nothing (A16 point 2).
@@ -678,6 +681,11 @@ impl Job<'_> {
             if scanning && p == Problem::MemberMissing {
                 continue;
             }
+            if p == Problem::SetEmpty {
+                // A descriptor of nothing is not a game (A20 point 5), never a problem.
+                self.not_games += 1;
+                continue;
+            }
             let (path, inner) = place.of(&found[i].name);
             self.problem(p, &path, &inner)?;
         }
@@ -723,9 +731,10 @@ impl Job<'_> {
                 }
                 None => self.systems.group(first, name),
             };
+            // An Unchecked archive member is "" (A20 point 6): the mover signs it once unpacked.
             let group = match group {
                 Group::System(id) => id.to_owned(),
-                Group::NeedsSystem => String::new(),
+                Group::NeedsSystem | Group::Unchecked => String::new(),
                 Group::NotAGame => {
                     self.not_games += 1;
                     continue;
@@ -961,9 +970,11 @@ pub(crate) fn fatal(e: CopyError) -> Stop {
     }
 }
 
-/// Whether an archive member the header lists is read (ADR-048 A16 points 2 and 6): a scan reads
-/// the set descriptors only; an import every member a set of its folder may name (the folder
-/// holds a descriptor), and else a file of a wanted group.
+/// Whether an archive member the header lists is read (ADR-048 A16 points 2 and 6, A20 point 6):
+/// a scan reads the set descriptors only; an import every member a set of its folder may name
+/// (the folder holds a descriptor), and else a file of a wanted group by its name (an Unchecked
+/// one is `""`). A member that is not a game by its name is never read, so an archive of such
+/// members only is never unpacked.
 pub(crate) fn reads_member(
     request: &Request,
     systems: &Systems,

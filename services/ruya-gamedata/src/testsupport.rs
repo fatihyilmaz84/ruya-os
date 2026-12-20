@@ -10,8 +10,8 @@ use crate::collection::{Collection, Shared};
 use crate::fsio::{CollectionDir, OpenSet, StateDir};
 use crate::index::{Index, MAX_INDEX};
 use crate::mover::{
-    copy_hashing, import, CollectionFs, Job, Moved, StagedEntry, StagedMember, StagedStat, Staging,
-    StateStore,
+    copy_hashing, import, CollectionFs, Job, Moved, Outcome, StagedEntry, StagedMember, StagedStat,
+    Staging, StateStore,
 };
 use crate::pending::{parse_pending, sweep, PendingSet, Swept};
 use crate::status::Status;
@@ -25,14 +25,23 @@ pub(crate) const HELPER: u32 = 977;
 pub(crate) const ADDED: u64 = 1_764_460_800;
 
 pub(crate) fn systems() -> Systems {
-    // The image's disc images (ADR-048 A16 point 3): a loose `.bin` is a game that needs a
-    // system.
+    // The image's disc images (ADR-048 A16 point 3): a loose `.bin` is a game only through its
+    // bytes (A20), and no system here signs one; a CHD container needs a system ([`chd`]).
     Systems::parse(
         "disc_images = [\"bin\", \"iso\", \"img\", \"chd\"]\n\
          [[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n\
          [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\n",
     )
     .unwrap()
+}
+
+/// A CHD container's bytes (`ruya_systems::CHD_MAGIC`, then `tag`): a loose `.chd` of them is a
+/// game that needs a system, whatever the table signs (ADR-048 A20 point 3), where a loose `.bin`
+/// or `.iso` of no signature is not a game.
+pub(crate) fn chd(tag: &[u8]) -> Vec<u8> {
+    let mut bytes = ruya_systems::CHD_MAGIC.to_vec();
+    bytes.extend_from_slice(tag);
+    bytes
 }
 
 pub(crate) fn sha1_of(bytes: &[u8]) -> String {
@@ -425,9 +434,10 @@ pub(crate) fn ok(moved: &Moved) -> Vec<String> {
     moved
         .outcomes
         .iter()
-        .map(|o| {
-            o.clone()
-                .unwrap_or_else(|p| panic!("refused: {}", p.code()))
+        .map(|o| match o {
+            Outcome::Filed(id) => id.clone(),
+            Outcome::Refused(p) => panic!("refused: {}", p.code()),
+            Outcome::Dropped => panic!("dropped as not a game"),
         })
         .collect()
 }
@@ -436,6 +446,10 @@ pub(crate) fn problems(moved: &Moved) -> Vec<&'static str> {
     moved
         .outcomes
         .iter()
-        .map(|o| o.as_ref().err().map_or("ok", |p| p.code()))
+        .map(|o| match o {
+            Outcome::Filed(_) => "ok",
+            Outcome::Refused(p) => p.code(),
+            Outcome::Dropped => "dropped",
+        })
         .collect()
 }

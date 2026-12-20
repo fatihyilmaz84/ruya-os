@@ -486,7 +486,7 @@ fn a_descriptor_too_big_to_read_is_a_bad_set() {
 
 /// A hostile folder of thousands of cues would hold their text past `MemoryMax`: the job holds
 /// at most `descriptor_text` bytes of descriptors at once, and one past it is `too-many-sets`
-/// (its track then a loose file). What a folder (or an archive) held is given back once its sets
+/// (its track then a loose `.bin` of no signature: not a game, ADR-048 A20). What a folder (or an archive) held is given back once its sets
 /// are recognised, so the next folder has the whole budget again.
 #[test]
 fn descriptors_past_the_text_budget_are_too_many_sets() {
@@ -527,7 +527,6 @@ fn descriptors_past_the_text_budget_are_too_many_sets() {
             want("cue", "g/b.cue", ""),
             want("cue", "h/h.cue", ""),
             want("cue", "z.zip", "z.cue"),
-            want("file", "g/c.bin", ""),
         ]
     );
 }
@@ -536,14 +535,14 @@ fn descriptors_past_the_text_budget_are_too_many_sets() {
 fn a_loose_file_over_the_member_cap_is_member_too_large() {
     let mut drive = FakeDrive::new();
     drive
-        .file("big.iso", bytes("b", 2000))
+        .file("big.sfc", bytes("b", 2000))
         .file("ok.nes", bytes("o", 1000));
     let limits = Limits {
         member_bytes: 1000,
         ..Limits::A11
     };
     let run = run_limits(&drive, limits);
-    has(&run, Problem::MemberTooLarge, "big.iso", "");
+    has(&run, Problem::MemberTooLarge, "big.sfc", "");
     assert_eq!(run.entries().len(), 1, "ok.nes, at the cap, is staged");
 }
 

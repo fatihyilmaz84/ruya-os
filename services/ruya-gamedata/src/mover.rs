@@ -17,8 +17,11 @@
 //!    is that check's problem, a failed read `staged-unreadable`); `""`, an entry that needs a
 //!    system (A11 point 6, `index.rs`), for a set, a disc image no signature or several signatures
 //!    name (several: journalled `signature-conflict <ids>`, no problem) or an extension several
-//!    systems list; a loose file of any other extension is `not-a-game`, which the helper should
-//!    have dropped; an entry the import did not choose, `Job::wanted` from `Import`'s `systems`
+//!    systems list; an archive member whose name needs a signature (`Group::Unchecked`) and whose
+//!    staged bytes hold none is dropped as not a game (ADR-048 A20 point 6: its staged copy
+//!    removed, journalled `not-a-game`, [`Outcome::Dropped`], no problem); any other entry that is
+//!    not a game (a loose or drive-set one) is `not-a-game`, which the helper should have dropped;
+//!    an entry the import did not choose, `Job::wanted` from `Import`'s `systems`
 //!    (A16 point 6), is `not-chosen`, as the helper should have dropped it too: a drive's entry is
 //!    chosen by its decided group, an archive's (`StagedEntry::from_archive`) by `""`, the scan's
 //!    row for it, and is still filed by its signature) and its
@@ -88,8 +91,10 @@ pub enum Problem {
     BadEntry,
     /// Two members have one name.
     MemberNameTwice,
-    /// A loose file whose extension no system lists and that is no disc image (ADR-048 A16 point
-    /// 3, `Systems::group`): the helper never stages one, so this is a helper that broke the rule.
+    /// A loose or drive-set entry that is not a game (ADR-048 A16 point 3 and A20: outside the
+    /// allowlist, or an extension that needs a signature none holds): the helper never stages
+    /// one, so the helper and the mover disagree (A20 point 6). An archive member only its bytes
+    /// tell is dropped instead ([`Outcome::Dropped`]).
     NotAGame,
     /// An entry of a group the import did not choose (ADR-048 A16 point 6: `Import`'s `systems`):
     /// the helper stages only the chosen groups, so this too is a helper that broke the rule.
@@ -253,11 +258,24 @@ pub struct Job<'a, C: CollectionFs, S: Staging> {
     pub journal: &'a dyn Fn(&str),
 }
 
-/// What a job did: per entry given, its new id or its problem, in order; and the new ids (the
-/// `added` of `EntriesChanged`, each set once).
+/// What the mover did with one entry (ADR-048 A20 point 6; A21 point 1 names the three).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Filed in the collection under this new entry id.
+    Filed(String),
+    /// Refused: one of the job's problems.
+    Refused(Problem),
+    /// Dropped, not a problem: an archive member whose name needs a signature (Unchecked) and whose
+    /// bytes hold none, so it is not a game. Its staged copy is removed and the journal says
+    /// `not-a-game`; it counts as a file that is not a game.
+    Dropped,
+}
+
+/// What a job did: per entry given, its outcome, in order; and the new ids (the `added` of
+/// `EntriesChanged`, each set once).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Moved {
-    pub outcomes: Vec<Result<String, Problem>>,
+    pub outcomes: Vec<Outcome>,
     pub added: Vec<String>,
 }
 
@@ -413,16 +431,18 @@ fn sign<'s>(systems: &'s Systems, e: &StagedEntry, src: &mut dyn ReadAt) -> io::
     systems.group_signed(&e.members[0].name, &e.members[e.primary].name, src)
 }
 
-/// Step 1's group (ADR-048 A16 point 3 and A18 point 6): the staged primary, opened with the
-/// staged-file checks ([`open_staged`]) only when its signature is read, decides the entry's
-/// system. Not a game is `not-a-game` (the helper should have dropped it); a primary that fails a
-/// check is that check's problem, one that does not read `staged-unreadable`.
+/// Step 1's group (ADR-048 A16 point 3, A18 point 6 and A20 point 6): the staged primary, opened
+/// with the staged-file checks ([`open_staged`]) only when its signature is read, decides the
+/// entry's system. `None`: an archive member whose name is Unchecked and whose bytes hold no
+/// signature, dropped as not a game. Any other entry that is not a game is `not-a-game` (the
+/// helper should have dropped it); a primary that fails a check is that check's problem, one that
+/// does not read `staged-unreadable`.
 fn decide<'s, S: Staging>(
     systems: &'s Systems,
     e: &StagedEntry,
     staging: &mut S,
     helper_uid: u32,
-) -> Result<Decision<'s>, Problem> {
+) -> Result<Option<Decision<'s>>, Problem> {
     let primary = &e.members[e.primary];
     let refused = std::cell::Cell::new(None);
     let mut src = OpenOnRead::new(|| {
@@ -443,13 +463,43 @@ fn decide<'s, S: Staging>(
     let system = match signed.group {
         Group::System(id) => id,
         Group::NeedsSystem => "",
-        Group::NotAGame => return Err(Problem::NotAGame),
+        // `group_signed` never returns Unchecked; were it to, the entry is undecided, so no game.
+        Group::NotAGame | Group::Unchecked => {
+            let by_name = systems.group(&e.members[0].name, &primary.name);
+            return if e.from_archive && by_name == Group::Unchecked {
+                Ok(None)
+            } else {
+                Err(Problem::NotAGame)
+            };
+        }
     };
-    Ok(Decision {
+    Ok(Some(Decision {
         system,
         chosen_by: if e.from_archive { "" } else { system },
         conflict: signed.conflict,
-    })
+    }))
+}
+
+/// An entry dropped as not a game (ADR-048 A20 point 6): its staged files removed and the journal
+/// told; no problem.
+fn drop_not_a_game<S: Staging>(
+    staging: &mut S,
+    journal: &dyn Fn(&str),
+    at: usize,
+    e: &StagedEntry,
+) {
+    for m in &e.members {
+        remove_staged(staging, m.staged);
+    }
+    journal(&format!("ruya-gamedata: import: entry {at}: not-a-game"));
+}
+
+/// Remove `<job>/<staged>`; a failure is only logged: the job's folder goes when the job ends, and
+/// a file left there is only space until then.
+fn remove_staged<S: Staging>(staging: &mut S, staged: u32) {
+    if let Err(e) = staging.remove(staged) {
+        eprintln!("ruya-gamedata: import: staged file {staged} not removed: {e}");
+    }
 }
 
 /// Step 5's confirm (ADR-048 A18 point 6): the primary's copy in the set folder, which no other
@@ -577,13 +627,7 @@ fn copy_member<C: CollectionFs, S: Staging>(
         return Err(Problem::HashMismatch);
     }
     job.fs.finish(out).map_err(|e| copy_failed(&m.name, &e))?;
-    if let Err(e) = job.staging.remove(m.staged) {
-        // The job's folder goes when the job ends; a file left there is only space until then.
-        eprintln!(
-            "ruya-gamedata: import: staged file {} not removed: {e}",
-            m.staged
-        );
-    }
+    remove_staged(job.staging, m.staged);
     Ok(())
 }
 
@@ -665,11 +709,13 @@ pub fn import<C: CollectionFs, S: Staging>(
             index.to_json().len() as u64,
         )
     };
-    let mut outcomes: Vec<Result<String, Problem>> = vec![Err(Problem::BadEntry); entries.len()];
+    let mut outcomes: Vec<Outcome> = vec![Outcome::Refused(Problem::BadEntry); entries.len()];
     let mut planned = Vec::new();
     for (at, e) in entries.iter().enumerate() {
         let entry = check_form(e).and_then(|title| {
-            let decision = decide(&systems, e, job.staging, job.helper_uid)?;
+            let Some(decision) = decide(&systems, e, job.staging, job.helper_uid)? else {
+                return Ok(None);
+            };
             if !job.wanted.takes(decision.chosen_by) {
                 return Err(Problem::NotChosen);
             }
@@ -693,12 +739,17 @@ pub fn import<C: CollectionFs, S: Staging>(
             if known.duplicate(&system, &members) {
                 return Err(Problem::Duplicate);
             }
-            Ok((system, title, members))
+            Ok(Some((system, title, members)))
         });
         let (system, title, members) = match entry {
-            Ok(parts) => parts,
+            Ok(Some(parts)) => parts,
+            Ok(None) => {
+                drop_not_a_game(job.staging, job.journal, at, e);
+                outcomes[at] = Outcome::Dropped;
+                continue;
+            }
             Err(problem) => {
-                outcomes[at] = Err(problem);
+                outcomes[at] = Outcome::Refused(problem);
                 continue;
             }
         };
@@ -711,7 +762,7 @@ pub fn import<C: CollectionFs, S: Staging>(
             Ok(entry) => entry,
             Err(why) => {
                 eprintln!("ruya-gamedata: import: entry {at}: {why}");
-                outcomes[at] = Err(Problem::BadEntry);
+                outcomes[at] = Outcome::Refused(Problem::BadEntry);
                 continue;
             }
         };
@@ -765,7 +816,7 @@ pub fn import<C: CollectionFs, S: Staging>(
                 index_len += len;
                 placed.push(p);
             }
-            Err(problem) => outcomes[p.at] = Err(problem),
+            Err(problem) => outcomes[p.at] = Outcome::Refused(problem),
         }
     }
     let added: Vec<String> = placed.iter().map(|p| p.entry.id.clone()).collect();
@@ -780,7 +831,7 @@ pub fn import<C: CollectionFs, S: Staging>(
             // the next start keeps the listed ones and removes the others.
             eprintln!("ruya-gamedata: import: {why}; the job's sets are left to the next start");
             for p in &placed {
-                outcomes[p.at] = Err(Problem::IndexFailed);
+                outcomes[p.at] = Outcome::Refused(Problem::IndexFailed);
             }
             return Ok(Moved {
                 outcomes,
@@ -790,7 +841,7 @@ pub fn import<C: CollectionFs, S: Staging>(
         if let IndexWrite::NotWritten(why) = wrote {
             eprintln!("ruya-gamedata: import: {why}; the job's sets are removed");
             for p in &placed {
-                outcomes[p.at] = Err(Problem::IndexFailed);
+                outcomes[p.at] = Outcome::Refused(Problem::IndexFailed);
                 if let Err(e) = job.fs.remove_set(&p.dir, &p.entry.id) {
                     eprintln!(
                         "ruya-gamedata: import: {}/{} not removed: {e}",
@@ -808,7 +859,7 @@ pub fn import<C: CollectionFs, S: Staging>(
             });
         }
         for p in &placed {
-            outcomes[p.at] = Ok(p.entry.id.clone());
+            outcomes[p.at] = Outcome::Filed(p.entry.id.clone());
         }
     }
     // A folder a failure left stays named in pending.json: the next start removes it.
@@ -828,7 +879,7 @@ mod tests {
     use crate::layout::NEEDS_SYSTEM_DIR;
     use crate::pending::{pending_text, sweep, sweep_staging, Swept};
     use crate::testsupport::{
-        id, ok, problems, sha1_of, signed_systems, systems, FakeStage, World, ADDED, HELPER,
+        chd, id, ok, problems, sha1_of, signed_systems, systems, FakeStage, World, ADDED, HELPER,
     };
     #[cfg(target_os = "linux")]
     use std::path::PathBuf;
@@ -1128,18 +1179,20 @@ mod tests {
     #[test]
     fn a_reimport_is_a_duplicate() {
         let mut w = World::new();
-        let members: [(&str, &[u8]); 2] = [("A.cue", b"cue"), ("A.bin", b"bin")];
+        // An m3u of a CHD: a loose CHD container needs a system too (A20 point 3).
+        let disc = chd(b"disc");
+        let members: [(&str, &[u8]); 2] = [("A.m3u", b"m3u"), ("A.chd", &disc)];
         let set = w.stage.entry(1, &members);
         let again_in_job = w.stage.entry(1, &members);
         let moved = w.run(&[set, again_in_job]).unwrap();
         assert_eq!(problems(&moved), ["ok", "duplicate"]);
         assert_eq!(moved.added.len(), 1);
         let again = w.stage.entry(1, &members);
-        let member_alone = w.stage.entry(0, &[("A.bin", b"bin")]);
+        let member_alone = w.stage.entry(0, &[("A.chd", &disc)]);
         // The same primary with another descriptor is another set: not a duplicate.
         let other = w
             .stage
-            .entry(1, &[("B.cue", b"other cue"), ("A.bin", b"bin")]);
+            .entry(1, &[("B.m3u", b"other m3u"), ("A.chd", &disc)]);
         assert_eq!(
             problems(&w.run(&[again, member_alone, other]).unwrap()),
             ["duplicate", "duplicate", "ok"]
@@ -1160,18 +1213,20 @@ mod tests {
     #[test]
     fn a_known_needs_system_entry_is_a_twin_of_a_new_entry_of_any_system() {
         let mut w = World::new();
-        let loose = w.stage.entry(0, &[("Game.bin", b"rom")]);
+        let rom = chd(b"rom");
+        let loose = w.stage.entry(0, &[("Game.chd", &rom)]);
         assert_eq!(problems(&w.run(&[loose]).unwrap()), ["ok"]);
         assert_eq!(w.reread().all()[0].system, "");
-        let signed = w.stage.entry(0, &[("Game.nes", b"rom")]);
+        let signed = w.stage.entry(0, &[("Game.nes", &rom)]);
         let other = w.stage.entry(0, &[("Other.nes", b"other")]);
         assert_eq!(
             problems(&w.run(&[signed, other]).unwrap()),
             ["duplicate", "ok"]
         );
         // The same inside one job.
-        let first = w.stage.entry(0, &[("Two.bin", b"two")]);
-        let second = w.stage.entry(0, &[("Two.nes", b"two")]);
+        let two = chd(b"two");
+        let first = w.stage.entry(0, &[("Two.chd", &two)]);
+        let second = w.stage.entry(0, &[("Two.nes", &two)]);
         assert_eq!(
             problems(&w.run(&[first, second]).unwrap()),
             ["ok", "duplicate"]
@@ -1706,11 +1761,12 @@ mod tests {
         assert!(w.journal.lock().unwrap().is_empty());
     }
 
-    /// A18 point 6 and A16 point 6: a loose entry is chosen by its decided group. The helper read
-    /// the drive file as an Xbox disc, but the bytes it staged are not one (the drive changed
-    /// between its read and its copy): the mover decides `""`, which the import did not choose.
+    /// A18 point 6, A16 point 6 and A20 point 6: a loose entry is chosen by its decided group. The
+    /// helper read the drive file as an Xbox disc, but the bytes it staged are not one (the drive
+    /// changed between its read and its copy): the mover finds no game where the helper saw one,
+    /// so the helper and the mover disagree, `not-a-game`. An Xbox disc is not the `""` row's.
     #[test]
-    fn an_entry_whose_staged_bytes_sign_otherwise_is_not_chosen() {
+    fn staged_bytes_that_lost_their_signature_are_no_game_and_an_xbox_disc_is_not_the_empty_rows() {
         let mut w = World::with_systems(signed_systems());
         w.wanted = Wanted::Only(vec!["xbox".into()]);
         let changed = w
@@ -1719,7 +1775,7 @@ mod tests {
         let halo = w.stage.entry(0, &[("Real.iso", &xbox_disc("real"))]);
         assert_eq!(
             problems(&w.run(&[changed, halo]).unwrap()),
-            ["not-chosen", "ok"]
+            ["not-a-game", "ok"]
         );
         // And the other way round: an xbox disc is not the "" row's.
         w.wanted = Wanted::Only(vec![String::new()]);
@@ -1741,12 +1797,12 @@ mod tests {
         w.wanted = Wanted::Only(vec![String::new()]);
         let mut packed = w.stage.entry(0, &[("Packed.iso", &xbox_disc("packed"))]);
         packed.from_archive = true;
-        let mut plain = w.stage.entry(0, &[("Plain.iso", b"no signature")]);
+        let mut plain = w.stage.entry(0, &[("Plain.chd", &chd(b"no signature"))]);
         plain.from_archive = true;
         assert_eq!(problems(&w.run(&[packed, plain]).unwrap()), ["ok", "ok"]);
         assert_eq!(
             filed(&w),
-            pairs(&[("", "Plain.iso"), ("xbox", "Packed.iso")])
+            pairs(&[("", "Plain.chd"), ("xbox", "Packed.iso")])
         );
     }
 
@@ -1811,5 +1867,36 @@ mod tests {
         let moved = w.run(&[theirs, gone]).unwrap();
         assert_eq!(problems(&moved), ["staged-owner", "staged-unreadable"]);
         assert!(w.tree().is_empty(), "{:?}", w.tree());
+    }
+
+    /// ADR-048 A20 point 6 (and 10): an archive's `.bin` the scan showed as `""` whose bytes hold no
+    /// signature is not a game: dropped, not refused (no problem), its staged copy removed, the
+    /// journal says `not-a-game`, nothing filed. The same bytes loose on the drive are the helper
+    /// and the mover disagreeing: refused `not-a-game`. A CHD container from the archive stays
+    /// `""`, and an archive member outside the allowlist the helper should never have staged is
+    /// refused too.
+    #[test]
+    fn an_unsigned_archive_bin_is_dropped_and_a_loose_one_refused() {
+        let mut w = World::with_systems(signed_systems());
+        let mut packed = w.stage.entry(0, &[("isolinux.bin", b"\xfa boot code")]);
+        packed.from_archive = true;
+        let staged = packed.members[0].staged;
+        let loose = w.stage.entry(0, &[("kernel.img", b"MZ kernel")]);
+        let mut container = w.stage.entry(0, &[("Disc.chd", &chd(b"disc"))]);
+        container.from_archive = true;
+        let mut notes = w.stage.entry(0, &[("notes.txt", b"notes")]);
+        notes.from_archive = true;
+        let moved = w.run(&[packed, loose, container, notes]).unwrap();
+        assert_eq!(moved.outcomes[0], Outcome::Dropped, "a drop, not a problem");
+        assert_eq!(
+            problems(&moved),
+            ["dropped", "not-a-game", "ok", "not-a-game"]
+        );
+        assert!(w.stage.removed.contains(&staged), "{:?}", w.stage.removed);
+        assert_eq!(filed(&w), pairs(&[("", "Disc.chd")]));
+        assert_eq!(
+            *w.journal.lock().unwrap(),
+            ["ruya-gamedata: import: entry 0: not-a-game"]
+        );
     }
 }

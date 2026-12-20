@@ -8,6 +8,7 @@ use common::*;
 use ruya_romimport::digest;
 use ruya_romimport::problem::Problem;
 use ruya_romimport::wire::EntryKind;
+use ruya_systems::fixture::saturn_disc;
 
 fn names(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
@@ -231,7 +232,8 @@ fn a_cue_that_names_a_bin_outside_its_folder_is_refused() {
     let mut drive = FakeDrive::new();
     drive
         .file("a/g.cue", cue(&[("../b/g.bin", "MODE1/2352")]))
-        .file("b/g.bin", bytes("g", 100));
+        // A Saturn track: a loose `.bin` is a game only through its bytes (ADR-048 A20).
+        .file("b/g.bin", saturn_disc("g"));
     let run = run(&drive);
     assert!(run
         .problems()
@@ -283,7 +285,7 @@ fn a_set_split_across_two_folders_is_not_guessed() {
     let mut drive = FakeDrive::new();
     drive
         .file("a/Game.cue", cue(&[("Game.bin", "MODE1/2352")]))
-        .file("b/Game.bin", bytes("g", 100));
+        .file("b/Game.bin", saturn_disc("g"));
     let run = run(&drive);
     assert!(run
         .problems()
@@ -301,7 +303,7 @@ fn a_set_split_across_two_folders_is_not_guessed() {
 
 #[test]
 fn a_sets_member_that_is_also_a_loose_file_elsewhere_is_not_counted_twice() {
-    let bin = bytes("the bin", 2048);
+    let bin = saturn_disc("the bin");
     let mut drive = FakeDrive::new();
     drive
         .file("a/Game.cue", cue(&[("Game.bin", "MODE1/2352")]))

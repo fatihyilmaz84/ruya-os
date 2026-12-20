@@ -758,7 +758,9 @@ mod tests {
         assert_eq!(fix_in(&mut w, &set, "system", "psx"), Ok(true));
         assert_eq!(w.reread().get(&set).unwrap().system, "psx");
         // A single needing-a-system file, with another disc already under nes.
-        let other = w.stage.entry(0, &[("Other.bin", b"other")]);
+        let other = w
+            .stage
+            .entry(0, &[("Other.chd", &crate::testsupport::chd(b"other"))]);
         let other = ok(&w.run(&[other]).unwrap()).remove(0);
         assert_eq!(w.reread().get(&other).unwrap().system, "");
         assert_eq!(fix_in(&mut w, &other, "system", "nes"), Ok(true));
