@@ -1026,7 +1026,8 @@ function Get-VmLintProblem([string]$Text, [int]$Code) {
 # RUY-1393: test-vm-checks.sh runs its sections in parallel processes (its runner block), prints their logs in the order
 # of the file and counts a section that stops before its summary as a failure. The stand-in is the real file's runner
 # and prelude, then four sections of its own (a pass, a FAIL, a stop with exit 3, a pass), then the real ending: the
-# same output with 1 and with 3 jobs but for the timing line, the summary naming 2 failures, and a file without
+# same output with 1 and with 3 jobs but for the timing line, the summary naming 2 failures, a stop or hang naming the
+# section's last ok case (RUY-1949), and a file without
 # `#@@ end` refused.
 function Test-VmCheckRunner {
     . (Join-Path $PSScriptRoot "lib-bash.ps1")
@@ -1060,7 +1061,7 @@ function Test-VmCheckRunner {
             $strip = { param($t) (($t -split "`r?`n") | Where-Object { $_ -notmatch '^\s+\d+ sections, \d+ at a time' }) -join "`n" }
             if ((& $strip $one.Out) -ne (& $strip $three.Out)) { $problems += "1 job and 3 jobs print different output:`n$($one.Out)`n---`n$($three.Out)" }
             $lines = @($three.Out -split "`r?`n" | ForEach-Object { $_.TrimEnd() })
-            $want = @("    ok   one shared", "    FAIL two", "before the stop", "    FAIL section 'c-stops' stopped before its summary (exit code 3)", "last words", "    ok   four")
+            $want = @("    ok   one shared", "    FAIL two", "before the stop", "    FAIL section 'c-stops' stopped before its summary (exit code 3; no ok line before it)", "last words", "    ok   four")
             $at = @($want | ForEach-Object { [array]::IndexOf($lines, $_) })
             if ($at -contains -1) { $problems += "a section's line is missing from the output: $($three.Out)" }
             elseif ((($at | Sort-Object) -join ",") -ne ($at -join ",")) { $problems += "the sections' logs are not in the order of the file: $($three.Out)" }
@@ -1076,16 +1077,16 @@ function Test-VmCheckRunner {
             # A hung section ends at VMT_TIMEOUT as one named FAIL (exit 124), the others still print. The prelude's sleep is a
             # shim that returns at once, so the section waits in the real one (a PATH without the shims), exec'd so the timeout kills it.
             $hang = Join-Path $fx "hang.sh"
-            [IO.File]::WriteAllText($hang, $real.Substring(0, $firstSection + 1) + "#@@ section f-hangs`nPATH=/usr/bin:/bin exec sleep 120`n#@@ section g-pass`npass 'g'`n" + $real.Substring($endMark + 1), $enc)
+            [IO.File]::WriteAllText($hang, $real.Substring(0, $firstSection + 1) + "#@@ section f-hangs`npass 'f first'`npass 'f second'`nPATH=/usr/bin:/bin exec sleep 120`n#@@ section g-pass`npass 'g'`n" + $real.Substring($endMark + 1), $enc)
             $hung = & $run $hang "2" "10"
             $hungLines = @($hung.Out -split "`r?`n" | ForEach-Object { $_.TrimEnd() })
-            if ($hungLines -notcontains "    FAIL section 'f-hangs' stopped before its summary (exit code 124, it hung: killed after 10 s)" -or $hungLines -notcontains "    ok   g" -or $hungLines -notcontains "vm-check tests: 1 failed" -or $hung.Code -ne 1) { $problems += "a hung section was not ended as one named FAIL (exit $($hung.Code)): $($hung.Out)" }
+            if ($hungLines -notcontains "    FAIL section 'f-hangs' stopped before its summary (exit code 124, it hung: killed after 10 s; its last ok: f second)" -or $hungLines -notcontains "    ok   g" -or $hungLines -notcontains "vm-check tests: 1 failed" -or $hung.Code -ne 1) { $problems += "a hung section was not ended as one named FAIL (exit $($hung.Code)): $($hung.Out)" }
         }
     } finally {
         Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "VM check runner self-check (test-vm-checks.sh: sections in parallel print in the file's order, same output at 1 and 3 jobs, a stopped or hung section is a FAIL, no '#@@ end' is refused, RUY-1393)" (-not $problems)
+    Record "VM check runner self-check (test-vm-checks.sh: sections in parallel print in the file's order, same output at 1 and 3 jobs, a stopped or hung section is a FAIL naming its last ok case, no '#@@ end' is refused, RUY-1393)" (-not $problems)
 }
 
 function Test-VmLintVerdict {

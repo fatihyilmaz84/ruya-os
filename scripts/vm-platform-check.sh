@@ -511,11 +511,14 @@ notify() { busctl --system call "$dest" "$opath" "$manage" NotifyLifecycle ssst 
 permit() { busctl --system call "$dest" "$opath" "$manage" SetPermission sssb "$pid" "$1" lifecycle "$2" 2>&1; }
 # Ends app instance $1 the way the product does (Session1 Stop, as the shell) and waits, up to 15 s, until
 # Session1 no longer lists it: a stop behind its back leaves the record and a Launch answers already-running.
+# At most 150 polls 0.1 s apart and at most 15 s by the clock (RUY-1949: a host fixture's sleep returns at once and a poll
+# through its fakes costs seconds on a loaded Windows host, so 150 polls alone kept one whose instance never leaves busy
+# for many minutes).
 stop_app() {
-    local n=0
+    local n=0 end=$((SECONDS + 15))
     as_shell busctl --system call "$ssvc" "$spath" "$ssvc" Stop s "$1" >/dev/null 2>&1
     while as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>/dev/null | grep -qF "\"$1\""; do
-        [ "$n" -ge 150 ] && return 1
+        { [ "$n" -ge 150 ] || [ "$SECONDS" -ge "$end" ]; } && return 1
         sleep 0.1; n=$((n + 1))
     done
 }
