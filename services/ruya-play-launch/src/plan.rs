@@ -18,13 +18,16 @@
 //!   every launch.
 //! * **Game tree** (`run.writable`, ADR-040): `${game}` is `${data}/.ruya-play/game`, which
 //!   [`crate::game`] makes before the setup steps run.
+//! * **The player's ROM** (`requires.rom`, ADR-039 amendment 2): `${rom}` is the path of the ROM
+//!   the launcher got through the door ([`crate::rom`]). [`rom_needed`] says whether this launch
+//!   needs it: `${rom}` in `run.command`, or in a setup step that runs this time.
 
 use crate::game;
 use crate::os::{join, Command};
 use crate::runners::FoundRunner;
 use crate::state::{RunnerInUse, State};
 use crate::Failure;
-use ruya_play_format::manifest::{Component, Manifest};
+use ruya_play_format::manifest::{placeholders, Component, Manifest, SetupStep};
 use ruya_play_format::resolve::{self, Chosen, Note, Override};
 use ruya_play_format::runner::{self, BundledRunner, Entry};
 use std::collections::BTreeMap;
@@ -50,6 +53,8 @@ pub struct Inputs<'a> {
     pub state: &'a State,
     /// Whether something is at the prefix path now.
     pub prefix_exists: bool,
+    /// `${rom}`: the path of the player's ROM, once the launcher has it ([`rom_needed`]).
+    pub rom: Option<&'a str>,
 }
 
 /// One step before the game starts, in order.
@@ -147,6 +152,8 @@ pub struct Places {
     pub disc: Option<String>,
     /// `${game}`: the game tree, for a package with `run.writable`.
     pub game: Option<String>,
+    /// `${rom}`: the player's ROM, for a launch that got it through the door.
+    pub rom: Option<String>,
     /// `${component:<id>}`: each component's root.
     pub components: BTreeMap<String, String>,
 }
@@ -162,25 +169,23 @@ fn place<'a>(name: &str, places: &'a Places) -> Option<Option<&'a str>> {
         "prefix" => places.prefix.as_deref(),
         "disc" => places.disc.as_deref(),
         "game" => places.game.as_deref(),
+        "rom" => places.rom.as_deref(),
         _ => return None,
     })
 }
 
 /// Replace the placeholders of `s` (05 §6.3): `${payload}`, `${data}`, `${config}`, `${prefix}`,
-/// `${disc}`, `${game}` and `${component:<id>}`. Anything else, `${HOME}` or a `$` without braces,
-/// stays as written. A named placeholder with no value here (`${prefix}` for a native game) is a
+/// `${disc}`, `${game}`, `${rom}` and `${component:<id>}`, read with the format's one reading of
+/// the grammar (`manifest::placeholders`). Anything else, `${HOME}` or a `$` without braces, stays
+/// as written. A named placeholder with no value here (`${prefix}` for a native game) is a
 /// failure.
 pub fn substitute(s: &str, places: &Places) -> Result<String, Failure> {
     let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find("${") {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + 2..];
-        let Some(end) = after.find('}') else {
-            out.push_str(&rest[i..]);
-            return Ok(out);
-        };
-        let name = &after[..end];
+    let mut copied = 0;
+    for p in placeholders(s) {
+        out.push_str(&s[copied..p.start]);
+        copied = p.end;
+        let name = p.name;
         let value = if let Some(id) = name.strip_prefix("component:") {
             Some(places.components.get(id).cloned().ok_or_else(|| {
                 Failure::new(
@@ -203,12 +208,66 @@ pub fn substitute(s: &str, places: &Places) -> Result<String, Failure> {
         };
         match value {
             Some(v) => out.push_str(&v),
-            None => out.push_str(&rest[i..i + 2 + end + 1]),
+            None => out.push_str(&s[p.start..p.end]),
         }
-        rest = &after[end + 1..];
     }
-    out.push_str(rest);
+    out.push_str(&s[copied..]);
     Ok(out)
+}
+
+/// Whether `args` name `${rom}`.
+fn names_rom(args: &[String]) -> bool {
+    args.iter()
+        .any(|a| placeholders(a).any(|p| p.name == "rom"))
+}
+
+/// The prefix work this launch does before anything runs: create a missing prefix, or rebuild one
+/// made for a lower `run.prefix.epoch` with its `prefix:` saves kept. None for a kind without a
+/// prefix and for a prefix that is up to date.
+fn prefix_action(m: &Manifest, state: &State, prefix_exists: bool) -> Option<Action> {
+    runner::prefix_rel(&m.run.runner)?;
+    let epoch = m.run.prefix.as_ref().map_or(0, |p| p.epoch);
+    if !prefix_exists {
+        return Some(Action::Create { epoch });
+    }
+    if state.epoch >= epoch {
+        return None;
+    }
+    let saves = m
+        .data
+        .saves
+        .iter()
+        .filter_map(|s| s.strip_prefix("prefix:"))
+        .map(|s| s.trim_end_matches('/').to_string())
+        .collect();
+    Some(Action::Rebuild {
+        from: state.epoch,
+        to: epoch,
+        saves,
+    })
+}
+
+/// The setup steps that run at this launch, in order: every step without `once`, and a `once`
+/// step this prefix has not done (all of them when `fresh`: the prefix is new or rebuilt).
+fn steps_to_run<'a>(
+    m: &'a Manifest,
+    state: &'a State,
+    fresh: bool,
+) -> impl Iterator<Item = &'a SetupStep> {
+    m.run.setup.iter().filter(move |step| {
+        let done = !fresh && state.setup_done.iter().any(|d| d == &step.id);
+        !(step.once && done)
+    })
+}
+
+/// Whether this launch needs the player's ROM (`${rom}`, [`crate::rom`]): `run.command` names it,
+/// or a setup step that runs this time does. A `once` step already done asks for nothing, so a
+/// package that needs the ROM only to unpack it once asks the door once.
+/// `state` is the status file and `prefix_exists` whether something is at the prefix path now, as
+/// [`Inputs`] has them.
+pub fn rom_needed(m: &Manifest, state: &State, prefix_exists: bool) -> bool {
+    let fresh = prefix_action(m, state, prefix_exists).is_some();
+    names_rom(&m.run.command) || steps_to_run(m, state, fresh).any(|step| names_rom(&step.command))
 }
 
 fn substitute_all(args: &[String], places: &Places) -> Result<Vec<String>, Failure> {
@@ -371,6 +430,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
         prefix: prefix_path,
         disc: run.discs.first().map(|d| join(APP, d)),
         game: (!run.writable.is_empty()).then(|| join(&data, game::TREE)),
+        rom: inp.rom.map(str::to_string),
         components: roots
             .iter()
             .map(|(id, r)| (id.clone(), r.path.clone()))
@@ -378,34 +438,15 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
     };
 
     let mut actions = Vec::new();
-    let epoch = run.prefix.as_ref().map_or(0, |p| p.epoch);
-    let mut fresh = false;
-    if prefix.is_some() {
-        if run.runner == "proton" {
-            let rel = runner::PROTON_REL;
-            actions.push(Action::MakeDirs(
-                [rel.compat_data, rel.client].map(str::to_string).to_vec(),
-            ));
-        }
-        if !inp.prefix_exists {
-            actions.push(Action::Create { epoch });
-            fresh = true;
-        } else if inp.state.epoch < epoch {
-            let saves = m
-                .data
-                .saves
-                .iter()
-                .filter_map(|s| s.strip_prefix("prefix:"))
-                .map(|s| s.trim_end_matches('/').to_string())
-                .collect();
-            actions.push(Action::Rebuild {
-                from: inp.state.epoch,
-                to: epoch,
-                saves,
-            });
-            fresh = true;
-        }
+    if prefix.is_some() && run.runner == "proton" {
+        let rel = runner::PROTON_REL;
+        actions.push(Action::MakeDirs(
+            [rel.compat_data, rel.client].map(str::to_string).to_vec(),
+        ));
     }
+    let prefix_step = prefix_action(m, inp.state, inp.prefix_exists);
+    let fresh = prefix_step.is_some();
+    actions.extend(prefix_step);
 
     // The environment: base, then run.env, then the launcher's own.
     let mut env = inp.base_env.clone();
@@ -473,11 +514,7 @@ pub fn plan(inp: &Inputs<'_>) -> Result<Plan, Failure> {
             cwd: cwd.clone(),
         })
     };
-    for step in &run.setup {
-        let done = !fresh && inp.state.setup_done.iter().any(|d| d == &step.id);
-        if step.once && done {
-            continue;
-        }
+    for step in steps_to_run(m, inp.state, fresh) {
         let then = match &then {
             Some(t) => Some(command_of(t, &[])?),
             None => None,

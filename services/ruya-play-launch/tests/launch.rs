@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use ruya_play_launch::fake::{FakeOs, Node};
+use ruya_play_launch::fake::{FakeDoor, FakeOs, Node};
 use ruya_play_launch::os::{Exit, LaunchOs, MAX_COPY_DEPTH};
 use ruya_play_launch::plan::{substitute, Places};
 use ruya_play_launch::runners::{scan, MAX_RUNNER_DIRS};
@@ -67,7 +67,7 @@ fn winearch_is_set_only_when_the_prefix_is_created() {
     assert_eq!(first.env.get("WINEARCH").map(String::as_str), Some("win64"));
     let mut env = base_env();
     env.insert("WINEARCH".into(), "win32".into());
-    let second = ruya_play_launch::prepare(&mut os, &[], &env).unwrap();
+    let second = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap();
     assert_eq!(
         second.env.get("WINEARCH"),
         None,
@@ -80,10 +80,10 @@ fn a_missing_data_folder_is_one_sentence() {
     let mut os = Game::native().install();
     let mut env = base_env();
     env.remove("XDG_DATA_HOME");
-    let err = ruya_play_launch::prepare(&mut os, &[], &env).unwrap_err();
+    let err = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap_err();
     assert_eq!(err.code, "launch.environment");
     env.insert("XDG_DATA_HOME".into(), "relative/data".into());
-    let err = ruya_play_launch::prepare(&mut os, &[], &env).unwrap_err();
+    let err = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap_err();
     assert_eq!(err.code, "launch.environment");
 }
 
@@ -97,6 +97,7 @@ fn places() -> Places {
         prefix: Some("/d/prefix".into()),
         disc: Some("/app/payload/disc1.iso".into()),
         game: Some("/d/.ruya-play/game".into()),
+        rom: Some("/proc/self/fd/7".into()),
         components: BTreeMap::from([("wine".to_string(), "/app/runners/Wine10".to_string())]),
     }
 }
@@ -111,6 +112,7 @@ fn placeholders_substitute_only_the_named_ones() {
         ("${prefix}/drive_c", "/d/prefix/drive_c"),
         ("${disc}", "/app/payload/disc1.iso"),
         ("${game}/System/UT.exe", "/d/.ruya-play/game/System/UT.exe"),
+        ("--rom=${rom}", "--rom=/proc/self/fd/7"),
         ("${component:wine}/bin", "/app/runners/Wine10/bin"),
         ("${data}${data}", "/d/d"),
         // Anything else is literal.
@@ -291,7 +293,7 @@ fn proton_outside_steam_has_a_game_id_of_zero_that_nothing_overrides() {
     env.insert("SteamAppId".into(), "620".into());
     env.insert("SteamGameId".into(), "620".into());
     env.insert("UMU_ID".into(), "umu-620".into());
-    let cmd = ruya_play_launch::prepare(&mut os, &[], &env).unwrap();
+    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap();
     assert_eq!(cmd.env["SteamAppId"], "0", "an inherited id is replaced");
     assert_eq!(cmd.env["SteamGameId"], "0");
     assert!(
@@ -331,16 +333,16 @@ fn every_kind_gets_the_working_folder_as_pwd() {
     let mut env = base_env();
     env.insert("PWD".into(), "/somewhere/else".into());
     let mut os = Game::native().install();
-    let cmd = ruya_play_launch::prepare(&mut os, &[], &env).unwrap();
+    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap();
     assert_eq!(cmd.cwd, "/app/payload");
     assert_eq!(cmd.env["PWD"], cmd.cwd);
     let mut os = Game::wine().install();
-    let cmd = ruya_play_launch::prepare(&mut os, &[], &env).unwrap();
+    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap();
     assert_eq!(cmd.env["PWD"], "/app/payload");
     assert_eq!(os.runs[0].env["PWD"], os.runs[0].cwd, "a setup step too");
     // run.cwd moves it along.
     let mut os = proton_os(Some("${data}/work"));
-    let cmd = ruya_play_launch::prepare(&mut os, &[], &env).unwrap();
+    let cmd = ruya_play_launch::prepare(&mut os, &mut FakeDoor::new(), &[], &env).unwrap();
     assert_eq!(cmd.cwd, format!("{DATA}/work"));
     assert_eq!(cmd.env["PWD"], cmd.cwd);
     assert_eq!(os.runs[0].env["PWD"], os.runs[0].cwd);

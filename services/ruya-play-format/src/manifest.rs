@@ -13,8 +13,39 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The placeholders of [`PLACEHOLDERS`] that `run.cwd` may not start with: a disc is mounted for
-/// the game to read, never a place to run from.
-const CWD_FORBIDDEN_PLACEHOLDERS: [&str; 1] = ["disc"];
+/// the game to read, never a place to run from, and the player's ROM is a file (or the first file
+/// of a set) the launcher opens for this run only.
+const CWD_FORBIDDEN_PLACEHOLDERS: [&str; 2] = ["disc", "rom"];
+
+/// One `${name}` in a command argument or a working folder: the byte range of the whole
+/// placeholder and the name between the braces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placeholder<'a> {
+    /// Where `${` starts.
+    pub start: usize,
+    /// Just past the closing `}`.
+    pub end: usize,
+    /// The text between the braces (`payload`, `component:wine`, or anything else).
+    pub name: &'a str,
+}
+
+/// Every `${...}` of `s` in order: the one reading of the placeholder grammar (05 section 6.3),
+/// which the format's checks and the launcher's substitution share. A `${` with no `}` after it
+/// ends the list: the rest is literal text.
+pub fn placeholders(s: &str) -> impl Iterator<Item = Placeholder<'_>> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let start = from + s[from..].find("${")?;
+        let len = s[start + 2..].find('}')?;
+        let end = start + 2 + len + 1;
+        from = end;
+        Some(Placeholder {
+            start,
+            end,
+            name: &s[start + 2..end - 1],
+        })
+    })
+}
 
 /// A text in several languages: language tag to text. `"en"` is always present.
 pub type Localized = BTreeMap<String, String>;
@@ -1743,11 +1774,7 @@ impl<'a> Checker<'a> {
 
     /// Check the placeholders in `s`, and that the program path exists when `program` is set.
     fn placeholders(&mut self, s: &str, at: &str, ctx: &PlaceholderContext) {
-        let mut rest = s;
-        while let Some(i) = rest.find("${") {
-            let after = &rest[i + 2..];
-            let Some(end) = after.find('}') else { break };
-            let name = &after[..end];
+        for name in placeholders(s).map(|p| p.name) {
             if name == "game" && !ctx.has_writable {
                 self.p.add(
                     codes::RUN_GAME_PLACEHOLDER_WITHOUT_WRITABLE,
@@ -1759,6 +1786,12 @@ impl<'a> Checker<'a> {
                     codes::RUN_DISC_PLACEHOLDER_WITHOUT_DISCS,
                     at,
                     "${disc} is used but run.discs is missing.",
+                );
+            } else if name == "rom" && !ctx.has_rom {
+                self.p.add(
+                    codes::RUN_ROM_PLACEHOLDER_WITHOUT_REQUIRES,
+                    at,
+                    "${rom} is used but requires.rom names no ROM.",
                 );
             } else if let Some(id) = name.strip_prefix("component:") {
                 if !ctx.components.iter().any(|c| c.id == id) {
@@ -1772,7 +1805,6 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
-            rest = &after[end + 1..];
         }
     }
 
@@ -1918,7 +1950,7 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn run(&mut self, o: &Obj, components: &[Component]) -> Option<Run> {
+    fn run(&mut self, o: &Obj, components: &[Component], requires: &Requires) -> Option<Run> {
         let r = match o.get("run") {
             Some(v) => self.obj(v, "/run")?,
             None => {
@@ -2020,6 +2052,7 @@ impl<'a> Checker<'a> {
             components,
             has_discs: !discs.is_empty(),
             has_writable: !writable.is_empty(),
+            has_rom: !requires.rom.is_empty(),
         };
         let command = self
             .required(r, "command", "/run")
@@ -2311,6 +2344,8 @@ struct PlaceholderContext<'a> {
     components: &'a [Component],
     has_discs: bool,
     has_writable: bool,
+    /// `requires.rom` names a ROM, so `${rom}` has a value.
+    has_rom: bool,
 }
 
 /// True when `inner` is below `outer` (both are folder paths without a trailing `/`).
@@ -2456,12 +2491,13 @@ pub fn parse_manifest(
     c.descriptive(root, &mut m);
     let art = c.art(root);
     let components = c.components(root);
-    let run = c.run(root, &components);
+    // `requires` first: whether `${rom}` has a value depends on it.
+    let requires = c.requires(root);
+    let run = c.run(root, &components, &requires);
     if run.as_ref().is_some_and(|r| r.writable.is_empty()) {
         c.game_roots_need_writable(&m.data);
     }
     let permissions = c.permissions(root);
-    let requires = c.requires(root);
     if c.p.len() > before {
         return None;
     }
