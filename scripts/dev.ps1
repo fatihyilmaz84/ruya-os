@@ -42,6 +42,9 @@ param(
 # Native tools write progress to stderr; never let PowerShell turn that into errors.
 $ErrorActionPreference = "Continue"
 $Repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot "lib-host-lock.ps1")      # Enter-HostLock / Exit-HostLock: the shots and full-test locks (RUY-1969)
+# The longest a full `test` waits for another worktree's full test (RUY-1969).
+$FullTestWaitMin = 90
 $QtDir = if ($env:RUYA_QT_DIR) { $env:RUYA_QT_DIR } else { "D:\dev\Qt\6.10.3\msvc2022_64" }
 $ShellBuild = Join-Path $Repo "shell\build-win"
 # RuyaKit and RuyaPlatform alone, SHARED (Test-RuyaKitModule): the import folder the apps build against.
@@ -1606,6 +1609,84 @@ function Test-FlatpakGlobal {
     Record "Flatpak global override lint (with its self-test)" ($LASTEXITCODE -eq 0)
 }
 
+# RUY-1969: lib-host-lock.ps1 with real second processes and a short fake body (never a real full run):
+# two holders run one after the other, a waiter past its limit fails, a killed holder's mutex is taken over.
+function Test-HostLock {
+    Step "host lock self-check (two processes, a stand-in body)"
+    $dir = Join-Path $Repo "output\host-lock-check"
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $log = Join-Path $dir "order.log"
+    $child = Join-Path $dir "holder.ps1"
+    Set-Content -LiteralPath $child -Encoding utf8 -Value @'
+param($Lib, $Name, $Dir, $Log, $Tag, $HoldSec)
+$env:RUYA_LOCK_DIR = $Dir
+. $Lib
+$l = Enter-HostLock $Name "check.json" $Tag
+Add-Content -LiteralPath $Log "$Tag start"
+Start-Sleep -Seconds $HoldSec
+Add-Content -LiteralPath $Log "$Tag end"
+Exit-HostLock $l
+'@
+    $lib = Join-Path $PSScriptRoot "lib-host-lock.ps1"
+    $name = "Local\RuyaOS-lockcheck-$([guid]::NewGuid().ToString('N'))"
+    $oldDir = $env:RUYA_LOCK_DIR; $env:RUYA_LOCK_DIR = $dir
+    $problems = @()
+    $procs = @()
+    function Start-Holder([string]$Tag, [int]$Hold) {
+        Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-File", $child, $lib, $name, $dir, $log, $Tag, $Hold)
+    }
+    function Wait-LogLine([string]$Text, [int]$Sec) {
+        $t = [Diagnostics.Stopwatch]::StartNew()
+        while ($t.Elapsed.TotalSeconds -lt $Sec) {
+            if ((Test-Path -LiteralPath $log) -and (@(Get-Content -LiteralPath $log) -contains $Text)) { return $true }
+            Start-Sleep -Milliseconds 200
+        }
+        return $false
+    }
+    try {
+        # 1. Two concurrent holders run one after the other.
+        $a = Start-Holder "A" 3; $procs += $a
+        if (-not (Wait-LogLine "A start" 30)) { $problems += "the first holder never got the lock" }
+        $b = Start-Holder "B" 1; $procs += $b
+        $null = $a.WaitForExit(60000); $null = $b.WaitForExit(60000)
+        $order = (@(Get-Content -LiteralPath $log) -join ",")
+        if ($order -ne "A start,A end,B start,B end") { $problems += "two holders overlapped or did not both run: $order" }
+        # 2. A waiter past its limit fails and starts nothing; the holder is named from the info file.
+        Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+        $h = Start-Holder "H" 120; $procs += $h
+        if (-not (Wait-LogLine "H start" 30)) { $problems += "the holder for the timeout case never got the lock" }
+        else {
+            $says = Get-HostLockHolder (Join-Path $dir "check.json")
+            if ($says -notmatch "held by H, pid $($h.Id)") { $problems += "the info file does not name the holder: $says" }
+            $w = Enter-HostLock $name "check.json" "W" -TimeoutSec 2 -Resource "the check lock" 6>$null
+            if ($w.State -ne "timeout") { $problems += "a waiter past its limit got '$($w.State)'" }
+            # 3. The holder is killed: its mutex is abandoned and taken over. A waiter keeps its handle open (as a real
+            #    one does while it waits), or the kernel frees the mutex with its last holder and there is nothing to take over.
+            $waiting = New-Object System.Threading.Mutex($false, $name)
+            Stop-Process -Id $h.Id -Force
+            $null = $h.WaitForExit(30000)
+            $t = Enter-HostLock $name "check.json" "T" -TimeoutSec 30 -Resource "the check lock" 6>$null
+            if ($t.State -ne "held" -or -not $t.Abandoned) { $problems += "a dead holder's lock was not taken over (state $($t.State), abandoned $($t.Abandoned))" }
+            Exit-HostLock $t
+            $waiting.Dispose()
+            if (Test-Path -LiteralPath (Join-Path $dir "check.json")) { $problems += "the info file stays after the release" }
+        }
+        # 4. A waiter that is told to give up does (the shots wait on a locked session).
+        $h2 = Start-Holder "G" 120; $procs += $h2
+        if (Wait-LogLine "G start" 30) {
+            $g = Enter-HostLock $name "check.json" "W" -TimeoutSec 30 -GiveUp { $true } -Resource "the check lock" 6>$null
+            if ($g.State -ne "gaveup") { $problems += "a waiter told to give up got '$($g.State)'" }
+        } else { $problems += "the holder for the give-up case never got the lock" }
+    } finally {
+        foreach ($p in $procs) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
+        $env:RUYA_LOCK_DIR = $oldDir
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "host lock self-check (two holders run one after the other, a wait over its limit fails, a killed holder's lock is taken over, a waiter can give up, RUY-1969)" (-not $problems)
+}
+
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
 function Test-VmChecks {
     Step "VM check lint (vm-*.sh syntax and exec bit, host tests on canned data, ISO check refusals)"
@@ -2653,9 +2734,17 @@ switch ($Command) {
     "test" {
         # A stale marker must never outlive a run that did not finish green.
         Remove-Item $GreenMarker -ErrorAction SilentlyContinue
-        $treeBefore = Get-TreeState
-        Test-Text; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-VmChecks; Do-Rust; Test-Conformance; Do-Shell
-        if ($script:Failures.Count -eq 0) { Write-GreenMarker $treeBefore (Get-TreeState) }
+        # One full test at a time on this PC (RUY-1969; merge-gate.ps1 and push-main.ps1 run this mode, so
+        # they queue too). Targeted modes never take it. A wait over the limit fails with no green marker.
+        $fullLock = Enter-HostLock "Local\RuyaOS-fulltest" "fulltest.json" $Repo -TimeoutSec ($FullTestWaitMin * 60) `
+            -Resource "the full test of another worktree"
+        if ($fullLock.State -ne "held") { Record "full test lock (waited $FullTestWaitMin min for another full test; none started)" $false } else {
+            try {
+                $treeBefore = Get-TreeState
+                Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-VmChecks; Do-Rust; Test-Conformance; Do-Shell
+                if ($script:Failures.Count -eq 0) { Write-GreenMarker $treeBefore (Get-TreeState) }
+            } finally { Exit-HostLock $fullLock }
+        }
     }
     "shots" {
         if (Test-SessionLocked) { Stop-SessionLocked } else {
@@ -2663,17 +2752,10 @@ switch ($Command) {
             if ($AppRow) { Do-Build "tst_ruyashell" } else { Do-Build }
             # One shots run per desktop: two builders' windows (parallel worktrees, LEAD.md 4b) would
             # take each other's activation. A run killed while holding the lock counts as released.
-            $shotsLock = New-Object System.Threading.Mutex($false, "Local\RuyaOS-shots")
-            $got = $false
-            try {
-                $got = $shotsLock.WaitOne(0)
-                if (-not $got) {
-                    Write-Host "    another shots run is using the desktop; waiting for it..."
-                    # Poll, so a session that locks while we wait ends the wait.
-                    while (-not $got -and -not (Test-SessionLocked)) { $got = $shotsLock.WaitOne(2000) }
-                }
-            } catch [System.Threading.AbandonedMutexException] { $got = $true }
-            if (-not $got) { Stop-SessionLocked } else {
+            # A session that locks while we wait ends the wait (lib-host-lock.ps1, RUY-1969).
+            $shotsLock = Enter-HostLock "Local\RuyaOS-shots" "shots.json" $Repo -TimeoutSec ([double]::MaxValue) `
+                -GiveUp { Test-SessionLocked } -Resource "another shots run (it is using the desktop)"
+            if ($shotsLock.State -ne "held") { Stop-SessionLocked } else {
                 try {
                     Step "Display presents frames?"
                     $probe = Test-DisplayPresentsFrames -NoFrames:$NoFramesProbe
@@ -2714,7 +2796,7 @@ switch ($Command) {
                         Write-Host "    shots taken at: $shotAt (review\SHOTS-AT.txt; a reviewer compares it with the branch head)"
                     }
                 } finally {
-                    $shotsLock.ReleaseMutex()
+                    Exit-HostLock $shotsLock
                 }
             }
         }
