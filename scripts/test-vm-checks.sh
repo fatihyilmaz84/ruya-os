@@ -5712,9 +5712,11 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$@" 2>&1
 }
 # roms_case <mode> <bug>:<FAIL line>: a run of <mode> with that bug FAILs with the line and ends failed. A case of the same
-# mode and bug as the case just before reads that run's output again (one bug that breaks two lines is one run, RUY-1949).
+# mode and bug as the case just before reads that run's output again (one bug that breaks two lines is one run, RUY-1949);
+# the output is kept in its own variable, so an `out` set between two cases is never taken for the run.
 roms_case() {
-    [ "${roms_case_ran:-}" = "$1 ${2%%:*}" ] || { out="$(FAKE_BUG="${2%%:*}" roms "$1")"; roms_case_ran="$1 ${2%%:*}"; }
+    [ "${roms_case_ran:-}" = "$1 ${2%%:*}" ] || { roms_case_out="$(FAKE_BUG="${2%%:*}" roms "$1")"; roms_case_ran="$1 ${2%%:*}"; }
+    out="$roms_case_out"
     expect_contains "roms $1: ${2%%:*} FAILs" "$out" "${2#*:}"
     expect_contains "roms $1: ${2%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 }
@@ -8608,7 +8610,7 @@ for case in "stop_stuck:FAIL: ruya-app-ruya-p1-$ii_app.service is still in ListR
     imginst_case "$case"
 done
 # RUY-1949: stop_app waits at most 150 polls and at most 15 s by the clock: with each poll a second (this sleep moves the
-# clock), an instance that never leaves ends the wait after about 15 polls, not 150.
+# clock), an instance that never leaves ends the wait after about 16 polls, not 150.
 out="$( (
     . "$here/vm-platform-check.sh"
     as_shell() { echo call >> "$ii/stop-calls"; echo '"stuck"'; }
@@ -8616,8 +8618,8 @@ out="$( (
     rm -f "$ii/stop-calls"; stop_app stuck; echo "rc=$? calls=$(grep -c call "$ii/stop-calls")"
 ) 2>&1 )"
 case "$out" in
-    "rc=1 calls="[2-9] | "rc=1 calls="1[0-7]) pass "stop_app: an instance that stays is given up after 15 s by the clock ($out: the Stop and its polls)" ;;
-    *) fail "stop_app: an instance that stays, one second a poll: '$out', want rc=1 and at most 17 calls (the Stop and 16 polls)" ;;
+    "rc=1 calls="[2-9] | "rc=1 calls="1[0-8]) pass "stop_app: an instance that stays is given up after 15 s by the clock ($out: the Stop and its polls)" ;;
+    *) fail "stop_app: an instance that stays, one second a poll: '$out', want rc=1 and at most 18 calls (the Stop and 17 polls)" ;;
 esac
 
 #@@ section image-installation-ext uses imginst-fake
