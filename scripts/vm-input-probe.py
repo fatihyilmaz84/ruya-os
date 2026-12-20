@@ -11,8 +11,9 @@
   python3 vm-input-probe.py pad <seconds> [--join PROFILE]    (root) holds a uinput "physical" pad for that long
       (RUY-409: the shell's route makes its virtual pad); prints "pad ready <node>" once it has a node;
       --join seats it as that profile's player 1 first (only a seated pad has a virtual pad, RUY-121);
-      --commands FILE taps a button for each new line "tap south|east" of FILE, printing "tapped <button>", and ends
-      the pad at a line "quit" (RUY-1785)
+      then "pad id <its Input1 device id>" (or "pad not listed");
+      --commands FILE taps a button for each new line "tap south|east" of FILE, printing "tapped <button>", seats it at
+      a line "join PROFILE" as --join does (RUY-1936), and ends the pad at a line "quit" (RUY-1785)
   python3 vm-input-probe.py confirm --profile p1
       (root; RUY-40, RUY-603) a uinput pad with Nintendo's vendor id: the Confirm button swaps Enter and
       Esc for BTN_EAST and BTN_SOUTH by mode; a second pad keeps its own mode (each pad confirms with
@@ -313,12 +314,28 @@ def signal_bodies(member):
     return mon, lambda: list(seen)
 
 
+def device_id_by_name(name, timeout=5):
+    """The stable id of the pad ListDevices calls `name`, waited for up to `timeout` s; "" when it is not listed."""
+    row = wait_for(lambda: next((d for d in (devices() or []) if d.get("name") == name), None), timeout)
+    return row["id"] if row else ""
+
+
 def join_by_name(bus, name, profile, timeout=5):
     """join_player for the pad ListDevices calls `name`; ("no such pad", 0) when it is not listed."""
-    row = wait_for(lambda: next((d for d in (devices() or []) if d.get("name") == name), None), timeout)
-    if not row:
+    device_id = device_id_by_name(name, timeout)
+    if not device_id:
         return "no such pad", 0
-    return join_player(bus, row["id"], profile)
+    return join_player(bus, device_id, profile)
+
+
+def print_join(profile):
+    """Seats the probe's pad as `profile`'s player 1 over a connection of its own; prints "joined <status> <slot>"."""
+    bus = Bus()
+    try:
+        status, slot = join_by_name(bus, NAME, profile)
+    finally:
+        bus.close()
+    print(f"joined {status} {slot}", flush=True)
 
 
 def assigned_slots(profile):
@@ -476,20 +493,20 @@ def cmd_pad(args):
     try:
         node = wait_for(lambda: node_by("phys", PHYS)[0], 3)
         print(f"pad ready {node}" if node else "pad has no node", flush=True)
+        # Its stable id as Input1 lists it (the id the shell's "Who's playing?" names in SetNavigator, RUY-1936).
+        device_id = device_id_by_name(NAME)
+        print(f"pad id {device_id}" if device_id else "pad not listed", flush=True)
         if args.join:
             # Only a seated pad gets a virtual pad (RUY-121): a pad plugged in after the sign-in is not.
-            bus = Bus()
-            try:
-                status, slot = join_by_name(bus, NAME, args.join)
-            finally:
-                bus.close()
-            print(f"joined {status} {slot}", flush=True)
+            print_join(args.join)
         if not args.commands:
             time.sleep(args.seconds)
             return
         # RUY-1785 (vm-kit-check.sh): taps on request. Each new line "tap south" or "tap east" of the file taps that
-        # button once and prints "tapped <button>"; "quit" ends the pad (its device and root's marker go, as at the
-        # end of the seconds); the file is read again every 0.1 s until the seconds ran out.
+        # button once and prints "tapped <button>"; "join <profile>" seats the pad as that profile's player 1 and prints
+        # "joined <status> <slot>" (RUY-1936: after the check answered the shell's "Who's playing?" for it); "quit" ends
+        # the pad (its device and root's marker go, as at the end of the seconds); the file is read again every 0.1 s
+        # until the seconds ran out.
         buttons = {"south": BTN_SOUTH, "east": BTN_EAST}
         done = 0
         end = time.monotonic() + args.seconds
@@ -503,7 +520,9 @@ def cmd_pad(args):
                 if word == ["quit"]:
                     print("quit", flush=True)
                     return
-                if len(word) == 2 and word[0] == "tap" and word[1] in buttons:
+                if len(word) == 2 and word[0] == "join":
+                    print_join(word[1])
+                elif len(word) == 2 and word[0] == "tap" and word[1] in buttons:
                     pad.emit(EV_KEY, buttons[word[1]], 1)
                     time.sleep(0.1)
                     pad.emit(EV_KEY, buttons[word[1]], 0)
@@ -524,12 +543,7 @@ def cmd_navpad(args):
         print(f"pad ready {node}" if node else "pad has no node", flush=True)
         if args.join:
             # RUY-38: after a sign-in only player 1's pad reaches the shell.
-            bus = Bus()
-            try:
-                status, slot = join_by_name(bus, NAME, args.join)
-            finally:
-                bus.close()
-            print(f"joined {status} {slot}", flush=True)
+            print_join(args.join)
         time.sleep(args.settle)
 
         def tap(kind, code, value):
@@ -2426,7 +2440,7 @@ def main():
     p = sub.add_parser("pad")
     p.add_argument("seconds", type=float)
     p.add_argument("--join", default="", help="seat the pad as this profile's player 1 first (RUY-121)")
-    p.add_argument("--commands", default="", help="a file whose new lines 'tap south|east' tap that button (RUY-1785)")
+    p.add_argument("--commands", default="", help="a file whose new lines 'tap south|east' tap that button, 'join PROFILE' seats the pad, 'quit' ends it (RUY-1785, RUY-1936)")
     cf = sub.add_parser("confirm")
     cf.add_argument("--profile", required=True)
     hd = sub.add_parser("hold")
