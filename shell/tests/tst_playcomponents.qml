@@ -446,7 +446,8 @@ Item {
                 { key: "multiarch", en: "Runs 32-bit programs", tr: "32 bit programlar çalıştırır" },
                 { key: "gamemode", en: "Asks the system to prioritise it", tr: "Sistemden öncelik ister" },
                 { key: "realtime", en: "Asks the system to prioritise it", tr: "Sistemden öncelik ister" },
-                { key: "devel", en: "Can inspect other programs", tr: "Diğer programları inceleyebilir" }
+                { key: "devel", en: "Can inspect other programs", tr: "Diğer programları inceleyebilir" },
+                { key: "requires.rom", en: "Asks for your own copy of a game", tr: "Bir oyunun kendi kopyanızı ister" }
             ]
         }
         function test_the_words_table(data) {

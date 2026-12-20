@@ -5815,6 +5815,11 @@ This can&apos;t be undone.</translation>
         <source>Uses the network and reaches USB drives</source>
         <translation>Uses the network and reaches USB drives</translation>
     </message>
+    <message>
+        <location line="+1"/>
+        <source>Asks for your own copy of a game</source>
+        <translation>Asks for your own copy of a game</translation>
+    </message>
 </context>
 <context>
     <name>PlayWithPicker</name>

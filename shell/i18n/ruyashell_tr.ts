@@ -5777,6 +5777,11 @@ Bu geri alınamaz.</translation>
         <source>Uses the network and reaches USB drives</source>
         <translation>Ağı kullanır ve USB sürücülerine erişir</translation>
     </message>
+    <message>
+        <location line="+1"/>
+        <source>Asks for your own copy of a game</source>
+        <translation>Bir oyunun kendi kopyanızı ister</translation>
+    </message>
 </context>
 <context>
     <name>PlayWithPicker</name>
