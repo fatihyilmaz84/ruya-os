@@ -1102,6 +1102,17 @@ Consequences: the bus surface does not grow beyond A17.3. Freshness follows A17.
 5. Every record that carries `hashes` gains the key `header u`, always present: the primary's header length, 0 when none (GameData1 ListEntries, Platform1 Roms ListRoms, RomsManage's entry records). `members a(sta{ss})` is unchanged; its size stays the file's size. An additive change to draft contracts: XML, services, mocks and conformance in one commit.
 6. Consequences: `rom.<sha1>`, the `hash` scope, the dat match (ident.rs), duplicates (a headered and a clean copy are twins) and `requires.rom.sha1` all mean the No-Intro hash. OpenRom still hands over the whole file: an app that needs the body skips `header` bytes, read from its held record (no `${rom_header}` placeholder: ListRoms("held") already gives it). No migration: re-import on the test machines. `.smd` interleaving is a transform, not a header, and stays out. Spec: 03 §5.1 "Copier headers", roms.md, play-packages.md.
 
+**A24. A card waits for the launch record** (answers RUY-1987; amends A15.4; wins where they differ). *Accepted (architect, 2026-12-21)*
+Context: A15.4 lets the record arrive after the instance's first call. A `hash` or `pick` request made in that gap puts up a card for a ROM the player already chose with its tile (A13.3); A13.4 keeps launch arguments out. The instance id exists only once Flatpak runs, GrantLaunch is root-only, and holding the app before exec would need an in-sandbox contract (A13.4, A15.2): only Platform1 sees both the first call and the record, so the fix is there.
+1. Platform1 records, per (profile, scope), when it first identified the instance (`identified_at`); the entry is dropped when the instance or its profile ends.
+2. A `hash` or `pick` request that would go to the shell (probe says Ask, or a lookup finds no match) waits in a phase `Launch` while the instance has no launch record (`Grants::launched` false) and the time is before `identified_at + LAUNCH_RECORD_WAIT` (8 s). The deadline runs from the first identification, not from the request, so a late request buys no more waiting; 8 s covers one session look (1 s) plus GrantLaunch's 2 s call on a loaded boot, and is the most a card is delayed for an instance that never gets a record.
+3. A waiting request is invisible to the shell (no AccessRequested, not in ListAccessRequests), is the instance's one open request (`busy`), counts toward no refusal, and its 600 s limit runs as for any request.
+4. When a GrantLaunch for that scope binds a record with a ROM, Platform1 runs one GameData1 lookup (the bound id; for `hash` its system and sha1s, for `pick` its system). A match answers `ok` with that one id, which the record already holds. Nothing is stored and nothing else is granted.
+5. Everything else goes to the card exactly as today: no match, a record with no ROM (the port page's Play, RUY-1938 decision 2), a dropped or refused record, the deadline, a lookup failure.
+6. `system` and `all` never wait: a launch ROM never stands in for a library key.
+7. No consent bypass: the answer is only the ROM this instance already holds through its own record, which exists only after LaunchItem's player-act rule (A13.3, never the `only` origin) and is bound to this one (profile, scope) (A15.4); it adds nothing ListRoms("held") would not show after HeldChanged, stores no `rom.<sha1>` or library key, and never implies Always allow.
+8. Consequences: an emulator started from a ROM tile that calls `pick` in the gap gets its launch ROM with no picker; one asking for `system` still gets its card. Platform1.xml gains a doc line under RequestRomAccess, no signature change. ruya-play-launch's HeldChanged branch (RUY-1939) stays as the fallback.
+
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
 **Context.** A root service with `dumpable=0` still has root children: after `execve` they are dumpable, live in its mount namespace and are readable through `/proc/<pid>/root` by any root peer whose capability set is a superset (ruya-play, ruya-store). `ruya-profiles` runs `useradd`, `userdel`, `loginctl` and `getent` as children (`accounts.rs`, `process.rs`), so hiding the store directory with `InaccessiblePaths` in other units is one layer, not the boundary (RUY-1130, security invariant: PIN hashes never leave `ruya-profiles`).
@@ -1222,3 +1233,22 @@ Consequences: a faked call costs a bash connection instead of a Python start; th
 4. A spec section that is rewritten is wrapped one sentence per line.
 
 **Consequences.** One docs ticket moves 03:210, 03:244 and ADR-048 A10-A21 into the new layout without changing meaning (a reviewer checks every rule is still there). The lint runs in test and CI.
+
+### ADR-060 — Why a .play could not start: app-run reports the launcher's code, Session1 says it before AppExited — *Accepted (architect, 2026-12-21), answers RUY-1972 (b)*
+
+**Context.** ruya-play-launch writes `launch_failed.code` into state.json in the sandbox home (only when its ROM step fails; it clears it once past that step).
+ruya-session runs with `ProtectHome=yes` and, as root, never reads a profile's home; that hardening stays.
+app-run is the unit's main process: it runs as the profile user, outside the sandbox, and already reads the home through ruya_fs (steam_tool.rs).
+Today a non-zero end after READY is `crashed` (session.rs:2145-2153).
+
+**Decision.**
+1. Shared home: the code list (`rom::codes::ALL`) and the state.json reader (`state::FILE`, `MAX_STATE_BYTES`, `parse`) move to ruya-play-format, with a row in services/PATTERNS.md; the launcher and app-run use that one reader.
+2. The reader runs in app-run only when the app id is a `.play` package and Flatpak ended non-zero, not by a signal. It opens `~/.var/app/<id>/data/.ruya-play/state.json` with ruya_fs (no symlinks, at most `MAX_STATE_BYTES`) and takes the code only if the file changed at or after this run's spawn (fstat on the open fd) and the code is on the closed list. Anything else means no code, logged once, never a failed run.
+3. The channel is the notify socket app-run already uses, in a second strict form `STATUS=launch_failed=<code>`, then `BARRIER=1`; app-run waits at most 5 s for systemd to close the barrier pipe, then exits as Flatpak did. The barrier makes systemd process the STATUS before the main process ends, so the unit's StatusText change leaves the user manager before, or with, its end. `parse_status` gets a strict twin `parse_launch_failed`.
+4. In ruya-session the scope tracker keeps the last valid code on the run; `UnitEvent::Exited` gains `code: Option<String>` (an end held for its scope keeps it); the core's one end path emits `LaunchFailed(instance, app_id, code)` and then `AppExited` for that instance, back to back. A look-only end carries no code and gives today's result.
+5. With a code, AppExited's reason is `launch-failed` with exit code -1 (the existing convention); the play ledger takes its existing `launch-failed` value. Without a code the rules stay (`crashed`, `killed`, `quit`).
+6. AppExited is unchanged (a 5th argument breaks QtDBus connects silently and the VM parsers). Session1.xml gains `LaunchFailed(s instance, s app_id, s code)`; its doc gives the closed list, "always directly before that instance's AppExited `launch-failed`", and "an unknown code is treated as no code".
+
+**Consequences.** A sandboxed game can write a listed code and exit non-zero: the shell shows a wrong but harmless sentence from the closed list; nothing is granted and no free text reaches the shell.
+The barrier pipe is app-run's own and goes only to systemd, never onto the bus: it joins the lint-shared-homes `fd-maker` allow-list with that reason.
+A barrier timeout loses the code and the shell shows today's toast.
