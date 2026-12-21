@@ -602,7 +602,7 @@
    "w": 1000,
    "fill": "orange",
    "size": 24,
-   "text": "For the owner to decide. (1) The Hub's three levels become two: tabs, then the full interface (Proposed amendment to ADR-033). (2) A game's own settings (ADR-035) get a tab of their own just before Settings & power, there only while the app in front has some. (3) Pinned columns (RUY-749) also want LB/RB; with tabs every panel is already one press away, so the design drops them."
+   "text": "Approved by the owner, 2026-12-22. (1) The Hub's three levels become two: tabs, then the full interface (amendment to ADR-033). (2) A game's own settings (ADR-035) get a tab of their own just before Settings & power, there only while the app in front has some. (3) Pinned columns (RUY-749) are dropped: they also wanted LB/RB, and with tabs every panel is already one press away."
   },
   "n2": {
    "x": -1100,

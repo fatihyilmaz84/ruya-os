@@ -83,7 +83,7 @@ The compositor's frame meter logs `perf-frames` (`fps full commits meanMs p99Ms 
 
 #### Target: one frame with tabs, and the navigation map (*planned*; RUY-2017, canvas "RuyaOS Ruya Hub", https://claude.ai/artifact/TLjyhgnubspkk4CxLcm1Ls, export `docs/design/hub/`)
 
-Nothing in this block is built, and no builder starts before the owner has reviewed the canvas and answered the Proposed amendment to ADR-033 (`00`). Until its ticket lands, the text above is what the code does. The numbers are in 04 §5.11. Unchanged: the Guide button, the freeze and thaw (`HubPause`), the closing screen, the power confirm.
+The owner approved this design on 2026-12-22 (ADR-033 amendment, `00`). Nothing in this block is built yet; until its ticket lands, the text above is what the code does. The numbers are in 04 §5.11. Unchanged: the Guide button, the freeze and thaw (`HubPause`), the closing screen, the power confirm.
 
 **Frame.** The Hub is one fixed panel: tab bar, tab name, **one region**; the hints stay in the shell's one hint bar at the bottom of the screen. The panel never changes height, scrolls or moves between tabs; only the region changes, and only the region scrolls (with the Hub's fade) when its rows do not fit. Only the current tab's content exists. The Quick Hub and its expanded panels go: every panel is a tab, one step away and never a level deeper.
 
