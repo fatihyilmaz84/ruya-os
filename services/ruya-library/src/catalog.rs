@@ -114,11 +114,14 @@ pub fn scan(
     scan_read(lister, play_root, runners_dir, systems).items
 }
 
-/// What `scan_read` found.
+/// One read of a source: a Flatpak scan (`scan_read`), a profile's Steam document
+/// (`profile_items::decode`) or a read of the ROM collection.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scan {
     pub items: Vec<Item>,
-    /// True when both installations' lists were read (`flatpak::Listed::complete`): only then is
-    /// the list the whole truth.
+    /// Ids of items the source holds but does not list now (a Steam game being updated).
+    pub not_ready: Vec<String>,
+    /// True when the whole source was read: only then does a missing item mean it is gone.
     pub complete: bool,
 }
 
@@ -146,6 +149,7 @@ pub fn scan_read(
     }
     Scan {
         items: merge(Vec::new(), items),
+        not_ready: Vec::new(),
         complete: listed.complete,
     }
 }
@@ -207,7 +211,7 @@ mod tests {
     fn scan_lists_the_flatpak_apps_and_survives_a_failing_lister() {
         struct Broken;
         impl AppLister for Broken {
-            fn list(&self, _: ruya_flatpak::Installation) -> Result<String, String> {
+            fn list(&self, _: ruya_flatpak::Installation) -> Result<Option<String>, String> {
                 Err("no flatpak".into())
             }
         }

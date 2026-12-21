@@ -8,7 +8,7 @@ use ruya_library::catalog::{Item, Kind, Source};
 use ruya_library::dbus::{record, Dict};
 use ruya_library::games::GameChoices;
 use ruya_library::play::{PlayInfo, PlayRom};
-use ruya_library::profile_items::{self, Game as SteamGame};
+use ruya_library::profile_items::{self, Game as SteamGame, SteamRead};
 use ruya_library::roms::RomInfo;
 use ruya_library::view::View;
 use ruya_play_format::manifest::RomRequirement;
@@ -231,12 +231,17 @@ fn the_ids_are_installation_ids_after_the_grouping() {
     view.set_roms(collection());
     view.put(
         "p1",
-        profile_items::decode(&profile_items::encode(&[SteamGame {
-            appid: "10".into(),
-            name: "Lanternfall (Steam)".into(),
-            last_played: 1,
-        }]))
-        .unwrap(),
+        profile_items::decode(&profile_items::encode(&SteamRead {
+            games: vec![SteamGame {
+                appid: "10".into(),
+                name: "Lanternfall (Steam)".into(),
+                last_played: 1,
+            }],
+            ..SteamRead::new()
+        }))
+        .unwrap()
+        .items,
+        true,
     );
     let mut choices = GameChoices::default();
     choices.links.insert(

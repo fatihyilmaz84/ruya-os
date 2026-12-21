@@ -5,10 +5,13 @@
 //!
 //! Each source has a baseline: what its first successful read lists gets 0 (unknown), so a fresh
 //! image, a reset or a new profile never fills Recently added with what was already there. An item
-//! of a later read gets that read's time; an item a successful read no longer lists loses its
-//! record (a reinstall is new again). A failed read changes nothing, and `read` is only called for
-//! a good one. The baselines are the Flatpak scan (`Scope::Flatpak`: both installations listed),
-//! the ROM collection (`Scope::Rom`) and, per profile, its Steam list (`Scope::Steam`).
+//! of a later read gets that read's time; an item a complete read no longer lists loses its
+//! record (a reinstall is new again). Only a complete read (`Scan::complete`) sets a baseline or
+//! drops a record: an incomplete one says nothing about what it does not list, though an item it
+//! lists for the first time after the baseline is still new. An item that is there but not ready
+//! (`Scan::not_ready`, a Steam game being updated) keeps its record. The baselines are the Flatpak
+//! scan (`Scope::Flatpak`: both installations listed), the ROM collection (`Scope::Rom`) and, per
+//! profile, its Steam list (`Scope::Steam`).
 //!
 //! One file, `<dir>/added.console.json` (`ADDED_FILE`: a name with a dot is no profile id, as
 //! `choices::CONSOLE_FILE`), format 1: `{"format":1,"baseline":["flatpak","rom","steam:<profile>"],
@@ -21,7 +24,7 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use crate::catalog::Item;
+use crate::catalog::Scan;
 use crate::choices::Status;
 use crate::store::{document, object, Store, Stored};
 use ruya_ids::{parse_item, valid_profile_id, ItemId};
@@ -78,16 +81,15 @@ impl AddedState {
         self.console.len() + self.steam.values().map(BTreeMap::len).sum::<usize>()
     }
 
-    /// A successful read of `scope` that lists `ids`, at `now`. True when the state changed.
-    pub fn read<'a>(
-        &mut self,
-        scope: Scope<'_>,
-        ids: impl IntoIterator<Item = &'a str>,
-        now: i64,
-    ) -> bool {
-        let current: BTreeSet<&str> = ids.into_iter().collect();
-        // The first read of a source is its baseline: what is there is unknown.
-        let first = self.baseline.insert(scope.baseline());
+    /// What `scan`, a read of `scope` at `now`, says. True when the state changed.
+    pub fn read(&mut self, scope: Scope<'_>, scan: &Scan, now: i64) -> bool {
+        let listed: BTreeSet<&str> = scan.items.iter().map(|i| i.id.as_str()).collect();
+        let not_ready: BTreeSet<&str> = scan.not_ready.iter().map(String::as_str).collect();
+        // The first complete read of a source is its baseline: what is there is unknown.
+        if !scan.complete && !self.baseline.contains(&scope.baseline()) {
+            return false;
+        }
+        let first = scan.complete && self.baseline.insert(scope.baseline());
         let stamp = if first { 0 } else { now };
         let mut total = self.count();
         let records = match scope {
@@ -95,10 +97,16 @@ impl AddedState {
             Scope::Flatpak | Scope::Rom => &mut self.console,
         };
         let before = records.len();
-        records.retain(|id, _| !scope.owns(id) || current.contains(id.as_str()));
+        if scan.complete {
+            records.retain(|id, _| {
+                !scope.owns(id) || listed.contains(id.as_str()) || not_ready.contains(id.as_str())
+            });
+        }
         total -= before - records.len();
         let mut changed = first || records.len() != before;
-        for id in current {
+        // At the baseline what is there but not ready is there too.
+        let new = listed.iter().chain(not_ready.iter().filter(|_| first));
+        for &id in new {
             if total >= MAX_IDS {
                 break;
             }
@@ -250,19 +258,23 @@ impl Added {
         self
     }
 
-    /// Sets `added` of every item of `scope` from the store; with `read` (the read was a good
-    /// one) the store takes the read first: its baseline, its new items, its gone ones. A store
-    /// that cannot be written leaves the times 0 (logged by `store.rs`).
-    pub fn stamp(&self, scope: Scope<'_>, items: &mut [Item], read: bool) {
+    /// The store takes `scan`, a read of `scope` (its baseline, its new items, its gone ones),
+    /// and sets `added` of its items. When the store cannot be written the items still get what is
+    /// known (logged by `store.rs`); it is then not kept.
+    pub fn stamp(&self, scope: Scope<'_>, scan: &mut Scan) {
         let now = (self.clock)();
-        let state: Result<AddedState, Status> = self
+        let mut known = None;
+        let stored: Result<AddedState, Status> = self
             .store
             .change(&self.path, |state: &mut AddedState| {
-                Ok(read && state.read(scope, items.iter().map(|i| i.id.as_str()), now))
+                let changed = state.read(scope, scan, now);
+                known = Some(state.clone());
+                Ok(changed)
             })
             .map(|(_, state)| state);
-        for item in items {
-            item.added = state.as_ref().map_or(0, |s| s.added(scope, &item.id));
+        let state = stored.ok().or(known).unwrap_or_default();
+        for item in &mut scan.items {
+            item.added = state.added(scope, &item.id);
         }
     }
 }
@@ -270,12 +282,20 @@ impl Added {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::{Kind, Source};
+    use crate::catalog::{Item, Kind, Source};
     use std::sync::atomic::{AtomicI64, Ordering};
     use std::sync::Arc;
 
     fn read(state: &mut AddedState, scope: Scope<'_>, ids: &[&str], now: i64) -> bool {
-        state.read(scope, ids.iter().copied(), now)
+        state.read(scope, &scan(ids, true), now)
+    }
+
+    fn scan(ids: &[&str], complete: bool) -> Scan {
+        Scan {
+            items: items(ids),
+            not_ready: Vec::new(),
+            complete,
+        }
     }
 
     #[test]
@@ -415,43 +435,79 @@ mod tests {
             Added::new(dir.path()).with_clock(move || now.load(Ordering::SeqCst))
         };
         let added = make();
-        let mut first = items(&["flatpak:a.A"]);
-        added.stamp(Scope::Flatpak, &mut first, true);
-        assert_eq!(first[0].added, 0, "a first scan");
+        let mut first = scan(&["flatpak:a.A"], true);
+        added.stamp(Scope::Flatpak, &mut first);
+        assert_eq!(times(&first), [0], "a first scan");
         now.store(200, Ordering::SeqCst);
-        let mut later = items(&["flatpak:a.A", "flatpak:b.B"]);
-        added.stamp(Scope::Flatpak, &mut later, true);
-        assert_eq!(later[1].added, 200);
+        let mut later = scan(&["flatpak:a.A", "flatpak:b.B"], true);
+        added.stamp(Scope::Flatpak, &mut later);
+        assert_eq!(times(&later), [0, 200]);
         // A new store on the same folder (a restart) sees both.
         now.store(300, Ordering::SeqCst);
-        let mut again = items(&["flatpak:a.A", "flatpak:b.B", "flatpak:c.C"]);
-        make().stamp(Scope::Flatpak, &mut again, true);
-        let times: Vec<i64> = again.iter().map(|i| i.added).collect();
-        assert_eq!(times, [0, 200, 300]);
+        let mut again = scan(&["flatpak:a.A", "flatpak:b.B", "flatpak:c.C"], true);
+        make().stamp(Scope::Flatpak, &mut again);
+        assert_eq!(times(&again), [0, 200, 300]);
+    }
+
+    fn times(scan: &Scan) -> Vec<i64> {
+        scan.items.iter().map(|i| i.added).collect()
     }
 
     #[test]
-    fn a_failed_read_sets_no_baseline_and_drops_nothing() {
+    fn an_incomplete_read_sets_no_baseline_and_drops_nothing() {
+        let mut s = AddedState::default();
+        // Before the baseline it changes nothing.
+        assert!(!s.read(Scope::Flatpak, &scan(&["flatpak:a.A"], false), 100));
+        assert_eq!(s, AddedState::default());
+        read(&mut s, Scope::Flatpak, &["flatpak:a.A"], 200);
+        read(&mut s, Scope::Flatpak, &["flatpak:a.A", "flatpak:b.B"], 300);
+        // After it: what is not listed stays, what is new is new.
+        assert!(s.read(Scope::Flatpak, &scan(&["flatpak:c.C"], false), 400));
+        assert_eq!(s.added(Scope::Flatpak, "flatpak:b.B"), 300);
+        assert_eq!(s.added(Scope::Flatpak, "flatpak:c.C"), 400);
+        assert!(s.console.contains_key("flatpak:a.A"));
+    }
+
+    #[test]
+    fn an_item_that_is_not_ready_keeps_its_record() {
+        let mut s = AddedState::default();
+        let p = Scope::Steam("p1");
+        let waiting = |ids: &[&str], not_ready: &str| Scan {
+            not_ready: vec![not_ready.to_owned()],
+            ..scan(ids, true)
+        };
+        // Updating at the baseline: there already, so unknown, not new once it is ready.
+        s.read(p, &waiting(&[], "steam:5"), 100);
+        read(&mut s, p, &["steam:5", "steam:7"], 200);
+        assert_eq!(s.added(p, "steam:5"), 0);
+        assert_eq!(s.added(p, "steam:7"), 200);
+        // Updating later: the record stays.
+        s.read(p, &waiting(&["steam:5"], "steam:7"), 300);
+        read(&mut s, p, &["steam:5", "steam:7"], 400);
+        assert_eq!(s.added(p, "steam:7"), 200);
+        // A first download after the baseline is new when it is ready, not before.
+        s.read(p, &waiting(&["steam:5", "steam:7"], "steam:9"), 500);
+        read(&mut s, p, &["steam:5", "steam:7", "steam:9"], 600);
+        assert_eq!(s.added(p, "steam:9"), 600);
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_written_still_serves_the_known_times() {
         let dir = tempfile::tempdir().unwrap();
         let now = Arc::new(AtomicI64::new(100));
         let clock = now.clone();
         let added = Added::new(dir.path()).with_clock(move || clock.load(Ordering::SeqCst));
-        // A failed first read: its (empty) list is no baseline.
-        let mut none = items(&[]);
-        added.stamp(Scope::Flatpak, &mut none, false);
-        assert!(!dir.path().join(ADDED_FILE).exists(), "nothing was stored");
-        let mut first = items(&["flatpak:a.A"]);
-        added.stamp(Scope::Flatpak, &mut first, true);
-        assert_eq!(first[0].added, 0, "the first good read is the baseline");
+        added.stamp(Scope::Flatpak, &mut scan(&["flatpak:a.A"], true));
         now.store(200, Ordering::SeqCst);
-        let mut found = items(&["flatpak:a.A", "flatpak:b.B"]);
-        added.stamp(Scope::Flatpak, &mut found, true);
-        // A failed read lists nothing, and the records stay.
+        added.stamp(
+            Scope::Flatpak,
+            &mut scan(&["flatpak:a.A", "flatpak:b.B"], true),
+        );
+        // A folder in the temporary file's place: no write can happen.
+        std::fs::create_dir(dir.path().join(format!("{ADDED_FILE}.tmp"))).unwrap();
         now.store(300, Ordering::SeqCst);
-        let mut failed = items(&[]);
-        added.stamp(Scope::Flatpak, &mut failed, false);
-        let mut back = items(&["flatpak:a.A", "flatpak:b.B"]);
-        added.stamp(Scope::Flatpak, &mut back, true);
-        assert_eq!(back[1].added, 200, "b.B kept its time");
+        let mut read = scan(&["flatpak:b.B", "flatpak:c.C"], true);
+        added.stamp(Scope::Flatpak, &mut read);
+        assert_eq!(times(&read), [200, 300]);
     }
 }

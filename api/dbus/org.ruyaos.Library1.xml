@@ -25,10 +25,18 @@
   ruya-shell. In development (the session bus) the uid check is off, said once in the log.
 
   Profile items document, JSON v1 (PutProfileItems `data`; what profile-scan prints):
-    {"version":1,"items":[{"appid":"<1-10 digits>","name":s,"last_played":x}, ...]}
+    {"version":1,"complete":b,"not_ready":["<appid>", ...],
+     "items":[{"appid":"<1-10 digits>","name":s,"last_played":x}, ...]}
+  "complete" is true when the reader read every Steam root that is there, its libraryfolders.vdf,
+  every library folder it names and every appmanifest; false when one of those is missing or cannot
+  be read or understood, or a cap cut the list. Absent or not a boolean reads as false. "not_ready"
+  (optional) lists the app ids of games that are there but not fully installed (an update pending, a
+  download). Neither changes what ListItems serves; both decide `added` ("When an item arrived").
   The data comes from a reader that runs as the profile's user, so ruya-library checks it again:
     - the whole document is refused ("invalid") when it is over 32 MiB, not JSON, not an object
-      with "version" 1 and an "items" array, or holds more than 4096 items;
+      with "version" 1 and an "items" array, has a "not_ready" that is no array, or holds more than
+      4096 items or "not_ready" ids;
+    - a "not_ready" entry that is no app id is dropped alone;
     - an item is dropped alone when its appid is not 1 to 10 ASCII digits, its name is missing or empty
       (after control characters are stripped and the text is trimmed), or its last_played is
       negative or not an integer (absent = 0);
@@ -92,12 +100,15 @@
   source's own time (a Flatpak's deploy time or Steam's LastUpdated moves on an update, and an old
   game would come back as new; a ROM's import time lives in GameData1, which ruya-library may not
   call, and its EntriesChanged makes the library read at once). Each source has a baseline: the
-  items present at its first successful read get 0 (unknown), so a fresh image, a reset or a new
+  items present at its first complete read get 0 (unknown), so a fresh image, a reset or a new
   profile never fills Recently added with what was already there. The baselines are the first
-  complete Flatpak scan (both installations listed), the first successful read of the ROM
-  collection, and, per profile, its first PutProfileItems. An item that appears in a later read
-  gets that read's time; an item a successful read no longer lists loses its record, so a
-  reinstall is new again; a failed read changes nothing. The record is kept across restarts.
+  complete Flatpak scan (both installations listed; a failed list or a missing installation is not
+  complete), the first successful read of the ROM collection, and, per profile, its first
+  PutProfileItems with "complete" true. An item that appears in a later read gets that read's time.
+  Only a complete read drops records: an item it no longer lists loses its record, so a reinstall
+  is new again. An incomplete read sets no baseline and drops nothing (after the baseline, an item
+  it lists for the first time is still new). A Steam game in "not_ready" keeps its record, so an
+  update does not make it new. A failed read changes nothing. The record is kept across restarts.
   At most 16384 items are remembered (an item past the cap reads 0).
 
   An item is one game: every key but id, last_played, added, installations, confidence and suggestions is
@@ -120,7 +131,7 @@
                       A ROM has "cover" only (its box art), present only when it has one
     last_played  x    unix seconds, 0 if unknown; the latest of its installations
     added        x    unix seconds the library first saw it (Recently added, RUY-1880), 0 if unknown;
-                      the latest of its installations. See "When an item arrived" below
+                      the latest of its installations. See "When an item arrived" above
     installations aa{sv} its installations (Installation records, below), at least one, in the fixed
                       order; exactly one is preferred
     confidence   s    "single" (one installation), "id" (an identical key) or "confirmed" (the

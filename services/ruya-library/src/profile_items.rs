@@ -3,14 +3,16 @@
 //! both ways: `encode` for the reader, `decode` for the service, which checks everything again
 //! because the document comes from a process that runs as the profile.
 //!
-//! `{"version":1,"items":[{"appid":"<1-10 digits>","name":s,"last_played":x}]}`. Unknown keys are
-//! ignored at both levels; `art` (RUY-958) and `facts` (RUY-1070) are reserved for later readers.
+//! `{"version":1,"complete":b,"not_ready":["<appid>"],"items":[{"appid":"<1-10 digits>","name":s,
+//! "last_played":x}]}`. `complete`: the reader read every library and manifest (absent: it did
+//! not); `not_ready`: games that are there but not fully installed. Unknown keys are ignored at
+//! both levels; `art` (RUY-958) and `facts` (RUY-1070) are reserved for later readers.
 
 use std::collections::HashSet;
 
 use serde_json::{json, Map, Value};
 
-use crate::catalog::{self, Item, Kind, Source};
+use crate::catalog::{self, Item, Kind, Scan, Source};
 
 /// The one version this service reads and the reader writes.
 pub const VERSION: u64 = 1;
@@ -27,6 +29,33 @@ pub struct Game {
     pub name: String,
     /// Unix seconds, 0 if unknown.
     pub last_played: i64,
+}
+
+/// What one read of a profile's Steam libraries found (`steam::scan_home`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SteamRead {
+    pub games: Vec<Game>,
+    /// App ids of games that are there but not fully installed, none of them in `games`.
+    pub not_ready: Vec<String>,
+    /// Every library and manifest was read.
+    pub complete: bool,
+}
+
+impl SteamRead {
+    /// Nothing found yet, nothing missed yet.
+    pub fn new() -> SteamRead {
+        SteamRead {
+            games: Vec::new(),
+            not_ready: Vec::new(),
+            complete: true,
+        }
+    }
+}
+
+impl Default for SteamRead {
+    fn default() -> SteamRead {
+        SteamRead::new()
+    }
 }
 
 /// Why a whole document was refused (`PutProfileItems` answers "invalid").
@@ -51,19 +80,29 @@ impl Refused {
     }
 }
 
-/// The document for `games` (the reader's stdout), at most `MAX_ITEMS` of them.
-pub fn encode(games: &[Game]) -> String {
-    let items: Vec<Value> = games
+/// The document for `read` (the reader's stdout), at most `MAX_ITEMS` games.
+pub fn encode(read: &SteamRead) -> String {
+    let items: Vec<Value> = read
+        .games
         .iter()
         .take(MAX_ITEMS)
         .map(|g| json!({"appid": g.appid, "name": g.name, "last_played": g.last_played}))
         .collect();
-    json!({"version": VERSION, "items": items}).to_string()
+    let not_ready: Vec<&String> = read.not_ready.iter().take(MAX_ITEMS).collect();
+    json!({
+        "version": VERSION,
+        "complete": read.complete && read.games.len() <= MAX_ITEMS,
+        "not_ready": not_ready,
+        "items": items,
+    })
+    .to_string()
 }
 
-/// The Library items of a document, in the order of `catalog::merge`. The whole document is
-/// refused for its size, its syntax, its shape or its item count; a bad item is dropped alone.
-pub fn decode(data: &str) -> Result<Vec<Item>, Refused> {
+/// The read of a document: its Library items in the order of `catalog::merge`, the item ids of
+/// the games that are not ready, and whether it was complete. The whole document is refused for
+/// its size, its syntax, its shape or its item count; a bad item is dropped alone, and so is a
+/// bad `not_ready` id.
+pub fn decode(data: &str) -> Result<Scan, Refused> {
     if data.len() > MAX_DOCUMENT {
         return Err(Refused::TooLarge);
     }
@@ -76,7 +115,11 @@ pub fn decode(data: &str) -> Result<Vec<Item>, Refused> {
         .get("items")
         .and_then(Value::as_array)
         .ok_or(Refused::WrongShape)?;
-    if items.len() > MAX_ITEMS {
+    let not_ready = match doc.get("not_ready") {
+        None => &[][..],
+        Some(list) => list.as_array().ok_or(Refused::WrongShape)?,
+    };
+    if items.len() > MAX_ITEMS || not_ready.len() > MAX_ITEMS {
         return Err(Refused::TooManyItems);
     }
     let mut seen = HashSet::new();
@@ -86,7 +129,16 @@ pub fn decode(data: &str) -> Result<Vec<Item>, Refused> {
         .filter(|g| seen.insert(g.appid.clone()))
         .map(|g| item(&g))
         .collect();
-    Ok(catalog::merge(games, Vec::new()))
+    Ok(Scan {
+        items: catalog::merge(games, Vec::new()),
+        not_ready: not_ready
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|id| ruya_ids::valid_steam_appid(id))
+            .map(ruya_ids::steam_item)
+            .collect(),
+        complete: doc.get("complete").and_then(Value::as_bool) == Some(true),
+    })
 }
 
 /// One item of the document, `None` when it is to be dropped.
@@ -138,6 +190,17 @@ mod tests {
         }
     }
 
+    fn document_of(games: &[Game]) -> String {
+        encode(&SteamRead {
+            games: games.to_vec(),
+            ..SteamRead::new()
+        })
+    }
+
+    fn read_items(data: &str) -> Result<Vec<Item>, Refused> {
+        decode(data).map(|read| read.items)
+    }
+
     fn ids(items: &[Item]) -> Vec<&str> {
         items.iter().map(|i| i.id.as_str()).collect()
     }
@@ -148,7 +211,7 @@ mod tests {
             game("220", "Turbo Racer", 5),
             game("400", "Block Puzzle", 0),
         ];
-        let items = decode(&encode(&games)).unwrap();
+        let items = read_items(&document_of(&games)).unwrap();
         assert_eq!(ids(&items), ["steam:220", "steam:400"]);
         assert_eq!(items[0].title, "Turbo Racer");
         assert_eq!(items[0].last_played, 5);
@@ -189,12 +252,12 @@ mod tests {
         let doc = json!({"version": 1, "items": items}).to_string();
         assert_eq!(decode(&doc), Err(Refused::TooManyItems));
         assert_eq!(
-            decode(&encode(&many)).unwrap().len(),
+            read_items(&document_of(&many)).unwrap().len(),
             MAX_ITEMS,
             "encode stops at the cap"
         );
         assert_eq!(
-            decode("{\"version\":1,\"items\":[]}").unwrap(),
+            read_items("{\"version\":1,\"items\":[]}").unwrap(),
             Vec::new(),
             "an empty list is a list"
         );
@@ -217,7 +280,7 @@ mod tests {
             "not an object",
             {"appid":"1234567890","name":"Ten digits","last_played":7}
         ]}"#;
-        let items = decode(doc).unwrap();
+        let items = read_items(doc).unwrap();
         assert_eq!(ids(&items), ["steam:1234567890", "steam:10"]);
     }
 
@@ -230,7 +293,7 @@ mod tests {
             {"appid": "1", "name": "Second copy", "last_played": 99},
         ]})
         .to_string();
-        let items = decode(&doc).unwrap();
+        let items = read_items(&doc).unwrap();
         assert_eq!(ids(&items), ["steam:1", "steam:2"]);
         assert_eq!(items[0].title, "A[31mbc");
         assert_eq!(items[0].last_played, 0, "the first copy is kept");
@@ -242,11 +305,44 @@ mod tests {
         let doc = r#"{"version":1,"future":true,"items":[
             {"appid":"5","name":"Five","launch":"flatpak:evil","id":"flatpak:x","art":{"tile":"/etc/shadow"},"facts":{}}
         ]}"#;
-        let items = decode(doc).unwrap();
+        let items = read_items(doc).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].id, "steam:5");
         assert_eq!(items[0].launch, "steam://rungameid/5");
         assert!(items[0].art.is_empty(), "art is reserved, not read by v1");
+    }
+
+    /// RUY-1880: the read says whether it was whole and what is there but not ready; a document
+    /// that says nothing is not whole.
+    #[test]
+    fn completeness_and_the_games_not_ready_go_across() {
+        let read = SteamRead {
+            games: vec![game("1", "One", 0)],
+            not_ready: vec!["2".into()],
+            complete: true,
+        };
+        let got = decode(&encode(&read)).unwrap();
+        assert!(got.complete);
+        assert_eq!(got.not_ready, ["steam:2"]);
+        let broken = SteamRead {
+            complete: false,
+            ..read
+        };
+        assert!(!decode(&encode(&broken)).unwrap().complete);
+        for silent in [
+            r#"{"version":1,"items":[]}"#,
+            r#"{"version":1,"items":[],"complete":"true"}"#,
+        ] {
+            assert!(!decode(silent).unwrap().complete, "{silent}");
+        }
+        let odd = decode(r#"{"version":1,"items":[],"not_ready":["3","x",4]}"#).unwrap();
+        assert_eq!(odd.not_ready, ["steam:3"], "a bad id is dropped alone");
+        assert_eq!(
+            decode(r#"{"version":1,"items":[],"not_ready":{}}"#),
+            Err(Refused::WrongShape)
+        );
+        let many = json!({"version": 1, "items": [], "not_ready": vec!["1"; MAX_ITEMS + 1]});
+        assert_eq!(decode(&many.to_string()), Err(Refused::TooManyItems));
     }
 
     #[test]
@@ -257,7 +353,7 @@ mod tests {
             game("3", "Zeta", 100),
         ];
         assert_eq!(
-            ids(&decode(&encode(&games)).unwrap()),
+            ids(&read_items(&document_of(&games)).unwrap()),
             ["steam:3", "steam:2", "steam:1"]
         );
     }

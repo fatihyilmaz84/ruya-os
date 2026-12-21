@@ -52,8 +52,8 @@ pub struct LibraryIface {
     sources: Arc<Sources>,
     view: Mutex<View>,
     choices: Choices,
-    /// When each item first showed up (`added.rs`).
-    added: Added,
+    /// When each item first showed up (`added.rs`); shared with the thread that stores it.
+    added: Arc<Added>,
     /// The uid check of the root-only calls (`view::may_put`); off only with `--session`.
     check_caller: bool,
     /// Asks the ROM reader (`main.rs`, its own thread) to read GameData1 again; `None` in tests.
@@ -112,13 +112,13 @@ impl LibraryIface {
         let first = scan(&sources);
         let iface = LibraryIface {
             choices: Choices::new(sources.choices_dir.clone()),
-            added: Added::new(sources.choices_dir.clone()).with_clock(clock),
+            added: Arc::new(Added::new(sources.choices_dir.clone()).with_clock(clock)),
             sources: Arc::new(sources),
             view: Mutex::new(View::default()),
             check_caller: true,
             rom_reader: None,
         };
-        iface.accept_scan(first);
+        iface.take_scan(first);
         iface
     }
 
@@ -141,26 +141,42 @@ impl LibraryIface {
     }
 
     /// The ROM items of a new read of the collection (`roms.rs`): true when the served list
-    /// changed; the caller then sends `ItemsChanged` with `announce`.
-    pub fn set_roms(&self, mut items: Vec<Item>) -> bool {
-        // Only a successful read comes here (`main.rs` `read_roms`): it counts for the baseline.
-        self.added.stamp(Scope::Rom, &mut items, true);
-        self.store(|view| view.set_roms(items))
+    /// changed; the caller then sends `ItemsChanged` with `announce`. Writes the first-seen store:
+    /// call it off the executor.
+    pub fn set_roms(&self, items: Vec<Item>) -> bool {
+        // Only a successful read comes here (`main.rs` `read_roms`): it is the whole collection.
+        let mut read = Scan {
+            items,
+            not_ready: Vec::new(),
+            complete: true,
+        };
+        self.added.stamp(Scope::Rom, &mut read);
+        self.store(|view| view.set_roms(read.items))
     }
 
-    /// The Flatpak items of a scan, stamped with when they first showed up, into the view; true
-    /// when the served list changed. An incomplete scan sets no baseline and drops no record.
-    fn accept_scan(&self, mut scan: Scan) -> bool {
-        self.added
-            .stamp(Scope::Flatpak, &mut scan.items, scan.complete);
+    /// A Flatpak scan, stamped, into the view; true when the served list changed. Writes the
+    /// first-seen store: for a thread that may block.
+    fn take_scan(&self, mut scan: Scan) -> bool {
+        self.added.stamp(Scope::Flatpak, &mut scan);
+        self.show_flatpak(scan)
+    }
+
+    /// A stamped Flatpak scan into the view; true when the served list changed.
+    fn show_flatpak(&self, scan: Scan) -> bool {
         self.store(|view| view.set_flatpak(scan.items, scan.complete))
+    }
+
+    /// A stamped Steam read into the view; true when the served list changed.
+    fn show_steam(&self, profile: &str, read: Scan) -> bool {
+        self.store(|view| view.put(profile, read.items, read.complete))
     }
 
     /// `PutProfileItems`' rule, the caller check and the decoding aside: `profile`'s Steam items,
     /// stamped with when they first showed up, into the view; true when the served list changed.
-    pub fn put_steam(&self, profile: &str, mut items: Vec<Item>) -> bool {
-        self.added.stamp(Scope::Steam(profile), &mut items, true);
-        self.store(|view| view.put(profile, items))
+    /// Writes the first-seen store: for a thread that may block.
+    pub fn put_steam(&self, profile: &str, mut read: Scan) -> bool {
+        self.added.stamp(Scope::Steam(profile), &mut read);
+        self.show_steam(profile, read)
     }
 
     /// Development (`--session`): the root-only calls take any caller, since nothing on the
@@ -533,7 +549,7 @@ impl LibraryIface {
     /// Scans on the calling thread (the watcher thread in `main.rs`, never the executor).
     /// True when the list changed; the caller then sends `ItemsChanged` with `announce`.
     pub fn refresh(&self) -> bool {
-        self.accept_scan(scan(&self.sources))
+        self.take_scan(scan(&self.sources))
     }
 
     /// The active profile ("" = nobody).
@@ -792,9 +808,15 @@ impl LibraryIface {
 
     async fn rescan(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
         let sources = self.sources.clone();
-        // File and process I/O: not on the executor.
-        let fresh = blocking::unblock(move || scan(&sources)).await;
-        if self.accept_scan(fresh) {
+        let added = self.added.clone();
+        // File and process I/O, the store's write too: not on the executor.
+        let fresh = blocking::unblock(move || {
+            let mut fresh = scan(&sources);
+            added.stamp(Scope::Flatpak, &mut fresh);
+            fresh
+        })
+        .await;
+        if self.show_flatpak(fresh) {
             Self::announce(&emitter).await;
         }
         self.want_roms();
@@ -825,9 +847,18 @@ impl LibraryIface {
         if !ruya_ids::valid_profile_id(profile) {
             return Status::Invalid.as_str().to_owned();
         }
-        // Up to 32 MiB of JSON: not on the executor.
-        let items = match blocking::unblock(move || profile_items::decode(&data)).await {
-            Ok(items) => items,
+        // Up to 32 MiB of JSON and the store's write: not on the executor.
+        let added = self.added.clone();
+        let who = profile.to_owned();
+        let read = blocking::unblock(move || {
+            profile_items::decode(&data).map(|mut read| {
+                added.stamp(Scope::Steam(&who), &mut read);
+                read
+            })
+        })
+        .await;
+        let read = match read {
+            Ok(read) => read,
             Err(why) => {
                 eprintln!(
                     "ruya-library: the Steam items of {profile} refused: {}",
@@ -836,8 +867,8 @@ impl LibraryIface {
                 return Status::Invalid.as_str().to_owned();
             }
         };
-        let count = items.len();
-        if self.put_steam(profile, items) {
+        let count = read.items.len();
+        if self.show_steam(profile, read) {
             Self::announce(&emitter).await;
         }
         eprintln!("ruya-library: {count} Steam items for {profile}");

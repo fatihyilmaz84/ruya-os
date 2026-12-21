@@ -17,9 +17,10 @@ use ruya_systems::Systems;
 /// without Flatpak. Each call names the installation (`Installation::System`, or the image's
 /// `Installation::Image`): an app's files are read in the installation it was listed from.
 pub trait AppLister: Send + Sync {
-    /// The raw output of the list command for `installation`. An installation that does not exist
-    /// (the image's, on an image without it) lists no apps: an empty text, not an error.
-    fn list(&self, installation: Installation) -> Result<String, String>;
+    /// The raw output of the list command for `installation`; `None` for an installation that is
+    /// not there (the image's, on an image without it), which is no error and is not the same as
+    /// one that lists no apps (`Listed::complete`).
+    fn list(&self, installation: Installation) -> Result<Option<String>, String>;
 
     /// The text of the exported desktop entry of an application id, if there is one.
     fn desktop_entry(&self, _installation: Installation, _id: &str) -> Option<String> {
@@ -98,8 +99,8 @@ impl FixtureLister {
 }
 
 impl AppLister for FixtureLister {
-    fn list(&self, installation: Installation) -> Result<String, String> {
-        Ok(self.of(installation).list.clone())
+    fn list(&self, installation: Installation) -> Result<Option<String>, String> {
+        Ok(Some(self.of(installation).list.clone()))
     }
 
     fn desktop_entry(&self, installation: Installation, id: &str) -> Option<String> {
@@ -122,9 +123,10 @@ pub fn installation_missing(stderr: &str) -> bool {
             .any(|m| text.contains(m))
 }
 
-/// The result of one `flatpak list` of `installation`, from its exit status and output. A failed list
-/// of the image's installation that says the installation is missing (`installation_missing`) is
-/// no failure: it lists no apps, but it is `warn`ed through `log`, with the installation's option and
+/// The result of one `flatpak list` of `installation`, from its exit status and output: its rows,
+/// `None` for an installation that is not there. A failed list of the image's installation that
+/// says the installation is missing (`installation_missing`) is that and no failure: it lists no
+/// apps, but it is `warn`ed through `log`, with the installation's option and
 /// flatpak's own words, because an image that lost its `installations.d` file lists no first-party
 /// app and would otherwise say nothing (RUY-1855). One list per installation per scan, so one line
 /// per scan. Every other failure is an `Err` (`list_apps` logs it).
@@ -134,9 +136,9 @@ pub fn list_result(
     stdout: &str,
     stderr: &str,
     log: &mut dyn FnMut(&str),
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     if success {
-        return Ok(stdout.to_owned());
+        return Ok(Some(stdout.to_owned()));
     }
     if installation == Installation::Image && installation_missing(stderr) {
         log(&format!(
@@ -144,7 +146,7 @@ pub fn list_result(
             installation.option(),
             stderr.trim()
         ));
-        return Ok(String::new());
+        return Ok(None);
     }
     Err(format!(
         "flatpak list {} failed: {}",
@@ -158,7 +160,7 @@ pub struct FlatpakCli;
 
 #[cfg(target_os = "linux")]
 impl AppLister for FlatpakCli {
-    fn list(&self, installation: Installation) -> Result<String, String> {
+    fn list(&self, installation: Installation) -> Result<Option<String>, String> {
         let out = std::process::Command::new("flatpak")
             // The installation's own option (`--system`, `--installation=ruyaos`), never the user
             // installation: the image serves these two (spec 03 §5), and a user installation of the
@@ -476,8 +478,9 @@ pub struct Listed {
     /// The ids of the system installation's apps that come from the `ruya-play` remote
     /// (`play_origin_ids`).
     pub play_ids: HashSet<String>,
-    /// True when both installations' lists were read: only then is the list the whole truth (a
-    /// failed list adds nothing, which is no sign the apps are gone: `added.rs`).
+    /// True when both installations were listed: only then is the list the whole truth (a failed
+    /// list or a missing installation adds nothing, which is no sign the apps are gone:
+    /// `added.rs`).
     pub complete: bool,
 }
 
@@ -488,11 +491,12 @@ pub struct Listed {
 pub fn list_apps(lister: &dyn AppLister, systems: Option<&Systems>) -> Listed {
     let complete = std::cell::Cell::new(true);
     let text_of = |installation: Installation| {
-        lister.list(installation).unwrap_or_else(|err| {
+        let rows = lister.list(installation).unwrap_or_else(|err| {
             eprintln!("ruya-library: Flatpak list unavailable: {err}");
-            complete.set(false);
-            String::new()
-        })
+            None
+        });
+        complete.set(complete.get() && rows.is_some());
+        rows.unwrap_or_default()
     };
     let mut items = parse_list(
         &text_of(Installation::Image),
@@ -838,8 +842,8 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         struct Counting(AtomicUsize, AtomicUsize);
         impl AppLister for Counting {
-            fn list(&self, _: Installation) -> Result<String, String> {
-                Ok(String::new())
+            fn list(&self, _: Installation) -> Result<Option<String>, String> {
+                Ok(Some(String::new()))
             }
             fn desktop_entry(&self, _: Installation, _id: &str) -> Option<String> {
                 self.0.fetch_add(1, Ordering::SeqCst);
@@ -961,7 +965,11 @@ mod tests {
         let out = list_result(Installation::Image, false, "", stderr, &mut |l| {
             lines.push(l.to_owned())
         });
-        assert_eq!(out, Ok(String::new()), "no failure: it lists no apps");
+        assert_eq!(
+            out,
+            Ok(None),
+            "no failure: there is no installation to list"
+        );
         assert_eq!(lines.len(), 1, "one line: {lines:?}");
         assert!(
             lines[0].contains("--installation=ruyaos")
@@ -983,8 +991,29 @@ mod tests {
         assert!(list_result(Installation::System, false, "", stderr, &mut quiet).is_err());
         assert_eq!(
             list_result(Installation::Image, true, "a\tb\tc\n", "", &mut quiet),
-            Ok("a\tb\tc\n".to_owned())
+            Ok(Some("a\tb\tc\n".to_owned()))
         );
+    }
+
+    /// RUY-1880: a missing image installation (RUY-1855's case, through `list_result`) lists
+    /// nothing and leaves the read incomplete; one that is there and empty is complete.
+    #[test]
+    fn a_missing_installation_is_not_a_complete_read() {
+        struct NoImage(FixtureLister);
+        impl AppLister for NoImage {
+            fn list(&self, installation: Installation) -> Result<Option<String>, String> {
+                if installation == Installation::Image {
+                    let stderr = "error: Could not find installation ruyaos\n";
+                    return list_result(installation, false, "", stderr, &mut |_| {});
+                }
+                self.0.list(installation)
+            }
+        }
+        let fixture = || FixtureLister::new("org.example.Racer\tTurbo Racer\tflathub\n");
+        let gone = list_apps(&NoImage(fixture()), None);
+        assert_eq!(gone.items.len(), 1, "the system apps are served");
+        assert!(!gone.complete);
+        assert!(list_apps(&fixture(), None).complete, "listed and empty");
     }
 
     /// One installation failing does not take the other with it (and is logged).
@@ -992,7 +1021,7 @@ mod tests {
     fn a_failing_installation_does_not_stop_the_other() {
         struct Failing(Installation, FixtureLister);
         impl AppLister for Failing {
-            fn list(&self, installation: Installation) -> Result<String, String> {
+            fn list(&self, installation: Installation) -> Result<Option<String>, String> {
                 if installation == self.0 {
                     Err("flatpak list failed".into())
                 } else {

@@ -924,7 +924,7 @@ added_check() {
         # shellcheck disable=SC2086 # one word per id, none has a space
         out="$(added_are 30 "$floor" $image_ids)" && ok "the image's apps have added 0:$image_ids" || bad "the image's apps: $out"
     else
-        echo "  no app in the image's installation: nothing to judge as a baseline"
+        bad "no app in the image's installation: the image's apps (added 0) cannot be judged"
     fi
     echo "--- a Flatpak installed after the baseline"
     need_clean=1 # the exit trap removes the repository, the remote and the app

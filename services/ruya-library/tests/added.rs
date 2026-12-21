@@ -7,17 +7,20 @@ use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use ruya_library::catalog::{Item, Kind, Source};
+use ruya_library::catalog::{Item, Kind, Scan, Source};
 use ruya_library::dbus::{Dict, LibraryIface, Sources};
 use ruya_library::flatpak::AppLister;
-use ruya_library::profile_items::{self, Game};
+use ruya_library::profile_items::{self, Game, SteamRead};
 use ruya_library::roms::RomInfo;
 
-/// The `flatpak list` rows, changed by the test between scans; a failing list when `broken`.
+/// The `flatpak list` rows, changed by the test between scans; a failing list when `broken`, no
+/// image installation when `no_image`.
 #[derive(Clone, Default)]
 struct Lister {
     rows: Arc<Mutex<String>>,
     broken: Arc<Mutex<bool>>,
+    image: Arc<Mutex<String>>,
+    no_image: Arc<Mutex<bool>>,
 }
 
 impl Lister {
@@ -27,13 +30,15 @@ impl Lister {
 }
 
 impl AppLister for Lister {
-    fn list(&self, installation: ruya_flatpak::Installation) -> Result<String, String> {
+    fn list(&self, installation: ruya_flatpak::Installation) -> Result<Option<String>, String> {
         if *self.broken.lock().unwrap() {
             return Err("no flatpak".into());
         }
         Ok(match installation {
-            ruya_flatpak::Installation::System => self.rows.lock().unwrap().clone(),
-            ruya_flatpak::Installation::Image => String::new(),
+            ruya_flatpak::Installation::System => Some(self.rows.lock().unwrap().clone()),
+            ruya_flatpak::Installation::Image => {
+                (!*self.no_image.lock().unwrap()).then(|| self.image.lock().unwrap().clone())
+            }
         })
     }
     fn desktop_entry(&self, _: ruya_flatpak::Installation, _: &str) -> Option<String> {
@@ -109,7 +114,12 @@ fn rom(n: u8) -> Item {
     }
 }
 
-fn steam(appids: &[&str]) -> Vec<Item> {
+/// A profile's read, as PutProfileItems takes the reader's document.
+fn steam(appids: &[&str]) -> Scan {
+    steam_read(appids, &[], true)
+}
+
+fn steam_read(appids: &[&str], not_ready: &[&str], complete: bool) -> Scan {
     let games: Vec<Game> = appids
         .iter()
         .map(|id| Game {
@@ -118,7 +128,12 @@ fn steam(appids: &[&str]) -> Vec<Item> {
             last_played: 0,
         })
         .collect();
-    profile_items::decode(&profile_items::encode(&games)).unwrap()
+    profile_items::decode(&profile_items::encode(&SteamRead {
+        games,
+        not_ready: not_ready.iter().map(|id| (*id).to_owned()).collect(),
+        complete,
+    }))
+    .unwrap()
 }
 
 /// What ListItems serves as `added`, by item id.
@@ -277,4 +292,53 @@ fn a_game_takes_the_latest_added_of_its_installations() {
     // The player links the unknown Flatpak and the new Steam game: the game is as new as its newest.
     lib.link("p1", A, "steam:10").unwrap();
     assert_eq!(of(&lib, A), 2000, "the game's id is its anchor's");
+}
+
+/// An incomplete list (a library drive not mounted) is served, sets no baseline and forgets
+/// nothing; a game being updated keeps its time.
+#[test]
+fn an_incomplete_or_updating_steam_read_keeps_what_is_known() {
+    let state = tempfile::tempdir().unwrap();
+    let run = Run::new(ROWS_A);
+    let lib = run.start(state.path());
+    // The first list is incomplete: no baseline, so the next whole one is it.
+    lib.put_steam("p1", steam_read(&["10"], &[], false));
+    run.at(2000);
+    lib.put_steam("p1", steam(&["10", "20"]));
+    assert_eq!(of(&lib, "steam:20"), 0, "the first whole list");
+    run.at(3000);
+    lib.put_steam("p1", steam(&["10", "20", "30"]));
+    // The drive with 30 is gone, then back.
+    run.at(4000);
+    lib.put_steam("p1", steam_read(&["10", "20"], &[], false));
+    lib.put_steam("p1", steam(&["10", "20", "30"]));
+    assert_eq!(of(&lib, "steam:30"), 3000);
+    // An update: 4 to 1026 (there, not ready) and back to 4.
+    run.at(5000);
+    lib.put_steam("p1", steam_read(&["10", "20"], &["30"], true));
+    lib.put_steam("p1", steam(&["10", "20", "30"]));
+    assert_eq!(of(&lib, "steam:30"), 3000);
+}
+
+/// RUY-1855's case: the image installation is gone and comes back; its apps are not new.
+#[test]
+fn a_missing_image_installation_forgets_nothing() {
+    const NOTES: &str = "flatpak:org.ruyaos.Notes";
+    let state = tempfile::tempdir().unwrap();
+    let run = Run::new(ROWS_A);
+    *run.lister.image.lock().unwrap() = "org.ruyaos.Notes\tNotes\truyaos\n".into();
+    *run.lister.no_image.lock().unwrap() = true;
+    let lib = run.start(state.path());
+    // Missing at the first start: no baseline yet.
+    *run.lister.no_image.lock().unwrap() = false;
+    run.at(2000);
+    lib.refresh();
+    assert_eq!(of(&lib, NOTES), 0, "the first whole scan");
+    *run.lister.no_image.lock().unwrap() = true;
+    run.at(3000);
+    lib.refresh();
+    *run.lister.no_image.lock().unwrap() = false;
+    run.at(4000);
+    lib.refresh();
+    assert_eq!(of(&lib, NOTES), 0, "not new");
 }

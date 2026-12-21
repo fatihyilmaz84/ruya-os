@@ -36,8 +36,8 @@ struct Installation {
 }
 
 impl AppLister for Installation {
-    fn list(&self, _: ruya_flatpak::Installation) -> Result<String, String> {
-        Ok(self.rows.lock().unwrap().clone())
+    fn list(&self, _: ruya_flatpak::Installation) -> Result<Option<String>, String> {
+        Ok(Some(self.rows.lock().unwrap().clone()))
     }
 
     fn metainfo(&self, _: ruya_flatpak::Installation, id: &str) -> Option<String> {

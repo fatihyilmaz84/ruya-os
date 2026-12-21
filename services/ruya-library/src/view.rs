@@ -32,8 +32,8 @@ pub struct View {
     merged: Vec<Item>,
     /// What `ListItems` serves.
     games: Vec<Game>,
-    /// Which sources were read in this run of the service (a restart clears them): the Flatpak
-    /// installations listed completely, the ROM collection read, a Steam list put for the profile.
+    /// Which sources were read completely in this run of the service (a restart clears them): the Flatpak
+    /// installations listed, the ROM collection read, a complete Steam list put for the profile.
     /// Until a source has been read its list is empty because nothing is known, not because
     /// nothing is installed, so whatever prunes by what is installed (RUY-1879) asks first.
     flatpak_read: bool,
@@ -63,7 +63,7 @@ impl View {
         self.roms_read
     }
 
-    /// Whether a Steam list was put for `profile` in this run.
+    /// Whether a complete Steam list was put for `profile` in this run.
     pub fn steam_read(&self, profile: &str) -> bool {
         self.steam_read.contains(profile)
     }
@@ -121,9 +121,13 @@ impl View {
     }
 
     /// The profile's Steam items, replacing its last list (kept for a profile that is not
-    /// active: only the active profile's list is merged). True when the served list changed.
-    pub fn put(&mut self, profile: &str, items: Vec<Item>) -> bool {
-        self.steam_read.insert(profile.to_owned());
+    /// active: only the active profile's list is merged); `complete` when the reader read every
+    /// library (an incomplete list is served, but the profile does not count as read). True when
+    /// the served list changed.
+    pub fn put(&mut self, profile: &str, items: Vec<Item>, complete: bool) -> bool {
+        if complete {
+            self.steam_read.insert(profile.to_owned());
+        }
         self.steam.insert(profile.to_owned(), items);
         self.remerge()
     }
@@ -209,7 +213,7 @@ mod tests {
     #[test]
     fn the_games_follow_the_active_profiles_links() {
         let mut view = View::new(flatpak());
-        view.put("p1", vec![steam("10")]);
+        view.put("p1", vec![steam("10")], true);
         let links = linked("flatpak:org.example.App", "steam:10");
         assert!(view.set_active("p1", links.clone()), "p1's own grouping");
         assert_eq!(view.games().len(), 1);
@@ -230,7 +234,7 @@ mod tests {
         assert_eq!(view.games().len(), 2);
         assert!(!view.set_choices("p1", GameChoices::default()), "no change");
         // Another profile's view, for its own calls.
-        view.put("p2", vec![steam("20")]);
+        view.put("p2", vec![steam("20")], true);
         let theirs = view.games_of("p2", &linked("flatpak:org.example.App", "steam:20"));
         assert_eq!(theirs.len(), 1);
         assert_eq!(view.games().len(), 2, "the served list is p1's");
@@ -267,7 +271,7 @@ mod tests {
             ids(&view).contains(&set.id.as_str()),
             "nobody's view has it"
         );
-        view.put("p1", vec![steam("10")]);
+        view.put("p1", vec![steam("10")], true);
         assert!(view.set_active("p1", linked(&set.id, "steam:10")));
         assert_eq!(view.games().len(), 2, "the Flatpak app and the linked game");
         let game = view.games().iter().find(|g| g.holds(&set.id)).unwrap();
@@ -330,7 +334,10 @@ mod tests {
         );
         view.set_roms(Vec::new());
         assert!(view.roms_read());
-        view.put("p1", Vec::new());
+        view.put("p1", Vec::new(), false);
+        assert!(!view.steam_read("p1"), "an incomplete list is no read");
+        view.put("p1", Vec::new(), true);
+        view.put("p1", Vec::new(), false);
         assert!(view.steam_read("p1") && !view.steam_read("p2"));
     }
 
@@ -346,7 +353,7 @@ mod tests {
     fn nobody_active_serves_the_flatpak_items_only() {
         let mut view = View::new(flatpak());
         assert_eq!(view.active(), "");
-        assert!(!view.put("p1", vec![steam("10")]), "p1 is not active");
+        assert!(!view.put("p1", vec![steam("10")], true), "p1 is not active");
         assert_eq!(ids(&view), ["flatpak:org.example.App"]);
     }
 
@@ -354,8 +361,11 @@ mod tests {
     fn a_put_for_another_profile_is_kept_and_shows_on_the_switch() {
         let mut view = View::new(flatpak());
         assert!(!view.set_active_plain("p1"), "p1 has no Steam items yet");
-        assert!(view.put("p1", vec![steam("10")]));
-        assert!(!view.put("p2", vec![steam("20")]), "p2 is not in front");
+        assert!(view.put("p1", vec![steam("10")], true));
+        assert!(
+            !view.put("p2", vec![steam("20")], true),
+            "p2 is not in front"
+        );
         assert_eq!(ids(&view), ["flatpak:org.example.App", "steam:10"]);
         assert!(view.set_active_plain("p2"), "the switch changes the list");
         assert_eq!(ids(&view), ["flatpak:org.example.App", "steam:20"]);
@@ -372,15 +382,21 @@ mod tests {
     fn only_a_change_of_the_served_list_counts() {
         let mut view = View::new(flatpak());
         view.set_active_plain("p1");
-        assert!(view.put("p1", vec![steam("10")]));
-        assert!(!view.put("p1", vec![steam("10")]), "the same list again");
+        assert!(view.put("p1", vec![steam("10")], true));
+        assert!(
+            !view.put("p1", vec![steam("10")], true),
+            "the same list again"
+        );
         assert!(!view.set_active_plain("p1"), "the same profile again");
-        view.put("p2", vec![steam("10")]);
+        view.put("p2", vec![steam("10")], true);
         assert!(!view.set_active_plain("p2"), "p2 has the same games");
         assert!(view.set_flatpak(Vec::new(), true));
         assert_eq!(ids(&view), ["steam:10"]);
         assert!(!view.set_flatpak(Vec::new(), true));
-        assert!(view.put("p2", Vec::new()), "an empty put empties the list");
+        assert!(
+            view.put("p2", Vec::new(), true),
+            "an empty put empties the list"
+        );
         assert!(view.items().is_empty());
     }
 }
