@@ -1692,13 +1692,13 @@ $null = Enter-HostLock $Name "check.json" "K" -Resource "the check lock" -NoteEv
         if (Wait-LogLine "G start" 30) {
             $g = Enter-HostLock $name "check.json" "W" -TimeoutSec 30 -GiveUp { $true } -Resource "the check lock" 6>$null
             if ($g.State -ne "gaveup") { $problems += "a waiter told to give up got '$($g.State)'" }
-        } else { $problems += "the holder for the give-up case never got the lock" }
+        if ($h2.HasExited) { $problems += "the holder for the give-up case ended early" } else {
         # 5. (RUY-1989) A waiter killed from outside leaves a wait record; the next run in that worktree says so once.
         #    Every wait that ends in code (the timeout of 2 above) leaves none. $h2 still holds the lock.
-        if (Test-Path -LiteralPath (Join-Path $dir "check.wait-W.json")) { $problems += "a waiter that timed out left its wait record" }
+        if (@(Get-ChildItem -LiteralPath $dir -Filter "check.wait-W.*.json").Count -gt 0) { $problems += "a waiter that timed out left its wait record" }
         $k = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-File", $waiterScript, $lib, $name, $dir)
         $procs += $k
-        $rec = Join-Path $dir "check.wait-K.json"
+        $rec = Join-Path $dir "check.wait-K.$($k.Id).json"
         $t = [Diagnostics.Stopwatch]::StartNew()
         while (-not (Test-Path -LiteralPath $rec) -and $t.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 200 }
         if (-not (Test-Path -LiteralPath $rec)) { $problems += "a waiting run wrote no wait record" }
@@ -1717,6 +1717,8 @@ $null = Enter-HostLock $Name "check.json" "K" -Resource "the check lock" -NoteEv
         if ($devCode -ne $HostLockNotRunExit -or $devOut -notmatch "(?m)^NOT RUN: waited \d+ min for the full-test lock" -or $devOut -match "FAILED:|ALL GREEN") {
             $problems += "a lock timeout of dev.ps1 test was not 'NOT RUN' with exit ${HostLockNotRunExit}: exit $devCode, $devOut"
         }
+        }
+        } else { $problems += "the holder for the give-up case never got the lock" }
         # 7. The gates' runner shows the wait lines live, keeps the rest, and reports the exit code.
         $stub = Join-Path $dir "stub-dev.ps1"
         Set-Content -LiteralPath $stub -Encoding utf8 -Value @'
@@ -2860,6 +2862,12 @@ switch ($Command) {
         # run: nothing was tested and no green marker exists.
         $fullLock = Enter-HostLock $FullTestMutex "fulltest.json" $Repo -TimeoutSec $FullTestWaitSec `
             -Resource "the full test of another worktree"
+        if ($fullLock.State -eq "held" -and $env:RUYA_FULLTEST_MUTEX) {
+            # The host-lock self-check's child must never get the lock (it would run a whole full test beside its parent).
+            Exit-HostLock $fullLock
+            Write-Host "ERROR: RUYA_FULLTEST_MUTEX is set (self-check hook) and the lock was free: not running a full test" -ForegroundColor Red
+            exit 4
+        }
         if ($fullLock.State -ne "held") { $script:LockNotRun = $fullLock } else {
             try {
                 $treeBefore = Get-TreeState

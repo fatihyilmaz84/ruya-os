@@ -89,7 +89,8 @@ function Get-HostLockHolder([string]$Info) {
 # The wait record of a worktree for the lock whose info file is $InfoName: one file in Get-HostLockDir.
 function Get-HostLockWaitRecord([string]$InfoName, [string]$Worktree) {
     $leaf = (Split-Path -Leaf $Worktree) -replace '[^A-Za-z0-9._-]', '_'
-    return (Join-Path (Get-HostLockDir) ("{0}.wait-{1}.json" -f [IO.Path]::GetFileNameWithoutExtension($InfoName), $leaf))
+    # By worktree AND pid: two waiters of one checkout (a gate, then push-main) never share a record.
+    return (Join-Path (Get-HostLockDir) ("{0}.wait-{1}.{2}.json" -f [IO.Path]::GetFileNameWithoutExtension($InfoName), $leaf, $PID))
 }
 
 function Write-HostLockWaitRecord([string]$Path, [string]$Resource, [string]$Worktree, [double]$WaitedMin, [string]$Holder) {
@@ -109,7 +110,7 @@ function Write-HostLockWaitRecord([string]$Path, [string]$Resource, [string]$Wor
 function Show-HostLockWaitRecords([string]$Worktree) {
     $leaf = (Split-Path -Leaf $Worktree) -replace '[^A-Za-z0-9._-]', '_'
     $said = @()
-    foreach ($f in @(Get-ChildItem -LiteralPath (Get-HostLockDir) -Filter "*.wait-$leaf.json" -ErrorAction SilentlyContinue)) {
+    foreach ($f in @(Get-ChildItem -LiteralPath (Get-HostLockDir) -Filter "*.wait-$leaf.*.json" -ErrorAction SilentlyContinue)) {
         try { $r = Get-Content -Raw -LiteralPath $f.FullName | ConvertFrom-Json } catch { Remove-Item -LiteralPath $f.FullName -ErrorAction SilentlyContinue; continue }
         if (Get-Process -Id $r.pid -ErrorAction SilentlyContinue) { continue }      # still waiting (another shell of this worktree)
         $line = "    the previous run in this worktree (pid $($r.pid)) was killed while waiting for $($r.resource): last seen waiting at $($r.waitedMin) min, $(([datetime]$r.last).ToString('HH:mm')); it ran nothing"
@@ -130,5 +131,5 @@ function Invoke-DevTest([string]$Dev) {
         $t
     })
     $code = $LASTEXITCODE
-    return [pscustomobject]@{ Text = ($lines -join "`n"); Code = $code; NotRun = ($code -eq $HostLockNotRunExit) }
+    return [pscustomobject]@{ Text = ($lines -join "`n"); Code = $code; NotRun = ($code -eq $HostLockNotRunExit -or ($lines -match '^NOT RUN:').Count -gt 0) }
 }
