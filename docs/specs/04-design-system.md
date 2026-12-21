@@ -310,7 +310,7 @@ One small set of card sizes. Design px at 1080p, multiplied by `u`; corner radiu
 
 | Card | Token | Size | Aspect | Where |
 |---|---|---|---|---|
-| Cover card | `cardWidthCover` (**planned**, RUY-1951) | 264 x 396, plus `cardCaptionHeight` 72 | 2:3 art, caption below | The Games grid once built (§5.9: 6 columns at every resolution, one whole row between the bar and the shade); Small `cardWidthCoverSmall` 224 x 336 (7 columns). Apps, Home's hero, the Recent row and the game page keep their 16:9 art |
+| Cover card | `cardWidthCover` (**planned**, RUY-1951) | 264 x 396, plus `cardCaptionHeight` 72 | 2:3 art, caption below | The Games grid once built (§5.9: 6 columns at every resolution, one whole row between the bar and the shade); Small `cardWidthCoverSmall` 224 x 336 (7 columns). Home's rows follow (owner, 2026-12-22, planned, §5.7). Apps, Home's hero and the game page keep their 16:9 art |
 | Art card, hero | `cardWidthHero` | 400 x 225 | 16:9 | Games and Apps grids (`ArtGrid`, used by `GamesPage` and `AppsPage`; the Games grid moves to the Cover card above when RUY-1951's builder ticket lands): as many columns as fit, 4 at 1080p, the leftover width split left and right; **scroll rule (RUY-1336):** the grid scrolls by whole rows, only when the focused row leaves the clear zone, so the focused card's caption always lies above the hint shade's fade (the shade starts `spaceXxl` above the content's bottom edge); a card the clip or the shade cuts, the row beyond the whole ones, is drawn at `peekOpacity`, never the focused one (RUY-1150, RUY-1336) |
 | Art card, shelf | `cardWidthShelf` | 320 x 180 | 16:9 | Home "Recent" row (`Shell.qml`); the default width of `ArtCard` |
 | Art card, large | `cardWidthLarge` | 544 x 306 | 16:9 | The large card size of a filtered grid (§5.8 "Card sizes": 3 columns at 1080p; the token is built, RUY-1912, no grid offers the size yet) |
@@ -498,6 +498,8 @@ Method statuses become an error toast: `forbidden` "Only an admin can install fr
 
 ### 5.7 Home rows, pin, reorder and Settings > Home (*planned*; RUY-932, canvas "RuyaOS Home", https://claude.ai/artifact/HzokFJaEfYce9iesoK78ig, exported to `docs/design/home/`; behaviour and rules in `02-shell.md` §1.10)
 
+**Owner, 2026-12-22: Home's rows get 2:3 covers (`CoverCard`, §5.9), not 16:9 cards.** The card size, the row height, the pitch, the focus slot, the lifted card and the reorder tray below are still the 16:9 ones and **must not be built**: a row with the small cover is 500 u high and does not fit under this hero, so the canvas is redrawn first. The rest (rules, menus, hints, keys, Settings > Home) stands.
+
 Nothing here is built. **No new visual language:** the hero, the art cards, the Options menu, the setting rows and every token are the existing ones; the only additions are the three *planned* lift numbers below. Sizes are design px at 1080p times `u`; the boards draw 1080p, Turkish and 720p (the same screen at 2/3).
 
 **The column.** The hero block (`HeroBlock`, §5, unchanged: its width `min(960, 55 % of the width)`, the stack eyebrow 30, `spaceS`, title 110, `spaceS`, meta 36, `spaceS`, a `spaceS` spacer, `spaceS`, buttons `rowHeight` 84 = 340 u) ends `spaceL` (36) above the first row's title, so its top is at y 237 and its buttons end at y 577. Under it a column of **rows**:
@@ -664,7 +666,7 @@ Nothing here is built. **No new visual language:** the hero, the art cards, the 
 
 ### 5.9 Cover card and the cover grid (*designed, not built*; RUY-1951, canvas "RuyaOS Cover Card", https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn, exported to `docs/design/cover-card/`; owner and lead, 2026-12-20: the Games grid moves to 2:3 covers, square was rejected)
 
-Game art is mostly portrait (a ROM's box art from about 0.55 to 0.72, Steam's 600 x 900 library cover, a .play `cover-900`), so on today's 16:9 cards a box is drawn small on a coloured ground. The Games grid gets a 2:3 card. **Apps, Home's hero, the Recent row and the game page keep their wide art**: the Recent row mixes games and apps beside the wide hero, and covers in it would break the row's rhythm (a portrait cover there stays AppArt's fitted picture, as built). The boards draw real libretro box art and Steam covers (uploaded to the canvas only; publishers' art is never in git): the page **"Always fill"** is the design (`Fill-shapes`, the five box shapes; `Fill-grid` at 1080p and 720p, also Turkish; `Fill-states`; `Fill-small`); the page "Crop near-2:3 (90 %)" is the rejected alternative, which fitted any picture not near 2:3 on a ground, and keeps the boards the fill rule does not change: `States-tr`, `Row2` (scrolled), `Filtered` (with the §5.8 bar, also 720p) and `Today-16x9` (today's grid with the same art, for comparison).
+Game art is mostly portrait (a ROM's box art from about 0.55 to 0.72, Steam's 600 x 900 library cover, a .play `cover-900`), so on today's 16:9 cards a box is drawn small on a coloured ground. The Games grid gets a 2:3 card. **Apps, Home's hero and the game page keep their wide art; Home's rows move to 2:3 too (owner, 2026-12-22, replacing what follows about the Recent row; planned, §5.7)**. As first decided: the Recent row mixes games and apps beside the wide hero, and covers in it would break the row's rhythm (a portrait cover there stays AppArt's fitted picture, as built). The boards draw real libretro box art and Steam covers (uploaded to the canvas only; publishers' art is never in git): the page **"Always fill"** is the design (`Fill-shapes`, the five box shapes; `Fill-grid` at 1080p and 720p, also Turkish; `Fill-states`; `Fill-small`); the page "Crop near-2:3 (90 %)" is the rejected alternative, which fitted any picture not near 2:3 on a ground, and keeps the boards the fill rule does not change: `States-tr`, `Row2` (scrolled), `Filtered` (with the §5.8 bar, also 720p) and `Today-16x9` (today's grid with the same art, for comparison).
 
 | Part | Rule (1080p design px, times `u`) |
 |---|---|
@@ -774,7 +776,7 @@ What each tab does, the keys and the navigation map are in `02` §1.6 ("Target")
 
 **Retired when this is built:** the Hub icon row, the Hub game card, the running strip, the Quick Hub's status row, players row and Volume row, the panel levels (title with Back), the Centre sheet.
 
-**The Home boards** of this canvas draw 2:3 covers (owner, 2026-12-22: "the current spec for cards is 2:3"). §5.7 and §5.9 still keep 16:9 cards on Home; the Home design (RUY-932) has to settle it, and these two boards are only about the Guide hint.
+**The Home boards** of this canvas draw 2:3 covers (owner, 2026-12-22). They are only about the Guide hint; the Home rows' own numbers come with the redraw of §5.7.
 
 ## 6. Writing
 
