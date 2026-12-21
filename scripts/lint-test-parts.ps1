@@ -318,13 +318,13 @@ function Get-ReachedFunctions($S, [string[]]$From, [string[]]$Stop = @()) {
 
 # The reads of a part's steps: the functions of dev.ps1 they reach, and the scripts those run.
 function Add-StepReads($S, [string]$Part, [string[]]$Steps, [string[]]$OtherSteps) {
-    $queue = New-Object System.Collections.Generic.Queue[string]
+    $queue = New-Object System.Collections.Generic.Queue[object]   # (the reader, the script it names)
     $nodes = New-Object System.Collections.Generic.Queue[object]   # function bodies, and the script variables they use
     foreach ($f in (Get-ReachedFunctions $S $Steps $OtherSteps)) { $nodes.Enqueue(@($S.Functions[$f].File, $S.Functions[$f].Ast.Body)) }
     $used = @{}
     while ($nodes.Count -gt 0) {
         $file, $node = $nodes.Dequeue()
-        foreach ($n in @(Add-PowerShellReads $S $Part $file $node)) { $queue.Enqueue($n) }
+        foreach ($n in @(Add-PowerShellReads $S $Part $file $node)) { $queue.Enqueue(@($file, $n)) }
         foreach ($v in (Find-Ast $node "VariableExpressionAst")) {
             $name = $v.VariablePath.UserPath -replace '^(?:script|global):', ''
             if ($used[$name] -or -not $S.Variables.ContainsKey($name)) { continue }
@@ -334,17 +334,17 @@ function Add-StepReads($S, [string]$Part, [string[]]$Steps, [string[]]$OtherStep
     }
     $seen = @{ "scripts/dev.ps1" = $true }   # its functions are read one by one, above
     while ($queue.Count -gt 0) {
-        $file = $queue.Dequeue()
+        $by, $file = $queue.Dequeue()
+        Add-Read $S $Part $by $file $false $file
         if ($seen[$file]) { continue }
         $seen[$file] = $true
-        Add-Read $S $Part $file $file $false $file
         if ($file.EndsWith(".ps1")) {
             $null = @(Get-DotSources $S $file)
-            foreach ($n in @(Add-PowerShellReads $S $Part $file (Get-ScriptAst $S $file))) { $queue.Enqueue($n) }
+            foreach ($n in @(Add-PowerShellReads $S $Part $file (Get-ScriptAst $S $file))) { $queue.Enqueue(@($file, $n)) }
         } elseif ($file -match '\.(sh|py)$') {
             foreach ($n in @(Add-TextScriptReads $S $Part $file)) {
                 # The Linux fixtures read a .ps1 as text (nothing there can run it): an input, but not followed.
-                if ($n.EndsWith(".ps1")) { Add-Read $S $Part $file $n $false $n } else { $queue.Enqueue($n) }
+                if ($n.EndsWith(".ps1")) { Add-Read $S $Part $file $n $false $n } else { $queue.Enqueue(@($file, $n)) }
             }
         }
     }
@@ -520,6 +520,9 @@ fn constant() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../").join(NAME)
 }
 fn crate_file() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("a") }
+const TWO: &str = include_str!(
+    "../../../docs/read.md"
+);
 const HOSTILE: &str = "../../etc/passwd";
 '@
     $files = [ordered]@{
@@ -541,7 +544,7 @@ const HOSTILE: &str = "../../etc/passwd";
         @("an undeclared include_str! over several lines", "services/a/src/lib.rs", "", "const B: &str = include_str!(`n    ${q}../../../docs/other.md$q`n);`n", "^rust: services/a/src/lib\.rs reads docs/other\.md, "),
         @("an include from a path that is computed", "services/a/src/lib.rs", "", "include!(concat!(env!(${q}OUT_DIR$q), ${q}/x.rs$q));`n", "^rust: .*an include without a literal path"),
         @("an undeclared repo_file", "services/a/src/lib.rs", "", "fn b() { repo_file(${q}docs/other.md$q); }`n", "^rust: services/a/src/lib\.rs reads docs/other\.md, "),
-        @("a repo_file whose folder is only partly an input", "services/a/src/lib.rs", "", "fn b() { repo_file(&format!(${q}docs/{name}$q)); }`n", "^rust: services/a/src/lib\.rs reads docs/\*\*, "),
+        @("a repo_file whose folder is only partly an input", "services/a/src/lib.rs", "", "fn b() { repo_file(&format!(${q}docs/r{name}$q)); }`n", "^rust: services/a/src/lib\.rs reads docs/\*\*, "),
         @("a repo_file of a variable", "services/a/src/lib.rs", "", "fn b() { repo_file(name); }`n", "^rust: .*a repository path without a literal"),
         @("a path on CARGO_MANIFEST_DIR, joined piece by piece", "services/a/src/lib.rs", "", "fn b() { Path::new(env!(${q}CARGO_MANIFEST_DIR$q)).join(${q}..$q).join(${q}..$q).join(${q}docs$q).join(n); }`n", "^rust: services/a/src/lib\.rs reads docs/\*\*, "),
         @("a path on CARGO_MANIFEST_DIR that goes on in a variable", "services/a/src/lib.rs", "", "fn b() { Path::new(env!(${q}CARGO_MANIFEST_DIR$q)).join(${q}../..$q).join(other); }`n", "^rust: .*goes on without a literal"),
@@ -552,6 +555,7 @@ const HOSTILE: &str = "../../etc/passwd";
         @("a Join-Path on the root in a script a step runs", "scripts/lint-vm-checks.ps1", "", "Get-Content (Join-Path `$Repo ${q}docs$q)`n", "^vmlint: scripts/lint-vm-checks\.ps1 reads docs/\*\*, "),
         @("a script variable of dev.ps1 a step uses", "scripts/dev.ps1", "image\units", "api\b.xml", "^rust: scripts/dev\.ps1 reads api/b\.xml, "),
         @("a script a step runs that is no input", "scripts/test-parts.json", ", ${q}scripts/lint-qt.ps1$q", "", "^qt: scripts/dev\.ps1 reads scripts/lint-qt\.ps1, "),
+        @("a script that a script names", "scripts/lint-qt.ps1", "", "Start-It ${q}lib-three.ps1$q`n", "^qt: scripts/lint-qt\.ps1 reads scripts/lib-three\.ps1, "),
         @("a new dot-source in dev.ps1", "scripts/dev.ps1", "`$Units =", ". (Join-Path `$PSScriptRoot ${q}lib-three.ps1$q)`n`$Units =", "^scripts/lib-three\.ps1 is not in harness"),
         @("a new dot-source in a library of dev.ps1", "scripts/lib-two.ps1", "", ". (Join-Path `$PSScriptRoot ${q}lib-three.ps1$q)`n", "^scripts/lib-three\.ps1 is not in harness"),
         @("a dot-source of a variable", "scripts/dev.ps1", "`$Units =", ". `$Lib`n`$Units =", "cannot tell what '\. \`$Lib' dot-sources"),
