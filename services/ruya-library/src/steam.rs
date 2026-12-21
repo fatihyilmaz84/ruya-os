@@ -546,7 +546,10 @@ mod tests {
             std::fs::write(root.join(rel), content).unwrap();
             assert!(!scan_home(&home).complete, "{rel}");
         }
-        // A manifest that cannot be read at all: here a folder in its place.
+        // A manifest that cannot be read: not text, or (below) a folder in its place.
+        let (_dir, home, root, _) = fixture_home();
+        std::fs::write(root.join("steamapps/appmanifest_9.acf"), [0xff, 0xfe]).unwrap();
+        assert!(!scan_home(&home).complete, "not UTF-8");
         let (_dir, home, root, _) = fixture_home();
         std::fs::create_dir(root.join("steamapps/appmanifest_9.acf")).unwrap();
         assert!(!scan_home(&home).complete);
