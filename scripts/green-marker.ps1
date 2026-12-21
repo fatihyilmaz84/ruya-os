@@ -8,8 +8,8 @@
 # The marker holds `commit`, `tree` (the tested commit's tree id, RUY-1981) and `time`. $proof.Mode:
 # "same" (HEAD's tree equals the tested tree: the tested content, whatever commits carry it), "docs" (only
 # docs\*.md differ: `dev.ps1 docs` must still run) or $null (run the full `dev.ps1 test`); $proof.Why says
-# why; $proof.Marker names the marker file that proves it. A marker older than 24 hours, or naming a tree
-# (older markers: a commit) this repository lacks, proves nothing.
+# why; $proof.Marker names the marker file that proves it. A marker older than 24 hours, or naming no tree or a tree
+# this repository lacks, proves nothing.
 
 # The marker file's text for one green run.
 function Format-GreenMarker([string]$Commit, [string]$Tree, [string]$Stamp) {
@@ -36,10 +36,10 @@ function Read-GreenMarker([string]$Marker, [string]$Head, [string]$Git, [int]$Ma
     if ($age -lt 0 -or $age -gt $MaxAgeHours) { return (Proof $null "the green marker is older than $MaxAgeHours hours ($($fields['time']))") }
     # The tree is the proof (RUY-1981): a merge or rebase makes new commits that carry the tested content.
     $tree = $fields["tree"]
-    $basis = $sha
-    if ($tree -match '^[0-9a-f]{40,64}$') { $basis = $tree } else { $tree = "" }
+    if ($tree -notmatch '^[0-9a-f]{40,64}$') { return (Proof $null "the green marker names no tree") }
+    $basis = $tree
     & $Git cat-file -e "$basis^{tree}" 2>$null
-    if ($LASTEXITCODE -ne 0) { return (Proof $null "the green marker's $(if ($tree) { 'tree' } else { 'commit' }) $basis is not in this repository") }
+    if ($LASTEXITCODE -ne 0) { return (Proof $null "the green marker's tree $basis is not in this repository") }
     $headTree = "$(& $Git rev-parse "$Head^{tree}" 2>$null)".Trim()
     if ($LASTEXITCODE -ne 0) { return (Proof $null "git could not read the tree of $Head") }
     $changed = @(& $Git diff --name-only --no-renames $basis $headTree)

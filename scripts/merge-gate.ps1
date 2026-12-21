@@ -2,6 +2,7 @@
 # re-running a full `dev.ps1 test` that already passed on the same content. Run it on main, after the
 # merge(s) and the `docs: ... done` commit, BEFORE removing the builder worktrees:
 #   .\scripts\merge-gate.ps1 -Worktree D:\dev\RuyaOS-worktrees\RUY-n[,D:\dev\RuyaOS-worktrees\RUY-m]
+# Several worktrees: `-Worktree a,b` from PowerShell (`powershell -File ... -Worktree "a,b"` arrives as one string).
 # The builder's `dev.ps1 test` wrote <worktree>\output\last-green-test.txt (commit, tree, time). Main's HEAD
 # tree equal to a tested tree (a branch merged with nothing new on main, or brought up to date before its
 # last test) proves the code: no test runs. A tree that differs only in docs\*.md runs `dev.ps1 docs`. The

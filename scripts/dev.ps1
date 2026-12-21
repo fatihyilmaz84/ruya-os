@@ -1712,6 +1712,7 @@ function Test-GreenMarker {
         # A dirty tree, or a moved HEAD, writes no marker.
         $dirty = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $false }
         Write-GreenMarker $dirty $dirty $mk 6>$null
+        Write-GreenMarker $dirty $state $mk 6>$null   # dirty before, clean after: the Before guard alone
         if (Test-Path -LiteralPath $mk) { $script:gmProblems += "a dirty tree wrote a marker" }
         Write-GreenMarker $state $state $mk 6>$null
         if (-not (Test-Path -LiteralPath $mk) -or ((Get-Content -LiteralPath $mk) -notcontains "tree $($state.Tree)")) { $script:gmProblems += "the marker does not record the tree" }
@@ -1730,10 +1731,10 @@ function Test-GreenMarker {
         G commit -q -am code
         $h3 = "$(& $Git -C $dir rev-parse HEAD)".Trim()
         Expect "one code file" (Read-GreenMarker -Marker $mk -Head $h3 -Git $Git) $null
-        # A marker from before the tree line still works (commit basis).
+        # A marker without a tree line proves nothing.
         $old = Join-Path $dir "old.txt"
         Set-Content -LiteralPath $old -Value @("commit $($state.Head)", "time $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))")
-        Expect "marker without a tree line" (Read-GreenMarker -Marker $old -Head $h1 -Git $Git) "same"
+        Expect "marker without a tree line" (Read-GreenMarker -Marker $old -Head $h1 -Git $Git) $null
         # A stale marker proves nothing.
         $stale = Join-Path $dir "stale.txt"
         Set-Content -LiteralPath $stale -Value @("commit $($state.Head)", "tree $($state.Tree)", "time 2020-01-01T00:00:00Z")
@@ -2618,7 +2619,9 @@ function Get-TreeState {
     $okHead = ($LASTEXITCODE -eq 0) -and ($head -match '^[0-9a-f]{40}$')
     $dirty = & $Git -C $Repo status --porcelain 2>$null
     $okStatus = ($LASTEXITCODE -eq 0)
-    $tree = "$(& $Git -C $Repo rev-parse 'HEAD^{tree}' 2>$null)".Trim()
+    # The tree of the commit already read, so a commit between two reads cannot pair this HEAD with another tree.
+    $tree = ""
+    if ($okHead) { $tree = "$(& $Git -C $Repo rev-parse "$head^{tree}" 2>$null)".Trim(); if ($LASTEXITCODE -ne 0) { $tree = "" } }
     return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and (-not $dirty) }
 }
 
