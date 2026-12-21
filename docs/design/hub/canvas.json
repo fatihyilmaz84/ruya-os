@@ -17,352 +17,408 @@
    "h": 1300,
    "title": "Navigation map: Performance, Downloads, Notifications"
   },
-  "Game.dc.html": {
+  "Apps.dc.html": {
    "x": 0,
    "y": 1800,
    "w": 1920,
    "h": 1080,
-   "title": "1 Default: over a game, the game card focused · 1080p"
+   "title": "1 Default: the running apps, the one in front focused · 1080p"
   },
-  "Game-tr.dc.html": {
+  "Apps-tr.dc.html": {
    "x": 2000,
    "y": 1800,
    "w": 1920,
    "h": 1080,
-   "title": "1 Default: over a game, the game card focused · Türkçe · 1080p"
+   "title": "1 Default: the running apps, the one in front focused · Türkçe · 1080p"
   },
-  "Game-720.dc.html": {
+  "Apps-720.dc.html": {
    "x": 4000,
    "y": 1800,
    "w": 1280,
    "h": 720,
-   "title": "1 Default: over a game, the game card focused · 720p"
+   "title": "1 Default: the running apps, the one in front focused · 720p"
   },
-  "Game-tr-720.dc.html": {
+  "Apps-tr-720.dc.html": {
    "x": 5360,
    "y": 1800,
    "w": 1280,
    "h": 720,
-   "title": "1 Default: over a game, the game card focused · Türkçe · 720p"
+   "title": "1 Default: the running apps, the one in front focused · Türkçe · 720p"
   },
-  "Bar.dc.html": {
+  "Options.dc.html": {
    "x": 0,
    "y": 3000,
    "w": 1920,
    "h": 1080,
-   "title": "2 Focus on the tab bar (Up from the first row) · 1080p"
+   "title": "2 Menu (or holding A) on a running app: its options, Close app among them · 1080p"
   },
-  "Bar-tr.dc.html": {
+  "Options-tr.dc.html": {
    "x": 2000,
    "y": 3000,
    "w": 1920,
    "h": 1080,
-   "title": "2 Focus on the tab bar (Up from the first row) · Türkçe · 1080p"
+   "title": "2 Menu (or holding A) on a running app: its options, Close app among them · Türkçe · 1080p"
   },
-  "Bar-720.dc.html": {
+  "Options-720.dc.html": {
    "x": 4000,
    "y": 3000,
    "w": 1280,
    "h": 720,
-   "title": "2 Focus on the tab bar (Up from the first row) · 720p"
+   "title": "2 Menu (or holding A) on a running app: its options, Close app among them · 720p"
   },
-  "Bar-tr-720.dc.html": {
+  "Options-tr-720.dc.html": {
    "x": 5360,
    "y": 3000,
    "w": 1280,
    "h": 720,
-   "title": "2 Focus on the tab bar (Up from the first row) · Türkçe · 720p"
+   "title": "2 Menu (or holding A) on a running app: its options, Close app among them · Türkçe · 720p"
   },
-  "Strip.dc.html": {
+  "Second.dc.html": {
    "x": 0,
    "y": 4200,
    "w": 1920,
    "h": 1080,
-   "title": "3 Another running game focused in the strip · 1080p"
+   "title": "3 Another running app focused: A switches to it · 1080p"
   },
-  "Strip-720.dc.html": {
+  "Second-720.dc.html": {
    "x": 4000,
    "y": 4200,
    "w": 1280,
    "h": 720,
-   "title": "3 Another running game focused in the strip · 720p"
+   "title": "3 Another running app focused: A switches to it · 720p"
   },
-  "Players.dc.html": {
+  "Options-other.dc.html": {
    "x": 0,
    "y": 5400,
    "w": 1920,
    "h": 1080,
-   "title": "4 Two players seated: the players row above the bar · 1080p"
+   "title": "4 The options of an app that is not in front · 1080p"
   },
-  "App.dc.html": {
+  "Home-button.dc.html": {
    "x": 0,
    "y": 6600,
    "w": 1920,
    "h": 1080,
-   "title": "5 Over an app: no Performance tab, Close app · 1080p"
+   "title": "5 Home: a fixed button under the list, Down from the last app · 1080p"
   },
-  "App-tr.dc.html": {
+  "Home-button-tr.dc.html": {
    "x": 2000,
    "y": 6600,
    "w": 1920,
    "h": 1080,
-   "title": "5 Over an app: no Performance tab, Close app · Türkçe · 1080p"
+   "title": "5 Home: a fixed button under the list, Down from the last app · Türkçe · 1080p"
   },
-  "Behind.dc.html": {
+  "Many.dc.html": {
    "x": 0,
    "y": 7800,
    "w": 1920,
    "h": 1080,
-   "title": "6 No game in front, two waiting behind Home · 1080p"
+   "title": "6 Five apps running: the list scrolls, Home stays · 1080p"
   },
-  "Empty.dc.html": {
+  "Bar.dc.html": {
    "x": 0,
    "y": 9000,
    "w": 1920,
    "h": 1080,
-   "title": "7 No game running: the empty Game tab, focus on the bar · 1080p"
+   "title": "7 Focus on the tab bar (Up from the first row) · 1080p"
   },
-  "Empty-tr.dc.html": {
+  "Bar-tr.dc.html": {
    "x": 2000,
    "y": 9000,
    "w": 1920,
    "h": 1080,
-   "title": "7 No game running: the empty Game tab, focus on the bar · Türkçe · 1080p"
+   "title": "7 Focus on the tab bar (Up from the first row) · Türkçe · 1080p"
   },
-  "Empty-720.dc.html": {
+  "Bar-720.dc.html": {
    "x": 4000,
    "y": 9000,
    "w": 1280,
    "h": 720,
-   "title": "7 No game running: the empty Game tab, focus on the bar · 720p"
+   "title": "7 Focus on the tab bar (Up from the first row) · 720p"
   },
-  "Empty-tr-720.dc.html": {
+  "Bar-tr-720.dc.html": {
    "x": 5360,
    "y": 9000,
    "w": 1280,
    "h": 720,
-   "title": "7 No game running: the empty Game tab, focus on the bar · Türkçe · 720p"
+   "title": "7 Focus on the tab bar (Up from the first row) · Türkçe · 720p"
   },
-  "Notifications.dc.html": {
+  "Players.dc.html": {
    "x": 0,
    "y": 10200,
    "w": 1920,
    "h": 1080,
-   "title": "8 Notifications tab (its rows are RUY-2020's to refine) · 1080p"
+   "title": "8 Two players seated: they show in the tray · 1080p"
   },
-  "Notifications-tr.dc.html": {
-   "x": 2000,
-   "y": 10200,
-   "w": 1920,
-   "h": 1080,
-   "title": "8 Notifications tab (its rows are RUY-2020's to refine) · Türkçe · 1080p"
-  },
-  "Notifications-720.dc.html": {
-   "x": 4000,
-   "y": 10200,
-   "w": 1280,
-   "h": 720,
-   "title": "8 Notifications tab (its rows are RUY-2020's to refine) · 720p"
-  },
-  "Notifications-tr-720.dc.html": {
-   "x": 5360,
-   "y": 10200,
-   "w": 1280,
-   "h": 720,
-   "title": "8 Notifications tab (its rows are RUY-2020's to refine) · Türkçe · 720p"
-  },
-  "Notifications-empty.dc.html": {
+  "App.dc.html": {
    "x": 0,
    "y": 11400,
    "w": 1920,
    "h": 1080,
-   "title": "9 Notifications tab, nothing there · 1080p"
+   "title": "9 The app in front is not a game: no Performance tab · 1080p"
+  },
+  "App-tr.dc.html": {
+   "x": 2000,
+   "y": 11400,
+   "w": 1920,
+   "h": 1080,
+   "title": "9 The app in front is not a game: no Performance tab · Türkçe · 1080p"
+  },
+  "Behind.dc.html": {
+   "x": 0,
+   "y": 12600,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 Opened over Home, two apps behind it · 1080p"
+  },
+  "Empty.dc.html": {
+   "x": 0,
+   "y": 13800,
+   "w": 1920,
+   "h": 1080,
+   "title": "11 Nothing running, focus on the bar · 1080p"
+  },
+  "Empty-tr.dc.html": {
+   "x": 2000,
+   "y": 13800,
+   "w": 1920,
+   "h": 1080,
+   "title": "11 Nothing running, focus on the bar · Türkçe · 1080p"
+  },
+  "Empty-720.dc.html": {
+   "x": 4000,
+   "y": 13800,
+   "w": 1280,
+   "h": 720,
+   "title": "11 Nothing running, focus on the bar · 720p"
+  },
+  "Empty-tr-720.dc.html": {
+   "x": 5360,
+   "y": 13800,
+   "w": 1280,
+   "h": 720,
+   "title": "11 Nothing running, focus on the bar · Türkçe · 720p"
+  },
+  "Notifications.dc.html": {
+   "x": 0,
+   "y": 15000,
+   "w": 1920,
+   "h": 1080,
+   "title": "12 Notifications tab (its rows are RUY-2020's to refine) · 1080p"
+  },
+  "Notifications-tr.dc.html": {
+   "x": 2000,
+   "y": 15000,
+   "w": 1920,
+   "h": 1080,
+   "title": "12 Notifications tab (its rows are RUY-2020's to refine) · Türkçe · 1080p"
+  },
+  "Notifications-720.dc.html": {
+   "x": 4000,
+   "y": 15000,
+   "w": 1280,
+   "h": 720,
+   "title": "12 Notifications tab (its rows are RUY-2020's to refine) · 720p"
+  },
+  "Notifications-tr-720.dc.html": {
+   "x": 5360,
+   "y": 15000,
+   "w": 1280,
+   "h": 720,
+   "title": "12 Notifications tab (its rows are RUY-2020's to refine) · Türkçe · 720p"
+  },
+  "Notifications-empty.dc.html": {
+   "x": 0,
+   "y": 16200,
+   "w": 1920,
+   "h": 1080,
+   "title": "13 Notifications tab, nothing there · 1080p"
   },
   "Downloads.dc.html": {
    "x": 0,
-   "y": 12600,
+   "y": 17400,
    "w": 1920,
    "h": 1080,
-   "title": "10 Downloads tab with a failed download (its rows are RUY-2019's to refine) · 1080p"
+   "title": "14 Downloads tab with a failed download (its rows are RUY-2019's to refine) · 1080p"
   },
   "Downloads-tr.dc.html": {
    "x": 2000,
-   "y": 12600,
+   "y": 17400,
    "w": 1920,
    "h": 1080,
-   "title": "10 Downloads tab with a failed download (its rows are RUY-2019's to refine) · Türkçe · 1080p"
+   "title": "14 Downloads tab with a failed download (its rows are RUY-2019's to refine) · Türkçe · 1080p"
   },
   "Downloads-720.dc.html": {
    "x": 4000,
-   "y": 12600,
+   "y": 17400,
    "w": 1280,
    "h": 720,
-   "title": "10 Downloads tab with a failed download (its rows are RUY-2019's to refine) · 720p"
+   "title": "14 Downloads tab with a failed download (its rows are RUY-2019's to refine) · 720p"
   },
   "Downloads-tr-720.dc.html": {
    "x": 5360,
-   "y": 12600,
+   "y": 17400,
    "w": 1280,
    "h": 720,
-   "title": "10 Downloads tab with a failed download (its rows are RUY-2019's to refine) · Türkçe · 720p"
+   "title": "14 Downloads tab with a failed download (its rows are RUY-2019's to refine) · Türkçe · 720p"
   },
   "Downloads-empty.dc.html": {
    "x": 0,
-   "y": 13800,
+   "y": 18600,
    "w": 1920,
    "h": 1080,
-   "title": "11 Downloads tab, nothing there · 1080p"
+   "title": "15 Downloads tab, nothing there · 1080p"
   },
   "Downloads-empty-tr.dc.html": {
    "x": 2000,
-   "y": 13800,
+   "y": 18600,
    "w": 1920,
    "h": 1080,
-   "title": "11 Downloads tab, nothing there · Türkçe · 1080p"
+   "title": "15 Downloads tab, nothing there · Türkçe · 1080p"
   },
   "Performance.dc.html": {
-   "x": 0,
-   "y": 15000,
-   "w": 1920,
-   "h": 1080,
-   "title": "12 Performance tab as today (RUY-2018 redraws it) · 1080p"
-  },
-  "Performance-tr.dc.html": {
-   "x": 2000,
-   "y": 15000,
-   "w": 1920,
-   "h": 1080,
-   "title": "12 Performance tab as today (RUY-2018 redraws it) · Türkçe · 1080p"
-  },
-  "Audio.dc.html": {
-   "x": 0,
-   "y": 16200,
-   "w": 1920,
-   "h": 1080,
-   "title": "13 Audio tab: output, no volume slider · 1080p"
-  },
-  "Audio-tr.dc.html": {
-   "x": 2000,
-   "y": 16200,
-   "w": 1920,
-   "h": 1080,
-   "title": "13 Audio tab: output, no volume slider · Türkçe · 1080p"
-  },
-  "Audio-720.dc.html": {
-   "x": 4000,
-   "y": 16200,
-   "w": 1280,
-   "h": 720,
-   "title": "13 Audio tab: output, no volume slider · 720p"
-  },
-  "Audio-tr-720.dc.html": {
-   "x": 5360,
-   "y": 16200,
-   "w": 1280,
-   "h": 720,
-   "title": "13 Audio tab: output, no volume slider · Türkçe · 720p"
-  },
-  "Audio-error.dc.html": {
-   "x": 0,
-   "y": 17400,
-   "w": 1920,
-   "h": 1080,
-   "title": "14 Error: the output could not be switched · 1080p"
-  },
-  "Audio-error-tr.dc.html": {
-   "x": 2000,
-   "y": 17400,
-   "w": 1920,
-   "h": 1080,
-   "title": "14 Error: the output could not be switched · Türkçe · 1080p"
-  },
-  "Audio-error-720.dc.html": {
-   "x": 4000,
-   "y": 17400,
-   "w": 1280,
-   "h": 720,
-   "title": "14 Error: the output could not be switched · 720p"
-  },
-  "Audio-error-tr-720.dc.html": {
-   "x": 5360,
-   "y": 17400,
-   "w": 1280,
-   "h": 720,
-   "title": "14 Error: the output could not be switched · Türkçe · 720p"
-  },
-  "Controllers.dc.html": {
-   "x": 0,
-   "y": 18600,
-   "w": 1920,
-   "h": 1080,
-   "title": "15 Controllers tab · 1080p"
-  },
-  "Controllers-tr.dc.html": {
-   "x": 2000,
-   "y": 18600,
-   "w": 1920,
-   "h": 1080,
-   "title": "15 Controllers tab · Türkçe · 1080p"
-  },
-  "Controllers-none.dc.html": {
    "x": 0,
    "y": 19800,
    "w": 1920,
    "h": 1080,
-   "title": "16 Controllers tab, none connected · 1080p"
+   "title": "16 Performance tab as today (RUY-2018 redraws it) · 1080p"
   },
-  "Power.dc.html": {
+  "Performance-tr.dc.html": {
+   "x": 2000,
+   "y": 19800,
+   "w": 1920,
+   "h": 1080,
+   "title": "16 Performance tab as today (RUY-2018 redraws it) · Türkçe · 1080p"
+  },
+  "Audio.dc.html": {
    "x": 0,
    "y": 21000,
    "w": 1920,
    "h": 1080,
-   "title": "17 Settings and power, always the last tab · 1080p"
+   "title": "17 Audio tab: output, no volume slider · 1080p"
   },
-  "Power-tr.dc.html": {
+  "Audio-tr.dc.html": {
    "x": 2000,
    "y": 21000,
    "w": 1920,
    "h": 1080,
-   "title": "17 Settings and power, always the last tab · Türkçe · 1080p"
+   "title": "17 Audio tab: output, no volume slider · Türkçe · 1080p"
   },
-  "Power-720.dc.html": {
+  "Audio-720.dc.html": {
    "x": 4000,
    "y": 21000,
    "w": 1280,
    "h": 720,
-   "title": "17 Settings and power, always the last tab · 720p"
+   "title": "17 Audio tab: output, no volume slider · 720p"
   },
-  "Power-tr-720.dc.html": {
+  "Audio-tr-720.dc.html": {
    "x": 5360,
    "y": 21000,
    "w": 1280,
    "h": 720,
-   "title": "17 Settings and power, always the last tab · Türkçe · 720p"
+   "title": "17 Audio tab: output, no volume slider · Türkçe · 720p"
   },
-  "Power-hold.dc.html": {
+  "Audio-error.dc.html": {
    "x": 0,
    "y": 22200,
    "w": 1920,
    "h": 1080,
-   "title": "18 Guide held for 2 s: the same tab, on Suspend · 1080p"
+   "title": "18 Error: the output could not be switched · 1080p"
   },
-  "Home-hint.dc.html": {
+  "Audio-error-tr.dc.html": {
+   "x": 2000,
+   "y": 22200,
+   "w": 1920,
+   "h": 1080,
+   "title": "18 Error: the output could not be switched · Türkçe · 1080p"
+  },
+  "Audio-error-720.dc.html": {
+   "x": 4000,
+   "y": 22200,
+   "w": 1280,
+   "h": 720,
+   "title": "18 Error: the output could not be switched · 720p"
+  },
+  "Audio-error-tr-720.dc.html": {
+   "x": 5360,
+   "y": 22200,
+   "w": 1280,
+   "h": 720,
+   "title": "18 Error: the output could not be switched · Türkçe · 720p"
+  },
+  "Controllers.dc.html": {
    "x": 0,
    "y": 23400,
    "w": 1920,
    "h": 1080,
-   "title": "19 Home while a game runs: the last hint names the Hub · 1080p"
+   "title": "19 Controllers tab · 1080p"
   },
-  "Home-hint-tr.dc.html": {
+  "Controllers-tr.dc.html": {
    "x": 2000,
    "y": 23400,
    "w": 1920,
    "h": 1080,
-   "title": "19 Home while a game runs: the last hint names the Hub · Türkçe · 1080p"
+   "title": "19 Controllers tab · Türkçe · 1080p"
+  },
+  "Controllers-none.dc.html": {
+   "x": 0,
+   "y": 24600,
+   "w": 1920,
+   "h": 1080,
+   "title": "20 Controllers tab, none connected · 1080p"
+  },
+  "Power.dc.html": {
+   "x": 0,
+   "y": 25800,
+   "w": 1920,
+   "h": 1080,
+   "title": "21 Settings and power, always the last tab · 1080p"
+  },
+  "Power-tr.dc.html": {
+   "x": 2000,
+   "y": 25800,
+   "w": 1920,
+   "h": 1080,
+   "title": "21 Settings and power, always the last tab · Türkçe · 1080p"
+  },
+  "Power-720.dc.html": {
+   "x": 4000,
+   "y": 25800,
+   "w": 1280,
+   "h": 720,
+   "title": "21 Settings and power, always the last tab · 720p"
+  },
+  "Power-tr-720.dc.html": {
+   "x": 5360,
+   "y": 25800,
+   "w": 1280,
+   "h": 720,
+   "title": "21 Settings and power, always the last tab · Türkçe · 720p"
+  },
+  "Power-hold.dc.html": {
+   "x": 0,
+   "y": 27000,
+   "w": 1920,
+   "h": 1080,
+   "title": "22 Guide held for 2 s: the same tab, on Suspend · 1080p"
+  },
+  "Home-hint.dc.html": {
+   "x": 0,
+   "y": 28200,
+   "w": 1920,
+   "h": 1080,
+   "title": "23 Home while an app runs: the last hint names the Hub · 1080p"
+  },
+  "Home-hint-tr.dc.html": {
+   "x": 2000,
+   "y": 28200,
+   "w": 1920,
+   "h": 1080,
+   "title": "23 Home while an app runs: the last hint names the Hub · Türkçe · 1080p"
   },
   "Main.dc.html": {
    "x": 0,
-   "y": 24900,
+   "y": 29700,
    "w": 1920,
    "h": 1080,
    "title": "Main: the parameterised screen (scene, lang, theme)"
@@ -370,16 +426,24 @@
  },
  "order": [
   "Map.dc.html",
-  "Game.dc.html",
-  "Game-tr.dc.html",
-  "Game-720.dc.html",
-  "Game-tr-720.dc.html",
+  "Apps.dc.html",
+  "Apps-tr.dc.html",
+  "Apps-720.dc.html",
+  "Apps-tr-720.dc.html",
+  "Options.dc.html",
+  "Options-tr.dc.html",
+  "Options-720.dc.html",
+  "Options-tr-720.dc.html",
+  "Second.dc.html",
+  "Second-720.dc.html",
+  "Options-other.dc.html",
+  "Home-button.dc.html",
+  "Home-button-tr.dc.html",
+  "Many.dc.html",
   "Bar.dc.html",
   "Bar-tr.dc.html",
   "Bar-720.dc.html",
   "Bar-tr-720.dc.html",
-  "Strip.dc.html",
-  "Strip-720.dc.html",
   "Players.dc.html",
   "App.dc.html",
   "App-tr.dc.html",
@@ -442,7 +506,7 @@
    "w": 1000,
    "fill": "orange",
    "size": 24,
-   "text": "For the owner to decide. (1) The Hub's three levels become two: tabs, then the full interface (Proposed amendment to ADR-033). (2) A game's own settings (ADR-035) become rows in the Game tab, not an icon. (3) Pinned columns (RUY-749) also want LB/RB; with tabs every panel is already one press away, so the design drops them."
+   "text": "For the owner to decide. (1) The Hub's three levels become two: tabs, then the full interface (Proposed amendment to ADR-033). (2) A game's own settings (ADR-035) get a tab of their own just before Settings & power, there only while the app in front has some. (3) Pinned columns (RUY-749) also want LB/RB; with tabs every panel is already one press away, so the design drops them."
   },
   "n2": {
    "x": -1100,
@@ -450,19 +514,27 @@
    "w": 1000,
    "fill": "blue",
    "size": 24,
-   "text": "The frame never moves: status row, tab bar, tab name, one region, and the shell's hint bar under the panel. LB/RB switch tabs and stop at the ends. Every open starts on the Game tab, on the game card, so Guide then A always resumes. B always closes the Hub."
+   "text": "The frame never moves: tab bar, tab name, one region, and the shell's hint bar under the panel. The clock, network and batteries are the system tray, top right, where they always are. LB/RB switch tabs and stop at the ends. Every open starts on the Apps tab, on the app in front, so Guide then A always resumes. B always closes the Hub. A dot on a tab: something unread (Notifications), something downloading (Downloads)."
   },
   "n3": {
    "x": -1100,
-   "y": 16200,
+   "y": 21000,
    "w": 1000,
    "fill": "blue",
    "size": 24,
    "text": "No volume slider: the TV does volume. A media keyboard's volume keys still work and show the volume bar, and Settings > Audio keeps the slider."
   },
+  "n5": {
+   "x": -1100,
+   "y": 28200,
+   "w": 1000,
+   "fill": "orange",
+   "size": 24,
+   "text": "Home is drawn with 2:3 covers, as you asked. The written spec (04 5.7 and 5.9) still keeps 16:9 cards on Home and gives covers to the Games grid only; the Home design has to follow if you want this."
+  },
   "n4": {
    "x": -1100,
-   "y": 21000,
+   "y": 25800,
    "w": 1000,
    "fill": "gray",
    "size": 24,

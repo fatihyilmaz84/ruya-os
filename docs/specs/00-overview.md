@@ -555,10 +555,10 @@ A per-game switch forces Xbox 360 for a game that handles the other families bad
 
 **Amendment — tabs instead of panels (*Proposed*, RUY-2017, 2026-12-21; the owner decides with the canvas review).** The owner asked for tabs, a fixed frame and no Volume slider. The design (`02` §1.6 "Target", 04 §5.11) touches three recorded decisions, so nothing of it is binding yet:
 - **(a) Point 1, three levels become two.** The Hub is one frame with tabs, then the full interface; the expanded panels go. *Recommended:* yes. Every panel is one or a few LB/RB steps away, and B always means "back to the game". Points 2 to 5, the Guide button and the freeze are unchanged.
-- **(b) ADR-035 point 2, where a game's own settings are.** That point puts a "Game" icon first in the icon row, which goes. *Recommended:* the game's rows sit in the Game tab under Home and Close game, not in an eighth tab. What the game declares, the staging and the delivery on Resume do not change. RUY-407 is re-planned to match.
+- **(b) ADR-035 point 2, where a game's own settings are.** That point puts a "Game" icon first in the icon row, which goes. *Recommended:* a tab of its own, just before Settings & power, there only while the app in front has settings to show; the other tabs keep their places, and eight tabs fit the frame. (The first draft put the rows in the Game tab; since the owner's review of 2026-12-22 that tab is the list of running apps.) What the game declares, the staging and the delivery on Resume do not change. RUY-407 is re-planned to match.
 - **(c) Pinned columns beside the Hub (RUY-749, RUY-750; the owner's request of 2026-11-16).** They use LB/RB to move between columns, which now switch tabs, and they need the panel levels. *Recommended:* drop both tickets; tabs give the same quick reach.
 
-If the owner refuses (a), the as-built Hub stays and only the slider's removal and the card's play time go ahead.
+If the owner refuses (a), the as-built Hub stays and only the slider's removal goes ahead.
 
 ### ADR-034 — XWayland as a compatibility layer for X11-only apps, never a display path of its own — *Accepted (owner, 2026-11-10: "treat it as a compatibility layer rather than a primary display technology"); details lead, 2026-11-10; mechanism decided by the spike T-461*
 
@@ -589,7 +589,7 @@ If the owner refuses (a), the as-built Hub stays and only the slider's removal a
 
 **Decision.**
 1. **New tier-B capability: game settings** (ADR-022 line, owner 2026-11-12). A game ships `/app/share/ruya/settings.json` (tier C: a versioned, validated schema of `bool`, `enum`, `int`, `float`, `action`, `info` rows, fixed categories, one-condition `visibleWhen`, a `restart` flag, length and count limits) and publishes its current values through `org.ruyaos.Platform1.GameSettings`. No runtime schema registration.
-2. **The shell draws them in the Ruya Hub:** a **Game** icon, first in the panel icon row (*Proposed, ADR-033 amendment (b): rows in the Game tab instead*), only for a game whose schema is valid and whose values arrived; the panel uses the existing rows (ToggleRow, ChoiceRow, SliderRow). Games without settings see no change.
+2. **The shell draws them in the Ruya Hub:** a **Game** icon, first in the panel icon row (*Proposed, ADR-033 amendment (b): a tab of its own instead*), only for a game whose schema is valid and whose values arrived; the panel uses the existing rows (ToggleRow, ChoiceRow, SliderRow). Games without settings see no change.
 3. **Changes are staged and reach the game once on Resume** (thaw), because the Hub freezes the game (ADR-033 point 3); the game answers what it applied and what it refused, with a reason the Hub toasts. Close game drops staged changes. No live preview in V1.
 4. **The OS stores no game values:** the game keeps them in its own `config/` (tier C, `saves-and-data.md`).
 5. **No new service:** the delivery is an interface on `Platform1` (ADR-022), the drawing is shell UI (ADR-033 point 2). An app never writes a system setting (ADR-022 "never public").

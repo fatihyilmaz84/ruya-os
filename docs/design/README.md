@@ -33,7 +33,7 @@ shared `ds/` folder.
 | `library-filters/` | RuyaOS Library Filters | https://claude.ai/artifact/TDdaSmkyuertsbopwKxbH3 | `1797605032-cf68` (2026-12-18) | 45 | `02-shell.md` 1.11, `04-design-system.md` 5.8 (Search, Filter and Sort & view, chip bar, sheets, card sizes, empty result, RUY-934) |
 | `cover-card/` | RuyaOS Cover Card | https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn | `1797725655-ee4b` (2026-12-20) | 28 | `04-design-system.md` 5.9 (the 2:3 Cover card and the cover grid of Games, RUY-1951); its README lists the art's sources (the pictures are uploads to the canvas, not in git) |
 | `library-needs-copy/` | RuyaOS Library Needs Copy | https://claude.ai/artifact/RhBbEcZeWi2wnSUjWdPJ9r | `1797800320-df03` (2026-12-20) | 18 | `04-design-system.md` 5.10 (a `.play` port's "Needs your copy", the Your copy section and the port <-> ROM link, RUY-1938) |
-| `hub/` | RuyaOS Ruya Hub | https://claude.ai/artifact/TLjyhgnubspkk4CxLcm1Ls | `1797893482-9066` (2026-12-21) | 52 | `02-shell.md` 1.6 (Target), `04-design-system.md` 5.11 (the Hub with tabs; `Map.dc.html` is the navigation map of Performance, Downloads and Notifications, RUY-2017) |
+| `hub/` | RuyaOS Ruya Hub | https://claude.ai/artifact/TLjyhgnubspkk4CxLcm1Ls | `1797894200-1815` (2026-12-22) | 60 | `02-shell.md` 1.6 (Target), `04-design-system.md` 5.11 (the Hub with tabs; `Map.dc.html` is the navigation map of Performance, Downloads and Notifications, RUY-2017) |
 
 In every folder: `Main.dc.html` is the canvas itself (the components and
 states), the other `*.dc.html` files are one frame each (`-720` is the 720p

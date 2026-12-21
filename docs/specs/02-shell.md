@@ -85,19 +85,29 @@ The compositor's frame meter logs `perf-frames` (`fps full commits meanMs p99Ms 
 
 Nothing in this block is built, and no builder starts before the owner has reviewed the canvas and answered the Proposed amendment to ADR-033 (`00`). Until its ticket lands, the text above is what the code does. The numbers are in 04 §5.11. Unchanged: the Guide button, the freeze and thaw (`HubPause`), the closing screen, the power confirm.
 
-**Frame.** The Hub is one fixed panel: status row, tab bar, tab name, **one region**; the hints stay in the shell's one hint bar at the bottom of the screen. The panel never changes height, scrolls or moves between tabs; only the region changes, and only the region scrolls (with the Hub's fade) when its rows do not fit. The players row (two or more seated players) stays under the status row and takes its height from the region. Only the current tab's content exists. The Quick Hub and its expanded panels go: every panel is a tab, one step away and never a level deeper.
+**Frame.** The Hub is one fixed panel: tab bar, tab name, **one region**; the hints stay in the shell's one hint bar at the bottom of the screen. The panel never changes height, scrolls or moves between tabs; only the region changes, and only the region scrolls (with the Hub's fade) when its rows do not fit. Only the current tab's content exists. The Quick Hub and its expanded panels go: every panel is a tab, one step away and never a level deeper.
+
+**The system tray, not a status row (owner, 2026-12-22).** The panel shows no clock, network or battery. While the Hub is open, the shell's own status tray (04 §5.5) is drawn over the scrim at its usual place, top right: the same item, not a copy. Over the Hub it starts with two glyphs it does not have on a page: the network (`wifi` or `lan`, off when not connected; no name) and `mic_off` while the microphone is muted. The seated players are its player chips, so the Hub has no players row. Nothing in it takes the focus while the Hub is open. A toast lies under it, where it lies on a page.
 
 **Tabs, in this fixed order** (not reorderable and not hideable: a tab is found by habit, so its place never changes under the player):
 
 | Tab (EN / TR) | Icon | Content, top to bottom | Focus lands on |
 |---|---|---|---|
-| **Game** / Oyun (over an app: **App** / Uygulama) | `play_arrow` | Game card (Resume), Home and Close game, the running strip; later the game's own settings rows (ADR-035) | the game card; no app: the strip, else the tab bar |
+| **Apps** / Uygulamalar | `apps` | one row per running app, then **Home** fixed at the bottom of the region | the app in front; none in front: the first row; none running: the tab bar |
 | **Notifications** / Bildirimler | `notifications`, in quiet mode `notifications_paused`; a dot while something is unread | Quiet mode, Clear all, then the whole list, or "No notifications" (no four-item cap, no "See all") | the first item, else Quiet mode |
-| **Downloads** / İndirmeler | `download` | the Downloads page's list; the tab appears when that list is built (RUY-30, RUY-2019) | the first row, else the tab bar |
-| **Performance** / Performans | `monitoring` | Show over games, Update every (RUY-2018 redraws them); left out over an app (RUY-1856) | Show over games |
+| **Downloads** / İndirmeler | `download` | the Downloads page's list; a dot while something downloads; the tab appears when that list is built (RUY-30, RUY-2019) | the first row, else the tab bar |
+| **Performance** / Performans | `monitoring` | Show over games, Update every (RUY-2018 redraws them); left out while the app in front is not a game (RUY-1856) | Show over games |
 | **Audio** / Ses | `volume_up` | Output, Mute, Microphone, Mute microphone; **no Volume** | Output |
 | **Controllers** / Kontrolcüler | `sports_esports` | one read-only row per pad (none: "No controllers connected."), Controller settings | the first row |
 | **Settings & power** / Ayarlar ve güç | `power_settings_new` | Settings, Switch profile, then the power choices of §1.4 | Settings; held Guide: Suspend, else the first power choice offered |
+
+**App means every app (owner, 2026-12-22).** The Hub says App for games and apps alike: Close app, App options, No app running. The Options menu is one component, so its rows Close game and Game options become Close app and App options on every card too (§1.7). The sections Games and Apps on the top bar and "Show over games" keep their names: they are about games.
+
+**The running apps are a list (owner, 2026-12-22).** One row per running app of the profile, the app in front first, then the last used first (the order holds while the Hub is open): its 2:3 cover, its name, Paused or Running, and how long it has been open. A on the app in front resumes it; A on another switches to it, as the running strip does today.
+- **Options** (Menu, or holding A; the menu and hold ring of §1.7, beside the panel): **Resume** (another app: **Switch to**) · **Close app** · **Details** · **App options** (only when its page has a row). Close app is only here. Closing the app in front runs today's closing screen and lands on Home; closing another keeps the Hub open, and the focus goes to the row now at its place, else the last row. Details and App options leave the Hub: the page opens over Home, the app stays frozen behind it, and Back from the page is Home. Uninstall is never offered: the app runs. B or Menu closes the menu, back on the row.
+- The hold on A follows §1.7: A acts on release, so Guide then a tap on A still resumes.
+- **Home** is one button under the list that never scrolls away. Down from the last row reaches it, Up goes back to the last row. It is left out when Home is already what lies under the Hub.
+- **Nothing running:** "No app running", "An app you start shows up here."
 
 **No Volume slider.** The Hub sets no volume: the TV's remote, the media volume keys (with the volume OSD) and Settings > Audio do. The output choice stays, one tab away.
 
@@ -105,10 +115,10 @@ Nothing in this block is built, and no builder starts before the owner has revie
 - LB/RB go to the previous or next tab from anywhere in the Hub and stop at the ends (no wrap). The focus lands on the new tab's first row; when it was on the tab bar, it stays there. A tab without a focusable row puts the focus on the tab bar.
 - Up from the first row goes to the tab bar, one focus stop. There Left/Right change the tab at once and stop at the ends; Down or A goes to the first row. In a row, Left/Right belong to the row's control and never change the tab.
 - **B closes the Hub from anywhere in it** (Resume over an app) and Guide does the same; there is no inner level to go back to. The power confirm keeps its own B, which returns to its row.
-- Every open starts on the Game tab, so Guide then A always resumes; the last tab is not remembered. Holding Guide opens Settings & power instead. After a wake from Suspend the Hub is there on the Game tab (ADR-051).
-- Hints, at most four, in this order: A's verb, the row's own second key (`←→ Change` or `Menu Options`), `B Resume` or `B Close`, `LB RB Tabs`. The tabs hint is the one dropped when there are more. The game card shows only `A Resume` and `LB RB Tabs`, since A and B do the same there.
+- Every open starts on the Apps tab, on the app in front, so Guide then A always resumes; the last tab is not remembered. Holding Guide opens Settings & power instead. After a wake from Suspend the Hub is there on the Apps tab (ADR-051).
+- Hints, at most four, in this order: A's verb, the row's own second key (`←→ Change` or `Menu Options`), `B Resume` or `B Close`, `LB RB Tabs`. The tabs hint is the one dropped when there are more. The app in front shows no B, since A and B do the same there.
 
-**Play time on the game card.** One line, "Playing for 12 min · 3 h total". The first part is this session's, as today. The total is the usage ledger's (`Usage.game(appId).total`, §1.8), not Library1's, which only has the last-played time. No total is shown when the ledger has none (a Steam game today, or an app that is not a game).
+**Time on a row.** One line, "Open for 12 min · 3 h total". The first part is this session's. The total is the usage ledger's (`Usage.game(appId).total`, §1.8), not Library1's, which only has the last-played time. There is no total when the ledger has none (a Steam game today, or an app that is not a game).
 
 **Notifications read state.** Passing the tab with LB/RB marks nothing. Its items are marked read by the first key used in the tab (Up, Down, A or Menu), or when the Hub closes on that tab.
 
@@ -126,7 +136,7 @@ Nothing in this block is built, and no builder starts before the owner has revie
 | | a download's notification | from the Hub's tab: the Hub's Downloads tab; from the page: the full page | that download's row, else the first row | the Hub closes; from the page: Notifications, on the same item |
 | **Performance** (Hub tab only) | Guide, then RB three times | Hub tab | Show over games | closes the Hub: the game resumes with the overlay drawn |
 
-- **A toast is not a way in.** It takes no focus and opens nothing; its footer names Notifications, where the item waits. Guide during a toast still opens the Game tab.
+- **A toast is not a way in.** It takes no focus and opens nothing; its footer names Notifications, where the item waits. Guide during a toast still opens the Apps tab.
 - **Home has no row or section of its own for these.** The bell is always in the top bar and the download pill is there while something downloads.
 - The RB counts are for a game in front with every tab built; before the Downloads tab exists, Performance is two steps away.
 
