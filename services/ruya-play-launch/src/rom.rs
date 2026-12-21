@@ -23,7 +23,7 @@
 //!
 //! Nothing of the ROM is copied, and neither its path, id nor title is written to the status
 //! file: a failure records only its code ([`crate::state::State::launch_failed`]). The codes are
-//! frozen ([`codes`]): ruya-session and the shell read them (RUY-1972).
+//! frozen ([`codes`]): ruya-session's app-run reads them and the shell words them (ADR-060).
 
 use crate::door::{status, DoorClient, DoorError, DoorEvent, HeldRom};
 use crate::os::{join, LaunchOs};
@@ -46,24 +46,9 @@ pub fn fd_path(n: i32) -> String {
 }
 
 /// The failure codes of the ROM step: one stderr sentence, exit status 1, and the code in the
-/// status file. Frozen (RUY-1939): RUY-1946 documents them, RUY-1972 reads them.
-pub mod codes {
-    /// No ROM was given: the player said no or cancelled, nothing matched, or the time ran out
-    /// (the door does not say which).
-    pub const CANCELLED: &str = "launch.rom_cancelled";
-    /// The game's profile is not the one playing.
-    pub const NOT_ALLOWED: &str = "launch.rom_not_allowed";
-    /// The ROM was deleted, or its drive is not there.
-    pub const UNAVAILABLE: &str = "launch.rom_unavailable";
-    /// The door failed, was busy or refused for the rate, or answered against its contract.
-    pub const FAILED: &str = "launch.rom_failed";
-    /// No bus, no talk line to the door, or no door on the bus.
-    pub const BUS: &str = "launch.rom_bus";
-    /// What the door gave is not one of the package's dumps.
-    pub const MISMATCH: &str = "launch.rom_mismatch";
-    /// All of them.
-    pub const ALL: [&str; 6] = [CANCELLED, NOT_ALLOWED, UNAVAILABLE, FAILED, BUS, MISMATCH];
-}
+/// status file. Frozen (RUY-1939); their one list is `ruya_play_format::state::rom_codes`, which
+/// app-run reads them back through (ADR-060, RUY-1972).
+pub use ruya_play_format::state::rom_codes as codes;
 
 /// The game's name for the sentences.
 fn game(need: &RomRequirement) -> &str {

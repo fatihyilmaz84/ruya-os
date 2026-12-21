@@ -92,7 +92,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
-use crate::app_run::parse_status;
+use crate::app_run::{parse_launch_failed, parse_status};
 use crate::follow::{ManagerEvent, Read, Serial, Signal};
 use crate::spawner::{child_name, scope_pattern, ShowUnit, UnitEvent};
 use crate::steam_probe::Verdict;
@@ -215,9 +215,22 @@ struct Run {
     undecided: BTreeMap<String, (u32, Instant)>,
     /// The child instances, by Steam app id.
     kids: BTreeMap<String, Kid>,
+    /// The code a `.play` launcher left when it could not start the game, from the unit's
+    /// `StatusText` (`app_run::parse_launch_failed`, ADR-060): the run's `Exited` carries it.
+    launch_failed: Option<String>,
 }
 
 impl Run {
+    /// The run's own end `event` with the launcher's code the run keeps, if any (ADR-060).
+    fn coded(&self, mut event: UnitEvent) -> UnitEvent {
+        if let UnitEvent::Exited { launch_failed, .. } = &mut event {
+            if launch_failed.is_none() {
+                launch_failed.clone_from(&self.launch_failed);
+            }
+        }
+        event
+    }
+
     /// The run `unit` is to be stopped as a failed launch (one that could not be identified,
     /// RUY-1495, or whose launch record was refused, RUY-1455): it is done, its stop is queued
     /// for `take_stops`, and its end is handed on as `ExecFailed` once `stopped` reports it.
@@ -276,6 +289,9 @@ impl Run {
             None if show.status_text.is_empty() => {
                 return (now >= by).then_some("no instance id");
             }
+            // app-run told a `.play` launcher's code (ADR-060): the run is on its way out, and its
+            // end comes next, as it is.
+            None if parse_launch_failed(&show.status_text).is_some() => return None,
             None => {
                 let named =
                     parse_status(&show.status_text).and_then(|id| instance_scope(&self.app_id, id));
@@ -359,6 +375,7 @@ fn child_end(name: &str) -> UnitEvent {
         unit: name.to_owned(),
         code: 0,
         signaled: false,
+        launch_failed: None,
     }
 }
 
@@ -454,6 +471,7 @@ impl RunScopes {
                 probing: BTreeMap::new(),
                 undecided: BTreeMap::new(),
                 kids: BTreeMap::new(),
+                launch_failed: None,
             },
         );
     }
@@ -710,6 +728,7 @@ impl RunScopes {
             self.end_run(&unit);
             return Some(failed);
         }
+        let event = run.coded(event);
         if run.attached() {
             // The unit ended first: the launch has ended, whatever keeps the scope alive.
             self.launch_ends.extend(run.close_record(&unit));
@@ -1001,6 +1020,28 @@ impl RunScopes {
         self.judge(user, now)
     }
 
+    /// A signal of `user`'s manager, before anything else reads it (the watch's adopted units
+    /// included, whose end the same change may carry): when it says app-run told why the `.play`
+    /// launcher of the run `unit` could not start its game (`StatusText` `launch_failed=<code>`,
+    /// ADR-060), the run keeps the code for its `Exited`, the one it holds too. Also once its
+    /// scope is gone: the launcher's sandbox ends before app-run reads the code, so it is taken
+    /// whatever `concerns` says. Any other signal or text, or a unit that is no run's, is nothing.
+    pub fn on_status(&mut self, user: &str, event: &ManagerEvent) {
+        let ManagerEvent::Changed { unit, change } = event else {
+            return;
+        };
+        let Some(code) = change.status_text.as_deref().and_then(parse_launch_failed) else {
+            return;
+        };
+        let Some(run) = self.runs.get_mut(unit).filter(|r| r.user == user) else {
+            return;
+        };
+        run.launch_failed = Some(code.to_owned());
+        if let Some(held) = run.held.take() {
+            run.held = Some(run.coded(held));
+        }
+    }
+
     /// The names whose CPU to read over `user`'s connection now (`on_cpu`), every `CPU_EVERY`
     /// and at once when an end is held: each followed run's unit and the live scopes of its app.
     /// Empty when nothing is due.
@@ -1270,6 +1311,7 @@ pub(crate) mod tests {
             unit: UNIT.to_owned(),
             code,
             signaled: false,
+            launch_failed: None,
         }
     }
 
@@ -2015,6 +2057,7 @@ pub(crate) mod tests {
             unit: UNIT.to_owned(),
             code: 9,
             signaled: true,
+            launch_failed: None,
         };
         assert_eq!(scopes.on_unit_event(killed.clone(), at), Some(killed));
         assert_eq!(scopes.cpu_nsec(UNIT), None, "the run is forgotten");
@@ -2149,6 +2192,7 @@ pub(crate) mod tests {
             unit: "ruya-app-ruya-p1-org.x.Y.service".to_owned(),
             code: 0,
             signaled: false,
+            launch_failed: None,
         };
         assert_eq!(scopes.on_unit_event(other.clone(), now), Some(other));
         assert!(scopes.take_sweeps().is_empty());
@@ -2425,7 +2469,8 @@ pub(crate) mod tests {
             [UnitEvent::Exited {
                 unit: child(),
                 code: 0,
-                signaled: false
+                signaled: false,
+                launch_failed: None,
             }]
         );
         assert_eq!(scopes.child(&child()), None);
@@ -2443,6 +2488,7 @@ pub(crate) mod tests {
             unit: STEAM_UNIT.to_owned(),
             code: 0,
             signaled: false,
+            launch_failed: None,
         };
         assert_eq!(
             scopes.on_unit_event(end.clone(), now),
@@ -2456,7 +2502,8 @@ pub(crate) mod tests {
                 UnitEvent::Exited {
                     unit: child(),
                     code: 0,
-                    signaled: false
+                    signaled: false,
+                    launch_failed: None,
                 },
                 end
             ]
@@ -2479,7 +2526,8 @@ pub(crate) mod tests {
                 UnitEvent::Exited {
                     unit: child(),
                     code: 0,
-                    signaled: false
+                    signaled: false,
+                    launch_failed: None,
                 },
                 scope_gone(STEAM_UNIT)
             ]

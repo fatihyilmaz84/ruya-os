@@ -25,11 +25,15 @@ pub enum UnitEvent {
     /// The unit is active: the app runs.
     Started { unit: String },
     /// The unit ended. `code` is the exit status; `signaled` means a signal ended it (then `code`
-    /// is the signal number).
+    /// is the signal number). `launch_failed`: the code a `.play` launcher left when it could not
+    /// start the game, as app-run told the unit's manager (`app_run::parse_launch_failed`, kept on
+    /// the run by `scope::RunScopes`, ADR-060); `None` for every other end, and for one only a
+    /// look saw.
     Exited {
         unit: String,
         code: i32,
         signaled: bool,
+        launch_failed: Option<String>,
     },
     /// The launch failed: the program of the unit could not be executed (exit status 203/EXEC),
     /// or the run was stopped because it could not be identified (no or a malformed instance id,
@@ -1452,6 +1456,7 @@ impl RunFollower {
             unit: self.unit,
             code,
             signaled,
+            launch_failed: None,
         }
     }
 }
@@ -1690,6 +1695,7 @@ impl UnitWatch {
             unit: self.unit.clone(),
             code: self.status,
             signaled: matches!(self.main_code, 2 | 3),
+            launch_failed: None,
         }
     }
 }
@@ -2033,6 +2039,7 @@ impl Spawner for FakeSpawner {
             unit: unit.to_owned(),
             code: 0,
             signaled: false,
+            launch_failed: None,
         });
         Ok(())
     }
@@ -2048,6 +2055,7 @@ impl Spawner for FakeSpawner {
             unit: unit.to_owned(),
             code: 9,
             signaled: true,
+            launch_failed: None,
         });
         Ok(())
     }
@@ -3090,6 +3098,7 @@ mod tests {
             unit: "u.service".to_owned(),
             code,
             signaled,
+            launch_failed: None,
         }
     }
 
@@ -3618,7 +3627,8 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
             Some(UnitEvent::Exited {
                 unit,
                 code: 0,
-                signaled: false
+                signaled: false,
+                launch_failed: None,
             })
         );
         assert_eq!(fake.calls().len(), 2);

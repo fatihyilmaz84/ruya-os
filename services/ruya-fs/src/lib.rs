@@ -56,6 +56,7 @@ use std::fmt;
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 pub mod walk;
 use walk::{list_capped, Listing, Meta};
@@ -532,7 +533,21 @@ impl Dir {
     /// The bytes of the regular file `rel` ([`Self::open_file`]); a file bigger than `limit`
     /// bytes is an error (`InvalidData`).
     pub fn read(&self, rel: &Path, limit: u64) -> io::Result<Vec<u8>> {
+        self.read_open(self.open_file(rel)?, rel, limit)
+    }
+
+    /// [`Self::read`], and when the file last changed, from the handle the bytes were read from
+    /// (`fstat`), so the time is that of the file read even when a name was swapped meanwhile
+    /// (app-run's read of a `.play` launcher's status file, ADR-060).
+    pub fn read_modified(&self, rel: &Path, limit: u64) -> io::Result<(Vec<u8>, SystemTime)> {
         let file = self.open_file(rel)?;
+        let modified = file.metadata()?.modified()?;
+        Ok((self.read_open(file, rel, limit)?, modified))
+    }
+
+    /// The bytes of the open file `file` (`rel` below this folder, for the message); bigger than
+    /// `limit` bytes is an error (`InvalidData`).
+    fn read_open(&self, file: File, rel: &Path, limit: u64) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
         file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > limit {

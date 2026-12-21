@@ -1015,6 +1015,16 @@ impl SessionIface {
         app_id: String,
     ) -> zbus::Result<()>;
 
+    /// Why a `.play` app could not start (ADR-060): directly before its `AppExited`
+    /// "launch-failed", from the same notice (`deliver`).
+    #[zbus(signal)]
+    async fn launch_failed(
+        emitter: &SignalEmitter<'_>,
+        instance: String,
+        app_id: String,
+        code: String,
+    ) -> zbus::Result<()>;
+
     #[zbus(signal)]
     async fn app_exited(
         emitter: &SignalEmitter<'_>,
@@ -1188,12 +1198,13 @@ where
     session.take_frozen_changes()
 }
 
-fn end_reason_of(reason: ExitReason) -> Option<EndReason> {
+/// The ledger's reason for an `AppExited` reason (each is one of the ledger's, ADR-060).
+fn end_reason_of(reason: ExitReason) -> EndReason {
     match reason {
-        ExitReason::Quit => Some(EndReason::Quit),
-        ExitReason::Crashed => Some(EndReason::Crashed),
-        ExitReason::Killed => Some(EndReason::Killed),
-        ExitReason::LaunchFailed => None,
+        ExitReason::Quit => EndReason::Quit,
+        ExitReason::Crashed => EndReason::Crashed,
+        ExitReason::Killed => EndReason::Killed,
+        ExitReason::LaunchFailed => EndReason::LaunchFailed,
     }
 }
 
@@ -1262,14 +1273,65 @@ fn record_notice(
             instance, reason, ..
         } => usage_lock(usage).app_exited(
             instance,
-            end_reason_of(*reason),
+            Some(end_reason_of(*reason)),
             Instant::now(),
             unix_now(),
         ),
     }
 }
 
-/// Hands each notice on, in order: `record_notice`, the signal (`AppStarted` / `AppExited`),
+/// A Session1 signal a notice is sent as (`outgoing`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Outgoing {
+    AppStarted {
+        instance: String,
+        app_id: String,
+    },
+    LaunchFailed {
+        instance: String,
+        app_id: String,
+        code: String,
+    },
+    AppExited {
+        instance: String,
+        app_id: String,
+        exit_code: i32,
+        reason: String,
+    },
+}
+
+/// The signals of one notice, in the order they are sent: an end with a `.play` launcher's code
+/// is its `LaunchFailed` and then its `AppExited`, back to back (ADR-060), so a client keeps the
+/// code for the `AppExited` that follows.
+fn outgoing(notice: Notice) -> Vec<Outgoing> {
+    match notice {
+        Notice::Started { instance, app_id } => vec![Outgoing::AppStarted { instance, app_id }],
+        Notice::Exited {
+            instance,
+            app_id,
+            exit_code,
+            reason,
+            launch_failed,
+            ..
+        } => {
+            let failed = launch_failed.map(|code| Outgoing::LaunchFailed {
+                instance: instance.clone(),
+                app_id: app_id.clone(),
+                code,
+            });
+            let exited = Outgoing::AppExited {
+                instance,
+                app_id,
+                exit_code,
+                reason: reason.as_str().to_owned(),
+            };
+            failed.into_iter().chain([exited]).collect()
+        }
+    }
+}
+
+/// Hands each notice on, in order: `record_notice`, its signals (`outgoing`: `AppStarted`, or a
+/// `.play` launcher's `LaunchFailed` and then `AppExited`, or `AppExited`),
 /// `UsageChanged`, and, in system mode, the freeze of an app that reached `running` after its
 /// profile left (`freeze_started`, RUY-568).
 async fn deliver(out: &Outlet<'_>, notices: Vec<Notice>) {
@@ -1286,27 +1348,28 @@ async fn deliver(out: &Outlet<'_>, notices: Vec<Notice>) {
                 .interface::<_, SessionIface>(OBJECT_PATH)
                 .await?;
             let emitter = iface.signal_emitter();
-            match notice {
-                Notice::Started { instance, app_id } => {
-                    SessionIface::app_started(emitter, instance, app_id).await
-                }
-                Notice::Exited {
-                    instance,
-                    app_id,
-                    exit_code,
-                    reason,
-                    ..
-                } => {
-                    SessionIface::app_exited(
-                        emitter,
+            for signal in outgoing(notice) {
+                match signal {
+                    Outgoing::AppStarted { instance, app_id } => {
+                        SessionIface::app_started(emitter, instance, app_id).await?
+                    }
+                    Outgoing::LaunchFailed {
+                        instance,
+                        app_id,
+                        code,
+                    } => SessionIface::launch_failed(emitter, instance, app_id, code).await?,
+                    Outgoing::AppExited {
                         instance,
                         app_id,
                         exit_code,
-                        reason.as_str().to_owned(),
-                    )
-                    .await
+                        reason,
+                    } => {
+                        SessionIface::app_exited(emitter, instance, app_id, exit_code, reason)
+                            .await?
+                    }
                 }
             }
+            zbus::Result::Ok(())
         }
         .await;
         if let Err(err) = sent {
@@ -1411,6 +1474,72 @@ mod tests {
 
     const APP: &str = "org.ruyaos.Racer";
 
+    /// ADR-060: an end with a `.play` launcher's code goes out as LaunchFailed and then AppExited
+    /// "launch-failed" of the same instance, back to back; any other end as AppExited alone.
+    #[test]
+    fn a_coded_end_is_launch_failed_directly_before_app_exited() {
+        let exited = |launch_failed: Option<&str>, exit_code, reason| Notice::Exited {
+            instance: "ruya-app-ruya-p1-play.x.service".to_owned(),
+            app_id: "play.x".to_owned(),
+            exit_code,
+            reason,
+            profile: "p1".to_owned(),
+            item: "flatpak:play.x".to_owned(),
+            launch_failed: launch_failed.map(str::to_owned),
+        };
+        let app_exited = |exit_code, reason: &str| Outgoing::AppExited {
+            instance: "ruya-app-ruya-p1-play.x.service".to_owned(),
+            app_id: "play.x".to_owned(),
+            exit_code,
+            reason: reason.to_owned(),
+        };
+        assert_eq!(
+            outgoing(exited(
+                Some("launch.rom_cancelled"),
+                -1,
+                ExitReason::LaunchFailed
+            )),
+            [
+                Outgoing::LaunchFailed {
+                    instance: "ruya-app-ruya-p1-play.x.service".to_owned(),
+                    app_id: "play.x".to_owned(),
+                    code: "launch.rom_cancelled".to_owned(),
+                },
+                app_exited(-1, "launch-failed"),
+            ]
+        );
+        assert_eq!(
+            outgoing(exited(None, 1, ExitReason::Crashed)),
+            [app_exited(1, "crashed")]
+        );
+        assert_eq!(
+            outgoing(Notice::Started {
+                instance: "i".to_owned(),
+                app_id: "a".to_owned()
+            }),
+            [Outgoing::AppStarted {
+                instance: "i".to_owned(),
+                app_id: "a".to_owned()
+            }]
+        );
+    }
+
+    /// Every AppExited reason is one of the ledger's: a coded run is recorded "launch-failed"
+    /// (ADR-060), and the record reads it back.
+    #[test]
+    fn the_ledger_takes_every_exit_reason() {
+        for (reason, ledger) in [
+            (ExitReason::Quit, "quit"),
+            (ExitReason::Crashed, "crashed"),
+            (ExitReason::Killed, "killed"),
+            (ExitReason::LaunchFailed, "launch-failed"),
+        ] {
+            assert_eq!(end_reason_of(reason).as_str(), ledger);
+            assert_eq!(reason.as_str(), ledger, "the signal's word is the ledger's");
+            assert_eq!(EndReason::parse(ledger), Some(end_reason_of(reason)));
+        }
+    }
+
     #[test]
     fn a_session_call_does_not_wait_for_an_adoption_listing() {
         // RUY-621: the listing (loginctl, a systemctl per profile) runs with the session unlocked.
@@ -1473,6 +1602,7 @@ mod tests {
                 unit: old,
                 code: 0,
                 signaled: false,
+                launch_failed: None,
             });
         });
         let t0 = Instant::now();
@@ -1522,6 +1652,7 @@ mod tests {
                 unit: old,
                 code: 0,
                 signaled: false,
+                launch_failed: None,
             });
         });
         assert!(futures_lite::future::block_on(wait_while_stopping(
@@ -1570,6 +1701,7 @@ mod tests {
                 unit: gone,
                 code: 0,
                 signaled: false,
+                launch_failed: None,
             });
         });
         let t0 = Instant::now();

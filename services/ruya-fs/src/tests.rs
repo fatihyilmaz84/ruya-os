@@ -78,6 +78,29 @@ fn a_read_is_capped_and_a_missing_file_is_not_found() {
     assert!(e.to_string().contains("not a regular file"), "{e}");
 }
 
+/// `read_modified` reads as `read` does and gives the file's own last change (ADR-060).
+#[test]
+fn a_read_with_its_time_gives_the_files_last_change() {
+    let (tmp, dir) = base();
+    let path = tmp.path().join("f");
+    fs::write(&path, "12345").expect("file");
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .and_then(|f| f.set_modified(at))
+        .expect("set the time");
+    let (bytes, modified) = dir.read_modified(Path::new("f"), 5).expect("read");
+    assert_eq!(bytes, b"12345");
+    assert_eq!(modified, at);
+    let e = dir.read_modified(Path::new("f"), 4).expect_err("too big");
+    assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+    let e = dir
+        .read_modified(Path::new("none"), 5)
+        .expect_err("missing");
+    assert_eq!(e.kind(), io::ErrorKind::NotFound);
+}
+
 #[test]
 fn a_tree_is_copied_and_removed() {
     let (tmp, dir) = base();

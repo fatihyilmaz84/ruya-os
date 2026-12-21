@@ -3611,7 +3611,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+888"/>
+        <location line="+834"/>
         <source>and %n more</source>
         <translation>
             <numerusform>and %n more</numerusform>
@@ -3619,7 +3619,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-881"/>
+        <location line="-827"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n file can&apos;t be imported.</numerusform>
@@ -3744,19 +3744,19 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="+7"/>
         <location line="+451"/>
-        <location line="+219"/>
+        <location line="+190"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-669"/>
+        <location line="-640"/>
         <location line="+16"/>
-        <location line="+886"/>
+        <location line="+832"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-900"/>
+        <location line="-846"/>
         <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
@@ -3774,12 +3774,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+647"/>
+        <location line="+618"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
-        <location line="-517"/>
+        <location line="-488"/>
         <source>Follow it in ROM Manager.</source>
         <translation>Follow it in ROM Manager.</translation>
     </message>
@@ -3800,18 +3800,18 @@ This can&apos;t be undone.</translation>
         <translation>Found on the drive</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+42"/>
         <source>Not imported</source>
         <translation>Not imported</translation>
     </message>
     <message>
         <location line="+31"/>
-        <location line="+311"/>
+        <location line="+286"/>
         <source>Show problems</source>
         <translation>Show problems</translation>
     </message>
     <message>
-        <location line="-277"/>
+        <location line="-252"/>
         <source>To copy</source>
         <translation>To copy</translation>
     </message>
@@ -3840,7 +3840,7 @@ This can&apos;t be undone.</translation>
         <translation>Can&apos;t be imported</translation>
     </message>
     <message>
-        <location line="+86"/>
+        <location line="+61"/>
         <source>Details: %1</source>
         <translation>Details: %1</translation>
     </message>
@@ -4191,7 +4191,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageConfirm</name>
     <message>
-        <location filename="../qml/ManageConfirm.qml" line="+222"/>
+        <location filename="../qml/ManageConfirm.qml" line="+227"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -4217,7 +4217,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Delete %n file(s)?</source>
         <translation>
             <numerusform>Delete %n file?</numerusform>
@@ -4264,7 +4264,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Delete %n file(s)</source>
         <translation>
             <numerusform>Delete %n file</numerusform>
@@ -4272,7 +4272,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+1"/>
         <source>Delete</source>
         <translation>Delete</translation>
     </message>
@@ -4647,6 +4647,37 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>Restart the console if it keeps running.</source>
         <translation>Restart the console if it keeps running.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>No copy of the game was given to it.</source>
+        <comment>A game that needs the player&apos;s own copy (a ROM) got none: refused, cancelled or timed out</comment>
+        <translation>No copy of the game was given to it.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only the profile that is playing can give it your copy.</source>
+        <translation>Only the profile that is playing can give it your copy.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Your copy was deleted, or its drive is not connected.</source>
+        <translation>Your copy was deleted, or its drive is not connected.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The console could not give it your copy. Try again.</source>
+        <translation>The console could not give it your copy. Try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The console could not reach your copies. Try again.</source>
+        <translation>The console could not reach your copies. Try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The copy it was given is not one it can use.</source>
+        <translation>The copy it was given is not one it can use.</translation>
     </message>
 </context>
 <context>
@@ -5883,7 +5914,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+120"/>
+        <location filename="../qml/PlayWithState.qml" line="+127"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
@@ -6792,7 +6823,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>RomDoorHost</name>
     <message>
-        <location filename="../qml/RomDoorHost.qml" line="+154"/>
+        <location filename="../qml/RomDoorHost.qml" line="+156"/>
         <source>Saved for this time only</source>
         <translation>Saved for this time only</translation>
     </message>
@@ -7381,7 +7412,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+822"/>
+        <location filename="../qml/Shell.qml" line="+828"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -7407,7 +7438,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+406"/>
+        <location line="+424"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
@@ -7456,12 +7487,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-206"/>
         <location line="+208"/>
-        <location line="+897"/>
+        <location line="+929"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2378"/>
+        <location line="-2428"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
@@ -7471,12 +7502,12 @@ This can&apos;t be undone.</translation>
         <translation>Restart to finish.</translation>
     </message>
     <message>
-        <location line="+246"/>
+        <location line="+254"/>
         <source>The game could not be closed</source>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1027"/>
+        <location line="+1037"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
@@ -7535,7 +7566,7 @@ This can&apos;t be undone.</translation>
         <translation>Store options are unavailable right now.</translation>
     </message>
     <message>
-        <location line="+840"/>
+        <location line="+872"/>
         <location line="+16"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -7572,7 +7603,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2320"/>
+        <location line="-2370"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7587,7 +7618,7 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+297"/>
+        <location line="+315"/>
         <location line="+108"/>
         <source>Running app</source>
         <translation>Running app</translation>
@@ -7599,7 +7630,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+860"/>
+        <location line="+892"/>
         <location line="+17"/>
         <location line="+3"/>
         <source>Sections</source>

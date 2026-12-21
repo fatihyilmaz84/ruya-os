@@ -86,6 +86,10 @@ public:
     // A running app (a frozen one too) is killed from outside, a SIGKILL or the OOM killer (ADR-052): its
     // children end "quit", then AppExited "killed" (137), with no FrozenChanged before it.
     Q_INVOKABLE void mockEndFromOutside(const QString &instance);
+    // A .play's launcher could not start its game (ADR-060): LaunchFailed(instance, its app id, code), then
+    // AppExited "launch-failed" (-1), as ruya-session sends them back to back. Any code is passed on as given
+    // (an unknown one included, which the shell treats as none); an instance that is not listed gets nothing.
+    Q_INVOKABLE void mockLaunchFailed(const QString &instance, const QString &code);
     // A Steam game LaunchItem starts from now on is "launch-failed" after `ms` without its scope
     // (ruya-session's 120 s, again after mockReset), RUY-1067.
     Q_INVOKABLE void mockChildLaunchWait(int ms);

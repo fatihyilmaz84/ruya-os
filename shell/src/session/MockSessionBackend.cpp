@@ -312,6 +312,20 @@ void MockSessionBackend::endFromOutside(const QString &instance)
     QTimer::singleShot(0, this, [this, instance] { exitApp(instance, 137, QStringLiteral("killed")); });
 }
 
+void MockSessionBackend::launchFailedWith(const QString &instance, const QString &code)
+{
+    const int i = indexOf(instance);
+    if (i < 0)
+        return;
+    const QString appId = m_running.at(i).appId;
+    QTimer::singleShot(0, this, [this, instance, appId, code] {
+        if (indexOf(instance) < 0)
+            return;
+        emit launchFailed(instance, appId, code);
+        exitApp(instance, -1, QStringLiteral("launch-failed"));
+    });
+}
+
 QStringList MockSessionBackend::childrenOf(const QString &instance) const
 {
     QStringList children;

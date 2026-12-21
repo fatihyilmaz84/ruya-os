@@ -163,7 +163,9 @@
     start               x    unix seconds (UTC)
     end                 x    unix seconds (UTC)
     foreground_seconds  u    seconds the app was the foreground, not idle or suspended
-    exit_reason         s    "quit" | "crashed" | "killed" | "time-limit" | "bedtime"
+    exit_reason         s    "quit" | "crashed" | "killed" | "launch-failed" | "time-limit" | "bedtime"
+                             ("launch-failed": a run that reached running and then did not start its
+                             game, a .play whose launcher failed, ADR-060)
     open                b    true while the app still runs (end is then "now")
     day                 s    "YYYY-MM-DD": the first local day (device time zone) with counted time in the session
 
@@ -429,8 +431,30 @@
          the OOM killer, is thawed by the service, or killed when that thaw fails, and ends so, ADR-052;
          dying of the Stop's own SIGTERM is "quit"),
          "launch-failed" (never reached running, or its program could not be executed [exit
-         status 203/EXEC]; exit_code is then -1). The play-time ledger
+         status 203/EXEC], or a .play package's launcher failed before its game ran, then with
+         LaunchFailed directly before it; exit_code is then -1). The play-time ledger
          additionally knows "time-limit" and "bedtime" (T-211 ends a session with them). -->
+    <!-- Why a .play package could not start (ADR-060, RUY-1972): its launcher (ruya-play-launch) failed before
+         the game ran and left a code in the package's status file, which app-run read when the run ended
+         non-zero. Always directly before that instance's AppExited "launch-failed" (exit code -1), from the
+         same end, so a client keeps it for the AppExited that follows. Sent only for an instance that
+         announced nothing else in between and only with a code of this closed list (the launcher's,
+         ruya_play_format::state::rom_codes::ALL):
+           "launch.rom_cancelled"    no ROM was given: the player said no or cancelled, nothing matched, or
+                                     the time ran out
+           "launch.rom_not_allowed"  the game's profile is not the one playing
+           "launch.rom_unavailable"  the ROM was deleted, or its drive is not connected
+           "launch.rom_failed"       the console's ROM door failed, was busy, or answered against its contract
+           "launch.rom_bus"          the ROM door could not be reached
+           "launch.rom_mismatch"     what the door gave is not one of the package's dumps
+         A client treats an unknown code as no code (the AppExited alone). An AppExited "launch-failed"
+         without a LaunchFailed before it has no code. -->
+    <signal name="LaunchFailed">
+      <arg name="instance" type="s"/>
+      <arg name="app_id" type="s"/>
+      <arg name="code" type="s"/>
+    </signal>
+
     <signal name="AppExited">
       <arg name="instance" type="s"/>
       <arg name="app_id" type="s"/>

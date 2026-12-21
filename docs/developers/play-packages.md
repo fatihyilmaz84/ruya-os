@@ -450,7 +450,7 @@ An update never runs while the game is running, and never adds a permission sile
   }
   ```
 
-  When no ROM comes, your game does not start, and the launcher says why with one of these codes (fixed codes, which the console's own message for the player is keyed to):
+  When no ROM comes, your game does not start, and the launcher says why with one of these codes (fixed codes, which the console's own message for the player is keyed to: the run ends `launch-failed`, `Session1.LaunchFailed` carries the code and the player's toast says why, ADR-060):
 
   | Code | Meaning |
   |---|---|

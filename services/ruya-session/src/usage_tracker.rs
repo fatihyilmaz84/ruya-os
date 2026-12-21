@@ -367,8 +367,9 @@ impl<S: UsageStore, Z: Zone> Tracker<S, Z> {
         }
     }
 
-    /// The instance ended. `exit` is the reason `AppExited` carried (`None` for a launch that
-    /// never ran). Returns the profile whose ledger changed.
+    /// The instance ended. `exit` is the reason `AppExited` carried (`None`: unknown, then
+    /// `quit`); an instance that never reached running has no session. Returns the profile whose
+    /// ledger changed.
     pub fn app_exited(
         &mut self,
         instance: &str,
@@ -965,6 +966,21 @@ mod tests {
         run(&mut t, &mut c, 30, "p2", Some(IB), Attention::Active);
         quit(&mut t, &c, IB);
         assert_eq!(sessions(&mut t, "p2", &c)[0].foreground_seconds, 60);
+    }
+
+    /// ADR-060: a `.play` whose launcher could not start the game (a ROM wait of a minute) is
+    /// recorded "launch-failed", and the stored row reads it back.
+    #[test]
+    fn a_run_that_could_not_start_its_game_is_recorded_launch_failed() {
+        let mut t = tracker();
+        let mut c = Clock::new();
+        start(&mut t, &c, IA, "p1", A);
+        run(&mut t, &mut c, 60, "p1", Some(IA), Attention::Active);
+        let ended = t.app_exited(IA, Some(EndReason::LaunchFailed), c.now(), c.wall);
+        assert_eq!(ended, Some("p1".to_owned()));
+        let s = sessions(&mut t, "p1", &c);
+        assert_eq!((s.len(), s[0].reason), (1, EndReason::LaunchFailed));
+        assert_eq!(s[0].reason.as_str(), "launch-failed");
     }
 
     #[test]

@@ -482,6 +482,9 @@ impl UserWatch {
         match link.wait(max) {
             Wake::Event(signal) => {
                 let now = link.now();
+                // A `.play` launcher's code goes on its run first: an adopted unit's end in the
+                // same change carries it (ADR-060).
+                scopes_of(sink).on_status(&self.user, &signal.event);
                 if let Some(end) = self.follower.on_event(&signal.event) {
                     deliver(sink, end, now);
                 }
@@ -784,6 +787,7 @@ mod tests {
             unit: unit.to_owned(),
             code,
             signaled,
+            launch_failed: None,
         }
     }
 
@@ -1749,7 +1753,8 @@ READY=1"
             [UnitEvent::Exited {
                 unit: child(),
                 code: 0,
-                signaled: false
+                signaled: false,
+                launch_failed: None,
             }]
         );
         assert_eq!(link.now() - gone, CHILD_GRACE);
@@ -1881,6 +1886,131 @@ READY=1"
         assert_eq!(drain(&mut w, &mut link, &sink), [run_exited(137)]);
         assert!(link.now() - held < crate::dbus::LAUNCH_WAIT);
         assert_eq!(link.spawns, 0);
+    }
+
+    // ADR-060: a `.play` launcher's code, which app-run puts in the unit's StatusText before the
+    // unit ends, rides on the run's `Exited`.
+
+    /// app-run's `STATUS=launch_failed=<code>`: the Service interface's change of `UNIT`.
+    fn launcher_code(link: &mut FakeLink, code: &str) {
+        link.signal(ManagerEvent::Changed {
+            unit: UNIT.to_owned(),
+            change: UnitChange {
+                status_text: Some(format!("launch_failed={code}")),
+                ..UnitChange::default()
+            },
+        });
+    }
+
+    /// `UNIT`'s end with exit status 1 and the launcher's `code`.
+    fn coded_end(code: Option<&str>) -> UnitEvent {
+        UnitEvent::Exited {
+            unit: UNIT.to_owned(),
+            code: 1,
+            signaled: false,
+            launch_failed: code.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn an_end_held_for_its_scope_keeps_the_launchers_code() {
+        use ruya_play_format::state::rom_codes;
+        // The code before the end, and after it (the end held for the scope): both keep it.
+        for code_first in [true, false] {
+            let (mut w, mut link, sink) = launched(vec![
+                unit_show(1000, Some(10)),
+                scope_show(SCOPE, 1001, Some(100)),
+            ]);
+            if code_first {
+                launcher_code(&mut link, rom_codes::CANCELLED);
+                drain(&mut w, &mut link, &sink);
+            }
+            assert!(deliver(&sink, coded_end(None), link.now()).held);
+            if !code_first {
+                launcher_code(&mut link, rom_codes::CANCELLED);
+            }
+            removed(&mut link, SCOPE);
+            let sent = drain(&mut w, &mut link, &sink);
+            assert_eq!(
+                sent.last(),
+                Some(&coded_end(Some(rom_codes::CANCELLED))),
+                "code first: {code_first}: {sent:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_code_after_the_scope_went_rides_on_the_end_that_follows() {
+        use ruya_play_format::state::rom_codes;
+        // The launcher's sandbox ends first, then app-run tells the code, then the unit ends.
+        let (mut w, mut link, sink) = launched(vec![
+            unit_show(1000, Some(10)),
+            scope_show(SCOPE, 1001, Some(100)),
+        ]);
+        removed(&mut link, SCOPE);
+        drain(&mut w, &mut link, &sink);
+        launcher_code(&mut link, rom_codes::BUS);
+        drain(&mut w, &mut link, &sink);
+        let before = sink.sent.borrow().len();
+        assert!(!deliver(&sink, coded_end(None), link.now()).held);
+        assert_eq!(
+            sink.sent.borrow()[before..],
+            [coded_end(Some(rom_codes::BUS))]
+        );
+        // A text that is not one of the codes is no code.
+        let (mut w, mut link, sink) = launched(vec![
+            unit_show(1000, Some(10)),
+            scope_show(SCOPE, 1001, Some(100)),
+        ]);
+        removed(&mut link, SCOPE);
+        launcher_code(&mut link, "launch.rom_other");
+        drain(&mut w, &mut link, &sink);
+        let before = sink.sent.borrow().len();
+        deliver(&sink, coded_end(None), link.now());
+        assert_eq!(sink.sent.borrow()[before..], [coded_end(None)]);
+    }
+
+    /// A launcher that fails before the run was identified (its READY and its code read together, in
+    /// one listing): the code is no malformed instance id, so the run is not stopped and its end is
+    /// its own `Exited`, not an `ExecFailed`. (A listing is no signal: the code rides only on
+    /// `on_status`.)
+    #[test]
+    fn a_code_before_the_run_was_identified_does_not_stop_it() {
+        use ruya_play_format::state::rom_codes;
+        let mut unit = unit_show(1000, Some(10));
+        unit.status_text = format!("launch_failed={}", rom_codes::BUS);
+        let (_w, link, sink) = launched(vec![unit]);
+        assert!(sink.stops.borrow().is_empty(), "{:?}", sink.stops.borrow());
+        let before = sink.sent.borrow().len();
+        assert!(!deliver(&sink, coded_end(None), link.now()).held);
+        assert_eq!(sink.sent.borrow()[before..], [coded_end(None)]);
+    }
+
+    /// An adopted run's end comes from the manager's change; the StatusText in the same change is
+    /// taken first, so the end carries the code.
+    #[test]
+    fn a_status_text_and_the_end_in_one_change_keep_the_code() {
+        use ruya_play_format::state::rom_codes;
+        let (mut w, mut link, sink) = launched(vec![
+            unit_show(1000, Some(10)),
+            scope_show(SCOPE, 1001, Some(100)),
+        ]);
+        w.adopt(&units(&[UNIT]));
+        drain(&mut w, &mut link, &sink);
+        removed(&mut link, SCOPE);
+        drain(&mut w, &mut link, &sink);
+        link.signal(ManagerEvent::Changed {
+            unit: UNIT.to_owned(),
+            change: UnitChange {
+                active_state: Some("inactive".to_owned()),
+                exec_main_status: Some(1),
+                exec_main_code: Some(1),
+                status_text: Some(format!("launch_failed={}", rom_codes::UNAVAILABLE)),
+                ..UnitChange::default()
+            },
+        });
+        let sent = drain(&mut w, &mut link, &sink);
+        assert_eq!(sent, [coded_end(Some(rom_codes::UNAVAILABLE))], "{sent:?}");
     }
 
     #[test]

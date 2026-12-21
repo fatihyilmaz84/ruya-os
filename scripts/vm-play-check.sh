@@ -709,7 +709,8 @@ recommit_check() { # <id>
 
 # signals <monitor.log> <member> <app id>: one line per Session1 signal <member> of the app in a
 # `busctl --json=short monitor` log: the instance, then the arguments after the app id (AppStarted:
-# "inst"; AppExited: "inst 0 quit", the exit code and the reason). Other lines are skipped.
+# "inst"; AppExited: "inst 0 quit", the exit code and the reason; LaunchFailed, ADR-060:
+# "inst launch.rom_cancelled", the launcher's code). Other lines are skipped.
 signals() {
     python3 - "$1" "$2" "$3" <<'PY'
 import json, sys

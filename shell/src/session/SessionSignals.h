@@ -39,6 +39,11 @@ signals:
     void frozenChanged(const QString &instance, bool frozen, const QString &frozenBy);
     void appStopping(const QString &instance, const QString &appId);
     void appStarted(const QString &instance, const QString &appId);
+    // Why a .play package could not start (ADR-060): its launcher's code, directly before that instance's
+    // appExited "launch-failed". code: "launch.rom_cancelled" | "launch.rom_not_allowed" |
+    // "launch.rom_unavailable" | "launch.rom_failed" | "launch.rom_bus" | "launch.rom_mismatch"; any other is
+    // treated as no code.
+    void launchFailed(const QString &instance, const QString &appId, const QString &code);
     // reason: "quit" | "crashed" | "killed" | "launch-failed"
     void appExited(const QString &instance, const QString &appId, int exitCode, const QString &reason);
 };

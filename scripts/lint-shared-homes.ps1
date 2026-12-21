@@ -112,7 +112,7 @@ $Rules = @(
     @{
         Name = "fd-maker"; Home = $null; Marker = $null
         Allow = @{
-            "ruya-session/src/x11.rs" = "app-run's instance-id pipe: a child process writes it, the service reads it; they never reach the bus"
+            "ruya-session/src/x11.rs" = "app-run's instance-id pipe (a child process writes it, app-run reads it) and its barrier pipe (ADR-060: its write end goes only to the user manager's notify socket, whose close answers BARRIER=1); neither reaches the bus"
             "ruya-update/src/bootc.rs" = "bootc's progress pipe (fd 3 of the child): the service reads it; it never reaches the bus"
         }
         Fix = 'no fd leaves a service but one ruya-gamedata''s opener passed (fdrule::may_leave): a pipe, memfd or socket pair is a FIFO or socket the bus broker refuses under SELinux (ADR-048, RUY-1826). Answer no fd (an empty ah or a(sh)) instead; a child process''s own pipe goes into the fd-maker rule''s Allow table with its reason'

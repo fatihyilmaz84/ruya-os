@@ -1,0 +1,310 @@
+//! The launcher's status file `${data}/.ruya-play/state.json` (ADR-037, 05 §6.3) and the codes of a
+//! launch that failed before its game ran (ADR-060): what the launcher (`ruya-play-launch`) did to
+//! this profile's copy of the game, for its next run, for the shell's launch splash and for
+//! ruya-session's app-run, which reads the code when the run ended non-zero (RUY-1972). One reader,
+//! here: the launcher and app-run both use it.
+//!
+//! ```json
+//! {"format":1,"epoch":2,"backup_of":null,"setup_done":["vcredist"],
+//!  "setup_failed":null,"launch_failed":null,"game_build":7,
+//!  "runner":{"component":"wine","family":"wine","version":"10.2","source":"system",
+//!            "hash":"<64 hex>"}}
+//! ```
+//!
+//! The file lives in the game's own data, so the game can write it: it is read as untrusted input
+//! (at most [`MAX_STATE_BYTES`], every field type-checked). A file that cannot be read as format 1
+//! counts as absent ([`State::parse`] answers `None`), which is the safe direction for the
+//! launcher: an absent epoch is 0, so a prefix that exists is rebuilt with its saves kept, and
+//! setup steps run again. An absent `game_build` (a file of a launcher before RUY-1019) means "no
+//! game tree": one is built, keeping what a tree there holds.
+
+use serde_json::{json, Map, Value};
+
+/// Where the launcher keeps its files, below `${data}`.
+pub const DIR: &str = ".ruya-play";
+/// The status file, below `${data}`.
+pub const FILE: &str = ".ruya-play/state.json";
+/// The format the launcher writes and reads.
+pub const FORMAT: u64 = 1;
+/// The largest status file read.
+pub const MAX_STATE_BYTES: u64 = 64 * 1024;
+
+/// The status file of the `.play` app `app_id` (`play.<id>`) below its profile's home: in the
+/// app's Flatpak data, `.var/app/<app_id>/data/` + [`FILE`]. `None` for an id that is not a valid
+/// `.play` app id.
+pub fn file_in_home(app_id: &str) -> Option<String> {
+    let is_play = app_id.len() > PLAY_PREFIX.len()
+        && app_id.starts_with(PLAY_PREFIX)
+        && ruya_flatpak::valid_app_id(app_id);
+    is_play.then(|| format!(".var/app/{app_id}/data/{FILE}"))
+}
+
+/// The Flatpak id prefix of every `.play` app (05 §6.1).
+const PLAY_PREFIX: &str = "play.";
+
+/// The codes of the launcher's ROM step (`ruya_play_launch::rom`, RUY-1939): one stderr sentence,
+/// exit status 1, and the code in the status file's `launch_failed`. Frozen: Session1's
+/// `LaunchFailed` carries them (ADR-060) and the shell words each one; a code not in [`ALL`] is
+/// no code.
+pub mod rom_codes {
+    /// No ROM was given: the player said no or cancelled, nothing matched, or the time ran out
+    /// (the door does not say which).
+    pub const CANCELLED: &str = "launch.rom_cancelled";
+    /// The game's profile is not the one playing.
+    pub const NOT_ALLOWED: &str = "launch.rom_not_allowed";
+    /// The ROM was deleted, or its drive is not there.
+    pub const UNAVAILABLE: &str = "launch.rom_unavailable";
+    /// The door failed, was busy or refused for the rate, or answered against its contract.
+    pub const FAILED: &str = "launch.rom_failed";
+    /// No bus, no talk line to the door, or no door on the bus.
+    pub const BUS: &str = "launch.rom_bus";
+    /// What the door gave is not one of the package's dumps.
+    pub const MISMATCH: &str = "launch.rom_mismatch";
+    /// All of them.
+    pub const ALL: [&str; 6] = [CANCELLED, NOT_ALLOWED, UNAVAILABLE, FAILED, BUS, MISMATCH];
+
+    /// Is `code` one of [`ALL`]?
+    pub fn known(code: &str) -> bool {
+        ALL.contains(&code)
+    }
+}
+
+/// The runner a launch used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunnerInUse {
+    /// The component's id in `play.json`.
+    pub component: String,
+    /// The runner's family.
+    pub family: String,
+    /// Its version.
+    pub version: String,
+    /// `bundled` or `system`.
+    pub source: String,
+    /// The runner hash (05 §7.3) when known: a system runner's `.ruya-runner-hash`.
+    pub hash: Option<String>,
+}
+
+/// The last setup step that failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupFailure {
+    /// The step's id.
+    pub step: String,
+    /// One sentence for the player.
+    pub message: String,
+}
+
+/// The status file's content.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct State {
+    /// The `run.prefix.epoch` the prefix was made for (0 when unknown).
+    pub epoch: u64,
+    /// Set while an epoch rebuild is under way: the saves of the prefix of this epoch are
+    /// complete in `epoch-<n>-backup/`, so a rebuild cut short resumes without backing up again.
+    pub backup_of: Option<u64>,
+    /// The `once` setup steps done for this prefix.
+    pub setup_done: Vec<String>,
+    /// The last setup step that failed, until a launch passes every step.
+    pub setup_failed: Option<SetupFailure>,
+    /// The code of the last launch that failed to get the player's ROM ([`rom_codes`]), until a
+    /// launch gets past that step. Only the code: never the ROM's path, id or title. As read, any
+    /// string the file holds: a reader that acts on it checks it with [`rom_codes::known`].
+    pub launch_failed: Option<String>,
+    /// The runner of the last launch.
+    pub runner: Option<RunnerInUse>,
+    /// The package `build` the game tree of `run.writable` was made from (ADR-040); none when
+    /// there is no tree.
+    pub game_build: Option<u64>,
+}
+
+fn text(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str).map(str::to_string)
+}
+
+fn runner_of(v: &Value) -> Option<RunnerInUse> {
+    let o = v.as_object()?;
+    Some(RunnerInUse {
+        component: text(o.get("component"))?,
+        family: text(o.get("family"))?,
+        version: text(o.get("version"))?,
+        source: text(o.get("source"))?,
+        hash: text(o.get("hash")),
+    })
+}
+
+fn code_of(v: &Value) -> Option<String> {
+    text(v.as_object()?.get("code"))
+}
+
+fn failure_of(v: &Value) -> Option<SetupFailure> {
+    let o = v.as_object()?;
+    Some(SetupFailure {
+        step: text(o.get("step"))?,
+        message: text(o.get("message"))?,
+    })
+}
+
+impl State {
+    /// Parse the file; `None` when it is not a format 1 status file.
+    pub fn parse(bytes: &[u8]) -> Option<State> {
+        let v: Value = serde_json::from_slice(bytes).ok()?;
+        let o: &Map<String, Value> = v.as_object()?;
+        if o.get("format").and_then(Value::as_u64) != Some(FORMAT) {
+            return None;
+        }
+        let setup_done = match o.get("setup_done") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(a)) => a
+                .iter()
+                .map(|s| s.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>()?,
+            Some(_) => return None,
+        };
+        Some(State {
+            epoch: o.get("epoch").and_then(Value::as_u64)?,
+            backup_of: o.get("backup_of").and_then(Value::as_u64),
+            setup_done,
+            setup_failed: o.get("setup_failed").and_then(failure_of),
+            launch_failed: o.get("launch_failed").and_then(code_of),
+            runner: o.get("runner").and_then(runner_of),
+            game_build: o.get("game_build").and_then(Value::as_u64),
+        })
+    }
+
+    /// The file's bytes (one JSON object and a newline).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let runner = self.runner.as_ref().map(|r| {
+            json!({"component": r.component, "family": r.family, "version": r.version,
+                   "source": r.source, "hash": r.hash})
+        });
+        let failed = self
+            .setup_failed
+            .as_ref()
+            .map(|f| json!({"step": f.step, "message": f.message}));
+        let v = json!({
+            "format": FORMAT,
+            "epoch": self.epoch,
+            "backup_of": self.backup_of,
+            "setup_done": self.setup_done,
+            "setup_failed": failed,
+            "launch_failed": self.launch_failed.as_ref().map(|code| json!({"code": code})),
+            "runner": runner,
+            "game_build": self.game_build,
+        });
+        let mut out = v.to_string().into_bytes();
+        out.push(b'\n');
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_build_is_kept_and_an_old_file_has_none() {
+        let s = State {
+            game_build: Some(4),
+            ..State::default()
+        };
+        assert_eq!(
+            State::parse(&s.to_bytes()).map(|s| s.game_build),
+            Some(Some(4))
+        );
+        // A status file of a launcher before RUY-1019: no tree.
+        let old = br#"{"format":1,"epoch":1,"backup_of":null,"setup_done":[]}"#;
+        assert_eq!(State::parse(old).map(|s| s.game_build), Some(None));
+        // A value the game wrote that is no build counts as none (a rebuild that keeps data).
+        let odd = br#"{"format":1,"epoch":1,"game_build":"7"}"#;
+        assert_eq!(State::parse(odd).map(|s| s.game_build), Some(None));
+    }
+
+    #[test]
+    fn round_trip() {
+        let s = State {
+            epoch: 3,
+            backup_of: Some(2),
+            setup_done: vec!["vcredist".into()],
+            setup_failed: Some(SetupFailure {
+                step: "dx".into(),
+                message: "It failed.".into(),
+            }),
+            launch_failed: Some(rom_codes::CANCELLED.into()),
+            runner: Some(RunnerInUse {
+                component: "wine".into(),
+                family: "wine".into(),
+                version: "10.2".into(),
+                source: "system".into(),
+                hash: None,
+            }),
+            game_build: Some(9),
+        };
+        assert_eq!(State::parse(&s.to_bytes()), Some(s));
+        assert_eq!(
+            State::parse(&State::default().to_bytes()),
+            Some(State::default())
+        );
+    }
+
+    #[test]
+    fn a_foreign_file_is_none() {
+        for bad in [
+            &b"not json"[..],
+            br#"[]"#,
+            br#"{"format":2,"epoch":1}"#,
+            br#"{"format":1}"#,
+            br#"{"format":1,"epoch":-1}"#,
+            br#"{"format":1,"epoch":1,"setup_done":[1]}"#,
+            br#"{"format":1,"epoch":1,"setup_done":"x"}"#,
+        ] {
+            assert_eq!(State::parse(bad), None, "{}", String::from_utf8_lossy(bad));
+        }
+    }
+
+    #[test]
+    fn the_file_in_a_home_is_a_play_apps_only() {
+        assert_eq!(
+            file_in_home("play.com.example.hop").as_deref(),
+            Some(".var/app/play.com.example.hop/data/.ruya-play/state.json")
+        );
+        for other in [
+            "",
+            "play.",
+            "play",
+            "org.ruyaos.Racer",
+            "com.valvesoftware.Steam",
+            "play.x/../y",
+            "play.a b",
+        ] {
+            assert_eq!(file_in_home(other), None, "{other:?}");
+        }
+    }
+
+    /// The codes are frozen (Session1's LaunchFailed, ADR-060): the list is exactly these six, and
+    /// nothing else is one.
+    #[test]
+    fn the_rom_codes_are_the_closed_list() {
+        assert_eq!(
+            rom_codes::ALL,
+            [
+                "launch.rom_cancelled",
+                "launch.rom_not_allowed",
+                "launch.rom_unavailable",
+                "launch.rom_failed",
+                "launch.rom_bus",
+                "launch.rom_mismatch",
+            ]
+        );
+        for code in rom_codes::ALL {
+            assert!(rom_codes::known(code), "{code}");
+        }
+        for other in [
+            "",
+            "launch.rom",
+            "launch.rom_cancelled ",
+            "LAUNCH.ROM_CANCELLED",
+            "launch.setup_failed",
+        ] {
+            assert!(!rom_codes::known(other), "{other:?}");
+        }
+    }
+}
