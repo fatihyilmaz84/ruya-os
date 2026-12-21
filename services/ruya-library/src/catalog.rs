@@ -125,6 +125,17 @@ pub struct Scan {
     pub complete: bool,
 }
 
+impl Scan {
+    /// A complete read that lists `items`.
+    pub fn whole(items: Vec<Item>) -> Scan {
+        Scan {
+            items,
+            not_ready: Vec::new(),
+            complete: true,
+        }
+    }
+}
+
 /// `scan`, and whether the scan was a complete one.
 pub fn scan_read(
     lister: &dyn AppLister,

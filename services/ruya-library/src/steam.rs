@@ -210,8 +210,9 @@ fn scan_library(lib: &Dir, must_exist: bool, found: &mut SteamRead) {
 }
 
 /// The library folder `path` names, opened. In the Flathub Steam's file (`sandboxed`) a path
-/// below the home that is not there on the host is the sandbox's name for a folder of its data
-/// (`FLATPAK_STEAM_HOME`), the root's own entry among them; `None` for one that was read already.
+/// below the home that holds no library on the host (no `steamapps`) is the sandbox's name for a
+/// folder of its data (`FLATPAK_STEAM_HOME`), the root's own entry among them; `None` for one that
+/// was read already.
 fn open_library(
     home: &Path,
     path: &Path,
@@ -221,18 +222,19 @@ fn open_library(
     if read.iter().any(|r| r == path) {
         return None;
     }
-    let direct = Dir::open(path);
-    let (at, dir) = match direct {
-        Err(err) if sandboxed => match sandbox_path(home, path) {
-            Some(host) if read.contains(&host) => return None,
-            Some(host) => {
-                let dir = Dir::open(&host);
-                (host, dir)
+    let mut at = path.to_path_buf();
+    let mut dir = Dir::open(path);
+    let library = |d: &Dir| d.walk(Path::new("steamapps")).is_ok();
+    if sandboxed && !dir.as_ref().is_ok_and(library) {
+        if let Some(host) = sandbox_path(home, path) {
+            if read.contains(&host) {
+                return None;
             }
-            None => (path.to_path_buf(), Err(err)),
-        },
-        dir => (path.to_path_buf(), dir),
-    };
+            if let Ok(inside) = Dir::open(&host) {
+                (at, dir) = (host, Ok(inside));
+            }
+        }
+    }
     read.push(at);
     Some(dir)
 }
@@ -597,6 +599,11 @@ mod tests {
             manifest("8", "4"),
         )
         .unwrap();
+        let read = scan_home(&home);
+        assert_eq!(appids(&read.games), ["8"]);
+        assert!(read.complete);
+        // A folder of that name on the host with no library in it hides nothing.
+        std::fs::create_dir_all(home.join("Games")).unwrap();
         let read = scan_home(&home);
         assert_eq!(appids(&read.games), ["8"]);
         assert!(read.complete);

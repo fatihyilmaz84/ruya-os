@@ -239,9 +239,7 @@ fn the_ids_are_installation_ids_after_the_grouping() {
             }],
             ..SteamRead::new()
         }))
-        .unwrap()
-        .items,
-        true,
+        .unwrap(),
     );
     let mut choices = GameChoices::default();
     choices.links.insert(

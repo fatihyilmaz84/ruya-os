@@ -145,11 +145,7 @@ impl LibraryIface {
     /// call it off the executor.
     pub fn set_roms(&self, items: Vec<Item>) -> bool {
         // Only a successful read comes here (`main.rs` `read_roms`): it is the whole collection.
-        let mut read = Scan {
-            items,
-            not_ready: Vec::new(),
-            complete: true,
-        };
+        let mut read = Scan::whole(items);
         self.added.stamp(Scope::Rom, &mut read);
         self.store(|view| view.set_roms(read.items))
     }
@@ -168,7 +164,7 @@ impl LibraryIface {
 
     /// A stamped Steam read into the view; true when the served list changed.
     fn show_steam(&self, profile: &str, read: Scan) -> bool {
-        self.store(|view| view.put(profile, read.items, read.complete))
+        self.store(|view| view.put(profile, read))
     }
 
     /// `PutProfileItems`' rule, the caller check and the decoding aside: `profile`'s Steam items,
