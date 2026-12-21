@@ -13,7 +13,7 @@
 # when shell/**, ci.yml or this script changed since that commit. The commit and tree come from
 # RUYA_CI_COMMIT / RUYA_CI_TREE (push-main.ps1 sets them; git cannot read a Windows worktree from WSL), else
 # from `git` here; with neither, no marker is written.
-# Exit codes: 0 passed, 10 a CI step is red, 3 an image build runs (WSL is shared), 4 the image build failed,
+# Exit codes: 0 passed, 10 a CI step is red, 3 an image or disk build runs (WSL is shared; linux-bash.sh builds), 4 the image build failed,
 # 5 podman is missing; push-main.ps1 refuses the push only on 10.
 # Only the source goes into the container (a tar without .git, services/target, output, shell/build* and apps/*/build*; the
 # size is in the summary); nothing is written to the repo except output/ci-shell-linux*. output/ci-shell-linux.log
@@ -58,7 +58,7 @@ else tail -40 /logs/tests.log; echo "STEP qml tests: FAIL"; exit 10; fi
 EOS
 
 command -v podman >/dev/null 2>&1 || { echo "CI-SHELL-LINUX: podman is not available"; exit 5; }
-if pgrep -f "podman build" >/dev/null 2>&1; then echo "CI-SHELL-LINUX: a podman image build runs in this WSL; try again when it ends"; exit 3; fi
+if bash "$repo/scripts/linux-bash.sh" builds >/dev/null; then echo "CI-SHELL-LINUX: an image or disk build runs in this WSL; try again when it ends"; exit 3; fi
 started=$SECONDS
 imgtag="ruya-ci-shell:$(printf '%s' "$cfile" | sha256sum | cut -c1-12)"
 if [ "${1:-}" = "--cold" ]; then podman rmi -f "$imgtag" >/dev/null 2>&1; fi
