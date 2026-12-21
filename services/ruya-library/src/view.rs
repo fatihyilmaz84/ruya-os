@@ -4,7 +4,7 @@
 //! are kept (a put for a profile that is not active changes nothing visible); a switch of the
 //! active profile shows its list. Pure.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::catalog::{self, Item};
 use crate::games::{self, Game, GameChoices};
@@ -32,6 +32,13 @@ pub struct View {
     merged: Vec<Item>,
     /// What `ListItems` serves.
     games: Vec<Game>,
+    /// Which sources were read in this run of the service (a restart clears them): the Flatpak
+    /// installations listed completely, the ROM collection read, a Steam list put for the profile.
+    /// Until a source has been read its list is empty because nothing is known, not because
+    /// nothing is installed, so whatever prunes by what is installed (RUY-1879) asks first.
+    flatpak_read: bool,
+    roms_read: bool,
+    steam_read: HashSet<String>,
 }
 
 impl View {
@@ -44,6 +51,21 @@ impl View {
         view.relink();
         view.remerge();
         view
+    }
+
+    /// Whether the Flatpak installations were listed completely in this run.
+    pub fn flatpak_read(&self) -> bool {
+        self.flatpak_read
+    }
+
+    /// Whether the ROM collection was read in this run.
+    pub fn roms_read(&self) -> bool {
+        self.roms_read
+    }
+
+    /// Whether a Steam list was put for `profile` in this run.
+    pub fn steam_read(&self, profile: &str) -> bool {
+        self.steam_read.contains(profile)
     }
 
     /// Every installation of the active profile's view (each game's, ungrouped).
@@ -101,6 +123,7 @@ impl View {
     /// The profile's Steam items, replacing its last list (kept for a profile that is not
     /// active: only the active profile's list is merged). True when the served list changed.
     pub fn put(&mut self, profile: &str, items: Vec<Item>) -> bool {
+        self.steam_read.insert(profile.to_owned());
         self.steam.insert(profile.to_owned(), items);
         self.remerge()
     }
@@ -125,15 +148,20 @@ impl View {
         self.set_active(profile, choices)
     }
 
-    /// The Flatpak items of a new scan. True when the served list changed.
-    pub fn set_flatpak(&mut self, items: Vec<Item>) -> bool {
+    /// The Flatpak items of a new scan; `complete` when both installations were listed (an
+    /// incomplete scan is the list we have, not proof that anything is gone). True when the served
+    /// list changed.
+    pub fn set_flatpak(&mut self, items: Vec<Item>, complete: bool) -> bool {
+        self.flatpak_read |= complete;
         self.flatpak = items;
         self.relink();
         self.remerge()
     }
 
-    /// The ROM items of a new read of the collection. True when the served list changed.
+    /// The ROM items of a new, successful read of the collection. True when the served list
+    /// changed.
     pub fn set_roms(&mut self, items: Vec<Item>) -> bool {
+        self.roms_read = true;
         self.roms = items;
         self.relink();
         self.remerge()
@@ -287,6 +315,25 @@ mod tests {
             .all(|g| g.installations.len() == 1 && g.suggestions.len() == 1));
     }
 
+    /// RUY-1880: what a run has read, per source, for whoever prunes by what is installed.
+    #[test]
+    fn a_source_counts_as_read_once_a_good_read_of_it_came_in() {
+        let mut view = View::new(Vec::new());
+        assert!(!view.flatpak_read() && !view.roms_read() && !view.steam_read("p1"));
+        view.set_flatpak(flatpak(), false);
+        assert!(!view.flatpak_read(), "an incomplete scan is no read");
+        view.set_flatpak(flatpak(), true);
+        view.set_flatpak(flatpak(), false);
+        assert!(
+            view.flatpak_read(),
+            "and an incomplete one later takes nothing back"
+        );
+        view.set_roms(Vec::new());
+        assert!(view.roms_read());
+        view.put("p1", Vec::new());
+        assert!(view.steam_read("p1") && !view.steam_read("p2"));
+    }
+
     #[test]
     fn only_root_may_put() {
         assert!(may_put(0));
@@ -330,9 +377,9 @@ mod tests {
         assert!(!view.set_active_plain("p1"), "the same profile again");
         view.put("p2", vec![steam("10")]);
         assert!(!view.set_active_plain("p2"), "p2 has the same games");
-        assert!(view.set_flatpak(Vec::new()));
+        assert!(view.set_flatpak(Vec::new(), true));
         assert_eq!(ids(&view), ["steam:10"]);
-        assert!(!view.set_flatpak(Vec::new()));
+        assert!(!view.set_flatpak(Vec::new(), true));
         assert!(view.put("p2", Vec::new()), "an empty put empties the list");
         assert!(view.items().is_empty());
     }

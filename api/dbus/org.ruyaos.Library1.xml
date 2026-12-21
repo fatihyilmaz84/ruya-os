@@ -87,7 +87,20 @@
   groups by ActiveProfile's. A link or a preference naming an installation that is not installed
   is kept and ignored, and counts again when it is back.
 
-  An item is one game: every key but id, last_played, installations, confidence and suggestions is
+  When an item arrived (RUY-1880, `added`). Every source has the one rule, and ruya-library keeps
+  the one store (added.console.json in its state folder): the time it FIRST SAW the item, never a
+  source's own time (a Flatpak's deploy time or Steam's LastUpdated moves on an update, and an old
+  game would come back as new; a ROM's import time lives in GameData1, which ruya-library may not
+  call, and its EntriesChanged makes the library read at once). Each source has a baseline: the
+  items present at its first successful read get 0 (unknown), so a fresh image, a reset or a new
+  profile never fills Recently added with what was already there. The baselines are the first
+  complete Flatpak scan (both installations listed), the first successful read of the ROM
+  collection, and, per profile, its first PutProfileItems. An item that appears in a later read
+  gets that read's time; an item a successful read no longer lists loses its record, so a
+  reinstall is new again; a failed read changes nothing. The record is kept across restarts.
+  At most 16384 items are remembered (an item past the cap reads 0).
+
+  An item is one game: every key but id, last_played, added, installations, confidence and suggestions is
   its preferred installation's (a .play app's extra keys too).
 
   Item record (a{sv}), keys:
@@ -106,6 +119,8 @@
                       video) and "trailer" (a video); each is present only when the package has it.
                       A ROM has "cover" only (its box art), present only when it has one
     last_played  x    unix seconds, 0 if unknown; the latest of its installations
+    added        x    unix seconds the library first saw it (Recently added, RUY-1880), 0 if unknown;
+                      the latest of its installations. See "When an item arrived" below
     installations aa{sv} its installations (Installation records, below), at least one, in the fixed
                       order; exactly one is preferred
     confidence   s    "single" (one installation), "id" (an identical key) or "confirmed" (the

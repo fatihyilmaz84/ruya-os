@@ -117,6 +117,7 @@ pub fn item(g: &Game) -> Item {
         launch: format!("steam://rungameid/{}", g.appid),
         art: Vec::new(),
         last_played: g.last_played,
+        added: 0,
         play: None,
         declared: Vec::new(),
         rom: None,

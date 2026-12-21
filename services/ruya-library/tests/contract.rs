@@ -22,11 +22,13 @@ use common::{full_deployment, FULL_ROW};
 
 #[test]
 fn library1_matches_the_contract() {
+    // The first scan stores the Flatpak baseline (`added.rs`): in a folder of its own.
+    let state = tempfile::tempdir().unwrap();
     let iface = LibraryIface::new(Sources {
         lister: Box::new(FixtureLister::new("")),
         play_root: std::path::PathBuf::from("/nonexistent"),
         play_runners: std::path::PathBuf::from("/nonexistent"),
-        choices_dir: std::path::PathBuf::from("/nonexistent"),
+        choices_dir: state.path().to_path_buf(),
         systems: None,
     });
     assert_serves("org.ruyaos.Library1.xml", &iface, &[]);

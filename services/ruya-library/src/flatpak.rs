@@ -455,6 +455,7 @@ pub fn parse_list(
                 launch: format!("flatpak:{id}"),
                 art: Vec::new(),
                 last_played: 0,
+                added: 0,
                 play: None,
                 declared: Vec::new(),
                 rom: None,
@@ -475,6 +476,9 @@ pub struct Listed {
     /// The ids of the system installation's apps that come from the `ruya-play` remote
     /// (`play_origin_ids`).
     pub play_ids: HashSet<String>,
+    /// True when both installations' lists were read: only then is the list the whole truth (a
+    /// failed list adds nothing, which is no sign the apps are gone: `added.rs`).
+    pub complete: bool,
 }
 
 /// The apps of the image's installation and of the system installation, each read with its own
@@ -482,9 +486,11 @@ pub struct Listed {
 /// is the one `ruya-session` runs (`ruya_flatpak::installation_for`). An installation whose list
 /// fails (logged) adds nothing and does not stop the other.
 pub fn list_apps(lister: &dyn AppLister, systems: Option<&Systems>) -> Listed {
+    let complete = std::cell::Cell::new(true);
     let text_of = |installation: Installation| {
         lister.list(installation).unwrap_or_else(|err| {
             eprintln!("ruya-library: Flatpak list unavailable: {err}");
+            complete.set(false);
             String::new()
         })
     };
@@ -508,6 +514,7 @@ pub fn list_apps(lister: &dyn AppLister, systems: Option<&Systems>) -> Listed {
     Listed {
         items,
         play_ids: play_origin_ids(&system),
+        complete: complete.get(),
     }
 }
 

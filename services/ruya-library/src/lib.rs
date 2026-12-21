@@ -7,6 +7,7 @@
 //! `play_with.rs`, its choices stored by `choices.rs`; the link of a `.play` port that needs the
 //! player's ROM to the collection's entries is `romlink.rs`.
 
+pub mod added;
 pub mod catalog;
 pub mod choices;
 pub mod dbus;
@@ -19,5 +20,6 @@ pub mod romlink;
 pub mod roms;
 pub mod runners;
 pub mod steam;
+pub mod store;
 pub mod view;
 pub mod watch;

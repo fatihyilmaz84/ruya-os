@@ -54,6 +54,9 @@ pub struct Item {
     pub art: Vec<(String, String)>,
     /// Unix seconds, 0 if unknown.
     pub last_played: i64,
+    /// Unix seconds the library first saw the item, 0 if unknown (`added.rs`, RUY-1880). Set when
+    /// the source is read, never by the source itself.
+    pub added: i64,
     /// Set for a `.play` app with a readable `play.json` (`play.rs`).
     pub play: Option<PlayInfo>,
     /// Identification keys its source declares beside the one its own id is (`games::keys`): none
@@ -108,6 +111,24 @@ pub fn scan(
     runners_dir: &Path,
     systems: Option<&Systems>,
 ) -> Vec<Item> {
+    scan_read(lister, play_root, runners_dir, systems).items
+}
+
+/// What `scan_read` found.
+pub struct Scan {
+    pub items: Vec<Item>,
+    /// True when both installations' lists were read (`flatpak::Listed::complete`): only then is
+    /// the list the whole truth.
+    pub complete: bool,
+}
+
+/// `scan`, and whether the scan was a complete one.
+pub fn scan_read(
+    lister: &dyn AppLister,
+    play_root: &Path,
+    runners_dir: &Path,
+    systems: Option<&Systems>,
+) -> Scan {
     let listed = flatpak::list_apps(lister, systems);
     let mut items = listed.items;
     for item in &mut items {
@@ -123,7 +144,10 @@ pub fn scan(
             }
         }
     }
-    merge(Vec::new(), items)
+    Scan {
+        items: merge(Vec::new(), items),
+        complete: listed.complete,
+    }
 }
 
 #[cfg(test)]
@@ -144,6 +168,7 @@ mod tests {
             launch: String::new(),
             art: Vec::new(),
             last_played,
+            added: 0,
             play: None,
             declared: Vec::new(),
             rom: None,

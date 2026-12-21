@@ -5956,6 +5956,22 @@ expect_contains "vm-library-check.sh romsjudge present: an unavailable entry fai
 expect_contains "vm-library-check.sh romsjudge gone: none listed passes" "$(rj "$(ij_list)" gone "$S" "$O")" "PASS: roms_judge gone"
 expect_contains "vm-library-check.sh romsjudge gone: one left fails" "$(rj "$(ij_list "$(rj_rec "$O" 1 1)")" gone "$S" "$O")" "rom:$O is still listed"
 expect_contains "vm-library-check.sh romsjudge: no reply fails" "$(rj "" present "$S" "$O")" "no ListItems reply"
+# RUY-1880: vm-library-check.sh addedjudge reads ListItems (busctl --json=short): `added` of an item that was there at
+# the baseline is 0, of one that arrived after it a time since the floor; a restart's records are judged the same way.
+aj_rec() { # <item id> <added>
+    printf '{"id":{"type":"s","data":"%s"},"added":{"type":"x","data":%s},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"%s"},"source":{"type":"s","data":"flatpak"},"preferred":{"type":"b","data":true}}]}}' "$1" "$2" "$1"
+}
+aj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" addedjudge "${@:2}" 2>&1; }
+aj_now="$(date +%s)"; aj_floor=$((aj_now - 60))
+aj_good="$(ij_list "$(aj_rec flatpak:org.ruyaos.RomManager 0)" "$(aj_rec flatpak:t.New "$aj_now")" "$(aj_rec rom:c0ffee 0)")"
+expect_contains "vm-library-check.sh addedjudge: a baseline item 0 and a new one since the floor pass" "$(aj "$aj_good" "$aj_floor" flatpak:org.ruyaos.RomManager=zero flatpak:t.New=new)" "PASS: added_judge"
+expect_contains "vm-library-check.sh addedjudge: a baseline item with a time fails" "$(aj "$(ij_list "$(aj_rec flatpak:org.ruyaos.RomManager "$aj_now")")" "$aj_floor" flatpak:org.ruyaos.RomManager=zero)" "added $aj_now, want 0"
+expect_contains "vm-library-check.sh addedjudge: a new item with 0 fails" "$(aj "$(ij_list "$(aj_rec flatpak:t.New 0)")" "$aj_floor" flatpak:t.New=new)" "flatpak:t.New added 0, want a time since $aj_floor"
+expect_contains "vm-library-check.sh addedjudge: a time before the floor fails" "$(aj "$(ij_list "$(aj_rec flatpak:t.New $((aj_floor - 5)))")" "$aj_floor" flatpak:t.New=new)" "want a time since $aj_floor"
+expect_contains "vm-library-check.sh addedjudge: a time in the future fails" "$(aj "$(ij_list "$(aj_rec flatpak:t.New $((aj_now + 3600)))")" "$aj_floor" flatpak:t.New=new)" "want a time since $aj_floor"
+expect_contains "vm-library-check.sh addedjudge: an item that is not listed fails" "$(aj "$(ij_list)" "$aj_floor" flatpak:t.New=new)" "0 records hold flatpak:t.New"
+expect_contains "vm-library-check.sh addedjudge: a record without added fails" "$(aj "$(ij_list '{"id":{"type":"s","data":"flatpak:t.New"},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"flatpak:t.New"}}]}}')" "$aj_floor" flatpak:t.New=new)" "has no added"
+expect_contains "vm-library-check.sh addedjudge: no reply fails" "$(aj "" "$aj_floor" flatpak:t.New=new)" "no ListItems reply"
 # RUY-1985: vm-library-check.sh romlinkjudge reads ListItems (busctl --json=short): the port and its entry linked both ways.
 P=play.test.romlink_library
 rl_port() { # <matches json> [name]

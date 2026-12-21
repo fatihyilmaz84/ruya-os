@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check choicejudge clean firstparty guestid image imagejudge installations installjudge play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: added addedjudge check choicejudge clean firstparty guestid image imagejudge installations installjudge play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile installations steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -69,6 +69,11 @@
 #             its policy mode checks that ruya-library may call ListEntries only.
 #             `romsjudge present|gone <set id> <single id>` judges ListItems as busctl --json=short on stdin
 #             (host fixtures)
+#   added     RUY-1880 (Recently added): a Flatpak installed and a ROM imported after the service's first reads have
+#             `added` above 0 (the time ruya-library first saw them: the check's start or later), the image's own apps
+#             (`flatpak list --installation=ruyaos`) 0 (the baseline), and a restart of ruya-library keeps every value.
+#             vm-roms-check.sh must be next to this script. `addedjudge <floor> <id>=<zero|new>...` judges ListItems
+#             as busctl --json=short on stdin (host fixtures)
 #   romlink   RUY-1985 (ADR-039 amendment, ADR-048 A13.2): a .play port and the ROM entry its requires.rom names are
 #             linked both ways in ListItems. vm-roms-check.sh seed chip8 plants a small file as the one chip8 entry;
 #             vm-play-check.sh rompkg (the one packaging of a ROM-door port: the sample's play.json and art, chip8 in
@@ -835,6 +840,112 @@ roms_check() {
     out="$(roms_are gone "$set_id" "$one_id" 30)" && ok "the games leave when the entries go (GameData1 restarted)" || bad "after the clean: $out"
 }
 
+# RUY-1880: added_judge <floor> <id>=<zero|new>... reads ListItems (busctl --json=short) on stdin. Each id (an
+# item id such as flatpak:<app> or rom:<entry>) is held by exactly one record; zero: its `added` is 0 (it was there
+# at the source's first read: the baseline); new: its `added` is a time at or after <floor> (unix seconds) and not
+# in the future by more than a minute (the first-seen time of an item that arrived after the baseline). The value
+# is the record's own, so a game's is the latest of its installations'.
+added_judge() {
+    python3 -c '
+import json, sys, time
+floor = int(sys.argv[1])
+def val(v):
+    return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
+try:
+    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or [[]])[0]]
+except (ValueError, AttributeError):
+    recs = None
+why = []
+if recs is None:
+    why.append("no ListItems reply")
+else:
+    for want in sys.argv[2:]:
+        item, _, kind = want.partition("=")
+        held = [r for r in recs if any(val(i.get("id")) == item for i in (r.get("installations") or []))]
+        if len(held) != 1:
+            why.append("%d records hold %s" % (len(held), item))
+            continue
+        added = held[0].get("added")
+        if not isinstance(added, int):
+            why.append("%s has no added (%r)" % (item, added))
+        elif kind == "zero" and added != 0:
+            why.append("%s added %d, want 0 (it was there at the baseline)" % (item, added))
+        elif kind == "new" and not floor <= added <= time.time() + 60:
+            why.append("%s added %d, want a time since %d" % (item, added, floor))
+        elif kind not in ("zero", "new"):
+            why.append("unknown want %s" % want)
+print("FAIL: " + "; ".join(why) if why else "PASS")
+' "$@"
+}
+
+# added_of <id>: the `added` of the record that holds the installation <id>, from ListItems on stdin ("none" when
+# there is no such record).
+added_of() {
+    python3 -c '
+import json, sys
+def val(v):
+    return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
+for r in (json.load(sys.stdin).get("data") or [[]])[0]:
+    r = {k: val(x) for k, x in r.items()}
+    if any(val(i.get("id")) == sys.argv[1] for i in (r.get("installations") or [])):
+        print(r.get("added"))
+        sys.exit(0)
+print("none")
+' "$1"
+}
+
+# added_are <seconds> <floor> <id>=<zero|new>...: until added_judge passes; prints its last line.
+added_are() {
+    local n=0 last secs="$1" floor="$2"
+    shift 2
+    while :; do
+        last="$(list_items_json 2>/dev/null | added_judge "$floor" "$@")"
+        [ "$last" = PASS ] || [ "$n" -ge "$secs" ] && break
+        sleep 1; n=$((n + 1))
+    done
+    echo "$last"
+    [ "$last" = PASS ]
+}
+
+# RUY-1880 added: when the library first saw an item. A Flatpak installed and a ROM imported after the service's first
+# reads have added > 0 (their first-seen time), the image's own apps 0 (the baseline), and a restart of ruya-library
+# keeps every value (the store is /var/lib/ruyaos/library/added.console.json).
+added_check() {
+    local out ids set_id one_id floor image_ids gid before after
+    [ -f "$roms_here/vm-roms-check.sh" ] || { bad "vm-roms-check.sh is not next to this script"; exit 1; }
+    systemctl is-active ruya-library >/dev/null && ok "ruya-library is active" || { bad "ruya-library is not active"; exit 1; }
+    floor="$(date +%s)"
+    # The image's own apps were there at the first scan.
+    image_ids=""
+    for gid in $(flatpak list --installation=ruyaos --app --columns=application 2>/dev/null); do image_ids="$image_ids flatpak:$gid=zero"; done
+    if [ -n "$image_ids" ]; then
+        # shellcheck disable=SC2086 # one word per id, none has a space
+        out="$(added_are 30 "$floor" $image_ids)" && ok "the image's apps have added 0:$image_ids" || bad "the image's apps: $out"
+    else
+        echo "  no app in the image's installation: nothing to judge as a baseline"
+    fi
+    echo "--- a Flatpak installed after the baseline"
+    need_clean=1 # the exit trap removes the repository, the remote and the app
+    build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
+    add_remote || exit 1
+    install_app "$game" || exit 1
+    wait_listed "$game" yes 180 >/dev/null && ok "the game is listed" || { bad "the game never appeared"; exit 1; }
+    out="$(added_are 30 "$floor" "flatpak:$game=new")" && ok "the installed Flatpak has added since the check began" || bad "the Flatpak: $out"
+    echo "--- a ROM imported after the baseline"
+    ids="$(bash "$roms_here/vm-roms-check.sh" seedids)"; set_id="${ids% *}"; one_id="${ids#* }"
+    roms_seeded=1
+    out="$(bash "$roms_here/vm-roms-check.sh" seed 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded entries" || { echo "$out" | sed 's/^/  vm-roms-check.sh seed: /'; bad "the seed failed"; exit 1; }
+    out="$(added_are 30 "$floor" "rom:$set_id=new" "rom:$one_id=new")" && ok "the imported entries have added since the check began" || bad "the ROMs: $out"
+    echo "--- a restart keeps them"
+    before="$(list_items_json | added_of "flatpak:$game") $(list_items_json | added_of "rom:$set_id")"
+    systemctl restart ruya-library && ok "ruya-library restarted" || { bad "cannot restart ruya-library"; exit 1; }
+    out="$(added_are 60 "$floor" "flatpak:$game=new" "rom:$set_id=new" $image_ids)" && ok "after the restart the same items still have their times (and the image's apps 0)" || bad "after the restart: $out"
+    after="$(list_items_json | added_of "flatpak:$game") $(list_items_json | added_of "rom:$set_id")"
+    [ "$before" = "$after" ] && ok "the times are the same: $after" || bad "the times changed over the restart: '$before' then '$after'"
+    out="$(bash "$roms_here/vm-roms-check.sh" clean 2>&1)"; roms_seeded=0
+}
+
 # RUY-1985: romlink_judge <linked|apart> <port app id> <entry id> reads ListItems (busctl --json=short) on stdin.
 # linked: the game that holds the port's installation serves play_rom_system chip8, a play_rom_system_name, the
 # play_rom_name the package wrote and play_rom_matches exactly ["rom:<entry>"], and the entry's game serves rom_ports
@@ -1320,6 +1431,14 @@ installjudge)
     ;;
 roms)
     roms_check
+    ;;
+added)
+    added_check
+    clean_all
+    ;;
+addedjudge)
+    out="$(added_judge "${2:-0}" "${@:3}")"
+    [ "$out" = PASS ] && ok "added_judge: the records agree" || bad "added_judge: ${out#FAIL: }"
     ;;
 romlink)
     romlink_check "${2:-/root/hello-play-native.play.zip}" "${3:-/root/ruya-pack}"
