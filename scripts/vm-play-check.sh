@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-door rompkg romlogjudge romstatejudge runid running signals sysrunner verify winpkg withid
+# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-door rompkg romfailjudge romlogjudge romstatejudge runid running signals sysrunner verify winpkg withid
 # Checks ruya-play (org.ruyaos.Play1, RUY-829, the lead's run under RUY-100) inside a running VM,
 # as root. [RUYA_PIN=<digits>] is the PIN of the profile the launch modes sign in (tried after no PIN,
 # before 1234), as for dell-hub-check.sh; it is never printed. The last line, `vm-play-check <mode>: PASS|FAIL`, is
@@ -84,17 +84,18 @@
 #          answer_once) and the port gets `--rom /proc/self/fd/N`: its log has the sha1 of that fd and "ROM <id>: 418
 #          bytes"; (2) Session1.LaunchItem of rom:<id> after SetPlayWith for the port (answer_once is NOT armed: it
 #          could pass by answering the card, the wrong path; the start passes through the launch record, HeldChanged);
-#          (3) Launch with the player saying no (answer_once deny): AppExited, no ROM line, and the launcher's state.json
-#          holds launch_failed {"code": "launch.rom_cancelled"}. Each start ends before the next. The test ROM is made
+#          (3) Launch with the player saying no (answer_once deny): Session1 LaunchFailed launch.rom_cancelled directly
+#          before AppExited launch-failed (ADR-060), no ROM line, and the launcher's state.json holds launch_failed
+#          {"code": "launch.rom_cancelled"}. Each start ends before the next. The test ROM is made
 #          from its text (vm-platform-check.sh c8_rom) and seeded as the one chip8 entry (vm-roms-check.sh seed chip8),
 #          removed again at the end. Needs chip8, test.ch8.hex and hello-recomp-package.zip (env PLAY_CHIP8,
 #          PLAY_CHIP8_HEX, PLAY_ROMPKG), vm-platform-check.sh and vm-roms-check.sh next to this script; without the
 #          first three it exits 2, SKIPPED
 #   rompkg host fixtures only: `rompkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]` writes rom-door's
 #          source folder (ldd names the libraries); vm-library-check.sh romlink uses it too
-#   romlogjudge, romstatejudge host fixtures only: `romlogjudge <log> <sha1> <entry id> <bytes>` and
-#          `romstatejudge <state.json> <code>` print PASS or FAIL: <why> for what rom-door asserts of a port's log and
-#          of the launcher's status file
+#   romlogjudge, romstatejudge, romfailjudge host fixtures only: `romlogjudge <log> <sha1> <entry id> <bytes>`,
+#          `romstatejudge <state.json> <code>` and `romfailjudge <monitor.log> <app id> <instance> <code>` print PASS
+#          or FAIL: <why> for what rom-door asserts of a port's log, the launcher's status file and Session1's signals
 #   lastjob host fixtures only: `lastjob <state/jobs> <kind>` prints "<status> <error>" of the newest finished job
 #          of that kind in the job table ("-" for an empty error, "none" without such a job; running reads it)
 #   launch RUY-902 (ADR-037/038): the native sample installed (developer mode, from incoming/) and started as a
@@ -651,6 +652,28 @@ rom_log_judge() {
     done
 }
 
+# rom_failed_judge <monitor.log> <app id> <instance> <code>: Session1 told why before it told the end (RUY-1972, ADR-060):
+# the instance's LaunchFailed <code> is directly followed by its AppExited with the reason launch-failed.
+rom_failed_judge() {
+    python3 -I - "$1" "$2" "$3" "$4" <<'PY'
+import json, sys
+log, app, inst, code = sys.argv[1:5]
+got = []
+for line in open(log, encoding="utf-8", errors="replace"):
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    data = (msg.get("payload") or {}).get("data") or []
+    if msg.get("member") and data[:2] == [inst, app]:
+        got.append([msg.get("member")] + data[2:])
+want = ["LaunchFailed", code]
+i = got.index(want) if want in got else -1
+if i < 0 or i + 1 >= len(got) or got[i + 1][0] != "AppExited" or got[i + 1][-1] != "launch-failed":
+    sys.exit("want LaunchFailed " + code + " then AppExited launch-failed, got " + json.dumps(got))
+PY
+}
+
 # rom_state_judge <state.json> <code>: the launcher's status file says the launch failed with <code> (state.rs).
 rom_state_judge() {
     python3 -I - "$1" "$2" <<'PY'
@@ -977,6 +1000,10 @@ if [ "$mode" = rompkg ]; then
 fi
 if [ "$mode" = romlogjudge ]; then
     out="$(rom_log_judge "${2:?log}" "${3:?sha1}" "${4:?entry id}" "${5:?bytes}")" && echo "PASS: rom_log_judge" || echo "FAIL: $out"
+    exit 0
+fi
+if [ "$mode" = romfailjudge ]; then
+    out="$(rom_failed_judge "${2:?monitor.log}" "${3:?app id}" "${4:?instance}" "${5:?code}" 2>&1)" && echo "PASS: rom_failed_judge" || echo "FAIL: $out"
     exit 0
 fi
 if [ "$mode" = romstatejudge ]; then
@@ -1975,7 +2002,7 @@ rom_end() { expect_exit "play.$appid" "$1" 60 '*' "$2"; }
 # the update that brings the sample's own requires.rom, has exactly the door's line, and its three starts (hash answered
 # once, rom:<id> from the player's choice, the player saying no) end as the header of this file says.
 rom_door_checks() {
-    local rom id sha out have bus log state need
+    local rom id sha out have bus log state need inst
     [ -f "$(dirname "$0")/vm-platform-check.sh" ] && [ -f "$(dirname "$0")/vm-roms-check.sh" ] \
         || { bad "vm-platform-check.sh and vm-roms-check.sh must be next to this script"; return; }
     dev_mode true >/dev/null
@@ -2052,9 +2079,12 @@ print(len(r), r[0]["system"], " ".join(r[0]["sha1"]), r[0].get("size"))' "$rd_pk
     echo "--- start 3, the player says no: launch.rom_cancelled"
     rm -f "$log" "$state"
     start_app "play.$appid" 4 || return
+    inst="$linst"
     platform answer_once "$id" "rom-door declined" "$log" deny || { fail=1; return; }
     rom_end 4 "chip8 whose ROM was declined ends" || return
     grep -q '^ROM ' "$log" 2>/dev/null && bad "chip8 got a ROM although the player said no: $(grep '^ROM ' "$log" | tr '\n' ' ')" || ok "the port got no ROM"
+    out="$(rom_failed_judge "$work/signals.log" "play.$appid" "$inst" launch.rom_cancelled 2>&1)" \
+        && ok "Session1 said LaunchFailed launch.rom_cancelled directly before AppExited launch-failed" || bad "after the no: $out"
     out="$(rom_state_judge "$state" launch.rom_cancelled 2>&1)" && ok "state.json has launch_failed launch.rom_cancelled" || bad "after the no: $out"
 }
 

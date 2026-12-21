@@ -7369,6 +7369,19 @@ expect_contains "romstatejudge: launch_failed launch.rom_cancelled passes" "$(rd
 expect_contains "romstatejudge: no code written FAILs" "$(rdstate "$rd/state-none.json" launch.rom_cancelled)" "FAIL: launch_failed is null, want"
 expect_contains "romstatejudge: another code FAILs" "$(rdstate "$rd/state-other.json" launch.rom_cancelled)" "FAIL: launch_failed is {\"code\": \"launch.rom_failed\"}, want"
 expect_contains "romstatejudge: no state file FAILs" "$(rdstate "$rd/none.json" launch.rom_cancelled)" "FAIL: no readable $rd/none.json"
+# Session1's signals as `busctl --json=short monitor` writes them: <member> then its arguments, for play.x.
+rdsig() { local m="$1"; shift; printf '{"type":"signal","member":"%s","payload":{"data":[%s]}}\n' "$m" "$*"; }
+rdfail() { bash "$here/vm-play-check.sh" romfailjudge "$rd/signals.log" play.x i1 launch.rom_cancelled 2>&1; }
+rdwhy() { rdsig LaunchFailed '"i1","play.x","launch.rom_cancelled"'; }
+rdgone() { rdsig AppExited "\"i1\",\"play.x\",-1,\"$1\""; }
+{ rdwhy; rdgone launch-failed; } > "$rd/signals.log"
+expect_contains "romfailjudge: LaunchFailed directly before AppExited launch-failed passes" "$(rdfail)" "PASS: rom_failed_judge"
+rdgone launch-failed > "$rd/signals.log"
+expect_contains "romfailjudge: no LaunchFailed FAILs" "$(rdfail)" "FAIL: want LaunchFailed launch.rom_cancelled then AppExited launch-failed"
+{ rdgone launch-failed; rdwhy; } > "$rd/signals.log"
+expect_contains "romfailjudge: LaunchFailed after AppExited FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
+{ rdwhy; rdgone quit; } > "$rd/signals.log"
+expect_contains "romfailjudge: AppExited with another reason FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
 # The sample and the check cannot drift: the sample's requires.rom is the 418-byte ROM chip8's text makes (c8_rom's recipe).
 python3 -I -c 'import hashlib, json, re, sys
 rom = bytes.fromhex(re.sub(r";[^\n]*", "", open(sys.argv[1], encoding="utf-8").read()))
