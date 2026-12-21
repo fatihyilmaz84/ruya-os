@@ -25,6 +25,8 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 4. Image after train 2: VM queue (RUY-1638): vm-roms-check signature+scan (1903), vm-library-check romlink (1985), vm-play-check rom-door (1973, with 1972's LaunchFailed row), vm-library-check added (1880); RUY-1619 sleep. Then `dell-update.sh`, `free-space.ps1`.
 5. 1918, 1954, 1960, 1901; mover chain 1930, 1943, 1944; Home 1881-1883 after 1879.
 
+**Design sessions the owner wants started by the next lead (owner 2026-12-21):** RUY-2017 Ruya Hub redesign with tabs like the Xbox Series guide, no Volume slider (the TV does volume); RUY-2018 performance overlay redesign; RUY-2019 Downloads redesign. Each is canvas first (LEAD.md 5), one design session each (start_session), exports to `docs/design/`, then builder tickets. 2018 and 2019 coordinate with 2017 (a Performance / Downloads tab).
+
 ## Owner topics
 - RUY-1953 art source (RUY-1956 asks the architect). Lead model not decided.
 
