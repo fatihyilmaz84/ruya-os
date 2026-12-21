@@ -6,13 +6,12 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 
 ## State after lead-110 (Opus 5.5, 2026-12-21)
 
-- **Nothing merged.** main = 50500c72 (ADR-061 docs commit) + this handoff; pushed by push-main at the handoff (docs only on top of the 179bda89 green run).
+- **Merged and pushed:** RUY-1976 (flaky tests wait on their event; art_fitted cause a hypothesis, RUY-2006 notes) at 0b680210, gate GREEN by tree reuse (docs only). Also ADR-061 (50500c72).
 - **Lanes in flight: all are subagents of the lead-110 session (keep it open until they finish; each moves its ticket to In Review with a delta Outcome).** The three lead-109 lanes got round-1 reviews here and are in round 2 with fresh builders:
   - RUY-1968 (VM-check fixtures in WSL; 1067-5084 s -> 163-181 s per lint run), Opus r2, `D:\dev\RuyaOS-worktrees\RUY-1968`, `t/RUY-1968-vmchecks-wsl`; r2 committed 51d73d63 (build wait once per run, revert-check not-run test, podman pattern), full test pending. Needs: delta check by an Opus `ruya-reviewer`.
   - RUY-1972 (LaunchFailed, ADR-060), Opus r2, `...\RUY-1972`, `t/RUY-1972-launch-failed`: r2 = ruya_seqpacket::send_with_fds instead of the hand-written SCM_RIGHTS send; AppExited still sent when the LaunchFailed emit fails; two doc sentences. API review: no blocking. Needs: Opus delta check.
   - RUY-1986 (shell Needs your copy), Sonnet r2, `...\RUY-1986`, `t/RUY-1986-needs-copy`: **scope widened**: AccessPicker's row becomes GameLinkRow (no duplicate row); several count = matchIds; a test for the closing exclusion; absent row elides region/system, keeps size (04 §5.10). Design + UX: no blocking. Needs: delta check (and a design look at the AccessPicker shots).
-  - RUY-1976 (flaky tests under load), Sonnet r1, `...\RUY-1976`, `t/RUY-1976-flaky-load`: 88a4ee00, in its final full test. Needs: `ruya-reviewer`.
-- Merge order: all four are non-overlapping except 1968's lib-host-lock.ps1/dev.ps1 (1968 merges with them, gate once). One train, one gate (`merge-gate.ps1 -Worktree a,b,c,d`).
+- Merge order: all three are non-overlapping except 1968's lib-host-lock.ps1/dev.ps1 (1968 merges with them, gate once). One train, one gate (`merge-gate.ps1 -Worktree a,b,c`).
 
 ## Decisions in lead-110
 - ADR-061 (architect, RUY-1995 answered): dev.ps1 test reuses green parts (rust, qt, vmlint) by their inputs; CI stays full. Tickets RUY-1996 (docs-only reuse hole: Rust/VM tests include docs/*.md; Ready, simple), RUY-1997 (part map + lint; Ready, after 1968: both edit dev.ps1), RUY-1998 (reuse, after 1968 and 1997; WSL distro state needs a fingerprint, comment on it), RUY-1999 (re-time after 1975).
@@ -45,4 +44,4 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 | Date | Range reviewed | Tasks | Findings (fixed / filed) | `dev.ps1 test` | VM |
 |---|---|---|---|---|---|
 | 2026-12-21 (lead-109) | 58981507..d33ec0fc | 1989+1978 merged; 1968, 1986, 1972 in flight | 1 blocking fixed in r2; 1 design flaw caught before build; 4 filed | gate GREEN (Qt 3247/0) | not run (Dell offline) |
-| 2026-12-21 (lead-110) | d33ec0fc..HEAD | no merge; 4 lanes reviewed or building; ADR-061; 1903/1941 readied; 1993 Dell done | 6 blocking across 1968, 1972, 1986 r1 (in r2), 1 scope widened; 10 filed (1996-2005) | not run (lanes held the lock) | Dell diagnosis only |
+| 2026-12-21 (lead-110) | d33ec0fc..HEAD | 1976 merged; 3 lanes in round 2; ADR-061; 1903/1941 readied; 1993 Dell done | 6 blocking across 1968, 1972, 1986 r1 (in r2), 1 scope widened; 11 filed (1996-2006) | 1976 gate GREEN (reuse) | Dell diagnosis only |
