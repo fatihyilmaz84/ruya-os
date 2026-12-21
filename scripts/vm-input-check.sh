@@ -10,6 +10,7 @@
 # 500 ms and the worst at most 1000 ms: the first run after heavy checks is slow (644 ms once; a lone re-run
 # gave 190-426 ms), and the 1000 ms ceiling still catches a real regression. Copy and run (boot with plain smoke-test.ps1 -Keep):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-input-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (join)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-input-check.sh [check|restart|security|caps|profiles|forget|shell|close|shutdown|shutdown-verify|fallback|confirm|hold|twopads|startpad|guide|owner|nodes|uinput|start|useractive|signals|players|seathold|coop|join]
 # The probe's stand-in pads are root's uinput devices, which root vouches for (vm_uinput_trust.py next to the probe,
 # RUY-1063): a uinput device nobody vouched for is foreign and ruya-inputd never reads it.
@@ -1006,10 +1007,13 @@ print(next((r["id"]["data"] for r in rows if r.get("name", {}).get("data") == "R
 # connects; Profiles1.VerifyPin with a wrong PIN answers wrong-pin and ActiveProfile stays, the right one answers ok
 # and ActiveProfile still stays; then Input1.JoinPlayer(pad, joiner) answers ok with a seat of 2-4, and ListPlayers in
 # JSON has that seat with the joiner on the pad. LeavePlayer gives the seat back.
+# pad_reported <log> <pid>: the stand-in pad wrote its "pad ..." line, or ended without one.
+pad_reported() { grep -q "^pad " "$1" 2>/dev/null || ! kill -0 "$2" 2>/dev/null; }
 join_check() {
     local out joiner="" pad="" padpid="" padlog slot before
     pgrep -u ruya-shell -x ruya-shell >/dev/null || { bad "the shell is not running (JoinPlayer needs a signed-in route)"; return; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; return; }
+    . "$here/lib/vm-wait.sh" || { bad "lib/vm-wait.sh must be next to this script"; return; }
     [ "$(active_profile)" = "$me" ] || { sign_in_me && ok "$me signed in"; } || return
     wait_route shell 10 || { bad "signed in: the route reads '$(route_now)', not shell"; return; }
     out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$me" 1234 "Check Joiner" standard 1234)"
@@ -1018,7 +1022,7 @@ join_check() {
     padlog="${CHECK_TMP:-/var/tmp}/ruya-input-join-pad.log"
     python3 "$probe" pad 120 > "$padlog" 2>&1 &
     padpid=$!
-    local n=0; until grep -q "^pad " "$padlog" || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+    wait_for 60 pad_reported "$padlog" "$padpid"
     if grep -q "^pad ready" "$padlog"; then
         pad="$(test_pad_id)"
         [ -n "$pad" ] && ok "a test pad is connected ($pad)" || bad "the test pad is not in ListDevices"

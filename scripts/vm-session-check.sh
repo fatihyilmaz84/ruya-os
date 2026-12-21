@@ -673,6 +673,7 @@ wait_sig() {
 # --- refused_client_ends begin (test-vm-checks.sh sources these lines)
 refused_client_ends() {
     local n=0
+    # vmt-wait: RUY-1919 follow-up (its inbox): session drop: the two defences are polled a counted 30 times, not awaited by the clock
     while [ "$n" -lt "${REFUSED_WAIT:-30}" ]; do
         grep -E -q "\"member\":\"AppExited\".*$wclient" "$work/signals.log" && { ok "$3 ended (AppExited)"; return 0; }
         journalctl -u ruya-session -b --no-pager -o cat --since "@$2" 2>/dev/null | grep -a -q "froze $1: its profile is not signed in" \

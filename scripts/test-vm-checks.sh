@@ -2731,11 +2731,14 @@ SHIMEOF
 printf '#!/bin/sh\nexit 0\n' > "$jn/bin/pgrep"
 printf '#!/bin/sh\nexec %s 0.05\n' "$(command -v sleep)" > "$jn/bin/sleep"
 chmod +x "$jn/bin"/*
-mkdir -p "$jn/with"
+mkdir -p "$jn/with/lib"
 cp "$here/vm-input-check.sh" "$jn/with/"
-# A stand-in probe: `pad` says the pad is ready.
+cp "$here/lib/vm-wait.sh" "$jn/with/lib/"
+# A stand-in probe: `pad` says the pad is ready, later than 50 polls of the shimmed sleep, as on a loaded host: the check
+# waits for the line by the clock (RUY-1979: CI run 50760626070 got no FAIL line for no-seat).
 cat > "$jn/with/vm-input-probe.py" <<'SHIMEOF'
-import sys
+import sys, time
+time.sleep(4 if sys.argv[1:2] == ["pad"] else 0)
 print("pad ready /dev/input/event9" if sys.argv[1:2] == ["pad"] else "PASS: stand-in probe", flush=True)
 SHIMEOF
 runjoin() { # <dir>
@@ -2936,6 +2939,8 @@ fk_out() { printf '{"type":"%s","data":%s}\n' "$1" "$2"; }
 fk_bus() { # <member> <data as JSON> [sender]: a signal on the bus log
     printf '{"type":"signal","sender":"%s","member":"%s","payload":{"data":%s}}\n' "${3:-:1.9}" "$1" "$2" >> "$NOTIF_BUSLOG"
 }
+# fk_withhold <member> [<what of it>]: a bug variant sends no such signal; says so instead, which ends the check's wait.
+fk_withhold() { fk_bus withheld "[\"$1\",\"${2:-}\"]"; }
 # fk_drop <id|key> <value> <reason> [profile]: takes the matching items out of the profile (of all when none is
 # named); a reason also puts Removed on the bus.
 fk_drop() {
@@ -2968,7 +2973,7 @@ fk_restart() {
     fk_bug id_reuse && fk_wr next 1
     fk_bug setting_lost && fk_wr toast 4
     fk_bug shell_silent || echo "ruya-shell: Notifications1 is not on the bus; notifications are not kept" >> "$NOTIF_ST/journal"
-    fk_bug no_reread || fk_bus GetAll '["org.ruyaos.Notifications1"]' :1.7
+    if fk_bug no_reread; then fk_withhold GetAll; else fk_bus GetAll '["org.ruyaos.Notifications1"]' :1.7; fi
     return 0
 }
 systemctl() {
@@ -2987,12 +2992,18 @@ journalctl() { [ -f "$NOTIF_ST/journal" ] && while IFS= read -r line; do echo "$
 runuser() { local user="$2"; shift 3; FAKE_CALLER="$user" "$@"; } # runuser -u <user> -- <command...>
 id() { echo 990; }
 stdbuf() { shift; "$@"; }
-sleep() { return 0; }
+# sleep: short; while the check's monitor ($mon) has not opened the bus log yet, until it has, so no signal of what
+# follows is missed (the real check sleeps 1 s after it starts the monitor).
+sleep() {
+    while [ -n "${mon:-}" ] && [ ! -e "$NOTIF_ST/monitor-ready.$mon" ] && kill -0 "$mon" 2>/dev/null; do "$NOTIF_SLEEP" 0.05; done
+    "$NOTIF_SLEEP" 0.05
+}
 # monitor: prints what is added to the bus log from now on, until it is killed or the check is gone.
 fk_monitor() {
     local line i=0
     exec 8< "$NOTIF_BUSLOG"
     while IFS= read -r line <&8; do :; done
+    : > "$NOTIF_ST/monitor-ready.$BASHPID"
     while kill -0 $$ 2>/dev/null && [ "$i" -lt 600 ]; do
         while IFS= read -r line <&8; do printf '%s\n' "$line"; done
         i=$((i + 1)); "$NOTIF_SLEEP" 0.1 > /dev/null 2>&1
@@ -3007,10 +3018,11 @@ fk_notif() {
         if [ "${FAKE_CALLER:-root}" = nobody ] && ! fk_bug nobody_allowed; then echo "Call failed: Access denied" >&2; return 1; fi
         if [ "${FAKE_CALLER:-root}" = ruya-shell ] && fk_bug shell_forbidden; then fk_out su '["forbidden",0]'; return 0; fi
         if fk_off "$source" && ! fk_bug source_kept; then fk_out su '["ok",0]'; return 0; fi
-        [ -n "$key" ] && ! fk_bug no_replace && fk_drop key "$key" replaced "$profile"
+        if [ -n "$key" ] && fk_bug no_replace; then fk_withhold Removed replaced
+        elif [ -n "$key" ]; then fk_drop key "$key" replaced "$profile"; fi
         fk_rd next 1; id="$REPLY"; fk_wr next $((id + 1))
         echo "$id|$key|$source|$title|true" >> "$NOTIF_ST/items.$profile"
-        fk_bug no_added || fk_bus Added "[\"$profile\",[$id,\"$source\",\"\",\"info\",\"$title\",\"\",\"\",[],\"normal\",false,true,0]]"
+        if fk_bug no_added; then fk_withhold Added; else fk_bus Added "[\"$profile\",[$id,\"$source\",\"\",\"info\",\"$title\",\"\",\"\",[],\"normal\",false,true,0]]"; fi
         fk_out su "[\"ok\",$id]" ;;
     List)
         f="$NOTIF_ST/items.$2"; j=""; sep=""
@@ -3031,7 +3043,7 @@ fk_notif() {
         fk_bus Changed "[\"$2\"]"
         fk_out s '["ok"]' ;;
     Withdraw)
-        fk_bug no_withdraw || fk_drop key "$2" withdrawn
+        if fk_bug no_withdraw; then fk_withhold Removed withdrawn; else fk_drop key "$2" withdrawn; fi
         fk_out s '["ok"]' ;;
     Dismiss)
         fk_drop id "$2" ""
@@ -3090,15 +3102,12 @@ busctl() {
     fk_notif "${a[4]}" "${a[@]:6}"
 }
 FAKEEOF
-# The fake monitor's pause is the real sleep (real_sleep, the prelude's); the section's `sleep` is the no-op of $shims.
-# FAKE_BUG comes from the caller's prefix. $1 = the wait_seen bound in 0.2 s tries: the good run
-# gets the real check's 5 s (it returns as soon as the line shows, so a busy host costs nothing);
-# the bug run is expected to FAIL and waits the whole bound, so it keeps a short one.
+# The fake monitor's pause is the real sleep (real_sleep, the prelude's). FAKE_BUG comes from the caller's prefix. Every
+# wait ends on its signal or on the fake's "withheld", never on its deadline (VMT_DEADLINES).
 runnotif() {
     rm -rf "$nt/st"; mkdir -p "$nt/st"; : > "$nt/bus.log"
-    # vmt-wait: RUY-1919 follow-up (its inbox): notifications: a wait of 3 s for the fake monitor, not its event or a sentinel
-    NOTIF_ST="$nt/st" NOTIF_BUSLOG="$nt/bus.log" NOTIF_SLEEP="$real_sleep" \
-        NOTIF_BASELINE="$here/../image/security-baseline.json" NOTIF_WAIT="${1:-3}" \
+    NOTIF_ST="$nt/st" NOTIF_BUSLOG="$nt/bus.log" NOTIF_SLEEP="$real_sleep" VMT_DEADLINES="$vmt_deadlines" \
+        NOTIF_BASELINE="$here/../image/security-baseline.json" \
         bash -c '. "$1"; export -f $(compgen -A function); exec bash "$2" check' \
         _ "$nt/fake.sh" "$here/vm-notifications-check.sh" 2>&1
 }
@@ -3110,7 +3119,7 @@ notif_state() {
     [ -f "$nt/st/sources" ] && while read -r k v; do sources="$sources$k=$v;"; done < "$nt/st/sources"
     echo "active=[$active] toast=[$toast] sources=[$sources]"
 }
-out="$(runnotif 25)"; rc=$?
+out="$(runnotif)"; rc=$?
 expect_contains "notifications: a good service passes" "$out" "ALL CHECKS PASSED"
 expect_lacks "notifications: a good service: no FAIL" "$out" "FAIL"
 expect_contains "notifications: it signs a profile in when nobody is" "$out" "PASS: signed p1 in for the check"

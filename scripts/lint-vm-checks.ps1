@@ -164,9 +164,11 @@ try {
     }
 } finally { Remove-Item $hu -ErrorAction SilentlyContinue }
 
-# 1b3b. No short wait (ADR-058): a `<NAME>_WAIT=<n>` below 10 s (also a `"${1:-<n>}"` default) in test-vm-checks.sh or a
-# vm-*.sh is a wait a loaded host misses (RUY-1917, RUY-1893) or a quiet period that stands in for a fence; a wait ends
-# on its event or a sentinel its fake writes, and the deadline only bounds it. A line that must keep one says why and
+# 1b3b. No short wait (ADR-058): a `<NAME>_WAIT=<n>` or `<name>_wait=<n>` below 10 s (also quoted either way, or as a
+# `"${1:-<n>}"` or `"${X_WAIT:-<n>}"` default) in test-vm-checks.sh or a vm-*.sh is a wait a loaded host misses (RUY-1917,
+# RUY-1893) or a quiet period that stands in for a fence; a wait ends on its event or a sentinel its fake writes, and the
+# deadline only bounds it. A wait value compared with a counter (`-lt "$x_wait"`) is a number of polls, not seconds
+# (RUY-1979: NOTIF_WAIT=10 polls of 0.2 s were 2 s): wait_for (lib/vm-wait.sh) waits by the clock. A line that must keep one says why and
 # names the ticket that removes it, `# vmt-wait: RUY-<n> <why>`, at its end or on the comment line right above the command
 # (it covers the lines the command continues onto with \, which cannot carry a comment); a marker without a ticket and a
 # reason does not count.
@@ -183,7 +185,10 @@ function Get-VmShortWaitProblems([string]$Path) {
         $above = $false
         $command = $marked -and ($l -match '\\$')
         if ($marked) { continue }
-        foreach ($m in [regex]::Matches($l, '\b([A-Z0-9_]+_WAIT)=("?)(\$\{[0-9]+:-)?([0-9]+(\.[0-9]+)?)')) {
+        foreach ($m in [regex]::Matches($l, '-(?:lt|le|gt|ge)\s+["'']?\$\{?([A-Za-z0-9_]*(?:WAIT|wait))\b')) {
+            $found.Add("${n}: $($m.Groups[1].Value) is compared with a counter, so it counts polls, not seconds (ADR-058: wait_for of lib/vm-wait.sh waits by the clock; a line that must keep it carries # vmt-wait: RUY-<n> <why>)")
+        }
+        foreach ($m in [regex]::Matches($l, '\b([A-Za-z0-9_]*(?:WAIT|wait))=(["'']?)(\$\{[A-Za-z0-9_]+:-)?([0-9]+(\.[0-9]+)?)')) {
             if ([double]::Parse($m.Groups[4].Value, [Globalization.CultureInfo]::InvariantCulture) -ge 10) { continue }
             $found.Add("${n}: $($m.Groups[1].Value)=$($m.Groups[4].Value) is a wait under 10 s (ADR-058: wait for the event or a sentinel; a line that must keep it carries # vmt-wait: RUY-<n> <why>)")
         }
@@ -214,7 +219,15 @@ try {
         @{ name = "marker-no-ticket"; want = 1; lines = @('X_WAIT=2 run   # vmt-wait: the fake answers at once') },
         @{ name = "marker-two-up"; want = 1; lines = @('# vmt-wait: RUY-1 the fake answers at once', 'other', 'X_WAIT=2 run') },
         @{ name = "comment"; want = 0; lines = @('# the old fixture had X_WAIT=2') },
-        @{ name = "two-on-a-line"; want = 2; lines = @('A_WAIT=2 B_WAIT=3 KIT_WAIT=20 run') }
+        @{ name = "two-on-a-line"; want = 2; lines = @('A_WAIT=2 B_WAIT=3 KIT_WAIT=20 run') },
+        @{ name = "named-default"; want = 1; lines = @('x_wait="${X_WAIT:-3}"') },
+        @{ name = "named-default-long"; want = 0; lines = @('mg_wait="${PLAT_MG_WAIT:-60}"') },
+        @{ name = "single-quoted"; want = 1; lines = @('X_WAIT=''3'' run') },
+        @{ name = "lower-case"; want = 1; lines = @('kwait=3') },
+        @{ name = "poll-count"; want = 1; lines = @('    while [ "$n" -lt "${NOTIF_WAIT:-25}" ]; do sleep 0.2; done') },
+        @{ name = "poll-count-variable"; want = 1; lines = @('until seen || [ "$n" -ge "$c8_wait" ]; do sleep 1; done') },
+        @{ name = "poll-count-marked"; want = 0; lines = @('# vmt-wait: RUY-1 a counted quiet period', 'while [ "$n" -lt "$x_wait" ]; do :; done') },
+        @{ name = "not-a-wait"; want = 0; lines = @('[ "$waited" -ge "$cap_min" ] && [ "$SECONDS" -gt "$end" ]') }
     )
     foreach ($c in $swCases) {
         [IO.File]::WriteAllText($sw, "#!/usr/bin/env bash`n" + ($c.lines -join "`n") + "`n")
