@@ -25,7 +25,7 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
 2. **Read before coding:** the whole ticket (`get`: description and latest comments), the spec sections it links, the area `CLAUDE.md`s and the code you will change.
 3. **Claim it** (`claim`: In Progress, assigned to you).
 4. **Build within scope.** Implement exactly the ticket's Scope.
-   - **Every follow-up** you notice (debt, flaky build, missing feature, spec gap) is one `inbox` line in your handover; one only in prose is lost.
+   - **Every follow-up** you notice (debt, flaky build, missing feature, spec gap) is one `inbox` line in your handover; one only in prose is lost. Exception, the **fold-in rule** (owner, 2026-12-21): fix it in your branch instead when it is in a file your branch already changes, about 30 lines or fewer, raises no design, contract or security question, and a test covers it; a separate commit, listed in the Outcome and HANDOFF as `folded:`.
    - Crossing the shell/service boundary: **D-Bus XML first**; mock, client and service follow it. Contracts are drafts until the first release: if the task needs it, extend the contract in the same commit (XML, service and tests, mock, client) and say so in the Outcome; never break behaviour other code relies on.
 5. **Verify.**
    - `.\scripts\dev.ps1 test` must end with `ALL GREEN` (Qt Quick tests run **offscreen**; a red `test` is a real failure).
@@ -70,7 +70,7 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
 - **Copy existing patterns.** `ruya-profiles` (Rust), `shell/src/profiles` and `PinPad.qml` (shell) are the reference implementations; `shell/src/network` is the newest complete backend with a pane.
 - **Ambiguity.** If a criterion reads two ways, take the reading closest to the spec and say so in the Outcome. Don't ask for routine technical choices.
 - **Stuck** (the same failure after about 3 genuinely different attempts): get back to a green tree (`git stash` or revert), describe what you tried in a ticket comment, move it to Blocked, and commit nothing but docs if any. Never commit a red tree.
-- **Stay in scope.** No unrelated refactors, dependency upgrades or reformatting.
+- **Stay in scope.** No unrelated refactors, dependency upgrades or reformatting; small follow-ups only by the fold-in rule (step 4).
 
 ## Commit messages
 
