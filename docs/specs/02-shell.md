@@ -140,6 +140,31 @@ Nothing in this block is built, and no builder starts before the owner has revie
 - **Home has no row or section of its own for these.** The bell is always in the top bar and the download pill is there while something downloads.
 - The RB counts are for a game in front with every tab built; before the Downloads tab exists, Performance is two steps away.
 
+#### Target: the performance overlay in levels (*planned*; RUY-2018, canvas "RuyaOS Performance Overlay", https://claude.ai/artifact/JfeoN5van56PBrxh3orAQw, export `docs/design/performance-overlay/`)
+
+Nothing in this block is built, and no builder starts before the owner has reviewed the canvas. Until a ticket lands, the **Performance** bullet above is what the code does. Sizes, tokens and copy are in 04 §5.12. The rules that stay: games only (`Shell.frontIsGame`), hidden under the Hub, a splash, Home, a page and the saver, no focus and no key, an opaque ground, no blur, shadow or animation, nothing sampled while hidden, nothing estimated.
+
+**Levels.** The on/off switch becomes one choice, stored per profile, Off by default:
+
+| Level (EN / TR) | Shows | Asks `Devices1` |
+|---|---|---|
+| **Off** / Kapalı | nothing | no |
+| **FPS only** / Yalnızca FPS | the frame rate | no: only the compositor's frame meter runs |
+| **Compact** / Kompakt | one line: frame rate, frame time, CPU load and temperature, GPU load and temperature, RAM in use | yes, every "Update every" |
+| **Detailed** / Ayrıntılı | frame rate and frame time, the frame time graph of the last 10 s, 1% and 0.1% low, then CPU, GPU, RAM and VRAM | yes, every "Update every" |
+
+**One place.** Every level is one block in the top left corner. The right corner stays free for toasts, so a toast never hides a number and the as-built rule that hides the right block goes.
+
+**States, in words as today.** *Measured*: the number. *Measuring* (`unavailable`): "Measuring..." in the number's place. FPS only and Compact show just "FPS: Measuring..." until the first whole second of frames, then everything at once. *Last reading* (`stale`): the row keeps its numbers and its label says so, "CPU (last reading)"; a row of two numbers takes the worse state. *Not available* (`unsupported`): **Compact leaves the number out**; **Detailed leaves its row out and names it in one last line**, "Not available on this console: GPU, VRAM". A GPU with a load but no temperature is named by what is missing ("GPU temperature").
+
+**What the services give today.** Frame rate, frame time, lows, CPU load (all cores), CPU temperature and RAM on every console; GPU load, GPU temperature and VRAM with AMD graphics (not tried on hardware); none of these three on the Dell's Intel graphics. Planned, and drawn nowhere until its source exists: Intel GPU load and processor power (RUY-781), the busiest core (RUY-782). Processor power is the processor's and never called "Power": it is not the whole console. Until RUY-781 it is neither shown nor named as missing, since no console has it.
+
+**The graph** shows what an average hides: one bar per 100 ms, as high as the slowest frame that touched it, 100 bars, newest at the right, on a fixed scale of 0 to 50 ms. The data is the frame meter's own intervals, which it holds for the lows but does not hand out yet. It is redrawn with the frame numbers, four times a second, and never scrolls between. A pause leaves no gap, as for the lows. **It is built only after a run on the Dell** shows a game's frame rate within 2 % and its 99th percentile frame time within 1 ms of the same level without the graph. If it fails, Detailed ships without it, with a "Slowest frame" row (`frameTimeP99Ms`) in its place.
+
+**The Hub's Performance tab.** Two rows: **Show over games** (a choice row; Left/Right step and wrap, A takes the next; the focus lands here) with a note under it saying what the level shows, and **Update every**, there only at Compact and Detailed because nothing else uses it. The overlay is not drawn while the Hub is open, and the tab shows no sample numbers: an invented number is an estimate. B closes the Hub and the game resumes with the chosen level drawn. The navigation map above is unchanged. The rows do not depend on the Hub's open questions: without tabs they are the same two rows in today's Performance panel.
+
+**Later.** A shortcut (RUY-374) steps through the levels in this order. Any level puts a layer over the game, so direct scanout (RUY-783) cannot apply while one is drawn; Off costs nothing.
+
 ### 1.7 Options menu (designed RUY-4, lead 2026-11-13; **built on game and app cards by RUY-16 and RUY-499** (Home's Recent row and hero pills, the Games grid) with every row of the table below but Compatibility, Game controls and Hide from Home (their tickets); the other surfaces are RUY-17; look in 04 §5 "Options menu" and "Hold ring"; canvas "RuyaOS Options Menu", https://claude.ai/artifact/WDt3LC8VJ2XYjfbZ8ZX2DB)
 
 Owner, 2026-11-09: "in the games section we can only start games; there is no context menu for removing, stats, etc." The Options menu is the context menu of the **one focused item**: what can be done to that game, app, download or device. A menu over a running game is the Hub (§1.6), never this.

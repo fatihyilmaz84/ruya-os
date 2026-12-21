@@ -34,6 +34,7 @@ shared `ds/` folder.
 | `cover-card/` | RuyaOS Cover Card | https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn | `1797725655-ee4b` (2026-12-20) | 28 | `04-design-system.md` 5.9 (the 2:3 Cover card and the cover grid of Games, RUY-1951); its README lists the art's sources (the pictures are uploads to the canvas, not in git) |
 | `library-needs-copy/` | RuyaOS Library Needs Copy | https://claude.ai/artifact/RhBbEcZeWi2wnSUjWdPJ9r | `1797800320-df03` (2026-12-20) | 18 | `04-design-system.md` 5.10 (a `.play` port's "Needs your copy", the Your copy section and the port <-> ROM link, RUY-1938) |
 | `hub/` | RuyaOS Ruya Hub | https://claude.ai/artifact/TLjyhgnubspkk4CxLcm1Ls | `1797894655-6174` (2026-12-22) | 60 | `02-shell.md` 1.6 (Target), `04-design-system.md` 5.11 (the Hub with tabs; `Map.dc.html` is the navigation map of Performance, Downloads and Notifications, RUY-2017) |
+| `performance-overlay/` | RuyaOS Performance Overlay | https://claude.ai/artifact/JfeoN5van56PBrxh3orAQw | `1797895235-a566` (2026-12-22) | 46 | `02-shell.md` 1.6 (Target: the performance overlay in levels), `04-design-system.md` 5.12 (Off, FPS only, Compact, Detailed; the frame time graph; `Numbers.dc.html` says which numbers are real today, RUY-2018) |
 
 In every folder: `Main.dc.html` is the canvas itself (the components and
 states), the other `*.dc.html` files are one frame each (`-720` is the 720p
@@ -42,7 +43,7 @@ frame, `-tr` the Turkish one), and `canvas.json` is the board layout.
 `ds/ruya/` is the RuyaOS design-system export that every canvas is built on:
 `tokens.json` and `components/bundle.css`. All eight older canvases carried the
 same two files (same sha256), so they are stored once here and not eight
-times; `rom-door/`, `rom-manager-art/`, `home/`, `library-filters/`, `library-needs-copy/` and `hub/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
+times; `rom-door/`, `rom-manager-art/`, `home/`, `library-filters/`, `library-needs-copy/`, `hub/` and `performance-overlay/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
 were copied from the ROM Manager canvas).
 
 `rom-manager-art/` is the one folder that also holds **the art itself** (the PNG and WebP files, the Flatpak icon
