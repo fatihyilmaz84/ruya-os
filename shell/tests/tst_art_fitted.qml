@@ -72,6 +72,14 @@ Item {
 
         function fitImageOf(a) { return findChild(a, "artFitImage") }
         function cropImageOf(a) { return findChild(a, "artImage") }
+        // The fitted picture's decode is the one the art asked for (its `fitDecode`): the Image is Ready at that size,
+        // not "something is drawn" (a decode of the same file at another size, or one still being replaced, also
+        // draws). The wait for the assertions that read the decoded size.
+        function fitDecoded(a) {
+            const f = fitImageOf(a)
+            return f.visible && f.status === Image.Ready && f.progress === 1 && f.implicitHeight > 0
+                   && f.sourceSize.width === a.fitDecode.width && f.sourceSize.height === a.fitDecode.height
+        }
 
         // ---- the rule ---------------------------------------------------------------------------------
 
@@ -146,11 +154,11 @@ Item {
         function test_a_fitted_picture_is_decoded_no_larger_than_it_can_be_shown() {
             const a = artOn(cover, { width: 160, height: 90 })
             const f = fitImageOf(a)
-            tryVerify(() => f.visible && f.height > 0, tc.decodeMs)
+            tryVerify(() => fitDecoded(a), tc.decodeMs, "the fitted decode is the one asked for")
             verify(f.implicitHeight <= 90 * Screen.devicePixelRatio + 1, "decoded " + f.implicitHeight + " high, not the file's 1024")
             fuzzyCompare(f.height, 90, 1, "and drawn at the art's height")
             const big = artOn(cover, { width: 3000, height: 2000 })
-            tryVerify(() => fitImageOf(big).visible && fitImageOf(big).height > 0, tc.decodeMs)
+            tryVerify(() => fitDecoded(big), tc.decodeMs, "the big art's fitted decode is the one asked for")
             compare(fitImageOf(big).implicitHeight, 1024, "a big art decodes the file as it is, never above")
         }
 
