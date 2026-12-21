@@ -61,14 +61,27 @@ fi
 tty_args=()
 [[ -t 0 ]] && tty_args=(-it)
 
+# bib writes into a folder on the distribution's own ext4, never straight onto output/: in a
+# checkout under /mnt/<drive> that is 9p, where bib's final `cp` of the qcow2 failed with
+# "Cannot allocate memory" (0.0.125, lead-106/107). The finished files move to output/ afterwards.
+bib_out="${RUYA_BIB_OUT:-/var/tmp/ruyaos-bib}/${type}"
+$sudo rm -rf "${bib_out}"
+$sudo mkdir -p "${bib_out}"
+
 $sudo podman run --rm "${tty_args[@]}" --privileged --pull=newer \
     --security-opt label=type:unconfined_t \
-    -v "$PWD/output:/output" \
+    -v "${bib_out}:/output" \
     -v /var/lib/containers/storage:/var/lib/containers/storage \
     "${config_args[@]}" \
     "${bib}" \
     --type "${type}" --rootfs xfs \
     "${image}"
 
-$sudo chown -R "$(id -u):$(id -g)" output
+$sudo chown -R "$(id -u):$(id -g)" "${bib_out}"
+# Each top-level entry bib wrote (output/<type>/, its manifest) replaces the one of the last run.
+for entry in "${bib_out}"/*; do
+    rm -rf "output/${entry##*/}"
+    cp -r --sparse=always "${entry}" output/
+done
+rm -rf "${bib_out}"
 echo "disk written under output/"
