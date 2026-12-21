@@ -17,7 +17,8 @@
 # `dev.ps1 qml -App <app>`, so -Test names that app's test files (RUY-1649).
 # -Mode docs: step 2 is `dev.ps1 docs` (text and dev-docs lints, api-changelog, script self-checks incl. the translation and bus-policy lints), for a mutation of
 # a lint or a scripts\*.ps1 file; -Mode vmchecks: step 2 is `bash scripts/test-vm-checks.sh`, for a scripts\vm-*.sh
-# mutation (bash is lib-bash.ps1's Find-Bash, printed on a "runs with" line, never the first `bash` on PATH); -Mode vmlint: step 2 is `scripts\lint-vm-checks.ps1 -Quick` alone (RUY-1217: every section but the
+# mutation (in Linux through lib-bash.ps1's Invoke-LinuxBash, the Fedora WSL distribution on Windows, named on a "runs with"
+# line, never the first `bash` on PATH; a child that could not run there is exit 2, RUY-1968); -Mode vmlint: step 2 is `scripts\lint-vm-checks.ps1 -Quick` alone (RUY-1217: every section but the
 # test-vm-checks.sh run, which is the 4 minutes), for a mutation of that lint, vm-queue-lib.ps1, vm-queue.ps1, lib-bash.ps1 or
 # a vm-*.ps1; any other -File is refused (exit 2, "use -Mode vmchecks"), since only test-vm-checks.sh sees it, and a NOT
 # CAUGHT says test-vm-checks.sh was SKIPPED. The gates (dev.ps1 test, docs, CI) run the full lint. None of them builds or rebuilds anything; the verdict is the child's exit code (nonzero = CAUGHT).
@@ -113,7 +114,7 @@ $rel = [IO.Path]::GetFullPath($Path).Substring([IO.Path]::GetFullPath($Repo).Tri
 # RUY-1217: -Mode vmlint runs the lint in its quick mode, which does not run test-vm-checks.sh, so a mutation that only
 # that script (or a vm-*.sh helper it exercises) sees would read NOT CAUGHT whatever the test is worth. The mode takes
 # only the files the quick run reads or runs: the lint, vm-queue-lib.ps1 and vm-queue.ps1 (section 1d), lib-bash.ps1
-# (Find-Bash) and vm-*.ps1 (parsed, vm-iso-check.ps1 run); anything else is -Mode vmchecks (or `docs`, the gates' lint).
+# (Find-Bash, Invoke-LinuxBash) and vm-*.ps1 (parsed, vm-iso-check.ps1 run); anything else is -Mode vmchecks (or `docs`, the gates' lint).
 # Refused before -Old is looked for, so a typo in -Old does not hide the advice.
 if ($Mode -eq "vmlint" -and -not $Runner -and $rel -notmatch '^scripts\\(lint-vm-checks|vm-queue-lib|vm-queue|lib-bash|vm-[^\\]+)\.ps1$') {
     Write-Host "use -Mode vmchecks: the quick lint (-Mode vmlint) does not run test-vm-checks.sh, which is what sees ${rel}; -Mode vmlint takes scripts\lint-vm-checks.ps1, vm-queue-lib.ps1, vm-queue.ps1, lib-bash.ps1 and vm-*.ps1"
@@ -147,13 +148,12 @@ $crate = if ($Mode -eq "image-data") { $Crate } elseif ($rel -match '^services\\
 $cmdMode = $Mode -ne "default" -and $Mode -ne "kit" -and $Mode -ne "image-data"
 # The modes whose step 2 is one command run from the checkout root (RUY-1216: vmlint joins vmchecks here, so a
 # mode is one table row and not a second copy of the exit-code plumbing).
-# RUY-1231: a row that runs bash names it (Exe) from the one Find-Bash (lib-bash.ps1), never `bash` from PATH, which
-# can reach the WSL launcher in System32 first; the header prints the path it runs.
+# RUY-1968: the vmchecks row runs test-vm-checks.sh through lib-bash.ps1's Invoke-LinuxBash (the Fedora WSL distribution
+# on Windows), never a `bash` from PATH; the header says so on a "runs with" line (Exe). A child that could not run in
+# Linux (exit -1, one "FAIL Linux bash: ..." line naming the fix) tested nothing: exit 2, not CAUGHT.
 . (Join-Path $PSScriptRoot "lib-bash.ps1")
-$bashExe = if ($Mode -eq "vmchecks" -and -not $Runner) { Find-Bash } else { $null }
-if ($Mode -eq "vmchecks" -and -not $Runner -and -not $bashExe) { Write-Host "bash was not found (Git for Windows' bash.exe, or one on PATH that is not the WSL launcher): the VM check scripts cannot be run"; exit 2 }
 $repoCommands = @{
-    vmchecks = @{ Label = "bash scripts/test-vm-checks.sh"; Exe = $bashExe; Run = { & $bashExe scripts/test-vm-checks.sh } }
+    vmchecks = @{ Label = "bash scripts/test-vm-checks.sh"; Exe = "Invoke-LinuxBash ($LinuxBashDistro as $LinuxBashUser)"; Run = { Invoke-LinuxBash (Join-Path $Repo "scripts\test-vm-checks.sh") } }
     vmlint   = @{ Label = "scripts\lint-vm-checks.ps1 -Quick"; Exe = $null; Run = { & (Join-Path $PSScriptRoot "lint-vm-checks.ps1") -Quick } }
 }
 $rust = [bool]$crate -and -not $cmdMode
@@ -294,7 +294,10 @@ try {
     # about test names or builds.
     $buildBroke = (-not $cmdMode) -and -not $aborted -and (($out -match 'FAILED: cmake') -or ($rust -and $out -match 'could not compile'))
     if (-not $rust -and -not $cmdMode) { $badName = (-not $aborted) -and ($out -match 'no such test file') }
-    if ($badName) {
+    $notRun = $Mode -eq "vmchecks" -and -not $Runner -and -not $aborted -and $childExit -eq -1
+    if ($notRun) {
+        Write-Host "test-vm-checks.sh could not run in Linux (the FAIL line above names the fix): nothing was tested"; $badName = $true
+    } elseif ($badName) {
         if (-not $rust) { Write-Host "a -Test name is not $(if ($Mode -eq 'kit') { 'a kit runner (the line above lists them)' } else { 'a file in ' + $(if ($appName) { "apps\$appName\tests" } else { 'shell\tests' }) }): nothing was tested" }
     } elseif ($buildBroke) {
         # Checked before the failures: `dev.ps1 shell` still runs the previous binary after a failed build.

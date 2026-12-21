@@ -38,11 +38,11 @@ function Run-Native([string]$exe, [string[]]$arguments) {
 
 $bash = Find-Bash
 if (-not $bash) { Write-Host "    bash was not found: the VM check scripts cannot be checked" -ForegroundColor Yellow; exit 1 }
-$bashScripts = @(Get-ChildItem $Scripts -Filter "vm-*.sh") + @(Get-Item (Join-Path $Scripts "test-vm-checks.sh"), (Join-Path $Scripts "play-vm-files.sh"), (Join-Path $Scripts "sample-vm-files.sh"), (Join-Path $Scripts "lib-samples.sh"))
+$bashScripts = @(Get-ChildItem $Scripts -Filter "vm-*.sh") + @(Get-Item (Join-Path $Scripts "test-vm-checks.sh"), (Join-Path $Scripts "play-vm-files.sh"), (Join-Path $Scripts "sample-vm-files.sh"), (Join-Path $Scripts "lib-samples.sh"), (Join-Path $Scripts "linux-bash.sh"))
 
 # 1. syntax and exec bit
 $modes = @{}
-foreach ($line in @(git -C $Repo ls-files -s -- "scripts/vm-*.sh" "scripts/test-vm-checks.sh" "scripts/play-vm-files.sh" "scripts/sample-vm-files.sh" "scripts/lib-samples.sh")) {
+foreach ($line in @(git -C $Repo ls-files -s -- "scripts/vm-*.sh" "scripts/test-vm-checks.sh" "scripts/play-vm-files.sh" "scripts/sample-vm-files.sh" "scripts/lib-samples.sh" "scripts/linux-bash.sh")) {
     if ($line -match '^(\d+) [0-9a-f]+ \d+\t(.+)$') { $modes[$Matches[2]] = $Matches[1] }
 }
 foreach ($f in $bashScripts) {
@@ -727,13 +727,23 @@ if ($wtSample -ne "wsl -d FedoraLinux-44 -u root bash /mnt/d/dev/RuyaOS-worktree
 $wtPlay = Get-PlayCommand $wtRepo
 if ($wtPlay -ne "wsl -d FedoraLinux-44 -u root bash /mnt/d/dev/RuyaOS-worktrees/RUY-1667/scripts/play-vm-files.sh") { $problems.Add("vm-queue rules: Get-PlayCommand of a worktree: $wtPlay") }
 if ((Get-SampleCommand "d:/dev/RuyaOS/") -ne $mainSampleCommand) { $problems.Add("vm-queue rules: Get-SampleCommand of 'd:/dev/RuyaOS/' differs from the main checkout's") }
+# ... and the one-time step of the Linux bash the fixtures run in (RUY-1968): every "missing" FAIL line of Invoke-LinuxBash
+# prints it, the doc quotes the main checkout's, and a worktree's names the worktree.
+$mainLinuxSetup = Get-LinuxBashSetupCommand "D:\dev\RuyaOS"
+if (-not $devSetup.Contains($mainLinuxSetup)) { $problems.Add("docs/dev-setup.md does not quote the Linux bash setup command: $mainLinuxSetup") }
+if (@([regex]::Matches($devSetup, 'wsl -d FedoraLinux-44[^\r\n`]*linux-bash\.sh setup[^\r\n`]*') | ForEach-Object { $_.Value } | Sort-Object -Unique).Count -gt 1) { $problems.Add("docs/dev-setup.md gives more than one command for linux-bash.sh setup") }
+$wtLinuxSetup = Get-LinuxBashSetupCommand $wtRepo
+if ($wtLinuxSetup -ne "wsl -d FedoraLinux-44 -u root bash /mnt/d/dev/RuyaOS-worktrees/RUY-1667/scripts/linux-bash.sh setup vmtest") { $problems.Add("lib-bash rules: Get-LinuxBashSetupCommand of a worktree: $wtLinuxSetup") }
 # 2. the host tests on canned data
 if ($Quick) {
     Write-Host "    SKIPPED (-Quick): test-vm-checks.sh" -ForegroundColor Yellow
 } else {
-    $r = Run-Native $bash @((Join-Path $Scripts "test-vm-checks.sh") -replace '\\', '/')
-    $r.out -split "`n" | ForEach-Object { Write-Host "    $_" }
-    if ($r.code -ne 0) { $problems.Add("scripts/test-vm-checks.sh failed (see above)") }
+    # RUY-1968: in the Fedora WSL distribution on Windows (Invoke-LinuxBash, lib-bash.ps1), plain bash on Linux.
+    $out = @(Invoke-LinuxBash (Join-Path $Scripts "test-vm-checks.sh"))
+    $code = $LASTEXITCODE
+    $out | ForEach-Object { Write-Host "    $_" }
+    if ($code -eq -1) { $problems.Add("scripts/test-vm-checks.sh could not run in Linux (see the FAIL line above)") }
+    elseif ($code -ne 0) { $problems.Add("scripts/test-vm-checks.sh failed (see above)") }
 }
 
 # 3. vm-iso-check.ps1 refuses the development disks (it erases its -Disk). The throw happens before

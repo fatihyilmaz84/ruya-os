@@ -191,6 +191,10 @@ if [ -z "${VMT_SECTION:-}" ]; then
 fi
 
 tmp="$(mktemp -d)"
+# RUY-1968: a check's own scratch files (`${CHECK_TMP:-/tmp}/...` in a vm-*.sh) go under this section's directory, so two
+# runs at once (two worktrees in the one WSL distribution) never share a fixed /tmp or /var/tmp name. A fixture that
+# gives its check a CHECK_TMP of its own still may.
+export CHECK_TMP="$tmp"
 # The PIDs of the servers a fixture started: the exit trap ends them however the section ends (bash runs it when an
 # INT or the runner's TERM kills the section too), so an interrupted run leaves nothing holding a port.
 fixture_pids=""

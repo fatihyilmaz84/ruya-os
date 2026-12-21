@@ -1,7 +1,9 @@
 # Host-wide locks (RUY-1969): one named mutex per shared resource of this PC, dot-sourced by dev.ps1.
 #   Local\RuyaOS-shots     the desktop (a shots run's windows take each other's activation)
 #   Local\RuyaOS-fulltest  the CPU (one full `dev.ps1 test` at a time; four lanes at once slow each
-#                          other into the section hangs of RUY-1949 and all finish later than in turn)
+#                          other into the section hangs of RUY-1949 and all finish later than in turn); free-space.ps1
+#                          holds it too while it shuts WSL down, where the fixtures run (RUY-1968)
+#   Local\RuyaOS-wsl-compact  WSL's disk while free-space.ps1 compacts it: lib-bash.ps1's Invoke-LinuxBash fails at once
 # The mutex is the lock: the process that holds it and dies releases it (AbandonedMutexException = the
 # caller owns it now, "taken over"), so there is no stale-pid code. The info file (pid, worktree, start)
 # is advice for the waiters' message only.
