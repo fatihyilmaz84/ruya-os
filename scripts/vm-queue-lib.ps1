@@ -390,7 +390,7 @@ function New-RomPackageZip([string]$Repo) {
     $zip = Join-Path $Repo "output\sample-vm\hello-recomp-package.zip"
     New-Item -ItemType Directory -Force (Split-Path $zip) | Out-Null
     Remove-Item -Force $zip -ErrorAction SilentlyContinue
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $z = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($f in (Get-ChildItem $dir -Recurse -File | Where-Object { $_.FullName -notlike (Join-Path $dir "payload\*") })) {

@@ -716,7 +716,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $pd "payload\chip8"), "x")
     $got = @((Get-SampleVmFiles $qt).data | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object)
     if ($got.Count -ne 2 -or $got[0] -ne "hello-recomp-package.zip" -or $got[1] -ne "test.ch8.hex") { $problems.Add("vm-queue rules: Get-SampleVmFiles data with the sample package lists: $($got -join ' ')") }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $zr = [IO.Compression.ZipFile]::OpenRead((Join-Path $qt "output\sample-vm\hello-recomp-package.zip"))
     $names = @($zr.Entries | ForEach-Object { $_.FullName } | Sort-Object); $zr.Dispose()
     if (($names -join ",") -ne "art/icon.png,play.json") { $problems.Add("vm-queue rules: the sample package zip holds: $($names -join ',') (want art/icon.png and play.json, no payload, '/' names)") }
