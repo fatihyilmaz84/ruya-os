@@ -180,8 +180,10 @@ Item {
             keyClick(Qt.Key_Return)
             const sheet = find("detailImportSheet")
             tryCompare(sheet, "view", "preview")
+            const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)                                      // Import (the button has the focus)
             tryVerify(() => !sheet.shown, 4000, "the sheet closes with the job running")
+            tryVerify(() => Notifications.shownCount > shown, 2000, "the toast 'Importing from' of the sheet (a local request answers nobody)")
             tryCompare(page().portCopy, "state", "importing")
             verify(primary().dimmed, "Import is dimmed while it runs")
             verify(primary().activeFocus, "and keeps the focus")
