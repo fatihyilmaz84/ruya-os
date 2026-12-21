@@ -1252,3 +1252,17 @@ Today a non-zero end after READY is `crashed` (session.rs:2145-2153).
 **Consequences.** A sandboxed game can write a listed code and exit non-zero: the shell shows a wrong but harmless sentence from the closed list; nothing is granted and no free text reaches the shell.
 The barrier pipe is app-run's own and goes only to systemd, never onto the bus: it joins the lint-shared-homes `fd-maker` allow-list with that reason.
 A barrier timeout loses the code and the shell shows today's toast.
+
+### ADR-061 — dev.ps1 test reuses green parts by their inputs — *Accepted (architect, 2026-12-21), answers RUY-1995*
+
+**Context.** A full test spends 1903 s, of which the VM check lint is 60 %, Qt 18 % and Rust 12 %, whatever changed.
+RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only path is unsound because Rust and VM tests read docs\*.md.
+
+**Decision.**
+1. scripts/test-parts.json names three parts: `rust` (Do-Rust), `qt` (Do-Shell: build, shell lints, Qt, kit, apps, translations, qmllint) and `vmlint` (Test-VmChecks). Each has input globs. It also has `harness` globs: dev.ps1, every file it dot-sources, test-parts.json, green-marker.ps1, lint-test-parts.ps1. Every other step is `core` and always runs. Inputs err broad: api/** feeds every part, image/** feeds rust and vmlint, docs files that a test reads are named one by one.
+2. A part passes when its steps were green in a run whose tree was clean and whose HEAD did not move. It then writes {part, tree, time} to output/green-parts.json, even if another part failed. A later `dev.ps1 test` reuses a part when a record under 24 h old exists and `git diff --name-only <record tree> <HEAD tree>` touches none of the part's inputs and no harness glob. Otherwise the part runs.
+3. `ALL GREEN (test)` and last-green-test.txt need core green in this run and every part either green now or reused. The summary prints `REUSED <part> from tree <short>, <age>` for each reused part. `-Full` runs every part. merge-gate.ps1 merges the worktrees' records into main's output\, and push-main.ps1 runs the scoped test, so a push still lands only on a tree whose every part passed on identical inputs. The "docs" mode of RUY-1981 is retired (a docs diff is the general case); "same tree" stays.
+4. lint-test-parts.ps1 runs in core and fails closed. Every step called in the test mode is in exactly one part or core. Harness covers dev.ps1's dot-sources. rust inputs cover every repo path in include_str!/include_bytes!/repo_file()/build.rs under services/. qt inputs cover every path outside shell/ and apps/ that a CMakeLists or a test names. vmlint inputs cover every literal repo path in test-vm-checks.sh, lint-vm-checks.ps1 and the vm-*.sh they run. Its self-test covers: an input change reruns that part, a harness change reruns all, an undeclared include fails.
+5. CI never reuses and runs the whole suite on every push and PR. No check, assertion or criterion is removed: each still runs whenever anything it reads changes. Splitting vmlint into sections is a later amendment after RUY-1975.
+
+**Consequences.** One JSON file, a lint, about 150 lines in dev.ps1/green-marker.ps1; harness edits still cost a full run.
