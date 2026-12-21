@@ -21,7 +21,7 @@
 # `# needs: no-profile check` (RUY-1667). vm-queue.ps1 runs those checks first and signs the profile in afterwards:
 # Get-QueueOrder puts them before every other check. A mode cannot need both a profile and none (the lint checks).
 #
-# The .play files. vm-play-check.sh and vm-library-check.sh play need the sample package and
+# The .play files. vm-play-check.sh and vm-library-check.sh play and romlink need the sample package and
 # ruya-pack on the guest (scripts/play-vm-files.sh builds both into output\play-vm).
 
 # A drive path as WSL sees it: D:\dev\RuyaOS-worktrees\RUY-1 is /mnt/d/dev/RuyaOS-worktrees/RUY-1.
@@ -389,7 +389,7 @@ function Get-SampleVmFiles([string]$Repo) {
 # (vm-runner-check.sh needs only ruya-pack, RUY-34; the two are built together.)
 function Test-PlayCheck([string]$Script, [string]$Mode) {
     if ($Script -eq "vm-play-check.sh") { return (-not $Mode) -or ($Mode -in @("check", "helper", "verify", "perms", "remove", "launch", "launch-windows", "bundled", "rom-door")) }
-    if ($Script -eq "vm-library-check.sh") { return $Mode -eq "play" }
+    if ($Script -eq "vm-library-check.sh") { return $Mode -in @("play", "romlink") }  # romlink builds a port with ruya-pack (RUY-1985)
     if ($Script -eq "vm-runner-check.sh") { return $true }
     return $false
 }

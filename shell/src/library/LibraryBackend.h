@@ -107,6 +107,16 @@ struct LibraryItem
     QStringList playScreenshots;           // 1080p screenshot paths in order; empty when none
     // The launcher's own runner resolution for the package's default choice (RUY-903).
     LibraryResolution resolution;
+    // A port that needs the player's own copy of a game (play.json requires.rom, RUY-1985; Library1
+    // "play_rom_*"): its system, the system's display name, the game's name, the primary file's size
+    // (0: the package names none) and the ROM items it can use, in the launcher's pick order (empty:
+    // the player has no copy yet).
+    bool requiresRom = false;
+    QString playRomSystem;
+    QString playRomSystemName;
+    QString playRomName;
+    qint64 playRomSize = 0;
+    QStringList playRomMatches;
 
     // A ROM entry of the console's collection (RUY-144, Library1 "extra keys of a ROM"): one item per
     // entry, a multi-disc set included.
@@ -115,6 +125,8 @@ struct LibraryItem
     QString romRegion;                     // "" when unknown
     int romMembers = 0;                    // its files
     int romDiscs = 0;                      // its discs, at least 1 for a ROM
+    qint64 romSize = 0;                    // the bytes of all its members
+    QStringList romPorts;                  // the .play ports whose requires.rom names it (RUY-1985)
 
     // RUY-137: the game's installations in the contract's fixed order (one preferred), how sure the
     // grouping is ("single" | "id" | "confirmed") and the ids of the other games with the same title.
@@ -177,6 +189,13 @@ struct LibraryItem
             out.insert(QStringLiteral("playSignerKeyId"), playSignerKeyId);
             out.insert(QStringLiteral("playScreenshots"), playScreenshots);
             resolution.insertInto(out);
+            if (requiresRom) { // the keys of a port that needs a ROM exist only for one
+                out.insert(QStringLiteral("playRomSystem"), playRomSystem);
+                out.insert(QStringLiteral("playRomSystemName"), playRomSystemName);
+                out.insert(QStringLiteral("playRomName"), playRomName);
+                out.insert(QStringLiteral("playRomSize"), playRomSize);
+                out.insert(QStringLiteral("playRomMatches"), playRomMatches);
+            }
         }
         if (source == QLatin1String("rom")) { // the keys of a ROM exist only for one
             out.insert(QStringLiteral("romSystem"), romSystem);
@@ -184,6 +203,8 @@ struct LibraryItem
             out.insert(QStringLiteral("romRegion"), romRegion);
             out.insert(QStringLiteral("romMembers"), romMembers);
             out.insert(QStringLiteral("romDiscs"), romDiscs);
+            out.insert(QStringLiteral("romSize"), romSize);
+            out.insert(QStringLiteral("romPorts"), romPorts);
         }
         return out;
     }

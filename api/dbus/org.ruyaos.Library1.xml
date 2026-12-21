@@ -171,6 +171,18 @@
                       These six are the launcher's own resolution (ruya-play-launch, ADR-037)
                       run against the deployment and the image's runners, the package's default
                       choice; they say nothing of a per-game choice (ResolveRunner below)
+    play_rom_system s  a port that needs the player's own copy of a game (play.json requires.rom,
+                      ADR-039 amendment; RUY-1985): that game's system id. Absent, like the four keys
+                      below, when the package needs no ROM or its files cannot be read (then
+                      play_resolve_error says so); see "Ports and their ROMs" below
+    play_rom_system_name s  the system's display name from systems.toml; the id itself when the
+                      file does not name it (the rule of rom_system_name)
+    play_rom_name s   the game's name from requires.rom, English else the first language (the
+                      rule of title, not the shell's language), cleaned as every outside text is
+    play_rom_size t   requires.rom's size, the primary file's bytes, for display only; absent when
+                      the package names none
+    play_rom_matches as  the ids ("rom:<entry-id>") of the collection's entries the port can use,
+                      in the launcher's pick order (below); empty: the player has no copy yet
 
   Item record (a{sv}), extra keys of a ROM (non-breaking; every one is absent for any other item):
     rom_system   s    its system id (systems.toml, ADR-048 A8: "psx", "snes")
@@ -181,6 +193,26 @@
     rom_discs    u    how many discs the set is: GameData1's Entry `discs` as served (the import's
                       count: an m3u set's discs, else 1), 1 to rom_members; an entry whose record
                       has no such `discs` is not an item
+    rom_size     t    the bytes of all its members (GameData1's member sizes, summed)
+    rom_ports    as   the ids ("flatpak:play.<id>") of the installed .play ports whose requires.rom
+                      names this entry (below), in the Flatpak list's order (title, then id); may be
+                      empty
+
+  Ports and their ROMs (RUY-1985, ADR-039 amendment, ADR-048 A13.2). A .play port's requires.rom
+  and the collection's entries are linked both ways, by the one rule the launcher picks a ROM by
+  (ruya_play_format::manifest::RomRequirement::rank): an entry matches when its system is
+  requires.rom's system and its primary SHA-1 (GameData1's hashes.sha1) is one of requires.rom's
+  sha1; several are ordered by the place of their SHA-1 in that list, then by the lowest entry id.
+  requires.rom is read from the package's checked play.json, in the same load as the runner keys
+  (the launcher's own reading of the package). The ids are installation ids, as the Installation
+  records of ListItems serve them: an entry or a port the player linked into another game is still
+  named by its own id, so a client finds it among the games' installations. An entry whose drive
+  is absent is still a match; its Installation record's `available` is false. ROM items are
+  console-wide, so every profile's view (a guest's too) has the same links; whether a profile lets
+  the port use its copy is the ROM door's per-profile consent and is not served here. The links
+  change with the Flatpak list (an install, an update, a removal) and with each read of the
+  collection (GameData1's EntriesChanged, a new owner, Rescan), and ItemsChanged follows when the
+  list changed.
 
   Order (of the games): last_played descending, then title (case-insensitive), then id.
 
@@ -220,7 +252,7 @@
   (<custom><value key="x-ruya-systems">) lists its system: system ids separated by commas, at most
   32, an id systems.toml does not name dropped, the whole value ignored when one id is malformed
   (ruya_systems::Systems::declared, the one validator; the metainfo is read up to 256 KiB). Recomps
-  (a .play app's requires.rom) join them later (PW-1b).
+  (a .play app's requires.rom, its entry's rom_ports) join them later (PW-1b).
   Play of a game resolves, in this order, to the first value that names a current candidate:
     "item_all"    the item key in the all-profiles layer
     "item"        the item key in the profile's layer

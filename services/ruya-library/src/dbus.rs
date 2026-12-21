@@ -662,6 +662,16 @@ fn item_entries(item: &Item, id: &str, last_played: i64) -> Vec<(&'static str, V
             entries.push(("play_screenshots", Value::from(play.screenshots.clone())));
         }
         entries.extend(resolution_entries(&play.resolution));
+        // A port that needs the player's ROM (RUY-1985); none of these keys without requires.rom.
+        if let Some(rom) = &play.requires_rom {
+            entries.push(("play_rom_system", Value::from(rom.need.system.clone())));
+            entries.push(("play_rom_system_name", Value::from(rom.system_name.clone())));
+            entries.push(("play_rom_name", Value::from(rom.name.clone())));
+            if let Some(size) = rom.need.size {
+                entries.push(("play_rom_size", Value::from(size)));
+            }
+            entries.push(("play_rom_matches", Value::from(rom.matches.clone())));
+        }
     }
     // A ROM adds its own keys (RUY-144); others have none of them.
     if let Some(rom) = &item.rom {
@@ -672,6 +682,8 @@ fn item_entries(item: &Item, id: &str, last_played: i64) -> Vec<(&'static str, V
         }
         entries.push(("rom_members", Value::from(rom.members)));
         entries.push(("rom_discs", Value::from(rom.discs)));
+        entries.push(("rom_size", Value::from(rom.size)));
+        entries.push(("rom_ports", Value::from(rom.ports.clone())));
     }
     entries
 }

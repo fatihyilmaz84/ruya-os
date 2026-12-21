@@ -304,6 +304,36 @@ pub struct RomRequirement {
     pub size: Option<u64>,
 }
 
+impl RomRequirement {
+    /// Whether a collection entry of `system` whose primary SHA-1 is `sha1` is one this package
+    /// can use, and where it stands: the place of `sha1` in the package's list (0 first). `None`
+    /// for an entry of another system or a SHA-1 the list does not name. The one matching rule
+    /// (RUY-1985): the launcher's pick of a held ROM and the library's link of a port to the
+    /// collection's entries both go through it.
+    pub fn rank(&self, system: &str, sha1: &str) -> Option<usize> {
+        if system != self.system {
+            return None;
+        }
+        self.sha1.iter().position(|s| s == sha1)
+    }
+
+    /// The entries this package can use, in the order the launcher picks: by [`Self::rank`], then
+    /// the lowest id. `entries` are `(system, primary sha1, id)`; the answer holds the indices of
+    /// the ones that match, best first (empty when none does).
+    pub fn pick_order<'a>(
+        &self,
+        entries: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+    ) -> Vec<usize> {
+        let mut ranked: Vec<(usize, &str, usize)> = entries
+            .into_iter()
+            .enumerate()
+            .filter_map(|(n, (system, sha1, id))| Some((self.rank(system, sha1)?, id, n)))
+            .collect();
+        ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+        ranked.into_iter().map(|(_, _, n)| n).collect()
+    }
+}
+
 /// `requires`: what the package needs from the player's console besides its own files.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Requires {

@@ -87,6 +87,8 @@ fn rom(id: &str, system: &str) -> Item {
             discs: 1,
             available: true,
             sha1: None,
+            size: 0,
+            ports: Vec::new(),
         }),
         systems: Vec::new(),
         image: false,

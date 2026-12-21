@@ -430,6 +430,39 @@ void MockLibraryBackend::reset(const QString &scenario)
             m_emulates.insert(QStringLiteral("org.example.DuckStation"), {QStringLiteral("psx")});
             m_emulates.insert(QStringLiteral("org.example.Mednafen"), {QStringLiteral("psx"), QStringLiteral("snes")});
         }
+        // "romports": .play ports that need the player's own copy of a game (requires.rom, RUY-1985) beside the
+        // default library: Lanternfall DX needs the Mega Drive game Lanternfall, which the collection holds twice (two
+        // dumps it accepts, listed in the launcher's pick order, each naming the port back); Pong Remix needs the
+        // CHIP-8 game Pong, which the collection does not hold (no match). Library1 links them by the dumps' SHA-1s; the
+        // mock serves the links as given.
+        if (scenario == QLatin1String("romports")) {
+            const QString dx = QStringLiteral("flatpak:play.com.example.lanternfalldx");
+            LibraryItem europe = rom("1a2b3c4d5e6f708192a3b4c5d6e7f801", "Lanternfall", "megadrive",
+                                     "Sega Mega Drive / Genesis", 1, 1);
+            europe.romRegion = QStringLiteral("Europe");
+            europe.romSize = 1048576;
+            europe.romPorts = {dx};
+            LibraryItem usa = rom("2b3c4d5e6f708192a3b4c5d6e7f8011a", "Lanternfall", "megadrive",
+                                  "Sega Mega Drive / Genesis", 1, 1);
+            usa.romRegion = QStringLiteral("USA");
+            usa.romSize = 1048576;
+            usa.romPorts = {dx};
+            LibraryItem port = item("flatpak:play.com.example.lanternfalldx", "game", "Lanternfall DX", 0);
+            port.play = true;
+            port.requiresRom = true;
+            port.playRomSystem = QStringLiteral("megadrive");
+            port.playRomSystemName = QStringLiteral("Sega Mega Drive / Genesis");
+            port.playRomName = QStringLiteral("Lanternfall");
+            port.playRomSize = 1048576;
+            port.playRomMatches = {europe.id, usa.id};
+            LibraryItem pong = item("flatpak:play.com.example.pongremix", "game", "Pong Remix", 0);
+            pong.play = true;
+            pong.requiresRom = true;
+            pong.playRomSystem = QStringLiteral("chip8");
+            pong.playRomSystemName = QStringLiteral("CHIP-8");
+            pong.playRomName = QStringLiteral("Pong");
+            m_items.append({port, pong, europe, usa});
+        }
         // "chess": Open Chess, installed with an update in the Store's mock, is in the library too (the game page's
         // update state, RUY-524).
         if (scenario == QLatin1String("chess"))

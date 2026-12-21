@@ -5952,6 +5952,29 @@ expect_contains "vm-library-check.sh romsjudge present: an unavailable entry fai
 expect_contains "vm-library-check.sh romsjudge gone: none listed passes" "$(rj "$(ij_list)" gone "$S" "$O")" "PASS: roms_judge gone"
 expect_contains "vm-library-check.sh romsjudge gone: one left fails" "$(rj "$(ij_list "$(rj_rec "$O" 1 1)")" gone "$S" "$O")" "rom:$O is still listed"
 expect_contains "vm-library-check.sh romsjudge: no reply fails" "$(rj "" present "$S" "$O")" "no ListItems reply"
+# RUY-1985: vm-library-check.sh romlinkjudge reads ListItems (busctl --json=short): the port and its entry linked both ways.
+P=play.test.romlink_library
+rl_port() { # <matches json> [name]
+    printf '{"id":{"type":"s","data":"flatpak:%s"},"source":{"type":"s","data":"flatpak"},"play":{"type":"b","data":true},"play_rom_system":{"type":"s","data":"chip8"},"play_rom_system_name":{"type":"s","data":"CHIP-8"},"play_rom_name":{"type":"s","data":"%s"},"play_rom_size":{"type":"t","data":24},"play_rom_matches":{"type":"as","data":%s},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"flatpak:%s"},"source":{"type":"s","data":"flatpak"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":true}}]}}' \
+        "$P" "${2:-RomLink test ROM}" "$1" "$P"
+}
+rl_entry() { # <ports json> [size]
+    printf '{"id":{"type":"s","data":"rom:%s"},"source":{"type":"s","data":"rom"},"rom_system":{"type":"s","data":"chip8"},"rom_size":{"type":"t","data":%s},"rom_ports":{"type":"as","data":%s},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"rom:%s"},"source":{"type":"s","data":"rom"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":true}}]}}' \
+        "$S" "${2:-24}" "$1" "$S"
+}
+rlj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" romlinkjudge "${@:2}" 2>&1; }
+linked="$(ij_list "$(rl_port "[\"rom:$S\"]")" "$(rl_entry "[\"flatpak:$P\"]")")"
+expect_contains "vm-library-check.sh romlinkjudge linked: both ways passes" "$(rlj "$linked" linked "$P" "$S")" "PASS: romlink_judge linked"
+expect_contains "vm-library-check.sh romlinkjudge linked: no match fails" "$(rlj "$(ij_list "$(rl_port '[]')" "$(rl_entry "[\"flatpak:$P\"]")")" linked "$P" "$S")" "matches [], want ['rom:$S']"
+expect_contains "vm-library-check.sh romlinkjudge linked: no port back fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")" "$(rl_entry '[]')")" linked "$P" "$S")" "rom:$S ports []"
+expect_contains "vm-library-check.sh romlinkjudge linked: a size of 0 fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")" "$(rl_entry "[\"flatpak:$P\"]" 0)")" linked "$P" "$S")" "size 0"
+expect_contains "vm-library-check.sh romlinkjudge linked: another name fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]" Other)" "$(rl_entry "[\"flatpak:$P\"]")")" linked "$P" "$S")" "names Other"
+expect_contains "vm-library-check.sh romlinkjudge linked: no entry fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")")" linked "$P" "$S")" "0 records hold rom:$S"
+expect_contains "vm-library-check.sh romlinkjudge apart: no match and no entry passes" "$(rlj "$(ij_list "$(rl_port '[]')")" apart "$P" "$S")" "PASS: romlink_judge apart"
+expect_contains "vm-library-check.sh romlinkjudge apart: a match left fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")")" apart "$P" "$S")" "matches ['rom:$S'], want []"
+expect_contains "vm-library-check.sh romlinkjudge apart: the entry still listed fails" "$(rlj "$(ij_list "$(rl_port '[]')" "$(rl_entry '[]')")" apart "$P" "$S")" "rom:$S is still listed"
+expect_contains "vm-library-check.sh romlinkjudge: a port without the keys fails" "$(rlj "$(ij_list "$(rj_rec "$S" 1 1)")" apart "$P" "$S")" "0 records hold flatpak:$P"
+expect_contains "vm-library-check.sh romlinkjudge: no reply fails" "$(rlj "" linked "$P" "$S")" "no ListItems reply"
 #@@ section roms-import uses roms-fake
 # RUY-1309: import, the ROM import helper (its socket, staging folder, groups and unit; one job over the
 # fixture drive the check makes, the probe's answer faked from that drive's hashes). RUY-1384: then over the
