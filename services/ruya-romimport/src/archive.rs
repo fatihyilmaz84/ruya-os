@@ -294,7 +294,8 @@ impl Unpacker<'_> {
             Some(at) => self.keep_text(job, folder, *at, reader, stream),
             None => {
                 let keep = set_kind(name).is_some();
-                let staged = job.stage_from(reader, keep, &mut |w, n| self.budget(w, n, true));
+                let staged =
+                    job.stage_from(reader, name, keep, &mut |w, n| self.budget(w, n, true));
                 staged.map(|(staged, text)| {
                     let mut f = Found::new(name, ItemKind::File, staged.size);
                     f.text = text;

@@ -1509,6 +1509,7 @@ dependencies = [
  "ruya-ids",
  "ruya-jobs",
  "ruya-romfetch-wire",
+ "ruya-romimport",
  "ruya-romimport-wire",
  "ruya-seqpacket",
  "ruya-systems",

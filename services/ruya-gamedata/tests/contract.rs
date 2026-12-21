@@ -138,6 +138,30 @@ fn entry_records_have_the_documented_keys() {
     }
 }
 
+/// ADR-048 A23: both records' `header` is the index's value (the one the mover hashed with), not one
+/// computed from the systems (none here has a rule); 0 when the index names none.
+#[test]
+fn the_records_serve_the_header_the_index_keeps() {
+    let systems = Systems::parse(SYSTEMS).unwrap();
+    let text = index_text().replace(
+        r#""name": "Plain.bin", "size": 1,"#,
+        r#""name": "Plain.bin", "size": 1536,"#,
+    );
+    let headered = text.replace(
+        r#""title": "Plain", "discs": 1,"#,
+        r#""title": "Plain", "discs": 1, "header": 512,"#,
+    );
+    for (text, want) in [(text, 0), (headered, 512)] {
+        let (index, left_out) = Index::parse(&text, &systems).unwrap();
+        assert!(left_out.is_empty(), "{left_out:?}");
+        let e = index.get(ENTRY_B).unwrap();
+        for record in [entry_record(e, ""), manage_record(e, "")] {
+            assert_eq!(u32::try_from(&*record["header"]).unwrap(), want);
+        }
+        assert_eq!(e.members[0].size, 1536, "a member's size is its file's");
+    }
+}
+
 /// RUY-1767: the Entry record says whether the entry matched a row of its system's table. A
 /// matched one is `identified` and carries the row's region; an unmatched one is not, and its title
 /// is the file's stem with no region. ManageList's record holds the same value.
@@ -454,7 +478,7 @@ fn the_manager_serves_the_v1_values() {
         u32::try_from(&*location_record(&drive)["needs_system"]).unwrap(),
         7
     );
-    assert_eq!(manage_record(served[0], "").len(), 14);
+    assert_eq!(manage_record(served[0], "").len(), 15);
 }
 
 /// The manage filter as the bus brings it: its four keys, each of its type.

@@ -665,7 +665,8 @@ door_dbus::lifecycle_interface!(
 /// The mock's ROM collection (RUY-1357; from the scenario's `entries` since RUY-1307): the
 /// members' bytes written into its state folder (`<id>/<name>`, each 0444) and opened read-only for
 /// `OpenEntry`, each record's SHA-1s computed from the bytes served (ADR-048 A10 point 6: the
-/// record's is its primary member's). It answers GameData1's two calls the door makes, with the
+/// record's is its primary member's), a single file's from the byte after its copier header as the
+/// image's systems say (A23). It answers GameData1's two calls the door makes, with the
 /// Entry record of GameData1.xml, and counts every call (`Platform1Mock.GameDataCalls`), so a
 /// conformance case can show which answers needed the collection; `Platform1Mock.RemoveEntry`
 /// takes an entry out, as a deletion in the ROM Manager would. Its manager side (RUY-1677,
@@ -692,6 +693,8 @@ struct MockEntry {
     primary: usize,
     /// The scenario's count, checked at its parse (at most 128, `check_disc_count`).
     discs: u32,
+    /// The bytes before the dump in its one file (`Systems::header_len`), 0 for a set.
+    header: u32,
     /// (name, size, SHA-1) in OpenEntry's order.
     members: Vec<(String, u64, String)>,
     /// The candidate FixMatch matched it to (its own primary SHA-1): `None` until then.
@@ -811,6 +814,7 @@ impl MockEntry {
             ("system", Some(Value::from(self.system.as_str()))),
             ("region", self.region.as_deref().map(Value::from)),
             ("hashes", Some(Value::from(hashes(self.sha1())))),
+            ("header", Some(Value::from(self.header))),
             ("members", Some(Value::from(members))),
             ("discs", Some(Value::from(self.discs))),
             ("available", Some(Value::from(true))),
@@ -913,17 +917,24 @@ impl MockGameData {
             Err(err) => return Err(at(dir, err)),
         }
         std::fs::create_dir_all(dir).map_err(|e| at(dir, e))?;
+        let systems = image_systems().map_err(io::Error::other)?;
         let mut served = Vec::with_capacity(entries.len());
         for e in entries {
             let folder = dir.join(&e.id);
             std::fs::create_dir(&folder).map_err(|err| at(&folder, err))?;
             let mut members = Vec::with_capacity(e.members.len());
+            let mut header = 0;
             for m in &e.members {
                 let bytes = scenario_bytes(&m.file, &m.text, base)?;
                 let path = folder.join(&m.name);
                 std::fs::write(&path, &bytes).map_err(|err| at(&path, err))?;
                 read_only(&path)?;
-                members.push((m.name.clone(), bytes.len() as u64, sha1_hex(&bytes)));
+                // A set's member has no header (ADR-048 A23 point 3).
+                if e.members.len() == 1 {
+                    header = systems.header_len(&e.system, bytes.len() as u64);
+                }
+                let dump = ruya_systems::after_header(&bytes, 0, header);
+                members.push((m.name.clone(), bytes.len() as u64, sha1_hex(dump)));
             }
             let mut entry = MockEntry {
                 id: e.id.clone(),
@@ -932,6 +943,8 @@ impl MockGameData {
                 region: e.region.clone(),
                 primary: e.primary,
                 discs: u32::try_from(e.discs).unwrap_or(u32::MAX),
+                // Below `ruya_systems::MAX_HEADER_MOD`: it fits.
+                header: header as u32,
                 members,
                 matched: None,
                 art: None,
@@ -2252,6 +2265,40 @@ mod tests {
             [CART]
         );
         assert_eq!(gd.calls(), 7);
+    }
+
+    /// ADR-048 A23: a single headered `.smc` is recorded and found by the SHA-1 of its dump, with its
+    /// `header`; the same file in a set, and a file of another system, are hashed whole.
+    #[test]
+    fn a_headered_dump_is_recorded_as_the_console_does() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (dump, file) = ("b".repeat(1024), "h".repeat(512) + &"b".repeat(1024));
+        let mut v = with_entries();
+        v["entries"] = serde_json::json!([
+            {"id": ONE, "system": "snes", "members": [{"name": "Game.smc", "text": file}]},
+            {"id": CART, "system": "nes", "members": [{"name": "Game.nes", "text": file}]},
+            {"id": SET, "system": "snes", "primary": 1, "members": [
+                {"name": "Game.m3u", "text": "Game.smc"}, {"name": "Game.smc", "text": file}
+            ]}
+        ]);
+        let scenario = Scenario::parse(&v.to_string()).expect("valid");
+        let gd = MockGameData::new(&dir.path().join("roms"), &scenario.entries, dir.path())
+            .expect("served");
+        let filter = |sha1: String| Filter {
+            sha1s: Some(vec![sha1]),
+            ..Filter::default()
+        };
+        let by = |sha1: String| {
+            futures_lite::future::block_on(gd.list_entries(&filter(sha1), 0, 10)).expect("listed")
+        };
+        let header = |e: &Entry<Dict>| u32::try_from(&*e.record["header"]);
+        let found = by(sha1_hex(dump.as_bytes()));
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].id.as_str(), header(&found[0])), (ONE, Ok(512)));
+        let whole = by(sha1_hex(file.as_bytes()));
+        let ids: Vec<&str> = whole.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, [CART, SET]);
+        assert!(whole.iter().all(|e| header(e) == Ok(0)));
     }
 
     /// The record's SHA-1s are those of the bytes served, inline or from a file beside the
