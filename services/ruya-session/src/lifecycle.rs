@@ -836,6 +836,7 @@ mod tests {
             unit: unit.clone(),
             code: 0,
             signaled: false,
+            launch_failed: None,
         });
         let p = |scope: &str| ("p1".to_owned(), scope.to_owned(), "ended", 0);
         assert_eq!(wait_for_calls(&calls, 2), [p(SCOPE_A), p(SCOPE_B)]);
@@ -845,6 +846,7 @@ mod tests {
             unit: unit.clone(),
             code: 0,
             signaled: false,
+            launch_failed: None,
         });
         outbox
             .send_blocking(LifecycleNotice {

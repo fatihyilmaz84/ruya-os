@@ -39,6 +39,23 @@ QtObject {
     readonly property string stillPlaying: qsTr("It is playing another game. Close it first.")
     readonly property string restartIfRunning: qsTr("Restart the console if it keeps running.")
 
+    // Why a .play game could not start (ADR-060): the detail line under "%1 could not start" for each code its
+    // launcher can leave (Session1 LaunchFailed, ruya_play_format::state::rom_codes). One sentence each.
+    readonly property var launchFailedDetails: ({
+        "launch.rom_cancelled": qsTr("No copy of the game was given to it.", "A game that needs the player's own copy (a ROM) got none: refused, cancelled or timed out"),
+        "launch.rom_not_allowed": qsTr("Only the profile that is playing can give it your copy."),
+        "launch.rom_unavailable": qsTr("Your copy was deleted, or its drive is not connected."),
+        "launch.rom_failed": qsTr("The console could not give it your copy. Try again."),
+        "launch.rom_bus": qsTr("The console could not reach your copies. Try again."),
+        "launch.rom_mismatch": qsTr("The copy it was given is not one it can use.")
+    })
+
+    // The detail line for a launcher's `code`; "" for an unknown code (the caller then says what it says
+    // without one).
+    function launchFailedDetail(code) {
+        return Object.prototype.hasOwnProperty.call(launchFailedDetails, code) ? launchFailedDetails[code] : ""
+    }
+
     // Every title above, for the test that measures them.
     readonly property var all: [stillClosing, busy, running, notReady, couldNotStart, crashed, couldNotClose, couldNotStop,
                                 didNotClose, notChanged, notRemoved, uninstalled, couldNotJoin, notSavedFor, connected,

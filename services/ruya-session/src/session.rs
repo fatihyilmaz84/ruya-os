@@ -211,7 +211,30 @@ pub enum Notice {
         /// Steam client that ends has its Steam items read again, RUY-1056), not in the signal.
         profile: String,
         item: String,
+        /// Why a `.play` app could not start (ADR-060): its launcher's code, one of
+        /// `ruya_play_format::state::rom_codes::ALL`, with `reason` `LaunchFailed`. The adapter
+        /// sends `LaunchFailed` with it directly before this `AppExited`.
+        launch_failed: Option<String>,
     },
+}
+
+/// How an instance ended, as its `Notice::Exited` says it: the code and reason of its
+/// `AppExited`, and a `.play` launcher's code (ADR-060) for the `LaunchFailed` before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ending {
+    exit_code: i32,
+    reason: ExitReason,
+    launch_failed: Option<String>,
+}
+
+impl From<(i32, ExitReason)> for Ending {
+    fn from((exit_code, reason): (i32, ExitReason)) -> Self {
+        Ending {
+            exit_code,
+            reason,
+            launch_failed: None,
+        }
+    }
 }
 
 /// One entry of `ListRunning`.
@@ -1791,14 +1814,17 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 unit,
                 code,
                 signaled,
-            } => self.end(&unit, |inst| exit_reason(inst, code, signaled)),
+                launch_failed,
+            } => self.end(&unit, |inst| {
+                coded_exit(exit_reason(inst, code, signaled), launch_failed.as_deref())
+            }),
             UnitEvent::ExecFailed { unit } => self.end(&unit, |inst| {
                 // The program never ran, whatever `Running as unit` said before: `launch-failed`
                 // (code -1) unless the app was being stopped anyway.
                 if inst.state == State::Stopping {
-                    exit_reason(inst, 0, false)
+                    exit_reason(inst, 0, false).into()
                 } else {
-                    (-1, ExitReason::LaunchFailed)
+                    (-1, ExitReason::LaunchFailed).into()
                 }
             }),
             UnitEvent::ChildStarted {
@@ -1883,13 +1909,13 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// The end of `unit`, its children's first (ADR-041 point 7: a child whose own end has not
     /// come yet ends with its parent, as a child's end would, code 0). `why` gives the parent's
     /// code and reason. A hidden instance is removed without a notice.
-    fn end(&mut self, unit: &str, why: impl Fn(&Instance) -> (i32, ExitReason)) -> Vec<Notice> {
+    fn end(&mut self, unit: &str, why: impl Fn(&Instance) -> Ending) -> Vec<Notice> {
         let mut out = Vec::new();
         if !self.instances.iter().any(|i| i.unit == unit) {
             return out;
         }
         while let Some(at) = self.instances.iter().position(|i| i.parent == unit) {
-            out.extend(self.remove_at(at, |c| exit_reason(c, 0, false)));
+            out.extend(self.remove_at(at, |c| exit_reason(c, 0, false).into()));
         }
         if let Some(at) = self.instances.iter().position(|i| i.unit == unit) {
             out.extend(self.remove_at(at, why));
@@ -1898,18 +1924,18 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     }
 
     /// Removes the instance at `at`: its `Exited` notice, `None` for a hidden one.
-    fn remove_at(
-        &mut self,
-        at: usize,
-        why: impl Fn(&Instance) -> (i32, ExitReason),
-    ) -> Option<Notice> {
+    fn remove_at(&mut self, at: usize, why: impl Fn(&Instance) -> Ending) -> Option<Notice> {
         let inst = self.instances.remove(at);
         self.sync_audio(&inst.user, false);
         self.tell_ended(&inst);
         if inst.hidden {
             return None;
         }
-        let (exit_code, reason) = why(&inst);
+        let Ending {
+            exit_code,
+            reason,
+            launch_failed,
+        } = why(&inst);
         Some(Notice::Exited {
             instance: inst.unit,
             app_id: inst.app_id,
@@ -1917,6 +1943,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             reason,
             profile: inst.profile,
             item: inst.item,
+            launch_failed,
         })
     }
 
@@ -2004,7 +2031,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         }
         let mut ended = Vec::new();
         while let Some(at) = self.instances.iter().position(|i| i.cancelled.is_some()) {
-            ended.extend(self.remove_at(at, |i| exit_reason(i, 0, false)));
+            ended.extend(self.remove_at(at, |i| exit_reason(i, 0, false).into()));
         }
         self.end_overdue_saves(now);
         self.kill_and_reclaim(now);
@@ -2155,6 +2182,21 @@ fn exit_reason(inst: &Instance, code: i32, signaled: bool) -> (i32, ExitReason) 
     (code, reason)
 }
 
+/// The end `exited` (`exit_reason`) of a run whose app-run told a `.play` launcher's code
+/// `launch_failed` (ADR-060): a run that would be `crashed` (it ended non-zero by itself, after
+/// READY) is `launch-failed` with code -1 and the code; any other end keeps its reason and drops
+/// the code (a stop, a kill or a signal decided it), as does an end without one.
+fn coded_exit(exited: (i32, ExitReason), launch_failed: Option<&str>) -> Ending {
+    match launch_failed {
+        Some(code) if exited.1 == ExitReason::Crashed => Ending {
+            exit_code: -1,
+            reason: ExitReason::LaunchFailed,
+            launch_failed: Some(code.to_owned()),
+        },
+        _ => exited.into(),
+    }
+}
+
 /// The thaw before the stop of a frozen unit (ADR-052: a frozen run that must end is thawed
 /// first). A failure is logged and still lets the stop follow; true when it thawed.
 fn thaw_before_stop(spawner: &impl Spawner, unit: &str) -> bool {
@@ -2215,6 +2257,7 @@ mod tests {
             unit: unit.to_owned(),
             code,
             signaled,
+            launch_failed: None,
         }
     }
 
@@ -3318,6 +3361,79 @@ mod tests {
             assert_eq!(reason(s.on_event(exited(&unit, code, signaled))), expected);
             assert!(s.list().is_empty());
         }
+    }
+
+    /// `unit`'s end with exit status `code` (a signal's number with `signaled`) and a `.play`
+    /// launcher's code (ADR-060).
+    fn coded(unit: &str, code: i32, signaled: bool, failed: &str) -> UnitEvent {
+        UnitEvent::Exited {
+            unit: unit.to_owned(),
+            code,
+            signaled,
+            launch_failed: Some(failed.to_owned()),
+        }
+    }
+
+    /// ADR-060: a run that ends non-zero by itself with its launcher's code is `launch-failed`
+    /// (-1) carrying the code, for the LaunchFailed before its AppExited; today's `crashed`
+    /// without one.
+    #[test]
+    fn a_launchers_code_ends_the_run_launch_failed_with_it() {
+        use ruya_play_format::state::rom_codes;
+        for failed in rom_codes::ALL {
+            let mut s = session();
+            let unit = running(&mut s);
+            assert_eq!(
+                s.on_event(coded(&unit, 1, false, failed)),
+                [Notice::Exited {
+                    instance: unit.clone(),
+                    app_id: APP.to_owned(),
+                    exit_code: -1,
+                    reason: ExitReason::LaunchFailed,
+                    profile: "p1".to_owned(),
+                    item: format!("flatpak:{APP}"),
+                    launch_failed: Some(failed.to_owned()),
+                }],
+                "{failed}"
+            );
+            assert!(s.list().is_empty());
+        }
+        let mut s = session();
+        let unit = running(&mut s);
+        assert_eq!(reason(s.on_event(exited(&unit, 1, false))), (1, "crashed"));
+    }
+
+    /// A code on an end that is not the run's own failure is dropped: a clean exit, a signal, a
+    /// Stop or a Kill decided it.
+    #[test]
+    fn a_code_on_any_other_end_keeps_that_end() {
+        use ruya_play_format::state::rom_codes;
+        let failed = rom_codes::CANCELLED;
+        let only_end = |n: Vec<Notice>| match n.as_slice() {
+            [Notice::Exited {
+                exit_code,
+                reason,
+                launch_failed,
+                ..
+            }] => (*exit_code, reason.as_str(), launch_failed.clone()),
+            other => panic!("expected one exit, got {other:?}"),
+        };
+        for (code, signaled, want) in [(0, false, (0, "quit")), (9, true, (9, "killed"))] {
+            let mut s = session();
+            let unit = running(&mut s);
+            assert_eq!(
+                only_end(s.on_event(coded(&unit, code, signaled, failed))),
+                (want.0, want.1, None)
+            );
+        }
+        // Asked to stop: a quit, whatever the launcher said on its way out.
+        let mut s = session();
+        let unit = running(&mut s);
+        assert_eq!(s.stop(&unit, Instant::now()), Status::Ok);
+        assert_eq!(
+            only_end(s.on_event(coded(&unit, 1, false, failed))),
+            (1, "quit", None)
+        );
     }
 
     #[test]
@@ -4574,7 +4690,8 @@ mod tests {
                     exit_code: 0,
                     reason: ExitReason::Quit,
                     profile: "p1".to_owned(),
-                    item: "steam:70".to_owned()
+                    item: "steam:70".to_owned(),
+                    launch_failed: None,
                 },
                 Notice::Exited {
                     instance: steam,
@@ -4582,7 +4699,8 @@ mod tests {
                     exit_code: 0,
                     reason: ExitReason::Quit,
                     profile: "p1".to_owned(),
-                    item: format!("flatpak:{STEAM}")
+                    item: format!("flatpak:{STEAM}"),
+                    launch_failed: None,
                 }
             ]
         );
@@ -4663,6 +4781,7 @@ mod tests {
             reason,
             profile: "p1".to_owned(),
             item: item.to_owned(),
+            launch_failed: None,
         }
     }
 

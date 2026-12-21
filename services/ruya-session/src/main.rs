@@ -64,15 +64,17 @@ fn main() {
 fn app_run(mode: DisplayMode, app_id: &str, app_args: &[String]) -> ! {
     use ruya_session::x11::{exit_like, LinuxOs};
     let var = |key: &str| std::env::var(key).ok();
-    let (notify, runtime, wayland) = (
+    let (notify, runtime, wayland, home) = (
         var("NOTIFY_SOCKET"),
         var("XDG_RUNTIME_DIR"),
         var("WAYLAND_DISPLAY"),
+        var("HOME"),
     );
     let env = ruya_session::app_run::Env {
         notify_socket: notify.as_deref(),
         runtime_dir: runtime.as_deref(),
         wayland_display: wayland.as_deref(),
+        home: home.as_deref(),
     };
     exit_like(ruya_session::app_run::run(
         &mut LinuxOs::default(),

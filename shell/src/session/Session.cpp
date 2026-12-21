@@ -37,6 +37,7 @@ Session::Session(std::unique_ptr<SessionBackend> backend, QObject *parent)
         emit killFinished(instance, status);
     });
     connect(m_backend.get(), &SessionSignals::freezeFinished, this, &SessionSignals::freezeFinished);
+    connect(m_backend.get(), &SessionSignals::launchFailed, this, &SessionSignals::launchFailed);
     connect(m_backend.get(), &SessionSignals::thawFinished, this, &SessionSignals::thawFinished);
     connect(m_backend.get(), &SessionSignals::instanceOfPidFinished, this, &SessionSignals::instanceOfPidFinished);
     // The record changes in place, so a binding on `running` sees the new `frozen` at once, and with its
@@ -254,6 +255,12 @@ void Session::mockEndFromOutside(const QString &instance)
 {
     if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
         mock->endFromOutside(instance);
+}
+
+void Session::mockLaunchFailed(const QString &instance, const QString &code)
+{
+    if (auto *mock = qobject_cast<MockSessionBackend *>(m_backend.get()))
+        mock->launchFailedWith(instance, code);
 }
 
 void Session::mockChildLaunchWait(int ms)

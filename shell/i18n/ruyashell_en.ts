@@ -570,7 +570,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+333"/>
+        <location filename="../qml/AppDetailPage.qml" line="+299"/>
         <source>Official</source>
         <translation>Official</translation>
     </message>
@@ -774,12 +774,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-14"/>
-        <location line="+399"/>
+        <location line="+385"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
     <message>
-        <location line="-398"/>
+        <location line="-384"/>
         <source>Steam app ID</source>
         <translation>Steam app ID</translation>
     </message>
@@ -864,29 +864,29 @@ This can&apos;t be undone.</translation>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
     <message>
-        <location line="+287"/>
+        <location line="+321"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="-43"/>
         <source>Read</source>
         <translation>Read</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+99"/>
         <source>Needs your copy</source>
         <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Needs your copy</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="-43"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
         <translation>Unavailable</translation>
     </message>
     <message>
-        <location line="+139"/>
+        <location line="+187"/>
         <source>Your copy</source>
         <translation>Your copy</translation>
     </message>
@@ -896,7 +896,7 @@ This can&apos;t be undone.</translation>
         <translation>Games that use this copy</translation>
     </message>
     <message>
-        <location line="+115"/>
+        <location line="-7"/>
         <source>No special permissions.</source>
         <translation>No special permissions.</translation>
     </message>
@@ -941,24 +941,24 @@ This can&apos;t be undone.</translation>
         <translation>Close the game to uninstall it.</translation>
     </message>
     <message>
-        <location line="-974"/>
+        <location line="-877"/>
         <source>Install</source>
         <translation>Install</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+36"/>
+        <location line="+34"/>
         <source>Update</source>
         <translation>Update</translation>
     </message>
     <message>
-        <location line="+584"/>
+        <location line="+559"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Needs a newer RuyaOS than this console has. It stays installed.</translation>
     </message>
     <message>
-        <location line="-460"/>
-        <location line="+460"/>
+        <location line="-442"/>
+        <location line="+442"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Needs a newer RuyaOS</translation>
     </message>
@@ -968,23 +968,23 @@ This can&apos;t be undone.</translation>
         <translation>Store details are unavailable right now.</translation>
     </message>
     <message>
-        <location line="+204"/>
+        <location line="+134"/>
         <location line="+9"/>
         <source>This app can</source>
         <translation>This app can</translation>
     </message>
     <message>
-        <location line="-216"/>
+        <location line="-146"/>
         <source>The update adds: %1</source>
         <translation>The update adds: %1</translation>
     </message>
     <message>
-        <location line="-621"/>
+        <location line="-569"/>
         <source>Import from USB</source>
         <translation>Import from USB</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-25"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
@@ -1001,63 +1001,62 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+33"/>
+        <location line="+32"/>
         <source>Close app</source>
         <translation>Close app</translation>
     </message>
     <message>
-        <location line="-33"/>
-        <location line="+33"/>
+        <location line="-32"/>
+        <location line="+32"/>
         <source>Close game</source>
         <translation>Close game</translation>
     </message>
     <message>
-        <location line="-31"/>
+        <location line="-30"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
     <message>
-        <location line="+29"/>
-        <location line="+481"/>
+        <location line="+28"/>
+        <location line="+463"/>
         <source>Game options</source>
         <translation>Game options</translation>
     </message>
     <message>
-        <location line="-478"/>
+        <location line="-460"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
     <message>
-        <location line="+484"/>
+        <location line="+465"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="-6"/>
-        <location line="+1"/>
+        <location line="-5"/>
         <location line="+3"/>
         <location line="+3"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+55"/>
         <source>Running</source>
         <translation>Running</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+36"/>
+        <location line="+32"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
     <message>
-        <location line="-33"/>
+        <location line="-29"/>
         <source>Installed through Steam</source>
         <translation>Installed through Steam</translation>
     </message>
     <message>
-        <location line="+86"/>
+        <location line="+82"/>
         <source>Start this game from Steam for now.</source>
         <translation>Start this game from Steam for now.</translation>
     </message>
@@ -1067,7 +1066,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 % · It keeps going if you leave this page.</translation>
     </message>
     <message>
-        <location line="-586"/>
+        <location line="-561"/>
         <source>Download %1 · %2 on disk</source>
         <translation>Download %1 · %2 on disk</translation>
     </message>
@@ -1082,7 +1081,7 @@ This can&apos;t be undone.</translation>
         <translation>%1 on disk</translation>
     </message>
     <message>
-        <location line="+587"/>
+        <location line="+562"/>
         <source>Update ready: version %1</source>
         <translation>Update ready: version %1</translation>
     </message>
@@ -3551,13 +3550,13 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ImportSheet</name>
     <message>
-        <location filename="../qml/ImportSheet.qml" line="+110"/>
-        <location line="+547"/>
+        <location filename="../qml/ImportSheet.qml" line="+101"/>
+        <location line="+545"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
     <message>
-        <location line="-531"/>
+        <location line="-529"/>
         <source>Needs a system</source>
         <translation>Needs a system</translation>
     </message>
@@ -3648,7 +3647,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+836"/>
+        <location line="+834"/>
         <source>and %n more</source>
         <translation>
             <numerusform>and %n more</numerusform>
@@ -3656,7 +3655,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-829"/>
+        <location line="-827"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n file can&apos;t be imported.</numerusform>
@@ -3780,20 +3779,20 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+453"/>
+        <location line="+451"/>
         <location line="+190"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-642"/>
+        <location line="-640"/>
         <location line="+16"/>
-        <location line="+834"/>
+        <location line="+832"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-848"/>
+        <location line="-846"/>
         <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
@@ -3811,7 +3810,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+620"/>
+        <location line="+618"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
@@ -4684,6 +4683,37 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>Restart the console if it keeps running.</source>
         <translation>Restart the console if it keeps running.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>No copy of the game was given to it.</source>
+        <comment>A game that needs the player&apos;s own copy (a ROM) got none: refused, cancelled or timed out</comment>
+        <translation>No copy of the game was given to it.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only the profile that is playing can give it your copy.</source>
+        <translation>Only the profile that is playing can give it your copy.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Your copy was deleted, or its drive is not connected.</source>
+        <translation>Your copy was deleted, or its drive is not connected.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The console could not give it your copy. Try again.</source>
+        <translation>The console could not give it your copy. Try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The console could not reach your copies. Try again.</source>
+        <translation>The console could not reach your copies. Try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The copy it was given is not one it can use.</source>
+        <translation>The copy it was given is not one it can use.</translation>
     </message>
 </context>
 <context>
@@ -6053,7 +6083,10 @@ This can&apos;t be undone.</translation>
     <message numerus="yes">
         <location line="+1"/>
         <source>You have %n versions it accepts. It asks which one the first time it starts.</source>
-        <translation><numerusform>You have %n versions it accepts. It asks which one the first time it starts.</numerusform><numerusform>You have %n versions it accepts. It asks which one the first time it starts.</numerusform></translation>
+        <translation>
+            <numerusform>You have %n versions it accepts. It asks which one the first time it starts.</numerusform>
+            <numerusform>You have %n versions it accepts. It asks which one the first time it starts.</numerusform>
+        </translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7507,7 +7540,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+410"/>
+        <location line="+424"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
@@ -7549,19 +7582,19 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+206"/>
+        <location line="+205"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-207"/>
-        <location line="+209"/>
+        <location line="-206"/>
+        <location line="+208"/>
         <location line="+929"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2415"/>
+        <location line="-2428"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
@@ -7571,35 +7604,35 @@ This can&apos;t be undone.</translation>
         <translation>Restart to finish.</translation>
     </message>
     <message>
-        <location line="+250"/>
+        <location line="+254"/>
         <source>The game could not be closed</source>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1027"/>
+        <location line="+1037"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+206"/>
+        <location line="+205"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-200"/>
-        <location line="+205"/>
+        <location line="-199"/>
+        <location line="+204"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="-185"/>
+        <location line="-184"/>
         <source>Recent</source>
         <translation>Recent</translation>
     </message>
     <message>
-        <location line="+184"/>
+        <location line="+183"/>
         <source>Close game</source>
         <translation>Close game</translation>
     </message>
@@ -7672,7 +7705,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2357"/>
+        <location line="-2370"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7687,13 +7720,13 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+301"/>
+        <location line="+315"/>
         <location line="+108"/>
         <source>Running app</source>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1089"/>
+        <location line="+1088"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>

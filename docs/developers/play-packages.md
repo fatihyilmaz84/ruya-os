@@ -450,7 +450,7 @@ An update never runs while the game is running, and never adds a permission sile
   }
   ```
 
-  When no ROM comes, your game does not start, and the launcher says why with one of these codes (fixed codes, which the console's own message for the player is keyed to):
+  When no ROM comes, your game does not start, and the launcher says why with one of these codes (fixed codes, which the console's own message for the player is keyed to: the run ends `launch-failed`, `Session1.LaunchFailed` carries the code and the player's toast says why, ADR-060):
 
   | Code | Meaning |
   |---|---|
@@ -460,6 +460,8 @@ An update never runs while the game is running, and never adds a permission sile
   | `launch.rom_failed` | The console's ROM door failed or was busy |
   | `launch.rom_bus` | The console's ROM door could not be reached |
   | `launch.rom_mismatch` | What the player gave is not one of your dumps |
+
+  A code outside this table is ignored: the run ends as if no code had been given (a non-zero exit is `crashed`), and the player sees the generic toast without a reason.
 
   Verified for native packages on the host; under Wine and Proton `${rom}` is not verified yet.
 - **Before the game runs.** The console checks the `system` against its `systems.toml` at install (`requires.system_unknown`); a port of a system the console has no ROMs of cannot be installed. The console links your port with the player's collection by the same rule the launcher picks a ROM by: an entry matches when its system is your `system` and its primary SHA-1 is one of your `sha1`, and of several the one whose SHA-1 comes first in your list is tried first (then the lowest entry id). So order `sha1` best dump first. **Planned (RUY-1986):** the game's page and the Library show "Needs your copy of <name>" until a matching dump is in the collection, and the entry's page lists the ports that use it.

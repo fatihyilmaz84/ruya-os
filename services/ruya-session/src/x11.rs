@@ -33,7 +33,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::apps::Display;
 use ruya_flatpak::valid_session_app_id;
@@ -252,6 +252,15 @@ pub trait X11Os {
     /// Sends `message` as one datagram to the service manager's notify socket (`NOTIFY_SOCKET`: a
     /// path, or an abstract name after `@`).
     fn notify_manager(&mut self, socket: &str, message: &str) -> io::Result<()>;
+    /// Sends `BARRIER=1` to that socket with the write end of a fresh pipe and waits at most `max`
+    /// for the manager to close it, which it does once it has taken every message sent before
+    /// (`sd_notify_barrier`): true when it did in time (ADR-060).
+    fn notify_barrier(&mut self, socket: &str, max: Duration) -> io::Result<bool>;
+    /// The wall clock: a `.play` status file's last change is compared with it.
+    fn wall_now(&self) -> SystemTime;
+    /// A `.play` app's status file, `rel` below the profile's home `home`, and its last change
+    /// (`app_run::read_play_state`: no link followed, at most `MAX_STATE_BYTES`).
+    fn read_play_state(&self, home: &Path, rel: &str) -> io::Result<(Vec<u8>, SystemTime)>;
     fn alive(&self, pid: u32) -> bool;
     /// Binds the private datagram socket the satellite notifies (replacing an older one).
     fn notify_bind(&mut self, path: &Path) -> io::Result<()>;
@@ -553,7 +562,7 @@ mod linux {
     use std::collections::HashMap;
     use std::fs::{DirBuilder, File, OpenOptions, Permissions};
     use std::io::{self, Read, Write};
-    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::fd::{AsFd, FromRawFd, OwnedFd};
     use std::os::linux::net::SocketAddrExt;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::os::unix::io::AsRawFd;
@@ -561,7 +570,7 @@ mod linux {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::path::Path;
     use std::process::{Child, Command, ExitStatus, Stdio};
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime};
 
     #[derive(Default)]
     pub struct LinuxOs {
@@ -580,6 +589,47 @@ mod linux {
         }
         // SAFETY: both descriptors were just opened by pipe2 and nothing else owns them.
         Ok(unsafe { (File::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+    }
+
+    /// A datagram socket connected to the service manager's notify socket (`NOTIFY_SOCKET`: a
+    /// path, or an abstract name after `@`).
+    fn manager_socket(socket: &str) -> io::Result<UnixDatagram> {
+        let sock = UnixDatagram::unbound()?;
+        match socket.strip_prefix('@') {
+            Some(name) => sock.connect_addr(&SocketAddr::from_abstract_name(name.as_bytes())?)?,
+            None => sock.connect(socket)?,
+        }
+        Ok(sock)
+    }
+
+    /// Waits at most `max` for every write end of the pipe `read` to be closed: true when they
+    /// were (`POLLHUP`).
+    fn wait_hangup(read: &File, max: Duration) -> io::Result<bool> {
+        let deadline = Instant::now() + max;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let mut pfd = libc::pollfd {
+                fd: read.as_raw_fd(),
+                events: 0,
+                revents: 0,
+            };
+            let ms = libc::c_int::try_from(left.as_millis()).unwrap_or(libc::c_int::MAX);
+            // SAFETY: poll(2) on one pollfd that lives through the call.
+            let n = unsafe { libc::poll(&mut pfd, 1, ms) };
+            if n < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(err);
+            }
+            if pfd.revents & libc::POLLHUP != 0 {
+                return Ok(true);
+            }
+            if left.is_zero() {
+                return Ok(false);
+            }
+        }
     }
 
     fn command(argv: &[String], env: &[(String, Option<String>)]) -> Command {
@@ -743,17 +793,23 @@ mod linux {
             Ok(end_of(child.wait()?))
         }
         fn notify_manager(&mut self, socket: &str, message: &str) -> io::Result<()> {
-            let sock = UnixDatagram::unbound()?;
-            match socket.strip_prefix('@') {
-                Some(name) => {
-                    let addr = SocketAddr::from_abstract_name(name.as_bytes())?;
-                    sock.send_to_addr(message.as_bytes(), &addr)?;
-                }
-                None => {
-                    sock.send_to(message.as_bytes(), socket)?;
-                }
-            }
+            manager_socket(socket)?.send(message.as_bytes())?;
             Ok(())
+        }
+        fn notify_barrier(&mut self, socket: &str, max: Duration) -> io::Result<bool> {
+            let sock = manager_socket(socket)?;
+            let (read, write) = cloexec_pipe()?;
+            // The one SCM_RIGHTS send (ruya-seqpacket); it takes any connected socket.
+            ruya_seqpacket::send_with_fds(sock.as_fd(), b"BARRIER=1", &[write.as_fd()])?;
+            // The manager holds the only other write end now: its close is the answer.
+            drop(write);
+            wait_hangup(&read, max)
+        }
+        fn wall_now(&self) -> SystemTime {
+            SystemTime::now()
+        }
+        fn read_play_state(&self, home: &Path, rel: &str) -> io::Result<(Vec<u8>, SystemTime)> {
+            crate::app_run::read_play_state(home, rel)
         }
         fn alive(&self, pid: u32) -> bool {
             // Only a process that is not a zombie counts.
@@ -940,6 +996,35 @@ mod linux {
             assert!(os
                 .notify_manager(&format!("{}/none", dir.path().display()), &message)
                 .is_err());
+        }
+
+        #[test]
+        fn the_barrier_carries_its_pipe_and_the_managers_close_answers_it() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("notify");
+            let sock = UnixDatagram::bind(&path).expect("bind");
+            let socket = path.to_str().expect("utf-8").to_owned();
+            // The manager: takes the datagram and its one descriptor, then closes it.
+            let manager = std::thread::spawn(move || {
+                let got = ruya_seqpacket::receive(sock.as_fd(), 64, 2).expect("receive");
+                assert_eq!(got.data, b"BARRIER=1");
+                assert_eq!(got.fds.len(), 1, "one pipe end");
+                assert!(!got.truncated);
+                sock
+            });
+            let mut os = LinuxOs::default();
+            assert!(os
+                .notify_barrier(&socket, Duration::from_secs(5))
+                .expect("barrier"));
+            // A manager that keeps the pipe open: the wait runs out.
+            let sock = manager.join().expect("manager");
+            let kept = std::thread::spawn(move || {
+                ruya_seqpacket::receive(sock.as_fd(), 64, 2).expect("receive")
+            });
+            assert!(!os
+                .notify_barrier(&socket, Duration::from_millis(200))
+                .expect("barrier"));
+            drop(kept.join().expect("kept"));
         }
     }
 }
@@ -1129,6 +1214,7 @@ mod tests {
             notify_socket: Some(SOCKET),
             runtime_dir,
             wayland_display,
+            home: None,
         };
         app_run::run(os, DisplayMode::X11, app_id, app_args, &env)
     }

@@ -561,7 +561,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+333"/>
+        <location filename="../qml/AppDetailPage.qml" line="+299"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
@@ -765,12 +765,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-14"/>
-        <location line="+399"/>
+        <location line="+385"/>
         <source>Steam</source>
         <translation>Steam</translation>
     </message>
     <message>
-        <location line="-398"/>
+        <location line="-384"/>
         <source>Steam app ID</source>
         <translation>Steam uygulama kimliği</translation>
     </message>
@@ -855,29 +855,29 @@ Bu geri alınamaz.</translation>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
     <message>
-        <location line="+287"/>
+        <location line="+321"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="-43"/>
         <source>Read</source>
         <translation>Oku</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+99"/>
         <source>Needs your copy</source>
         <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Kopyanız gerekli</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="-43"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
         <translation>Kullanılamıyor</translation>
     </message>
     <message>
-        <location line="+139"/>
+        <location line="+187"/>
         <source>Your copy</source>
         <translation>Kopyanız</translation>
     </message>
@@ -887,7 +887,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu kopyayı kullanan oyunlar</translation>
     </message>
     <message>
-        <location line="+115"/>
+        <location line="-7"/>
         <source>No special permissions.</source>
         <translation>Özel bir izni yok.</translation>
     </message>
@@ -932,24 +932,24 @@ Bu geri alınamaz.</translation>
         <translation>Kaldırmak için önce oyunu kapatın.</translation>
     </message>
     <message>
-        <location line="-974"/>
+        <location line="-877"/>
         <source>Install</source>
         <translation>Kur</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+36"/>
+        <location line="+34"/>
         <source>Update</source>
         <translation>Güncelle</translation>
     </message>
     <message>
-        <location line="+584"/>
+        <location line="+559"/>
         <source>Needs a newer RuyaOS than this console has. It stays installed.</source>
         <translation>Bu konsoldakinden daha yeni bir RuyaOS gerekiyor. Yüklü kalır.</translation>
     </message>
     <message>
-        <location line="-460"/>
-        <location line="+460"/>
+        <location line="-442"/>
+        <location line="+442"/>
         <source>Needs a newer RuyaOS</source>
         <translation>Daha yeni bir RuyaOS gerekiyor</translation>
     </message>
@@ -959,23 +959,23 @@ Bu geri alınamaz.</translation>
         <translation>Mağaza ayrıntıları şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+204"/>
+        <location line="+134"/>
         <location line="+9"/>
         <source>This app can</source>
         <translation>Bu uygulama şunları yapabilir</translation>
     </message>
     <message>
-        <location line="-216"/>
+        <location line="-146"/>
         <source>The update adds: %1</source>
         <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
     <message>
-        <location line="-621"/>
+        <location line="-569"/>
         <source>Import from USB</source>
         <translation>USB&apos;den içe aktar</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-25"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
@@ -992,63 +992,62 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+33"/>
+        <location line="+32"/>
         <source>Close app</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-33"/>
-        <location line="+33"/>
+        <location line="-32"/>
+        <location line="+32"/>
         <source>Close game</source>
         <translation>Oyunu kapat</translation>
     </message>
     <message>
-        <location line="-31"/>
+        <location line="-30"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
     <message>
-        <location line="+29"/>
-        <location line="+481"/>
+        <location line="+28"/>
+        <location line="+463"/>
         <source>Game options</source>
         <translation>Oyun seçenekleri</translation>
     </message>
     <message>
-        <location line="-478"/>
+        <location line="-460"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
     <message>
-        <location line="+484"/>
+        <location line="+465"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
     <message>
-        <location line="-6"/>
-        <location line="+1"/>
+        <location line="-5"/>
         <location line="+3"/>
         <location line="+3"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+55"/>
         <source>Running</source>
         <translation>Çalışıyor</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+36"/>
+        <location line="+32"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
     <message>
-        <location line="-33"/>
+        <location line="-29"/>
         <source>Installed through Steam</source>
         <translation>Steam üzerinden kuruldu</translation>
     </message>
     <message>
-        <location line="+86"/>
+        <location line="+82"/>
         <source>Start this game from Steam for now.</source>
         <translation>Bu oyunu şimdilik Steam&apos;den başlatın.</translation>
     </message>
@@ -1058,7 +1057,7 @@ Bu geri alınamaz.</translation>
         <translation>%%1 · Bu sayfadan çıksanız da sürer.</translation>
     </message>
     <message>
-        <location line="-586"/>
+        <location line="-561"/>
         <source>Download %1 · %2 on disk</source>
         <translation>İndirme %1 · Diskte %2</translation>
     </message>
@@ -1073,7 +1072,7 @@ Bu geri alınamaz.</translation>
         <translation>Diskte %1</translation>
     </message>
     <message>
-        <location line="+587"/>
+        <location line="+562"/>
         <source>Update ready: version %1</source>
         <translation>Güncelleme hazır: sürüm %1</translation>
     </message>
@@ -3538,13 +3537,13 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ImportSheet</name>
     <message>
-        <location filename="../qml/ImportSheet.qml" line="+110"/>
-        <location line="+547"/>
+        <location filename="../qml/ImportSheet.qml" line="+101"/>
+        <location line="+545"/>
         <source>USB drive</source>
         <translation>USB sürücü</translation>
     </message>
     <message>
-        <location line="-531"/>
+        <location line="-529"/>
         <source>Needs a system</source>
         <translation>Sistem gerekli</translation>
     </message>
@@ -3628,14 +3627,14 @@ Bu geri alınamaz.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+836"/>
+        <location line="+834"/>
         <source>and %n more</source>
         <translation>
             <numerusform>ve %n tane daha</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-829"/>
+        <location line="-827"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n dosya içe aktarılamıyor.</numerusform>
@@ -3758,20 +3757,20 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+453"/>
+        <location line="+451"/>
         <location line="+190"/>
         <source>Cancel</source>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-642"/>
+        <location line="-640"/>
         <location line="+16"/>
-        <location line="+834"/>
+        <location line="+832"/>
         <source>Close</source>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="-848"/>
+        <location line="-846"/>
         <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
@@ -3789,7 +3788,7 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+620"/>
+        <location line="+618"/>
         <source>Import</source>
         <translation>İçe aktar</translation>
     </message>
@@ -4651,6 +4650,37 @@ Bu geri alınamaz.</translation>
         <location line="+1"/>
         <source>Restart the console if it keeps running.</source>
         <translation>Çalışmaya devam ederse konsolu yeniden başlatın.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>No copy of the game was given to it.</source>
+        <comment>A game that needs the player&apos;s own copy (a ROM) got none: refused, cancelled or timed out</comment>
+        <translation>Ona oyunun bir kopyası verilmedi.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only the profile that is playing can give it your copy.</source>
+        <translation>Kopyanızı ona yalnızca oynayan profil verebilir.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Your copy was deleted, or its drive is not connected.</source>
+        <translation>Kopyanız silindi ya da sürücüsü takılı değil.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The console could not give it your copy. Try again.</source>
+        <translation>Konsol kopyanızı ona veremedi. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The console could not reach your copies. Try again.</source>
+        <translation>Konsol kopyalarınıza ulaşamadı. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The copy it was given is not one it can use.</source>
+        <translation>Ona verilen kopya, kullanabileceği bir kopya değil.</translation>
     </message>
 </context>
 <context>
@@ -6015,7 +6045,9 @@ Bu geri alınamaz.</translation>
     <message numerus="yes">
         <location line="+1"/>
         <source>You have %n versions it accepts. It asks which one the first time it starts.</source>
-        <translation><numerusform>Kabul ettiği %n sürümünüz var. İlk başladığında hangisini kullanacağını sorar.</numerusform></translation>
+        <translation>
+            <numerusform>Kabul ettiği %n sürümünüz var. İlk başladığında hangisini kullanacağını sorar.</numerusform>
+        </translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7459,7 +7491,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+410"/>
+        <location line="+424"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -7501,19 +7533,19 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+206"/>
+        <location line="+205"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-207"/>
-        <location line="+209"/>
+        <location line="-206"/>
+        <location line="+208"/>
         <location line="+929"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2415"/>
+        <location line="-2428"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
@@ -7523,35 +7555,35 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlat.</translation>
     </message>
     <message>
-        <location line="+250"/>
+        <location line="+254"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1027"/>
+        <location line="+1037"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+206"/>
+        <location line="+205"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-200"/>
-        <location line="+205"/>
+        <location line="-199"/>
+        <location line="+204"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-185"/>
+        <location line="-184"/>
         <source>Recent</source>
         <translation>Son oynananlar</translation>
     </message>
     <message>
-        <location line="+184"/>
+        <location line="+183"/>
         <source>Close game</source>
         <translation>Oyunu kapat</translation>
     </message>
@@ -7624,7 +7656,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2357"/>
+        <location line="-2370"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7639,13 +7671,13 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+301"/>
+        <location line="+315"/>
         <location line="+108"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1089"/>
+        <location line="+1088"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
