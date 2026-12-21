@@ -262,163 +262,247 @@
    "h": 720,
    "title": "14 Downloads tab with a failed download (its rows are RUY-2019's to refine) · Türkçe · 720p"
   },
-  "Downloads-empty.dc.html": {
+  "Downloads-menu.dc.html": {
    "x": 0,
    "y": 18600,
+   "w": 1920,
+   "h": 1080,
+   "title": "14b Options of a running download · 1080p"
+  },
+  "Downloads-menu-tr.dc.html": {
+   "x": 2000,
+   "y": 18600,
+   "w": 1920,
+   "h": 1080,
+   "title": "14b Options of a running download · Türkçe · 1080p"
+  },
+  "Downloads-menu-720.dc.html": {
+   "x": 4000,
+   "y": 18600,
+   "w": 1280,
+   "h": 720,
+   "title": "14b Options of a running download · 720p"
+  },
+  "Downloads-menu-tr-720.dc.html": {
+   "x": 5360,
+   "y": 18600,
+   "w": 1280,
+   "h": 720,
+   "title": "14b Options of a running download · Türkçe · 720p"
+  },
+  "Downloads-queued.dc.html": {
+   "x": 0,
+   "y": 19800,
+   "w": 1920,
+   "h": 1080,
+   "title": "14c Options of a queued download (the first in the queue has no Move to front) · 1080p"
+  },
+  "Downloads-queued-tr.dc.html": {
+   "x": 2000,
+   "y": 19800,
+   "w": 1920,
+   "h": 1080,
+   "title": "14c Options of a queued download (the first in the queue has no Move to front) · Türkçe · 1080p"
+  },
+  "Downloads-paused.dc.html": {
+   "x": 0,
+   "y": 21000,
+   "w": 1920,
+   "h": 1080,
+   "title": "14d Options of a paused download · 1080p"
+  },
+  "Downloads-paused-tr.dc.html": {
+   "x": 2000,
+   "y": 21000,
+   "w": 1920,
+   "h": 1080,
+   "title": "14d Options of a paused download · Türkçe · 1080p"
+  },
+  "Downloads-failed.dc.html": {
+   "x": 0,
+   "y": 22200,
+   "w": 1920,
+   "h": 1080,
+   "title": "14e Options of a failed download · 1080p"
+  },
+  "Downloads-failed-tr.dc.html": {
+   "x": 2000,
+   "y": 22200,
+   "w": 1920,
+   "h": 1080,
+   "title": "14e Options of a failed download · Türkçe · 1080p"
+  },
+  "Downloads-cancelled.dc.html": {
+   "x": 0,
+   "y": 23400,
+   "w": 1920,
+   "h": 1080,
+   "title": "14f After Cancel download: the row is gone, the next one has the focus · 1080p"
+  },
+  "Downloads-cancelled-tr.dc.html": {
+   "x": 2000,
+   "y": 23400,
+   "w": 1920,
+   "h": 1080,
+   "title": "14f After Cancel download: the row is gone, the next one has the focus · Türkçe · 1080p"
+  },
+  "Downloads-empty.dc.html": {
+   "x": 0,
+   "y": 24600,
    "w": 1920,
    "h": 1080,
    "title": "15 Downloads tab, nothing there · 1080p"
   },
   "Downloads-empty-tr.dc.html": {
    "x": 2000,
-   "y": 18600,
+   "y": 24600,
    "w": 1920,
    "h": 1080,
    "title": "15 Downloads tab, nothing there · Türkçe · 1080p"
   },
   "Performance.dc.html": {
    "x": 0,
-   "y": 19800,
+   "y": 25800,
    "w": 1920,
    "h": 1080,
    "title": "16 Performance tab as today (RUY-2018 redraws it) · 1080p"
   },
   "Performance-tr.dc.html": {
    "x": 2000,
-   "y": 19800,
+   "y": 25800,
    "w": 1920,
    "h": 1080,
    "title": "16 Performance tab as today (RUY-2018 redraws it) · Türkçe · 1080p"
   },
   "Audio.dc.html": {
    "x": 0,
-   "y": 21000,
+   "y": 27000,
    "w": 1920,
    "h": 1080,
    "title": "17 Audio tab: output, no volume slider · 1080p"
   },
   "Audio-tr.dc.html": {
    "x": 2000,
-   "y": 21000,
+   "y": 27000,
    "w": 1920,
    "h": 1080,
    "title": "17 Audio tab: output, no volume slider · Türkçe · 1080p"
   },
   "Audio-720.dc.html": {
    "x": 4000,
-   "y": 21000,
+   "y": 27000,
    "w": 1280,
    "h": 720,
    "title": "17 Audio tab: output, no volume slider · 720p"
   },
   "Audio-tr-720.dc.html": {
    "x": 5360,
-   "y": 21000,
+   "y": 27000,
    "w": 1280,
    "h": 720,
    "title": "17 Audio tab: output, no volume slider · Türkçe · 720p"
   },
   "Audio-error.dc.html": {
    "x": 0,
-   "y": 22200,
+   "y": 28200,
    "w": 1920,
    "h": 1080,
    "title": "18 Error: the output could not be switched · 1080p"
   },
   "Audio-error-tr.dc.html": {
    "x": 2000,
-   "y": 22200,
+   "y": 28200,
    "w": 1920,
    "h": 1080,
    "title": "18 Error: the output could not be switched · Türkçe · 1080p"
   },
   "Audio-error-720.dc.html": {
    "x": 4000,
-   "y": 22200,
+   "y": 28200,
    "w": 1280,
    "h": 720,
    "title": "18 Error: the output could not be switched · 720p"
   },
   "Audio-error-tr-720.dc.html": {
    "x": 5360,
-   "y": 22200,
+   "y": 28200,
    "w": 1280,
    "h": 720,
    "title": "18 Error: the output could not be switched · Türkçe · 720p"
   },
   "Controllers.dc.html": {
    "x": 0,
-   "y": 23400,
+   "y": 29400,
    "w": 1920,
    "h": 1080,
    "title": "19 Controllers tab · 1080p"
   },
   "Controllers-tr.dc.html": {
    "x": 2000,
-   "y": 23400,
+   "y": 29400,
    "w": 1920,
    "h": 1080,
    "title": "19 Controllers tab · Türkçe · 1080p"
   },
   "Controllers-none.dc.html": {
    "x": 0,
-   "y": 24600,
+   "y": 30600,
    "w": 1920,
    "h": 1080,
    "title": "20 Controllers tab, none connected · 1080p"
   },
   "Power.dc.html": {
    "x": 0,
-   "y": 25800,
+   "y": 31800,
    "w": 1920,
    "h": 1080,
    "title": "21 Settings and power, always the last tab · 1080p"
   },
   "Power-tr.dc.html": {
    "x": 2000,
-   "y": 25800,
+   "y": 31800,
    "w": 1920,
    "h": 1080,
    "title": "21 Settings and power, always the last tab · Türkçe · 1080p"
   },
   "Power-720.dc.html": {
    "x": 4000,
-   "y": 25800,
+   "y": 31800,
    "w": 1280,
    "h": 720,
    "title": "21 Settings and power, always the last tab · 720p"
   },
   "Power-tr-720.dc.html": {
    "x": 5360,
-   "y": 25800,
+   "y": 31800,
    "w": 1280,
    "h": 720,
    "title": "21 Settings and power, always the last tab · Türkçe · 720p"
   },
   "Power-hold.dc.html": {
    "x": 0,
-   "y": 27000,
+   "y": 33000,
    "w": 1920,
    "h": 1080,
    "title": "22 Guide held for 2 s: the same tab, on Suspend · 1080p"
   },
   "Home-hint.dc.html": {
    "x": 0,
-   "y": 28200,
+   "y": 34200,
    "w": 1920,
    "h": 1080,
    "title": "23 Home while an app runs: the last hint names the Hub · 1080p"
   },
   "Home-hint-tr.dc.html": {
    "x": 2000,
-   "y": 28200,
+   "y": 34200,
    "w": 1920,
    "h": 1080,
    "title": "23 Home while an app runs: the last hint names the Hub · Türkçe · 1080p"
   },
   "Main.dc.html": {
    "x": 0,
-   "y": 29700,
+   "y": 35700,
    "w": 1920,
    "h": 1080,
    "title": "Main: the parameterised screen (scene, lang, theme)"
@@ -461,6 +545,18 @@
   "Downloads-tr.dc.html",
   "Downloads-720.dc.html",
   "Downloads-tr-720.dc.html",
+  "Downloads-menu.dc.html",
+  "Downloads-menu-tr.dc.html",
+  "Downloads-menu-720.dc.html",
+  "Downloads-menu-tr-720.dc.html",
+  "Downloads-queued.dc.html",
+  "Downloads-queued-tr.dc.html",
+  "Downloads-paused.dc.html",
+  "Downloads-paused-tr.dc.html",
+  "Downloads-failed.dc.html",
+  "Downloads-failed-tr.dc.html",
+  "Downloads-cancelled.dc.html",
+  "Downloads-cancelled-tr.dc.html",
   "Downloads-empty.dc.html",
   "Downloads-empty-tr.dc.html",
   "Performance.dc.html",
@@ -518,7 +614,7 @@
   },
   "n3": {
    "x": -1100,
-   "y": 21000,
+   "y": 27000,
    "w": 1000,
    "fill": "blue",
    "size": 24,
@@ -526,15 +622,23 @@
   },
   "n5": {
    "x": -1100,
-   "y": 28200,
+   "y": 34200,
    "w": 1000,
    "fill": "blue",
    "size": 24,
-   "text": "Home gets 2:3 covers (your decision, 22 December). These two boards only show the Guide hint; the full Home redraw is its own ticket, RUY-2039."
+   "text": "Home gets 2:3 covers (your decision, 22 December). These two boards follow the redrawn canvas RuyaOS Home; here only the Guide hint is new."
+  },
+  "n6": {
+   "x": -1100,
+   "y": 18600,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "text": "Menu, or holding A, on a download opens its options. Running: Pause. Paused: Resume. Queued: Move to front, unless it is already first. Failed: Retry. Then Details, and Cancel download while it is not finished. Cancel asks nothing: a short message confirms it, and the next download gets the focus. A finished download has Details only. Downloads that cannot pause show no Pause."
   },
   "n4": {
    "x": -1100,
-   "y": 25800,
+   "y": 31800,
    "w": 1000,
    "fill": "gray",
    "size": 24,

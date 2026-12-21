@@ -40,12 +40,13 @@ body{margin:0}
 .run .nm{font-size:34px;font-weight:600;line-height:41px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .run .st{margin-top:4px;font-size:30px;line-height:36px;white-space:nowrap}
 .run .pt{margin-top:4px;font-size:24px;line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.run.anch{background:var(--selectedFill)}
+.run.anch,.dl.anch{background:var(--selectedFill)}
 .homeb{position:absolute;left:36px;bottom:0;width:688px}
 .menu{position:absolute;left:880px;width:560px;box-sizing:border-box;border-radius:32px;padding:36px 16px 16px}
 .menu .mt{padding:0 36px;font-size:34px;font-weight:600;line-height:41px;margin-bottom:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .menu .mr{height:76px;box-sizing:border-box;border-radius:38px;padding:0 36px;display:flex;align-items:center;gap:16px;font-size:30px;margin-bottom:8px}
 .menu .mr:last-child{margin-bottom:0}
+.menu .dv{height:1px;background:var(--glassBorder);margin:0 36px 8px}
 .hp{height:76px;box-sizing:border-box;border-radius:38px;padding:0 36px;display:flex;align-items:center;gap:16px;font-size:34px;font-weight:600;white-space:nowrap}
 .two .hp{flex:1 1 0;min-width:0;justify-content:center;padding:0 16px}
 .hp .l{flex:0 0 auto}
@@ -70,24 +71,27 @@ body{margin:0}
 .dl .r1 .n{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .dl .r1 .s{display:flex;align-items:center;gap:8px}
 .dl .r1 .ms{font-size:32px;width:32px;height:32px}
-.dl .bar{margin:8px 0;height:16px;border-radius:8px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);overflow:hidden}
+.dl .t2{margin-top:4px}
+.dl .bar{margin:8px 0 4px;height:16px;border-radius:8px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);overflow:hidden}
 .dl .bar i{display:block;height:16px;border-radius:8px;background:var(--text)}
 .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:300;color:#f2f4f8}
 .emp{height:646px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;text-align:center}
 .emp .ms{font-size:64px;width:64px;height:64px}
 .emp .e1{font-size:30px;line-height:38px}
 .hints{position:absolute;left:96px;top:986px}
-.shade{position:absolute;left:0;right:0;top:898px;height:182px;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 44px,var(--background) 88px)}
+.shade{position:absolute;left:0;right:0;top:922px;height:158px;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 32px,var(--background) 64px)}
 .toast{position:absolute;right:96px;top:150px;width:480px;height:112px;box-sizing:border-box;border-radius:32px;padding:24px;display:flex;align-items:center;gap:24px;background:var(--toastBackground)}
-.hero{position:absolute;left:96px;top:196px}
-.hero .t{font-size:96px;font-weight:700;letter-spacing:-.02em;line-height:1.1}
-.hero .bs{display:flex;gap:16px;margin-top:24px}
+.hero{position:absolute;left:96px;top:170px}
+.hero .t{font-size:96px;font-weight:700;letter-spacing:-.02em;line-height:110px}
+.hero .m{margin-top:8px;font-size:30px;line-height:36px}
+.rowt{position:absolute;left:120px;top:456px;font-size:30px;font-weight:600;line-height:60px}
+.hero .bs{display:flex;gap:24px;margin-top:24px}
 .hero .bt{height:84px;box-sizing:border-box;border-radius:42px;padding:0 36px;display:flex;align-items:center;font-size:34px;font-weight:600}
-.shelf{position:absolute;left:96px;top:470px;display:flex;gap:24px}
+.shelf{position:absolute;left:96px;top:524px;display:flex;gap:24px}
 .shelf .cd{width:224px}
 .shelf .a{position:relative;width:224px;height:336px;border-radius:18px;overflow:hidden}
 .shelf .c{margin-top:8px;font-size:24px;line-height:30px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.shelf .cd.on{transform:scale(1.08);margin-right:12px;margin-left:9px}
+.shelf .cd.on{transform:scale(1.08);position:relative;z-index:2}
 .shelf .cd.on .a::after{content:"";position:absolute;inset:0;border-radius:18px;box-shadow:inset 0 0 0 4px var(--focusRing)}
 .runp{position:absolute;right:8px;top:8px;height:36px;border-radius:18px;padding:0 16px;font-size:20px;font-weight:600;line-height:36px;background:var(--toastBackground);text-transform:uppercase;letter-spacing:.04em}
 </style>
@@ -109,7 +113,9 @@ body{margin:0}
       <sc-for list="{{nav}}" as="n" hint-placeholder-count="5"><span class="{{n.cls}}" style="height:76px">{{n.label}}</span></sc-for>
       <span class="rw-navpill" style="height:76px"><span class="ms">settings</span></span>
     </div>
-    <div class="hero"><div class="t">Lanternfall</div><div class="bs"><span class="bt surf">{{S.resume}}</span><span class="bt surf">{{S.details}}</span></div></div>
+    <div class="hero"><div class="t">Lanternfall</div><div class="m">{{S.meta}}</div><div class="bs"><span class="bt surf">{{S.resume}}</span><span class="bt surf">{{S.details}}</span></div></div>
+    <div class="rowt">{{S.cont}}</div>
+    <div class="rowt" style="top:914px;opacity:.7">{{S.pinned}}</div>
     <div class="shelf">
       <sc-for list="{{shelf}}" as="s" hint-placeholder-count="4">
         <div class="{{s.cls}}"><div class="a" style="background:{{s.bg}}"><div class="ini" style="font-size:64px">{{s.ini}}</div><sc-if value="{{s.run}}" hint-placeholder-val="{{false}}"><span class="runp">{{S.running}}</span></sc-if></div><div class="c">{{s.name}}</div></div>
@@ -166,7 +172,7 @@ body{margin:0}
   <div class="tray">
     <sc-if value="{{isHome}}" hint-placeholder-val="{{false}}"><span class="rw-glass strong rw-shadow-pill bell"><span class="ms">notifications</span><span class="dot" style="right:20px;top:20px"></span></span></sc-if>
     <sc-if value="{{isHub}}" hint-placeholder-val="{{true}}"><span class="ms">wifi</span></sc-if>
-    <sc-if value="{{loading}}" hint-placeholder-val="{{true}}"><span class="g"><span class="ms">download</span>42%</span></sc-if>
+    <sc-if value="{{loading}}" hint-placeholder-val="{{true}}"><span class="g"><span class="ms">download</span>{{loadPct}}</span></sc-if>
     <sc-if value="{{chip}}" hint-placeholder-val="{{true}}"><span class="g"><span class="ms">sports_esports</span><span class="ms">battery_5_bar</span>62%</span></sc-if><sc-if value="{{fold}}" hint-placeholder-val="{{false}}"><span>+1</span></sc-if>
     <span class="g w">
       <sc-for list="{{players}}" as="p" hint-placeholder-count="1"><span class="rw-avatar" style="width:48px;height:48px;font-size:24px;background:{{p.bg}};position:relative">{{p.ini}}<sc-if value="{{p.n}}" hint-placeholder-val="{{false}}"><span style="position:absolute;right:-6px;bottom:-6px;width:28px;height:28px;border-radius:50%;background:var(--primaryFill);color:var(--onPrimary);font-size:20px;font-weight:700;display:flex;align-items:center;justify-content:center">{{p.n}}</span></sc-if></span><sc-if value="{{p.name}}" hint-placeholder-val="{{false}}"><span>{{p.name}}</span></sc-if></sc-for>
@@ -176,12 +182,12 @@ body{margin:0}
 
   <sc-if value="{{hasMenu}}" hint-placeholder-val="{{false}}">
     <div class="menu rw-glass opaque rw-shadow-panel" style="top:{{menuTop}}px"><div class="mt">{{menuTitle}}</div>
-      <sc-for list="{{menu}}" as="m" hint-placeholder-count="3"><div class="{{m.cls}}"><span class="{{m.icls}}">{{m.icon}}</span>{{m.label}}</div></sc-for>
+      <sc-for list="{{menu}}" as="m" hint-placeholder-count="3"><sc-if value="{{m.div}}" hint-placeholder-val="{{false}}"><div class="dv" role="separator"></div></sc-if><div class="{{m.cls}}"><span class="{{m.icls}}">{{m.icon}}</span>{{m.label}}</div></sc-for>
     </div>
   </sc-if>
 
   <sc-if value="{{hasToast}}" hint-placeholder-val="{{false}}">
-    <div class="toast rw-shadow-panel"><span class="bdg" style="background:color-mix(in srgb, var(--toastWarning) 18%, transparent);color:var(--toastWarning)"><span class="ms">warning</span></span><div class="t1" style="white-space:normal">{{toast}}</div></div>
+    <div class="toast rw-shadow-panel"><span class="bdg" style="background:color-mix(in srgb, var(--{{toastKind}}) 18%, transparent);color:var(--{{toastKind}})"><span class="ms">{{toastIcon}}</span></span><div class="t1" style="white-space:normal">{{toast}}</div></div>
   </sc-if>
 
   <div class="rw-hints hints">
@@ -191,14 +197,14 @@ body{margin:0}
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["apps","bar","second","options","options-other","home-button","many","players","app","behind","empty","notifications","notifications-empty","downloads","downloads-empty","performance","audio","audio-error","controllers","controllers-none","power","power-hold","home"],"default":"apps"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["apps","bar","second","options","options-other","home-button","many","players","app","behind","empty","notifications","notifications-empty","downloads","downloads-empty","downloads-menu","downloads-queued","downloads-paused","downloads-failed","downloads-cancelled","performance","audio","audio-error","controllers","controllers-none","power","power-hold","home"],"default":"apps"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
 class Component extends DCLogic {
   renderVals() {
     // RUY-2017: the Ruya Hub with tabs. Sizes are 1080p design px (x u). Titles are made up.
     const scene = this.props.scene ?? 'apps';
     const tr = (this.props.lang ?? 'en') === 'tr';
     const L = (en, t) => (tr ? t : en);
-    const S = { running: L('Running', 'Çalışıyor'), home: L('Home', 'Ana ekran'), resume: L('Resume', 'Devam et'), details: L('Details', 'Ayrıntılar') };
+    const S = { running: L('Running', 'Çalışıyor'), home: L('Home', 'Ana ekran'), resume: L('Resume', 'Devam et'), details: L('Details', 'Ayrıntılar'), meta: L('Running · 12 min', 'Çalışıyor · 12 dk'), cont: L('Continue playing', 'Oynamaya devam et'), pinned: L('Pinned', 'Sabitlenenler') };
     const tint = (h) => 'linear-gradient(135deg, hsl(' + h + ', 55%, 42%), hsl(' + h + ', 55%, 18%))';
     const F = (base, on) => base + (on ? ' foc' : ' surf');
     const glyph = (t) => ({ t: t, cls: t.length > 1 ? 'rw-glyph pill' : 'rw-glyph' });
@@ -208,7 +214,7 @@ class Component extends DCLogic {
     const noGame = ['behind', 'empty'].includes(scene);
     const app = scene === 'app';
     const tabOf = { bar: 'apps', second: 'apps', options: 'apps', 'options-other': 'apps', 'home-button': 'apps', many: 'apps', players: 'apps', app: 'apps', behind: 'apps', empty: 'apps',
-      'notifications-empty': 'notifications', 'downloads-empty': 'downloads', 'audio-error': 'audio',
+      'notifications-empty': 'notifications', 'downloads-empty': 'downloads', 'downloads-menu': 'downloads', 'downloads-queued': 'downloads', 'downloads-paused': 'downloads', 'downloads-failed': 'downloads', 'downloads-cancelled': 'downloads', 'audio-error': 'audio',
       'controllers-none': 'controllers', 'power-hold': 'power' };
     const cur = tabOf[scene] ?? scene;
     const defs = [
@@ -233,7 +239,7 @@ class Component extends DCLogic {
     const action = (label, f) => ({ pill: true, label: label, cls: F('hp c', f) });
     const item = (icon, kind, t1, t2, f, pin) => ({ item: true, icon: icon, t1: t1, t2: t2, pin: !!pin, cls: F('itm', f),
       bs: kind === '' ? '' : 'background:color-mix(in srgb, var(--' + kind + ') 18%, transparent);color:var(--' + kind + ')' });
-    const dl = (o, f) => Object.assign({ dl: true, icon: '', bar: 0, sc: 'var(--text)', cls: F('dl', f) }, o);
+    const dl = (o, f, anch) => Object.assign({ dl: true, icon: '', bar: 0, sc: 'var(--text)', cls: anch ? 'dl anch' : F('dl', f) }, o);
     const cap = (t) => ({ cap: t });
     const empty = (icon, e1, e2) => ({ empty: true, icon: icon, e1: e1, e2: e2 });
 
@@ -273,13 +279,26 @@ class Component extends DCLogic {
       case 'notifications-empty':
         rows = [toggle(L('Quiet mode', 'Sessiz mod'), false, true), { pill: true, label: L('No notifications', 'Bildirim yok'), cls: 'hp c' }];
         hints = [A(L('Toggle', 'Aç/Kapat')), back, tabsHint]; break;
-      case 'downloads':
-        rows = [cap(L('Checked 5 min ago', '5 dk önce denetlendi')),
-          dl({ t1: 'Harbor Nights', ini: 'H', bg: tint(168), state: '42%', bar: 42, t2: L('1.7 of 4.0 GB · 3 min left', '1,7 GB / 4,0 GB · 3 dk kaldı') }, true),
-          dl({ t1: 'Paper Comet', ini: 'P', bg: tint(320), state: L('Queued', 'Sırada'), t2: L('Install · 860 MB', 'Kurulum · 860 MB') }, false),
-          dl({ t1: 'Rook & Ember', ini: 'R', bg: tint(18), icon: 'error', state: L('Failed', 'Başarısız'), sc: 'var(--errorText)', t2: L('Needs 1.2 GB more space.', '1,2 GB daha yer gerekli.') }, false),
-          dl({ t1: 'Tide Runner', ini: 'T', bg: tint(200), icon: 'check_circle', state: L('Done', 'Tamamlandı'), t2: '6.2 GB · 09:58' }, false)];
-        more = true; hints = [A(L('Pause', 'Duraklat')), H(['Menu'], L('Options', 'Seçenekler')), back, tabsHint]; break;
+      case 'downloads': case 'downloads-menu': case 'downloads-queued': case 'downloads-paused': case 'downloads-failed': case 'downloads-cancelled': {
+        // on: the focused row; m: the row whose menu is open
+        const m = { 'downloads-menu': 0, 'downloads-queued': 2, 'downloads-paused': 0, 'downloads-failed': 2 }[scene] ?? -1;
+        const on = m >= 0 ? -1 : 0;
+        const jobs = {
+          hn: { t1: 'Harbor Nights', ini: 'H', bg: tint(168), state: '42%', bar: 42, t2: L('1.7 of 4.0 GB · 3 min left', '1,7 GB / 4,0 GB · 3 dk kaldı') },
+          hp: { t1: 'Harbor Nights', ini: 'H', bg: tint(168), icon: 'pause', state: paused, bar: 42, t2: L('1.7 of 4.0 GB', '1,7 GB / 4,0 GB') },
+          pc: { t1: 'Paper Comet', ini: 'P', bg: tint(320), state: L('Queued', 'Sırada'), t2: L('Install · 860 MB', 'Kurulum · 860 MB') },
+          pr: { t1: 'Paper Comet', ini: 'P', bg: tint(320), state: '3%', bar: 3, t2: L('26 of 860 MB · 2 min left', '26 MB / 860 MB · 2 dk kaldı') },
+          go: { t1: 'Glass Orchard', ini: 'G', bg: tint(280), state: L('Queued', 'Sırada'), t2: L('Update · 310 MB', 'Güncelleme · 310 MB') },
+          re: { t1: 'Rook & Ember', ini: 'R', bg: tint(18), icon: 'error', state: L('Failed', 'Başarısız'), sc: 'var(--errorText)', t2: L('Needs 1.2 GB more space.', '1,2 GB daha yer gerekli.') },
+          td: { t1: 'Tide Runner', ini: 'T', bg: tint(200), icon: 'check_circle', state: L('Done', 'Tamamlandı'), t2: L('6.2 GB · 09:58', '6,2 GB · 09:58') }
+        };
+        const order = { 'downloads-queued': ['hn', 'pc', 'go', 're', 'td'], 'downloads-paused': ['hp', 'pc', 're', 'td'], 'downloads-cancelled': ['pr', 're', 'td'] }[scene] ?? ['hn', 'pc', 're', 'td'];
+        rows = [cap(L('Checked 5 min ago', '5 dk önce denetlendi'))].concat(order.map((k, i) => dl(jobs[k], i === on, i === m)));
+        more = order.length > 4;
+        hints = m >= 0 ? [A(L('Select', 'Seç')), H(['B'], L('Close', 'Kapat'))] : [A(L('Pause', 'Duraklat')), opt, back, tabsHint];
+        if (scene === 'downloads-cancelled') toast = L('Harbor Nights: download cancelled.', 'Harbor Nights: indirme iptal edildi.');
+        break;
+      }
       case 'downloads-empty': rows = [empty('download_done', L('Nothing is downloading.', 'Şu anda indirilen bir şey yok.'), L('Apps and updates you start show up here.', 'Başlattığınız uygulamalar ve güncellemeler burada görünür.'))]; hints = [back, tabsHint]; break;
       case 'performance': rows = [toggle(L('Show over games', 'Oyunlarda göster'), true, true), choice(L('Update every', 'Yenileme aralığı'), L('1 s', '1 sn'), false)]; hints = [A(L('Toggle', 'Aç/Kapat')), back, tabsHint]; break;
       case 'audio': case 'audio-error':
@@ -300,10 +319,19 @@ class Component extends DCLogic {
     }
     const isHome = scene === 'home';
     const hasHome = !isHome && !noGame && cur === 'apps';
-    const hasMenu = scene === 'options' || scene === 'options-other';
     const front = scene === 'options';
-    const menu = [['play_arrow', front ? L('Resume', 'Devam et') : L('Switch to', 'Geç')], ['close', L('Close app', 'Uygulamayı kapat')], ['info', L('Details', 'Ayrıntılar')], ['settings', L('App options', 'Uygulama seçenekleri')]]
-      .map((m, i) => ({ icon: m[0], label: m[1], cls: 'mr' + (i === 0 ? ' foc' : ''), icls: i === 0 ? 'ms fill' : 'ms' }));
+    const details = ['info', L('Details', 'Ayrıntılar')], cancelDl = ['close', L('Cancel download', 'İndirmeyi iptal et'), true];
+    // scene: [title, top (the row's top), rows (glyph, label, a divider above)]
+    const MENUS = {
+      'downloads-menu': [HN[0], 318, [['pause', L('Pause', 'Duraklat')], details, cancelDl]],
+      'downloads-paused': [HN[0], 318, [['play_arrow', L('Resume', 'Sürdür')], details, cancelDl]],
+      'downloads-queued': ['Glass Orchard', 600, [['vertical_align_top', L('Move to front', 'Öne al')], details, cancelDl]],
+      'downloads-failed': ['Rook & Ember', 630, [['restart_alt', L('Retry', 'Yeniden dene')], details]]
+    };
+    const appMenu = [front ? LF[0] : HN[0], front ? 280 : 448, [['play_arrow', front ? L('Resume', 'Devam et') : L('Switch to', 'Geç')], ['close', L('Close app', 'Uygulamayı kapat')], details, ['settings', L('App options', 'Uygulama seçenekleri')]]];
+    const open = MENUS[scene] ?? (scene === 'options' || scene === 'options-other' ? appMenu : null);
+    const hasMenu = !!open;
+    const menu = (open ? open[2] : []).map((m, i) => ({ icon: m[0], label: m[1], div: !!m[2], cls: 'mr' + (i === 0 ? ' foc' : ''), icls: i === 0 ? 'ms fill' : 'ms' }));
     const two = scene === 'players';
     return {
       theme: this.props.theme ?? 'dreamglass', S: S, isHub: !isHome, isHome: isHome,
@@ -313,8 +341,8 @@ class Component extends DCLogic {
       players: two ? [{ n: 1, ini: 'A', name: 'Ada', bg: 'var(--tileSettings)' }, { n: 2, ini: 'S', name: '', bg: 'var(--tileStore)' }] : [{ n: 0, ini: 'A', name: 'Ada', bg: 'var(--tileSettings)' }],
       listH: hasHome ? 546 : 646, hasHome: hasHome, homeCls: F('hp c', scene === 'home-button'),
       chip: !(isHome && tr), fold: isHome && tr,
-      loading: scene !== 'downloads-empty', hasMenu: hasMenu, menu: menu, menuTitle: front ? LF[0] : HN[0], menuTop: front ? 280 : 448,
-      tabs: tabs, tabsX: tabsX, title: defs.find((d) => d[0] === cur)?.[2] ?? '', rows: rows, more: more, hints: hints, hasToast: toast !== '', toast: toast
+      loading: !['downloads-empty', 'downloads-paused'].includes(scene), loadPct: scene === 'downloads-cancelled' ? '3%' : '42%', hasMenu: hasMenu, menu: menu, menuTitle: open ? open[0] : '', menuTop: open ? open[1] : 0,
+      tabs: tabs, tabsX: tabsX, title: defs.find((d) => d[0] === cur)?.[2] ?? '', rows: rows, more: more, hints: hints, hasToast: toast !== '', toast: toast, toastKind: scene === 'audio-error' ? 'toastWarning' : 'toastInfo', toastIcon: scene === 'audio-error' ? 'warning' : 'info'
     };
   }
 }
