@@ -191,6 +191,10 @@ if [ -z "${VMT_SECTION:-}" ]; then
 fi
 
 tmp="$(mktemp -d)"
+# RUY-1968: a check's own scratch files (`${CHECK_TMP:-/tmp}/...` in a vm-*.sh) go under this section's directory, so two
+# runs at once (two worktrees in the one WSL distribution) never share a fixed /tmp or /var/tmp name. A fixture that
+# gives its check a CHECK_TMP of its own still may.
+export CHECK_TMP="$tmp"
 # The PIDs of the servers a fixture started: the exit trap ends them however the section ends (bash runs it when an
 # INT or the runner's TERM kills the section too), so an interrupted run leaves nothing holding a port.
 fixture_pids=""
@@ -10180,6 +10184,22 @@ expect_contains "pw probe: the first dump's streams are still there after later 
 grep -q 'python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json"' "$here/vm-session-check.sh" && ! grep -q "^probe_py='" "$here/vm-session-check.sh" \
     && grep -q 'python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json"' "$here/vm-kit-check.sh" \
     && pass "pw probe: vm-session-check.sh and vm-kit-check.sh both read the dump through vm_pw_probe.py (one copy)" || fail "pw probe: a check carries its own reader of pw-dump"
+
+#@@ section linux-bash
+# RUY-1968: what linux-bash.sh counts as an image or disk build (Invoke-LinuxBash's preflight waits for one, and
+# free-space-wsl.sh refuses during one), proved on command lines as /proc shows them: the real builds, and the
+# fixtures' own fake podman and a grep that reads build.sh, which a parallel run of these fixtures would otherwise wait for.
+for line in "podman build -t localhost/ruyaos:dev -f image/Containerfile ." "sudo podman build --target first-party-tools ." \
+        "/usr/bin/podman build -t x ." "bash scripts/image-chain.sh" "/bin/bash scripts/build.sh" "bash /mnt/d/dev/RuyaOS/scripts/make-disk.sh qcow2" \
+        "podman run --rm --privileged quay.io/centos-bootc/bootc-image-builder:latest --type qcow2"; do
+    bash "$here/linux-bash.sh" matches "$line" && pass "linux-bash builds: '$line' is a build" || fail "linux-bash builds: '$line' is not counted as a build"
+done
+for line in "/bin/sh /tmp/tmp.AbCdEf0123/bin/podman build --target first-party-tools -t localhost/ruyaos-cache:first-party-tools ." \
+        "grep -q ruya_first_party_repo /mnt/d/dev/RuyaOS/scripts/build.sh" "podman images" "bash scripts/test-vm-checks.sh"; do
+    bash "$here/linux-bash.sh" matches "$line" && fail "linux-bash builds: '$line' counted as a build" || pass "linux-bash builds: '$line' is not a build"
+done
+grep -q '^#!/bin/sh$' <<<"$(sed -n '/^cat > "\$fpr\/bin\/podman" <<.FP.$/{n;p;q}' "$here/test-vm-checks.sh")" \
+    && pass "linux-bash builds: the fake podman above is a /bin/sh script (the shape the not-a-build case uses)" || fail "linux-bash builds: the fake podman's first line changed; update the not-a-build case"
 
 #@@ end
 if [ -e "$vmt_deadlines" ]; then

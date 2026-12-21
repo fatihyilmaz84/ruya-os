@@ -922,8 +922,8 @@ profile_and_test_apps() {
     if ! flatpak info --system "$saver" >/dev/null 2>&1; then
         build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
         flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
-        flatpak install --system -y --noninteractive --or-update "$remote" "$rt" "$sleeper" "$crasher" "$stubborn" "$saver" >/tmp/ruya-flatpak-install.log 2>&1 \
-            && ok "test apps installed" || { tail -n 5 /tmp/ruya-flatpak-install.log; bad "flatpak install of the test apps failed"; exit 1; }
+        flatpak install --system -y --noninteractive --or-update "$remote" "$rt" "$sleeper" "$crasher" "$stubborn" "$saver" >"${CHECK_TMP:-/tmp}/ruya-flatpak-install.log" 2>&1 \
+            && ok "test apps installed" || { tail -n 5 "${CHECK_TMP:-/tmp}/ruya-flatpak-install.log"; bad "flatpak install of the test apps failed"; exit 1; }
     fi
 }
 # --- sleep_stage begin (test-vm-checks.sh sources these lines)
@@ -1082,7 +1082,7 @@ restart)
     if ! flatpak info --system "$sleeper" >/dev/null 2>&1; then
         build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
         flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
-        flatpak install --system -y --noninteractive "$remote" "$rt" "$sleeper" "$crasher" >/tmp/ruya-flatpak-install.log 2>&1             && ok "test apps installed" || { tail -n 5 /tmp/ruya-flatpak-install.log; bad "flatpak install of the test apps failed"; exit 1; }
+        flatpak install --system -y --noninteractive "$remote" "$rt" "$sleeper" "$crasher" >"${CHECK_TMP:-/tmp}/ruya-flatpak-install.log" 2>&1             && ok "test apps installed" || { tail -n 5 "${CHECK_TMP:-/tmp}/ruya-flatpak-install.log"; bad "flatpak install of the test apps failed"; exit 1; }
     fi
     mkdir -p "$work"
     systemctl --user -M "$user@.host" stop 'ruya-app-*.service' </dev/null 2>&1 | cat >/dev/null
@@ -1656,9 +1656,9 @@ duplicate-id)
     mkdir -p "$work"
     build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
     flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" || { bad "remote-add"; exit 1; }
-    flatpak install --system -y --noninteractive "$remote" "$rt" "$image_app" >/tmp/ruya-flatpak-install.log 2>&1 \
+    flatpak install --system -y --noninteractive "$remote" "$rt" "$image_app" >"${CHECK_TMP:-/tmp}/ruya-flatpak-install.log" 2>&1 \
         && ok "$image_app installed in /var as well (a fixture, marker file $ran)" \
-        || { tail -n 5 /tmp/ruya-flatpak-install.log; bad "flatpak install of the /var copy failed"; drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$image_app" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1; exit 1; }
+        || { tail -n 5 "${CHECK_TMP:-/tmp}/ruya-flatpak-install.log"; bad "flatpak install of the /var copy failed"; drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$image_app" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1; exit 1; }
     flatpak info --system "$image_app" >/dev/null 2>&1 && flatpak info --installation=ruyaos "$image_app" >/dev/null 2>&1 \
         && ok "both installations hold $image_app" || bad "the id is not held by both installations: nothing to decide between"
     rm -f "$ran"

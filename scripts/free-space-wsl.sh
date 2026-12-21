@@ -1,11 +1,18 @@
 #!/bin/bash
 # The WSL half of scripts/free-space.ps1 (run that, not this): runs as root in the distribution.
-# Exit 3 while an image or disk build is still running.
+# Exit 3 while an image or disk build, or a run of the VM-check fixtures (RUY-1968), is still running.
 set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
 
-if pgrep -fa 'podman build|bootc-image-builder|make-disk' >/dev/null; then
+if running="$(bash "$here/linux-bash.sh" builds)"; then
     echo "An image or disk build is still running in WSL; try again when it ends:"
-    pgrep -fa 'podman build|bootc-image-builder|make-disk'
+    echo "$running"
+    exit 3
+fi
+# Invoke-LinuxBash (lib-bash.ps1) runs them here; the shutdown after this script would kill one halfway.
+if running="$(pgrep -fa 'test-vm-checks\.sh')"; then
+    echo "The VM-check fixtures (test-vm-checks.sh) are running in WSL; try again when they end:"
+    echo "$running"
     exit 3
 fi
 
