@@ -1233,3 +1233,22 @@ Consequences: a faked call costs a bash connection instead of a Python start; th
 4. A spec section that is rewritten is wrapped one sentence per line.
 
 **Consequences.** One docs ticket moves 03:210, 03:244 and ADR-048 A10-A21 into the new layout without changing meaning (a reviewer checks every rule is still there). The lint runs in test and CI.
+
+### ADR-060 — Why a .play could not start: app-run reports the launcher's code, Session1 says it before AppExited — *Accepted (architect, 2026-12-21), answers RUY-1972 (b)*
+
+**Context.** ruya-play-launch writes `launch_failed.code` into state.json in the sandbox home (only when its ROM step fails; it clears it once past that step).
+ruya-session runs with `ProtectHome=yes` and, as root, never reads a profile's home; that hardening stays.
+app-run is the unit's main process: it runs as the profile user, outside the sandbox, and already reads the home through ruya_fs (steam_tool.rs).
+Today a non-zero end after READY is `crashed` (session.rs:2145-2153).
+
+**Decision.**
+1. Shared home: the code list (`rom::codes::ALL`) and the state.json reader (`state::FILE`, `MAX_STATE_BYTES`, `parse`) move to ruya-play-format, with a row in services/PATTERNS.md; the launcher and app-run use that one reader.
+2. The reader runs in app-run only when the app id is a `.play` package and Flatpak ended non-zero, not by a signal. It opens `~/.var/app/<id>/data/.ruya-play/state.json` with ruya_fs (no symlinks, at most `MAX_STATE_BYTES`) and takes the code only if the file changed at or after this run's spawn (fstat on the open fd) and the code is on the closed list. Anything else means no code, logged once, never a failed run.
+3. The channel is the notify socket app-run already uses, in a second strict form `STATUS=launch_failed=<code>`, then `BARRIER=1`; app-run waits at most 5 s for systemd to close the barrier pipe, then exits as Flatpak did. The barrier makes systemd process the STATUS before the main process ends, so the unit's StatusText change leaves the user manager before, or with, its end. `parse_status` gets a strict twin `parse_launch_failed`.
+4. In ruya-session the scope tracker keeps the last valid code on the run; `UnitEvent::Exited` gains `code: Option<String>` (an end held for its scope keeps it); the core's one end path emits `LaunchFailed(instance, app_id, code)` and then `AppExited` for that instance, back to back. A look-only end carries no code and gives today's result.
+5. With a code, AppExited's reason is `launch-failed` with exit code -1 (the existing convention); the play ledger takes its existing `launch-failed` value. Without a code the rules stay (`crashed`, `killed`, `quit`).
+6. AppExited is unchanged (a 5th argument breaks QtDBus connects silently and the VM parsers). Session1.xml gains `LaunchFailed(s instance, s app_id, s code)`; its doc gives the closed list, "always directly before that instance's AppExited `launch-failed`", and "an unknown code is treated as no code".
+
+**Consequences.** A sandboxed game can write a listed code and exit non-zero: the shell shows a wrong but harmless sentence from the closed list; nothing is granted and no free text reaches the shell.
+The barrier pipe is app-run's own and goes only to systemd, never onto the bus: it joins the lint-shared-homes `fd-maker` allow-list with that reason.
+A barrier timeout loses the code and the shell shows today's toast.
