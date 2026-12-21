@@ -1866,6 +1866,12 @@ function Test-GreenMarker {
         G init -q
         Set-Content -LiteralPath (Join-Path $dir "code.txt") -Value "one"
         Set-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "doc"
+        # Readers a test names (RUY-1996): a Rust include_str! (slash form) and a script path (backslash form).
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir "services"), (Join-Path $dir "scripts"), (Join-Path $dir "docs\specs") | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir "services\x.rs") -Value 'const D: &str = include_str!("../docs/specs/03-x.md");'
+        Set-Content -LiteralPath (Join-Path $dir "scripts\y.ps1") -Value 'Get-Content docs\b.md'
+        Set-Content -LiteralPath (Join-Path $dir "docs\specs\03-x.md") -Value "spec"
+        Set-Content -LiteralPath (Join-Path $dir "docs\b.md") -Value "b"
         G add -A; G commit -q -m base
         $state = [pscustomobject]@{ Head = "$(& $Git -C $dir rev-parse HEAD)".Trim(); Tree = "$(& $Git -C $dir rev-parse 'HEAD^{tree}')".Trim(); Clean = $true }
         $mk = Join-Path $dir "marker.txt"
@@ -1886,6 +1892,18 @@ function Test-GreenMarker {
         G commit -q -am docs
         $h2 = "$(& $Git -C $dir rev-parse HEAD)".Trim()
         Expect "docs only" (Read-GreenMarker -Marker $mk -Head $h2 -Git $Git) "docs"
+        # A doc a test reads needs the full test (slash form, backslash form, a train); a doc nobody names stays docs.
+        Add-Content -LiteralPath (Join-Path $dir "docs\specs\03-x.md") -Value "more"
+        G commit -q -am spec-read
+        $hs = "$(& $Git -C $dir rev-parse HEAD)".Trim()
+        Expect "a doc named by include_str! in services" (Read-GreenMarker -Marker $mk -Head $hs -Git $Git) $null
+        Expect "train, a doc a test reads" (Select-GreenProof -Marker @($mk) -Head $hs -Git $Git) $null
+        G reset -q --hard $h2
+        Add-Content -LiteralPath (Join-Path $dir "docs\b.md") -Value "more"
+        G commit -q -am backslash-read
+        $hb = "$(& $Git -C $dir rev-parse HEAD)".Trim()
+        Expect "a doc named with a backslash in scripts" (Read-GreenMarker -Marker $mk -Head $hb -Git $Git) $null
+        G reset -q --hard $h2
         # One code file.
         Add-Content -LiteralPath (Join-Path $dir "code.txt") -Value "two"
         G commit -q -am code
@@ -2773,7 +2791,7 @@ function Test-Apps {
 # developer guide lint: docs\developers; spec lint: 04-design-system.md). A check that starts
 # reading docs\ belongs here too: push-main.ps1 and the reviewer's round 2 run only this group
 # when nothing but docs\*.md changed since a green `test`.
-function Do-Docs { Test-Text; Test-DevDocs; Test-ApiChangelog; Test-SpecComponents; Test-ScriptSelfChecks }
+function Do-Docs { Test-Text; Test-DesignExports; Test-DevDocs; Test-ApiChangelog; Test-SpecComponents; Test-ScriptSelfChecks }
 
 # HEAD and whether the working tree is clean (no tracked change, no untracked file that is not ignored).
 function Get-TreeState {
