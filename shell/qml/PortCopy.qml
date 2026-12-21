@@ -53,7 +53,7 @@ QtObject {
     }
 
     // The ports' states by item id, one pass per change of the library (a grid of 40 cards asks 40 times: a map lookup each).
-    readonly property var states: {
+    readonly property var matchStates: {
         const out = ({})
         for (const item of Library.items) {
             const state = matchState(item)
@@ -65,10 +65,10 @@ QtObject {
 
     // The card's pill: no copy yet (Needs your copy), or every copy on an absent drive (Unavailable, as a ROM's card).
     function needsCopy(id) {
-        return states[id] === "needs"
+        return matchStates[id] === "needs"
     }
     function copyAbsent(id) {
-        return states[id] === "absent"
+        return matchStates[id] === "absent"
     }
 
     // Play (or Open) starts the item from a card, Home or its Options menu: it has a launch path through Session1 and is not

@@ -49,7 +49,7 @@ Page {
         appId: page.appId
         title: page.title
     }
-    readonly property bool isPort: portCopy.state !== ""
+    readonly property bool isPort: portCopy.copyState !== ""
     // The ports a ROM entry is the copy of: their ids are installation ids (a port linked into another game is named by its
     // own id), so each is the game that holds it, once.
     readonly property var romPorts: {
@@ -287,7 +287,7 @@ Page {
             Notifications.show(describe("busy"), "info")
         else if (key === "import")
             Sfx.error()                 // no drive, or an import is running: the status lines say which
-        else if (key === "play" && isPort && portCopy.state === "absent")
+        else if (key === "play" && isPort && portCopy.copyState === "absent")
             Notifications.show(portCopy.statusText, "info")
         else if (key === "play" && romBlockedReason !== "" && hasItem && playGame)
             playGame(item.id, romPlay, openPicker)

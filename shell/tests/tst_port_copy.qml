@@ -114,7 +114,7 @@ Item {
         function test_needs_your_copy() {
             start()
             openPage(tc.pong)
-            compare(page().portCopy.state, "needs")
+            compare(page().portCopy.copyState, "needs")
             verify(visibleBadge("detailNeedsCopy"), "the badge")
             compare(find("detailNeedsCopy").text, "Needs your copy")
             compare(primary().text, "Import from USB")
@@ -129,7 +129,7 @@ Item {
             start()
             openPage(tc.tanks)
             Library.mockSetRomMatches(tc.tanks, [])
-            tryCompare(page().portCopy, "state", "needs")
+            tryCompare(page().portCopy, "copyState", "needs")
             compare(line().text, "It plays your own copy of Tiny Tanks (Sega Mega Drive / Genesis · 524.3 kB). Import it from a USB drive.")
         }
 
@@ -137,7 +137,7 @@ Item {
             start()
             GameData.mockSetImportAvailable(false)
             openPage(tc.pong)
-            compare(page().portCopy.state, "nodrive")
+            compare(page().portCopy.copyState, "nodrive")
             verify(primary().dimmed)
             verify(primary().activeFocus, "a dimmed Import keeps the focus")
             compare(note().text, "Plug in a USB drive first.")
@@ -150,7 +150,7 @@ Item {
             }
             compare(verbs.join("|"), "back", "a dimmed button: B Back only")
             GameData.mockSetImportAvailable(true)
-            tryCompare(page().portCopy, "state", "needs")
+            tryCompare(page().portCopy, "copyState", "needs")
             verify(!primary().dimmed, "lights up live")
             verify(primary().activeFocus)
             verify(!note().visible)
@@ -159,7 +159,7 @@ Item {
         function test_a_guest_has_no_import_and_the_focus_starts_on_the_trust_row() {
             start("p3")
             openPage(tc.pong, "detailTrustRow")
-            compare(page().portCopy.state, "guest")
+            compare(page().portCopy.copyState, "guest")
             verify(!find("detailPrimary"), "no button")
             verify(visibleBadge("detailNeedsCopy"))
             compare(line().text, "It plays your own copy of Pong (CHIP-8). Import it from a USB drive.")
@@ -191,21 +191,21 @@ Item {
             keyClick(Qt.Key_Return)                                      // Import (the button has the focus)
             tryVerify(() => !sheet.shown, 4000, "the sheet closes with the job running")
             tryVerify(() => toastTexts().includes("Importing from Ruya Stick"), 2000, "the sheet's own toast (a local request answers nobody)")
-            tryCompare(page().portCopy, "state", "importing")
+            tryCompare(page().portCopy, "copyState", "importing")
             verify(primary().dimmed, "Import is dimmed while it runs")
             verify(primary().activeFocus, "and keeps the focus")
             compare(line().text, "Importing from MOCK USB")
             // The job ends and brought nothing this port accepts.
             GameData.mockStepJob()
             GameData.mockStepJob()
-            tryCompare(page().portCopy, "state", "nomatch")
+            tryCompare(page().portCopy, "copyState", "nomatch")
             compare(note().text, "That import had no version this game accepts.")
             compare(note().color, Theme.warningText, "in warningText")
             verify(!primary().dimmed)
             verify(primary().activeFocus, "Import is focused again")
             // A copy arrives (Library1's change): the page is has, the focus on Play in the same slot.
             Library.mockSetRomMatches(tc.pong, [tc.tanksRom])
-            tryCompare(page().portCopy, "state", "has")
+            tryCompare(page().portCopy, "copyState", "has")
             tryCompare(primary(), "text", "Play")
             verify(primary().activeFocus, "the focus is on Play")
             verify(!note().visible, "the no-match line is gone")
@@ -217,7 +217,7 @@ Item {
         function test_has_one_copy() {
             start()
             openPage(tc.tanks)
-            compare(page().portCopy.state, "has")
+            compare(page().portCopy.copyState, "has")
             verify(!visibleBadge("detailNeedsCopy"))
             compare(primary().text, "Play")
             verify(!primary().dimmed)
@@ -232,7 +232,7 @@ Item {
         function test_several_copies() {
             start()
             openPage(tc.dx)
-            compare(page().portCopy.state, "several")
+            compare(page().portCopy.copyState, "several")
             compare(primary().text, "Play")
             compare(line().text, "You have 2 versions it accepts. It asks which one the first time it starts.")
         }
@@ -240,15 +240,14 @@ Item {
         function test_absent_drive_dims_play_and_accept_says_why() {
             start()
             openPage(tc.blip)
-            compare(page().portCopy.state, "absent")
+            compare(page().portCopy.copyState, "absent")
             verify(visibleBadge("detailUnavailable"), "the Unavailable badge")
             verify(!visibleBadge("detailNeedsCopy"))
             verify(primary().dimmed)
             verify(primary().activeFocus, "a dimmed Play keeps the focus")
             compare(line().text, "Connect the drive with your copy of Blip Quest.")
-            const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
-            tryCompare(Notifications, "shownCount", shown + 1)
+            tryVerify(() => toastTexts().includes("Connect the drive with your copy of Blip Quest."), 2000, "the toast says why")
             compare(launchSpy.count, 0, "nothing starts")
         }
 
@@ -260,7 +259,7 @@ Item {
             tryCompare(setSpy, "count", 1)
             compare(setSpy.signalArguments[0][3], "ok")
             openPage(tc.tanks)
-            tryCompare(page().portCopy, "state", "denied")
+            tryCompare(page().portCopy, "copyState", "denied")
             compare(primary().text, "Play")
             verify(!primary().dimmed, "Play stays enabled: the port hears cancelled and may say so")
             compare(line().text, "You didn't allow it to use your copy. Change this in Settings, Privacy, Tiny Tanks DX.")
@@ -275,7 +274,7 @@ Item {
             tryCompare(setSpy, "count", 2)
             openPage(tc.tanks)
             tryVerify(() => Platform.permissions.length === 2, 2000, "the page read them")
-            compare(page().portCopy.state, "has", "the door answers a hash request by rom.<sha1> only")
+            compare(page().portCopy.copyState, "has", "the door answers a hash request by rom.<sha1> only")
         }
 
         function test_a_denial_of_another_profile_does_not_count() {
@@ -286,7 +285,7 @@ Item {
             tryCompare(setSpy, "count", 1)
             openPage(tc.tanks)
             tryVerify(() => Platform.permissionsProfile === "p2", 2000)
-            compare(page().portCopy.state, "has")
+            compare(page().portCopy.copyState, "has")
         }
 
         // ---- Your copy, Games that use this copy ----

@@ -7,7 +7,7 @@ import RuyaShell
 // match states (needs, has, several, absent) are PortCopy's, the one rule the cards read too; this adds what only the
 // page knows. It is one place for the decision, never inline in the page.
 //
-//   state     "" (not a port that needs a ROM: the page is the ordinary one) | "needs" | "nodrive" | "guest" |
+//   copyState "" (not a port that needs a ROM: the page is the ordinary one) | "needs" | "nodrive" | "guest" |
 //             "importing" | "nomatch" (the five states of a port with no copy) | "has" | "several" | "absent" | "denied"
 //   button    "import" (Import from USB: needs, nodrive, importing, nomatch) | "play" | "" (guest: no button)
 //   dimmed    nodrive and importing (Import), absent (Play): the button keeps its focus, Accept says why
@@ -92,7 +92,7 @@ Item {
         }
     }
 
-    readonly property string state: {
+    readonly property string copyState: {
         if (!port)
             return ""
         if (match === "needs") {
@@ -106,10 +106,10 @@ Item {
         }
         return denied ? "denied" : match
     }
-    readonly property string button: state === "" ? ""
-        : state === "guest" ? ""
+    readonly property string button: copyState === "" ? ""
+        : copyState === "guest" ? ""
         : match === "needs" ? "import" : "play"
-    readonly property bool dimmed: state === "nodrive" || state === "importing" || state === "absent"
+    readonly property bool dimmed: copyState === "nodrive" || copyState === "importing" || copyState === "absent"
     // The Your copy section lists the entries; a port with no copy has no section.
     readonly property bool sectionShown: port && match !== "needs"
 
@@ -147,7 +147,7 @@ Item {
     readonly property string statusText: {
         if (language === undefined)
             return ""
-        switch (state) {
+        switch (copyState) {
         case "needs":
         case "nodrive":
         case "guest":
@@ -164,13 +164,13 @@ Item {
     readonly property string noteText: {
         if (language === undefined)
             return ""
-        if (state === "guest")
+        if (copyState === "guest")
             return qsTr("Guests can't import games. Switch to your profile to add some.")
-        if (state === "nodrive")
+        if (copyState === "nodrive")
             return qsTr("Plug in a USB drive first.")
-        if (state === "nomatch")
+        if (copyState === "nomatch")
             return qsTr("That import had no version this game accepts.")
         return ""
     }
-    readonly property string noteTone: state === "nomatch" ? "warning" : ""
+    readonly property string noteTone: copyState === "nomatch" ? "warning" : ""
 }
