@@ -1202,12 +1202,20 @@ function Test-VmCheckRunner {
             $hung = & $run $hang "2" "10"
             $hungLines = @($hung.Out -split "`r?`n" | ForEach-Object { $_.TrimEnd() })
             if ($hungLines -notcontains "    FAIL section 'f-hangs' stopped before its summary (exit code 124, it hung: killed after 10 s; its last ok: f second)" -or $hungLines -notcontains "    ok   g" -or $hungLines -notcontains "vm-check tests: 1 failed" -or $hung.Code -ne 1) { $problems += "a hung section was not ended as one named FAIL (exit $($hung.Code)): $($hung.Out)" }
+            # RUY-1992: nothing a hung section started survives it: a section that ignores TERM is killed (-k), and so is a
+            # grandchild that ignores it (the group kill). The wrapper asks while it still runs in the same Linux.
+            $deaf = Join-Path $fx "deaf.sh"
+            [IO.File]::WriteAllText($deaf, $real.Substring(0, $firstSection + 1) + "#@@ section h-deaf-grandchild`nbash -c 'trap `"`" TERM; echo `$`$ > `"`$0`"; exec /usr/bin/sleep 60' `"`$here/grandchild.pid`" &`nPATH=/usr/bin:/bin exec sleep 120`n#@@ section i-deaf-section`ntrap '' TERM`nPATH=/usr/bin:/bin`nsleep 40`ntouch `"`$here/outlived`"`n" + $real.Substring($endMark + 1), $enc)
+            $wrapper = Join-Path $fx "wrapper.sh"
+            [IO.File]::WriteAllText($wrapper, "d=`"`$(dirname `"`$0`")`"`nbash `"`$d/deaf.sh`"`nif kill -0 `"`$(cat `"`$d/grandchild.pid`")`" 2>/dev/null; then echo SURVIVOR; else echo no-survivor; fi`n[ ! -e `"`$d/outlived`" ] || echo OUTLIVED`n", $enc)
+            $deafRun = & $run $wrapper "2" "10"
+            if ($deafRun.Out -notmatch 'no-survivor' -or $deafRun.Out -match 'OUTLIVED' -or $deafRun.Out -notmatch "section 'i-deaf-section' stopped before its summary \(exit code 124, it hung") { $problems += "a process of a hung section survived it: $($deafRun.Out)" }
         }
     } finally {
         Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "VM check runner self-check (test-vm-checks.sh: sections in parallel print in the file's order, same output at 1 and 3 jobs, a stopped or hung section is a FAIL naming its last ok case, no '#@@ end' is refused, RUY-1393)" (-not $problems)
+    Record "VM check runner self-check (test-vm-checks.sh: sections in parallel print in the file's order, same output at 1 and 3 jobs, a stopped or hung section is a FAIL naming its last ok case and leaves no process behind, no '#@@ end' is refused, RUY-1393)" (-not $problems)
 }
 
 function Test-VmLintVerdict {

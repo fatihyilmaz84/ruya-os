@@ -112,7 +112,8 @@ fixture_ns=test.ruyaos.fixture
 # then the biggest first (the size heuristic of dev.ps1's Invoke-QmlShards, whose pattern this is), each in its own process
 # with its own temp directory and log, and prints the logs in the order of the file, so the output is the same on every
 # run and the same as when the sections ran one after the other. A section that dies before its summary (a `set -u`
-# stop, a crash, a hang past $VMT_TIMEOUT seconds, default 1800: `timeout` ends it with exit 124) is one FAIL line naming it and its last `ok` case (RUY-1949: the case after it is the one that hung). `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
+# stop, a crash, a hang past $VMT_TIMEOUT seconds, default 1800: `timeout` ends it, with a KILL 10 s after the TERM it may survive, RUY-1992;
+# no process a section started outlives it) is one FAIL line naming it and its last `ok` case (RUY-1949: the case after it is the one that hung). `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
 # that took a large part of the run alone (it would otherwise start last and the run would wait for it).
 # `VMT_SECTION=<name> bash test-vm-checks.sh` is what each job runs.
 if [ -z "${VMT_SECTION:-}" ]; then
@@ -159,9 +160,17 @@ if [ -z "${VMT_SECTION:-}" ]; then
     done
     mapfile -t order < <(printf '%s\n' "${order[@]}" | sort -k1,1n -k2,2nr -k3,3n)
     run_section() { # <name>
-        local began=$SECONDS
-        VMT_SECTION="$1" VMT_HERE="$here" VMT_RESULT="$work/$1.fails" timeout "${VMT_TIMEOUT:-1800}" bash "$work/$1.sh" > "$work/$1.out" 2>&1
-        echo $? > "$work/$1.rc"
+        local began=$SECONDS group rc
+        # RUY-1992: timeout leads a process group of its own (its pid). -k ends a section that survives the TERM; the kill of
+        # the group then ends whatever the section left running (a fake that lost or trapped the TERM, a process started
+        # after it), which timeout does not: it returns as soon as the section's own bash has ended.
+        VMT_SECTION="$1" VMT_HERE="$here" VMT_RESULT="$work/$1.fails" timeout -k 10 "${VMT_TIMEOUT:-1800}" bash "$work/$1.sh" > "$work/$1.out" 2>&1 &
+        group=$!
+        wait "$group"; rc=$?
+        kill -KILL -- "-$group" 2>/dev/null
+        # 137: the -k kill, after the whole time (a section killed by something else ends sooner).
+        [ "$rc" != 137 ] || [ $((SECONDS - began)) -lt "${VMT_TIMEOUT:-1800}" ] || rc=124
+        echo "$rc" > "$work/$1.rc"
         echo $((SECONDS - began)) > "$work/$1.secs"
     }
     started=$SECONDS; running=0
@@ -9711,7 +9720,7 @@ echo "== vm-kit-check.sh: the kit's app host in the real RomManager (RUY-1785) =
 kx="$tmp/kit"; mkdir -p "$kx/bin"
 door_fake_lib "$kx"
 cat > "$kx/fake.py" <<'PYEOF'
-import glob, json, os
+import glob, json, os, time
 from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
 MANAGER, UID, USER = "org.ruyaos.RomManager", 1001, "ruya-p1"
 UI, SYS, KX = os.environ["FAKE_UI"], os.environ["FAKE_SYS"], os.environ["FAKE_KX"]
@@ -9837,19 +9846,24 @@ if tool == "getfacl":
     print("\n".join(lines))
     sys.exit(0)
 if tool == "pwdump":
-    # The graph around the tap: the console's own stream (ruya-shell's client, not a pulse server's), another app's stream
-    # on the same pulse server (ruya-pulse@ruya-p1, pid 5151) and, when the tap was the Accept, the app's cue: a stream of the
-    # pulse server's client too (its pipewire.sec.pid is the server's, never the app's), whose binary is the app's exe.
-    try:
-        tapped = open(KX + "/tapped").read().strip()
-    except OSError:
-        tapped = ""
+    # Like pw-dump --monitor: the graph at once (the console's own stream: ruya-shell's client, not a pulse server's; another
+    # app's stream on the same pulse server, ruya-pulse@ruya-p1, pid 5151), then, once the pad tapped, what the tap added: when
+    # it was the Accept, the app's cue, a stream of the pulse server's client too (its pipewire.sec.pid is the server's, never
+    # the app's), whose binary is the app's exe. It ends after that (the real one goes on until it is ended), or after 60 s
+    # without a tap.
     doc = ui_doc()
     objs = [{"id": 30, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 4242}}},
             {"id": 31, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 30, "application.process.binary": "ruya-shell"}}},
             {"id": 32, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 5151}}},
             {"id": 33, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 32, "application.process.binary": "other-app"}}}]
-    print(json.dumps(objs))
+    print(json.dumps(objs), flush=True)
+    end = time.monotonic() + 60
+    while not os.path.exists(KX + "/tapped") and time.monotonic() < end:
+        time.sleep(0.05)
+    try:
+        tapped = open(KX + "/tapped").read().strip()
+    except OSError:
+        tapped = ""
     i = app()
     if i and tapped == (doc.get("pad1Confirm") or "south") and doc.get("uiSoundGain", 1) > 0 and "no_stream" not in bugs:
         pulse = int(i["apid"]) if "other_pulse" in bugs else 5151
@@ -9879,7 +9893,8 @@ method, rest = args[5], args[6:]
 if method == "Launch":
     iid, cpid, apid = new_ids()
     i = {"app": rest[1], "iid": iid, "cpid": cpid, "apid": apid, "unit": unit(rest[1])}
-    make_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (rest[1], iid), ["QT_QPA_PLATFORM=wayland"])
+    launch_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (rest[1], iid), ["QT_QPA_PLATFORM=wayland"])
+    os.makedirs("%s/%s" % (proc, apid), exist_ok=True)
     open("%s/%s/cgroup" % (proc, apid), "w").write("0::/user.slice/user-1001.slice/user@1001.service/app.slice/%s\n" % scope(i))
     if "no_exe" not in bugs:
         open("%s/%s/exe" % (proc, apid), "w").write("/app/bin/rom-manager")
@@ -9938,8 +9953,7 @@ printf '#!/bin/sh\ncase "$*" in "-lZ /dev/input/"*) exec "%s" "%s" ls "$@" ;; es
 printf '#!/bin/sh\ncase ",${FAKE_BUG:-}," in *,socket,*) case "$*" in *"-type s"*) echo "$1/ruya-p1/bus"; exit 0 ;; esac ;; esac\nexec /usr/bin/find "$@"\n' > "$kx/bin/find"
 printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$kx/bin/getent"
 printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-p2) echo 1002 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$kx/bin/id"
-# pw-dump --monitor: the graph once the pad has tapped (or after 8 s, as the check's timeout ends it).
-printf '#!/bin/sh\nn=0\nwhile [ ! -e "$FAKE_KX/tapped" ] && [ "$n" -lt 80 ]; do "%s" 0.1; n=$((n + 1)); done\nexec "%s" "%s" pwdump\n' "$real_sleep" "$realpy" "$kx/fake.py" > "$kx/bin/pw-dump"
+printf '#!/bin/sh\nexec "%s" "%s" pwdump\n' "$realpy" "$kx/fake.py" > "$kx/bin/pw-dump"
 # python3: the probe is the bash stand-in below; everything else is python.
 printf '#!/bin/sh\ncase "$1" in *vm-input-probe.py) shift; exec bash "%s" "$@" ;; esac\nexec "%s" "$@"\n' "$kx/probe.sh" "$realpy" > "$kx/bin/python3"
 # runuser -u <user> -- <command>: B (ruya-p2) is refused A's folder; anything else runs as it is.
@@ -10035,16 +10049,19 @@ kitrun() { # <run folder> [<mode>], FAKE_BUG in the environment: one run of the 
     [ ! -d "$rd/ui/ruya-p1" ] || printf '{"version":1,"theme":"dreamglass","tier":"high","pad1Confirm":"east","soundTheme":"dreamglass","uiSoundGain":%s}' "$gain" > "$rd/ui/ruya-p1/ui.json"
     [ ! -f "$rd/ui/ruya-p1/ui.json" ] || cp "$rd/ui/ruya-p1/ui.json" "$rd/ui.json.first"
     echo "$rd/ui/ruya-p1/ui.json" > "$rd/kx/ui-path.txt"
-    # vmt-wait: RUY-1975 kit: the door-fake bug variants still end on this deadline, not on a sentinel (ADR-058 part c)
+    case ",${FAKE_BUG:-}," in *,leftover,*) dead_instance "$rd/run/1001" org.ruyaos.RomManager ;; esac
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_UI="$rd/ui" FAKE_SYS="$rd/sys" FAKE_KX="$rd/kx" \
-        PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_MG_WAIT=3 KIT_UI_DIR="$rd/ui" KIT_SYS_INPUT="$rd/sys" KIT_WORK="$rd/work" KIT_WAIT=20 \
+        PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" KIT_UI_DIR="$rd/ui" KIT_SYS_INPUT="$rd/sys" KIT_WORK="$rd/work" \
         PATH="$kx/bin:$shims:$PATH" bash "$here/vm-kit-check.sh" "${2:-check}" > "$rd.out" 2>&1
     echo "exit $?" >> "$rd.out"
 }
 kit_bugs="no_prompt prompt_stays app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_pulse other_binary no_pulse no_exe no_real_acl standin_acl standin_owner hub_opens gain0 delete_fails"
 kitrun "$kx/good" &
 for m in ui pad sound; do kitrun "$kx/mode-$m" "$m" & done
-for b in $kit_bugs quit_ignored; do FAKE_BUG="$b" kitrun "$kx/bug-$b" & done
+# The runs that must pass wait as long as the check itself does (a loaded host); a bug variant ends on these deadlines.
+# vmt-wait: RUY-1975 kit: the door-fake bug variants still end on these deadlines, not on a sentinel (ADR-058 part c)
+for b in $kit_bugs; do FAKE_BUG="$b" PLAT_MG_WAIT=3 KIT_WAIT=20 kitrun "$kx/bug-$b" & done
+for v in quit_ignored leftover; do FAKE_BUG="$v" kitrun "$kx/bug-$v" & done
 FAKE_BUG=app_stopping kitrun "$kx/stopping" &
 FAKE_BUG=late_prompt kitrun "$kx/stale" &
 wait
@@ -10082,6 +10099,14 @@ expect_contains "kit: an earlier run's prompt lines are not this run's: the late
 expect_contains "kit: ... the pad is read after the late prompt" "$out" "PASS: the pad appears: one ruya-input/pad1 node (/dev/input/event50), and the app reads it"
 expect_contains "kit: ... and the run passes" "$out" "ALL CHECKS PASSED"
 expect_lacks "kit: ... without a FAIL" "$out" "FAIL"
+# leftover (no bug): a dead instance folder of the manager from an earlier run, and this Launch's folder written only after it
+# answered (RUY-1722): the check's mg_instance skips the dead one and finds this run's.
+out="$(cat "$kx/bug-leftover.out")"
+expect_contains "kit: leftover: the launched instance is found past the dead folder" "$out" "PASS: its scope is app-flatpak-org.ruyaos.RomManager-"
+expect_contains "kit: leftover ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "kit: leftover: no FAIL" "$out" "FAIL"
+[ -e "$kx/bug-leftover/run/1001/.flatpak/1/info" ] && [ ! -e "$kx/bug-leftover/run/.later" ] \
+    && pass "kit: leftover: the dead folder stayed and the held-back folder was written" || fail "kit: leftover: the dead folder went or a folder was never written"
 # A pad that does not take the quit is killed: nothing is left either.
 [ -z "$(ls "$kx/bug-quit_ignored/sys")" ] && expect_contains "kit: a pad that ignores quit is killed, the check still passes" "$(cat "$kx/bug-quit_ignored.out")" "ALL CHECKS PASSED" \
     || fail "kit: a pad that ignores quit is left: $(ls "$kx/bug-quit_ignored/sys" | tr '\n' ' ')"
@@ -10118,9 +10143,9 @@ for case in "app_left:FAIL: an app still runs (of any profile, the list says whi
     "no_two_log:FAIL: no 'two ruya-input/pad1 nodes; reading none' in the app's log" \
     "two_log_twice:FAIL: the app logged 'two ruya-input/pad1 nodes; reading none' 2 times, want once" \
     "no_reread:FAIL: the stand-in is gone but the app does not read the one ruya-input/pad1" \
-    "no_stream:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 8 s around the Accept" \
-    "other_pulse:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 8 s around the Accept" \
-    "other_binary:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 8 s around the Accept" \
+    "no_stream:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
+    "other_pulse:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
+    "other_binary:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
     "no_pulse:FAIL: ruya-pulse@ruya-p1 has no MainPID ('0')" "no_exe:FAIL: cannot read the binary of the app's process" \
     "no_real_acl:FAIL: the real pad1 node /dev/input/event50 has no ACL entry user:ruya-p1:rw-" \
     "standin_acl:FAIL: the stand-in /dev/input/event51 differs from the real pad1 /dev/input/event50" \
