@@ -109,8 +109,9 @@ fn the_recomp_sample_builds_inspects_and_asks_for_the_rom_door_only() {
         .filter_map(|p| p["key"].as_str())
         .collect();
     assert_eq!(keys, ["input", "requires.rom"], "{}", i.json);
-    let door = ruya_play_trust::permissions::permission(ruya_play_trust::permissions::ROM_REQUEST, "")
-        .expect("requires.rom has a row");
+    let door =
+        ruya_play_trust::permissions::permission(ruya_play_trust::permissions::ROM_REQUEST, "")
+            .expect("requires.rom has a row");
     let lines: Vec<String> = door.grants.iter().map(|g| g.text()).collect();
     assert_eq!(lines, ["[System Bus Policy] org.ruyaos.Platform1=talk"]);
     let text = run_p(&["inspect"], &[&zip]).text;
@@ -118,10 +119,16 @@ fn the_recomp_sample_builds_inspects_and_asks_for_the_rom_door_only() {
         text.contains("needs your copy of: CHIP-8 test program (system chip8; 1 known good dump(s); 418 bytes)"),
         "{text}"
     );
-    assert!(text.contains("Asks for your own copy of a game [low]"), "{text}");
+    assert!(
+        text.contains("Asks for your own copy of a game [low]"),
+        "{text}"
+    );
     // The package carries no game data: the payload is the player only.
     let manifest = std::fs::read_to_string(dir.join("play.json")).unwrap();
-    assert!(manifest.contains(r#""${payload}/chip8", "--rom", "${rom}""#), "{manifest}");
+    assert!(
+        manifest.contains(r#""${payload}/chip8", "--rom", "${rom}""#),
+        "{manifest}"
+    );
     drop(t);
 }
 
