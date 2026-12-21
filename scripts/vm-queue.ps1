@@ -5,7 +5,7 @@
 # copied to /root first); vm-reboot-check.ps1 and vm-storage-check.ps1 run on the host against the
 # VM. A check whose script does not exist, or whose mode is not in the script's `# modes:` line, is
 # SKIPPED (the reason is in the summary). The .play checks (vm-play-check.sh check|helper|verify|perms|remove|launch,
-# vm-library-check.sh play) need output\play-vm\hello-play-native.play.zip and ruya-pack, copied to /root
+# vm-library-check.sh play|romlink) need output\play-vm\hello-play-native.play.zip and ruya-pack, copied to /root
 # when both exist (build them with `Get-PlayCommand $Repo` of vm-queue-lib.ps1: the command names the checkout the queue runs
 # in, a worktree included, RUY-1667); otherwise they are SKIPPED with that command.
 # vm-play-check.sh launch-windows and bundled also need output\play-vm\hello-play-wine.play.zip (same command).

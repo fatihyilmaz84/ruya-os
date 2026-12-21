@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check choicejudge clean firstparty guestid image imagejudge installations installjudge play playid playjudge playwith pwjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: check choicejudge clean firstparty guestid image imagejudge installations installjudge play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile installations steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -69,6 +69,19 @@
 #             its policy mode checks that ruya-library may call ListEntries only.
 #             `romsjudge present|gone <set id> <single id>` judges ListItems as busctl --json=short on stdin
 #             (host fixtures)
+#   romlink   RUY-1985 (ADR-039 amendment, ADR-048 A13.2): a .play port and the ROM entry its requires.rom names are
+#             linked both ways in ListItems. vm-roms-check.sh seed chip8 plants a small file as the one chip8 entry;
+#             vm-play-check.sh rompkg (the one packaging of a ROM-door port: the sample's play.json and art, chip8 in
+#             payload/) writes a package whose requires.rom names that file's SHA-1, ruya-pack builds it and it is
+#             installed as the play mode installs the sample (developer mode, "<id>_library"). As ruya-shell, within
+#             60 s the port's game serves play_rom_system chip8, its system name, the name "RomLink test ROM" and
+#             play_rom_matches ["rom:<entry>"], and the entry's game rom_ports ["flatpak:play.<id>"] and a rom_size;
+#             after vm-roms-check.sh clean the port has no match, the entry is gone and ItemsChanged fired; seeded
+#             again, the link is back. Removes the port, the entry and its files after (also on a failure).
+#             vm-library-check.sh romlink [/root/hello-play-native.play.zip [/root/ruya-pack]]; needs chip8
+#             (env PLAY_CHIP8, else next to this script; without it exit 2, SKIPPED), vm-play-check.sh and
+#             vm-roms-check.sh next to it. `romlinkjudge linked|apart <port app id> <entry id>` judges ListItems as
+#             busctl --json=short on stdin (host fixtures)
 #   playwith  RUY-1413 (ADR-048 A13.1-2): vm-roms-check.sh seed plants its two nes entries; two emulator Flatpaks
 #             (TestEmu declares x-ruya-systems "nes", TestEmu2 "snes, nes") and an app with a malformed value
 #             ("nes,../x": no candidate) are installed through Store1. As ruya-shell: PlayWithCandidates of the
@@ -822,6 +835,118 @@ roms_check() {
     out="$(roms_are gone "$set_id" "$one_id" 30)" && ok "the games leave when the entries go (GameData1 restarted)" || bad "after the clean: $out"
 }
 
+# RUY-1985: romlink_judge <linked|apart> <port app id> <entry id> reads ListItems (busctl --json=short) on stdin.
+# linked: the game that holds the port's installation serves play_rom_system chip8, a play_rom_system_name, the
+# play_rom_name the package wrote and play_rom_matches exactly ["rom:<entry>"], and the entry's game serves rom_ports
+# exactly ["flatpak:<port>"] and a rom_size above 0; apart: the port is listed with play_rom_system and an empty
+# play_rom_matches, and no record holds the entry.
+romlink_judge() {
+    python3 -c '
+import json, sys
+mode, port, entry = sys.argv[1:4]
+port, entry = "flatpak:" + port, "rom:" + entry
+def val(v):
+    return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
+try:
+    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or [[]])[0]]
+except (ValueError, AttributeError):
+    recs = None
+def holding(x):
+    return [r for r in recs if any(val(i.get("id")) == x for i in (r.get("installations") or []))]
+why = []
+if recs is None:
+    why.append("no ListItems reply")
+elif mode not in ("linked", "apart"):
+    why.append("unknown mode %s" % mode)
+else:
+    p = holding(port)
+    if len(p) != 1:
+        why.append("%d records hold %s" % (len(p), port))
+    else:
+        r = p[0]
+        want = [entry] if mode == "linked" else []
+        if r.get("play_rom_system") != "chip8" or not r.get("play_rom_system_name"):
+            why.append("%s needs %s (%s)" % (port, r.get("play_rom_system"), r.get("play_rom_system_name")))
+        if r.get("play_rom_name") != "RomLink test ROM":
+            why.append("%s names %s" % (port, r.get("play_rom_name")))
+        if r.get("play_rom_matches") != want:
+            why.append("%s matches %s, want %s" % (port, r.get("play_rom_matches"), want))
+    e = holding(entry)
+    if mode == "apart" and e:
+        why.append("%s is still listed" % entry)
+    if mode == "linked":
+        if len(e) != 1:
+            why.append("%d records hold %s" % (len(e), entry))
+        elif e[0].get("rom_ports") != [port] or not (e[0].get("rom_size") or 0) > 0:
+            why.append("%s ports %s, size %s" % (entry, e[0].get("rom_ports"), e[0].get("rom_size")))
+print("FAIL: " + "; ".join(why) if why else "PASS")
+' "$@"
+}
+
+# romlink_are <linked|apart> <port> <entry> <seconds>: until romlink_judge passes; prints its last line.
+romlink_are() {
+    local n=0 last
+    while :; do
+        last="$(list_items_json 2>/dev/null | romlink_judge "$1" "$2" "$3")"
+        [ "$last" = PASS ] || [ "$n" -ge "$4" ] && break
+        sleep 1; n=$((n + 1))
+    done
+    echo "$last"
+    [ "$last" = PASS ]
+}
+
+# romlink_seed <rom>: vm-roms-check.sh seed chip8 plants <rom> as the one chip8 entry and restarts ruya-gamedata.
+romlink_seed() {
+    local out
+    roms_seeded=1
+    out="$(bash "$roms_here/vm-roms-check.sh" seed chip8 "$1" 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" || { echo "$out" | tail -3 | sed 's/^/  vm-roms-check.sh seed: /'; return 1; }
+}
+
+# romlink: a .play port whose requires.rom names a seeded chip8 entry is linked with it both ways (RUY-1985). The port
+# is vm-play-check.sh rompkg's (the one packaging of a ROM-door port, built with ruya-pack) on the sample's play.json,
+# installed as the play mode installs the sample; the ROM is any file, the collection keys its SHA-1.
+romlink_check() {
+    local zip="$1" pack="$2" chip8 rom sha id out before
+    chip8="${PLAY_CHIP8:-$roms_here/chip8}"
+    [ -x "$chip8" ] || { echo "SKIPPED: no chip8 at $chip8: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
+    for f in vm-roms-check.sh vm-play-check.sh; do [ -f "$roms_here/$f" ] || { bad "$f is not next to this script"; exit 1; }; done
+    chmod +x "$pack" 2>/dev/null  # scp from Windows drops the exec bit
+    [ -x "$pack" ] || { bad "no ruya-pack at $pack"; exit 1; }
+    [ -f "$zip" ] || { bad "no sample at $zip"; exit 1; }
+    systemctl is-active ruya-library >/dev/null && ok "ruya-library is active" || { bad "ruya-library is not active"; exit 1; }
+    mkdir -p "$work"
+    rom="$work/romlink.ch8"
+    printf 'RuyaOS romlink test ROM\n' > "$rom"
+    sha="$(sha1sum "$rom" | cut -d' ' -f1)"
+    id="$(bash "$roms_here/vm-roms-check.sh" seedids chip8)"
+    romlink_seed "$rom" && ok "GameData1 holds the chip8 entry $id" || { bad "the seed failed"; exit 1; }
+    out="$(python3 -I -c 'import json, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+print(json.loads(z.read(next(n for n in z.namelist() if n.endswith("play.json") and n.count("/") <= 1)))["id"])' "$zip")" \
+        || { bad "no id in $zip"; exit 1; }
+    bash "$roms_here/vm-play-check.sh" rompkg "$zip" "$work/romlink" "$out" "$chip8" \
+        "{\"rom\": [{\"system\": \"chip8\", \"sha1\": [\"$sha\"], \"name\": {\"en\": \"RomLink test ROM\"}, \"size\": $(stat -c %s "$rom")}]}" \
+        || { bad "vm-play-check.sh rompkg made no package folder"; exit 1; }
+    "$pack" build "$work/romlink" -o "$work/romlink.play.zip" >"$work/romlink-build.log" 2>&1 \
+        || { bad "ruya-pack build: $(tail -n 3 "$work/romlink-build.log" | tr '\n' ' ')"; exit 1; }
+    stdbuf -oL busctl --system --json=short monitor "$svc" > "$work/signals.log" 2>&1 &
+    mon=$!
+    sleep 2
+    play_install "$work/romlink.play.zip" || exit 1
+    out="$(romlink_are linked "play.$play_id" "$id" 60)" && ok "the port play.$play_id lists the entry as its one match, and the entry the port" \
+        || bad "linked: ${out#FAIL: }"
+    before="$(signals)"
+    out="$(bash "$roms_here/vm-roms-check.sh" clean 2>&1)"; roms_seeded=0
+    out="$(romlink_are apart "play.$play_id" "$id" 30)" && ok "after the entry left, the port lists no match" || bad "after the clean: ${out#FAIL: }"
+    sleep 1
+    [ "$(signals)" -gt "$before" ] && ok "ItemsChanged fired for the change ($before -> $(signals))" || bad "no ItemsChanged after the entry left"
+    romlink_seed "$rom" && ok "the entry is seeded again" || { bad "the second seed failed"; exit 1; }
+    out="$(romlink_are linked "play.$play_id" "$id" 30)" && ok "the link is back with the entry" || bad "seeded again: ${out#FAIL: }"
+    kill "$mon" 2>/dev/null; mon=""
+    bash "$roms_here/vm-roms-check.sh" clean >/dev/null 2>&1; roms_seeded=0
+}
+
 # RUY-1413: pw_judge <status> <app> <origin> reads one PlayWith reply (busctl's text) on stdin.
 pw_judge() {
     local got want
@@ -1195,6 +1320,15 @@ installjudge)
     ;;
 roms)
     roms_check
+    ;;
+romlink)
+    romlink_check "${2:-/root/hello-play-native.play.zip}" "${3:-/root/ruya-pack}"
+    play_clean
+    rm -rf "$work/romlink" "$work/romlink.play.zip" "$work/romlink.ch8" "$work/romlink-build.log" "$work/signals.log"
+    ;;
+romlinkjudge)
+    out="$(romlink_judge "${2:-}" "${3:-}" "${4:-}")"
+    [ "$out" = PASS ] && ok "romlink_judge $2: the records agree" || bad "romlink_judge $2: ${out#FAIL: }"
     ;;
 playwith)
     playwith_check

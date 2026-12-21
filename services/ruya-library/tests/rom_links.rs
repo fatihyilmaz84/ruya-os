@@ -1,0 +1,297 @@
+//! RUY-1985: a `.play` port that needs the player's ROM (`requires.rom`) and the collection's
+//! entries, linked both ways in what `ListItems` serves (`view.rs`, `romlink.rs`, `dbus::record`):
+//! `play_rom_*` on the port, `rom_ports` and `rom_size` on an entry, by the launcher's one rule.
+
+use std::collections::HashMap;
+
+use ruya_library::catalog::{Item, Kind, Source};
+use ruya_library::dbus::{record, Dict};
+use ruya_library::games::GameChoices;
+use ruya_library::play::{PlayInfo, PlayRom};
+use ruya_library::profile_items::{self, Game as SteamGame};
+use ruya_library::roms::RomInfo;
+use ruya_library::view::View;
+use ruya_play_format::manifest::RomRequirement;
+use ruya_systems::Systems;
+use zbus::zvariant::OwnedValue;
+
+const SYSTEMS: &str = "[[system]]\nid = \"megadrive\"\nname = \"Mega Drive\"\nlibretro = \"Sega - Mega Drive - Genesis\"\n";
+const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const PLAY_KEYS: [&str; 5] = [
+    "play_rom_system",
+    "play_rom_system_name",
+    "play_rom_name",
+    "play_rom_size",
+    "play_rom_matches",
+];
+
+fn flatpak(id: &str, title: &str, play: Option<PlayInfo>) -> Item {
+    Item {
+        id: format!("flatpak:{id}"),
+        kind: Kind::Game,
+        title: title.into(),
+        source: Source::Flatpak,
+        launch: format!("flatpak:{id}"),
+        art: Vec::new(),
+        last_played: 0,
+        play,
+        declared: Vec::new(),
+        rom: None,
+        systems: Vec::new(),
+        image: false,
+    }
+}
+
+/// A port `play.<id>` that needs the Mega Drive game whose good dumps are `sha1s`.
+fn port(id: &str, title: &str, sha1s: &[&str]) -> Item {
+    let systems = Systems::parse(SYSTEMS).unwrap();
+    let need = RomRequirement {
+        system: "megadrive".into(),
+        sha1: sha1s.iter().map(|s| s.to_string()).collect(),
+        name: [
+            ("de".to_string(), "Laternenfall".to_string()),
+            ("en".to_string(), "Lanternfall".to_string()),
+        ]
+        .into(),
+        size: Some(1_048_576),
+    };
+    flatpak(
+        &format!("play.{id}"),
+        title,
+        Some(PlayInfo {
+            requires_rom: Some(PlayRom::new(need, Some(&systems))),
+            ..PlayInfo::default()
+        }),
+    )
+}
+
+fn entry_id(n: u8) -> String {
+    ruya_ids::rom_item(&ruya_ids::entry_id_from([n; ruya_ids::ENTRY_ID_BYTES]))
+}
+
+fn entry(n: u8, sha1: &str, available: bool) -> Item {
+    Item {
+        id: entry_id(n),
+        kind: Kind::Game,
+        title: format!("Lanternfall ({n})"),
+        source: Source::Rom,
+        launch: String::new(),
+        art: Vec::new(),
+        last_played: 0,
+        play: None,
+        declared: Vec::new(),
+        rom: Some(RomInfo {
+            system: "megadrive".into(),
+            system_name: "Mega Drive".into(),
+            region: None,
+            members: 1,
+            discs: 1,
+            available,
+            sha1: Some(sha1.into()),
+            size: 1_048_576,
+            ports: Vec::new(),
+        }),
+        systems: Vec::new(),
+        image: false,
+    }
+}
+
+/// The ports: one with no copy (C is in no entry), one with one, one with several (A before B in
+/// its list), and a `.play` app that needs no ROM.
+fn library() -> Vec<Item> {
+    vec![
+        port("needs", "Needs DX", &[C]),
+        port("one", "One DX", &[B]),
+        port("several", "Several DX", &[A, B]),
+        flatpak("play.plain", "Plain", Some(PlayInfo::default())),
+    ]
+}
+
+/// Entry 7 holds B and is on an absent drive; entries 5 and 3 hold A.
+fn collection() -> Vec<Item> {
+    vec![entry(7, B, false), entry(5, A, true), entry(3, A, true)]
+}
+
+fn served(view: &View) -> Vec<Dict> {
+    view.games().iter().map(record).collect()
+}
+
+fn find<'a>(list: &'a [Dict], id: &str) -> &'a Dict {
+    list.iter()
+        .find(|r| String::try_from(r["id"].try_clone().unwrap()).unwrap() == id)
+        .unwrap_or_else(|| panic!("{id} is not a game of the list"))
+}
+
+fn strings(r: &Dict, key: &str) -> Vec<String> {
+    Vec::try_from(r[key].try_clone().unwrap()).unwrap()
+}
+
+fn text(r: &Dict, key: &str) -> String {
+    String::try_from(r[key].try_clone().unwrap()).unwrap()
+}
+
+fn installations(r: &Dict) -> Vec<HashMap<String, OwnedValue>> {
+    Vec::try_from(r["installations"].try_clone().unwrap()).unwrap()
+}
+
+#[test]
+fn a_port_with_no_copy_needs_one_and_lists_no_match() {
+    let mut view = View::new(library());
+    view.set_roms(collection());
+    let list = served(&view);
+    let needs = find(&list, "flatpak:play.needs");
+    assert_eq!(strings(needs, "play_rom_matches"), Vec::<String>::new());
+    assert_eq!(text(needs, "play_rom_system"), "megadrive");
+    assert_eq!(text(needs, "play_rom_system_name"), "Mega Drive");
+    assert_eq!(
+        text(needs, "play_rom_name"),
+        "Lanternfall",
+        "English, not the first language"
+    );
+    assert_eq!(
+        u64::try_from(needs["play_rom_size"].try_clone().unwrap()).unwrap(),
+        1_048_576
+    );
+}
+
+#[test]
+fn one_and_several_matches_are_in_the_launchers_pick_order() {
+    let mut view = View::new(library());
+    view.set_roms(collection());
+    let list = served(&view);
+    assert_eq!(
+        strings(find(&list, "flatpak:play.one"), "play_rom_matches"),
+        [entry_id(7)]
+    );
+    // A's entries first (the list's first SHA-1), the lower id first, then B's.
+    assert_eq!(
+        strings(find(&list, "flatpak:play.several"), "play_rom_matches"),
+        [entry_id(3), entry_id(5), entry_id(7)]
+    );
+}
+
+#[test]
+fn an_entry_on_an_absent_drive_is_still_a_match_and_says_it_is_not_there() {
+    let mut view = View::new(library());
+    view.set_roms(collection());
+    let list = served(&view);
+    assert!(strings(find(&list, "flatpak:play.one"), "play_rom_matches").contains(&entry_id(7)));
+    let absent = installations(find(&list, &entry_id(7)));
+    assert!(
+        !bool::try_from(absent[0]["available"].try_clone().unwrap()).unwrap(),
+        "its installation is not available"
+    );
+}
+
+#[test]
+fn an_entry_lists_the_ports_that_use_it_and_its_size() {
+    let mut view = View::new(library());
+    view.set_roms(collection());
+    let list = served(&view);
+    assert_eq!(
+        strings(find(&list, &entry_id(7)), "rom_ports"),
+        ["flatpak:play.one", "flatpak:play.several"],
+        "the Flatpak list's order: title, then id"
+    );
+    assert_eq!(
+        strings(find(&list, &entry_id(3)), "rom_ports"),
+        ["flatpak:play.several"]
+    );
+    assert_eq!(
+        u64::try_from(find(&list, &entry_id(3))["rom_size"].try_clone().unwrap()).unwrap(),
+        1_048_576
+    );
+}
+
+#[test]
+fn a_play_app_without_requires_rom_has_none_of_the_keys() {
+    let mut view = View::new(library());
+    view.set_roms(collection());
+    let list = served(&view);
+    let plain = find(&list, "flatpak:play.plain");
+    for key in PLAY_KEYS {
+        assert!(!plain.contains_key(key), "{key}");
+    }
+    assert!(!plain.contains_key("rom_ports"));
+    // And an entry's keys are an entry's alone.
+    let one = find(&list, "flatpak:play.one");
+    assert!(!one.contains_key("rom_ports") && !one.contains_key("rom_size"));
+}
+
+/// The ids are installation ids, as ListItems serves them after the grouping (RUY-137): an entry the
+/// player linked into a Steam game is no game of its own, yet the port's match still names it, and
+/// exactly one game holds it as an installation.
+#[test]
+fn the_ids_are_installation_ids_after_the_grouping() {
+    let mut view = View::new(library());
+    view.set_roms(collection());
+    view.put(
+        "p1",
+        profile_items::decode(&profile_items::encode(&[SteamGame {
+            appid: "10".into(),
+            name: "Lanternfall (Steam)".into(),
+            last_played: 1,
+        }]))
+        .unwrap(),
+    );
+    let mut choices = GameChoices::default();
+    choices.links.insert(
+        "steam:10".into(),
+        vec![entry_id(3), "flatpak:play.one".into()],
+    );
+    view.set_active("p1", choices);
+    let list = served(&view);
+    let game_ids: Vec<String> = list.iter().map(|r| text(r, "id")).collect();
+    assert!(
+        !game_ids.contains(&entry_id(3)),
+        "the entry is an installation of the Steam game"
+    );
+    let holders = |id: &str| {
+        list.iter()
+            .filter(|r| {
+                installations(r)
+                    .iter()
+                    .any(|i| String::try_from(i["id"].try_clone().unwrap()).unwrap() == id)
+            })
+            .count()
+    };
+    let several = find(&list, "flatpak:play.several");
+    for id in strings(several, "play_rom_matches") {
+        assert_eq!(holders(&id), 1, "{id}");
+    }
+    // The port "one" is linked too: the Steam game's record is its preferred installation's (the
+    // .play), and its match is served there under the game's id.
+    let steam = find(&list, "steam:10");
+    assert_eq!(strings(steam, "play_rom_matches"), [entry_id(7)]);
+    // The entry's own link back still names the port by its installation id.
+    let entry7 = find(&list, &entry_id(7));
+    assert!(strings(entry7, "rom_ports").contains(&"flatpak:play.one".to_string()));
+}
+
+/// The collection changes (GameData1's EntriesChanged reads it again): an emptied collection
+/// leaves every port with no match and changes the served list (ItemsChanged), a new read brings
+/// the links back; the same read again changes nothing.
+#[test]
+fn a_new_read_of_the_collection_relinks_and_counts_as_a_change() {
+    let mut view = View::new(library());
+    assert!(view.set_roms(collection()));
+    assert!(!view.set_roms(collection()), "the same read again");
+    assert!(view.set_roms(Vec::new()), "the entries were deleted");
+    let list = served(&view);
+    assert!(strings(find(&list, "flatpak:play.several"), "play_rom_matches").is_empty());
+    assert!(view.set_roms(collection()), "imported again");
+    let list = served(&view);
+    assert_eq!(
+        strings(find(&list, "flatpak:play.several"), "play_rom_matches").len(),
+        3
+    );
+    // A new scan without the port drops its link from the entry.
+    assert!(view.set_flatpak(vec![port("several", "Several DX", &[A, B])]));
+    let list = served(&view);
+    assert_eq!(
+        strings(find(&list, &entry_id(7)), "rom_ports"),
+        ["flatpak:play.several"]
+    );
+}

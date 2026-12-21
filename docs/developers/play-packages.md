@@ -462,7 +462,7 @@ An update never runs while the game is running, and never adds a permission sile
   | `launch.rom_mismatch` | What the player gave is not one of your dumps |
 
   Verified for native packages on the host; under Wine and Proton `${rom}` is not verified yet.
-- **Before the game runs.** The console checks the `system` against its `systems.toml` at install (`requires.system_unknown`); a port of a system the console has no ROMs of cannot be installed. **Planned (RUY-1938):** the game's page and the Library show "Needs your copy of <name>" until a matching dump is in the collection.
+- **Before the game runs.** The console checks the `system` against its `systems.toml` at install (`requires.system_unknown`); a port of a system the console has no ROMs of cannot be installed. The console links your port with the player's collection by the same rule the launcher picks a ROM by: an entry matches when its system is your `system` and its primary SHA-1 is one of your `sha1`, and of several the one whose SHA-1 comes first in your list is tried first (then the lowest entry id). So order `sha1` best dump first. **Planned (RUY-1986):** the game's page and the Library show "Needs your copy of <name>" until a matching dump is in the collection, and the entry's page lists the ports that use it.
 - **Ship no game data.** RuyaOS ships, downloads and suggests no ROMs, BIOS or game data, and neither may your package: the hashes are only a description of what the player's own dump must be. A sample port (CHIP-8, with its CC0 test ROM) and a how-to for players who build a port themselves are **planned** (RUY-1946).
 
 `ruya-pack inspect` prints the ROM your package needs and its line in the permissions.

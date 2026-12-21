@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use crate::catalog::{self, Item};
 use crate::games::{self, Game, GameChoices};
+use crate::romlink;
 
 /// May the caller with this Unix uid make the root-only calls (`PutProfileItems`,
 /// `SetActiveProfile`)? Only root, which is ruya-session (its unit has no `User=`). The bus policy
@@ -40,6 +41,7 @@ impl View {
             flatpak,
             ..View::default()
         };
+        view.relink();
         view.remerge();
         view
     }
@@ -81,6 +83,12 @@ impl View {
         catalog::merge(steam, console)
     }
 
+    /// Links the ports that need a ROM with the collection's entries again (`romlink.rs`): after
+    /// a new scan or a new read of the collection, the only changes that can change the link.
+    fn relink(&mut self) {
+        romlink::link(&mut self.flatpak, &mut self.roms);
+    }
+
     /// Merges and groups again; true when the served list changed.
     fn remerge(&mut self) -> bool {
         self.merged = self.merged_for(&self.active);
@@ -120,12 +128,14 @@ impl View {
     /// The Flatpak items of a new scan. True when the served list changed.
     pub fn set_flatpak(&mut self, items: Vec<Item>) -> bool {
         self.flatpak = items;
+        self.relink();
         self.remerge()
     }
 
     /// The ROM items of a new read of the collection. True when the served list changed.
     pub fn set_roms(&mut self, items: Vec<Item>) -> bool {
         self.roms = items;
+        self.relink();
         self.remerge()
     }
 }
@@ -212,6 +222,8 @@ mod tests {
             discs: 1,
             available: true,
             sha1: None,
+            size: 0,
+            ports: Vec::new(),
         });
         item
     }

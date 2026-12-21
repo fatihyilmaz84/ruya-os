@@ -34,9 +34,14 @@ pub struct RomInfo {
     /// GameData1's `available`: every member is there now.
     pub available: bool,
     /// The primary member's SHA-1 (the record's `hashes.sha1`, lowercase hex); `None` when the
-    /// record has none that is valid. Not served: a recomp's `requires.rom` is matched against it
-    /// (ADR-048 A13.2, PW-1b).
+    /// record has none that is valid. Not served: a port's `requires.rom` is matched against it
+    /// (`romlink.rs`, ADR-048 A13.2).
     pub sha1: Option<String>,
+    /// The bytes of all its members (Library1 `rom_size`).
+    pub size: u64,
+    /// The `.play` ports (`flatpak:play.<id>`) whose `requires.rom` names its primary SHA-1, in
+    /// the Flatpak list's order (`romlink::link`; Library1 `rom_ports`).
+    pub ports: Vec<String>,
 }
 
 /// The systems' display names by id (from `systems.toml`, read once at start).
@@ -103,6 +108,9 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
     let region = text(record, "region").and_then(catalog::clip);
     let members: Vec<(String, u64, HashMap<String, String>)> =
         Vec::try_from(record.get("members")?.try_clone().ok()?).ok()?;
+    let size = members
+        .iter()
+        .fold(0u64, |sum, (_, bytes, _)| sum.saturating_add(*bytes));
     let members = u32::try_from(members.len()).ok().filter(|n| *n > 0)?;
     let discs = record
         .get("discs")
@@ -139,6 +147,8 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
             discs,
             available,
             sha1,
+            size,
+            ports: Vec::new(),
         }),
         systems: Vec::new(),
         image: false,
@@ -216,6 +226,9 @@ mod tests {
         assert_eq!(items[0].kind, Kind::Game);
         assert_eq!(items[0].launch, "", "nothing Session1 could start");
         assert_eq!((rom.members, rom.discs), (5, 2));
+        assert_eq!(rom.size, 50, "the bytes of all five members (RUY-1985)");
+        assert!(rom.ports.is_empty(), "linked by romlink.rs, never here");
+        assert_eq!(items[1].rom.as_ref().unwrap().size, 10);
         assert_eq!(rom.system, "psx");
         assert_eq!(rom.system_name, "PlayStation");
         assert!(rom.available);

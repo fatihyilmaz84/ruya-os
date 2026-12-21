@@ -201,6 +201,33 @@ Item {
             compare(Session.running.length, 0)
         }
 
+        // RUY-1985: the mock's "romports" library serves the port <-> ROM link of Library1 (play_rom_*, rom_ports,
+        // rom_size) as the client maps it: a port with two dumps it accepts, in the pick order, each naming the port back;
+        // a port the collection has no copy for (no match); and no such key on any other item.
+        function test_the_mock_links_ports_and_their_rom_entries() {
+            Library.resetMockForTests("romports")
+            const dx = "flatpak:play.com.example.lanternfalldx"
+            const europe = "rom:1a2b3c4d5e6f708192a3b4c5d6e7f801"
+            const usa = "rom:2b3c4d5e6f708192a3b4c5d6e7f8011a"
+            tryVerify(() => Library.item(dx).id === dx, 2000, "the port is listed")
+            const port = Library.item(dx)
+            compare(port.playRomSystem, "megadrive")
+            compare(port.playRomSystemName, "Sega Mega Drive / Genesis")
+            compare(port.playRomName, "Lanternfall")
+            compare(port.playRomSize, 1048576)
+            compare(port.playRomMatches, [europe, usa], "the launcher's pick order")
+            for (const id of [europe, usa]) {
+                compare(Library.item(id).romPorts, [dx], id)
+                compare(Library.item(id).romSize, 1048576)
+            }
+            const pong = Library.item("flatpak:play.com.example.pongremix")
+            compare(pong.playRomName, "Pong")
+            compare(pong.playRomMatches, [], "no copy in the collection")
+            compare(pong.playRomSize, 0, "the package names no size")
+            const racer = Library.item("flatpak:org.example.Racer")
+            verify(!("playRomMatches" in racer) && !("romPorts" in racer), "keys of ports and ROMs only")
+        }
+
         function settle() { wait(900) }
 
         function test_zz_screenshots_english_1080() {

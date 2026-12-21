@@ -218,7 +218,17 @@ pub fn dry_run(
     runners: &str,
     over: Override,
 ) -> Result<DryRun, Failure> {
-    let loaded = load_from(os, package)?;
+    dry_run_loaded(os, &load_from(os, package)?, runners, over)
+}
+
+/// [`dry_run`] of a package already loaded ([`load_from`]): the library reads a deployment once
+/// for both the resolution and its `requires.rom` (RUY-1985).
+pub fn dry_run_loaded(
+    os: &dyn LaunchOs,
+    loaded: &Loaded,
+    runners: &str,
+    over: Override,
+) -> Result<DryRun, Failure> {
     let system = runners::scan_in(os, runners);
     let (mut roots, _notes) = plan::pick_runners(&loaded.manifest, &loaded.bundled, &system, over)?;
     let runner = loaded

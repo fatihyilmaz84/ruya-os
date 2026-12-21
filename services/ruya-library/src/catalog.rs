@@ -119,7 +119,7 @@ pub fn scan(
         if let Some(id) = item.id.strip_prefix("flatpak:") {
             if listed.play_ids.contains(id) {
                 let id = id.to_owned();
-                play::enrich(item, &id, play_root, runners_dir);
+                play::enrich(item, &id, play_root, runners_dir, systems);
             }
         }
     }

@@ -116,17 +116,17 @@ fn door_error(need: &RomRequirement, e: DoorError) -> Failure {
 }
 
 /// The entry of `held` to use: one of the package's system whose primary sha1 is one of the
-/// package's, the earliest sha1 of the package's list first, then the lowest id. Never an entry
-/// that is not one.
-pub fn pick(need: &RomRequirement, held: Vec<HeldRom>) -> Option<HeldRom> {
-    held.into_iter()
-        .filter(|e| e.system == need.system)
-        .filter_map(|e| {
-            let rank = need.sha1.iter().position(|s| *s == e.sha1)?;
-            Some((rank, e))
-        })
-        .min_by(|(ra, a), (rb, b)| ra.cmp(rb).then_with(|| a.id.cmp(&b.id)))
-        .map(|(_, e)| e)
+/// package's, the earliest sha1 of the package's list first, then the lowest id
+/// ([`RomRequirement::pick_order`], the rule the library links a port to its ROMs by). Never an
+/// entry that is not one.
+pub fn pick(need: &RomRequirement, mut held: Vec<HeldRom>) -> Option<HeldRom> {
+    let best = *need
+        .pick_order(
+            held.iter()
+                .map(|e| (e.system.as_str(), e.sha1.as_str(), e.id.as_str())),
+        )
+        .first()?;
+    Some(held.swap_remove(best))
 }
 
 /// `ListRoms("held")` and [`pick`].

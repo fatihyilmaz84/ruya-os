@@ -6,11 +6,13 @@
 
 use std::path::{Path, PathBuf};
 
+use ruya_play_format::manifest::{english, RomRequirement};
 use ruya_play_format::resolve::Override;
+use ruya_systems::Systems;
 
 use crate::catalog::{clip, Item};
 use crate::flatpak::read_capped;
-use crate::runners::{resolve_in_place, Resolution};
+use crate::runners::{read_in_place, Resolution};
 
 /// The runners the image ships; the launcher sees them as `/app/runners` (ADR-038). Read-only
 /// image data, so the unit's `ProtectSystem=strict` leaves it readable.
@@ -47,6 +49,41 @@ pub struct PlayInfo {
     /// play.json's display version ("1.4.2"); none when it has none (RUY-137: an installation's
     /// version).
     pub version: Option<String>,
+    /// The player's ROM the package needs (`requires.rom`, RUY-1985); none when it needs none.
+    pub requires_rom: Option<PlayRom>,
+}
+
+/// A port that needs the player's own copy of a game (`requires.rom`, ADR-039 amendment): the
+/// Library1 keys `play_rom_system`, `play_rom_system_name`, `play_rom_name`, `play_rom_size` and
+/// `play_rom_matches`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayRom {
+    /// The validated `requires.rom` entry (its system, SHA-1s, name and size).
+    pub need: RomRequirement,
+    /// The system's display name from `systems.toml`; the id when the file does not name it.
+    pub system_name: String,
+    /// The game's name as the library shows a title: English, else the first language
+    /// ([`english`], the rule `title` follows), cleaned by `catalog::clip`.
+    pub name: String,
+    /// The ROM items (`rom:<entry-id>`) of the collection the package can use, in the launcher's
+    /// pick order (`romlink::link`); empty when none is there.
+    pub matches: Vec<String>,
+}
+
+impl PlayRom {
+    /// The entry `need` of a package, its system named by `systems`; no match yet.
+    pub fn new(need: RomRequirement, systems: Option<&Systems>) -> PlayRom {
+        let system_name = systems
+            .and_then(|s| s.get(&need.system))
+            .map_or_else(|| need.system.clone(), |s| s.name.clone());
+        let name = english(&need.name).and_then(clip).unwrap_or_default();
+        PlayRom {
+            need,
+            system_name,
+            name,
+            matches: Vec::new(),
+        }
+    }
 }
 
 /// The JSON of the file at `path`: a regular file that is no link (`flatpak::read_capped` reads it,
@@ -173,9 +210,16 @@ fn art(art_dir: &Path, manifest: &serde_json::Value) -> (Vec<(String, String)>, 
 
 /// Reads the deployment of `play.<id>` below `root` into `item`: the title and the `.play`
 /// fields from `play.json`, the art, the tier and signer from `trust.json`, and the runner the
-/// launch would use against the image's `runners`. An app that has no
+/// launch would use against the image's `runners` and the ROM it needs (`systems` names its
+/// system). An app that has no
 /// readable `play.json` (not deployed, missing, garbled) is left as it is: a plain item.
-pub fn enrich(item: &mut Item, flatpak_id: &str, root: &Path, runners: &Path) {
+pub fn enrich(
+    item: &mut Item,
+    flatpak_id: &str,
+    root: &Path,
+    runners: &Path,
+    systems: Option<&Systems>,
+) {
     let Some(files) = deployment_files(root, flatpak_id) else {
         return;
     };
@@ -223,8 +267,11 @@ pub fn enrich(item: &mut Item, flatpak_id: &str, root: &Path, runners: &Path) {
         version: text(&manifest, "version"),
         ..PlayInfo::default()
     };
-    if let Some(resolution) = resolve_in_place(&files, runners, Override::PackageDefault) {
-        info.resolution = resolution;
+    // One load of the package (the launcher's): the resolution and requires.rom from the checked
+    // play.json. Off Linux there is no launcher file system: neither is read.
+    if let Some(package) = read_in_place(&files, runners, Override::PackageDefault) {
+        info.resolution = package.resolution;
+        info.requires_rom = package.requires_rom.map(|need| PlayRom::new(need, systems));
     }
     item.play = Some(info);
 }
@@ -247,4 +294,61 @@ pub fn deployment_files(root: &Path, flatpak_id: &str) -> Option<PathBuf> {
             .join("active")
             .join("files"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ruya_play_format::manifest::Localized;
+
+    fn need(system: &str, names: &[(&str, &str)]) -> RomRequirement {
+        RomRequirement {
+            system: system.into(),
+            sha1: vec!["a".repeat(40)],
+            name: names
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<Localized>(),
+            size: None,
+        }
+    }
+
+    /// RUY-1985: the system's name is systems.toml's, else its id; the game's name is the English
+    /// one (the rule a title follows), else the first, cleaned like every outside text.
+    #[test]
+    fn a_ports_rom_is_named_like_a_title_and_its_system_like_a_roms() {
+        let systems = Systems::parse(
+            "[[system]]\nid = \"megadrive\"\nname = \"Mega Drive\"\nlibretro = \"M\"\n",
+        )
+        .unwrap();
+        let named = PlayRom::new(
+            need(
+                "megadrive",
+                &[("de", "Laternenfall"), ("en", " Lantern\u{7}fall ")],
+            ),
+            Some(&systems),
+        );
+        assert_eq!(named.system_name, "Mega Drive");
+        assert_eq!(named.name, "Lanternfall");
+        assert!(named.matches.is_empty());
+        assert_eq!(
+            PlayRom::new(need("chip8", &[("en", "Pong")]), Some(&systems)).system_name,
+            "chip8",
+            "a system the file does not name reads as its id"
+        );
+        assert_eq!(
+            PlayRom::new(need("megadrive", &[("en", "Pong")]), None).system_name,
+            "megadrive",
+            "no systems file"
+        );
+        assert_eq!(
+            PlayRom::new(
+                need("megadrive", &[("de", "Laternenfall"), ("fr", "Lanterne")]),
+                None
+            )
+            .name,
+            "Laternenfall",
+            "no English: the first language"
+        );
+    }
 }

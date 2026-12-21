@@ -91,6 +91,15 @@ fn gamedatas_records_are_one_item_per_entry() {
     assert_eq!(text("rom_system_name"), "PlayStation");
     assert_eq!(text("rom_region"), "Europe");
     assert_eq!((number("rom_members"), number("rom_discs")), (3, 2));
+    // RUY-1985: the bytes of all three members GameData1 served, and no port uses it.
+    assert_eq!(
+        u64::try_from(r["rom_size"].try_clone().unwrap()).unwrap(),
+        8252
+    );
+    assert_eq!(
+        Vec::<String>::try_from(r["rom_ports"].try_clone().unwrap()).unwrap(),
+        Vec::<String>::new()
+    );
     let installs: Vec<std::collections::HashMap<String, OwnedValue>> =
         Vec::try_from(r["installations"].try_clone().unwrap()).unwrap();
     assert_eq!(installs.len(), 1);

@@ -11,9 +11,11 @@ use ruya_library::dbus::{
 };
 use ruya_library::flatpak::FixtureLister;
 use ruya_library::games::{group, GameChoices};
+use ruya_library::play::PlayRom;
 use ruya_library::profile_items::{self, Game};
 use ruya_library::roms::RomInfo;
 use ruya_library::runners::{Resolution, Runner};
+use ruya_play_format::manifest::RomRequirement;
 
 mod common;
 use common::{full_deployment, FULL_ROW};
@@ -68,12 +70,30 @@ fn library1_item_records_have_the_documented_keys() {
     info.resolution.runner_tested = Some("9.20".into());
     // play_fallback is ResolveRunner's (a choice); the item record shares the key and the code.
     info.resolution.fallback = true;
+    // RUY-1985: a port that needs the player's ROM (with its size, so every play_rom_* key is
+    // served); the links are View's (romlink.rs), set here as it sets them.
+    let mut port = play.clone();
+    port.id = "flatpak:play.port".into();
+    port.play.as_mut().unwrap().requires_rom = Some(PlayRom {
+        matches: vec![ruya_ids::rom_item(&ruya_ids::entry_id_from(
+            [1; ruya_ids::ENTRY_ID_BYTES],
+        ))],
+        ..PlayRom::new(
+            RomRequirement {
+                system: "psx".into(),
+                sha1: vec!["a".repeat(40)],
+                name: [("en".to_string(), "Ashen Odyssey".to_string())].into(),
+                size: Some(4096),
+            },
+            None,
+        )
+    });
     let mut refused = play.clone();
     refused.id = "flatpak:play.refused".into();
     let why = &mut refused.play.as_mut().unwrap().resolution;
     why.resolve_error = Some("No runner.".into());
     why.resolve_code = Some("resolve.no_system_runner".into());
-    items.extend([resolved, refused]);
+    items.extend([resolved, refused, port]);
     // A game of two installations (the player linked a plain app and a .play app, so the .play's
     // runner and version are an installation's) and two games with one title (a suggestion each).
     let mut racer = items[0].clone();
@@ -95,6 +115,12 @@ fn library1_item_records_have_the_documented_keys() {
             discs: 2,
             available,
             sha1: None,
+            size: 1 << 33,
+            ports: if n == 1 {
+                vec!["flatpak:play.port".into()]
+            } else {
+                Vec::new()
+            },
         });
         items.push(rom);
     }
