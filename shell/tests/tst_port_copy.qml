@@ -94,6 +94,14 @@ Item {
             tryVerify(() => find(name) && find(name).activeFocus, 2000, "focus starts on " + name)
         }
 
+        // The words of the toasts on screen and of those waiting for their turn.
+        function toastTexts() {
+            const out = Notifications.pending.map(t => t.text)
+            for (let i = 0; i < Notifications.model.count; ++i)
+                out.push(Notifications.model.get(i).text)
+            return out
+        }
+
         function visibleBadge(name) {
             const b = find(name)
             return b !== null && b.visible
@@ -180,10 +188,9 @@ Item {
             keyClick(Qt.Key_Return)
             const sheet = find("detailImportSheet")
             tryCompare(sheet, "view", "preview")
-            const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)                                      // Import (the button has the focus)
             tryVerify(() => !sheet.shown, 4000, "the sheet closes with the job running")
-            tryVerify(() => Notifications.shownCount > shown, 2000, "the toast 'Importing from' of the sheet (a local request answers nobody)")
+            tryVerify(() => toastTexts().includes("Importing from Ruya Stick"), 2000, "the sheet's own toast (a local request answers nobody)")
             tryCompare(page().portCopy, "state", "importing")
             verify(primary().dimmed, "Import is dimmed while it runs")
             verify(primary().activeFocus, "and keeps the focus")
