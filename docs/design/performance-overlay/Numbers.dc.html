@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The numbers: what the console gives today, and what is missing</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<style>
+body{margin:0}
+.nb{width:1920px;height:1300px;box-sizing:border-box;padding:54px 72px;background:var(--background);color:var(--text);font-family:Inter,"Segoe UI",sans-serif}
+.nb h1{margin:0;font-size:48px;font-weight:600;line-height:58px}
+.nb .sub{margin:4px 0 16px;font-size:24px;line-height:32px;color:var(--textDim)}
+.nb table{border-collapse:separate;border-spacing:0 8px;width:1776px;table-layout:fixed}
+.nb th{font-size:24px;line-height:30px;font-weight:600;text-align:left;padding:0 20px;color:var(--textDim)}
+.nb td{background:var(--panel);font-size:24px;line-height:30px;padding:14px 20px;vertical-align:middle}
+.nb td:first-child{border-radius:18px 0 0 18px;font-weight:600}
+.nb td:last-child{border-radius:0 18px 18px 0}
+.nb tr.p td{background:transparent;box-shadow:inset 0 1px 0 var(--glassBorder),inset 0 -1px 0 var(--glassBorder)}
+</style>
+</helmet>
+<div class="rw rw-screen nb" data-theme="dreamglass">
+  <h1>Which numbers are real today</h1>
+  <div class="sub">Filled rows are measured by the console now. Rows without a fill are planned: something is missing first. Nothing is ever estimated.</div>
+  <table>
+    <colgroup><col style="width:380px"><col style="width:360px"><col style="width:300px"><col style="width:300px"><col style="width:436px"></colgroup>
+    <thead><tr><th>Number</th><th>Shown in</th><th>Intel graphics (Dell)</th><th>AMD graphics</th><th>What is missing</th></tr></thead>
+    <tbody>
+      <tr><td>Frame rate</td><td>All three levels</td><td>Yes</td><td>Yes</td><td>Nothing</td></tr>
+      <tr><td>Frame time</td><td>Compact, Detailed</td><td>Yes</td><td>Yes</td><td>Nothing</td></tr>
+      <tr><td>1% and 0.1% low</td><td>Detailed</td><td>Yes</td><td>Yes</td><td>Nothing (last 60 seconds)</td></tr>
+      <tr><td>CPU load, all cores</td><td>Compact, Detailed</td><td>Yes</td><td>Yes</td><td>Nothing</td></tr>
+      <tr><td>CPU temperature</td><td>Compact, Detailed</td><td>Yes</td><td>Yes</td><td>Nothing</td></tr>
+      <tr><td>RAM</td><td>Compact, Detailed</td><td>Yes</td><td>Yes</td><td>Nothing</td></tr>
+      <tr><td>GPU load</td><td>Compact, Detailed</td><td>No</td><td>Yes, not tried on hardware</td><td>Intel: a small root helper (RUY‑781)</td></tr>
+      <tr><td>GPU temperature, VRAM</td><td>Compact (temperature), Detailed</td><td>No, it has neither</td><td>Yes, not tried on hardware</td><td>Nothing: the Intel chip has no such sensor</td></tr>
+      <tr class="p"><td>Frame time graph</td><td>Detailed</td><td>Planned</td><td>Planned</td><td>The shell has the frames but does not hand them out; then a cost run on the Dell</td></tr>
+      <tr class="p"><td>CPU power</td><td>Detailed, not drawn yet</td><td>Planned</td><td>Planned</td><td>The same root helper (RUY‑781)</td></tr>
+      <tr class="p"><td>Busiest core</td><td>Detailed, not drawn yet</td><td>Planned</td><td>Planned</td><td>A new number from the service (RUY‑782)</td></tr>
+    </tbody>
+  </table>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1300}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

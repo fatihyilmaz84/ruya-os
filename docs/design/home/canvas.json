@@ -404,7 +404,7 @@
    "w": 900,
    "fill": "blue",
    "size": 24,
-   "text": "Every number is in 04 section 5.7 (planned) and 02 section 1.10. Home column, 1080p in u: row = title pill buttonHeight 76 + 16 + art cards 180 (cardWidthShelf 320, cardGap 24, step 344); pitch between rows 296; the first row's title top is at y 613, its cards at 705; the hero block ends 36 above it (y 577). Focus moves down: every row moves up by one pitch and the rows above leave. The hint shade covers what lies under the hint bar, so the next row's title peeks above it. No new tokens in the boards except the planned lift numbers of 04 5.7."
+   "text": "Every number is in 04 section 5.7 (planned) and 02 section 1.10. 2:3 covers since 22 December (owner). Home column, 1080p in u: hero from y 170 to 432 (title, one meta line, buttons; no line above the title, the row title says it); row = title pill 60 + 8 + cover 224 x 336 + 8 + one-line name 30 = 442; the focused row's title is always at y 456, its covers at 524, the names end at 898; the next row is 458 lower and its title peeks above the hint shade. Focus moves down: every row moves up by one place and the rows above leave; the hero stays the same size."
   },
   "s2": {
    "x": 8100,
@@ -412,7 +412,7 @@
    "w": 900,
    "fill": "orange",
    "size": 24,
-   "text": "Open for the lead and the owner: (1) the row title is a focus stop reached by Up from its cards (Down from the cards goes to the next row's cards); its menu is Move row / Hide row; (2) an app row's cards have no card menu: Start on one opens the row's menu; (3) the eyebrow above the hero title stays (it names the focused card's row) and repeats the row title below; the lead may drop it."
+   "text": "Open for the lead and the owner: (1) the row title is a focus stop reached by Up from its cards (Down from the cards goes to the next row's cards); its menu is Move row / Hide row; (2) an app row's cards have no card menu: Start on one opens the row's menu; (3) apps without a cover (Flatpak and Steam today) show their colour and first letter."
   },
   "s3": {
    "x": 6100,
@@ -420,7 +420,7 @@
    "w": 900,
    "fill": "blue",
    "size": 24,
-   "text": "Picked-up element: scale 1.14 for a card (focus is 1.08) and raised 16 u, 'Moving' badge, the ring stays, every other card and row at peekOpacity; a picked-up row sits on a glassOpaque tray with the ring on the tray and raised 12 u; the shadow is stronger than shadowLift. All three are PLANNED numbers (04 5.7), not tokens yet. Hint bar is only A Drop and B Cancel. Reduced motion: the same look, the move itself is instant."
+   "text": "Picked-up element: a cover grows to 1.12 (focus is 1.08), 'Moving' badge, the ring stays, a stronger shadow, every other card and row at peekOpacity; a picked-up row sits on a glassOpaque tray (466 high) with the ring on the tray, raised 8 u; it stays clear of the hero's buttons. PLANNED numbers (04 5.7), not tokens yet. Hint bar is only A Drop and B Cancel. Reduced motion: the same look, the move itself is instant."
   },
   "s4": {
    "x": 6100,

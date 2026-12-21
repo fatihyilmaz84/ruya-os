@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ruya Hub with tabs</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.hb{position:relative;overflow:hidden;width:1920px;height:1080px;background:var(--background);font-family:Inter,"Segoe UI",sans-serif;color:var(--text)}
+.ms{font-family:"Material Symbols Rounded";font-weight:400;font-size:40px;line-height:1;width:40px;height:40px;display:inline-block;text-align:center;font-feature-settings:"liga" 1;flex:0 0 auto;overflow:hidden}
+.ms.fill{font-variation-settings:"FILL" 1}
+.scene{position:absolute;inset:0}
+.pnl{position:absolute;left:96px;top:54px;width:760px;height:908px;box-sizing:border-box;border-radius:32px;padding:36px 0}
+.in{position:absolute;left:36px;width:688px}
+.tray{position:absolute;right:96px;top:54px;height:92px;display:flex;align-items:center;gap:36px;font-size:30px;white-space:nowrap;color:var(--text)}
+.tray b{font-size:34px;font-weight:600}
+.tray .g{display:flex;align-items:center;gap:8px}
+.tray .g.w{gap:16px}
+.tray .bell{position:relative;width:92px;height:92px;border-radius:46px;display:flex;align-items:center;justify-content:center;margin-right:-12px}
+.tabs{position:absolute;top:36px;height:92px;box-sizing:border-box;padding:8px;border-radius:46px;display:flex;gap:4px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.tab{position:relative;width:76px;height:76px;border-radius:38px;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.tab.sel{background:var(--primaryFill);color:var(--onPrimary)}
+.tab.ring::after{content:"";position:absolute;inset:-7px;border-radius:999px;box-shadow:inset 0 0 0 4px var(--focusRing)}
+.dot{position:absolute;right:12px;top:12px;width:18px;height:18px;border-radius:50%;background:var(--primaryFill);box-shadow:0 0 0 2px var(--glassOpaque)}
+.ttl{top:152px;height:58px;font-size:48px;font-weight:600;line-height:58px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.region{position:absolute;left:0;width:760px;top:226px;height:646px;overflow:hidden}
+.colm{position:absolute;left:36px;top:0;width:688px;display:flex;flex-direction:column;gap:16px}
+.fadeb{position:absolute;left:0;right:0;bottom:0;height:36px;background:linear-gradient(180deg,transparent,var(--glassOpaque))}
+.foc{background:var(--focusFill) !important;box-shadow:inset 0 0 0 4px var(--focusRing) !important}
+.surf{background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.run{height:152px;box-sizing:border-box;border-radius:32px;padding:16px 36px 16px 16px;display:flex;align-items:center;gap:24px}
+.art{position:relative;width:80px;height:120px;border-radius:18px;overflow:hidden;flex:0 0 auto}
+.run .nm{font-size:34px;font-weight:600;line-height:41px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.run .st{margin-top:4px;font-size:30px;line-height:36px;white-space:nowrap}
+.run .pt{margin-top:4px;font-size:24px;line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.run.anch,.dl.anch{background:var(--selectedFill)}
+.run,.dl{position:relative}
+.run .more{position:absolute;right:26px;top:56px}
+.dl .more{position:absolute;right:24px;bottom:17px;font-size:40px;height:32px;line-height:32px}
+.cdot{position:absolute;right:8px;bottom:8px;width:40px;height:40px;border-radius:50%;background:var(--toastBackground);display:flex;align-items:center;justify-content:center}
+.cdot .ms{font-size:28px;width:28px;height:28px}
+.dimm{position:absolute;left:0;top:0;pointer-events:none}
+.homeb{position:absolute;left:36px;bottom:0;width:688px}
+.menu{position:absolute;left:880px;width:560px;box-sizing:border-box;border-radius:32px;padding:36px 16px 16px}
+.menu .mt{padding:0 36px;font-size:34px;font-weight:600;line-height:41px;margin-bottom:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menu .mr{height:76px;box-sizing:border-box;border-radius:38px;padding:0 36px;display:flex;align-items:center;gap:16px;font-size:30px;margin-bottom:8px}
+.menu .mr:last-child{margin-bottom:0}
+.menu .dv{height:1px;background:var(--glassBorder);margin:0 36px 8px}
+.hp{height:76px;box-sizing:border-box;border-radius:38px;padding:0 36px;display:flex;align-items:center;gap:16px;font-size:34px;font-weight:600;white-space:nowrap}
+.two .hp{flex:1 1 0;min-width:0;justify-content:center;padding:0 16px}
+.hp .l{flex:0 0 auto}
+.hp .v{margin-left:auto;min-width:0;font-size:30px;font-weight:400;overflow:hidden;text-overflow:ellipsis}
+.hp.c{justify-content:center}
+.arr{width:48px;height:48px;border-radius:50%;background:var(--selectedFill);display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.hp .val{margin-left:auto;display:flex;align-items:center;gap:8px;min-width:0;font-size:30px;font-weight:400}
+.hp .val span.w{overflow:hidden;text-overflow:ellipsis}
+.sw{margin-left:16px;flex:0 0 auto;position:relative;width:72px;height:40px;border-radius:20px;box-shadow:inset 0 0 0 2px var(--text)}
+.sw i{position:absolute;top:6px;left:6px;width:28px;height:28px;border-radius:50%;background:var(--text)}
+.sw.on{background:var(--primaryFill)}.sw.on i{left:auto;right:6px;background:var(--onPrimary)}
+.itm{height:112px;box-sizing:border-box;border-radius:32px;padding:0 24px;display:flex;align-items:center;gap:24px}
+.bdg{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.tx{flex:1 1 auto;min-width:0}
+.t1{font-size:30px;line-height:36px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t2{font-size:24px;line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.itm .t2{margin-top:4px}
+.cap{font-size:24px;line-height:30px;font-weight:600;padding-left:36px;margin-bottom:-8px}
+.dl{height:140px;box-sizing:border-box;border-radius:32px;padding:16px 24px 16px 16px;display:flex;align-items:center;gap:24px}
+.dl .art{width:72px;height:108px;border-radius:18px}
+.dl .r1{display:flex;gap:16px;align-items:center;font-size:30px;line-height:36px;white-space:nowrap}
+.dl .r1 .n{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dl .r1 .s{display:flex;align-items:center;gap:8px}
+.dl .r1 .ms{font-size:32px;width:32px;height:32px}
+.dl .t2{margin-top:4px}
+.dl .bar{margin:8px 0 4px;height:16px;border-radius:8px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);overflow:hidden}
+.dl .bar i{display:block;height:16px;border-radius:8px;background:var(--text)}
+.ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:300;color:#f2f4f8}
+.emp{height:646px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;text-align:center}
+.emp .ms{font-size:64px;width:64px;height:64px}
+.emp .e1{font-size:30px;line-height:38px}
+.hints{position:absolute;left:96px;top:986px}
+.shade{position:absolute;left:0;right:0;top:922px;height:158px;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 32px,var(--background) 64px)}
+.toast{position:absolute;right:96px;top:150px;width:480px;height:112px;box-sizing:border-box;border-radius:32px;padding:24px;display:flex;align-items:center;gap:24px;background:var(--toastBackground)}
+.hero{position:absolute;left:96px;top:170px}
+.hero .t{font-size:96px;font-weight:700;letter-spacing:-.02em;line-height:110px}
+.hero .m{margin-top:8px;font-size:30px;line-height:36px}
+.rowt{position:absolute;left:120px;top:456px;font-size:30px;font-weight:600;line-height:60px}
+.hero .bs{display:flex;gap:24px;margin-top:24px}
+.hero .bt{height:84px;box-sizing:border-box;border-radius:42px;padding:0 36px;display:flex;align-items:center;font-size:34px;font-weight:600}
+.shelf{position:absolute;left:96px;top:524px;display:flex;gap:24px}
+.shelf .cd{width:224px}
+.shelf .a{position:relative;width:224px;height:336px;border-radius:18px;overflow:hidden}
+.shelf .c{margin-top:8px;font-size:24px;line-height:30px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shelf .cd.on{transform:scale(1.08);position:relative;z-index:2}
+.shelf .cd.on .a::after{content:"";position:absolute;inset:0;border-radius:18px;box-shadow:inset 0 0 0 4px var(--focusRing)}
+.runp{position:absolute;right:8px;top:8px;height:36px;border-radius:18px;padding:0 16px;font-size:20px;font-weight:600;line-height:36px;background:var(--toastBackground);text-transform:uppercase;letter-spacing:.04em}
+</style>
+</helmet>
+<div class="rw rw-screen hb" data-theme="{{theme}}">
+  <div class="scene" style="background:{{sceneBg}}">
+    <svg width="1920" height="1080" viewBox="0 0 1920 1080" aria-hidden="true" style="position:absolute;left:0;top:0;opacity:{{sceneOp}}">
+      <circle cx="1340" cy="300" r="120" fill="#ffe0a8"></circle>
+      <path d="M0 760L320 520L560 700L880 430L1220 720L1500 540L1920 780V1080H0Z" fill="#2a3a78"></path>
+      <path d="M0 880L420 700L820 860L1240 720L1920 900V1080H0Z" fill="#17224d"></path>
+      <path d="M1180 760h34v-120h-14l31-46l31 46h-14v120h34v90h-102z" fill="#0c1330"></path>
+      <circle cx="1231" cy="670" r="14" fill="#ffcf7a"></circle>
+    </svg>
+  </div>
+
+  <sc-if value="{{isHome}}" hint-placeholder-val="{{false}}">
+    <div style="position:absolute;inset:0;background:linear-gradient(90deg,var(--heroScrim),transparent 75%)"></div>
+    <div class="rw-glass strong rw-pillbar rw-shadow-pill" style="position:absolute;left:96px;top:54px;height:92px">
+      <sc-for list="{{nav}}" as="n" hint-placeholder-count="5"><span class="{{n.cls}}" style="height:76px">{{n.label}}</span></sc-for>
+      <span class="rw-navpill" style="height:76px"><span class="ms">settings</span></span>
+    </div>
+    <div class="hero"><div class="t">Lanternfall</div><div class="m">{{S.meta}}</div><div class="bs"><span class="bt surf">{{S.resume}}</span><span class="bt surf">{{S.details}}</span></div></div>
+    <div class="rowt">{{S.cont}}</div>
+    <div class="rowt" style="top:914px;opacity:.7">{{S.pinned}}</div>
+    <div class="shelf">
+      <sc-for list="{{shelf}}" as="s" hint-placeholder-count="4">
+        <div class="{{s.cls}}"><div class="a" style="background:{{s.bg}}"><div class="ini" style="font-size:64px">{{s.ini}}</div><sc-if value="{{s.run}}" hint-placeholder-val="{{false}}"><span class="runp">{{S.running}}</span><span class="cdot"><span class="ms">more_horiz</span></span></sc-if></div><div class="c">{{s.name}}</div></div>
+      </sc-for>
+    </div>
+    <div class="shade"></div>
+  </sc-if>
+
+  <sc-if value="{{isHub}}" hint-placeholder-val="{{true}}">
+    <div style="position:absolute;inset:0;background:var(--scrimOverlay)"></div>
+    <div class="pnl rw-glass opaque rw-shadow-panel">
+      <div>
+        <div class="tabs" role="tablist" aria-label="Ruya Hub" style="left:{{tabsX}}px">
+          <sc-for list="{{tabs}}" as="t" hint-placeholder-count="7">
+            <div class="{{t.cls}}" role="tab" aria-label="{{t.label}}"><span class="{{t.icls}}">{{t.icon}}</span><sc-if value="{{t.dot}}" hint-placeholder-val="{{false}}"><span class="dot"></span></sc-if></div>
+          </sc-for>
+        </div>
+        <div class="in ttl">{{title}}</div>
+        <div class="region"><div style="position:absolute;left:0;top:0;width:760px;height:{{listH}}px;overflow:hidden">
+          <div class="colm">
+            <sc-for list="{{rows}}" as="r" hint-placeholder-count="4">
+              <sc-if value="{{r.run}}" hint-placeholder-val="{{false}}">
+                <div class="{{r.cls}}"><div class="art" style="background:{{r.bg}}"><div class="ini" style="font-size:48px">{{r.ini}}</div></div>
+                  <div class="tx"><div class="nm">{{r.name}}</div><div class="st">{{r.state}}</div><div class="pt">{{r.play}}</div></div><sc-if value="{{r.dots}}" hint-placeholder-val="{{false}}"><span class="ms more">more_horiz</span></sc-if></div>
+              </sc-if>
+              <sc-if value="{{r.pill}}" hint-placeholder-val="{{false}}">
+                <div class="{{r.cls}}"><span class="l">{{r.label}}</span>
+                  <sc-if value="{{r.isChoice}}" hint-placeholder-val="{{false}}"><span class="val"><span class="arr"><span class="ms">chevron_left</span></span><span class="w">{{r.value}}</span><span class="arr"><span class="ms">chevron_right</span></span></span></sc-if>
+                  <sc-if value="{{r.isToggle}}" hint-placeholder-val="{{false}}"><span class="v">{{r.value}}</span><span class="{{r.sw}}" style="margin-left:0"><i></i></span></sc-if>
+                </div>
+              </sc-if>
+              <sc-if value="{{r.item}}" hint-placeholder-val="{{false}}">
+                <div class="{{r.cls}}"><span class="bdg" style="{{r.bs}}"><span class="ms">{{r.icon}}</span></span><div class="tx"><div class="t1">{{r.t1}}</div><div class="t2">{{r.t2}}</div></div><sc-if value="{{r.pin}}" hint-placeholder-val="{{false}}"><span class="ms">push_pin</span></sc-if></div>
+              </sc-if>
+              <sc-if value="{{r.dl}}" hint-placeholder-val="{{false}}">
+                <div class="{{r.cls}}"><div class="art" style="background:{{r.bg}}"><div class="ini" style="font-size:40px">{{r.ini}}</div></div>
+                  <div class="tx"><div class="r1"><span class="n">{{r.t1}}</span><span class="s" style="color:{{r.sc}}"><sc-if value="{{r.icon}}" hint-placeholder-val="{{false}}"><span class="ms">{{r.icon}}</span></sc-if>{{r.state}}</span></div>
+                  <sc-if value="{{r.bar}}" hint-placeholder-val="{{false}}"><div class="bar"><i style="width:{{r.bar}}%"></i></div></sc-if>
+                  <div class="t2" style="color:{{r.sc}}">{{r.t2}}</div></div><sc-if value="{{r.dots}}" hint-placeholder-val="{{false}}"><span class="ms more">more_horiz</span></sc-if></div>
+              </sc-if>
+              <sc-if value="{{r.cap}}" hint-placeholder-val="{{false}}"><div class="cap">{{r.cap}}</div></sc-if>
+              <sc-if value="{{r.empty}}" hint-placeholder-val="{{false}}">
+                <div class="emp"><span class="ms">{{r.icon}}</span><div class="e1">{{r.e1}}<br>{{r.e2}}</div></div>
+              </sc-if>
+            </sc-for>
+          </div>
+          <sc-if value="{{more}}" hint-placeholder-val="{{false}}"><div class="fadeb"></div></sc-if></div>
+          <sc-if value="{{hasHome}}" hint-placeholder-val="{{false}}"><div class="homeb"><div class="{{homeCls}}"><span class="ms">home</span>{{S.home}}</div></div></sc-if>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <div class="tray">
+    <sc-if value="{{isHome}}" hint-placeholder-val="{{false}}"><span class="rw-glass strong rw-shadow-pill bell"><span class="ms">notifications</span><span class="dot" style="right:20px;top:20px"></span></span></sc-if>
+    <sc-if value="{{isHub}}" hint-placeholder-val="{{true}}"><span class="ms">wifi</span></sc-if>
+    <sc-if value="{{loading}}" hint-placeholder-val="{{true}}"><span class="g"><span class="ms">download</span>{{loadPct}}</span></sc-if>
+    <sc-if value="{{chip}}" hint-placeholder-val="{{true}}"><span class="g"><span class="ms">sports_esports</span><span class="ms">battery_5_bar</span>62%</span></sc-if><sc-if value="{{fold}}" hint-placeholder-val="{{false}}"><span>+1</span></sc-if>
+    <span class="g w">
+      <sc-for list="{{players}}" as="p" hint-placeholder-count="1"><span class="rw-avatar" style="width:48px;height:48px;font-size:24px;background:{{p.bg}};position:relative">{{p.ini}}<sc-if value="{{p.n}}" hint-placeholder-val="{{false}}"><span style="position:absolute;right:-6px;bottom:-6px;width:28px;height:28px;border-radius:50%;background:var(--primaryFill);color:var(--onPrimary);font-size:20px;font-weight:700;display:flex;align-items:center;justify-content:center">{{p.n}}</span></sc-if></span><sc-if value="{{p.name}}" hint-placeholder-val="{{false}}"><span>{{p.name}}</span></sc-if></sc-for>
+    </span>
+    <b>20:41</b>
+  </div>
+
+  <sc-if value="{{hasMenu}}" hint-placeholder-val="{{false}}">
+    <svg class="dimm" width="1920" height="1080" viewBox="0 0 1920 1080" aria-hidden="true"><path fill="#000" fill-opacity="0.3" fill-rule="evenodd" d="{{dimPath}}"></path></svg>
+    <div class="menu rw-glass opaque rw-shadow-panel" style="top:{{menuTop}}px"><div class="mt">{{menuTitle}}</div>
+      <sc-for list="{{menu}}" as="m" hint-placeholder-count="3"><sc-if value="{{m.div}}" hint-placeholder-val="{{false}}"><div class="dv" role="separator"></div></sc-if><div class="{{m.cls}}"><span class="{{m.icls}}">{{m.icon}}</span>{{m.label}}</div></sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{hasToast}}" hint-placeholder-val="{{false}}">
+    <div class="toast rw-shadow-panel"><span class="bdg" style="background:color-mix(in srgb, var(--{{toastKind}}) 18%, transparent);color:var(--{{toastKind}})"><span class="ms">{{toastIcon}}</span></span><div class="t1" style="white-space:normal">{{toast}}</div></div>
+  </sc-if>
+
+  <div class="rw-hints hints">
+    <sc-for list="{{hints}}" as="h" hint-placeholder-count="2">
+      <span class="rw-hint"><span class="pair"><sc-for list="{{h.glyphs}}" as="g" hint-placeholder-count="1"><span class="{{g.cls}}">{{g.t}}</span></sc-for></span>{{h.text}}</span>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["apps","bar","second","options","options-other","home-button","many","players","app","behind","empty","notifications","notifications-empty","downloads","downloads-empty","downloads-menu","downloads-queued","downloads-paused","downloads-failed","downloads-cancelled","performance","audio","audio-error","controllers","controllers-none","power","power-hold","home"],"default":"apps"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // RUY-2017: the Ruya Hub with tabs. Sizes are 1080p design px (x u). Titles are made up.
+    const scene = this.props.scene ?? 'apps';
+    const tr = (this.props.lang ?? 'en') === 'tr';
+    const L = (en, t) => (tr ? t : en);
+    const S = { running: L('Running', 'Çalışıyor'), home: L('Home', 'Ana ekran'), resume: L('Resume', 'Devam et'), details: L('Details', 'Ayrıntılar'), meta: L('Running · 12 min', 'Çalışıyor · 12 dk'), cont: L('Continue playing', 'Oynamaya devam et'), pinned: L('Pinned', 'Sabitlenenler') };
+    const tint = (h) => 'linear-gradient(135deg, hsl(' + h + ', 55%, 42%), hsl(' + h + ', 55%, 18%))';
+    const F = (base, on) => base + (on ? ' foc' : ' surf');
+    const glyph = (t) => ({ t: t, cls: t.length > 1 ? 'rw-glyph pill' : 'rw-glyph' });
+    const H = (gs, text) => ({ glyphs: gs.map(glyph), text: text });
+
+    // ---- the frame ------------------------------------------------------------------------------
+    const noGame = ['behind', 'empty'].includes(scene);
+    const app = scene === 'app';
+    const tabOf = { bar: 'apps', second: 'apps', options: 'apps', 'options-other': 'apps', 'home-button': 'apps', many: 'apps', players: 'apps', app: 'apps', behind: 'apps', empty: 'apps',
+      'notifications-empty': 'notifications', 'downloads-empty': 'downloads', 'downloads-menu': 'downloads', 'downloads-queued': 'downloads', 'downloads-paused': 'downloads', 'downloads-failed': 'downloads', 'downloads-cancelled': 'downloads', 'audio-error': 'audio',
+      'controllers-none': 'controllers', 'power-hold': 'power' };
+    const cur = tabOf[scene] ?? scene;
+    const defs = [
+      ['apps', 'apps', L('Apps', 'Uygulamalar')],
+      ['notifications', 'notifications', L('Notifications', 'Bildirimler')],
+      ['downloads', 'download', L('Downloads', 'İndirmeler')],
+      ['performance', 'monitoring', L('Performance', 'Performans')],
+      ['audio', 'volume_up', L('Audio', 'Ses')],
+      ['controllers', 'sports_esports', L('Controllers', 'Kontrolcüler')],
+      ['power', 'power_settings_new', L('Settings & power', 'Ayarlar ve güç')]
+    ].filter((d) => !(app && d[0] === 'performance'));
+    const barFocus = ['bar', 'empty', 'downloads-empty'].includes(scene);
+    const tabs = defs.map((d) => ({ label: d[2], icon: d[1], icls: d[0] === cur ? 'ms fill' : 'ms',
+      dot: d[0] !== cur && ((d[0] === 'notifications' && !['notifications-empty', 'empty', 'behind'].includes(scene)) || d[0] === 'downloads'),
+      cls: 'tab' + (d[0] === cur ? ' sel' : '') + (d[0] === cur && barFocus ? ' ring' : '') }));
+    const tabsX = (760 - (defs.length * 76 + (defs.length - 1) * 4 + 16)) / 2;
+
+    // ---- rows -----------------------------------------------------------------------------------
+    const row = (a, state, play, f, anch) => ({ run: true, dots: !!f, cls: 'run' + (f ? ' foc' : anch ? ' anch' : ' surf'), name: a[0], ini: a[1], bg: tint(a[2]), state: state, play: play });
+    const toggle = (label, on, f) => ({ pill: true, isToggle: true, label: label, value: on ? L('On', 'Açık') : L('Off', 'Kapalı'), sw: 'sw' + (on ? ' on' : ''), cls: F('hp', f) });
+    const choice = (label, value, f) => ({ pill: true, isChoice: true, label: label, value: value, cls: F('hp', f) });
+    const action = (label, f) => ({ pill: true, label: label, cls: F('hp c', f) });
+    const item = (icon, kind, t1, t2, f, pin) => ({ item: true, icon: icon, t1: t1, t2: t2, pin: !!pin, cls: F('itm', f),
+      bs: kind === '' ? '' : 'background:color-mix(in srgb, var(--' + kind + ') 18%, transparent);color:var(--' + kind + ')' });
+    const dl = (o, f, anch) => Object.assign({ dl: true, dots: !!f, icon: '', bar: 0, sc: 'var(--text)', cls: anch ? 'dl anch' : F('dl', f) }, o);
+    const cap = (t) => ({ cap: t });
+    const empty = (icon, e1, e2) => ({ empty: true, icon: icon, e1: e1, e2: e2 });
+
+    const paused = L('Paused', 'Duraklatıldı'), running = L('Running', 'Çalışıyor');
+    const time = (en, t, ten, tt) => L('Open for ' + en + (ten ? ' · ' + ten + ' total' : ''), t + ' süredir açık' + (tt ? ' · toplam ' + tt : ''));
+    const LF = ['Lanternfall', 'L', 228], HN = ['Harbor Nights', 'H', 168], RM = [L('ROM Manager', 'ROM Yöneticisi'), 'R', 200], RE = ['Rook & Ember', 'R', 18], PC = ['Paper Comet', 'P', 320];
+    const T1 = time('12 min', '12 dk', '3 h', '3 sa'), T2 = time('1 h', '1 sa', '26 h', '26 sa'), T3 = time('4 min', '4 dk');
+    // which: the focused row (-1 none), anch: the row a menu belongs to
+    const list = (which, anch) => [row(LF, paused, T1, which === 0, anch === 0), row(HN, paused, T2, which === 1, anch === 1), row(RM, paused, T3, which === 2, anch === 2)];
+    const opt = H(['Menu'], L('Options', 'Seçenekler'));
+
+    const tabsHint = H(['LB', 'RB'], L('Tabs', 'Sekmeler'));
+    const back = H(['B'], noGame ? L('Close', 'Kapat') : L('Resume', 'Devam et'));
+    const A = (t) => H(['A'], t);
+    const lr = H(['←', '→'], L('Change', 'Değiştir'));
+    let rows = [], hints = [], more = false, toast = '';
+    switch (scene) {
+      case 'apps': case 'players': rows = list(0); hints = [A(L('Resume', 'Devam et')), opt, tabsHint]; break;
+      case 'bar': rows = list(-1); hints = [A(L('Select', 'Seç')), back, tabsHint]; break;
+      case 'second': rows = list(1); hints = [A(L('Switch', 'Geç')), opt, back, tabsHint]; break;
+      case 'options': rows = list(-1, 0); hints = [A(L('Select', 'Seç')), H(['B'], L('Close', 'Kapat'))]; break;
+      case 'options-other': rows = list(-1, 1); hints = [A(L('Select', 'Seç')), H(['B'], L('Close', 'Kapat'))]; break;
+      case 'home-button': rows = list(-1); hints = [A(L('Home', 'Ana ekran')), back, tabsHint]; break;
+      case 'many': rows = list(2).concat([row(RE, paused, time('2 h', '2 sa', '8 h', '8 sa'), false), row(PC, paused, T3, false)]); more = true; hints = [A(L('Switch', 'Geç')), opt, back, tabsHint]; break;
+      case 'app': rows = [row(RM, paused, T3, true), row(LF, paused, T1, false)]; hints = [A(L('Resume', 'Devam et')), opt, tabsHint]; break;
+      case 'behind': rows = [row(LF, paused, T1, true), row(HN, paused, T2, false)]; hints = [A(L('Switch', 'Geç')), opt, back, tabsHint]; break;
+      case 'empty': rows = [empty('apps', L('No app running', 'Çalışan uygulama yok'), L('An app you start shows up here.', 'Başlattığınız uygulama burada görünür.'))]; hints = [back, tabsHint]; break;
+      case 'notifications':
+        rows = [toggle(L('Quiet mode', 'Sessiz mod'), false, false), action(L('Clear all', 'Tümünü temizle'), false),
+          cap(L('Pinned until resolved', 'Çözülene kadar sabit')),
+          item('system_update', 'toastInfo', L('Update ready', 'Güncelleme hazır'), L('2 min ago · Restart to finish', '2 dk önce · Bitirmek için yeniden başlatın'), true, true),
+          cap(L('New', 'Yeni')),
+          item('check_circle', 'toastSuccess', L('Harbor Nights is ready', 'Harbor Nights hazır'), L('14 min ago · Installed from the Store', '14 dk önce · Mağazadan kuruldu'), false),
+          item('battery_alert', 'toastWarning', L('Controller battery low', 'Kontrolcü pili düşük'), L('40 min ago · Xbox controller · 12%', '40 dk önce · Xbox kontrolcüsü · 12%'), false),
+          item('usb', 'toastInfo', L('Drive inserted', 'Sürücü takıldı'), L('1 h ago · KINGSTON', '1 sa önce · KINGSTON'), false)];
+        more = true; hints = [A(L('Restart now', 'Şimdi yeniden başlat')), back, tabsHint]; break;
+      case 'notifications-empty':
+        rows = [toggle(L('Quiet mode', 'Sessiz mod'), false, true), { pill: true, label: L('No notifications', 'Bildirim yok'), cls: 'hp c' }];
+        hints = [A(L('Toggle', 'Aç/Kapat')), back, tabsHint]; break;
+      case 'downloads': case 'downloads-menu': case 'downloads-queued': case 'downloads-paused': case 'downloads-failed': case 'downloads-cancelled': {
+        // on: the focused row; m: the row whose menu is open
+        const m = { 'downloads-menu': 0, 'downloads-queued': 2, 'downloads-paused': 0, 'downloads-failed': 2 }[scene] ?? -1;
+        const on = m >= 0 ? -1 : 0;
+        const jobs = {
+          hn: { t1: 'Harbor Nights', ini: 'H', bg: tint(168), state: '42%', bar: 42, t2: L('1.7 of 4.0 GB · 3 min left', '1,7 GB / 4,0 GB · 3 dk kaldı') },
+          hp: { t1: 'Harbor Nights', ini: 'H', bg: tint(168), icon: 'pause', state: paused, bar: 42, t2: L('1.7 of 4.0 GB', '1,7 GB / 4,0 GB') },
+          pc: { t1: 'Paper Comet', ini: 'P', bg: tint(320), state: L('Queued', 'Sırada'), t2: L('Install · 860 MB', 'Kurulum · 860 MB') },
+          pr: { t1: 'Paper Comet', ini: 'P', bg: tint(320), state: '3%', bar: 3, t2: L('26 of 860 MB · 2 min left', '26 MB / 860 MB · 2 dk kaldı') },
+          go: { t1: 'Glass Orchard', ini: 'G', bg: tint(280), state: L('Queued', 'Sırada'), t2: L('Update · 310 MB', 'Güncelleme · 310 MB') },
+          re: { t1: 'Rook & Ember', ini: 'R', bg: tint(18), icon: 'error', state: L('Failed', 'Başarısız'), sc: 'var(--errorText)', t2: L('Needs 1.2 GB more space.', '1,2 GB daha yer gerekli.') },
+          td: { t1: 'Tide Runner', ini: 'T', bg: tint(200), icon: 'check_circle', state: L('Done', 'Tamamlandı'), t2: L('6.2 GB · 09:58', '6,2 GB · 09:58') }
+        };
+        const order = { 'downloads-queued': ['hn', 'pc', 'go', 're', 'td'], 'downloads-paused': ['hp', 'pc', 're', 'td'], 'downloads-cancelled': ['pr', 're', 'td'] }[scene] ?? ['hn', 'pc', 're', 'td'];
+        rows = [cap(L('Checked 5 min ago', '5 dk önce denetlendi'))].concat(order.map((k, i) => dl(jobs[k], i === on, i === m)));
+        more = order.length > 4;
+        hints = m >= 0 ? [A(L('Select', 'Seç')), H(['B'], L('Close', 'Kapat'))] : [A(L('Pause', 'Duraklat')), opt, back, tabsHint];
+        if (scene === 'downloads-cancelled') toast = L('Harbor Nights: download cancelled.', 'Harbor Nights: indirme iptal edildi.');
+        break;
+      }
+      case 'downloads-empty': rows = [empty('download_done', L('Nothing is downloading.', 'Şu anda indirilen bir şey yok.'), L('Apps and updates you start show up here.', 'Başlattığınız uygulamalar ve güncellemeler burada görünür.'))]; hints = [back, tabsHint]; break;
+      case 'performance': rows = [toggle(L('Show over games', 'Oyunlarda göster'), true, true), choice(L('Update every', 'Yenileme aralığı'), L('1 s', '1 sn'), false)]; hints = [A(L('Toggle', 'Aç/Kapat')), back, tabsHint]; break;
+      case 'audio': case 'audio-error':
+        rows = [choice(L('Output', 'Çıkış'), L('TV (HDMI)', 'TV (HDMI)'), true), toggle(L('Mute', 'Sessiz'), false, false),
+          choice(L('Microphone', 'Mikrofon'), L('Headset', 'Kulaklık'), false), toggle(L('Mute microphone', 'Mikrofonu sustur'), false, false)];
+        hints = [A(L('Next', 'İleri')), lr, back, tabsHint];
+        if (scene === 'audio-error') toast = L('Could not switch the audio output', 'Ses çıkışı değiştirilemedi'); break;
+      case 'controllers':
+        rows = [item('sports_esports', '', 'DualSense', L('Battery 62 % · Bluetooth', 'Pil %62 · Bluetooth'), true), item('sports_esports', '', L('Xbox controller', 'Xbox kontrolcüsü'), L('Battery 12 %, low · Bluetooth', 'Pil %12, düşük · Bluetooth'), false),
+          action(L('Controller settings', 'Kontrolcü ayarları'), false)]; hints = [back, tabsHint]; break;
+      case 'controllers-none': rows = [{ pill: true, label: L('No controllers connected.', 'Bağlı kontrolcü yok.'), cls: F('hp', true) }, action(L('Controller settings', 'Kontrolcü ayarları'), false)]; hints = [back, tabsHint]; break;
+      case 'power': case 'power-hold': {
+        const f = scene === 'power' ? 0 : 2;
+        rows = [L('Settings', 'Ayarlar'), L('Switch profile', 'Profil değiştir'), L('Suspend', 'Askıya al'), L('Restart', 'Yeniden başlat'), L('Power off', 'Kapat')].map((t, i) => action(t, i === f));
+        hints = [A(f === 0 ? L('Open', 'Aç') : L('Select', 'Seç')), back, tabsHint]; break;
+      }
+      case 'home': hints = [A(L('Resume', 'Devam et')), H(['Menu'], L('Options', 'Seçenekler')), H(['LB', 'RB'], L('Sections', 'Bölümler')), H(['Guide'], 'Ruya Hub')]; break;
+    }
+    const isHome = scene === 'home';
+    const hasHome = !isHome && !noGame && cur === 'apps';
+    const front = scene === 'options';
+    const details = ['info', L('Details', 'Ayrıntılar')], cancelDl = ['close', L('Cancel download', 'İndirmeyi iptal et'), true];
+    // scene: [title, top (the row's top), rows (glyph, label, a divider above)]
+    const MENUS = {
+      'downloads-menu': [HN[0], 318, [['pause', L('Pause', 'Duraklat')], details, cancelDl]],
+      'downloads-paused': [HN[0], 318, [['play_arrow', L('Resume', 'Sürdür')], details, cancelDl]],
+      'downloads-queued': ['Glass Orchard', 600, [['vertical_align_top', L('Move to front', 'Öne al')], details, cancelDl]],
+      'downloads-failed': ['Rook & Ember', 630, [['restart_alt', L('Retry', 'Yeniden dene')], details]]
+    };
+    const appMenu = [front ? LF[0] : HN[0], front ? 280 : 448, [['play_arrow', front ? L('Resume', 'Devam et') : L('Switch to', 'Geç')], ['close', L('Close app', 'Uygulamayı kapat')], details, ['settings', L('App options', 'Uygulama seçenekleri')]]];
+    const open = MENUS[scene] ?? (scene === 'options' || scene === 'options-other' ? appMenu : null);
+    const hasMenu = !!open;
+    const menu = (open ? open[2] : []).map((m, i) => ({ icon: m[0], label: m[1], div: !!m[2], cls: 'mr' + (i === 0 ? ' foc' : ''), icls: i === 0 ? 'ms fill' : 'ms' }));
+    // the dim behind an open menu, with the menu's own row left bright
+    const hx = 132, hw = 688, hh = cur === 'downloads' ? 140 : 152, q = 32;
+    const hy = { 'options-other': 448, 'downloads-menu': 318, 'downloads-paused': 318, 'downloads-queued': 630, 'downloads-failed': 630 }[scene] ?? 280;
+    const dimPath = 'M0 0H1920V1080H0Z M' + (hx + q) + ' ' + hy + 'H' + (hx + hw - q) + 'a32 32 0 0 1 32 32V' + (hy + hh - q) + 'a32 32 0 0 1 -32 32H' + (hx + q) + 'a32 32 0 0 1 -32 -32V' + (hy + q) + 'a32 32 0 0 1 32 -32Z';
+    const two = scene === 'players';
+    return {
+      theme: this.props.theme ?? 'dreamglass', S: S, isHub: !isHome, isHome: isHome,
+      sceneBg: 'linear-gradient(180deg,#3b4fa8,#b06a8c 60%,#e89a6b)', sceneOp: 1,
+      nav: [[L('Home', 'Ana ekran'), 1], [L('Games', 'Oyunlar')], [L('Apps', 'Uygulamalar')], [L('Media', 'Medya')], [L('Store', 'Mağaza')]].map((n) => ({ label: n[0], cls: 'rw-navpill' + (n[1] ? ' current' : '') })),
+      shelf: [LF, HN, RE, PC, ['Tide Runner', 'T', 200], ['Saltmarsh', 'S', 140], ['Glass Orchard', 'G', 280]].map((c, i) => ({ name: c[0], ini: c[1], bg: tint(c[2]), run: i === 0, cls: 'cd' + (i === 0 ? ' on' : '') })),
+      players: two ? [{ n: 1, ini: 'A', name: 'Ada', bg: 'var(--tileSettings)' }, { n: 2, ini: 'S', name: '', bg: 'var(--tileStore)' }] : [{ n: 0, ini: 'A', name: 'Ada', bg: 'var(--tileSettings)' }],
+      listH: hasHome ? 546 : 646, hasHome: hasHome, homeCls: F('hp c', scene === 'home-button'),
+      chip: !(isHome && tr), fold: isHome && tr,
+      loading: !['downloads-empty', 'downloads-paused'].includes(scene), loadPct: scene === 'downloads-cancelled' ? '3%' : '42%', hasMenu: hasMenu, dimPath: dimPath, menu: menu, menuTitle: open ? open[0] : '', menuTop: open ? open[1] : 0,
+      tabs: tabs, tabsX: tabsX, title: defs.find((d) => d[0] === cur)?.[2] ?? '', rows: rows, more: more, hints: hints, hasToast: toast !== '', toast: toast, toastKind: scene === 'audio-error' ? 'toastWarning' : 'toastInfo', toastIcon: scene === 'audio-error' ? 'warning' : 'info'
+    };
+  }
+}
+</script>
+</body>
+</html>
