@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Navigation map: Performance, Downloads, Notifications</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.mp{position:relative;width:1920px;height:1300px;box-sizing:border-box;padding:54px 72px;background:var(--background);color:var(--text);font-family:Inter,"Segoe UI",sans-serif}
+.mp h1{margin:0;font-size:48px;font-weight:600;line-height:58px}
+.mp .sub{margin:4px 0 24px;font-size:24px;line-height:32px;color:var(--textDim)}
+.mp table{border-collapse:separate;border-spacing:0 8px;width:1776px;table-layout:fixed}
+.mp th{font-size:24px;line-height:30px;font-weight:600;text-align:left;padding:0 20px;color:var(--textDim)}
+.mp td{background:var(--panel);font-size:22px;line-height:29px;padding:13px 20px;vertical-align:middle}
+.mp td:first-child{border-radius:18px 0 0 18px;font-size:26px;font-weight:600}
+.mp td:last-child{border-radius:0 18px 18px 0}
+.mp tr.g td{background:transparent;padding:10px 20px 0;font-size:30px;line-height:36px;font-weight:600;border-radius:0}
+.mp .ms{font-family:"Material Symbols Rounded";font-weight:400;font-size:36px;line-height:1;width:36px;height:36px;overflow:hidden;display:inline-block;vertical-align:-8px;margin-right:12px;font-feature-settings:"liga" 1}
+.mp .n{font-size:24px;font-weight:400;color:var(--textDim);margin-left:12px}
+</style>
+</helmet>
+<div class="rw rw-screen mp" data-theme="dreamglass">
+  <h1>One list per destination, and every way in and out</h1>
+  <div class="sub">The Hub tab and the full page draw the same list from the same model. No other screen shows it: the Hub’s “See all” sheet goes.</div>
+  <table>
+    <colgroup><col style="width:430px"><col style="width:360px"><col style="width:500px"><col style="width:486px"></colgroup>
+    <thead><tr><th>Way in</th><th>Opens</th><th>Focus lands on</th><th>Back (B)</th></tr></thead>
+    <tbody>
+      <tr class="g"><td colspan="4"><span class="ms">notifications</span>Notifications<span class="n">Hub tab and full page</span></td></tr>
+      <tr><td>Guide, then RB</td><td>Hub tab, over the game or page</td><td>First item, else Quiet mode</td><td>Closes the Hub: the game resumes, or the page is as it was</td></tr>
+      <tr><td>Bell, or RB past Settings</td><td>Full page</td><td>First item, else Quiet mode</td><td>Home, as from every section</td></tr>
+      <tr class="g"><td colspan="4"><span class="ms">download</span>Downloads<span class="n">Hub tab and full page</span></td></tr>
+      <tr><td>Guide, then RB twice</td><td>Hub tab, over the game or page</td><td>First row; empty: the tab bar</td><td>Closes the Hub: the game resumes, or the page is as it was</td></tr>
+      <tr><td>Download pill in the tray</td><td>Full page</td><td>First row; empty: the page</td><td>The page it came from, on the pill; pill gone: the bell</td></tr>
+      <tr><td>Downloads button in the Store</td><td>Full page</td><td>First row; empty: the page</td><td>The Store, on the button</td></tr>
+      <tr><td>A download’s notification</td><td>From the Hub: the Hub tab. From the page: the full page</td><td>That download’s row, else the first row</td><td>Hub: closes it. Page: Notifications, on the same item</td></tr>
+      <tr class="g"><td colspan="4"><span class="ms">monitoring</span>Performance<span class="n">Hub tab only; left out while the app in front is not a game</span></td></tr>
+      <tr><td>Guide, then RB three times</td><td>Hub tab</td><td>Show over games</td><td>Closes the Hub: the game resumes with the overlay drawn</td></tr>
+      <tr class="g"><td colspan="4"><span class="ms">info</span>Not ways in<span class="n">so nothing opens by surprise</span></td></tr>
+      <tr><td>A toast</td><td colspan="2">Takes no focus and opens nothing. Its footer names Notifications, where the item waits.</td><td>Guide still opens on the app in front, so Guide then A always resumes</td></tr>
+      <tr><td>Home</td><td colspan="2">No row or section of its own for these three. The bell is always in the top bar; the download pill is there while something downloads.</td><td>Unchanged</td></tr>
+    </tbody>
+  </table>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1300}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
