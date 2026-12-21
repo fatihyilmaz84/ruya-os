@@ -2285,6 +2285,7 @@ function Test-AppLintCoverage {
 function Test-ScriptSelfChecks {
     if ($script:ScriptChecksDone) { return }
     $script:ScriptChecksDone = $true
+    Test-GreenMarker
     Step "Shard runner self-check (T-463)"
     Test-QmlShardRunner
     Step "Revert check self-check (RUY-654)"
@@ -2810,7 +2811,7 @@ switch ($Command) {
         if ($fullLock.State -ne "held") { Record "full test lock (waited $FullTestWaitMin min for another full test; none started)" $false } else {
             try {
                 $treeBefore = Get-TreeState
-                Test-Text; Test-HostLock; Test-GreenMarker; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-VmChecks; Do-Rust; Test-Conformance; Do-Shell
+                Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-VmChecks; Do-Rust; Test-Conformance; Do-Shell
                 if ($script:Failures.Count -eq 0) { Write-GreenMarker $treeBefore (Get-TreeState) }
             } finally { Exit-HostLock $fullLock }
         }
