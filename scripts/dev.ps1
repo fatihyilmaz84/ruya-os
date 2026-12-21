@@ -2791,7 +2791,7 @@ function Test-Apps {
 # developer guide lint: docs\developers; spec lint: 04-design-system.md). A check that starts
 # reading docs\ belongs here too: push-main.ps1 and the reviewer's round 2 run only this group
 # when nothing but docs\*.md changed since a green `test`.
-function Do-Docs { Test-Text; Test-DevDocs; Test-ApiChangelog; Test-SpecComponents; Test-ScriptSelfChecks }
+function Do-Docs { Test-Text; Test-DesignExports; Test-DevDocs; Test-ApiChangelog; Test-SpecComponents; Test-ScriptSelfChecks }
 
 # HEAD and whether the working tree is clean (no tracked change, no untracked file that is not ignored).
 function Get-TreeState {
