@@ -972,7 +972,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-621"/>
         <source>Import from USB</source>
-        <translation>USB’den içe aktar</translation>
+        <translation>USB&apos;den içe aktar</translation>
     </message>
     <message>
         <location line="+1"/>

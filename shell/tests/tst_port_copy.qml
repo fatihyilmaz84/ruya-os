@@ -237,6 +237,29 @@ Item {
             compare(line().text, "You have 2 versions it accepts. It asks which one the first time it starts.")
         }
 
+        // Two matches that are installations of ONE game (RUY-137 linking): the page is still *several*, and the line counts
+        // the matches the port accepts, not the one game's rows (04 §5.10: Your copy has one row per holding game).
+        function test_several_counts_matches_not_rows() {
+            start()
+            Library.linkInstallations(tc.europe, tc.usa)
+            tryVerify(() => PortCopy.itemHolding(tc.usa).id === PortCopy.itemHolding(tc.europe).id, 2000, "one game holds both")
+            openPage(tc.dx)
+            tryCompare(page().portCopy, "copyState", "several")
+            compare(line().text, "You have 2 versions it accepts. It asks which one the first time it starts.")
+            compare(page().portCopy.copies.length, 1, "one row for the one holding game")
+        }
+
+        // The page of a port that needs your copy is not "closing" (it never ran, and has no Play row either): no Closing
+        // button and Uninstall stays.
+        function test_a_needs_page_is_not_closing_and_keeps_uninstall() {
+            start()
+            openPage(tc.pong)
+            compare(page().portCopy.copyState, "needs")
+            verify(!page().closing)
+            compare(page().primaryKind, "import")
+            verify(find("detailUninstall").visible, "Uninstall stays")
+        }
+
         function test_absent_drive_dims_play_and_accept_says_why() {
             start()
             openPage(tc.blip)
@@ -299,8 +322,9 @@ Item {
             verify(first && second, "one row per match")
             verify(!findChild(first, "linkRowUnavailable").visible, "a copy that is there has no badge")
             compare(findChild(first, "linkRowTitle").text, "Lanternfall")
-            compare(findChild(first, "linkRowLine").text, "Europe · Sega Mega Drive / Genesis · 1 MB")
-            compare(findChild(second, "linkRowLine").text, "USA · Sega Mega Drive / Genesis · 1 MB")
+            compare(findChild(first, "linkRowLine").text, "Europe · Sega Mega Drive / Genesis")
+            compare(findChild(first, "linkRowLineTail").text, " · 1 MB")
+            compare(findChild(second, "linkRowLine").text, "USA · Sega Mega Drive / Genesis")
             verify(first.y < second.y, "in Library1's order")
             compare(first.width, 852 * page().u)
             compare(first.height, 140 * page().u)
@@ -330,7 +354,13 @@ Item {
         function test_an_absent_copy_row_has_the_unavailable_badge() {
             start()
             openPage(tc.blip)
-            verify(findChild(find("copyRow_" + tc.blipRom), "linkRowUnavailable").visible)
+            const row = find("copyRow_" + tc.blipRom)
+            verify(findChild(row, "linkRowUnavailable").visible)
+            // The badge never cuts the size (04 §5.10): the line gives way first, the tail ends before the badge.
+            const tail = findChild(row, "linkRowLineTail")
+            verify(tail.visible && tail.text.endsWith("B"), "the size is there")
+            verify(tail.mapToItem(row, tail.width, 0).x <= findChild(row, "linkRowUnavailable").x, "the size ends before the badge")
+            verify(findChild(row, "linkRowLine").width <= findChild(row, "linkRowLine").implicitWidth)
         }
 
         function test_the_rom_page_lists_its_ports() {
@@ -444,11 +474,21 @@ Item {
 
         // Opens the page at the shot's size and language; each shot function saves its own file (the shots runner finds the
         // functions that name shotsDir).
-        function shootPage(data, id) {
+        // Starts at the shot's size and language, and sends the mock stick's "Drive inserted" toast away (it covers the art).
+        function startAt(data) {
             host.width = data.w
             host.height = data.h
             DeviceSettings.language = data.lang
             start()
+            tryVerify(() => toastTexts().length > 0, 2000, "the mock stick's toast")
+            Notifications.pending = []
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            tryCompare(Notifications.model, "count", 0)
+        }
+
+        function shootPage(data, id) {
+            startAt(data)
             openPage(id)
             wait(1200)
         }
@@ -473,10 +513,7 @@ Item {
         function test_zz_shot_several(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            host.width = data.w
-            host.height = data.h
-            DeviceSettings.language = data.lang
-            start()
+            startAt(data)
             openPage(tc.dx)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
@@ -496,13 +533,11 @@ Item {
         function test_zz_shot_rom_page(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            host.width = data.w
-            host.height = data.h
-            DeviceSettings.language = data.lang
-            start()
+            startAt(data)
             openPage(tc.europe)
-            for (let i = 0; i < 3; ++i)
+            for (let i = 0; i < 8 && !(find("portRow_" + tc.dx)?.activeFocus ?? false); ++i)
                 keyClick(Qt.Key_Down)
+            verify(find("portRow_" + tc.dx).activeFocus, "the link row has the focus")
             wait(1200)
             grabImage(tc.shell).save(shotsDir + "/needs-copy-rom-page-" + data.tag + ".png")
         }
@@ -511,10 +546,7 @@ Item {
         function test_zz_shot_card(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            host.width = data.w
-            host.height = data.h
-            DeviceSettings.language = data.lang
-            start()
+            startAt(data)
             openGames()
             focusCard(tc.pong)
             wait(1200)

@@ -22,7 +22,7 @@ import RuyaShell
 // Reads, none per card and none per row: Platform.refreshPermissions(profile) once when the page opens, when it is
 // shown again (the Privacy page above may have changed a choice) and when the port gains a match (an import); nothing
 // else asks. An answer for another profile never counts (Platform keeps one list, for the last profile asked), as in
-// RomKeyChoices, whose choices these are.
+// RomKeyChoices, whose choices these are (`PermissionText.isRomEntryKey` is their one key rule).
 Item {
     id: s
     visible: false
@@ -54,7 +54,7 @@ Item {
     readonly property string profile: Profiles.activeProfile
     readonly property bool denied: (match === "has" || match === "several") && profile !== "" && appId !== ""
         && Platform.permissionsProfile === profile
-        && Platform.permissions.some(p => p.appId === appId && (p.capability ?? "").startsWith("rom.") && p.allowed === false)
+        && Platform.permissions.some(p => p.appId === appId && PermissionText.isRomEntryKey(p.capability) && p.allowed === false)
     function refresh() {
         if ((match === "has" || match === "several") && profile !== "")
             Platform.refreshPermissions(profile)
@@ -117,12 +117,15 @@ Item {
     function sizeText(bytes) {
         return (bytes ?? 0) > 0 ? Storage.formatBytes(bytes) : ""
     }
-    // "Europe · Sega Mega Drive / Genesis · 1.0 MB": a copy's row line (region, system, size). A copy linked into another game
-    // that Play prefers has none of the ROM's own keys: the port's (its requires.rom's) system and size stand in.
+    // "Europe · Sega Mega Drive / Genesis" and "1.0 MB": a copy's row line (region, system) and its tail (size), which the
+    // row never cuts. A copy linked into another game that Play prefers has none of the ROM's own keys: the port's (its
+    // requires.rom's) system and size stand in.
     function copyLine(rom) {
-        const bytes = (rom.romSize ?? 0) > 0 ? rom.romSize : (item?.playRomSize ?? 0)
         const system = (rom.romSystemName ?? "") !== "" ? rom.romSystemName : (item?.playRomSystemName ?? "")
-        return [rom.romRegion ?? "", system, sizeText(bytes)].filter(t => t !== "").join(" · ")
+        return [rom.romRegion ?? "", system].filter(t => t !== "").join(" · ")
+    }
+    function copySize(rom) {
+        return sizeText((rom.romSize ?? 0) > 0 ? rom.romSize : (item?.playRomSize ?? 0))
     }
     // Every match held by the game `game` (a row of Your copy) has its files on an absent drive.
     function copyUnavailable(game) {
@@ -154,7 +157,7 @@ Item {
         case "nomatch": return needsText
         case "importing": return importingText
         case "has": return qsTr("Uses your copy of %1.").arg(romName)
-        case "several": return qsTr("You have %n versions it accepts. It asks which one the first time it starts.", "", copies.length)
+        case "several": return qsTr("You have %n versions it accepts. It asks which one the first time it starts.", "", matchIds.length)
         case "absent": return qsTr("Connect the drive with your copy of %1.").arg(romName)
         case "denied": return qsTr("You didn't allow it to use your copy. Change this in Settings, Privacy, %1.").arg(title)
         }

@@ -964,11 +964,13 @@ Page {
                     required property string modelData
                     readonly property var rom: PortCopy.itemOf(modelData)   // the game that holds the copy (copyKeys are item ids)
                     objectName: "copyRow_" + modelData
+                    hintKind: "page"
                     width: copySection.width
                     u: page.u
                     itemId: modelData
                     title: rom.title ?? ""
                     line: page.portCopy.copyLine(rom)
+                    lineTail: page.portCopy.copySize(rom)
                     picture: ArtRoles.tile(rom.art)
                     unavailable: page.portCopy.copyUnavailable(rom)
                     onActivated: page.openRequested("appDetail", { id: modelData })
@@ -999,6 +1001,7 @@ Page {
                     required property string modelData
                     readonly property var port: PortCopy.itemOf(modelData)
                     objectName: "portRow_" + modelData
+                    hintKind: "page"
                     width: portsSection.width
                     u: page.u
                     itemId: modelData
