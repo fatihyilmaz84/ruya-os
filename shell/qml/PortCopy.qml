@@ -1,0 +1,79 @@
+pragma Singleton
+import QtQuick
+import RuyaShell
+
+// A .play port that plays the player's own copy of a game (play.json requires.rom, ADR-039; RUY-1986, 04 §5.10): which of
+// the four match states the port is in, decided here once for every surface. The card's pill, the card's Accept, Home's
+// hero, the Options menu and the game page (PortCopyState adds what only the page knows) all read this one rule, so the
+// Library cannot show "Needs your copy" on a card and a Play button on its page.
+//
+// The data is Library1's (RUY-1985): a port item's `playRomSystem` (present only for a port that requires a ROM) and `playRomMatches` (the ids of the ROM items its
+// requires.rom names, in the launcher's pick order; installation ids, as ListItems serves them: an entry the player linked
+// into another game is still named by its own id, RUY-137); a match's own installation says whether its drive is there. The
+// functions read `Library.items`, so a binding that calls one follows the library (an import brought a match, a drive
+// came or went); an item that does not declare requires.rom (every other game, a Library without the keys) is "" and
+// is drawn as the ordinary game it is: a failure to read never dims Play (ADR-048 A22).
+QtObject {
+    // The Library item of `id`, read through `Library.items` (a binding on it follows the library; `Library.item` does not).
+    function itemOf(id) {
+        return Library.items.find(i => i.id === id) ?? ({})
+    }
+
+    // The game that holds the installation `id` (a match or a port as Library1 names it): the item of that id, or the game the
+    // installation was linked into (RUY-137); {} when the library does not list it.
+    function itemHolding(id) {
+        return Library.items.find(i => i.id === id) ?? Library.items.find(i => (i.installations ?? []).some(n => n.id === id)) ?? ({})
+    }
+
+    // The installation record `id` (its `available` says whether its files are there), or undefined.
+    function installationOf(id) {
+        for (const item of Library.items) {
+            const found = (item.installations ?? []).find(n => n.id === id)
+            if (found)
+                return found
+        }
+        return undefined
+    }
+
+    function isPort(item) {
+        return item?.play === true && item.playRomSystem !== undefined     // Library1 serves play_rom_* for requires.rom only
+    }
+
+    // "" (not a port that needs a ROM) | "needs" (no match) | "has" (one) | "several" (two or more) | "absent" (every
+    // match has files on an absent drive, so Play cannot start).
+    function matchState(item) {
+        if (!isPort(item))
+            return ""
+        const matches = item.playRomMatches ?? []
+        if (matches.length === 0)
+            return "needs"
+        if (matches.every(id => installationOf(id)?.available === false))
+            return "absent"
+        return matches.length === 1 ? "has" : "several"
+    }
+
+    // The ports' states by item id, one pass per change of the library (a grid of 40 cards asks 40 times: a map lookup each).
+    readonly property var matchStates: {
+        const out = ({})
+        for (const item of Library.items) {
+            const state = matchState(item)
+            if (state !== "")
+                out[item.id] = state
+        }
+        return out
+    }
+
+    // The card's pill: no copy yet (Needs your copy), or every copy on an absent drive (Unavailable, as a ROM's card).
+    function needsCopy(id) {
+        return matchStates[id] === "needs"
+    }
+    function copyAbsent(id) {
+        return matchStates[id] === "absent"
+    }
+
+    // Play (or Open) starts the item from a card, Home or its Options menu: it has a launch path through Session1 and is not
+    // waiting for its copy. A *needs* port opens its page instead (the page's Import is the verb), as a Steam game does.
+    function canPlay(id) {
+        return Library.sessionAppId(id) !== "" && !needsCopy(id)
+    }
+}

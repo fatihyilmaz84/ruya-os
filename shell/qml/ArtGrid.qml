@@ -12,8 +12,8 @@ import RuyaShell
 // a card.
 //
 // Accept starts the item (Library.launch; the shell shows the launch splash and starts it, T-147, or resumes a running
-// one); an item with no launch path through Session1 (a Steam game) has no Play, so Accept asks for its details
-// (`detailsRequested`). A long Accept, or the Menu key, asks for the item's Options menu (`optionsRequested`).
+// one); an item with no launch path through Session1 (a Steam game), or a port that still needs the player's copy
+// (PortCopy, RUY-1986), has no Play, so Accept asks for its details (`detailsRequested`). A long Accept, or the Menu key, asks for the item's Options menu (`optionsRequested`).
 RowGrid {
     id: grid
 
@@ -55,7 +55,7 @@ RowGrid {
 
     function launch(id) {
         Sfx.select()
-        if (Library.sessionAppId(id) === "")
+        if (!PortCopy.canPlay(id))
             grid.detailsRequested(id)
         else
             Library.launch(id)
@@ -117,7 +117,8 @@ RowGrid {
         closing: runStateNow === "closing"
         // A ROM game (RUY-144): the title alone, as every game's card (RUY-1870: its system is on the game page and in
         // the filters); the pill while its files are absent.
-        unavailable: InstallationText.unavailable(entry)
+        unavailable: InstallationText.unavailable(entry) || PortCopy.copyAbsent(modelData)
+        needsCopy: PortCopy.needsCopy(modelData)
         opacity: peek ? Theme.peekOpacity : 1
         Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
     }

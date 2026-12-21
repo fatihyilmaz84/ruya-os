@@ -20,6 +20,10 @@ QtObject {
     // The file keys: withdrawing one can take saves or settings the app keeps outside its own folder.
     readonly property var fileKeys: ["home-files", "host-files"]
 
+    // One game's ROM key, `rom.<sha1>` (ADR-048): the one a hash request is decided by, unlike `roms.<system>` and `roms.all`.
+    function isRomEntryKey(key) {
+        return (key ?? "").startsWith("rom.")
+    }
     function isHighRisk(key) {
         return highRisk.indexOf(key) >= 0
     }

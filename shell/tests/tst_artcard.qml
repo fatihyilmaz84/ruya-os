@@ -67,6 +67,36 @@ Item {
             compare(pill.kind, "success")
         }
 
+        // RUY-1986 (04 §5.10): a port that needs the player's copy says so in the neutral solid pill; every other state the
+        // player sees wins over it: Running > Closing > Installing > Unavailable > Needs your copy.
+        function test_needs_your_copy_pill_comes_last() {
+            const card = createTemporaryObject(cardComponent, host)
+            verify(card)
+            const pill = findChild(card, "artCardPill")
+            card.needsCopy = true
+            verify(pill.visible)
+            compare(card.stateText, "Needs your copy")
+            compare(pill.kind, "neutral")
+            verify(pill.solid, "its own opaque fill, as every card pill")
+            compare(card.Accessible.name, "Portal 2, Needs your copy")
+            card.unavailable = true
+            compare(card.stateText, "Unavailable", "unavailable wins over needs your copy")
+            card.unavailable = false
+            card.installing = true
+            card.installPercent = 5
+            compare(card.stateText, "Installing 5 %", "installing wins")
+            card.running = true
+            compare(card.stateText, "Running", "running wins")
+            card.closing = true
+            compare(card.stateText, "Closing", "closing wins over running")
+            card.closing = false
+            card.running = false
+            card.installing = false
+            compare(card.stateText, "Needs your copy")
+            card.needsCopy = false
+            verify(!pill.visible)
+        }
+
         // T-147 (04 §7): the state pill carries its own opaque fill (toastBackground), so its word reads at
         // 4.5:1 or better over any art tint, a saturated green included (the Running pill was green on green).
         function test_pill_word_reads_over_any_art_tint_data() {
