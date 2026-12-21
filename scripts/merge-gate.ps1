@@ -21,6 +21,7 @@ $git = Join-Path $env:ProgramFiles "Git\cmd\git.exe"
 if (-not (Test-Path $git)) { $git = "git" }
 $dev = Join-Path $PSScriptRoot "dev.ps1"
 . (Join-Path $PSScriptRoot "green-marker.ps1")
+. (Join-Path $PSScriptRoot "lib-host-lock.ps1")      # Invoke-DevTest, $HostLockNotRunExit (RUY-1989)
 
 function Say([string]$Text) { Write-Host "merge-gate: $Text" }
 
@@ -58,13 +59,18 @@ if ($proof -and $proof.Mode) {
 
 if ($DryRun) { Say "(dry run) path: the full dev.ps1 test - $(if ($proof) { $proof.Why } else { 'no builder run to reuse' })"; exit 0 }
 Say "running the full dev.ps1 test"
-$test = & $dev test *>&1 | Out-String
+$run = Invoke-DevTest $dev
+$test = $run.Text
 # The whole run is kept: a red step that prints no FAIL line (a lint, a build error) was lost before
 # (lead-40), and the fixture tests print many "ok ... FAIL" lines that are not failures.
 $log = Join-Path $Repo "output\merge-gate-test.log"
 Set-Content -LiteralPath $log -Value $test -Encoding utf8
 $totals = ($test -split "`n") | Select-String -Pattern "Totals:" | Select-Object -Last 1
 if ($totals) { Say "$($totals.Line.Trim())" }
+if ($run.NotRun) {
+    Say "NOT RUN (lock): dev.ps1 test waited for the full-test lock and never got it; nothing was tested, so keep the merge and run the gate again (full log: $log)"
+    exit $HostLockNotRunExit
+}
 if ($test -notmatch "ALL GREEN \(test\)") {
     ($test -split "`n") | Select-String -Pattern "FAIL|RED|error" |
         Where-Object { $_.Line -notmatch "^\s+ok\b" } |
