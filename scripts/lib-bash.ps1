@@ -67,10 +67,12 @@ function Invoke-LinuxBash([string]$Script, [hashtable]$Environment = @{}, [strin
     }
     $setup = Get-LinuxBashSetupCommand (Split-Path -Parent (Split-Path -Parent $Helper))
     # While free-space.ps1 compacts the disk file, wsl.exe would wait on it or start a distribution the compaction breaks.
+    # Taking the mutex is the only way to ask whether it is held, and another run's own question holds it for a moment:
+    # wait up to 5 s (free-space.ps1 holds it for minutes), so two runs that start together do not fail each other.
     $m = New-Object System.Threading.Mutex($false, $CompactLock)
     $free = $false
     try {
-        try { $free = $m.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $free = $true }
+        try { $free = $m.WaitOne(5000) } catch [System.Threading.AbandonedMutexException] { $free = $true }
         if ($free) { $m.ReleaseMutex() }
     } finally { $m.Dispose() }
     if (-not $free) { "    FAIL Linux bash: free-space.ps1 is compacting WSL's disk; run again when it has ended"; $global:LASTEXITCODE = -1; return }
