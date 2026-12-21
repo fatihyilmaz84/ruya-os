@@ -463,7 +463,7 @@ An update never runs while the game is running, and never adds a permission sile
 
   Verified for native packages on the host; under Wine and Proton `${rom}` is not verified yet.
 - **Before the game runs.** The console checks the `system` against its `systems.toml` at install (`requires.system_unknown`); a port of a system the console has no ROMs of cannot be installed. **Planned (RUY-1938):** the game's page and the Library show "Needs your copy of <name>" until a matching dump is in the collection.
-- **Ship no game data.** RuyaOS ships, downloads and suggests no ROMs, BIOS or game data, and neither may your package: the hashes are only a description of what the player's own dump must be. A sample port (CHIP-8, with its CC0 test ROM) and a how-to for players who build a port themselves are **planned** (RUY-1946).
+- **Ship no game data.** RuyaOS ships, downloads and suggests no ROMs, BIOS or game data, and neither may your package: the hashes are only a description of what the player's own dump must be. The sample is [`samples/hello-recomp`](../../samples/hello-recomp/README.md): the CHIP-8 player packaged with `requires.rom` for its CC0 test program (made from text, never committed as a binary), `run.command` `["${payload}/chip8", "--rom", "${rom}"]`, and a how-to for a player who builds a port on their own PC (build, `ruya-pack build`, USB, Install from USB, import your own copy in the ROM Manager, play from Games); `services/ruya-pack/tests/samples.rs` builds and inspects it.
 
 `ruya-pack inspect` prints the ROM your package needs and its line in the permissions.
 

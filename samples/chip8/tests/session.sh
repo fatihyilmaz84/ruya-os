@@ -261,4 +261,39 @@ finish exact.log
 has exact.log "ROM $exact_id: 3584 bytes"
 has exact.log "after 3 frames"
 
+# 13. --rom PATH (what a .play port gets as ${rom}): the ROM from a file, or from an fd as
+# /proc/self/fd/<n>, with no bus at all (the bus address points at nothing, and the player must not
+# look at it). The save is named by the ROM's CRC-32 (22dd2fcb for the test ROM), not by an entry id.
+rom_state="$XDG_DATA_HOME/saves/22dd2fcb000000000000000000000000.state"
+rm -f "$rom_state" "$rom_state.bak"
+DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent "$player" --rom "$work/test.ch8" --headless 60 > "$work/file.log" 2>&1 \
+    || fail "the player failed with --rom <file>"
+has file.log "ROM 22dd2fcb000000000000000000000000: 418 bytes"
+has file.log "display hash: $hash60 after 60 frames"
+has file.log "saved $rom_state"
+lacks file.log "Register"
+lacks file.log "no system bus"
+[ -s "$rom_state" ] || fail "--rom saved nothing"
+DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent "$player" --rom /proc/self/fd/3 --headless 0 3< "$work/test.ch8" \
+    > "$work/fd.log" 2>&1 || fail "the player failed with --rom /proc/self/fd/3"
+has fd.log "ROM 22dd2fcb000000000000000000000000: 418 bytes"
+has fd.log "save: restored $rom_state"
+has fd.log "display hash: $hash60 after 0 frames"
+
+# A file that is not there: one line on stderr, exit 1, nothing else on the log.
+code=0
+"$player" --rom "$work/missing.ch8" --headless 5 > "$work/missing.log" 2>&1 || code=$?
+[ "$code" -eq 1 ] || fail "--rom <missing file> exited $code, not 1"
+[ "$(wc -l < "$work/missing.log")" -eq 1 ] || fail "--rom <missing file> printed more than one line"
+has missing.log "chip8: Cannot open $work/missing.ch8: No such file or directory."
+# A file that is no program, the same way: exit 1 and the sentence of step 11.
+code=0
+"$player" --rom "$work/big.ch8" --headless 5 > "$work/bigrom.log" 2>&1 || code=$?
+[ "$code" -eq 1 ] || fail "--rom <big file> exited $code, not 1"
+has bigrom.log "chip8: That game is too big for CHIP-8 (3584 bytes at most)."
+# --rom is one way to get the ROM: with --pick it is a wrong command line (exit 2).
+code=0
+"$player" --rom "$work/test.ch8" --pick --headless 5 > "$work/both.log" 2>&1 || code=$?
+[ "$code" -eq 2 ] || fail "--rom with --pick exited $code, not 2"
+
 echo "chip8 test: ok"
