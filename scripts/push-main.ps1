@@ -4,10 +4,10 @@
 #   .\scripts\push-main.ps1           # check, then push
 #   .\scripts\push-main.ps1 -DryRun   # say what would be skipped, run, pushed; push nothing
 #
-# Re-use of an earlier green run: `dev.ps1 test` writes output\last-green-test.txt (commit, time)
+# Re-use of an earlier green run: `dev.ps1 test` writes output\last-green-test.txt (commit, tree, time)
 # only when it ended ALL GREEN on a clean tree whose HEAD did not move during the run. The marker is
-# accepted when it is younger than 24 hours, its commit exists, and `git diff` from that commit to
-# HEAD is empty (same content: the full test is skipped) or touches only docs\*.md (only
+# accepted when it is younger than 24 hours, its tree exists, and `git diff` from that tree to
+# HEAD's tree is empty (same content: the full test is skipped) or touches only docs\*.md (only
 # `dev.ps1 docs` runs, the group of every check that reads docs\). Anything else runs `dev.ps1 test`.
 #
 # Linux CI job (RUY-549): when shell/**, .github/workflows/ci.yml or scripts/ci-shell-linux.sh differ from the
