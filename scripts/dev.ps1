@@ -47,11 +47,13 @@ $Repo = Split-Path -Parent $PSScriptRoot
 # The most a full `test` waits for the full-test lock (RUY-1969/1989). The mutex proves its holder is alive (a dead
 # holder's lock is taken over at once), so a wait only ends by the cap. A full run takes 25-60 min, so a queue of
 # three ahead is 75-180 min; 240 covers that with room and still ends a wait that hangs behind a stuck run.
-# RUYA_FULLTEST_WAIT_SEC / RUYA_FULLTEST_MUTEX exist for the host-lock self-check only (like RUYA_ASSUME_LOCKED).
+# RUYA_FULLTEST_WAIT_SEC / RUYA_FULLTEST_MUTEX exist for the host-lock self-check only (like RUYA_ASSUME_LOCKED),
+# as do RUYA_FULLTEST_NOTE_SEC and RUYA_FULLTEST_TREE_REPO, read in `test` beside the MUTEX hook.
 $FullTestWaitMin = 240
 $FullTestWaitSec = if ($env:RUYA_FULLTEST_WAIT_SEC) { [double]$env:RUYA_FULLTEST_WAIT_SEC } else { $FullTestWaitMin * 60 }
 $FullTestMutex = if ($env:RUYA_FULLTEST_MUTEX) { $env:RUYA_FULLTEST_MUTEX } else { "Local\RuyaOS-fulltest" }
 $script:LockNotRun = $null
+$script:TreeMove = $null
 $null = Show-HostLockWaitRecords $Repo         # a run of this worktree that was killed while it waited says so now
 $QtDir = if ($env:RUYA_QT_DIR) { $env:RUYA_QT_DIR } else { "D:\dev\Qt\6.10.3\msvc2022_64" }
 $ShellBuild = Join-Path $Repo "shell\build-win"
@@ -1737,10 +1739,10 @@ function Test-HostLock {
     $log = Join-Path $dir "order.log"
     $child = Join-Path $dir "holder.ps1"
     Set-Content -LiteralPath $child -Encoding utf8 -Value @'
-param($Lib, $Name, $Dir, $Log, $Tag, $HoldSec)
+param($Lib, $Name, $Dir, $Log, $Tag, $HoldSec, $BeatSec = 15)
 $env:RUYA_LOCK_DIR = $Dir
 . $Lib
-$l = Enter-HostLock $Name "check.json" $Tag
+$l = Enter-HostLock $Name "check.json" $Tag -Resource "the check lock" -BeatSec $BeatSec
 Add-Content -LiteralPath $Log "$Tag start"
 Start-Sleep -Seconds $HoldSec
 Add-Content -LiteralPath $Log "$Tag end"
@@ -1839,13 +1841,132 @@ exit 3
 '@
         $live = Invoke-DevTest $stub 6>$null
         if (-not $live.NotRun -or $live.Code -ne $HostLockNotRunExit -or $live.Text -notmatch "some other line") { $problems += "Invoke-DevTest did not report a lock timeout: NotRun $($live.NotRun), code $($live.Code)" }
+
+        # RUY-2011: the queue. This process holds a new mutex while waiters arrive.
+        if ($h2 -and -not $h2.HasExited) { Stop-Process -Id $h2.Id -Force; $null = $h2.WaitForExit(30000) }
+        $name = "Local\RuyaOS-lockcheck-$([guid]::NewGuid().ToString('N'))"
+        Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+        # Starts a waiter and returns once its wait record says it is in the queue.
+        function Start-Waiter([string]$Tag, [int]$Beat = 15) {
+            $p = Start-Process powershell.exe -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $dir "$Tag.out") `
+                -ArgumentList @("-NoProfile", "-File", $child, $lib, $name, $dir, $log, $Tag, 0, $Beat)
+            $null = $p.Handle
+            if (-not (Wait-Until { Test-Path -LiteralPath (Join-Path $dir "check.wait-$Tag.$($p.Id).json") })) { $script:lockProblems += "waiter $Tag wrote no wait record" }
+            return $p
+        }
+        function Wait-Until([scriptblock]$Done, [int]$Sec = 60) {
+            $t = [Diagnostics.Stopwatch]::StartNew()
+            while ($t.Elapsed.TotalSeconds -lt $Sec) { if (& $Done) { return $true }; Start-Sleep -Milliseconds 100 }
+            return $false
+        }
+        $script:lockProblems = @()
+        # 8. Waiters get the lock in the order they arrived; one killed in the middle blocks nobody, and its record
+        #    stays for Show-HostLockWaitRecords. The wait line says the position and who is ahead.
+        $held = Enter-HostLock $name "check.json" "P" -TimeoutSec 30 -Resource "the check lock" 6>$null
+        $q = @{}
+        foreach ($tag in "W1", "W2", "W3", "W4") { $q[$tag] = Start-Waiter $tag; $procs += $q[$tag] }
+        $line = "position 4 in the queue \(behind W1, pid $($q.W1.Id) and W2, pid $($q.W2.Id) and W3, pid $($q.W3.Id); held by P, pid $PID"
+        if (-not (Wait-Until { "$(Get-Content -Raw -LiteralPath (Join-Path $dir 'W4.out') -ErrorAction SilentlyContinue)" -match $line })) {
+            $problems += "the wait line does not say the position and who is ahead: $(Get-Content -Raw -LiteralPath (Join-Path $dir 'W4.out'))"
+        }
+        Stop-Process -Id $q.W2.Id -Force; $null = $q.W2.WaitForExit(30000)
+        Exit-HostLock $held
+        foreach ($tag in "W1", "W3", "W4") { if (-not $q[$tag].WaitForExit(60000)) { $problems += "waiter $tag never got the lock" } }
+        $order = (@(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue) -match " start$") -join ","
+        if ($order -ne "W1 start,W3 start,W4 start") { $problems += "waiters did not get the lock in arrival order: $order" }
+        if (-not (Test-Path -LiteralPath (Join-Path $dir "check.wait-W2.$($q.W2.Id).json"))) { $problems += "the queue deleted a killed waiter's record" }
+        $null = Show-HostLockWaitRecords "W2" 6>$null
+        # 9. On a free lock, a live earlier waiter is not passed, not even without waiting (TimeoutSec 0,
+        #    free-space.ps1); a record that is stale, of a reused pid, later or unreadable is ahead of nobody.
+        $sleeper = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-Command", "Start-Sleep -Seconds 600"); $procs += $sleeper
+        $started = $sleeper.StartTime.ToUniversalTime().Ticks
+        $fake = Join-Path $dir "check.wait-F.$($sleeper.Id).json"
+        $cases = @(
+            @{ What = "a live earlier waiter"; Arrival = -60; Last = 0; Start = 0; Want = "timeout" }
+            @{ What = "a waiter that stopped updating its record"; Arrival = -900; Last = -600; Start = 0; Want = "held" }
+            @{ What = "a record of an earlier process with the same pid"; Arrival = -60; Last = 0; Start = -1; Want = "held" }
+            @{ What = "a waiter that arrived later"; Arrival = 600; Last = 0; Start = 0; Want = "held" }
+            @{ What = "an unreadable record"; Want = "held" }
+        )
+        foreach ($c in $cases) {
+            if ($c.ContainsKey("Arrival")) {
+                $null = Write-HostLockWaitRecord $fake @{ pid = $sleeper.Id; processStart = $started + $c.Start; arrival = [DateTime]::UtcNow.AddSeconds($c.Arrival).Ticks
+                                                          worktree = "F"; last = (Get-Date).AddSeconds($c.Last).ToString("o") }
+            } else { [IO.File]::WriteAllText($fake, "{ half a rec") }
+            $said = (& { $script:lockCase = Enter-HostLock $name "check.json" "Z" -TimeoutSec 0 -Resource "the check lock" } 6>&1 | Out-String)
+            if ($script:lockCase.State -ne $c.Want) { $problems += "$($c.What): got '$($script:lockCase.State)', want '$($c.Want)'" }
+            if ($c.Want -eq "timeout" -and $said -notmatch "behind F, pid $($sleeper.Id)") { $problems += "a give-up behind a waiter does not name it: $said" }
+            Exit-HostLock $script:lockCase
+        }
+        Remove-Item -LiteralPath $fake -ErrorAction SilentlyContinue
+        # 10. A lock folder that cannot be written leaves the plain mutex.
+        $env:RUYA_LOCK_DIR = $child          # a file, so no folder
+        $plain = Enter-HostLock $name "check.json" "Z" -TimeoutSec 5 -Resource "the check lock" 6>$null
+        if ($plain.State -ne "held") { $problems += "an unwritable lock folder did not fall back to the mutex: $($plain.State)" }
+        Exit-HostLock $plain
+        $env:RUYA_LOCK_DIR = $dir
+        # 11. A waiter refreshes `last` while it waits.
+        $held = Enter-HostLock $name "check.json" "P" -TimeoutSec 30 -Resource "the check lock" 6>$null
+        $b = Start-Waiter "B" 1; $procs += $b
+        $rec = Join-Path $dir "check.wait-B.$($b.Id).json"
+        function Read-Last { try { "$((Get-Content -Raw -LiteralPath $rec -ErrorAction Stop | ConvertFrom-Json).last)" } catch { "" } }
+        $first = Read-Last
+        if (-not (Wait-Until { $now = Read-Last; $now -and $now -ne $first } 30)) { $problems += "a waiter did not refresh its record" }
+        Exit-HostLock $held
+        if (-not $b.WaitForExit(60000)) { $problems += "waiter B never got the lock" }
+        # 12. A queued dev.ps1 test whose tree moved ends NOT RUN with exit 3, whether it sees that while still
+        #     waiting or when it gets the lock; a dirty tree that did not change goes on (into the hook's refusal,
+        #     exit 4: never a test). The tree is a scratch repository (RUYA_FULLTEST_TREE_REPO).
+        $tree = Join-Path $dir "tree"
+        New-Item -ItemType Directory -Force -Path $tree | Out-Null
+        function T { & $Git -C $tree -c user.name=check -c user.email=check@example.org -c core.autocrlf=false @args 2>&1 | Out-Null }
+        function Short { "$(& $Git -C $tree rev-parse HEAD)".Substring(0, 8) }
+        T init -q
+        Set-Content -LiteralPath (Join-Path $tree "code.txt") -Value "one"
+        T add -A; T commit -q -m base
+        $env:RUYA_FULLTEST_MUTEX = $name; $env:RUYA_FULLTEST_WAIT_SEC = "120"; $env:RUYA_FULLTEST_TREE_REPO = $tree
+        # Queues a dev.ps1 test behind this process, runs $Move once it waits, releases at once or after it left.
+        function Test-Queued([string]$Tag, [scriptblock]$Move, [bool]$LeavesWhileHeld) {
+            $lockNow = Enter-HostLock $name "check.json" "P" -TimeoutSec 30 -Resource "the check lock" 6>$null
+            $out = Join-Path $dir "$Tag.out"
+            $p = Start-Process powershell.exe -PassThru -WindowStyle Hidden -RedirectStandardOutput $out `
+                -ArgumentList @("-NoProfile", "-File", "`"$(Join-Path $PSScriptRoot 'dev.ps1')`"", "test")
+            $null = $p.Handle
+            $script:lockProcs += $p
+            if (Wait-Until { @(Get-ChildItem -LiteralPath $dir -Filter "fulltest.wait-*.$($p.Id).json").Count -gt 0 }) { & $Move } else { $script:lockProblems += "$Tag : dev.ps1 test never queued" }
+            if ($LeavesWhileHeld -and -not $p.WaitForExit(60000)) { $script:lockProblems += "$Tag : it did not leave the queue while the lock was held" }
+            Exit-HostLock $lockNow
+            if (-not $p.WaitForExit(60000)) { $script:lockProblems += "$Tag : dev.ps1 test did not end"; return @{ Code = $null; Text = "" } }
+            return @{ Code = $p.ExitCode; Text = "$(Get-Content -Raw -LiteralPath $out)" }
+        }
+        $script:lockProcs = @()
+        try {
+            $env:RUYA_FULLTEST_NOTE_SEC = "1"
+            $old = Short
+            $r = Test-Queued "moved" { Set-Content -LiteralPath (Join-Path $tree "code.txt") -Value "two"; T commit -q -am two } $true
+            if ($r.Code -ne $HostLockNotRunExit -or $r.Text -notmatch "(?m)^NOT RUN: the tree changed while it waited for the full-test lock \($old -> $(Short)\)" -or $r.Text -match "FAILED:|ALL GREEN") {
+                $problems += "a queued test whose HEAD moved: exit $($r.Code), $($r.Text)"
+            }
+            Remove-Item Env:\RUYA_FULLTEST_NOTE_SEC
+            Set-Content -LiteralPath (Join-Path $tree "code.txt") -Value "dirty"
+            $r = Test-Queued "same" { } $false
+            if ($r.Code -ne 4) { $problems += "a queued test whose dirty tree did not change did not go on: exit $($r.Code), $($r.Text)" }
+            $r = Test-Queued "edited" { Set-Content -LiteralPath (Join-Path $tree "code.txt") -Value "dirty, then edited" } $false
+            if ($r.Code -ne $HostLockNotRunExit -or $r.Text -notmatch "(?m)^NOT RUN: the tree changed .*with uncommitted changes -> $(Short) with uncommitted changes") {
+                $problems += "a queued test whose dirty tree changed: exit $($r.Code), $($r.Text)"
+            }
+        } finally {
+            $procs += $script:lockProcs
+            Remove-Item Env:\RUYA_FULLTEST_MUTEX, Env:\RUYA_FULLTEST_WAIT_SEC, Env:\RUYA_FULLTEST_TREE_REPO, Env:\RUYA_FULLTEST_NOTE_SEC -ErrorAction SilentlyContinue
+        }
+        $problems += $script:lockProblems
     } finally {
         foreach ($p in $procs) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
         $env:RUYA_LOCK_DIR = $oldDir
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "host lock self-check (two holders run one after the other, a wait over its limit fails, a killed holder's lock is taken over, a waiter can give up, a killed waiter is reported, a lock timeout is NOT RUN with exit 3, RUY-1969/1989)" (-not $problems)
+    Record "host lock self-check (two holders run one after the other, a wait over its limit fails, a killed holder's lock is taken over, a waiter can give up, a killed waiter is reported, a lock timeout is NOT RUN with exit 3, waiters are served in arrival order, a dead or stale one is skipped, a queued test whose tree moved is NOT RUN, RUY-1969/1989/2011)" (-not $problems)
 }
 
 # RUY-1981: the green marker records the tested tree, and the gates reuse a run by tree: the same tree on
@@ -2775,16 +2896,28 @@ function Test-Apps {
 # when nothing but docs\*.md changed since a green `test`.
 function Do-Docs { Test-Text; Test-DevDocs; Test-ApiChangelog; Test-SpecComponents; Test-ScriptSelfChecks }
 
-# HEAD and whether the working tree is clean (no tracked change, no untracked file that is not ignored).
-function Get-TreeState {
-    $head = "$(& $Git -C $Repo rev-parse HEAD 2>$null)".Trim()
+# HEAD and whether the working tree is clean (no tracked change, no untracked file that is not ignored). Changes
+# names every changed or untracked file with its time and size, so two states of a dirty tree compare.
+function Get-TreeState([string]$Root = $Repo) {
+    $head = "$(& $Git -C $Root rev-parse HEAD 2>$null)".Trim()
     $okHead = ($LASTEXITCODE -eq 0) -and ($head -match '^[0-9a-f]{40}$')
-    $dirty = & $Git -C $Repo status --porcelain 2>$null
+    $dirty = @(& $Git -C $Root -c core.quotepath=false status --porcelain --untracked-files=all 2>$null)
     $okStatus = ($LASTEXITCODE -eq 0)
+    $changes = @($dirty | ForEach-Object {
+        $file = Get-Item -LiteralPath (Join-Path $Root (($_.Substring(3) -split ' -> ')[-1].Trim('"'))) -Force -ErrorAction SilentlyContinue
+        "$_ $($file.LastWriteTimeUtc.Ticks) $($file.Length)"
+    }) -join "`n"
     # The tree of the commit already read, so a commit between two reads cannot pair this HEAD with another tree.
     $tree = ""
-    if ($okHead) { $tree = "$(& $Git -C $Repo rev-parse "$head^{tree}" 2>$null)".Trim(); if ($LASTEXITCODE -ne 0) { $tree = "" } }
-    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and (-not $dirty) }
+    if ($okHead) { $tree = "$(& $Git -C $Root rev-parse "$head^{tree}" 2>$null)".Trim(); if ($LASTEXITCODE -ne 0) { $tree = "" } }
+    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and (-not $dirty); Changes = $changes }
+}
+
+# RUY-2011: what moved since $Asked, the tree a queued `test` was asked to test ("<old> -> <new>"), or $null.
+function Get-TreeMove($Asked, [string]$Root = $Repo) {
+    $now = Get-TreeState $Root
+    if ($now.Head -eq $Asked.Head -and $now.Changes -ceq $Asked.Changes) { return $null }
+    return (@($Asked, $now) | ForEach-Object { ($_.Head -replace '^(.{8}).*', '$1') + $(if (-not $_.Clean) { " with uncommitted changes" }) }) -join " -> "
 }
 
 function Write-GreenMarker($Before, $After, [string]$Path = $GreenMarker) {
@@ -2978,15 +3111,31 @@ switch ($Command) {
         # One full test at a time on this PC (RUY-1969; merge-gate.ps1 and push-main.ps1 run this mode, so
         # they queue too). Targeted modes never take it. A wait over the limit is "NOT RUN" (exit 3), never a red
         # run: nothing was tested and no green marker exists.
+        # A run that had to wait tests only the tree it was asked to test (RUY-2011): looked at again at every note
+        # while it waits (git status costs) and when it gets the lock.
+        $treeRoot = $Repo; $staleEverySec = 180
+        if ($env:RUYA_FULLTEST_MUTEX -and $env:RUYA_FULLTEST_TREE_REPO) { $treeRoot = $env:RUYA_FULLTEST_TREE_REPO }
+        if ($env:RUYA_FULLTEST_MUTEX -and $env:RUYA_FULLTEST_NOTE_SEC) { $staleEverySec = [double]$env:RUYA_FULLTEST_NOTE_SEC }
+        $askedTree = Get-TreeState $treeRoot
+        $staleClock = [Diagnostics.Stopwatch]::StartNew()
+        $script:StaleAt = $staleEverySec
         $fullLock = Enter-HostLock $FullTestMutex "fulltest.json" $Repo -TimeoutSec $FullTestWaitSec `
-            -Resource "the full test of another worktree"
-        if ($fullLock.State -eq "held" -and $env:RUYA_FULLTEST_MUTEX) {
+            -Resource "the full test of another worktree" -NoteEverySec $staleEverySec -GiveUp {
+                if ($staleClock.Elapsed.TotalSeconds -lt $script:StaleAt) { return $false }
+                $script:StaleAt = $staleClock.Elapsed.TotalSeconds + $staleEverySec
+                $script:TreeMove = Get-TreeMove $askedTree $treeRoot
+                return [bool]$script:TreeMove
+            }
+        if ($fullLock.State -eq "held" -and $fullLock.Waited) { $script:TreeMove = Get-TreeMove $askedTree $treeRoot }
+        if ($script:TreeMove) { Exit-HostLock $fullLock }
+        elseif ($fullLock.State -eq "held" -and $env:RUYA_FULLTEST_MUTEX) {
             # The host-lock self-check's child must never get the lock (it would run a whole full test beside its parent).
             Exit-HostLock $fullLock
             Write-Host "ERROR: RUYA_FULLTEST_MUTEX is set (self-check hook) and the lock was free: not running a full test" -ForegroundColor Red
             exit 4
         }
-        if ($fullLock.State -ne "held") { $script:LockNotRun = $fullLock } else {
+        if ($script:TreeMove) { }
+        elseif ($fullLock.State -ne "held") { $script:LockNotRun = $fullLock } else {
             try {
                 $treeBefore = Get-TreeState
                 Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-VmChecks; Do-Rust; Test-Conformance; Do-Shell
@@ -3059,6 +3208,10 @@ switch ($Command) {
 
 Close-Step
 Write-Host ""
+if ($script:TreeMove) {
+    Write-Host "NOT RUN: the tree changed while it waited for the full-test lock ($($script:TreeMove)). No test ran and none failed (exit $HostLockNotRunExit); run it again." -ForegroundColor Yellow
+    exit $HostLockNotRunExit
+}
 if ($script:LockNotRun) {
     Write-Host ("NOT RUN: waited {0:N0} min for the full-test lock, {1}. No test ran and none failed (exit {2}); run it again when the other run is done." -f $script:LockNotRun.WaitedMin, $script:LockNotRun.Holder, $HostLockNotRunExit) -ForegroundColor Yellow
     exit $HostLockNotRunExit
