@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Performance overlay</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.po{position:relative;overflow:hidden;width:1920px;height:1080px;background:var(--background);font-family:Inter,"Segoe UI",sans-serif;color:var(--text)}
+.ms{font-family:"Material Symbols Rounded";font-weight:400;font-size:40px;line-height:1;width:40px;height:40px;display:inline-block;text-align:center;font-feature-settings:"liga" 1;flex:0 0 auto;overflow:hidden}
+.ms.fill{font-variation-settings:"FILL" 1}
+.scene{position:absolute;left:0;top:0}
+.ov{position:absolute;left:96px;top:54px;transform-origin:0 0;background:var(--panel);border-radius:12px;box-sizing:border-box;white-space:nowrap}
+.ov b{font-weight:600}
+.fps{padding:8px 16px;font-size:30px;line-height:36px;font-weight:600}
+.cmp{padding:8px 16px;display:flex;gap:24px;font-size:24px;line-height:29px}
+.cmp span{display:flex;gap:8px}
+.cmp b{display:block}
+.det{width:512px;padding:16px;font-size:24px;line-height:29px}
+.dh{display:flex;justify-content:space-between;align-items:baseline;font-weight:600;height:41px}
+.dh .f{font-size:34px;line-height:41px}
+.dh .m{font-size:24px;line-height:29px}
+.gr{display:block;margin:8px 0}
+.dr{position:relative;height:29px;margin-top:4px}
+.dr b{position:absolute;right:0;top:0}
+.dr b.ld{right:100px}
+.sec{margin-top:16px}
+.nt{margin-top:16px;white-space:normal}
+.toast{position:absolute;right:96px;top:54px;width:480px;height:80px;box-sizing:border-box;border-radius:32px;padding:0 16px;display:flex;align-items:center;gap:16px;background:var(--toastBackground);transform-origin:100% 0;font-size:30px;font-weight:600;white-space:nowrap}
+.bdg{width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.pnl{position:absolute;left:96px;top:54px;width:760px;height:908px;box-sizing:border-box;border-radius:32px}
+.tabs{position:absolute;left:94px;top:36px;height:92px;box-sizing:border-box;padding:8px;border-radius:46px;display:flex;gap:4px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.tab{position:relative;width:76px;height:76px;border-radius:38px;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.tab.sel{background:var(--primaryFill);color:var(--onPrimary)}
+.ttl{position:absolute;left:36px;top:152px;height:58px;font-size:48px;font-weight:600;line-height:58px}
+.colm{position:absolute;left:36px;top:226px;width:688px}
+.hp{height:76px;box-sizing:border-box;border-radius:38px;padding:0 36px;display:flex;align-items:center;gap:16px;font-size:34px;font-weight:600;white-space:nowrap}
+.hp.foc{background:var(--focusFill);box-shadow:inset 0 0 0 4px var(--focusRing)}
+.hp.surf{background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.hp .val{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:30px;font-weight:400}
+.arr{width:48px;height:48px;border-radius:50%;background:var(--selectedFill);display:flex;align-items:center;justify-content:center}
+.rn{margin:8px 36px 24px;font-size:24px;line-height:30px}
+.tray{position:absolute;right:96px;top:54px;height:92px;display:flex;align-items:center;gap:36px;font-size:30px;white-space:nowrap}
+.tray b{font-size:34px;font-weight:600}
+.tray .g{display:flex;align-items:center;gap:8px}
+.hints{position:absolute;left:96px;top:986px}
+</style>
+</helmet>
+<div class="rw rw-screen po" data-theme="{{theme}}">
+  <sc-if value="{{bright}}" hint-placeholder-val="{{true}}">
+    <svg class="scene" width="1920" height="1080" viewBox="0 0 1920 1080" aria-hidden="true">
+      <path d="M0 0H1920V1080H0Z" fill="#dcecf7"></path>
+      <circle cx="430" cy="210" r="150" fill="#fffdf2"></circle>
+      <path d="M0 640L360 330L620 560L930 250L1300 600L1580 380L1920 620V1080H0Z" fill="#f7fbff"></path>
+      <path d="M930 250L1300 600L1080 560L960 420Z" fill="#c4d9ea"></path>
+      <path d="M360 330L620 560L470 540L390 430Z" fill="#c4d9ea"></path>
+      <path d="M0 800L460 660L900 800L1390 670L1920 830V1080H0Z" fill="#eaf3fa"></path>
+      <path d="M0 960L700 840L1920 980V1080H0Z" fill="#ffffff"></path>
+      <path d="M1290 900l46-120l46 120zM1450 930l36-96l36 96zM300 930l52-140l52 140z" fill="#5d8a7a"></path>
+      <circle cx="960" cy="800" r="26" fill="#d4573c"></circle><path d="M930 830h60l14 90h-88z" fill="#d4573c"></path>
+    </svg>
+  </sc-if>
+  <sc-if value="{{dark}}" hint-placeholder-val="{{false}}">
+    <svg class="scene" width="1920" height="1080" viewBox="0 0 1920 1080" aria-hidden="true">
+      <path d="M0 0H1920V1080H0Z" fill="#04050a"></path>
+      <path d="M0 0H1920V170L1600 250L1420 150L1100 280L800 160L460 290L200 180L0 260Z" fill="#0b0d16"></path>
+      <path d="M0 1080V820L380 880L760 800L1200 890L1560 810L1920 870V1080Z" fill="#10131f"></path>
+      <circle cx="1230" cy="640" r="250" fill="#2a1a12"></circle><circle cx="1230" cy="640" r="130" fill="#5b3218"></circle><circle cx="1230" cy="640" r="42" fill="#ffc46b"></circle>
+      <path d="M1180 850l20-130h60l20 130z" fill="#07080e"></path><circle cx="1230" cy="700" r="24" fill="#07080e"></circle>
+    </svg>
+  </sc-if>
+
+  <sc-if value="{{isFps}}" hint-placeholder-val="{{false}}"><div class="ov fps" style="transform:scale({{k}})"><div style="min-width:{{fpsW}}px">{{fps}}</div></div></sc-if>
+
+  <sc-if value="{{isCompact}}" hint-placeholder-val="{{false}}">
+    <div class="ov cmp" style="transform:scale({{k}})">
+      <sc-for list="{{items}}" as="i" hint-placeholder-count="5"><span><sc-if value="{{i.label}}" hint-placeholder-val="{{true}}"><i style="font-style:normal">{{i.label}}</i></sc-if><sc-for list="{{i.vals}}" as="v" hint-placeholder-count="1"><b style="min-width:{{v.w}}px">{{v.t}}</b></sc-for></span></sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{isDetailed}}" hint-placeholder-val="{{true}}">
+    <div class="ov det" style="transform:scale({{k}})">
+      <div class="dh"><span class="f">{{fps}}</span><span class="m">{{ms}}</span></div>
+      <svg class="gr" width="480" height="96" viewBox="0 0 480 96" role="img" aria-label="{{graphName}}">
+        <path d="M0 95.5H400M0 63.5H400M0 31.5H400" stroke="var(--glassBorder)" stroke-width="1" fill="none"></path>
+        <path d="{{body}}" fill="var(--selectedFill)"></path>
+        <path d="{{line}}" fill="var(--text)"></path>
+        <text x="408" y="40" font-size="24" fill="var(--text)">33 ms</text><text x="408" y="72" font-size="24" fill="var(--text)">17 ms</text>
+      </svg>
+      <sc-for list="{{lows}}" as="r" hint-placeholder-count="2"><div class="dr"><span>{{r.l}}</span><b>{{r.v}}</b></div></sc-for>
+      <div class="sec"><sc-for list="{{sys}}" as="r" hint-placeholder-count="5"><div class="dr"><span>{{r.l}}</span><sc-if value="{{r.a}}" hint-placeholder-val="{{true}}"><b class="ld">{{r.a}}</b></sc-if><b>{{r.v}}</b></div></sc-for></div>
+      <sc-if value="{{note}}" hint-placeholder-val="{{false}}"><div class="nt">{{note}}</div></sc-if>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{toast}}" hint-placeholder-val="{{false}}">
+    <div class="toast rw-shadow-panel" style="transform:scale({{tk}})"><span class="bdg" style="background:color-mix(in srgb, var(--toastWarning) 18%, transparent);color:var(--toastWarning)"><span class="ms" style="font-size:32px;width:32px;height:32px">battery_alert</span></span>{{toast}}</div>
+  </sc-if>
+
+  <sc-if value="{{isHub}}" hint-placeholder-val="{{false}}">
+    <div style="position:absolute;inset:0;background:var(--scrimOverlay)"></div>
+    <div class="pnl rw-glass opaque rw-shadow-panel"><div>
+      <div class="tabs" role="tablist" aria-label="Ruya Hub"><sc-for list="{{tabs}}" as="t" hint-placeholder-count="7"><div class="{{t.cls}}" role="tab" aria-label="{{t.label}}"><span class="{{t.icls}}">{{t.icon}}</span></div></sc-for></div>
+      <div class="ttl">{{title}}</div>
+      <div class="colm">
+        <sc-for list="{{rows}}" as="r" hint-placeholder-count="2">
+          <div class="{{r.cls}}"><span>{{r.label}}</span><span class="val"><span class="arr"><span class="ms">chevron_left</span></span><span>{{r.value}}</span><span class="arr"><span class="ms">chevron_right</span></span></span></div>
+          <sc-if value="{{r.note}}" hint-placeholder-val="{{true}}"><div class="rn">{{r.note}}</div></sc-if>
+        </sc-for>
+      </div>
+    </div></div>
+    <div class="tray"><span class="ms">wifi</span><span class="g"><span class="ms">sports_esports</span><span class="ms">battery_5_bar</span>{{pct}}</span><span class="g"><span class="rw-avatar" style="width:48px;height:48px;font-size:24px;background:var(--tileSettings)">A</span>Ada</span><b>20:41</b></div>
+    <div class="rw-hints hints"><sc-for list="{{hints}}" as="h" hint-placeholder-count="3"><span class="rw-hint"><span class="pair"><sc-for list="{{h.g}}" as="g" hint-placeholder-count="1"><span class="{{g.cls}}">{{g.t}}</span></sc-for></span>{{h.t}}</span></sc-for></div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["fps","compact","detailed","hub"],"default":"detailed"},"state":{"editor":"enum","options":["measured","slow","measuring","missing","stale"],"default":"measured"},"picture":{"editor":"enum","options":["bright","dark"],"default":"bright"},"level":{"editor":"enum","options":["off","fps","compact","detailed","interval"],"default":"compact"},"toast":{"editor":"enum","options":["no","yes"],"default":"no"},"size":{"editor":"enum","options":["100","200"],"default":"100"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // RUY-2018. Sizes are 1080p design px (x u). The numbers are examples, not measurements.
+    // measured: a console with AMD graphics; missing: Intel graphics, what the test console gives today.
+    const p = this.props;
+    const scene = p.scene ?? 'detailed', st = p.state ?? 'measured', level = p.level ?? 'compact';
+    const tr = (p.lang ?? 'en') === 'tr';
+    const big = (p.size ?? '100') === '200';
+    const L = (en, t) => (tr ? t : en);
+    const dec = (s) => (tr ? s.replace('.', ',') : s);
+    const pc = (n) => L(n + ' %', '%' + n);
+    const M = L('Measuring...', 'Ölçülüyor...');
+    const busy = st === 'measuring', slow = st === 'slow', miss = st === 'missing', stale = st === 'stale';
+    const last = (l) => (stale ? l + L(' (last reading)', ' (son okuma)') : l);
+    const CPU = L('CPU', 'İşlemci'), GPU = L('GPU', 'Ekran kartı');
+    const fps = busy ? L('FPS: Measuring...', 'FPS: Ölçülüyor...') : (slow ? 41 : 60) + ' FPS';
+    const ms = busy ? '' : dec(slow ? '24.4' : '16.7') + ' ms';
+    const load = busy ? M : pc(slow ? 97 : 24), gload = pc(slow ? 99 : 71), temp = (n) => n + ' °C';
+    const gb = (n) => dec(n) + ' GB', of = (a, b) => L(gb(a) + ' of ' + gb(b), gb(a) + ' / ' + gb(b));
+
+    // ---- Compact: one line; what the console cannot measure is left out -----------------------------
+    const v = (t, w) => ({ t: t, w: w });
+    let items = [{ label: '', vals: [v(fps, 83)] }];
+    if (!busy) items = items.concat([{ label: '', vals: [v(ms, 95)] },
+      { label: last(CPU), vals: [v(load, tr ? 66 : 72), v(temp(61), 76)] }]);
+    if (!busy && !miss) items.push({ label: GPU, vals: [v(gload, tr ? 66 : 72), v(temp(58), 76)] });
+    if (!busy) items.push({ label: 'RAM', vals: [v(gb('3.2'), 94)] });
+    if (big && p.toast === 'yes') items = items.slice(0, 3);
+
+    // ---- Detailed --------------------------------------------------------------------------------------
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const hs = [];
+    for (let i = 0; i < 100 && !busy; i++) {
+      let t = slow ? 22 + rnd() * 6 : 16.4 + rnd() * 0.9;
+      if (slow && (i % 23 === 11 || i % 31 === 5)) t = 38 + rnd() * 16;
+      if (!slow && (i === 34 || i === 81)) t = 33.3;
+      hs.push(Math.max(4, Math.round(Math.min(t, 50) / 50 * 96)));
+    }
+    // body: the whole bar, faint; line: from the bar's top down to the lower neighbour, at least 4 u
+    let body = '', line = '';
+    hs.forEach((h, i) => {
+      const lo = Math.min(h - 4, hs[i - 1] ?? h, hs[i + 1] ?? h);
+      body += 'M' + i * 4 + ' 96v-' + h + 'h4v' + h + 'z';
+      line += 'M' + i * 4 + ' ' + (96 - lo) + 'v-' + (h - lo) + 'h4v' + (h - lo) + 'z';
+    });
+    const F = (n) => (busy ? M : n + ' FPS');
+    const lows = [{ l: L('1% low', '%1 düşük'), v: F(slow ? 24 : 52) }, { l: L('0.1% low', '%0,1 düşük'), v: F(slow ? 19 : 30) }];
+    const sys = [{ l: last(CPU), a: load, v: temp(61) }];
+    if (!miss) sys.push({ l: GPU, a: busy ? M : gload, v: temp(58) });
+    sys.push({ l: 'RAM', a: '', v: of('3.2', '16.0') });
+    if (!miss) sys.push({ l: 'VRAM', a: '', v: of(slow ? '7.8' : '4.1', '8.0') });
+    // CPU power is not drawn and not named here until a service gives it (RUY-781).
+    const note = miss ? L('Not available on this console: GPU, VRAM', 'Bu konsolda kullanılamıyor: Ekran kartı, VRAM') : '';
+
+    // ---- the Hub's Performance tab ---------------------------------------------------------------------
+    const names = { off: L('Off', 'Kapalı'), fps: L('FPS only', 'Yalnızca FPS'), compact: L('Compact', 'Kompakt'), detailed: L('Detailed', 'Ayrıntılı') };
+    const notes = { off: L('Nothing is shown and nothing is measured.', 'Hiçbir şey gösterilmez ve ölçülmez.'),
+      fps: L('The frame rate and nothing else.', 'Yalnızca kare hızı.'),
+      compact: L('One line: frame rate, frame time, CPU, GPU and RAM.', 'Tek satır: kare hızı, kare süresi, işlemci, ekran kartı ve RAM.'),
+      detailed: L('Everything this console can measure, with a graph of the last 10 seconds.', 'Bu konsolun ölçebildiği her şey ve son 10 saniyenin grafiği.') };
+    const cur = level === 'interval' ? 'detailed' : level, onInt = level === 'interval';
+    const rows = [{ label: L('Show over games', 'Oyunlarda göster'), value: names[cur], note: notes[cur], cls: 'hp ' + (onInt ? 'surf' : 'foc') }];
+    if (cur === 'compact' || cur === 'detailed') rows.push({ label: L('Update every', 'Yenileme aralığı'), value: L('1 s', '1 sn'), note: '', cls: 'hp ' + (onInt ? 'foc' : 'surf') });
+    const G = (t) => ({ t: t, cls: t.length > 1 ? 'rw-glyph pill' : 'rw-glyph' });
+    const H = (g, t) => ({ g: g.map(G), t: t });
+    const tabs = [['apps', L('Apps', 'Uygulamalar')], ['notifications', L('Notifications', 'Bildirimler')], ['download', L('Downloads', 'İndirmeler')], ['monitoring', L('Performance', 'Performans')], ['volume_up', L('Audio', 'Ses')], ['sports_esports', L('Controllers', 'Kontrolcüler')], ['power_settings_new', L('Settings & power', 'Ayarlar ve güç')]]
+      .map((t) => ({ icon: t[0], label: t[1], cls: 'tab' + (t[0] === 'monitoring' ? ' sel' : ''), icls: t[0] === 'monitoring' ? 'ms fill' : 'ms' }));
+    return {
+      theme: p.theme ?? 'dreamglass', bright: (p.picture ?? 'bright') === 'bright', dark: p.picture === 'dark',
+      isFps: scene === 'fps', isCompact: scene === 'compact', isDetailed: scene === 'detailed', isHub: scene === 'hub',
+      k: big ? 1.5 : 1, tk: big ? 2 : 1, fps: fps, fpsW: busy ? 0 : 104, ms: ms, items: items, body: body, line: line, lows: lows, sys: sys, note: note,
+      graphName: L('Frame time, last 10 seconds', 'Kare süresi, son 10 saniye'),
+      toast: p.toast === 'yes' ? L('Controller battery low', 'Kontrolcü pili düşük') : '',
+      tabs: tabs, title: L('Performance', 'Performans'), rows: rows, pct: pc(62),
+      hints: [H(['A'], L('Next', 'İleri')), H(['←', '→'], L('Change', 'Değiştir')), H(['B'], L('Resume', 'Devam et')), H(['LB', 'RB'], L('Tabs', 'Sekmeler'))]
+    };
+  }
+}
+</script>
+</body>
+</html>
