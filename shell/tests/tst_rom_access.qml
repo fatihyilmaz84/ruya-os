@@ -528,8 +528,10 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => answers().length === 1)
             compare(answers()[0].result, "failed")
+            // The mock records the answer at once and delivers its result on the next event-loop turn: the card is
+            // "shown" before the retry line is, so wait on the line itself, then on the card back in focus.
+            tryVerify(() => find("accessCardRetry") !== null && find("accessCardRetry").visible, 2000, "the retry line")
             waitCard()
-            verify(find("accessCardRetry").visible, "the retry line")
             compare(text("accessCardRetry"), "Couldn't send your answer. Try again.")
             compare(accessHead().request, id, "the same request")
             Platform.mockAccessFault("")
