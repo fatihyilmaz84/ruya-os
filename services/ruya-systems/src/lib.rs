@@ -567,7 +567,7 @@ impl Systems {
     /// system whose primary's extension needs a signature, is read; any other gets `group`
     /// decided by its names, and `src` is not touched. Of one that is read, the one candidate
     /// system ([`Systems::candidates`]) whose signature `src` holds is its group (decided by
-    /// signature); two or more are a conflict (`NeedsSystem`, `conflict` names them). When none
+    /// signature; a held disc block beats a held file block, A20 point 3); two or more are a conflict (`NeedsSystem`, `conflict` names them). When none
     /// holds, a set keeps its names' group (`NeedsSystem`), a `.chd` that starts with
     /// [`CHD_MAGIC`] needs a system, and anything else is not a game. Pure and bounded: at most
     /// `MAX_READS` reads of at most `MAX_READ` bytes, plus one xdvdfs root of at most `MAX_ROOT`
@@ -598,10 +598,14 @@ impl Systems {
         let matched: Vec<usize> = if candidates.is_empty() {
             Vec::new()
         } else {
-            let held = self.signatures.matching(src)?;
-            held.into_iter()
-                .filter(|n| candidates.contains(n))
-                .collect()
+            let mut held = self.signatures.matching(src)?;
+            held.retain(|h| candidates.contains(&h.system));
+            // A disc block that holds outranks a file block (A20 point 3, RUY-1903): a cooked
+            // Sega CD image also shows the Mega Drive's header at 0x100, and is the Sega CD's.
+            if held.iter().any(|h| h.disc) {
+                held.retain(|h| h.disc);
+            }
+            held.into_iter().map(|h| h.system).collect()
         };
         Ok(match matched.as_slice() {
             [one] => Signed {
@@ -938,10 +942,10 @@ extensions = {ext}
                 );
             }
         }
-        // RUY-1876 round 2: extensions real non-game files carry stay out until RUY-1886's signature check
-        // (docs/specs/03 "Extensions dropped"): Doom WADs, Valve packages, 3D Studio models, VB.NET source,
-        // Java programs, certificates, Quake data, gettext, e-books.
-        for ext in ["wad", "vpk", "3ds", "vb", "jar", "crt", "pak", "po", "prc"] {
+        // RUY-1876 round 2: extensions real non-game files carry stay out (docs/specs/03 "Extensions
+        // dropped"): Valve packages, VB.NET source, Java programs, Quake data, gettext, e-books. Doom
+        // WADs, 3D Studio models and certificates came back as signed extensions (RUY-1903).
+        for ext in ["vpk", "vb", "jar", "pak", "po", "prc"] {
             assert!(s.for_extension(ext).is_empty(), "{ext} names a system");
         }
         // Every extension a system lists is a lowercase file extension of its group.
@@ -1268,8 +1272,8 @@ extensions = {ext}
         for name in ["Game.cue", "Game.pbp"] {
             assert_eq!(s.group(name, name), Group::NeedsSystem, "{name}");
         }
-        // `md` is the Mega Drive's by extension until RUY-1903 lists it in `signed_extensions`.
-        assert_eq!(s.group("notes.md", "notes.md"), Group::System("megadrive"));
+        // `md` needs the Mega Drive's signature (RUY-1903).
+        assert_eq!(s.group("notes.md", "notes.md"), Group::Unchecked);
         for name in [
             "Game.iso",
             "Game.chd",
@@ -1295,7 +1299,9 @@ extensions = {ext}
         for system in s.list() {
             for ext in &system.extensions {
                 let name = format!("x.{ext}");
-                let want = if s.for_extension(ext).len() == 1 {
+                let want = if s.signed_extensions().contains(ext) {
+                    Group::Unchecked
+                } else if s.for_extension(ext).len() == 1 {
                     Group::System(&system.id)
                 } else {
                     Group::NeedsSystem

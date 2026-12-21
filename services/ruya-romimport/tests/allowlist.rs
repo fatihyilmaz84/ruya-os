@@ -42,8 +42,9 @@ fn documents_zip() -> Vec<u8> {
 }
 
 /// The files of the stick that are not games: the boot tree, a Linux live ISO, documents and
-/// pictures, an empty cue (a descriptor of nothing), and the documents zip's three members.
-const NOT_GAMES: u32 = 5 + 3 + 1 + 3;
+/// pictures, an empty cue (a descriptor of nothing), the documents zip's three members and the
+/// text `notes.md` (`md` needs the Mega Drive's `SEGA`, RUY-1903).
+const NOT_GAMES: u32 = 5 + 3 + 1 + 3 + 1;
 
 /// The owner's live USB stick (A20 point 10): a boot tree, a Linux live ISO, notes, documents,
 /// pictures, a zip of documents, and real-shaped games of four systems (NES, Game Boy Advance, a
@@ -98,8 +99,7 @@ fn pairs(want: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// A20 points 1, 3, 5 and 10: the scan of the stick previews the games of the four systems and
 /// nothing that needs a system; every other file and archive member is counted in `not_games`,
-/// and no problem is raised. `notes.md` is the Mega Drive's by its extension until RUY-1903 makes
-/// `md` need a signature ([`with_md_signed_notes_md_is_no_game`] is that table).
+/// and no problem is raised. `notes.md` is one of them: `md` needs a signature (RUY-1903).
 #[test]
 fn the_owners_boot_tree_stick_scans_as_its_games_and_a_count() {
     let run = scan(&live_stick());
@@ -109,7 +109,6 @@ fn the_owners_boot_tree_stick_scans_as_its_games_and_a_count() {
         pairs(&[
             ("gamecube", "Cube.iso"),
             ("gba", "Advance.gba"),
-            ("megadrive", "notes.md"),
             ("nes", "Zelda.nes"),
             ("saturn", "Panzer.cue"),
         ])
@@ -126,8 +125,8 @@ fn the_owners_boot_tree_stick_scans_as_its_games_and_a_count() {
 
 /// A20 point 7 and the criterion "a scan never reads a data byte of a file that is not a
 /// candidate": the scan opens only the files whose names need their bytes (the disc images, the
-/// set's primary), the descriptors and the archive (for its header); never a cartridge, a
-/// document, a picture or the notes.
+/// set's primary, a `signed_extensions` file such as `notes.md`), the descriptors and the archive
+/// (for its header); never a cartridge, a document or a picture.
 #[test]
 fn a_scan_opens_no_file_that_is_not_a_candidate() {
     let drive = Watched::new(live_stick());
@@ -146,6 +145,7 @@ fn a_scan_opens_no_file_that_is_not_a_candidate() {
             "images/pxeboot.img",
             "isolinux/isolinux.bin",
             "isolinux/kernel.img",
+            "notes.md",
         ]
     );
 }
@@ -164,11 +164,10 @@ fn the_import_stages_only_the_games() {
             ("file", "Advance.gba"),
             ("file", "Cube.iso"),
             ("file", "Zelda.nes"),
-            ("file", "notes.md"),
         ])
     );
     let members: usize = run.entries().iter().map(|e| e.members.len()).sum();
-    assert_eq!(members, 6);
+    assert_eq!(members, 5);
     assert_eq!(
         run.stage.memory().creates as usize,
         members,
@@ -234,18 +233,11 @@ fn an_archives_disc_image_is_the_empty_row_and_its_junk_a_count() {
 }
 
 /// A20 points 2 and 3 with RUY-1903's row (`md` in `signed_extensions`, the Mega Drive's `SEGA` at
-/// 0x100, written here over the image's table): `notes.md` is not a game and is never staged,
-/// while a cartridge with the header is the Mega Drive's.
+/// 0x100, in the image's table): `notes.md` is not a game and is never staged, while a cartridge
+/// with the header is the Mega Drive's.
 #[test]
 fn with_md_signed_notes_md_is_no_game() {
-    let text = ruya_systems::IMAGE_SYSTEMS
-        .replacen("signed_extensions = []", "signed_extensions = [\"md\"]", 1)
-        .replacen(
-            "extensions = [\"md\", \"gen\", \"smd\"]\n",
-            "extensions = [\"md\", \"gen\", \"smd\"]\n[[system.signature]]\nmedia = \"file\"\nmatch = [{ offset = 256, hex = \"53454741\" }]\n",
-            1,
-        );
-    let systems = Systems::parse(&text).expect("the table with md signed");
+    let systems = Systems::parse(ruya_systems::IMAGE_SYSTEMS).expect("the image's table");
     let mut sonic = vec![0u8; 0x200];
     sonic[0x100..0x104].copy_from_slice(b"SEGA");
     let mut d = FakeDrive::new();

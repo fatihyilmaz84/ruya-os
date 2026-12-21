@@ -5494,7 +5494,7 @@ if tool == "probe" and args[0] in ("romscan", "romimport") and os.path.isfile(os
             ("efi/boot.img", "boot.img"), ("Fedora-Live.iso", "Fedora-Live.iso")]
     games = [("file", "nes", "Games/Zelda.nes", ["Zelda.nes"]), ("file", "gba", "Games/Advance.gba", ["Advance.gba"]),
              ("cue", "saturn", "Games/Panzer/Panzer.cue", ["Panzer.cue", "Panzer (Track 1).bin"]),
-             ("file", "gamecube", "Games/Cube.iso", ["Cube.iso"]), ("file", "megadrive", "notes.md", ["notes.md"])]
+             ("file", "gamecube", "Games/Cube.iso", ["Cube.iso"])]
     folder = lambda rel: os.path.dirname(rel)
     if args[0] == "romscan":
         print("ARCHIVE Documents.zip")
@@ -5504,7 +5504,7 @@ if tool == "probe" and args[0] in ("romscan", "romimport") and os.path.isfile(os
         if "boot_needs_system" in bugs:
             for rel, name in junk:
                 print("SCANENTRY file group=- members=1 discs=1 bytes=%d names=%s" % (size(rel), name))
-        print("SCANDONE files=15 folders=7 not_games=%d incomplete=0 problems=0" % (6 if "boot_needs_system" in bugs else 11))
+        print("SCANDONE files=15 folders=7 not_games=%d incomplete=0 problems=0" % (7 if "boot_needs_system" in bugs else 12))
     else:
         print("ARCHIVE Documents.zip")
         entries = [(k, rel, names) for k, _, rel, names in games]
@@ -6063,9 +6063,9 @@ for want in "PASS: the loose file is one entry of its system" "PASS: the cue and
     "PASS: the helper's journal names the problem unsafe-path with its file" \
     "PASS: the iNES cartridge is the nes game" "PASS: the GBA cartridge is the gba game" \
     "PASS: the Saturn cue set is the saturn game by its track's signature" "PASS: the GameCube disc is the gamecube game by its signature" \
-    "PASS: notes.md is the Mega Drive's by its extension (until RUY-1903)" "PASS: five entries: no boot file, ISO, document or picture" \
-    "PASS: nothing on the stick needs a system" "PASS: the scan counts the other 11 files and zip members as not games, no problem" \
-    "PASS: the import is done with the five entries and no problem" "PASS: the import staged the games' 6 files only" \
+    "PASS: notes.md is no game (md needs the Mega Drive's SEGA, RUY-1903)" "PASS: four entries: no boot file, ISO, document, picture or notes.md" \
+    "PASS: nothing on the stick needs a system" "PASS: the scan counts the other 12 files and zip members as not games, no problem" \
+    "PASS: the import is done with the four entries and no problem" "PASS: the import staged the games' 5 files only" \
     "PASS: no boot file, ISO, document or picture is an entry" \
     "PASS: ruya-platform may not call Scan" "PASS: ruya-platform may not call ScanResult" "PASS: ruya-platform may not call CancelScan" \
     "PASS: ruya-shell's Scan answers ok and a scan id (scan-1)" "PASS: the scan ended ok with exact counts" "PASS: its rows: nes, snes, gb, then the cue" \
@@ -6096,12 +6096,12 @@ done
 # RUY-1871 (ADR-048 A20): the boot-tree stick as the helper did before A20 (its boot files and ISO entries that need a
 # system; the import stages them too): each of the check's assertions on it FAILs, one run per bug.
 out="$(FAKE_BUG=boot_needs_system roms scan)"
-for want in "FAIL: 10 entries, want 5" "FAIL: an entry needs a system" "FAIL: the scan counts the other 11 files and zip members as not games"; do
+for want in "FAIL: 9 entries, want 4" "FAIL: an entry needs a system" "FAIL: the scan counts the other 12 files and zip members as not games"; do
     expect_contains "roms scan: boot_needs_system: $want" "$out" "$want"
 done
 expect_contains "roms scan: boot_needs_system ends failed" "$out" "SOME CHECKS FAILED"
 out="$(FAKE_BUG=boot_staged roms scan)"
-for want in "FAIL: the import is done with the five entries" "FAIL: 11 files staged, want 6" "FAIL: the import made an entry of a file that is no game"; do
+for want in "FAIL: the import is done with the four entries" "FAIL: 10 files staged, want 5" "FAIL: the import made an entry of a file that is no game"; do
     expect_contains "roms scan: boot_staged: $want" "$out" "$want"
 done
 expect_contains "roms scan: boot_staged ends failed" "$out" "SOME CHECKS FAILED"
