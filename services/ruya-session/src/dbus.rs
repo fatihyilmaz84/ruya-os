@@ -1330,6 +1330,42 @@ fn outgoing(notice: Notice) -> Vec<Outgoing> {
     }
 }
 
+/// Sends one Session1 signal.
+async fn emit(emitter: &SignalEmitter<'_>, signal: Outgoing) -> zbus::Result<()> {
+    match signal {
+        Outgoing::AppStarted { instance, app_id } => {
+            SessionIface::app_started(emitter, instance, app_id).await
+        }
+        Outgoing::LaunchFailed {
+            instance,
+            app_id,
+            code,
+        } => SessionIface::launch_failed(emitter, instance, app_id, code).await,
+        Outgoing::AppExited {
+            instance,
+            app_id,
+            exit_code,
+            reason,
+        } => SessionIface::app_exited(emitter, instance, app_id, exit_code, reason).await,
+    }
+}
+
+/// Sends each of a notice's signals in order through `emit`. A failed one is logged and the
+/// next still goes out: an instance's `AppExited` reaches the shell even when the
+/// `LaunchFailed` before it could not be sent.
+async fn emit_each<F, Fut>(signals: Vec<Outgoing>, mut emit: F)
+where
+    F: FnMut(Outgoing) -> Fut,
+    Fut: std::future::Future<Output = zbus::Result<()>>,
+{
+    for signal in signals {
+        let what = format!("{signal:?}");
+        if let Err(err) = emit(signal).await {
+            eprintln!("ruya-session: emitting {what} failed: {err}");
+        }
+    }
+}
+
 /// Hands each notice on, in order: `record_notice`, its signals (`outgoing`: `AppStarted`, or a
 /// `.play` launcher's `LaunchFailed` and then `AppExited`, or `AppExited`),
 /// `UsageChanged`, and, in system mode, the freeze of an app that reached `running` after its
@@ -1341,39 +1377,17 @@ async fn deliver(out: &Outlet<'_>, notices: Vec<Notice>) {
             Notice::Exited { .. } => None,
         };
         let changed = record_notice(&notice, out.session, out.usage, out.scans);
-        let sent = async {
-            let iface = out
-                .connection
-                .object_server()
-                .interface::<_, SessionIface>(OBJECT_PATH)
-                .await?;
-            let emitter = iface.signal_emitter();
-            for signal in outgoing(notice) {
-                match signal {
-                    Outgoing::AppStarted { instance, app_id } => {
-                        SessionIface::app_started(emitter, instance, app_id).await?
-                    }
-                    Outgoing::LaunchFailed {
-                        instance,
-                        app_id,
-                        code,
-                    } => SessionIface::launch_failed(emitter, instance, app_id, code).await?,
-                    Outgoing::AppExited {
-                        instance,
-                        app_id,
-                        exit_code,
-                        reason,
-                    } => {
-                        SessionIface::app_exited(emitter, instance, app_id, exit_code, reason)
-                            .await?
-                    }
-                }
+        match out
+            .connection
+            .object_server()
+            .interface::<_, SessionIface>(OBJECT_PATH)
+            .await
+        {
+            Ok(iface) => {
+                let emitter = iface.signal_emitter();
+                emit_each(outgoing(notice), |signal| emit(emitter, signal)).await;
             }
-            zbus::Result::Ok(())
-        }
-        .await;
-        if let Err(err) = sent {
-            eprintln!("ruya-session: emitting a signal failed: {err}");
+            Err(err) => eprintln!("ruya-session: emitting a signal failed: {err}"),
         }
         send_usage_changed(out.connection, changed.into_iter().collect()).await;
         // System mode only: `--session` has no signed-in profile to compare with.
@@ -1522,6 +1536,33 @@ mod tests {
                 app_id: "a".to_owned()
             }]
         );
+    }
+
+    /// A LaunchFailed that cannot be sent does not cost its instance the AppExited after it.
+    #[test]
+    fn a_failed_launch_failed_emit_still_sends_app_exited() {
+        let signals = outgoing(Notice::Exited {
+            instance: "i".to_owned(),
+            app_id: "play.x".to_owned(),
+            exit_code: -1,
+            reason: ExitReason::LaunchFailed,
+            profile: "p1".to_owned(),
+            item: "flatpak:play.x".to_owned(),
+            launch_failed: Some("launch.rom_cancelled".to_owned()),
+        });
+        let tried = std::cell::RefCell::new(Vec::new());
+        futures_lite::future::block_on(emit_each(signals.clone(), |signal| {
+            let failed = matches!(signal, Outgoing::LaunchFailed { .. });
+            tried.borrow_mut().push(signal);
+            async move {
+                if failed {
+                    Err(zbus::Error::Failure("the bus is gone".to_owned()))
+                } else {
+                    Ok(())
+                }
+            }
+        }));
+        assert_eq!(tried.into_inner(), signals, "each signal tried, in order");
     }
 
     /// Every AppExited reason is one of the ledger's: a coded run is recorded "launch-failed"

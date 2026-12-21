@@ -562,7 +562,7 @@ mod linux {
     use std::collections::HashMap;
     use std::fs::{DirBuilder, File, OpenOptions, Permissions};
     use std::io::{self, Read, Write};
-    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::fd::{AsFd, FromRawFd, OwnedFd};
     use std::os::linux::net::SocketAddrExt;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::os::unix::io::AsRawFd;
@@ -600,38 +600,6 @@ mod linux {
             None => sock.connect(socket)?,
         }
         Ok(sock)
-    }
-
-    /// Sends `message` on the connected `sock` with a copy of the descriptor `fd` (`SCM_RIGHTS`).
-    fn send_with_fd(sock: &UnixDatagram, message: &[u8], fd: libc::c_int) -> io::Result<()> {
-        let mut iov = libc::iovec {
-            iov_base: message.as_ptr() as *mut libc::c_void,
-            iov_len: message.len(),
-        };
-        // 8-byte aligned room for one SCM_RIGHTS message of one descriptor.
-        let mut control = [0u64; 4];
-        // SAFETY: an all-zero msghdr is a valid empty one.
-        let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
-        msg.msg_iov = &mut iov;
-        msg.msg_iovlen = 1;
-        msg.msg_control = control.as_mut_ptr() as *mut libc::c_void;
-        // SAFETY: CMSG_SPACE only computes a size.
-        msg.msg_controllen =
-            unsafe { libc::CMSG_SPACE(std::mem::size_of::<libc::c_int>() as u32) } as _;
-        // SAFETY: the control buffer is larger than CMSG_SPACE(one int) and lives through the
-        // call; the header is filled in place before sendmsg reads it.
-        let sent = unsafe {
-            let c = libc::CMSG_FIRSTHDR(&msg);
-            (*c).cmsg_level = libc::SOL_SOCKET;
-            (*c).cmsg_type = libc::SCM_RIGHTS;
-            (*c).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<libc::c_int>() as u32) as _;
-            std::ptr::write_unaligned(libc::CMSG_DATA(c) as *mut libc::c_int, fd);
-            libc::sendmsg(sock.as_raw_fd(), &msg, libc::MSG_NOSIGNAL)
-        };
-        if sent < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
     }
 
     /// Waits at most `max` for every write end of the pipe `read` to be closed: true when they
@@ -831,7 +799,8 @@ mod linux {
         fn notify_barrier(&mut self, socket: &str, max: Duration) -> io::Result<bool> {
             let sock = manager_socket(socket)?;
             let (read, write) = cloexec_pipe()?;
-            send_with_fd(&sock, b"BARRIER=1", write.as_raw_fd())?;
+            // The one SCM_RIGHTS send (ruya-seqpacket); it takes any connected socket.
+            ruya_seqpacket::send_with_fds(sock.as_fd(), b"BARRIER=1", &[write.as_fd()])?;
             // The manager holds the only other write end now: its close is the answer.
             drop(write);
             wait_hangup(&read, max)
@@ -1027,6 +996,35 @@ mod linux {
             assert!(os
                 .notify_manager(&format!("{}/none", dir.path().display()), &message)
                 .is_err());
+        }
+
+        #[test]
+        fn the_barrier_carries_its_pipe_and_the_managers_close_answers_it() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("notify");
+            let sock = UnixDatagram::bind(&path).expect("bind");
+            let socket = path.to_str().expect("utf-8").to_owned();
+            // The manager: takes the datagram and its one descriptor, then closes it.
+            let manager = std::thread::spawn(move || {
+                let got = ruya_seqpacket::receive(sock.as_fd(), 64, 2).expect("receive");
+                assert_eq!(got.data, b"BARRIER=1");
+                assert_eq!(got.fds.len(), 1, "one pipe end");
+                assert!(!got.truncated);
+                sock
+            });
+            let mut os = LinuxOs::default();
+            assert!(os
+                .notify_barrier(&socket, Duration::from_secs(5))
+                .expect("barrier"));
+            // A manager that keeps the pipe open: the wait runs out.
+            let sock = manager.join().expect("manager");
+            let kept = std::thread::spawn(move || {
+                ruya_seqpacket::receive(sock.as_fd(), 64, 2).expect("receive")
+            });
+            assert!(!os
+                .notify_barrier(&socket, Duration::from_millis(200))
+                .expect("barrier"));
+            drop(kept.join().expect("kept"));
         }
     }
 }
