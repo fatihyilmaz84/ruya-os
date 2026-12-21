@@ -72,7 +72,7 @@
 #   added     RUY-1880 (Recently added): a Flatpak installed and a ROM imported after the service's first reads have
 #             `added` above 0 (the time ruya-library first saw them: the check's start or later), the image's own apps
 #             (`flatpak list --installation=ruyaos`) 0 (the baseline), and a restart of ruya-library keeps every value.
-#             vm-roms-check.sh must be next to this script. `addedjudge <floor> <id>=<zero|new>...` judges ListItems
+#             vm-roms-check.sh must be next to this script. `addedjudge <floor> <id>=<zero|new>` (up to four ids) judges ListItems
 #             as busctl --json=short on stdin (host fixtures)
 #   romlink   RUY-1985 (ADR-039 amendment, ADR-048 A13.2): a .play port and the ROM entry its requires.rom names are
 #             linked both ways in ListItems. vm-roms-check.sh seed chip8 plants a small file as the one chip8 entry;
@@ -860,6 +860,8 @@ if recs is None:
     why.append("no ListItems reply")
 else:
     for want in sys.argv[2:]:
+        if not want:
+            continue
         item, _, kind = want.partition("=")
         held = [r for r in recs if any(val(i.get("id")) == item for i in (r.get("installations") or []))]
         if len(held) != 1:
@@ -1437,7 +1439,7 @@ added)
     clean_all
     ;;
 addedjudge)
-    out="$(added_judge "${2:-0}" "${@:3}")"
+    out="$(added_judge "${2:-0}" "${3:-}" "${4:-}" "${5:-}" "${6:-}")"
     [ "$out" = PASS ] && ok "added_judge: the records agree" || bad "added_judge: ${out#FAIL: }"
     ;;
 romlink)
