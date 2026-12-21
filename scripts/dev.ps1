@@ -44,8 +44,15 @@ $ErrorActionPreference = "Continue"
 $Repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "green-marker.ps1")         # Format-GreenMarker / Read-GreenMarker / Select-GreenProof (RUY-1981)
 . (Join-Path $PSScriptRoot "lib-host-lock.ps1")      # Enter-HostLock / Exit-HostLock: the shots and full-test locks (RUY-1969)
-# The longest a full `test` waits for another worktree's full test (RUY-1969).
-$FullTestWaitMin = 90
+# The most a full `test` waits for the full-test lock (RUY-1969/1989). The mutex proves its holder is alive (a dead
+# holder's lock is taken over at once), so a wait only ends by the cap. A full run takes 25-60 min, so a queue of
+# three ahead is 75-180 min; 240 covers that with room and still ends a wait that hangs behind a stuck run.
+# RUYA_FULLTEST_WAIT_SEC / RUYA_FULLTEST_MUTEX exist for the host-lock self-check only (like RUYA_ASSUME_LOCKED).
+$FullTestWaitMin = 240
+$FullTestWaitSec = if ($env:RUYA_FULLTEST_WAIT_SEC) { [double]$env:RUYA_FULLTEST_WAIT_SEC } else { $FullTestWaitMin * 60 }
+$FullTestMutex = if ($env:RUYA_FULLTEST_MUTEX) { $env:RUYA_FULLTEST_MUTEX } else { "Local\RuyaOS-fulltest" }
+$script:LockNotRun = $null
+$null = Show-HostLockWaitRecords $Repo         # a run of this worktree that was killed while it waited says so now
 $QtDir = if ($env:RUYA_QT_DIR) { $env:RUYA_QT_DIR } else { "D:\dev\Qt\6.10.3\msvc2022_64" }
 $ShellBuild = Join-Path $Repo "shell\build-win"
 # RuyaKit and RuyaPlatform alone, SHARED (Test-RuyaKitModule): the import folder the apps build against.
@@ -1697,6 +1704,13 @@ Start-Sleep -Seconds $HoldSec
 Add-Content -LiteralPath $Log "$Tag end"
 Exit-HostLock $l
 '@
+    $waiterScript = Join-Path $dir "waiter.ps1"
+    Set-Content -LiteralPath $waiterScript -Encoding utf8 -Value @'
+param($Lib, $Name, $Dir)
+$env:RUYA_LOCK_DIR = $Dir
+. $Lib
+$null = Enter-HostLock $Name "check.json" "K" -Resource "the check lock" -NoteEverySec 1
+'@
     $lib = Join-Path $PSScriptRoot "lib-host-lock.ps1"
     $name = "Local\RuyaOS-lockcheck-$([guid]::NewGuid().ToString('N'))"
     $oldDir = $env:RUYA_LOCK_DIR; $env:RUYA_LOCK_DIR = $dir
@@ -1746,14 +1760,50 @@ Exit-HostLock $l
         if (Wait-LogLine "G start" 30) {
             $g = Enter-HostLock $name "check.json" "W" -TimeoutSec 30 -GiveUp { $true } -Resource "the check lock" 6>$null
             if ($g.State -ne "gaveup") { $problems += "a waiter told to give up got '$($g.State)'" }
+        if ($h2.HasExited) { $problems += "the holder for the give-up case ended early" } else {
+        # 5. (RUY-1989) A waiter killed from outside leaves a wait record; the next run in that worktree says so once.
+        #    Every wait that ends in code (the timeout of 2 above) leaves none. $h2 still holds the lock.
+        if (@(Get-ChildItem -LiteralPath $dir -Filter "check.wait-W.*.json").Count -gt 0) { $problems += "a waiter that timed out left its wait record" }
+        $k = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-File", $waiterScript, $lib, $name, $dir)
+        $procs += $k
+        $rec = Join-Path $dir "check.wait-K.$($k.Id).json"
+        $t = [Diagnostics.Stopwatch]::StartNew()
+        while (-not (Test-Path -LiteralPath $rec) -and $t.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 200 }
+        if (-not (Test-Path -LiteralPath $rec)) { $problems += "a waiting run wrote no wait record" }
+        Stop-Process -Id $k.Id -Force
+        $null = $k.WaitForExit(30000)
+        $said = @(Show-HostLockWaitRecords "K")
+        if ($said.Count -ne 1 -or $said[0] -notmatch "pid $($k.Id)\) was killed while waiting for the check lock") { $problems += "a killed waiter was not reported: $($said -join ' | ')" }
+        if (Test-Path -LiteralPath $rec) { $problems += "the wait record of a killed waiter stays after it was reported" }
+        if (@(Show-HostLockWaitRecords "K").Count -ne 0) { $problems += "a killed waiter was reported twice" }
+        # 6. dev.ps1 test whose lock wait runs out ends "NOT RUN" with exit $HostLockNotRunExit, no FAILED, no ALL GREEN
+        #    (the child waits on the lock $h2 holds; the hooks are read by dev.ps1 for this check only).
+        $env:RUYA_FULLTEST_MUTEX = $name; $env:RUYA_FULLTEST_WAIT_SEC = "3"
+        $devOut = (& powershell.exe -NoProfile -File (Join-Path $PSScriptRoot "dev.ps1") test *>&1 | Out-String)
+        $devCode = $LASTEXITCODE
+        Remove-Item Env:\RUYA_FULLTEST_MUTEX, Env:\RUYA_FULLTEST_WAIT_SEC -ErrorAction SilentlyContinue
+        if ($devCode -ne $HostLockNotRunExit -or $devOut -notmatch "(?m)^NOT RUN: waited \d+ min for the full-test lock" -or $devOut -match "FAILED:|ALL GREEN") {
+            $problems += "a lock timeout of dev.ps1 test was not 'NOT RUN' with exit ${HostLockNotRunExit}: exit $devCode, $devOut"
+        }
+        }
         } else { $problems += "the holder for the give-up case never got the lock" }
+        # 7. The gates' runner shows the wait lines live, keeps the rest, and reports the exit code.
+        $stub = Join-Path $dir "stub-dev.ps1"
+        Set-Content -LiteralPath $stub -Encoding utf8 -Value @'
+param($Cmd)
+Write-Host "    waiting for the full test of another worktree (held by X); waited 0 min so far"
+Write-Host "some other line"
+exit 3
+'@
+        $live = Invoke-DevTest $stub 6>$null
+        if (-not $live.NotRun -or $live.Code -ne $HostLockNotRunExit -or $live.Text -notmatch "some other line") { $problems += "Invoke-DevTest did not report a lock timeout: NotRun $($live.NotRun), code $($live.Code)" }
     } finally {
         foreach ($p in $procs) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
         $env:RUYA_LOCK_DIR = $oldDir
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "host lock self-check (two holders run one after the other, a wait over its limit fails, a killed holder's lock is taken over, a waiter can give up, RUY-1969)" (-not $problems)
+    Record "host lock self-check (two holders run one after the other, a wait over its limit fails, a killed holder's lock is taken over, a waiter can give up, a killed waiter is reported, a lock timeout is NOT RUN with exit 3, RUY-1969/1989)" (-not $problems)
 }
 
 # RUY-1981: the green marker records the tested tree, and the gates reuse a run by tree: the same tree on
@@ -2878,10 +2928,17 @@ switch ($Command) {
         # A stale marker must never outlive a run that did not finish green.
         Remove-Item $GreenMarker -ErrorAction SilentlyContinue
         # One full test at a time on this PC (RUY-1969; merge-gate.ps1 and push-main.ps1 run this mode, so
-        # they queue too). Targeted modes never take it. A wait over the limit fails with no green marker.
-        $fullLock = Enter-HostLock "Local\RuyaOS-fulltest" "fulltest.json" $Repo -TimeoutSec ($FullTestWaitMin * 60) `
+        # they queue too). Targeted modes never take it. A wait over the limit is "NOT RUN" (exit 3), never a red
+        # run: nothing was tested and no green marker exists.
+        $fullLock = Enter-HostLock $FullTestMutex "fulltest.json" $Repo -TimeoutSec $FullTestWaitSec `
             -Resource "the full test of another worktree"
-        if ($fullLock.State -ne "held") { Record "full test lock (waited $FullTestWaitMin min for another full test; none started)" $false } else {
+        if ($fullLock.State -eq "held" -and $env:RUYA_FULLTEST_MUTEX) {
+            # The host-lock self-check's child must never get the lock (it would run a whole full test beside its parent).
+            Exit-HostLock $fullLock
+            Write-Host "ERROR: RUYA_FULLTEST_MUTEX is set (self-check hook) and the lock was free: not running a full test" -ForegroundColor Red
+            exit 4
+        }
+        if ($fullLock.State -ne "held") { $script:LockNotRun = $fullLock } else {
             try {
                 $treeBefore = Get-TreeState
                 Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-VmChecks; Do-Rust; Test-Conformance; Do-Shell
@@ -2954,6 +3011,10 @@ switch ($Command) {
 
 Close-Step
 Write-Host ""
+if ($script:LockNotRun) {
+    Write-Host ("NOT RUN: waited {0:N0} min for the full-test lock, {1}. No test ran and none failed (exit {2}); run it again when the other run is done." -f $script:LockNotRun.WaitedMin, $script:LockNotRun.Holder, $HostLockNotRunExit) -ForegroundColor Yellow
+    exit $HostLockNotRunExit
+}
 if ($Command -ne "run" -and $script:StepTimes.Count -gt 0) {
     $slow = $script:StepTimes | Sort-Object Sec -Descending | Select-Object -First 5 | ForEach-Object { "$($_.Name) $([int]$_.Sec) s" }
     Write-Host "time: $([int]$script:Clock.Elapsed.TotalSeconds) s; slowest steps: $($slow -join '; ')"
