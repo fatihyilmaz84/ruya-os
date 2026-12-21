@@ -147,15 +147,16 @@ fail:
 
 int door_file(const char *path, struct door_rom *rom, char *message, size_t cap)
 {
-    int too_big = 0, r, fd = open(path, O_RDONLY | O_CLOEXEC);
+    int too_big = 0, r, err, fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         snprintf(message, cap, "Cannot open %s: %s.", path, strerror(errno));
         return 1;
     }
     r = read_whole(fd, rom, &too_big);
+    err = errno; /* before close() can change it */
     close(fd);
     if (r < 0) {
-        snprintf(message, cap, "Cannot read %s: %s.", path, strerror(errno));
+        snprintf(message, cap, "Cannot read %s: %s.", path, strerror(err));
         return 1;
     }
     if (too_big) {

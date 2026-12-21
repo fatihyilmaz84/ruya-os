@@ -6,10 +6,10 @@ The sample for **a port that plays the player's own copy of a game**, packaged a
 |---|---|
 | `requires.rom`: the system, the SHA-1 of the dump it supports, the name the console shows ("Needs your copy of ...") | `package/play.json` |
 | `${rom}` in the command: the console opens the player's copy and passes it as `/proc/self/fd/<n>` | `run.command`, `chip8 --rom` |
-| The one permission it brings, shown by `ruya-pack inspect`: `[System Bus Policy] org.ruyaos.Platform1=talk` | `inspect` |
+| The one permission it brings: `inspect` prints "Asks for your own copy of a game [low]" (on the console it is the one line `[System Bus Policy] org.ruyaos.Platform1=talk`, which comes from `requires.rom` being present, not from the port calling the bus) | `inspect` |
 | No ROM in the package; the payload is built from `../chip8/src` | `build.sh` |
 
-The conformance test is `services/ruya-pack/tests/samples.rs` (`the_recomp_sample_*`): it builds the package and checks what `inspect` prints.
+The conformance test is `services/ruya-pack/tests/samples.rs` (`the_recomp_sample_*`): it builds the package and checks what `inspect` prints and that `requires.rom` is the ROM door's one request.
 
 ## Build a port on your PC and play it on your console
 
@@ -23,7 +23,7 @@ This is the whole way for any port you build yourself (RuyaOS ships no third-par
    ```
 
    Your own port: put its binary in `package/payload/`, set `requires.rom` (system, the SHA-1 of the dump it plays, its name) and `run.command` (with `${rom}`) in `package/play.json`, and build with `ruya-pack build`.
-2. **Check it.** `ruya-pack inspect hello-recomp.play.zip` prints `needs your copy of: ...` and the one bus line above. Signing is optional on your own console: `ruya-pack keygen mykey` and `ruya-pack sign hello-recomp.play.zip --key mykey.key` (never commit a key).
+2. **Check it.** `ruya-pack inspect hello-recomp.play.zip` prints `needs your copy of: ...` and "Asks for your own copy of a game [low]" among the permissions. Signing is optional on your own console: `ruya-pack keygen mykey` and `ruya-pack sign hello-recomp.play.zip --key mykey.key` (never commit a key).
 3. **Get your copy of the game.** For this sample, build the test program from its text: `make -C ../chip8 tests/test.ch8` (418 bytes, SHA-1 `8934c031e251c4b3089ded14842e59a816a1a843`). For a real port: your own dump of a game you own; its SHA-1 must be one the package lists.
 4. **Put both on a USB stick:** the `.play.zip` and the game file.
 5. **Install the port.** On the console plug the stick in and open Settings, Storage, Install from USB, pick the package and install it. An unsigned package needs **developer mode** (Settings, System, admins only).
