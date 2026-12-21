@@ -778,7 +778,7 @@ What each tab does, the keys and the navigation map are in `02` §1.6 ("Target")
 
 **The Home boards** of this canvas draw 2:3 covers (owner, 2026-12-22). They are only about the Guide hint; the Home rows' own numbers come with the redraw of §5.7.
 
-### 5.12 Performance overlay in levels (*planned*, not built; RUY-2018, canvas "RuyaOS Performance Overlay", https://claude.ai/artifact/JfeoN5van56PBrxh3orAQw, exported to `docs/design/performance-overlay/`)
+### 5.12 Performance overlay in levels (*planned*, not built; approved by the owner 2026-12-22, RUY-2042; RUY-2018, canvas "RuyaOS Performance Overlay", https://claude.ai/artifact/JfeoN5van56PBrxh3orAQw, exported to `docs/design/performance-overlay/`)
 
 What each level shows, the states and the rules are in `02` §1.6 ("Target: the performance overlay in levels"). It replaces the two corner blocks of the Performance readout row (§5). **No new token.** One new part, the frame time graph, described here and nowhere else.
 

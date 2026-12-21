@@ -142,7 +142,7 @@ Nothing in this block is built, and no builder starts before the owner has revie
 
 #### Target: the performance overlay in levels (*planned*; RUY-2018, canvas "RuyaOS Performance Overlay", https://claude.ai/artifact/JfeoN5van56PBrxh3orAQw, export `docs/design/performance-overlay/`)
 
-Nothing in this block is built, and no builder starts before the owner has reviewed the canvas. Until a ticket lands, the **Performance** bullet above is what the code does. Sizes, tokens and copy are in 04 §5.12. The rules that stay: games only (`Shell.frontIsGame`), hidden under the Hub, a splash, Home, a page and the saver, no focus and no key, an opaque ground, no blur, shadow or animation, nothing sampled while hidden, nothing estimated.
+The owner approved the canvas as drawn on 2026-12-22 (RUY-2042): the three levels, the one corner (which replaces "the top corners" of 2026-11-11) and leaving out what the console cannot measure. Nothing in this block is built (RUY-2043 to RUY-2045). Until a ticket lands, the **Performance** bullet above is what the code does. Sizes, tokens and copy are in 04 §5.12. The rules that stay: games only (`Shell.frontIsGame`), hidden under the Hub, a splash, Home, a page and the saver, no focus and no key, an opaque ground, no blur, shadow or animation, nothing sampled while hidden, nothing estimated.
 
 **Levels.** The on/off switch becomes one choice, stored per profile, Off by default:
 
