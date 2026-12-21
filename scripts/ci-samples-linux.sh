@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 #
-# CI "samples" job (RUY-822): compile both .play samples, build each .play.zip with the real
+# CI "samples" job (RUY-822): compile the .play samples (RUY-1946: hello-recomp too), build each .play.zip with the real
 # ruya-pack and inspect it; then (RUY-158) the Platform conformance run against the developer mock
 # with its self-test, platform-demo's `make test` against the mock, and the same test with no mock
 # (it must fail and say why); (RUY-1308) rom-reader's `make test` (its folder helper's test, then
@@ -31,7 +31,7 @@ wrap=$(mktemp -d)
 # The build outputs go on exit (lib-samples.sh).
 clean() {
     rm -rf "$wrap"
-    samples_clean_outputs "$root" hello-play-native hello-play-wine
+    samples_clean_outputs "$root" hello-play-native hello-play-wine hello-recomp
 }
 trap clean EXIT
 for w in "mingw-gcc:${MINGW_CC:-x86_64-w64-mingw32-gcc}" "mingw32-gcc:${MINGW_CC32:-i686-w64-mingw32-gcc}"; do
@@ -44,7 +44,7 @@ export MINGW_CC="$wrap/mingw-gcc" MINGW_CC32="$wrap/mingw32-gcc"
 
 fail=0
 summary=""
-for s in hello-play-native hello-play-wine; do
+for s in hello-play-native hello-play-wine hello-recomp; do
     dir="$root/samples/$s"
     zip="$dir/$s.play.zip"
     rm -f "$zip"

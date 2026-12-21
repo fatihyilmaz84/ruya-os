@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "id": "org.example.hellorecomp",
+  "name": { "en": "Hello Recomp" },
+  "version": "1.0.0",
+  "build": 1,
+  "summary": { "en": "A port that plays your own copy of a game: here the CHIP-8 test program." },
+  "description": { "en": "The sample for a local port: a tiny native player (CHIP-8) that asks the console for the player's own copy of a game and plays it.\n\nThe package holds no game data. Import your own copy in the ROM Manager; the game then starts from Games." },
+  "developer": { "name": "RuyaOS contributors" },
+  "release_date": "2026-12-21",
+  "genres": ["retro"],
+  "tags": ["sample", "port"],
+  "languages": ["en"],
+  "players": { "min": 1, "max": 1, "modes": ["single"] },
+  "controller": "full",
+  "licence": { "package": "CC0-1.0" },
+  "requirements": { "arch": "x86_64", "min_ram_mb": 256 },
+  "requires": {
+    "rom": [
+      {
+        "system": "chip8",
+        "sha1": ["8934c031e251c4b3089ded14842e59a816a1a843"],
+        "name": { "en": "CHIP-8 test program" },
+        "size": 418
+      }
+    ]
+  },
+  "art": { "icon": "art/icon.png", "hero": "art/hero.png" },
+  "run": {
+    "runner": "native",
+    "command": ["${payload}/chip8", "--rom", "${rom}"],
+    "cwd": "${payload}",
+    "launch_mode": "fullscreen"
+  },
+  "permissions": {
+    "network": false,
+    "input": "controllers+keyboard-mouse"
+  },
+  "data": { "saves": ["data:saves"] }
+}
