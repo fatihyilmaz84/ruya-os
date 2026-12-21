@@ -1,5 +1,7 @@
 #include "DBusLibraryBackend.h"
 
+#include "LibraryItemRecord.h"
+
 #include <QDBusArgument>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -179,6 +181,11 @@ LibraryItem toItem(const QVariantMap &d)
     return i;
 }
 } // namespace
+
+LibraryItem libraryItemFromRecord(const QVariantMap &d)
+{
+    return toItem(d);
+}
 
 DBusLibraryBackend::DBusLibraryBackend(QObject *parent)
     : LibraryBackend(parent)

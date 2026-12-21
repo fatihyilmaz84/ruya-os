@@ -373,8 +373,6 @@ FocusScope {
     readonly property real sheetHeight: message ? Math.min(bandBottom - messageTop, content.implicitHeight + 2 * padding)
                                                 : bandBottom - bandTop
     readonly property real rowHeight: 140 * u // token-ok: the picker's game row, 04 §5.6
-    readonly property real artWidth: 192 * u // token-ok: the picker row's art, 04 §5.6
-    readonly property real artHeight: 108 * u // token-ok: the picker row's art, 04 §5.6
     readonly property real headerIcon: 76 * u // token-ok: the ROM door's app icon, 04 §5.6
 
     visible: opacity > 0
@@ -519,70 +517,25 @@ FocusScope {
             }
             onHeightChanged: keepInView()
 
-            delegate: SettingControl {
+            delegate: GameLinkRow {
                 id: row
                 required property int index
                 required property string modelData
                 readonly property var entry: picker.byId[modelData] ?? ({})
                 readonly property bool chosen: picker.several && picker.chosen[modelData] === true
                 objectName: "accessPickerRow_" + modelData
+                namePrefix: "accessPickerRow"
+                trailingName: "accessPickerChosen"
                 width: list.width
-                height: picker.rowHeight
-                cornerRadius: Theme.radiusL * picker.u
-                labelVisible: false
                 u: picker.u
-                label: entry.title ?? ""
+                itemId: modelData
+                title: entry.title ?? ""
+                line: picker.rowLine(entry)
+                trailing: chosen ? "check_circle" : ""
                 accessibleValue: [picker.rowLine(entry), chosen ? qsTr("Chosen") : ""].filter(t => t !== "").join(", ")
                 opacity: index === list.peekIndex && !activeFocus ? Theme.peekOpacity : 1
 
-                AppArt {
-                    objectName: "accessPickerArt"
-                    x: Theme.spaceS * picker.u
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: picker.artWidth
-                    height: picker.artHeight
-                    radius: Theme.radiusM * picker.u
-                    u: picker.u
-                    appId: row.modelData
-                    appName: row.entry.title ?? ""
-                    monogramSize: Theme.typeTitle
-                    shimmer: false
-                }
-                Column {
-                    x: Theme.spaceS * picker.u + picker.artWidth + Theme.spaceM * picker.u
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: row.width - x - (Theme.spaceL + Theme.iconM + Theme.spaceS) * picker.u
-                    spacing: Theme.spaceXs * picker.u
-                    Text {
-                        objectName: "accessPickerRowTitle"
-                        width: parent.width
-                        elide: Text.ElideRight
-                        textFormat: Text.PlainText       // a title from the file or the identification table
-                        text: row.entry.title ?? ""
-                        color: Theme.text
-                        font.pixelSize: Theme.typeBody * picker.u
-                    }
-                    Text {
-                        objectName: "accessPickerRowLine"
-                        width: parent.width
-                        elide: Text.ElideRight
-                        textFormat: Text.PlainText
-                        text: picker.rowLine(row.entry)
-                        color: Theme.text
-                        font.pixelSize: Theme.typeCaption * picker.u
-                    }
-                }
-                Icon {
-                    objectName: "accessPickerChosen"
-                    visible: row.chosen
-                    anchors { right: parent.right; rightMargin: Theme.spaceL * picker.u; verticalCenter: parent.verticalCenter }
-                    u: picker.u
-                    name: "check_circle"
-                    filled: true
-                }
-
-                Keys.onReturnPressed: event => ControlState.once(event, () => picker.pick(row.modelData))
-                Keys.onEnterPressed: event => ControlState.once(event, () => picker.pick(row.modelData))
+                onActivated: picker.pick(row.modelData)
             }
         }
 

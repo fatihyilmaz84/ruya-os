@@ -70,7 +70,7 @@ Item {
     readonly property var backHints: [{ action: "back", text: qsTr("Back") }]
 
     function isRomKey(key) {
-        return key === "roms.all" || key.startsWith("rom.") || (key.startsWith("roms.") && key !== "roms.manage")
+        return key === "roms.all" || PermissionText.isRomEntryKey(key) || (key.startsWith("roms.") && key !== "roms.manage")
     }
     function rank(key) {
         return key === "roms.all" ? 0 : key.startsWith("roms.") ? 1 : 2
@@ -98,7 +98,7 @@ Item {
         return titles[key.slice(4)] ?? qsTr("A game that is no longer here")
     }
     function detailOf(key) {
-        if (key.startsWith("rom."))
+        if (PermissionText.isRomEntryKey(key))
             return qsTr("One game")
         const use = qsTr("can list and open")
         if (systems === null)
@@ -154,7 +154,7 @@ Item {
     function read() {
         if (keys.some(k => k.startsWith("roms.")))
             systemsCall = GameData.systemCounts()
-        const sha1s = keys.filter(k => k.startsWith("rom.")).map(k => k.slice(4))
+        const sha1s = keys.filter(k => PermissionText.isRomEntryKey(k)).map(k => k.slice(4))
         if (sha1s.length > 0)
             titlesCall = GameData.listEntries({ sha1s: sha1s }, 0, sha1s.length)
     }

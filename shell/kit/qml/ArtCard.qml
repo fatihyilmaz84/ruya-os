@@ -28,6 +28,9 @@ Item {
     property int installPercent: 0
     // Its files are not there now (a ROM set with a member on an absent drive, RUY-144): the pill says so.
     property bool unavailable: false
+    // A .play port of a game the player has no copy of yet (requires.rom with no match, RUY-1986, 04 §5.10): the pill says
+    // so. It comes last of the states the player can fix: Unavailable wins over it.
+    property bool needsCopy: false
     // Its record has no match in the identification tables (a ROM game with `identified` false, RUY-1409): the pill says
     // so in `warning`. Unavailable wins over it (a state the player can fix by plugging a drive in comes first).
     property bool unidentified: false
@@ -45,6 +48,7 @@ Item {
                                       : running ? qsTr("Running")
                                       : installing ? qsTr("Installing %1 %").arg(installPercent)
                                       : unavailable ? qsTr("Unavailable", "A card's state pill: the game's files are not connected")
+                                      : needsCopy ? qsTr("Needs your copy", "A card's state pill: a port that plays the player's own copy of a game, which the player has not added yet")
                                       : unidentified ? qsTr("Not identified", "A card's state pill: the ROM game has no match in the game database yet") : ""
 
     implicitWidth: Theme.cardWidthShelf * u

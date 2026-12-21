@@ -4,7 +4,7 @@
 <context>
     <name>ArtCard</name>
     <message>
-        <location filename="../qml/ArtCard.qml" line="+44"/>
+        <location filename="../qml/ArtCard.qml" line="+47"/>
         <source>Closing</source>
         <translation>Closing</translation>
     </message>
@@ -26,6 +26,12 @@
     </message>
     <message>
         <location line="+1"/>
+        <source>Needs your copy</source>
+        <comment>A card&apos;s state pill: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
+        <translation>Needs your copy</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Not identified</source>
         <comment>A card&apos;s state pill: the ROM game has no match in the game database yet</comment>
         <translation>Not identified</translation>
@@ -43,14 +49,14 @@
 <context>
     <name>FilterBar</name>
     <message>
-        <location filename="../qml/FilterBar.qml" line="+85"/>
+        <location filename="../qml/FilterBar.qml" line="+81"/>
         <source>+%1 more</source>
         <translation>+%1 more</translation>
     </message>
     <message>
-        <location line="+4"/>
-        <location line="+25"/>
-        <location line="+139"/>
+        <location line="+16"/>
+        <location line="+7"/>
+        <location line="+177"/>
         <location line="+86"/>
         <source>Clear all</source>
         <translation>Clear all</translation>
