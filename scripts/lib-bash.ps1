@@ -8,7 +8,7 @@
 # about 3 minutes in WSL). On Linux (CI, as `runner`) it is plain bash. No fallback to Git Bash: a missing distribution,
 # user or package, WSL being compacted by free-space.ps1, or a launcher failure is one "    FAIL Linux bash: ..." line
 # naming the fix, with $LASTEXITCODE -1 (no Linux exit code is -1, so a caller tells "could not run" from "ran and
-# failed"). An image or disk build running in WSL is waited for (scripts/linux-bash.sh check), never skipped.
+# failed"). An image or disk build running in WSL is waited for once per run (Wait-LinuxBashBuilds), never skipped.
 # dev.ps1's Test-LinuxBash proves each of those lines.
 #
 # Find-Bash (RUY-1231): Git for Windows' bash, for what stays on the host: `bash -n` syntax checks (lint-vm-checks.ps1,
@@ -52,6 +52,67 @@ function Get-LinuxBashSetupCommand([string]$Repo) {
     return "wsl -d $LinuxBashDistro -u root bash $(ConvertTo-WslPath $Repo)/scripts/linux-bash.sh setup $LinuxBashUser"
 }
 
+# The image-build wait happens once per process (RUY-1968 review): a full dev.ps1 test makes about 9 calls, all while it
+# holds the full-test lock, and a wait in each would stall every lane on the PC for up to 9 x 90 min. It is $global:,
+# not $script:, because dev.ps1, lint-vm-checks.ps1 and revert-check.ps1 each dot-source this file in their own script
+# scope inside the one process (dev.ps1 runs the other two with `&`). $null: no call has waited yet, so the next one
+# does; "done": a wait ended (or found no build), so later calls only say when a build runs beside them; anything else
+# is the FAIL text of a give-up, which every later call prints at once without asking WSL again. dev.ps1 test sets it
+# afresh with Wait-LinuxBashBuilds before it queues for the full-test lock; dev.ps1's Test-LinuxBash proves the rule.
+
+# The preflight in Linux (scripts/linux-bash.sh check [wait]): WSL not being compacted, the distribution, the user, the
+# packages, and (with -Wait) the wait for an image or disk build. Returns @{ Why = the FAIL text or $null; GaveUp =
+# the wait gave up; Notes = the lines to show (the wait's notes, or that a build runs beside this run) }.
+function Invoke-LinuxBashPreflight([string]$Distro, [string]$User, [string]$Helper, [string]$CompactLock, [switch]$Wait) {
+    $ErrorActionPreference = "Continue"
+    $setup = Get-LinuxBashSetupCommand (Split-Path -Parent (Split-Path -Parent $Helper))
+    # While free-space.ps1 compacts the disk file, wsl.exe would wait on it or start a distribution the compaction breaks.
+    # Taking the mutex is the only way to ask whether it is held, and another run's own question holds it for a moment:
+    # wait up to 5 s (free-space.ps1 holds it for minutes), so two runs that start together do not fail each other.
+    $m = New-Object System.Threading.Mutex($false, $CompactLock)
+    $free = $false
+    try {
+        try { $free = $m.WaitOne(5000) } catch [System.Threading.AbandonedMutexException] { $free = $true }
+        if ($free) { $m.ReleaseMutex() }
+    } finally { $m.Dispose() }
+    if (-not $free) { return @{ Why = "free-space.ps1 is compacting WSL's disk; run again when it has ended"; GaveUp = $false; Notes = @() } }
+    $oldUtf8 = $env:WSL_UTF8
+    $env:WSL_UTF8 = "1"   # wsl.exe's own messages are UTF-16 otherwise
+    try {
+        $mode = @("check") + $(if ($Wait) { @("wait") } else { @() })
+        $pre = $null
+        try { $pre = @(& wsl.exe -d $Distro -u $User --cd / -e bash (ConvertTo-WslPath $Helper) @mode 2>&1 | ForEach-Object { "$_" }) }
+        catch { return @{ Why = "wsl.exe was not found: install WSL2 and the $Distro distribution (docs/dev-setup.md, steps 1-2)"; GaveUp = $false; Notes = @() } }
+        $code = $LASTEXITCODE
+    } finally { $env:WSL_UTF8 = $oldUtf8 }
+    $said = ($pre -join " ") -replace '\s+', ' '
+    $last = (@($pre | Where-Object { $_.Trim() } | Select-Object -Last 2) -join " ") -replace '\s+', ' '
+    $why = $null
+    if ($said -match 'WSL_E_DISTRO_NOT_FOUND') { $why = "there is no WSL distribution ${Distro}: install it (docs/dev-setup.md, step 2), then run once: $setup" }
+    elseif ($said -match 'WSL_E_USER_NOT_FOUND') { $why = "$Distro has no user ${User}: run once: $setup" }
+    elseif ($code -eq 3) { $why = "$Distro lacks $((@($pre | Where-Object { $_ -match '^missing ' } | ForEach-Object { $_ -replace '^missing ', '' })) -join ', '): run once: $setup" }
+    elseif ($Wait -and $code -eq 4) { return @{ Why = "$(@($pre | Where-Object { $_.Trim() } | Select-Object -Last 1)); run again when it has ended"; GaveUp = $true; Notes = @() } }
+    elseif ($code -ne 0) { $why = "the preflight in $Distro ended with exit ${code}$(if ($last) { ": $last" }); if WSL is shutting down or compacting, run again when it has ended" }
+    return @{ Why = $why; GaveUp = $false; Notes = @($pre | Where-Object { $_.Trim() }) }
+}
+
+# Records a preflight that waited: "done" when it ran clean, the FAIL text when it gave up; any other failure (no
+# distribution, compacting) records nothing, so the next call waits once it can and names that failure itself.
+function Set-LinuxBashBuildWait($Preflight) {
+    if ($Preflight.GaveUp) { $global:LinuxBashBuildWait = $Preflight.Why } elseif (-not $Preflight.Why) { $global:LinuxBashBuildWait = "done" }
+}
+
+# The run's one wait for an image or disk build in WSL. dev.ps1 test calls it before it queues for the full-test lock,
+# so a build never holds that lock (and every lane behind it). Output: the wait's notes, and the FAIL line of a give-up.
+function Wait-LinuxBashBuilds([string]$Distro = $LinuxBashDistro, [string]$User = $LinuxBashUser,
+                              [string]$Helper = (Join-Path $PSScriptRoot "linux-bash.sh"), [string]$CompactLock = $LinuxBashCompactLock) {
+    if (-not ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows)) { $global:LinuxBashBuildWait = "done"; return }
+    $p = Invoke-LinuxBashPreflight $Distro $User $Helper $CompactLock -Wait
+    Set-LinuxBashBuildWait $p
+    $p.Notes
+    if ($p.GaveUp) { "    FAIL Linux bash: $($p.Why)" }
+}
+
 # Runs `bash $Script` in Linux with $Environment (name -> value; the Windows environment does not cross into WSL, so it
 # is passed as `env NAME=VALUE`), in the current directory. Its output lines (stdout and stderr) go to the pipeline and
 # $LASTEXITCODE is its exit code, or -1 after one "    FAIL Linux bash: ..." line when it could not run.
@@ -65,37 +126,16 @@ function Invoke-LinuxBash([string]$Script, [hashtable]$Environment = @{}, [strin
         & env @envArgs bash $Script 2>&1 | ForEach-Object { "$_" }
         return
     }
-    $setup = Get-LinuxBashSetupCommand (Split-Path -Parent (Split-Path -Parent $Helper))
-    # While free-space.ps1 compacts the disk file, wsl.exe would wait on it or start a distribution the compaction breaks.
-    # Taking the mutex is the only way to ask whether it is held, and another run's own question holds it for a moment:
-    # wait up to 5 s (free-space.ps1 holds it for minutes), so two runs that start together do not fail each other.
-    $m = New-Object System.Threading.Mutex($false, $CompactLock)
-    $free = $false
-    try {
-        try { $free = $m.WaitOne(5000) } catch [System.Threading.AbandonedMutexException] { $free = $true }
-        if ($free) { $m.ReleaseMutex() }
-    } finally { $m.Dispose() }
-    if (-not $free) { "    FAIL Linux bash: free-space.ps1 is compacting WSL's disk; run again when it has ended"; $global:LASTEXITCODE = -1; return }
+    # A give-up earlier in this run: the same line at once, no second wait.
+    if ($global:LinuxBashBuildWait -and $global:LinuxBashBuildWait -ne "done") { "    FAIL Linux bash: $global:LinuxBashBuildWait"; $global:LASTEXITCODE = -1; return }
+    $first = -not $global:LinuxBashBuildWait
+    $p = Invoke-LinuxBashPreflight $Distro $User $Helper $CompactLock -Wait:$first
+    if ($first) { Set-LinuxBashBuildWait $p }
+    if ($p.Why) { "    FAIL Linux bash: $($p.Why)"; $global:LASTEXITCODE = -1; return }
+    $p.Notes   # the wait's notes, or that a build runs beside this run
     $oldUtf8 = $env:WSL_UTF8
-    $env:WSL_UTF8 = "1"   # wsl.exe's own messages are UTF-16 otherwise
+    $env:WSL_UTF8 = "1"
     try {
-        # The preflight (scripts/linux-bash.sh check): the user and the packages (exit 3, one `missing <command>
-        # (<package>)` line each); it waits for an image build and prints a note while it does.
-        $pre = $null
-        try { $pre = @(& wsl.exe -d $Distro -u $User --cd / -e bash (ConvertTo-WslPath $Helper) check 2>&1 | ForEach-Object { "$_" }) }
-        catch { "    FAIL Linux bash: wsl.exe was not found: install WSL2 and the $Distro distribution (docs/dev-setup.md, steps 1-2)"; $global:LASTEXITCODE = -1; return }
-        $code = $LASTEXITCODE
-        $said = ($pre -join " ") -replace '\s+', ' '
-        $why = $null
-        if ($said -match 'WSL_E_DISTRO_NOT_FOUND') { $why = "there is no WSL distribution ${Distro}: install it (docs/dev-setup.md, step 2), then run once: $setup" }
-        elseif ($said -match 'WSL_E_USER_NOT_FOUND') { $why = "$Distro has no user ${User}: run once: $setup" }
-        elseif ($code -eq 3) { $why = "$Distro lacks $((@($pre | Where-Object { $_ -match '^missing ' } | ForEach-Object { $_ -replace '^missing ', '' })) -join ', '): run once: $setup" }
-        elseif ($code -ne 0) {
-            $last = (@($pre | Where-Object { $_.Trim() } | Select-Object -Last 2) -join " ") -replace '\s+', ' '
-            $why = "the preflight in $Distro ended with exit ${code}$(if ($last) { ": $last" }); if WSL is shutting down or compacting, run again when it has ended"
-        }
-        if ($why) { "    FAIL Linux bash: $why"; $global:LASTEXITCODE = -1; return }
-        $pre | Where-Object { $_.Trim() }   # the image-build notes, if it waited
         & wsl.exe -d $Distro -u $User --cd (Get-Location).ProviderPath -e env @envArgs bash (ConvertTo-WslPath $Script) 2>&1 | ForEach-Object { "$_" }
         if ($LASTEXITCODE -eq -1) { "    FAIL Linux bash: wsl.exe ended with its launcher's error (-1) during the run (WSL shut down?); run again"; $global:LASTEXITCODE = -1 }
     } finally { $env:WSL_UTF8 = $oldUtf8 }

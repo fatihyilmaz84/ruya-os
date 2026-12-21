@@ -822,8 +822,26 @@ exit 0
     $text = (& $script -File $target -Old "value=good" -New "value=bad" -Mode vmchecks *>&1 | Out-String -Width 4096)
     if ($text -match 'use -Mode vmchecks' -or $text -notmatch '(?m)^CAUGHT') { $ok = $false; Write-Host "    vmchecks must not be refused: $text" -ForegroundColor Yellow }
     [IO.File]::WriteAllText($target, "value=good`n")
+    # RUY-1968: a vmchecks child that could not run in Linux (Invoke-LinuxBash's one FAIL line, exit -1; here the
+    # fixture's linux-bash.sh needs a command no distribution has) tested nothing: exit 2, never CAUGHT, even for a
+    # mutation the child would have caught. On Linux (CI) there is no preflight, so the case applies on Windows only.
+    if ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows) {
+        $helper = Join-Path $scripts "linux-bash.sh"
+        $helperBefore = [IO.File]::ReadAllText($helper)
+        if ($helperBefore -notmatch "(?m)^needs=\(\r?$") { $ok = $false; Write-Host "    linux-bash.sh has no 'needs=(' line" -ForegroundColor Yellow }
+        [IO.File]::WriteAllText($helper, ($helperBefore -replace "(?m)^needs=\((\r?)$", "needs=(`$1`n    ruya-no-such-command:ruya-no-such-package"), $utf8)
+        try { $text = (& $script -File $target -Old "value=good" -New "value=bad" -Mode vmchecks *>&1 | Out-String -Width 4096); $code = $LASTEXITCODE }
+        finally { [IO.File]::WriteAllText($helper, $helperBefore, $utf8) }
+        $problems = @()
+        if ($code -ne 2) { $problems += "exit $code, want 2" }
+        if ($text -notmatch '(?m)^\s+FAIL Linux bash: \S+ lacks ruya-no-such-command \(ruya-no-such-package\)') { $problems += "no 'FAIL Linux bash: ... lacks' line" }
+        if ($text -notmatch '(?m)^test-vm-checks\.sh could not run in Linux \(the FAIL line above names the fix\): nothing was tested\s*$') { $problems += "no 'could not run in Linux' line" }
+        if ($text -match '(?m)^(NOT )?CAUGHT') { $problems += "a verdict was printed for a child that did not run" }
+        if ([IO.File]::ReadAllText($target) -ne "value=good`n") { $problems += "the file was not restored" }
+        if ($problems) { $ok = $false; Write-Host "    vmchecks child that could not run: $($problems -join '; '), output:`n$text" -ForegroundColor Yellow }
+    }
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
-    Record "revert-check command modes self-check (each repoCommands row runs its own child; a CAUGHT names the child's finding lines, capped at 10; a NOT CAUGHT says it found none, RUY-1221)" $ok
+    Record "revert-check command modes self-check (each repoCommands row runs its own child; a CAUGHT names the child's finding lines, capped at 10; a NOT CAUGHT says it found none, RUY-1221; a vmchecks child that could not run in Linux is exit 2, no verdict, RUY-1968)" $ok
 }
 
 # RUY-1849: -Mode kit runs the real `kit` branch of revert-check.ps1 against a fixture checkout whose dev.ps1 is a
@@ -1029,7 +1047,8 @@ function Test-FindBash {
 # distribution, no such user, a package missing (a copy of linux-bash.sh that needs one more command), WSL compacting (a
 # second process holds a compaction lock of the check's own). free-space.ps1 refuses while a full test holds the lock (a
 # lock of the check's own, held here; the distribution it is given does not exist, so a refusal that failed could not
-# reach the shutdown either). On Linux (CI) the function is plain bash; only the good run applies.
+# reach the shutdown either). The image-build wait is once per run: a give-up is repeated at once, a finished wait is not
+# waited again. On Linux (CI) the function is plain bash; only the good run applies.
 function Test-LinuxBash {
     . (Join-Path $PSScriptRoot "lib-bash.ps1")
     $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-linuxbash-" + [guid]::NewGuid().ToString("N"))
@@ -1070,6 +1089,29 @@ function Test-LinuxBash {
             while (-not (Test-Path -LiteralPath $flag) -and $clock.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 200 }
             if (-not (Test-Path -LiteralPath $flag)) { $problems += "the compaction lock holder never took its lock" }
             else { $problems += & $one "WSL compacting" "free-space\.ps1 is compacting WSL's disk; run again when it has ended$" @{ CompactLock = $lockName } }
+            # The image-build wait is once per run (RUY-1968 review). A copy of linux-bash.sh that always sees a build and
+            # gives up after 0 min: the run's wait gives up and records it; a later call (the real helper, which would
+            # run) fails at once with the same line; after a finished wait, a call with that copy does not wait again
+            # (it would give up) but runs and says a build runs beside it.
+            if ($global:LinuxBashBuildWait -ne "done") { $problems += "the good run's wait was not recorded: '$global:LinuxBashBuildWait' (want 'done')" }
+            $building = Join-Path $fx "building\scripts\linux-bash.sh"
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $building) | Out-Null
+            if ($real -notmatch "(?m)^builds\(\) \{ .*\}$" -or $real -notmatch "(?m)^cap_min=90$") { $problems += "linux-bash.sh has no 'builds() { ... }' or no 'cap_min=90' line" }
+            [IO.File]::WriteAllText($building, ($real -replace "(?m)^builds\(\) \{ .*\}$", "builds() { echo 'fake build 4242'; }" -replace "(?m)^cap_min=90$", "cap_min=0"), $enc)
+            $savedWait = $global:LinuxBashBuildWait
+            try {
+                $global:LinuxBashBuildWait = $null
+                $gaveUp = "an image or disk build still runs in WSL after 0 min: fake build 4242; run again when it has ended"
+                $w = @(Wait-LinuxBashBuilds -Helper $building)
+                if ($global:LinuxBashBuildWait -ne $gaveUp -or $w -notcontains "    FAIL Linux bash: $gaveUp") { $problems += "a wait that gives up: recorded '$global:LinuxBashBuildWait', said '$($w -join ' | ')' (want '$gaveUp')" }
+                $problems += & $one "a call after the run gave up waiting" ([regex]::Escape($gaveUp) + '$') @{}
+                $global:LinuxBashBuildWait = "done"
+                Push-Location $fx
+                try { $o = @(Invoke-LinuxBash $probe @{ PROBE_A = "one"; PROBE_B = "two words" } -Helper $building); $c = $LASTEXITCODE } finally { Pop-Location }
+                if ($c -ne 7 -or $o -notcontains $want -or -not ($o -match '^\s+an image or disk build runs in WSL; this run waited for builds once already, so it runs beside it: fake build 4242$')) {
+                    $problems += "a second call waited again or did not say a build runs: exit $c (want 7), output '$($o -join ' | ')'"
+                }
+            } finally { $global:LinuxBashBuildWait = $savedWait }
             # free-space.ps1 during a full test: this process holds a full-test lock of its own; the child must refuse.
             $fixLockName = "Local\RuyaOS-fulltestcheck-$([guid]::NewGuid().ToString('N'))"
             $fixLock = New-Object System.Threading.Mutex($false, $fixLockName)
@@ -1086,7 +1128,7 @@ function Test-LinuxBash {
     }
     $problems = @($problems | Where-Object { $_ })
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "Linux bash self-check (Invoke-LinuxBash: a good run in WSL as $LinuxBashUser with its environment, directory and exit code; no distribution, no user, a missing package and WSL compacting are one FAIL line naming the fix; free-space.ps1 refuses during a full test, RUY-1968)" (-not $problems)
+    Record "Linux bash self-check (Invoke-LinuxBash: a good run in WSL as $LinuxBashUser with its environment, directory and exit code; no distribution, no user, a missing package and WSL compacting are one FAIL line naming the fix; the image-build wait is once per run; free-space.ps1 refuses during a full test, RUY-1968)" (-not $problems)
 }
 
 # RUY-1217: the gate proves its own run. The lint's quick mode (it skips test-vm-checks.sh, the minutes) is for the
@@ -2927,6 +2969,12 @@ switch ($Command) {
     "test" {
         # A stale marker must never outlive a run that did not finish green.
         Remove-Item $GreenMarker -ErrorAction SilentlyContinue
+        # The run's one wait for an image or disk build in WSL, before the queue for the lock below (RUY-1968 review): a
+        # build must not hold that lock, and the run's Invoke-LinuxBash calls then never wait again (lib-bash.ps1). The
+        # host-lock self-check's child (RUYA_FULLTEST_MUTEX) only queues for a lock and never tests: it does not wait.
+        . (Join-Path $PSScriptRoot "lib-bash.ps1")
+        $global:LinuxBashBuildWait = $null
+        if (-not $env:RUYA_FULLTEST_MUTEX) { Wait-LinuxBashBuilds | ForEach-Object { Write-Host $_ } }
         # One full test at a time on this PC (RUY-1969; merge-gate.ps1 and push-main.ps1 run this mode, so
         # they queue too). Targeted modes never take it. A wait over the limit is "NOT RUN" (exit 3), never a red
         # run: nothing was tested and no green marker exists.
