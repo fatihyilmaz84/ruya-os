@@ -7302,14 +7302,18 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("play.json", json.dumps(m))
     z.writestr("art/icon.png", b"PNG")
 PY
-# A fake chip8 that logs what the real one does with its command line: the Register line, the ROM it could read and its arguments.
+# A fake chip8 that does what samples/chip8/src/main.c does with this command line: `--rom PATH` opens no bus (no
+# Register line), reads the file (else one line, exit 1) and names the ROM by its CRC-32; --pick with --rom is usage,
+# exit 2; without --rom it registers. It adds its arguments for the case below.
 cat > "$rd/chip8" <<'CHIPEOF'
 #!/bin/sh
-rom=""; args="$*"
-while [ $# -gt 0 ]; do [ "$1" = --rom ] && rom="$2"; shift; done
-echo "Register: ok"
-[ -n "$rom" ] && [ -r "$rom" ] && echo "ROM entry1: $(wc -c < "$rom" | tr -d ' ') bytes"
+rom=""; pick=""; args="$*"
+while [ $# -gt 0 ]; do [ "$1" = --rom ] && rom="$2"; [ "$1" = --pick ] && pick=1; shift; done
 echo "ARGS: $args"
+[ -n "$rom" ] && [ -n "$pick" ] && { echo "usage: --rom PATH goes with neither --pick nor --held" >&2; exit 2; }
+if [ -z "$rom" ]; then echo "Register: ok"; exit 0; fi
+python3 -I -c 'import sys, zlib; b = open(sys.argv[1], "rb").read(); print("ROM %08x%s: %d bytes" % (zlib.crc32(b), "0" * 24, len(b)))' "$rom" 2>/dev/null \
+    || { echo "chip8: cannot read $rom" >&2; exit 1; }
 CHIPEOF
 printf 'libsdl\n' > "$rd/libs/libSDL3.so.0.2.10"
 # The fake loader: ld.so --library-path <dir> <program> <args...> runs the program.
@@ -7346,21 +7350,28 @@ printf 'a test rom\n' > "$rd/rom.bin"
 rdsha="$(sha1sum "$rd/rom.bin" | cut -d' ' -f1)"
 rdrun() { mkdir -p "$rd/xdg"; XDG_DATA_HOME="$rd/xdg" sh "$rd/out/payload/run" "$@"; }
 rdlog="$rd/xdg/platform.log"
-rdjudge() { bash "$here/vm-play-check.sh" romlogjudge "$rdlog" "$@" 2>&1; }
+rdjudge() { bash "$here/vm-play-check.sh" romlogjudge "$rdlog" "${1:-$rd/rom.bin}" 2>&1; }
 rdrun --rom /proc/self/fd/9 9< "$rd/rom.bin"
 grep -qxF 'ARGS: --rom /proc/self/fd/9 --headless 60' "$rdlog" \
     && pass "payload/run passes --rom <fd path> on to chip8 unchanged, adding only --headless 60" || fail "payload/run's chip8 got: $(grep ARGS "$rdlog")"
-expect_contains "payload/run: sha1 of the fd and the ROM line are what the judge wants" "$(rdjudge "$rdsha" entry1 11)" "PASS: rom_log_judge"
-expect_contains "romlogjudge: another sha1 FAILs" "$(rdjudge "$(printf 'b%.0s' $(seq 40))" entry1 11)" "FAIL: the port's ROM has sha1 $rdsha, want"
-expect_contains "romlogjudge: another byte count FAILs" "$(rdjudge "$rdsha" entry1 99)" "FAIL: the port's log has no 'ROM entry1: 99 bytes'"
+expect_contains "payload/run: sha1 of the fd and chip8 --rom's ROM line are what the judge wants" "$(rdjudge)" "PASS: rom_log_judge"
+grep -q '^Register' "$rdlog" && fail "the fake chip8 registers with --rom: the real one opens no bus" || pass "with --rom there is no Register line (chip8 opens no bus)"
+printf 'a test roM\n' > "$rd/other.bin"
+expect_contains "romlogjudge: another sha1 FAILs" "$(rdjudge "$rd/other.bin")" "FAIL: the port's ROM has sha1 $rdsha, want"
+cp "$rdlog" "$rd/good.log"
+sed -i 's/: 11 bytes$/: 99 bytes/' "$rdlog"
+expect_contains "romlogjudge: another byte count FAILs" "$(rdjudge)" "FAIL: the port's log has no 'ROM "
+cp "$rd/good.log" "$rdlog"
+sed -i 's/^ROM [0-9a-f]*:/ROM entry1:/' "$rdlog"
+expect_contains "romlogjudge: a ROM named by an entry id instead of its CRC-32 FAILs" "$(rdjudge)" "FAIL: the port's log has no 'ROM "
 rdrun --rom /proc/self/fd/9
-expect_contains "romlogjudge: an fd that is not open (no fd) FAILs" "$(rdjudge "$rdsha" entry1 11)" "FAIL: the wrapper logged no sha1 of --rom"
+expect_contains "romlogjudge: an fd that is not open (no fd) FAILs" "$(rdjudge)" "FAIL: the wrapper logged no sha1 of --rom"
 rdrun
 expect_contains "payload/run: without arguments chip8 asks for a pick" "$(cat "$rdlog")" "ARGS: --pick --headless 60"
-expect_contains "romlogjudge: a start with no --rom argument FAILs" "$(rdjudge "$rdsha" entry1 11)" "FAIL: the wrapper logged no sha1 of --rom"
+expect_contains "romlogjudge: a start with no --rom argument FAILs" "$(rdjudge)" "FAIL: the wrapper logged no sha1 of --rom"
 rdrun --rom "$rd/rom.bin"
-expect_contains "romlogjudge: a plain file instead of an inherited fd FAILs" "$(rdjudge "$rdsha" entry1 11)" "FAIL: the --rom argument is not an inherited fd"
-expect_contains "romlogjudge: no log FAILs" "$(bash "$here/vm-play-check.sh" romlogjudge "$rd/none.log" "$rdsha" entry1 11 2>&1)" "FAIL: no log at $rd/none.log"
+expect_contains "romlogjudge: a plain file instead of an inherited fd FAILs" "$(rdjudge)" "FAIL: the --rom argument is not an inherited fd"
+expect_contains "romlogjudge: no log FAILs" "$(bash "$here/vm-play-check.sh" romlogjudge "$rd/none.log" "$rd/rom.bin" 2>&1)" "FAIL: no log at $rd/none.log"
 rdstate() { bash "$here/vm-play-check.sh" romstatejudge "$@" 2>&1; }
 printf '{"format": 1, "launch_failed": {"code": "launch.rom_cancelled"}}\n' > "$rd/state-ok.json"
 printf '{"format": 1, "launch_failed": null}\n' > "$rd/state-none.json"
@@ -7392,6 +7403,7 @@ sys.exit(0 if (need["system"], need["sha1"], need["size"]) == ("chip8", [hashlib
 grep -q '"--rom"' "$here/../samples/hello-recomp/package/play.json" && grep -q 'printf("ROM %s: %zu bytes\\n"' "$here/../samples/chip8/src/main.c" \
     && grep -q '"no system bus: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" \
     && grep -q '"no Platform service: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" && grep -q '"--pick"' "$here/../samples/chip8/src/main.c" \
+    && grep -qF '"%08x%024x", (unsigned)chip8_crc32(rom->bytes, rom->len), 0u)' "$here/../samples/chip8/src/main.c" \
     && pass "rom-door reads the lines samples/chip8 prints (ROM, no system bus, no Platform service) and starts it with options it has" || fail "rom-door and samples/chip8 disagree on an option or a line"
 # The line the check wants is the one the trust crate grants for requires.rom (its golden file), and the parse keeps it.
 line="$(sed -n "s/^ROM_DOOR_LINE='\(.*\)'$/\1/p" "$here/vm-play-check.sh")"
