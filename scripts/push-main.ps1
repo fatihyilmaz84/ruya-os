@@ -43,6 +43,7 @@ $head = "$(& $git rev-parse HEAD)".Trim()
 
 # What the marker proves, if anything (green-marker.ps1): Mode "same", "docs" or $null, and Why.
 . (Join-Path $PSScriptRoot "green-marker.ps1")
+. (Join-Path $PSScriptRoot "lib-host-lock.ps1")      # Invoke-DevTest, $HostLockNotRunExit (RUY-1989)
 $proof = Read-GreenMarker -Marker $marker -Head $head -Git $git -MaxAgeHours $maxAgeHours
 $mode = $proof.Mode
 Say $proof.Why
@@ -60,7 +61,12 @@ if ($mode -eq "same") {
     Say "(dry run) would run the full dev.ps1 test (not run in a dry run)"
 } else {
     Say "running the full dev.ps1 test"
-    $test = & $dev test *>&1 | Out-String
+    $run = Invoke-DevTest $dev
+    $test = $run.Text
+    if ($run.NotRun) {
+        Write-Host "NOT PUSHED: not run (lock): dev.ps1 test never got the full-test lock; nothing was tested. Run push-main again." -ForegroundColor Yellow
+        exit $HostLockNotRunExit
+    }
     if ($test -notmatch "ALL GREEN \(test\)") {
         ($test -split "`n") | Select-String -Pattern "FAIL" | Select-Object -First 20 | ForEach-Object { Write-Host "    $_" }
         Stop-Push "dev.ps1 test is not ALL GREEN"
