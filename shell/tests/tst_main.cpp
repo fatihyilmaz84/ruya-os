@@ -5,6 +5,7 @@
 #include "GameDataImport.h"
 #include "KeySender.h"
 #include "KitUiWriter.h"
+#include "LibraryItemRecord.h"
 #include "PlatformBackend.h"
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
@@ -323,6 +324,74 @@ static QString checkGameDataEntry()
         problem += QStringLiteral(" an unidentified record reads as identified");
     if (gameDataEntry({}).value(QStringLiteral("available")).toBool() || gameDataEntry({}).value(QStringLiteral("discs")).toInt() != 1)
         problem += QStringLiteral(" an empty record is available or has no disc");
+    return problem.trimmed();
+}
+
+// The Item record of Library1.ListItems as the client reads it (RUY-1985 keys, RUY-1986): every play_rom_* key of a port and
+// every rom_* key of a ROM entry reaches the item; play_rom_size missing is 0 and the port still requires a ROM; no
+// play_rom_system, no ROM requirement; a port linked into a Steam game (RUY-137: the game's keys are its preferred
+// installation's, under the game's id) reads the same keys as a port of its own id. Returns "" or what went wrong;
+// tst_library_roms.qml asserts it (`libraryItemCheck`).
+static QString checkLibraryItemRecord()
+{
+    QString problem;
+    const QStringList matches{QStringLiteral("rom:aa"), QStringLiteral("rom:bb")};
+    const QVariantMap port{{QStringLiteral("id"), QStringLiteral("flatpak:play.com.example.dx")},
+                           {QStringLiteral("kind"), QStringLiteral("game")},
+                           {QStringLiteral("source"), QStringLiteral("flatpak")},
+                           {QStringLiteral("play"), true},
+                           {QStringLiteral("play_rom_system"), QStringLiteral("megadrive")},
+                           {QStringLiteral("play_rom_system_name"), QStringLiteral("Sega Mega Drive / Genesis")},
+                           {QStringLiteral("play_rom_name"), QStringLiteral("Lanternfall")},
+                           {QStringLiteral("play_rom_size"), qulonglong(1048576)},
+                           {QStringLiteral("play_rom_matches"), matches}};
+    const LibraryItem item = libraryItemFromRecord(port);
+    if (!item.requiresRom || item.playRomSystem != QLatin1String("megadrive")
+        || item.playRomSystemName != QLatin1String("Sega Mega Drive / Genesis")
+        || item.playRomName != QLatin1String("Lanternfall") || item.playRomSize != 1048576 || item.playRomMatches != matches)
+        problem += QStringLiteral(" a port's play_rom_* keys are not all read");
+    // No play_rom_size: the package names none, 0 (never a stale or negative size), and the requirement stands.
+    QVariantMap noSize = port;
+    noSize.remove(QStringLiteral("play_rom_size"));
+    noSize.remove(QStringLiteral("play_rom_matches"));
+    const LibraryItem unsized = libraryItemFromRecord(noSize);
+    if (!unsized.requiresRom || unsized.playRomSize != 0 || !unsized.playRomMatches.isEmpty())
+        problem += QStringLiteral(" a missing play_rom_size is not 0 or lost the requirement");
+    // No play_rom_system: an ordinary .play game.
+    QVariantMap plain = port;
+    plain.remove(QStringLiteral("play_rom_system"));
+    if (libraryItemFromRecord(plain).requiresRom)
+        problem += QStringLiteral(" a port without play_rom_system requires a ROM");
+    // A port linked into a Steam game: the game's id and source, the port's keys.
+    QVariantMap grouped = port;
+    grouped.insert(QStringLiteral("id"), QStringLiteral("steam:480"));
+    grouped.insert(QStringLiteral("source"), QStringLiteral("steam"));
+    const LibraryItem game = libraryItemFromRecord(grouped);
+    if (game.id != QLatin1String("steam:480") || !game.requiresRom || game.playRomMatches != matches
+        || game.playRomName != QLatin1String("Lanternfall"))
+        problem += QStringLiteral(" a port grouped into another game does not read its keys");
+    // A ROM entry: every rom_* key, rom_size as bytes, rom_ports as ids.
+    const QStringList ports{QStringLiteral("flatpak:play.com.example.dx")};
+    const QVariantMap rom{{QStringLiteral("id"), QStringLiteral("rom:aa")},
+                          {QStringLiteral("source"), QStringLiteral("rom")},
+                          {QStringLiteral("rom_system"), QStringLiteral("megadrive")},
+                          {QStringLiteral("rom_system_name"), QStringLiteral("Sega Mega Drive / Genesis")},
+                          {QStringLiteral("rom_region"), QStringLiteral("Europe")},
+                          {QStringLiteral("rom_members"), quint32(1)},
+                          {QStringLiteral("rom_discs"), quint32(1)},
+                          {QStringLiteral("rom_size"), qulonglong(1048576)},
+                          {QStringLiteral("rom_ports"), ports}};
+    const LibraryItem entry = libraryItemFromRecord(rom);
+    if (entry.romSystem != QLatin1String("megadrive") || entry.romSystemName != QLatin1String("Sega Mega Drive / Genesis")
+        || entry.romRegion != QLatin1String("Europe") || entry.romMembers != 1 || entry.romDiscs != 1
+        || entry.romSize != 1048576 || entry.romPorts != ports)
+        problem += QStringLiteral(" a ROM's rom_* keys are not all read");
+    QVariantMap noPorts = rom;
+    noPorts.remove(QStringLiteral("rom_ports"));
+    noPorts.remove(QStringLiteral("rom_size"));
+    const LibraryItem lonely = libraryItemFromRecord(noPorts);
+    if (!lonely.romPorts.isEmpty() || lonely.romSize != 0)
+        problem += QStringLiteral(" a ROM without rom_ports or rom_size has some");
     return problem.trimmed();
 }
 
@@ -695,6 +764,8 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataImportCheck"), importCheck);
         static const QString entryCheck = checkGameDataEntry();
         engine->rootContext()->setContextProperty(QStringLiteral("gameDataEntryCheck"), entryCheck);
+        static const QString libraryItem = checkLibraryItemRecord();
+        engine->rootContext()->setContextProperty(QStringLiteral("libraryItemCheck"), libraryItem);
         static const QString accessAnswer = checkAccessAnswerArguments();
         engine->rootContext()->setContextProperty(QStringLiteral("accessAnswerCheck"), accessAnswer);
         static const QString wallpaperCheck = checkWallpaperPersistence();

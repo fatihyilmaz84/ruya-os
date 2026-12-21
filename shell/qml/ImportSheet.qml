@@ -31,6 +31,11 @@ import RuyaShell
 // The host's side: request, requestId, seq, appId, pending, ready, allowed, appName, shown, present(), modalHints, as
 // AccessPicker's.
 //
+// A request with `local: true` is the shell's own (the game page of a port that needs your copy, RUY-1986: its Import from
+// USB): the same sheet, in the page's modal layer, opened by the page with `shown = true` and `present()`. Nobody is
+// waiting for an answer: no Platform.answerImport is sent, and `ended(status, job)` says how it ended (the words of the
+// answer: "ok" with the job, "cancelled", Import's refusal), so the page closes the sheet and takes its toast from here too.
+//
 // Modal: every key is taken, but Guide (`guideKey`).
 FocusScope {
     id: sheet
@@ -40,11 +45,15 @@ FocusScope {
     property string appName: ""
     property var guideKey: null      // function (key) -> bool
 
+    // A local request is over (leave()): how it ended, for the page that opened it.
+    signal ended(string status, string job)
+
     // ---- the host's side ----
     property var request: ({})
     readonly property string requestId: request.request ?? ""
     readonly property real seq: request.seq ?? 0
     readonly property string appId: request.app ?? ""
+    readonly property bool local: request.local === true
     readonly property bool pending: requestId !== ""
     readonly property bool ready: pending                // nothing to read before it shows
     readonly property bool allowed: {
@@ -352,11 +361,13 @@ FocusScope {
     function leave(status, job) {
         const r = openFor
         openFor = ""                        // first: the view on screen stays as it is while the sheet fades out
-        const sent = status !== "" && r !== "" && Platform.answerImport(r, status, job)
+        const sent = status !== "" && r !== "" && (local || Platform.answerImport(r, status, job))
         sending = false
         importStatus = ""
         if (!visible)
             drop()
+        if (local && r !== "")
+            ended(status, job)
         return sent
     }
     // The held scan goes once the sheet is out of sight (the preview stays drawn while it fades out); a sheet opened

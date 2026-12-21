@@ -1,0 +1,512 @@
+import QtQuick
+import QtTest
+import RuyaShell
+
+// RUY-1986 (04 §5.10, 02 §1.8 "A port that needs your copy"): a .play port with requires.rom against the mock Library's
+// "romports" scenario. Lanternfall DX has two matches (several: Europe, USA), Tiny Tanks DX one (has), Pong Remix none
+// (needs), Blip Quest DX one on an absent drive (absent). One test per header state (the badge, the button, where the focus
+// is, the line), the card's pill and Accept, the Your copy and Games that use this copy rows (focus order, Accept opens the
+// other page, Back returns to the row), the import sheet from the page and the live switch to has. Signs in as Ada (p2,
+// standard); the guest is Sam (p3). Mock profiles: p1 Player One (admin, PIN 1234), p2 Ada, p3 Sam (guest role).
+Item {
+    id: host
+    width: 1280
+    height: 720
+
+    Component {
+        id: shellComponent
+        Shell { anchors.fill: parent; version: "test"; focus: true }
+    }
+
+    SignalSpy { id: launchSpy; target: Library; signalName: "launchRequested" }
+    SignalSpy { id: setSpy; target: Platform; signalName: "setPermissionFinished" }
+
+    TestCase {
+        id: tc
+        name: "PortCopy"
+        when: windowShown
+
+        property Shell shell: null
+
+        readonly property string dx: "flatpak:play.com.example.lanternfalldx"    // two matches
+        readonly property string tanks: "flatpak:play.com.example.tinytanksdx"   // one match
+        readonly property string pong: "flatpak:play.com.example.pongremix"      // none
+        readonly property string blip: "flatpak:play.com.example.blipquestdx"    // one, on an absent drive
+        readonly property string europe: "rom:1a2b3c4d5e6f708192a3b4c5d6e7f801"
+        readonly property string usa: "rom:2b3c4d5e6f708192a3b4c5d6e7f8011a"
+        readonly property string tanksRom: "rom:3c4d5e6f708192a3b4c5d6e7f8011a2b"
+        readonly property string blipRom: "rom:4d5e6f708192a3b4c5d6e7f8011a2b3c"
+
+        function find(name) { return findChild(tc.shell, name) }
+        // The page on top (a game page opened from a game page stacks a second one of the same name).
+        function page() { return tc.shell.slots.length > 0 ? tc.shell.slots[tc.shell.slots.length - 1].page : null }
+        function line() { return find("detailPortCopy") }
+        function note() { return find("detailPortNote") }
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+            DeviceSettings.language = "en"
+            DeviceSettings.reducedMotion = false
+            Library.resetMockForTests("romports")
+            Session.mockReset()
+            Platform.mockReset()
+            GameData.mockReset()
+            GameData.mockSetImportAvailable(true)           // a USB drive is plugged in (the mock's Storage has one)
+            Storage.mockReset()
+            ImportSession.cancel()
+            launchSpy.clear()
+            setSpy.clear()
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            Notifications.pending = []
+        }
+
+        function cleanup() {
+            GameData.mockHoldJob(false)
+            DeviceSettings.language = "en"
+            host.width = 1280
+            host.height = 720
+        }
+
+        // Signs in as `id` (Ada p2 by default; the guest Sam is p3).
+        function start(id) {
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tc.shell = createTemporaryObject(shellComponent, host)
+            verify(tc.shell)
+            tc.shell.forceActiveFocus()
+            tryVerify(() => Profiles.profiles.length === 3)
+            tryVerify(() => find("profileList").activeFocus, 2000, "picker has focus on start")
+            Profiles.switchTo(id ?? "p2", "")
+            tryCompare(Profiles, "activeProfile", id ?? "p2")
+            tryVerify(() => Library.item(tc.dx).id === tc.dx, 2000, "the ports are listed")
+            tryVerify(() => find("homePlay") || find("homeDetails"), 2000)
+            Storage.mockPlug(["vol-stick"])
+            tryVerify(() => Storage.volumes.some(v => v.id === "vol-stick" && v.mounted === true), 2000, "the mock's USB stick")
+            tryVerify(() => GameData.importAvailable, 2000, "a drive is plugged in")
+        }
+
+        // Opens the port's page; the focus lands on `focusName` (the header's first button by default).
+        function openPage(id, focusName) {
+            tc.shell.openPage("appDetail", { id: id })
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            const name = focusName ?? "detailPrimary"
+            tryVerify(() => find(name) && find(name).activeFocus, 2000, "focus starts on " + name)
+        }
+
+        function visibleBadge(name) {
+            const b = find(name)
+            return b !== null && b.visible
+        }
+
+        function primary() { return find("detailPrimary") }
+
+        // ---- the five states of a port with no copy ----
+
+        function test_needs_your_copy() {
+            start()
+            openPage(tc.pong)
+            compare(page().portCopy.state, "needs")
+            verify(visibleBadge("detailNeedsCopy"), "the badge")
+            compare(find("detailNeedsCopy").text, "Needs your copy")
+            compare(primary().text, "Import from USB")
+            verify(!primary().dimmed)
+            compare(line().text, "It plays your own copy of Pong (CHIP-8). Import it from a USB drive.")
+            verify(!find("detailPortNote").visible, "nothing under the line")
+            verify(!find("detailCopySection").visible, "no Your copy section on needs (04 §5.10, decision 4)")
+            verify(!visibleBadge("detailUnavailable"))
+        }
+
+        function test_the_size_is_in_the_line_when_the_package_names_one() {
+            start()
+            openPage(tc.tanks)
+            Library.mockSetRomMatches(tc.tanks, [])
+            tryCompare(page().portCopy, "state", "needs")
+            compare(line().text, "It plays your own copy of Tiny Tanks (Sega Mega Drive / Genesis · 524.3 kB). Import it from a USB drive.")
+        }
+
+        function test_no_drive_dims_import_and_it_lights_up_when_a_drive_comes() {
+            start()
+            GameData.mockSetImportAvailable(false)
+            openPage(tc.pong)
+            compare(page().portCopy.state, "nodrive")
+            verify(primary().dimmed)
+            verify(primary().activeFocus, "a dimmed Import keeps the focus")
+            compare(note().text, "Plug in a USB drive first.")
+            keyClick(Qt.Key_Return)
+            verify(!find("detailImportSheet") || !find("detailImportSheet").shown, "Accept on a dimmed Import opens nothing")
+            const verbs = []
+            for (const b of ["accept", "back"]) {
+                if (findChild(find("hintBar"), "hint_" + b))
+                    verbs.push(b)
+            }
+            compare(verbs.join("|"), "back", "a dimmed button: B Back only")
+            GameData.mockSetImportAvailable(true)
+            tryCompare(page().portCopy, "state", "needs")
+            verify(!primary().dimmed, "lights up live")
+            verify(primary().activeFocus)
+            verify(!note().visible)
+        }
+
+        function test_a_guest_has_no_import_and_the_focus_starts_on_the_trust_row() {
+            start("p3")
+            openPage(tc.pong, "detailTrustRow")
+            compare(page().portCopy.state, "guest")
+            verify(!find("detailPrimary"), "no button")
+            verify(visibleBadge("detailNeedsCopy"))
+            compare(line().text, "It plays your own copy of Pong (CHIP-8). Import it from a USB drive.")
+            compare(note().text, "Guests can't import games. Switch to your profile to add some.")
+        }
+
+        function test_import_opens_the_sheet_and_back_returns_to_the_button() {
+            start()
+            openPage(tc.pong)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("detailImportSheet") && find("detailImportSheet").shown, 2000, "the sheet opens")
+            const sheet = find("detailImportSheet")
+            tryCompare(sheet, "view", "preview")
+            verify(sheet.activeFocus, "the sheet has the focus")
+            verify(!primary().activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !sheet.shown, 2000, "Back closes it")
+            tryVerify(() => primary().activeFocus, 2000, "the focus is back on Import from USB")
+            compare(tc.shell.currentPage, "appDetail")
+        }
+
+        function test_importing_then_no_match_then_the_page_turns_to_has_with_focus_on_play() {
+            start()
+            GameData.mockHoldJob(true)
+            openPage(tc.pong)
+            keyClick(Qt.Key_Return)
+            const sheet = find("detailImportSheet")
+            tryCompare(sheet, "view", "preview")
+            keyClick(Qt.Key_Return)                                      // Import (the button has the focus)
+            tryVerify(() => !sheet.shown, 4000, "the sheet closes with the job running")
+            tryCompare(page().portCopy, "state", "importing")
+            verify(primary().dimmed, "Import is dimmed while it runs")
+            verify(primary().activeFocus, "and keeps the focus")
+            compare(line().text, "Importing from MOCK USB")
+            // The job ends and brought nothing this port accepts.
+            GameData.mockStepJob()
+            GameData.mockStepJob()
+            tryCompare(page().portCopy, "state", "nomatch")
+            compare(note().text, "That import had no version this game accepts.")
+            compare(note().color, Theme.warningText, "in warningText")
+            verify(!primary().dimmed)
+            verify(primary().activeFocus, "Import is focused again")
+            // A copy arrives (Library1's change): the page is has, the focus on Play in the same slot.
+            Library.mockSetRomMatches(tc.pong, [tc.tanksRom])
+            tryCompare(page().portCopy, "state", "has")
+            tryCompare(primary(), "text", "Play")
+            verify(primary().activeFocus, "the focus is on Play")
+            verify(!note().visible, "the no-match line is gone")
+            verify(!visibleBadge("detailNeedsCopy"))
+        }
+
+        // ---- the states of a port with a copy ----
+
+        function test_has_one_copy() {
+            start()
+            openPage(tc.tanks)
+            compare(page().portCopy.state, "has")
+            verify(!visibleBadge("detailNeedsCopy"))
+            compare(primary().text, "Play")
+            verify(!primary().dimmed)
+            compare(line().text, "Uses your copy of Tiny Tanks.")
+            verify(!note().visible)
+            // Play starts the port the plain way: no launch binding to the entry (the door's card asks the first time).
+            keyClick(Qt.Key_Return)
+            tryCompare(launchSpy, "count", 1)
+            compare(launchSpy.signalArguments[0][0], tc.tanks)
+        }
+
+        function test_several_copies() {
+            start()
+            openPage(tc.dx)
+            compare(page().portCopy.state, "several")
+            compare(primary().text, "Play")
+            compare(line().text, "You have 2 versions it accepts. It asks which one the first time it starts.")
+        }
+
+        function test_absent_drive_dims_play_and_accept_says_why() {
+            start()
+            openPage(tc.blip)
+            compare(page().portCopy.state, "absent")
+            verify(visibleBadge("detailUnavailable"), "the Unavailable badge")
+            verify(!visibleBadge("detailNeedsCopy"))
+            verify(primary().dimmed)
+            verify(primary().activeFocus, "a dimmed Play keeps the focus")
+            compare(line().text, "Connect the drive with your copy of Blip Quest.")
+            const shown = Notifications.shownCount
+            keyClick(Qt.Key_Return)
+            tryCompare(Notifications, "shownCount", shown + 1)
+            compare(launchSpy.count, 0, "nothing starts")
+        }
+
+        function test_denied_by_a_stored_choice_for_a_hash_key() {
+            start()
+            Platform.refreshCapabilities()
+            tryVerify(() => Platform.capabilities.length > 0)
+            Platform.setPermission("p2", "play.com.example.tinytanksdx", "rom." + "ab".repeat(20), false)
+            tryCompare(setSpy, "count", 1)
+            compare(setSpy.signalArguments[0][3], "ok")
+            openPage(tc.tanks)
+            tryCompare(page().portCopy, "state", "denied")
+            compare(primary().text, "Play")
+            verify(!primary().dimmed, "Play stays enabled: the port hears cancelled and may say so")
+            compare(line().text, "You didn't allow it to use your copy. Change this in Settings, Privacy, Tiny Tanks DX.")
+        }
+
+        function test_a_system_or_all_denial_does_not_deny_a_hash_request() {
+            start()
+            Platform.refreshCapabilities()
+            tryVerify(() => Platform.capabilities.length > 0)
+            Platform.setPermission("p2", "play.com.example.tinytanksdx", "roms.all", false)
+            Platform.setPermission("p2", "play.com.example.tinytanksdx", "roms.megadrive", false)
+            tryCompare(setSpy, "count", 2)
+            openPage(tc.tanks)
+            tryVerify(() => Platform.permissions.length === 2, 2000, "the page read them")
+            compare(page().portCopy.state, "has", "the door answers a hash request by rom.<sha1> only")
+        }
+
+        function test_a_denial_of_another_profile_does_not_count() {
+            start()
+            Platform.refreshCapabilities()
+            tryVerify(() => Platform.capabilities.length > 0)
+            Platform.setPermission("p1", "play.com.example.tinytanksdx", "rom." + "cd".repeat(20), false)
+            tryCompare(setSpy, "count", 1)
+            openPage(tc.tanks)
+            tryVerify(() => Platform.permissionsProfile === "p2", 2000)
+            compare(page().portCopy.state, "has")
+        }
+
+        // ---- Your copy, Games that use this copy ----
+
+        function test_your_copy_rows_focus_order_and_accept_and_back() {
+            start()
+            openPage(tc.dx)
+            verify(find("detailCopySection").visible)
+            const first = find("copyRow_" + tc.europe)
+            const second = find("copyRow_" + tc.usa)
+            verify(first && second, "one row per match")
+            verify(!findChild(first, "linkRowUnavailable").visible, "a copy that is there has no badge")
+            compare(findChild(first, "linkRowTitle").text, "Lanternfall")
+            compare(findChild(first, "linkRowLine").text, "Europe · Sega Mega Drive / Genesis · 1 MB")
+            compare(findChild(second, "linkRowLine").text, "USA · Sega Mega Drive / Genesis · 1 MB")
+            verify(first.y < second.y, "in Library1's order")
+            compare(first.width, 852 * page().u)
+            compare(first.height, 140 * page().u)
+            // The trust row comes first, then the rows (Down), as 04 §5.10 says.
+            keyClick(Qt.Key_Down)
+            verify(find("detailTrustRow").activeFocus, "Down from Play: the trust row")
+            keyClick(Qt.Key_Down)
+            verify(first.activeFocus, "then the first Your copy row")
+            const verbs = []
+            for (const b of ["accept", "back"]) {
+                const h = findChild(find("hintBar"), "hint_" + b)
+                if (h)
+                    verbs.push(b + " " + h.verb)
+            }
+            compare(verbs.join("|"), "accept Open|back Back")
+            keyClick(Qt.Key_Down)
+            verify(second.activeFocus)
+            keyClick(Qt.Key_Up)
+            verify(first.activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => tc.shell.currentPage === "appDetail" && page().item.id === tc.europe, 2000, "the ROM's page")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => page().item.id === tc.dx, 2000, "Back is the page stack's")
+            tryVerify(() => find("copyRow_" + tc.europe).activeFocus, 2000, "and returns to the row")
+        }
+
+        function test_an_absent_copy_row_has_the_unavailable_badge() {
+            start()
+            openPage(tc.blip)
+            verify(findChild(find("copyRow_" + tc.blipRom), "linkRowUnavailable").visible)
+        }
+
+        function test_the_rom_page_lists_its_ports() {
+            start()
+            openPage(tc.europe, "detailPrimary")
+            verify(!find("detailCopySection").visible, "a ROM is not a port")
+            verify(find("detailPortsSection").visible)
+            const row = find("portRow_" + tc.dx)
+            verify(row)
+            compare(findChild(row, "linkRowTitle").text, "Lanternfall DX")
+            // Down to the row (the ROM's header buttons, then the section), Accept opens the port, Back returns.
+            for (let i = 0; i < 4 && !row.activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            verify(row.activeFocus, "the row is a focus stop")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => page().item.id === tc.dx, 2000, "the port's page")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => page().item.id === tc.europe, 2000)
+            tryVerify(() => find("portRow_" + tc.dx).activeFocus, 2000, "Back returns to the row")
+        }
+
+        // ---- the card ----
+
+        function openGames() {
+            keyClick(Qt.Key_Up)                           // the section nav
+            keyClick(Qt.Key_Right)
+            compare(find("sectionNav").currentKey, "games")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "games")
+            tryVerify(() => find("gamesGrid").activeFocus, 2000)
+        }
+
+        function focusCard(id) {
+            const grid = find("gamesGrid")
+            const at = grid.indexOfItem(id)
+            verify(at >= 0, id + " is in the grid")
+            grid.currentIndex = at
+            grid.forceLayout()
+            tryVerify(() => grid.currentItem && grid.currentItem.itemId === id, 2000)
+            return grid.currentItem
+        }
+
+        function test_the_card_has_the_pill_and_accept_opens_the_page() {
+            start()
+            tryVerify(() => find("homePlay") !== null || find("homeDetails") !== null)
+            openGames()
+            const card = focusCard(tc.pong)
+            const pill = findChild(card, "artCardPill")
+            verify(pill.visible)
+            compare(card.stateText, "Needs your copy")
+            verify(!findChild(focusCard(tc.tanks), "artCardPill").visible, "a port with a copy has no pill")
+            verify(!findChild(focusCard(tc.dx), "artCardPill").visible)
+            compare(focusCard(tc.blip).stateText, "Unavailable", "every copy on an absent drive: the ROM card's pill")
+            focusCard(tc.pong)
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            compare(page().item.id, tc.pong)
+            compare(launchSpy.count, 0, "Accept on a needs card launches nothing")
+        }
+
+        function test_the_options_menu_of_a_needs_card_has_no_play_row() {
+            start()
+            openGames()
+            focusCard(tc.pong)
+            const rows = tc.shell.gameRows(tc.pong).map(r => r.id)
+            verify(!rows.includes("play"), "no Play: " + rows.join(","))
+            verify(rows.includes("details"))
+            verify(tc.shell.gameRows(tc.tanks).map(r => r.id).includes("play"), "a port with a copy keeps Play")
+        }
+
+        function test_card_pill_follows_the_library_live() {
+            start()
+            openGames()
+            const card = focusCard(tc.pong)
+            compare(card.stateText, "Needs your copy")
+            Library.mockSetRomMatches(tc.pong, [tc.tanksRom])
+            tryCompare(card, "stateText", "")
+            Library.mockSetRomMatches(tc.pong, [])
+            tryCompare(card, "stateText", "Needs your copy")
+        }
+
+        // Home: the port that needs a copy is the newest played item, so it is the hero: Details only, focused; Accept on its
+        // Recent card opens the page and launches nothing (04 §5.10).
+        function test_home_hero_has_details_only_for_a_needs_port() {
+            start()
+            tryCompare(tc.shell, "currentPage", "")
+            tryVerify(() => tc.shell.heroItem.id === tc.pong, 2000, "the needs port is the hero")
+            verify(!find("homePlay").visible, "no Play on the hero")
+            verify(find("homeDetails").visible)
+            tryVerify(() => find("homeDetails").activeFocus, 2000, "Details is focused")
+            keyClick(Qt.Key_Down)                                // the Recent row, on the same item
+            tryVerify(() => find("recentRow").activeFocus, 2000)
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            compare(page().item.id, tc.pong)
+            compare(launchSpy.count, 0, "nothing launches")
+        }
+
+        // ---- Library1's record reaches the item whole (RUY-1985 review, DBusLibraryBackend::toItem) ----
+
+        function test_the_client_reads_every_play_rom_and_rom_key() {
+            compare(libraryItemCheck, "")
+        }
+
+        // ---- screenshots (dev.ps1 shots): needs, has, several, absent and the ROM page; 1080 and 720, English and Turkish ----
+
+        function shotData() {
+            return [{ tag: "1080-en", w: 1920, h: 1080, lang: "en" }, { tag: "1080-tr", w: 1920, h: 1080, lang: "tr" },
+                    { tag: "720-en", w: 1280, h: 720, lang: "en" }, { tag: "720-tr", w: 1280, h: 720, lang: "tr" }]
+        }
+
+        function shootPage(data, id, name) {
+            host.width = data.w
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            start()
+            openPage(id)
+            wait(1200)
+            grabImage(tc.shell).save(shotsDir + "/" + name + "-" + data.tag + ".png")
+        }
+
+        function test_zz_shot_needs_data() { return shotData() }
+        function test_zz_shot_needs(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            shootPage(data, tc.pong, "needs-copy-needs")
+        }
+
+        function test_zz_shot_has_data() { return shotData() }
+        function test_zz_shot_has(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            shootPage(data, tc.tanks, "needs-copy-has")
+        }
+
+        function test_zz_shot_several_data() { return shotData() }
+        function test_zz_shot_several(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.w
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            start()
+            openPage(tc.dx)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            wait(1200)
+            grabImage(tc.shell).save(shotsDir + "/needs-copy-several-" + data.tag + ".png")
+        }
+
+        function test_zz_shot_absent_data() { return shotData() }
+        function test_zz_shot_absent(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            shootPage(data, tc.blip, "needs-copy-absent")
+        }
+
+        function test_zz_shot_rom_page_data() { return shotData() }
+        function test_zz_shot_rom_page(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.w
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            start()
+            openPage(tc.europe)
+            for (let i = 0; i < 3; ++i)
+                keyClick(Qt.Key_Down)
+            wait(1200)
+            grabImage(tc.shell).save(shotsDir + "/needs-copy-rom-page-" + data.tag + ".png")
+        }
+
+        function test_zz_shot_card_data() { return shotData() }
+        function test_zz_shot_card(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.w
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            start()
+            openGames()
+            focusCard(tc.pong)
+            wait(1200)
+            grabImage(tc.shell).save(shotsDir + "/needs-copy-card-" + data.tag + ".png")
+        }
+    }
+}

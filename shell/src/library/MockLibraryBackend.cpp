@@ -433,8 +433,9 @@ void MockLibraryBackend::reset(const QString &scenario)
         // "romports": .play ports that need the player's own copy of a game (requires.rom, RUY-1985) beside the
         // default library: Lanternfall DX needs the Mega Drive game Lanternfall, which the collection holds twice (two
         // dumps it accepts, listed in the launcher's pick order, each naming the port back); Pong Remix needs the
-        // CHIP-8 game Pong, which the collection does not hold (no match). Library1 links them by the dumps' SHA-1s; the
-        // mock serves the links as given.
+        // CHIP-8 game Pong, which the collection does not hold (no match); Tiny Tanks DX has the one dump of Tiny Tanks
+        // (a single match) and Blip Quest DX the one dump of Blip Quest whose drive is absent (RUY-1986: the page's other
+        // states). Library1 links them by the dumps' SHA-1s; the mock serves the links as given.
         if (scenario == QLatin1String("romports")) {
             const QString dx = QStringLiteral("flatpak:play.com.example.lanternfalldx");
             LibraryItem europe = rom("1a2b3c4d5e6f708192a3b4c5d6e7f801", "Lanternfall", "megadrive",
@@ -455,13 +456,45 @@ void MockLibraryBackend::reset(const QString &scenario)
             port.playRomName = QStringLiteral("Lanternfall");
             port.playRomSize = 1048576;
             port.playRomMatches = {europe.id, usa.id};
-            LibraryItem pong = item("flatpak:play.com.example.pongremix", "game", "Pong Remix", 0);
+            // The newest on Home (last played), so its hero is the port that needs a copy (RUY-1986).
+            LibraryItem pong = item("flatpak:play.com.example.pongremix", "game", "Pong Remix", 1770000000);
             pong.play = true;
             pong.requiresRom = true;
             pong.playRomSystem = QStringLiteral("chip8");
             pong.playRomSystemName = QStringLiteral("CHIP-8");
             pong.playRomName = QStringLiteral("Pong");
-            m_items.append({port, pong, europe, usa});
+            LibraryItem tanks = rom("3c4d5e6f708192a3b4c5d6e7f8011a2b", "Tiny Tanks", "megadrive",
+                                    "Sega Mega Drive / Genesis", 1, 1);
+            tanks.romRegion = QStringLiteral("Japan");
+            tanks.romSize = 524288;
+            tanks.romPorts = {QStringLiteral("flatpak:play.com.example.tinytanksdx")};
+            LibraryItem tanksPort = item("flatpak:play.com.example.tinytanksdx", "game", "Tiny Tanks DX", 0);
+            tanksPort.play = true;
+            tanksPort.requiresRom = true;
+            tanksPort.playRomSystem = QStringLiteral("megadrive");
+            tanksPort.playRomSystemName = QStringLiteral("Sega Mega Drive / Genesis");
+            tanksPort.playRomName = QStringLiteral("Tiny Tanks");
+            tanksPort.playRomSize = 524288;
+            tanksPort.playRomMatches = {tanks.id};
+            LibraryItem blip = rom("4d5e6f708192a3b4c5d6e7f8011a2b3c", "Blip Quest", "snes", "Super Nintendo", 1, 1);
+            blip.romRegion = QStringLiteral("USA");
+            blip.romSize = 2097152;
+            blip.romPorts = {QStringLiteral("flatpak:play.com.example.blipquestdx")};
+            m_unavailable.insert(blip.id);
+            LibraryItem blipPort = item("flatpak:play.com.example.blipquestdx", "game", "Blip Quest DX", 0);
+            blipPort.play = true;
+            blipPort.requiresRom = true;
+            blipPort.playRomSystem = QStringLiteral("snes");
+            blipPort.playRomSystemName = QStringLiteral("Super Nintendo");
+            blipPort.playRomName = QStringLiteral("Blip Quest");
+            blipPort.playRomSize = 2097152;
+            blipPort.playRomMatches = {blip.id};
+            // Signed by a developer: the page has its trust row (the guest's focus starts on it).
+            for (LibraryItem *p : {&port, &pong, &tanksPort, &blipPort}) {
+                p->playTier = QStringLiteral("developer");
+                p->playSigner = QStringLiteral("Example Games");
+            }
+            m_items.append({port, pong, europe, usa, tanksPort, tanks, blipPort, blip});
         }
         // "chess": Open Chess, installed with an update in the Store's mock, is in the library too (the game page's
         // update state, RUY-524).
@@ -508,6 +541,15 @@ void MockLibraryBackend::reset(const QString &scenario)
 void MockLibraryBackend::removeItem(const QString &id)
 {
     m_items.removeIf([&](const LibraryItem &i) { return i.id == id; });
+    emit itemsChanged();
+}
+
+void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &matches)
+{
+    for (LibraryItem &i : m_items) {
+        if (i.id == port)
+            i.playRomMatches = matches;
+    }
     emit itemsChanged();
 }
 

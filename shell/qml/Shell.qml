@@ -2125,7 +2125,7 @@ FocusScope {
             // Shown when Play can start the preferred installation, and whenever any installation runs or
             // closes (Resume / Closing…), even one Play would not start (a Steam preferred, a .play running).
             primaryShown: root.libraryEmpty || root.heroRunning || root.heroClosing
-                          || Library.sessionAppId(root.heroItem.id ?? "") !== ""
+                          || PortCopy.canPlay(root.heroItem.id ?? "")
             primaryDimmed: root.heroClosing
             secondaryText: root.libraryEmpty ? "" : qsTr("Details")
             holdEnabled: !root.libraryEmpty
@@ -2187,7 +2187,8 @@ FocusScope {
                 running: root.gameAppIn(modelData, root.runningAppIds) !== ""
                          && root.gameAppIn(modelData, root.closingAppIds) === ""
                 closing: root.gameAppIn(modelData, root.closingAppIds) !== ""
-                unavailable: InstallationText.unavailable(entry)
+                unavailable: InstallationText.unavailable(entry) || PortCopy.copyAbsent(modelData)
+                needsCopy: PortCopy.needsCopy(modelData)
             }
 
             onCurrentIndexChanged: {
@@ -2283,7 +2284,7 @@ FocusScope {
             return
         }
         const id = heroItem.id
-        if (Library.sessionAppId(id) === "")
+        if (!PortCopy.canPlay(id))
             return                      // no Play for it (the button is not drawn); see playRecent
         Sfx.select()
         Library.launch(id)              // the splash is the feedback (launchApp); a running app comes back
@@ -2292,7 +2293,7 @@ FocusScope {
     // Accept on a Recent card: the card pulses, then the game starts (the hero follows the row). A
     // card with no launch path opens its details instead.
     function playRecent() {
-        if (!libraryEmpty && Library.sessionAppId(heroItem.id) === "") {
+        if (!libraryEmpty && !PortCopy.canPlay(heroItem.id)) {
             Sfx.select()
             openDetails()
             return
@@ -2325,7 +2326,7 @@ FocusScope {
         const runApp = closing ? "" : gameAppIn(id, runningAppIds)
         const running = runApp !== ""
         const rows = []
-        if (appId !== "" && !running && !closing)
+        if (appId !== "" && !running && !closing && !PortCopy.needsCopy(id))
             rows.push({ id: "play", label: item.kind === "app" ? qsTr("Open", "Button: start an app (a game says Play)") : qsTr("Play"), icon: "play_arrow" })
         if (running && windowOf(runApp) !== undefined)
             rows.push({ id: "resume", label: qsTr("Resume"), icon: "play_arrow" })

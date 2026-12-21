@@ -42,6 +42,28 @@ Page {
     readonly property string romBlockedReason: isRom ? romPlay.blockedReason(item) : ""
     // The header's status line of a ROM: the reason Play is dimmed, else the Play with line ("" for neither).
     readonly property string romStatusLine: romBlockedReason !== "" ? romBlockedReason : romPlay.statusLine
+    // A .play port that plays the player's own copy of a game (play.json requires.rom, RUY-1986, 04 §5.10): PortCopyState
+    // decides every state of its header and Your copy section ("" for any other item); a ROM entry lists its ports.
+    readonly property PortCopyState portCopy: PortCopyState {
+        item: page.item
+        appId: page.appId
+        title: page.title
+    }
+    readonly property bool isPort: portCopy.state !== ""
+    // The ports a ROM entry is the copy of: their ids are installation ids (a port linked into another game is named by its
+    // own id), so each is the game that holds it, once.
+    readonly property var romPorts: {
+        const out = []
+        for (const id of isRom ? (item.romPorts ?? []) : []) {
+            const game = PortCopy.itemHolding(id)
+            if (game.id !== undefined && !out.some(p => p.id === game.id))
+                out.push(game)
+        }
+        return out
+    }
+    // The rows of the two link sections, as keys (a Repeater's model never changes with the library's other news).
+    readonly property string copyKeys: portCopy.sectionShown ? portCopy.copies.map(c => c.id).join("|") : ""
+    readonly property string portKeys: romPorts.map(p => p.id).join("|")
     // Its installations (RUY-137): the item is a game, its keys are the preferred installation's.
     readonly property var installations: hasItem ? (item.installations ?? []) : []
     readonly property bool isApp: hasItem && item.kind === "app"
@@ -79,7 +101,8 @@ Page {
     readonly property var rowIds: hasItem && optionRows ? optionRows("page", item.id).map(r => r.id) : []
     readonly property bool running: rowIds.includes("close")
     readonly property bool canResume: rowIds.includes("resume")
-    readonly property bool closing: hasItem && !noLaunch && !isRom && !running && !rowIds.includes("play")
+    // (A port that needs your copy has no Play row either, and is not closing: it never ran.)
+    readonly property bool closing: hasItem && !noLaunch && !isRom && !running && !rowIds.includes("play") && portCopy.match !== "needs"
 
     // The permissions are read from the service when the page opens; Install and Update wait for
     // them, because the PIN gate depends on them.
@@ -170,7 +193,7 @@ Page {
     title: isPlay ? (playName || keptPlayName) : hasRecord ? (app.name ?? "") : hasItem ? (item.title ?? "") : (appId.split(".").pop() ?? "")
 
     // ---- Header: the buttons by state (keys only: the models never change with a progress tick or the language) ----
-    // "" none | install | update | play | resume | close | busy (a Store job) | closing
+    // "" none | install | update | import (a port that needs your copy) | play | resume | close | busy (a Store job) | closing
     readonly property string primaryKind: {
         if (working)
             return "busy"
@@ -178,6 +201,8 @@ Page {
         // commit) and the Store refuses to install it (play-managed, RUY-1244).
         if (!installed)
             return hasRecord && !isPlay ? "install" : ""
+        if (isPort && portCopy.match === "needs")
+            return portCopy.button     // "import", or "" for a guest (no button)
         if (isRom)
             return "play"       // dimmed while romBlockedReason says why
         if (noLaunch)
@@ -212,6 +237,7 @@ Page {
         switch (primaryKind) {
         case "install": return qsTr("Install")
         case "update": return qsTr("Update")
+        case "import": return qsTr("Import from USB")
         case "play": return isApp ? qsTr("Open", "Button: start an app (a game says Play)") : qsTr("Play")
         case "resume": return qsTr("Resume")
         case "close": return isApp ? qsTr("Close app") : qsTr("Close game")
@@ -228,7 +254,8 @@ Page {
         case "closing": return true
         case "install":
         case "update": return !compatible
-        case "play": return romBlockedReason !== ""
+        case "import": return portCopy.dimmed
+        case "play": return romBlockedReason !== "" || (isPort && portCopy.dimmed)
         }
         return false
     }
@@ -258,6 +285,10 @@ Page {
     function say(key) {
         if (key === "busy")
             Notifications.show(describe("busy"), "info")
+        else if (key === "import")
+            Sfx.error()                 // no drive, or an import is running: the status lines say which
+        else if (key === "play" && isPort && portCopy.state === "absent")
+            Notifications.show(portCopy.statusText, "info")
         else if (key === "play" && romBlockedReason !== "" && hasItem && playGame)
             playGame(item.id, romPlay, openPicker)
     }
@@ -279,6 +310,9 @@ Page {
         case "close":
             if (hasItem && runOption)
                 runOption(item.id, "close")
+            break
+        case "import":
+            openImport()
             break
         case "retry":
             loadDetails()
@@ -477,8 +511,10 @@ Page {
             keptAppId = liveAppId
         loadDetails()
         askPrevious()
-        if (enabled)                // a page the Shell opens is enabled later (onEnabledChanged asks then)
+        if (enabled) {              // a page the Shell opens is enabled later (onEnabledChanged asks then)
             romPlay.ask()
+            portCopy.refresh()
+        }
         Usage.setWatching(page, visible)
         Qt.callLater(ensureFocus)
     }
@@ -553,8 +589,10 @@ Page {
     // Shown (the page opens disabled and is enabled when its slot shows it; uncovered again): a ROM's Play with is read
     // again, as the game options page above may have stored a choice (nothing signals one).
     onEnabledChanged: {
-        if (enabled)
+        if (enabled) {
             romPlay.ask()
+            portCopy.refresh()      // the Privacy page above may have changed a choice
+        }
         if (enabled && closeWhenShown) {
             closeWhenShown = false
             backRequested()
@@ -619,6 +657,10 @@ Page {
             rows.push(buttons)
         if (trustShown && trustRow.opensSheet)
             rows.push([trustRow])
+        for (let i = 0; i < copyRepeater.count; ++i)
+            rows.push([copyRepeater.itemAt(i)])
+        for (let i = 0; i < portsRepeater.count; ++i)
+            rows.push([portsRepeater.itemAt(i)])
         if (activityStop)
             rows.push([activitySection.block])
         if (screenshotsStop)
@@ -654,7 +696,7 @@ Page {
         rows[0][0].focus = true
     }
 
-    readonly property string stopKey: primaryKind + "#" + secondaryKeys + "#" + factKeys + "#" + trustShown + "#" + activityStop + "#" + screenshotsStop + "#" + aboutShown + "#" + permsListed + "#" + permissionsShown + "#" + manageShown + "#" + uninstallShown + "#" + rollbackShown
+    readonly property string stopKey: primaryKind + "#" + secondaryKeys + "#" + factKeys + "#" + trustShown + "#" + activityStop + "#" + screenshotsStop + "#" + aboutShown + "#" + permsListed + "#" + permissionsShown + "#" + manageShown + "#" + uninstallShown + "#" + rollbackShown + "#" + copyKeys + "#" + portKeys
     onStopKeyChanged: Qt.callLater(ensureFocus)
 
     function moveFocus(dx, dy) {
@@ -707,7 +749,11 @@ Page {
     // The header's button that took the focus last; the gear names its verb while it has the focus.
     property Item focusedButton: null
     readonly property bool gearFocused: focusedButton !== null && focusedButton.activeFocus && focusedButton.objectName === "detail_options"
+    // The link row that took the focus last (Your copy, Games that use this copy): A opens the other game.
+    property Item focusedLink: null
+    readonly property bool linkFocused: focusedLink !== null && focusedLink.activeFocus
     hints: gearFocused ? [{ action: "accept", text: qsTr("Game options") }, { action: "back", text: qsTr("Back") }]
+         : linkFocused ? [{ action: "accept", text: qsTr("Open") }, { action: "back", text: qsTr("Back") }]
          : activitySection.block.activeFocus ? activitySection.block.hints
          : shotsSection.strip.activeFocus ? shotsSection.hints
          : aboutReadable ? [{ action: "accept", text: qsTr("Read") }, { action: "back", text: qsTr("Back") }]
@@ -762,10 +808,12 @@ Page {
             u: page.u
 
             badges: [
+                { name: "detailNeedsCopy", shown: page.isPort && page.portCopy.match === "needs",
+                  text: qsTr("Needs your copy", "A game's state badge: a port that plays the player's own copy of a game, which the player has not added yet") },
                 { name: "detailSource", shown: page.hasRecord || page.isSteam || page.isRom,
                   text: page.hasRecord ? page.sourceText(page.app.source ?? "") : page.isRom ? InstallationText.sourceName("rom") : qsTr("Steam"),
                   kind: page.hasRecord ? page.sourceKind(page.app.source ?? "") : "neutral" },
-                { name: "detailUnavailable", shown: page.isRom && InstallationText.unavailable(page.item),
+                { name: "detailUnavailable", shown: (page.isRom && InstallationText.unavailable(page.item)) || page.portCopy.match === "absent",
                   text: qsTr("Unavailable", "A card's state pill: the game's files are not connected") },
                 { name: "detailAge", shown: page.hasRecord, text: page.ageText(page.app.ageRating ?? "") },
                 { name: "detailRunning", shown: page.running, kind: "success", text: qsTr("Running") },
@@ -797,6 +845,10 @@ Page {
                 // A ROM: which app Play starts, or what comes first (RUY-1702); while the drive is absent, that
                 // reason in place of the Play with line.
                 { name: "detailPlayWith", shown: page.isRom && page.romStatusLine !== "", text: page.romStatusLine },
+                // A port that needs your copy: what its state means, then one more line (04 §5.10).
+                { name: "detailPortCopy", shown: page.isPort && page.portCopy.statusText !== "", text: page.portCopy.statusText },
+                { name: "detailPortNote", shown: page.isPort && page.portCopy.noteText !== "", tone: page.portCopy.noteTone,
+                  text: page.portCopy.noteText },
                 { name: "detailPhase", shown: page.working,
                   text: qsTr("%1 % · It keeps going if you leave this page.").arg(page.job ? page.job.percent : 0) },
                 { name: "detailDownload", shown: page.downloadLine !== "" && !page.working && !page.installed, text: page.downloadLine },
@@ -889,6 +941,76 @@ Page {
                     u: page.u
                     trackColor: Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque
                     value: (page.job ? page.job.percent : 0) / 100
+                }
+            }
+        }
+
+        // ---- Your copy: the ROM entries a port plays (04 §5.10) ----
+        Column {
+            id: copySection
+            objectName: "detailCopySection"
+            width: 852 * page.u // token-ok: the link rows' width, 04 §5.10
+            visible: page.copyKeys !== ""
+            spacing: Theme.spaceS * page.u
+
+            Heading { text: qsTr("Your copy") }
+
+            Repeater {
+                id: copyRepeater
+                model: page.copyKeys !== "" ? page.copyKeys.split("|") : []
+
+                delegate: GameLinkRow {
+                    id: copyRow
+                    required property string modelData
+                    readonly property var rom: PortCopy.itemOf(modelData)   // the game that holds the copy (copyKeys are item ids)
+                    objectName: "copyRow_" + modelData
+                    width: copySection.width
+                    u: page.u
+                    itemId: modelData
+                    title: rom.title ?? ""
+                    line: page.portCopy.copyLine(rom)
+                    picture: ArtRoles.tile(rom.art)
+                    unavailable: page.portCopy.copyUnavailable(rom)
+                    onActivated: page.openRequested("appDetail", { id: modelData })
+                    onActiveFocusChanged: if (activeFocus) {
+                        page.focusedLink = copyRow
+                        page.stopFocused(copySection, false)
+                    }
+                }
+            }
+        }
+
+        // ---- Games that use this copy: the ports a ROM entry is the copy of (04 §5.10) ----
+        Column {
+            id: portsSection
+            objectName: "detailPortsSection"
+            width: 852 * page.u // token-ok: the link rows' width, 04 §5.10
+            visible: page.portKeys !== ""
+            spacing: Theme.spaceS * page.u
+
+            Heading { text: qsTr("Games that use this copy") }
+
+            Repeater {
+                id: portsRepeater
+                model: page.portKeys !== "" ? page.portKeys.split("|") : []
+
+                delegate: GameLinkRow {
+                    id: portRow
+                    required property string modelData
+                    readonly property var port: PortCopy.itemOf(modelData)
+                    objectName: "portRow_" + modelData
+                    width: portsSection.width
+                    u: page.u
+                    itemId: modelData
+                    title: port.title ?? ""
+                    // The developer, when the catalogue knows the app; a package's art is its card, else its tile.
+                    line: Store.catalogue.find(a => a.id === Library.sessionAppId(modelData))?.developer ?? ""
+                    picture: (port.art?.card ?? "") || ArtRoles.tile(port.art)
+                    onActivated: page.openRequested("appDetail", { id: modelData })
+                    onActiveFocusChanged: if (activeFocus) {
+                        page.focusedLink = portRow
+                        page.stopFocused(portsSection, false)
+                    }
                 }
             }
         }
@@ -1099,6 +1221,46 @@ Page {
         width: parent ? parent.width : 0
         height: parent ? parent.height : 0
         u: page.u
+    }
+
+    // Import from USB of a port that needs your copy (04 §5.10): the ROM door's import sheet (04 §5.6, RUY-1740), here with a
+    // request of its own (`local`: nobody waits for an answer), in the modal layer and built on its first opening. Back or
+    // the end of the import closes it and the focus returns to the button that opened it; a running import goes on.
+    property Item importReturn: null
+    Loader {
+        id: importSlot
+        parent: page.overlay
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        active: false
+        sourceComponent: Component {
+            ImportSheet {
+                objectName: "detailImportSheet"
+                u: page.u
+                request: ({ request: "page-import", seq: 1, app: "", profile: Profiles.activeProfile, local: true })
+                onEnded: page.closeImport()
+            }
+        }
+    }
+    function openImport() {
+        importSlot.active = true
+        const sheet = importSlot.item as ImportSheet
+        if (!sheet)
+            return
+        importReturn = Window.activeFocusItem
+        sheet.shown = true
+        sheet.present()
+    }
+    function closeImport() {
+        const sheet = importSlot.item as ImportSheet
+        if (sheet)
+            sheet.shown = false
+        const target = importReturn
+        importReturn = null
+        if (target && target.visible && target.enabled)
+            target.forceActiveFocus()
+        else
+            focusFirst()
     }
 
     // The Text sheet (04 §5), in the modal layer and built on its first opening.
