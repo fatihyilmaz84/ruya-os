@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Needs your copy · a port and its ROM</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.nc{position:relative;overflow:hidden;background:var(--background);font-family:Inter,"Segoe UI",sans-serif;color:var(--text)}
+.ms{font-family:"Material Symbols Rounded";font-weight:400;font-size:40px;line-height:1;width:40px;display:inline-block;text-align:center;font-feature-settings:"liga" 1;flex:0 0 auto}
+.abs{position:absolute}
+.nc-top{position:absolute;left:96px;top:54px;z-index:30}
+.nc-tray{position:absolute;right:96px;top:54px;height:80px;display:flex;align-items:center;gap:24px;z-index:30}
+.nc-title{position:absolute;left:96px;top:164px;width:1728px;margin:0;line-height:58px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nc-gtitle{position:absolute;left:96px;top:164px;margin:0;font-size:64px;font-weight:300;line-height:77px}
+.bar{position:absolute;left:96px;top:277px;width:1728px;height:76px;display:flex;align-items:center;gap:16px}
+.ch{display:inline-flex;align-items:center;gap:16px;height:76px;box-sizing:border-box;padding:0 36px;border-radius:38px;font-size:30px;white-space:nowrap;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.ch.btn{font-weight:600}.ch.first{margin-left:auto}
+.col{position:absolute;display:flex;flex-direction:column;width:960px}
+.badges{display:flex;gap:8px;height:36px}
+.badges .rw-badge{text-transform:uppercase}
+.dev{margin-top:16px;line-height:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sum{margin-top:16px;line-height:40px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.acts{margin-top:32px;display:flex;gap:24px;align-items:center}
+.btn{border:0;margin:0;box-sizing:border-box;padding:0 48px;min-width:280px;font-family:inherit;font-size:34px;font-weight:600;white-space:nowrap}
+.btn.dim{background:color-mix(in srgb, var(--primaryFill) 40%, transparent) !important}
+.btn.dim .lb{opacity:.4}
+.line{margin-top:16px;font-size:24px;line-height:30px}
+.line + .line{margin-top:8px}
+.line.warn{color:var(--warningText)}
+.trust{margin-top:16px;align-self:flex-start;height:84px;border-radius:42px;padding:0 32px;display:flex;align-items:center;gap:16px;font-size:30px}
+.art{position:absolute;left:1120px;top:0;width:704px;height:396px;border-radius:18px;overflow:hidden}
+.ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:300}
+.sec{position:absolute;left:96px}
+.h{font-size:34px;font-weight:600;line-height:41px;margin-bottom:16px;white-space:nowrap}
+.cp{position:relative;width:852px;height:140px;box-sizing:border-box;border-radius:32px;padding:0 24px 0 16px;display:flex;align-items:center;gap:24px}
+.cp .pic{position:relative;width:192px;height:108px;border-radius:18px;overflow:hidden;flex:0 0 auto}
+.cp .tx{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:8px}
+.cp .t1{font-size:30px;line-height:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp .t2{font-size:24px;line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp .rw-badge{text-transform:uppercase;flex:0 0 auto}
+.shade{position:absolute;left:0;right:0;top:898px;height:182px;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 44px,var(--background) 88px);z-index:10}
+.hints{position:absolute;left:96px;top:986px;z-index:31}
+.cell{position:absolute}
+.note{position:absolute;font-size:24px;line-height:29px;color:var(--textDim)}
+.head{position:absolute;font-size:34px;font-weight:600;line-height:41px}
+</style>
+</helmet>
+<div class="rw rw-screen nc" data-theme="{{theme}}" style="{{rootStyle}}">
+  <div class="rw-backdrop"></div>
+
+  <sc-if value="{{isGrid}}" hint-placeholder-val="{{false}}">
+    <div class="rw-glass strong rw-pillbar rw-shadow-pill nc-top">
+      <sc-for list="{{nav}}" as="n" hint-placeholder-count="5"><span class="{{n.cls}}">{{n.label}}</span></sc-for>
+      <span class="rw-navpill"><span class="ms">settings</span></span>
+    </div>
+    <div class="nc-tray">
+      <div class="rw-glass strong rw-pillbar rw-shadow-pill"><span class="rw-navpill"><span class="ms">notifications</span></span></div>
+      <span style="display:flex;align-items:center;gap:16px"><span class="rw-avatar" style="width:48px;height:48px;font-size:26px;font-weight:600;background:var(--tileSettings)">A</span><span class="t-body">Ada</span></span>
+      <span style="font-size:34px;font-weight:600">20:41</span>
+    </div>
+    <h1 class="nc-gtitle">{{S.games}}</h1>
+    <div class="bar">
+      <span class="ch" role="button" aria-label="{{S.search}}"><span class="ms">search</span><span style="color:var(--textDim)">{{S.search}}</span></span>
+      <span class="ch btn first" role="button" aria-label="{{S.filter}}"><span class="ms">filter_list</span>{{S.filter}}</span>
+      <span class="ch btn" role="button" aria-label="{{S.sv}}"><span class="ms">sort</span>{{S.sv}}</span>
+    </div>
+    <sc-for list="{{covers}}" as="c" hint-placeholder-count="6">
+      <div class="cell" style="{{c.style}}"><dc-import name="Cover" item="{{c.item}}" w="264" ground="blur" focused="{{c.focused}}" fit="fill" hint-size="264px,468px"></dc-import></div>
+    </sc-for>
+  </sc-if>
+
+  <sc-if value="{{isPage}}" hint-placeholder-val="{{true}}">
+    <div class="t-title nc-title">{{pageTitle}}</div>
+  </sc-if>
+
+  <sc-for list="{{heads}}" as="hd" hint-placeholder-count="0"><div class="{{hd.cls}}" style="{{hd.style}}">{{hd.text}}</div></sc-for>
+
+  <div style="{{clipStyle}}"><div style="{{moveStyle}}">
+  <sc-for list="{{blocks}}" as="b" hint-placeholder-count="1">
+    <div class="col" style="{{b.pos}}">
+      <div class="badges"><sc-for list="{{b.badges}}" as="g" hint-placeholder-count="1"><span class="{{g.cls}}">{{g.t}}</span></sc-for></div>
+      <sc-if value="{{b.hasDev}}" hint-placeholder-val="{{true}}"><div class="t-body dev">{{b.dev}}</div></sc-if>
+      <sc-if value="{{b.hasSum}}" hint-placeholder-val="{{true}}"><div class="t-body sum">{{b.sum}}</div></sc-if>
+      <sc-if value="{{b.hasActs}}" hint-placeholder-val="{{true}}">
+        <div class="acts">
+          <sc-for list="{{b.buttons}}" as="x" hint-placeholder-count="1"><button type="button" class="{{x.cls}}"><span class="lb">{{x.t}}</span></button></sc-for>
+          <sc-if value="{{b.gear}}" hint-placeholder-val="{{false}}"><button type="button" class="rw-iconbtn" aria-label="{{S.gameOptions}}" style="width:84px;height:84px;border:0"><span class="ms">settings</span></button></sc-if>
+        </div>
+      </sc-if>
+      <sc-for list="{{b.lines}}" as="l" hint-placeholder-count="1"><div class="{{l.cls}}">{{l.t}}</div></sc-for>
+      <sc-if value="{{b.hasTrust}}" hint-placeholder-val="{{true}}">
+        <div class="{{b.trustCls}}"><span class="ms" style="color:var(--toastSuccess)">check_circle</span><span>{{S.signed}}</span><span class="ms">chevron_right</span></div>
+      </sc-if>
+    </div>
+  </sc-for>
+
+  <sc-if value="{{hasArt}}" hint-placeholder-val="{{true}}">
+    <div class="art" style="background:{{artBg}}"><div class="ini" style="font-size:160px">{{artIni}}</div></div>
+  </sc-if>
+
+  <sc-for list="{{sections}}" as="s" hint-placeholder-count="0">
+    <div class="sec" style="{{s.pos}}">
+      <div class="h">{{s.heading}}</div>
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <sc-for list="{{s.rows}}" as="r" hint-placeholder-count="1">
+          <div class="{{r.cls}}" role="{{r.role}}" aria-label="{{r.t1}}">
+            <div class="pic" style="background:{{r.bg}}"><div class="ini" style="font-size:56px">{{r.ini}}</div></div>
+            <div class="tx"><div class="t1">{{r.t1}}</div><div class="t2" style="color:{{r.t2c}}">{{r.t2}}</div></div>
+            <sc-if value="{{r.hasPill}}" hint-placeholder-val="{{false}}"><span class="rw-badge">{{r.pill}}</span></sc-if>
+            <sc-if value="{{r.chev}}" hint-placeholder-val="{{true}}"><span class="ms">chevron_right</span></sc-if>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </sc-for>
+  </div></div>
+
+  <sc-if value="{{screen}}" hint-placeholder-val="{{true}}">
+    <div class="shade"></div>
+    <div class="rw-hints hints">
+      <sc-for list="{{hints}}" as="h" hint-placeholder-count="2">
+        <span class="rw-hint"><span class="pair"><sc-for list="{{h.glyphs}}" as="g" hint-placeholder-count="1"><span class="{{g.cls}}">{{g.t}}</span></sc-for></span>{{h.text}}</span>
+      </sc-for>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["grid","page","rom","states"],"default":"page"},"state":{"editor":"enum","options":["needs","nodrive","guest","importing","nomatch","has","several","absent","denied","unread"],"default":"needs"},"focus":{"editor":"enum","options":["button","copy"],"default":"button"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // RUY-1938: a .play port that declares requires.rom, and its ROM entry. Sizes in 1080p design px (x u).
+    const scene = this.props.scene ?? 'page';
+    const state0 = this.props.state ?? 'needs';
+    const focus = this.props.focus ?? 'button';
+    const lang = this.props.lang ?? 'en';
+    const theme = this.props.theme ?? 'dreamglass';
+    const E = { home: 'Home', games: 'Games', apps: 'Apps', media: 'Media', store: 'Store', search: 'Search', filter: 'Filter', sv: 'Sort & view',
+      open: 'Open', select: 'Select', options: 'Options', back: 'Back', sections: 'Sections', running: 'Running', unavailable: 'Unavailable',
+      needs: 'Needs your copy', yourCopy: 'Your copy', usedBy: 'Games that use this copy', play: 'Play', importUsb: 'Import from USB', gameOptions: 'Game options',
+      age: '12+', play_src: 'ROM Manager', signed: 'Signed by Harbor Lights Studio', dev: 'Harbor Lights Studio',
+      sum: 'A fan-made remaster of Lanternfall with widescreen, 60 fps and rebuilt music. Bring your own copy of the original game.',
+      romSys: 'Mega Drive',
+      lNeeds: 'It plays your own Mega Drive game. Import it from a USB drive.',
+      lNoDrive: 'Plug in a USB drive first.',
+      lGuest: 'Guests can’t import games. Switch to your profile to add some.',
+      lImporting: 'Importing from KINGSTON · 42 %',
+      lNoMatch: 'That import had no version this game accepts.',
+      lHas: 'Uses your copy of Lanternfall.',
+      lSeveral: 'You have 2 versions it accepts. It asks which one when it starts.',
+      lAbsent: 'Connect the drive with your copy of Lanternfall.',
+      lDenied: 'You didn’t allow it to use your copy. Change this in Settings, Privacy, Lanternfall DX.',
+      lRomPlays: 'Plays with Lanternfall DX, chosen for this game.',
+      notIn: 'Mega Drive · Not in your collection', rEu: 'Europe · Mega Drive · 1.0 MB', rUs: 'USA · Mega Drive · 1.0 MB' };
+    const T = { home: 'Ana ekran', games: 'Oyunlar', apps: 'Uygulamalar', media: 'Medya', store: 'Mağaza', search: 'Ara', filter: 'Filtre', sv: 'Sırala ve görünüm',
+      open: 'Aç', select: 'Seç', options: 'Seçenekler', back: 'Geri', sections: 'Bölümler', running: 'Çalışıyor', unavailable: 'Kullanılamıyor',
+      needs: 'Kopyanız gerekli', yourCopy: 'Kopyanız', usedBy: 'Bu kopyayı kullanan oyunlar', play: 'Oyna', importUsb: 'USB’den içe aktar', gameOptions: 'Oyun seçenekleri',
+      age: '12+', play_src: 'ROM Yöneticisi', signed: 'İmzalayan: Harbor Lights Studio', dev: 'Harbor Lights Studio',
+      sum: 'Lanternfall’un geniş ekran, 60 fps ve yeniden yapılmış müzikli hayran yapımı yeniden sürümü. Orijinal oyunun kendi kopyanızı getirin.',
+      romSys: 'Mega Drive',
+      lNeeds: 'Kendi Mega Drive oyununuzla oynanır. Bir USB sürücüden içe aktarın.',
+      lNoDrive: 'Önce bir USB sürücü takın.',
+      lGuest: 'Misafirler oyun içe aktaramaz. Oyun eklemek için kendi profilinize geçin.',
+      lImporting: 'İçe aktarım: KINGSTON · %42',
+      lNoMatch: 'Bu içe aktarımda oyunun kabul ettiği bir sürüm yoktu.',
+      lHas: 'Kendi Lanternfall kopyanızı kullanır.',
+      lSeveral: 'Kabul ettiği 2 sürümünüz var. Başladığında hangisini kullanacağını sorar.',
+      lAbsent: 'Kendi Lanternfall kopyanızın sürücüsünü takın.',
+      lDenied: 'Kopyanızı kullanmasına izin vermediniz. Bunu Ayarlar, Gizlilik, Lanternfall DX bölümünden değiştirebilirsiniz.',
+      lRomPlays: 'Lanternfall DX ile oynanır; bu oyun için seçildi.',
+      notIn: 'Mega Drive · Koleksiyonunuzda yok', rEu: 'Avrupa · Mega Drive · 1,0 MB', rUs: 'ABD · Mega Drive · 1,0 MB' };
+    const S = lang === 'tr' ? T : E;
+    const tint = (h) => 'linear-gradient(135deg, hsl(' + h + ', 55%, 42%), hsl(' + h + ', 55%, 18%))';
+    const glyph = (t) => ({ t: t, cls: t.length > 1 ? 'rw-glyph pill' : 'rw-glyph' });
+    const H = (gs, text) => ({ glyphs: gs.map(glyph), text: text });
+    const out = { theme: theme, S: S, isGrid: false, isPage: false, screen: true, hasArt: false, artBg: '', artIni: '',
+      covers: [], heads: [], blocks: [], sections: [], hints: [], nav: [], pageTitle: '',
+      rootStyle: 'width:1920px;height:1080px', clipStyle: 'position:absolute;left:0;top:0;right:0;bottom:0', moveStyle: 'position:absolute;left:0;top:0;right:0;bottom:0' };
+
+    // ---- the port's header column, one per state --------------------------------------------------
+    const PORT_H = 72, ROM_H = 30;
+    const block = (st, pos, opts) => {
+      const o = opts || {};
+      const btn = (t, kind, foc) => ({ t: t, cls: 'rw-btn btn ' + kind + (foc ? ' is-focus' : '') });
+      const line = (t, warn) => ({ t: t, cls: 'line' + (warn ? ' warn' : '') });
+      const bf = o.focus !== 'copy' && o.focus !== 'trust';
+      const badges = [{ t: S.age, cls: 'rw-badge' }];
+      let buttons = [], lines = [];
+      const needsState = ['needs', 'nodrive', 'guest', 'importing', 'nomatch'].indexOf(st) >= 0;
+      if (needsState) badges.unshift({ t: S.needs, cls: 'rw-badge' });
+      if (st === 'absent') badges.unshift({ t: S.unavailable, cls: 'rw-badge' });
+      if (st === 'needs') { buttons = [btn(S.importUsb, 'primary', bf)]; lines = [line(S.lNeeds)]; }
+      if (st === 'nodrive') { buttons = [btn(S.importUsb, 'primary dim', bf)]; lines = [line(S.lNeeds), line(S.lNoDrive)]; }
+      if (st === 'guest') { lines = [line(S.lNeeds), line(S.lGuest)]; }
+      if (st === 'importing') { buttons = [btn(S.importUsb, 'primary dim', bf)]; lines = [line(S.lImporting)]; }
+      if (st === 'nomatch') { buttons = [btn(S.importUsb, 'primary', bf)]; lines = [line(S.lNeeds), line(S.lNoMatch, true)]; }
+      if (st === 'has') { buttons = [btn(S.play, 'primary', bf)]; lines = [line(S.lHas)]; }
+      if (st === 'several') { buttons = [btn(S.play, 'primary', bf)]; lines = [line(S.lSeveral)]; }
+      if (st === 'absent') { buttons = [btn(S.play, 'primary dim', bf)]; lines = [line(S.lAbsent)]; }
+      if (st === 'denied') { buttons = [btn(S.play, 'primary', bf)]; lines = [line(S.lDenied)]; }
+      if (st === 'unread') { buttons = [btn(S.play, 'primary', bf)]; lines = []; }
+      const trustFocus = o.focus === 'trust' || st === 'guest';
+      return { pos: pos, badges: badges, hasDev: !o.compact, dev: S.dev, hasSum: !o.compact, sum: S.sum,
+        hasActs: buttons.length > 0, buttons: buttons, gear: false, lines: lines,
+        hasTrust: true, trustCls: 'rw-glass trust' + (trustFocus ? ' is-focus' : '') };
+    };
+    const copyRows = (st, foc) => {
+      if (st === 'unread') return [];
+      const row = (t1, t2, extra) => Object.assign({ cls: 'rw-glass cp', role: 'button', t1: t1, t2: t2, t2c: 'var(--text)', bg: tint(ROM_H), ini: 'L', chev: true, hasPill: false, pill: '' }, extra || {});
+      if (['needs', 'nodrive', 'guest', 'importing', 'nomatch'].indexOf(st) >= 0)
+        return [row('Lanternfall', S.notIn, { role: 'img', chev: false, t2c: 'var(--textDim)', bg: 'var(--glass)' })];
+      if (st === 'several') return [row('Lanternfall', S.rEu, { cls: 'rw-glass cp' + (foc ? ' is-focus' : '') }), row('Lanternfall', S.rUs)];
+      if (st === 'absent') return [row('Lanternfall', S.rEu, { cls: 'rw-glass cp' + (foc ? ' is-focus' : ''), hasPill: true, pill: S.unavailable })];
+      return [row('Lanternfall', S.rEu, { cls: 'rw-glass cp' + (foc ? ' is-focus' : '') })];
+    };
+
+    if (scene === 'grid') {
+      out.isGrid = true;
+      out.nav = [S.home, S.games, S.apps, S.media, S.store].map((l, i) => ({ label: l, cls: 'rw-navpill' + (i === 1 ? ' current' : '') }));
+      const G = [
+        { t: 'Lanternfall DX', h: PORT_H, pill: S.needs, st: 'needs' },
+        { t: 'Lanternfall', h: ROM_H },
+        { t: 'Tin Harbor', h: 60 },
+        { t: 'Moss & Meteor', h: 150, pill: S.running, st: 'running' },
+        { t: 'Paper Comet', h: 210 },
+        { t: 'Velvet Circuit', h: 320 },
+        { t: 'Glass Orchard', h: 110 }, { t: 'North Lantern', h: 260 }, { t: 'Copper Tide', h: 15 }, { t: 'Hollow Pines', h: 180 }, { t: 'Kite Patrol', h: 340 }, { t: 'Saltwind', h: 200 }];
+      G.forEach((g, k) => {
+        const y = 393 + Math.floor(k / 6) * 492;
+        if (y >= 1000) return;
+        const foc = k === 0, peek = !foc && y + 468 > 898;
+        out.covers.push({ style: 'left:' + (108 + (k % 6) * 288) + 'px;top:' + y + 'px;z-index:' + (foc ? 3 : 1) + ';opacity:' + (peek ? 0.7 : 1),
+          focused: foc, item: { t: g.t, a: 0, h: g.h, url: '', st: g.st || '', pill: g.pill || '', d: '' } });
+      });
+      out.hints = [H(['A'], S.open), H(['Start'], S.options), H(['B'], S.back), H(['LB', 'RB'], S.sections)];
+      return out;
+    }
+
+    if (scene === 'states') {
+      out.screen = false;
+      out.rootStyle = 'width:2112px;height:2440px';
+      const list = [['needs', 'Needs your copy: Import from USB (focused)'], ['nodrive', 'No USB drive plugged in: Import dimmed, keeps the focus'],
+        ['guest', 'A guest: no Import; the focus starts on the trust row'], ['importing', 'An import runs (the sheet was closed): Import dimmed'],
+        ['nomatch', 'The import ended without a version it accepts'], ['has', 'Your copy is in the collection: Play'],
+        ['several', 'Two versions it accepts: Play; the door asks which'], ['absent', 'Your copy is on a drive that is not plugged in: Play dimmed'],
+        ['denied', 'You chose Don’t allow on the ROM door’s card'], ['unread', 'The Library could not answer: no badge, no line, Play']];
+      out.heads.push({ cls: 'head', style: 'left:96px;top:40px', text: 'Lanternfall DX: the header of its game page in every state (the column x 96, 960 wide; the art at x 1120 is unchanged)' });
+      list.forEach((s, i) => {
+        const x = 96 + (i % 2) * 1056, y = 200 + Math.floor(i / 2) * 448;
+        out.heads.push({ cls: 'note', style: 'left:' + x + 'px;top:' + (y - 56) + 'px;width:960px', text: (i + 1) + '  ' + s[1] });
+        out.blocks.push(block(s[0], 'left:' + x + 'px;top:' + y + 'px', { compact: true }));
+      });
+      return out;
+    }
+
+    out.isPage = true;
+    out.clipStyle = 'position:absolute;left:0;top:258px;width:1920px;height:704px;overflow:hidden';
+    out.hasArt = true;
+    if (scene === 'rom') {
+      out.pageTitle = 'Lanternfall';
+      out.artBg = tint(ROM_H); out.artIni = 'L';
+      out.blocks.push({ pos: 'left:96px;top:0px', badges: [{ t: S.play_src, cls: 'rw-badge' }, { t: S.age, cls: 'rw-badge' }],
+        hasDev: true, dev: S.romSys, hasSum: false, sum: '', hasActs: true, buttons: [{ t: S.play, cls: 'rw-btn btn primary is-focus' }], gear: true,
+        lines: [{ t: S.lRomPlays, cls: 'line' }], hasTrust: false, trustCls: '' });
+      out.sections.push({ pos: 'top:' + (396 + 64) + 'px', heading: S.usedBy,
+        rows: [{ cls: 'rw-glass cp', role: 'button', t1: 'Lanternfall DX', t2: S.dev, t2c: 'var(--text)', bg: tint(PORT_H), ini: 'L', chev: true, hasPill: false, pill: '' }] });
+      out.hints = [H(['A'], S.select), H(['B'], S.back)];
+      return out;
+    }
+
+    // scene 'page': the port's game page
+    out.pageTitle = 'Lanternfall DX';
+    out.artBg = tint(PORT_H); out.artIni = 'L';
+    const foc = focus === 'copy' ? 'copy' : (state0 === 'guest' ? 'trust' : 'button');
+    const b = block(state0, 'left:96px;top:0px', { focus: foc });
+    out.blocks.push(b);
+    // header height: badges 36, developer 16 + 36, summary 16 + 80, buttons 32 + 84, lines 16 + 30 (+ 8 + 30 each), trust 16 + 84
+    const hh = 36 + 52 + 96 + (b.hasActs ? 116 : 0) + b.lines.length * 38 + (b.lines.length ? 8 : 0) + 100;
+    const top = Math.max(396, hh) + 64;
+    // the column moves so a focused block below the header has its heading at y 258 (02 1.8)
+    if (foc === 'copy') out.moveStyle = 'position:absolute;left:0;right:0;top:' + (-top) + 'px;height:2000px';
+    const rows = copyRows(state0, foc === 'copy');
+    if (rows.length) out.sections.push({ pos: 'top:' + top + 'px', heading: S.yourCopy, rows: rows });
+    out.hints = foc === 'copy' ? [H(['A'], S.open), H(['B'], S.back)] : (state0 === 'nodrive' || state0 === 'importing' ? [H(['B'], S.back)] : [H(['A'], S.select), H(['B'], S.back)]);
+    return out;
+  }
+}
+</script>
+</body>
+</html>

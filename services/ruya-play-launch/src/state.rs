@@ -3,7 +3,7 @@
 //!
 //! ```json
 //! {"format":1,"epoch":2,"backup_of":null,"setup_done":["vcredist"],
-//!  "setup_failed":null,"game_build":7,
+//!  "setup_failed":null,"launch_failed":null,"game_build":7,
 //!  "runner":{"component":"wine","family":"wine","version":"10.2","source":"system",
 //!            "hash":"<64 hex>"}}
 //! ```
@@ -63,6 +63,10 @@ pub struct State {
     pub setup_done: Vec<String>,
     /// The last setup step that failed, until a launch passes every step.
     pub setup_failed: Option<SetupFailure>,
+    /// The code of the last launch that failed to get the player's ROM (`launch.rom_*`,
+    /// [`crate::rom::codes`]), until a launch gets past that step. Only the code: never the ROM's
+    /// path, id or title.
+    pub launch_failed: Option<String>,
     /// The runner of the last launch.
     pub runner: Option<RunnerInUse>,
     /// The package `build` the game tree of `run.writable` was made from (ADR-040); none when
@@ -129,6 +133,10 @@ fn runner_of(v: &Value) -> Option<RunnerInUse> {
     })
 }
 
+fn code_of(v: &Value) -> Option<String> {
+    text(v.as_object()?.get("code"))
+}
+
 fn failure_of(v: &Value) -> Option<SetupFailure> {
     let o = v.as_object()?;
     Some(SetupFailure {
@@ -158,6 +166,7 @@ impl State {
             backup_of: o.get("backup_of").and_then(Value::as_u64),
             setup_done,
             setup_failed: o.get("setup_failed").and_then(failure_of),
+            launch_failed: o.get("launch_failed").and_then(code_of),
             runner: o.get("runner").and_then(runner_of),
             game_build: o.get("game_build").and_then(Value::as_u64),
         })
@@ -179,6 +188,7 @@ impl State {
             "backup_of": self.backup_of,
             "setup_done": self.setup_done,
             "setup_failed": failed,
+            "launch_failed": self.launch_failed.as_ref().map(|code| json!({"code": code})),
             "runner": runner,
             "game_build": self.game_build,
         });
@@ -283,6 +293,7 @@ mod tests {
                 step: "dx".into(),
                 message: "It failed.".into(),
             }),
+            launch_failed: Some("launch.rom_cancelled".into()),
             runner: Some(RunnerInUse {
                 component: "wine".into(),
                 family: "wine".into(),

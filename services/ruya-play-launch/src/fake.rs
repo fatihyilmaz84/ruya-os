@@ -2,9 +2,10 @@
 //! modes the launcher set, and a record of the programs run. It keeps the real one's rules: a link
 //! is never followed by a read, a list, a write, a copy or a move.
 
+use crate::door::{status, DoorClient, DoorError, DoorEvent, HeldRom};
 use crate::os::{join, too_deep, Command, Exit, Kind, LaunchOs, NotFollowed, MAX_COPY_DEPTH};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read};
 use std::time::Duration;
 
@@ -51,6 +52,8 @@ pub struct FakeOs {
     /// Paths whose [`LaunchOs::rename`] (as the source) fails with this error, to cut a rebuild
     /// short at a known step.
     pub rename_errors: BTreeMap<String, io::ErrorKind>,
+    /// The fds [`LaunchOs::inherit`] let pass, in order.
+    pub inherited: Vec<i32>,
 }
 
 fn parent(path: &str) -> Option<&str> {
@@ -442,8 +445,141 @@ impl LaunchOs for FakeOs {
         Ok((exit, total))
     }
 
+    fn inherit(&mut self, fds: &[i32]) -> io::Result<()> {
+        self.inherited.extend_from_slice(fds);
+        Ok(())
+    }
+
     fn log(&self, line: &str) {
         self.lines.borrow_mut().push(line.to_string());
+    }
+}
+
+/// A door call as [`FakeDoor`] saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoorCall {
+    /// [`DoorClient::open`]: connected and subscribed.
+    Open,
+    /// `ListRoms("held")`.
+    ListHeld,
+    /// `RequestRomAccess("hash", {system, sha1s})`.
+    RequestHash {
+        /// The system asked for.
+        system: String,
+        /// The SHA-1s asked for.
+        sha1s: Vec<String>,
+    },
+    /// `CancelRomAccess(request)`.
+    Cancel(String),
+    /// A wait for the next signal.
+    Wait,
+    /// `OpenRom(id)`.
+    OpenRom(String),
+    /// [`DoorClient::close`].
+    Close,
+}
+
+/// A door that answers from a script and records every call: for the tests and development. New,
+/// it is a console without a door: [`DoorClient::open`] fails as an unreachable bus does.
+#[derive(Debug)]
+pub struct FakeDoor {
+    /// Every call, in order.
+    pub calls: Vec<DoorCall>,
+    /// What [`DoorClient::open`] answers.
+    pub open: Result<(), DoorError>,
+    /// The answers of `ListRoms("held")` in turn; the last one repeats.
+    pub held: VecDeque<Result<(String, Vec<HeldRom>), DoorError>>,
+    /// The answer of `RequestRomAccess`.
+    pub request: Result<(String, String), DoorError>,
+    /// The signals in turn; when none is left, a wait runs out (`None`).
+    pub events: VecDeque<DoorEvent>,
+    /// The answer of `OpenRom`.
+    pub opened: Result<(String, Vec<(String, i32)>), DoorError>,
+}
+
+impl Default for FakeDoor {
+    fn default() -> Self {
+        let none = || DoorError::Bus("no door in this fake".into());
+        FakeDoor {
+            calls: Vec::new(),
+            open: Err(none()),
+            held: VecDeque::new(),
+            request: Err(none()),
+            events: VecDeque::new(),
+            opened: Err(none()),
+        }
+    }
+}
+
+impl FakeDoor {
+    /// A console without a door.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A door the instance reaches, holding `held` (`ListRoms("held")` answers `ok` and them),
+    /// whose requests open as `request-1` and whose `OpenRom` gives `opened` (`ok`).
+    pub fn reachable(held: Vec<HeldRom>, opened: Vec<(String, i32)>) -> Self {
+        FakeDoor {
+            open: Ok(()),
+            held: VecDeque::from([Ok((status::OK.to_string(), held))]),
+            request: Ok((status::OK.to_string(), "request-1".to_string())),
+            opened: Ok((status::OK.to_string(), opened)),
+            ..Self::default()
+        }
+    }
+
+    /// How many connections were opened.
+    pub fn opens(&self) -> usize {
+        self.calls.iter().filter(|c| **c == DoorCall::Open).count()
+    }
+}
+
+impl DoorClient for FakeDoor {
+    fn open(&mut self) -> Result<(), DoorError> {
+        self.calls.push(DoorCall::Open);
+        self.open.clone()
+    }
+
+    fn list_held(&mut self) -> Result<(String, Vec<HeldRom>), DoorError> {
+        self.calls.push(DoorCall::ListHeld);
+        let answer = if self.held.len() > 1 {
+            self.held.pop_front()
+        } else {
+            self.held.front().cloned()
+        };
+        answer.unwrap_or_else(|| Err(DoorError::Bus("no answer scripted".into())))
+    }
+
+    fn request_hash(
+        &mut self,
+        system: &str,
+        sha1s: &[String],
+    ) -> Result<(String, String), DoorError> {
+        self.calls.push(DoorCall::RequestHash {
+            system: system.to_string(),
+            sha1s: sha1s.to_vec(),
+        });
+        self.request.clone()
+    }
+
+    fn cancel_request(&mut self, request: &str) -> Result<String, DoorError> {
+        self.calls.push(DoorCall::Cancel(request.to_string()));
+        Ok(status::OK.to_string())
+    }
+
+    fn next_event(&mut self, _within: Duration) -> Result<Option<DoorEvent>, DoorError> {
+        self.calls.push(DoorCall::Wait);
+        Ok(self.events.pop_front())
+    }
+
+    fn open_rom(&mut self, id: &str) -> Result<(String, Vec<(String, i32)>), DoorError> {
+        self.calls.push(DoorCall::OpenRom(id.to_string()));
+        self.opened.clone()
+    }
+
+    fn close(&mut self) {
+        self.calls.push(DoorCall::Close);
     }
 }
 

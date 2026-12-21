@@ -23,8 +23,10 @@ import RuyaShell
 // then the picker's) and whether the active profile may answer it (`allowed`: a delete needs the admin who
 // asked, Platform.mayManage; an import the profile that asked, no guest, Platform.mayImport; an access request only needs to be the active profile's, guests and non-admins included).
 // A card is shown only while `canShowFor(app)` (the Shell's rule: that app is `frontApp`, with no Hub, other modal,
-// launch or screen saver over it); otherwise it is held. The app is not frozen while a card is up; the Shell routes its
-// pads to "overlay" and the card has the keys.
+// close screen or screen saver over it); otherwise it is held. The app is not frozen while a card is up; the Shell routes
+// its pads to "overlay" and the card has the keys. While an app is launched, `frontApp` is that app once Session1 started
+// it (RUY-1940): its card shows over the launch splash, which keeps its place under the card ("Still starting" waits),
+// and stays up when the app's window takes over; every other app's request is held until the splash is gone.
 //
 // An answered request (`answering`, Platform's: from the answer's send until the service's reply) is hidden at once; an
 // access answer the service could not take (`failed`: the request stays open, no longer answering) brings its card

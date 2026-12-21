@@ -19,9 +19,18 @@ path = "src/main.rs"
 ruya-play-format = { path = "../ruya-play-format" }  # the one parser, resolve(), prefix_dir and the env deny table
 serde_json = "1"  # the status file (already in the tree)
 ruya-fs = { path = "../ruya-fs" }  # every copy, removal and write in the game's data, never through a link (RUY-911)
+ruya-ids = { path = "../ruya-ids" }  # the ROM door's ids and member order (ADR-048 A11 point 7); no dependencies
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"  # kill(-pgid) for a setup step that ran out of time (already in the tree)
+libc = "0.2"  # kill(-pgid) for a setup step that ran out of time, fcntl for the ROM's fds (already in the tree)
+# The ROM door's client (ADR-039 amendment 2): a unix-socket bus connection only (`connect_bus`),
+# EXTERNAL auth by geteuid, no NSS lookup on a client connection (already in the tree, as every
+# service's).
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+futures-lite = "2"  # the wait for a signal against a timer (already in the tree through zbus)
+async-io = "2"  # that timer (already in the tree through zbus)
+serde = "1"  # the bounds of a typed door call (already in the tree through zbus)
 
 [dev-dependencies]
 tempfile = "3"  # the Linux-only tests of LinuxOs (already in the tree)
+ruya-contract-test = { path = "../ruya-contract-test" }  # the door client's calls, record keys and statuses against api/dbus (RUY-1939)

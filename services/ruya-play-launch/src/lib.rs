@@ -6,23 +6,28 @@
 //!    ([`load`]; untrusted even after install, but no full `validate`: `/app` also holds the OS's
 //!    folders and a content pass would hash gigabytes at every launch),
 //! 2. finds the OS's runners under `/app/runners` ([`runners::scan`]),
-//! 3. decides the command ([`plan::plan`], pure, through `resolve::resolve`),
-//! 4. makes or updates the game tree of `run.writable` ([`game`], ADR-040), prepares the prefix
+//! 3. gets the player's ROM through the ROM door when the launch needs `${rom}`
+//!    ([`plan::rom_needed`], [`rom::fetch`] through [`door::DoorClient`]; ADR-039 amendment 2),
+//! 4. decides the command ([`plan::plan`], pure, through `resolve::resolve`),
+//! 5. makes or updates the game tree of `run.writable` ([`game`], ADR-040), prepares the prefix
 //!    and runs the setup steps ([`prepare`]), keeping the status file ([`state`]) up to date,
-//! 5. and `exec`s the game (the binary; no shell).
+//! 6. and `exec`s the game (the binary; no shell).
 //!
 //! Every effect goes through [`os::LaunchOs`]; a failure is one sentence ([`Failure`]) the shell
 //! shows.
 
+pub mod door;
 pub mod fake;
 pub mod game;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod os;
 pub mod plan;
+pub mod rom;
 pub mod runners;
 pub mod state;
 
+use door::DoorClient;
 use os::{join, AppSource, Command, Exit, LaunchOs, NotFollowed};
 use plan::{Action, Inputs, Plan, PrefixPlan, SetupRun};
 use ruya_play_format::limits::{MAX_MANIFEST_BYTES, MAX_TABLE_BYTES};
@@ -225,10 +230,12 @@ pub fn dry_run(
     Ok(DryRun { runner })
 }
 
-/// Everything before the `exec`: load, find runners, plan, prepare the prefix, run the setup
-/// steps, write the status file. Returns the game's command.
+/// Everything before the `exec`: load, find runners, get the player's ROM through `door` when the
+/// launch needs it, plan, prepare the prefix, run the setup steps, write the status file. Returns
+/// the game's command.
 pub fn prepare(
     os: &mut dyn LaunchOs,
+    door: &mut dyn DoorClient,
     args: &[String],
     base_env: &BTreeMap<String, String>,
 ) -> Result<Command, Failure> {
@@ -250,6 +257,26 @@ pub fn prepare(
             .is_some(),
         None => false,
     };
+    let rom = match loaded.manifest.requires.rom.first() {
+        Some(need) if plan::rom_needed(&loaded.manifest, &state, prefix_exists) => {
+            match rom::fetch(os, door, need, base_env) {
+                Ok(path) => Some(path),
+                Err(f) => {
+                    state.launch_failed = Some(f.code.clone());
+                    if let Err(e) = save(os, &data, &state) {
+                        os.log(&e.message);
+                    }
+                    return Err(f);
+                }
+            }
+        }
+        // Without requires.rom the format refuses `${rom}` (an old package's would fail in the
+        // plan with launch.placeholder).
+        _ => None,
+    };
+    if state.launch_failed.take().is_some() {
+        save(os, &data, &state)?;
+    }
     let plan = plan::plan(&Inputs {
         manifest: &loaded.manifest,
         bundled: &loaded.bundled,
@@ -258,6 +285,7 @@ pub fn prepare(
         base_env,
         state: &state,
         prefix_exists,
+        rom: rom.as_deref(),
     })?;
     for n in &plan.notes {
         os.log(n);

@@ -109,6 +109,9 @@ pub trait LaunchOs {
     /// how the last one run ended and how long they took. Each runs in its own process group; on
     /// the timeout every group started is killed.
     fn run(&mut self, cmds: &[Command], timeout: Duration) -> io::Result<(Exit, Duration)>;
+    /// Let the open fds `fds` (the player's ROM, [`crate::rom`]) pass to the programs the
+    /// launcher starts and `exec`s: clear their close-on-exec flag, and no other fd's.
+    fn inherit(&mut self, fds: &[i32]) -> io::Result<()>;
     /// One line for the journal (stderr).
     fn log(&self, line: &str);
 }

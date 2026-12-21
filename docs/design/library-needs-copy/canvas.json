@@ -1,0 +1,202 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-20T21:00:00Z"
+ },
+ "title": "RuyaOS Library Needs Copy",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "Main: the parameterised screen (scene, state, focus, lang)"
+  },
+  "Cover.dc.html": {
+   "x": 2000,
+   "y": -1500,
+   "w": 264,
+   "h": 468,
+   "title": "Cover: the Cover card of RUY-1951, unchanged"
+  },
+  "Grid.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 Games grid: the port Lanternfall DX focused, its pill Needs your copy; its ROM entry beside it · 1080p"
+  },
+  "Grid-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 Games grid: the port Lanternfall DX focused, its pill Needs your copy; its ROM entry beside it · Türkçe · 1080p"
+  },
+  "Grid-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 720,
+   "title": "1 Games grid: the port Lanternfall DX focused, its pill Needs your copy; its ROM entry beside it · 720p"
+  },
+  "Grid-tr-720.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1280,
+   "h": 720,
+   "title": "1 Games grid: the port Lanternfall DX focused, its pill Needs your copy; its ROM entry beside it · Türkçe · 720p"
+  },
+  "Page-needs.dc.html": {
+   "x": 0,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 The port’s game page, no copy: Import from USB focused · 1080p"
+  },
+  "Page-needs-tr.dc.html": {
+   "x": 2000,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 The port’s game page, no copy: Import from USB focused · Türkçe · 1080p"
+  },
+  "Page-needs-720.dc.html": {
+   "x": 4000,
+   "y": 1200,
+   "w": 1280,
+   "h": 720,
+   "title": "2 The port’s game page, no copy: Import from USB focused · 720p"
+  },
+  "Page-needs-tr-720.dc.html": {
+   "x": 5360,
+   "y": 1200,
+   "w": 1280,
+   "h": 720,
+   "title": "2 The port’s game page, no copy: Import from USB focused · Türkçe · 720p"
+  },
+  "Page-has.dc.html": {
+   "x": 0,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 The port’s game page with the copy: Play focused, the Your copy row below it (Accept on it opens the ROM’s page) · 1080p"
+  },
+  "Page-has-tr.dc.html": {
+   "x": 2000,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 The port’s game page with the copy: Play focused, the Your copy row below it (Accept on it opens the ROM’s page) · Türkçe · 1080p"
+  },
+  "Page-has-720.dc.html": {
+   "x": 4000,
+   "y": 2400,
+   "w": 1280,
+   "h": 720,
+   "title": "3 The port’s game page with the copy: Play focused, the Your copy row below it (Accept on it opens the ROM’s page) · 720p"
+  },
+  "Rom-page.dc.html": {
+   "x": 0,
+   "y": 3600,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 The ROM entry’s game page: Plays with the port; Games that use this copy · 1080p"
+  },
+  "Rom-page-tr.dc.html": {
+   "x": 2000,
+   "y": 3600,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 The ROM entry’s game page: Plays with the port; Games that use this copy · Türkçe · 1080p"
+  },
+  "States.dc.html": {
+   "x": 0,
+   "y": 4800,
+   "w": 2112,
+   "h": 2440,
+   "title": "5 Every state of the port’s header · 1080p"
+  },
+  "States-tr.dc.html": {
+   "x": 2192,
+   "y": 4800,
+   "w": 2112,
+   "h": 2440,
+   "title": "5 Every state of the port’s header · Türkçe · 1080p"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Cover.dc.html",
+  "Grid.dc.html",
+  "Grid-tr.dc.html",
+  "Grid-720.dc.html",
+  "Grid-tr-720.dc.html",
+  "Page-needs.dc.html",
+  "Page-needs-tr.dc.html",
+  "Page-needs-720.dc.html",
+  "Page-needs-tr-720.dc.html",
+  "Page-has.dc.html",
+  "Page-has-tr.dc.html",
+  "Page-has-720.dc.html",
+  "Rom-page.dc.html",
+  "Rom-page-tr.dc.html",
+  "States.dc.html",
+  "States-tr.dc.html"
+ ],
+ "notes": {
+  "title": {
+   "x": 0,
+   "y": -1900,
+   "text": "RuyaOS Library Needs Copy (RUY-1938): a .play port that needs your ROM, and its link to the ROM entry",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "n1": {
+   "x": -1100,
+   "y": 0,
+   "w": 900,
+   "fill": "blue",
+   "size": 24,
+   "text": "Two entries, linked both ways (not merged): the port is a game of its own (its art, trust, activity, Options) and the ROM entry stays the player's copy, which other apps (an emulator) may also play. A merged tile would hide one of them and need a Library rule for which wins. The link: the port's page has a section Your copy (the ROM entry, Accept opens its page); the ROM's page lists the port under Games that use this copy, and its Play with picker lists the port (A13 point 2, PW-1b)."
+  },
+  "n2": {
+   "x": -1100,
+   "y": 1200,
+   "w": 900,
+   "fill": "orange",
+   "size": 24,
+   "text": "Needs your copy: the Cover card's solid neutral Badge (the Unavailable look), precedence Running > Closing > Installing > Unavailable > Needs your copy. Accept on the card opens the game page (no launch: the item has no Play while it needs the copy, like a Steam game); Home's hero shows Details only (focused); the Options menu has no Play row. The game page: Import from USB (PrimaryButton, focused) in place of Play, the status line, the trust row, then the Your copy section with the needed game (not a focus stop)."
+  },
+  "n3": {
+   "x": -1100,
+   "y": 2400,
+   "w": 900,
+   "fill": "blue",
+   "size": 24,
+   "text": "Your copy row: 852 x 140, radiusL, glass; art 192 x 108 radiusM 16 u in (the ROM's cover, else tint and initial), 24 u, title typeBody over typeCaption (region · system · size). Accept opens the ROM entry's game page; Back returns to the row. With two matching versions, one row each (16 u apart). The needed game (no copy): the same row, not focusable, line in textDim, no chevron."
+  },
+  "n4": {
+   "x": -1100,
+   "y": 3600,
+   "w": 900,
+   "fill": "gray",
+   "size": 24,
+   "text": "All art is tint and initial: the titles are made up (Lanternfall DX, a fan remaster of a made-up Mega Drive game Lanternfall). The trust row is TrustRow as built (RUY-802); its words here are a placeholder."
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-20T21:00:00Z"
+  }
+ ]
+}
