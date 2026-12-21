@@ -6,7 +6,7 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 
 ## State after lead-111 (Opus 5.5, 2026-12-21)
 
-- **Merged on main (train 1):** RUY-1968 (13847117), RUY-1986, the fold-in rule, RUY-1972 (20157c2d; `.ts` conflict merged with lconvert in Git Bash: PowerShell 5.1 mangles Turkish when piping `git show`). All Done. The ONE gate (`output\gate-train1.log`, worktrees 1968,1986,1972) was queued for the lock at handoff; this handoff merges after it. **If the gate was red or NOT RUN when you read this: re-run `merge-gate.ps1 -Worktree <the three>`, bisect on red.** Then remove those three worktrees (`worktree-done.ps1`).
+- **Merged on main (train 1):** RUY-1968 (13847117), RUY-1986, the fold-in rule, RUY-1972 (20157c2d; `.ts` conflict merged with lconvert in Git Bash: PowerShell 5.1 mangles Turkish when piping `git show`). All Done. The ONE gate was GREEN (full test, Qt 3280/0, after 1 h 40 min waiting for the lock); pushed. Note: `powershell -File merge-gate.ps1 -Worktree a,b,c` passes the list as ONE string (it found no marker and ran the full test): call it from PowerShell itself.
 - **Approved, not merged:** RUY-1903 (`...\RUY-1903`, `t/RUY-1903-disc-precedence`, a8a3706d; full test green): merge first in the next train (before RUY-1941). RUY-1996 (`...\RUY-1996`, `t/RUY-1996-docs-reuse`, 802890a7; full test green; r2 APPROVE; before RUY-1997).
 - **Lanes building (subagents of the lead-111 session; keep it open until they report):**
   - RUY-1973 (vm-play-check rom-door), Sonnet, `...\RUY-1973`, `t/RUY-1973-rom-door-vm`, last 067ffef9. Needs: HANDOFF then review.
@@ -45,4 +45,4 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 | Date | Range reviewed | Tasks | Findings (fixed / filed) | `dev.ps1 test` | VM |
 |---|---|---|---|---|---|
 | 2026-12-21 (lead-110) | d33ec0fc..b1e14284 | 1976 merged; 3 lanes in round 2; ADR-061; 1903/1941 readied | 6 blocking (in r2); 11 filed | 1976 gate GREEN (reuse) | Dell diagnosis only |
-| 2026-12-21 (lead-111) | b1e14284..HEAD | 1968, 1986, 1972 merged; 1903 approved; 1996, 1973, 1880 building; Home started | 1 blocking (1996, r2); 2 pre-build reshapes (1903 rule, 1879 AC); 7 filed (2007-2011, 2016; 3 dups archived) | train gate: see log | none (no image) |
+| 2026-12-21 (lead-111) | b1e14284..HEAD | 1968, 1986, 1972 merged; 1903 approved; 1996, 1973, 1880 building; Home started | 1 blocking (1996, r2); 2 pre-build reshapes (1903 rule, 1879 AC); 7 filed (2007-2011, 2016; 3 dups archived) | train gate GREEN (Qt 3280/0) | none (no image) |
