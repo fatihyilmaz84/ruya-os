@@ -442,28 +442,31 @@ Item {
                     { tag: "720-en", w: 1280, h: 720, lang: "en" }, { tag: "720-tr", w: 1280, h: 720, lang: "tr" }]
         }
 
-        function shootPage(data, id, name) {
+        // Opens the page at the shot's size and language; each shot function saves its own file (the shots runner finds the
+        // functions that name shotsDir).
+        function shootPage(data, id) {
             host.width = data.w
             host.height = data.h
             DeviceSettings.language = data.lang
             start()
             openPage(id)
             wait(1200)
-            grabImage(tc.shell).save(shotsDir + "/" + name + "-" + data.tag + ".png")
         }
 
         function test_zz_shot_needs_data() { return shotData() }
         function test_zz_shot_needs(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shootPage(data, tc.pong, "needs-copy-needs")
+            shootPage(data, tc.pong)
+            grabImage(tc.shell).save(shotsDir + "/needs-copy-needs-" + data.tag + ".png")
         }
 
         function test_zz_shot_has_data() { return shotData() }
         function test_zz_shot_has(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shootPage(data, tc.tanks, "needs-copy-has")
+            shootPage(data, tc.tanks)
+            grabImage(tc.shell).save(shotsDir + "/needs-copy-has-" + data.tag + ".png")
         }
 
         function test_zz_shot_several_data() { return shotData() }
@@ -485,7 +488,8 @@ Item {
         function test_zz_shot_absent(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            shootPage(data, tc.blip, "needs-copy-absent")
+            shootPage(data, tc.blip)
+            grabImage(tc.shell).save(shotsDir + "/needs-copy-absent-" + data.tag + ".png")
         }
 
         function test_zz_shot_rom_page_data() { return shotData() }
