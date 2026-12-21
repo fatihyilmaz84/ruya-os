@@ -31,7 +31,7 @@ body{margin:0}
 .hd{position:absolute;height:60px;display:flex;align-items:center;padding:0 24px;border-radius:30px;font-size:30px;font-weight:600;white-space:nowrap;line-height:1.2}
 .hd.is-sel{background:var(--selectedFill)}
 .hd.lift{background:var(--glassOpaque)}
-.om-sheet.rw-glass{position:absolute;width:560px;border-radius:32px;padding:36px 16px 16px;z-index:20}
+.om-sheet.rw-glass{background:var(--panel) !important;position:absolute;width:560px;border-radius:32px;padding:36px 16px 16px;z-index:32}
 .om-title{font-size:34px;font-weight:600;line-height:41px;padding:0 36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .om-rows{display:flex;flex-direction:column;gap:8px;margin-top:16px}
 .om-row{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:16px;height:76px;border-radius:38px;padding:0 36px;font-size:30px;font-family:var(--font-sans);color:var(--text)}
@@ -59,6 +59,10 @@ body{margin:0}
 .hm-sr.liftrow{background:var(--glassOpaque) !important;box-shadow:inset 0 0 0 4px var(--focusRing),0 28px 64px rgba(0,0,0,.7) !important;transform:translateY(-8px) scale(1.02);z-index:4}
 .hm-shade{z-index:10;position:absolute;left:0;right:0;top:922px;bottom:0;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 32px,var(--background) 64px)}
 .rw-glass.hm-tray{position:absolute;left:80px;width:1760px;height:466px;border-radius:32px;overflow:hidden;box-shadow:inset 0 0 0 4px var(--focusRing),0 28px 64px rgba(0,0,0,.7)}
+.cdot{position:absolute;right:8px;top:288px;width:40px;height:40px;border-radius:50%;background:var(--toastBackground);display:flex;align-items:center;justify-content:center}
+.cdot .ms{font-size:28px;width:28px;height:28px}
+.hd .dots{margin-left:8px}
+.hm-dim{position:absolute;inset:0;background:#000;opacity:.3;z-index:30}
 .hm-hints{position:absolute;left:96px;top:986px;z-index:31}
 </style>
 </helmet>
@@ -92,7 +96,7 @@ body{margin:0}
   <sc-if value="{{hasTray}}" hint-placeholder-val="{{false}}"><div class="hm-tray rw-glass opaque" style="top:{{trayTop}}px"></div></sc-if>
 
   <sc-for list="{{hdrs}}" as="h" hint-placeholder-count="3">
-    <div class="{{h.cls}}" style="{{h.style}}"><span class="{{h.lblCls}}">{{h.label}}</span><sc-if value="{{h.hold}}" hint-placeholder-val="{{false}}"><span class="om-hold" style="left:50%;top:0;margin-left:-38px" aria-hidden="true"><svg width="76" height="76" viewBox="0 0 76 76"><circle class="trk" cx="38" cy="38" r="36"></circle><circle class="arc" cx="38" cy="38" r="36"></circle></svg><span class="ms">more_horiz</span></span></sc-if><sc-if value="{{h.moving}}" hint-placeholder-val="{{false}}"><span class="rw-badge info" style="margin-left:24px;background:var(--toastBackground)">{{S.moving}}</span></sc-if></div>
+    <div class="{{h.cls}}" style="{{h.style}}"><span class="{{h.lblCls}}">{{h.label}}</span><sc-if value="{{h.dots}}" hint-placeholder-val="{{false}}"><span class="ms dots">more_horiz</span></sc-if><sc-if value="{{h.hold}}" hint-placeholder-val="{{false}}"><span class="om-hold" style="left:50%;top:0;margin-left:-38px" aria-hidden="true"><svg width="76" height="76" viewBox="0 0 76 76"><circle class="trk" cx="38" cy="38" r="36"></circle><circle class="arc" cx="38" cy="38" r="36"></circle></svg><span class="ms">more_horiz</span></span></sc-if><sc-if value="{{h.moving}}" hint-placeholder-val="{{false}}"><span class="rw-badge info" style="margin-left:24px;background:var(--toastBackground)">{{S.moving}}</span></sc-if></div>
   </sc-for>
 
   <sc-for list="{{cards}}" as="c" hint-placeholder-count="8">
@@ -102,6 +106,7 @@ body{margin:0}
         </div>
       <div class="ttl">{{c.title}}</div>
       <sc-if value="{{c.ring}}" hint-placeholder-val="{{false}}"><div class="cring"></div></sc-if>
+      <sc-if value="{{c.dots}}" hint-placeholder-val="{{false}}"><span class="cdot"><span class="ms">more_horiz</span></span></sc-if>
       <sc-if value="{{c.running}}" hint-placeholder-val="{{false}}"><span class="rw-badge pill">{{S.running}}</span></sc-if>
       <sc-if value="{{c.moving}}" hint-placeholder-val="{{false}}"><span class="rw-badge pillL">{{S.moving}}</span></sc-if>
     </div>
@@ -111,6 +116,7 @@ body{margin:0}
   <sc-if value="{{isHome}}" hint-placeholder-val="{{true}}"><div class="hm-shade"></div></sc-if>
 
   <sc-if value="{{menuShown}}" hint-placeholder-val="{{false}}">
+    <div class="hm-dim"></div>
     <div class="rw-glass opaque rw-shadow-panel om-sheet" style="left:{{menu.x}}px;top:{{menu.y}}px" role="menu" aria-label="{{menu.label}}">
       <div class="om-title">{{menu.title}}</div>
       <div class="om-rows">
@@ -259,9 +265,9 @@ class Component extends DCLogic {
         // header
         const hAnch = titleFocus && menuOn;
         hdrs.push({
-          style: 'left:96px;top:' + hy + 'px;opacity:' + rowPeek + ';' + (liftThis ? 'z-index:5;' : ''),
+          style: 'left:96px;top:' + hy + 'px;opacity:' + rowPeek + ';' + (liftThis ? 'z-index:5;' : hAnch ? 'z-index:31;' : ''),
           cls: 'hd' + (titleFocus && !menuOn && !cfg.hold && !liftThis ? ' is-focus' : '') + (hAnch ? ' is-sel' : '') + (titleFocus && cfg.hold ? ' is-focus' : '') + (liftThis ? ' lift' : ''),
-          label: row.title, lblCls: (titleFocus && cfg.hold) ? 'hide' : '', hold: !!(titleFocus && cfg.hold), moving: liftThis
+          label: row.title, lblCls: (titleFocus && cfg.hold) ? 'hide' : '', dots: titleFocus && !menuOn && !cfg.hold && !liftThis, hold: !!(titleFocus && cfg.hold), moving: liftThis
         });
         if (titleFocus) anchorTitle = row.title;
         if (liftThis) { hasTray = true; trayTop = hy - 8; }
@@ -276,7 +282,7 @@ class Component extends DCLogic {
           let tr = '', sh = 'none', z = 1, op = cut ? 0.7 : 1;
           if (lifting && !isMoving && !liftThis) op = 0.7;
           if (focused && !isMoving) {
-            tr = 'transform:scale(1.08);'; z = 3; op = 1;
+            tr = 'transform:scale(1.08);'; z = menuOn ? 31 : 3; op = 1;
             sh = '0 14px 34px rgba(0,0,0,0.6), 0 0 120px hsla(' + it.h + ', 70%, 50%, 0.5)';
           }
           if (isMoving) {
@@ -287,7 +293,7 @@ class Component extends DCLogic {
           cards.push({
             cls: 'card', style: 'left:' + x + 'px;top:' + (y - raise) + 'px;z-index:' + z + ';opacity:' + op + ';' + tr + clipR,
             artStyle: 'background:' + (it.art ? art(it.h) : tint(it.h)) + ';box-shadow:' + sh, noart: !it.art, ini: it.t.charAt(0), title: it.t,
-            ring: (focused && !(menuOn && false)) || isMoving, running: !!it.run, moving: isMoving
+            ring: (focused && !(menuOn && false)) || isMoving, dots: focused && !isMoving && !menuOn && !cfg.holdCard, running: !!it.run, moving: isMoving
           });
           if (focused && cfg.holdCard) holdDisc = 'left:' + (x + 112 - 38) + 'px;top:' + (y + 168 - 38) + 'px';
           if (focused) { heroItem = it; heroRow = row; anchorBox = { x: x, y: y, w: W0, h: H0, t: it.t }; }

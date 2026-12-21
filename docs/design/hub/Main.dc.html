@@ -41,6 +41,12 @@ body{margin:0}
 .run .st{margin-top:4px;font-size:30px;line-height:36px;white-space:nowrap}
 .run .pt{margin-top:4px;font-size:24px;line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .run.anch,.dl.anch{background:var(--selectedFill)}
+.run,.dl{position:relative}
+.run .more{position:absolute;right:26px;top:56px}
+.dl .more{position:absolute;right:24px;bottom:17px;font-size:40px;height:32px;line-height:32px}
+.cdot{position:absolute;right:8px;bottom:8px;width:40px;height:40px;border-radius:50%;background:var(--toastBackground);display:flex;align-items:center;justify-content:center}
+.cdot .ms{font-size:28px;width:28px;height:28px}
+.dimm{position:absolute;left:0;top:0;pointer-events:none}
 .homeb{position:absolute;left:36px;bottom:0;width:688px}
 .menu{position:absolute;left:880px;width:560px;box-sizing:border-box;border-radius:32px;padding:36px 16px 16px}
 .menu .mt{padding:0 36px;font-size:34px;font-weight:600;line-height:41px;margin-bottom:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -118,7 +124,7 @@ body{margin:0}
     <div class="rowt" style="top:914px;opacity:.7">{{S.pinned}}</div>
     <div class="shelf">
       <sc-for list="{{shelf}}" as="s" hint-placeholder-count="4">
-        <div class="{{s.cls}}"><div class="a" style="background:{{s.bg}}"><div class="ini" style="font-size:64px">{{s.ini}}</div><sc-if value="{{s.run}}" hint-placeholder-val="{{false}}"><span class="runp">{{S.running}}</span></sc-if></div><div class="c">{{s.name}}</div></div>
+        <div class="{{s.cls}}"><div class="a" style="background:{{s.bg}}"><div class="ini" style="font-size:64px">{{s.ini}}</div><sc-if value="{{s.run}}" hint-placeholder-val="{{false}}"><span class="runp">{{S.running}}</span><span class="cdot"><span class="ms">more_horiz</span></span></sc-if></div><div class="c">{{s.name}}</div></div>
       </sc-for>
     </div>
     <div class="shade"></div>
@@ -139,7 +145,7 @@ body{margin:0}
             <sc-for list="{{rows}}" as="r" hint-placeholder-count="4">
               <sc-if value="{{r.run}}" hint-placeholder-val="{{false}}">
                 <div class="{{r.cls}}"><div class="art" style="background:{{r.bg}}"><div class="ini" style="font-size:48px">{{r.ini}}</div></div>
-                  <div class="tx"><div class="nm">{{r.name}}</div><div class="st">{{r.state}}</div><div class="pt">{{r.play}}</div></div></div>
+                  <div class="tx"><div class="nm">{{r.name}}</div><div class="st">{{r.state}}</div><div class="pt">{{r.play}}</div></div><sc-if value="{{r.dots}}" hint-placeholder-val="{{false}}"><span class="ms more">more_horiz</span></sc-if></div>
               </sc-if>
               <sc-if value="{{r.pill}}" hint-placeholder-val="{{false}}">
                 <div class="{{r.cls}}"><span class="l">{{r.label}}</span>
@@ -154,7 +160,7 @@ body{margin:0}
                 <div class="{{r.cls}}"><div class="art" style="background:{{r.bg}}"><div class="ini" style="font-size:40px">{{r.ini}}</div></div>
                   <div class="tx"><div class="r1"><span class="n">{{r.t1}}</span><span class="s" style="color:{{r.sc}}"><sc-if value="{{r.icon}}" hint-placeholder-val="{{false}}"><span class="ms">{{r.icon}}</span></sc-if>{{r.state}}</span></div>
                   <sc-if value="{{r.bar}}" hint-placeholder-val="{{false}}"><div class="bar"><i style="width:{{r.bar}}%"></i></div></sc-if>
-                  <div class="t2" style="color:{{r.sc}}">{{r.t2}}</div></div></div>
+                  <div class="t2" style="color:{{r.sc}}">{{r.t2}}</div></div><sc-if value="{{r.dots}}" hint-placeholder-val="{{false}}"><span class="ms more">more_horiz</span></sc-if></div>
               </sc-if>
               <sc-if value="{{r.cap}}" hint-placeholder-val="{{false}}"><div class="cap">{{r.cap}}</div></sc-if>
               <sc-if value="{{r.empty}}" hint-placeholder-val="{{false}}">
@@ -181,6 +187,7 @@ body{margin:0}
   </div>
 
   <sc-if value="{{hasMenu}}" hint-placeholder-val="{{false}}">
+    <svg class="dimm" width="1920" height="1080" viewBox="0 0 1920 1080" aria-hidden="true"><path fill="#000" fill-opacity="0.3" fill-rule="evenodd" d="{{dimPath}}"></path></svg>
     <div class="menu rw-glass opaque rw-shadow-panel" style="top:{{menuTop}}px"><div class="mt">{{menuTitle}}</div>
       <sc-for list="{{menu}}" as="m" hint-placeholder-count="3"><sc-if value="{{m.div}}" hint-placeholder-val="{{false}}"><div class="dv" role="separator"></div></sc-if><div class="{{m.cls}}"><span class="{{m.icls}}">{{m.icon}}</span>{{m.label}}</div></sc-for>
     </div>
@@ -233,13 +240,13 @@ class Component extends DCLogic {
     const tabsX = (760 - (defs.length * 76 + (defs.length - 1) * 4 + 16)) / 2;
 
     // ---- rows -----------------------------------------------------------------------------------
-    const row = (a, state, play, f, anch) => ({ run: true, cls: 'run' + (f ? ' foc' : anch ? ' anch' : ' surf'), name: a[0], ini: a[1], bg: tint(a[2]), state: state, play: play });
+    const row = (a, state, play, f, anch) => ({ run: true, dots: !!f, cls: 'run' + (f ? ' foc' : anch ? ' anch' : ' surf'), name: a[0], ini: a[1], bg: tint(a[2]), state: state, play: play });
     const toggle = (label, on, f) => ({ pill: true, isToggle: true, label: label, value: on ? L('On', 'Açık') : L('Off', 'Kapalı'), sw: 'sw' + (on ? ' on' : ''), cls: F('hp', f) });
     const choice = (label, value, f) => ({ pill: true, isChoice: true, label: label, value: value, cls: F('hp', f) });
     const action = (label, f) => ({ pill: true, label: label, cls: F('hp c', f) });
     const item = (icon, kind, t1, t2, f, pin) => ({ item: true, icon: icon, t1: t1, t2: t2, pin: !!pin, cls: F('itm', f),
       bs: kind === '' ? '' : 'background:color-mix(in srgb, var(--' + kind + ') 18%, transparent);color:var(--' + kind + ')' });
-    const dl = (o, f, anch) => Object.assign({ dl: true, icon: '', bar: 0, sc: 'var(--text)', cls: anch ? 'dl anch' : F('dl', f) }, o);
+    const dl = (o, f, anch) => Object.assign({ dl: true, dots: !!f, icon: '', bar: 0, sc: 'var(--text)', cls: anch ? 'dl anch' : F('dl', f) }, o);
     const cap = (t) => ({ cap: t });
     const empty = (icon, e1, e2) => ({ empty: true, icon: icon, e1: e1, e2: e2 });
 
@@ -332,6 +339,10 @@ class Component extends DCLogic {
     const open = MENUS[scene] ?? (scene === 'options' || scene === 'options-other' ? appMenu : null);
     const hasMenu = !!open;
     const menu = (open ? open[2] : []).map((m, i) => ({ icon: m[0], label: m[1], div: !!m[2], cls: 'mr' + (i === 0 ? ' foc' : ''), icls: i === 0 ? 'ms fill' : 'ms' }));
+    // the dim behind an open menu, with the menu's own row left bright
+    const hx = 132, hw = 688, hh = cur === 'downloads' ? 140 : 152, q = 32;
+    const hy = { 'options-other': 448, 'downloads-menu': 318, 'downloads-paused': 318, 'downloads-queued': 630, 'downloads-failed': 630 }[scene] ?? 280;
+    const dimPath = 'M0 0H1920V1080H0Z M' + (hx + q) + ' ' + hy + 'H' + (hx + hw - q) + 'a32 32 0 0 1 32 32V' + (hy + hh - q) + 'a32 32 0 0 1 -32 32H' + (hx + q) + 'a32 32 0 0 1 -32 -32V' + (hy + q) + 'a32 32 0 0 1 32 -32Z';
     const two = scene === 'players';
     return {
       theme: this.props.theme ?? 'dreamglass', S: S, isHub: !isHome, isHome: isHome,
@@ -341,7 +352,7 @@ class Component extends DCLogic {
       players: two ? [{ n: 1, ini: 'A', name: 'Ada', bg: 'var(--tileSettings)' }, { n: 2, ini: 'S', name: '', bg: 'var(--tileStore)' }] : [{ n: 0, ini: 'A', name: 'Ada', bg: 'var(--tileSettings)' }],
       listH: hasHome ? 546 : 646, hasHome: hasHome, homeCls: F('hp c', scene === 'home-button'),
       chip: !(isHome && tr), fold: isHome && tr,
-      loading: !['downloads-empty', 'downloads-paused'].includes(scene), loadPct: scene === 'downloads-cancelled' ? '3%' : '42%', hasMenu: hasMenu, menu: menu, menuTitle: open ? open[0] : '', menuTop: open ? open[1] : 0,
+      loading: !['downloads-empty', 'downloads-paused'].includes(scene), loadPct: scene === 'downloads-cancelled' ? '3%' : '42%', hasMenu: hasMenu, dimPath: dimPath, menu: menu, menuTitle: open ? open[0] : '', menuTop: open ? open[1] : 0,
       tabs: tabs, tabsX: tabsX, title: defs.find((d) => d[0] === cur)?.[2] ?? '', rows: rows, more: more, hints: hints, hasToast: toast !== '', toast: toast, toastKind: scene === 'audio-error' ? 'toastWarning' : 'toastInfo', toastIcon: scene === 'audio-error' ? 'warning' : 'info'
     };
   }
