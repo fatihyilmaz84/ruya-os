@@ -14,7 +14,8 @@
 //! descriptors), `ruya-romfetch` (its connection), `ruya-romfetch-wire` (its
 //! table's decoder: [`Cursor`] and [`WireError`]), `ruya-gamedata` (the client of
 //! `ruya-romfetch`: [`connect`], [`send`], [`receive`]; of `ruya-romimport`: [`connect`],
-//! [`send_with_fds`], [`receive`], [`shutdown`]).
+//! [`send_with_fds`], [`receive`], [`shutdown`]), `ruya-session` (`app-run`'s `BARRIER=1` to the
+//! service manager with its pipe end: [`send_with_fds`] on a connected datagram socket).
 
 /// A message that is not on a helper's wire grammar (for the log): the rule it breaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1853,6 +1853,7 @@ dependencies = [
  "ruya-keyfile",
  "ruya-play-format",
  "ruya-play-launch",
+ "ruya-seqpacket",
  "ruya-users",
  "ruya-vdf",
  "tempfile",

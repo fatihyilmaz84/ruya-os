@@ -880,6 +880,10 @@ FocusScope {
     // RUY-837) }; its toasts name `title`, the request's own, never the raw launch spec.
     property var launchState: null
     property int launchStillMs: 20000
+    // The last Session1 LaunchFailed (ADR-060): { instance, code } of a .play whose launcher could not start
+    // its game, kept only for the AppExited "launch-failed" of the same instance that comes directly after it
+    // and taken by the next AppExited of any instance; null otherwise.
+    property var launchFailure: null
     readonly property bool launching: launchState !== null
 
     Connections {
@@ -1104,9 +1108,17 @@ FocusScope {
                 root.closingInstances = listed
             root.launchFollowsRecord()
         }
+        // Why a .play could not start (ADR-060): Session1 sends it directly before that instance's
+        // AppExited "launch-failed", which says it (onAppExited).
+        function onLaunchFailed(instance, appId, code) {
+            root.launchFailure = { instance: instance, code: code }
+        }
         // An app that crashed or never got to run is the only exit the user hears about; a normal
         // quit (including a Stop from the shell) is silent. A launch that was waiting for it ends.
+        // A .play whose launcher left a known code says why in the detail line, else "Try again."
         function onAppExited(instance, appId, exitCode, reason) {
+            const failure = root.launchFailure
+            root.launchFailure = null
             const st = root.launchState
             const waiting = st !== null && st.appId !== "" && st.appId === appId && (st.instance === "" || st.instance === instance)
             const title = waiting ? st.title : root.titleOfApp(appId)
@@ -1115,8 +1127,10 @@ FocusScope {
             root.closeEnded(instance, appId, reason)
             if (reason !== "crashed" && reason !== "launch-failed")
                 return
+            const why = reason === "launch-failed" && failure !== null && failure.instance === instance
+                      ? NamedToasts.launchFailedDetail(failure.code) : ""
             Notifications.showNamed(reason === "crashed" ? NamedToasts.crashed : NamedToasts.couldNotStart,
-                                    title, "error", "", "", NamedToasts.tryAgain,
+                                    title, "error", "", "", why !== "" ? why : NamedToasts.tryAgain,
                                     { urgency: "critical" })      // the game is gone: nothing to interrupt (RUY-413)
         }
     }

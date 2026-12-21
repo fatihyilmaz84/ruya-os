@@ -5,13 +5,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::x11::{
     file_in, instance_dir, lock_path, satellite_env, socket_path, End, X11Os, X11_SOCKET_DIR,
 };
 
 pub(crate) const APP: &str = "io.github.divVerent.aaaaxy";
+/// A `.play` app (ADR-060: its launcher's status file is read after a failed run).
+pub(crate) const PLAY: &str = "play.com.example.hop";
+/// The profile's home (`HOME`).
+pub(crate) const HOME: &str = "/var/home/ruya-p1";
+/// The wall clock of the fake: the run is spawned at this time.
+pub(crate) fn wall() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_766_300_000)
+}
 pub(crate) const RUNTIME: &str = "/run/user/1001";
 pub(crate) const WAYLAND: &str = "/run/ruya-wayland/ruya-p1";
 /// The unit's `NOTIFY_SOCKET` (the user manager's).
@@ -75,6 +83,15 @@ pub(crate) struct Fake {
     pub(crate) sent: Vec<(String, String)>,
     /// The pid of the app's run, once it started.
     pub(crate) app_pid: Option<u32>,
+    /// What a read of a `.play` app's status file gives: its bytes and last change, or the
+    /// error's kind (`None`: there is no file, `NotFound`).
+    pub(crate) play_state: Option<Result<(Vec<u8>, SystemTime), io::ErrorKind>>,
+    /// The manager does not close the barrier pipe in time.
+    pub(crate) barrier_times_out: bool,
+    /// The barrier cannot be sent.
+    pub(crate) barrier_fails: bool,
+    /// The app app-run runs (its X server's instance directory is named by it).
+    pub(crate) app: &'static str,
 }
 
 impl Fake {
@@ -83,6 +100,7 @@ impl Fake {
             next_pid: 100,
             app_end: Some(End::Code(0)),
             id_write: Some(b"2468".to_vec()),
+            app: APP,
             ..Fake::default()
         };
         f.dirs.insert(PathBuf::from(X11_SOCKET_DIR), 0o1777);
@@ -96,6 +114,10 @@ impl Fake {
         self.files
             .insert(lock_path(n), (format!("{pid:>10}\n").into_bytes(), 0o444));
         self.files.insert(socket_path(n), (Vec::new(), 0o777));
+    }
+    /// The instance directory of the app this fake runs.
+    pub(crate) fn app_dir(&self) -> PathBuf {
+        instance_dir(Path::new(RUNTIME), self.app)
     }
     pub(crate) fn events(&self, prefix: &str) -> Vec<String> {
         self.log
@@ -151,7 +173,7 @@ impl X11Os for Fake {
     }
     fn spawn(&mut self, argv: &[String], env: &[(String, Option<String>)]) -> io::Result<u32> {
         self.log.push(format!("spawn {}", argv.join(" ")));
-        assert_eq!(env, satellite_env(&dir()));
+        assert_eq!(env, satellite_env(&self.app_dir()));
         self.next_pid += 1;
         let sat = self.next_pid;
         let n: u32 = argv[1][1..].parse().expect("display");
@@ -180,8 +202,10 @@ impl X11Os for Fake {
             self.notes.push(sat);
         }
         // The xwls sockets of the satellite land in its runtime directory.
-        self.files
-            .insert(file_in(&dir(), &format!("xwls-{n}")), (Vec::new(), 0o755));
+        self.files.insert(
+            file_in(&self.app_dir(), &format!("xwls-{n}")),
+            (Vec::new(), 0o755),
+        );
         Ok(sat)
     }
     fn child_end(&mut self, pid: u32) -> Option<End> {
@@ -231,11 +255,14 @@ impl X11Os for Fake {
         if let Some(display) = display {
             self.app_saw_socket_mode = self.files.get(&socket_path(display)).map(|f| f.1);
         }
-        self.auth_at_run = self.files.get(&file_in(&dir(), "Xauthority")).cloned();
-        self.dir_mode_at_run = self.dirs.get(&dir()).copied();
+        self.auth_at_run = self
+            .files
+            .get(&file_in(&self.app_dir(), "Xauthority"))
+            .cloned();
+        self.dir_mode_at_run = self.dirs.get(&self.app_dir()).copied();
         self.sat_at_run = self
             .files
-            .get(&file_in(&dir(), "satellite"))
+            .get(&file_in(&self.app_dir(), "satellite"))
             .map(|f| f.0.clone());
         if self.app_end.is_none() {
             return Err(io::Error::from(io::ErrorKind::NotFound));
@@ -282,6 +309,30 @@ impl X11Os for Fake {
         }
         self.sent.push((socket.to_owned(), message.to_owned()));
         Ok(())
+    }
+    fn notify_barrier(&mut self, socket: &str, max: Duration) -> io::Result<bool> {
+        self.log
+            .push(format!("barrier {socket} {} ms", max.as_millis()));
+        if self.barrier_fails {
+            return Err(io::Error::from(io::ErrorKind::ConnectionRefused));
+        }
+        Ok(!self.barrier_times_out)
+    }
+    fn wall_now(&self) -> SystemTime {
+        wall()
+    }
+    fn read_play_state(&self, home: &Path, rel: &str) -> io::Result<(Vec<u8>, SystemTime)> {
+        assert_eq!(home, Path::new(HOME), "the profile's home");
+        assert_eq!(
+            Some(rel.to_owned()),
+            ruya_play_format::state::file_in_home(PLAY),
+            "the .play app's status file"
+        );
+        match self.play_state.clone() {
+            None => Err(io::Error::from(io::ErrorKind::NotFound)),
+            Some(Ok(read)) => Ok(read),
+            Some(Err(kind)) => Err(io::Error::from(kind)),
+        }
     }
     fn alive(&self, pid: u32) -> bool {
         self.procs.contains_key(&pid)

@@ -703,6 +703,64 @@ Item {
             tryVerify(() => find("homePlay").activeFocus)
         }
 
+        // ---- a .play whose launcher could not start its game (ADR-060) --------------------------
+
+        // Play on the hero and Session's "ok": the instance, the splash still up (no window yet).
+        function launchRacer() {
+            keyClick(Qt.Key_Return)
+            tryCompare(launchedSpy, "count", 1)
+            compare(launchedSpy.signalArguments[0][2], "ok")
+            tryVerify(() => find("launchSplash").shown)
+            return launchedSpy.signalArguments[0][3]
+        }
+
+        function test_a_launchers_code_says_why_the_game_could_not_start_data() {
+            return [
+                { tag: "cancelled", code: "launch.rom_cancelled", detail: "No copy of the game was given to it." },
+                { tag: "not allowed", code: "launch.rom_not_allowed", detail: "Only the profile that is playing can give it your copy." },
+                { tag: "unavailable", code: "launch.rom_unavailable", detail: "Your copy was deleted, or its drive is not connected." },
+                { tag: "failed", code: "launch.rom_failed", detail: "The console could not give it your copy. Try again." },
+                { tag: "bus", code: "launch.rom_bus", detail: "The console could not reach your copies. Try again." },
+                { tag: "mismatch", code: "launch.rom_mismatch", detail: "The copy it was given is not one it can use." },
+                // An unknown code is no code: today's toast.
+                { tag: "unknown", code: "launch.rom_other", detail: "Try again." }
+            ]
+        }
+
+        // Session1 LaunchFailed, then AppExited "launch-failed" of the same instance: the splash ends, the
+        // error toast names the game and its detail line says why, the focus is back on Play.
+        function test_a_launchers_code_says_why_the_game_could_not_start(data) {
+            start()
+            const instance = launchRacer()
+            Session.mockLaunchFailed(instance, data.code)
+            tryCompare(exitedSpy, "count", 1)
+            compare(exitedSpy.signalArguments[0][0], instance)
+            compare(exitedSpy.signalArguments[0][3], "launch-failed")
+            tryCompare(find("launchSplash"), "shown", false)
+            tryCompare(Notifications.model, "count", 1)
+            const toast = Notifications.model.get(0)
+            compare(toast.text, "Turbo Racer could not start")
+            compare(toast.kind, "error")
+            compare(toast.detail, data.detail)
+            compare(tc.shell.launchFailure, null, "the code is taken by its AppExited")
+            tryVerify(() => find("homePlay").activeFocus, 2000, "focus is back on Play")
+        }
+
+        // An AppExited "launch-failed" without a LaunchFailed has today's toast; a LaunchFailed of another
+        // instance does not lend it its sentence, and is gone after that AppExited.
+        function test_a_launch_failed_without_its_own_code_says_try_again() {
+            start()
+            Session.launchFailed("ruya-app-ruya-p2-play.other.service", "play.other", "launch.rom_cancelled")
+            tc.shell.launchApp("nolaunch", "No Launch", "")
+            tryCompare(exitedSpy, "count", 1, 3000)
+            compare(exitedSpy.signalArguments[0][3], "launch-failed")
+            tryCompare(Notifications.model, "count", 1)
+            compare(Notifications.model.get(0).text, "No Launch could not start")
+            compare(Notifications.model.get(0).detail, "Try again.")
+            compare(tc.shell.launchFailure, null)
+            tryVerify(() => find("homePlay").activeFocus, 2000)
+        }
+
         function test_a_refused_launch_names_the_request_and_caps_the_name() {
             start()
             const title = "A very long game title that goes on and on"
@@ -960,6 +1018,31 @@ Item {
             DeviceSettings.language = "en"
             host.width = 1280
             host.height = 720
+        }
+
+        // ADR-060: the toast of a .play whose launcher got no copy of the game, English and Turkish.
+        function test_zz_screenshots_launch_failed_toast() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            for (const lang of ["en", "tr"]) {
+                DeviceSettings.language = lang
+                Session.mockReset()
+                launchedSpy.clear()
+                exitedSpy.clear()
+                while (Notifications.model.count > 0)
+                    Notifications.dismiss(Notifications.model.get(0).toastId)
+                Notifications.pending = []
+                start()
+                const instance = launchRacer()
+                Session.mockLaunchFailed(instance, "launch.rom_cancelled")
+                tryCompare(Notifications.model, "count", 1)
+                tryVerify(() => find("homePlay").activeFocus, 2000)
+                wait(900)
+                grabImage(tc.shell).save(shotsDir + "/appflow-11-launch-failed-toast-" + lang + ".png")
+                tc.shell.destroy()
+                wait(100)
+            }
+            DeviceSettings.language = "en"
         }
 
         // RUY-736: after A on Force quit, before the end ("Force quitting <title>…").

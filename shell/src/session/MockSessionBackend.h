@@ -138,6 +138,9 @@ public:
     // A run (not a child) is killed from outside, frozen or not (ADR-052): its children end "quit", then the
     // run AppExited "killed" (137); no FrozenChanged comes before it and no call is logged.
     void endFromOutside(const QString &instance);
+    // A .play's launcher could not start its game (ADR-060): LaunchFailed with `code`, then AppExited
+    // "launch-failed" (-1) of the same instance, back to back; nothing for an instance that is not listed.
+    void launchFailedWith(const QString &instance, const QString &code);
 
 private:
     int indexOf(const QString &instance) const;

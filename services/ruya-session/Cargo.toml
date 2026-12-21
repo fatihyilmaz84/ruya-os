@@ -23,6 +23,9 @@ ruya-fs = { path = "../ruya-fs" }  # every file in a profile's home or the servi
 ruya-vdf = { path = "../ruya-vdf" }  # the one Steam VDF reader and writer (RUY-960)
 libc = "0.2"  # signals and sockets of the X11 helper (already in the tree through ruya-update)
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ruya-seqpacket = { path = "../ruya-seqpacket" }  # app-run's BARRIER=1 with its pipe end (send_with_fds); the one copy of the SCM_RIGHTS send
+
 [dev-dependencies]
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)
 tempfile = "3"

@@ -253,7 +253,7 @@ pub fn prepare(
     let loaded = load(os)?;
     let system = runners::scan(os);
     let data = plan::env_dir(base_env, "XDG_DATA_HOME")?;
-    let mut state = State::read(os, &data).map_err(|e| {
+    let mut state = state::read(os, &data).map_err(|e| {
         io_failure(
             "launch.state",
             "The game's status file cannot be checked",
@@ -321,7 +321,7 @@ pub fn prepare(
 }
 
 pub(crate) fn save(os: &mut dyn LaunchOs, data: &str, state: &State) -> Result<(), Failure> {
-    state.write(os, data).map_err(|e| {
+    state::write(state, os, data).map_err(|e| {
         Failure::new(
             "launch.state",
             format!("The game's status file cannot be written ({e})."),

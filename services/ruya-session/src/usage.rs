@@ -16,13 +16,15 @@ pub const MAX_ROWS: usize = 20_000;
 /// The most `ListSessions` returns.
 pub const MAX_LIST: usize = 1000;
 
-/// Why a session ended. `Quit`, `Crashed` and `Killed` are the `AppExited` reasons;
-/// `TimeLimit` and `Bedtime` come from T-211.
+/// Why a session ended. `Quit`, `Crashed`, `Killed` and `LaunchFailed` are the `AppExited`
+/// reasons (`LaunchFailed` a run that reached running and then did not start its game, a `.play`
+/// whose launcher failed, ADR-060); `TimeLimit` and `Bedtime` come from T-211.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndReason {
     Quit,
     Crashed,
     Killed,
+    LaunchFailed,
     TimeLimit,
     Bedtime,
 }
@@ -33,6 +35,7 @@ impl EndReason {
             EndReason::Quit => "quit",
             EndReason::Crashed => "crashed",
             EndReason::Killed => "killed",
+            EndReason::LaunchFailed => "launch-failed",
             EndReason::TimeLimit => "time-limit",
             EndReason::Bedtime => "bedtime",
         }
@@ -43,6 +46,7 @@ impl EndReason {
             "quit" => EndReason::Quit,
             "crashed" => EndReason::Crashed,
             "killed" => EndReason::Killed,
+            "launch-failed" => EndReason::LaunchFailed,
             "time-limit" => EndReason::TimeLimit,
             "bedtime" => EndReason::Bedtime,
             _ => return None,
@@ -546,12 +550,18 @@ mod tests {
             EndReason::Quit,
             EndReason::Crashed,
             EndReason::Killed,
+            EndReason::LaunchFailed,
             EndReason::TimeLimit,
             EndReason::Bedtime,
         ] {
             assert_eq!(EndReason::parse(r.as_str()), Some(r));
         }
-        assert_eq!(EndReason::parse("launch-failed"), None);
+        // ADR-060: the ledger keeps a .play launcher's failed start as "launch-failed".
+        assert_eq!(
+            EndReason::parse("launch-failed"),
+            Some(EndReason::LaunchFailed)
+        );
+        assert_eq!(EndReason::parse("launch_failed"), None);
         assert_eq!(EndReason::parse(""), None);
     }
 }

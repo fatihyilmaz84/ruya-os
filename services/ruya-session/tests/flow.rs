@@ -44,7 +44,8 @@ fn launch_started_stop_exited() {
                 exit_code: 0,
                 reason: ruya_session::session::ExitReason::Quit,
                 profile: "p1".to_owned(),
-                item: format!("flatpak:{APP}")
+                item: format!("flatpak:{APP}"),
+                launch_failed: None,
             },
         ]
     );
