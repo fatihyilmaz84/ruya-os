@@ -1112,6 +1112,13 @@ function Test-LinuxBash {
                     $problems += "a second call waited again or did not say a build runs: exit $c (want 7), output '$($o -join ' | ')'"
                 }
             } finally { $global:LinuxBashBuildWait = $savedWait }
+            # RUY-2008: two top-level script runs in one PowerShell: each starts with no wait recorded, and a script it
+            # calls (which dot-sources the library again) sees the run's.
+            $lib = "`"$(Join-Path $PSScriptRoot "lib-bash.ps1")`""
+            [IO.File]::WriteAllText((Join-Path $fx "outer.ps1"), ". $lib`r`n`"outer [`$global:LinuxBashBuildWait]`"`r`n`$global:LinuxBashBuildWait = 'done'`r`n& `"`$PSScriptRoot\nested.ps1`"`r`n", $enc)
+            [IO.File]::WriteAllText((Join-Path $fx "nested.ps1"), ". $lib`r`n`"nested [`$global:LinuxBashBuildWait]`"`r`n", $enc)
+            $runs = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$fx\outer.ps1'; & '$fx\outer.ps1'") -join "; "
+            if ($runs -ne "outer []; nested [done]; outer []; nested [done]") { $problems += "the wait is not once per top-level run: '$runs' (want 'outer []; nested [done]' twice)" }
             # free-space.ps1 during a full test: this process holds a full-test lock of its own; the child must refuse.
             $fixLockName = "Local\RuyaOS-fulltestcheck-$([guid]::NewGuid().ToString('N'))"
             $fixLock = New-Object System.Threading.Mutex($false, $fixLockName)
