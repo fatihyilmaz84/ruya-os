@@ -6,6 +6,7 @@ A tiny CHIP-8 emulator (about 350 lines of core, C, SDL3, CC0) that plays a ROM 
 chip8                # the ROM it was started with, else the player picks one (a card on the console)
 chip8 --pick         # ask the player to pick one ROM of the system chip8
 chip8 --held         # only the ROM it was started with
+chip8 --rom PATH     # the ROM in that file (or /proc/self/fd/<n>), no bus at all: a .play port's ${rom}
 chip8 --windowed     # a window instead of full screen; Esc quits (a test window)
 chip8 --headless N   # no window: N frames of 60 Hz, a save, the display's hash; N = -1: until stopped
 ```
@@ -16,6 +17,7 @@ CHIP-8 is the system `chip8` of the console's `systems.toml` (the extension `.ch
 |---|---|
 | Ask for a ROM (`pick`), set up the `RomAccessResponse` match first, `cancelled` is every no | `door_pick` in `src/door.c` |
 | Take the ROM the app was started with: `ListRoms("held")`, then `OpenRom`. Started with nothing held, wait for the `HeldChanged` signal (the launch record may bind a few seconds after start), read the list again when it comes, and ask the player when 5 seconds pass without it (a launch without a ROM never gets the signal); the handler is set up before the first `ListRoms`, so a bind in between is not missed | `door_held_wait`, `door_held`, `open_rom`, `get_rom` |
+| `--rom PATH`: a port packaged as a `.play` gets its ROM as `${rom}`, an fd the console opened, so it reads a path and talks to nobody; the save is named by the file's CRC-32 ([hello-recomp](../hello-recomp/README.md)) | `door_file` in `src/door.c`, `main` |
 | `hash` requests (ask for a ROM you know by its SHA-1) | not demonstrated: the sample does `pick` and held; see [ROMs](../../docs/developers/roms.md) |
 | Read the member from its fd (never a path), refuse what does not fit | `open_rom` |
 | Say a plain sentence when there is no ROM, then leave with exit 0 | `show_message` in `src/main.c` |

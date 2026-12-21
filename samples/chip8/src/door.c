@@ -2,6 +2,7 @@
 #include "door.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,6 +76,23 @@ static int on_response(sd_bus_message *m, void *userdata, sd_bus_error *ret_erro
     return 0;
 }
 
+/* The whole of `fd` into `rom` (at most DOOR_MAX_BYTES; `*too_big` when there is more). -1 when it
+ * cannot be read. Shared by the door's fd and by door_file. */
+static int read_whole(int fd, struct door_rom *rom, int *too_big)
+{
+    size_t got = 0;
+    ssize_t n = 0;
+    char more;
+    while (got < DOOR_MAX_BYTES && (n = pread(fd, rom->bytes + got, DOOR_MAX_BYTES - got, (off_t)got)) > 0)
+        got += (size_t)n;
+    if (n < 0)
+        return -1;
+    if (got == DOOR_MAX_BYTES && pread(fd, &more, 1, (off_t)got) > 0)
+        *too_big = 1; /* one byte more than CHIP-8 can hold */
+    rom->len = got;
+    return 0;
+}
+
 /* OpenRom(id): the one member, read whole from its fd while the reply holds it. */
 static int open_rom(sd_bus *bus, const char *id, struct door_rom *rom, char *message, size_t cap)
 {
@@ -97,16 +115,8 @@ static int open_rom(sd_bus *bus, const char *id, struct door_rom *rom, char *mes
     r = sd_bus_message_enter_container(reply, 'a', "(sh)");
     while (r >= 0 && (r = sd_bus_message_read(reply, "(sh)", &name, &fd)) > 0) {
         if (members++ == 0) {
-            size_t got = 0;
-            ssize_t n = 0;
-            char more;
-            while (got < DOOR_MAX_BYTES && (n = pread(fd, rom->bytes + got, DOOR_MAX_BYTES - got, (off_t)got)) > 0)
-                got += (size_t)n;
-            if (n < 0)
+            if (read_whole(fd, rom, &too_big) < 0)
                 unreadable = 1;
-            else if (got == DOOR_MAX_BYTES && pread(fd, &more, 1, (off_t)got) > 0)
-                too_big = 1; /* one byte more than CHIP-8 can hold */
-            rom->len = got;
         }
     }
     if (r < 0 || unreadable) {
@@ -133,6 +143,30 @@ fail:
     sd_bus_error_free(&error);
     sd_bus_message_unref(reply);
     return 1;
+}
+
+int door_file(const char *path, struct door_rom *rom, char *message, size_t cap)
+{
+    int too_big = 0, r, fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        snprintf(message, cap, "Cannot open %s: %s.", path, strerror(errno));
+        return 1;
+    }
+    r = read_whole(fd, rom, &too_big);
+    close(fd);
+    if (r < 0) {
+        snprintf(message, cap, "Cannot read %s: %s.", path, strerror(errno));
+        return 1;
+    }
+    if (too_big) {
+        say(message, cap, "That game is too big for CHIP-8 (3584 bytes at most).");
+        return 1;
+    }
+    if (rom->len == 0) {
+        say(message, cap, "That game is empty.");
+        return 1;
+    }
+    return 0;
 }
 
 int door_pick(sd_bus *bus, const char *system, door_keep_waiting keep, void *arg, struct door_rom *rom,

@@ -27,6 +27,11 @@ struct door_rom {
     size_t len;
 };
 
+/* Reads the ROM from a path (a file, or /proc/self/fd/<n>, which is how the launcher hands a port
+ * its ${rom}: docs/developers/roms.md). No bus: 0 with the bytes in `rom` (`rom->id` is not set),
+ * or 1 with `message` saying why it cannot be played (cannot open it, too big, empty). */
+int door_file(const char *path, struct door_rom *rom, char *message, size_t cap);
+
 /* Called about every 100 ms while the player has not answered: 0 gives up (the request is
  * cancelled and the answer is "stopped"). It is where a window keeps its events and its text. */
 typedef int (*door_keep_waiting)(void *arg);

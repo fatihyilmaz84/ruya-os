@@ -13,6 +13,8 @@
  *     chip8                  the ROM it was started with (--held), else ask the player (--pick)
  *     chip8 --pick           ask the player to pick one ROM of chip8
  *     chip8 --held           only the ROM it was started with
+ *     chip8 --rom PATH       play the ROM in that file, or in /proc/self/fd/<n>: what a .play port
+ *                            gets as ${rom} (samples/hello-recomp). No bus at all
  *     chip8 --windowed       a window, and Esc quits (a test window; the console has the Guide)
  *     chip8 --headless N     no window, no SDL: run N frames of 60 Hz, save, print the display's
  *                            hash and exit; N = -1 runs until Stopping or SIGTERM (what the tests
@@ -23,8 +25,8 @@
  * a private bus with the developer mock on it (DBUS_SYSTEM_BUS_ADDRESS).
  *
  * Exit status: 0, also when there is no ROM to play (no service, the player chose none, a ROM that
- * is not a single small file: it says so and leaves); 1 when it cannot start (no window); 2 for a
- * wrong command line.
+ * is not a single small file: it says so and leaves); 1 when it cannot start (no window, or the
+ * --rom file cannot be played: one line on stderr); 2 for a wrong command line.
  */
 #include <errno.h>
 #include <signal.h>
@@ -539,6 +541,7 @@ int main(int argc, char **argv)
     Chip8 *m = malloc(sizeof *m);
     char message[DOOR_MESSAGE], slot[700];
     long frames = 0;
+    const char *rom_path = NULL;
     struct sigaction sa;
     int i, from, answered = 0;
 
@@ -549,18 +552,33 @@ int main(int argc, char **argv)
             mode = MODE_PICK;
         else if (strcmp(argv[i], "--held") == 0)
             mode = MODE_HELD;
+        else if (strcmp(argv[i], "--rom") == 0 && i + 1 < argc)
+            rom_path = argv[++i];
         else if (strcmp(argv[i], "--windowed") == 0)
             app.windowed = 1;
         else if (strcmp(argv[i], "--headless") == 0 && i + 1 < argc) {
             app.headless = 1;
             frames = atol(argv[++i]);
         } else {
-            fprintf(stderr, "usage: chip8 [--pick | --held] [--windowed] [--headless FRAMES]\n");
+            fprintf(stderr, "usage: chip8 [--pick | --held | --rom PATH] [--windowed] [--headless FRAMES]\n");
             return 2;
         }
     }
+    if (rom_path && mode != MODE_DEFAULT) {
+        fprintf(stderr, "usage: --rom PATH goes with neither --pick nor --held\n");
+        return 2;
+    }
     if (!rom || !m)
         return 1;
+    if (rom_path) {
+        /* The file first: a port that cannot read its ROM fails before it opens a window. The save
+         * is named by the file's content (a path or an fd number says nothing about the game). */
+        if (door_file(rom_path, rom, message, sizeof message) != 0) {
+            fprintf(stderr, "chip8: %s\n", message);
+            return 1;
+        }
+        snprintf(rom->id, sizeof rom->id, "%08x%024x", (unsigned)chip8_crc32(rom->bytes, rom->len), 0u);
+    }
     setvbuf(stdout, NULL, _IOLBF, 0);
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_term;
@@ -587,14 +605,16 @@ int main(int argc, char **argv)
         open_audio(&app);
     }
 
-    if (sd_bus_open_system(&app.bus) < 0) {
+    if (rom_path) {
+        /* No bus: the console already opened the ROM and named it in ${rom}. SIGTERM still saves. */
+    } else if (sd_bus_open_system(&app.bus) < 0) {
         app.bus = NULL;
         printf("no system bus: running without lifecycle events\n");
     } else if (!lifecycle_register(app.bus)) {
         /* The bus stays: the door may work without lifecycle events. */
     }
 
-    if (get_rom(&app, mode, rom, message, sizeof message) != 0) {
+    if (!rom_path && get_rom(&app, mode, rom, message, sizeof message) != 0) {
         show_message(&app, message);
         goto out;
     }

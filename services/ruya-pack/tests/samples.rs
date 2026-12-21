@@ -1,4 +1,4 @@
-//! The two samples under `samples/hello-play-*` (RUY-105): their committed `package/` folders hold
+//! The samples under `samples/hello-play-*` (RUY-105) and `samples/hello-recomp` (RUY-1946): their committed `package/` folders hold
 //! the manifest, the art and the licences but no binary. Each test copies the folder to a scratch
 //! directory, writes a stub where the build script would put the compiled program, and runs
 //! `build`, `validate` and `inspect` through the library, so the samples cannot drift from the
@@ -83,6 +83,48 @@ fn the_native_sample_builds_validates_and_inspects() {
     drop(t);
 }
 
+/// RUY-1946: the local-port sample (a `.play` whose command takes `${rom}`) builds, passes `inspect`,
+/// and says what the console shows: the ROM it needs and the one system-bus line it brings (the
+/// golden of ruya-play-trust, `permission-grants.txt`). The pages that teach porters point here.
+#[test]
+fn the_recomp_sample_builds_inspects_and_asks_for_the_rom_door_only() {
+    let (t, dir) = staged("hello-recomp", &["payload/chip8"]);
+    let (b, zip) = build(&dir, &[]);
+    assert_ok(&b);
+    assert_ok(&run_p(&["validate"], &[&zip]));
+    let i = run_p(&["inspect", "--json"], &[&zip]);
+    assert_ok(&i);
+    assert_eq!(i.json["id"], "org.example.hellorecomp");
+    assert_eq!(i.json["runner"], "native");
+    let rom = &i.json["requires_rom"][0];
+    assert_eq!(rom["system"], "chip8");
+    assert_eq!(rom["sha1"][0], "8934c031e251c4b3089ded14842e59a816a1a843");
+    assert_eq!(rom["size"], 418);
+    // What it asks for: its input and the ROM door, nothing else. The door's request grants the one
+    // system-bus line of the console's table (the golden `permission-grants.txt`).
+    let keys: Vec<&str> = i.json["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["key"].as_str())
+        .collect();
+    assert_eq!(keys, ["input", "requires.rom"], "{}", i.json);
+    let door = ruya_play_trust::permissions::permission(ruya_play_trust::permissions::ROM_REQUEST, "")
+        .expect("requires.rom has a row");
+    let lines: Vec<String> = door.grants.iter().map(|g| g.text()).collect();
+    assert_eq!(lines, ["[System Bus Policy] org.ruyaos.Platform1=talk"]);
+    let text = run_p(&["inspect"], &[&zip]).text;
+    assert!(
+        text.contains("needs your copy of: CHIP-8 test program (system chip8; 1 known good dump(s); 418 bytes)"),
+        "{text}"
+    );
+    assert!(text.contains("Asks for your own copy of a game [low]"), "{text}");
+    // The package carries no game data: the payload is the player only.
+    let manifest = std::fs::read_to_string(dir.join("play.json")).unwrap();
+    assert!(manifest.contains(r#""${payload}/chip8", "--rom", "${rom}""#), "{manifest}");
+    drop(t);
+}
+
 #[test]
 fn the_windows_sample_builds_validates_and_inspects_with_the_system_ge_proton() {
     let (t, dir) = staged("hello-play-wine", WINE_STUBS);
@@ -144,7 +186,7 @@ fn a_sample_without_its_built_program_is_not_a_package_the_build_accepts() {
 
 #[test]
 fn the_committed_art_is_the_size_the_guide_says_and_no_binary_is_committed() {
-    for name in ["hello-play-native", "hello-play-wine"] {
+    for name in ["hello-play-native", "hello-play-wine", "hello-recomp"] {
         let art = sample_root(name).join("package").join("art");
         assert_eq!(png_size(&art.join("icon.png")), (512, 512), "{name} icon");
         assert_eq!(png_size(&art.join("hero.png")), (1920, 1080), "{name} hero");
