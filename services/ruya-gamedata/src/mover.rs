@@ -1869,6 +1869,37 @@ mod tests {
         assert!(w.tree().is_empty(), "{:?}", w.tree());
     }
 
+    /// A20 point 6 with RUY-1903's rows (the image's table): an archive's `.bin` that carries the
+    /// Mega Drive header (`SEGA` at 0x100) is filed as `megadrive`, as a `.md` is; a Sega CD
+    /// `.bin` that also shows that header is `segacd`.
+    #[test]
+    fn a_signed_archive_bin_is_filed_by_its_signature() {
+        let image = Systems::parse(ruya_systems::IMAGE_SYSTEMS).unwrap();
+        let mut w = World::with_systems(image);
+        w.wanted = Wanted::Only(vec![String::new()]);
+        let mut md = vec![0u8; 0x200];
+        md[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+        let mut md2 = md.clone();
+        md2[0x1ff] = 1;
+        let mut cd = md.clone();
+        cd[..16].copy_from_slice(b"SEGADISCSYSTEM  ");
+        let mut entries = Vec::new();
+        for (name, bytes) in [("Sonic.bin", &md), ("Sonic.md", &md2), ("Disc.bin", &cd)] {
+            let mut e = w.stage.entry(0, &[(name, bytes)]);
+            e.from_archive = true;
+            entries.push(e);
+        }
+        assert_eq!(problems(&w.run(&entries).unwrap()), ["ok", "ok", "ok"]);
+        assert_eq!(
+            filed(&w),
+            pairs(&[
+                ("megadrive", "Sonic.bin"),
+                ("megadrive", "Sonic.md"),
+                ("segacd", "Disc.bin")
+            ])
+        );
+    }
+
     /// ADR-048 A20 point 6 (and 10): an archive's `.bin` the scan showed as `""` whose bytes hold no
     /// signature is not a game: dropped, not refused (no problem), its staged copy removed, the
     /// journal says `not-a-game`, nothing filed. The same bytes loose on the drive are the helper

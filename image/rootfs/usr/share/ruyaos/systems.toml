@@ -25,7 +25,7 @@
 # .srm save, a .rom) is not a game: the import never stages it (A11 point 6 as A20 amends it).
 # `signed_extensions` (top-level, ADR-048 A20 point 2) names system extensions that make a file a
 # game only through its bytes: each listed by a system, every such system with a signature block,
-# never a disc image, an archive, rom, cue or m3u. Empty until RUY-1903 cites a source per row.
+# never a disc image, an archive, rom, cue or m3u. Each row cites its source in docs/specs/03, 5.1.
 # `shared_extensions` (top-level) names every extension two or more systems list: the loader
 # refuses a double claim the file does not say, and a name here that fewer than two systems claim.
 # `disc_images` (top-level) lists the disc images no single system owns, each one a libretro core
@@ -43,12 +43,13 @@
 # at most 2 KiB of it read); the lookup reads at most three PVD sectors, a 64 KiB root and that
 # 2 KiB. All of a block's 1-4 matches must hold; hex is lowercase, text printable ASCII, a match
 # 1-32 bytes, every read below 1 GiB, the whole table at most 16 merged reads of 64 bytes, and no
-# block under two systems. One system holding = that system; two = a conflict, still needs one.
+# block under two systems. One system holding = that system; two = a conflict, still needs one; a held disc block (cd, xdvdfs, iso9660) outranks a held
+# file block (a cooked Sega CD image also shows the Mega Drive's header).
 # Each block's public source is cited in ruya-systems' signature tests and docs/specs/03, 5.1.
 
 disc_images = ["bin", "iso", "img", "chd"]
 shared_extensions = ["pbp", "st", "rvz", "d64", "prg", "tap", "dsk", "cas", "d88"]
-signed_extensions = []
+signed_extensions = ["md", "3ds", "crt", "wad"]
 
 [[system]]
 id = "nes"
@@ -112,6 +113,14 @@ name = "Sega Mega Drive / Genesis"
 libretro = "Sega - Mega Drive - Genesis"
 dat = "no-intro"
 extensions = ["md", "gen", "smd"]
+
+[[system.signature]]
+media = "file"
+match = [{ offset = 0x100, hex = "53454741" }]
+
+[[system.signature]]
+media = "file"
+match = [{ offset = 0x101, hex = "53454741" }]
 
 [[system]]
 id = "gamegear"
@@ -272,11 +281,15 @@ id = "wii"
 name = "Nintendo Wii"
 libretro = "Nintendo - Wii"
 dat = "redump"
-extensions = ["wbfs", "rvz"]
+extensions = ["wbfs", "rvz", "wad"]
 
 [[system.signature]]
 media = "file"
 match = [{ offset = 0x18, hex = "5d1c9ea3" }]
+
+[[system.signature]]
+media = "file"
+match = [{ offset = 0, hex = "0000002049730000" }]
 
 [[system]]
 id = "wiiu"
@@ -289,7 +302,11 @@ id = "n3ds"
 name = "Nintendo 3DS"
 libretro = "Nintendo - Nintendo 3DS"
 dat = "no-intro"
-extensions = ["cci", "cia", "cxi", "3dsx"]
+extensions = ["cci", "cia", "cxi", "3dsx", "3ds"]
+
+[[system.signature]]
+media = "file"
+match = [{ offset = 0x100, hex = "4e435344" }]
 
 [[system]]
 id = "switch"
@@ -313,11 +330,19 @@ libretro = "Sega - 32X"
 dat = "no-intro"
 extensions = ["32x"]
 
+[[system.signature]]
+media = "file"
+match = [{ offset = 0x100, hex = "5345474120333258" }]
+
 [[system]]
 id = "segacd"
 name = "Sega CD / Mega-CD"
 libretro = "Sega - Mega-CD - Sega CD"
 dat = "redump"
+
+[[system.signature]]
+media = "cd"
+match = [{ sector = 0, at = 0, text = "SEGADISCSYSTEM  " }]
 
 [[system]]
 id = "segapico"
@@ -534,7 +559,11 @@ id = "c64"
 name = "Commodore 64"
 libretro = "Commodore - 64"
 dat = "no-intro"
-extensions = ["d64", "prg", "tap", "t64", "d71", "d81", "g64", "x64"]
+extensions = ["d64", "prg", "tap", "t64", "d71", "d81", "g64", "x64", "crt"]
+
+[[system.signature]]
+media = "file"
+match = [{ offset = 0, hex = "43363420434152545249444745202020" }]
 
 [[system]]
 id = "vic20"

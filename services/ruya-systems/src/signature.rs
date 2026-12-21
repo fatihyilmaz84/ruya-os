@@ -556,10 +556,11 @@ impl Table {
         &self.windows
     }
 
-    /// The indexes of the systems whose signature `src` holds, in the file's order: the table's
-    /// windows read once each, then at most one xdvdfs root, then, when the table has an iso9660
-    /// block, one iso9660 lookup ([`iso9660`]).
-    pub(crate) fn matching(&self, src: &mut dyn ReadAt) -> io::Result<Vec<usize>> {
+    /// The systems whose signature `src` holds, in the file's order, each with whether a disc
+    /// block (cd, xdvdfs, iso9660: the media the image itself is) held, not only a file block: the
+    /// table's windows read once each, then at most one xdvdfs root, then, when the table has an
+    /// iso9660 block, one iso9660 lookup ([`iso9660`]).
+    pub(crate) fn matching(&self, src: &mut dyn ReadAt) -> io::Result<Vec<Held>> {
         let size = src.size()?;
         let mut read = Bytes(Vec::with_capacity(self.windows.len()));
         for w in &self.windows {
@@ -602,10 +603,24 @@ impl Table {
         Ok(self
             .signed
             .iter()
-            .filter(|(_, blocks)| blocks.iter().any(|b| found.holds(b)))
-            .map(|(system, _)| *system)
+            .filter_map(|(system, blocks)| {
+                let mut held = blocks.iter().filter(|b| found.holds(b)).peekable();
+                held.peek()?;
+                Some(Held {
+                    system: *system,
+                    disc: held.any(|b| !matches!(b, Block::File(_))),
+                })
+            })
             .collect())
     }
+}
+
+/// A system whose signature a file holds ([`Table::matching`]).
+pub(crate) struct Held {
+    /// The system's index.
+    pub(crate) system: usize,
+    /// True when one of the blocks that held is a disc block, not a file block.
+    pub(crate) disc: bool,
 }
 
 /// What one file showed the table: the windows' bytes, the xdvdfs root (if one was found) and
@@ -1276,13 +1291,11 @@ extensions = [\"nes\"]
         assert_eq!(decided(&s, "x.md", "x.md", &mut saturn_only()), none);
         // A disc image: every signed system is a candidate.
         assert_eq!(decided(&s, "Sonic.bin", "Sonic.bin", &mut md()), sig);
+        // Both a cartridge and a disc block hold: the disc block outranks (A20 point 3,
+        // RUY-1903), so this is no conflict.
         assert_eq!(
             decided(&s, "Both.bin", "Both.bin", &mut md().put(0, SATURN)),
-            (
-                Group::NeedsSystem,
-                Decided::Extension,
-                vec!["megadrive", "saturn"]
-            )
+            (Group::System("saturn"), Decided::Signature, vec![])
         );
         assert_eq!(
             decided(&s, "boot.img", "boot.img", &mut md()),
@@ -1446,10 +1459,11 @@ extensions = [\"nes\"]
         }
     }
 
-    /// The image's table: the five signed systems of RUY-1886 and the three iso9660 ones of
-    /// RUY-1900, under the limits (the iso9660 blocks add no window: A19 point 6).
+    /// The image's table: the five signed systems of RUY-1886, the three iso9660 ones of
+    /// RUY-1900 and the six of RUY-1903 (the Mega Drive, 3DS, 32X, Sega CD, Wii's WAD and C64's
+    /// CRT blocks), under the limits (the iso9660 blocks add no window: A19 point 6).
     #[test]
-    fn the_image_table_signs_eight_systems_under_the_limits() {
+    fn the_image_table_signs_its_systems_under_the_limits() {
         let s = image();
         let signed: Vec<&str> = s
             .signatures
@@ -1459,16 +1473,183 @@ extensions = [\"nes\"]
             .collect();
         assert_eq!(
             signed,
-            ["saturn", "psx", "ps2", "psp", "gamecube", "wii", "xbox", "xbox360"]
+            [
+                "megadrive",
+                "saturn",
+                "psx",
+                "ps2",
+                "psp",
+                "gamecube",
+                "wii",
+                "n3ds",
+                "sega32x",
+                "segacd",
+                "xbox",
+                "xbox360",
+                "c64"
+            ]
         );
         // The cost of one disc image: one read of 40 bytes at 0 (the GameCube and Wii words, the
-        // Saturn identifier in its three framings) and one 28-byte descriptor read per xdvdfs base.
+        // Wii WAD's header, the Saturn and Sega CD identifiers in their three framings), one of 8
+        // bytes at 0x100 (the Mega Drive, 32X and 3DS words at 0x100 and 0x101) and one 28-byte
+        // descriptor read per xdvdfs base. The C64's CRT header lies inside the first read.
         let windows = s.signatures.windows();
-        assert_eq!(windows.len(), 5, "{windows:?}");
+        assert_eq!(windows.len(), 6, "{windows:?}");
         assert_eq!(windows[0], Window { start: 0, len: 40 });
         assert!(windows
             .iter()
             .all(|w| w.len <= MAX_READ && w.end() <= READ_LIMIT));
+    }
+
+    /// The group an entry gets: `first` its first member, `primary` the member that is read.
+    fn group_of<'a>(
+        s: &'a Systems,
+        first: &str,
+        primary: &str,
+        bytes: Vec<u8>,
+    ) -> crate::Signed<'a> {
+        s.group_signed(first, primary, &mut Cursor::new(bytes))
+            .unwrap()
+    }
+
+    fn is_system(s: &Systems, first: &str, primary: &str, bytes: Vec<u8>, id: &str) {
+        let got = group_of(s, first, primary, bytes);
+        assert_eq!(
+            (got.group, got.by, got.conflict.as_slice()),
+            (Group::System(id), Decided::Signature, &[][..]),
+            "{primary} is {id}"
+        );
+    }
+
+    fn no_game(s: &Systems, name: &str, bytes: Vec<u8>) {
+        let got = group_of(s, name, name, bytes);
+        assert_eq!(got.group, Group::NotAGame, "{name}");
+    }
+
+    // Mega Drive: the cartridge header (Sega Genesis Technical Overview, "ROM header"; Plutiedev,
+    // "Mega Drive ROM header") starts at 0x100 with the system type, `SEGA MEGA DRIVE ` or
+    // `SEGA GENESIS    ` (TMSS checks the first four bytes), and some cartridges write
+    // ` SEGA MEGA DRIVE` / ` SEGA` with a leading space, so TMSS also accepts `SEGA` at 0x101.
+    // A 32X cartridge reads `SEGA 32X        ` at 0x100 (Plutiedev, "32X"), so the Mega Drive's
+    // `SEGA` holds for it too: no "not" form exists, a 32X `.bin` is a conflict.
+    // Sega CD: the first sector of a disc's data track holds the disc system ID `SEGADISCSYSTEM  `
+    // at 0 (Sega CD Technical Bulletin; Plutiedev, "Sega CD"), followed by an MD-style header.
+    #[test]
+    fn a_mega_drive_cartridge_is_found_by_its_header_and_text_is_no_game() {
+        let s = image();
+        let at_100 = file(0x200, &[(0x100, b"SEGA MEGA DRIVE ")]).into_inner();
+        let at_101 = file(0x200, &[(0x100, b" SEGA MEGA DRIV")]).into_inner();
+        for name in ["Sonic.bin", "Sonic.md"] {
+            is_system(&s, name, name, at_100.clone(), "megadrive");
+            is_system(&s, name, name, at_101.clone(), "megadrive");
+            // Neither header: no game (a bin of any other kind, a text file named .md).
+            no_game(&s, name, vec![0x4d; 0x200]);
+            no_game(&s, name, b"# Notes\n\nBuy milk.\n".to_vec());
+            // A header cut before its fourth byte matches nothing.
+            no_game(&s, name, at_100[..0x103].to_vec());
+        }
+        // `.gen` and `.smd` stay the system's by extension, signed or not.
+        let got = group_of(&s, "A.gen", "A.gen", b"x".to_vec());
+        assert_eq!(
+            (got.group, got.by),
+            (Group::System("megadrive"), Decided::Extension)
+        );
+        // An archive member `.md` is Unchecked by name, the mover signs it.
+        assert_eq!(s.group("Sonic.md", "Sonic.md"), Group::Unchecked);
+        assert_eq!(s.group("Sonic.bin", "Sonic.bin"), Group::Unchecked);
+    }
+
+    #[test]
+    fn a_32x_cartridge_is_a_conflict_of_the_mega_drive_and_the_32x() {
+        let s = image();
+        let c32x = file(0x200, &[(0x100, b"SEGA 32X        ")]).into_inner();
+        let got = group_of(&s, "Doom.bin", "Doom.bin", c32x.clone());
+        assert_eq!(
+            (got.group, got.conflict.as_slice()),
+            (Group::NeedsSystem, &["megadrive", "sega32x"][..])
+        );
+        // `.md` lists only the Mega Drive: its candidates never include the 32X.
+        is_system(&s, "Doom.md", "Doom.md", c32x, "megadrive");
+        // A 32X `.32x` is the 32X's by extension.
+        let got = group_of(&s, "Doom.32x", "Doom.32x", vec![0; 4]);
+        assert_eq!(got.group, Group::System("sega32x"));
+    }
+
+    /// A20 point 3's precedence (clarified in RUY-1903): a held disc block outranks a held file
+    /// block. A cooked Sega CD data track carries `SEGADISCSYSTEM  ` at 0 and the MD header at
+    /// 0x100, so its `.iso` and `.bin` are the Sega CD's, never a conflict with the Mega Drive; a
+    /// raw one is too. A cooked Sega CD `.bin` inside a cue set is `segacd` only because of it.
+    #[test]
+    fn a_held_disc_block_outranks_a_cartridge_block() {
+        let s = image();
+        let cooked = file(
+            4096,
+            &[(0, b"SEGADISCSYSTEM  "), (0x100, b"SEGA MEGA DRIVE ")],
+        )
+        .into_inner();
+        for (first, primary) in [
+            ("Game.iso", "Game.iso"),
+            ("Game.bin", "Game.bin"),
+            ("Game.cue", "Game (Track 1).bin"),
+        ] {
+            is_system(&s, first, primary, cooked.clone(), "segacd");
+        }
+        // Without the disc block the same header is the cartridge's: the table decides.
+        let mut cart = cooked.clone();
+        cart[..16].fill(0);
+        is_system(&s, "Game.iso", "Game.iso", cart, "megadrive");
+        // Raw 2352-byte Mode 1 and Mode 2 Form 1 sectors.
+        for (mode, data) in [(1, 16), (2, 24)] {
+            let sector = raw(mode, data, b"SEGADISCSYSTEM  ").into_inner();
+            is_system(&s, "Game.bin", "Game.bin", sector, "segacd");
+        }
+    }
+
+    // Saturn: IP.BIN starts `SEGA SEGASATURN ` (ST-040-R4-051795) and its header is 0x100 bytes
+    // (hardware ID, maker, product number, ..., area symbols, peripherals, title), so the Mega
+    // Drive's `SEGA` at 0x100 is not a Saturn marker. The Saturn stays saturn alone either way:
+    // its cd block outranks a file block, shown here with `SEGA` planted at 0x100.
+    #[test]
+    fn a_saturn_disc_stays_saturn_with_or_without_sega_at_0x100() {
+        let s = image();
+        for plant in [false, true] {
+            let mut cooked = crate::fixture::saturn_disc("t");
+            let mut raw1 = raw(1, 16, SATURN).into_inner();
+            if plant {
+                cooked[0x100..0x104].copy_from_slice(b"SEGA");
+                raw1[0x100..0x104].copy_from_slice(b"SEGA");
+            }
+            for (name, bytes) in [("S.iso", cooked), ("S.bin", raw1)] {
+                is_system(&s, name, name, bytes, "saturn");
+            }
+        }
+    }
+
+    // 3DS: a cartridge dump (`.3ds`) is an NCSD image whose header has `NCSD` at 0x100 (3dbrew,
+    // "NCSD"). C64: a cartridge image (`.crt`) starts `C64 CARTRIDGE   ` (VICE manual, "CRT image
+    // file format"). Wii: a WAD starts with the header size 0x20 (u32 BE), the type `Is` and
+    // version 0 (WiiBrew, "WAD files"; `ib` is boot2's, no game). Each is signed by its extension
+    // only; any other bytes are no game.
+    #[test]
+    fn restored_extensions_are_signed_by_their_headers() {
+        let s = image();
+        let ncsd = file(0x200, &[(0x100, b"NCSD")]).into_inner();
+        let crt = file(0x40, &[(0, b"C64 CARTRIDGE   ")]).into_inner();
+        let wad = file(0x40, &[(0, &[0, 0, 0, 0x20, b'I', b's', 0, 0])]).into_inner();
+        for (name, good, id) in [
+            ("Zelda.3ds", ncsd.clone(), "n3ds"),
+            ("Ultima.crt", crt.clone(), "c64"),
+            ("Game.wad", wad.clone(), "wii"),
+        ] {
+            is_system(&s, name, name, good.clone(), id);
+            no_game(&s, name, b"# Notes\n".to_vec());
+            no_game(&s, name, vec![0; 0x200]);
+            assert_eq!(s.group(name, name), Group::Unchecked, "{name}");
+        }
+        // A Doom WAD (`IWAD`) is no Wii WAD; each header on the wrong extension is no game.
+        no_game(&s, "Doom.wad", file(0x40, &[(0, b"IWAD")]).into_inner());
+        no_game(&s, "Doom.crt", ncsd);
+        no_game(&s, "Doom.3ds", crt);
     }
 
     /// A one-system table with these signature blocks (TOML, each a `[[system.signature]]` body).
