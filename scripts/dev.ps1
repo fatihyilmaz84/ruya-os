@@ -1077,7 +1077,7 @@ function Test-LinuxBash {
             $oldDir = $env:RUYA_LOCK_DIR; $env:RUYA_LOCK_DIR = $fx
             try { $fs = (& powershell.exe -NoProfile -File (Join-Path $PSScriptRoot "free-space.ps1") -Distro "RuyaOS-no-such-distro" -KeepWork -FullTestLock $fixLockName *>&1 | Out-String); $fsCode = $LASTEXITCODE }
             finally { $env:RUYA_LOCK_DIR = $oldDir }
-            if ($fsCode -ne 1 -or $fs -notmatch 'FAILED to get the full-test lock' -or $fs -match 'Before:|WSL cleanup|deleted') { $problems += "free-space.ps1 while a full test holds the lock: exit $fsCode (want 1), output: $fs" }
+            if ($fsCode -ne 1 -or $fs -notmatch 'gave up waiting for the full-test lock' -or $fs -match 'Before:|WSL cleanup|deleted') { $problems += "free-space.ps1 while a full test holds the lock: exit $fsCode (want 1), output: $fs" }
         }
     } finally {
         if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
