@@ -30,7 +30,6 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
 5. **Verify.**
    - `.\scripts\dev.ps1 test` must end with `ALL GREEN` (Qt Quick tests run **offscreen**; a red `test` is a real failure).
    - UI change: also `.\scripts\dev.ps1 shots` (GPU windows, an unlocked desktop: `TEST WINDOW LOST ACTIVATION` → re-run, never edit a test to suit the desktop). Read the changed screenshots in `output\shell-shots\review\` against the criteria and `04` §8; fix what you see.
-   - Image builds: see Hard rules, **Host**.
 6. **Document.**
    - Update every spec section whose behaviour changed (specs describe what the code does) and `docs/dev-setup.md` if commands changed.
    - The Outcome goes to the ticket: `move` it to **In Review** with `branch`, `commit` and `evidence` (a `Verified:` line: `host`, `host (vm pending: <check>)`, `vm`, `hw` or `unverified`), then a `comment` starting `Outcome:` (what was built, files, deviations). Blocked: `move` to Blocked with the reason. Only the lead moves a ticket to Done, after a recorded `approve`.
@@ -39,7 +38,7 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
 ## Definition of done (all must hold)
 
 - [ ] Every acceptance criterion is met **and** checked by a test or a reviewed screenshot.
-- [ ] `.\scripts\dev.ps1 test` → `ALL GREEN` (Hard rules: tests).
+- [ ] `.\scripts\dev.ps1 test` → `ALL GREEN`.
 - [ ] New QML/C++ files are in `shell/CMakeLists.txt`; new strings use `qsTr()`; UI uses only existing design tokens and components (a missing one is an `inbox` line, `04` §8).
 - [ ] Contracts, mocks, D-Bus clients and services agree (method names, argument order, status strings).
 - [ ] The ticket's evidence, `Outcome:` comment and the specs are updated; what couldn't run here is marked **unverified**.
@@ -48,7 +47,7 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
 
 - **Decisions.** ADRs marked *Accepted* in `00-overview.md` are binding. If a task seems to need a different decision, or a new owner-level one (legal, licensing, product scope, spending, publishing), don't decide: add a *Proposed* ADR, move the ticket to Blocked with the question (the lead files an `owner-decision` ticket), and stop.
 - **Host.** Windows, with a Fedora 44 WSL distribution for image builds and QEMU (WHPX) for boot tests (`docs/dev-setup.md`). Never install system software or change system settings; `dnf` inside the WSL distribution is fine.
-  - **VM checks (owner, 2026-11-03).** Linux-only behaviour gets a `scripts/vm-*-check.sh` (host fixtures in `test-vm-checks.sh`) and `Verified: host (vm pending: <check>)`. Builders run nothing else in WSL unless dispatched to: the fixtures run there through `dev.ps1 test`, `lint-vm-checks.ps1` and `revert-check.ps1 -Mode vmchecks` (RUY-1968, `Invoke-LinuxBash` in `scripts/lib-bash.ps1`; one-time setup in `docs/dev-setup.md`); the lead builds images (`image-chain.sh`) and runs the VM queue.
+  - **VM checks (owner, 2026-11-03).** Linux-only behaviour gets a `scripts/vm-*-check.sh` (host fixtures in `test-vm-checks.sh`) and `Verified: host (vm pending: <check>)`. Builders run only those fixtures in WSL (`dev.ps1 test`, `lint-vm-checks.ps1`, `revert-check.ps1 -Mode vmchecks`; setup in `docs/dev-setup.md`) unless dispatched to do more; the lead builds images and runs the VM queue.
   - **Unverifiable here** (say so): real GPU numbers, controllers or audio in the VM, the shell over D-Bus outside the VM.
   - **The Dell is a pure test machine (owner, 2026-11-08/13):** the lead and its agents may do anything on it over SSH without asking and report it (`Dell: <what>`); the real fix goes into the code. Never the owner's PC; the SSH key stays out of the repo.
 - **Tests are the spec's teeth.** Never weaken an assertion, add `skip()`, or delete a test to get green. If a test is wrong, fix it and say why in the Outcome.
@@ -59,18 +58,18 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
   - Third-party apps run only in Flatpak sandboxes, never as root or as `ruya-shell`.
   - Services keep their systemd hardening.
   - Services reachable from a sandbox (Platform1) hold no capabilities; a privileged read for them goes through a bus-less helper that returns data, never a path (ADR-022 decision 4).
-  - D-Bus policies stay restrictive: the shell and root only, plus exactly what `security-baseline.json` lists (enforced by `lint-bus-policies.ps1`): `method_callers` (per-method allow-lists for `ruya-link`, ADR-029, and `ruya-platform`, ADR-047), `public_bus_doors` (every user, `Platform1`'s public interfaces only, ADR-022) and `service_signals` (signal-only allows between services, exact interface and member, ADR-045).
+  - D-Bus policies stay restrictive: the shell and root only, plus exactly what `security-baseline.json` lists (ADR-022, 029, 045, 047; enforced by `lint-bus-policies.ps1`).
 - **Honesty in the log.** Tickets, comments and handoffs report what actually happened, failures and undone work included.
 
 ## Working style
 
 - **You are the long-term maintainer of this codebase (owner, 2026-11-18 and 2026-11-22).** The clean, lasting design over the quick patch, no hacks or workarounds at any cost, one way to do a thing, code you touch left easier to change. **Never take a path you are not confident is right:** settle it first (a spike, the lead, the architect). When the owner, the lead or a ticket points the wrong way, say so plainly, with why and the better path.
-- **Read lean, keep the chat alive (owner, 2026-12-06).** Everything you read is paid for again on every turn: read line ranges, filter long output (`| Select-String`), read only the screenshots your task changed, never the archives. The prompt cache lives one hour; a turn after it expired rewrites the whole context at about 40 times the price. So no session goes quiet for 60 minutes while it waits on background work (builds, agents, VM runs): wait with a Monitor or timeout of at most 29 minutes, re-arm it, and never end a turn to wait for the owner.
-- **Small steps.** Build and run the relevant check (`dev.ps1 shell` or `rust`) after each meaningful change.
+- **Read lean, keep the chat alive (owner, 2026-12-06).** Everything you read is paid for again on every turn: read line ranges, filter long output (`| Select-String`), read only the screenshots your task changed, never the archives. A turn after 60 quiet minutes costs about 40 times as much (the prompt cache expires): wait on background work with a Monitor or timeout of at most 29 minutes, re-arm it, and never end a turn to wait for the owner.
+- **Small steps.** Run the relevant check (`dev.ps1 shell` or `rust`) after each meaningful change.
 - **Copy existing patterns.** `ruya-profiles` (Rust), `shell/src/profiles` and `PinPad.qml` (shell) are the reference implementations; `shell/src/network` is the newest complete backend with a pane.
-- **Ambiguity.** If a criterion reads two ways, take the reading closest to the spec and say so in the Outcome. Don't ask for routine technical choices.
+- **Ambiguity.** Take the reading closest to the spec and say so in the Outcome; don't ask for routine technical choices.
 - **Stuck** (the same failure after about 3 genuinely different attempts): get back to a green tree (`git stash` or revert), describe what you tried in a ticket comment, move it to Blocked, and commit nothing but docs if any. Never commit a red tree.
-- **Stay in scope.** No unrelated refactors, dependency upgrades or reformatting; small follow-ups only by the fold-in rule (step 4).
+- **Stay in scope.** No unrelated refactors, dependency upgrades or reformatting.
 
 ## Commit messages
 
@@ -85,7 +84,7 @@ Areas: `shell`, `services`, `image`, `api`, `docs`, `scripts`, `ci`. Add the att
 
 ## Environment pitfalls (learned the hard way)
 
-- **Shells.** The PowerShell tool is **5.1** (no `&&`, no ternary); Git Bash is also available. `scripts\dev.ps1` already works around the quirks: use it. Commit messages: write a file, `git commit -F <file>` (5.1 can't pipe a here-string into `-F -`).
-- **Host tools corrupt files** (reached `main` four times). Backslashes sent through Bash heredocs, `sed` or Python literals become control characters: **write text with backslashes (Windows paths, regex) with Write/Edit.** Python defaults to **cp1252**: pass `encoding="utf-8"`. `scripts/lint-text.ps1` (in `test`, CI and the `.githooks/pre-commit` hook) fails on invalid UTF-8, control characters and tabs in tracked files; run it before every commit.
+- **Shells.** The PowerShell tool is **5.1** (no `&&`, no ternary); Git Bash is also available. Use `scripts\dev.ps1`: it works around the quirks. Commit messages: write a file, `git commit -F <file>` (5.1 can't pipe a here-string into `-F -`).
+- **Host tools corrupt files**. Backslashes sent through Bash heredocs, `sed` or Python literals become control characters: **write text with backslashes (Windows paths, regex) with Write/Edit.** Python defaults to **cp1252**: pass `encoding="utf-8"`. `scripts/lint-text.ps1` (in `test`, CI and the `.githooks/pre-commit` hook) fails on invalid UTF-8, control characters and tabs in tracked files; run it before every commit.
 - **Line endings.** Files that reach the Linux image stay LF (`.gitattributes`). Shell scripts need the exec bit: `git update-index --chmod=+x <file>`.
 - **Mock services.** Off Linux the shell uses mocks. Mock profiles: Player One (admin, PIN 1234), Ada (no PIN), Sam (guest role).
