@@ -7,9 +7,8 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 ## State after lead-111 (Opus 5.5, 2026-12-21)
 
 - **Merged on main (train 1):** RUY-1968 (13847117), RUY-1986, the fold-in rule, RUY-1972 (20157c2d; `.ts` conflict merged with lconvert in Git Bash: PowerShell 5.1 mangles Turkish when piping `git show`). All Done. The ONE gate (`output\gate-train1.log`, worktrees 1968,1986,1972) was queued for the lock at handoff; this handoff merges after it. **If the gate was red or NOT RUN when you read this: re-run `merge-gate.ps1 -Worktree <the three>`, bisect on red.** Then remove those three worktrees (`worktree-done.ps1`).
-- **Approved, not merged:** RUY-1903 (`...\RUY-1903`, `t/RUY-1903-disc-precedence`, a8a3706d; full test green): merge first in the next train (before RUY-1941).
+- **Approved, not merged:** RUY-1903 (`...\RUY-1903`, `t/RUY-1903-disc-precedence`, a8a3706d; full test green): merge first in the next train (before RUY-1941). RUY-1996 (`...\RUY-1996`, `t/RUY-1996-docs-reuse`, 802890a7; full test green; r2 APPROVE; before RUY-1997).
 - **Lanes building (subagents of the lead-111 session; keep it open until they report):**
-  - RUY-1996 (docs-reuse hole) r2, `...\RUY-1996`, `t/RUY-1996-docs-reuse`, 802890a7: Do-Docs runs Test-DesignExports + folded doc lines; its full test was running. Needs: delta check.
   - RUY-1973 (vm-play-check rom-door), Sonnet, `...\RUY-1973`, `t/RUY-1973-rom-door-vm`, last 067ffef9. Needs: HANDOFF then review.
   - RUY-1880 (Home: `added`), Sonnet, `...\RUY-1880`, `t/RUY-1880-library-added`. Needs: HANDOFF then review.
 - **Ready, waiting for a lane:** RUY-1879 (Home model, complex, Opus builder + Opus review) AFTER 1880 merges; RUY-1992 + RUY-1979 as one lane, worktree `...\RUY-1992` (`t/RUY-1992-vm-waits`, from 20157c2d, not dispatched), fold RUY-2007 and RUY-2008 into it; RUY-1997 (Opus) after 1996, then 1998.
@@ -20,7 +19,7 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 - RUY-1997 replaces RUY-1996's run-time grep with test-parts.json (one scanner).
 
 ## Next, in order
-1. Gate result -> push (`push-main.ps1`); merge 1903 + 1996 (+1973 when approved) as train 2, one gate.
+1. Gate result -> push (`push-main.ps1`); merge 1903 + 1996 (+1973 when approved) as train 2 (both full tests green: the gate may reuse), one gate.
 2. Reviews of 1973, 1880 as they hand off; then dispatch 1879 (Opus) and 1994 (after 1973); 1992+1979 lane; 1997.
 3. RUY-1941 after 1903 and 1994 (Opus + API review).
 4. Image after train 2: VM queue (RUY-1638): vm-roms-check signature+scan (1903), vm-library-check romlink (1985), vm-play-check rom-door (1973, with 1972's LaunchFailed row), vm-library-check added (1880); RUY-1619 sleep. Then `dell-update.sh`, `free-space.ps1`.
