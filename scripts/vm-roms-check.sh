@@ -69,8 +69,8 @@
 #            scan's totals and a line per problem (RUY-1868), and names no file that is no problem. Then the owner's
 #            boot-tree stick (ADR-048 A20, RUY-1871: a boot tree, a Linux live ISO, notes.md, documents, pictures, a
 #            zip of documents and real-shaped games of four systems) scanned and imported by the helper: the five
-#            entries (nes, gba, saturn, gamecube, and notes.md as megadrive until RUY-1903), none that needs a system,
-#            11 not games, no problem; the import stages the games' 6 files only. Then over the bus (RUY-1745, ADR-048 A16), whatever the
+#            entries (nes, gba, saturn, gamecube; notes.md is no game since RUY-1903), none that needs a system,
+#            12 not games, no problem; the import stages the games' 5 files only. Then over the bus (RUY-1745, ADR-048 A16), whatever the
 #            stick: as ruya-platform Scan, ScanResult and CancelScan are AccessDenied; with the BLANK stick of `import`
 #            (none: SKIP) and an nes entry planted in the collection (the service restarted around it), the architect's
 #            drive written onto it (an nes file, a gb file, a cue of three tracks, an m3u whose disc 2 is missing, a
@@ -1012,8 +1012,8 @@ PY
 
 # check_scan_boot_tree: the helper's scan and import of the boot-tree stick (ADR-048 A20, RUY-1871): the games of the four
 # systems are entries, nothing needs a system, the boot tree, the ISO, the documents, the pictures and the zip's three
-# members are 11 not games, no problem; the import stages the games' 6 files only. notes.md is the Mega Drive's by its
-# extension until RUY-1903 makes `md` need a signature.
+# members and notes.md are 12 not games, no problem; the import stages the games' 5 files only. notes.md is not a game:
+# `md` needs the Mega Drive's SEGA at 0x100 (RUY-1903).
 check_scan_boot_tree() {
     local out drive job
     echo "--- scan: the owner's boot-tree stick (ADR-048 A20, RUY-1871)"
@@ -1028,18 +1028,19 @@ check_scan_boot_tree() {
     expect "the Saturn cue set is the saturn game by its track's signature" "$out" \
         '^SCANENTRY cue group=saturn members=2 discs=1 bytes=[0-9]+ names=Panzer\.cue,Panzer \(Track 1\)\.bin$'
     expect "the GameCube disc is the gamecube game by its signature" "$out" '^SCANENTRY file group=gamecube members=1 discs=1 bytes=4096 names=Cube\.iso$'
-    expect "notes.md is the Mega Drive's by its extension (until RUY-1903)" "$out" '^SCANENTRY file group=megadrive members=1 discs=1 bytes=[0-9]+ names=notes\.md$'
-    if [ "$(echo "$out" | grep -c '^SCANENTRY')" = 5 ]; then pass "five entries: no boot file, ISO, document or picture among them"
-    else bad "$(echo "$out" | grep -c '^SCANENTRY') entries, want 5"; fi
+    if echo "$out" | grep -qE '^SCANENTRY .*names=notes\.md'; then bad "notes.md is an entry: '$(echo "$out" | grep -E 'names=notes\.md' | head -1)'"
+    else pass "notes.md is no game (md needs the Mega Drive's SEGA, RUY-1903)"; fi
+    if [ "$(echo "$out" | grep -c '^SCANENTRY')" = 4 ]; then pass "four entries: no boot file, ISO, document, picture or notes.md"
+    else bad "$(echo "$out" | grep -c '^SCANENTRY') entries, want 4"; fi
     if echo "$out" | grep -q '^SCANENTRY .* group=- '; then bad "an entry needs a system: '$(echo "$out" | grep '^SCANENTRY .* group=- ' | head -1)'"
     else pass "nothing on the stick needs a system"; fi
-    expect "the scan counts the other 11 files and zip members as not games, no problem" "$out" \
-        '^SCANDONE files=[0-9]+ folders=[0-9]+ not_games=11 incomplete=0 problems=0$'
+    expect "the scan counts the other 12 files and zip members as not games, no problem" "$out" \
+        '^SCANDONE files=[0-9]+ folders=[0-9]+ not_games=12 incomplete=0 problems=0$'
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "$job" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(ENTRY|PROBLEM|DONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
-    expect "the import is done with the five entries and no problem" "$out" '^DONE walked=[0-9]+ entries=5 problems=0 '
-    if [ "$(echo "$out" | grep -c '^STAGED')" = 6 ]; then pass "the import staged the games' 6 files only"
-    else bad "$(echo "$out" | grep -c '^STAGED') files staged, want 6"; fi
+    expect "the import is done with the four entries and no problem" "$out" '^DONE walked=[0-9]+ entries=4 problems=0 '
+    if [ "$(echo "$out" | grep -c '^STAGED')" = 5 ]; then pass "the import staged the games' 5 files only"
+    else bad "$(echo "$out" | grep -c '^STAGED') files staged, want 5"; fi
     if echo "$out" | grep -qE '^ENTRY .*names=(isolinux\.bin|kernel\.img|pxeboot\.img|boot\.img|Fedora-Live\.iso|report\.pdf|photo\.jpg|screen\.png)'; then
         bad "the import made an entry of a file that is no game: '$(echo "$out" | grep -E '^ENTRY .*names=(isolinux|kernel|pxeboot|boot|Fedora|report|photo|screen)' | head -1)'"
     else pass "no boot file, ISO, document or picture is an entry"; fi

@@ -7,7 +7,8 @@
 #   $proof = Select-GreenProof -Marker <file>, <file> -Head <sha> -Git <git.exe>   # a merge train
 # The marker holds `commit`, `tree` (the tested commit's tree id, RUY-1981) and `time`. $proof.Mode:
 # "same" (HEAD's tree equals the tested tree: the tested content, whatever commits carry it), "docs" (only
-# docs\*.md differ: `dev.ps1 docs` must still run) or $null (run the full `dev.ps1 test`); $proof.Why says
+# docs\*.md differ and no file under services, shell, apps or scripts names one of them: `dev.ps1 docs` must
+# still run) or $null (run the full `dev.ps1 test`); $proof.Why says
 # why; $proof.Marker names the marker file that proves it. A marker older than 24 hours, or naming no tree or a tree
 # this repository lacks, proves nothing.
 
@@ -47,6 +48,18 @@ function Read-GreenMarker([string]$Marker, [string]$Head, [string]$Git, [int]$Ma
     $short = $basis.Substring(0, 10)
     if ($changed.Count -eq 0) { return (Proof "same" "tree $short passed dev.ps1 test at $($fields['time']) and HEAD has the same tree" $sha) }
     $other = @($changed | Where-Object { $_ -notmatch '^docs/.+\.md$' })
+    # A doc some test or script reads (include_str!, repo_file, a path in a check) is code for this purpose
+    # (RUY-1996): found by grep in HEAD's tree at run time, both slash forms; an error fails closed.
+    if ($other.Count -eq 0) {
+        foreach ($doc in $changed) {
+            $hits = @(& $Git grep -l -F -e $doc -e ($doc -replace '/', '\') $headTree -- services shell apps scripts ':!*.md' 2>$null)
+            if ($LASTEXITCODE -ge 2) { return (Proof $null "git grep for readers of $doc failed") }
+            if ($LASTEXITCODE -eq 0 -and $hits.Count -gt 0) {
+                $reader = "$($hits[0])" -replace '^[0-9a-f]{40,64}:', ''
+                return (Proof $null "since the green tree $short, $doc changed and $reader reads it: a doc a test reads needs the full test")
+            }
+        }
+    }
     if ($other.Count -eq 0) {
         return (Proof "docs" "tree $short passed dev.ps1 test at $($fields['time']); since then only docs\*.md changed ($($changed.Count) files)" $sha)
     }
