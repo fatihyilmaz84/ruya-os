@@ -314,20 +314,23 @@ function Limit-RustTarget([string]$Root = $Repo, [double]$MaxGB = 20) {
             if ((Test-Path -LiteralPath $d) -and ([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint)) { $link = $d }
         }
         if ($link) { $said.Add("WARNING: $link is a link, left alone"); continue }
-        if (Test-Path -LiteralPath (Split-Path -Parent $dir)) {
-            foreach ($old in [IO.Directory]::GetDirectories((Split-Path -Parent $dir), "debug.removing-*")) { Remove-RustTargetFolder $old $said }
-        }
-        if (-not (Test-Path -LiteralPath $dir)) { continue }
-        $dirs += $dir
-        $deps = Join-Path $dir "deps"
-        if (Test-Path -LiteralPath $deps) { foreach ($f in ([IO.DirectoryInfo]$deps).EnumerateFiles()) { $bytes += $f.Length } }
+        try {
+            if (Test-Path -LiteralPath (Split-Path -Parent $dir)) {
+                foreach ($old in [IO.Directory]::GetDirectories((Split-Path -Parent $dir), "debug.removing-*")) { Remove-RustTargetFolder $old $said }
+            }
+            if (-not (Test-Path -LiteralPath $dir)) { continue }
+            $deps = Join-Path $dir "deps"
+            if (Test-Path -LiteralPath $deps) { foreach ($f in ([IO.DirectoryInfo]$deps).GetFiles()) { $bytes += $f.Length } }
+            $dirs += $dir
+        } catch { $said.Add("WARNING: $dir cannot be listed, left alone and not counted: $($_.Exception.InnerException.Message)") }
     }
     $did = "under the limit of $MaxGB GB, kept"
     if ($bytes -gt $MaxGB * 1GB) {
         # A test program that runs does not hold its folder's name (the rename would work), but Windows opens no running
         # program for writing. The process list is no answer: under load it had a new process without its path.
         $busy = @(foreach ($dir in $dirs) { if (Test-Path -LiteralPath "$dir\deps") { foreach ($exe in [IO.Directory]::GetFiles("$dir\deps", "*.exe")) {
-            try { [IO.File]::Open($exe, "Open", "ReadWrite", "ReadWrite, Delete").Dispose() } catch { $exe; break } } } })
+            # A read-only one cannot be opened for writing either, running or not: it is build output, so it loses that first.
+            try { [IO.File]::SetAttributes($exe, "Normal"); [IO.File]::Open($exe, "Open", "ReadWrite", "ReadWrite, Delete").Dispose() } catch { $exe; break } } } })
         $did = "over the limit of $MaxGB GB, NOT removed: "
         if ($busy) { $did += "$(Split-Path -Leaf $busy[0]) runs there" }
         else {
@@ -394,9 +397,19 @@ function Test-RustTargetLimit {
         New-Item -ItemType Junction -Path "$fx\linked\services\target" -Target $away | Out-Null
         $text = @(Limit-RustTarget "$fx\linked" 0.001 6>&1 | ForEach-Object { "$_" }) -join " "
         if ($text -notmatch "WARNING: .*services.target is a link, left alone" -or -not (Test-Path "$away\debug\deps\a.pdb")) { $bad += "a linked target: '$text'" }
-        # Last: a program that was just ended may hold its file for a moment longer, so nothing after this needs it gone.
+        # A deps folder this user may not list (the deny rule goes again before the clean-up), and a read-only program.
+        & $fill
+        $rule = New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User, "ListDirectory", "Deny")
+        $acl = [IO.Directory]::GetAccessControl("$debug\deps"); $acl.AddAccessRule($rule); [IO.Directory]::SetAccessControl("$debug\deps", $acl)
+        try { $text = & $run 0.0005 } finally { [void]$acl.RemoveAccessRule($rule); [IO.Directory]::SetAccessControl("$debug\deps", $acl) }
+        $bad += & $check "a folder that cannot be listed" $text "removed 1 of 1 .*WARNING: .*target.debug cannot be listed, left alone" $true $false
+        & $fill
+        [IO.File]::WriteAllText("$debug\deps\read_only-1.exe", "x"); [IO.File]::SetAttributes("$debug\deps\read_only-1.exe", "ReadOnly")
+        $bad += & $check "a read-only program that does not run" (& $run) "removed 2 of 2 dev folders" $false $false
+        # Last, read-only too: a program that was just ended may hold its file for a moment longer, so nothing after this needs it gone.
         & $fill
         Copy-Item (Join-Path $env:SystemRoot "System32\PING.EXE") "$debug\deps\ruya_x-1.exe"
+        [IO.File]::SetAttributes("$debug\deps\ruya_x-1.exe", "ReadOnly")
         $exe = Start-Process "$debug\deps\ruya_x-1.exe" "-n 120 127.0.0.1" -PassThru -WindowStyle Hidden
         $bad += & $check "a test program runs" (& $run) "NOT removed: ruya_x-1\.exe runs there$" $true $true
     } finally {
@@ -404,7 +417,7 @@ function Test-RustTargetLimit {
         Remove-RustTargetFolder $fx $said   # what stays is removed by the next run
     }
     foreach ($b in $bad) { Write-Host "    $b" -ForegroundColor Yellow }
-    Record "services\target limit self-check (over and under it, cargo's lock, a running test program, a delete that stops, junctions; release stays, RUY-2066)" ($bad.Count -eq 0)
+    Record "services\target limit self-check (over and under it, cargo's lock, a running test program, a delete that stops, junctions, a folder it may not list, a read-only program; release stays, RUY-2066)" ($bad.Count -eq 0)
 }
 
 function Do-Rust {
