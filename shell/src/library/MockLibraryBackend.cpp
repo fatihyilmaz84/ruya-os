@@ -327,8 +327,8 @@ void MockLibraryBackend::reset(const QString &scenario)
                             item("flatpak:org.example.Clock", "app", "Clock", 0),
                             item("flatpak:org.example.Photos", "app", "Photo Viewer", 0)});
         }
-        // "manygames": eight more games, sixteen with the default eight: four rows of four at 1080p (the Games grid
-        // that scrolls by rows, RUY-1336).
+        // "manygames": eight more games, sixteen with the default eight: rows of 6, 6 and 4 covers at 1080p (the Games
+        // grid that scrolls by rows, RUY-1336).
         // "covers:<dir>": the same games with one art role each from <dir>, the shapes a cover card gets (04 §5.9, RUY-1954):
         // a 2:3 cover, a 1.43 box, a 0.55 box, a .play cover, a wide card, a tile and none; one title takes two lines.
         const bool covers = scenario.startsWith(QLatin1String("covers:"));

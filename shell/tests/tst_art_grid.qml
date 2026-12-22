@@ -96,8 +96,8 @@ Item {
             verify(bottom <= shadeTop() + 0.5, label + ": the caption's foot " + bottom + " lies in the shade, which starts at " + shadeTop())
             const cardTop = card.mapToItem(null, 0, 0).y
             const gridTop = grid.mapToItem(null, 0, 0).y
-            verify(cardTop >= gridTop - 0.5, label + ": the card, as large as it is focused, is cut by the clip above")
-            // At rest it starts under the glow room; a cover's focus growth (19 u, 04 §5.9) reaches into that room.
+            // A cover's focus growth (19 u, 04 §5.9) reaches into the glow room; a 16:9 card's (9 u) stays below it.
+            verify(cardTop >= gridTop + (grid.coversShown ? 0 : grid.glowPadV) - 0.5, label + ": the card, as large as it is focused, is cut by the clip above")
             verify(card.y - grid.contentY >= grid.glowPadV - 0.5, label + ": the card's row starts in the glow room")
         }
 

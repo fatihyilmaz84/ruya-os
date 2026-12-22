@@ -410,7 +410,7 @@ Item {
             const card = focusCard(tc.pong)
             const pill = findChild(card, "artCardPill")
             verify(pill.visible)
-            compare(card.stateText, "Needs your copy")
+            compare(card.stateText, "Copy needed")
             verify(!findChild(focusCard(tc.tanks), "artCardPill").visible, "a port with a copy has no pill")
             verify(!findChild(focusCard(tc.dx), "artCardPill").visible)
             compare(focusCard(tc.blip).stateText, "Unavailable", "every copy on an absent drive: the ROM card's pill")
@@ -435,11 +435,11 @@ Item {
             start()
             openGames()
             const card = focusCard(tc.pong)
-            compare(card.stateText, "Needs your copy")
+            compare(card.stateText, "Copy needed")
             Library.mockSetRomMatches(tc.pong, [tc.tanksRom])
             tryCompare(card, "stateText", "")
             Library.mockSetRomMatches(tc.pong, [])
-            tryCompare(card, "stateText", "Needs your copy")
+            tryCompare(card, "stateText", "Copy needed")
         }
 
         // Home: the port that needs a copy is the newest played item, so it is the hero: Details only, focused; Accept on its
