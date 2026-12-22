@@ -21,7 +21,10 @@ namespace ruya::boxart {
 // The provider's name in RomsManage.artUrl()'s URLs. Not promised to apps.
 inline constexpr char ProviderName[] = "ruya-box-art";
 
-inline constexpr int MaxIds = 32;                             // OpenArt's ids in one call
+// The ids of one OpenArt call. The door takes 32 (ADR-048 A33), but each cover comes with an fd, and libdbus, which
+// QtDBus uses, reads at most 16 fds in one message unless the program raises that: at the 17th it drops the app's
+// connection, for every later call too (tests/tst_artbus.cpp).
+inline constexpr int MaxIds = 16;
 inline constexpr qint64 MaxFileBytes = 8LL * 1024 * 1024;     // what the service stores at most (ruya-play-art)
 inline constexpr int MaxSide = 1024;                          // and the longest side it keeps
 inline constexpr qsizetype MaxCacheBytes = 64LL * 1024 * 1024;

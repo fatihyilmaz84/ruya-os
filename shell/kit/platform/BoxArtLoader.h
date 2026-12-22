@@ -22,10 +22,10 @@ struct Pace
     int refillMs = 500;
     int keep = 5;
     int busyMs = 500;     // after "busy"
-    int tries = 5;        // of one batch that is "busy" or "rate-limited"
+    int tries = 5;        // of one card whose calls are "busy" or "rate-limited"
 };
 
-// Turns cards' requests into OpenArt calls (ADR-048 A33): one call open at a time, up to 32 ids, what was asked for
+// Turns cards' requests into OpenArt calls (ADR-048 A33): one call open at a time, up to MaxIds ids, what was asked for
 // last first (on a scroll, that is what is on screen now), nothing for a card that is gone. An id the door left out
 // is not asked for again with that token until entriesChanged() or listed() names it. The files are read, checked
 // and decoded on worker threads. GUI thread, except where a member says otherwise.
@@ -59,6 +59,7 @@ private:
         RequestPtr request;
         bool asked = false;   // in the open call
         quint64 wave = 0;     // the requests of one collectMs
+        int tries = 0;        // its calls that were "busy" or "rate-limited"
     };
 
     void pump();
@@ -78,7 +79,6 @@ private:
     quint64 m_wave = 0;
     QStringList m_open;                         // the ids of the open call
     int m_openEpoch = 0;
-    int m_tries = 0;
     QSet<QString> m_reading;                    // ids a worker reads now
     QHash<QString, QSet<QString>> m_leftOut;    // tokens by id
     double m_tokens;

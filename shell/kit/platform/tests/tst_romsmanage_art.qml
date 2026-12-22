@@ -168,7 +168,7 @@ TestCase {
         const last = g.indexAt(10, g.contentY + 10)
         tryVerify(() => { const c = g.itemAtIndex(last); return c !== null && image(c).status === Image.Ready }, 8000)
         verify(calls().length <= opened + 12, calls().length + " calls")
-        verify(calls().every(ids => ids.length <= 32))
+        verify(calls().every(ids => ids.length <= 16))
         rows.clear()
     }
 }

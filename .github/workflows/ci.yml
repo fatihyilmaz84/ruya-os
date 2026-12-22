@@ -148,7 +148,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Qt
-        run: dnf -y install --setopt=install_weak_deps=False cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel qt6-qttools-devel qt6-linguist qt6-qtshadertools-devel qt6-qtbase-private-devel qt6-qtwayland-devel findutils gawk
+        run: dnf -y install --setopt=install_weak_deps=False cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel qt6-qttools-devel qt6-linguist qt6-qtshadertools-devel qt6-qtbase-private-devel qt6-qtwayland-devel qt6-qtimageformats dbus-daemon findutils gawk
       - name: Build
         run: cmake -S shell -B shell/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRUYA_COMPOSITOR=ON -DRUYA_SOUNDS_RESOURCE=ON && cmake --build shell/build
       - name: qmllint
@@ -165,7 +165,7 @@ jobs:
       - name: RuyaKit and RuyaPlatform module tests (shell/kit alone, SHARED, RUY-1404, RUY-1469, RUY-1407, RUY-1784)
         env:
           QT_QPA_PLATFORM: offscreen
-        run: cmake -S shell/kit -B shell/build-kit -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build shell/build-kit && shell/build-kit/tst_ruyakit && shell/build-kit/tst_ruyakit_hooks && shell/build-kit/tst_kitpads && shell/build-kit/tst_ruyaplatform && shell/build-kit/tst_platform_contract && shell/build-kit/tst_boxart && shell/build-kit/tst_ruyaapphost
+        run: cmake -S shell/kit -B shell/build-kit -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build shell/build-kit && shell/build-kit/tst_ruyakit && shell/build-kit/tst_ruyakit_hooks && shell/build-kit/tst_kitpads && shell/build-kit/tst_ruyaplatform && shell/build-kit/tst_platform_contract && shell/build-kit/tst_boxart && shell/build-kit/tst_artbus && shell/build-kit/tst_ruyaapphost
       - name: ROM Manager app (apps/rom-manager on the kit's build, RUY-1408)
         # The same checks as dev.ps1's "First-party apps" step: the app built against the kit's import folder, its
         # tests offscreen on the mocks, qmllint in its module context, the test member lint over its tests.

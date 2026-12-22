@@ -91,4 +91,15 @@ if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     target_include_directories(tst_boxart PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     set_target_properties(tst_boxart PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
     add_test(NAME boxart COMMAND tst_boxart)
+
+    # The same loader over a real bus with real fds: the binding against a stand-in door, on a dbus-daemon of the
+    # test's own. Linux only (CI's kit step; the mock cannot see what libdbus does with fds).
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        qt_add_executable(tst_artbus tests/tst_artbus.cpp BoxArt.h BoxArt.cpp BoxArtLoader.h BoxArtLoader.cpp DoorFile.h
+            DoorBackend.h DBusDoorBackend.h DBusDoorBackend.cpp Platform1Members.h)
+        target_link_libraries(tst_artbus PRIVATE Qt6::DBus Qt6::Gui Qt6::Test)
+        target_include_directories(tst_artbus PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+        set_target_properties(tst_artbus PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+        add_test(NAME artbus COMMAND tst_artbus)
+    endif()
 endif()

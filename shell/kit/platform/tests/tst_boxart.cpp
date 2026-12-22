@@ -43,7 +43,10 @@ public:
         ++reads;
         if (QThread::currentThread() == qApp->thread())
             readOnGuiThread = true;
-        return m_bytes.left(most);
+        // As QFile::read: room for all it may read.
+        QByteArray bytes;
+        bytes.reserve(most);
+        return bytes.append(m_bytes.left(most));
     }
     QByteArray format() const override { return "png"; }
 
@@ -162,28 +165,28 @@ private slots:
     void a_screen_of_cards_is_one_call()
     {
         Door door;
-        const QList<Card *> cards = door.wantAll(1, 20);
+        const QList<Card *> cards = door.wantAll(1, 12);
         QCOMPARE(door.calls.size(), 0);
         QTRY_COMPARE(door.calls.size(), 1);
-        QCOMPARE(door.calls.first(), idsOf(1, 20));
+        QCOMPARE(door.calls.first(), idsOf(1, 12));
         door.loader->answered("ok", records(door.calls.first()));
         QTRY_VERIFY(all(cards, true));
         QVERIFY(!readOnGuiThread);
         QCOMPARE(door.calls.size(), 1);
     }
 
-    void at_most_32_ids_and_one_call_open()
+    void at_most_16_ids_and_one_call_open()
     {
         Door door;
-        const QList<Card *> cards = door.wantAll(1, 40);
+        const QList<Card *> cards = door.wantAll(1, 24);
         QTRY_COMPARE(door.calls.size(), 1);
-        QCOMPARE(door.calls.first(), idsOf(1, 32));
+        QCOMPARE(door.calls.first(), idsOf(1, 16));
         door.want(1);   // the same entry on another card: no second place in a call
         QTest::qWait(3 * Pace().collectMs);
         QCOMPARE(door.calls.size(), 1);
         door.loader->answered("ok", records(door.calls.first()));
         QTRY_COMPARE(door.calls.size(), 2);
-        QCOMPARE(door.calls.last(), idsOf(33, 8));
+        QCOMPARE(door.calls.last(), idsOf(17, 8));
         door.loader->answered("ok", records(door.calls.last()));
         QTRY_VERIFY(all(cards, true));
         QTRY_COMPARE(door.cards.back()->answers.load(), 1);
@@ -195,12 +198,12 @@ private slots:
     void what_was_asked_for_last_comes_first()
     {
         Door door;
-        door.wantAll(1, 40);
+        door.wantAll(1, 20);
         QTRY_COMPARE(door.calls.size(), 1);
         door.loader->answered("busy", {});
-        door.wantAll(100, 30);
+        door.wantAll(100, 14);
         QTRY_COMPARE(door.calls.size(), 2);
-        QCOMPARE(door.calls.last(), idsOf(100, 30) + idsOf(1, 2));
+        QCOMPARE(door.calls.last(), idsOf(100, 14) + idsOf(1, 2));
     }
 
     void a_card_that_is_gone_is_dropped()
@@ -288,6 +291,29 @@ private slots:
         QTRY_COMPARE(door.calls.size(), pace.tries + 1);
         door.loader->answered("ok", records({idOf(1)}));
         QTRY_VERIFY(next->picture);
+    }
+
+    // A card that joins while another's call is open has all its tries: that call was not its own.
+    void the_tries_are_counted_for_each_card()
+    {
+        const Pace pace = quick();
+        Door door(pace);
+        Card *first = door.want(1);
+        QTRY_COMPARE(door.calls.size(), 1);
+        Card *late = door.want(2);
+        for (int call = 1; call < pace.tries; ++call) {
+            QTRY_COMPARE(door.calls.size(), call);
+            door.loader->answered("busy", {});
+        }
+        QTRY_COMPARE(door.calls.size(), pace.tries);
+        QCOMPARE(door.calls.last(), QStringList({idOf(2), idOf(1)}));
+        door.loader->answered("busy", {});
+        QCOMPARE(first->answers.load(), 1);
+        QCOMPARE(late->answers.load(), 0);
+        QTRY_COMPARE(door.calls.size(), pace.tries + 1);
+        QCOMPARE(door.calls.last(), QStringList({idOf(2)}));
+        door.loader->answered("ok", records({idOf(2)}));
+        QTRY_VERIFY(late->picture);
     }
 
     void another_refusal_ends_the_wait_and_is_not_remembered()
@@ -415,7 +441,9 @@ private slots:
         QTRY_COMPARE(door.calls.size(), 1);
         door.loader->answered("ok", records({idOf(1)}));
         QTRY_VERIFY(first->picture);
-        QVERIFY(door.loader->cache()->bytes() > 0);
+        const QByteArray kept = door.loader->cache()->find(idOf(1), "t1").bytes;
+        QCOMPARE(door.loader->cache()->bytes(), kept.size());
+        QVERIFY2(kept.capacity() < 2 * kept.size(), "the cache counts what it holds");
         door.loader->entriesChanged({idOf(5)});
         QVERIFY(door.loader->cache()->bytes() > 0);
         const QList<Card *> cards = door.wantAll(2, 3);

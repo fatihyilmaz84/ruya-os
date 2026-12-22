@@ -83,8 +83,10 @@ CoverCard {
 - It is `""` for an empty or malformed id or token, so an entry without art needs no case of its own: `CoverCard` then shows its colour and the title's initial.
 - The URL is **opaque and good for this run of your app only**. Never store it, take it apart or build one yourself.
 - The picture may be newer than the token, when the cover changed since you read the record. `EntriesChanged` then names the entry; read its record again.
-- The kit does the rest: it asks for the cards that are there, many in one call and one call at a time, asks again after `busy` and `rate-limited`, keeps half of your call budget free for your own calls, reads and decodes off the GUI thread at the size you draw, and keeps the pictures in memory (64 MiB at most, never on disk).
-- An image error (`Image.Error`) means **show the placeholder**, which `CoverCard` does. Do not retry it: a cover that could not be had is asked for again when its token changes, when `EntriesChanged` names it, or when you call `listEntries` again, as a page does when it opens.
+- The kit does the rest: it asks for the cards that are there, up to 16 in one call and one call at a time, asks again after `busy` and `rate-limited` (five calls at most for each card), keeps half of your call budget free for your own calls, reads and decodes off the GUI thread at the size you draw, and keeps the pictures in memory (64 MiB at most, never on disk).
+- An image error (`Image.Error`) means **show the placeholder**, which `CoverCard` does. An `Image` that failed does not load again while its URL stays the same: only a new token, or a card made anew, asks again. For a cover the console left out, that new card's question goes to the console only after `EntriesChanged` named the entry or you called `listEntries` again, as a page does when it opens; after `busy` or `rate-limited` it goes at once.
+- Show the cards in a `GridView` or a `ListView`, not a `Repeater`: the kit asks for every card that exists, on screen or not.
+- A plain `Image` needs a `sourceSize`, or each cover is decoded at its full size (up to 1024 pixels a side). `CoverCard` sets it.
 - After "Delete artwork" the kit drops every picture. Your cards follow as soon as you read the records again: their `art` is `""`.
 
 With `RUYA_SERVICES=mock` an entry with an `art` token has a small picture of one colour. `RomsManage.mockArt(id, kind)` plays `"left-out"`, `"broken"`, `"huge"` and `"newer"`, and `mockArtState()` tells the calls made and the files still open.

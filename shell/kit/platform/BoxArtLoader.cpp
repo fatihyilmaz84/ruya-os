@@ -116,15 +116,17 @@ void Loader::answered(const QString &status, const QVariantList &records)
     if (limited || status == QLatin1String("busy")) {
         if (limited)
             m_tokens = 0;   // the door knows better: pump() waits until some are back
-        if (++m_tries >= m_pace.tries) {
-            // Not "no art": a card that comes back asks again.
-            m_tries = 0;
-            endAsked();
-        }
+        for (Waiting &w : m_waiting)
+            w.tries += w.asked ? 1 : 0;
+        m_waiting.removeIf([this](const Waiting &w) {
+            if (w.tries < m_pace.tries)
+                return false;
+            w.request->finish(QImage());   // not "no art": a card that comes back asks again
+            return true;
+        });
         m_timer.start(m_pace.busyMs);
         return;
     }
-    m_tries = 0;
     if (status != QLatin1String("ok")) {
         qWarning("ruya-platform-binding: OpenArt: %s", qPrintable(status));
         endAsked();
@@ -156,6 +158,7 @@ void Loader::answered(const QString &status, const QVariantList &records)
                 file.reset();
                 const QString problem = problemOf(picture);
                 if (problem.isEmpty()) {
+                    picture.bytes.squeeze();   // a read keeps room for all it may read: the cache counts bytes
                     cache->put(id, token, picture, epoch);
                 } else {
                     qWarning("ruya-platform-binding: the box art of %s: %s", qPrintable(id), qPrintable(problem));
