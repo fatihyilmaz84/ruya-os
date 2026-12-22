@@ -626,7 +626,9 @@ FocusScope {
                 systemPanel.showPower()
         }
         onActiveChanged: {
-            if (!active)
+            if (active)
+                ControlState.cancelHold()           // an Accept held before it acts on nothing
+            else
                 root.forgetPausingOverlay()
         }
     }
@@ -3371,7 +3373,10 @@ FocusScope {
     }
     // The hint bar shows what the screen on top declares through the one resolver (ADR-054, ControlState.resolveHints):
     // a page, a row or a modal declares `hints` and `dimmed`, never a filtered copy.
-    readonly property var hintList: ControlState.resolveHints(activeItem, declaredHints)
+    // While Guide's ring shows nothing else can be pressed, so there are none.
+    readonly property var hintList: guideRing ? [] : ControlState.resolveHints(activeItem, declaredHints)
+    // The ring says that a hold leads to the power choices, so not over the closing screen (02 §1.4b).
+    readonly property bool guideRing: guideHold.ringShown && !closingScreen
     // What the screen on top declares, before the resolver.
     readonly property var declaredHints: {
         if (modeConfirm.shown)
@@ -3579,6 +3584,20 @@ FocusScope {
                 systemPanel.actions.forceActiveFocus()
             Qt.callLater(() => { if (!powerConfirm.shown) root.pendingRestartItem = 0 })
         }
+    }
+
+    // What a held Guide shows: above the Hub and every dialog of the shell, under the heat notice and the hints.
+    GuideHoldLayer {
+        objectName: "guideHoldLayer"
+        anchors.fill: parent
+        z: 25.5
+        u: root.u
+        marginX: root.marginX
+        active: guideHold.active
+        dims: !systemPanel.open && !optionsMenu.shown && !root.closingScreen
+        ringShown: root.guideRing
+        ringProgress: guideHold.ringProgress
+        powerRows: systemPanel.powerActions().length
     }
 
     // What the console does about heat: a toast and fewer effects when hot, a notice, stopping the

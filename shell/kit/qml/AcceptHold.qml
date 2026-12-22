@@ -13,7 +13,7 @@ import RuyaKit
 // that moved the focus here) finds `pressing` false and does nothing. The owner calls `cancel()` when the
 // item it watches changes (the current card, the focused button) or loses the focus: a hold belongs to
 // one item. Auto-repeat is the same physical press and is swallowed. `ringShown` and `ringProgress` feed
-// the HoldRing; the time is the HoldClock's.
+// the HoldRing; the time is the HoldClock's. A host that takes the keys ends the hold with `ControlState.cancelHold()`.
 QtObject {
     id: hold
 
@@ -38,6 +38,7 @@ QtObject {
             return false
         if (event.isAutoRepeat || pressing)
             return true
+        ControlState.acceptHold = hold
         clock.start()
         return true
     }

@@ -45,7 +45,7 @@ Components use tokens only; `scripts/lint-tokens.ps1` fails on literal colours (
 | Ground | `background` | `#05070d` | Behind everything |
 | Panel | `panel` | `#1a1d26` | Opaque cards (dialogs) |
 | Glass | `glass` / `glassStrong` / `glassOpaque` / `glassBorder` | white 12 % / white 12 % (same value for now; the difference is the blur's saturation boost, §3.6) / `#182033` at 90 % / white 20 % | Shelf, rows, panes. `glassOpaque` when `blurMax` is 0 |
-| Menu dim (built, RUY-2041) | `menuDim` (not themeable) | black 30 % | Behind an open Options menu, on every theme and tier (§5 "Options menu") |
+| Menu dim (built, RUY-2041) | `menuDim` (not themeable) | black 30 % | Behind an open Options menu (§5 "Options menu") and under a held Guide (§5.14), on every theme and tier |
 | Scrim | `scrim` / `scrimOverlay` | black 82 % / 85 % | Behind PIN pad and keyboard / behind the quick menu |
 | Text | `text` / `textDim` | `#f2f4f8` / `#a3abbd` | Primary / secondary text |
 | Focus | `focusRing`, `focusFill`, `selectedFill` | white, white 20 %, white 10 % (Dreamglass; per theme: ring colour in §4) | §4 |
@@ -909,8 +909,8 @@ What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `
 
 | Part | Numbers |
 |---|---|
-| Dim | `menuDim` (black 30 %, planned, RUY-2041) over the whole screen, tray included; fades in over `overlayMs` from the press. A release goes on to the Hub's `scrimOverlay` |
-| Hold ring | the Hold ring of §5: disc 76, `panel` ground (it lies over raw art), glyph `power_settings_new` at `iconM`, arc 4 in `focusRing`; x 112, and y where the card's first row will be; from `holdRingDelayMs` to `guideHoldMs`, linear |
+| Dim (built, RUY-2171: `GuideHoldLayer.qml`) | `menuDim` (black 30 %) over the whole screen, tray included; fades in over `overlayMs` from the press. A release goes on to the Hub's `scrimOverlay`: the dim fades out while that fades in |
+| Hold ring (built, RUY-2171) | the Hold ring of §5: disc 76, `panel` ground (it lies over raw art), glyph `power_settings_new` at `iconM`, arc 4 in `focusRing`; x 112, and y where the card's first row will be; from `holdRingDelayMs` to `guideHoldMs`, linear |
 | Card | the Options menu's sheet without its title: 560 wide, x `marginX` (96), centred on the screen's height, `panel`, `radiusL`, padding `spaceS`, `GlassLayers` without grain, `GlassShadow` kind `panel`; it starts at the left edge as the Hub does |
 | Rows | 528 x 76 (`buttonHeight`), pills, `spaceXs` apart; glyph `iconM`, `spaceS`, label `typeBody`, padding `spaceL` at the sides; focused: `focusFill` and the 4 ring on its edge, the glyph filled |
 | Divider | `hairline` in `glassBorder`, inset `spaceL`, above Switch profile; `spaceXs` above and below it, in place of the row gap |
@@ -950,7 +950,7 @@ What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `
 
 "Turn off" is "Konsolu kapat" in Turkish, not "Kapat": that word is the hint bar's Close. **Unverified:** that a running job goes on after a sleep. RUY-2118 checks it; if a job fails instead, that is a bug to fix, not a sentence to reword.
 
-**Additions (§8), approved with the canvas.** (1) `guideHoldMs` 2000 -> **800** (built, RUY-2116). (2) `HoldRing` takes its glyph and ground as properties (today `more_horiz` on `glassOpaque`). (3) Two glyphs for the subset, `bedtime` and `switch_account`. (4) **Hints over a game are drawn dark:** while the Hold ring or the power card is up over an app or its launch splash, the hint shade and the hints take Dreamglass's values on every theme (derived, not themeable, as `inkLight`: shade `background` and `hintShadeMid`, words and glyphs `inkLight`). Under the question, and over Home and pages, the theme's own apply. `HintShade` and `HintBar` get a property for this.
+**Additions (§8), approved with the canvas.** (1) `guideHoldMs` 2000 -> **800** (built, RUY-2116). (2) `HoldRing` takes its `glyph` and `ground` as properties (by default `more_horiz` on `glassOpaque`; built, RUY-2171). (3) Two glyphs for the subset, `bedtime` and `switch_account`. (4) **Hints over a game are drawn dark:** while the Hold ring or the power card is up over an app or its launch splash, the hint shade and the hints take Dreamglass's values on every theme (derived, not themeable, as `inkLight`: shade `background` and `hintShadeMid`, words and glyphs `inkLight`). Under the question, and over Home and pages, the theme's own apply. `HintShade` and `HintBar` get a property for this. The ring alone shows no hints (RUY-2171), so this comes with the card (RUY-2117).
 
 ### 5.15 Actions with a status, and flows in a popup (*approved by the owner, 2026-12-22: "Yes, both"; planned, not built*; built by RUY-2127 (action rows), RUY-2126 (the PIN pad and the keyboard fit) and RUY-2128 (Add profile); RUY-2104 and RUY-2105, canvas "RuyaOS Settings Actions & Popups", https://claude.ai/artifact/1KFgt5wdiFsgHZGwpBTTPt, exported to `docs/design/settings-actions-and-popups/`)
 

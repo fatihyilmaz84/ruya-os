@@ -32,6 +32,20 @@ Item {
     }
 
     Component { id: holdComponent; GuideHold {} }
+    Component { id: otherWindowComponent; Window { transientParent: null; width: 200; height: 100; visible: true } }
+    Component { id: layerComponent; GuideHoldLayer {} }
+    Component { id: mouseComponent; MouseArea { property int clicks: 0; width: 1280; height: 720; onClicked: ++clicks } }
+    // A game's picture, light and dark, for the screenshots.
+    Component {
+        id: pictureComponent
+        Rectangle {
+            property string appId: "org.example.Racer"
+            anchors.fill: parent
+            color: "steelblue"
+            Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: parent.height / 3; color: "darkgreen" }
+            Rectangle { x: 0; y: parent.height * 0.2; width: parent.width * 0.25; height: width; radius: width / 2; color: "white" }
+        }
+    }
 
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
     SignalSpy { id: openSpy; signalName: "openChanged" }
@@ -68,6 +82,10 @@ Item {
         function cleanup() {
             if (guideIsDown)
                 guideUp()
+            host.width = 1280
+            host.height = 720
+            Display.setUiScale(0)
+            DeviceSettings.language = "en"
             Session.mockFailFreeze(false)
             Session.mockIgnoreStop(false)
             DeviceSettings.pauseGamesInHub = true
@@ -326,7 +344,7 @@ Item {
             tryVerify(() => hubReady(), 2000, "the Hub is open")
             if (!data.releaseFirst)
                 guideUp()
-            verify(!hold().active && !hold().ringShown, "no ring left")
+            verify(!hold().active && !ring().visible, "no ring left")
             wait(Theme.guideHoldMs)
             verify(hub().open && !hub().powerMode, "and it stays, without the power choices")
             if (run)
@@ -334,7 +352,7 @@ Item {
         }
 
         function test_what_cancels_a_hold_data() {
-            return [{ tag: "heat" }, { tag: "lock" }, { tag: "saver" }]
+            return [{ tag: "heat" }, { tag: "lock" }, { tag: "saver" }, { tag: "resolution" }, { tag: "window" }]
         }
         function test_what_cancels_a_hold(data) {
             start()
@@ -346,14 +364,23 @@ Item {
                 Thermal.mockSet("mock:cpu", "cpu", 96, "critical")
             else if (data.tag === "lock")
                 Profiles.lock()
+            else if (data.tag === "resolution")
+                find("modeConfirm").shown = true
+            else if (data.tag === "window")
+                createTemporaryObject(otherWindowComponent, host).requestActivate()
             else
                 IdleClock.enter("saver")
-            tryVerify(() => !hold().active, 2000, "the hold ends")
-            verify(!hold().ringShown)
+            tryVerify(() => !hold().active, 500, "the hold ends before its time")
+            verify(!ring().visible)
+            tryVerify(() => gone(), 2000, "no dim left")
             if (data.tag === "heat")
                 tryVerify(() => find("thermalNoticeOk").activeFocus, 2000, "the notice has the keys")
             else if (data.tag === "lock")
                 tryVerify(() => find("profileList").activeFocus, 2000, "the picker has the keys")
+            else if (data.tag === "window")
+                verify(!tc.shell.Window.active, "another window has the keyboard")
+            else if (data.tag === "resolution")
+                verify(find("modeConfirm").visible)
             guideUp()
             wait(Theme.guideHoldMs)
             verify(!hub().open, "nothing opens")
@@ -398,12 +425,175 @@ Item {
             guideDown()
             compare(IdleClock.stage, "active", "the press wakes")
             keySender.press(tc.shell.Window.window, Qt.Key_HomePage, true)
-            verify(!hold().active)
+            verify(!hold().active && gone())
             wait(Theme.guideHoldMs + 100)
             guideUp()
             wait(50)
             verify(!hub().open && run.app.activeFocus)
             compare(Session.mockCalls(), [])
+        }
+
+        // ---- what is seen (RUY-2171, 04 §5.14) ------------------------------------------------------------------
+
+        function dim() { return find("guideHoldDim") }
+        function ring() { return find("guideHoldRing") }
+        function gone() { return !dim().visible && !ring().visible }
+
+        function test_a_press_dims_and_a_tap_shows_no_ring() {
+            start()
+            playRacer()
+            verify(gone())
+            guideDown()
+            tryCompare(dim(), "opacity", 1)
+            verify(Qt.colorEqual(dim().color, Theme.menuDim))
+            compare(dim().width, tc.shell.width)
+            compare(dim().height, tc.shell.height)
+            guideUp()
+            verify(!ring().visible)
+            tryVerify(() => gone() && hubReady(), 2000, "the Hub's own scrim takes over")
+            wait(Theme.holdRingDelayMs + 50)
+            verify(!ring().visible, "the ring does not come after the release")
+        }
+
+        function test_the_ring_fills_where_the_first_row_will_be() {
+            start()
+            const u = tc.shell.height / 1080
+            verify(find("hintBar").hints.length > 0)
+            guideDown()
+            tryVerify(() => ring().opacity === 1 && ring().progress > 0.1, 2000)
+            compare(ring().progress, hold().ringProgress)
+            compare(ring().glyph, "power_settings_new")
+            verify(Qt.colorEqual(ring().ground, Theme.panel))
+            fuzzyCompare(ring().x, 112 * u, 1)
+            fuzzyCompare(ring().y, 372 * u, 1)
+            compare(find("hintBar").hints.length, 0, "the page's hints are hidden meanwhile")
+            guideUp()
+            verify(!ring().visible, "a release cuts it")
+            tryVerify(() => hubReady() && find("hintBar").hints.length > 0, 2000)
+        }
+
+        // Without Sleep the card is a row shorter (04 §5.14 "Height": y 398).
+        function test_the_ring_follows_the_number_of_rows() {
+            const layer = createTemporaryObject(layerComponent, host, { width: 1920, height: 1080, u: 1, marginX: 96 })
+            compare(findChild(layer, "guideHoldRing").x, 112)
+            compare(layer.cardHeight, 369)
+            fuzzyCompare(findChild(layer, "guideHoldRing").y, 372, 1)
+            layer.powerRows = 2
+            compare(layer.cardHeight, 285)
+            fuzzyCompare(findChild(layer, "guideHoldRing").y, 414, 1)
+        }
+
+        function test_there_is_never_a_second_dim_data() {
+            return [{ tag: "Hub", ring: true }, { tag: "options menu", ring: true }, { tag: "closing screen", ring: false }]
+        }
+        function test_there_is_never_a_second_dim(data) {
+            start()
+            if (data.tag === "options menu") {
+                keyClick(Qt.Key_Down)
+                tryVerify(() => find("homeRow_continue").focused, 2000)
+                keyClick(Qt.Key_Menu)
+                tryVerify(() => find("optionsMenu").shown, 2000)
+            } else {
+                playRacer()
+                keyClick(Qt.Key_HomePage)
+                tryVerify(() => hubReady() && gone(), 2000)
+            }
+            if (data.tag === "closing screen") {
+                Session.mockIgnoreStop(true)
+                hub().closeGameRequested()
+                tryVerify(() => tc.shell.closingScreen && !hub().visible, 2000)
+            }
+            guideDown()
+            holdFor(400)
+            verify(!dim().visible)
+            compare(ring().visible, data.ring)
+            guideUp()
+            verify(!ring().visible)
+        }
+
+        // An Accept held before Guide: let go under the dim, or held on, it acts on nothing.
+        function test_an_accept_held_before_guide_does_nothing_data() {
+            return [{ tag: "let go", letGo: true }, { tag: "held on", letGo: false }]
+        }
+        function test_an_accept_held_before_guide_does_nothing(data) {
+            start()
+            keyClick(Qt.Key_Down)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
+            keyPress(Qt.Key_Return)
+            guideDown()
+            if (data.letGo)
+                keyRelease(Qt.Key_Return)
+            holdFor(Theme.longPressMs + 100)
+            verify(!find("optionsMenu").shown, "its long press does not come")
+            guideUp()
+            if (!data.letGo)
+                keyRelease(Qt.Key_Return)
+            tryVerify(() => hubReady(), 2000)
+            compare(launchedSpy.count, 0)
+            verify(!tc.shell.launching, "and its release starts nothing")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
+            keyClick(Qt.Key_Return)
+            tryCompare(launchedSpy, "count", 1, 2000, "the next press is whole")
+        }
+
+        function test_a_click_or_touch_during_the_hold_reaches_nothing_below_data() { return [{ tag: "game" }, { tag: "page" }] }
+        function test_a_click_or_touch_during_the_hold_reaches_nothing_below(data) {
+            start()
+            if (data.tag === "page") {
+                tc.shell.openPage("games")
+                tryVerify(() => find("page_games") && find("page_games").activeFocus, 2000)
+            }
+            const under = data.tag === "page" ? find("page_games") : playRacer().app
+            const area = createTemporaryObject(mouseComponent, under)
+            const touch = touchEvent(tc.shell)
+            const poke = () => {
+                mouseClick(tc.shell, 400, 300)
+                touch.press(0, tc.shell, 400, 300).commit()
+                touch.release(0, tc.shell, 400, 300).commit()
+            }
+            tryVerify(() => { mouseClick(tc.shell, 400, 300); return area.clicks > 0 }, 2000, "in reach")
+            area.clicks = 0
+            poke()
+            compare(area.clicks, 2, "a click and a touch reach it")
+            guideDown()
+            poke()
+            compare(area.clicks, 2)
+            hold().cancel()
+            poke()
+            compare(area.clicks, 4, "and do again after the hold")
+        }
+
+        function test_zz_screenshots_data() {
+            const out = []
+            for (const under of ["home", "page", "game", "hub"])
+                for (const lang of ["en", "tr"])
+                    for (const h of [1080, 720])
+                        for (const scale of [100, 125])
+                            out.push({ tag: under + "-" + lang + "-" + h + "-" + scale, under: under, lang: lang, h: h, scale: scale })
+            return out
+        }
+        function test_zz_screenshots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.h * 16 / 9
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.scale)
+            start()
+            if (data.under === "page")
+                tc.shell.openPage("games")
+            else if (data.under !== "home")
+                tc.shell.addApp(createTemporaryObject(pictureComponent, host), "p2")
+            wait(900)
+            if (data.under === "hub") {
+                keyClick(Qt.Key_HomePage)
+                tryVerify(() => hubReady(), 2000)
+                wait(600)
+            }
+            guideDown()
+            holdFor((Theme.holdRingDelayMs + Theme.guideHoldMs) / 2)
+            grabImage(tc.shell).save(shotsDir + "/guide-hold-" + data.tag + ".png")
         }
 
         // ---- a game that is starting -------------------------------------------------------------------------

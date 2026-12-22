@@ -543,6 +543,8 @@ Item {
             compare(ring.height, Theme.buttonHeight)
             verify(!ring.visible)
             compare(ring.Accessible.ignored, true)
+            compare(ring.glyph, "more_horiz")
+            verify(Qt.colorEqual(ring.ground, Theme.glassOpaque))
             ring.shown = true
             tryVerify(() => ring.opacity >= 1, 2000, "it fades in")
             ring.progress = 0.5

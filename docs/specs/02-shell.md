@@ -421,7 +421,7 @@ One shared filter-and-sort component for the content pages, used first by **Game
 
 ### 1.4b Power card: holding Guide (*target*, RUY-2090; approved by the owner 2026-12-22, not built; canvas "RuyaOS Power Card", https://claude.ai/artifact/V2gPSKW3Wdh6csGAan9Fc1, export `docs/design/power-card/`; numbers and copy in 04 §5.14)
 
-The owner chose the function ("Power card") and approved the canvas ("Yes, build it") on 2026-12-22. Build steps: the words (RUY-2115, **built**), press, hold and release (RUY-2116, **built**, see "As built"), the dim and the ring (RUY-2171), the card (RUY-2117), asking only when something would be lost (RUY-2118; until then it always asks, as today).
+The owner chose the function ("Power card") and approved the canvas ("Yes, build it") on 2026-12-22. Build steps: the words (RUY-2115, **built**), press, hold and release (RUY-2116, **built**, see "As built"), the dim and the ring (RUY-2171, **built**, see "As built"), the card (RUY-2117), asking only when something would be lost (RUY-2118; until then it always asks, as today).
 
 **Press, hold, release.** Guide has one press and two meanings; the release decides.
 
@@ -436,11 +436,14 @@ The game pauses as under the Hub (not when the pause setting is off). The dim co
 
 **Other buttons during the hold** are swallowed, never queued for the game. A row acts only on an A **pressed after** `guideHoldMs`: an A already held must not choose Sleep.
 
-**As built (RUY-2116, behaviour only: nothing is drawn during the hold yet).** `GuideHold.qml` holds the state (`active`, the key that started it, the ring's time) and says `tapped()` or `held()`; `Shell.qml` alone acts on them. The time is the kit's `HoldClock`, the one holding A uses too.
+**As built (RUY-2116; what is seen: RUY-2171).** `GuideHold.qml` holds the state (`active`, the key that started it, the ring's time) and says `tapped()` or `held()`; `Shell.qml` alone acts on them. The time is the kit's `HoldClock`, the one holding A uses too.
 - **Press:** `overlayUp()` is true from here, so `HubPause` sends its Freeze and the route becomes `overlay`; the focus stays where it is. Nothing waits for an answer.
 - **Release:** the Hub opens (or closes) first and then the hold ends, so the game gets one Freeze and no Thaw between.
 - **`guideHoldMs`:** until the card is built the Hub opens on its power choices; over the open Hub they appear in it. Over the closing screen only the Hub opens. A release that never comes ends here too, and the next press is a new one.
+- **What is seen (`GuideHoldLayer.qml`, 04 §5.14):** the dim from the press, the ring from `holdRingDelayMs`, both gone when the hold ends. No second dim over the Hub or an open Options menu; neither the dim nor the ring over the closing screen. The hint bar is empty while the ring shows. Until the card is built the Hub's panel stays under the ring.
 - **Other keys:** `KeyRouter.captureKeys` eats every key press with its repeats and its release, also when that release comes after the hold. Only the release of a key that was down **before** Guide passes, so the app has no stuck key. The volume keys still work.
+- **An A held before Guide** acts on nothing: its hold is cancelled on the press of Guide (`ControlState.cancelHold()`), so neither its tap nor its long press comes, whenever it is let go.
+- **Mouse and touch** go to the layer while Guide is held, not to the app or the page.
 - **Which key:** the hold remembers it. A pad's Guide (HomePage) and a keyboard's Super do not end each other's hold.
 - **A tap while the shell is busy:** the release is then read late, and Qt stamps a key when it is read, so the key's own time cannot help. When the time is over, the events that waited are delivered first; a release among them counts as a tap.
 - **Player 1's pad goes away with Guide down:** it counts as let go, over an app and over Home, so the Hub opens in both (Input sends that release like any other, and the shell cannot tell them apart). Over the open Hub over an app the Hub stays; when the release comes first it closes and opens again.

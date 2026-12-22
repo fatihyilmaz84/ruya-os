@@ -225,12 +225,14 @@ Item {
     // The column of the focused row (0 in a row of one control).
     readonly property int currentColumn: columnIn(currentRow)
 
+    // The power choices the console allows, in their order.
+    function powerActions() {
+        return [...(Power.canSuspend ? ["suspend"] : []), ...(Power.canRestart ? ["restart"] : []),
+                ...(Power.canPowerOff ? ["poweroff"] : [])]
+    }
     function keysNow() {
         if (powerMode) {
-            return [...(Power.canSuspend ? ["suspend"] : []),
-                    ...(Power.canRestart ? ["restart"] : []),
-                    ...(Power.canPowerOff ? ["poweroff"] : []),
-                    "switch", "back"]
+            return [...powerActions(), "switch", "back"]
         }
         if (panelId !== "")
             return panelKeys(panelId)
