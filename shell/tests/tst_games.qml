@@ -215,6 +215,19 @@ Item {
             verify(r.every(i => i.lastPlayed > 0))
         }
 
+        // RUY-1880: `added` (when the library first saw the item) reaches the items: the mock has some within
+        // the last 14 days, some older and some unknown (0).
+        function test_added_reaches_the_items() {
+            start("")
+            const items = Library.items
+            verify(items.every(i => typeof i.added === "number"), "every item has `added`")
+            const now = Date.now() / 1000
+            const week = 14 * 24 * 60 * 60
+            verify(items.some(i => i.added > now - week), "a recent one")
+            verify(items.some(i => i.added > 0 && i.added < now - week), "an old one")
+            verify(items.some(i => i.added === 0), "an unknown one")
+        }
+
         function test_empty_state() {
             start("empty")
             verify(find("gamesEmpty").visible)

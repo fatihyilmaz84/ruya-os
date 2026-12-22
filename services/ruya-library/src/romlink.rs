@@ -102,6 +102,7 @@ mod tests {
             launch: format!("flatpak:play.{id}"),
             art: Vec::new(),
             last_played: 0,
+            added: 0,
             play: Some(PlayInfo {
                 requires_rom: Some(PlayRom::new(need, None)),
                 ..PlayInfo::default()
@@ -122,6 +123,7 @@ mod tests {
             launch: String::new(),
             art: Vec::new(),
             last_played: 0,
+            added: 0,
             play: None,
             declared: Vec::new(),
             rom: Some(RomInfo {

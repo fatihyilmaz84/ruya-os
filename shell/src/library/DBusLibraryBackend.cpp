@@ -132,6 +132,7 @@ LibraryItem toItem(const QVariantMap &d)
     if (art.canConvert<QDBusArgument>())
         i.art = parseArt(art.value<QDBusArgument>());
     i.lastPlayed = d.value(QStringLiteral("last_played")).toLongLong();
+    i.added = d.value(QStringLiteral("added")).toLongLong();
     i.play = d.value(QStringLiteral("play")).toBool();
     if (i.play) {
         i.genres = d.value(QStringLiteral("genres")).toStringList();
