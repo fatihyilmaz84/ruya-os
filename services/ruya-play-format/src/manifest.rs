@@ -286,35 +286,52 @@ pub struct Update {
     pub channel: Option<String>,
 }
 
-/// One `requires.rom` entry (ADR-039 and its amendment): the player's own copy of a game the
-/// package needs, by the SHA-1s of its known good dumps. It pre-authorises nothing: the hashes are
-/// only what the app may ask the ROM door for (Platform1 `RequestRomAccess` scope `hash`), and the
-/// player's answer on the console's card stays the consent.
+/// One known good dump of a [`RomRequirement`] (ADR-039 amendment 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RomDump {
+    /// The dump's SHA-1, 40 lowercase hex digits (of a set: its primary member's, as the
+    /// collection keys it).
+    pub sha1: String,
+    /// The dump's catalogue notation ("USA", "Europe, Rev 1"), at most [`MAX_ROM_LABEL_CHARS`]
+    /// characters, one spelling for every language. The package's own text, for display on the
+    /// port's own page only: never in matching, a consent key, the access card or the door's request.
+    pub label: Option<String>,
+    /// The primary file's size in bytes, shown to the player; never checked against the file.
+    pub size: Option<u64>,
+}
+
+/// One `requires.rom` entry (ADR-039 and its amendments): the player's own copy of a game the
+/// package needs, by its known good dumps. It pre-authorises nothing: the hashes are only what the
+/// app may ask the ROM door for (Platform1 `RequestRomAccess` scope `hash`), and the player's answer
+/// on the console's card stays the consent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RomRequirement {
     /// A system id of the `ruya_ids::valid_system_id` grammar. Whether the console knows it
     /// (`systems.toml`) is `ruya-play`'s check, not the format's.
     pub system: String,
-    /// 1 to [`MAX_ROM_SHA1S`] distinct SHA-1s, 40 lowercase hex digits each (of a set: its
-    /// primary member's, as the collection keys it).
-    pub sha1: Vec<String>,
     /// The game's name, per language, for "Needs your copy of <name>".
     pub name: Localized,
-    /// The primary file's size in bytes, shown to the player; never checked against the file.
-    pub size: Option<u64>,
+    /// 1 to [`MAX_ROM_DUMPS`] dumps with distinct SHA-1s, the preferred one first.
+    pub dumps: Vec<RomDump>,
 }
 
 impl RomRequirement {
     /// Whether a collection entry of `system` whose primary SHA-1 is `sha1` is one this package
-    /// can use, and where it stands: the place of `sha1` in the package's list (0 first). `None`
-    /// for an entry of another system or a SHA-1 the list does not name. The one matching rule
-    /// (RUY-1985): the launcher's pick of a held ROM and the library's link of a port to the
-    /// collection's entries both go through it.
+    /// can use, and where it stands: the place of its dump in [`Self::dumps`] (0 first). `None`
+    /// for an entry of another system or a SHA-1 no dump has. The one matching rule (RUY-1985): the
+    /// launcher's pick of a held ROM and the library's link of a port to the collection's entries
+    /// both go through it. A dump's label and size never count.
     pub fn rank(&self, system: &str, sha1: &str) -> Option<usize> {
         if system != self.system {
             return None;
         }
-        self.sha1.iter().position(|s| s == sha1)
+        self.dumps.iter().position(|d| d.sha1 == sha1)
+    }
+
+    /// The SHA-1s of the dumps in their order: what the door's request by hash carries, and all it
+    /// carries of a dump.
+    pub fn sha1s(&self) -> Vec<String> {
+        self.dumps.iter().map(|d| d.sha1.clone()).collect()
     }
 
     /// The entries this package can use, in the order the launcher picks: by [`Self::rank`], then
@@ -1655,7 +1672,7 @@ impl<'a> Checker<'a> {
         out
     }
 
-    /// One `requires.rom` entry: `system`, `sha1` and `name` required, `size` optional, nothing else.
+    /// One `requires.rom` entry: `system`, `name` and `dumps`, all required, nothing else.
     fn rom(&mut self, v: &Value, at: &str) -> Option<RomRequirement> {
         let o = self.obj(v, at)?;
         self.strict_keys(
@@ -1681,60 +1698,73 @@ impl<'a> Checker<'a> {
             );
             None
         });
-        let sha1 = self
-            .required(o, "sha1", at)
-            .and_then(|v| self.rom_sha1s(v, &pointer_join(at, "sha1")));
         let name = self
             .required(o, "name", at)
             .and_then(|v| self.localized(v, &pointer_join(at, "name"), MAX_ROM_NAME_CHARS, false));
-        let size = match o.get("size") {
-            None => Some(None),
-            Some(v) => self
-                .uint(v, &pointer_join(at, "size"), 1, MAX_ROM_SIZE_BYTES)
-                .map(Some),
-        };
+        let dumps = self
+            .required(o, "dumps", at)
+            .and_then(|v| self.rom_dumps(v, &pointer_join(at, "dumps")));
         Some(RomRequirement {
             system: system?,
-            sha1: sha1?,
             name: name?,
-            size: size?,
+            dumps: dumps?,
         })
     }
 
-    /// `requires.rom[].sha1`: 1 to [`MAX_ROM_SHA1S`] distinct SHA-1s in the one spelling the
-    /// collection and the door's keys use (`ruya_ids::valid_sha1`).
-    fn rom_sha1s(&mut self, v: &Value, at: &str) -> Option<Vec<String>> {
+    /// `requires.rom[].dumps` (ADR-039 amendment 3): 1 to [`MAX_ROM_DUMPS`] dumps, no SHA-1 twice.
+    fn rom_dumps(&mut self, v: &Value, at: &str) -> Option<Vec<RomDump>> {
         let Some(list) = v.as_array() else {
             self.p.add(codes::MANIFEST_TYPE, at, "This must be a list.");
             return None;
         };
         if list.is_empty() {
             self.p.add(
-                codes::REQUIRES_SHA1_EMPTY,
+                codes::REQUIRES_DUMPS_EMPTY,
                 at,
-                "Name the SHA-1 of at least one good dump.",
+                "Name at least one good dump by its SHA-1.",
             );
             return None;
         }
-        if list.len() > MAX_ROM_SHA1S {
+        if list.len() > MAX_ROM_DUMPS {
             self.p.add(
-                codes::REQUIRES_SHA1_TOO_MANY,
+                codes::REQUIRES_DUMPS_TOO_MANY,
                 at,
                 format!(
-                    "The list has {} SHA-1s; at most {MAX_ROM_SHA1S}.",
+                    "The list has {} dumps; at most {MAX_ROM_DUMPS}.",
                     list.len()
                 ),
             );
             return None;
         }
-        let mut out: Vec<String> = Vec::new();
-        let mut ok = true;
-        for (i, item) in list.iter().enumerate() {
-            let here = format!("{at}/{i}");
-            let Some(s) = self.string(item, &here) else {
-                ok = false;
-                continue;
-            };
+        let mut seen = BTreeSet::new();
+        let dumps: Vec<Option<RomDump>> = list
+            .iter()
+            .enumerate()
+            .map(|(i, item)| self.rom_dump(item, &format!("{at}/{i}"), &mut seen))
+            .collect();
+        dumps.into_iter().collect()
+    }
+
+    /// One dump: `sha1` required, in the one spelling the collection and the door's keys use
+    /// (`ruya_ids::valid_sha1`) and not in `seen`, the SHA-1s of the dumps before it; `label` and
+    /// `size` optional; nothing else.
+    fn rom_dump<'v>(
+        &mut self,
+        v: &'v Value,
+        at: &str,
+        seen: &mut BTreeSet<&'v str>,
+    ) -> Option<RomDump> {
+        let o = self.obj(v, at)?;
+        self.strict_keys(
+            o,
+            &ROM_DUMP_KEYS,
+            at,
+            codes::REQUIRES_UNKNOWN_KEY,
+            "a dump of requires.rom",
+        );
+        let sha1 = self.required(o, "sha1", at).and_then(|v| {
+            let here = pointer_join(at, "sha1");
+            let s = self.string(v, &here)?;
             if !ruya_ids::valid_sha1(s) {
                 self.p.add(
                     codes::REQUIRES_SHA1_INVALID,
@@ -1744,19 +1774,35 @@ impl<'a> Checker<'a> {
                         sq = crate::problem::quote(s)
                     ),
                 );
-                ok = false;
-            } else if out.iter().any(|x| x == s) {
+                return None;
+            }
+            if !seen.insert(s) {
                 self.p.add(
                     codes::REQUIRES_SHA1_DUPLICATE,
                     &here,
                     format!("{sq} appears twice.", sq = crate::problem::quote(s)),
                 );
-                ok = false;
-            } else {
-                out.push(s.to_string());
+                return None;
             }
-        }
-        ok.then_some(out)
+            Some(s.to_string())
+        });
+        let label = match o.get("label") {
+            None => Some(None),
+            Some(v) => self
+                .text(v, &pointer_join(at, "label"), MAX_ROM_LABEL_CHARS, false)
+                .map(Some),
+        };
+        let size = match o.get("size") {
+            None => Some(None),
+            Some(v) => self
+                .uint(v, &pointer_join(at, "size"), 1, MAX_ROM_SIZE_BYTES)
+                .map(Some),
+        };
+        Some(RomDump {
+            sha1: sha1?,
+            label: label?,
+            size: size?,
+        })
     }
 
     fn command(&mut self, v: &Value, at: &str) -> Option<Vec<String>> {

@@ -163,6 +163,9 @@ LibraryItem toItem(const QVariantMap &d)
             i.playRomName = d.value(QStringLiteral("play_rom_name")).toString();
             i.playRomSize = d.value(QStringLiteral("play_rom_size")).toLongLong();
             i.playRomMatches = d.value(QStringLiteral("play_rom_matches")).toStringList();
+            const QVariant labels = d.value(QStringLiteral("play_rom_match_labels"));
+            if (labels.canConvert<QDBusArgument>())
+                i.playRomMatchLabels = parseArt(labels.value<QDBusArgument>()); // a{ss} as well
         }
     }
     if (i.source == QLatin1String("rom")) { // RUY-144: a ROM entry's keys

@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "ItemTexts.js" as ItemTexts
 
 // RUY-1986 (04 §5.10, 02 §1.8 "A port that needs your copy"): a .play port with requires.rom against the mock Library's
 // "romports" scenario. Lanternfall DX has two matches (several: Europe, USA), Tiny Tanks DX one (has), Pong Remix none
@@ -322,9 +323,9 @@ Item {
             verify(first && second, "one row per match")
             verify(!findChild(first, "linkRowUnavailable").visible, "a copy that is there has no badge")
             compare(findChild(first, "linkRowTitle").text, "Lanternfall")
-            compare(findChild(first, "linkRowLine").text, "Europe · Sega Mega Drive / Genesis")
+            compare(findChild(first, "linkRowLine").text, "Europe, Rev 1 · Sega Mega Drive / Genesis", "its own dump's label, for its region")
             compare(findChild(first, "linkRowLineTail").text, " · 1 MB")
-            compare(findChild(second, "linkRowLine").text, "USA · Sega Mega Drive / Genesis")
+            compare(findChild(second, "linkRowLine").text, "USA, Rev 2 · Sega Mega Drive / Genesis")
             verify(first.y < second.y, "in Library1's order")
             compare(first.width, 852 * page().u)
             compare(first.height, 140 * page().u)
@@ -349,6 +350,67 @@ Item {
             keyClick(Qt.Key_Escape)
             tryVerify(() => page().item.id === tc.dx, 2000, "Back is the page stack's")
             tryVerify(() => find("copyRow_" + tc.europe).activeFocus, 2000, "and returns to the row")
+        }
+
+        // ADR-039 amendment 3: a package that names no label for the dump leaves the line as it was, the entry's region.
+        function test_a_copy_without_a_label_shows_its_region() {
+            start()
+            openPage(tc.tanks)
+            compare(findChild(find("copyRow_" + tc.tanksRom), "linkRowLine").text, "Japan · Sega Mega Drive / Genesis")
+        }
+
+        // Two matches linked into one game (RUY-137) are one row: it names the first in the pick order, whichever that is.
+        function test_a_row_of_two_matches_names_the_first_in_the_pick_order() {
+            start()
+            Library.linkInstallations(tc.europe, tc.usa)
+            tryVerify(() => PortCopy.itemHolding(tc.usa).id === PortCopy.itemHolding(tc.europe).id, 2000, "one game holds both")
+            openPage(tc.dx)
+            tryVerify(() => page().portCopy.copies.length === 1, 2000)
+            const row = () => findChild(find("copyRow_" + page().portCopy.copies[0].id), "linkRowLine")
+            compare(row().text, "Europe, Rev 1 · Sega Mega Drive / Genesis")
+            Library.mockSetRomMatches(tc.dx, [tc.usa, tc.europe])
+            tryCompare(row(), "text", "USA, Rev 2 · Sega Mega Drive / Genesis")
+        }
+
+        // A copy linked into a game that Play starts another way (RUY-137) has no key of the ROM's own: the label still names the
+        // dump, the port's system stands in, and no size is shown (the port's is its preferred dump's, not this copy's).
+        function test_a_copy_linked_into_another_game_has_the_label_and_no_size() {
+            const racer = "flatpak:org.example.Racer"
+            start()
+            Library.linkInstallations(racer, tc.usa)
+            tryVerify(() => PortCopy.itemHolding(tc.usa).id === racer, 2000, "the game holds the copy")
+            compare(PortCopy.itemHolding(tc.usa).romSize, undefined)
+            openPage(tc.dx)
+            const row = find("copyRow_" + racer)
+            compare(findChild(row, "linkRowLine").text, "USA, Rev 2 · Sega Mega Drive / Genesis")
+            verify(!findChild(row, "linkRowLineTail").visible)
+        }
+
+        // The label is the package's text: drawn as it is, never as markup, and it gives way before the size, last of the line.
+        function test_a_label_is_plain_text_and_gives_way_before_the_size() {
+            start()
+            openPage(tc.dx)
+            const row = find("copyRow_" + tc.europe)
+            const text = findChild(row, "linkRowLine")
+            const tail = findChild(row, "linkRowLineTail")
+            compare(text.textFormat, Text.PlainText)
+            row.width = 560 * page().u
+            tryVerify(() => text.truncated, 2000, "a narrow row cuts the line")
+            verify(text.text.startsWith("Europe, Rev 1"), "the label is the last to go")
+            verify(tail.visible && tail.width === tail.implicitWidth, "the size is whole")
+        }
+
+        // Shown on the port's own page only: not on the ROM's page, whose text has its region.
+        function test_the_label_is_not_on_the_roms_page() {
+            start()
+            openPage(tc.dx)
+            verify(ItemTexts.textsIn(page()).some(t => t.includes("Rev 1")), "the port's page has it")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "")
+            openPage(tc.europe, "detailPrimary")
+            const texts = ItemTexts.textsIn(page())
+            verify(texts.some(t => t.includes("Lanternfall DX")), "the ROM's page is drawn")
+            verify(!texts.some(t => t.includes("Rev ")), texts.join("|"))
         }
 
         function test_an_absent_copy_row_has_the_unavailable_badge() {

@@ -1,18 +1,27 @@
 //! RUY-1985: the one matching rule of `requires.rom` (`RomRequirement::rank` and its pick order),
 //! which the launcher's pick of a held ROM and the library's port <-> ROM link both use.
 
-use ruya_play_format::manifest::{Localized, RomRequirement};
+use ruya_play_format::manifest::{Localized, RomDump, RomRequirement};
 
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
 fn need() -> RomRequirement {
+    labelled([None, None])
+}
+
+/// [`need`] with a label for each of its two dumps.
+fn labelled(labels: [Option<&str>; 2]) -> RomRequirement {
+    let dump = |sha1: &str, label: Option<&str>| RomDump {
+        sha1: sha1.into(),
+        label: label.map(str::to_owned),
+        size: None,
+    };
     RomRequirement {
         system: "chip8".into(),
-        sha1: vec![A.into(), B.into()],
         name: Localized::from([("en".to_string(), "Pong".to_string())]),
-        size: None,
+        dumps: vec![dump(A, labels[0]), dump(B, labels[1])],
     }
 }
 
@@ -57,4 +66,22 @@ fn the_pick_order_is_the_rank_then_the_lowest_id_and_leaves_the_rest_out() {
     assert_eq!(n.pick_order(entries), vec![4, 2, 5, 0]);
     assert!(n.pick_order([("chip8", C, "1")]).is_empty());
     assert!(n.pick_order(std::iter::empty()).is_empty());
+}
+
+/// ADR-039 amendment 3: a label is display only. Whatever the dumps are called (another dump's
+/// SHA-1 included), the match, the order and the SHA-1s of the door's request are the same.
+#[test]
+fn a_label_never_changes_what_matches_or_the_order() {
+    let entries = [("chip8", B, "1"), ("chip8", C, "0"), ("chip8", A, "9")];
+    for labels in [
+        [None, None],
+        [Some("USA"), Some("Europe")],
+        [None, Some("0 first")],
+        [Some(C), Some(A)],
+    ] {
+        let n = labelled(labels);
+        assert_eq!(n.pick_order(entries), vec![2, 0], "{labels:?}");
+        assert_eq!(n.rank("chip8", C), None, "{labels:?}");
+        assert_eq!(n.sha1s(), [A, B], "{labels:?}");
+    }
 }

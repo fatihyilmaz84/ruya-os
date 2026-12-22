@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use ruya_play_format::limits::{MAX_ROM_NAME_CHARS, MAX_ROM_SHA1S};
+use ruya_play_format::limits::{MAX_ROM_DUMPS, MAX_ROM_LABEL_CHARS, MAX_ROM_NAME_CHARS};
 use ruya_play_format::{validate, EntryKind, ValidateOptions};
 use serde_json::json;
 
@@ -724,21 +724,27 @@ fn rom_with(f: impl FnOnce(&mut serde_json::Value)) -> Fx {
     needing(r)
 }
 
+/// The minimal package with its first dump changed by `f`.
+fn dump_with(f: impl FnOnce(&mut serde_json::Value)) -> Fx {
+    rom_with(|e| f(&mut e["dumps"][0]))
+}
+
 #[test]
 fn valid_requires_rom() {
     let p = assert_valid(check(&needing(rom_requires())));
     let rom = &p.manifest.requires.rom;
     assert_eq!(rom.len(), 1);
     assert_eq!(rom[0].system, "chip8");
-    assert_eq!(rom[0].sha1[0], ROM_SHA1);
-    assert_eq!(rom[0].sha1.len(), 2);
     assert_eq!(rom[0].name["en"], "Test Game");
-    assert_eq!(rom[0].size, Some(418));
-    // Optional size; no `requires`, or one without `rom`, needs nothing.
-    let p = assert_valid(check(&rom_with(|e| {
-        e.as_object_mut().unwrap().remove("size");
-    })));
-    assert_eq!(p.manifest.requires.rom[0].size, None);
+    let [first, second] = &rom[0].dumps[..] else {
+        panic!("two dumps: {:?}", rom[0].dumps);
+    };
+    assert_eq!(first.sha1, ROM_SHA1);
+    assert_eq!(first.label.as_deref(), Some("Europe, Rev 1"));
+    assert_eq!(first.size, Some(418));
+    // A label and a size are optional.
+    assert_eq!((&second.label, second.size), (&None, None));
+    // No `requires`, or one without `rom`, needs nothing.
     assert!(assert_valid(check(&Fx::minimal()))
         .manifest
         .requires
@@ -762,15 +768,40 @@ fn requires_is_strict_it_carries_a_grant() {
         "/requires/talk_name",
     );
     // As in an entry: no bus name, policy or other key reaches past the parser.
-    for key in ["bus", "policy", "own", "sha256"] {
+    for key in ["bus", "policy", "own", "sha256", "optional", "discs", "id"] {
         assert_rejected_at(
             check(&rom_with(|e| e[key] = json!("org.ruyaos.Platform1"))),
             "requires.unknown_key",
             &format!("/requires/rom/0/{key}"),
         );
     }
+    // Nor in a dump.
+    for key in ["name", "crc32", "bus"] {
+        assert_rejected_at(
+            check(&dump_with(|d| d[key] = json!("org.ruyaos.Platform1"))),
+            "requires.unknown_key",
+            &format!("/requires/rom/0/dumps/0/{key}"),
+        );
+    }
     assert_rejected(check(&needing(json!("rom"))), "manifest.type");
     assert_rejected(check(&needing(json!({"rom": {}}))), "manifest.type");
+}
+
+/// ADR-039 amendment 3: the entry's own `sha1` list and `size` of the first draft are unknown keys,
+/// beside `dumps` or in place of it.
+#[test]
+fn the_entrys_old_sha1_and_size_are_refused() {
+    for (key, value) in [("sha1", json!([ROM_SHA1])), ("size", json!(418))] {
+        assert_rejected_at(
+            check(&rom_with(|e| e[key] = value)),
+            "requires.unknown_key",
+            &format!("/requires/rom/0/{key}"),
+        );
+    }
+    let old = check(&needing(json!({"rom": [{
+        "system": "chip8", "sha1": [ROM_SHA1], "name": {"en": "Test Game"}, "size": 418
+    }]})));
+    assert_rejected_at(old, "manifest.missing", "/requires/rom/0/dumps");
 }
 
 #[test]
@@ -786,7 +817,7 @@ fn requires_rom_names_exactly_one_entry() {
         "requires.rom_too_many",
         "/requires/rom",
     );
-    for key in ["system", "sha1", "name"] {
+    for key in ["system", "name", "dumps"] {
         assert_rejected_at(
             check(&rom_with(|e| {
                 e.as_object_mut().unwrap().remove(key);
@@ -813,22 +844,38 @@ fn requires_rom_system_is_a_system_id() {
 }
 
 #[test]
-fn requires_rom_sha1_hostile() {
-    let sha1 = |v: serde_json::Value| rom_with(|e| e["sha1"] = v);
+fn requires_rom_dumps_hostile() {
+    let dumps = |v: serde_json::Value| rom_with(|e| e["dumps"] = v);
     assert_rejected_at(
-        check(&sha1(json!([]))),
-        "requires.sha1_empty",
-        "/requires/rom/0/sha1",
+        check(&dumps(json!([]))),
+        "requires.dumps_empty",
+        "/requires/rom/0/dumps",
     );
-    let many: Vec<String> = (0..MAX_ROM_SHA1S + 1)
-        .map(|i| format!("{i:040x}"))
+    let many: Vec<serde_json::Value> = (0..MAX_ROM_DUMPS + 1)
+        .map(|i| json!({"sha1": format!("{i:040x}")}))
         .collect();
     assert_rejected_at(
-        check(&sha1(json!(many))),
-        "requires.sha1_too_many",
-        "/requires/rom/0/sha1",
+        check(&dumps(json!(many))),
+        "requires.dumps_too_many",
+        "/requires/rom/0/dumps",
     );
-    assert_valid(check(&sha1(json!(many[..MAX_ROM_SHA1S]))));
+    assert_valid(check(&dumps(json!(many[..MAX_ROM_DUMPS]))));
+    assert_rejected_at(
+        check(&dumps(json!({"sha1": ROM_SHA1}))),
+        "manifest.type",
+        "/requires/rom/0/dumps",
+    );
+    // A bare SHA-1 is not a dump (one spelling), and a dump is known by its SHA-1.
+    assert_rejected_at(
+        check(&dumps(json!([ROM_SHA1]))),
+        "manifest.type",
+        "/requires/rom/0/dumps/0",
+    );
+    assert_rejected_at(
+        check(&dumps(json!([{"label": "USA"}]))),
+        "manifest.missing",
+        "/requires/rom/0/dumps/0/sha1",
+    );
     for bad in [
         "abc".to_string(),
         ROM_SHA1.to_uppercase(),
@@ -837,17 +884,55 @@ fn requires_rom_sha1_hostile() {
         "g".repeat(40),
     ] {
         assert_rejected_at(
-            check(&sha1(json!([bad]))),
+            check(&dump_with(|d| d["sha1"] = json!(bad))),
             "requires.sha1_invalid",
-            "/requires/rom/0/sha1/0",
+            "/requires/rom/0/dumps/0/sha1",
         );
     }
+    // The same SHA-1 twice, whatever the labels say.
     assert_rejected_at(
-        check(&sha1(json!([ROM_SHA1, ROM_SHA1]))),
+        check(&dumps(json!([
+            {"sha1": ROM_SHA1, "label": "USA"}, {"sha1": ROM_SHA1, "label": "Europe"}
+        ]))),
         "requires.sha1_duplicate",
-        "/requires/rom/0/sha1/1",
+        "/requires/rom/0/dumps/1/sha1",
     );
-    assert_rejected(check(&sha1(json!([1]))), "manifest.type");
+    assert_rejected(check(&dump_with(|d| d["sha1"] = json!(1))), "manifest.type");
+}
+
+/// A label is a package's own text on the console's screen: 1 to 32 characters, plain, on one line,
+/// and one text, never a map of languages.
+#[test]
+fn a_dumps_label_is_short_plain_text_on_one_line() {
+    let label = |v: serde_json::Value| check(&dump_with(|d| d["label"] = v));
+    for good in [
+        "USA",
+        "Japan (\u{65e5}\u{672c}), Rev A",
+        &"\u{e9}".repeat(MAX_ROM_LABEL_CHARS),
+    ] {
+        let p = assert_valid(label(json!(good)));
+        assert_eq!(
+            p.manifest.requires.rom[0].dumps[0].label.as_deref(),
+            Some(good)
+        );
+    }
+    for (bad, code) in [
+        ("", "text.empty"),
+        (&*"x".repeat(MAX_ROM_LABEL_CHARS + 1), "text.too_long"),
+        ("USA\nAllow", "text.control"),
+        ("USA\u{2028}Allow", "text.control"),
+        ("USA\u{2029}Allow", "text.control"),
+        ("USA\u{1b}[31m", "text.control"),
+        ("USA\u{202E}ylno", "text.bidi"),
+        ("U\u{200B}SA", "text.zero_width"),
+        ("<b>USA</b>", "text.markup"),
+        ("https://example.org", "text.link"),
+    ] {
+        assert_rejected_at(label(json!(bad)), code, "/requires/rom/0/dumps/0/label");
+    }
+    for bad in [json!({"en": "USA"}), json!(1), json!(null)] {
+        assert_rejected_at(label(bad), "manifest.type", "/requires/rom/0/dumps/0/label");
+    }
 }
 
 #[test]
@@ -867,12 +952,12 @@ fn requires_rom_name_and_size_follow_the_text_rules() {
         "text.too_long",
     );
     assert_rejected_at(
-        check(&rom_with(|e| e["size"] = json!(0))),
+        check(&dump_with(|d| d["size"] = json!(0))),
         "value.range",
-        "/requires/rom/0/size",
+        "/requires/rom/0/dumps/0/size",
     );
     assert_rejected(
-        check(&rom_with(|e| e["size"] = json!("418"))),
+        check(&dump_with(|d| d["size"] = json!("418"))),
         "manifest.type",
     );
 }

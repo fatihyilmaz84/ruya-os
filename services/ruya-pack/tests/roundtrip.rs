@@ -310,16 +310,27 @@ fn inspect_prints_the_rom_a_package_needs() {
     let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     m["requires"] = json!({"rom": [{
         "system": "chip8",
-        "sha1": ["0123456789abcdef0123456789abcdef01234567"],
         "name": {"en": "Test Game"},
-        "size": 418
+        "dumps": [
+            {"sha1": "0123456789abcdef0123456789abcdef01234567", "label": "USA, Rev 1", "size": 418},
+            {"sha1": "1123456789abcdef0123456789abcdef01234567", "label": "Europe"},
+            {"sha1": "2123456789abcdef0123456789abcdef01234567"}
+        ]
     }]});
     std::fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
     assert_ok(&build(&dir, &[]).0);
     let o = run_p(&["inspect", "--json"], &[&dir]);
     assert_ok(&o);
     assert_eq!(o.json["requires_rom"][0]["system"], json!("chip8"));
-    assert_eq!(o.json["requires_rom"][0]["size"], json!(418));
+    assert_eq!(
+        o.json["requires_rom"][0]["dumps"][0],
+        json!({"sha1": "0123456789abcdef0123456789abcdef01234567", "label": "USA, Rev 1", "size": 418})
+    );
+    assert_eq!(
+        o.json["requires_rom"][0]["dumps"][2]["label"],
+        json!(null),
+        "a dump without a label says so"
+    );
     let door = o.json["permissions"]
         .as_array()
         .unwrap()
@@ -335,7 +346,10 @@ fn inspect_prints_the_rom_a_package_needs() {
     let text = run_p(&["inspect"], &[&dir]).text;
     assert!(
         text.contains(
-            "needs your copy of: Test Game (system chip8; 1 known good dump(s); 418 bytes)"
+            "  needs your copy of: Test Game (system chip8; 3 known good dump(s))\n    \
+             0123456789abcdef0123456789abcdef01234567; USA, Rev 1; 418 bytes\n    \
+             1123456789abcdef0123456789abcdef01234567; Europe\n    \
+             2123456789abcdef0123456789abcdef01234567\n"
         ),
         "{text}"
     );

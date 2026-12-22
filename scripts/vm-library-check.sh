@@ -80,7 +80,8 @@
 #             payload/) writes a package whose requires.rom names that file's SHA-1, ruya-pack builds it and it is
 #             installed as the play mode installs the sample (developer mode, "<id>_library"). As ruya-shell, within
 #             60 s the port's game serves play_rom_system chip8, its system name, the name "RomLink test ROM" and
-#             play_rom_matches ["rom:<entry>"], and the entry's game rom_ports ["flatpak:play.<id>"] and a rom_size;
+#             play_rom_matches ["rom:<entry>"], play_rom_match_labels with that dump's label "Test, Rev 1" (RUY-2023),
+#             and the entry's game rom_ports ["flatpak:play.<id>"] and a rom_size;
 #             after vm-roms-check.sh clean the port has no match, the entry is gone and ItemsChanged fired; seeded
 #             again, the link is back. Removes the port, the entry and its files after (also on a failure).
 #             vm-library-check.sh romlink [/root/hello-recomp-package.zip [/root/ruya-pack]]; needs chip8
@@ -950,13 +951,15 @@ added_check() {
 
 # RUY-1985: romlink_judge <linked|apart> <port app id> <entry id> reads ListItems (busctl --json=short) on stdin.
 # linked: the game that holds the port's installation serves play_rom_system chip8, a play_rom_system_name, the
-# play_rom_name the package wrote and play_rom_matches exactly ["rom:<entry>"], and the entry's game serves rom_ports
-# exactly ["flatpak:<port>"] and a rom_size above 0; apart: the port is listed with play_rom_system and an empty
-# play_rom_matches, and no record holds the entry.
+# play_rom_name the package wrote, play_rom_matches exactly ["rom:<entry>"] and play_rom_match_labels exactly that id with
+# the label the package gave the dump (ADR-039 amendment 3), and the entry's game serves rom_ports exactly
+# ["flatpak:<port>"] and a rom_size above 0; apart: the port is listed with play_rom_system, no match and no label, and no
+# record holds the entry.
+romlink_label="Test, Rev 1"
 romlink_judge() {
     python3 -c '
 import json, sys
-mode, port, entry = sys.argv[1:4]
+label, mode, port, entry = sys.argv[1:5]
 port, entry = "flatpak:" + port, "rom:" + entry
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
@@ -984,6 +987,9 @@ else:
             why.append("%s names %s" % (port, r.get("play_rom_name")))
         if r.get("play_rom_matches") != want:
             why.append("%s matches %s, want %s" % (port, r.get("play_rom_matches"), want))
+        names = {m: label for m in want}
+        if r.get("play_rom_match_labels") != names:
+            why.append("%s labels %s, want %s" % (port, r.get("play_rom_match_labels"), names))
     e = holding(entry)
     if mode == "apart" and e:
         why.append("%s is still listed" % entry)
@@ -993,7 +999,7 @@ else:
         elif e[0].get("rom_ports") != [port] or not (e[0].get("rom_size") or 0) > 0:
             why.append("%s ports %s, size %s" % (entry, e[0].get("rom_ports"), e[0].get("rom_size")))
 print("FAIL: " + "; ".join(why) if why else "PASS")
-' "$@"
+' "$romlink_label" "$@"
 }
 
 # romlink_are <linked|apart> <port> <entry> <seconds>: until romlink_judge passes; prints its last line.
@@ -1039,7 +1045,7 @@ z = zipfile.ZipFile(sys.argv[1])
 print(json.loads(z.read(next(n for n in z.namelist() if n.endswith("play.json") and n.count("/") <= 1)))["id"])' "$zip")" \
         || { bad "no id in $zip"; exit 1; }
     bash "$roms_here/vm-play-check.sh" rompkg "$zip" "$work/romlink" "$out" "$chip8" \
-        "{\"rom\": [{\"system\": \"chip8\", \"sha1\": [\"$sha\"], \"name\": {\"en\": \"RomLink test ROM\"}, \"size\": $(stat -c %s "$rom")}]}" \
+        "{\"rom\": [{\"system\": \"chip8\", \"name\": {\"en\": \"RomLink test ROM\"}, \"dumps\": [{\"sha1\": \"$sha\", \"label\": \"$romlink_label\", \"size\": $(stat -c %s "$rom")}]}]}" \
         || { bad "vm-play-check.sh rompkg made no package folder"; exit 1; }
     "$pack" build "$work/romlink" -o "$work/romlink.play.zip" >"$work/romlink-build.log" 2>&1 \
         || { bad "ruya-pack build: $(tail -n 3 "$work/romlink-build.log" | tr '\n' ' ')"; exit 1; }
@@ -1047,7 +1053,7 @@ print(json.loads(z.read(next(n for n in z.namelist() if n.endswith("play.json") 
     mon=$!
     sleep 2
     play_install "$work/romlink.play.zip" || exit 1
-    out="$(romlink_are linked "play.$play_id" "$id" 60)" && ok "the port play.$play_id lists the entry as its one match, and the entry the port" \
+    out="$(romlink_are linked "play.$play_id" "$id" 60)" && ok "the port play.$play_id lists the entry as its one match with the dump's label, and the entry the port" \
         || bad "linked: ${out#FAIL: }"
     before="$(signals)"
     out="$(bash "$roms_here/vm-roms-check.sh" clean 2>&1)"; roms_seeded=0

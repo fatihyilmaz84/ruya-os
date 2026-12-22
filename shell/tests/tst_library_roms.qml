@@ -216,6 +216,7 @@ Item {
             compare(port.playRomName, "Lanternfall")
             compare(port.playRomSize, 1048576)
             compare(port.playRomMatches, [europe, usa], "the launcher's pick order")
+            compare(port.playRomMatchLabels, { [europe]: "Europe, Rev 1", [usa]: "USA, Rev 2" }, "the package's names of the dumps")
             for (const id of [europe, usa]) {
                 compare(Library.item(id).romPorts, [dx], id)
                 compare(Library.item(id).romSize, 1048576)
@@ -223,6 +224,9 @@ Item {
             const pong = Library.item("flatpak:play.com.example.pongremix")
             compare(pong.playRomName, "Pong")
             compare(pong.playRomMatches, [], "no copy in the collection")
+            compare(pong.playRomMatchLabels, {}, "nothing to label")
+            for (const id of [europe, usa])
+                verify(!("playRomMatchLabels" in Library.item(id)), "a label is the port's, not the entry's")
             compare(pong.playRomSize, 0, "the package names no size")
             const racer = Library.item("flatpak:org.example.Racer")
             verify(!("playRomMatches" in racer) && !("romPorts" in racer), "keys of ports and ROMs only")

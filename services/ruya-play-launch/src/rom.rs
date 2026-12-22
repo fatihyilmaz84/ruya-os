@@ -130,7 +130,7 @@ fn held_match(
 /// launch ROM a `HeldChanged` bound meanwhile.
 fn ask(need: &RomRequirement, door: &mut dyn DoorClient) -> Result<HeldRom, Failure> {
     let (word, request) = door
-        .request_hash(&need.system, &need.sha1)
+        .request_hash(&need.system, &need.sha1s())
         .map_err(|e| door_error(need, e))?;
     if word != status::OK {
         return Err(refused(need, "RequestRomAccess", &word));

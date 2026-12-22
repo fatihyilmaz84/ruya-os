@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "ItemTexts.js" as ItemTexts
 
 // RUY-1738 (ADR-048 A11.3, 04 §5.6 "The ROM door's shell surfaces"): an app's ROM request of scope `hash`,
 // `system` or `all` is asked with the access card over that app, by the Shell's RomDoorHost (the second card beside
@@ -263,6 +264,26 @@ Item {
         }
 
         // Nothing matches: "You don't have this game" with Cancel only, no near match, and Cancel is a `cancel`.
+        // ADR-039 amendment 3: a dump's label is the port package's own text, so it never stands on the card the player gives
+        // the permission on, although the shell holds the port's labels (the mock's Lanternfall DX has two).
+        function test_the_card_of_a_port_never_shows_its_packages_labels() {
+            const dx = "flatpak:play.com.example.lanternfalldx"
+            start()
+            Library.resetMockForTests("romports")
+            tryVerify(() => Library.item(dx).id === dx, 2000, "the port is listed")
+            const labels = Object.values(Library.item(dx).playRomMatchLabels)
+            compare(labels.length, 2, "the planted labels")
+            openApp("play.com.example.lanternfalldx")
+            const id = Platform.mockAccessRequest(tc.profile, "play.com.example.lanternfalldx", "hash",
+                                                  { system: "snes", sha1s: [questSha1] })
+            settled(id)
+            waitCard()
+            const texts = ItemTexts.textsIn(card())
+            verify(texts.some(t => t.includes("Mock Quest")), "the card names the entry: " + texts.join("|"))
+            for (const label of labels)
+                verify(!texts.some(t => t.includes(label)), label + " in " + texts.join("|"))
+        }
+
         function test_a_hash_with_no_match_has_cancel_only() {
             start()
             const run = openApp(retro)
