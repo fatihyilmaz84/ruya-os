@@ -87,6 +87,23 @@ Item {
         }
     }
 
+    // RUY-2166: the full name of a focused card, beside its hint bar.
+    Item {
+        id: nameHost
+        width: 1000
+        height: 200
+        HintBar {
+            id: nameHints
+            y: 160
+            hints: [{ action: "accept", text: "Open" }]
+        }
+        FocusedName {
+            id: nameLine
+            marginX: 20
+            hintBar: nameHints
+        }
+    }
+
     TestCase {
         name: "RuyaKit"
         when: windowShown
@@ -394,6 +411,43 @@ Item {
             playButton.forceActiveFocus()
             tryCompare(coverGrid, "headOpacity", 1, 2000, "and it still comes down when the focus leaves it")
             coverPage.uiScale = 1
+        }
+
+        function test_the_focused_name_keeps_its_brackets_data() {
+            return [
+                { tag: "short", full: "Alpha (USA)", name: "Alpha", tail: " (USA)" },
+                { tag: "long", full: "A name that is far too long for the line (Europe) (Rev 1)", name: "A name that is far too long for the line", tail: " (Europe) (Rev 1)" },
+                { tag: "long brackets", full: "Alpha (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)", name: "Alpha", tail: " (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)" },
+                { tag: "nested", full: "Alpha (USA) (Rev (1))", name: "Alpha", tail: " (USA) (Rev (1))" },
+                { tag: "unclosed", full: "Alpha (USA) (Rev 1", name: "Alpha", tail: " (USA) (Rev 1" },
+                { tag: "square", full: "Alpha (USA) [b1]", name: "Alpha", tail: " (USA) [b1]" },
+                { tag: "in the middle", full: "Alpha (Beta) Gamma (USA)", name: "Alpha (Beta) Gamma", tail: " (USA)" },
+                { tag: "none", full: "Alpha", name: "Alpha", tail: "" },
+                { tag: "brackets only", full: "(USA)", name: "(USA)", tail: "" }
+            ]
+        }
+        function test_the_focused_name_keeps_its_brackets(data) {
+            nameLine.fullName = data.full
+            compare([nameLine.name, nameLine.tail], [data.name, data.tail])
+            verify(nameLine.visible)
+            verify(nameLine.text.endsWith(data.tail), nameLine.text)
+            verify(nameLine.contentWidth <= 961, "between the margins")
+            compare(nameLine.text === data.full && !nameLine.truncated, !data.tag.startsWith("long"))
+            compare(nameLine.truncated, data.tag === "long brackets", "cut in its middle only when the brackets alone are too wide")
+            compare(nameLine.y + nameLine.height, 160 - Theme.spaceS)
+            nameLine.fullName = ""
+            verify(!nameLine.visible)
+        }
+
+        // The line stands at the left edge for a right-to-left name too, and has no place without a hint bar.
+        function test_the_focused_names_place() {
+            nameLine.fullName = "שלום (USA)"
+            compare(nameLine.effectiveHorizontalAlignment, Text.AlignLeft)
+            verify(nameLine.visible)
+            nameLine.hintBar = null
+            verify(!nameLine.visible)
+            nameLine.hintBar = nameHints
+            nameLine.fullName = ""
         }
 
         // The guide's page (docs/developers/cover-cards.md) is this file.

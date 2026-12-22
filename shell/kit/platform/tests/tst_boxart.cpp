@@ -360,6 +360,25 @@ private slots:
         QTRY_COMPARE(door.calls.size(), 5);
     }
 
+    // The line the VM check waits for is said for a picture that decoded, not for one whose header alone is good (its data ends early).
+    void the_first_cover_is_said_once_it_decoded()
+    {
+        Door door;
+        const QByteArray whole = png(QSize(40, 60));
+        const Card *cut = door.want(1);
+        QTRY_COMPARE(door.calls.size(), 1);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("the box art of .*1: it does not decode"));
+        door.loader->answered("ok", {record(idOf(1), "t1", whole.chopped(30))});
+        QTRY_COMPARE(cut->answers.load(), 1);
+        QVERIFY(!cut->picture);
+        const Card *card = door.want(2);
+        QTRY_COMPARE(door.calls.size(), 2);
+        QTest::ignoreMessage(QtInfoMsg, "ruya-platform-binding: box art: the first cover is decoded (png, 20 x 30)");
+        door.loader->answered("ok", records({idOf(2)}));
+        QTRY_VERIFY(card->picture);
+        QTRY_COMPARE(openFiles.load(), 0);
+    }
+
     // The part of its URL that makes a card ask again (RomsManage.artUrl): only for a cover that ended without a picture,
     // and only once something was read anew.
     void a_cover_that_was_not_there_gets_another_turn()
@@ -370,7 +389,7 @@ private slots:
         };
         const QList<Card *> cards = door.wantAll(1, 3);   // 1 is there, 2 left out, 3 no picture
         QTRY_COMPARE(door.calls.size(), 1);
-        QTest::ignoreMessage(QtInfoMsg, "ruya-platform-binding: box art: the first cover is read (png, 20 x 30)");
+        QTest::ignoreMessage(QtInfoMsg, "ruya-platform-binding: box art: the first cover is decoded (png, 20 x 30)");
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression("the box art of .*3: it is no png picture"));
         door.loader->answered("ok", records({idOf(1)}) << record(idOf(3), "t1", "text"));
         QTRY_VERIFY(cards[0]->answers && cards[1]->answers && cards[2]->answers);
