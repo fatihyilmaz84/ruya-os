@@ -2,8 +2,8 @@ import QtQuick
 import RuyaShell
 
 // The Ruya Hub pauses the game (T-457, 02 §1.6, ADR-033 point 3), and so does "Who's playing?" (RUY-122,
-// 02 §1.9): `overlayOpen` is either of them, and the rest reads "the Hub" for both. When the Hub opens over an app it
-// asks Session1 to freeze that app; whenever the Hub is closed and an app this object froze is the
+// 02 §1.9): `overlayOpen` is either of them, and the rest reads "the Hub" for both. When the Hub opens over an app it asks Session1 to freeze that app, and an app that comes to the front
+// under the open Hub (a game that was starting) is frozen there; whenever the Hub is closed and an app this object froze is the
 // one in front again, it thaws it. So Resume, B and Guide thaw the app they return to, Home leaves it
 // frozen behind Home (ADR-019) until its Running card brings it back, and "Switch to" brings the
 // chosen app to the front (thawed if it was frozen) while the old one stays frozen. Close game is a
@@ -130,18 +130,26 @@ QtObject {
         }
     }
 
-    onOverlayOpenChanged: {
-        if (overlayOpen) {
-            if (pauseOn && front !== "" && !asked.includes(front)) {
-                asked = asked.concat([front])
-                freezing = freezing.concat([front])
-                Session.freeze(front)
-            }
-        } else {
-            sync()
+    // The app in front, under the open Hub, is paused.
+    function pauseFront() {
+        if (overlayOpen && pauseOn && front !== "" && !asked.includes(front)) {
+            asked = asked.concat([front])
+            freezing = freezing.concat([front])
+            Session.freeze(front)
         }
     }
-    onFrontChanged: sync()
+
+    onOverlayOpenChanged: {
+        if (overlayOpen)
+            pauseFront()
+        else
+            sync()
+    }
+    onFrontChanged: {
+        sync()
+        // Once the event is over: "Switch to" brings its app to the front and closes the Hub right after.
+        Qt.callLater(pauseFront)
+    }
     onProfileChanged: sweep()
 
     property Connections answers: Connections {
