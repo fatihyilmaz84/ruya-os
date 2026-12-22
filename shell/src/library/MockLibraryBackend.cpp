@@ -352,6 +352,9 @@ void MockLibraryBackend::reset(const QString &scenario)
                 if (*role)
                     m_items[i].art.insert(QString::fromLatin1(role), dir + QLatin1Char('/') + QLatin1String(file) + QStringLiteral(".png"));
             }
+            // Two are unavailable, one with a picture and one without.
+            m_unavailable.insert(m_items[5].id);
+            m_unavailable.insert(m_items[6].id);
             m_items[2].title = QStringLiteral("Portal 2: The Final Hours of the Aperture Science Laboratories");
         }
         // "play": one .play app with every field and the image roles (RUY-852; the real art is on the VM). It

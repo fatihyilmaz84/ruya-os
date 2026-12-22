@@ -367,11 +367,11 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/artgrid-apps-last-row-720.png")
         }
 
-        // The cover grid (04 §5.9) on every art shape, a two-line title and a running game; the test function saves the picture.
-        function prepareCoverShot(w, h, lang, cardSize, scenario, items) {
+        // The cover grid (04 §5.9) on every art shape, a two-line title, a running game and two unavailable ones; the test function saves the picture.
+        function prepareCoverShot(w, h, lang, cardSize) {
             size(w, h)
             DeviceSettings.language = lang
-            const grid = start(scenario ?? "covers:" + artFixtures, items ?? 18, "games")
+            const grid = start("covers:" + artFixtures, 18, "games")
             grid.cardSize = cardSize
             Session.launch("org.example.Racer", "p2")
             keyClick(Qt.Key_Right)
@@ -392,14 +392,6 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             prepareCoverShot(data.w, data.h, data.lang, data.cardSize)
             grabImage(tc.shell).save(shotsDir + "/" + "covergrid-" + data.tag + ".png")
-        }
-
-        // Cards with no art, one Running and one Unavailable, on the small card with the longest (Turkish) words.
-        function test_zz_screenshots_cover_grid_pills() {
-            if (!shotsDir)
-                skip("set RUYA_SHOTS_DIR to save screenshots")
-            prepareCoverShot(1920, 1080, "tr", "small", "roms", 12)
-            grabImage(tc.shell).save(shotsDir + "/" + "covergrid-pills-tr-1080" + ".png")
         }
 
         function test_zz_screenshots_cover_grid_daylight() {
