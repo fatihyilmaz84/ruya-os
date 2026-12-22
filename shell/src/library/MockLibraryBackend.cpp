@@ -577,11 +577,16 @@ void MockLibraryBackend::removeItem(const QString &id)
     emit itemsChanged();
 }
 
-void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &matches)
+void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels)
 {
     for (LibraryItem &i : m_items) {
-        if (i.id == port)
-            i.playRomMatches = matches;
+        if (i.id != port)
+            continue;
+        i.playRomMatches = matches;
+        for (auto it = labels.cbegin(); it != labels.cend(); ++it)
+            i.playRomMatchLabels.insert(it.key(), it.value().toString());
+        // As Library1: a label only for a match.
+        i.playRomMatchLabels.removeIf([&](const auto &label) { return !matches.contains(label.key()); });
     }
     emit itemsChanged();
 }

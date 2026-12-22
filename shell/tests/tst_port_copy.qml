@@ -22,6 +22,9 @@ Item {
     SignalSpy { id: launchSpy; target: Library; signalName: "launchRequested" }
     SignalSpy { id: setSpy; target: Platform; signalName: "setPermissionFinished" }
 
+    // What an elided text draws (a Text's own `text` is always the whole one).
+    TextMetrics { id: drawn; elide: Text.ElideRight }
+
     TestCase {
         id: tc
         name: "PortCopy"
@@ -394,9 +397,29 @@ Item {
             const text = findChild(row, "linkRowLine")
             const tail = findChild(row, "linkRowLineTail")
             compare(text.textFormat, Text.PlainText)
-            row.width = 560 * page().u
+            row.width = 640 * page().u
             tryVerify(() => text.truncated, 2000, "a narrow row cuts the line")
-            verify(text.text.startsWith("Europe, Rev 1"), "the label is the last to go")
+            drawn.font = text.font
+            drawn.text = text.text
+            drawn.elideWidth = text.width
+            verify(drawn.elidedText.startsWith("Europe, Rev 1") && !drawn.elidedText.includes("Genesis"),
+                   "the system goes first, the label is whole: " + drawn.elidedText)
+            verify(tail.visible && tail.width === tail.implicitWidth, "the size is whole")
+        }
+
+        // The longest label beside the Unavailable badge is cut at its end; a screen reader still gets it whole (04 §5.10).
+        function test_the_longest_label_beside_the_badge_is_cut_at_its_end() {
+            const label = "Europe, Australia, New Zealand 2"
+            compare(label.length, 32)
+            start()
+            Library.mockSetRomMatches(tc.blip, [tc.blipRom], { [tc.blipRom]: label })
+            openPage(tc.blip)
+            const row = find("copyRow_" + tc.blipRom)
+            verify(findChild(row, "linkRowUnavailable").visible)
+            const text = findChild(row, "linkRowLine")
+            tryVerify(() => text.truncated, 2000, "the line is cut")
+            verify(row.accessibleValue.startsWith(label + " · "), row.accessibleValue)
+            const tail = findChild(row, "linkRowLineTail")
             verify(tail.visible && tail.width === tail.implicitWidth, "the size is whole")
         }
 

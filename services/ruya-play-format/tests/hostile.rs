@@ -900,7 +900,7 @@ fn requires_rom_dumps_hostile() {
     assert_rejected(check(&dump_with(|d| d["sha1"] = json!(1))), "manifest.type");
 }
 
-/// A label is a package's own text on the console's screen: 1 to 32 characters, plain, on one line,
+/// A label is a package's own text on the console's screen: 1 to 32 characters, not only spaces, plain, on one line,
 /// and one text, never a map of languages.
 #[test]
 fn a_dumps_label_is_short_plain_text_on_one_line() {
@@ -918,6 +918,8 @@ fn a_dumps_label_is_short_plain_text_on_one_line() {
     }
     for (bad, code) in [
         ("", "text.empty"),
+        (" ", "text.empty"),
+        ("\u{a0}\u{3000} ", "text.empty"),
         (&*"x".repeat(MAX_ROM_LABEL_CHARS + 1), "text.too_long"),
         ("USA\nAllow", "text.control"),
         ("USA\u{2028}Allow", "text.control"),
