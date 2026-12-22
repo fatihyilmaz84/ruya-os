@@ -48,7 +48,7 @@ use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::registry::{Registry, RegistryError};
 use crate::roms;
 use crate::roms::ArgValue;
-use crate::roms_dbus::{send_pending, BusFd, Dict, RomsIface};
+use crate::roms_dbus::{run_lookup, send_pending, BusFd, Dict, RomsIface};
 use crate::roms_manage::{
     self, image_launch_extensions, image_launch_info, Announced, ManagerApps, INTERNAL,
 };
@@ -1505,7 +1505,7 @@ impl Objects {
         let (wake, opened) = async_channel::bounded(1);
         Objects {
             lifecycle: MockLifecycle::new(core.clone(), faults.clone()),
-            manage: ManageIface::new(core.clone(), checks, gd.clone()),
+            manage: ManageIface::new(core.clone(), checks, gd.clone(), after.clone()),
             roms: RomsIface::new(core.clone(), gd.clone(), after.clone(), wake.clone()),
             roms_manage: RomsManageIface::new(core.clone(), gd.clone(), after, wake),
             control: MockIface::new(core, scenario, faults, gd),
@@ -1649,15 +1649,16 @@ impl MockIface {
         status
     }
 
-    /// `Launch` without the signals: GrantLaunch for the app's current scope.
-    fn grant(&self, app: &str, rom_id: &str) -> Status {
+    /// `Launch` without the signals: GrantLaunch for the app's current scope, and the lookup it
+    /// leaves for a request that waited for the record.
+    fn grant(&self, app: &str, rom_id: &str) -> (Status, Option<roms::Lookup>) {
         let Some((_, found, scope)) = self.named(app) else {
-            return Status::InvalidArgument;
+            return (Status::InvalidArgument, None);
         };
         with(&self.core, |door| {
             roms::grant_launch(door, &self.scenario.profile, &found.app_id, &scope, rom_id)
         })
-        .unwrap_or(Status::Failed)
+        .unwrap_or((Status::Failed, None))
     }
 
     /// `EndLaunch` without the signals: Manage's EndLaunch for the app's current scope. The
@@ -1762,8 +1763,11 @@ impl MockIface {
         rom_id: &str,
         #[zbus(connection)] conn: &Connection,
     ) -> String {
-        let status = self.grant(app, rom_id);
+        let (status, lookup) = self.grant(app, rom_id);
         send_pending::<MockGameData>(&self.core, conn).await;
+        if let Some(lookup) = lookup {
+            run_lookup(&self.core, &*self.gd, conn, lookup).await;
+        }
         status.as_str().to_owned()
     }
 
@@ -2118,11 +2122,11 @@ mod tests {
             }))
         };
         let first = m.named("").expect("the default app").2;
-        assert_eq!(m.grant("", ONE), Status::Ok);
-        assert_eq!(m.grant("", SET), Status::InvalidArgument, "never swapped");
+        assert_eq!(m.grant("", ONE).0, Status::Ok);
+        assert_eq!(m.grant("", SET).0, Status::InvalidArgument, "never swapped");
         // The launch ends and the instance lives on: a Launch of it is still refused.
         assert_eq!(m.finish(""), Status::Ok);
-        assert_eq!(m.grant("", ONE), Status::InvalidArgument);
+        assert_eq!(m.grant("", ONE).0, Status::InvalidArgument);
         assert_eq!(m.named("").expect("the app").2, first);
         // An event that is not "ended" does not move the run either.
         assert_eq!(fire("background", 0), Status::NotRegistered);
@@ -2134,18 +2138,18 @@ mod tests {
         let second = m.named("").expect("the default app").2;
         assert_ne!(second, first);
         assert_eq!(
-            m.grant("", ONE),
+            m.grant("", ONE).0,
             Status::Ok,
             "the next run is a new instance"
         );
         // The ended run's own scope stays refused (a grant that lands late for it).
         let app = m.scenario.app("").expect("the default app");
         let late = with(&m.core, |door| {
-            roms::grant_launch(door, &m.scenario.profile, &app.app_id, &first, ONE)
+            roms::grant_launch(door, &m.scenario.profile, &app.app_id, &first, ONE).0
         });
         assert_eq!(late, Some(Status::InvalidArgument));
         // And a scenario app the file lacks is no app.
-        assert_eq!(m.grant("nope", ONE), Status::InvalidArgument);
+        assert_eq!(m.grant("nope", ONE).0, Status::InvalidArgument);
     }
 
     /// A scenario with entries: a 3-member m3u set whose primary is its first disc, a single file

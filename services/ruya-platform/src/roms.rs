@@ -11,7 +11,14 @@
 //!   GameData1 call is made before them: a stored no ends the request `cancelled` at once; an
 //!   allow looks the collection up (`hash`; `system` and `all` are `ok` at once, entries or not);
 //!   an unset key asks the shell ([`Notice::Requested`]). `pick` always asks the shell. The door
-//!   calls GameData1 only after a stored allow or after the player's answer, to check its ids.
+//!   calls GameData1 only after a stored allow, after the player's answer (to check its ids) or for
+//!   the ROM the instance was started with.
+//! - **A card waits for the launch record** (A24). A `hash` or `pick` that would go to the shell
+//!   waits, unseen by it, while the instance's launch record may still come
+//!   (`Platform::launch_record_due`: at most 8 s after the instance's first call). A record with a
+//!   ROM the request asks for answers it `ok` with that ROM, which the record already holds
+//!   ([`grant_launch`], [`finish_lookup`]): nothing is stored or granted. Every other end of the
+//!   wait is the card; `system` and `all` never wait.
 //! - **One request per instance** (`busy`), ended by the player's answer, the app's cancel, the
 //!   instance's end, its profile leaving the active seat (a switch, a lock, its removal), or
 //!   [`REQUEST_FOR`]; the shell hears every end of a request it was shown that it did not give
@@ -220,6 +227,32 @@ impl Scope {
             }
             Scope::All => None,
         }
+    }
+
+    /// Is an entry of `system` with the primary SHA-1 `sha1` one this scope asks for?
+    fn takes(&self, system: &str, sha1: &str) -> bool {
+        self.system().is_none_or(|s| s == system)
+            && match self {
+                Scope::Hash { sha1s, .. } => sha1s.iter().any(|s| s == sha1),
+                _ => true,
+            }
+    }
+
+    /// The GameData1 filter of the entries this scope asks for, among `ids` when given.
+    fn filter(&self, ids: Option<Vec<String>>) -> Filter {
+        Filter {
+            system: self.system().map(str::to_owned),
+            sha1s: match self {
+                Scope::Hash { sha1s, .. } => Some(sha1s.clone()),
+                _ => None,
+            },
+            ids,
+        }
+    }
+
+    /// May the ROM the instance was started with answer this scope (A24.6: never a library's)?
+    fn takes_launch_rom(&self) -> bool {
+        matches!(self, Scope::Pick { .. } | Scope::Hash { .. })
     }
 
     /// The key a library scope's answer stores or grants (`roms.<system>`, `roms.all`).
@@ -649,6 +682,12 @@ pub(crate) fn fd_lease(door: &mut Platform) -> Result<FdLease, Status> {
 enum Phase {
     /// A `hash` allowed by the stored keys, its lookup not back yet; the shell has not seen it.
     Lookup,
+    /// Waiting for the instance's launch record (A24), until [`Request::card_at`]; the shell has not
+    /// seen it.
+    Launch,
+    /// The launch record came with a ROM: its lookup is not back yet. Unseen, and with the same
+    /// end, as in [`Phase::Launch`].
+    LaunchLookup,
     /// Waiting for the player (`AnswerAccess`).
     Shell,
     /// The player answered; its ids are being checked with GameData1.
@@ -663,6 +702,9 @@ struct Request {
     /// Its place among both ROM doors' requests (`Platform::next_sequence`).
     seq: u64,
     phase: Phase,
+    /// When the wait for the launch record ends and the shell is asked ([`Phase::Launch`],
+    /// [`Phase::LaunchLookup`]); `None` in every other phase.
+    card_at: Option<Instant>,
     /// `AccessRequested` was sent: its end without an answer is told (`AccessClosed`).
     shown: bool,
 }
@@ -777,6 +819,7 @@ impl Roms {
                 until: now + REQUEST_FOR,
                 seq,
                 phase,
+                card_at: None,
                 shown: false,
             },
         );
@@ -831,9 +874,26 @@ impl Roms {
             return;
         };
         r.phase = Phase::Shell;
+        r.card_at = None;
         r.shown = true;
         let pending = pending_of(request, r);
         self.outbox.push(Out::Requested(pending));
+    }
+
+    /// The request waits for its instance's launch record until `card_at`.
+    fn wait_for_launch(&mut self, request: &str, card_at: Instant) {
+        if let Some(r) = self.requests.get_mut(request) {
+            r.phase = Phase::Launch;
+            r.card_at = Some(card_at);
+        }
+    }
+
+    /// The request of the instance `inst` that waits for its launch record (it has one at most).
+    fn waiting_for_launch(&self, inst: &Instance) -> Option<String> {
+        self.requests
+            .iter()
+            .find(|(_, r)| r.phase == Phase::Launch && instance(&r.who) == *inst)
+            .map(|(id, _)| id.clone())
     }
 
     /// The request ends without the player's answer: `cancelled`, the shell told when it had been
@@ -862,6 +922,19 @@ impl Roms {
             .collect();
         for request in ended {
             self.close(&request, by);
+        }
+    }
+
+    /// The launch of the instance `scope` of `profile` ended: its request that waits for the launch
+    /// record, or for that record's lookup, ends. One the shell has stays the player's to answer.
+    fn close_waiting(&mut self, profile: &str, scope: &str) {
+        let waiting = self
+            .requests
+            .iter()
+            .find(|(_, r)| r.card_at.is_some() && r.who.profile == profile && r.who.scope == scope)
+            .map(|(id, _)| id.clone());
+        if let Some(request) = waiting {
+            self.close(&request, EndedBy::Instance);
         }
     }
 
@@ -950,34 +1023,104 @@ pub fn drain(door: &mut Platform) -> Vec<Notice> {
 
 /// `Manage.GrantLaunch` (the adapter checked the caller is root): the launch record
 /// (`Platform::grant_launch`). When it bound at once and gave the instance its ROM, every
-/// identified connection of the instance is told (`HeldChanged`, with the next [`drain`]).
+/// identified connection of the instance is told (`HeldChanged`, with the next [`drain`]). It
+/// ends the wait of the instance's request (A24.4-5), whatever the answer: with a ROM the adapter
+/// runs the returned lookup after its reply ([`finish_lookup`]), else the shell is asked.
 pub fn grant_launch(
     door: &mut Platform,
     profile: &str,
     app_id: &str,
     scope: &str,
     rom_id: &str,
-) -> Status {
-    match door.grant_launch(profile, app_id, scope, rom_id) {
+) -> (Status, Option<Lookup>) {
+    let status = match door.grant_launch(profile, app_id, scope, rom_id) {
         Ok(true) => {
             held_changed(door, profile, scope);
             Status::Ok
         }
         Ok(false) => Status::Ok,
         Err(status) => status,
+    };
+    (status, record_came(door, profile, scope))
+}
+
+/// The launch record of the instance `scope` of `profile` came, or was refused: the request that
+/// waited for it goes on to the lookup of the record's ROM, or to the shell without one.
+fn record_came(door: &mut Platform, profile: &str, scope: &str) -> Option<Lookup> {
+    let roms = handler(door).ok()?;
+    let request = roms.waiting_for_launch(&(profile.to_owned(), scope.to_owned()))?;
+    let r = roms.requests.get(&request)?;
+    let (who, asked) = (r.who.clone(), r.scope.clone());
+    let Some(rom) = door.grants().launch_rom(&who).map(str::to_owned) else {
+        end_wait(door, &request, None);
+        return None;
+    };
+    handler(door).ok()?.set_phase(&request, Phase::LaunchLookup);
+    Some(Lookup {
+        request,
+        filter: asked.filter(Some(vec![rom])),
+    })
+}
+
+/// The request would go to the shell: it waits for its instance's launch record first when that may
+/// still answer it (A24.2), else the shell is asked now.
+fn ask(door: &mut Platform, request: &str, now: Instant) {
+    let Ok(roms) = handler(door) else {
+        return;
+    };
+    let who = roms
+        .requests
+        .get(request)
+        .filter(|r| r.scope.takes_launch_rom())
+        .map(|r| r.who.clone());
+    let card_at = who.and_then(|who| door.launch_record_due(&who, now));
+    let Ok(roms) = handler(door) else {
+        return;
+    };
+    match card_at {
+        Some(at) => roms.wait_for_launch(request, at),
+        None => roms.ask_shell(request),
+    }
+}
+
+/// The request's wait for the launch record ended: `ok` with `rom`, the launch ROM it asks for,
+/// which its instance holds; without one the shell is asked. The keys are read again first: a no
+/// stored while it waited wins, as it does over a lookup (A4).
+fn end_wait(door: &mut Platform, request: &str, rom: Option<String>) {
+    let Ok(roms) = handler(door) else {
+        return;
+    };
+    let Some(r) = roms.requests.get(request) else {
+        return;
+    };
+    let (who, scope) = (r.who.clone(), r.scope.clone());
+    let probed = probe(door, &who, &scope);
+    let Ok(roms) = handler(door) else {
+        return;
+    };
+    match (probed, rom) {
+        (Ok(Probe::Deny), _) => roms.respond(request, Status::Cancelled, Vec::new()),
+        (Err(_), _) => roms.respond(request, Status::Failed, Vec::new()),
+        (Ok(_), Some(rom)) => roms.respond(request, Status::Ok, vec![rom]),
+        (Ok(_), None) => roms.ask_shell(request),
     }
 }
 
 /// `Manage.EndLaunch` (the adapter checked the caller is root): the launch record and its ROM end
 /// (`Platform::end_launch`). When what the instance holds shrank, every identified connection of
-/// it is told (`HeldChanged`, with the next [`drain`]), as when it grew.
+/// it is told (`HeldChanged`, with the next [`drain`]), as when it grew. A request that still waits
+/// for the record ends `cancelled`: none can come any more (A24).
 pub fn end_launch(door: &mut Platform, profile: &str, scope: &str) -> Status {
     match door.end_launch(profile, scope) {
-        Ok(true) => {
-            held_changed(door, profile, scope);
+        Ok(shrank) => {
+            if shrank {
+                held_changed(door, profile, scope);
+            }
+            if let Ok(roms) = handler(door) {
+                roms.close_waiting(profile, scope);
+            }
             Status::Ok
         }
-        Ok(false) => Status::Ok,
         Err(status) => status,
     }
 }
@@ -999,7 +1142,9 @@ pub fn replied(door: &mut Platform, request: &str) {
     }
 }
 
-/// A `hash` request's lookup, run after `RequestRomAccess` replied ([`finish_lookup`]).
+/// A request's lookup ([`finish_lookup`]): of a `hash` the stored keys allow, run after
+/// `RequestRomAccess` replied, or of the launch ROM a waiting request may get, run after
+/// `GrantLaunch` replied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lookup {
     request: String,
@@ -1064,35 +1209,26 @@ fn open_request(
     } else {
         probe(door, &who, &scope)?
     };
-    let filter = match &scope {
-        Scope::Hash { system, sha1s } => Some(Filter {
-            system: Some(system.clone()),
-            sha1s: Some(sha1s.clone()),
-            ids: None,
-        }),
-        _ => None,
-    };
+    // The admitting keys are read again when the lookup ends (`lookup_done`).
+    let filter = matches!(probe, Probe::Lookup(_)).then(|| scope.filter(None));
     let seq = door.next_sequence();
     let roms = handler(door)?;
-    let phase = if matches!(probe, Probe::Lookup(_)) {
+    let phase = if filter.is_some() {
         Phase::Lookup
     } else {
         Phase::Shell
     };
     let request = roms.open(&who, scope, phase, seq, now);
-    let mut lookup = None;
     match probe {
         Probe::Deny => roms.respond(&request, Status::Cancelled, Vec::new()),
         Probe::Allow => roms.respond(&request, Status::Ok, Vec::new()),
-        Probe::Ask => roms.ask_shell(&request),
-        // The admitting keys are read again when the lookup ends (`lookup_done`).
-        Probe::Lookup(_) => {
-            lookup = filter.map(|filter| Lookup {
-                request: request.clone(),
-                filter,
-            })
-        }
+        Probe::Ask => ask(door, &request, now),
+        Probe::Lookup(_) => {}
     }
+    let lookup = filter.map(|filter| Lookup {
+        request: request.clone(),
+        filter,
+    });
     Ok(Opened {
         status: Status::Ok,
         request,
@@ -1102,20 +1238,56 @@ fn open_request(
 
 /// The lookup of a `hash` request the stored keys allow: a match is `ok` with those entries,
 /// granted to the instance this time (so `ListRoms("held")` and `OpenRom` see them); no match goes
-/// to the shell like an unset key (the card offers Import).
-pub async fn finish_lookup<G: GameData>(core: &Mutex<Platform>, gd: &G, lookup: Lookup) {
+/// to the shell like an unset key (the card offers Import). Or the lookup of the launch ROM
+/// ([`grant_launch`]): `ok` with it when the request asks for it, else the shell. `clock` tells the
+/// time the lookup ended.
+pub async fn finish_lookup<G: GameData>(
+    core: &Mutex<Platform>,
+    gd: &G,
+    lookup: Lookup,
+    clock: impl Fn() -> Instant,
+) {
     let found = gd.list_entries(&lookup.filter, 0, MAX_PAGE).await;
-    with(core, |door| lookup_done(door, &lookup, found));
+    with(core, |door| lookup_done(door, &lookup, found, clock()));
+}
+
+/// The lookup of a launch ROM ended (A24.4-5). The entry is checked here too, not only by the filter:
+/// the id the record named, of the request's system and hashes.
+fn launch_lookup_done<R>(
+    door: &mut Platform,
+    lookup: &Lookup,
+    found: Result<Vec<Entry<R>>, GameDataStatus>,
+) {
+    let asked = handler(door)
+        .ok()
+        .and_then(|roms| roms.requests.get(&lookup.request))
+        .map(|r| r.scope.clone());
+    let rom = found.unwrap_or_default().into_iter().find(|e| {
+        lookup
+            .filter
+            .ids
+            .as_ref()
+            .is_some_and(|ids| ids.contains(&e.id))
+            && asked.as_ref().is_some_and(|s| s.takes(&e.system, &e.sha1))
+    });
+    end_wait(door, &lookup.request, rom.map(|e| e.id));
 }
 
 fn lookup_done<R>(
     door: &mut Platform,
     lookup: &Lookup,
     found: Result<Vec<Entry<R>>, GameDataStatus>,
+    now: Instant,
 ) {
     let Ok(roms) = handler(door) else {
         return;
     };
+    if roms
+        .in_phase(&lookup.request, Phase::LaunchLookup)
+        .is_some()
+    {
+        return launch_lookup_done(door, lookup, found);
+    }
     // The request may have ended while the lookup ran (cancelled, timed out, its instance gone).
     let Some((who, scope)) = roms
         .in_phase(&lookup.request, Phase::Lookup)
@@ -1133,14 +1305,14 @@ fn lookup_done<R>(
     // The keys again, now: a deny or a clear that landed while the lookup ran wins (A4).
     let admit = match probe(door, &who, &scope) {
         Ok(Probe::Lookup(admit)) => admit,
-        found => {
-            let Ok(roms) = handler(door) else {
-                return;
+        Ok(Probe::Ask | Probe::Allow) => return ask(door, &lookup.request, now),
+        refused => {
+            let status = match refused {
+                Ok(_) => Status::Cancelled,
+                Err(_) => Status::Failed,
             };
-            match found {
-                Ok(Probe::Deny) => roms.respond(&lookup.request, Status::Cancelled, Vec::new()),
-                Ok(_) => roms.ask_shell(&lookup.request),
-                Err(_) => roms.respond(&lookup.request, Status::Failed, Vec::new()),
+            if let Ok(roms) = handler(door) {
+                roms.respond(&lookup.request, status, Vec::new());
             }
             return;
         }
@@ -1148,24 +1320,13 @@ fn lookup_done<R>(
     // Each id is held under the key that admitted it: a later deny or clear of that key ends it.
     let keyed: Vec<(String, String)> = entries
         .iter()
-        .filter(|e| {
-            lookup.filter.system.as_deref() == Some(e.system.as_str())
-                && lookup
-                    .filter
-                    .sha1s
-                    .as_ref()
-                    .is_some_and(|s| s.contains(&e.sha1))
-        })
+        .filter(|e| scope.takes(&e.system, &e.sha1))
         .filter_map(|e| admit.key_for(&e.sha1).map(|key| (e.id.clone(), key)))
         .collect::<BTreeMap<_, _>>()
         .into_iter()
         .collect();
-    let Ok(roms) = handler(door) else {
-        return;
-    };
     if keyed.is_empty() {
-        roms.ask_shell(&lookup.request);
-        return;
+        return ask(door, &lookup.request, now);
     }
     let granted = door.grants_mut().grant_hash_roms(&who, &keyed);
     let ids: Vec<String> = keyed.into_iter().map(|(id, _)| id).collect();
@@ -1299,17 +1460,9 @@ fn answer_end<R>(
             return Status::Failed;
         }
     };
-    let system = r.scope.system();
-    let of_request = |e: &Entry<R>| {
-        Some(e.system.as_str()) == system
-            && match &r.scope {
-                Scope::Hash { sha1s, .. } => sha1s.contains(&e.sha1),
-                _ => true,
-            }
-    };
     let matched: BTreeSet<&str> = entries
         .iter()
-        .filter(|e| of_request(e))
+        .filter(|e| r.scope.takes(&e.system, &e.sha1))
         .map(|e| e.id.as_str())
         .collect();
     let asked: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
@@ -1507,7 +1660,8 @@ pub fn held_open(door: &mut Platform) -> Result<Vec<HeldOpen>, Status> {
         .collect())
 }
 
-/// Ends every request whose time ran out at `now` (`cancelled`, the shell told).
+/// Ends every request whose time ran out at `now` (`cancelled`, the shell told), and every wait for a
+/// launch record that did: the shell is asked.
 pub fn expire(door: &mut Platform, now: Instant) {
     let Ok(roms) = handler(door) else {
         return;
@@ -1521,11 +1675,25 @@ pub fn expire(door: &mut Platform, now: Instant) {
     for request in late {
         roms.close(&request, EndedBy::Timeout);
     }
+    let waited: Vec<String> = roms
+        .requests
+        .iter()
+        .filter(|(_, r)| r.card_at.is_some_and(|at| at <= now))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for request in waited {
+        end_wait(door, &request, None);
+    }
 }
 
-/// When the next request runs out, for the adapter's timer.
+/// When the next request, or the next wait for a launch record, runs out, for the adapter's timer.
 pub fn next_deadline(door: &mut Platform) -> Option<Instant> {
-    handler(door).ok()?.requests.values().map(|r| r.until).min()
+    handler(door)
+        .ok()?
+        .requests
+        .values()
+        .map(|r| r.card_at.unwrap_or(r.until).min(r.until))
+        .min()
 }
 
 /// `Roms.ListRoms(scope, offset, limit)` from `caller`: one page (at most [`MAX_PAGE`]) of the
@@ -1858,7 +2026,16 @@ mod tests {
         _dir: tempfile::TempDir,
     }
 
+    /// [`setup_before_records`] with each app started by the console without a ROM, as it starts every
+    /// app: its launch record is there, so its requests wait for none (A24).
     fn setup(apps: &[(u32, &str, &str)]) -> (T, Vec<App>) {
+        let (t, callers) = setup_before_records(apps);
+        t.started_without_rom(apps);
+        (t, callers)
+    }
+
+    /// The door before any launch record came.
+    fn setup_before_records(apps: &[(u32, &str, &str)]) -> (T, Vec<App>) {
         let mut w = World::new();
         let apps = apps.iter().map(|(n, a, i)| w.app(*n, a, i)).collect();
         let mut f = w.door();
@@ -1934,10 +2111,39 @@ mod tests {
             drain(&mut self.door())
         }
 
-        /// `Manage.GrantLaunch` of p1's instance `instance` of `app` with the ROM `rom`.
-        fn launch(&self, app: &str, instance: &str, rom: &str) -> Status {
+        /// `Manage.GrantLaunch` of p1's instance `instance` of `app` with the ROM `rom`, and the
+        /// lookup it leaves for a waiting request.
+        fn grant(&self, app: &str, instance: &str, rom: &str) -> (Status, Option<Lookup>) {
             let scope = crate::door::tests::scope_of(app, instance);
             grant_launch(&mut self.door(), "p1", app, &scope, rom)
+        }
+
+        /// [`T::grant`] as the adapter runs it: the reply, then the lookup.
+        fn launch(&self, app: &str, instance: &str, rom: &str) -> Status {
+            let (status, lookup) = self.grant(app, instance, rom);
+            if let Some(lookup) = lookup {
+                self.look_up(lookup);
+            }
+            status
+        }
+
+        /// The launch records of `apps` (profile number, app, instance), each without a ROM.
+        fn started_without_rom(&self, apps: &[(u32, &str, &str)]) {
+            for (n, app, instance) in apps {
+                let scope = crate::door::tests::scope_of(app, instance);
+                let granted = grant_launch(&mut self.door(), &format!("p{n}"), app, &scope, "");
+                assert_eq!(granted, (Status::Ok, None), "{app} {instance}");
+            }
+        }
+
+        fn look_up(&self, lookup: Lookup) {
+            block_on(finish_lookup(&self.core, &self.gd, lookup, || self.now));
+        }
+
+        fn listed(&self) -> usize {
+            list_access_requests(&mut self.door())
+                .expect("served")
+                .len()
         }
 
         fn answer(&self, request: &str, choice: &str, ids: &[String]) -> Status {
@@ -2105,7 +2311,7 @@ mod tests {
         assert_eq!(t.gd.calls(), 0, "the lookup runs after the reply");
         assert!(t.notices().is_empty());
         let lookup = opened.lookup.expect("a stored allow looks up");
-        block_on(finish_lookup(&t.core, &t.gd, lookup));
+        t.look_up(lookup);
         assert_eq!(t.gd.calls(), 1);
         let (status, roms, _) = response(&t.notices());
         assert_eq!((status, roms), (Status::Ok, vec![entry(1)]));
@@ -2118,11 +2324,7 @@ mod tests {
         let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2"), (1, APP, "3")]);
         t.set("p1", APP, "roms.snes", true);
         let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(99)]));
-        block_on(finish_lookup(
-            &t.core,
-            &t.gd,
-            opened.lookup.expect("looks up"),
-        ));
+        t.look_up(opened.lookup.expect("looks up"));
         let notices = t.notices();
         assert!(requested(&notices), "{notices:?}");
         assert_eq!(t.answer(&opened.request, "cancel", &[]), Status::Ok);
@@ -2537,9 +2739,11 @@ mod tests {
 
     #[test]
     fn a_guests_always_is_once() {
-        let (t, apps) = setup(&[(3, APP, "1"), (3, APP, "2")]);
+        let started = [(3, APP, "1"), (3, APP, "2")];
+        let (t, apps) = setup_before_records(&started);
         t.door()
             .follow_profiles(directory(&["p1", "p2", "p3"], &[], &["p3"]), "p3", t.now);
+        t.started_without_rom(&started);
         let opened = t.request(&apps[0], "system", &sys("nes"));
         t.notices();
         assert_eq!(t.answer(&opened.request, "always", &[]), Status::Ok);
@@ -2621,7 +2825,7 @@ mod tests {
     /// A launch record's ROM opens, and no other, with no lookup for the other.
     #[test]
     fn a_launch_record_opens_only_its_rom() {
-        let (t, apps) = setup(&[(1, APP, "1")]);
+        let (t, apps) = setup_before_records(&[(1, APP, "1")]);
         assert_eq!(t.launch(APP, "1", &entry(2)), Status::Ok);
         let set = t.open(&apps[0], &entry(2)).expect("its rom");
         assert_eq!(
@@ -2645,7 +2849,7 @@ mod tests {
     /// the console or not, holds nothing and hears nothing.
     #[test]
     fn a_late_launch_record_binds_and_tells_its_instance_only() {
-        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "1"), (1, APP, "2")]);
+        let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, APP, "1"), (1, APP, "2")]);
         for a in &apps {
             assert_eq!(t.list(a, "held").expect("held").len(), 0);
         }
@@ -2670,7 +2874,7 @@ mod tests {
     /// same scope name in another profile, answers ok and changes nothing of p1's.
     #[test]
     fn the_launch_end_takes_the_rom_and_tells_its_instance() {
-        let (t, apps) = setup(&[(1, APP, "1"), (2, APP, "1")]);
+        let (t, apps) = setup_before_records(&[(1, APP, "1"), (2, APP, "1")]);
         let scope = crate::door::tests::scope_of(APP, "1");
         assert_eq!(t.launch(APP, "1", &entry(2)), Status::Ok);
         t.notices();
@@ -2693,6 +2897,361 @@ mod tests {
         assert_eq!(t.launch(APP, "1", &entry(3)), Status::InvalidArgument);
         assert!(t.list(&apps[0], "held").expect("held").is_empty());
         assert!(t.notices().is_empty());
+    }
+
+    // ---- ADR-048 A24: a card waits for the launch record (RUY-1994) ----
+
+    /// Every end of a wait in one place: what the app and the shell hear.
+    fn waits(t: &T, what: &str) {
+        assert_eq!(t.notices(), [], "{what}: nobody hears of a waiting request");
+        assert_eq!(t.listed(), 0, "{what}: a restarted shell does not read it");
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// The race of RUY-1987: the port asks by hash before its record came. The record with a ROM of
+    /// that hash answers it `ok` with that ROM alone, after one lookup; no card is ever asked for and
+    /// nothing is stored.
+    #[test]
+    fn a_waiting_hash_gets_its_launch_rom_with_no_card_and_nothing_stored() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+        let shas = [sha1(1), sha1(2)];
+        let opened = t.request(&apps[0], "hash", &hash("snes", &shas));
+        assert_eq!((opened.status, opened.lookup), (Status::Ok, None));
+        waits(&t, "before the record");
+        assert_eq!(t.gd.calls(), 0);
+        let (status, lookup) = t.grant(APP, "1", &entry(2));
+        assert_eq!(status, Status::Ok);
+        let held = vec![apps[0].name.clone()];
+        assert_eq!(
+            t.notices(),
+            [Notice::HeldChanged {
+                names: held.clone()
+            }]
+        );
+        assert_eq!(t.gd.calls(), 0, "the lookup runs after GrantLaunch's reply");
+        t.look_up(lookup.expect("the record's ROM is looked up"));
+        assert_eq!(
+            t.notices(),
+            [Notice::Response {
+                names: held,
+                request: opened.request,
+                status: Status::Ok,
+                roms: vec![entry(2)],
+            }]
+        );
+        assert_eq!(t.gd.calls(), 1);
+        assert_eq!(
+            *t.gd.filters.lock().expect("fake"),
+            [Filter {
+                system: Some("snes".into()),
+                sha1s: Some(shas.to_vec()),
+                ids: Some(vec![entry(2)]),
+            }]
+        );
+        for key in [rom_key(&sha1(1)), rom_key(&sha1(2)), system_key("snes")] {
+            assert_eq!(t.state("p1", APP, &key), State::Ask, "{key}");
+        }
+        assert_eq!(
+            t.open(&apps[0], &entry(1)).err(),
+            Some(Status::NotAllowed),
+            "the other hash it named is not granted"
+        );
+        assert_eq!(next_deadline(&mut t.door()), None);
+        // The same record again (a re-grant) looks nothing up.
+        assert_eq!(t.grant(APP, "1", &entry(2)), (Status::Ok, None));
+    }
+
+    /// A record without a ROM (the port's own page), a refused one, and a ROM the request does not
+    /// ask for each put the card up at once, long before the deadline.
+    #[test]
+    fn a_record_that_does_not_answer_the_request_is_a_card_at_once() {
+        for (what, rom, status) in [
+            ("no ROM", String::new(), Status::Ok),
+            (
+                "a refused record",
+                "no-id".to_owned(),
+                Status::InvalidArgument,
+            ),
+            ("another hash", entry(1), Status::Ok),
+            ("another system", entry(3), Status::Ok),
+            ("an entry that has gone", entry(9), Status::Ok),
+        ] {
+            let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+            let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+            waits(&t, what);
+            assert_eq!(t.launch(APP, "1", &rom), status, "{what}");
+            let notices = t.notices();
+            assert!(requested(&notices), "{what}: {notices:?}");
+            assert_eq!(t.listed(), 1, "{what}");
+            assert_eq!(
+                next_deadline(&mut t.door()),
+                Some(t.now + REQUEST_FOR),
+                "{what}: its 600 s run from the request"
+            );
+            assert_eq!(t.answer(&opened.request, "once", &[entry(2)]), Status::Ok);
+            assert_eq!(response(&t.notices()).1, [entry(2)], "{what}");
+        }
+    }
+
+    /// Without a record the card comes at 8 s after the instance's first call and not before; a
+    /// request after that asks at once.
+    #[test]
+    fn without_a_record_the_card_comes_at_the_deadline() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+        // The first call starts the time, not the request.
+        t.list(&apps[0], "held").expect("held");
+        let opened = t.request_at(&apps[0], "hash", &hash("snes", &[sha1(2)]), t.at(3));
+        let due = next_deadline(&mut t.door()).expect("it waits");
+        assert_eq!(due, t.at(8));
+        expire(&mut t.door(), due - ms(1));
+        waits(&t, "1 ms before");
+        expire(&mut t.door(), due);
+        assert!(requested(&t.notices()), "the card");
+        assert_eq!(next_deadline(&mut t.door()), Some(t.at(3) + REQUEST_FOR));
+        // A record that comes now answers nothing: the player has the card.
+        assert_eq!(t.grant(APP, "1", &entry(2)).1, None);
+        assert!(!requested(&t.notices()));
+        assert_eq!(t.answer(&opened.request, "cancel", &[]), Status::Ok);
+
+        let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+        t.list(&apps[0], "held").expect("held");
+        t.request_at(&apps[0], "hash", &hash("snes", &[sha1(2)]), t.at(8));
+        assert!(requested(&t.notices()), "at the deadline: no wait");
+    }
+
+    /// The wait covers the launch ROM's lookup: a GameData1 that hangs delays the card no longer, and
+    /// its late answer changes nothing.
+    #[test]
+    fn the_deadline_also_ends_the_launch_roms_lookup() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+        t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+        let lookup = t.grant(APP, "1", &entry(2)).1.expect("looks up");
+        t.notices();
+        waits(&t, "during the lookup");
+        expire(&mut t.door(), t.at(8));
+        assert!(requested(&t.notices()));
+        t.look_up(lookup);
+        waits_for_player(&t);
+    }
+
+    fn waits_for_player(t: &T) {
+        assert_eq!(t.notices(), []);
+        assert_eq!(t.listed(), 1, "the card stays the player's to answer");
+    }
+
+    /// A lookup that failed is the card, not `failed`.
+    #[test]
+    fn a_failed_launch_lookup_is_the_card() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+        t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+        *t.gd.fail.lock().expect("fake") = Some(GameDataStatus::Failed);
+        assert_eq!(t.launch(APP, "1", &entry(2)), Status::Ok);
+        assert!(requested(&t.notices()));
+    }
+
+    /// A `pick` gets the launch ROM when it is of its system, else the picker.
+    #[test]
+    fn a_waiting_pick_gets_a_launch_rom_of_its_system_only() {
+        for several in [false, true] {
+            let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, OTHER, "2")]);
+            t.request(&apps[0], "pick", &pick("snes", several));
+            t.request(&apps[1], "pick", &pick("snes", several));
+            waits(&t, "both");
+            assert_eq!(t.launch(APP, "1", &entry(2)), Status::Ok);
+            let notices = t.notices();
+            assert!(!requested(&notices));
+            assert_eq!(
+                response(&notices),
+                (Status::Ok, vec![entry(2)], vec![apps[0].name.clone()])
+            );
+            assert_eq!(t.launch(OTHER, "2", &entry(3)), Status::Ok);
+            assert!(requested(&t.notices()), "a nes ROM is no answer for snes");
+        }
+    }
+
+    /// `system` and `all` ask at once: a launch ROM never stands in for a library key.
+    #[test]
+    fn the_library_scopes_never_wait() {
+        for (scope, args) in [("system", sys("snes")), ("all", Args::new())] {
+            let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+            t.request(&apps[0], scope, &args);
+            assert!(requested(&t.notices()), "{scope}");
+            assert_eq!(t.grant(APP, "1", &entry(2)).1, None, "{scope}");
+        }
+    }
+
+    /// A stored allow whose lookup finds nothing would be the card too: it waits as well, and a
+    /// stored no never waits.
+    #[test]
+    fn a_lookup_without_a_match_waits_and_a_stored_no_does_not() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, OTHER, "2")]);
+        t.set("p1", APP, "roms.snes", true);
+        let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(99)]));
+        t.look_up(opened.lookup.expect("a stored allow looks up"));
+        waits(&t, "no match");
+        assert_eq!(next_deadline(&mut t.door()), Some(t.at(8)));
+        assert_eq!(t.launch(APP, "1", ""), Status::Ok);
+        assert!(requested(&t.notices()));
+        t.set("p1", OTHER, &rom_key(&sha1(2)), false);
+        t.request(&apps[1], "hash", &hash("snes", &[sha1(2)]));
+        assert_eq!(response(&t.notices()).0, Status::Cancelled);
+    }
+
+    /// A no stored while the request waited wins over the launch ROM and over the card.
+    #[test]
+    fn a_no_stored_during_the_wait_wins() {
+        for rom in [entry(2), String::new()] {
+            let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+            t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+            t.set("p1", APP, &rom_key(&sha1(2)), false);
+            assert_eq!(t.launch(APP, "1", &rom), Status::Ok);
+            let notices = t.notices();
+            assert!(!requested(&notices), "{rom:?}");
+            assert_eq!(response(&notices).0, Status::Cancelled, "{rom:?}");
+        }
+    }
+
+    /// The record first: `ListRoms("held")` has the ROM, and a request asks the player as before.
+    #[test]
+    fn a_record_before_the_first_call_changes_nothing() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+        assert_eq!(t.launch(APP, "1", &entry(2)), Status::Ok);
+        assert_eq!(t.list(&apps[0], "held").expect("held").len(), 1);
+        t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+        assert!(requested(&t.notices()));
+    }
+
+    /// A waiting request is the instance's one open request, and every end of the launch, the
+    /// instance or its profile ends it `cancelled`. The shell, which never saw it, hears nothing; and
+    /// no record is waited for after the launch's end.
+    #[test]
+    fn a_waiting_request_is_busy_and_ends_with_its_launch() {
+        let scope = crate::door::tests::scope_of(APP, "1");
+        type End<'a> = &'a dyn Fn(&mut Platform, Instant);
+        let ends: [(&str, End); 4] = [
+            ("EndLaunch", &|door, _| {
+                assert_eq!(end_launch(door, "p1", &scope), Status::Ok);
+            }),
+            ("ended", &|door, now| {
+                crate::lifecycle::notify(door, "p1", &scope, "ended", 0, now).expect("ended");
+            }),
+            ("a switch", &|door, now| {
+                door.follow_profiles(known(&["p1", "p2"]), "p2", now);
+            }),
+            ("the profile's end", &|door, now| {
+                door.follow_profiles(known(&["p2"]), "p2", now);
+            }),
+        ];
+        for looking_up in [false, true] {
+            for (what, end) in &ends {
+                let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+                t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+                assert_eq!(
+                    t.request(&apps[0], "pick", &pick("snes", false)).status,
+                    Status::Busy,
+                    "{what}"
+                );
+                let lookup = looking_up.then(|| t.grant(APP, "1", &entry(2)).1.expect("looks up"));
+                t.notices();
+                end(&mut t.door(), t.now);
+                let notices = t.notices();
+                assert_eq!(response(&notices).0, Status::Cancelled, "{what}");
+                assert!(closed(&notices).is_empty(), "{what}: {notices:?}");
+                assert_eq!(next_deadline(&mut t.door()), None, "{what}");
+                if let Some(lookup) = lookup {
+                    t.look_up(lookup);
+                    assert_eq!(t.notices(), [], "{what}: its lookup answers nothing");
+                }
+            }
+        }
+        let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+        t.list(&apps[0], "held").expect("held");
+        assert_eq!(end_launch(&mut t.door(), "p1", &scope), Status::Ok);
+        t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+        assert!(requested(&t.notices()), "no record can come any more");
+    }
+
+    /// Security: asking early, again and again, or from another connection or process of the same
+    /// scope buys no more time: the deadline stays 8 s after the instance's first call.
+    #[test]
+    fn asking_again_or_from_a_second_process_waits_no_longer() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, APP, "1"), (1, APP, "2")]);
+        for (i, a) in [&apps[0], &apps[0], &apps[1], &apps[0]]
+            .into_iter()
+            .enumerate()
+        {
+            let at = t.at(2 * i as u64);
+            let opened = t.request_at(a, "hash", &hash("snes", &[sha1(2)]), at);
+            assert_eq!(next_deadline(&mut t.door()), Some(t.at(8)), "round {i}");
+            assert_eq!(
+                cancel_access(&mut t.door(), &a.caller(), &opened.request, at),
+                Status::Ok
+            );
+            t.notices();
+            // Its connection leaves the bus and comes back as a new one.
+            t.door().name_gone(&a.name, at);
+        }
+        t.request_at(&apps[1], "pick", &pick("snes", false), t.at(8));
+        assert!(requested(&t.notices()), "at 8 s every process asks at once");
+        t.request_at(&apps[2], "pick", &pick("snes", false), t.at(8));
+        assert_eq!(
+            next_deadline(&mut t.door()),
+            Some(t.at(16)),
+            "another instance has its own time"
+        );
+    }
+
+    /// Security: the wait neither counts nor hides a refusal. The app's own cancels while waiting
+    /// count nothing, the player's no after a wait counts, and an instance refused three times gets
+    /// `cancelled` at once, record or not.
+    #[test]
+    fn the_wait_counts_no_refusal_and_misses_none() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+        let a = &apps[0];
+        for i in 0..4u64 {
+            let opened = t.request_at(a, "pick", &pick("snes", false), t.at(i));
+            waits(&t, "still asked after its own cancels");
+            assert_eq!(
+                cancel_access(&mut t.door(), &a.caller(), &opened.request, t.at(i)),
+                Status::Ok
+            );
+            assert_eq!(response(&t.notices()).0, Status::Cancelled);
+        }
+        for i in 4..7u64 {
+            // One refused after a wait, two asked at once.
+            let (scope, args) = if i == 4 {
+                ("pick", pick("snes", false))
+            } else {
+                ("system", sys("snes"))
+            };
+            let opened = t.request_at(a, scope, &args, t.at(i));
+            if i == 4 {
+                expire(&mut t.door(), t.at(8));
+            }
+            assert!(requested(&t.notices()), "{i}");
+            assert_eq!(t.answer(&opened.request, "cancel", &[]), Status::Ok);
+            t.notices();
+        }
+        t.request_at(a, "pick", &pick("snes", false), t.at(7));
+        assert_eq!(response(&t.notices()).0, Status::Cancelled);
+    }
+
+    /// Security: another instance's record, of the same app or in another profile, answers nothing.
+    #[test]
+    fn another_instances_record_answers_nothing() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+        t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+        assert_eq!(t.grant(APP, "2", &entry(2)), (Status::Ok, None));
+        let scope = crate::door::tests::scope_of(APP, "1");
+        assert_eq!(
+            grant_launch(&mut t.door(), "p2", APP, &scope, &entry(2)),
+            (Status::Ok, None)
+        );
+        waits(&t, "another instance's record");
+        assert_eq!(t.open(&apps[0], &entry(2)).err(), Some(Status::NotAllowed));
     }
 
     // ---- D1a criterion 5: time, the instance's end, nagging ----
@@ -2936,11 +3495,7 @@ mod tests {
         let (t, apps) = setup(&[(1, APP, "1")]);
         t.set("p1", APP, &rom_key(&sha1(2)), true);
         let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
-        block_on(finish_lookup(
-            &t.core,
-            &t.gd,
-            opened.lookup.expect("allowed"),
-        ));
+        t.look_up(opened.lookup.expect("allowed"));
         let (status, roms, _) = response(&t.notices());
         assert_eq!((status, roms), (Status::Ok, vec![entry(2)]));
         let set = t.open(&apps[0], &entry(2)).expect("held");
@@ -3106,7 +3661,7 @@ mod tests {
 
     #[test]
     fn a_held_id_whose_entry_went_is_not_found_and_any_other_not_allowed() {
-        let (t, apps) = setup(&[(1, APP, "1"), (1, OTHER, "2")]);
+        let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, OTHER, "2")]);
         assert_eq!(t.launch(APP, "1", &entry(2)), Status::Ok);
         t.gd.remove(2);
         assert_eq!(t.open(&apps[0], &entry(2)).err(), Some(Status::NotFound));
@@ -3299,11 +3854,7 @@ mod tests {
         drop(t.open(&apps[0], &entry(1)).expect("granted"));
         // A stored allow: the next instance's lookup grants it at once, under the key too.
         let opened = t.request(&apps[1], "hash", &hash("snes", &[sha1(1)]));
-        block_on(finish_lookup(
-            &t.core,
-            &t.gd,
-            opened.lookup.expect("looks up"),
-        ));
+        t.look_up(opened.lookup.expect("looks up"));
         assert_eq!(response(&t.notices()).1, vec![entry(1)]);
         // A pick of the same entry holds it under no key.
         let opened = t.request(&apps[2], "pick", &pick("snes", false));
@@ -3349,11 +3900,7 @@ mod tests {
         for ((key, deny), app) in cases.iter().zip(&apps) {
             t.set("p1", APP, key, true);
             let opened = t.request(app, "hash", &hash("snes", &[sha1(1)]));
-            block_on(finish_lookup(
-                &t.core,
-                &t.gd,
-                opened.lookup.expect("looks up"),
-            ));
+            t.look_up(opened.lookup.expect("looks up"));
             assert_eq!(response(&t.notices()).1, vec![entry(1)], "{key}");
             assert_eq!(t.list(app, "held").map(|l| l.len()), Ok(1), "{key}");
             drop(t.open(app, &entry(1)).expect("granted"));
@@ -3388,11 +3935,7 @@ mod tests {
         t.set("p1", APP, &key, true);
         let opened = t.request(&apps[0], "hash", &hash("snes", &[sha1(1)]));
         t.set("p1", APP, &key, false);
-        block_on(finish_lookup(
-            &t.core,
-            &t.gd,
-            opened.lookup.expect("looks up"),
-        ));
+        t.look_up(opened.lookup.expect("looks up"));
         let (status, roms, _) = response(&t.notices());
         assert_eq!((status, roms), (Status::Cancelled, vec![]));
         assert_eq!(t.open(&apps[0], &entry(1)).err(), Some(Status::NotAllowed));
@@ -3403,11 +3946,7 @@ mod tests {
             t.door().clear_permission("p1", APP, &key, Manager::Shell),
             Status::Ok
         );
-        block_on(finish_lookup(
-            &t.core,
-            &t.gd,
-            opened.lookup.expect("looks up"),
-        ));
+        t.look_up(opened.lookup.expect("looks up"));
         assert!(requested(&t.notices()), "asks the shell");
         assert_eq!(t.open(&apps[1], &entry(1)).err(), Some(Status::NotAllowed));
         // A library key cleared while it ran, the rom key still allowed: held under the rom key.
@@ -3420,11 +3959,7 @@ mod tests {
                 .clear_permission("p1", APP, &system, Manager::Shell),
             Status::Ok
         );
-        block_on(finish_lookup(
-            &t.core,
-            &t.gd,
-            opened.lookup.expect("looks up"),
-        ));
+        t.look_up(opened.lookup.expect("looks up"));
         assert_eq!(response(&t.notices()).1, vec![entry(1)]);
         assert!(t.open(&apps[2], &entry(1)).is_ok());
     }
@@ -3462,7 +3997,7 @@ mod tests {
     /// entry went `not-found`, any other missing id `not-allowed`.
     #[test]
     fn open_rom_art_answers_by_the_grant_and_the_record() {
-        let (t, apps) = setup(&[(1, APP, "1"), (1, OTHER, "2")]);
+        let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, OTHER, "2")]);
         let (a, b) = (&apps[0], &apps[1]);
         t.gd.set_art(1, "c0ver1");
         assert_eq!(t.art_at(a, "xyz", 0).err(), Some(Status::InvalidArgument));
@@ -3570,7 +4105,7 @@ mod tests {
     /// a grant withdrawn while OpenArt ran: mapped as OpenRom's, and no fd outlives the call.
     #[test]
     fn open_rom_art_maps_gamedata1s_answer_and_sees_a_withdrawal() {
-        let (t, apps) = setup(&[(1, APP, "1"), (1, OTHER, "2")]);
+        let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, OTHER, "2")]);
         let (a, b) = (&apps[0], &apps[1]);
         t.gd.set_art(1, "c0ver1");
         assert_eq!(t.launch(APP, "1", &entry(1)), Status::Ok);

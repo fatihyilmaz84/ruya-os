@@ -215,7 +215,11 @@
          player's stored choices are read first, before the collection is looked at: a stored no
          ends the request as cancelled (RomAccessResponse), an allow grants it without asking
          ("hash": the matching entries; with none the player is asked as for an unset key), and
-         unset asks the player. "pick" always opens the picker. One request per instance at a
+         unset asks the player. "pick" always opens the picker. A "hash" or "pick" that would ask
+         the player is shown to nobody while the console does not know yet what it started the
+         instance with, at most 8 s from the instance's first call (ADR-048 A24): started with a
+         ROM that fits the request, it ends as "ok" with that one id and no card, else the player
+         is asked. "system" and "all" never wait. One request per instance at a
          time: a second is "busy" until the first ended. A request ends as cancelled after 600 s,
          when the instance ends, or when the app's profile is no longer the active one (a switch
          or a lock: the app is frozen, its request is not kept for later). After three requests
@@ -875,6 +879,9 @@
          the same app. When the service has already identified a connection of that instance, it
          binds at once and the instance's connections get Roms.HeldChanged; else it binds at the
          instance's first call. An identified instance whose app is not the record's drops it. A
+         "hash" or "pick" request of the instance that waits for the record (ADR-048 A24, see
+         Roms.RequestRomAccess) is settled after this answer: with a `rom_id` that fits it, it
+         ends as "ok" with that id, else the shell gets AccessRequested. A
          record, bound or not, has no wait limit: it ends at the first of EndLaunch (below: the
          run's unit or its scope has ended), NotifyLifecycle "ended" and the end of the profile
          (ADR-048 A15 amendment k.4, RUY-1640). The record is in memory only, so after a restart of
