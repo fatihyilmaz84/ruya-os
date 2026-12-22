@@ -21,7 +21,7 @@
 //! why only a Stop the player or the shell asked for (`spawner::StopBy::Player`) goes this way,
 //! never the end of a session, a power off, or the stop of a run the service itself gives up.
 
-use crate::steam_probe::{own_app_slice, scope_pids, valid_scope};
+use crate::steam_probe::{own_app_slice, scope_pids, valid_scope, MAX_PROCS};
 
 /// The subcommand of `ruya-session` that runs this.
 pub const SUBCOMMAND: &str = "kill-setup";
@@ -40,9 +40,10 @@ pub const LEFT_EXIT: i32 = 3;
 pub type Program = (u64, u64);
 
 /// Is everything that runs known sandbox setup? `running` is the program of each process, `None`
-/// for one that could not be read. False when nothing runs: that tells nothing.
+/// for one that could not be read. False when nothing runs, which tells nothing, and for a list as
+/// long as `scope_pids` reads at most: there may be more.
 pub fn only_setup(running: &[Option<Program>], setup: &[Program]) -> bool {
-    !running.is_empty()
+    (1..MAX_PROCS).contains(&running.len())
         && running
             .iter()
             .all(|p| p.is_some_and(|p| setup.contains(&p)))
@@ -129,6 +130,7 @@ mod tests {
             assert!(!only_setup(&running, SETUP), "{app:?}");
         }
         assert!(!only_setup(&[], SETUP), "nothing runs: nothing is known");
+        assert!(!only_setup(&vec![Some(BWRAP); MAX_PROCS], SETUP), "cut off");
         assert!(!only_setup(&started, &[]), "the image's files unknown");
         assert!(!only_setup(&started, &[FLATPAK, BWRAP]), "one of them");
     }
