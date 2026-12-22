@@ -12,6 +12,8 @@
 # vm-platform-check.sh rom-reader (and chip8, RUY-1534) need the C samples' binaries output\sample-vm\rom-reader and chip8,
 # copied to /root/ when they exist (build them with `Get-SampleCommand $Repo` of vm-queue-lib.ps1, which the queue prints as a NOTE
 # when one is missing); without one the check says SKIPPED itself.
+# A file of those that a queued check uses and that was built from other sources than this checkout has now (its .sources
+# list) stops the queue before the boot, with the command that builds it again (RUY-2168).
 # Output: output\vm-queue\<script>-<mode>.log (full), output\vm-queue\summary.txt (at most 16 lines: every FAIL or SKIPPED line, passes counted when there are many).
 # A check's exit code: 0 PASS, 2 SKIPPED ("not run": a check that cannot run here says so, e.g. steam-pause without Steam), else FAIL.
 # Exits 0 when nothing FAILED. Run it only when no other QEMU is running; never builds an image.
@@ -64,6 +66,9 @@ Set-Location $Repo
 $outDir = Join-Path $Repo "output\vm-queue"
 # Refuse before touching anything: a second queue started while one runs must not delete its logs (lead-41).
 if (Get-Process qemu-system-x86_64 -ErrorAction SilentlyContinue) { throw "a QEMU is already running" }
+# Files built from older sources than this checkout's fail in the guest and look like a product fault (RUY-2168).
+$stale = @(Get-StaleVmFiles $Checks $Repo)
+if ($stale) { $stale | ForEach-Object { Write-Host "REFUSED $_" -ForegroundColor Red }; exit 1 }
 New-Item -ItemType Directory -Force $outDir | Out-Null
 Get-ChildItem $outDir -File -ErrorAction SilentlyContinue | Remove-Item -Force
 $KnownHosts = Join-Path $Repo "output\vm-known_hosts"

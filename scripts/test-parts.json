@@ -144,6 +144,7 @@
     { "file": "scripts/vm-iso-check.ps1", "part": "vmlint", "anchor": "Join-Path $Root $Path", "reads": [], "why": "the caller's scratch disk, refused outside output\\, which git ignores" },
     { "file": "scripts/vm-queue.ps1", "part": "vmlint", "anchor": "Join-Path $PSScriptRoot $script", "reads": ["scripts/**"], "why": "the check script a queue line names" },
     { "file": "scripts/vm-queue.ps1", "part": "vmlint", "anchor": "Join-Path $Repo $workDisk", "reads": [], "why": "the working disk under output\\, which git ignores" },
+    { "file": "scripts/vm-queue-lib.ps1", "part": "vmlint", "anchor": "Join-Path $Repo $source", "reads": [], "why": "the sources a .sources list names; the lint calls it on a stand-in tree only, the queue on the checkout" },
     { "file": "scripts/vm-reboot-check.ps1", "part": "vmlint", "anchor": "Join-Path $PSScriptRoot $_", "reads": ["scripts/**"], "why": "the files of the halves it copies to the VM" },
     { "file": "services/ruya-play/tests/toctou.rs", "part": "rust", "anchor": "dir.parent().unwrap().parent()", "reads": [], "why": "two folders up in the test's own temporary tree" },
     { "file": "services/ruya-session/src/x11.rs", "part": "rust", "anchor": "run_cleanup(&mut os, \"../..\"", "reads": [], "why": "a bad window id the clean-up must refuse" },

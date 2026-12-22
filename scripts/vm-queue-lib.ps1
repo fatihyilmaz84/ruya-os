@@ -404,6 +404,46 @@ function New-RomPackageZip([string]$Repo) {
     return $zip
 }
 
+# Why a built file must not go to the guest, "" when it may: its <file>.sources list (scripts/lib-samples.sh's
+# samples_stamp) is missing, or names a source that has changed or gone since (RUY-2168). A new source file counts when an
+# old one names it, as a Rust module or a C file of the Makefile must be.
+function Get-VmFileProblem([string]$Repo, [string]$File) {
+    $name = "output\$(Split-Path -Leaf (Split-Path -Parent $File))\$(Split-Path -Leaf $File)"
+    if (-not (Test-Path -LiteralPath "$File.sources")) { return "$name has no .sources list, so nobody knows what it was built from" }
+    $sources = @([IO.File]::ReadAllLines("$File.sources") | Where-Object { $_ })
+    if ($sources.Count -eq 0) { return "$name has an empty .sources list" }
+    foreach ($line in $sources) {
+        if ($line -cnotmatch '^([0-9a-f]{64}) [ *](.+)$') { return "$name.sources has a line that is no hash and file: $line" }
+        $want = $Matches[1]; $source = $Matches[2]
+        $path = Join-Path $Repo $source
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return "$name was built from $source, which is not there any more" }
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $want) { return "$name is older than its sources: $source has changed" }
+    }
+    return ""
+}
+
+# What the queue refuses before it boots: one line per built file that a queued check uses and that is not what the
+# checkout builds now, with the command. A file that is not there is no case for this: its checks are SKIPPED.
+function Get-StaleVmFiles([string[]]$Checks, [string]$Repo) {
+    $play = Join-Path $Repo "output\play-vm"; $c = Join-Path $Repo "output\sample-vm"
+    $uses = @(foreach ($check in $Checks) {
+        $parts = @($check -split "\s+" | Where-Object { $_ })
+        $mode = if ($parts.Count -ge 2) { $parts[1] } else { "" }
+        if (Test-PlayCheck $parts[0] $mode) {
+            foreach ($f in "ruya-pack", "hello-play-native.play.zip") { @{ File = (Join-Path $play $f); Command = (Get-PlayCommand $Repo) } }
+            if ($mode -in $WindowsSampleModes) { @{ File = (Join-Path $play "hello-play-wine.play.zip"); Command = (Get-PlayCommand $Repo) } }
+        }
+        if ($parts[0] -eq "vm-platform-check.sh" -and $mode -in "rom-reader", "chip8") { @{ File = (Join-Path $c $mode); Command = (Get-SampleCommand $Repo) } }
+    })
+    $seen = @{}
+    foreach ($u in $uses) {
+        if ($seen[$u.File] -or -not (Test-Path -LiteralPath $u.File)) { continue }
+        $seen[$u.File] = $true
+        $problem = Get-VmFileProblem $Repo $u.File
+        if ($problem) { "$problem; build it again: $($u.Command)" }
+    }
+}
+
 # Is this check one of the .play checks that need the package and ruya-pack on the guest?
 # (vm-runner-check.sh needs only ruya-pack, RUY-34; the two are built together.)
 function Test-PlayCheck([string]$Script, [string]$Mode) {

@@ -732,6 +732,31 @@ try {
     [IO.File]::WriteAllText((Join-Path $sd "rom-reader"), "x")
     $got = @((Get-SampleVmFiles $qt).files | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object)
     if ($got.Count -ne 2 -or $got[0] -ne "chip8" -or $got[1] -ne "rom-reader") { $problems.Add("vm-queue rules: Get-SampleVmFiles with both lists: $($got -join ' ')") }
+    # Built files older than their sources (RUY-2168): only what a queued check uses, only what is there.
+    New-Item -ItemType Directory -Force (Join-Path $qt "samples\src") | Out-Null
+    $source = Join-Path $qt "samples\src\a.c"
+    $write = { [IO.File]::WriteAllText($source, "old"); $h = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLower()
+        foreach ($b in "$pd\ruya-pack", "$pd\hello-play-native.play.zip", "$pd\hello-play-wine.play.zip", "$sd\rom-reader", "$sd\chip8") { [IO.File]::WriteAllText("$b.sources", "$h  samples/src/a.c`n") } }
+    $all = @("vm-play-check.sh rom-door", "vm-play-check.sh launch-windows", "vm-library-check.sh play", "vm-platform-check.sh rom-reader", "vm-platform-check.sh chip8")
+    $expect = { param($Name, $Checks, [string[]]$Want)
+        $got = @(Get-StaleVmFiles $Checks $qt)
+        $ok = $got.Count -eq $Want.Count; for ($i = 0; $ok -and $i -lt $got.Count; $i++) { $ok = $got[$i] -match $Want[$i] }
+        if (-not $ok) { $problems.Add("vm-queue rules: stale files, ${Name}: got $($got -join ' | ') (want $($Want.Count): $($Want -join ' | '))") } }
+    & $write
+    & $expect "fresh" $all @()
+    [IO.File]::WriteAllText($source, "new")
+    & $expect "a changed source, a check that uses none" @("vm-a-check.sh", "vm-platform-check.sh") @()
+    & $expect "a changed source, a .play check" @("vm-play-check.sh rom-door") @("ruya-pack is older than its sources: samples/src/a\.c has changed; build it again: wsl .*/play-vm-files\.sh$", "hello-play-native\.play\.zip is older")
+    & $expect "a changed source, every check" $all @("ruya-pack is", "native\.play\.zip is", "wine\.play\.zip is", "sample-vm.rom-reader is .*/sample-vm-files\.sh$", "chip8 is")
+    Remove-Item -LiteralPath $source
+    & $expect "a source that is gone" @("vm-platform-check.sh chip8") @("chip8 was built from samples/src/a\.c, which is not there")
+    & $write; Remove-Item -LiteralPath "$sd\chip8.sources"; [IO.File]::WriteAllText("$sd\rom-reader.sources", "")
+    & $expect "no list, an empty list" @("vm-platform-check.sh chip8", "vm-platform-check.sh rom-reader") @("chip8 has no \.sources list", "rom-reader has an empty \.sources list")
+    [IO.File]::WriteAllText("$sd\chip8.sources", "abc samples/src/a.c`n")
+    & $expect "a broken list" @("vm-platform-check.sh chip8") @("chip8\.sources has a line that is no hash")
+    # The queue asks before it boots. Read, not run: a queue that went on would end every QEMU on this PC.
+    $queue = [IO.File]::ReadAllText((Join-Path $Scripts "vm-queue.ps1"))
+    if ($queue -notmatch '(?s)\$stale = @\(Get-StaleVmFiles \$Checks \$Repo\)\r?\nif \(\$stale\) \{[^\n]*exit 1 \}.*"smoke-test\.ps1"') { $problems.Add("vm-queue.ps1 does not refuse stale files before it boots (Get-StaleVmFiles)") }
     # chip8's test ROM text (RUY-1534) is copied when the repository has it, as data (no chmod), never as a built file.
     if (@((Get-SampleVmFiles $qt).data).Count -ne 0) { $problems.Add("vm-queue rules: Get-SampleVmFiles lists the ROM text when samples\chip8\rom\test.ch8.hex does not exist") }
     $rd = Join-Path $qt "samples\chip8\rom"

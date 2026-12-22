@@ -10,12 +10,14 @@
 #
 # Needs make, a C compiler (CC, default cc), pkg-config and the development files of libsystemd (rom-reader and chip8)
 # and SDL3 (chip8): dnf install gcc make pkgconf-pkg-config systemd-devel SDL3-devel.
-# Writes output/sample-vm/rom-reader and output/sample-vm/chip8, then runs `make clean` in both sample folders, so
+# Writes output/sample-vm/rom-reader and output/sample-vm/chip8, each with a <file>.sources list of what it was built from
+# (the queue refuses a file whose sources have changed since, RUY-2168), and runs `make clean` in both sample folders, so
 # `git status` stays clean. A missing tool or a failed build prints one line saying why and exits 1: the queue then
 # finds no binary and the check says SKIPPED (it never fails). Neither binary is committed.
 set -u
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+. "$root/scripts/lib-samples.sh"
 out="$root/output/sample-vm"
 samples="rom-reader chip8"
 
@@ -33,10 +35,12 @@ trap clean EXIT
 
 mkdir -p "$out"
 for s in $samples; do
-    rm -f "$out/$s"
+    rm -f "$out/$s" "$out/$s.sources"
     make -C "$root/samples/$s" "$s" >"$out/$s.build.log" 2>&1 || die "make -C samples/$s $s failed (see $out/$s.build.log)"
     [ -x "$root/samples/$s/$s" ] || die "samples/$s built no $s"
     cp "$root/samples/$s/$s" "$out/$s"
     rm -f "$out/$s.build.log"
+    make -C "$root/samples/$s" clean >/dev/null 2>&1
+    samples_stamp "$root" "$out/$s" "samples/$s" || die "no list of the sources of $s"
     echo "sample-vm-files: $out/$s ($(wc -c < "$out/$s") bytes)"
 done
