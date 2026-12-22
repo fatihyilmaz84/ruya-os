@@ -72,6 +72,11 @@ RomPage {
     }
 
     onRetried: entries.reload()
+    // Back from a game: its page has read the entry again, so a cover that could not be had here may have come there.
+    onVisibleChanged: {
+        if (visible)
+            grid.apply(cards(), "entryId")
+    }
 
     RomEntries {
         id: entries

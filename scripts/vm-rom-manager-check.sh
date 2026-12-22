@@ -27,8 +27,8 @@
 # Mode `art` (RUY-1800; the profile and the console as for play, no sample): vm-roms-check.sh seed cover plants one chip8 entry
 # with a WebP cover of 200 x 300; the manager is launched as in play, and Return, injected by vm-inject-key.py as a player's A
 # (at most twice, PLAT_RM_ART_WAIT seconds apart: the first may come before the window is in front), opens that system. The
-# app's own log then says `ruya-platform-binding: box art: the first cover is read (webp, 200 x 300)`: the kit asked OpenArt
-# through the sandbox's proxy, got the fd and Qt's WebP plugin of the app's runtime read the picture. A picture the runtime
+# app's own log then says `ruya-platform-binding: box art: the first cover is decoded (webp, 200 x 300)`: the kit asked OpenArt
+# through the sandbox's proxy, got the fd and Qt's WebP plugin of the app's runtime decoded the picture for its card. A picture the runtime
 # cannot read says `it is no webp picture` there, and that line is the FAIL. The picture on the screen is not looked at.
 # `clean` removes every fixture. Copy and run (vm-queue.ps1 copies every vm-* file, the samples' files and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-rom-manager-check.sh scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh scripts/vm-inject-key.py scripts/vm_uinput_trust.py samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/
@@ -50,7 +50,7 @@ rm_out=""; rm_req=""; rm_status=""
 rm_inject="${PLAT_INJECT:-$here/vm-inject-key.py}"
 rm_art_wait="${PLAT_RM_ART_WAIT:-30}"
 rm_cover=UklGRsYAAABXRUJQVlA4ILoAAAAQEQCdASrIACwBPu12uFappyUjoCgBMB2JaW7hdrEaHAAAE9gHvtk5D32ych77ZOQ99snIfRqa5OQ9+AIB77ZOR/zych77cy/T2yciIHk5D32zGWntk5D6F9LteLlAy8XJyHwH6Xa8XJziIuTkPfgCAe+2Tkf88nIe+3Mv09snIiB5OQ99sxlp7ZOQ+hfS7XcAAP7+Gwf+HLHsVX/8OO/PV6+t9OTB1pl/bKCH6IUB4hQAAAAAAAAAAAA=
-rm_cover_read="ruya-platform-binding: box art: the first cover is read (webp, 200 x 300)"
+rm_cover_read="ruya-platform-binding: box art: the first cover is decoded (webp, 200 x 300)"
 
 # The game's item as Library1 and Session1 name it; the conditions the mode waits for.
 rm_candidate() { play_with_as_shell PlayWithCandidates ss "$pid" "$rm_item" | grep -qF "\"$c8_app\""; }
@@ -193,7 +193,7 @@ check_rom_manager_art() {
         python3 "$rm_inject" return >/dev/null 2>&1 || { bad "the key could not be injected (is /dev/uinput there?)"; return; }
         wait_for "$rm_art_wait" rm_art_said
     done
-    rm_logged "$rm_cover_read" && ok "the app read the cover: webp, 200 x 300 (the runtime's WebP plugin, OpenArt's fd through the proxy)" \
+    rm_logged "$rm_cover_read" && ok "the app decoded the cover: webp, 200 x 300 (the runtime's WebP plugin, OpenArt's fd through the proxy)" \
         || bad "no '$rm_cover_read' in the app's log after $n presses of Return: $(rm_log | grep -F ruya-platform-binding | tail -3 | tr '\n' ' ')"
     stop_app "$inst" || bad "$image_app ($inst) is still in ListRunning 15 s after Stop"
 }

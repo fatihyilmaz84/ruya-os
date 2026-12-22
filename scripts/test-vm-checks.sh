@@ -10759,7 +10759,7 @@ if tool == "key":
     st["keys"] = st.get("keys", 0) + 1
     seen = args == ["return"] and any(i["app"] == MANAGER for i in st["inst"].values()) and st["keys"] >= (2 if "key_early" in bugs else 1)
     if seen and "art_silent" not in bugs:
-        words = "the box art of %s: it is no webp picture" % ID if "no_webp" in bugs else "box art: the first cover is read (webp, 200 x 300)"
+        words = "the box art of %s: it is no webp picture" % ID if "no_webp" in bugs else "box art: the first cover is decoded (webp, 200 x 300)"
         st["journal"].append([st["clock"], "ruya-platform-binding: " + words])
     save()
     sys.exit(0)
@@ -10950,10 +10950,10 @@ grep -q '"plays": 1' "$rmx/good/state.json" && pass "rom manager: one Play when 
 out="$(cat "$rmx/check.out")"
 expect_contains "rom manager: check passes" "$out" "ALL CHECKS PASSED"
 expect_contains "rom manager: check is play" "$out" "the game is starting"
-expect_contains "rom manager: and art" "$out" "PASS: the app read the cover: webp, 200 x 300"
+expect_contains "rom manager: and art" "$out" "PASS: the app decoded the cover: webp, 200 x 300"
 # art (RUY-1800): the app's own word that it read the planted WebP cover; no chip8 sample is needed.
 out="$(cat "$rmx/art.out")"
-for want in "GameData1 holds the chip8 entry $rm_id with a cover" "Launch $rm_app through Session1" "PASS: the app read the cover: webp, 200 x 300" \
+for want in "GameData1 holds the chip8 entry $rm_id with a cover" "Launch $rm_app through Session1" "PASS: the app decoded the cover: webp, 200 x 300" \
     "the VM is clean" "ALL CHECKS PASSED" "exit 0"; do
     expect_contains "rom manager art: $want" "$out" "$want"
 done
