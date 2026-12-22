@@ -81,6 +81,7 @@ QVariantMap romEntry(const QString &id, const QString &title, const QString &sys
                   {QStringLiteral("title"), title},
                   {QStringLiteral("system"), system},
                   {QStringLiteral("hashes"), QVariantMap{{QStringLiteral("sha1"), sha1}}},
+                  {QStringLiteral("header"), 0u},
                   {QStringLiteral("members"), members},
                   {QStringLiteral("discs"), discs},
                   {QStringLiteral("available"), true},
