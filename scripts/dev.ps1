@@ -1923,7 +1923,14 @@ exit 3
         function Short { "$(& $Git -C $tree rev-parse HEAD)".Substring(0, 8) }
         T init -q
         Set-Content -LiteralPath (Join-Path $tree "code.txt") -Value "one"
+        Set-Content -LiteralPath (Join-Path $tree "base.txt") -Value "base"
         T add -A; T commit -q -m base
+        # Spoils a file of the scratch repository (git config: every read fails; index: only status), Repair-Tree undoes it.
+        function Break-Tree([string]$File) {
+            $script:broken = @{ Path = Join-Path $tree ".git\$File"; Bytes = [IO.File]::ReadAllBytes((Join-Path $tree ".git\$File")) }
+            [IO.File]::WriteAllText($script:broken.Path, "[broken")
+        }
+        function Repair-Tree { [IO.File]::WriteAllBytes($script:broken.Path, $script:broken.Bytes) }
         $env:RUYA_FULLTEST_MUTEX = $name; $env:RUYA_FULLTEST_WAIT_SEC = "120"; $env:RUYA_FULLTEST_TREE_REPO = $tree
         # Queues a dev.ps1 test behind this process, runs $Move once it waits, releases at once or after it left.
         function Test-Queued([string]$Tag, [scriptblock]$Move, [bool]$LeavesWhileHeld) {
@@ -1950,13 +1957,52 @@ exit 3
                 $problems += "a queued test whose HEAD moved: exit $($r.Code), $($r.Text)"
             }
             Remove-Item Env:\RUYA_FULLTEST_NOTE_SEC
+            # The same bytes written again are no change, and the look does not rewrite the index for them.
             Set-Content -LiteralPath (Join-Path $tree "code.txt") -Value "dirty"
-            $r = Test-Queued "same" { } $false
+            T status
+            $index = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $tree ".git\index")))
+            $r = Test-Queued "same" {
+                Set-Content -LiteralPath (Join-Path $tree "code.txt") -Value "dirty"
+                (Get-Item -LiteralPath (Join-Path $tree "base.txt")).LastWriteTime = (Get-Date).AddMinutes(-5)
+            } $false
             if ($r.Code -ne 4) { $problems += "a queued test whose dirty tree did not change did not go on: exit $($r.Code), $($r.Text)" }
+            if ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $tree ".git\index"))) -cne $index) { $problems += "the look at the tree rewrote its index" }
             $r = Test-Queued "edited" { Set-Content -LiteralPath (Join-Path $tree "code.txt") -Value "dirty, then edited" } $false
             if ($r.Code -ne $HostLockNotRunExit -or $r.Text -notmatch "(?m)^NOT RUN: the tree changed .*with uncommitted changes -> $(Short) with uncommitted changes") {
                 $problems += "a queued test whose dirty tree changed: exit $($r.Code), $($r.Text)"
             }
+            # A tree that cannot be read: at once before queueing ...
+            $lockNow = Enter-HostLock $name "check.json" "P" -TimeoutSec 30 -Resource "the check lock" 6>$null
+            Break-Tree "config"
+            $env:RUYA_FULLTEST_WAIT_SEC = "5"
+            $said = (& powershell.exe -NoProfile -File (Join-Path $PSScriptRoot "dev.ps1") test *>&1 | Out-String)
+            if ($LASTEXITCODE -ne $HostLockNotRunExit -or $said -notmatch "(?m)^NOT RUN: git could not read the tree \(") { $problems += "a test of an unreadable tree: exit $LASTEXITCODE, $said" }
+            $env:RUYA_FULLTEST_WAIT_SEC = "120"
+            Repair-Tree
+            Exit-HostLock $lockNow
+            # ... no verdict at a look while it waits (it stays through two more notes) ...
+            $env:RUYA_FULLTEST_NOTE_SEC = "1"
+            $r = Test-Queued "blind" {
+                function Count-Notes { [regex]::Matches("$(Get-Content -Raw -LiteralPath $out -ErrorAction SilentlyContinue)", "waiting for the full test").Count }
+                Break-Tree "config"
+                $want = (Count-Notes) + 3
+                $null = Wait-Until { $p.HasExited -or (Count-Notes) -ge $want }
+                if ($p.HasExited) { $script:lockProblems += "a failed look while waiting took the run out of the queue" }
+                Repair-Tree
+            } $false
+            if ($r.Code -ne 4) { $problems += "a queued test with one unreadable look did not go on: exit $($r.Code), $($r.Text)" }
+            Remove-Item Env:\RUYA_FULLTEST_NOTE_SEC
+            # ... and nothing tested when the lock is obtained: a failed look, a failed status alone, a file held shut.
+            $notRead = "(?m)^NOT RUN: git could not read the tree when it got the full-test lock"
+            foreach ($file in "config", "index") {
+                $r = Test-Queued "unread-$file" { Set-Content -LiteralPath (Join-Path $tree "new.txt") -Value "added"; Break-Tree $file } $false
+                Repair-Tree
+                Remove-Item -LiteralPath (Join-Path $tree "new.txt")
+                if ($r.Code -ne $HostLockNotRunExit -or $r.Text -notmatch $notRead) { $problems += "a queued test whose .git\$file cannot be read: exit $($r.Code), $($r.Text)" }
+            }
+            $r = Test-Queued "shut" { $script:shut = [IO.File]::Open((Join-Path $tree "code.txt"), "Open", "ReadWrite", "None") } $false
+            $script:shut.Dispose()
+            if ($r.Code -ne $HostLockNotRunExit -or $r.Text -notmatch $notRead) { $problems += "a queued test whose changed file cannot be read: exit $($r.Code), $($r.Text)" }
         } finally {
             $procs += $script:lockProcs
             Remove-Item Env:\RUYA_FULLTEST_MUTEX, Env:\RUYA_FULLTEST_WAIT_SEC, Env:\RUYA_FULLTEST_TREE_REPO, Env:\RUYA_FULLTEST_NOTE_SEC -ErrorAction SilentlyContinue
@@ -1968,7 +2014,7 @@ exit 3
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "host lock self-check (two holders run one after the other, a wait over its limit fails, a killed holder's lock is taken over, a waiter can give up, a killed waiter is reported, a lock timeout is NOT RUN with exit 3, waiters are served in arrival order, a dead or stale one is skipped, a queued test whose tree moved is NOT RUN, RUY-1969/1989/2011)" (-not $problems)
+    Record "host lock self-check (two holders run one after the other, a wait over its limit fails, a killed holder's lock is taken over, a waiter can give up, a killed waiter is reported, a lock timeout is NOT RUN with exit 3, waiters are served in arrival order, a dead or stale one is skipped, a queued test whose tree moved or cannot be read is NOT RUN, RUY-1969/1989/2011)" (-not $problems)
 }
 
 # RUY-1981: the green marker records the tested tree, and the gates reuse a run by tree: the same tree on
@@ -2899,27 +2945,51 @@ function Test-Apps {
 function Do-Docs { Test-Text; Test-DevDocs; Test-ApiChangelog; Test-SpecComponents; Test-ScriptSelfChecks }
 
 # HEAD and whether the working tree is clean (no tracked change, no untracked file that is not ignored). Changes
-# names every changed or untracked file with its time and size, so two states of a dirty tree compare.
+# names every changed or untracked file with a hash of its content, so two states of a dirty tree compare. Read says
+# that git and every such file could be read; without it the other fields are no state to compare. No optional locks:
+# a queued run looks while its worktree is in use, and a plain status may take index.lock under a commit (RUY-2011).
 function Get-TreeState([string]$Root = $Repo) {
     $head = "$(& $Git -C $Root rev-parse HEAD 2>$null)".Trim()
     $okHead = ($LASTEXITCODE -eq 0) -and ($head -match '^[0-9a-f]{40}$')
-    $dirty = @(& $Git -C $Root -c core.quotepath=false status --porcelain --untracked-files=all 2>$null)
+    $dirty = @(& $Git -C $Root --no-optional-locks -c core.quotepath=false status --porcelain --untracked-files=all 2>$null)
     $okStatus = ($LASTEXITCODE -eq 0)
+    $okFiles = $true
+    $sha = [Security.Cryptography.SHA1]::Create()
     $changes = @($dirty | ForEach-Object {
-        $file = Get-Item -LiteralPath (Join-Path $Root (($_.Substring(3) -split ' -> ')[-1].Trim('"'))) -Force -ErrorAction SilentlyContinue
-        "$_ $($file.LastWriteTimeUtc.Ticks) $($file.Length)"
+        $path = Join-Path $Root (($_.Substring(3) -split ' -> ')[-1].Trim('"'))
+        $content = ""      # a deleted file has none
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            try { $content = [Convert]::ToBase64String($sha.ComputeHash([IO.File]::ReadAllBytes($path))) } catch { $okFiles = $false }
+        }
+        "$_ $content"
     }) -join "`n"
     # The tree of the commit already read, so a commit between two reads cannot pair this HEAD with another tree.
     $tree = ""
     if ($okHead) { $tree = "$(& $Git -C $Root rev-parse "$head^{tree}" 2>$null)".Trim(); if ($LASTEXITCODE -ne 0) { $tree = "" } }
-    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and (-not $dirty); Changes = $changes }
+    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and (-not $dirty); Changes = $changes; Read = $okHead -and $okStatus -and $okFiles }
 }
 
-# RUY-2011: what moved since $Asked, the tree a queued `test` was asked to test ("<old> -> <new>"), or $null.
-function Get-TreeMove($Asked, [string]$Root = $Repo) {
+# RUY-2011: the tree a `test` is asked to test. A run that cannot read it could not tell whether it moved: it stops.
+function Get-AskedTree([string]$Root = $Repo) {
+    $asked = Get-TreeState $Root
+    if (-not $asked.Read) {
+        Write-Host "NOT RUN: git could not read the tree ($Root); nothing was queued or tested (exit $HostLockNotRunExit); run it again." -ForegroundColor Yellow
+        exit $HostLockNotRunExit
+    }
+    return $asked
+}
+
+# RUY-2011: why a queued `test` asked to test $Asked must not run now, or $null. A tree that cannot be read is no
+# verdict while the run still waits (it keeps its place and looks again); with the lock in hand (-Last) nothing is tested.
+function Get-TreeMove($Asked, [string]$Root = $Repo, [switch]$Last) {
     $now = Get-TreeState $Root
+    if (-not $now.Read) {
+        if ($Last) { return "git could not read the tree when it got the full-test lock" }
+        return $null
+    }
     if ($now.Head -eq $Asked.Head -and $now.Changes -ceq $Asked.Changes) { return $null }
-    return (@($Asked, $now) | ForEach-Object { ($_.Head -replace '^(.{8}).*', '$1') + $(if (-not $_.Clean) { " with uncommitted changes" }) }) -join " -> "
+    $moved = (@($Asked, $now) | ForEach-Object { ($_.Head -replace '^(.{8}).*', '$1') + $(if (-not $_.Clean) { " with uncommitted changes" }) }) -join " -> "
+    return "the tree changed while it waited for the full-test lock ($moved)"
 }
 
 function Write-GreenMarker($Before, $After, [string]$Path = $GreenMarker) {
@@ -3118,7 +3188,7 @@ switch ($Command) {
         $treeRoot = $Repo; $staleEverySec = 180
         if ($env:RUYA_FULLTEST_MUTEX -and $env:RUYA_FULLTEST_TREE_REPO) { $treeRoot = $env:RUYA_FULLTEST_TREE_REPO }
         if ($env:RUYA_FULLTEST_MUTEX -and $env:RUYA_FULLTEST_NOTE_SEC) { $staleEverySec = [double]$env:RUYA_FULLTEST_NOTE_SEC }
-        $askedTree = Get-TreeState $treeRoot
+        $askedTree = Get-AskedTree $treeRoot
         $staleClock = [Diagnostics.Stopwatch]::StartNew()
         $script:StaleAt = $staleEverySec
         $fullLock = Enter-HostLock $FullTestMutex "fulltest.json" $Repo -TimeoutSec $FullTestWaitSec `
@@ -3128,7 +3198,7 @@ switch ($Command) {
                 $script:TreeMove = Get-TreeMove $askedTree $treeRoot
                 return [bool]$script:TreeMove
             }
-        if ($fullLock.State -eq "held" -and $fullLock.Waited) { $script:TreeMove = Get-TreeMove $askedTree $treeRoot }
+        if ($fullLock.State -eq "held" -and $fullLock.Waited) { $script:TreeMove = Get-TreeMove $askedTree $treeRoot -Last }
         if ($script:TreeMove) { Exit-HostLock $fullLock }
         elseif ($fullLock.State -eq "held" -and $env:RUYA_FULLTEST_MUTEX) {
             # The host-lock self-check's child must never get the lock (it would run a whole full test beside its parent).
@@ -3211,7 +3281,7 @@ switch ($Command) {
 Close-Step
 Write-Host ""
 if ($script:TreeMove) {
-    Write-Host "NOT RUN: the tree changed while it waited for the full-test lock ($($script:TreeMove)). No test ran and none failed (exit $HostLockNotRunExit); run it again." -ForegroundColor Yellow
+    Write-Host "NOT RUN: $($script:TreeMove). No test ran and none failed (exit $HostLockNotRunExit); run it again." -ForegroundColor Yellow
     exit $HostLockNotRunExit
 }
 if ($script:LockNotRun) {
