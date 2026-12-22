@@ -30,7 +30,7 @@ Column {
     readonly property int lead: hasTrailer ? 1 : 0
     readonly property int cards: count + lead
     readonly property real cardWidth: Theme.cardWidthHero * u
-    readonly property real cardHeight: Theme.cardArtHeight(cardWidth)
+    readonly property real cardHeight: Theme.cardArtHeight(cardWidth) // token-ok: a screenshot
     readonly property real step: cardWidth + Theme.cardGap * u
     // What the hint bar says while the row has the focus.
     readonly property var hints: [

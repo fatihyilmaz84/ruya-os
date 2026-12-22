@@ -174,8 +174,8 @@ Item {
     // The text of the game card is as tall as it is (a two-line title and the state), whatever the art does.
     property real cardInfoHeight: 0
     // The art's heights at full size: the card's, and a tile's.
-    readonly property real cardArtNominal: Theme.cardArtHeight(256 * u)
-    readonly property real tileNominal: Theme.cardArtHeight((listBox.width - 2 * Theme.spaceM * u - 2 * Theme.spaceS * u) / 3)
+    readonly property real cardArtNominal: Theme.cardArtHeight(256 * u) // token-ok: the Hub, 04 §5.6
+    readonly property real tileNominal: Theme.cardArtHeight((listBox.width - 2 * Theme.spaceM * u - 2 * Theme.spaceS * u) / 3) // token-ok: the Hub, 04 §5.6
     // What does not scale (the card's padding, the pills, the strip's margins, the name line, the gaps).
     readonly property real fixedHeight: {
         const pill = Theme.buttonHeight * u

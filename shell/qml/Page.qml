@@ -17,6 +17,15 @@ FocusScope {
     property real marginX: 0
     property real marginY: 0
 
+    // The foot of the top bar, set by the shell, and the height (px) between it and the content: the title stands in it. A page
+    // whose cards need that room (04 §5.13 "Room") says with `headOpacity` how much of the title still shows.
+    property real topBarFoot: 0
+    readonly property real headRoom: Math.max(0, contentArea.y - topBarFoot)
+    property real headOpacity: 1
+    // Another page lies over this one, or something over the pages has the focus for a moment: a menu, a dialog, the Hub, an
+    // app (set by the shell). The cards of the page stay as they are then.
+    property bool covered: false
+
     // A page that shows one controller (its page, its Button test, its Controls in games pages) draws
     // that pad's glyphs in the hint bar, after that pad's Confirm choice, whatever pad pressed last
     // (RUY-41, 04 §3.7): set its family and mode here. "" = the active input's.
@@ -103,6 +112,7 @@ FocusScope {
         marginY: page.marginY
         u: page.u
         text: page.width > 0 ? titleFit.elidedText : page.title
+        opacity: page.headOpacity
     }
 
     Item {

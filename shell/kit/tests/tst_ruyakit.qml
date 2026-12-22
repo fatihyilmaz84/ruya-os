@@ -309,7 +309,7 @@ Item {
                         const top = firstCardTop()
                         verify(top - more >= 1080 * area + 92 * u, at + ": under the top bar")
                         verify(top + high + more <= 1080 * (1 - area) - (64 + Theme.spaceXxl) * u + 0.01, at + ": above the shade")
-                        verify(coverGrid.itemWidth <= coverGrid.askedWidth, at + ": never larger than asked")
+                        verify(coverGrid.itemWidth <= (size === "small" ? Theme.cardWidthCoverSmall : Theme.cardWidthCover), at + ": never larger than asked")
                     }
                 }
             }

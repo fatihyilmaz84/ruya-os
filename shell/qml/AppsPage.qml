@@ -2,14 +2,15 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// Apps (spec 02 §1, 04 §5.6): every installed app (Library kind "app"; a game is never here) as hero-size art cards in
-// the Games page's grid (`ArtGrid`), with no filter row. An app with no picture shows its own icon on the tint.
+// Apps (spec 02 §1, 04 §5.6): every installed app (Library kind "app"; a game is never here) as 2:3 cover cards in
+// the Games page's grid (`ArtGrid`), with no filter row. An app with no cover shows its icon, large, on the icon's colour.
 // Order: running first, then last used (the library's order), then title. Accept opens the app (the launch splash,
 // T-147) or resumes it when it runs; a long Accept or Menu opens the card's Options menu. An empty page offers the Store.
 Page {
     id: page
 
     title: qsTr("Apps")
+    headOpacity: grid.headOpacity
 
     // Ids of the apps in order. Running (or closing) ones come first; the rest keep the library's order (last used,
     // then title). A string key: the grid is given a new list only when the order changes, not at every Session1 update.
@@ -57,17 +58,13 @@ Page {
             id: grid
             objectName: "appsGrid"
             visible: Library.apps.length > 0
-            anchors {
-                top: parent.top; topMargin: -grid.glowPadV
-                bottom: parent.bottom; bottomMargin: -grid.glowPadV
-            }
             u: page.u
-            placeWidth: root.width
+            headRoom: page.headRoom
+            keepRaised: page.covered
             ids: page.shownIds
             surface: "apps"
             cardPrefix: "appCard_"
             heading: qsTr("Apps")
-            iconFallback: true
             optionsOpenFor: page.optionsOpenFor
             optionRows: page.optionRows
             runState: page.itemRunState

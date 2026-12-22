@@ -154,10 +154,10 @@ Item {
             const card = find("appCard_org.example.Racer")
             verify(card !== null)
             compare(card.app.name, "Turbo Racer")
-            compare(card.Accessible.name, "Turbo Racer")
+            compare(card.Accessible.name, "Turbo Racer, Example Games")
             Store.mockSetAppText("org.example.Racer", "Turbo Racer Deluxe", "Faster.", "Example Games")
             tryVerify(() => card.app.name === "Turbo Racer Deluxe", 2000, "the card took the new record")
-            compare(card.Accessible.name, "Turbo Racer Deluxe")
+            compare(card.Accessible.name, "Turbo Racer Deluxe, Example Games")
             verify(find("storeCards_featured").activeFocus, "the focus stays on the card")
         }
 

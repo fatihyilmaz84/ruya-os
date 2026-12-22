@@ -11,11 +11,14 @@ CardBase {
     id: card
 
     // The item's art roles ({ cover, tile, card, hero, icon, ... }: paths or URLs), null when it has none.
-    property var art: null
-    property bool game: false
+    property var art: facts ? facts.art : null
+    property bool game: facts ? facts.game : false
     picture: CoverArt.pictureOf(art, game)
     icon: art?.icon ?? ""
     iconShare: 0.6 // token-ok: component-local, 04 §5.13 "Icon card"
+
+    // The colour of the `detail` line, for a state that wants to be seen ("Update available").
+    property color detailColor: Theme.textDim
 
     // 2: the Games grid's caption, `cardCaptionHeight` high: the title on up to two lines, or on one with the `detail` under it.
     // 1: the one-line name of Home's rows (04 §5.7), 30 u under the art; the detail is not drawn.
@@ -55,7 +58,7 @@ CardBase {
         anchors { left: parent.left; right: parent.right; top: titleText.top; topMargin: card.lineBox }
         textFormat: Text.PlainText
         text: card.detail
-        color: Theme.textDim
+        color: card.detailColor
         font.pixelSize: Theme.typeCaption * card.u
         lineHeightMode: Text.FixedHeight
         lineHeight: card.lineBox

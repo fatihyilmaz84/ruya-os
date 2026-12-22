@@ -11,6 +11,7 @@ Page {
     id: page
 
     title: qsTr("Games")
+    headOpacity: grid.headOpacity
 
     property string sourceFilter: "all"
 
@@ -62,6 +63,7 @@ Page {
             visible: Library.games.length > 0
             width: parent.width * 0.5
             u: page.u
+            opacity: page.headOpacity
             label: qsTr("Show")
             options: [
                 { value: "all", label: qsTr("All") },
@@ -77,29 +79,34 @@ Page {
             Keys.onDownPressed: { if (grid.count > 0) { Sfx.navigate(); grid.forceActiveFocus() } }
         }
 
-        ArtGrid {
-            id: grid
-            objectName: "gamesGrid"
-            visible: Library.games.length > 0
+        Item {
+            id: gridPlace
             anchors {
-                top: filterRow.bottom; topMargin: Theme.spaceM * page.u - grid.glowPadV
-                bottom: parent.bottom; bottomMargin: -grid.glowPadV
+                left: parent.left; right: parent.right
+                top: filterRow.bottom; topMargin: Theme.spaceM * page.u
+                bottom: parent.bottom
             }
-            u: page.u
-            placeWidth: root.width
-            cover: true
-            ids: page.shownIds
-            surface: "games"
-            cardPrefix: "gameCard_"
-            heading: qsTr("Games")
-            optionsOpenFor: page.optionsOpenFor
-            optionRows: page.optionRows
-            runState: page.itemRunState
-            onDetailsRequested: id => page.openRequested("appDetail", { id: id })
-            onOptionsRequested: (id, anchor) => page.optionsRequested("games", id, anchor, "card")
-            onTopReached: {
-                Sfx.navigate()
-                filterRow.forceActiveFocus()
+
+            ArtGrid {
+                id: grid
+                objectName: "gamesGrid"
+                visible: Library.games.length > 0
+                u: page.u
+                headRoom: page.headRoom + gridPlace.y
+                keepRaised: page.covered
+                ids: page.shownIds
+                surface: "games"
+                cardPrefix: "gameCard_"
+                heading: qsTr("Games")
+                optionsOpenFor: page.optionsOpenFor
+                optionRows: page.optionRows
+                runState: page.itemRunState
+                onDetailsRequested: id => page.openRequested("appDetail", { id: id })
+                onOptionsRequested: (id, anchor) => page.optionsRequested("games", id, anchor, "card")
+                onTopReached: {
+                    Sfx.navigate()
+                    filterRow.forceActiveFocus()
+                }
             }
         }
 

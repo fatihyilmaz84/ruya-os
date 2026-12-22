@@ -110,6 +110,7 @@ qt_add_qml_module(ruyakit
         qml/RowGrid.qml
         qml/CoverArt.qml
         qml/CoverGrid.qml
+        qml/CoverRoom.qml
         qml/SettingsPane.qml
         qml/TabBar.qml
         qml/DialogCard.qml

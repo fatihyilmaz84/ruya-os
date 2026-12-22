@@ -315,9 +315,10 @@ void MockLibraryBackend::reset(const QString &scenario)
             manager.art = {{QStringLiteral("icon"), QStringLiteral("qrc:/qt/qml/RuyaShell/assets/wallpapers/ember.jpg")}};
             m_items.append(manager);
         }
-        // "apps": nine more apps, eleven with the default two: three rows of four at 1080p (the Apps section's peek
-        // row, RUY-1150). Some carry a picture (a tile) or only an icon, the rest neither; four have been used.
-        if (scenario == QLatin1String("apps")) {
+        // "apps": nine more apps, eleven with the default two: two rows of six covers at 1080p (RUY-1150, RUY-2083). Some
+        // carry a wide picture (a tile) or only an icon, the rest neither; four have been used.
+        // "apps:<dir>": those with icons from <dir>, one with a cover and one with neither (the shots).
+        if (scenario == QLatin1String("apps") || scenario.startsWith(QLatin1String("apps:"))) {
             const QString bundled = QStringLiteral("qrc:/qt/qml/RuyaShell/assets/wallpapers/");
             auto picture = [&](const char *role, const char *file) {
                 return QMap<QString, QString>{{QLatin1String(role), bundled + QLatin1String(file)}};
@@ -336,6 +337,14 @@ void MockLibraryBackend::reset(const QString &scenario)
                             item("flatpak:org.example.Terminal", "app", "Terminal", 0),
                             item("flatpak:org.example.Clock", "app", "Clock", 0),
                             item("flatpak:org.example.Photos", "app", "Photo Viewer", 0)});
+            if (scenario.startsWith(QLatin1String("apps:"))) {
+                const QString dir = scenario.mid(5) + QLatin1Char('/');
+                for (int i = 0; i < m_items.size() - 1; ++i) {
+                    if (m_items[i].kind == QLatin1String("app"))
+                        m_items[i].art.insert(QStringLiteral("icon"), dir + QStringLiteral("appicon%1.png").arg(i % 3));
+                }
+                m_items[m_items.size() - 2].art.insert(QStringLiteral("cover"), dir + QStringLiteral("playcover.png"));
+            }
         }
         // "manygames": eight more games, sixteen with the default eight: rows of 6, 6 and 4 covers at 1080p (the Games
         // grid that scrolls by rows, RUY-1336).

@@ -138,7 +138,6 @@ Item {
             width: row.cardWidth
             captionLines: 1
             facts: item
-            picture: ArtRoles.cover(item.entry.art)
             focused: ListView.isCurrentItem && row.focused
             anchored: ListView.isCurrentItem && row.optionsOpenFor === itemId
             optionsOffered: row.optionsOffered
