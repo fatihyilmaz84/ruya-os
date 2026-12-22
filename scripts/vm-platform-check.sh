@@ -322,6 +322,9 @@ EOF
     done
 }
 
+# run_log <since epoch> <Session1 unit> <Flatpak scope>: what an app's run logged: the journal of both (Qt writes to either).
+run_log() { journalctl -b --since "@$1" -o cat --no-pager _SYSTEMD_USER_UNIT="$2" + _SYSTEMD_USER_UNIT="$3" 2>/dev/null; }
+
 # The probe and its client where a profile user can read them.
 put_helpers() {
     install -d -m 0755 "$work" "$helpers" && install -m 0644 "$here/vm-platform-probe.py" "$here/vm_dbus.py" "$here/vm-roms-probe.py" "$helpers/"

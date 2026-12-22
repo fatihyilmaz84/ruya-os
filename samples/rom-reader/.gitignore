@@ -1,2 +1,4 @@
 rom-reader
 test-rom-set
+bus-libdbus
+bus-qtdbus

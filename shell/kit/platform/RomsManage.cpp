@@ -161,7 +161,7 @@ int RomsManage::deleteArtwork()
 
 QString RomsManage::artUrl(const QString &id, const QString &token) const
 {
-    return ruya::boxart::urlOf(id, token);
+    return ruya::boxart::urlOf(id, token, m_art->turn(id, token));
 }
 
 template<typename Mock>
@@ -257,5 +257,9 @@ void RomsManage::mockArt(const QString &id, const QString &kind)
 QVariantMap RomsManage::mockArtState() const
 {
     auto *mock = mockBackend<MockRomsManageBackend>();
-    return mock ? mock->artState() : QVariantMap();
+    if (!mock)
+        return {};
+    QVariantMap state = mock->artState();
+    state.insert(QStringLiteral("waiting"), m_art->waiting());
+    return state;
 }

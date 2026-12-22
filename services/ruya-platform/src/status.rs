@@ -14,6 +14,8 @@ pub enum Status {
     Cancelled,
     Busy,
     NotFound,
+    /// OpenRom: the set has more members than the app's connection takes fds (ADR-048 A34).
+    TooManyFds,
     /// ManageResponse of Play: no installed app plays the entry's system (ADR-048 A22).
     NoApp,
     Unavailable,
@@ -22,7 +24,7 @@ pub enum Status {
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 15] = [
+    pub const ALL: [Status; 16] = [
         Status::Ok,
         Status::NotAnApp,
         Status::NotAllowed,
@@ -35,6 +37,7 @@ impl Status {
         Status::Cancelled,
         Status::Busy,
         Status::NotFound,
+        Status::TooManyFds,
         Status::NoApp,
         Status::Unavailable,
         Status::Failed,
@@ -54,6 +57,7 @@ impl Status {
             Status::Cancelled => "cancelled",
             Status::Busy => "busy",
             Status::NotFound => "not-found",
+            Status::TooManyFds => "too-many-fds",
             Status::NoApp => "no-app",
             Status::Unavailable => "unavailable",
             Status::Failed => "failed",

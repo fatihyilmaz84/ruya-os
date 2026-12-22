@@ -145,6 +145,8 @@
     "not-found"         the ROM door: OpenRom of an id the instance holds whose entry has since been
                         deleted; RomsManage (which sees the whole collection): no such entry or
                         job
+    "too-many-fds"      OpenRom: the entry has more members than the `max_fds` the app gave; none is
+                        opened (ADR-048 A34). The app's own limit, for its developer to raise
     "no-app"            ManageResponse of Play (ADR-048 A22): no installed app plays the entry's
                         system, Library1's candidate set for it is empty; narrower than Session1's
                         "no-app" (which also covers an app the player has not chosen)
@@ -349,20 +351,32 @@
     <!-- Read-only fds of every member of the entry `id`, one per member in the record's order,
          each with its file name (a multi-disc or cue/bin set is one entry and is never split; at
          most 128 members). The order is the record's `members` order, so the first fd is the one
-         to open. The service keeps no fd after its reply; the app's fds stay valid until
+         to open.
+         `max_fds` is the most fds the app's connection takes in one message (ADR-048 A34): 16 for
+         libdbus and QtDBus as they come; 128 once the app raised that limit
+         (dbus_connection_set_max_message_unix_fds), or with sd-bus, GDBus or zbus; 16 when the
+         library is not known (dbus-python and other bindings are built on libdbus). An app that
+         passes 128 on libdbus or QtDBus without raising it is cut off the bus by the reply to a
+         larger set, and a blocking QtDBus call never returns. A set with more members than
+         `max_fds` is "too-many-fds" and no fd; the record's `members` has the count beforehand. That
+         is the app's limit and its developer's to fix: with 128 the status cannot happen. 0
+         is "invalid-argument", any higher number is taken as it is.
+         The service keeps no fd after its reply; the app's fds stay valid until
          it closes them, also when the permission is taken back later. One OpenRom in flight per
          instance (a second is "busy"), and the door holds at most 512 fds in flight for every app
          together ("rate-limited"). An id the instance holds no grant for is "not-allowed", whether
          or not it exists. The caller is identified (and counted in its bucket) before `id` is
          looked at: a caller that is no app is "not-an-app" and a flood "rate-limited" whatever
          the id, "invalid-argument" is for an app's id that is too long, has a control character
-         or is no entry id. "ok", "not-an-app", "invalid-argument", "not-allowed", "not-found" (an
-         id the instance holds whose entry has since been deleted), "unavailable" (declared: a
-         held id whose drive is absent; not returned yet), "busy", "rate-limited", "failed". -->
+         or is no entry id, and for a `max_fds` of 0. "ok", "not-an-app", "invalid-argument",
+         "not-allowed", "not-found" (an id the instance holds whose entry has since been deleted),
+         "too-many-fds" (only for a set the instance may open), "unavailable" (declared: a held id
+         whose drive is absent; not returned yet), "busy", "rate-limited", "failed". -->
     <method name="OpenRom">
       <annotation name="org.ruyaos.Stability" value="experimental"/>
       <annotation name="org.ruyaos.Since" value="0"/>
       <arg name="id" type="s" direction="in"/>
+      <arg name="max_fds" type="u" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="members" type="a(sh)" direction="out"/>
     </method>
@@ -1043,7 +1057,9 @@
          "roms.all"; a "pick" has no key, so it counts only this time, and so does a temporary
          guest's), "once" (only this time: kept in memory for this instance, never written),
          "deny" (stored as a no: the same keys; a "pick" stores nothing) or "cancel" (nothing
-         stored). What is stored is for the build of the app that asked (Permissions above). `ids` are the entries the player picked ("pick") or confirmed ("hash"), each
+         stored). What is stored is for the build of the app that asked (Permissions above). An
+         "always" for an instance of a build that is not the installed one is "ok" but not stored when
+         the installed app has its own choice for that key: it counts only this time. `ids` are the entries the player picked ("pick") or confirmed ("hash"), each
          checked with GameData1 (its system, and for "hash" its primary SHA-1 against the
          request's); empty for "system", "all", "deny" and "cancel". The app then hears
          RomAccessResponse: granted with those ids for "always" and "once", cancelled for "deny"

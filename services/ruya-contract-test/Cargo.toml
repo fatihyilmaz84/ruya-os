@@ -1,6 +1,6 @@
 [package]
 name = "ruya-contract-test"
-description = "Test helper: compares the D-Bus interface a service serves with its api/dbus XML (RUY-403) and reads the image's unit files (RUY-1389); a stand-in for Profiles1 (ADR-062). A dev-dependency of every service, never shipped."
+description = "Test helper: compares the D-Bus interface a service serves with its api/dbus XML (RUY-403) and reads the image's unit files (RUY-1389); a stand-in for Profiles1 (ADR-062) and Flatpak installations on disk (ADR-064). A dev-dependency of every service, never shipped."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,4 +12,5 @@ zbus = { version = "5", default-features = false, features = ["async-io", "p2p"]
 futures-lite = "2"  # the stand-in's message stream; both already in the tree through zbus
 async-io = "2"  # its deadline
 async-lock = "3"  # holds an answer back; already in the tree through zbus
+tempfile = "3"  # the installations' folder; every user of this crate's tests has it already
 quick-xml = "0.37"  # reads the contract and zbus's introspection (already in the tree through ruya-store)

@@ -62,6 +62,10 @@ FocusScope {
     property real headRoom: 0
     property real headOpacity: 1
 
+    // The full name of the game whose card has the focus, "" while none has: the frame shows it over the hint bar
+    // (FocusedName, 04 §5.13).
+    property string focusedName: ""
+
     readonly property var hints: {
         switch (condition) {
         case "ready": return readyHints

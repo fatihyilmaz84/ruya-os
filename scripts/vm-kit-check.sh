@@ -63,8 +63,8 @@ kit_helpers() {
         install -m 0644 "$here/$f" "$khelp/$f" || return 1
     done
 }
-# The app's log since its launch: the journal of its Session1 unit and of its Flatpak scope (Qt writes to either).
-app_log() { journalctl -b --since "@$k_t0" -o cat --no-pager _SYSTEMD_USER_UNIT="$k_inst" + _SYSTEMD_USER_UNIT="$k_sc" 2>/dev/null; }
+# The app's log since its launch.
+app_log() { run_log "$k_t0" "$k_inst" "$k_sc"; }
 # app_line <fixed text>: waits up to $kwait s for that line in the app's log.
 app_line() { wait_for "$kwait" app_logged "$1"; }
 app_logged() { app_log | grep -qF "$1"; }

@@ -23,7 +23,7 @@ pub const CALLS: [(&str, &str); 4] = [
     ("ListRoms", "(in:s, in:u, in:u, out:s, out:aa{sv})"),
     ("RequestRomAccess", "(in:s, in:a{sv}, out:s, out:s)"),
     ("CancelRomAccess", "(in:s, out:s)"),
-    ("OpenRom", "(in:s, out:s, out:a(sh))"),
+    ("OpenRom", "(in:s, in:u, out:s, out:a(sh))"),
 ];
 
 /// The signals it waits for, with their signatures.
@@ -134,7 +134,8 @@ pub trait DoorClient {
     /// The next signal of [`Self::open`]'s subscription, waiting at most `within`; none when the
     /// time ran out.
     fn next_event(&mut self, within: Duration) -> Result<Option<DoorEvent>, DoorError>;
-    /// `OpenRom(id)`: the status and each member's name with the number of its read-only fd. The
+    /// `OpenRom(id, max_fds)` with the most members a set has (its connection takes them all in one
+    /// message, zbus has no limit of its own; ADR-048 A34): the status and each member's name with the number of its read-only fd. The
     /// client keeps the fds open (close-on-exec, as the bus gave them) until the process ends or
     /// `exec`s.
     fn open_rom(&mut self, id: &str) -> Result<(String, Vec<(String, i32)>), DoorError>;
