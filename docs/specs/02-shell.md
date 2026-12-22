@@ -83,7 +83,7 @@ The compositor's frame meter logs `perf-frames` (`fps full commits meanMs p99Ms 
 
 #### Target: one frame with tabs, and the navigation map (*planned*; RUY-2017, canvas "RuyaOS Ruya Hub", https://claude.ai/artifact/TLjyhgnubspkk4CxLcm1Ls, export `docs/design/hub/`)
 
-The owner approved this design on 2026-12-22 (ADR-033 amendment, `00`). Nothing in this block is built yet; until its ticket lands, the text above is what the code does. The numbers are in 04 §5.11. Unchanged: the Guide button, the freeze and thaw (`HubPause`), the closing screen, the power confirm.
+The owner approved this design on 2026-12-22 (ADR-033 amendment, `00`). Nothing in this block is built yet; until its ticket lands, the text above is what the code does. The numbers are in 04 §5.11. Unchanged: the freeze and thaw (`HubPause`) and the closing screen. Guide's press and hold and the power confirm's words follow §1.4b (approved, not built).
 
 **Frame.** The Hub is one fixed panel: tab bar, tab name, **one region**; the hints stay in the shell's one hint bar at the bottom of the screen. The panel never changes height, scrolls or moves between tabs; only the region changes, and only the region scrolls (with the Hub's fade) when its rows do not fit. Only the current tab's content exists. The Quick Hub and its expanded panels go: every panel is a tab, one step away and never a level deeper.
 
@@ -380,7 +380,7 @@ One shared filter-and-sort component for the content pages, used first by **Game
 
 ### 1.4b Power card: holding Guide (*target*, RUY-2090; approved by the owner 2026-12-22, not built; canvas "RuyaOS Power Card", https://claude.ai/artifact/V2gPSKW3Wdh6csGAan9Fc1, export `docs/design/power-card/`; numbers and copy in 04 §5.14)
 
-The owner chose the function ("Power card") and approved the canvas ("Yes, build it") on 2026-12-22. Until it is built, "Holding Guide" in §1.4 is what the code does.
+The owner chose the function ("Power card") and approved the canvas ("Yes, build it") on 2026-12-22. Until it is built, "Holding Guide" in §1.4 is what the code does. Build steps: the words (RUY-2115), press, hold and release with the ring (RUY-2116), the card (RUY-2117), asking only when something would be lost (RUY-2118; until then it always asks, as today).
 
 **Press, hold, release.** Guide has one press and two meanings; the release decides.
 
@@ -391,26 +391,34 @@ The owner chose the function ("Power card") and approved the canvas ("Yes, build
 | 200 ms (`holdRingDelayMs`) | the Hold ring appears where the card's first row will be, and fills |
 | 800 ms (`guideHoldMs`, 2000 today) | the ring becomes the power card; the release then does nothing |
 
+The game pauses as under the Hub (not when the pause setting is off). The dim comes with the press everywhere the card can open; where a short press does nothing, it goes again on release. With the Hub or the card open, Guide acts on release: a short press closes it, a hold over the Hub replaces it with the card (no second dim; the ring lies on the Hub's scrim where the card's first row will be), a hold over the card does nothing. Over the Hub its panel slides out when the ring appears, since a release and a full hold both end the Hub; the scrim stays under the ring. An open Options menu closes at `guideHoldMs`, or on release as the Hub opens.
+
+**Other buttons during the hold** are swallowed, never queued for the game. A row acts only on an A **pressed after** `guideHoldMs`: an A already held must not choose Sleep.
+
 Compared with today a short press costs the time the button is down (about 100 ms on a tap; an estimate, to be measured on the Dell), and the pause and the dim answer in that time. Opening only on release leaves that time empty; a Hub that turns into the card still flashes on every hold. 800 ms is to be tried on the Dell beside 600 and 1000. It must stay well below 3 s: **the 8BitDo Ultimate pads switch themselves off after 3 s on this button, Xbox pads after about 6 s, PlayStation pads after 10 to 15 s** (the makers' manuals for 8BitDo, reports for the other two; the Switch Pro is not known).
 
-**The card.** Four rows: **Sleep** (focus), **Restart**, **Turn off**, a divider, **Switch profile**. No title, no second lines. Up and Down stop at the ends. B and a short press of Guide close it: over an app the game resumes (hint `B` Resume), elsewhere the focus returns to where it was (hint `B` Back). Holding Guide while it is open does nothing more. Rows that logind does not allow are left out. Without Sleep the focus is on Turn off, never on Restart.
+**The card.** Four rows: **Sleep** (focus), **Restart**, **Turn off**, a divider, **Switch profile**. No title, no second lines. Up and Down stop at the ends. B and a short press of Guide close it: over an app the game resumes (hint `B` Resume), elsewhere the focus returns to where it was (hint `B` Back). Rows that logind does not allow are left out. Without Sleep the focus is on Turn off, never on Restart.
 
 **Acting, and when it asks.** The card asks **only when something would be lost or stopped**; the question is the `PowerConfirm` dialog, Cancel focused, and Cancel or B returns to the card on the same row.
-- **Sleep** acts at once, also over a game: the game sleeps frozen and the console wakes under the Hub (ADR-051). It asks only while a job runs.
+- **Sleep** acts at once, also over a game: the game sleeps frozen and the console wakes under the Hub (ADR-051); put to sleep from the picker, it wakes on the picker. It asks only while a job runs.
 - **Restart** and **Turn off** ask while an app is open (of any profile, frozen ones too) or a job runs, and act at once otherwise.
-- **A job** is a running Store or `.play` job, a ROM import or move, or an OS update being downloaded. A paused or queued job does not count. An update that is ready to install does not ask.
+- **A job** is a running Store or `.play` job, a ROM import, a ROM move, or an OS update being downloaded. A paused or queued job does not count. An update that is ready to install does not ask.
 - **Switch profile** never asks: the apps stay, frozen, and jobs go on.
-- The question has at most two sentences of facts, one for apps, one for jobs. An app of another profile is not named.
+- The question has at most two sentences of facts, one for apps, one for jobs (more than one job, of any kind, is one sentence). An app of another profile is not named; with nobody signed in no app is.
+- **A service that does not answer** counts as something that runs: the card asks, with the title and "Something may still be running."
+- **A hold over the power question** cancels the question and shows the card; there are never two questions.
+- **After a choice** a confirmed action closes the card; Sleep over an app leaves the Hub presented without a Thaw (ADR-051), elsewhere the focus returns.
 
 **Where it opens.**
 - **Over an app, Home, a page, a launch splash:** as above. A starting game keeps starting under the card and pauses under it when its window arrives, as under the Hub.
 - **Over the Hub:** the hold closes the Hub and opens the card; the game stays paused.
-- **Over a dialog, the PIN pad or the keyboard:** the card opens above it and B returns to it unchanged. An open Options menu closes, as it does for the Hub. A short press still does nothing over a dialog.
+- **Over a dialog, the PIN pad or the keyboard:** the card opens above it and B returns to it unchanged. A short press still does nothing over a dialog.
 - **Nobody signed in** (the picker, its PIN pad, first-run Setup): the same card without Switch profile. A short press still does nothing there.
 - **Not over** "Keep this resolution?", the heat notice and the closing screen; under the screen saver or the dark screen the press only wakes, as every first input does.
 - **Every profile, a guest and a child too, sees every row.** The console's own power button does the same.
 - **Whose hold:** the pad that navigates (06 §11.3) and the keyboard's Super. Another player's Guide keeps what it does today.
 - **The pad goes away** while the ring or the card is up: it closes; over an app the Hub opens over the paused game, as for any lost seat-1 pad.
+- **A pad without a seat** presses a button while the card is up: the card stays; "Who's playing?" comes after it closes.
 
 **Not in the card:** turning off only the controller. On most pads holding on does it already, and idle pads switch off by themselves. A row for it belongs in Settings > Controllers and the Hub's Controllers tab.
 
