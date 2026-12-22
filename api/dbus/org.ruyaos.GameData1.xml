@@ -475,8 +475,9 @@
          primary that needs a system (ADR-048 A18 and A20: at most 16 small reads and one 64 KiB root,
          so such a file is a system's row when one signature names it, "" on a conflict or for a CHD
          container, and else not a game, except a set's primary, which stays "" because a set is
-         always a game (A20 point 3); an archive member is never read, it is "" and the import
-         decides) only; nothing is copied, hashed or staged and /var is not written. Answers at once
+         always a game (A20 point 3); an archive member is never read: it is in its name's row,
+         "" when only its bytes could tell or it needs a system, and the import decides what it is
+         filed under) only; nothing is copied, hashed or staged and /var is not written. Answers at once
          with "scan-<n>"; ScanFinished tells when it stopped. One scan is held: a new Scan replaces it; it
          is dropped by CancelScan, by an Import naming it, when Devices1 no longer lists its volume
          removable and mounted, 15 minutes after it ended, and when the service stops.
