@@ -1,7 +1,7 @@
 //! What the collection already has (RUY-1930, split from `mover.rs`): the one duplicate rule
-//! ([`Twins`]) and the entries it is asked about ([`Known`]). An import and FixMatch ask it by the
-//! members' sha1s (`mover.rs`, `manage.rs`), the import preview by their names and sizes
-//! (`scan.rs`).
+//! of a new entry ([`Twins`]) and the entries it is asked about ([`Known`]). An import asks it by
+//! the members' sha1s (`mover.rs`), the import preview by their names and sizes (`scan.rs`). A fix
+//! of an entry's system adds no entry and has a narrower one ([`same_entry`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -99,8 +99,8 @@ impl<K: Clone + Eq + Ord + std::hash::Hash, T> Twins<K, T> {
     }
 }
 
-/// What the collection and the job so far hold, for the duplicate rule (an import's and
-/// FixMatch's, `manage.rs`): the members' sha1s, and the ids taken.
+/// What the collection and the job so far hold, for the duplicate rule: the members'
+/// sha1s, and the ids taken.
 pub(crate) struct Known {
     /// By where the entry is: `None` the collection, `Some(at)` entry `at` of this job.
     twins: Twins<String, Option<usize>>,
@@ -114,30 +114,27 @@ fn sha1s(members: &[Member]) -> Vec<String> {
     members.iter().map(|m| m.sha1.clone()).collect()
 }
 
+/// Whether `index` has an entry of `system` with exactly these members: FixMatch (`manage.rs`) then
+/// refuses to file another under it. An entry that only holds them does not count: a disc that came
+/// in before its whole set stays beside it (A28 point 3), and can be filed as the set can.
+pub(crate) fn same_entry(index: &Index, system: &str, members: &[Member]) -> bool {
+    let keys = sorted(&sha1s(members));
+    index
+        .all()
+        .iter()
+        .filter(|e| e.system == system && e.members.len() == members.len())
+        .any(|e| sorted(&sha1s(&e.members)) == keys)
+}
+
 impl Known {
     pub(crate) fn of(index: &Index) -> Known {
-        Known::build(index, None)
-    }
-
-    /// As [`Self::of`], but entry `id` does not count as a twin: FixMatch's fix of that entry is
-    /// not a duplicate of itself (a needs-a-system entry is a twin of any system, A18 point 7).
-    /// Its id stays taken.
-    pub(crate) fn of_except(index: &Index, id: &str) -> Known {
-        Known::build(index, Some(id))
-    }
-
-    fn build(index: &Index, except: Option<&str>) -> Known {
         let mut known = Known {
             twins: Twins::new(),
             ids: HashSet::new(),
             copies: HashMap::new(),
         };
         for e in index.all() {
-            if except == Some(e.id.as_str()) {
-                known.ids.insert(e.id.clone());
-            } else {
-                known.add(&e.system, &e.id, &e.members, None);
-            }
+            known.add(&e.system, &e.id, &e.members, None);
         }
         // A left-out entry's id stays its own: it is written back and may be read again.
         known.ids.extend(index.kept_ids().iter().cloned());
@@ -159,13 +156,8 @@ impl Known {
         self.ids.contains(id)
     }
 
-    /// `mover.rs`, module docs, step 2: an entry of `system` (`""`: a new one that needs a system)
-    /// with these members is a duplicate of a known one.
-    pub(crate) fn has_twin(&self, system: &str, members: &[Member]) -> bool {
-        self.twins.of(system, &sha1s(members)).next().is_some()
-    }
-
-    /// [`Self::has_twin`] of the job's entry `at`, which is then one of [`Self::copies`].
+    /// `mover.rs`, module docs, step 2: the job's entry `at`, of `system` (`""`: it needs one) with
+    /// these members, is a duplicate of a known one. It is then one of [`Self::copies`].
     pub(crate) fn is_copy(&mut self, system: &str, members: &[Member], at: usize) -> bool {
         let key = (system.to_owned(), sorted(&sha1s(members)));
         // Known entries are only added, so a copy's key stays one.

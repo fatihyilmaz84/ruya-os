@@ -106,8 +106,8 @@
                         hex digits; FixMatch: a fix that is not exactly one key of its three, each a
                         string, a title that is empty, longer than 256 bytes or not plain text, a
                         system that is not in systems.toml, a match that is empty, longer than 64 bytes or not
-                        plain text, a system that would make the entry a duplicate (one other entry of
-                        that system has every one of its member sha1s); Import: an owner that is
+                        plain text, a system that would make the entry a duplicate (another entry of
+                        that system has exactly the same member sha1s); Import: an owner that is
                         not a profile id
                         ([A-Za-z0-9_-], 1 to 32 bytes), a volume id that is empty, longer than 256 bytes or not
                         plain text, a key in `args` that is not `scan` or `systems` (`location`
@@ -388,10 +388,10 @@
            system  a system id of systems.toml: the entry is filed under that system (an entry that
                    needs a system gets one); its folder moves from <old>/<id> to <system>/<id>,
                    all or nothing, with its plan in pending.json, so a crash at any step leaves the
-                   folder where the index says. Refused ("invalid-argument") when one other entry of
-                   that system has every one of its member sha1s: the import's duplicate rule, by
-                   which a disc of a known set is a duplicate, and a set of a known disc is not
-                   (ADR-048 A28 point 3)
+                   folder where the index says. Refused ("invalid-argument") when another entry of
+                   that system has exactly the same member sha1s. A set that holds the entry's
+                   files does not refuse it: a disc imported before its whole set stays beside it
+                   and can be filed under the same system (ADR-048 A28 point 3)
            match   a row of the entry's system's identification table (a Candidates match): the
                    entry's `match` becomes it, its title (an m3u set's without the row's "(Disc N)"
                    group, IDENTIFICATION above) and region the row's, unless the title is
