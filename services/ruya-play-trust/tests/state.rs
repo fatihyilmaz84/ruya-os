@@ -14,6 +14,7 @@ fn record(id: &str) -> IdRecord {
         first_seen: now(),
         seq: 2,
         retired: vec!["0123456789abcdef0123456789abcdef".into()],
+        claim: "5b0c6f1de2a94738b1c05d9e7f3a2648".into(),
     }
 }
 
@@ -72,14 +73,14 @@ fn corrupt_state_is_an_error_and_the_file_is_left_alone() {
     let cases = [
         ("not json", "{".to_string()),
         ("empty", String::new()),
-        ("format 2", text.replace("\"format\": 1", "\"format\": 2")),
+        ("format 3", text.replace("\"format\": 2", "\"format\": 3")),
         (
             "unknown key",
             text.replace("\"developer_mode\"", "\"extra\": 1,\n  \"developer_mode\""),
         ),
         (
             "duplicate key",
-            text.replace("\"developer_mode\"", "\"format\": 1,\n  \"developer_mode\""),
+            text.replace("\"developer_mode\"", "\"format\": 2,\n  \"developer_mode\""),
         ),
         (
             "bad key",
@@ -97,6 +98,10 @@ fn corrupt_state_is_an_error_and_the_file_is_left_alone() {
             "bad retired",
             text.replace("0123456789abcdef0123456789abcdef", "nothex"),
         ),
+        (
+            "bad claim",
+            text.replace("5b0c6f1de2a94738b1c05d9e7f3a2648", "5b0c"),
+        ),
     ];
     for (what, bytes) in cases {
         assert_ne!(bytes, text, "{what}: the case changes nothing");
@@ -109,6 +114,21 @@ fn corrupt_state_is_an_error_and_the_file_is_left_alone() {
             "{what}: the file was rewritten"
         );
     }
+}
+
+/// ADR-064: format 1 had no claim. There is no migration, so the refusal says what the file is.
+#[test]
+fn a_file_of_the_format_before_the_claim_is_refused_as_that() {
+    let old = br#"{"format": 1, "developer_mode": true, "records": [
+        {"id": "com.example.a", "key": "AAAA", "key_id": "0", "first_seen": "2026-01-01T00:00:00Z", "seq": 0, "retired": []}
+    ]}"#;
+    let e = decode_state(old).unwrap_err();
+    assert_eq!(e.code(), "state.corrupt");
+    let message = e.message();
+    assert!(
+        message.contains("has format 1, this version reads only format 2"),
+        "{message}"
+    );
 }
 
 #[test]

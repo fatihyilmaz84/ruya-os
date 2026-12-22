@@ -373,7 +373,9 @@ fn run(session: bool) -> Result<(), Box<dyn Error>> {
     }
     cfg.flatpak = PathBuf::from(FLATPAK);
     std::fs::create_dir_all(&cfg.state)?;
-    let trust = FileTrustStore::open(root.join("trust.json")).map_err(|e| e.message())?;
+    let records = root.join("trust.json");
+    let trust = FileTrustStore::open(&records)
+        .map_err(|e| format!("{}: {}", records.display(), e.message()))?;
     let installed =
         ruya_play::core::installed::FileInstalled::open(cfg.state.join("installed.json"))
             .map_err(|p| p.message)?;

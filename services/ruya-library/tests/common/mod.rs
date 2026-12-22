@@ -7,9 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use ruya_library::catalog::{scan, Item, Kind, Scan, Source};
+use ruya_library::dbus::{LibraryIface, OBJECT_PATH};
 use ruya_library::flatpak::{AppLister, FixtureLister};
 use ruya_library::profile_items::{self, Game, SteamRead};
 use ruya_library::roms::RomInfo;
+use zbus::connection::{socket::Channel, Builder};
+use zbus::Connection;
 
 pub const PLAY_JSON: &str = r#"{
   "format": 1, "id": "com.example.starhopper", "version": "1.4.2", "build": 3,
@@ -45,6 +48,24 @@ pub fn list(root: &Path, rows: &str) -> HashMap<String, Item> {
         .into_iter()
         .map(|i| (i.id.clone(), i))
         .collect()
+}
+
+/// `lib` served at one end of a connected pair without a bus, and the connection of its caller.
+pub async fn served(lib: LibraryIface) -> (Connection, Connection) {
+    let (served, called) = Channel::pair();
+    let guid = zbus::Guid::generate();
+    let end = |socket| {
+        Builder::authenticated_socket(socket, guid.clone())
+            .unwrap()
+            .p2p()
+    };
+    let server = end(served)
+        .serve_at(OBJECT_PATH, lib)
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    (server, end(called).build().await.unwrap())
 }
 
 /// How many files of the library's state folder are a player's choices: all but the first-seen

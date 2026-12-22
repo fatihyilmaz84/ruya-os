@@ -7,7 +7,8 @@
 //! `play_with.rs`, its choices stored by `choices.rs`; a profile's Home (row order, pins, hidden
 //! items, RUY-1879) is `home.rs`, stored there too; the link of a `.play` port that needs the
 //! player's ROM to the collection's entries is `romlink.rs`. An installed Flatpak's icon is found by
-//! `icons.rs` and shown by `pictures.rs`, checked by the picture helper (ADR-063).
+//! `icons.rs` and shown by `pictures.rs`, checked by the picture helper (ADR-063). Which build of an app is
+//! installed and who made it (ADR-064) is `installed.rs`.
 
 pub mod added;
 pub mod catalog;
@@ -17,6 +18,7 @@ pub mod flatpak;
 pub mod games;
 pub mod home;
 pub mod icons;
+pub mod installed;
 pub mod pictures;
 pub mod play;
 pub mod play_with;

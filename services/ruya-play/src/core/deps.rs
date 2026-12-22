@@ -12,7 +12,7 @@ use ruya_play_art::{Slot, SlotResult};
 use ruya_play_format::manifest::Manifest;
 use ruya_play_format::{Problem, Source};
 use ruya_play_trust::time::UnixSeconds;
-use ruya_play_trust::{Assessment, Signatures, StoreKeys, Tier, TrustStore};
+use ruya_play_trust::{Assessment, IdRecord, Signatures, StoreKeys, Tier, TrustStore};
 use ruya_systems::Systems;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -107,6 +107,9 @@ pub struct CommitRequest<'a> {
     pub assessment: &'a Assessment,
     /// The verified signatures.
     pub signatures: &'a Signatures,
+    /// The id's key record as this install leaves it (`None`: unsigned); its claim goes into the
+    /// app's trust record.
+    pub record: Option<&'a IdRecord>,
 }
 
 /// A failed commit.
