@@ -24,6 +24,7 @@ param(
     [string[]]$LUpdateProject,
     [switch]$SelfCheck
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 
 # The printed pad names, once, and the contexts whose entries for them are button names.
 $PrintedPadNames = @("Create", "Menu", "View", "Options")

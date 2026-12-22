@@ -34,4 +34,5 @@ rustix = { version = "1", default-features = false, features = ["std", "fs", "pr
 [dev-dependencies]
 ruya-systems = { path = "../ruya-systems", features = ["fixtures", "image-copy"] }  # the xiso the mover's tests file by signature (RUY-1899); the image table (RUY-1903)
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)
+ruya-romimport = { path = "../ruya-romimport" }  # the helper's staging digest against the mover's hash of the same bytes (RUY-1941); tests only: the service never links the archive crates
 tempfile = "3"

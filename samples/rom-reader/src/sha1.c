@@ -97,11 +97,11 @@ void sha1_hex(struct sha1 *s, char hex[41])
         snprintf(hex + 8 * i, 9, "%08x", (unsigned)s->h[i]);
 }
 
-int sha1_fd(int fd, char hex[41], uint64_t *size)
+int sha1_fd(int fd, uint64_t from, char hex[41], uint64_t *size)
 {
     unsigned char buf[65536];
     struct sha1 s;
-    off_t at = 0;
+    off_t at = (off_t)from;
     sha1_init(&s);
     for (;;) {
         ssize_t got = pread(fd, buf, sizeof buf, at);

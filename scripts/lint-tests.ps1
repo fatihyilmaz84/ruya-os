@@ -13,6 +13,7 @@
 #   .\scripts\lint-tests.ps1 [-TestDir <dir>[,<dir>]] [-Root <repo>]
 #   (default: shell/tests and every app's apps/<app>/tests, RUY-1408, of -Root, this repo)
 param([string[]]$TestDir, [string]$Root = (Split-Path -Parent $PSScriptRoot))
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
 if (-not $TestDir) { $TestDir = @(Join-Path $Root "shell/tests") + @(Get-AppFolders $Root "tests") }
 

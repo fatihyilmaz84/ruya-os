@@ -123,7 +123,7 @@ pids_named() {
 frozen_cgroup() { grep -q '^frozen 1$' "/sys/fs/cgroup$(cut -d: -f3 "/proc/$1/cgroup" 2>/dev/null)/cgroup.events" 2>/dev/null; }
 wait_sig() { # <extended regex> <seconds>: a line of the signal log
     n=0
-    while [ "$n" -lt "$2" ]; do
+    while [ "$n" -lt "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
         grep -E -q "$1" "$work/signals.log" && return 0
         sleep 1; n=$((n + 1))
     done
@@ -133,7 +133,7 @@ shell_log_since() { journalctl -b _UID="$uid" --since "@$1" --no-pager -o cat 2>
 user_log_since() { journalctl -b _UID="$2" --since "@$1" --no-pager -o cat 2>/dev/null; }
 wait_user_log() { # <since> <uid> <extended regex> <seconds>: the profile user's journal (the app's stdout)
     n=0
-    while [ "$n" -lt "$4" ]; do
+    while [ "$n" -lt "$4" ]; do   # vmt-wait: RUY-2050 a counted poll
         user_log_since "$1" "$2" | grep -a -E -q "$3" && return 0
         sleep 1; n=$((n + 1))
     done
@@ -141,7 +141,7 @@ wait_user_log() { # <since> <uid> <extended regex> <seconds>: the profile user's
 }
 wait_shell() { # <extended regex> <since> <seconds>
     n=0
-    while [ "$n" -lt "$3" ]; do
+    while [ "$n" -lt "$3" ]; do   # vmt-wait: RUY-2050 a counted poll
         shell_log_since "$2" | grep -a -E -q "$1" && return 0
         sleep 1; n=$((n + 1))
     done

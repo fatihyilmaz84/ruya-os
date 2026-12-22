@@ -9,6 +9,7 @@
 # pwsh (Linux). Exit code 0 = clean, 1 = findings.
 #
 #   .\scripts\lint-text.ps1
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $Repo = Split-Path -Parent $PSScriptRoot
 $strict = New-Object System.Text.UTF8Encoding($false, $true)
 $bad = '[\x00-\x09\x0B\x0C\x0E-\x1F\x7F]|\r(?!\n)'

@@ -7,7 +7,7 @@ rom-reader --pick psx    # ask the player to pick one ROM of a system, then read
 rom-reader --held        # read what this instance holds already (the ROM it was started with)
 ```
 
-For each entry it prints the record, then each member's name, size and SHA-1 read from its fd and whether they are as the record says, then the path an emulator core would open (`open this: ...`), and checks that every member opens by its name next to that path; when the record has box art, its size and SHA-1 read from the fd `OpenRomArt` gives. Exit status 0, also when there is no ROM to read (no bus, no service, the player said no); 1 when a member does not read as its record says or the folder could not be made.
+For each entry it prints the record, then each member's name, size and SHA-1 read from its fd (of a dump behind a copier header, the record's `header`, the SHA-1 of the bytes after it) and whether they are as the record says, then the path an emulator core would open (`open this: ...`), and checks that every member opens by its name next to that path; when the record has box art, its size and SHA-1 read from the fd `OpenRomArt` gives. Exit status 0, also when there is no ROM to read (no bus, no service, the player said no); 1 when a member does not read as its record says or the folder could not be made.
 
 | What the guide asks | Where it is here |
 |---|---|

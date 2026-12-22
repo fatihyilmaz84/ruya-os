@@ -16,6 +16,7 @@ param(
     [string]$PadsDir = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/art/pads"),
     [string]$DeviceIcons = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/qml/DeviceIcons.qml")
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 
 $fromList = @{}
 $ownGlyphs = @{}

@@ -3,8 +3,8 @@
 #
 # The steps of `make test`, inside the private bus of tests/run.sh: session.sh <sample> <mock>.
 # The reader uses the system bus as on a console; here that is the private bus. The scenario's
-# collection (tests/scenario.json) holds a cue set of three members and a cartridge; its bytes are
-# a few words of text, never a ROM.
+# collection (tests/scenario.json) holds a cue set of three members, a cartridge and an .smc with a
+# copier header; its bytes are text, never a ROM.
 set -eu
 
 here=$1
@@ -25,6 +25,7 @@ export XDG_RUNTIME_DIR="$work/run"
 mkdir -m 0700 "$XDG_RUNTIME_DIR"
 cue=0123456789abcdef0123456789abcdef
 cart=fedcba9876543210fedcba9876543210
+smc=5bc05bc05bc05bc05bc05bc05bc05bc0
 
 fail() {
     echo "rom-reader test: FAILED: $*" >&2
@@ -108,6 +109,18 @@ cover=$("$mock" deliver-cover "$cue" 2>> "$work/mock.log") || fail "the mock cou
 "$reader" --held > "$work/cover.log" 2>&1 || fail "the reader failed after a new cover"
 has cover.log "box art: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
 if grep -qF "$token" "$work/cover.log"; then fail "the new cover kept the old token"; fi
+
+# 3c. A dump behind a copier header: the record's hash is of the bytes after it, the fd the whole file.
+RUYA_MOCK_APP=snes "$reader" --pick snes > "$work/smc.log" 2>&1 &
+reader_pid=$!
+wait_for smc.log "RequestRomAccess: ok"
+answer=$("$mock" answer once "$smc" --app org.example.Snes 2>> "$work/mock.log") || fail "the mock could not answer"
+[ "$answer" = ok ] || fail "AnswerAccess of the .smc answered '$answer', not 'ok'"
+finish smc.log
+has smc.log "the dump starts after a header of 512 bytes"
+dump=$(head -c 1024 /dev/zero | tr '\0' d)
+has smc.log "member Mock Headered.smc: 1536 bytes, sha1 $(sha1_of "$dump"), as the record says"
+if grep -qF "header of" "$work/pick.log"; then fail "a set has a header"; fi
 
 # 4. Without permission: another app asks, the player says no. It exits 0 with no ROM.
 RUYA_MOCK_APP=other "$reader" --pick nes > "$work/deny.log" 2>&1 &

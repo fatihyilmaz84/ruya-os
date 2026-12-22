@@ -47,7 +47,7 @@ use ruya_fs::walk::{self, walk, DirSource, ScanSource};
 use ruya_fs::Kind;
 use ruya_systems::{Group, OpenOnRead, Systems};
 
-use crate::digest::Hashes;
+use crate::digest::{Digests, Hashing};
 use crate::limits::{
     Limits, MAX_DEPTH, MAX_DESCRIPTOR, MAX_JOURNALLED_PROBLEMS, PROGRESS_EVERY, SPACE_CHECK_BYTES,
     WALK_TIME,
@@ -55,7 +55,7 @@ use crate::limits::{
 use crate::names::{self, archive_kind, shown, Names};
 use crate::problem::{Failure, Problem};
 use crate::sets::{self, set_kind, Item, ItemKind, SetKind};
-use crate::stage::{copy_hashed, space_left, CopyError, Halt, Stage};
+use crate::stage::{copy, copy_hashed, drain, space_left, CopyError, Halt, Stage};
 use crate::wire::{
     Done, Entry, EntryKind, Member, Message, Request, ScanDone, ScanEntry, ScanIncomplete,
     ScanMember, MAX_INCOMPLETE, MAX_MISSING,
@@ -112,7 +112,7 @@ impl From<io::Error> for Stop {
 pub(crate) struct Staged {
     pub id: u32,
     pub size: u64,
-    pub hashes: Hashes,
+    pub digests: Digests,
 }
 
 /// A descriptor's bytes, or why they were not read (as [`crate::sets::Item`]'s `text`).
@@ -424,7 +424,7 @@ impl Job<'_> {
 
     /// A descriptor's bytes, read from `src` into memory: at most `MAX_DESCRIPTOR` (one byte past
     /// it is [`Problem::SetBad`]) and within what the job's `descriptor_text` leaves (past it,
-    /// [`Problem::TooManySets`]); `check` as for [`copy_hashed`] (an archive's limits). The bytes
+    /// [`Problem::TooManySets`]); `check` as for [`copy`] (an archive's limits). The bytes
     /// kept count against the budget until [`Job::release`]. `src` is read no further than one
     /// byte past what is kept.
     pub(crate) fn read_text(
@@ -435,13 +435,13 @@ impl Job<'_> {
         let left = self.limits.descriptor_text.saturating_sub(self.text_held);
         let room = (MAX_DESCRIPTOR + 1).min(left);
         let mut text = Vec::new();
-        let (kept, _) = copy_hashed(&mut (&mut *src).take(room), &mut text, check)?;
+        let kept = copy(&mut (&mut *src).take(room), &mut text, &mut |_| {}, check)?;
         if kept > MAX_DESCRIPTOR {
             return Ok(Err(Problem::SetBad));
         }
         if kept == room {
             // Cut by the budget, unless the file ends here.
-            let (more, _) = copy_hashed(&mut (&mut *src).take(1), &mut io::sink(), check)?;
+            let more = drain(&mut (&mut *src).take(1), check)?;
             if more > 0 {
                 return Ok(Err(Problem::TooManySets));
             }
@@ -450,11 +450,12 @@ impl Job<'_> {
         Ok(Ok(text))
     }
 
-    /// A regular file of the drive staged; `None` (and the problem sent) when it cannot be read.
+    /// The regular file `path` of the drive, named `name`, staged; `None` (and the problem sent) when it cannot be read.
     fn stage_drive_file<D: Drive>(
         &mut self,
         drive: &D,
         path: &str,
+        name: &str,
     ) -> Result<Option<Staged>, Stop> {
         let Ok(mut file) = drive.open(path) else {
             self.problem(Problem::Unreadable, &shown(path), "")?;
@@ -462,7 +463,7 @@ impl Job<'_> {
         };
         let limits = self.limits;
         let mut cap = |written, next| member_fits(&limits, written, next);
-        match self.stage_from(&mut file, false, &mut cap) {
+        match self.stage_from(&mut file, name, false, &mut cap) {
             Ok((staged, _)) => {
                 self.progress()?;
                 Ok(Some(staged))
@@ -525,12 +526,15 @@ impl Job<'_> {
         })
     }
 
-    /// Copy `src` to the next `<job>/<n>`, hashing it; `check` as for [`copy_hashed`], with the
-    /// free-space rule added. With `keep_text` the bytes are also kept as a descriptor's, as
+    /// Copy `src`, a file named `name`, to the next `<job>/<n>`, hashing it under the copier-header
+    /// rule of the system its name gives it (ADR-048 A23; whether the file is a set's member, which
+    /// has no header, is not known yet for an archive's: [`Job::entry`] takes the hashes it
+    /// needs); `check` as for [`copy`], with the free-space rule added. With `keep_text` the bytes are also kept as a descriptor's, as
     /// [`Job::read_text`] keeps them. A copy that stops leaves no staged file.
     pub(crate) fn stage_from(
         &mut self,
         src: &mut dyn Read,
+        name: &str,
         keep_text: bool,
         check: &mut dyn FnMut(u64, u64) -> Result<(), Halt>,
     ) -> Result<(Staged, Option<Text>), CopyError> {
@@ -550,7 +554,9 @@ impl Job<'_> {
         let stage = &*self.stage;
         // Written bytes the last look at the free space allowed for.
         let mut allowed = SPACE_CHECK_BYTES;
-        let copied = copy_hashed(src, &mut out, &mut |written, next| {
+        let system = self.systems.group(name, name).id().unwrap_or("");
+        let hashing = Hashing::new(self.systems, system);
+        let copied = copy_hashed(src, &mut out, hashing, &mut |written, next| {
             if written.saturating_add(next) > allowed {
                 space_left(stage, SPACE_CHECK_BYTES)?;
                 allowed = written.saturating_add(SPACE_CHECK_BYTES);
@@ -558,7 +564,7 @@ impl Job<'_> {
             check(written, next)
         });
         drop(out.file);
-        let (size, hashes) = match copied {
+        let (size, digests) = match copied {
             Ok(done) => done,
             Err(e) => {
                 let _ = self.stage.remove(id);
@@ -580,7 +586,7 @@ impl Job<'_> {
                 Ok(t)
             }
         });
-        Ok((Staged { id, size, hashes }, text))
+        Ok((Staged { id, size, digests }, text))
     }
 
     /// The descriptor bytes of `found` given back to the budget (their sets are recognised, or
@@ -819,7 +825,7 @@ impl Job<'_> {
                 (Some(s), _) => Some(s.clone()),
                 (None, Some(drive)) => {
                     let (path, _) = place.of(&f.name);
-                    let staged = self.stage_drive_file(drive, &path)?;
+                    let staged = self.stage_drive_file(drive, &path, &f.name)?;
                     if let Some(s) = &staged {
                         fresh.push(s.id);
                         if !same_text(f, s) {
@@ -841,7 +847,11 @@ impl Job<'_> {
                 staged: s.id,
                 name: f.name.clone(),
                 size: s.size,
-                hashes: s.hashes,
+                // A set's member is hashed whole, whatever its size (ADR-048 A23 point 3).
+                hashes: match c.kind {
+                    EntryKind::File => s.digests.dump(),
+                    EntryKind::Cue | EntryKind::Gdi | EntryKind::M3u => s.digests.whole,
+                },
             });
         }
         if !whole {
@@ -920,9 +930,7 @@ impl Job<'_> {
 /// (by its SHA-1 and size); any other file has nothing to compare.
 fn same_text(f: &Found, s: &Staged) -> bool {
     match &f.text {
-        Some(Ok(text)) => {
-            text.len() as u64 == s.size && crate::digest::of(text).sha1 == s.hashes.sha1
-        }
+        Some(Ok(text)) => text.len() as u64 == s.size && crate::digest::of(text) == s.digests.whole,
         _ => true,
     }
 }

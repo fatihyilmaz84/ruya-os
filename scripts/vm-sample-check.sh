@@ -45,7 +45,7 @@ unit_of() { sed -n 's/^ss "ok" "\(.*\)"$/\1/p'; }
 # Waits for a line of the signal log (an extended-regex pattern), up to $2 seconds.
 wait_sig() {
     n=0
-    while [ "$n" -lt "$2" ]; do
+    while [ "$n" -lt "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
         grep -E -q "$1" "$work/signals.log" && return 0
         sleep 1; n=$((n + 1))
     done
@@ -56,7 +56,7 @@ field() { sed -n "s/^$1=//p" "$slot" 2>/dev/null | head -1; }
 # Waits until the save file shows `$1` (a key) with a value for which `$2` (a test on "$v") holds.
 wait_field() {
     n=0
-    while [ "$n" -lt "$3" ]; do
+    while [ "$n" -lt "$3" ]; do   # vmt-wait: RUY-2050 a counted poll
         v="$(field "$1")"
         [ -n "$v" ] && eval "$2" && return 0
         sleep 1; n=$((n + 1))
