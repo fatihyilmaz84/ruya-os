@@ -216,17 +216,24 @@ function Invoke-CargoDeny([string[]]$DenyArgs) {
     return $r.ExitCode
 }
 
+# The one way for a step or a mode to end dev.ps1 at once, for a run that could not test: an exit code that is never 0. A
+# plain `exit` below the switch is taken for a run that was cut short (RUY-2055; lint-exception-traps.ps1 finds it in a function).
+function Stop-Run([ValidateRange(1, 255)][int]$Code) {
+    $script:Ended = "stopped"
+    exit $Code
+}
+
 function Use-Qt {
     if (-not (Test-Path (Join-Path $QtDir "bin\Qt6Core.dll"))) {
         Write-Host "Qt not found at $QtDir (set RUYA_QT_DIR). See docs/dev-setup.md." -ForegroundColor Red
-        exit 2
+        Stop-Run 2
     }
     if (-not ($env:PATH -like "*$QtDir\bin*")) { $env:PATH = "$QtDir\bin;$env:PATH" }
     # MSBuild and CMake's own sub-calls look cmake up on PATH too: put the real one first.
     $script:CMake = Find-CMake
     if (-not $script:CMake) {
         Write-Host "cmake not found (install CMake or Visual Studio's C++ workload). See docs/dev-setup.md." -ForegroundColor Red
-        exit 2
+        Stop-Run 2
     }
     $cmakeBin = Split-Path -Parent $script:CMake
     if (-not ($env:PATH -like "$cmakeBin;*")) { $env:PATH = "$cmakeBin;$env:PATH" }
@@ -2397,8 +2404,10 @@ foreach ($c in ($Cases -split ",")) {
         $own = Get-PartRecordsPath $dir; $theirs = Get-PartRecordsPath $tree; $ran = Join-Path $dir "output\ran.txt"
         $record = { param($part, $id, $green, $minutes) [pscustomobject]@{ Part = $part; Tree = $id; Time = (Get-Date).ToUniversalTime().AddMinutes($minutes); State = "a" * 64; Green = $green } }
         # Runs a gate in a child; returns its output as one line, "ran" in front when it ran dev.ps1.
-        function Invoke-Gate([string]$Gate, [string]$With) {
+        # $Marker: the text of main's own marker, "" for none.
+        function Invoke-Gate([string]$Gate, [string]$With, [string]$Marker = "") {
             Remove-Item -LiteralPath $ran, (Join-Path $dir "output\last-green-test.txt") -ErrorAction SilentlyContinue
+            if ($Marker) { [IO.File]::WriteAllText((Join-Path $dir "output\last-green-test.txt"), $Marker) }
             $said = "$(& powershell.exe -NoProfile -Command "`$global:GitExe = '$Git'; & '$(Join-Path $dir "scripts\$Gate.ps1")' $With *>&1 | Out-String -Width 500; exit `$LASTEXITCODE" 2>&1)" -replace "\s+", " "
             return "$(if (Test-Path -LiteralPath $ran) { "ran " })exit $LASTEXITCODE $said"
         }
@@ -2412,21 +2421,51 @@ foreach ($c in ($Cases -split ",")) {
         if ($said -notmatch "^ran " -or @((Read-PartRecords $own).Records).Count -ne 2) { $problems += "merge-gate did not merge the worktree's records before its run: $said" }
         $said = Invoke-Gate "push-main" "-DryRun"
         if ($said -notmatch "^exit 0 .*$plan") { $problems += "push-main -DryRun does not name the parts: $said" }
-        # The worktree's marker proves HEAD's tree: no run. A verdict after it that is red, on the same tree, ends that.
-        [IO.File]::WriteAllText((Join-Path $tree "output\last-green-test.txt"), (Format-GreenMarker $head (& $headTree) (& $stamp -30)))
-        foreach ($case in @("green", $true, -20, $false), @("an older red", $false, -40, $false), @("a later red", $false, -20, $true)) {
-            Write-PartRecords $theirs @(& $record qt (& $headTree) $case[1] $case[2])
-            Remove-Item -LiteralPath $own -ErrorAction SilentlyContinue
-            $said = Invoke-Gate "merge-gate" "-Worktree '$tree'"
-            if ($said.StartsWith("ran ") -ne $case[3] -or @((Read-PartRecords $own).Records).Count -ne 1) { $problems += "the same tree and a record that is $($case[0]): $said" }
+        # A marker of HEAD's tree T, 30 min old, made by a run that reused qt: both gates skip the test and name that
+        # part, as long as the records prove every part on T. $far differs from T in shell\src\main.cpp only, which is no
+        # input of vmlint: a red vmlint there is the newest verdict on T's inputs too (a gate went red, the merge was reverted).
+        $now = & $headTree
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir "shell\src") | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir "shell\src\main.cpp") -Value "code"
+        $null = Save-ScriptFixture $dir
+        $far = & $headTree
+        & $Git -C $dir reset -q --hard $head
+        $text = Format-GreenMarker $head $now (& $stamp -30) @(& $record qt $testedTree $true -90)
+        [IO.File]::WriteAllText((Join-Path $tree "output\last-green-test.txt"), $text)
+        $green = { @((& $record rust $now $true -35), (& $record vmlint $now $true -35), (& $record qt $testedTree $true -90)) }
+        $other = & $record rust $now $true -35; $other.State = "b" * 64
+        $sets = [ordered]@{
+            "every part green" = @((& $green), "")
+            "an older red on another tree" = @(((& $green) + (& $record vmlint $far $false -100)), "")
+            "a later red qt on another tree with other inputs" = @(((& $green) + (& $record qt $far $false -20)), "")
+            "a later red vmlint on another tree with the same inputs" = @(((& $green) + (& $record vmlint $far $false -20)), "vmlint: it did not end green on tree $($far.Substring(0, 10))")
+            "a later red vmlint on this tree" = @(((& $green) + (& $record vmlint $now $false -20)), "vmlint: it did not end green on tree $($now.Substring(0, 10))")
+            "rust tested with other tools" = @((@($other) + @(& $green)[1, 2]), "rust: its tools")
+            "no record of qt" = @(@(& $green)[0, 1], "qt: no green record")
+            "no records" = @($null, "rust: no green record")
+            "records that cannot be read" = @("{ half", "RUN rust: ")
         }
-        # Records nobody can read may hide such a red.
-        [IO.File]::WriteAllText($theirs, "{ half")
-        $said = Invoke-Gate "merge-gate" "-Worktree '$tree'"
-        if (-not $said.StartsWith("ran ")) { $problems += "the same tree and records that cannot be read: $said" }
+        foreach ($k in $sets.Keys) {
+            $why = $sets[$k][1]
+            # The decision is one function (Get-TreeProof): push-main gets the cases that show it asks that function.
+            foreach ($gate in @("merge-gate") + @(if ($k -match "every part|later red vmlint on another|other tools") { "push-main" })) {
+                # The builder's marker and records for merge-gate, main's own for push-main; the red is main's in both.
+                Remove-Item -LiteralPath $own, $theirs -ErrorAction SilentlyContinue
+                $set = $sets[$k][0]
+                if ($set -is [string]) { [IO.File]::WriteAllText($(if ($gate -eq "push-main") { $own } else { $theirs }), $set) }
+                elseif ($set -and $gate -eq "push-main") { Write-PartRecords $own $set }
+                elseif ($set) { Write-PartRecords $theirs @($set | Where-Object { $_.Green }); Write-PartRecords $own @($set | Where-Object { -not $_.Green }) }
+                $said = if ($gate -eq "push-main") { Invoke-Gate $gate "-DryRun" $text } else { Invoke-Gate $gate "-Worktree '$tree'" }
+                $skips = "run itself REUSED qt from tree $short, (9\d min|1\.5 h) ago"
+                $ok = if (-not $why) { $said -match "^exit 0 " -and $said -match $skips -and $said -match "the test was skipped|SKIPPED dev\.ps1 test" }
+                    elseif ($gate -eq "push-main") { $said.Contains("would run dev.ps1 test") -and $said.Contains($why) -and -not $said.Contains("SKIPPED dev.ps1 test") }
+                    else { $said.StartsWith("ran ") -and $said.Contains($why) -and -not $said.Contains("the test was skipped") }
+                if (-not $ok) { $problems += "$gate, a marker of this tree and $k : $said" }
+            }
+        }
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "gate proof self-check (a run without exit code 0, without ALL GREEN, or without its own marker for HEAD is refused by name; nothing is pushed; the gates merge the worktrees' records, name the parts and take no tree that went red later)" (-not $problems)
+    Record "gate proof self-check (a run without exit code 0, without ALL GREEN, or without its own marker for HEAD is refused by name; nothing is pushed; the gates merge the worktrees' records, name the parts and skip the test only when the records prove every part)" (-not $problems)
 }
 
 # The rules live in scripts\lint-exception-traps.ps1 (shared with CI, which runs it with pwsh): RUY-2051.
@@ -2475,12 +2514,15 @@ function Invoke-Stub([string]$Name) {
         if ($global:Case -eq "step type") { [Ruya.NoSuchType]::Check() }
         if ($global:Case -eq "step throw") { throw "planted" }
         if ($global:Case -eq "step exit") { exit 1 }
+        if ($global:Case -eq "step exit 0") { exit 0 }
+        if ($global:Case -eq "step stop") { Stop-Run 2 }
         if ($global:Case -eq "step break") { break }
         if ($global:Case -eq "step continue") { continue }
         if ($global:Case -match "lint") { & (Join-Path $PSScriptRoot "lint-planted.ps1") ($global:Case -split " ")[1]; Record "planted lint" ($LASTEXITCODE -eq 0) }
         if ($global:Case -match "bare") { & (Join-Path $PSScriptRoot "bare-planted.ps1") ($global:Case -split " ")[1]; Record "planted script" ($LASTEXITCODE -eq 0) }
         if ($global:Case -eq "native") { cmd.exe /c "echo a warning 1>&2"; $null = cmd.exe /c "echo a warning 1>&2" 2>&1; Get-Item "Q:\planted" }
     }
+    if ($Name -eq "Do-Rust" -and $global:Case -eq "part exit 0") { exit 0 }
     Record $Name $true
 }
 if ($global:Case -eq "release") { function Exit-HostLock($Lock) { $Lock.Mutex.ReleaseMutex(); throw "planted" } }
@@ -2508,20 +2550,22 @@ foreach ($c in ($Cases -split ",")) {
         $devCopy = Join-Path $dir "scripts\dev.ps1"; $markerCopy = Join-Path $dir "output\last-green-test.txt"
         # case -> what the run must say; "" = it is green (harmless stderr and a cmdlet error stay green).
         $left = "left before its last step, after 'Test-DevDocs': a break or continue outside a loop"
+        $out = "FAILED: dev.ps1 {0} ended before its last step, in 'Test-DevDocs': an exit in a step"
         $want = [ordered]@{ "none" = ""; "native" = ""; "step type" = "stopped by an exception: Unable to find type"; "step throw" = "stopped by an exception: planted"
-            "step exit" = "==> Test-DevDocs"; "step break" = $left; "step continue" = $left; "lint break" = $left; "lint type" = "FAILED: planted lint"; "lint throw" = "FAILED: planted lint"; "lint exit" = "FAILED: planted lint"
+            "step exit" = $out; "step exit 0" = $out; "part exit 0" = "in 'Do-Rust': an exit in a step"; "step stop" = "==> Test-DevDocs"; "step break" = $left; "step continue" = $left; "lint break" = $left; "lint type" = "FAILED: planted lint"; "lint throw" = "FAILED: planted lint"; "lint exit" = "FAILED: planted lint"
             "bare type" = "stopped by an exception: Unable to find type"; "bare throw" = "stopped by an exception: planted" }
-        $cases = @(foreach ($mode in "test", "docs") { foreach ($k in $want.Keys) { "${mode}:$k" } }) + "test:release"
+        $cases = @(foreach ($mode in "test", "docs") { foreach ($k in $want.Keys) { if ("${mode}:$k" -ne "docs:part exit 0") { "${mode}:$k" } } }) + "test:release"
         $rows = @(& powershell.exe -NoProfile -File $driver ($cases -join ",") $devCopy $markerCopy 2>&1 | ForEach-Object { "$_" })
         foreach ($c in $cases) {
             $mode, $name = $c -split ":"
-            $says = if ($name -eq "release") { "stopped by an exception: planted" } else { $want[$name] }
+            $says = if ($name -eq "release") { "stopped by an exception: planted" } else { $want[$name].Replace("{0}", $mode) }
             $row = @($rows | Where-Object { $_.StartsWith("$c|") })
             if ($row.Count -ne 1) { $problems += "$c : no result"; continue }
             $null, $code, $marked, $text = $row[0] -split "\|", 4
             $green = ($says -eq "")
             $wantMarker = "$($green -and $mode -eq 'test')"
-            if (($code -eq "0") -ne $green -or $text.Contains("ALL GREEN ($mode)") -ne $green -or -not $text.Contains($says) -or ($mode -eq "test" -and $marked -ne $wantMarker)) {
+            $wantCode = if ($green) { "0" } elseif ($name -eq "step stop") { "2" } else { "1" }
+            if ($code -ne $wantCode -or $text.Contains("ALL GREEN ($mode)") -ne $green -or -not $text.Contains($says) -or ($mode -eq "test" -and $marked -ne $wantMarker)) {
                 $problems += "$c : exit $code, marker $marked, wanted '$says': $text"
             }
         }
@@ -2533,7 +2577,7 @@ foreach ($c in ($Cases -split ",")) {
         if ($dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "exception self-check (an unknown type, a throw, an exit 1 and a break outside a loop in a step, a lint and a script without the trap each fail test and docs; native stderr does not)" (-not $problems)
+    Record "exception self-check (an unknown type, a throw, an exit and a break outside a loop in a step, a lint and a script without the trap each fail test and docs; native stderr does not)" (-not $problems)
 }
 
 # ADR-061 points 2-3 (RUY-1998): dev.ps1 test itself, with every step a stand-in, on the real scripts\test-parts.json. Which
@@ -3554,7 +3598,7 @@ function Get-AskedTree([string]$Root = $Repo) {
     $asked = Get-TreeState $Root
     if ($asked.Problem) {
         Write-Host "NOT RUN: $($asked.Problem); nothing was queued or tested (exit $HostLockNotRunExit); run it again." -ForegroundColor Yellow
-        exit $HostLockNotRunExit
+        Stop-Run $HostLockNotRunExit
     }
     return $asked
 }
@@ -3769,7 +3813,8 @@ if ($Command -eq "shots" -and $TestNames.Count -gt 0) {
 # ends here. Cmdlet errors and the stderr of native tools are not exceptions and do not (ErrorActionPreference above).
 # A `break` or `continue` outside a loop, in a step or in a script it calls, leaves the switch instead (RUY-2055): every
 # mode says at its end that it got there, and one that does not is red.
-$script:Ended = ""          # "done", "exception", or "" for a mode that was left
+# An `exit` in a step ends dev.ps1 at once, with that code, 0 included: the `finally` makes it red. Stop-Run is the way out.
+$script:Ended = ""          # "done", "left", "exception", "stopped" (Stop-Run), or "" while the mode runs
 try {
 switch ($Command) {
     "check" { Do-Check; $script:Ended = "done" }
@@ -3790,7 +3835,7 @@ switch ($Command) {
     }
     "qml" {
         Write-Host $PartialBanner -ForegroundColor Yellow
-        if ($TestNames.Count -eq 0) { Write-Host "Name at least one test file: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red; exit 2 }
+        if ($TestNames.Count -eq 0) { Write-Host "Name at least one test file: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red; Stop-Run 2 }
         $files = @(Resolve-QmlTestFiles $TestNames $NamedTestsDir)
         if ($script:Failures.Count -eq 0) {
             if ($AppRow) {
@@ -3862,7 +3907,7 @@ switch ($Command) {
             # The host-lock self-check's child must never get the lock (it would run a whole full test beside its parent).
             Exit-HostLock $fullLock
             Write-Host "ERROR: RUYA_FULLTEST_MUTEX is set (self-check hook) and the lock was free: not running a full test" -ForegroundColor Red
-            exit 4
+            Stop-Run 4
         }
         if ($script:TreeMove) { }
         elseif ($fullLock.State -ne "held") { $script:LockNotRun = $fullLock } else {
@@ -3943,13 +3988,20 @@ switch ($Command) {
         $script:Ended = "done"
     }
 }
+if (-not $script:Ended) {
+    $script:Ended = "left"
+    Record "dev.ps1 $Command left before its last step, after '$($script:StepName)': a break or continue outside a loop" $false
+}
 } catch {
     $script:Ended = "exception"
     Record "dev.ps1 $Command stopped by an exception: $_" $false
     Write-Host "    $($_.InvocationInfo.PositionMessage)`n$($_.ScriptStackTrace)" -ForegroundColor Red
-}
-if (-not $script:Ended) {
-    Record "dev.ps1 $Command left before its last step, after '$($script:StepName)': a break or continue outside a loop" $false
+} finally {
+    if (-not $script:Ended) {
+        if ($Command -eq "test") { Remove-Item $GreenMarker -ErrorAction SilentlyContinue }
+        Write-Host "FAILED: dev.ps1 $Command ended before its last step, in '$($script:StepName)': an exit in a step, or the run was stopped" -ForegroundColor Red
+        exit 1
+    }
 }
 # A red run leaves no marker, also when it went red after it was written (the release of the lock).
 if ($Command -eq "test" -and $script:Failures.Count -gt 0) { Remove-Item $GreenMarker -ErrorAction SilentlyContinue }

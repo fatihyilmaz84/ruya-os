@@ -7,7 +7,8 @@
 # Re-use of an earlier green run: `dev.ps1 test` writes output\last-green-test.txt (commit, tree, time)
 # only when it ended ALL GREEN on a clean tree whose HEAD did not move during the run. The marker is
 # accepted when it and the parts it reused are younger than 24 hours, its tree exists, and `git diff` from that tree to
-# HEAD's tree is empty (same content: the test is skipped). Anything else runs `dev.ps1 test`, which leaves out each
+# HEAD's tree is empty (same content), and the records in output\green-parts.json still prove every part on it (no later red
+# on the same inputs, the same tools): the test is skipped. Anything else runs `dev.ps1 test`, which leaves out each
 # part that a green run under 24 hours old proves on the same inputs (ADR-061, lib-test-parts.ps1).
 # A run made here counts only with exit code 0, the ALL GREEN line and (`test`) the green marker it wrote for this
 # HEAD (Get-RunGaps in green-marker.ps1, RUY-2051); the NOT PUSHED line names what was missing.
@@ -43,16 +44,16 @@ if ($branch -ne "main") {
 if (& $git status --porcelain) { Stop-Push "the working tree is not clean" }
 $head = "$(& $git rev-parse HEAD)".Trim()
 
-# What the marker proves, if anything (green-marker.ps1): Mode "same" or $null, and Why.
+# What the marker and the records prove, if anything (Get-TreeProof): Mode "same" or $null, and Why.
 . (Join-Path $PSScriptRoot "lib-test-parts.ps1")      # with green-marker.ps1 and lib-host-lock.ps1 (Invoke-DevTest, RUY-1989)
-$proof = Read-GreenMarker -Marker $marker -Head $head -Git $git
+$proof = Get-TreeProof -Root $Repo -Git $git -Head $head -Marker $marker -Reads (Merge-PartRecords -Root $Repo)
 Say $proof.Why
 if ($proof.Mode -eq "same") {
+    $proof.Reused | ForEach-Object { Say "that run itself $(Format-Reuse $_)" }
     Say "SKIPPED dev.ps1 test (all of it): this content already passed it"
 } elseif ($DryRun) {
     Say "(dry run) would run dev.ps1 test (not run in a dry run)"
-    $plan = Get-PartPlan -Root $Repo -Git $git -Tree "$(& $git rev-parse "$head^{tree}")".Trim() -Reads (Merge-PartRecords -Root $Repo)
-    Format-PartPlan $plan | ForEach-Object { Say "(dry run) $_" }
+    Format-PartPlan $proof.Plan | ForEach-Object { Say "(dry run) $_" }
 } else {
     Say "running dev.ps1 test"
     $run = Invoke-DevTest $dev

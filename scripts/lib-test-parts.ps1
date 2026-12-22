@@ -225,6 +225,22 @@ function Format-Age([DateTime]$Time) {
 function Format-PartPlan($Plan) {
     if (-not $Plan) { return "every part runs: HEAD has no valid $TestPartsFile" }
     foreach ($p in $Plan.Values) {
-        if ($p.Run) { "RUN $($p.Part): $($p.Why)" } else { "REUSED $($p.Part) from tree $($p.Record.Tree.Substring(0, 10)), $(Format-Age $p.Record.Time)" }
+        if ($p.Run) { "RUN $($p.Part): $($p.Why)" } else { Format-Reuse $p.Record }
     }
+}
+function Format-Reuse($Record) { return "REUSED $($Record.Part) from tree $($Record.Tree.Substring(0, 10)), $(Format-Age $Record.Time)" }
+
+# Whether a gate may skip `dev.ps1 test` for HEAD: the one decision of merge-gate.ps1 and push-main.ps1. A marker of HEAD's
+# tree ("same") proves the core steps; it counts only when the plan reuses every part too, so not after a later red on the
+# same inputs, on whatever tree, nor with other tools or records nobody can read.
+# Returns { Mode ("same" or $null); Why; Marker; Reused (what the marker's own run reused); Plan (what a run would do) }.
+function Get-TreeProof([string]$Root, [string]$Git, [string]$Head, [string[]]$Marker, $Reads) {
+    $proof = Select-GreenProof -Marker $Marker -Head $Head -Git $Git
+    $plan = Get-PartPlan -Root $Root -Git $Git -Tree "$(& $Git -C $Root rev-parse "$Head^{tree}")".Trim() -Reads $Reads
+    $mode = $proof.Mode; $why = $proof.Why
+    if ($mode) {
+        $runs = @(Format-PartPlan $plan | Where-Object { $_ -notlike "REUSED *" })
+        if ($runs) { $mode = $null; $why += ", but the records do not hold: $($runs -join '; ')" }
+    }
+    return [pscustomobject]@{ Mode = $mode; Why = $why; Marker = $proof.Marker; Reused = $proof.Reused; Plan = $plan }
 }

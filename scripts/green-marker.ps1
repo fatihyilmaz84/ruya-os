@@ -9,7 +9,8 @@
 #   $gaps = @(Get-RunGaps -Run <Invoke-DevTest's result> -Marker <file> -Head <sha> -Git <git.exe>)   # a run a gate made
 # The marker holds `commit`, `tree` (the tested commit's tree id, RUY-1981), one `reused <part> <tree> <time>` line per
 # part that run did not test itself (ADR-061, RUY-1998: the tree and the time of the run that did) and, last, `time`.
-# $proof.Mode: "same" (HEAD's tree equals the tested tree: the tested content, whatever commits carry it) or $null (run
+# $proof.Mode: "same" (HEAD's tree equals the tested tree: the tested content, whatever commits carry it; a gate also asks
+# the records, Get-TreeProof in lib-test-parts.ps1) or $null (run
 # `dev.ps1 test`); $proof.Why says why; $proof.Marker names the marker file that proves it. A marker proves nothing when
 # it or a part it reused is older than 24 hours, when it names no tree or one this repository lacks, or when it
 # holds a line of another form.
@@ -128,8 +129,9 @@ function Get-ChangedPaths([string]$Git, [string]$From, [string]$To) {
 # -ReusedAsOf: the moment the reused parts must have been under 24 hours old (Get-RunGaps: when the run began).
 function Read-GreenMarker([string]$Marker, [string]$Head, [string]$Git, [int]$MaxAgeHours = $GreenMaxAgeHours, [DateTime]$ReusedAsOf = (Get-Date).ToUniversalTime()) {
     $when = [DateTime]::MinValue
+    $reused = @()          # what that run did not test itself: { Part; Tree; Time }
     function Proof($Mode, [string]$Why, [string]$Commit = "") {
-        return [pscustomobject]@{ Mode = $Mode; Why = $Why; Commit = $Commit; Marker = $Marker; Time = $when }
+        return [pscustomobject]@{ Mode = $Mode; Why = $Why; Commit = $Commit; Marker = $Marker; Time = $when; Reused = $reused }
     }
     if (-not (Test-Path -LiteralPath $Marker)) { return (Proof $null "no green marker ($Marker)") }
     $now = (Get-Date).ToUniversalTime()
@@ -141,6 +143,7 @@ function Read-GreenMarker([string]$Marker, [string]$Head, [string]$Git, [int]$Ma
         if ($null -eq $tested -or $tested -gt $now -or ($ReusedAsOf - $tested).TotalHours -gt $MaxAgeHours) {
             return (Proof $null "the green marker reuses $part from a run more than $MaxAgeHours hours old ($($Matches[3]))")
         }
+        $reused += [pscustomobject]@{ Part = $part; Tree = $Matches[2]; Time = $tested }
     }
     $sha = $fields["commit"]
     if (-not ($sha -match '^[0-9a-f]{40}$')) { return (Proof $null "the green marker names no commit") }
@@ -166,7 +169,7 @@ function Select-GreenProof([string[]]$Marker, [string]$Head, [string]$Git, [int]
     $hit = $proofs | Where-Object { $_.Mode -eq "same" } | Select-Object -First 1
     if ($hit) { return $hit }
     $why = if ($proofs.Count -eq 0) { "no marker given" } else { (@($proofs | ForEach-Object { $_.Why }) -join "; ") }
-    return [pscustomobject]@{ Mode = $null; Why = $why; Commit = ""; Marker = "" }
+    return [pscustomobject]@{ Mode = $null; Why = $why; Commit = ""; Marker = ""; Reused = @() }
 }
 
 # Why a run that went green left no marker, when somebody moved HEAD or the tree under it (RUY-2055); "" for every

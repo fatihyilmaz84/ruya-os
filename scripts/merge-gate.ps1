@@ -5,7 +5,8 @@
 # Several worktrees (a merge train): `-Worktree a,b` from PowerShell (`powershell -File ... -Worktree "a,b"` arrives as one string).
 # The builder's `dev.ps1 test` wrote <worktree>\output\last-green-test.txt (commit, tree, time). Main's HEAD
 # tree equal to a tested tree (a branch merged with nothing new on main, or brought up to date before its
-# last test) proves the code: no test runs, and the marker is copied to main's output\ so push-main.ps1 can use it too.
+# last test) proves the code, as long as the records still prove every part on it (Get-TreeProof in lib-test-parts.ps1):
+# no test runs, and the marker is copied to main's output\ so push-main.ps1 can use it too.
 # Otherwise `dev.ps1 test` runs. It leaves out each part (rust, qt, vmlint) that a green run under 24 hours old proves
 # on the same inputs (ADR-061, lib-test-parts.ps1): the worktrees' records of green parts are merged into main's
 # output\green-parts.json first. A record that cannot be read, in any of them, makes every part run.
@@ -33,25 +34,14 @@ if ("$(& $git rev-parse --abbrev-ref HEAD)".Trim() -ne "main") { Say "FAIL: not 
 if (& $git status --porcelain) { Say "FAIL: the working tree is not clean"; exit 1 }
 $head = "$(& $git rev-parse HEAD)".Trim()
 
-if ($Worktree) {
-    $markers = @($Worktree | ForEach-Object { Join-Path $_ "output\last-green-test.txt" })
-    $proof = Select-GreenProof -Marker $markers -Head $head -Git $git
-    Say "builder's run: $($proof.Why)"
-} else {
-    $proof = $null
-    Say "no -Worktree given: dev.ps1 test is needed"
-}
 $records = Merge-PartRecords -Root $Repo -Worktrees $Worktree -Write:(-not $DryRun)
 if ($records.Problem) { Say "no part can be reused: $($records.Problem)" }
-$tree = "$(& $git rev-parse "$head^{tree}")".Trim()
-if ($proof -and $proof.Mode) {
-    # A later run (here, or in another worktree) may have ended red on this very tree.
-    $red = @($records.Records | Where-Object { -not $_.Green -and $_.Tree -ceq $tree -and $_.Time -ge $proof.Time })
-    if ($records.Problem) { $proof = [pscustomobject]@{ Mode = $null; Why = "nobody can tell whether a part ended red on this tree after the builder's run" }; Say $proof.Why }
-    elseif ($red) { $proof = [pscustomobject]@{ Mode = $null; Why = "$($red[0].Part) did not end green on this tree $(Format-Age $red[0].Time), after the builder's run" }; Say $proof.Why }
-}
+$markers = @($Worktree | Where-Object { $_ } | ForEach-Object { Join-Path $_ "output\last-green-test.txt" })
+$proof = Get-TreeProof -Root $Repo -Git $git -Head $head -Marker $markers -Reads $records
+Say $(if ($markers) { "builder's run: $($proof.Why)" } else { "no -Worktree given: dev.ps1 test is needed" })
 
-if ($proof -and $proof.Mode) {
+if ($proof.Mode) {
+    $proof.Reused | ForEach-Object { Say "the builder's run itself $(Format-Reuse $_)" }
     if ($DryRun) {
         Say "(dry run) path: no test - $($proof.Mode): the builder's run covers this tree"
         exit 0
@@ -62,9 +52,8 @@ if ($proof -and $proof.Mode) {
 }
 
 if ($DryRun) {
-    Say "(dry run) path: dev.ps1 test - $(if ($proof) { $proof.Why } else { 'no builder run to reuse' })"
-    $plan = Get-PartPlan -Root $Repo -Git $git -Tree $tree -Reads $records
-    Format-PartPlan $plan | ForEach-Object { Say "(dry run) $_" }
+    Say "(dry run) path: dev.ps1 test - $($proof.Why)"
+    Format-PartPlan $proof.Plan | ForEach-Object { Say "(dry run) $_" }
     exit 0
 }
 Say "running dev.ps1 test"

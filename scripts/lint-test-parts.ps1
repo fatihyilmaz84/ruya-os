@@ -37,7 +37,7 @@ if (-not (Test-Path -LiteralPath $Git)) { $Git = "git" }   # CI's Linux has no P
 # The tool states a part may name in `state`: the cases of Get-StateText in lib-test-parts.ps1 (RUY-1998).
 $PartStates = @("rust", "qt", "python", "wsl")
 # What the `test` clause calls besides steps: it tests nothing.
-$Plumbing = @("Remove-Item", "ForEach-Object", "Write-Host", "Wait-LinuxBashBuilds", "Enter-HostLock", "Exit-HostLock", "Get-TreeState", "Get-AskedTree", "Get-TreeMove", "Start-Parts", "Invoke-Part", "Complete-Parts")
+$Plumbing = @("Remove-Item", "ForEach-Object", "Write-Host", "Wait-LinuxBashBuilds", "Enter-HostLock", "Exit-HostLock", "Get-TreeState", "Get-AskedTree", "Get-TreeMove", "Start-Parts", "Invoke-Part", "Complete-Parts", "Stop-Run")
 # A command that runs something in the Linux distribution: a part that reaches one needs the state `wsl`.
 $LinuxCommands = '^(?:Invoke-LinuxBash|wsl(?:\.exe)?)$'
 
