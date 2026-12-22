@@ -11,7 +11,7 @@ use ruya_library::play::{PlayInfo, PlayRom};
 use ruya_library::profile_items::{self, Game as SteamGame, SteamRead};
 use ruya_library::roms::RomInfo;
 use ruya_library::view::View;
-use ruya_play_format::manifest::RomRequirement;
+use ruya_play_format::manifest::{RomDump, RomRequirement};
 use ruya_systems::Systems;
 use zbus::zvariant::OwnedValue;
 
@@ -19,12 +19,13 @@ const SYSTEMS: &str = "[[system]]\nid = \"megadrive\"\nname = \"Mega Drive\"\nli
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
-const PLAY_KEYS: [&str; 5] = [
+const PLAY_KEYS: [&str; 6] = [
     "play_rom_system",
     "play_rom_system_name",
     "play_rom_name",
     "play_rom_size",
     "play_rom_matches",
+    "play_rom_match_labels",
 ];
 
 fn flatpak(id: &str, title: &str, play: Option<PlayInfo>) -> Item {
@@ -45,18 +46,27 @@ fn flatpak(id: &str, title: &str, play: Option<PlayInfo>) -> Item {
     }
 }
 
+/// The label [`port`] gives the dump B; A and C have none.
+const B_LABEL: &str = "Europe, Rev 1";
+
 /// A port `play.<id>` that needs the Mega Drive game whose good dumps are `sha1s`.
 fn port(id: &str, title: &str, sha1s: &[&str]) -> Item {
     let systems = Systems::parse(SYSTEMS).unwrap();
     let need = RomRequirement {
         system: "megadrive".into(),
-        sha1: sha1s.iter().map(|s| s.to_string()).collect(),
         name: [
             ("de".to_string(), "Laternenfall".to_string()),
             ("en".to_string(), "Lanternfall".to_string()),
         ]
         .into(),
-        size: Some(1_048_576),
+        dumps: sha1s
+            .iter()
+            .map(|s| RomDump {
+                sha1: s.to_string(),
+                label: (*s == B).then(|| B_LABEL.to_owned()),
+                size: Some(1_048_576),
+            })
+            .collect(),
     };
     flatpak(
         &format!("play.{id}"),
@@ -172,6 +182,36 @@ fn one_and_several_matches_are_in_the_launchers_pick_order() {
         strings(find(&list, "flatpak:play.several"), "play_rom_matches"),
         [entry_id(3), entry_id(5), entry_id(7)]
     );
+}
+
+/// ADR-039 amendment 3: `play_rom_match_labels` names the dump of each match that has a label, on
+/// the port's record only: no key of the entry's own record holds it.
+#[test]
+fn the_matches_labels_are_the_ports_alone() {
+    let mut view = View::new(library());
+    view.set_roms(collection());
+    let list = served(&view);
+    let labels = |id: &str| -> HashMap<String, String> {
+        HashMap::try_from(
+            find(&list, id)["play_rom_match_labels"]
+                .try_clone()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let only_b = HashMap::from([(entry_id(7), B_LABEL.to_owned())]);
+    assert_eq!(labels("flatpak:play.one"), only_b);
+    assert_eq!(
+        labels("flatpak:play.several"),
+        only_b,
+        "A's two have no label"
+    );
+    assert!(
+        labels("flatpak:play.needs").is_empty(),
+        "no match, no label"
+    );
+    let entry = format!("{:?}", find(&list, &entry_id(7)));
+    assert!(!entry.contains(B_LABEL), "{entry}");
 }
 
 #[test]

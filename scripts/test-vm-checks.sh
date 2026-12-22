@@ -4072,7 +4072,7 @@ rm -f "$lp/off"/routes-*
 # The modes in the script: own ids through pkg_id (they differ from every other mode's), the cleanup, the calls
 # against Session1.xml and the profile code the other checks use.
 ids="$(grep -o 'launch_run [a-z]* [a-z_]* [a-z_]*' "$here/vm-play-check.sh" | LC_ALL=C sort | tr '\n' ',')"
-[ "$ids" = "launch_run bundled bundled_newest_pkg bundled_checks,launch_run launch with_id launch_checks,launch_run launchwindows windows_pkg launch_windows_checks," ] && pass "vm-play-check.sh: launch, launch-windows and bundled install under their own ids (launch, launchwindows, bundled)" || fail "vm-play-check.sh launch ids: '$ids'"
+[ "$ids" = "launch_run bundled bundled_newest_pkg bundled_checks,launch_run exitcodes exit_pkg exit_codes_checks,launch_run exitcodeswindows exit_windows_pkg exit_codes_windows_checks,launch_run launch with_id launch_checks,launch_run launchwindows windows_pkg launch_windows_checks," ] && pass "vm-play-check.sh: launch, launch-windows, bundled and the exit-codes modes install under their own ids" || fail "vm-play-check.sh launch ids: '$ids'"
 grep -q 'appid="\$(pkg_id "\$appid" "\$part")"' "$here/vm-play-check.sh" && pass "vm-play-check.sh: launch_run takes its id through pkg_id (RUY-887)" || fail "vm-play-check.sh: launch_run builds its id without pkg_id"
 [ "$(grep -c '^    launch_cleanup$' "$here/vm-play-check.sh")" = 1 ] && [ "$(sed -n '/^cleanup() {/{n;p}' "$here/vm-play-check.sh")" = "    launch_cleanup" ] && pass "vm-play-check.sh: the cleanup stops the launch and gives the routes back before it uninstalls" || fail "vm-play-check.sh: cleanup does not start with launch_cleanup"
 grep -A4 'name="Launch"' "$here/../api/dbus/org.ruyaos.Session1.xml" | grep -c 'type="s" direction="in"' | grep -qx 2 && grep -q 'Launch ss "\$1" "\$lprof"' "$here/vm-play-check.sh" && grep -q 'Stop s "\$linst"' "$here/vm-play-check.sh" && pass "vm-play-check.sh calls Session1.Launch as (ss) and Stop as (s), the signatures of Session1.xml" || fail "vm-play-check.sh: its Launch/Stop calls do not match Session1.xml"
@@ -4177,6 +4177,96 @@ lwc="$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh")"
 grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="app_id" type="s"' && grep -A3 'name="PreparePads"' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep -q 'name="profile" type="s"' \
     && pass "vm-play-check.sh calls Input1.PreparePads as (s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
 
+#@@ section play-exit-codes
+echo "== vm-play-check.sh exit-codes and exit-codes-windows: the exit codes a package declares (RUY-2022) =="
+ec="$tmp/exitcodes"; mkdir -p "$ec"
+# The packages: the declaration, the program and check.ini, and play.files that names what is in them.
+python3 - "$ec" "$here/../samples/hello-play-wine/package/play.json" <<'PY'
+import hashlib, json, sys, zipfile
+out, wine = sys.argv[1], json.load(open(sys.argv[2], encoding="utf-8"))
+native = {"id": "org.example.hello", "build": 1, "run": {"runner": "native", "command": ["${payload}/hello-game"]}}
+for name, m, path in (("native", native, "payload/hello-game"), ("wine", wine, "payload/Program/check.ini")):
+    with zipfile.ZipFile("%s/%s.zip" % (out, name), "w") as z:
+        z.writestr("play.json", json.dumps(m))
+        z.writestr("play.files", json.dumps({"p": path, "s": 1, "h": "0" * 64, "x": True}) + "\n")
+        z.writestr(path, b"?")
+PY
+ec_read() { # <zip> <path>: id, exit_codes, does play.files name the file's bytes, then the file
+    python3 -c '
+import hashlib, json, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+m, b, e = json.loads(z.read("play.json")), z.read(sys.argv[2]), json.loads(z.read("play.files"))
+print(m["id"], json.dumps(m["run"].get("exit_codes"), sort_keys=True), (e["s"], e["h"]) == (len(b), hashlib.sha256(b).hexdigest()))
+sys.stdout.write(b.decode())
+' "$1" "$2" | tr -d '\r'
+}
+bash "$here/vm-play-check.sh" exitpkg "$ec/native.zip" "$ec/native-out.zip" org.example.hello_exitcodes
+got="$(ec_read "$ec/native-out.zip" payload/hello-game)"
+[ "$(echo "$got" | head -1)" = 'org.example.hello_exitcodes {"1": "ok", "42": "ok"} True' ] && pass "exit-codes: the copy declares 1 and 42 and lists its program's own bytes" || fail "exitpkg: '$got'"
+echo "$got" | sed '1d; /^sleep /d' > "$ec/program"
+echo 7 > "$ec/exit-code"; XDG_DATA_HOME="$ec" sh "$ec/program"; rc=$?
+[ "$rc" = 7 ] && pass "exit-codes: the program ends with the code in <data>/exit-code" || fail "exit-codes: the program ended with $rc, want 7"
+bash "$here/vm-play-check.sh" exitwinpkg "$ec/wine.zip" "$ec/wine-out.zip" org.example.helloplaywine_exitcodeswindows
+got="$(ec_read "$ec/wine-out.zip" payload/Program/check.ini | tr '\n' '|')"
+[ "$got" = 'org.example.helloplaywine_exitcodeswindows {"42": "ok"} True|edition=1|exit=42|' ] && pass "exit-codes-windows: the sample declares 42 and check.ini tells check.exe to end with it" || fail "exitwinpkg: '$got'"
+grep -q 'number_in(_wfopen(ini, L"r"), "exit")' "$here/../samples/hello-play-wine/src/check.c" && pass "check.c ends with the exit= of check.ini" || fail "check.c does not read exit= from check.ini"
+# The journal line is app-run's own.
+grep -q 'ended with exit code {exit_code}, which its package declares a normal end' "$here/../services/ruya-session/src/app_run.rs" && pass "exit-codes: the line looked for in the journal is the one app-run logs" || fail "app_run.rs and vm-play-check.sh disagree on the line of a declared exit code"
+# The two modes against a stubbed console. EC_BUG: silent (no journal line), deaf (a declared code is still a crash),
+# greedy (every code is a normal end), one (the launcher still ends its own failures with 1, which the package declares),
+# early (AppExited is right, but app-run also logs an undeclared code as a normal end). The journal keeps every start's
+# lines: starts of one second are all in --since.
+ec_run() { # <function> <bug>: the mode's output, then its verdict
+    (
+        fail=0; lprof=p1; appid=x; w="$ec/run"; work="$w"; state="$w/state"; lzip="$w/l.zip"; log="$w/journal"
+        rm -rf "$w"; mkdir -p "$w/state/incoming"; : > "$log"; echo 42 > "$w/win"
+        ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
+        start_monitor() { :; }; avc_checks() { :; }; sign_in() { :; }
+        install() { :; }; install_wait() { echo ok; }; journalctl() { cat "$log"; }
+        bump_build() { : > "$2"; echo 3; echo "$4" | sed -n 's/^exit=//p' > "$w/win"; }
+        # the profile's data folder is under $w here
+        rm() { :; }
+        runuser() { shift 3; if [ "$1" = sh ]; then echo "$6" > "$w/code"; else : > "$w/broken"; fi; }
+        start_app() { :; }
+        expect_exit() {
+            local code declared="1 42" got
+            if [ "$ec_fn" = exit_codes_windows_checks ]; then code="$(cat "$w/win")"; declared=42; else code="$(cat "$w/code")"; fi
+            [ -e "$w/broken" ] && { code=125; [ "$ec_bug" = one ] && code=1; }
+            got="$code crashed"
+            case " $declared " in *" $code "*) [ "$ec_bug" = deaf ] || got="0 quit" ;; *) [ "$ec_bug" = greedy ] && got="0 quit" ;; esac
+            { [ "$got" = "0 quit" ] || [ "$ec_bug" = early ]; } && [ "$ec_bug" != silent ] && echo "ruya-session app-run: $1 ended with exit code $code, which its package declares a normal end" >> "$log"
+            [ "$got" = "$4" ] && ok "$5: AppExited $got" || { bad "$5: AppExited '$got', want '$4'"; return 1; }
+        }
+        ec_fn="$1"; ec_bug="$2"
+        eval "$(sed -n '/^exit_case() {/,/^}/p; /^exit_codes_checks() {/,/^}/p; /^exit_codes_windows_checks() {/,/^}/p' "$here/vm-play-check.sh")"
+        "$1"
+        echo "fail=$fail"
+    ) 2>&1
+}
+out="$(ec_run exit_codes_checks none)"
+expect_lacks "exit-codes: a good console has no FAIL" "$out" "FAIL"
+for want in "the game ends with 42 (declared ok): AppExited 0 quit" "the journal names the real code: 42" "the game ends with 1 (declared ok): AppExited 0 quit" \
+    "the game ends with 4 (not declared): AppExited 4 crashed" "the launcher fails before the game: AppExited 125 crashed" "exit code 125 is not taken for a normal end" "fail=0"; do
+    expect_contains "exit-codes: $want" "$out" "$want"
+done
+out="$(ec_run exit_codes_windows_checks none)"
+expect_lacks "exit-codes-windows: a good console has no FAIL" "$out" "FAIL"
+for want in "check.exe ends with 42 (declared ok): AppExited 0 quit" "the journal names the real code: 42" "check.exe ends with 4 (not declared): AppExited 4 crashed" "fail=0"; do
+    expect_contains "exit-codes-windows: $want" "$out" "$want"
+done
+for case in "exit_codes_checks:silent:FAIL: the journal does not say that play.x ended with the declared exit code 42" \
+    "exit_codes_checks:deaf:FAIL: the game ends with 42 (declared ok): AppExited '42 crashed', want '0 quit'" \
+    "exit_codes_checks:greedy:FAIL: the game ends with 4 (not declared): AppExited '0 quit', want '4 crashed'" \
+    "exit_codes_checks:early:FAIL: app-run took exit code 4 for a normal end" \
+    "exit_codes_checks:one:FAIL: the launcher fails before the game: AppExited '0 quit', want '125 crashed'" \
+    "exit_codes_windows_checks:deaf:FAIL: check.exe ends with 42 (declared ok): AppExited '42 crashed', want '0 quit'" \
+    "exit_codes_windows_checks:greedy:FAIL: check.exe ends with 4 (not declared): AppExited '0 quit', want '4 crashed'"; do
+    fn="${case%%:*}"; rest="${case#*:}"; bug="${rest%%:*}"
+    out="$(ec_run "$fn" "$bug")"
+    expect_contains "$fn: $bug FAILs" "$out" "${rest#*:}"
+    expect_contains "$fn: $bug ends failed" "$out" "fail=1"
+done
+
 #@@ section library-runners
 echo "== vm-library-check.sh runners: Library1 ListRunners and the runner choice (RUY-959) =="
 rj() { printf '%s' "$1" | bash "$here/vm-library-check.sh" runnersjudge 2>&1; }
@@ -4270,7 +4360,7 @@ mkdir -p "$rp/launcher/bin" "$rt/files/lib/wine/x86_64-windows"
 cat > "$rp/launcher/bin/ruya-play-launch" <<'SHIMEOF'
 #!/bin/sh
 echo "ruya-play-launch: ${FAKE_LAUNCH_SAYS:-This game's play.files cannot be read (no file); reinstall it. [package.read_failed]}" >&2
-exit 1
+exit "${FAKE_LAUNCH_STATUS:-125}"
 SHIMEOF
 chmod +x "$rp/launcher/bin/ruya-play-launch"
 hash_ok="$(printf 'ab%.0s' $(seq 32))"
@@ -4450,6 +4540,8 @@ out="$(rc_ "$tmp/links.good" FAKE_PACK_REFUSE=1)"; rc=$?
 [ "$rc" = 1 ] && expect_contains "runner: a refused runner.json FAILs" "$out" "FAIL ProtonGE11: runner-check ok=no" || fail "runner: a refused runner: exit $rc"
 out="$(rc_ "$tmp/links.good" FAKE_LAUNCH_SAYS="something else")"; rc=$?
 [ "$rc" = 1 ] && expect_contains "runner: a launcher that does not refuse in its own words FAILs" "$out" "FAIL the launcher outside a sandbox" || fail "runner: the launcher's answer: exit $rc"
+out="$(rc_ "$tmp/links.good" FAKE_LAUNCH_STATUS=1)"; rc=$?
+[ "$rc" = 1 ] && expect_contains "runner: a launcher that ends its own failure with 1, which a package may declare, FAILs (ADR-060)" "$out" "FAIL the launcher outside a sandbox: exit 1" || fail "runner: the launcher's status: exit $rc"
 # The label comes from the image's policy (RUY-999): the module has the file context and the Containerfile loads it.
 grep -qF '(filecon "/usr/lib/ruyaos/play/runners(/.*)?" file (system_u object_r textrel_shlib_t ((s0) (s0))))' "$here/../image/rootfs/usr/share/selinux/packages/ruyaos/ruya_play_runners.cil" && pass "ruya_play_runners.cil labels the runner trees textrel_shlib_t" || fail "ruya_play_runners.cil has no textrel_shlib_t file context for /usr/lib/ruyaos/play/runners"
 grep -Eq '^[[:space:]]*&& semodule -i .* -i /usr/share/selinux/packages/ruyaos/ruya_play_runners\.cil' "$here/../image/Containerfile" && pass "the Containerfile loads ruya_play_runners.cil with semodule -i" || fail "the Containerfile does not load ruya_play_runners.cil"
@@ -5211,10 +5303,10 @@ if tool == "busctl":
         print('s "p1"')
         sys.exit(0)
     # RUY-1384: import over the bus. Devices1 lists one stick (the folder STICK of the media folder) unless
-    # no_stick; busctl monitor prints the signals of the job at once; the job is job-1 and its five entries
+    # no_stick; busctl monitor prints the signals of the job at once; the job is job-1 and its seven entries
     # the ids below.
     import json
-    bus_ids = ["e" * 31 + str(k) for k in range(5)]
+    bus_ids = ["e" * 31 + str(k) for k in range(7)]
     def var(sig, value):
         return {"type": sig, "data": value}
     if "monitor" in args and "ScanFinished" in line:
@@ -5292,8 +5384,8 @@ if tool == "busctl":
             n = 0
         refused = (who == "ruya-platform" and "platform_denied" in bugs) or (who == "ruya-library" and "library_denied" in bugs)
         if bus_ids[0] in args and not refused:
-            # The import's entries: only the nes and the snes file have a system (the sets need one).
-            print('saa{sv} "ok" 0' if "nes_unlisted" in bugs else 'saa{sv} "ok" 2 1 "id" s "%s" 1 "id" s "%s"' % (bus_ids[3], bus_ids[4]))
+            # The import's entries: the nes and the snes file, the gdi and the pregap cue have a system (the other sets need one).
+            print('saa{sv} "ok" 0' if "nes_unlisted" in bugs else 'saa{sv} "ok" 4' + "".join(' 1 "id" s "%s"' % i for i in bus_ids[3:]))
             sys.exit(0)
         if "sha1s" in args and not refused:
             # ADR-048 A23: the headered .smc of the stick, found by the sha1 of its bytes after the header (by the whole
@@ -5460,7 +5552,7 @@ if tool == "busctl":
         # What the import did (RUY-1960): added, duplicates, not_games, problems.
         kind_p = os.path.join(rt, "import-kind")
         kind = open(kind_p).read() if os.path.exists(kind_p) else "first"
-        did = {"first": (5, 0, 0, 3), "again": (0, 5, 0, 3), "zip": (1, 0, 0, 0), "sig": (3, 0, 0, 0), "gb": (1, 0, 2, 2)}[kind]
+        did = {"first": (7, 0, 0, 3), "again": (0, 7, 0, 3), "zip": (1, 0, 0, 0), "sig": (3, 0, 0, 0), "gb": (1, 0, 2, 2)}[kind]
         if "dups_problems" in bugs:   # one count for both, as the codes were kept before A21
             did = (did[0], 0, did[2], did[1] + did[3])
         if "counts_lost" not in bugs:
@@ -5482,7 +5574,8 @@ if tool == "busctl":
             rows = [row("cue/Missing.cue", "", "bad-set", "member-missing"), row("zip/Set.zip", "../evil.nes", "bad-name", "unsafe-path"),
                     row("zip/Set.zip", "inner.zip", "unsupported", "nested-archive")]
             if open(os.path.join(rt, "import-kind")).read() == "again":
-                dups = [row(f, m, "duplicate", "duplicate") for f, m in (("cue/Game.cue", ""), ("good.nes", ""), ("m3u/Game.m3u", ""),
+                dups = [row(f, m, "duplicate", "duplicate") for f, m in (("cue/Game.cue", ""), ("gdi/Disc.gdi", ""), ("good.nes", ""),
+                                                                       ("m3u/Game.m3u", ""), ("pregap/Pregap.cue", ""),
                                                                        ("snes/Headered.smc", ""), ("zip/Set.zip", "Set/Set.cue"))]
                 rows = dups + rows if "problems_order" in bugs else rows + dups
             print(json.dumps(var("saa{sv}", ["ok", [] if "problems_lost" in bugs else rows])))
@@ -5529,8 +5622,10 @@ if tool == "busctl":
         if not allowed:
             print(denied)
         elif member == "ManageList" and bus_ids[0] in args:
-            members = {0: 2, 1: 4 if "bus_members" in bugs else 5, 2: 4, 3: 1, 4: 1}
-            entries = [{"id": var("s", i), "system": var("s", {3: "nes", 4: "snes"}.get(k, "")),
+            members = {0: 2, 1: 4 if "bus_members" in bugs else 5, 2: 4, 3: 1, 4: 1, 5: 4, 6: 3}
+            # bus_unsigned: the pregap cue read at its file's first byte, so its signature is not found (ADR-048 A29).
+            system = {3: "nes", 4: "snes", 5: "dreamcast", 6: "" if "bus_unsigned" in bugs else "saturn"}
+            entries = [{"id": var("s", i), "system": var("s", system.get(k, "")),
                         "members": var("a(sta{ss})", [["m%d" % m, 1, {}] for m in range(members[k])])} for k, i in enumerate(bus_ids)]
             print(json.dumps(var("saa{sv}", ["ok", entries])))
         elif member == "ListLocations" and os.path.exists(os.path.join(rt, "state", "index.json")):
@@ -5606,12 +5701,15 @@ if tool == "journalctl" and "ruya-romimport@*" in line:
         print('ruya-romimport: problem member-missing: "cue/Missing.cue"')
         print('ruya-romimport: problem unsafe-path: "zip/Set.zip" entry "../evil.nes"')
         print('ruya-romimport: problem nested-archive: "zip/Set.zip" entry "inner.zip"')
-    print("ruya-romimport: done: 18 walked, 5 entries, 4 problems, 24712 bytes staged")
+    print("ruya-romimport: done: 25 walked, 7 entries, 4 problems, 24712 bytes staged")
     print("ruya-romimport: refused: not-the-peer")
     # RUY-1744: the scan's line, its counts as the real helper's for the check's drive.
     print("ruya-romimport: scanned: 15 files, 3 folders, %d not games, 1 incomplete, 3 problems" % (0 if "scan_games" in bugs else 2))
     if "journal_names" in bugs:
         print("ruya-romimport: cannot open good.nes")
+    for bug, name in (("journal_gdi", "gdi/Disc.gdi"), ("journal_pregap", "pregap/Pregap.cue")):
+        if bug in bugs:
+            print("ruya-romimport: cannot open " + name)
     sys.exit(0)
 if tool == "journalctl" and "ruya-romfetch@*" in line:
     # RUY-1418 (ident): the helper is asked only when the check's bug says so.
@@ -5769,8 +5867,12 @@ if tool == "probe" and args[0] == "romimport":
     # The headered .smc: the sha1 of the bytes after its copier header (ADR-048 A23), of the whole file with smc_whole.
     smc = open(os.path.join(drive, "snes/Headered.smc"), "rb").read()
     print("ENTRY file path=snes/Headered.smc inner= members=1 discs=1 primary=%s names=Headered.smc staged=13" % hashlib.sha1(smc if "smc_whole" in bugs else smc[512:]).hexdigest())
-    print("DONE walked=18 entries=%d problems=4 bytes=24712 not_games=0" % (7 if "set_split" in bugs else 5))
-    for n in range(1, 14):
+    # The gdi (gdi_audio: the audio track's hash, its largest file) and the pregap cue (cue_first: its first data track's
+    # hash, as before ADR-048 A29; boot_at_0: its signature read at the file's first byte).
+    print("ENTRY gdi path=gdi/Disc.gdi inner= members=4 discs=1 primary=%s names=Disc.gdi,t1.bin,t2.raw,t3.bin staged=14,15,16,17 boot=3@0" % sha("gdi/t2.raw" if "gdi_audio" in bugs else "gdi/t3.bin"))
+    print("ENTRY cue path=pregap/Pregap.cue inner= members=3 discs=1 primary=%s names=Pregap.cue,p1.bin,p2.bin staged=18,19,20 boot=1@%d" % (sha("pregap/p1.bin" if "cue_first" in bugs else "pregap/p2.bin"), 0 if "boot_at_0" in bugs else 352800))
+    print("DONE walked=25 entries=%d problems=4 bytes=24712 not_games=0" % (9 if "set_split" in bugs else 7))
+    for n in range(1, 21):
         print("STAGED %d %s ruya-romimport ruya-romstage 2352" % (n, "644" if "staged_644" in bugs and n == 3 else "640"))
     sys.exit(0)
 if tool == "probe" and args[0] in ("media-list", "media-open", "stage-job", "stage-write", "stage-read"):
@@ -6155,9 +6257,11 @@ expect_contains "vm-library-check.sh addedjudge: a record without added fails" "
 expect_contains "vm-library-check.sh addedjudge: no reply fails" "$(aj "" "$aj_floor" flatpak:t.New=new)" "no ListItems reply"
 # RUY-1985: vm-library-check.sh romlinkjudge reads ListItems (busctl --json=short): the port and its entry linked both ways.
 P=play.test.romlink_library
-rl_port() { # <matches json> [name]
-    printf '{"id":{"type":"s","data":"flatpak:%s"},"source":{"type":"s","data":"flatpak"},"play":{"type":"b","data":true},"play_rom_system":{"type":"s","data":"chip8"},"play_rom_system_name":{"type":"s","data":"CHIP-8"},"play_rom_name":{"type":"s","data":"%s"},"play_rom_size":{"type":"t","data":24},"play_rom_matches":{"type":"as","data":%s},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"flatpak:%s"},"source":{"type":"s","data":"flatpak"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":true}}]}}' \
-        "$P" "${2:-RomLink test ROM}" "$1" "$P"
+rl_port() { # <matches json> [name [labels json]]: by default the entry's label when it is a match
+    local labels="${3:-}"
+    [ -n "$labels" ] || { [ "$1" = "[]" ] && labels='{}' || labels="{\"rom:$S\":\"Test, Rev 1\"}"; }
+    printf '{"id":{"type":"s","data":"flatpak:%s"},"source":{"type":"s","data":"flatpak"},"play":{"type":"b","data":true},"play_rom_system":{"type":"s","data":"chip8"},"play_rom_system_name":{"type":"s","data":"CHIP-8"},"play_rom_name":{"type":"s","data":"%s"},"play_rom_size":{"type":"t","data":24},"play_rom_matches":{"type":"as","data":%s},"play_rom_match_labels":{"type":"a{ss}","data":%s},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"flatpak:%s"},"source":{"type":"s","data":"flatpak"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":true}}]}}' \
+        "$P" "${2:-RomLink test ROM}" "$1" "$labels" "$P"
 }
 rl_entry() { # <ports json> [size]
     printf '{"id":{"type":"s","data":"rom:%s"},"source":{"type":"s","data":"rom"},"rom_system":{"type":"s","data":"chip8"},"rom_size":{"type":"t","data":%s},"rom_ports":{"type":"as","data":%s},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"rom:%s"},"source":{"type":"s","data":"rom"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":true}}]}}' \
@@ -6170,6 +6274,9 @@ expect_contains "vm-library-check.sh romlinkjudge linked: no match fails" "$(rlj
 expect_contains "vm-library-check.sh romlinkjudge linked: no port back fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")" "$(rl_entry '[]')")" linked "$P" "$S")" "rom:$S ports []"
 expect_contains "vm-library-check.sh romlinkjudge linked: a size of 0 fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")" "$(rl_entry "[\"flatpak:$P\"]" 0)")" linked "$P" "$S")" "size 0"
 expect_contains "vm-library-check.sh romlinkjudge linked: another name fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]" Other)" "$(rl_entry "[\"flatpak:$P\"]")")" linked "$P" "$S")" "names Other"
+expect_contains "vm-library-check.sh romlinkjudge linked: no label fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]" "" '{}')" "$(rl_entry "[\"flatpak:$P\"]")")" linked "$P" "$S")" "labels {}, want {'rom:$S': 'Test, Rev 1'}"
+expect_contains "vm-library-check.sh romlinkjudge linked: another label fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]" "" "{\"rom:$S\":\"USA\"}")" "$(rl_entry "[\"flatpak:$P\"]")")" linked "$P" "$S")" "labels {'rom:$S': 'USA'}"
+expect_contains "vm-library-check.sh romlinkjudge apart: a label left fails" "$(rlj "$(ij_list "$(rl_port '[]' "" "{\"rom:$S\":\"Test, Rev 1\"}")")" apart "$P" "$S")" "want {}"
 expect_contains "vm-library-check.sh romlinkjudge linked: no entry fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")")" linked "$P" "$S")" "0 records hold rom:$S"
 expect_contains "vm-library-check.sh romlinkjudge apart: no match and no entry passes" "$(rlj "$(ij_list "$(rl_port '[]')")" apart "$P" "$S")" "PASS: romlink_judge apart"
 expect_contains "vm-library-check.sh romlinkjudge apart: a match left fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")")" apart "$P" "$S")" "matches ['rom:$S'], want []"
@@ -6188,18 +6295,19 @@ for want in "PASS: ruya-romimport.socket is active" "PASS: $rt/ruya-romimport.so
     "PASS: the helper unit has MemoryMax=536870912" "PASS: the helper unit has RuntimeMaxUSec=1h" "PASS: its syscall filter keeps recvmsg" \
     "PASS: its syscall filter refuses connect" "PASS: the loose file is one entry" "PASS: the cue and its three tracks are one entry" \
     "PASS: the m3u of two discs is one entry, its hash the first disc's" "PASS: the zip's cue set is one entry" "PASS: the symlink is refused" \
+    "PASS: the gdi's hash is its largest data track's" "PASS: the pregap cue's hash is its largest data track's" \
     "PASS: the zip's ../ entry is refused" "PASS: the zip inside the zip is not unpacked" "PASS: the cue with a missing track is refused" \
-    "PASS: the job is done with five entries" "PASS: no set member is an entry of its own" "PASS: the 13 members are staged" \
+    "PASS: the job is done with seven entries" "PASS: no set member is an entry of its own" "PASS: the 20 members are staged" \
     "PASS: the headered .smc's hash is its dump's" "PASS: the headered .smc is found by its dump's sha1, its header 512" \
     "PASS: root is not the peer" "PASS: nobody cannot reach the socket" "PASS: the helper's journal line has the job's totals" \
     "PASS: the helper's journal names no file that is no problem" "PASS: the helper's journal names the problem link-or-device with its file" \
     "PASS: the helper's journal names the problem member-missing with its file" "PASS: the helper's journal names the problem nested-archive with its file" \
     "PASS: ImportAvailable is true with the stick (stick-1)" \
     "PASS: an Import with no owner is not-allowed" "PASS: an Import of a volume Devices1 does not list is not-found" \
-    "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the five new ids" \
+    "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the seven new ids" \
     "PASS: ruya-platform may not call JobProblems (the shell's)" "PASS: JobProblems (as ruya-shell) names the three problems from the drive's root" \
     "PASS: ListJobs names no file of the drive" "PASS: JobProblems of no job is not-found" "PASS: a second import of the stick adds nothing" \
-    "PASS: its JobProblems has the three problems first, then the five duplicates" "PASS: the zipped disc image is the one game the scan could not check" \
+    "PASS: its JobProblems has the three problems first, then the seven duplicates" "PASS: the zipped disc image is the one game the scan could not check" \
     "PASS: JobChanged carried the owner and the final state" "PASS: ManageList (as ruya-platform) has the nes and the snes file" \
     "PASS: ListEntries (as ruya-platform) lists the nes and the snes file" "PASS: CancelJob by another profile, not an admin, is not-allowed" \
     "PASS: CancelJob of the finished job by its owner is ok" "PASS: the imported entries are deleted again" \
@@ -6227,7 +6335,8 @@ done
 mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
 for case in "sock_open:FAIL: $rt/ruya-romimport.sock is '666 ruya-gamedata'" \
     "ungrouped:FAIL: ruya-romimport is not in ruya-romstage" "set_split:FAIL: the cue and its three tracks are one entry" \
-    "set_split:FAIL: 7 entries, want 5" "smc_whole:FAIL: the headered .smc's hash is its dump's" "m3u_primary:FAIL: the m3u of two discs is one entry, its hash the first disc's" \
+    "set_split:FAIL: 9 entries, want 7" "gdi_audio:FAIL: the gdi's hash is its largest data track's" \
+    "cue_first:FAIL: the pregap cue's hash is its largest data track's" "boot_at_0:FAIL: the pregap cue's hash is its largest data track's" "smc_whole:FAIL: the headered .smc's hash is its dump's" "m3u_primary:FAIL: the m3u of two discs is one entry, its hash the first disc's" \
     "m3u_discs:FAIL: the m3u of two discs is one entry, its hash the first disc's, its disc count 2" \
     "staged_644:FAIL: the staged files:" "peer_ok:FAIL: root is not the peer" "nobody_connects:FAIL: nobody cannot reach the socket"; do
     roms_case import "$case"
@@ -6236,7 +6345,9 @@ done
 #@@ section roms-import-bus uses roms-fake
 # import: each bug of the helper's journal and of the import over the bus (Devices1's stick, the job).
 mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
-for case in "journal_names:FAIL: the helper's journal names a file that is no problem" "down:FAIL: ruya-romimport.socket is not active" \
+for case in "journal_names:FAIL: the helper's journal names a file that is no problem" \
+    "journal_gdi:FAIL: the helper's journal names a file that is no problem" "journal_pregap:FAIL: the helper's journal names a file that is no problem" \
+    "down:FAIL: ruya-romimport.socket is not active" \
     "journal_silent:FAIL: the helper's journal names the problem member-missing with its file" \
     "unavailable:FAIL: ImportAvailable is true with the stick" "job_failed:FAIL: the job finished ok in its copy phase" \
     "mine_served:FAIL: the job finished ok in its copy phase" "counts_lost:FAIL: the job finished ok in its copy phase" \
@@ -6257,7 +6368,8 @@ done
 # import: each bug of the job's signals, the platform's reads and CancelJob.
 mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
 for case in "no_signals:FAIL: EntriesChanged carried 0 new ids" \
-    "no_signals:FAIL: JobChanged carried the owner" "few_ids:FAIL: EntriesChanged carried 3 new ids, want 5" \
+    "no_signals:FAIL: JobChanged carried the owner" "few_ids:FAIL: EntriesChanged carried 3 new ids, want 7" \
+    "bus_unsigned:FAIL: ManageList (as ruya-platform) has the nes and the snes file" \
     "bus_members:FAIL: ManageList (as ruya-platform) has the nes and the snes file" "nes_unlisted:FAIL: ListEntries (as ruya-platform) lists the nes and the snes file" \
     "bus_header_whole:FAIL: the headered .smc is found by its dump's sha1" "bus_header_zero:FAIL: the headered .smc is found by its dump's sha1" \
     "cancel_any:FAIL: CancelJob by another profile" \
@@ -7509,7 +7621,7 @@ python3 - "$rd/in.zip" <<'PY'
 import json, sys, zipfile
 m = {"format": 1, "id": "org.example.hellorecomp", "build": 1, "name": {"en": "Hello"},
      "run": {"runner": "native", "command": ["${payload}/chip8", "--rom", "${rom}"], "cwd": "${payload}"},
-     "requires": {"rom": [{"system": "chip8", "sha1": ["8" * 40], "name": {"en": "Old"}, "size": 418}]},
+     "requires": {"rom": [{"system": "chip8", "name": {"en": "Old"}, "dumps": [{"sha1": "8" * 40, "size": 418}]}]},
      "permissions": {"network": False}, "art": {"icon": "art/icon.png"}}
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("play.json", json.dumps(m))
@@ -7551,7 +7663,7 @@ rdjudge() { bash "$here/vm-play-check.sh" romlogjudge "$rdlog" "${1:-$rd/rom.bin
 # trust crate's golden grant; the parse of `flatpak info --show-permissions` keeps that line; without the sample, its ROM
 # text or its package it is SKIPPED.
 echo "== vm-play-check.sh rom-door: the ROM-door sample as a .play, requires.rom and the door's one line (RUY-1937, RUY-1973) =="
-rdjson() { python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); print(m["id"], m["run"]["command"], m.get("requires", {}).get("rom", [{}])[0].get("sha1"))' "$rd/out/play.json" 2>&1; }
+rdjson() { python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); r = m.get("requires"); print(m["id"], m["run"]["command"], r and [d["sha1"] for d in r["rom"][0]["dumps"]])' "$rd/out/play.json" 2>&1; }
 if rdpkg; then pass "rompkg: the folder is written"; else fail "rompkg: status $?"; fi
 got="$(rdjson)"
 [ "$got" = "org.example.x_romdoor ['\${payload}/run', '--rom', '\${rom}'] ['$(printf '8%.0s' $(seq 40))']" ] \
@@ -7564,7 +7676,7 @@ cmp -s "$rd/chip8" "$rd/out/payload/chip8" && [ "$(cat "$rd/out/payload/lib/libS
 rdpkg none || fail "rompkg none: status $?"
 got="$(rdjson)"
 [ "$got" = "org.example.x_romdoor ['\${payload}/run'] None" ] && pass "rompkg none: no requires and no \${rom} in the command (build 1)" || fail "rompkg none: '$got'"
-want='{"rom": [{"system": "chip8", "sha1": ["'"$(printf 'a%.0s' $(seq 40))"'"], "name": {"en": "T"}, "size": 418}]}'
+want='{"rom": [{"system": "chip8", "name": {"en": "T"}, "dumps": [{"sha1": "'"$(printf 'a%.0s' $(seq 40))"'", "size": 418}]}]}'
 rdpkg "$want" || fail "rompkg with requires: status $?"
 got="$(rdjson)"
 [ "$got" = "org.example.x_romdoor ['\${payload}/run', '--rom', '\${rom}'] ['$(printf 'a%.0s' $(seq 40))']" ] \
@@ -7619,7 +7731,8 @@ expect_contains "romfailjudge: AppExited with another reason FAILs" "$(rdfail)" 
 python3 -I -c 'import hashlib, json, re, sys
 rom = bytes.fromhex(re.sub(r";[^\n]*", "", open(sys.argv[1], encoding="utf-8").read()))
 need = json.load(open(sys.argv[2], encoding="utf-8"))["requires"]["rom"][0]
-sys.exit(0 if (need["system"], need["sha1"], need["size"]) == ("chip8", [hashlib.sha1(rom).hexdigest()], len(rom)) else 1)' \
+got = [(d["sha1"], d["size"]) for d in need["dumps"]]
+sys.exit(0 if need["system"] == "chip8" and got == [(hashlib.sha1(rom).hexdigest(), len(rom))] else 1)' \
     "$here/../samples/chip8/rom/test.ch8.hex" "$here/../samples/hello-recomp/package/play.json" \
     && pass "samples/hello-recomp's requires.rom is the ROM samples/chip8/rom/test.ch8.hex makes (sha1 and size)" || fail "samples/hello-recomp/package/play.json's requires.rom is not the test ROM"
 grep -q '"--rom"' "$here/../samples/hello-recomp/package/play.json" && grep -q 'printf("ROM %s: %zu bytes\\n"' "$here/../samples/chip8/src/main.c" \
@@ -8222,7 +8335,7 @@ got="$(fin busy pass)"
     && pass "play: a failed cleanup makes the verdict FAIL (no FAIL after a PASS line) and exit 1" || fail "play: a failed cleanup: $got"
 got="$(fin ok fail)"
 [ "$(echo "$got" | tail -2 | head -1)" = "vm-play-check perms: FAIL" ] && [ "$(echo "$got" | tail -1)" = "rc=1" ] && pass "play: a failed step ends with the FAIL verdict and exit 1" || fail "play: a failed step: $got"
-grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 10 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
+grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 12 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
     && pass "play: every mode with the EXIT trap ends through finish" || fail "play: a mode prints its verdict before the cleanup"
 # the check mode stops the app it launched and waits for its end before the cleanup removes it
 stop_fn="$(sed -n '/^stop_wait() {/,/^}/p' "$pcs")"

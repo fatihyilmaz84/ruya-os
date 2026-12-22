@@ -5,7 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
+
+use ruya_fs::FileId;
 
 use crate::x11::{
     file_in, instance_dir, lock_path, satellite_env, socket_path, End, X11Os, X11_SOCKET_DIR,
@@ -16,10 +18,18 @@ pub(crate) const APP: &str = "io.github.divVerent.aaaaxy";
 pub(crate) const PLAY: &str = "play.com.example.hop";
 /// The profile's home (`HOME`).
 pub(crate) const HOME: &str = "/var/home/ruya-p1";
-/// The wall clock of the fake: the run is spawned at this time.
-pub(crate) fn wall() -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(1_766_300_000)
+/// The status file with inode `inode`, last written `at` seconds from an arbitrary moment.
+pub(crate) fn file_id(at: i64, inode: u64) -> FileId {
+    let base = UNIX_EPOCH + Duration::from_secs(1_766_300_000);
+    let away = Duration::from_secs(at.unsigned_abs());
+    FileId {
+        modified: if at < 0 { base - away } else { base + away },
+        inode,
+    }
 }
+/// A read of a `.play` app's status file: its bytes and which file it is, or the error's kind
+/// (`None`: there is no file, `NotFound`).
+pub(crate) type PlayState = Option<Result<(Vec<u8>, FileId), io::ErrorKind>>;
 pub(crate) const RUNTIME: &str = "/run/user/1001";
 pub(crate) const WAYLAND: &str = "/run/ruya-wayland/ruya-p1";
 /// The unit's `NOTIFY_SOCKET` (the user manager's).
@@ -83,9 +93,12 @@ pub(crate) struct Fake {
     pub(crate) sent: Vec<(String, String)>,
     /// The pid of the app's run, once it started.
     pub(crate) app_pid: Option<u32>,
-    /// What a read of a `.play` app's status file gives: its bytes and last change, or the
-    /// error's kind (`None`: there is no file, `NotFound`).
-    pub(crate) play_state: Option<Result<(Vec<u8>, SystemTime), io::ErrorKind>>,
+    /// What a read of a `.play` app's status file gives before its run ends.
+    pub(crate) play_state_before: PlayState,
+    /// And after it.
+    pub(crate) play_state: PlayState,
+    /// The wait for the app's run is over.
+    pub(crate) app_ended: bool,
     /// The manager does not close the barrier pipe in time.
     pub(crate) barrier_times_out: bool,
     /// The barrier cannot be sent.
@@ -299,6 +312,7 @@ impl X11Os for Fake {
             self.procs.retain(|_, &mut p| p == 1 || p == 0);
         }
         self.procs.remove(&pid);
+        self.app_ended = true;
         self.app_end
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
     }
@@ -318,17 +332,19 @@ impl X11Os for Fake {
         }
         Ok(!self.barrier_times_out)
     }
-    fn wall_now(&self) -> SystemTime {
-        wall()
-    }
-    fn read_play_state(&self, home: &Path, rel: &str) -> io::Result<(Vec<u8>, SystemTime)> {
+    fn read_play_state(&self, home: &Path, rel: &str) -> io::Result<(Vec<u8>, FileId)> {
         assert_eq!(home, Path::new(HOME), "the profile's home");
         assert_eq!(
             Some(rel.to_owned()),
             ruya_play_format::state::file_in_home(PLAY),
             "the .play app's status file"
         );
-        match self.play_state.clone() {
+        let state = if self.app_ended {
+            &self.play_state
+        } else {
+            &self.play_state_before
+        };
+        match state.clone() {
             None => Err(io::Error::from(io::ErrorKind::NotFound)),
             Some(Ok(read)) => Ok(read),
             Some(Err(kind)) => Err(io::Error::from(kind)),

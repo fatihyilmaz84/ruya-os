@@ -13,7 +13,8 @@
 //!    anything is planned (`Systems::group_signed`, the one rule of ADR-048 A16 point 3 refined by
 //!    A18 point 6 and A26: the system a set's descriptor names (a gdi's), else the one the primary
 //!    member's extension names; for a disc image that needs a
-//!    system, the one system whose signature the staged primary holds, read from that file opened
+//!    system, the one system whose signature the staged boot track holds (A29: a cue's at its
+//!    `INDEX 01`, any other entry's its primary), read from that file opened
 //!    with step 5's checks (`ruya_systems::OpenOnRead`: no other file is opened, and a failed check
 //!    is that check's problem, a failed read `staged-unreadable`); `""`, an entry that needs a
 //!    system (A11 point 6, `index.rs`), for a set, a disc image no signature or several signatures
@@ -48,7 +49,7 @@
 //!    copier header (ADR-048 A23: `Systems::header_len` of the entry's system and the file's size,
 //!    kept in the entry; a set's member never has one); a sha1 that is not the helper's is
 //!    `hash-mismatch` (the helper's hash only previews identification); the copy is flushed and
-//!    the staged file removed. Then the primary's copy, opened again read-only in the hidden folder
+//!    the staged file removed. Then the boot track's copy, opened again read-only in the hidden folder
 //!    no other user can write (`CollectionFs::open_member`), must sign as the decided group
 //!    ([`confirm`], A18 point 6; only a file the decision read is read): another group is
 //!    `signature-mismatch` (the staged file changed after the decision). Then the folder is
@@ -84,7 +85,7 @@ use crate::status::Status;
 use crate::twins::Known;
 use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
 use ruya_romimport_wire::wire::Wanted;
-use ruya_systems::{after_header, display_text, Group, OpenOnRead, ReadAt, Signed, Systems};
+use ruya_systems::{after_header, display_text, Boot, Group, OpenOnRead, ReadAt, Signed, Systems};
 
 /// How many times a new id is drawn when an entry has it already.
 const ID_DRAWS: usize = 4;
@@ -157,7 +158,7 @@ problems! {
         StagedSize = "staged-size", "damaged";
         /// gamedata's sha1 of a staged file is not the helper's.
         HashMismatch = "hash-mismatch", "damaged";
-        /// The primary member's copy in the collection signs as another group than the staged file
+        /// The boot track's copy in the collection signs as another group than the staged file
         /// did when the mover decided (ADR-048 A18 point 6): the file changed between the two reads.
         SignatureMismatch = "signature-mismatch", "damaged";
         /// Writing the collection failed.
@@ -190,6 +191,10 @@ pub struct StagedEntry {
     pub inner: String,
     /// The member whose sha1 is the entry's (A10 point 6).
     pub primary: usize,
+    /// The member its signature is read in, from byte `boot_at` on (ADR-048 A29 point 3): the
+    /// drive's cue gives both, through the helper.
+    pub boot: usize,
+    pub boot_at: u64,
     /// Its discs, the helper's count (`index.rs`, RUY-1591).
     pub discs: usize,
     pub members: Vec<StagedMember>,
@@ -264,6 +269,8 @@ fn check_form(e: &StagedEntry) -> Result<String, Outcome> {
         .map(|m| (m.name.as_str(), m.sha1.as_str()))
         .collect();
     entry_rules::check_shape(&refs, e.primary, e.discs).map_err(|_| Problem::BadEntry)?;
+    // The boot track is a file the descriptor names, as the primary is.
+    entry_rules::check_shape(&refs, e.boot, e.discs).map_err(|_| Problem::BadEntry)?;
     entry_rules::check_members(&refs).map_err(|fault| match fault {
         EntryFault::NameTwice(_) => Problem::MemberNameTwice,
         _ => Problem::BadEntry,
@@ -300,18 +307,22 @@ fn names(e: &StagedEntry) -> (&str, &str) {
     (ruya_ids::disc_descriptor(all), primary)
 }
 
-/// The entry's group by its primary member's signature: `Systems::group_signed` over `src`, the
-/// one call the decision and the confirm share.
+/// The entry's group by its boot track's signature: `Systems::group_signed` over `src`, that member
+/// (ADR-048 A29), the one call the decision and the confirm share.
 fn sign<'s>(systems: &'s Systems, e: &StagedEntry, src: &mut dyn ReadAt) -> io::Result<Signed<'s>> {
     let (descriptor, primary) = names(e);
-    systems.group_signed(descriptor, primary, src)
+    let boot = Boot {
+        name: &e.members[e.boot].name,
+        at: e.boot_at,
+    };
+    systems.group_signed(descriptor, primary, boot, src)
 }
 
-/// Step 1's group (ADR-048 A16 point 3, A18 point 6 and A20 point 6): the staged primary, opened
+/// Step 1's group (ADR-048 A16 point 3, A18 point 6 and A20 point 6): the staged boot track, opened
 /// with the staged-file checks ([`open_staged`]) only when its signature is read, decides the
 /// entry's system. An archive member whose name is Unchecked and whose bytes hold no signature is
 /// [`Outcome::Dropped`] as not a game. Any other entry that is not a game is `not-a-game` (the
-/// helper should have dropped it); a primary that fails a check is that check's problem, one that
+/// helper should have dropped it); a boot track that fails a check is that check's problem, one that
 /// does not read `staged-unreadable`.
 fn decide<'s, S: Staging>(
     systems: &'s Systems,
@@ -320,10 +331,10 @@ fn decide<'s, S: Staging>(
     helper_uid: u32,
     journal: &dyn Fn(&str),
 ) -> Result<Decision<'s>, Outcome> {
-    let primary = &e.members[e.primary];
+    let boot = &e.members[e.boot];
     let refused = std::cell::Cell::new(None);
     let mut src = OpenOnRead::new(|| {
-        open_staged(staging, journal, primary, helper_uid).map_err(|p| {
+        open_staged(staging, journal, boot, helper_uid).map_err(|p| {
             refused.set(Some(p));
             io::Error::other(p.code())
         })
@@ -331,12 +342,12 @@ fn decide<'s, S: Staging>(
     let signed = sign(systems, e, &mut src);
     drop(src);
     // The group the helper gave an archive member, which it never reads.
-    let (descriptor, primary_name) = names(e);
-    let by_name = systems.group(descriptor, primary_name);
+    let (descriptor, primary) = names(e);
+    let by_name = systems.group(descriptor, primary);
     let signed = signed.map_err(|err| {
         journal(&format!(
             "ruya-gamedata: import: staged file {} not read for its signature: {err}",
-            primary.staged
+            boot.staged
         ));
         refused.get().unwrap_or(Problem::StagedUnreadable)
     })?;
@@ -387,7 +398,7 @@ fn remove_staged<S: Staging>(staging: &mut S, journal: &dyn Fn(&str), staged: u3
     }
 }
 
-/// Step 5's confirm (ADR-048 A18 point 6): the primary's copy in the set folder, which no other
+/// Step 5's confirm (ADR-048 A18 point 6): the boot track's copy in the set folder, which no other
 /// user can write, signs as the decided `system` again; another group is `signature-mismatch`.
 fn confirm<C: CollectionFs>(
     fs: &mut C,
@@ -397,7 +408,7 @@ fn confirm<C: CollectionFs>(
     system: &str,
     journal: &dyn Fn(&str),
 ) -> Result<(), Problem> {
-    let name = &e.members[e.primary].name;
+    let name = &e.members[e.boot].name;
     let mut src = OpenOnRead::new(|| fs.open_member(set, name));
     let again = sign(systems, e, &mut src).map_err(|err| copy_failed(journal, name, &err))?;
     if again.group.id() == Some(system) {
@@ -405,7 +416,7 @@ fn confirm<C: CollectionFs>(
     } else {
         journal(&format!(
             "ruya-gamedata: import: the copy of staged file {} signs as {:?}, not {system:?}",
-            e.members[e.primary].staged,
+            e.members[e.boot].staged,
             again.group.id()
         ));
         Err(Problem::SignatureMismatch)
@@ -537,7 +548,7 @@ fn copy_member<C: CollectionFs, S: Staging>(
     Ok(())
 }
 
-/// One set, planned as `p`, into `<dir>/<id>`, all of it or nothing, its primary's copy signing as
+/// One set, planned as `p`, into `<dir>/<id>`, all of it or nothing, its boot track's copy signing as
 /// its system before the folder is renamed in (module docs, step 5). A hidden folder that cannot be removed after a
 /// failure sets `left`: `pending.json` is then kept for the next start.
 fn copy_set<C: CollectionFs, S: Staging>(
@@ -1997,6 +2008,71 @@ mod tests {
         );
         assert!(w.pending().is_empty());
         assert_eq!(w.reread().len(), 1);
+    }
+
+    /// A cue set whose first data track (the smaller) is behind a pregap of 150 sectors, `disc` its
+    /// contents, and whose largest is the primary.
+    fn pregap_set(w: &mut World, disc: &[u8]) -> StagedEntry {
+        let boot = [&[0u8; 150 * 2048][..], disc].concat();
+        let mut e = w.stage.entry(
+            2,
+            &[
+                ("Game.cue", b"FILE"),
+                ("Game (Track 1).bin", &boot),
+                ("Game (Track 2).bin", &[7u8; 200 * 2048]),
+            ],
+        );
+        (e.boot, e.boot_at) = (1, 150 * 2048);
+        e
+    }
+
+    /// ADR-048 A29: the decision and the confirmation read the boot track at its `INDEX 01`, not the
+    /// primary, and at 0 or past its end there is no signature.
+    #[test]
+    fn a_set_is_filed_by_its_boot_tracks_signature_at_index_01() {
+        let disc = ruya_systems::fixture::saturn_disc("panzer");
+        for (at, system) in [
+            (150 * 2048, "saturn"),
+            (0, ""),
+            (1 << 40, ""),
+            (u64::MAX, ""),
+        ] {
+            let mut w = World::with_systems(image_systems());
+            let mut set = pregap_set(&mut w, &disc);
+            set.boot_at = at;
+            assert_eq!(problems(&w.run(&[set]).unwrap()), ["ok"], "at {at}");
+            assert_eq!(filed(&w), pairs(&[(system, "Game.cue")]), "at {at}");
+        }
+    }
+
+    /// The boot track's copy is the one confirmed: changed after the decision it is refused.
+    #[test]
+    fn a_boot_track_changed_after_the_decision_is_signature_mismatch() {
+        let mut w = World::with_systems(image_systems());
+        let mut set = pregap_set(&mut w, &[0u8; 4096]);
+        let at = set.members[1].staged;
+        let first = [
+            &[0u8; 150 * 2048][..],
+            &ruya_systems::fixture::saturn_disc("p"),
+        ]
+        .concat();
+        let later = std::mem::replace(&mut w.stage.files.get_mut(&at).unwrap().0, first);
+        w.stage.rewritten.insert(at, later);
+        set.boot_at = 150 * 2048;
+        assert_eq!(problems(&w.run(&[set]).unwrap()), ["signature-mismatch"]);
+        assert!(w.journal.lock().unwrap()[0].contains(&format!("staged file {at} signs as")));
+        assert!(filed(&w).is_empty());
+    }
+
+    /// The boot track is a file of the entry that is not its descriptor, as the primary is.
+    #[test]
+    fn a_boot_track_that_is_no_track_is_a_bad_entry() {
+        for boot in [0, 3, usize::MAX] {
+            let mut w = World::with_systems(image_systems());
+            let mut set = pregap_set(&mut w, &[0u8; 4096]);
+            set.boot = boot;
+            assert_eq!(problems(&w.run(&[set]).unwrap()), ["bad-entry"], "{boot}");
+        }
     }
 
     /// A18 point 2: a disc whose root holds both executables matches two systems: a conflict is no

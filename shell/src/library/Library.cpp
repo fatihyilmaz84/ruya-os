@@ -470,10 +470,10 @@ void Library::mockRemoveItem(const QString &id)
         mock->removeItem(id);
 }
 
-void Library::mockSetRomMatches(const QString &port, const QStringList &matches)
+void Library::mockSetRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels)
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
-        mock->setRomMatches(port, matches);
+        mock->setRomMatches(port, matches, labels);
 }
 
 int Library::mockPendingReplies() const

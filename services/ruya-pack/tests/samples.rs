@@ -98,8 +98,11 @@ fn the_recomp_sample_builds_inspects_and_asks_for_the_rom_door_only() {
     assert_eq!(i.json["runner"], "native");
     let rom = &i.json["requires_rom"][0];
     assert_eq!(rom["system"], "chip8");
-    assert_eq!(rom["sha1"][0], "8934c031e251c4b3089ded14842e59a816a1a843");
-    assert_eq!(rom["size"], 418);
+    assert_eq!(rom["dumps"].as_array().unwrap().len(), 1);
+    let dump = &rom["dumps"][0];
+    assert_eq!(dump["sha1"], "8934c031e251c4b3089ded14842e59a816a1a843");
+    assert_eq!(dump["label"], "World");
+    assert_eq!(dump["size"], 418);
     // What it asks for: its input and the ROM door, nothing else. The door's request grants the one
     // system-bus line of the console's table (the golden `permission-grants.txt`).
     let keys: Vec<&str> = i.json["permissions"]
@@ -116,7 +119,7 @@ fn the_recomp_sample_builds_inspects_and_asks_for_the_rom_door_only() {
     assert_eq!(lines, ["[System Bus Policy] org.ruyaos.Platform1=talk"]);
     let text = run_p(&["inspect"], &[&zip]).text;
     assert!(
-        text.contains("needs your copy of: CHIP-8 test program (system chip8; 1 known good dump(s); 418 bytes)"),
+        text.contains("needs your copy of: CHIP-8 test program (system chip8; 1 known good dump(s))\n    8934c031e251c4b3089ded14842e59a816a1a843; World; 418 bytes\n"),
         "{text}"
     );
     assert!(

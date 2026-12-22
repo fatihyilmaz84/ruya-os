@@ -477,7 +477,8 @@ void MockLibraryBackend::reset(const QString &scenario)
         // dumps it accepts, listed in the launcher's pick order, each naming the port back); Pong Remix needs the
         // CHIP-8 game Pong, which the collection does not hold (no match); Tiny Tanks DX has the one dump of Tiny Tanks
         // (a single match) and Blip Quest DX the one dump of Blip Quest whose drive is absent (RUY-1986: the page's other
-        // states). Library1 links them by the dumps' SHA-1s; the mock serves the links as given.
+        // states). Library1 links them by the dumps' SHA-1s; the mock serves the links as given. Lanternfall DX's
+        // package labels both of its dumps, the other packages none (ADR-039 amendment 3).
         if (scenario == QLatin1String("romports")) {
             const QString dx = QStringLiteral("flatpak:play.com.example.lanternfalldx");
             LibraryItem europe = rom("1a2b3c4d5e6f708192a3b4c5d6e7f801", "Lanternfall", "megadrive",
@@ -498,6 +499,8 @@ void MockLibraryBackend::reset(const QString &scenario)
             port.playRomName = QStringLiteral("Lanternfall");
             port.playRomSize = 1048576;
             port.playRomMatches = {europe.id, usa.id};
+            port.playRomMatchLabels = {{europe.id, QStringLiteral("Europe, Rev 1")},
+                                       {usa.id, QStringLiteral("USA, Rev 2")}};
             // The newest on Home (last played), so its hero is the port that needs a copy (RUY-1986).
             LibraryItem pong = item("flatpak:play.com.example.pongremix", "game", "Pong Remix", 1770000000);
             pong.play = true;
@@ -586,11 +589,16 @@ void MockLibraryBackend::removeItem(const QString &id)
     emit itemsChanged();
 }
 
-void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &matches)
+void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels)
 {
     for (LibraryItem &i : m_items) {
-        if (i.id == port)
-            i.playRomMatches = matches;
+        if (i.id != port)
+            continue;
+        i.playRomMatches = matches;
+        for (auto it = labels.cbegin(); it != labels.cend(); ++it)
+            i.playRomMatchLabels.insert(it.key(), it.value().toString());
+        // As Library1: a label only for a match.
+        i.playRomMatchLabels.removeIf([&](const auto &label) { return !matches.contains(label.key()); });
     }
     emit itemsChanged();
 }

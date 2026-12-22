@@ -25,7 +25,9 @@
 //!   `MemoryMax` or the clock), and the client records it as `bad-archive`.
 //! - `3` progress: `files u32` (staged so far), `bytes u64`. At most once a second.
 //! - `4` entry: `kind u8` ([`EntryKind`]), `path`, `inner` (the descriptor's or the file's),
-//!   `primary u16` (an index into the members), `discs u16` (the entry's discs, RUY-1591: an
+//!   `primary u16` (an index into the members), `boot u16` and `boot_at u64` (the member its
+//!   signature is read in and the byte it is read from, ADR-048 A29 point 3: a cue's boot track at
+//!   its `INDEX 01`; the offset is the cue's word and may be past the member's end), `discs u16` (the entry's discs, RUY-1591: an
 //!   m3u's resolved discs, else 1; `ruya_ids::check_disc_count`), `count u16` (1 to
 //!   [`MAX_MEMBERS`]), then per
 //!   member `staged u32` (the file `<job>/<staged>`, decimal), `name` (the member's own file
@@ -54,7 +56,7 @@
 //!   finished scan; a scan that ended early sends `failed`.
 //!
 //! The decoder refuses an unknown version, kind or code, a string over its cap or not UTF-8, a
-//! member name that is not a plain file name, a primary out of range, a disc count the members
+//! member name that is not a plain file name, a primary or a boot member out of range, a disc count the members
 //! cannot hold, a staged number twice in one entry, a group that is no system id, more missing
 //! names than [`MAX_MISSING`], an `unchecked` that is not 0 or 1, or is 1 for a set or for an entry
 //! of a system, and bytes after the end. Of a `path` and an `inner` it checks the
@@ -71,7 +73,7 @@ pub const PEER_USER: &str = "ruya-gamedata";
 /// The helper's own user (its unit's `User=`): every file it stages is this user's, which
 /// ruya-gamedata's mover checks on each staged file (RUY-1310, RUY-1384).
 pub const HELPER_USER: &str = "ruya-romimport";
-pub const VERSION: u8 = 3;
+pub const VERSION: u8 = 4;
 pub const OP_IMPORT: u8 = 1;
 pub const OP_SCAN: u8 = 2;
 /// The most groups an import names (its `count u8`).
@@ -191,6 +193,10 @@ pub struct Entry {
     pub inner: String,
     /// The member whose SHA-1 is the entry's (A10 point 6).
     pub primary: u16,
+    /// The member its signature is read in, from byte `boot_at` on (A29 point 3): the primary's
+    /// first byte for a single file.
+    pub boot: u16,
+    pub boot_at: u64,
     /// Its discs (`ruya_romimport::sets::Set::discs`).
     pub discs: u16,
     pub members: Vec<Member>,
@@ -377,6 +383,8 @@ pub fn encode(msg: &Message) -> Vec<u8> {
             put_str(&mut out, &e.path, MAX_PATH);
             put_str(&mut out, &e.inner, MAX_PATH);
             out.extend(e.primary.to_le_bytes());
+            out.extend(e.boot.to_le_bytes());
+            out.extend(e.boot_at.to_le_bytes());
             out.extend(e.discs.to_le_bytes());
             out.extend((e.members.len() as u16).to_le_bytes());
             for m in &e.members {
@@ -546,6 +554,8 @@ fn decode_entry(c: &mut Cursor) -> Result<Entry, WireError> {
     let path = c.str(MAX_PATH)?;
     let inner = c.str(MAX_PATH)?;
     let primary = c.u16()?;
+    let boot = c.u16()?;
+    let boot_at = c.u64()?;
     let discs = c.u16()?;
     let count = usize::from(c.u16()?);
     if count == 0 || count > MAX_MEMBERS {
@@ -553,6 +563,9 @@ fn decode_entry(c: &mut Cursor) -> Result<Entry, WireError> {
     }
     if usize::from(primary) >= count {
         return Err(WireError("the primary is not a member"));
+    }
+    if usize::from(boot) >= count {
+        return Err(WireError("the boot track is not a member"));
     }
     let mut members: Vec<Member> = Vec::with_capacity(count);
     for _ in 0..count {
@@ -583,6 +596,8 @@ fn decode_entry(c: &mut Cursor) -> Result<Entry, WireError> {
         path,
         inner,
         primary,
+        boot,
+        boot_at,
         discs,
         members,
     })
@@ -611,6 +626,8 @@ mod tests {
             path: "roms/Game.cue".into(),
             inner: String::new(),
             primary: 1,
+            boot: 1,
+            boot_at: 150 * 2352,
             discs: 1,
             members: (0..n)
                 .map(|i| {
@@ -902,18 +919,31 @@ mod tests {
             decode(&encode(&Message::Entry(bad))).is_err(),
             "primary out of range"
         );
+        let mut bad = entry(2);
+        bad.boot = 2;
+        assert_eq!(
+            decode(&encode(&Message::Entry(bad))),
+            Err(WireError("the boot track is not a member"))
+        );
+        // Its offset is the cue's word: the wire carries any (A29 point 3).
+        let mut far = entry(2);
+        (far.primary, far.boot, far.boot_at) = (0, 1, u64::MAX);
+        let far = Message::Entry(far);
+        assert_eq!(decode(&encode(&far)), Ok(far));
         let mut twice = entry(2);
         twice.members[1].staged = twice.members[0].staged;
         assert!(decode(&encode(&Message::Entry(twice))).is_err());
         for name in ["../x", ".hidden", "a/b", "a\u{202e}b"] {
             let mut e = entry(1);
             e.primary = 0;
+            e.boot = 0;
             e.members[0].name = name.into();
             assert!(decode(&encode(&Message::Entry(e))).is_err(), "{name}");
         }
         let mut none = entry(1);
         none.members.clear();
         none.primary = 0;
+        none.boot = 0;
         assert!(decode(&encode(&Message::Entry(none))).is_err(), "no member");
         let mut utf8 = vec![VERSION, K_ARCHIVE, 1, 0, 0xff];
         assert!(decode(&utf8).is_err());
@@ -965,6 +995,7 @@ mod tests {
         refused(cue, "two discs without an m3u first");
         let mut single = entry(1);
         single.primary = 0;
+        single.boot = 0;
         single.discs = 2;
         refused(single, "one member with two discs");
     }

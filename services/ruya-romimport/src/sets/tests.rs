@@ -212,18 +212,243 @@ fn an_m3u_of_gdis_has_its_first_discs_largest_data_track_as_primary() {
     assert_eq!(f.name(r.sets[0].primary), "d1 t3.bin");
 }
 
-/// ADR-048 A26 point 3: a cue's signature is read in its primary, so its size decides nothing.
+/// ADR-048 A29 point 1: a cue's primary is its largest data track, the first of two as large, its
+/// first track when it has no data track. One rule with a gdi's.
 #[test]
-fn a_cues_primary_is_its_first_data_track_whatever_the_sizes() {
-    let f = Folder::new()
-        .text(
-            "g.cue",
-            &cue(&[("t1.bin", "MODE1/2352"), ("t2.bin", "MODE1/2352")]),
-        )
-        .sized("t1.bin", 10)
-        .sized("t2.bin", 900);
+fn a_cues_primary_is_its_largest_data_track() {
+    const D: &str = "MODE1/2352";
+    for (tracks, primary) in [
+        (&[(D, 10), (D, 900)][..], "t2.bin"),
+        (&[(D, 900), (D, 10)], "t1.bin"),
+        (&[(D, 10), ("AUDIO", 5000), (D, 700), (D, 700)], "t3.bin"),
+        (&[("AUDIO", 5000), (D, 10)], "t2.bin"),
+        (&[("AUDIO", 10), ("AUDIO", 5000)], "t1.bin"),
+    ] {
+        let names: Vec<String> = (1..=tracks.len()).map(|n| format!("t{n}.bin")).collect();
+        let refs: Vec<(&str, &str)> = names
+            .iter()
+            .map(|n| &**n)
+            .zip(tracks.iter().map(|t| t.0))
+            .collect();
+        let mut f = Folder::new().text("g.cue", &cue(&refs));
+        for (name, (_, size)) in names.iter().zip(tracks) {
+            f = f.sized(name, *size);
+        }
+        let r = f.recognise();
+        assert!(r.problems.is_empty());
+        assert_eq!(f.name(r.sets[0].primary), primary, "{tracks:?}");
+    }
+}
+
+/// The boot track of the one set of `f`: its name and its byte.
+fn boot(f: &Folder) -> (&str, u64) {
     let r = f.recognise();
-    assert_eq!(f.name(r.sets[0].primary), "t1.bin");
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    assert_eq!(r.sets.len(), 1);
+    (f.name(r.sets[0].boot.item), r.sets[0].boot.at)
+}
+
+/// The boot track of a cue of `text`, which names a.bin, b.bin and c.bin or the first of them.
+fn boot_of(text: &str) -> (String, u64) {
+    let mut f = Folder::new().text("g.cue", text);
+    for name in ["a.bin", "b.bin", "c.bin"] {
+        if text.contains(name) {
+            f = f.file(name);
+        }
+    }
+    let (name, at) = boot(&f);
+    (name.to_owned(), at)
+}
+
+/// A29 point 2: a set signs in its first data track, not in its largest, at the track's INDEX 01.
+#[test]
+fn a_cues_boot_track_is_its_first_data_track_at_index_01() {
+    // The audio track first, the data track behind a pregap of two seconds its file holds.
+    let text = "FILE \"a.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n\
+                FILE \"b.bin\" BINARY\n  TRACK 02 MODE1/2352\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n\
+                FILE \"c.bin\" BINARY\n  TRACK 03 MODE1/2352\n    INDEX 01 00:00:00\n";
+    assert_eq!(boot_of(text), ("b.bin".into(), 150 * 2352));
+    let f = Folder::new()
+        .text("g.cue", text)
+        .sized("a.bin", 5)
+        .sized("b.bin", 10)
+        .sized("c.bin", 900);
+    assert_eq!(boot(&f), ("b.bin", 150 * 2352));
+    assert_eq!(f.name(f.recognise().sets[0].primary), "c.bin");
+    // The sector size is the mode's; a PREGAP the file does not hold moves nothing.
+    let cooked = text.replace("MODE1/2352", "mode1/2048");
+    assert_eq!(boot_of(&cooked), ("b.bin".into(), 150 * 2048));
+    let single = "FILE \"a.bin\" BINARY\n  TRACK 01 MODE2/2352\n    PREGAP 00:02:00\n    INDEX 01 00:00:00\n";
+    assert_eq!(boot_of(single), ("a.bin".into(), 0));
+}
+
+/// One file of every track: the tracks before the data track count in their own sector sizes.
+#[test]
+fn a_boot_track_inside_one_file_is_counted_past_the_tracks_before_it() {
+    let text = "FILE \"a.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  \
+                TRACK 02 CDG\n    INDEX 01 00:00:10\n  \
+                TRACK 03 MODE1/2048\n    INDEX 00 00:01:10\n    INDEX 01 00:03:10\n";
+    let at = 10 * 2352 + 75 * 2448 + 150 * 2048;
+    assert_eq!(boot_of(text), ("a.bin".into(), at));
+}
+
+/// A29 point 2: after a `REM HIGH-DENSITY AREA` line the first data track of that area boots.
+#[test]
+fn a_gd_rom_cue_boots_from_its_high_density_area() {
+    let text = "REM SINGLE-DENSITY AREA\nFILE \"a.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n\
+                REM HIGH-DENSITY AREA\nFILE \"b.bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n\
+                FILE \"c.bin\" BINARY\n  TRACK 03 MODE1/2352\n    INDEX 00 00:00:00\n    INDEX 01 00:03:00\n";
+    assert_eq!(boot_of(text), ("c.bin".into(), 225 * 2352));
+    assert_eq!(
+        boot_of(&text.replace("HIGH-DENSITY AREA", "high-density area")).0,
+        "c.bin"
+    );
+    // Another remark is none, and an area without a data track boots from the one before it.
+    assert_eq!(boot_of(&text.replace("HIGH-DENSITY", "OTHER")).0, "a.bin");
+    let audio = text.replace("TRACK 03 MODE1/2352", "TRACK 03 AUDIO");
+    assert_eq!(boot_of(&audio), ("a.bin".into(), 0));
+}
+
+/// The layout of a tool that appends each gap to the file before: a track's `TRACK` and `INDEX 00`
+/// are under that file and its `INDEX 01` under the next, which is the file the track is in.
+#[test]
+fn a_track_is_in_the_file_its_index_01_is_in() {
+    // Audio first; the data track's gap is at the end of the audio file.
+    let text = "FILE \"a.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  \
+                TRACK 02 MODE1/2352\n    INDEX 00 05:00:00\n\
+                FILE \"b.bin\" BINARY\n    INDEX 01 00:00:00\n  \
+                TRACK 03 AUDIO\n    INDEX 00 10:00:00\n\
+                FILE \"c.bin\" BINARY\n    INDEX 01 00:00:00\n";
+    assert_eq!(boot_of(text), ("b.bin".into(), 0));
+    let sized = |text: &str| {
+        let f = Folder::new()
+            .text("g.cue", text)
+            .sized("a.bin", 900)
+            .sized("b.bin", 10)
+            .sized("c.bin", 800);
+        f.name(f.recognise().sets[0].primary).to_owned()
+    };
+    assert_eq!(
+        sized(text),
+        "b.bin",
+        "the one data track, not the largest file"
+    );
+    // The next track in the new file is counted from the one placed there.
+    let next = text.replace(
+        "TRACK 03 AUDIO\n    INDEX 00 10:00:00",
+        "TRACK 03 MODE1/2048\n    INDEX 01 00:00:10",
+    );
+    let next = next.replace("TRACK 02 MODE1/2352", "TRACK 02 AUDIO");
+    assert_eq!(boot_of(&next), ("b.bin".into(), 10 * 2352));
+    // A GD-ROM's area is the one its INDEX 01 is in.
+    let gd = "FILE \"a.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n  \
+              TRACK 02 MODE1/2352\n    INDEX 00 05:00:00\nREM HIGH-DENSITY AREA\n\
+              FILE \"b.bin\" BINARY\n    INDEX 01 00:00:00\n";
+    assert_eq!(boot_of(gd), ("b.bin".into(), 0));
+}
+
+/// A file of several tracks is what its first track is.
+#[test]
+fn a_file_of_several_tracks_is_data_when_its_first_track_is() {
+    for (first, second, primary) in [
+        ("MODE1/2352", "AUDIO", "a.bin"),
+        ("AUDIO", "MODE1/2352", "b.bin"),
+    ] {
+        let text = format!(
+            "FILE \"a.bin\" BINARY\n  TRACK 01 {first}\n    INDEX 01 00:00:00\n  \
+             TRACK 02 {second}\n    INDEX 01 00:02:00\n\
+             FILE \"b.bin\" BINARY\n  TRACK 03 MODE1/2352\n    INDEX 01 00:00:00\n"
+        );
+        let f = Folder::new()
+            .text("g.cue", &text)
+            .sized("a.bin", 900)
+            .sized("b.bin", 10);
+        assert_eq!(f.name(f.recognise().sets[0].primary), primary, "{first}");
+    }
+}
+
+/// Hostile orders of the same lines: every one is a set with a boot track in one of its files.
+#[test]
+fn an_index_01_under_another_file_never_fails_the_set() {
+    let cue = |lines: &[&str]| lines.join("\n") + "\n";
+    const A: &str = "FILE \"a.bin\" BINARY";
+    const B: &str = "FILE \"b.bin\" BINARY";
+    const C: &str = "FILE \"c.bin\" BINARY";
+    const DATA: &str = "TRACK 01 MODE1/2048";
+    const AUDIO: &str = "TRACK 02 AUDIO";
+    let gap = "INDEX 00 00:01:00";
+    let at = "INDEX 01 00:02:00";
+    for (lines, file, byte) in [
+        // An index before any track, or with no file.
+        (&[at, A, at, DATA, at][..], "a.bin", 150 * 2048),
+        // The gap under the new file too: the first byte of the new file counts, not the gap's.
+        (&[A, DATA, B, gap, at], "b.bin", 150 * 2048),
+        // Only a gap under the new file: the track stays where its TRACK is.
+        (&[A, DATA, B, gap], "a.bin", 0),
+        (&[A, DATA, gap, B, "INDEX 02 00:09:00"], "a.bin", 75 * 2048),
+        // Files without a track between the two lines.
+        (&[A, DATA, gap, B, C, at], "c.bin", 150 * 2048),
+        // The first INDEX 01 counts, in the same file and in a later one.
+        (&[A, DATA, at, "INDEX 01 00:00:00"], "a.bin", 150 * 2048),
+        (&[A, DATA, at, B, "INDEX 01 00:00:00"], "a.bin", 150 * 2048),
+        // The gap's time is a file's own: a huge one moves nothing in the next file.
+        (
+            &[A, DATA, "INDEX 00 4294967295:0:0", B, at, AUDIO, gap],
+            "b.bin",
+            150 * 2048,
+        ),
+    ] {
+        assert_eq!(boot_of(&cue(lines)), (file.into(), byte), "{lines:?}");
+    }
+}
+
+/// A cue is the drive's: numbers that make no sense give an offset nothing signs at, no problem.
+#[test]
+fn an_index_that_makes_no_sense_never_fails_the_set() {
+    let track = |index: &str| format!("FILE \"a.bin\" BINARY\n  TRACK 01 MODE1/2352\n{index}");
+    for (index, at) in [
+        ("", 0),
+        ("INDEX 01\n", 0),
+        ("INDEX 01 x:y:z\n", 0),
+        ("INDEX 01 00:02\n", 0),
+        ("INDEX 01 00:02:00:00\n", 0),
+        ("INDEX 01 -1:00:00\n", 0),
+        ("INDEX 00 00:05:00\nINDEX 01 00:02:00\n", 375 * 2352),
+        ("INDEX 00 00:02:00\n", 150 * 2352),
+    ] {
+        assert_eq!(boot_of(&track(index)), ("a.bin".into(), at), "{index}");
+    }
+    let huge = track("INDEX 01 4294967295:4294967295:4294967295\n").replace("2352", "4294967295");
+    assert_eq!(boot_of(&huge), ("a.bin".into(), u64::MAX));
+}
+
+/// A set of discs boots from its first, whatever that is; a gdi and a set without a data track from
+/// their primary's first byte (never read for a gdi: A26 point 1).
+#[test]
+fn an_m3u_boots_from_its_first_disc_and_a_gdi_from_its_primary() {
+    let track = |bin: &str| {
+        format!("FILE \"{bin}\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n")
+    };
+    let f = Folder::new()
+        .text("g.m3u", "d1.cue\nd2.cue\n")
+        .text("d1.cue", &track("d1.bin"))
+        .text("d2.cue", &track("d2.bin"))
+        .file("d1.bin")
+        .sized("d2.bin", 900);
+    assert_eq!(boot(&f), ("d1.bin", 150 * 2352));
+    let f = Folder::new()
+        .text("g.m3u", "d1.chd\nd2.chd\n")
+        .file("d1.chd")
+        .file("d2.chd");
+    assert_eq!(boot(&f), ("d1.chd", 0));
+    assert_eq!(
+        boot(&gdi("g", &[(true, 10), (false, 5), (true, 100)])),
+        ("g t3.bin", 0)
+    );
+    assert_eq!(
+        boot_of(&cue(&[("a.bin", "AUDIO"), ("b.bin", "AUDIO")])),
+        ("a.bin".into(), 0)
+    );
 }
 
 #[test]

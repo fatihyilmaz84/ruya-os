@@ -154,8 +154,8 @@ public:
     Q_INVOKABLE void mockRemoveItem(const QString &id);
     // Tests only, mock only (RUY-1986): the ROM items (installation ids) the port `port` can use from now on, in order, as
     // Library1 serves them after an import brought a copy or a removal took it; itemsChanged follows. A no-op with the
-    // D-Bus backend.
-    Q_INVOKABLE void mockSetRomMatches(const QString &port, const QStringList &matches);
+    // D-Bus backend. `labels` (an id to the package's label of that dump) are added to those the matches have already.
+    Q_INVOKABLE void mockSetRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels = {});
     // Tests only, mock only: the runners the mock lists from now on (maps as in runners), then a
     // ListRunners whose reply arrives after ms. No-ops with the D-Bus backend.
     Q_INVOKABLE void mockSetRunners(const QVariantList &runners, int ms = 0);
