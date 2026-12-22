@@ -72,6 +72,9 @@ pub struct Item {
     /// first-party), also when the system installation has the same id: it is listed once, as the
     /// image's. False for every other app and source. Not served in the item record.
     pub image: bool,
+    /// The Flatpak remote an app was installed from, whose AppStream data may have its icon
+    /// (`icons.rs`); "" for every other source. Not served in the item record.
+    pub remote: String,
 }
 
 /// Last played first, then title (case-insensitive), then id, so equal titles keep a fixed order.
@@ -189,6 +192,7 @@ mod tests {
             rom: None,
             systems: Vec::new(),
             image: false,
+            remote: String::new(),
         }
     }
 

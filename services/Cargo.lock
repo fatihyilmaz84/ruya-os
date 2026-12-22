@@ -1593,6 +1593,7 @@ dependencies = [
  "futures-lite",
  "libc",
  "quick-xml",
+ "ruya-artvet-wire",
  "ruya-contract-test",
  "ruya-flatpak",
  "ruya-fs",

@@ -96,6 +96,7 @@ fn rom(id: &str, system: &str) -> Item {
         }),
         systems: Vec::new(),
         image: false,
+        remote: String::new(),
     }
 }
 
