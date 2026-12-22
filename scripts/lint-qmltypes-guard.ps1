@@ -12,6 +12,7 @@ param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [switch]$SelfTest
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 
 # Findings for every CMakeLists.txt under shell/ and apps/ (build folders left out).
 function Invoke-Lint([string]$repo) {

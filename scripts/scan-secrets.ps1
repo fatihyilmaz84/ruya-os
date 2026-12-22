@@ -3,6 +3,7 @@
 # Looks for private keys, common token formats, and image/bib/config.toml (the dev SSH key file,
 # git-ignored) ever being tracked. A hit names the pattern and where; nothing is printed of the
 # secret beyond the matching line's start.
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 # An MSYS2 git earlier on PATH (devkitPro) brace-expands the patterns' {n} quantifiers: prefer Git for Windows.

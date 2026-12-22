@@ -35,6 +35,7 @@ param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [switch]$SelfTest
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
 
 # The shell's singletons the kit must never read (lead-58/64): its settings, services and routing.

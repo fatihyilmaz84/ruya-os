@@ -5,6 +5,7 @@
 #   . (Join-Path $PSScriptRoot "green-marker.ps1")
 #   $proof = Read-GreenMarker -Marker <file> -Head <sha> -Git <git.exe>
 #   $proof = Select-GreenProof -Marker <file>, <file> -Head <sha> -Git <git.exe>   # a merge train
+#   $gaps = @(Get-RunGaps -Run <Invoke-DevTest's result> -Marker <file> -Head <sha> -Git <git.exe>)   # a run a gate made
 # The marker holds `commit`, `tree` (the tested commit's tree id, RUY-1981) and `time`. $proof.Mode:
 # "same" (HEAD's tree equals the tested tree: the tested content, whatever commits carry it), "docs" (only
 # docs\*.md differ: `dev.ps1 docs` must still run) or $null (run the full `dev.ps1 test`); $proof.Why says
@@ -17,8 +18,9 @@ function Format-GreenMarker([string]$Commit, [string]$Tree, [string]$Stamp) {
 }
 
 function Read-GreenMarker([string]$Marker, [string]$Head, [string]$Git, [int]$MaxAgeHours = 24) {
+    $when = [DateTime]::MinValue
     function Proof($Mode, [string]$Why, [string]$Commit = "") {
-        return [pscustomobject]@{ Mode = $Mode; Why = $Why; Commit = $Commit; Marker = $Marker }
+        return [pscustomobject]@{ Mode = $Mode; Why = $Why; Commit = $Commit; Marker = $Marker; Time = $when }
     }
     if (-not (Test-Path -LiteralPath $Marker)) { return (Proof $null "no green marker ($Marker)") }
     $fields = @{}
@@ -27,7 +29,6 @@ function Read-GreenMarker([string]$Marker, [string]$Head, [string]$Git, [int]$Ma
     }
     $sha = $fields["commit"]
     if (-not ($sha -match '^[0-9a-f]{40}$')) { return (Proof $null "the green marker names no commit") }
-    $when = [DateTime]::MinValue
     $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
     if (-not [DateTime]::TryParse($fields["time"], [Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$when)) {
         return (Proof $null "the green marker has no valid time")
@@ -64,4 +65,22 @@ function Select-GreenProof([string[]]$Marker, [string]$Head, [string]$Git, [int]
     }
     $why = if ($proofs.Count -eq 0) { "no marker given" } else { (@($proofs | ForEach-Object { $_.Why }) -join "; ") }
     return [pscustomobject]@{ Mode = $null; Why = $why; Commit = ""; Marker = "" }
+}
+
+# What a `dev.ps1 test` or `dev.ps1 docs` run that a gate has just made lacks to count as green; no output = accepted.
+# The one decision for merge-gate.ps1 and push-main.ps1 (RUY-2051: a run that an exception had cut short printed
+# ALL GREEN, and the gates read only that line). `docs` needs exit code 0 and its ALL GREEN line; `test` also the
+# green marker, written by this run (its time is not before the run's start) for exactly this HEAD and its tree.
+function Get-RunGaps($Run, [string]$Marker, [string]$Head, [string]$Git) {
+    if ($Run.Code -ne 0) { "exit code 0 (it was $($Run.Code))" }
+    if ($Run.Text -notmatch "(?m)^ALL GREEN \($($Run.Mode)\)\s*$") { "the line 'ALL GREEN ($($Run.Mode))'" }
+    if ($Run.Mode -ne "test") { return }
+    $proof = Read-GreenMarker -Marker $Marker -Head $Head -Git $Git
+    if ($proof.Mode -ne "same" -or $proof.Commit -ne $Head) {
+        $said = if ($Run.Text -match "(?m)^\s*(no green marker: .+?)\s*$") { $Matches[1] } else { $proof.Why }
+        "a green marker for HEAD $($Head.Substring(0, 10)) and its tree ($said)"
+    } elseif ($proof.Time -lt $Run.Started.AddTicks(-($Run.Started.Ticks % [TimeSpan]::TicksPerSecond))) {
+        # The marker's time has whole seconds, so the start is compared without its fraction.
+        "a green marker written by this run (the one there is from $($proof.Time.ToString('u')), the run started $($Run.Started.ToString('u')))"
+    }
 }

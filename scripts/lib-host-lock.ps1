@@ -181,15 +181,18 @@ function Show-HostLockWaitRecords([string]$Worktree) {
     return $said
 }
 
-# Runs `dev.ps1 test` for a gate (merge-gate.ps1, push-main.ps1): the lock wait lines show live (a gate queued
-# behind other runs must say so, RUY-1978), everything else is kept in Text. Code is dev.ps1's exit code:
-# $HostLockNotRunExit = nothing was tested (not a red run; the NOT RUN line says why).
-function Invoke-DevTest([string]$Dev) {
-    $lines = @(& $Dev test *>&1 | ForEach-Object {
+# Runs `dev.ps1 test` (or -Mode docs) for a gate (merge-gate.ps1, push-main.ps1): the lock wait lines show live (a
+# gate queued behind other runs must say so, RUY-1978), everything else is kept in Text. Code is dev.ps1's exit code:
+# $HostLockNotRunExit = nothing was tested (not a red run; the NOT RUN line says why). Whether the run counts as
+# green is Get-RunGaps' decision (green-marker.ps1), which also needs Mode and Started (UTC).
+function Invoke-DevTest([string]$Dev, [string]$Mode = "test") {
+    $started = (Get-Date).ToUniversalTime()
+    $global:LASTEXITCODE = -1          # a run that ends without an exit code never inherits an earlier 0
+    $lines = @(& $Dev $Mode *>&1 | ForEach-Object {
         $t = "$_"
         if ($t -match '^\s*(waiting for |taking over |gave up waiting|NOT RUN)') { Write-Host $t }
         $t
     })
     $code = $LASTEXITCODE
-    return [pscustomobject]@{ Text = ($lines -join "`n"); Code = $code; NotRun = ($code -eq $HostLockNotRunExit -or ($lines -match '^NOT RUN:').Count -gt 0) }
+    return [pscustomobject]@{ Mode = $Mode; Started = $started; Text = ($lines -join "`n"); Code = $code; NotRun = ($code -eq $HostLockNotRunExit -or ($lines -match '^NOT RUN:').Count -gt 0) }
 }
