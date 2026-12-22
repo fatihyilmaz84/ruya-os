@@ -79,7 +79,6 @@ void MockHomeLayout::settle(const Holders &holders)
             if (holder != holders.cend())
                 kept.append(holder->listed ? entry : holder->preferred);
         }
-        kept.removeDuplicates(); // only a move makes two entries the same
         *list = kept;
     }
 }

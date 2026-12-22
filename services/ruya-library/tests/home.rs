@@ -214,6 +214,32 @@ fn the_pin_of_a_linked_game_moves_to_the_installation_that_is_left() {
     assert!(home.hidden.is_empty());
 }
 
+/// A pin that moves onto the installation another pin of its game names is stored once, in the first
+/// one's place; pins of one game that name different installations all stay.
+#[test]
+fn a_pin_that_moves_onto_another_of_its_game_is_stored_once() {
+    let (lister, state) = (lister(), tempfile::tempdir().unwrap());
+    let lib = library(&lister, state.path());
+    for id in ["steam:10", OTHER, FLAT, "steam:20"] {
+        pin(&lib, id).unwrap();
+    }
+    lib.link("p1", FLAT, "steam:10").unwrap();
+    lib.link("p1", FLAT, "steam:20").unwrap();
+    let stored = || {
+        let file = std::fs::read(state.path().join("p1.json")).unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        file["home"]["pinned"].clone()
+    };
+    touch(&lib);
+    assert_eq!(
+        stored(),
+        serde_json::json!(["steam:10", OTHER, FLAT, "steam:20"])
+    );
+    lib.put_steam("p1", steam_read(&["20"], &[], true));
+    touch(&lib);
+    assert_eq!(stored(), serde_json::json!([FLAT, OTHER, "steam:20"]));
+}
+
 /// Nothing is dropped while it is not known to be gone.
 #[test]
 fn what_is_only_missing_keeps_its_pin() {
