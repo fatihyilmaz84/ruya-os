@@ -16,6 +16,7 @@ param(
     [string]$Exe = "",
     [string[]]$Theme = @()
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) { $Exe = Join-Path $Repo "shell\build-win\Release\ruya-shell.exe" }

@@ -38,6 +38,7 @@ param(
     # app's apps\<App>\tests files and only its runner runs; `shots -App x` with no name takes all of its screenshots.
     [Alias("App")][string]$AppFolder = ""
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 
 # Native tools write progress to stderr; never let PowerShell turn that into errors.
 $ErrorActionPreference = "Continue"
@@ -2115,6 +2116,205 @@ function Test-GreenMarker {
     Record "green marker self-check (same tree, docs only, code changed, stale, dirty writes none, train, RUY-1981)" (-not $script:gmProblems)
 }
 
+# A scratch repository on main at output\<Name> with this checkout's $Scripts, for the checks that run a gate or
+# dev.ps1 itself (RUY-2051); output\ in it is ignored, as here.
+function New-ScriptFixture([string]$Name, [string[]]$Scripts) {
+    $dir = Join-Path $Repo "output\$Name"
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir "scripts"), (Join-Path $dir "output"), (Join-Path $dir "docs") | Out-Null
+    foreach ($s in $Scripts) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $s) -Destination (Join-Path $dir "scripts") }
+    [IO.File]::WriteAllText((Join-Path $dir ".gitignore"), "output/`n")
+    & $Git -C $dir init -q -b main
+    return $dir
+}
+# Everything in the fixture as one commit; returns its sha.
+function Save-ScriptFixture([string]$Dir) {
+    & $Git -C $Dir -c core.autocrlf=false -c core.safecrlf=false add -A
+    & $Git -C $Dir -c user.name=check -c user.email=check@example.org commit -q -m fixture
+    return "$(& $Git -C $Dir rev-parse HEAD)".Trim()
+}
+
+# RUY-2051: the gates themselves, with a stand-in dev.ps1. Each case names what the stand-in does: text (prints ALL
+# GREEN), red (exit 1), marker (writes one for HEAD), old (its time is before the run), other (it names another
+# commit). Only a run with all three proofs is accepted, and push-main pushes nothing else.
+function Test-GateProof {
+    Step "gate proof self-check (merge-gate and push-main want the exit code, the text and the marker, RUY-2051)"
+    $dir = New-ScriptFixture "gate-proof-check" @("merge-gate.ps1", "push-main.ps1", "green-marker.ps1", "lib-host-lock.ps1")
+    $origin = Join-Path $dir "output\origin.git"
+    $problems = @()
+    try {
+        Set-Content -LiteralPath (Join-Path $dir "scripts\dev.ps1") -Encoding utf8 -Value @'
+param($Mode)
+. (Join-Path $PSScriptRoot "green-marker.ps1")
+Set-Content -LiteralPath (Join-Path $PSScriptRoot "..\output\ran.txt") -Value $Mode
+if ($global:Case -match "text") { Write-Host "ALL GREEN ($Mode)" }
+if ($global:Case -match "marker") {
+    $commit = & $global:GitExe rev-parse $(if ($global:Case -match "other") { "HEAD~1" } else { "HEAD" })
+    $time = (Get-Date).ToUniversalTime().AddMinutes($(if ($global:Case -match "old") { -5 } else { 0 }))
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot "..\output\last-green-test.txt"),
+        (Format-GreenMarker $commit (& $global:GitExe rev-parse "HEAD^{tree}") $time.ToString("yyyy-MM-ddTHH:mm:ssZ")))
+}
+exit [int]($global:Case -match "red")
+'@
+        Set-Content -LiteralPath (Join-Path $dir "scripts\scan-secrets.ps1") -Encoding utf8 -Value 'if ($global:Case -match "scan") { [Ruya.NoSuchType]::Scan() }; exit 0'
+        $null = Save-ScriptFixture $dir
+        # The same tree on a second commit, so that `other` differs by its commit alone.
+        & $Git -C $dir -c user.name=check -c user.email=check@example.org commit -q --allow-empty -m second
+        $code = "$(& $Git -C $dir rev-parse HEAD)".Trim()
+        & $Git init -q --bare $origin
+        & $Git -C $dir remote add origin $origin
+        # push-main's Linux CI job counts as done.
+        [IO.File]::WriteAllText((Join-Path $dir "output\last-green-linux.txt"), "commit $code`n")
+        # One child runs every case in turn, without a try or a trap of its own, and writes one line per case.
+        $driver = Join-Path $dir "output\driver.ps1"
+        Set-Content -LiteralPath $driver -Encoding utf8 -Value @'
+param([string]$Cases, [string]$GitExe)
+$global:GitExe = $GitExe          # not the `git` on PATH ($Git above)
+$out = Split-Path -Parent $PSCommandPath
+foreach ($c in ($Cases -split ",")) {
+    $gate, $global:Case = $c -split ":"
+    Remove-Item "$out\ran.txt", "$out\last-green-test.txt" -ErrorAction SilentlyContinue
+    if ($global:Case -match "^docs") { Copy-Item "$out\earlier.txt" "$out\last-green-test.txt" }
+    $with = @{}
+    if ($global:Case -match "^docs" -and $gate -eq "merge-gate") { $with = @{ Worktree = (Split-Path -Parent $out) } }
+    $text = (& "$out\..\scripts\$gate.ps1" @with *>&1 | Out-String) -replace "\s+", " "
+    $code = $LASTEXITCODE
+    $pushed = [bool](& $GitExe --git-dir "$out\origin.git" rev-parse -q --verify refs/heads/main)
+    if ($pushed) { & $GitExe --git-dir "$out\origin.git" update-ref -d refs/heads/main }
+    "$c|$code|$pushed|$(Get-Content "$out\ran.txt" -ErrorAction SilentlyContinue)|$text"
+}
+'@
+        # case -> what the gate must name as missing ("" = accepted)
+        $exit = "exit code 0"; $line = "the line 'ALL GREEN"; $mark = "a green marker for HEAD"; $own = "a green marker written by this run"
+        $wantTest = [ordered]@{ "text marker" = ""; "text" = $mark; "text marker other" = $mark; "text marker old" = $own; "marker" = $line; "text marker red" = $exit }
+        $wantDocs = [ordered]@{ "docs text" = ""; "docs text red" = $exit; "docs" = $line }
+        $all = @($exit, $line, $mark, $own)
+        function Test-Gates($Want, [string]$Mode) {
+            $cases = @(foreach ($gate in "merge-gate", "push-main") { foreach ($k in $Want.Keys) { "${gate}:$k" } })
+            $rows = @(& powershell.exe -NoProfile -File $driver ($cases -join ",") $Git)
+            foreach ($c in $cases) {
+                $gate, $name = $c -split ":"
+                $row = @($rows | Where-Object { $_.StartsWith("$c|") })
+                if ($row.Count -ne 1) { "$c : no result"; continue }
+                $null, $code, $pushed, $ran, $text = $row[0] -split "\|", 5
+                $accept = ($Want[$name] -eq "")
+                $named = @($all | Where-Object { $text.Contains($_) })
+                if ($ran -ne $Mode -or ($code -eq "0") -ne $accept -or $pushed -ne "$($accept -and $gate -eq 'push-main')" -or ($named -join "|") -ne $Want[$name]) {
+                    "$c : exit $code, pushed $pushed, ran '$ran', named '$($named -join ' + ')', wanted '$($Want[$name])': $text"
+                }
+            }
+        }
+        $problems += @(Test-Gates $wantTest "test")
+        # An exception in the secret scan never ends in a push (the scan stopped, and the exit code before it was 0).
+        $scan = "$(& powershell.exe -NoProfile -File $driver "push-main:text marker scan" $Git)"
+        if ($scan -notmatch "^push-main:text marker scan\|1\|False\|test\|.*stopped by an exception") { $problems += "an exception in scan-secrets.ps1: $scan" }
+        # A docs change after a green run: the gates run `docs`, and its exit code counts too.
+        [IO.File]::WriteAllText((Join-Path $dir "output\earlier.txt"), (Format-GreenMarker $code "$(& $Git -C $dir rev-parse 'HEAD^{tree}')".Trim() ((Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))))
+        Set-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "doc"
+        $null = Save-ScriptFixture $dir
+        $problems += @(Test-Gates $wantDocs "docs")
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "gate proof self-check (a run without exit code 0, without ALL GREEN, or without its own marker for HEAD is refused by name; nothing is pushed)" (-not $problems)
+}
+
+# The rules live in scripts\lint-exception-traps.ps1 (shared with CI, which runs it with pwsh): RUY-2051.
+function Test-ExceptionTraps {
+    Step "exception trap lint (every lint and gate script ends with exit 1 on an uncaught exception)"
+    & (Join-Path $PSScriptRoot "lint-exception-traps.ps1")
+    Record "exception trap lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-exception-traps.ps1") -SelfTest
+    Record "exception trap lint self-test" ($LASTEXITCODE -eq 0)
+}
+
+# RUY-2051: this file, copied, with every step replaced by one that only records ok, and one mistake planted in a step
+# or in a lint that step runs. `test` (a full run: lock, tree state, marker) and `docs` must both end red. The copy
+# has its own mutex and lock folder and a stand-in lib-bash.ps1 (no wait for WSL).
+function Test-ExceptionStops {
+    Step "exception self-check (a mistake planted in a step or a lint fails dev.ps1 test and docs)"
+    $dir = New-ScriptFixture "exception-check" @("green-marker.ps1", "lib-host-lock.ps1", "lint-exception-traps.ps1")
+    $problems = @()
+    $oldLockDir = $env:RUYA_LOCK_DIR
+    try {
+        $env:RUYA_LOCK_DIR = Join-Path $dir "output\locks"
+        Set-Content -LiteralPath (Join-Path $dir "scripts\lib-bash.ps1") -Value 'function Wait-LinuxBashBuilds { }'
+        $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "dev.ps1"))
+        $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
+        $steps = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and
+            $_.Name -match '^(Test|Do)-' -and $_.Name -notin "Do-Docs", "Test-SessionLocked" } | ForEach-Object { $_.Name })
+        $stubs = @'
+function Invoke-Stub([string]$Name) {
+    Step $Name
+    if ($Name -eq "Test-DevDocs") {
+        switch ($global:Case) {
+            "step type" { [Ruya.NoSuchType]::Check() }
+            "step throw" { throw "planted" }
+            "step exit" { exit 1 }
+            { $_ -match "lint" } { & (Join-Path $PSScriptRoot "lint-planted.ps1") ($_ -split " ")[1]; Record "planted lint" ($LASTEXITCODE -eq 0) }
+            { $_ -match "bare" } { & (Join-Path $PSScriptRoot "bare-planted.ps1") ($_ -split " ")[1]; Record "planted script" ($LASTEXITCODE -eq 0) }
+        }
+        if ($global:Case -eq "native") { cmd.exe /c "echo a warning 1>&2"; $null = cmd.exe /c "echo a warning 1>&2" 2>&1; Get-Item "Q:\planted" }
+    }
+    Record $Name $true
+}
+if ($global:Case -eq "release") { function Exit-HostLock($Lock) { $Lock.Mutex.ReleaseMutex(); throw "planted" } }
+
+'@ + (@($steps | ForEach-Object { "function $_ { Invoke-Stub '$_' }`r`n" }) -join "")
+        $switch = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Command' }, $true))[0]
+        $at = $switch
+        while ($at.Parent -ne $ast.EndBlock) { $at = $at.Parent }
+        $mutex = '"Local\RuyaOS-fulltest"'
+        $copy = $source.Insert($at.Extent.StartOffset, $stubs).Replace($mutex, "`"Local\RuyaOS-exceptioncheck-$([guid]::NewGuid().ToString('N'))`"")
+        if ($copy -notmatch '(?m)^\$FullTestMutex = .*RuyaOS-exceptioncheck-') { throw "the copy of dev.ps1 would take the real full-test lock" }
+        $utf8 = New-Object Text.UTF8Encoding($false)
+        [IO.File]::WriteAllText((Join-Path $dir "scripts\dev.ps1"), $copy, $utf8)
+        # The planted lint as the trap lint's rule makes it, and the same script without the trap.
+        $trap = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "lint-text.ps1") | Where-Object { $_ -match '^trap \{' })[0]
+        $body = 'switch ($Kind) { "type" { [Ruya.NoSuchType]::Check() } "throw" { throw "planted" } "exit" { exit 1 } }' + "`r`nexit 0`r`n"
+        [IO.File]::WriteAllText((Join-Path $dir "scripts\lint-planted.ps1"), "param([string]`$Kind)`r`n$trap`r`n$body", $utf8)
+        [IO.File]::WriteAllText((Join-Path $dir "scripts\bare-planted.ps1"), "param([string]`$Kind)`r`n$body", $utf8)
+        $null = Save-ScriptFixture $dir
+        # In one child, in-process as the gates call dev.ps1, without a try or a trap of its own.
+        $driver = Join-Path $dir "output\driver.ps1"
+        Set-Content -LiteralPath $driver -Encoding utf8 -Value @'
+param([string]$Cases, [string]$Dev, [string]$Marker)
+foreach ($c in ($Cases -split ",")) {
+    $mode, $global:Case = $c -split ":"
+    $global:LASTEXITCODE = -1
+    $text = (& $Dev $mode *>&1 | Out-String) -replace "\s+", " "
+    "$c|$LASTEXITCODE|$(Test-Path -LiteralPath $Marker)|$text"
+}
+'@
+        $devCopy = Join-Path $dir "scripts\dev.ps1"; $markerCopy = Join-Path $dir "output\last-green-test.txt"
+        # case -> what the run must say; "" = it is green (harmless stderr and a cmdlet error stay green).
+        $want = [ordered]@{ "none" = ""; "native" = ""; "step type" = "stopped by an exception: Unable to find type"; "step throw" = "stopped by an exception: planted"
+            "step exit" = "==> Test-DevDocs"; "lint type" = "FAILED: planted lint"; "lint throw" = "FAILED: planted lint"; "lint exit" = "FAILED: planted lint"
+            "bare type" = "stopped by an exception: Unable to find type"; "bare throw" = "stopped by an exception: planted" }
+        $cases = @(foreach ($mode in "test", "docs") { foreach ($k in $want.Keys) { "${mode}:$k" } }) + "test:release"
+        $rows = @(& powershell.exe -NoProfile -File $driver ($cases -join ",") $devCopy $markerCopy 2>&1 | ForEach-Object { "$_" })
+        foreach ($c in $cases) {
+            $mode, $name = $c -split ":"
+            $says = if ($name -eq "release") { "stopped by an exception: planted" } else { $want[$name] }
+            $row = @($rows | Where-Object { $_.StartsWith("$c|") })
+            if ($row.Count -ne 1) { $problems += "$c : no result"; continue }
+            $null, $code, $marked, $text = $row[0] -split "\|", 4
+            $green = ($says -eq "")
+            $wantMarker = "$($green -and $mode -eq 'test')"
+            if (($code -eq "0") -ne $green -or $text.Contains("ALL GREEN ($mode)") -ne $green -or -not $text.Contains($says) -or ($mode -eq "test" -and $marked -ne $wantMarker)) {
+                $problems += "$c : exit $code, marker $marked, wanted '$says': $text"
+            }
+        }
+        # The same from the command line, where an uncaught exception has other exit rules.
+        $direct = "$(& powershell.exe -NoProfile -Command "`$global:Case = 'step type'; & '$devCopy' test; exit `$LASTEXITCODE" 2>&1)"
+        if ($LASTEXITCODE -ne 1 -or $direct.Contains("ALL GREEN")) { $problems += "a direct run: exit $LASTEXITCODE, $direct" }
+    } finally {
+        $env:RUYA_LOCK_DIR = $oldLockDir
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "exception self-check (an unknown type, a throw and an exit 1 in a step, a lint and a script without the trap each fail test and docs; native stderr does not)" (-not $problems)
+}
+
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
 function Test-VmChecks {
     Step "VM check lint (vm-*.sh syntax and exec bit, host tests on canned data, ISO check refusals)"
@@ -2646,6 +2846,9 @@ function Test-ScriptSelfChecks {
     if ($script:ScriptChecksDone) { return }
     $script:ScriptChecksDone = $true
     Test-GreenMarker
+    Test-GateProof
+    Test-ExceptionTraps
+    Test-ExceptionStops
     Step "Shard runner self-check (T-463)"
     Test-QmlShardRunner
     Step "Revert check self-check (RUY-654)"
@@ -3150,6 +3353,12 @@ if ($Command -eq "shots" -and $TestNames.Count -gt 0) {
     $ShotFiles = @($sel.Files)
 }
 
+# One catch around every mode (RUY-2051); the switch keeps its indentation. PowerShell only prints a statement-
+# terminating error (an unknown type, a failed .NET call or cast, a missing command or script) and goes on with the
+# next statement, or, inside a try without a catch, leaves that try and goes on after it: a `test` cut short like
+# that printed ALL GREEN. Under a catch every such error, and every `throw`, in any function or script a step calls
+# ends here. Cmdlet errors and the stderr of native tools are not exceptions and do not (ErrorActionPreference above).
+try {
 switch ($Command) {
     "check" { Do-Check }
     "build" { Do-Build }
@@ -3311,6 +3520,12 @@ switch ($Command) {
         $env:RUYA_SERVICES = "mock"
         & (Join-Path $ShellBuild "Release\ruya-shell.exe") --windowed
     }
+}
+} catch {
+    # A red run leaves no marker, also when the exception came after it was written (the release of the lock).
+    if ($Command -eq "test") { Remove-Item $GreenMarker -ErrorAction SilentlyContinue }
+    Record "dev.ps1 $Command stopped by an exception: $_" $false
+    Write-Host "    $($_.InvocationInfo.PositionMessage)`n$($_.ScriptStackTrace)" -ForegroundColor Red
 }
 
 Close-Step
