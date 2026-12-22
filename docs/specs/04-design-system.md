@@ -911,6 +911,38 @@ What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `
 
 **Additions (§8), approved with the canvas.** (1) `guideHoldMs` 2000 -> **800**. (2) `HoldRing` takes its glyph and ground as properties (today `more_horiz` on `glassOpaque`). (3) Two glyphs for the subset, `bedtime` and `switch_account`. (4) **Hints over a game are drawn dark:** while the Hold ring or the power card is up over an app or its launch splash, the hint shade and the hints take Dreamglass's values on every theme (derived, not themeable, as `inkLight`: shade `background` and `hintShadeMid`, words and glyphs `inkLight`). Under the question, and over Home and pages, the theme's own apply. `HintShade` and `HintBar` get a property for this.
 
+### 5.16 Game page with the cover and the game's artwork (*target*: direction A chosen by the owner 2026-12-22, "its option A. make sure to show the rest of the page too"; not built; RUY-2141, canvas "RuyaOS Game Page Artwork", https://claude.ai/artifact/W4usPcbADKRnTdyUXp4kBV, exported to `docs/design/game-page-artwork/`)
+
+Owner, 2026-12-22: "we also need a design session for updating the game page with the new cover format. we can use this to use game artwork (hero) on the background." The rules and the order of the blocks are in `02` §1.8 "Target". Until it is built, the rows "Game header", "Game page" and "Screenshot row" of §5 say what the page is. All sizes in 1080p design px, times `u`; existing tokens but for the additions at the end.
+
+**Directions.** **A (chosen):** the 2:3 cover beside the name, the artwork behind. Rejected: **B:** the artwork and the name only, as on Home; a ROM without wide artwork then shows no clear picture of itself. **C:** a large cover at the right over soft artwork; the cover hides what the artwork shows. The table is A.
+
+| Part | Rule |
+|---|---|
+| Viewport | the whole screen, no page title; the column moves under nothing and is clipped by nothing but the hint shade |
+| Cover | the Cover card's art at Medium: 264 x 396, `radiusM` as the card, x 96, y 306..702; no name under it, no focus. Its bottom is `max(shadeTop - 196, min(top + 396, shadeTop - 28))`, `shadeTop` the hint shade's top (898), `top` = the safe top + 24: under the cover there is room for the first block's heading and 75 of its content. No cover: the icon card of §5.13, else the tint and the initial |
+| Text column | x 408 (`spaceXl` after the cover), at most 840 wide. The buttons stand on the cover's bottom edge (y 618..702), the rest grows upwards from them: status line `typeCaption`, progress bar, summary (not installed only: `typeBody`, 2 lines), facts line, title, badges |
+| Title | `typeHero` Bold on one line; a name that does not fit takes `typeDisplay` Bold on up to two lines, then elides. Two fixed steps, no shrinking between them. A `.play` logo replaces it as today |
+| Facts line | one line, `typeBody` in `text`, " · " between: maker, last played, time played; a ROM: system, last played or its discs; Steam: "Steam", last played. No type and no source ("Flatpak", "Flathub"): the source is in Information. A `.play` game's maker has its trust glyph before the name (`check_circle` official, `info` developer) |
+| Badges | states only: Running, Update ready, Unavailable, Needs your copy, and the red Unverified |
+| Buttons | as built; `spaceM` apart, up to 1416 wide in all (RUY-1616). The gear only when the item has game options (RUY-1708) |
+| Blocks | the first heading at y 766, then `spaceXxl` between blocks; heading `typeHeadline` DemiBold, `spaceS`, content, all 1728 wide from x 96. Sizes as built: Screenshots 400 x 225, About 6 lines at a 1200 measure, Your activity 176 high, This game can, Information in two columns, Manage 852 wide. The canvas page "The whole page" shows each kind from top to bottom |
+| Artwork | fills the screen, cropped from the middle, still. Order in `02` §1.8 |
+| Shade on the artwork | three layers in `background`, under everything. (1) Home's left scrim: `heroScrim` flat to 35 % of the width, 0 at 85 %. (2) A fade at the bottom: 0 at 112 above the cover's bottom, 90 % at 88 below it and on. (3) **The text bed:** 90 % from x 0 to the text's real right end, then to 0 over 27 % of the width; full up to 142 above the cover's bottom, 0 at 502 above it. One still mask, no blur |
+| Contrast | computed with pure white artwork on the four dark themes and pure black on Daylight: at least 5.0:1 from y 418 down, at every point of the text column; the upper line of a two-line title at least 3.9:1 (large text needs 3:1) |
+| A block in focus below the header | its heading rests at y 118 (safe top + 64), never past the column's end; the blocks above it fade out. The header and the cover leave with the column, nothing stays pinned |
+| Artwork while a block has the focus | cross-fades over `glideMs` to one blurred copy of the picture (the one L0 copy of §3.6, made once) under `background` at 80 %; back in the header the sharp one returns. Text on it at least 8.1:1, on glass 6.0:1, on `focusFill` 4.8:1, the ring 7.0:1, on all five themes. 75 % is not enough (Aurora, `focusFill`: 4.2:1). Performance tier: no copy, plain `background` |
+| Pixel art as artwork | a ROM's snap or title picture: a whole multiple, nearest neighbour, so pixels stay sharp; what is left over is cropped |
+| Only a cover | the cover, blurred once (the same L0 copy), fills the screen; the sharp cover stands in its place. Performance tier: a still two-stop ground of its colours (`ArtPalette`) |
+| Larger UI | 125 % and 150 % keep the cover. When the text column would be under 704 u (200 %), the cover gives way and the text starts at x 96. Your activity leaves out its chart when the page is under 1200 u wide |
+| Way in | a Cover card opens the page: its cover glides from the card to its place over `glideMs` with `easeGlide` (scale 1.08 to 1; Medium has the same size, Small grows), the page before fades out, the artwork fades in; title, buttons and blocks appear in the second half. Keys act from the start. From Home's Details the artwork stays where it is. Back is the reverse when the card is still there, else a fade. No blur while it moves. Reduced motion: a cut |
+
+**Follows.** The Store's app page is this page. The ROM Manager's game page gets it through the kit's `GameHeader`. The package page takes the artwork, the cover and the text column, and keeps its trust row between the facts and the buttons (its summary moves to About).
+
+**Copy** (one new string): Information's first row on a `.play` game "Made by" / "Yapan"; Accept opens the signer sheet.
+
+**Additions (§8), to approve with the first build ticket.** (1) The text bed above, a part of a `PageArtwork` component in the kit (artwork, shade, blurred copy, veil), which Home's hero can use later. (2) The veil of 80 % as `pageArtVeil`. (3) `GameHeader` takes a cover instead of the 704 x 396 picture.
+
 ## 6. Writing
 
 - Sentence case everywhere ("Reduced motion", not "Reduced Motion"); the brand "RuyaOS" and language names are never translated.

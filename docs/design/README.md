@@ -21,6 +21,7 @@ shared `ds/` folder.
 |---|---|---|---|---|---|
 | `options-menu/` | RuyaOS Options Menu | https://claude.ai/artifact/WDt3LC8VJ2XYjfbZ8ZX2DB | `1794591414-b72d` (2026-11-13) | 24 | `02-shell.md` 1.7 |
 | `game-page/` | RuyaOS Game Page | https://claude.ai/artifact/Q2kou8fr7N5tBTWZUJjEUc | `1794596951-c3ad` (2026-11-13) | 39 | `02-shell.md` 1.8 |
+| `game-page-artwork/` | RuyaOS Game Page Artwork | https://claude.ai/artifact/W4usPcbADKRnTdyUXp4kBV | `1797955392-01ee` (2026-12-22) | 74 | `02-shell.md` 1.8 (Target), `04-design-system.md` 5.16 (the game page with the 2:3 cover and the game's artwork behind it, RUY-2141); approved direction A, not built; its README lists the pictures |
 | `controller-menus-ux/` | RuyaOS Controller Menus UX | https://claude.ai/artifact/29fsicoagE4BvtxL2yvEd7 | `1794681512-37f0` (2026-11-14) | 45 | `02-shell.md` 1.2 (controller menus bullet) |
 | `controller-ownership/` | RuyaOS Controller Ownership | https://claude.ai/artifact/VWCR9PAMvizUMN4iXSaJ1Y | `1794681511-7789` (2026-11-14) | 21 | `04-design-system.md` 5.3 (stale-boards note) |
 | `play-packages/` | RuyaOS Play Packages | https://claude.ai/artifact/SSS7j1ShDEvknxwiv1xsSj | `1795427768-eba6` (2026-11-23) | 21 | `04-design-system.md` 5.4 |
