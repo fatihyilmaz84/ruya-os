@@ -99,9 +99,10 @@ impl IconWorker {
 
     /// Finds the icons of `apps`, the installed ones, and hands them to `show` whenever they
     /// changed: first the ones the cache has, then the ones the helper makes. After an
-    /// unreachable helper it is asked for nothing more in this pass; the apps left have no icon until
-    /// the next one. When `complete` (every installation was listed) the pictures no app has are
-    /// deleted, after `show`; otherwise nothing is.
+    /// unreachable helper, or a picture that cannot be stored, it is asked for nothing more in this
+    /// pass; the apps left have no icon until the next one. When `complete` (every installation
+    /// was listed) and every icon folder was listed too, the pictures no app has are deleted, after
+    /// `show`; otherwise nothing is, and an app keeps the icon it has.
     pub fn pass(&mut self, apps: &[App], complete: bool, show: &mut dyn FnMut(&Icons)) {
         let dir = match Dir::open(&self.cache) {
             Ok(dir) => dir,
@@ -114,6 +115,7 @@ impl IconWorker {
         };
         let system = IconFolders::read(&self.system);
         let image = IconFolders::read(&self.image);
+        let complete = complete && system.complete && image.complete;
         let candidates = |app: &App| {
             let folders = match app.installation {
                 Installation::System => &system,
@@ -133,20 +135,20 @@ impl IconWorker {
         for app in apps {
             match self.find(&dir, app, &candidates(app), &mut seen, None) {
                 Found::Ask => to_ask.push(app),
-                known => self.set(&mut icons, app, known),
+                known => self.set(&mut icons, app, known, complete),
             }
         }
         self.show(&icons, show);
 
         let mut since = Instant::now();
-        let mut reachable = true;
+        let mut asking = true;
         for app in to_ask {
-            let found = if reachable {
-                self.find(&dir, app, &candidates(app), &mut seen, Some(&mut reachable))
+            let found = if asking {
+                self.find(&dir, app, &candidates(app), &mut seen, Some(&mut asking))
             } else {
                 Found::Nothing
             };
-            self.set(&mut icons, app, found);
+            self.set(&mut icons, app, found, complete);
             if since.elapsed() >= self.show_every {
                 self.show(&icons, show);
                 since = Instant::now();
@@ -163,7 +165,8 @@ impl IconWorker {
     }
 
     /// The first of `candidates` that is a picture. With `ask` the helper is asked for one that is
-    /// not known, and `ask` becomes false when it cannot be reached. The keys looked at go to `seen`.
+    /// not known, and `ask` becomes false when it cannot be reached or its answer cannot be stored.
+    /// The keys looked at go to `seen`.
     fn find(
         &mut self,
         dir: &Dir,
@@ -189,14 +192,18 @@ impl IconWorker {
             if matches!(dir.kind(Path::new(&name)), Ok(Some(Kind::File))) {
                 return Found::Picture(name);
             }
-            let Some(reachable) = ask.as_deref_mut() else {
+            let Some(asking) = ask.as_deref_mut() else {
                 return Found::Ask;
             };
             match (self.vet)(role, &source) {
                 Ok(webp) => match dir.write_with_mode(Path::new(&name), &webp, FILE_MODE) {
                     Ok(()) => return Found::Picture(name),
                     Err(err) => {
-                        eprintln!("ruya-library: the icon of {} is not stored: {err}", app.id);
+                        eprintln!(
+                            "ruya-library: no new icons until the next refresh, the one of {} is not stored: {err}",
+                            app.id
+                        );
+                        *asking = false;
                         return Found::Nothing;
                     }
                 },
@@ -212,7 +219,7 @@ impl IconWorker {
                         "ruya-library: no new icons until the next refresh, from {} on: {why}",
                         app.id
                     );
-                    *reachable = false;
+                    *asking = false;
                     return Found::Nothing;
                 }
             }
@@ -220,16 +227,17 @@ impl IconWorker {
         Found::Nothing
     }
 
-    /// `app`'s icon in `icons` as `found` says.
-    fn set(&self, icons: &mut Icons, app: &App, found: Found) {
+    /// `app`'s icon in `icons` as `found` says; that it has none only when the read was `complete`.
+    fn set(&self, icons: &mut Icons, app: &App, found: Found, complete: bool) {
         match found {
             Found::Picture(name) => {
                 let path = self.cache.join(name).to_string_lossy().into_owned();
                 icons.insert(app.item.clone(), path);
             }
-            Found::Nothing | Found::Ask => {
+            Found::Nothing | Found::Ask if complete => {
                 icons.remove(&app.item);
             }
+            Found::Nothing | Found::Ask => {}
         }
     }
 
@@ -483,6 +491,45 @@ mod tests {
         c.pass(&all, true);
         assert_eq!(c.asked(), ["a", "b"]);
         assert_eq!(c.icon_of(B).as_deref(), Some("webp of b"));
+    }
+
+    /// RUY-2119: a cache that takes no file starts one helper a pass, not one an app.
+    #[test]
+    fn a_picture_that_cannot_be_stored_ends_the_asking_until_the_next_pass() {
+        let mut c = Console::new();
+        c.icon("system", A, 128, b"a");
+        c.icon("system", B, 128, b"b");
+        let name = format!("{FLATPAK}{}.webp", key(Role::FlatpakIcon, b"a").unwrap());
+        let taken = c.dir.path().join("cache");
+        let taken = taken.join(ruya_fs::temp_name(name.as_ref()));
+        std::fs::create_dir(&taken).unwrap();
+        c.pass(&[app(A), app(B)], false);
+        c.pass(&[app(A), app(B)], false);
+        assert_eq!(c.asked(), ["a", "a"], "once a pass");
+        assert!(c.shown.is_empty());
+        std::fs::remove_dir(&taken).unwrap();
+        c.pass(&[app(A), app(B)], true);
+        assert_eq!(c.asked(), ["a", "b"]);
+        assert_eq!(c.icon_of(B).as_deref(), Some("webp of b"));
+    }
+
+    /// RUY-2119 (ADR-063 point 6): icon folders that cannot be listed do not say that an app has no
+    /// icon, however complete the list of apps is.
+    #[test]
+    fn an_icon_and_its_file_stay_while_its_folders_cannot_be_listed() {
+        let mut c = Console::new();
+        c.icon("system", A, 128, b"a");
+        c.pass(&[app(A)], true);
+        let files = Console::files(c.dir.path());
+        let system = std::mem::replace(&mut c.worker.system, "a\0b".into());
+        c.pass(&[app(A)], true);
+        c.pass(&[], true);
+        assert_eq!(c.shown.len(), 1, "nothing changed");
+        assert_eq!(Console::files(c.dir.path()), files);
+        c.worker.system = system;
+        c.pass(&[], true);
+        assert_eq!(c.shown.last().unwrap().0.len(), 0);
+        assert_eq!(Console::files(c.dir.path()), [""; 0]);
     }
 
     #[test]

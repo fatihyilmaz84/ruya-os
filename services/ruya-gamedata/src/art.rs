@@ -12,10 +12,10 @@
 //! mtime as its art ([`classify`]; the start's [`sweep`] removes the others). A name of any other
 //! form is never served.
 //!
-//! **Writes** ([`ArtStore::store`]): a hidden temporary name (`ruya_ids::art_temp_name`), created
-//! exclusively, set to [`ART_FILE_MODE`] on its descriptor (the unit's `UMask=0077` would leave it
-//! 0600; never a setgid mode: `RestrictSUIDSGID`), written, flushed, renamed into place, the folder
-//! flushed, then the entry's older files removed. One change of the folder at a time
+//! **Writes** ([`ArtStore::store`], `ruya_fs::Dir::write_with_mode`): a temporary name
+//! (`ruya_ids::art_temp_name`), created exclusively, set to [`ART_FILE_MODE`] on its descriptor
+//! (the unit's `UMask=0077` would leave it 0600; never a setgid mode: `RestrictSUIDSGID`),
+//! written, flushed, renamed into place, the folder flushed, then the entry's older files removed. One change of the folder at a time
 //! ([`ArtStore`]'s writer lock); readers never take it. Its one writer is the cover fetch
 //! (`covers.rs`, RUY-1797), which passes a precondition that [`ArtStore::store`] runs under that
 //! lock, after the room check ([`room`]: at most [`ART_QUOTA`] in the folder, the free space above
@@ -34,7 +34,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock, RwLockReadGuard};
 use std::time::SystemTime;
@@ -139,8 +139,9 @@ fn file_name(entry: &str, token: &str) -> Option<String> {
 
 /// The entry an art file or a temporary file is of.
 fn entry_of(name: &str) -> Option<&str> {
-    let art = name.strip_prefix('.').unwrap_or(name);
-    ruya_ids::parse_art_file_name(art).map(|(entry, _)| entry)
+    ruya_ids::parse_art_file_name(name)
+        .or_else(|| ruya_ids::parse_art_temp_name(name))
+        .map(|(entry, _)| entry)
 }
 
 /// Every name in the folder, and the mtime of a regular file (opened without following a link;
@@ -376,9 +377,10 @@ impl ArtStore {
             }
             room(bytes.len() as u64, used, self.quota, (self.free)()).map_err(StoreError::Full)?;
             may().map_err(StoreError::Refused)?;
-            write_file(dir, &temp, &name, bytes).inspect_err(|_| {
-                let _ = dir.remove(Path::new(&temp), 0);
-            })?;
+            dir.write_with_mode(Path::new(&name), bytes, ART_FILE_MODE)
+                .inspect_err(|_| {
+                    let _ = dir.remove(Path::new(&temp), 0);
+                })?;
             Ok(remove_names(dir, others.iter().map(PathBuf::as_path))?)
         });
         stored.map_err(|status| {
@@ -439,19 +441,6 @@ pub fn room(len: u64, used: u64, quota: u64, free: io::Result<u64>) -> Result<()
         )),
         Err(e) => Err(format!("the free space is not known ({e})")),
     }
-}
-
-/// One art file: `temp` created exclusively, [`ART_FILE_MODE`] on the descriptor, `bytes`
-/// written and flushed, renamed to `name`, the folder flushed.
-fn write_file(dir: &ruya_fs::Dir, temp: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
-    dir.remove(Path::new(temp), 0)?;
-    let mut file = dir.create_new(temp, ART_FILE_MODE)?;
-    ruya_fs::set_file_mode(&file, ART_FILE_MODE)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    dir.rename(Path::new(temp), dir, Path::new(name))?;
-    dir.sync()
 }
 
 /// The path of `id`'s art below the art folder, OpenArt's lookup (no I/O): `InvalidArgument` for
@@ -684,6 +673,15 @@ pub(crate) mod tests {
         assert_eq!(names(dir.path()), ["odd"]);
         assert_eq!(*store.tokens().unwrap(), Tokens::default());
         assert_eq!(store.delete_all(), (Vec::new(), Ok(())), "nothing left");
+    }
+
+    /// RUY-2119: what the sweep and DeleteArtwork take for a cut write is what ruya-fs leaves.
+    #[test]
+    fn the_temporary_name_is_the_one_ruya_fs_writes_under() {
+        assert_eq!(
+            ruya_fs::temp_name(art(A, "a1").as_ref()),
+            *ruya_ids::art_temp_name(A, "a1").unwrap()
+        );
     }
 
     /// The store writes the final name and no temporary file, and replaces the entry's older art.

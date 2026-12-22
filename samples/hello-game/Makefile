@@ -20,6 +20,7 @@ install: hello-game
 >install -Dm755 hello-game $(DESTDIR)$(PREFIX)/bin/hello-game
 >install -Dm644 data/org.example.HelloGame.desktop $(DESTDIR)$(PREFIX)/share/applications/org.example.HelloGame.desktop
 >install -Dm644 data/org.example.HelloGame.metainfo.xml $(DESTDIR)$(PREFIX)/share/metainfo/org.example.HelloGame.metainfo.xml
+>install -Dm644 data/org.example.HelloGame.png $(DESTDIR)$(PREFIX)/share/icons/hicolor/512x512/apps/org.example.HelloGame.png
 >install -Dm644 data/org.example.HelloGame.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/org.example.HelloGame.svg
 
 clean:
