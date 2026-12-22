@@ -336,9 +336,10 @@ const FLATPAK_ROOT: &str = "/var/lib/flatpak";
 const POLL: Duration = Duration::from_secs(2);
 
 /// Looks at the installation every `POLL`; when apps were installed or removed, scans again and
-/// sends `ItemsChanged` if the list differs (T-163). `InstalledAppsChanged` goes first: it needs no
-/// `flatpak`, and who waits for it asks a player (ADR-064). Runs on its own thread: the scan runs
-/// `flatpak`. The change detection is `ruya_flatpak::installation::apps` and `ruya_library::watch`.
+/// sends `ItemsChanged` if the list differs (T-163). The stored choices follow the installed apps
+/// first and `InstalledAppsChanged` goes next: neither needs `flatpak`, and who waits for the signal
+/// asks a player (ADR-064). Runs on its own thread: the scan runs `flatpak`, and the stores are
+/// written. The change detection is `ruya_flatpak::installation::apps` and `ruya_library::watch`.
 fn watch_installation(connection: &zbus::Connection, root: &Path, baseline: Fingerprint) {
     let mut watcher = Watcher::new();
     watcher.changed(baseline);
@@ -358,13 +359,16 @@ fn watch_installation(connection: &zbus::Connection, root: &Path, baseline: Fing
                     return;
                 }
             };
-            let installed = iface.get().await.installed();
-            if announcer.look(&installed, moved) {
+            let news = iface.get().await.follow_apps(&mut announcer, moved);
+            if news.is_some() {
                 LibraryIface::announce_installed(iface.signal_emitter()).await;
             }
-            if moved && iface.get().await.refresh() {
+            let forgot = news.unwrap_or_default();
+            let listed = moved && iface.get().await.refresh();
+            if listed || forgot.items {
                 LibraryIface::announce(iface.signal_emitter()).await;
             }
+            LibraryIface::announce_homes(&forgot.homes, iface.signal_emitter()).await;
         });
     }
 }

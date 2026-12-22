@@ -65,7 +65,9 @@ public:
     // ManageEntry record; "" for an empty or malformed one. Opaque and good for this run of the app only: never
     // store or take it apart. The kit opens the pictures (OpenArt) in batches, for the cards that are there, asks
     // again after "busy" and "rate-limited" and keeps them in memory; the picture may be newer than the token. An
-    // image error means "show the placeholder", which CoverCard does by itself. No call of its own, so no signal.
+    // image error means "show the placeholder", which CoverCard does by itself. Ask for the URL each time you have read
+    // the record: it stays the same while its cover is there, and is another one after a cover that could not be had,
+    // so the same card asks again. No call of its own, so no signal.
     Q_INVOKABLE QString artUrl(const QString &id, const QString &token) const;
 
     // Tests only, and only with the mock (otherwise no-ops; MockRomsManageBackend.h has the collection and
@@ -85,10 +87,11 @@ public:
     // RUY-1409); mockRemove(ids): removes entries; both send EntriesChanged as the door does.
     // mockSetSystems(records): the door's systems become these `{id, name}` records (the systems file's order; a library
     // with the image's whole table of 100 and more systems, RUY-1876); the entries stay.
-    // An entry with an `art` token (mockPut) has a cover: a small picture of one colour, made of its id and token.
+    // An entry with an `art` token (mockPut) has a cover: a small picture in a colour made of its id and token.
     // mockArt(id, kind): what OpenArt gives for it instead: "left-out", "newer" (the token "newer"), "broken" (no
-    // picture), "huge" (over the kit's 1024 px); "" the cover again. mockArtState(): {calls: the ids of each OpenArt
-    // call since mockReset(), files: how many of the files it gave are open}.
+    // picture), "huge" (over the kit's 1024 px), "300x200" (a cover of that size); "" the cover again. mockArtState(): {calls: the ids of each OpenArt
+    // call since mockReset(), files: how many of the files it gave are open,
+    // waiting: how many pictures wait for a call or its answer}.
     Q_INVOKABLE bool mockFire(const QString &event, const QVariant &value = QVariant());
     Q_INVOKABLE bool mockRole(const QString &role);
     Q_INVOKABLE void mockAdmit(bool admitted);

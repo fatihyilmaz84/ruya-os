@@ -162,6 +162,8 @@
 #            `seed chip8 <file>` plants that one file as the only entry, of the system chip8 (ROM <file>'s own bytes
 #            and size in the index; vm-platform-check.sh chip8, RUY-1534), and `clean` removes it; `seed chip8 <file>
 #            <file2>` plants both, two entries (vm-play-check.sh rom-tile, RUY-2110), also over a `seed chip8 <file>`
+#            `seed cover <file> <picture>` is `seed chip8 <file>` with <picture> (a WebP file) as the entry's box art
+#            (vm-rom-manager-check.sh art, RUY-1800); `clean` removes both
 #   seedids  prints the two entries' ids, the set's first (no change on the system); `seedids big` adds the
 #            third's; `seedids chip8` prints the chip8 entry's alone, `seedids chip8 two` the second's behind it
 #   seedart  prints what an art call must hand out of `seed big`'s 32 covers, a line each, the single file's first:
@@ -362,7 +364,7 @@ unplant() {
     done
     rm -rf "${coll:?}/$sys/$seed_cover_ids"* "${art_dir:?}/$seed_cover_ids"*
     # art: the planted file and its temp name (ruya_ids::art_temp_name), when DeleteArtwork did not remove them.
-    rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/$seed_one-"*
+    rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/$seed_one-"* "${art_dir:?}/$seed_c8-"*
     rm -rf "${coll:?}/$seed_sys/$seed_c8" "${coll:?}/$seed_sys/$seed_c8b"
     rmdir "$coll/$sys" "$coll/$needs" "$coll/$seed_sys" 2>/dev/null
     if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
@@ -601,6 +603,7 @@ big_members() { local n; printf 'm000.cue'; for n in $(seq 1 127); do printf ',m
 seed() {
     local m specs=() want=2 word=two id token bytes roms=() arts=()
     [ "${1:-}" = chip8 ] && { seed_chip8 "${@:2}"; return; }
+    [ "${1:-}" = cover ] && { seed_cover "${2:-}" "${3:-}"; return; }
     echo "--- seed: a two-disc set and a single file${1:+ and a set of 128}, left for Library1 and the ROM door"
     backup_index
     entry "$coll" "$seed_set" && entry "$coll" "$seed_one" || { bad "cannot make the entries"; return; }
@@ -654,6 +657,18 @@ seed_chip8() {
     restart_unit || { bad "$unit did not answer after the restart"; return; }
     expect "$what" "$(call ListEntries 'a{sv}uu' 0 0 10)" "^saa\{sv\} \"ok\" ${#specs[@]}( |\$)"
     [ "$fail" = 0 ] && planted=0
+}
+
+# seed cover <file> <picture>: seed chip8 <file> with <picture> as the entry's box art, written as the art store writes it
+# (check_art) before the restart that reads the tokens.
+seed_cover() {
+    local f="$art_dir/$seed_c8-$art_token.webp"
+    [ -f "$2" ] || { bad "no picture at '$2'"; return; }
+    backup_index
+    as "$gd_user" sh -c "umask 077; cat > '$f' && chmod 0640 '$f'" < "$2" || { bad "ruya-gamedata cannot write $f"; return; }
+    seed_chip8 "$1"
+    expect "the entry has the cover's token as art" "$(call ListEntries 'a{sv}uu' 1 ids as 1 "$seed_c8" 0 10)" "\"art\" s \"$art_token\""
+    [ "$fail" = 0 ] || planted=1
 }
 
 # manage: who may call the manager's members, then FixMatch and Delete on a planted collection (RUY-1399).

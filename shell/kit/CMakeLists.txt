@@ -99,6 +99,7 @@ qt_add_qml_module(ruyakit
         qml/ButtonGlyph.qml
         qml/HintBar.qml
         qml/HintShade.qml
+        qml/FocusedName.qml
         qml/TailText.qml
         qml/TextEntry.qml
         qml/BarChart.qml

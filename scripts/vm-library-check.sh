@@ -66,7 +66,7 @@
 #             .play sample (as for `play`), signs in the first profile, links them (LinkInstallations as
 #             ruya-shell: one game under the Flatpak's id, confidence confirmed), sets the Flatpak as the
 #             preferred one (SetPreferredInstallation: the game's launch is the Flatpak's), finds both in
-#             /var/lib/ruyaos/library/<profile>.json (format 4), restarts ruya-library and finds the
+#             /var/lib/ruyaos/library/<profile>.json (format 5), restarts ruya-library and finds the
 #             state back once ruya-session has set the active profile again, then UnlinkInstallation splits
 #             them (two games, nothing of them left in the file). Removes both after (also on a failure).
 #             vm-library-check.sh installations [/root/hello-play-native.play.zip] (vm-play-check.sh next
@@ -106,7 +106,7 @@
 #             (TestEmu declares x-ruya-systems "nes", TestEmu2 "snes, nes") and an app with a malformed value
 #             ("nes,../x": no candidate) are installed through Store1. As ruya-shell: PlayWithCandidates of the
 #             single entry lists exactly the two emulators; PlayWith is "no_app" (two, none chosen);
-#             SetPlayWith system:nes TestEmu gives origin "system" and the profile's file is format 4 with
+#             SetPlayWith system:nes TestEmu gives origin "system" and the profile's file is format 5 with
 #             play_with; SetPlayWith of the item for all profiles gives "item_all" and writes
 #             all-profiles.console.json (ruya-library's, 0600); a temporary guest (CreateGuest, with the profile
 #             signed in) gets "not_allowed" for an all-profiles SetPlayWith and the console file is unchanged;
@@ -885,8 +885,8 @@ installations_check() {
     out="$(install_call SetPreferredInstallation sss "$me" "$a" "$a")"
     [ "$out" = 's "ok"' ] && ok "SetPreferredInstallation: ok" || bad "SetPreferredInstallation: $out"
     out="$(installs_are linked "$a" "$b" "$a" 5)" && ok "one game under $a, the Flatpak preferred and launched" || bad "after the link: $out"
-    grep -q '"format":4' "$file" 2>/dev/null && grep -q "$b" "$file" && grep -q "\"preferred\":{\"$a\":\"$a\"}" "$file" \
-        && ok "the link and the preference are in $file (format 4)" || bad "$file: $(cat "$file" 2>&1)"
+    grep -q '"format":5' "$file" 2>/dev/null && grep -q "$b" "$file" && grep -q "\"preferred\":{\"$a\":\"$a\"}" "$file" \
+        && ok "the link and the preference are in $file (format 5)" || bad "$file: $(cat "$file" 2>&1)"
     [ "$(stat -c '%U %a' "$file" 2>/dev/null)" = "ruya-library 600" ] && ok "$file is ruya-library's, 0600" || bad "$file: $(stat -c '%U %a' "$file" 2>&1)"
     systemctl restart ruya-library
     out="$(installs_are linked "$a" "$b" "$a" 30)" && ok "the state is back after a restart of ruya-library" || bad "after the restart: $out"
@@ -1393,14 +1393,14 @@ playwith_check() {
     out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge ok "$emu" system)"
     [ "$out" = PASS ] && ok "PlayWith: the profile's system choice" || bad "PlayWith after the system choice: $out"
     file="/var/lib/ruyaos/library/$me.json"
-    grep -q '"format":4' "$file" && grep -q "\"play_with\":{[^}]*\"system:nes\":\"$emu\"" "$file" \
-        && ok "$file is format 4 with the choice" || bad "$file: $(cat "$file" 2>&1)"
+    grep -q '"format":5' "$file" && grep -qE "\"system:nes\":\{\"app\":\"$emu\",\"commit\":\"[0-9a-f]{64}\"" "$file" \
+        && ok "$file is format 5 with the choice and its build" || bad "$file: $(cat "$file" 2>&1)"
     out="$(pw_call SetPlayWith sssb "$me" "item:$pw_item" "$emu2" true)"
     [ "$out" = 's "ok"' ] && ok "SetPlayWith of the game for all profiles: ok" || bad "SetPlayWith all profiles: $out"
     out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge ok "$emu2" item_all)"
     [ "$out" = PASS ] && ok "PlayWith: the all-profiles game choice beats the profile's system choice" || bad "PlayWith item_all: $out"
     console=/var/lib/ruyaos/library/all-profiles.console.json
-    [ "$(stat -c '%U %a' "$console" 2>/dev/null)" = "ruya-library 600" ] && grep -q "\"item:$pw_item\":\"$emu2\"" "$console" \
+    [ "$(stat -c '%U %a' "$console" 2>/dev/null)" = "ruya-library 600" ] && grep -qE "\"item:$pw_item\":\{\"app\":\"$emu2\",\"commit\":\"[0-9a-f]{64}\"" "$console" \
         && ok "$console holds it, ruya-library's, 0600" || bad "$console: $(stat -c '%U %a' "$console" 2>&1) $(cat "$console" 2>&1)"
 
     echo "--- a temporary guest may not set the all-profiles layer"

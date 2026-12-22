@@ -93,8 +93,9 @@
   a ROM, then id). A game's link and preference are kept under its link's anchor, also while that
   installation is missing, so a link made meanwhile changes neither for good.
   Links and preferences are each profile's (stored with its runner choices, below); ListItems
-  groups by ActiveProfile's. A link or a preference naming an installation that is not installed
-  is kept and ignored, and counts again when it is back.
+  groups by ActiveProfile's. A link or a preference naming an installation that is not there (a
+  Steam game on a drive that is out) is kept and ignored, and counts again when it is back; one
+  naming a Flatpak app that was removed is forgotten (Removed apps, below).
 
   When an item arrived (RUY-1880, `added`). Every source has the one rule, and ruya-library keeps
   the one store (added.console.json in its state folder): the time it FIRST SAW the item, never a
@@ -282,6 +283,15 @@
   profile, ruya-session for the profile it launches for) passes. `id` is a .play installation's id
   ("flatpak:play.<id>"), also when it is not its game's id.
 
+  Removed apps (ADR-064 point 6). When a Flatpak app is removed, every profile's runner choice for it,
+  its place in a link, its preference, its pin and its hidden mark go, and so does every Play with
+  choice for it: installed again it is a new app. What is left of a link stays linked, and a pin or
+  a hidden mark of the removed app goes on in its place under the installation of the link that Play
+  uses. The library looks when the installation changed (within about 2 seconds) and when it starts,
+  and only a complete list of the installed apps removes anything: InstalledApps' "ok", and not an
+  app it lists without a commit. Installations of other sources keep theirs, whether they are there
+  or not. HomeChanged and ItemsChanged follow as for a call.
+
   Play with (ADR-048 A13.1-2, RUY-838, RUY-1413): which app plays a ROM game. The one store of
   these choices, beside the runner choices and the installations' preferences. A choice is kept
   under a key:
@@ -293,6 +303,11 @@
   kept). Any profile may set the all-profiles layer but a temporary guest (Profiles1 ListGuests):
   kept profiles with the guest role and Standard profiles may (owner, RUY-838). A key holds at most
   one app per layer; a layer holds at most 1024 keys.
+  A choice is for the build of the app that was deployed when it was made (ADR-064): it counts while
+  that commit is deployed, or another commit of the same maker (InstalledApps, below; an update by the
+  same maker takes the choice along). Each answer looks at what is deployed at that moment. For another
+  maker's app, for a new build of an app that nobody can say who made, and while the build cannot be
+  told, it does not count.
   The candidates for a system are the installed Flatpak apps whose AppStream metainfo
   (<custom><value key="x-ruya-systems">) lists its system: system ids separated by commas, at most
   32, an id systems.toml does not name dropped, the whole value ignored when one id is malformed
@@ -300,16 +315,17 @@
   .play port (requires.rom) is never one, whatever its metainfo says: it plays one game, so it is no
   system's default. The candidates for a ROM game are its system's, then the ports in its entry's
   rom_ports (the one link, above; RUY-2095, ADR-048 A13.2).
-  Play of a game resolves, in this order, to the first value that names a current candidate:
+  Play of a game resolves, in this order, to the first value that counts and names a current
+  candidate:
     "item_all"    the item key in the all-profiles layer
     "item"        the item key in the profile's layer
     "system_all"  the system key in the all-profiles layer
     "system"      the system key in the profile's layer
     "only"        nothing chosen, and exactly one candidate (an app or a port): that one
   A system key only ever names one of the system's candidates, so never a port.
-  Else nothing ("no_app"). A value that is no current candidate (the app was removed, or no longer
-  declares the system; the port no longer needs this ROM) is kept and ignored, and counts
-  again when it is back.
+  Else nothing ("no_app"). A value of an app that is no longer a candidate (it no longer declares the
+  system; the port no longer needs this ROM) is kept and ignored, and counts again when it is one. A
+  choice for an app that was removed or is another maker's now is deleted.
 
   Candidate record (a{sv}), keys (PlayWithCandidates):
     app          s    its Flatpak application id
@@ -380,7 +396,8 @@
                  for the Home calls a malformed profile id, a row id outside the grammar that the
                  layout does not hold, or a text that is no item id
     "failed"     the choice (or the link, the preference) could not be stored; SetPlayWith also when
-                 the layer holds 1024 keys already, or Profiles1 did not answer (all_profiles);
+                 the layer holds 1024 keys already, Profiles1 did not answer (all_profiles), or the
+                 build of the app cannot be told now (Flatpak is changing it);
                  PinItem and SetItemHidden also when 1024 items are pinned (or hidden) already;
                  GetHome when the profile's file cannot be read
     "not_allowed" PutProfileItems or SetActiveProfile from a caller whose uid is not 0; SetPlayWith
@@ -595,7 +612,8 @@
          layer (`all_profiles` true) or in `profile`'s; `app` "" clears that layer's value of the
          key (the other layer keeps its own). To set, `app` must be a current candidate for
          what the key names: a system's never include a port, a game's do (the game must be in the
-         collection); a clear takes any key of the grammar. "ok" (also when nothing changed),
+         collection); a clear takes any key of the grammar. The choice is for the build of `app`
+         that is deployed now (Play with, above). "ok" (also when nothing changed),
          "invalid", "unknown", "not_allowed" or "failed"; nothing is stored unless "ok". -->
     <method name="SetPlayWith">
       <arg name="profile" type="s" direction="in"/>

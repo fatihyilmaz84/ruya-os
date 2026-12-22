@@ -12,14 +12,10 @@ use std::sync::Mutex;
 
 use crate::choices::Status;
 
-/// More than this in a file is read as garbled, unless its state says otherwise
-/// (`Stored::MAX_BYTES`).
-pub const MAX_FILE_BYTES: u64 = 256 * 1024;
-
 /// A state one file holds.
 pub trait Stored: Default {
-    /// The most bytes the file may have.
-    const MAX_BYTES: u64 = MAX_FILE_BYTES;
+    /// The most bytes the file may have; more is read as garbled.
+    const MAX_BYTES: u64;
     fn parse(bytes: &[u8]) -> Result<Self, String>;
     fn serialise(&self) -> Vec<u8>;
     fn is_empty(&self) -> bool;

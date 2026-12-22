@@ -93,7 +93,7 @@ static int read_whole(int fd, struct door_rom *rom, int *too_big)
     return 0;
 }
 
-/* OpenRom(id): the one member, read whole from its fd while the reply holds it. */
+/* OpenRom(id, max_fds): the one member, read whole from its fd while the reply holds it. */
 static int open_rom(sd_bus *bus, const char *id, struct door_rom *rom, char *message, size_t cap)
 {
     sd_bus_message *reply = NULL;
@@ -101,7 +101,8 @@ static int open_rom(sd_bus *bus, const char *id, struct door_rom *rom, char *mes
     const char *status = NULL, *name = NULL;
     int fd = -1, members = 0, r, too_big = 0, unreadable = 0;
 
-    r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, ROMS, "OpenRom", &error, &reply, "s", id);
+    r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, ROMS, "OpenRom", &error, &reply, "su", id,
+                           (uint32_t)DOOR_MAX_FDS);
     if (r >= 0)
         r = sd_bus_message_read(reply, "s", &status);
     if (r < 0) {

@@ -113,7 +113,8 @@ public:
     // lists the pinned runner again and forgets the runner choices, the links, the preferences, the Play with choices,
     // the temporary guests and the Homes.
     void reset(const QString &scenario);
-    // Tests only: drops the item and announces the change (Library1's ItemsChanged after an app went).
+    // Tests only: drops the item and announces the change (Library1's ItemsChanged after an app went). A Flatpak app
+    // was removed: what the profiles chose about it goes too, as in Library1 (ADR-064, "Removed apps").
     void removeItem(const QString &id);
     void setRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels);
     // The mock Store removed this Flatpak app: the mock Library drops its item, as the real one does once it rescans (RUY-524).
@@ -122,6 +123,9 @@ public:
     ~MockLibraryBackend() override;
 
 private:
+    // Forgets the Flatpak item id, the app app, which is gone: its runner choices, its place in links, its preferences, its
+    // Play with choices, its pins and its hidden marks, of every profile.
+    void forgetApp(const QString &id, const QString &app);
     // The Library1 status of a choice call for id ("ok" when it is a .play item).
     QString choiceStatus(const QString &profile, const QString &id) const;
 
