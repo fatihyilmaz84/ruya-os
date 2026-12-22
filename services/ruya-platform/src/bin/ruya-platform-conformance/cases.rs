@@ -2311,7 +2311,7 @@ pub const CASES: &[Case] = &[
             ctx.granted(&mut app, "pick", pick, "once", &[BIG])?;
             for max in [16, 127] {
                 let names = ctx.roms(&mut app, &open(max), OPEN_ROM, Status::TooManyFds)?;
-                if !names.is_empty() {
+                if names != "-" {
                     return Err(format!(
                         "OpenRom with max_fds {max} gave the members {names}"
                     ));
