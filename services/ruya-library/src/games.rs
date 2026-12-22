@@ -127,6 +127,15 @@ impl Game {
             .unwrap_or(0)
     }
 
+    /// The latest of its installations' first-seen times (`Item::added`), 0 when none is known.
+    pub fn added(&self) -> i64 {
+        self.installations
+            .iter()
+            .map(|i| i.added)
+            .max()
+            .unwrap_or(0)
+    }
+
     pub fn holds(&self, installation: &str) -> bool {
         self.installations.iter().any(|i| i.id == installation)
     }
@@ -510,6 +519,7 @@ mod tests {
             launch: id.into(),
             art: Vec::new(),
             last_played,
+            added: 0,
             play: id.starts_with("flatpak:play.").then(PlayInfo::default),
             declared: Vec::new(),
             rom: None,

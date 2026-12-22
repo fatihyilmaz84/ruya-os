@@ -12,7 +12,7 @@ use ruya_library::dbus::{
 use ruya_library::flatpak::FixtureLister;
 use ruya_library::games::{group, GameChoices};
 use ruya_library::play::PlayRom;
-use ruya_library::profile_items::{self, Game};
+use ruya_library::profile_items::{self, Game, SteamRead};
 use ruya_library::roms::RomInfo;
 use ruya_library::runners::{Resolution, Runner};
 use ruya_play_format::manifest::RomRequirement;
@@ -22,11 +22,13 @@ use common::{full_deployment, FULL_ROW};
 
 #[test]
 fn library1_matches_the_contract() {
+    // The first scan stores the Flatpak baseline (`added.rs`): in a folder of its own.
+    let state = tempfile::tempdir().unwrap();
     let iface = LibraryIface::new(Sources {
         lister: Box::new(FixtureLister::new("")),
         play_root: std::path::PathBuf::from("/nonexistent"),
         play_runners: std::path::PathBuf::from("/nonexistent"),
-        choices_dir: std::path::PathBuf::from("/nonexistent"),
+        choices_dir: state.path().to_path_buf(),
         systems: None,
     });
     assert_serves("org.ruyaos.Library1.xml", &iface, &[]);
@@ -48,12 +50,15 @@ fn library1_item_records_have_the_documented_keys() {
         None,
     );
     // A Steam game as PutProfileItems takes it in (RUY-1056): the reader's document, decoded.
-    let steam = profile_items::encode(&[Game {
-        appid: "220".into(),
-        name: "Turbo Racer".into(),
-        last_played: 1_700_000_000,
-    }]);
-    items.extend(profile_items::decode(&steam).unwrap());
+    let steam = profile_items::encode(&SteamRead {
+        games: vec![Game {
+            appid: "220".into(),
+            name: "Turbo Racer".into(),
+            last_played: 1_700_000_000,
+        }],
+        ..SteamRead::new()
+    });
+    items.extend(profile_items::decode(&steam).unwrap().items);
     // The runner keys come from the launcher's resolution, which only Linux runs on a real folder
     // (play.rs tests the mapping): one sample that resolves and one that is refused serve them on
     // every host.

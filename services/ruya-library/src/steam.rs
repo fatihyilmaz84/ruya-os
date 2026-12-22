@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use ruya_fs::{Dir, Kind as FsKind};
 use ruya_vdf::{self as vdf, Value};
 
-use crate::profile_items::{Game, MAX_ITEMS};
+use crate::profile_items::{Game, SteamRead, MAX_ITEMS};
 
 /// The Steam roots below a home (spec 03 section 5): native Steam, then the Flatpak Steam.
 pub const STEAM_ROOTS: [&str; 2] = [
@@ -39,24 +39,37 @@ const SKIPPED_PREFIXES: [&str; 3] = [
 /// `StateFlags` bit 4: fully installed.
 const FULLY_INSTALLED: u64 = 4;
 
+/// The data folder of the Flathub Steam below a home: what its sandbox calls `~/x` is
+/// `<this>/x` on the host (the manifest's `--persist=.`).
+const FLATPAK_STEAM_HOME: &str = ".var/app/com.valvesoftware.Steam";
+
 /// The library folders a Steam root's `libraryfolders.vdf` names (new format:
-/// `"0" { "path" "..." }`; old format: `"1" "path"`), in the file's order, each once. A missing
-/// or broken file names none.
-pub fn library_paths(root: &Dir) -> Vec<PathBuf> {
+/// `"0" { "path" "..." }`; old format: `"1" "path"`), in the file's order, each once, and whether
+/// the file was read: no file names none and is complete; one that cannot be read or parsed names
+/// none and is not.
+pub fn library_paths(root: &Dir) -> (Vec<PathBuf>, bool) {
     let mut paths: Vec<PathBuf> = Vec::new();
     let rel = Path::new("steamapps").join("libraryfolders.vdf");
-    let Some(text) = read_text(root, &rel, MAX_LIBRARYFOLDERS) else {
-        return paths;
+    let text = match read_text(root, &rel, MAX_LIBRARYFOLDERS) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return (paths, true),
+        Err(err) => {
+            eprintln!(
+                "ruya-library: {} not read: {err}",
+                root.path().join(&rel).display()
+            );
+            return (paths, false);
+        }
     };
     let Ok(doc) = vdf::parse(&text) else {
         eprintln!(
             "ruya-library: cannot parse {}",
             root.path().join(&rel).display()
         );
-        return paths;
+        return (paths, false);
     };
     let Some(folders) = vdf::find(&doc, "libraryfolders") else {
-        return paths;
+        return (paths, false);
     };
     for entry in folders.value.entries() {
         let key = &entry.key;
@@ -74,19 +87,36 @@ pub fn library_paths(root: &Dir) -> Vec<PathBuf> {
             }
         }
     }
-    paths
+    (paths, true)
 }
 
-/// The text of the file `rel` below `base`. `None` when it is missing, a link, not a regular
+/// The text of the file `rel` below `base`: an error when it is missing, a link, not a regular
 /// file, over `limit` bytes or not UTF-8.
-fn read_text(base: &Dir, rel: &Path, limit: u64) -> Option<String> {
-    let bytes = base.read(rel, limit).ok()?;
-    String::from_utf8(bytes).ok()
+fn read_text(base: &Dir, rel: &Path, limit: u64) -> io::Result<String> {
+    let bytes = base.read(rel, limit)?;
+    String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8"))
 }
 
-/// One game from the text of an `appmanifest_*.acf`; `None` for anything that is not a fully
-/// installed game with a valid app id (`ruya_ids::valid_steam_appid`, the shared rule).
-pub fn parse_manifest(text: &str) -> Option<Game> {
+/// What one `appmanifest_*.acf` says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Manifest {
+    /// A fully installed game.
+    Ready(Game),
+    /// A game that is there but not fully installed (an update pending, a download): its app id.
+    NotReady(String),
+    /// Tooling, not a game.
+    Tool,
+    /// Not a manifest this reader understands.
+    Unreadable,
+}
+
+/// The game of an `appmanifest_*.acf`'s text: the app id by the shared rule
+/// (`ruya_ids::valid_steam_appid`), fully installed by `StateFlags` bit 4.
+pub fn parse_manifest(text: &str) -> Manifest {
+    read_manifest(text).unwrap_or(Manifest::Unreadable)
+}
+
+fn read_manifest(text: &str) -> Option<Manifest> {
     let doc = Value::Obj(vdf::parse(text).ok()?);
     let state = doc.get("AppState")?;
     let appid = state.get_str("appid")?.trim();
@@ -94,65 +124,145 @@ pub fn parse_manifest(text: &str) -> Option<Game> {
         return None;
     }
     let flags: u64 = state.get_str("StateFlags")?.trim().parse().ok()?;
-    if flags & FULLY_INSTALLED == 0 {
-        return None;
+    let name = state.get_str("name").map(str::trim).unwrap_or_default();
+    if SKIPPED_PREFIXES.iter().any(|p| name.starts_with(p)) {
+        return Some(Manifest::Tool);
     }
-    let name = state.get_str("name")?.trim();
-    if name.is_empty() || SKIPPED_PREFIXES.iter().any(|p| name.starts_with(p)) {
-        return None;
+    if flags & FULLY_INSTALLED == 0 || name.is_empty() {
+        return Some(Manifest::NotReady(appid.to_owned()));
     }
     let last_played = state
         .get_str("LastPlayed")
         .and_then(|s| s.trim().parse::<i64>().ok())
         .unwrap_or(0)
         .max(0);
-    Some(Game {
+    Some(Manifest::Ready(Game {
         appid: appid.to_owned(),
         name: name.to_owned(),
         last_played,
-    })
+    }))
 }
 
-/// Adds the games of one library folder to `games` (each app id once, at most `MAX_ITEMS` in
-/// all). Unreadable files are skipped, links are not followed, and a library is read up to
-/// `MAX_MANIFESTS` manifests.
-fn scan_library(lib: &Dir, games: &mut Vec<Game>) {
-    let Ok(entries) = lib.entries(Path::new("steamapps")) else {
-        return;
-    };
-    let manifests = entries
-        .into_iter()
-        .filter(|(name, kind)| {
-            let name = name.to_string_lossy();
-            *kind == FsKind::File && name.starts_with("appmanifest_") && name.ends_with(".acf")
-        })
-        .take(MAX_MANIFESTS);
-    for (name, _) in manifests {
-        if games.len() >= MAX_ITEMS {
+/// Adds the manifests of one library folder to `found` (each app id once, at most `MAX_ITEMS` of
+/// each kind). A file that cannot be read or understood is skipped, a link is not followed, and a
+/// library is read up to `MAX_MANIFESTS` manifests; each of those leaves `found` incomplete, as
+/// does a `steamapps` folder that cannot be listed (`must_exist`: also one that is not there, as a
+/// library the file names always has one).
+fn scan_library(lib: &Dir, must_exist: bool, found: &mut SteamRead) {
+    let entries = match lib.entries(Path::new("steamapps")) {
+        Ok(entries) => entries,
+        Err(err) => {
+            if must_exist || err.kind() != io::ErrorKind::NotFound {
+                eprintln!(
+                    "ruya-library: {}/steamapps not read: {err}",
+                    lib.path().display()
+                );
+                found.complete = false;
+            }
             return;
         }
+    };
+    let manifests: Vec<_> = entries
+        .into_iter()
+        .filter(|(name, _)| {
+            let name = name.to_string_lossy();
+            name.starts_with("appmanifest_") && name.ends_with(".acf")
+        })
+        .collect();
+    if manifests.len() > MAX_MANIFESTS {
+        found.complete = false;
+    }
+    for (name, kind) in manifests.into_iter().take(MAX_MANIFESTS) {
         let rel = Path::new("steamapps").join(name);
-        let Some(text) = read_text(lib, &rel, MAX_MANIFEST) else {
-            continue;
+        let manifest = if kind == FsKind::File {
+            read_text(lib, &rel, MAX_MANIFEST)
+                .map_or(Manifest::Unreadable, |text| parse_manifest(&text))
+        } else {
+            Manifest::Unreadable
         };
-        if let Some(game) = parse_manifest(&text) {
-            if !games.iter().any(|g| g.appid == game.appid) {
-                games.push(game);
+        match manifest {
+            Manifest::Ready(game) => {
+                if found.games.iter().any(|g| g.appid == game.appid) {
+                } else if found.games.len() < MAX_ITEMS {
+                    found.games.push(game);
+                } else {
+                    found.complete = false;
+                }
+            }
+            Manifest::NotReady(appid) => {
+                if found.not_ready.contains(&appid) {
+                } else if found.not_ready.len() < MAX_ITEMS {
+                    found.not_ready.push(appid);
+                } else {
+                    found.complete = false;
+                }
+            }
+            Manifest::Tool => {}
+            Manifest::Unreadable => {
+                eprintln!(
+                    "ruya-library: {} not understood",
+                    lib.path().join(&rel).display()
+                );
+                found.complete = false;
             }
         }
     }
 }
 
+/// The library folder `path` names, opened. In the Flathub Steam's file (`sandboxed`) a path
+/// below the home that holds no library on the host (no `steamapps`) is the sandbox's name for a
+/// folder of its data (`FLATPAK_STEAM_HOME`), the root's own entry among them; `None` for one that
+/// was read already.
+fn open_library(
+    home: &Path,
+    path: &Path,
+    sandboxed: bool,
+    read: &mut Vec<PathBuf>,
+) -> Option<io::Result<Dir>> {
+    if read.iter().any(|r| r == path) {
+        return None;
+    }
+    let mut at = path.to_path_buf();
+    let mut dir = Dir::open(path);
+    let library = |d: &Dir| d.walk(Path::new("steamapps")).is_ok();
+    if sandboxed && !dir.as_ref().is_ok_and(library) {
+        if let Some(host) = sandbox_path(home, path) {
+            if read.contains(&host) {
+                return None;
+            }
+            if let Ok(inside) = Dir::open(&host) {
+                (at, dir) = (host, Ok(inside));
+            }
+        }
+    }
+    read.push(at);
+    Some(dir)
+}
+
+/// Where the Flathub Steam's `~/x` is on the host, for a `path` below `home` (by either name of
+/// the home: `/home` links to `/var/home` on the image).
+fn sandbox_path(home: &Path, path: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(home).ok();
+    let rest = [Some(home), real.as_deref()]
+        .into_iter()
+        .flatten()
+        .find_map(|h| path.strip_prefix(h).ok())?;
+    Some(home.join(FLATPAK_STEAM_HOME).join(rest))
+}
+
 /// Every game of the Steam libraries below `home`: each root of `STEAM_ROOTS` walked from one
 /// handle on `home`, then the library folders its `libraryfolders.vdf` names (a folder that was
-/// read already, a root included, is read once). At most `MAX_ITEMS` games.
-pub fn scan_home(home: &Path) -> Vec<Game> {
-    let mut games = Vec::new();
+/// read already, a root included, is read once). At most `MAX_ITEMS` games. `complete` says the
+/// whole of it was read: every root that is there, its library file, every folder it names and
+/// every manifest.
+pub fn scan_home(home: &Path) -> SteamRead {
+    let mut found = SteamRead::new();
     let home_dir = match Dir::open(home) {
         Ok(dir) => dir,
         Err(err) => {
             eprintln!("ruya-library: cannot open {}: {err}", home.display());
-            return games;
+            found.complete = false;
+            return found;
         }
     };
     let mut read: Vec<PathBuf> = Vec::new();
@@ -162,24 +272,30 @@ pub fn scan_home(home: &Path) -> Vec<Game> {
             Err(err) => {
                 if err.kind() != io::ErrorKind::NotFound {
                     eprintln!("ruya-library: {rel} not read: {err}");
+                    found.complete = false;
                 }
                 continue;
             }
         };
-        scan_library(&root, &mut games);
+        scan_library(&root, false, &mut found);
         read.push(home.join(rel));
-        for path in library_paths(&root) {
-            if read.contains(&path) {
-                continue;
-            }
-            read.push(path.clone());
-            match Dir::open(&path) {
-                Ok(lib) => scan_library(&lib, &mut games),
-                Err(err) => eprintln!("ruya-library: {} not read: {err}", path.display()),
+        let (paths, listed) = library_paths(&root);
+        found.complete &= listed;
+        let sandboxed = rel.starts_with(FLATPAK_STEAM_HOME);
+        for path in paths {
+            match open_library(home, &path, sandboxed, &mut read) {
+                Some(Ok(lib)) => scan_library(&lib, true, &mut found),
+                Some(Err(err)) => {
+                    eprintln!("ruya-library: {} not read: {err}", path.display());
+                    found.complete = false;
+                }
+                None => {}
             }
         }
     }
-    games
+    let ready: Vec<&str> = found.games.iter().map(|g| g.appid.as_str()).collect();
+    found.not_ready.retain(|id| !ready.contains(&id.as_str()));
+    found
 }
 
 #[cfg(test)]
@@ -235,7 +351,7 @@ mod tests {
     #[test]
     fn the_fixture_home_yields_the_two_real_games() {
         let (_dir, home, _, _) = fixture_home();
-        let mut games = scan_home(&home);
+        let mut games = scan_home(&home).games;
         games.sort_by(|a, b| a.appid.cmp(&b.appid));
         assert_eq!(appids(&games), ["220", "400"], "Proton is skipped");
         assert_eq!(games[0].name, "Turbo Racer");
@@ -251,7 +367,7 @@ mod tests {
         std::fs::create_dir_all(&flat).unwrap();
         std::fs::write(flat.join("appmanifest_70.acf"), manifest("70", "4")).unwrap();
         std::fs::write(flat.join("appmanifest_220.acf"), MANIFEST_RACER).unwrap();
-        assert_eq!(appids(&scan_home(&home)), ["220", "400", "70"]);
+        assert_eq!(appids(&scan_home(&home).games), ["220", "400", "70"]);
     }
 
     #[test]
@@ -262,7 +378,7 @@ mod tests {
             .walk(Path::new(STEAM_ROOTS[0]))
             .unwrap();
         assert_eq!(
-            library_paths(&steam),
+            library_paths(&steam).0,
             vec![root, lib2],
             "Steam lists the root itself first"
         );
@@ -277,53 +393,59 @@ mod tests {
             "\"LibraryFolders\"\n{\n\t\"TimeNextStatsReport\"\t\"1\"\n\t\"1\"\t\"/mnt/other\"\n}\n",
         )
         .unwrap();
-        let paths = library_paths(&Dir::open(dir.path()).unwrap());
+        let paths = library_paths(&Dir::open(dir.path()).unwrap()).0;
         assert_eq!(paths, vec![PathBuf::from("/mnt/other")]);
     }
 
     #[test]
     fn a_missing_home_root_or_broken_library_file_gives_what_is_there() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(scan_home(&dir.path().join("nobody")).is_empty());
-        assert!(scan_home(dir.path()).is_empty(), "no Steam at all");
+        assert!(scan_home(&dir.path().join("nobody")).games.is_empty());
+        assert!(scan_home(dir.path()).games.is_empty(), "no Steam at all");
         let root = dir.path().join(STEAM_ROOTS[0]);
         std::fs::create_dir_all(root.join("steamapps")).unwrap();
         std::fs::write(root.join("steamapps/libraryfolders.vdf"), "\"a\" {").unwrap();
         std::fs::write(root.join("steamapps/appmanifest_9.acf"), manifest("9", "4")).unwrap();
-        assert!(library_paths(&Dir::open(&root).unwrap()).is_empty());
-        assert_eq!(appids(&scan_home(dir.path())), ["9"]);
+        assert!(library_paths(&Dir::open(&root).unwrap()).0.is_empty());
+        assert_eq!(appids(&scan_home(dir.path()).games), ["9"]);
+    }
+
+    fn game_of(manifest: &str) -> Option<Game> {
+        match parse_manifest(manifest) {
+            Manifest::Ready(game) => Some(game),
+            _ => None,
+        }
     }
 
     #[test]
     fn only_fully_installed_manifests_count() {
-        assert!(parse_manifest(&manifest("7", "4")).is_some());
-        assert!(
-            parse_manifest(&manifest("7", "6")).is_some(),
-            "bit 4 among others"
-        );
-        assert!(
-            parse_manifest(&manifest("7", "1026")).is_none(),
-            "update required, bit 4 clear"
-        );
-        assert!(parse_manifest(&manifest("7", "0")).is_none());
-        assert!(parse_manifest(&manifest("7", "x")).is_none());
+        assert!(game_of(&manifest("7", "4")).is_some());
+        assert!(game_of(&manifest("7", "6")).is_some(), "bit 4 among others");
+        for flags in ["1026", "0"] {
+            assert_eq!(
+                parse_manifest(&manifest("7", flags)),
+                Manifest::NotReady("7".into()),
+                "{flags}: there, bit 4 clear"
+            );
+        }
+        assert_eq!(parse_manifest(&manifest("7", "x")), Manifest::Unreadable);
     }
 
     #[test]
     fn app_ids_follow_the_shared_rule() {
-        assert!(parse_manifest(&manifest("1234567890", "4")).is_some());
+        assert!(game_of(&manifest("1234567890", "4")).is_some());
         assert!(
-            parse_manifest(&manifest("12345678901", "4")).is_none(),
+            game_of(&manifest("12345678901", "4")).is_none(),
             "eleven digits"
         );
-        assert!(parse_manifest(&manifest("../x", "4")).is_none());
-        assert!(parse_manifest(&manifest("", "4")).is_none());
+        assert!(game_of(&manifest("../x", "4")).is_none());
+        assert!(game_of(&manifest("", "4")).is_none());
     }
 
     #[test]
     fn keys_in_any_case() {
         let text = "\"AppState\" { \"AppID\" \"9\" \"Name\" \"Nine\" \"stateflags\" \"4\" \"lastplayed\" \"5\" }";
-        let game = parse_manifest(text).unwrap();
+        let game = game_of(text).unwrap();
         assert_eq!(game.appid, "9");
         assert_eq!(game.last_played, 5);
     }
@@ -339,15 +461,15 @@ mod tests {
             let text = format!(
                 "\"AppState\" {{ \"appid\" \"1\" \"name\" \"{name}\" \"StateFlags\" \"4\" }}"
             );
-            assert!(parse_manifest(&text).is_none(), "{name}");
+            assert_eq!(parse_manifest(&text), Manifest::Tool, "{name}");
         }
     }
 
     #[test]
     fn garbage_manifests_are_none() {
-        assert!(parse_manifest("").is_none());
-        assert!(parse_manifest("\"AppState\" {").is_none());
-        assert!(parse_manifest("\"Other\" { \"appid\" \"1\" }").is_none());
+        for text in ["", "\"AppState\" {", "\"Other\" { \"appid\" \"1\" }"] {
+            assert_eq!(parse_manifest(text), Manifest::Unreadable, "{text}");
+        }
     }
 
     #[test]
@@ -360,7 +482,7 @@ mod tests {
         );
         std::fs::write(root.join("steamapps/appmanifest_220.acf"), big).unwrap();
         assert_eq!(
-            appids(&scan_home(&home)),
+            appids(&scan_home(&home).games),
             ["400"],
             "only the small manifest is read"
         );
@@ -374,7 +496,7 @@ mod tests {
         let mut big = std::fs::read_to_string(&file).unwrap();
         big.push_str(&format!("//{}\n", "x".repeat(MAX_LIBRARYFOLDERS as usize)));
         std::fs::write(&file, big).unwrap();
-        assert_eq!(appids(&scan_home(&home)), ["220"]);
+        assert_eq!(appids(&scan_home(&home).games), ["220"]);
     }
 
     #[test]
@@ -385,7 +507,7 @@ mod tests {
             let at = root.join(format!("steamapps/appmanifest_{id}.acf"));
             std::fs::write(at, manifest(&id.to_string(), "4")).unwrap();
         }
-        let games = scan_home(&home);
+        let games = scan_home(&home).games;
         assert_eq!(
             games.len(),
             MAX_ITEMS,
@@ -397,6 +519,96 @@ mod tests {
         );
     }
 
+    /// RUY-1880: a library that is not there (a drive not mounted) makes the read incomplete,
+    /// and it is complete again when it is back.
+    #[test]
+    fn a_missing_library_folder_leaves_the_read_incomplete() {
+        let (dir, home, _, lib2) = fixture_home();
+        assert!(scan_home(&home).complete);
+        let away = dir.path().join("unplugged");
+        std::fs::rename(&lib2, &away).unwrap();
+        let read = scan_home(&home);
+        assert_eq!(appids(&read.games), ["220"]);
+        assert!(!read.complete);
+        // An empty mount point is as missing.
+        std::fs::create_dir(&lib2).unwrap();
+        assert!(!scan_home(&home).complete);
+        std::fs::remove_dir(&lib2).unwrap();
+        std::fs::rename(&away, &lib2).unwrap();
+        assert!(scan_home(&home).complete);
+    }
+
+    #[test]
+    fn what_cannot_be_read_or_understood_leaves_the_read_incomplete() {
+        for (rel, content) in [
+            ("steamapps/appmanifest_9.acf", "\"AppState\" {"),
+            ("steamapps/libraryfolders.vdf", "\"a\" {"),
+        ] {
+            let (_dir, home, root, _) = fixture_home();
+            std::fs::write(root.join(rel), content).unwrap();
+            assert!(!scan_home(&home).complete, "{rel}");
+        }
+        // A manifest that cannot be read: not text, or (below) a folder in its place.
+        let (_dir, home, root, _) = fixture_home();
+        std::fs::write(root.join("steamapps/appmanifest_9.acf"), [0xff, 0xfe]).unwrap();
+        assert!(!scan_home(&home).complete, "not UTF-8");
+        let (_dir, home, root, _) = fixture_home();
+        std::fs::create_dir(root.join("steamapps/appmanifest_9.acf")).unwrap();
+        assert!(!scan_home(&home).complete);
+        // No Steam, or none of its folders yet, is a whole read of nothing.
+        let none = tempfile::tempdir().unwrap();
+        assert!(scan_home(none.path()).complete);
+        std::fs::create_dir_all(none.path().join(STEAM_ROOTS[0])).unwrap();
+        assert!(scan_home(none.path()).complete);
+    }
+
+    #[test]
+    fn a_game_being_updated_is_not_ready() {
+        let (_dir, home, root, _) = fixture_home();
+        std::fs::write(
+            root.join("steamapps/appmanifest_220.acf"),
+            manifest("220", "1026"),
+        )
+        .unwrap();
+        let read = scan_home(&home);
+        assert_eq!(appids(&read.games), ["400"]);
+        assert_eq!(read.not_ready, ["220"]);
+        assert!(read.complete);
+    }
+
+    /// The Flathub Steam names folders by its sandbox's paths: `~/x` is
+    /// `~/.var/app/com.valvesoftware.Steam/x` on the host, the root itself first.
+    #[test]
+    fn the_flathub_steams_sandbox_paths_are_the_data_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let data = home.join(FLATPAK_STEAM_HOME);
+        let root = home.join(STEAM_ROOTS[1]);
+        let games = data.join("Games");
+        std::fs::create_dir_all(root.join("steamapps")).unwrap();
+        std::fs::create_dir_all(games.join("steamapps")).unwrap();
+        let quote = |p: &Path| p.to_string_lossy().replace('\\', "\\\\");
+        let vdf = format!(
+            "\"libraryfolders\" {{ \"0\" {{ \"path\" \"{}\" }} \"1\" {{ \"path\" \"{}\" }} }}",
+            quote(&home.join(STEAM_ROOTS[0])),
+            quote(&home.join("Games")),
+        );
+        std::fs::write(root.join("steamapps/libraryfolders.vdf"), vdf).unwrap();
+        std::fs::write(
+            games.join("steamapps/appmanifest_8.acf"),
+            manifest("8", "4"),
+        )
+        .unwrap();
+        let read = scan_home(&home);
+        assert_eq!(appids(&read.games), ["8"]);
+        assert!(read.complete);
+        // A folder of that name on the host with no library in it hides nothing.
+        std::fs::create_dir_all(home.join("Games")).unwrap();
+        let read = scan_home(&home);
+        assert_eq!(appids(&read.games), ["8"]);
+        assert!(read.complete);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_to_a_manifest_is_refused() {
@@ -404,7 +616,7 @@ mod tests {
         let elsewhere = dir.path().join("elsewhere.acf");
         std::fs::write(&elsewhere, manifest("7", "4")).unwrap();
         std::os::unix::fs::symlink(&elsewhere, root.join("steamapps/appmanifest_7.acf")).unwrap();
-        assert_eq!(appids(&scan_home(&home)), ["220", "400"]);
+        assert_eq!(appids(&scan_home(&home).games), ["220", "400"]);
     }
 
     #[cfg(unix)]
@@ -415,7 +627,7 @@ mod tests {
         std::fs::rename(&root, &moved).unwrap();
         std::os::unix::fs::symlink(&moved, &root).unwrap();
         assert!(
-            scan_home(&home).is_empty(),
+            scan_home(&home).games.is_empty(),
             "the root and the libraries it names are not read"
         );
         // A link higher up (.local) is refused the same way.
@@ -425,7 +637,7 @@ mod tests {
         std::fs::rename(&local, &elsewhere).unwrap();
         std::fs::rename(&moved, elsewhere.join("share/Steam")).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &local).unwrap();
-        assert!(scan_home(&home).is_empty());
+        assert!(scan_home(&home).games.is_empty());
     }
 
     #[cfg(unix)]
@@ -436,6 +648,6 @@ mod tests {
         let moved = dir.path().join("moved.vdf");
         std::fs::rename(&real, &moved).unwrap();
         std::os::unix::fs::symlink(&moved, &real).unwrap();
-        assert_eq!(appids(&scan_home(&home)), ["220"]);
+        assert_eq!(appids(&scan_home(&home).games), ["220"]);
     }
 }

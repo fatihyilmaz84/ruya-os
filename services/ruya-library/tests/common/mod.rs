@@ -43,6 +43,16 @@ pub fn list(root: &Path, rows: &str) -> HashMap<String, Item> {
         .collect()
 }
 
+/// How many files of the library's state folder are a player's choices: all but the first-seen
+/// store (`added.console.json`, RUY-1880), which the first scan writes.
+pub fn choice_files(state: &Path) -> usize {
+    std::fs::read_dir(state)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name() != ruya_library::added::ADDED_FILE)
+        .count()
+}
+
 /// The flatpak row of the app `full_deployment` writes.
 pub const FULL_ROW: &str = "play.com.example.starhopper\tstarhopper\truyaos-play-local\n";
 

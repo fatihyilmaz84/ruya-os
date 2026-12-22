@@ -137,6 +137,7 @@ pub fn item_of(record: &Dict, names: &SystemNames) -> Option<Item> {
         launch: String::new(),
         art: cover_of(id, record),
         last_played: 0,
+        added: 0,
         play: None,
         declared: Vec::new(),
         rom: Some(RomInfo {

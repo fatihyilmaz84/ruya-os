@@ -14,7 +14,8 @@
 // Backend: RUYA_SERVICES picks it (ServicesChoice.h).
 //
 // Items are plain objects, one per game (RUY-137): { id, kind, title, source, launch, art, lastPlayed,
-// installations, confidence, suggestions }. The keys but id, lastPlayed and the last three are the game's
+// added, installations, confidence, suggestions }. added: unix seconds the library first saw the item, 0
+// if unknown (RUY-1880, Home's Recently added). The keys but id, lastPlayed, added and the last three are the game's
 // preferred installation's, so launch is what Play starts. installations: [{ id, source, launch, play,
 // runner, version, available, preferred }] in Library1's fixed order; confidence "single" | "id" |
 // "confirmed"; suggestions: the ids of the other games with the same title.

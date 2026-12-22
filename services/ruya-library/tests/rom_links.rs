@@ -8,7 +8,7 @@ use ruya_library::catalog::{Item, Kind, Source};
 use ruya_library::dbus::{record, Dict};
 use ruya_library::games::GameChoices;
 use ruya_library::play::{PlayInfo, PlayRom};
-use ruya_library::profile_items::{self, Game as SteamGame};
+use ruya_library::profile_items::{self, Game as SteamGame, SteamRead};
 use ruya_library::roms::RomInfo;
 use ruya_library::view::View;
 use ruya_play_format::manifest::RomRequirement;
@@ -36,6 +36,7 @@ fn flatpak(id: &str, title: &str, play: Option<PlayInfo>) -> Item {
         launch: format!("flatpak:{id}"),
         art: Vec::new(),
         last_played: 0,
+        added: 0,
         play,
         declared: Vec::new(),
         rom: None,
@@ -80,6 +81,7 @@ fn entry(n: u8, sha1: &str, available: bool) -> Item {
         launch: String::new(),
         art: Vec::new(),
         last_played: 0,
+        added: 0,
         play: None,
         declared: Vec::new(),
         rom: Some(RomInfo {
@@ -229,11 +231,14 @@ fn the_ids_are_installation_ids_after_the_grouping() {
     view.set_roms(collection());
     view.put(
         "p1",
-        profile_items::decode(&profile_items::encode(&[SteamGame {
-            appid: "10".into(),
-            name: "Lanternfall (Steam)".into(),
-            last_played: 1,
-        }]))
+        profile_items::decode(&profile_items::encode(&SteamRead {
+            games: vec![SteamGame {
+                appid: "10".into(),
+                name: "Lanternfall (Steam)".into(),
+                last_played: 1,
+            }],
+            ..SteamRead::new()
+        }))
         .unwrap(),
     );
     let mut choices = GameChoices::default();
@@ -288,7 +293,7 @@ fn a_new_read_of_the_collection_relinks_and_counts_as_a_change() {
         3
     );
     // A new scan without the port drops its link from the entry.
-    assert!(view.set_flatpak(vec![port("several", "Several DX", &[A, B])]));
+    assert!(view.set_flatpak(vec![port("several", "Several DX", &[A, B])], true));
     let list = served(&view);
     assert_eq!(
         strings(find(&list, &entry_id(7)), "rom_ports"),
