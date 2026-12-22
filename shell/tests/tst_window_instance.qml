@@ -187,6 +187,7 @@ Item {
 
         function test_home_shows_its_running_card_and_the_card_resumes_it() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             const run = playRacer()
             openHub()
             goTo("home")

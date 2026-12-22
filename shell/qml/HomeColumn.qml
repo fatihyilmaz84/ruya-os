@@ -6,10 +6,11 @@ import RuyaShell
 // is about moving among them: the keys, which row and card is the current one, the vertical scroll and where the focus goes
 // when a card or a row leaves. The focus is the column's own, never a card's, so nothing that leaves can take it away.
 //
-// The current row's title always lies at the slot. The rows below wait a pitch lower each: the next one's title peeks over
-// the hint shade, its cards are not drawn. The rows above have faded out. Where a whole row does not fit under the hero
-// (a large UI size or overscan; measured, never a list of sizes), the slot moves up while the player is in the rows, and
-// the owner fades the hero out meanwhile (`raised`). At the default size it never moves.
+// The current row's title always lies at the slot. The slot has two places (RUY-2100): at rest, with the player above the
+// rows, it is low, and only the top of the covers shows over the hint shade; in the rows it is as high as a whole row
+// needs. `lift` runs between the two, and the owner's hero hangs from `slot`, so they move as one piece. The rows below
+// wait a pitch lower each: the next one's title peeks over the hint shade, its cards are not drawn. The rows above have
+// faded out. One rule for every UI size and overscan.
 Item {
     id: column
 
@@ -17,9 +18,9 @@ Item {
     property real marginX: 0
     // The rows top to bottom: [{ id, title, ids }], `ids` the Library items' ids. A row with no ids is not shown.
     property var rows: []
-    property real slotTop: 0            // the current row's title under the hero
-    property real topLimit: 0           // the highest the slot may move up to
-    property real clearBottom: height   // where the hint shade starts: a row must end above it
+    property real heroRoom: 0           // what stands above the slot: the owner's hero and the gap under it
+    property real topLimit: 0           // the top of Home's content: the highest the slot goes, and the hero at rest
+    property real clearBottom: height   // where the hint shade starts: in the rows a row ends above it
     property string optionsOpenFor      // the id whose Options menu is open on the current card, or ""
     property bool optionsOffered: false // the hint bar names Options for the current card: it shows the options mark
     property var runState: null         // Shell.itemRunState
@@ -32,11 +33,25 @@ Item {
     readonly property string currentRowId: currentRowItem ? currentRowItem.rowId : ""
     readonly property string currentId: currentRowItem ? currentRowItem.currentId : ""
 
-    readonly property real rowHeight: currentRowItem ? currentRowItem.implicitHeight : 0
+    // A whole row is 442 u high (04 §5.7). Where even the highest place is too low for it (150 %), its covers shrink.
+    readonly property real cardsTop: (60 + Theme.spaceXs) * u // token-ok: the title's height, component-local, 04 §5.7
+    readonly property real nameHeight: (Theme.spaceXs + 30) * u // token-ok: the one-line caption, component-local, 04 §5.7
+    readonly property real cardWidth: Math.max(1, Math.min(Theme.cardWidthCoverSmall,
+        Math.floor((clearBottom - topLimit - cardsTop - nameHeight) / u / Theme.cardCoverHeight(1)))) * u
+    readonly property real rowHeight: cardsTop + Theme.cardCoverHeight(cardWidth) + nameHeight
+    readonly property real wholeRowHeight: cardsTop + Theme.cardCoverHeight(Theme.cardWidthCoverSmall * u) + nameHeight
     readonly property real pitch: rowHeight + Theme.spaceS * u
-    readonly property bool fits: slotTop + rowHeight <= clearBottom + 0.5
-    readonly property bool raised: inRows && !fits
-    readonly property real raisedTop: Math.min(slotTop, Math.max(topLimit, clearBottom - rowHeight))
+
+    readonly property real restTop: Math.max(clearBottom - 160 * u - cardsTop, topLimit + heroRoom) // token-ok: the cover's part that shows at rest, component-local, 04 §5.7
+    readonly property real rowsTop: Math.max(topLimit, clearBottom - wholeRowHeight)
+    // How far the column is up, 0 at rest and 1 in the rows. A share, so a new screen size does not move anything.
+    property real lift: inRows ? 1 : 0
+    Behavior on lift {
+        NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
+    }
+    readonly property real slot: restTop + (rowsTop - restTop) * lift
+    // The hero still stands under the top bar while the rows are up; else the owner fades it out with `lift`.
+    readonly property bool heroFits: rowsTop - heroRoom >= topLimit - 0.5
 
     signal accepted()                   // Accept on the current card
     signal optionsRequested()           // the Options menu of the current card
@@ -46,14 +61,39 @@ Item {
     // The current row left with none below it while something else had the focus: told when the focus comes back.
     property bool lost: false
 
+    // The game the player came back from, { id, row } (`comeBack`). The rows change once more when it has ended (it was first
+    // in Continue playing, or not yet in Recently added), so the column stays with it until the player acts in the rows.
+    property var followed: null
+
+    // Back from game `id`: on its card, in row `rowId` when it has one there, else in the first row that has it; false when
+    // no row has it. "" for `rowId`: at rest, the first row at that card if it has one. The focus is the owner's to give.
+    function comeBack(id, rowId) {
+        let found = true
+        if (rowId !== "")
+            found = select(id, rowId)
+        else if (currentRowItem && currentRowItem.indexOf(id) >= 0)
+            currentRowItem.show(currentRowItem.indexOf(id))
+        followed = found ? { id: id, row: rowId } : null
+        return found
+    }
+    function follow() {
+        if (!followed || comeBack(followed.id, followed.row))
+            return
+        toTop()
+        lost = true                 // in no row any more: the hero
+        tellLost()
+    }
+
     // Down from the hero: the first row, at the card it last had.
     function enter() {
         lost = false
+        followed = null
         forceActiveFocus()
     }
     // The focus is above the rows: the column counts as at its first row.
     function toTop() {
         lost = false
+        followed = null
         inRows = false
         setRow(0)
     }
@@ -63,19 +103,24 @@ Item {
         if (currentRowItem)
             currentRowItem.show(0)
     }
-    // Makes the first card of item `id` the current one (the focus is the owner's to give); false when no row has it.
-    function select(id) {
+    // Makes a card of item `id` the current one (the focus is the owner's to give): the one in row `rowId` when it has one,
+    // else the first; false when no row has it.
+    function select(id, rowId) {
+        let to = -1
         for (let i = 0; i < rowIds.count; ++i) {
-            const row = rowViews.itemAt(i) as HomeRow
-            if (row.indexOf(id) < 0)
+            if ((rowViews.itemAt(i) as HomeRow).indexOf(id) < 0)
                 continue
-            lost = false
-            inRows = true
-            setRow(i)
-            row.show(row.indexOf(id))
-            return true
+            if (to < 0 || rowIds.get(i).itemId === rowId)
+                to = i
         }
-        return false
+        if (to < 0)
+            return false
+        lost = false
+        followed = null
+        inRows = true
+        setRow(to)
+        currentRowItem.show(currentRowItem.indexOf(id))
+        return true
     }
     function currentCard() {
         return currentRowItem ? currentRowItem.currentCard() : null
@@ -87,6 +132,7 @@ Item {
     }
 
     function moveTo(index) {
+        followed = null
         hold.cancel()
         Sfx.navigate()
         setRow(index)
@@ -106,7 +152,10 @@ Item {
         }
         rowIds.sync(now)
         scroll.enabled = false
-        if (gone) {
+        if (followed) {
+            setRow(inRows && !gone ? to : 0)
+            Qt.callLater(follow)        // once every row has its new cards
+        } else if (gone) {
             const wasIn = inRows
             toTop()
             lost = wasIn
@@ -144,12 +193,15 @@ Item {
         // Left and Right are visual: under a mirrored layout the next card is on the left.
         const next = LayoutMirroring.enabled ? Qt.Key_Left : Qt.Key_Right
         if (hold.press(event)) {
+            followed = null
             event.accepted = true
         } else if (event.key === Qt.Key_Menu) {
+            followed = null
             if (!event.isAutoRepeat)
                 column.optionsRequested()
             event.accepted = true
         } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+            followed = null
             if (currentRowItem && currentRowItem.step(event.key === next ? 1 : -1))
                 Sfx.navigate()
             event.accepted = true
@@ -187,18 +239,14 @@ Item {
 
     Item {
         id: content
-        // Both in their own unit (rows, and the share of the way up), so a new screen size does not scroll.
+        // In rows, so a new screen size does not scroll.
         property real place: column.currentRow
-        property real lift: column.raised ? 1 : 0
 
         width: parent.width
-        y: column.slotTop + (column.raisedTop - column.slotTop) * lift - place * column.pitch
+        y: column.slot - place * column.pitch
 
         Behavior on place {
             id: scroll
-            NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
-        }
-        Behavior on lift {
             NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
         }
 
@@ -221,6 +269,9 @@ Item {
                 ids: entry.ids
                 u: column.u
                 marginX: column.marginX
+                cardsTop: column.cardsTop
+                nameHeight: column.nameHeight
+                cardWidth: column.cardWidth
                 width: content.width
                 y: index * column.pitch
                 focused: column.activeFocus && column.currentRow === index

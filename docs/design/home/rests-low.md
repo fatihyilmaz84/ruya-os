@@ -1,10 +1,10 @@
 # Home rests low (RUY-2100): design notes
 
-**Approved (owner, 2026-12-22: "the designs are approved by me"); not built yet.** Owner, 2026-12-22: "the icons on the homepage have
+**Approved (owner, 2026-12-22: "the designs are approved by me"); built (RUY-2100).** Owner, 2026-12-22: "the icons on the homepage have
 been lifted up. previously they where at the bottom edge of the screen which left more room for the artwork"; on the
 proposal: "Yes, draw it". Boards: the page "Home rests low (RUY-2100)" of the canvas "RuyaOS Home"
-(https://claude.ai/artifact/HzokFJaEfYce9iesoK78ig), the `Low-*.dc.html` files here. The rows below go into
-`04-design-system.md` 5.7 and `02-shell.md` 1.10 with the build; until then those sections say what is built.
+(https://claude.ai/artifact/HzokFJaEfYce9iesoK78ig), the `Low-*.dc.html` files here. The rows below are in
+`04-design-system.md` 5.7 and `02-shell.md` 1.10 now, which say what is built.
 
 The drawing takes RUY-2099 as done (no type line under the name), so the hero block is title 110, `spaceM`, buttons
 84 = **218 u**.

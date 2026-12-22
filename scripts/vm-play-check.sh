@@ -99,7 +99,11 @@
 #          line says how many starts asked before their launch record came (the race A24 closes; the others got the ROM
 #          from ListRoms("held")). Then one Session1.Launch, the port's own page, no ROM: the card comes within 3 s of the
 #          launcher's request (the bus's own timestamps), so it did not wait for the 8 s deadline, and the shell answers it
-#          once. Needs what rom-door needs, and is SKIPPED (exit 2) without it
+#          once. Then two copies (RUY-2110, ADR-048 A32): the package accepts a second dump too (the test ROM and one
+#          more zero byte), which becomes the second chip8 entry, and both are stored as Always (Manage.SetPermission
+#          rom.<sha1>). Five starts from the second one's tile: the port reads the second's sha1 each time although the
+#          first is first in its list, with no card, and at least one of them asked before its launch record came. One
+#          start from the port's own page reads the first. Needs what rom-door needs, and is SKIPPED (exit 2) without it
 #   rompkg host fixtures only: `rompkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]` writes rom-door's
 #          source folder (ldd names the libraries); vm-library-check.sh romlink uses it too
 #   romlogjudge, romstatejudge, romfailjudge host fixtures only: `romlogjudge <log> <rom file>`,
@@ -2117,7 +2121,9 @@ drop_media_dirs() {
 
 cleanup() {
     launch_cleanup
-    [ -n "${rd_choice:-}" ] && platform play_with_as_shell SetPlayWith sssb "$lprof" "$rd_choice" "" false >/dev/null 2>&1
+    local key
+    for key in ${rd_choice:-}; do platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "" false >/dev/null 2>&1; done
+    for key in ${rd_always:-}; do door_manage ClearPermission sss "$lprof" "play.$appid" "$key" >/dev/null 2>&1; done
     [ -n "${listener:-}" ] && kill "$listener" 2>/dev/null
     [ -n "${appid:-}" ] && flatpak override --system --reset "play.$appid" >/dev/null 2>&1
     [ -n "${appid:-}" ] && remove_app "play.$appid"
@@ -2189,19 +2195,22 @@ print(len(r), r[0]["system"], " ".join(d["sha1"] for d in r[0]["dumps"]), r[0]["
     start_monitor "$@"
 }
 
-# rom_door_choice: the player's choice of play.$appid for the game rom:$id (LaunchItem answers no-app for a single candidate,
+# door_manage <member> <signature> <args>: a call of the ROM door's Manage as root; prints busctl's answer, `s "ok"`.
+door_manage() { busctl --system call org.ruyaos.Platform1 /org/ruyaos/Platform1 org.ruyaos.Platform1.Manage "$@" 2>&1; }
+
+# rom_door_choice <id>: the player's choice of play.$appid for the game rom:<id> (LaunchItem answers no-app for a single candidate,
 # A13.3), as the shell stores it: under the game's key, for Library1 refuses a port under a system's (RUY-2095). `cleanup`
-# takes it back (rd_choice, the key).
+# takes it back (rd_choice, the keys).
 rom_door_choice() {
-    local out have
-    rd_choice="item:rom:$id"
+    local out have id="$1" key="item:rom:$1"
+    rd_choice="${rd_choice:-} $key"
     have=$((SECONDS + 60))
     until platform play_with_as_shell PlayWithCandidates ss "$lprof" "rom:$id" | grep -qF "\"play.$appid\""; do
         [ "$SECONDS" -gt "$have" ] && { bad "Library1 lists no play.$appid as a candidate for rom:$id within 60 s"; return 1; }
         sleep 1
     done
-    out="$(platform play_with_as_shell SetPlayWith sssb "$lprof" "$rd_choice" "play.$appid" false)"
-    [ "$out" = 's "ok"' ] && ok "SetPlayWith $rd_choice play.$appid: ok" || { bad "SetPlayWith $rd_choice play.$appid: $out"; return 1; }
+    out="$(platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "play.$appid" false)"
+    [ "$out" = 's "ok"' ] && ok "SetPlayWith $key play.$appid: ok" || { bad "SetPlayWith $key play.$appid: $out"; return 1; }
 }
 
 # rom-door (RUY-1937, RUY-1973): build 1 without requires.rom has no system-bus line and cannot reach the door; build 2,
@@ -2241,7 +2250,7 @@ rom_door_checks() {
         || bad "the hash start: $out"
 
     echo "--- start 2, rom:$id from the player's choice (answer_once is not armed): the launch record carries the ROM"
-    rom_door_choice || return
+    rom_door_choice "$id" || return
     rm -f "$log"
     t0="$(date +%s)"
     start_app "play.$appid" 3 "rom:$id" || return
@@ -2267,35 +2276,47 @@ rom_door_checks() {
     out="$(rom_state_judge "$failed_json" launch.rom_cancelled 2>&1)" && ok "state.json has launch_failed launch.rom_cancelled" || bad "after the no: $out"
 }
 
-# rom-tile (RUY-1994, ADR-048 A24): five starts as rom:<id> with no card and the ROM each time, then one from the port's own
-# page whose card does not wait for the 8 s deadline.
-rom_tile_checks() {
-    local rom id sha out log failed_json t0 n early
-    rom_door_ready romtile org.ruyaos.Platform1 || return
-    out="$(rom_door_install 1 "")"
-    [ "$out" = ok ] && ok "the sample installs (developer mode)" || { bad "the sample: $out"; return; }
-    rom_door_choice || return
-
-    echo "--- five starts as rom:$id (answer_once is not armed): no card, the ROM each time"
+# rom_tile_starts <id> <rom file> <rule>: five starts as rom:<id>, the first to the fifth of play.$appid in the monitor's log:
+# the port reads that ROM each time, no card, five launch records with it, and the race <rule> closes was there.
+rom_tile_starts() {
+    local id="$1" want="$2" sha out t0 n early
+    sha="$(sha1sum "$want" | cut -d' ' -f1)"
     t0="$(date +%s)"
     for n in 1 2 3 4 5; do
         rm -f "$log"
-        start_app "play.$appid" "$n" "rom:$id" || return
-        rom_end "$n" "start $n of rom:$id ends by itself" || return
-        out="$(rom_log_judge "$log" "$rom")" && ok "start $n: the port read the ROM through its fd: sha1 $sha" || bad "start $n of rom:$id: $out"
+        start_app "play.$appid" "$n" "rom:$id" || return 1
+        rom_end "$n" "start $n of rom:$id ends by itself" || return 1
+        out="$(rom_log_judge "$log" "$want")" && ok "start $n: the port read the ROM through its fd: sha1 $sha" || bad "start $n of rom:$id: $out"
     done
     out="$(platform grants_since "$t0" "$id")"
     [ "$out" = 5 ] && ok "ruya-session sent the door five launch records with $id" || bad "launch records with $id: $out, want 5"
     if out="$(rom_wait_judge "$work/signals.log" "play.$appid" tile 2>&1)"; then
         early="${out%% *}"
         if [ "$early" = 0 ]; then
-            bad "0 of 5 starts asked before their launch record came: this run proves nothing of A24, run rom-tile again"
+            bad "0 of 5 starts asked before their launch record came: this run proves nothing of $3, run rom-tile again"
         else
             ok "five starts from the tile: $out; $early of 5 asked before their launch record came"
         fi
     else
         bad "five starts from the tile: $out"
     fi
+}
+
+# rom-tile (RUY-1994, ADR-048 A24): five starts as rom:<id> with no card and the ROM each time, then one from the port's own
+# page whose card does not wait for the 8 s deadline. Then rom_tile_two.
+rom_tile_checks() {
+    local rom id sha out log failed_json rom2 needs
+    rom_door_ready romtile org.ruyaos.Platform1 || return
+    # The second dump the port accepts: the same program and one zero byte more. Its entry comes with rom_tile_two.
+    rom2="$work/test2.ch8"
+    { cat "$rom"; printf '\0'; } > "$rom2"
+    needs="$(printf '{"rom": [{"system": "chip8", "name": {"en": "Test"}, "dumps": [{"sha1": "%s"}, {"sha1": "%s"}]}]}' "$sha" "$(sha1sum "$rom2" | cut -d' ' -f1)")"
+    out="$(rom_door_install 1 "$needs")"
+    [ "$out" = ok ] && ok "the sample installs (developer mode)" || { bad "the sample: $out"; return; }
+    rom_door_choice "$id" || return
+
+    echo "--- five starts as rom:$id (answer_once is not armed): no card, the ROM each time"
+    rom_tile_starts "$id" "$rom" A24 || return
 
     echo "--- a start from the port's own page (no ROM): the card does not wait for the deadline"
     rm -f "$log"
@@ -2304,6 +2325,34 @@ rom_tile_checks() {
     rom_end 6 "the start from the page ends by itself" || return
     out="$(rom_wait_judge "$work/signals.log" "play.$appid" page 2>&1)" && ok "the start from the page: $out" || bad "the start from the page: $out"
     out="$(rom_log_judge "$log" "$rom")" && ok "the port read the ROM the shell gave: sha1 $sha" || bad "the start from the page: $out"
+    rom_tile_two
+}
+
+# rom-tile, two copies (RUY-2110, ADR-048 A32), after rom_tile_checks and with its names: both dumps are owned and stored as
+# Always. The tile decides which one the port gets, not its place in the package's list; the port's own page gives the first.
+rom_tile_two() {
+    local id2 out file key
+    echo "--- two copies, both stored as Always: five starts from the second one's tile"
+    id2="$(bash "$(dirname "$0")/vm-roms-check.sh" seedids chip8 two)"; id2="${id2#* }"
+    out="$(bash "$(dirname "$0")/vm-roms-check.sh" seed chip8 "$rom" "$rom2" 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the second chip8 entry $id2 too" \
+        || { bad "the seed of two failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+    for file in "$rom" "$rom2"; do
+        key="rom.$(sha1sum "$file" | cut -d' ' -f1)"
+        rd_always="${rd_always:-} $key"
+        out="$(door_manage SetPermission sssb "$lprof" "play.$appid" "$key" true)"
+        [ "$out" = 's "ok"' ] && ok "SetPermission $key: ok" || { bad "SetPermission $key: $out"; return; }
+    done
+    rom_door_choice "$id2" || return
+    : > "$work/signals.log"   # the monitor appends: the starts and requests from here on are counted alone
+    rom_tile_starts "$id2" "$rom2" A32 || return
+
+    echo "--- a start from the port's own page, both stored as Always: the first in its list, no card"
+    rm -f "$log"
+    start_app "play.$appid" 6 || return
+    rom_end 6 "the start from the page with two copies ends by itself" || return
+    out="$(rom_log_judge "$log" "$rom")" && ok "the page of the port gives the first dump of its list: sha1 $sha" || bad "the start from the page with two copies: $out"
+    out="$(rom_wait_judge "$work/signals.log" "play.$appid" tile 2>&1)" && ok "with two copies: $out" || bad "with two copies: $out"
 }
 
 [ -f "$zip" ] || { echo "FAIL: no package at $zip (build it as scripts/ci-samples-linux.sh does)"; exit 1; }

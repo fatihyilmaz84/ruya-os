@@ -1221,12 +1221,12 @@ This can&apos;t be undone.</translation>
     <name>AppsPage</name>
     <message>
         <location filename="../qml/AppsPage.qml" line="+12"/>
-        <location line="+74"/>
+        <location line="+57"/>
         <source>Apps</source>
         <translation>Apps</translation>
     </message>
     <message>
-        <location line="-56"/>
+        <location line="-39"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -1257,7 +1257,7 @@ This can&apos;t be undone.</translation>
         <translation>Sections</translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+56"/>
         <source>No apps yet. Apps you install from the Store show up here.</source>
         <translation>No apps yet. Apps you install from the Store show up here.</translation>
     </message>
@@ -3458,12 +3458,12 @@ This can&apos;t be undone.</translation>
     <name>GamesPage</name>
     <message>
         <location filename="../qml/GamesPage.qml" line="+13"/>
-        <location line="+97"/>
+        <location line="+81"/>
         <source>Games</source>
         <translation>Games</translation>
     </message>
     <message>
-        <location line="-85"/>
+        <location line="-69"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -3497,7 +3497,7 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+39"/>
         <source>Show</source>
         <translation>Show</translation>
     </message>
@@ -3517,7 +3517,7 @@ This can&apos;t be undone.</translation>
         <translation>Flatpak</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+45"/>
         <source>No games yet — visit the Store</source>
         <translation>No games yet — visit the Store</translation>
     </message>
@@ -3530,7 +3530,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>HomeRowModel</name>
     <message>
-        <location filename="../qml/HomeRowModel.qml" line="+25"/>
+        <location filename="../qml/HomeRowModel.qml" line="+24"/>
         <source>Installed</source>
         <translation>Installed</translation>
     </message>
@@ -4162,7 +4162,7 @@ This can&apos;t be undone.</translation>
         <translation>Connect this game&apos;s drive.</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+19"/>
         <source>%1 · %2</source>
         <comment>An installation: its source, then its version or runner</comment>
         <translation>%1 · %2</translation>
@@ -5113,7 +5113,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>OptionsMenu</name>
     <message>
-        <location filename="../qml/OptionsMenu.qml" line="+53"/>
+        <location filename="../qml/OptionsMenu.qml" line="+55"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -5129,7 +5129,7 @@ This can&apos;t be undone.</translation>
         <translation>Options for %1</translation>
     </message>
     <message>
-        <location line="+221"/>
+        <location line="+278"/>
         <source>No options for this yet.</source>
         <translation>No options for this yet.</translation>
     </message>
@@ -5974,7 +5974,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+127"/>
+        <location filename="../qml/PlayWithState.qml" line="+137"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
@@ -5994,22 +5994,22 @@ This can&apos;t be undone.</translation>
         <translation>Choose</translation>
     </message>
     <message>
-        <location line="-50"/>
+        <location line="-53"/>
         <source>Emulator · default for %1</source>
         <translation>Emulator · default for %1</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+2"/>
         <source>Emulator</source>
         <translation>Emulator</translation>
     </message>
     <message>
-        <location line="-1"/>
+        <location line="+0"/>
         <source>Made for this game&apos;s file (recomp)</source>
         <translation>Made for this game&apos;s file (recomp)</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+57"/>
         <source>No app here plays %1 games</source>
         <translation>No app here plays %1 games</translation>
     </message>
@@ -6080,7 +6080,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PortCopyState</name>
     <message>
-        <location filename="../qml/PortCopyState.qml" line="+139"/>
+        <location filename="../qml/PortCopyState.qml" line="+146"/>
         <source>It plays your own copy of %1 (%2). Import it from a USB drive.</source>
         <translation>It plays your own copy of %1 (%2). Import it from a USB drive.</translation>
     </message>
@@ -6146,37 +6146,17 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PowerConfirm</name>
     <message>
-        <location filename="../qml/PowerConfirm.qml" line="+33"/>
-        <source>Suspend now?</source>
-        <translation>Suspend now?</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location filename="../qml/PowerConfirm.qml" line="+34"/>
         <source>Restart now?</source>
         <translation>Restart now?</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Power off now?</source>
-        <translation>Power off now?</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Suspend now</source>
-        <translation>Suspend now</translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+10"/>
         <source>Restart now</source>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Power off now</source>
-        <translation>Power off now</translation>
-    </message>
-    <message>
-        <location line="-20"/>
+        <location line="-18"/>
         <location line="+95"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
@@ -6187,7 +6167,27 @@ This can&apos;t be undone.</translation>
         <translation>Select</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+7"/>
+        <source>Sleep now?</source>
+        <translation>Sleep now?</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Turn off now?</source>
+        <translation>Turn off now?</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Sleep now</source>
+        <translation>Sleep now</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Turn off now</source>
+        <translation>Turn off now</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Confirm</source>
         <translation>Confirm</translation>
     </message>
@@ -6200,12 +6200,7 @@ This can&apos;t be undone.</translation>
         <translation>Power</translation>
     </message>
     <message>
-        <location line="+36"/>
-        <source>Suspend</source>
-        <translation>Suspend</translation>
-    </message>
-    <message>
-        <location line="-25"/>
+        <location line="+11"/>
         <location line="+26"/>
         <location line="+9"/>
         <location line="+9"/>
@@ -6218,14 +6213,19 @@ This can&apos;t be undone.</translation>
         <translation>%1: %2</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+25"/>
+        <source>Sleep</source>
+        <translation>Sleep</translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>Restart</source>
         <translation>Restart</translation>
     </message>
     <message>
         <location line="+9"/>
-        <source>Power off</source>
-        <translation>Power off</translation>
+        <source>Turn off</source>
+        <translation>Turn off</translation>
     </message>
 </context>
 <context>
@@ -6543,7 +6543,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Profiles</name>
     <message>
-        <location filename="../src/profiles/Profiles.cpp" line="+182"/>
+        <location filename="../src/profiles/Profiles.cpp" line="+204"/>
         <source>Guest</source>
         <translation>Guest</translation>
     </message>
@@ -6769,22 +6769,12 @@ This can&apos;t be undone.</translation>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="+43"/>
-        <source>Suspend</source>
-        <translation>Suspend</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+44"/>
         <source>Restart</source>
         <translation>Restart</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Power off</source>
-        <translation>Power off</translation>
-    </message>
-    <message>
-        <location line="-45"/>
+        <location line="-44"/>
         <location line="+46"/>
         <source>Back</source>
         <translation>Back</translation>
@@ -6810,7 +6800,17 @@ This can&apos;t be undone.</translation>
         <translation>Switch</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+16"/>
+        <source>Sleep</source>
+        <translation>Sleep</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Turn off</source>
+        <translation>Turn off</translation>
+    </message>
+    <message>
+        <location line="+8"/>
         <source>Switch to %1</source>
         <translation>Switch to %1</translation>
     </message>
@@ -7543,24 +7543,14 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+831"/>
+        <location filename="../qml/Shell.qml" line="+832"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>suspend</source>
-        <translation>suspend</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>restart</source>
         <translation>restart</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>power off</source>
-        <translation>power off</translation>
     </message>
     <message>
         <location line="+18"/>
@@ -7589,30 +7579,40 @@ This can&apos;t be undone.</translation>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+462"/>
+        <location line="+463"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+3"/>
         <source>Open Store</source>
         <translation>Open Store</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+138"/>
+        <location line="+144"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-139"/>
-        <location line="+141"/>
-        <location line="+921"/>
+        <location line="-145"/>
+        <location line="+147"/>
+        <location line="+911"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2388"/>
+        <location line="-2401"/>
+        <source>go to sleep</source>
+        <translation>go to sleep</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>turn off</source>
+        <translation>turn off</translation>
+    </message>
+    <message>
+        <location line="+17"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
@@ -7627,20 +7627,20 @@ This can&apos;t be undone.</translation>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1072"/>
+        <location line="+1071"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+138"/>
+        <location line="+144"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-132"/>
-        <location line="+137"/>
+        <location line="-138"/>
+        <location line="+143"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -7681,7 +7681,7 @@ This can&apos;t be undone.</translation>
         <translation>Store options are unavailable right now.</translation>
     </message>
     <message>
-        <location line="+865"/>
+        <location line="+855"/>
         <location line="+15"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -7718,7 +7718,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2331"/>
+        <location line="-2326"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7739,13 +7739,13 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1062"/>
+        <location line="+1067"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+885"/>
+        <location line="+875"/>
         <location line="+16"/>
         <location line="+3"/>
         <source>Sections</source>
@@ -8217,13 +8217,13 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+200"/>
+        <location line="+195"/>
         <location line="+70"/>
         <source>Installed</source>
         <translation>Installed</translation>
     </message>
     <message>
-        <location line="-216"/>
+        <location line="-211"/>
         <source>Official</source>
         <translation>Official</translation>
     </message>
@@ -8238,7 +8238,7 @@ This can&apos;t be undone.</translation>
         <translation>Community</translation>
     </message>
     <message>
-        <location line="+145"/>
+        <location line="+140"/>
         <location line="+70"/>
         <source>Update available</source>
         <translation>Update available</translation>
@@ -8785,7 +8785,12 @@ This can&apos;t be undone.</translation>
 <context>
     <name>SystemPane</name>
     <message>
-        <location filename="../qml/SystemPane.qml" line="+168"/>
+        <location filename="../qml/SystemPane.qml" line="+149"/>
+        <source>The console is too hot. Apps are closed and it turns off if it does not cool down.</source>
+        <translation>The console is too hot. Apps are closed and it turns off if it does not cool down.</translation>
+    </message>
+    <message>
+        <location line="+19"/>
         <location line="+345"/>
         <source>Beta</source>
         <translation>Beta</translation>
@@ -8958,12 +8963,7 @@ This can&apos;t be undone.</translation>
         <translation>The console is running hot. Visual effects are reduced until it cools down.</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>The console is too hot. Apps are closed and it powers off if it does not cool down.</source>
-        <translation>The console is too hot. Apps are closed and it powers off if it does not cool down.</translation>
-    </message>
-    <message>
-        <location line="+225"/>
+        <location line="+226"/>
         <source>Language</source>
         <translation>Language</translation>
     </message>
@@ -9013,10 +9013,10 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+22"/>
-        <source>Apps are being closed. If the console does not cool down, it powers off in %n second(s).</source>
+        <source>Apps are being closed. If the console does not cool down, it turns off in %n second(s).</source>
         <translation>
-            <numerusform>Apps are being closed. If the console does not cool down, it powers off in %n second.</numerusform>
-            <numerusform>Apps are being closed. If the console does not cool down, it powers off in %n seconds.</numerusform>
+            <numerusform>Apps are being closed. If the console does not cool down, it turns off in %n second.</numerusform>
+            <numerusform>Apps are being closed. If the console does not cool down, it turns off in %n seconds.</numerusform>
         </translation>
     </message>
     <message>

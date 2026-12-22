@@ -418,6 +418,19 @@ mod linux {
         assert!(!tmp.path().join("org.example.App.tmp").exists());
     }
 
+    /// 0660 has a bit the usual umask (022) takes away.
+    #[test]
+    fn a_write_with_a_mode_has_it_whatever_the_umask() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let dir = Dir::open(tmp.path()).expect("open");
+        dir.write(Path::new("f"), b"private").expect("write");
+        dir.write_with_mode(Path::new("f"), b"shared", 0o660)
+            .expect("replace");
+        assert_eq!(fs::read(tmp.path().join("f")).expect("read"), b"shared");
+        assert_eq!(mode(&tmp.path().join("f")), 0o660);
+        assert!(!tmp.path().join("f.tmp").exists());
+    }
+
     /// A link named `planted` (in `base`) to a victim file; then `f` is written. The victim
     /// is untouched and `f` is a plain file with the new bytes.
     fn writes_over_a_planted_link(planted: &str) {

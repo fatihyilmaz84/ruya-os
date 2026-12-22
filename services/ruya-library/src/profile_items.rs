@@ -175,6 +175,7 @@ pub fn item(g: &Game) -> Item {
         rom: None,
         systems: Vec::new(),
         image: false,
+        remote: String::new(),
     }
 }
 

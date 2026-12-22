@@ -12,6 +12,10 @@ Item {
     property real u: 1
     // The safe area left and right: the focused card stays inside it, and a card it cuts is drawn at `peekOpacity`.
     property real marginX: 0
+    // The row's parts (HomeColumn has the rule): the title's room above the cards, a card's width and its name's height.
+    property real cardsTop: 0
+    property real cardWidth: Theme.cardWidthCoverSmall * u
+    property real nameHeight: 0
     property string rowId
     property string title
     property var ids: []
@@ -31,14 +35,12 @@ Item {
     // names a card by a place that is about to move.
     property string currentId
 
-    readonly property real cardsTop: (60 + Theme.spaceXs) * u // token-ok: the title's height, component-local, 04 §5.7
-    readonly property real cardHeight: Theme.cardCoverHeight(Theme.cardWidthCoverSmall) * u + (Theme.spaceXs + 30) * u // token-ok: the one-line caption, component-local, 04 §5.7
+    readonly property real cardHeight: Theme.cardCoverHeight(cardWidth) + nameHeight
 
     // The sideways scroll (04 §5.7): 0 with the first card at the safe area's edge. It moves by the least that brings the
     // current card into the safe area. Worked out here (as `RowGrid` does), not by the list's highlight range, which only
     // follows a moving highlight and so stays wrong after a change of the size or of the cards.
     property real offset: 0
-    readonly property real cardWidth: Theme.cardWidthCoverSmall * u
     readonly property real cardStep: cardWidth + Theme.cardGap * u
     readonly property real room: width - 2 * marginX
 

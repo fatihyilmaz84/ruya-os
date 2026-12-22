@@ -20,7 +20,7 @@ Item {
         HomeColumn {
             anchors.fill: parent
             marginX: 96
-            slotTop: 456
+            heroRoom: 242
             topLimit: 170
             clearBottom: 898
             onTopReached: above.forceActiveFocus()
@@ -102,6 +102,7 @@ Item {
             make()
             compare(row("one").implicitHeight, 442)
             compare(tc.column.pitch, 458)
+            rest("one", 456)
             const title = findChild(tc.column, "homeRowTitle_one")
             compare(title.mapToItem(host, 0, 0), Qt.point(120, 456))
             compare(title.height, 60)
@@ -232,33 +233,81 @@ Item {
             verify(tc.column.activeFocus)
         }
 
-        // ---- the size rule (lead, 2026-12-22) ----
+        // ---- the two places of the slot (RUY-2100) ----
 
-        function test_the_slot_moves_up_only_where_a_row_does_not_fit() {
+        // Low while the player is above the rows, so high in the rows that a whole row ends where the shade starts.
+        function test_the_slot_is_low_at_rest_and_up_in_the_rows() {
+            make(undefined, { focus: false })
+            above.forceActiveFocus()
+            rest("one", 670)
+            compare(tc.column.lift, 0)
+            verify(!row("two").visible || topOf("two") > host.height, "the next title is not seen")
+            tc.column.enter()
+            rest("one", 456)
+            compare(tc.column.lift, 1)
+            verify(tc.column.heroFits)
+            keyClick(Qt.Key_Down)
+            rest("two", 456)
+            press(Qt.Key_Up, 2)
+            verify(above.activeFocus)
+            rest("one", 670)
+            compare(tc.column.lift, 0)
+        }
+
+        // Turned round half way it goes on from where it is.
+        function test_a_turn_half_way_up() {
+            Theme.motionFactor = 4                      // a glide long enough to look into on a loaded machine
             make()
-            verify(tc.column.fits)
-            compare(tc.column.raised, false)
-            tc.column.clearBottom = 897                // one pixel short: measured, not a list of sizes
-            verify(tc.column.raised)
+            tryVerify(() => tc.column.lift > 0.2)
+            const at = tc.column.lift
+            verify(at < 1, "still on the way: " + at)
+            above.forceActiveFocus()
+            verify(Math.abs(tc.column.lift - at) < 0.2, "no jump: " + at + ", " + tc.column.lift)
+            tryVerify(() => tc.column.lift === 0, 5000)
+            compare(topOf("one"), 670)
+        }
+
+        function test_reduced_motion_has_no_glide_between_the_places() {
+            DeviceSettings.reducedMotion = true
+            make()
+            compare(topOf("one"), 456)
+            above.forceActiveFocus()
+            compare(topOf("one"), 670)
+        }
+
+        // A little room, and the top of Home's content is the limit: there the covers shrink instead, 2:3 kept.
+        function test_the_places_where_there_is_less_room() {
+            make()
+            rest("one", 456)
+            tc.column.clearBottom = 897
             rest("one", 455)
             // rest() takes 0.01 px as standing still; the glide's last step still has to land on the edge.
             const bottom = () => row("one").mapToItem(host, 0, row("one").implicitHeight).y
             tryVerify(() => bottom() === 897, 2000, "its bottom is on the clear edge, is at " + bottom())
-            tc.column.clearBottom = 500                // not above the top bar's gap
+            tc.column.clearBottom = 854
+            verify(tc.column.heroFits, "the hero is right under the top bar")
+            tc.column.clearBottom = 853
+            verify(!tc.column.heroFits)
+            tc.column.clearBottom = 500
             rest("one", 170)
+            compare(card("one", "a0").width, 149)
+            compare(card("one", "a0").artHeight, 223.5)
+            compare(row("one").implicitHeight, 329.5)
+            compare(card("one", "a1").x - card("one", "a0").x, 173, "the gap stays")
             tc.column.clearBottom = 844
             rest("one", 402)
+            compare(card("one", "a0").width, 224)
             keyClick(Qt.Key_Up)
             verify(above.activeFocus)
-            compare(tc.column.raised, false, "with the focus on the hero nothing has moved")
-            rest("one", 456)
+            rest("one", 616)
+            tc.column.clearBottom = 600                 // no room for the covers either: under the hero, never on it
+            rest("one", 412)
         }
 
         function test_it_stays_up_while_a_menu_has_the_focus() {
             make(undefined, { clearBottom: 844 })
             press(Qt.Key_Down)
             elsewhere.forceActiveFocus()
-            verify(tc.column.raised)
             rest("two", 402)
             compare(at(), "two:b0")
         }
@@ -335,7 +384,7 @@ Item {
             press(Qt.Key_Down, 2)
             above.forceActiveFocus()                   // Home by the nav or LB, from row 3
             compare(tc.column.currentRowId, "one")
-            rest("one", 456)
+            rest("one", 670)
         }
 
         // ---- cards and rows that leave ----
@@ -516,10 +565,38 @@ Item {
             const all = threeRows().concat([{ id: "new", title: "New", ids: ["n0", "n1"] }])
             tc.column.rows = data.order.map(id => all.find(r => r.id === id))
             compare(tc.column.currentRowId, data.order[0])
-            rest(data.order[0], 456)
+            rest(data.order[0], 670)
             verify(list(data.order[0]).visible, "its cards are drawn")
             tc.column.enter()
             compare(tc.column.currentRowId, data.order[0], "Down enters the first row")
+        }
+
+        // Back from a game the column stays with its card when the rows change, also into another row, until the player acts:
+        // then the next card takes over as always (it is hidden from its Options menu).
+        function test_the_card_of_the_game_is_followed_until_a_key_data() {
+            return [{ tag: "no key", key: 0 }, { tag: "Menu", key: Qt.Key_Menu }, { tag: "Accept", key: Qt.Key_Return }]
+        }
+        function test_the_card_of_the_game_is_followed_until_a_key(data) {
+            make()
+            const id = threeRows()[0].ids[0]
+            verify(tc.column.comeBack(id, "one"))
+            tc.column.forceActiveFocus()
+            if (data.key)
+                keyClick(data.key)
+            tc.column.rows = tc.column.rows.map(r => ({ id: r.id, title: r.title,
+                                                       ids: r.id === "one" ? r.ids.slice(1) : r.id === "three" ? r.ids.concat([id]) : r.ids }))
+            wait(0)
+            compare([tc.column.currentRowId, tc.column.currentId], data.key ? ["one", threeRows()[0].ids[1]] : ["three", id])
+            verify(tc.column.activeFocus)
+        }
+        function test_a_followed_game_in_no_row_gives_the_hero_the_focus() {
+            make()
+            const id = threeRows()[0].ids[0]
+            verify(tc.column.comeBack(id, "one"))
+            tc.column.forceActiveFocus()
+            without("one", id)
+            tryVerify(() => above.activeFocus)
+            compare(leftSpy.count, 1)
         }
 
         function test_an_id_that_stood_twice_is_cut_to_the_list() {
@@ -548,7 +625,7 @@ Item {
             compare(leftSpy.count, 1)
             verify(above.activeFocus)
             compare(tc.column.currentRowId, "one")
-            rest("one", 456)
+            rest("one", 670)
         }
 
         function test_all_rows_leaving_sends_the_player_to_the_hero() {

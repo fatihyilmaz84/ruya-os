@@ -180,6 +180,21 @@ Item {
             return host.Window.activeFocusItem
         }
 
+        // RUY-2100: a ROM is known by its record's item, not by its app, which has no card of its own.
+        function test_home_comes_back_to_the_card_of_the_rom_started_from_it() {
+            choose(tc.rom, tc.emu)
+            start()
+            const column = find("homeColumn")
+            verify(column.select(tc.rom))
+            column.forceActiveFocus()
+            const row = column.currentRowId
+            tc.shell.openDetails()
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            sendHome(playToWindow(tc.rom))
+            tryVerify(() => column.activeFocus, 2000)
+            compare([column.currentRowId, column.currentId], [row, tc.rom])
+        }
+
         // A launch that ended with the focus back where Play was, the splash gone.
         function expectEndedAt(was, why) {
             tryVerify(() => !tc.shell.launching, 2000, why + ": the splash ends")

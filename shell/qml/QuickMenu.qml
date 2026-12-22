@@ -11,7 +11,7 @@ import RuyaShell
 //   app, Left/Right along it, Accept switches to it; absent when nothing else runs), Volume (Left/Right by 5,
 //   Accept mutes) and the panel icons (Audio, Controllers, Performance, Power: Left/Right between them,
 //   Accept opens the panel). Without an app: the strip, Volume and the icons; focus on the first that exists.
-// Power (its icon, or holding Guide) swaps the list for the power choices (Suspend, Restart, Power off
+// Power (its icon, or holding Guide) swaps the list for the power choices (Sleep, Restart, Turn off
 // as logind allows, then Switch profile and Back); a power choice asks the shell to open its confirmation
 // (`powerRequested`). Modal: every key is taken here. Up/Down move between the rows, Left/Right move inside
 // a row of several controls or change the value of a slider or choice row, Accept acts, Back or Guide closes
@@ -583,9 +583,9 @@ Item {
         case "home": return qsTr("Home")
         case "closeGame": return appIsGame ? qsTr("Close game") : qsTr("Close app")   // the row key stays; the word follows the front window (RUY-1864)
         case "switch": return qsTr("Switch profile")
-        case "suspend": return qsTr("Suspend")
+        case "suspend": return qsTr("Sleep")
         case "restart": return qsTr("Restart")
-        case "poweroff": return qsTr("Power off")
+        case "poweroff": return qsTr("Turn off")
         case "back": return qsTr("Back")
         }
         if (key.startsWith("panel:"))
