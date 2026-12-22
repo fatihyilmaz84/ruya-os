@@ -2,11 +2,11 @@
 //! side sends is what the other reads (ADR-063 point 3, RUY-2108).
 
 use std::io;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 
 use image::ImageEncoder as _;
 use ruya_artvet::{describe, serve, Served};
-use ruya_artvet_wire::client::{ask, NoPicture, Why, TOTAL};
+use ruya_artvet_wire::client::{ask, NoPicture, Why, TOTAL, WAIT};
 use ruya_artvet_wire::{Refusal, Request};
 use ruya_play_art::Role;
 use ruya_seqpacket::body::CHUNK;
@@ -160,11 +160,16 @@ impl End {
         self.to.send(message.to_vec()).map_err(gone)
     }
 
-    /// The next message, an empty one when the other end is closed.
-    fn take(&self, max: usize) -> Vec<u8> {
-        let mut m = self.from.recv().unwrap_or_default();
+    /// The next message, an empty one when the other end is closed; an error, never a hang, when
+    /// both ends wait for each other.
+    fn take(&self, max: usize) -> io::Result<Vec<u8>> {
+        let mut m = match self.from.recv_timeout(WAIT) {
+            Ok(m) => m,
+            Err(RecvTimeoutError::Disconnected) => Vec::new(),
+            Err(RecvTimeoutError::Timeout) => return Err(io::ErrorKind::TimedOut.into()),
+        };
         m.truncate(max + 1);
-        m
+        Ok(m)
     }
 }
 
@@ -173,7 +178,7 @@ impl Exchange for End {
         self.put(message)
     }
     fn receive(&mut self, max: usize) -> io::Result<Vec<u8>> {
-        Ok(self.take(max))
+        self.take(max)
     }
 }
 
@@ -182,7 +187,7 @@ impl Connection for End {
         Some(PEER)
     }
     fn receive(&mut self, max: usize) -> io::Result<Message> {
-        let data = self.take(max);
+        let data = self.take(max)?;
         let truncated = data.len() > max;
         Ok(Message {
             data,
