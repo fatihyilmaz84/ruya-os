@@ -586,12 +586,15 @@ expect_contains "measure prints a draft baseline" "$out" '"max_exposure": 1.1'
 # --- the bus receive rules (RUY-594) ---
 echo "vm-security-check.sh: the bus policy's receive rules"
 out="$(runsec)"
-for n in org.ruyaos.Input1 org.ruyaos.Library1 org.ruyaos.Session1 org.ruyaos.Store1 org.ruyaos.Update1; do
+for n in org.ruyaos.Input1 org.ruyaos.Session1 org.ruyaos.Store1 org.ruyaos.Update1; do
     expect_contains "the shipped $n policy: its signals go to root and ruya-shell only" "$out" "PASS: busrecv: $n signals go to root and ruya-shell only"
 done
 # RUY-1384: ruya-gamedata, a follower that is not root, hears exactly Devices1's VolumesChanged.
 expect_contains "the shipped Devices1 policy: root, ruya-shell and the one signal ruya-gamedata follows" "$out" \
     "PASS: busrecv: org.ruyaos.Devices1 signals go to root and ruya-shell; followers hear only ruya-gamedata org.ruyaos.Devices1.Storage.VolumesChanged"
+# RUY-2146 (ADR-064): of Library1 ruya-platform hears InstalledAppsChanged only.
+expect_contains "the shipped Library1 policy: root, ruya-shell and the one signal ruya-platform follows" "$out" \
+    "PASS: busrecv: org.ruyaos.Library1 signals go to root and ruya-shell; followers hear only ruya-platform org.ruyaos.Library1.InstalledAppsChanged"
 # RUY-1137 (ADR-047): ruya-platform, a follower that is not root, hears exactly the two Profiles1 signals it follows;
 # ruya-library the one it follows (ADR-062).
 expect_contains "the shipped Profiles1 policy: root, ruya-shell and the signals ruya-library and ruya-platform follow" "$out" \
@@ -3856,8 +3859,11 @@ out="$(bash "$here/vm-play-check.sh" runid "$short" 2>&1)"; rc=$?
 grep -q 'appid="\$(run_id "\$appid")"' "$here/vm-play-check.sh" && grep -q 'with_id "\$zip" "\$work/run.play.zip"' "$here/vm-play-check.sh" && pass "vm-play-check.sh check builds every package from the run-id copy (RUY-879)" || fail "vm-play-check.sh check: not built from the run-id copy"
 ids="$(grep -o 'appid="\$(pkg_id "\$appid" [a-z]*)"' "$here/vm-play-check.sh" | sort | tr '\n' ' ')"
 [ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" rollback)" appid="$(pkg_id "$appid" running)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, rollback, running, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887, RUY-1245, RUY-1265)" || fail "vm-play-check.sh: mode ids '$ids'"
-# rom-door and rom-tile share rom_door_ready, which installs under the part it is given (RUY-1994).
-parts="$(grep -o '^    rom_door_ready [a-z]*' "$here/vm-play-check.sh" | tr -s ' \n' ' ')"
+# rom-door, rom-tile and rom-build share rom_door_ready, which installs under the part it is given (RUY-1994). rom-build
+# signs with a key of its run, so its part is the run's, as run_id's (RUY-2146).
+grep -qF '    rom_door_ready "c$(date +%s)x$$" ' "$here/vm-play-check.sh" && grep -qF 'run_id() { pkg_id "$1" "c$(date +%s)x$$"; }' "$here/vm-play-check.sh" \
+    && pass "vm-play-check.sh: rom-build installs under an id of its run, as check does" || fail "vm-play-check.sh: rom-build's part is not run_id's"
+parts="$(grep -o '^    rom_door_ready [a-z][a-z]*' "$here/vm-play-check.sh" | tr -s ' \n' ' ')"
 [ "$parts" = " rom_door_ready romdoor rom_door_ready romtile " ] && sed -n '/^rom_door_ready() {$/,/^}$/p' "$here/vm-play-check.sh" | grep -qF 'part="$1"' \
     && sed -n '/^rom_door_ready() {$/,/^}$/p' "$here/vm-play-check.sh" | grep -qF 'appid="$(pkg_id "$appid" "$part")"' \
     && pass "vm-play-check.sh: rom-door and rom-tile install under their own ids, through pkg_id" || fail "vm-play-check.sh: the ROM modes' parts are '$parts'"
