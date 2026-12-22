@@ -7300,54 +7300,127 @@ expect_contains "platform chip8: without the ROM's text it is SKIPPED, naming th
 expect_contains "platform chip8: without the ROM's text it exits 2" "$out" "exit 2"
 
 #@@ section play-rom-door
-# RUY-1937: vm-play-check.sh rom-door (ADR-039 amendment). The source folder it builds (rompkg) from the sample package,
-# a fake chip8 and the libraries a fake ldd names; the one system-bus line it expects is the trust crate's golden grant;
-# the parse of `flatpak info --show-permissions` keeps that line; without the sample or its ROM text it is SKIPPED.
-echo "== vm-play-check.sh rom-door: chip8 as a .play, requires.rom and the door's one line (RUY-1937) =="
+# RUY-1937, RUY-1973: vm-play-check.sh rom-door (ADR-039 amendment). The source folder it builds (rompkg) from the sample's
+# package zip, a fake chip8 and the libraries a fake ldd names; the wrapper (payload/run) run on the host with a fake
+# loader and chip8 (it passes --rom on and logs the sha1 of the fd); the judges of the port's log and of state.json with
+# a bug variant each (no fd, no --rom, another sha1, no code, another code); the one system-bus line it expects is the
+# trust crate's golden grant; the parse of `flatpak info --show-permissions` keeps that line; without the sample, its ROM
+# text or its package it is SKIPPED.
+echo "== vm-play-check.sh rom-door: the ROM-door sample as a .play, requires.rom and the door's one line (RUY-1937, RUY-1973) =="
 rd="$tmp/romdoor"; mkdir -p "$rd/bin" "$rd/libs"
 python3 - "$rd/in.zip" <<'PY'
 import json, sys, zipfile
-m = {"format": 1, "id": "org.example.helloplaynative", "build": 1, "name": {"en": "Hello"},
-     "run": {"runner": "native", "command": ["${payload}/hello-game"], "cwd": "${payload}"},
-     "requires": {"rom": [{"system": "nes", "sha1": ["0" * 40], "name": {"en": "Old"}}]},
+m = {"format": 1, "id": "org.example.hellorecomp", "build": 1, "name": {"en": "Hello"},
+     "run": {"runner": "native", "command": ["${payload}/chip8", "--rom", "${rom}"], "cwd": "${payload}"},
+     "requires": {"rom": [{"system": "chip8", "sha1": ["8" * 40], "name": {"en": "Old"}, "size": 418}]},
      "permissions": {"network": False}, "art": {"icon": "art/icon.png"}}
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("play.json", json.dumps(m))
-    z.writestr("play.files", "{}\n")
     z.writestr("art/icon.png", b"PNG")
-    z.writestr("payload/hello-game", b"ELF")
 PY
-printf '#!/bin/sh\necho the sample\n' > "$rd/chip8"
+# A fake chip8 that does what samples/chip8/src/main.c does with this command line: `--rom PATH` opens no bus (no
+# Register line), reads the file (else one line, exit 1) and names the ROM by its CRC-32; --pick with --rom is usage,
+# exit 2; without --rom it registers. It adds its arguments for the case below.
+cat > "$rd/chip8" <<'CHIPEOF'
+#!/bin/sh
+rom=""; pick=""; args="$*"
+while [ $# -gt 0 ]; do [ "$1" = --rom ] && rom="$2"; [ "$1" = --pick ] && pick=1; shift; done
+echo "ARGS: $args"
+[ -n "$rom" ] && [ -n "$pick" ] && { echo "usage: --rom PATH goes with neither --pick nor --held" >&2; exit 2; }
+if [ -z "$rom" ]; then echo "Register: ok"; exit 0; fi
+python3 -I -c 'import sys, zlib; b = open(sys.argv[1], "rb").read(); print("ROM %08x%s: %d bytes" % (zlib.crc32(b), "0" * 24, len(b)))' "$rom" 2>/dev/null \
+    || { echo "chip8: cannot read $rom" >&2; exit 1; }
+CHIPEOF
 printf 'libsdl\n' > "$rd/libs/libSDL3.so.0.2.10"
-printf 'loader\n' > "$rd/libs/ld-linux-x86-64.so.2"
+# The fake loader: ld.so --library-path <dir> <program> <args...> runs the program.
+printf '#!/bin/sh\nshift 2\nexec "$@"\n' > "$rd/libs/ld-linux-x86-64.so.2"
 cat > "$rd/bin/ldd" <<LDDEOF
 #!/bin/sh
 printf '\tlinux-vdso.so.1 (0x00007ffc00000000)\n'
 printf '\tlibSDL3.so.0 => $rd/libs/libSDL3.so.0.2.10 (0x00007f0000000000)\n'
 printf '\t$rd/libs/ld-linux-x86-64.so.2 (0x00007f0000001000)\n'
 LDDEOF
-chmod +x "$rd/bin/ldd"
+chmod +x "$rd/bin/ldd" "$rd/chip8"
 rdpkg() { PATH="$rd/bin:$PATH" bash "$here/vm-play-check.sh" rompkg "$rd/in.zip" "$rd/out" org.example.x_romdoor "$rd/chip8" "$@"; }
-rdjson() { python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); print(m["id"], m["run"]["command"], m.get("requires"))' "$rd/out/play.json" 2>&1; }
+rdjson() { python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); print(m["id"], m["run"]["command"], m.get("requires", {}).get("rom", [{}])[0].get("sha1"))' "$rd/out/play.json" 2>&1; }
 if rdpkg; then pass "rompkg: the folder is written"; else fail "rompkg: status $?"; fi
 got="$(rdjson)"
-[ "$got" = "org.example.x_romdoor ['\${payload}/run'] None" ] && pass "rompkg: the id set, payload/run the command, no requires without one (the sample's own dropped)" || fail "rompkg without requires: '$got'"
-[ -f "$rd/out/art/icon.png" ] && [ ! -e "$rd/out/play.files" ] && [ ! -e "$rd/out/payload/hello-game" ] \
-    && pass "rompkg: the art is kept, the sample's table and game are not" || fail "rompkg: $(cd "$rd/out" && find . -type f | sort | tr '\n' ' ')"
-cmp -s "$rd/chip8" "$rd/out/payload/chip8" && [ "$(cat "$rd/out/payload/lib/libSDL3.so.0")" = libsdl ] && [ "$(cat "$rd/out/payload/lib/ld-linux-x86-64.so.2")" = loader ] \
+[ "$got" = "org.example.x_romdoor ['\${payload}/run', '--rom', '\${rom}'] ['$(printf '8%.0s' $(seq 40))']" ] \
+    && pass "rompkg: the id set, the sample's own command with payload/run as its first element, the sample's own requires" || fail "rompkg without an argument: '$got'"
+[ -f "$rd/out/art/icon.png" ] && [ ! -e "$rd/out/play.files" ] \
+    && pass "rompkg: the sample's art is kept, no table is carried" || fail "rompkg: $(cd "$rd/out" && find . -type f | sort | tr '\n' ' ')"
+cmp -s "$rd/chip8" "$rd/out/payload/chip8" && [ "$(cat "$rd/out/payload/lib/libSDL3.so.0")" = libsdl ] && cmp -s "$rd/libs/ld-linux-x86-64.so.2" "$rd/out/payload/lib/ld-linux-x86-64.so.2" \
     && pass "rompkg: chip8, each library under the name it is loaded by, and the loader are in payload/" || fail "rompkg payload: $(cd "$rd/out/payload" && find . -type f | sort | tr '\n' ' ')"
 [ ! -e "$rd/out/libs" ] && pass "rompkg: its list of libraries is not left in the package" || fail "rompkg left its list of libraries"
-grep -qxF 'exec "$d/lib/ld-linux-x86-64.so.2" --library-path "$d/lib" "$d/chip8" --pick --headless 60 > "$XDG_DATA_HOME/platform.log" 2>&1' "$rd/out/payload/run" \
-    && pass "rompkg: payload/run starts chip8 on its own libraries, headless with a pick, into platform.log" || fail "rompkg payload/run: $(cat "$rd/out/payload/run")"
-grep -q '"\$d/chip8" --pick' "$rd/out/payload/run" && grep -q 'grep -qxF "\$line" "\$log"' "$here/vm-play-check.sh" && grep -q '"ROM \$id: ' "$here/vm-play-check.sh" \
-    && grep -q 'printf("ROM %s: %zu bytes\\n"' "$here/../samples/chip8/src/main.c" && grep -q '"no system bus: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" \
-    && grep -q '"no Platform service: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" && grep -q '"--pick"' "$here/../samples/chip8/src/main.c" \
-    && pass "rom-door reads the lines samples/chip8 prints (ROM, no system bus, no Platform service) and starts it with an option it has" || fail "rom-door and samples/chip8 disagree on an option or a line"
+rdpkg none || fail "rompkg none: status $?"
+got="$(rdjson)"
+[ "$got" = "org.example.x_romdoor ['\${payload}/run'] None" ] && pass "rompkg none: no requires and no \${rom} in the command (build 1)" || fail "rompkg none: '$got'"
 want='{"rom": [{"system": "chip8", "sha1": ["'"$(printf 'a%.0s' $(seq 40))"'"], "name": {"en": "T"}, "size": 418}]}'
 rdpkg "$want" || fail "rompkg with requires: status $?"
 got="$(rdjson)"
-[ "$got" = "org.example.x_romdoor ['\${payload}/run'] {'rom': [{'system': 'chip8', 'sha1': ['$(printf 'a%.0s' $(seq 40))'], 'name': {'en': 'T'}, 'size': 418}]}" ] \
-    && pass "rompkg: with requires it is the manifest's requires, as given" || fail "rompkg with requires: '$got'"
+[ "$got" = "org.example.x_romdoor ['\${payload}/run', '--rom', '\${rom}'] ['$(printf 'a%.0s' $(seq 40))']" ] \
+    && pass "rompkg: with requires JSON it is the manifest's requires, as given (vm-library-check.sh romlink)" || fail "rompkg with requires: '$got'"
+# The wrapper, run as the guest runs it: the command's arguments reach chip8 unchanged, the sha1 of the fd is logged first.
+rdpkg || fail "rompkg again: status $?"
+printf 'a test rom\n' > "$rd/rom.bin"
+rdsha="$(sha1sum "$rd/rom.bin" | cut -d' ' -f1)"
+rdrun() { mkdir -p "$rd/xdg"; XDG_DATA_HOME="$rd/xdg" sh "$rd/out/payload/run" "$@"; }
+rdlog="$rd/xdg/platform.log"
+rdjudge() { bash "$here/vm-play-check.sh" romlogjudge "$rdlog" "${1:-$rd/rom.bin}" 2>&1; }
+rdrun --rom /proc/self/fd/9 9< "$rd/rom.bin"
+grep -qxF 'ARGS: --rom /proc/self/fd/9 --headless 60' "$rdlog" \
+    && pass "payload/run passes --rom <fd path> on to chip8 unchanged, adding only --headless 60" || fail "payload/run's chip8 got: $(grep ARGS "$rdlog")"
+expect_contains "payload/run: sha1 of the fd and chip8 --rom's ROM line are what the judge wants" "$(rdjudge)" "PASS: rom_log_judge"
+grep -q '^Register' "$rdlog" && fail "the fake chip8 registers with --rom: the real one opens no bus" || pass "with --rom there is no Register line (chip8 opens no bus)"
+printf 'a test roM\n' > "$rd/other.bin"
+expect_contains "romlogjudge: another sha1 FAILs" "$(rdjudge "$rd/other.bin")" "FAIL: the port's ROM has sha1 $rdsha, want"
+cp "$rdlog" "$rd/good.log"
+sed -i 's/: 11 bytes$/: 99 bytes/' "$rdlog"
+expect_contains "romlogjudge: another byte count FAILs" "$(rdjudge)" "FAIL: the port's log has no 'ROM "
+cp "$rd/good.log" "$rdlog"
+sed -i 's/^ROM [0-9a-f]*:/ROM entry1:/' "$rdlog"
+expect_contains "romlogjudge: a ROM named by an entry id instead of its CRC-32 FAILs" "$(rdjudge)" "FAIL: the port's log has no 'ROM "
+rdrun --rom /proc/self/fd/9
+expect_contains "romlogjudge: an fd that is not open (no fd) FAILs" "$(rdjudge)" "FAIL: the wrapper logged no sha1 of --rom"
+rdrun
+expect_contains "payload/run: without arguments chip8 asks for a pick" "$(cat "$rdlog")" "ARGS: --pick --headless 60"
+expect_contains "romlogjudge: a start with no --rom argument FAILs" "$(rdjudge)" "FAIL: the wrapper logged no sha1 of --rom"
+rdrun --rom "$rd/rom.bin"
+expect_contains "romlogjudge: a plain file instead of an inherited fd FAILs" "$(rdjudge)" "FAIL: the --rom argument is not an inherited fd"
+expect_contains "romlogjudge: no log FAILs" "$(bash "$here/vm-play-check.sh" romlogjudge "$rd/none.log" "$rd/rom.bin" 2>&1)" "FAIL: no log at $rd/none.log"
+rdstate() { bash "$here/vm-play-check.sh" romstatejudge "$@" 2>&1; }
+printf '{"format": 1, "launch_failed": {"code": "launch.rom_cancelled"}}\n' > "$rd/state-ok.json"
+printf '{"format": 1, "launch_failed": null}\n' > "$rd/state-none.json"
+printf '{"format": 1, "launch_failed": {"code": "launch.rom_failed"}}\n' > "$rd/state-other.json"
+expect_contains "romstatejudge: launch_failed launch.rom_cancelled passes" "$(rdstate "$rd/state-ok.json" launch.rom_cancelled)" "PASS: rom_state_judge"
+expect_contains "romstatejudge: no code written FAILs" "$(rdstate "$rd/state-none.json" launch.rom_cancelled)" "FAIL: launch_failed is null, want"
+expect_contains "romstatejudge: another code FAILs" "$(rdstate "$rd/state-other.json" launch.rom_cancelled)" "FAIL: launch_failed is {\"code\": \"launch.rom_failed\"}, want"
+expect_contains "romstatejudge: no state file FAILs" "$(rdstate "$rd/none.json" launch.rom_cancelled)" "FAIL: no readable $rd/none.json"
+# Session1's signals as `busctl --json=short monitor` writes them: <member> then its arguments, for play.x.
+rdsig() { local m="$1"; shift; printf '{"type":"signal","member":"%s","payload":{"data":[%s]}}\n' "$m" "$*"; }
+rdfail() { bash "$here/vm-play-check.sh" romfailjudge "$rd/signals.log" play.x i1 launch.rom_cancelled 2>&1; }
+rdwhy() { rdsig LaunchFailed '"i1","play.x","launch.rom_cancelled"'; }
+rdgone() { rdsig AppExited "\"i1\",\"play.x\",-1,\"$1\""; }
+{ rdwhy; rdgone launch-failed; } > "$rd/signals.log"
+expect_contains "romfailjudge: LaunchFailed directly before AppExited launch-failed passes" "$(rdfail)" "PASS: rom_failed_judge"
+rdgone launch-failed > "$rd/signals.log"
+expect_contains "romfailjudge: no LaunchFailed FAILs" "$(rdfail)" "FAIL: want LaunchFailed launch.rom_cancelled then AppExited launch-failed"
+{ rdgone launch-failed; rdwhy; } > "$rd/signals.log"
+expect_contains "romfailjudge: LaunchFailed after AppExited FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
+{ rdwhy; rdgone quit; } > "$rd/signals.log"
+expect_contains "romfailjudge: AppExited with another reason FAILs" "$(rdfail)" "FAIL: want LaunchFailed"
+# The sample and the check cannot drift: the sample's requires.rom is the 418-byte ROM chip8's text makes (c8_rom's recipe).
+python3 -I -c 'import hashlib, json, re, sys
+rom = bytes.fromhex(re.sub(r";[^\n]*", "", open(sys.argv[1], encoding="utf-8").read()))
+need = json.load(open(sys.argv[2], encoding="utf-8"))["requires"]["rom"][0]
+sys.exit(0 if (need["system"], need["sha1"], need["size"]) == ("chip8", [hashlib.sha1(rom).hexdigest()], len(rom)) else 1)' \
+    "$here/../samples/chip8/rom/test.ch8.hex" "$here/../samples/hello-recomp/package/play.json" \
+    && pass "samples/hello-recomp's requires.rom is the ROM samples/chip8/rom/test.ch8.hex makes (sha1 and size)" || fail "samples/hello-recomp/package/play.json's requires.rom is not the test ROM"
+grep -q '"--rom"' "$here/../samples/hello-recomp/package/play.json" && grep -q 'printf("ROM %s: %zu bytes\\n"' "$here/../samples/chip8/src/main.c" \
+    && grep -q '"no system bus: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" \
+    && grep -q '"no Platform service: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" && grep -q '"--pick"' "$here/../samples/chip8/src/main.c" \
+    && grep -qF '"%08x%024x", (unsigned)chip8_crc32(rom->bytes, rom->len), 0u)' "$here/../samples/chip8/src/main.c" \
+    && pass "rom-door reads the lines samples/chip8 prints (ROM, no system bus, no Platform service) and starts it with options it has" || fail "rom-door and samples/chip8 disagree on an option or a line"
 # The line the check wants is the one the trust crate grants for requires.rom (its golden file), and the parse keeps it.
 line="$(sed -n "s/^ROM_DOOR_LINE='\(.*\)'$/\1/p" "$here/vm-play-check.sh")"
 grep -qxF "requires.rom= => $line" "$here/../services/ruya-play-trust/tests/golden/permission-grants.txt" \
@@ -7361,6 +7434,10 @@ chmod +x "$rd/chip8"
 out="$(PLAY_CHIP8="$rd/chip8" PLAY_CHIP8_HEX="$rd/none.hex" bash "$here/vm-play-check.sh" rom-door 2>&1; echo "exit $?")"
 expect_contains "rom-door: without the ROM's text it is SKIPPED, naming the file to copy" "$out" "SKIPPED: no test ROM text at $rd/none.hex: copy samples/chip8/rom/test.ch8.hex"
 expect_contains "rom-door: without the ROM's text it exits 2" "$out" "exit 2"
+printf '12 0A\n' > "$rd/test.hex"
+out="$(PLAY_CHIP8="$rd/chip8" PLAY_CHIP8_HEX="$rd/test.hex" PLAY_ROMPKG="$rd/none.zip" bash "$here/vm-play-check.sh" rom-door 2>&1; echo "exit $?")"
+expect_contains "rom-door: without the sample's package it is SKIPPED, naming how to make it" "$out" "SKIPPED: no sample package at $rd/none.zip: zip samples/hello-recomp/package"
+expect_contains "rom-door: without the sample's package it exits 2" "$out" "exit 2"
 
 #@@ shared sandbox-fake
 # RUY-1456: vm-platform-check.sh sandbox (ADR-048 A15.2, amendment (a), (c), (f)): the global override's link, the

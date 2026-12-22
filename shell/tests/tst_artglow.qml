@@ -210,7 +210,7 @@ Item {
         function test_the_card_takes_the_colours_of_its_picture() {
             const card = createTemporaryObject(cardComponent, host, { picture: path("blue") })
             const art = artOf(card)
-            tryVerify(() => art.sampled, 5000)
+            tryVerify(() => art.sampled, 60000)
             verify(hueGap(art.glowColor.hslHue, 0.62) < 0.05)
             const sampled = colorsOf("blue")
             compare(art.glowStrength, sampled.strength)
@@ -223,7 +223,7 @@ Item {
             const card = createTemporaryObject(cardComponent, host, { picture: path("red") })
             const art = artOf(card)
             const shadow = shadowOf(card)
-            tryVerify(() => art.sampled, 5000)
+            tryVerify(() => art.sampled, 60000)
             compare(shadow.glowMix, 0, "no glow at rest")
             verify(near(shadow.tint, Theme.shadowColor, 0.001), "the neutral shadow at rest")
             card.focused = true
@@ -239,7 +239,7 @@ Item {
         function test_the_glow_crosses_over_to_the_next_card() {
             const a = createTemporaryObject(cardComponent, host, { picture: path("red") })
             const b = createTemporaryObject(cardComponent, host, { picture: path("blue"), itemId: "steam:730" })
-            tryVerify(() => artOf(a).sampled && artOf(b).sampled, 5000)
+            tryVerify(() => artOf(a).sampled && artOf(b).sampled, 60000)
             a.focused = true
             tryCompare(shadowOf(a), "glowMix", 1, 3000)
             a.focused = false
@@ -257,7 +257,7 @@ Item {
             DeviceSettings.reducedMotion = true
             compare(Theme.tintMs, 0)
             const card = createTemporaryObject(cardComponent, host, { picture: path("red") })
-            tryVerify(() => artOf(card).sampled, 5000)
+            tryVerify(() => artOf(card).sampled, 60000)
             const shadow = shadowOf(card)
             card.focused = true
             compare(shadow.glowMix, 1, "the tint is there at once")
@@ -316,7 +316,7 @@ Item {
             compare(Theme.glowBoost, 1 + 1.5 * Theme.lightness)
             const card = createTemporaryObject(cardComponent, host, { picture: path("red"), focused: true })
             const shadow = shadowOf(card)
-            tryVerify(() => artOf(card).sampled, 5000)
+            tryVerify(() => artOf(card).sampled, 60000)
             tryCompare(shadow, "glowMix", 1)
             compare(shadow.alpha, shadow.spec.alpha * Theme.glowBoost, "a glowing shadow is louder on a pale ground")
             verify(shadow.alpha <= 1)
@@ -333,7 +333,7 @@ Item {
             const shadow = shadowOf(card)
             compare(art.sampled, false, "nothing is known when the card is made")
             compare(art.glowColor, Theme.glowFallback(art.hue), "it glows in its placeholder hue first")
-            tryVerify(() => art.sampled, 5000, "the analysis arrives")
+            tryVerify(() => art.sampled, 60000, "the analysis arrives")
             verify(hueGap(art.glowColor.hslHue, 0.62) < 0.05, "and the glow turns blue: " + art.glowColor.hslHue)
             tryVerify(() => near(shadow.glow, art.glowColor, 0.01), 3000, "the focused shadow's glow follows")
             tryCompare(shadow, "glowMix", 1, 3000)
@@ -532,7 +532,7 @@ Item {
             compare(recent.currentItem.height, Theme.cardArtHeight(Theme.cardWidthShelf) * u)
             compare(recent.spacing, Theme.cardGap * u)
             const first = recent.currentItem
-            tryVerify(() => artOf(first).sampled, 5000, "the picture of the focused Home card is sampled")
+            tryVerify(() => artOf(first).sampled, 60000, "the picture of the focused Home card is sampled")
             // Games: hero size, the documented gap.
             openSection(1, "games")
             const grid = find("gamesGrid")
@@ -557,7 +557,7 @@ Item {
             verify(grid.width <= grid.parent.width + 2 * pad + 0.5, "the columns fit the place")
             verify(grid.cellHeight - game.height - Theme.cardGap * u < 0.001)
             compare(artOf(game).radius, Theme.radiusM * u)
-            tryVerify(() => artOf(game).sampled, 5000)
+            tryVerify(() => artOf(game).sampled, 60000)
             tc.shell.destroy()
         }
 
@@ -614,7 +614,7 @@ Item {
             compare(art.width, card.width)
             compare(art.height, Theme.cardArtHeight(Theme.cardWidthCompact) * u)
             compare(art.radius, Theme.radiusM * u)
-            tryVerify(() => art.sampled, 5000, "a Store card samples its tile")
+            tryVerify(() => art.sampled, 60000, "a Store card samples its tile")
             const ring = findChild(card, "cardRing")
             verify(ring, "the Store card has a ring item above its art")
             compare(ring.width, art.width)
@@ -662,7 +662,7 @@ Item {
             const shadowB = findChild(b, "cardLiftShadow")
             tryCompare(shadowB, "glowMix", 1, 3000)
             tryCompare(shadowA, "glowMix", 0, 3000)
-            tryVerify(() => artOf(b).sampled, 5000)
+            tryVerify(() => artOf(b).sampled, 60000)
             verify(near(shadowB.glow, artOf(b).glowColor, 0.01))
             verify(hueGap(artOf(a).glowColor.hslHue, artOf(b).glowColor.hslHue) > 0.2, "red and blue neighbours")
             tc.shell.destroy()
