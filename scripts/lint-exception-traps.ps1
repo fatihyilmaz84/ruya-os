@@ -67,7 +67,7 @@ function Get-FlowProblems($Trees) {
     foreach ($path in $Trees.Keys) {
         foreach ($n in $Trees[$path].FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -or $n -is [Management.Automation.Language.CommandAst] }, $true)) {
             if ($n -is [Management.Automation.Language.FunctionDefinitionAst]) { $functions[$n.Name] = $true; continue }
-            if ($n.InvocationOperator -eq "Dot" -and $n.Extent.Text -match '([\w-]+\.ps1)') { $sourced[$Matches[1]] = $true }
+            if ($n.InvocationOperator -eq "Dot" -and ($called = Get-CalledScript $n)) { $sourced[$called] = $true }
             if ($n.GetCommandName() -match '^[a-z]+-\w+$') { $commands += , @($path, $n) }
         }
     }
