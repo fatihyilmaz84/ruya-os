@@ -553,6 +553,29 @@ Item {
             verify(grid.currentItem.itemId !== tc.puzzle)
         }
 
+        // The player went on to another game while the uninstall ran: the cursor stays there.
+        function test_games_the_cursor_stays_where_the_player_went() {
+            start()
+            openGames()
+            toGamesItem(tc.puzzle)
+            const grid = find("gamesGrid")
+            const at = grid.currentIndex
+            verify(at > 0)
+            keyClick(Qt.Key_Menu)
+            chooseUninstall()
+            goAndPin("1234")
+            tryVerify(() => Store.app(tc.puzzleApp).installed === false, 5000)
+            tryVerify(() => grid.activeFocus, 2000)
+            keyClick(Qt.Key_Left)
+            const on = grid.currentItem.itemId
+            verify(on !== tc.puzzle)
+            Library.mockRemoveItem(tc.puzzle)
+            tryVerify(() => grid.count === 7 && tc.shell.uninstallGone.length === 0, 2000)
+            wait(50)
+            compare(grid.currentItem.itemId, on)
+            verify(grid.activeFocus)
+        }
+
         function test_games_with_nothing_left_focus_open_the_store() {
             start()
             for (const i of Library.items.slice()) {

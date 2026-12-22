@@ -14,6 +14,12 @@ Item {
     height: 720
 
     Component {
+        id: gridComponent
+        ArtGrid { objectName: "aloneGrid"; placeWidth: 1200; height: 600; ids: ["a", "b", "c"]; focus: false }
+    }
+    SignalSpy { id: tappedSpy; signalName: "tapped" }
+
+    Component {
         id: shellComponent
         Shell { anchors.fill: parent; version: "test"; focus: true }
     }
@@ -267,9 +273,6 @@ Item {
             keyClick(Qt.Key_Down)
             compare(grid.currentIndex, 15)
             checkFocusedClear(grid, "the last game")
-            grid.focusNear(15)                                      // the cursor's place after an uninstall
-            verify(grid.activeFocus)
-            compare(grid.currentIndex, 15)
             keyClick(Qt.Key_Up)
             compare(grid.currentIndex, 9)
             checkFocusedClear(grid, "one row up")
@@ -378,6 +381,135 @@ Item {
             compare(grid.currentIndex, 0)
             tryCompare(findChild(grid, grid.cardPrefix + grid.ids[grid.columns]), "opacity", 1, 2000)
             checkFocusedClear(grid, "the first row")
+        }
+
+        // ---- a change of the list ----
+
+        // Before the player has been in the grid the cursor stays at the first place; then it follows its item.
+        function test_the_cursor_follows_its_item_once_entered() {
+            const grid = createTemporaryObject(gridComponent, host)
+            compare(grid.currentItem.itemId, "a")
+            grid.ids = ["new", "a", "b", "c"]
+            compare(grid.currentIndex, 0)
+            compare(grid.currentItem.itemId, "new", "what arrives in front is shown first")
+            grid.forceActiveFocus()
+            const card = grid.currentItem
+            grid.ids = ["newer", "a", "new", "b", "c"]
+            compare(grid.currentIndex, 2)
+            compare(grid.currentItem, card, "the same card, at its new place")
+            grid.ids = ["newer", "a", "b", "c"]
+            compare(grid.currentItem.itemId, "b", "the next one when its item left")
+            grid.ids = ["newer", "a"]
+            compare(grid.currentItem.itemId, "a", "else the last one")
+        }
+
+        // The list moved the cursor, not the player: no move sound. A key of the player has one.
+        function test_a_change_of_the_list_makes_no_move_sound() {
+            const grid = createTemporaryObject(gridComponent, host)
+            grid.forceActiveFocus()
+            const heard = SoundPlayer.navigateCount
+            grid.ids = ["new", "a", "b", "c"]
+            compare(grid.currentIndex, 1)
+            compare(SoundPlayer.navigateCount, heard)
+            keyClick(Qt.Key_Right)
+            compare(SoundPlayer.navigateCount, heard + 1)
+        }
+
+        // What a long grid shows after cards changed their place: every cell in the view has its own item, on whole rows, and
+        // the current card is in the clear zone with only the cut ones at the cue's opacity. "" or what is wrong.
+        function wrongCells(grid) {
+            const cards = {}
+            for (const c of grid.contentItem.children) {
+                if (c instanceof CardBase && c.visible)
+                    cards[c.itemId] = c
+            }
+            let wrong = onWholeRow(grid) ? "" : " not on a whole row"
+            for (let i = 0; i < grid.ids.length; ++i) {
+                const x = (i % grid.columns) * grid.cellWidth
+                const y = grid.originY + Math.floor(i / grid.columns) * grid.cellHeight
+                if (y + grid.cardHeight <= grid.contentY || y >= grid.contentY + grid.height)
+                    continue
+                const card = cards[grid.ids[i]]
+                if (!card)
+                    wrong += " empty:" + i
+                else if (Math.abs(card.x - x) > 0.5 || Math.abs(card.y - y) > 0.5)
+                    wrong += " elsewhere:" + i
+            }
+            const at = grid.currentItem ? grid.currentItem.y - grid.contentY : -1
+            if (at < grid.glowPadV - 1 || at + grid.cardHeight > grid.clearBottom + 1)
+                wrong += " current card at " + at
+            return wrong
+        }
+        function moved(list, from, to) {
+            const out = list.slice()
+            out.splice(to, 0, out.splice(from, 1)[0])
+            return out
+        }
+
+        function test_cards_that_change_place_data() {
+            const out = []
+            for (const cover of [false, true]) {
+                for (const count of [6, 14, 24, 40]) {
+                    // The sizes of 1080p and of 720p: a wrong origin shows with whole margins only, so at 1080p.
+                    for (const u of [1, 2 / 3])
+                        out.push({ tag: (cover ? "covers " : "wide ") + count + (u === 1 ? ", 1080p" : ", 720p"), cover: cover, count: count, u: u })
+                }
+            }
+            return out
+        }
+        function test_cards_that_change_place(data) {
+            const n = data.count
+            const changes = {
+                "first to the end": (l, at) => moved(l, 0, n - 1),
+                "current to the end": (l, at) => moved(l, at, n - 1),
+                "first to the middle": (l, at) => moved(l, 0, n >> 1),
+                "current to the front": (l, at) => moved(l, at, 0),
+                "reversed": (l, at) => l.slice().reverse(),
+                "a third stays": (l, at) => l.filter((id, i) => i % 3 === at % 3)
+            }
+            const list = Array.from({ length: n }, (x, i) => "item" + i)
+            for (const name in changes) {
+                for (let at = 0; at < n; at += 3) {                 // what the view shifts depends on where it is scrolled
+                    const grid = createTemporaryObject(gridComponent, host, { u: data.u, placeWidth: 1728 * data.u, height: 960 * data.u, cover: data.cover, ids: list })
+                    compare(grid.columns, data.cover ? 6 : 4)
+                    grid.forceActiveFocus()
+                    grid.currentIndex = at
+                    grid.ids = changes[name](list, at)
+                    const what = name + ", cursor " + at + ":"
+                    compare(what + wrongCells(grid), what, "at once")
+                    compare(grid.currentItem.itemId, list[at])
+                    wait(0)
+                    compare(what + wrongCells(grid), what, "and after the turn")
+                    keyClick(Qt.Key_Up)
+                    compare(what + wrongCells(grid), what, "and after Up")
+                    grid.destroy()
+                }
+            }
+        }
+
+        // A held A belongs to the item it was pressed on, wherever that goes.
+        function test_a_held_accept_stays_with_its_item() {
+            const grid = createTemporaryObject(gridComponent, host)
+            tappedSpy.target = findChild(grid, "aloneHold")
+            tappedSpy.clear()
+            grid.forceActiveFocus()
+            keyPress(Qt.Key_Return)
+            grid.ids = ["new", "a", "b", "c"]
+            compare(grid.currentItem.itemId, "a")
+            keyRelease(Qt.Key_Return)
+            compare(tappedSpy.count, 1, "it only moved")
+            tappedSpy.target = null
+        }
+        function test_a_held_accept_ends_when_its_item_leaves() {
+            const grid = createTemporaryObject(gridComponent, host)
+            tappedSpy.target = findChild(grid, "aloneHold")
+            tappedSpy.clear()
+            grid.forceActiveFocus()
+            keyPress(Qt.Key_Return)
+            grid.ids = ["b", "c"]
+            keyRelease(Qt.Key_Return)
+            compare(tappedSpy.count, 0, "it does not start the next one")
+            tappedSpy.target = null
         }
 
         // ---- screenshots (dev.ps1 shots): the focused card on the last row, the caption clear of the shade ----

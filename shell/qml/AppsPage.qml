@@ -12,7 +12,7 @@ Page {
     title: qsTr("Apps")
 
     // Ids of the apps in order. Running (or closing) ones come first; the rest keep the library's order (last used,
-    // then title). A string key: the grid is rebuilt only when the order changes, not at every Session1 update.
+    // then title). A string key: the grid is given a new list only when the order changes, not at every Session1 update.
     readonly property string orderKey: {
         const busy = []
         const rest = []
@@ -39,25 +39,9 @@ Page {
             grid.forceActiveFocus()
     }
 
-    function indexOfItem(itemId) {
-        return grid.indexOfItem(itemId)
-    }
-
-    // An app was uninstalled from its menu and has left the list (RUY-499): the focus goes to the card now at its
-    // place (the next one), else the last (the previous one), else the Store button.
-    function focusAfterRemoval(index) {
-        if (grid.count > 0)
-            grid.focusNear(index)
-        else
-            storeButton.forceActiveFocus()
-    }
-
-    // The library answers after the page opens: take focus once something can hold it.
-    function settleFocus() {
-        const holder = Window.activeFocusItem
-        if (!holder || holder === root || holder === page)
-            page.focusContent()
-    }
+    // The library answers after the page opens, and the last card may go: the focus then finds its place again (`settleFocus`).
+    // As long as the grid has cards, its cursor finds its own.
+    idleHolders: grid.count === 0 ? [root, grid] : [root]
 
     Connections {
         target: Library

@@ -44,7 +44,7 @@ Item {
             if (scenario === "empty")
                 tryVerify(() => Library.items.length === 0)
             else
-                tryVerify(() => Library.items.length === 10)
+                tryVerify(() => Library.items.length === (scenario === "manygames" ? 18 : 10))
             keyClick(Qt.Key_Up)                          // the section nav
             keyClick(Qt.Key_Right)
             compare(find("sectionNav").currentKey, "games")
@@ -80,6 +80,34 @@ Item {
             tryCompare(grid, "count", 3)
             keyClick(Qt.Key_Down)
             verify(grid.activeFocus, "Down returns to the grid")
+        }
+
+        // The player changes the filter: the list starts at its top, on its first game, wherever the cursor was.
+        function test_a_new_filter_starts_at_the_first_game() {
+            start("manygames")
+            const grid = find("gamesGrid")
+            tryVerify(() => grid.activeFocus && grid.count === 16, 2000)
+            grid.currentIndex = 15
+            verify(grid.rowsAbove() > 0, "scrolled")
+            find("gamesFilter").forceActiveFocus()
+            for (let i = 0; i < 4; ++i) {
+                keyClick(Qt.Key_Right)
+                compare(grid.currentIndex, grid.count > 0 ? 0 : -1, find("gamesFilter").value)
+                if (grid.count > 0) {
+                    compare(grid.currentItem.itemId, grid.ids[0])
+                    compare(grid.rowsAbove(), 0, "from the top")
+                    grid.currentIndex = grid.count - 1
+                }
+            }
+        }
+
+        // The last game goes while the page is open and nobody uninstalled it here: the Store button has the focus.
+        function test_the_last_game_that_goes_hands_the_focus_to_the_store() {
+            start("")
+            tryVerify(() => find("gamesGrid").activeFocus, 2000)
+            for (const g of Library.games.slice())
+                Library.mockRemoveItem(g.id)
+            tryVerify(() => find("gamesOpenStore").activeFocus, 2000)
         }
 
         function hintVerbs(buttons) {

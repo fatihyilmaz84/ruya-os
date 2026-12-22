@@ -170,13 +170,8 @@ Page {
         searchRow.forceActiveFocus()
     }
 
-    // Rows fill in after the service answers, and a row can vanish under the focus: when
-    // nothing inside the page holds focus any more, take the first card.
-    function settleFocus() {
-        const holder = Window.activeFocusItem
-        if (!holder || holder === root || holder === page)
-            page.focusContent()
-    }
+    // Rows fill in after the service answers, and a row can vanish under the focus: `settleFocus` then takes the first card.
+    idleHolders: [root]
 
     function currentRowIndex() {
         for (let i = 0; i < rowRepeater.count; ++i) {
