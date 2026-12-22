@@ -160,6 +160,23 @@ pub fn set_kind(name: &str) -> Option<SetKind> {
     }
 }
 
+/// The name of the descriptor whose track or disc an entry's primary member is (ADR-048 A26 point
+/// 2), given its members' names in the order `check_member_order` holds: a cue's or a gdi's own; an
+/// m3u's first disc's, which follows the m3u, or the m3u's own when that disc is a plain image. A
+/// track is never one, whatever its name ends in. A single file is its own; `""` for no name at all.
+/// The import helper and the mover both ask here, so they group a set alike.
+pub fn disc_descriptor<'a>(names: impl IntoIterator<Item = &'a str>) -> &'a str {
+    let mut names = names.into_iter();
+    let first = names.next().unwrap_or("");
+    if set_kind(first) != Some(SetKind::M3u) {
+        return first;
+    }
+    names
+        .next()
+        .filter(|disc| matches!(set_kind(disc), Some(SetKind::Cue | SetKind::Gdi)))
+        .unwrap_or(first)
+}
+
 /// Why an entry's members are not in the order `OpenRom` serves (`check_member_order`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemberOrderError {
@@ -391,6 +408,33 @@ mod tests {
         assert_eq!(set_kind("Game (Disc 1).m3u"), Some(SetKind::M3u));
         for no in ["Game.bin", "cue", ".cue", "Game.cue.bin", "Game."] {
             assert_eq!(set_kind(no), None, "{no:?}");
+        }
+    }
+
+    /// ADR-048 A26 point 2: the descriptor of the disc the primary is on.
+    #[test]
+    fn a_primarys_descriptor_is_its_own_discs() {
+        for (names, want) in [
+            (&["Game.nes"][..], "Game.nes"),
+            (&["Game.gdi", "t1.bin", "t2.raw", "t3.bin"], "Game.gdi"),
+            (&["Game.cue", "t1.bin"], "Game.cue"),
+            (
+                &["Game.m3u", "d1.gdi", "t1.bin", "t3.bin", "d2.cue", "u1.bin"],
+                "d1.gdi",
+            ),
+            // The first disc is a plain image, whatever the second one is.
+            (&["Game.m3u", "d1.chd", "d2.gdi", "t1.bin"], "Game.m3u"),
+            // A track named like a descriptor is none, in a set of its own and in an m3u's disc.
+            (&["Game.cue", "a.gdi", "b.bin"], "Game.cue"),
+            (&["Game.gdi", "t1.bin", "t2.cue", "t3.bin"], "Game.gdi"),
+            (&["Game.m3u", "d1.cue", "a.gdi", "b.bin"], "d1.cue"),
+            (
+                &["Game.m3u", "d1.gdi", "t1.bin", "t2.cue", "t3.bin"],
+                "d1.gdi",
+            ),
+            (&[], ""),
+        ] {
+            assert_eq!(disc_descriptor(names.iter().copied()), want, "{names:?}");
         }
     }
 
