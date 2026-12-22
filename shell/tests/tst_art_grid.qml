@@ -371,7 +371,7 @@ Item {
             tryVerify(() => find("optionsMenu").opacity === 1 && !grid.activeFocus, 2000, "the card's menu")
             keyClick(Qt.Key_Escape)
             tryVerify(() => grid.activeFocus, 2000, "back on the card")
-            tc.shell.guideDown(false)
+            keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemPanel").open && find("systemActions").activeFocus, 2000, "the Hub")
             keyClick(Qt.Key_Escape)
             tryVerify(() => grid.activeFocus, 2000, "back on the card")

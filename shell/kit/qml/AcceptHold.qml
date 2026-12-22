@@ -13,21 +13,17 @@ import RuyaKit
 // that moved the focus here) finds `pressing` false and does nothing. The owner calls `cancel()` when the
 // item it watches changes (the current card, the focused button) or loses the focus: a hold belongs to
 // one item. Auto-repeat is the same physical press and is swallowed. `ringShown` and `ringProgress` feed
-// the HoldRing: it shows after `Theme.holdRingDelayMs`, the arc linear from there to `longPressMs`. The
-// times are input times, not multiplied by `Theme.motionScale` (04 §3.4).
+// the HoldRing; the time is the HoldClock's.
 QtObject {
     id: hold
 
     // False: Accept is not handled here at all (the owner's item has nothing to act on).
     property bool active: true
-    property bool pressing: false
-    // Milliseconds since the press, driven by a clock that runs only while `pressing`.
-    property real heldMs: 0
-
-    readonly property bool ringShown: pressing && heldMs >= Theme.holdRingDelayMs
-    readonly property real ringProgress: ringShown
-        ? Math.max(0, Math.min(1, (heldMs - Theme.holdRingDelayMs) / (Theme.longPressMs - Theme.holdRingDelayMs)))
-        : 0
+    readonly property bool pressing: clock.running
+    // Milliseconds since the press, only while `pressing`.
+    readonly property real heldMs: clock.heldMs
+    readonly property bool ringShown: clock.ringShown
+    readonly property real ringProgress: clock.ringProgress
 
     signal tapped()
     signal longPressed()
@@ -42,10 +38,7 @@ QtObject {
             return false
         if (event.isAutoRepeat || pressing)
             return true
-        pressing = true
-        heldMs = 0
-        clock.restart()
-        longTimer.restart()
+        clock.start()
         return true
     }
 
@@ -56,37 +49,17 @@ QtObject {
         if (event.isAutoRepeat)
             return true
         if (pressing) {
-            stop()
+            clock.stop()
             tapped()
         }
         return true
     }
 
     function cancel() {
-        if (pressing)
-            stop()
-    }
-
-    function stop() {
-        pressing = false
-        longTimer.stop()
         clock.stop()
-        heldMs = 0
     }
 
-    property Timer longTimer: Timer {
-        interval: Theme.longPressMs
-        onTriggered: {
-            hold.stop()
-            hold.longPressed()
-        }
-    }
-
-    property NumberAnimation clock: NumberAnimation {
-        target: hold
-        property: "heldMs"
-        from: 0
-        to: Theme.longPressMs
-        duration: Theme.longPressMs
+    property HoldClock clock: HoldClock {
+        onElapsed: hold.longPressed()
     }
 }

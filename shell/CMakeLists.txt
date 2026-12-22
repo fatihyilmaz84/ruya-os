@@ -257,6 +257,7 @@ qt_add_qml_module(ruyashell
         qml/WholeRowsList.qml
         qml/SearchText.qml
         qml/RomDoorHost.qml
+        qml/GuideHold.qml
         qml/HubPause.qml
         qml/QuickMenu.qml
         qml/HubGameCard.qml

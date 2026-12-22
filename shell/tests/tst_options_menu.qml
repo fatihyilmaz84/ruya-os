@@ -735,7 +735,7 @@ Item {
             Theme.motionFactor = 0.1
             compare(Theme.longPressMs, 500, "motionFactor 0.1")
             compare(Theme.holdRingDelayMs, 200)
-            compare(Theme.guideHoldMs, 2000)
+            compare(Theme.guideHoldMs, 800)
             verify(Theme.holdRingDelayMs < Theme.longPressMs)
         }
 

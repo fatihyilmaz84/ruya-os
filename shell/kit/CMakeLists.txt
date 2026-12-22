@@ -94,6 +94,7 @@ qt_add_qml_module(ruyakit
         qml/SecondaryButton.qml
         qml/HoldRing.qml
         qml/OptionsMark.qml
+        qml/HoldClock.qml
         qml/AcceptHold.qml
         qml/ButtonGlyph.qml
         qml/HintBar.qml

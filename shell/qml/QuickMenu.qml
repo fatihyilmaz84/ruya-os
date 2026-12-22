@@ -62,7 +62,8 @@ Item {
     readonly property alias actions: actions
     readonly property alias panel: panel
 
-    signal closeRequested()           // Back, Guide or the game card (Resume)
+    signal closeRequested()           // Back or the game card (Resume)
+    signal guidePressed(int key)      // the shell decides on its release (GuideHold)
     signal homeRequested()
     signal closeGameRequested()
     signal switchToRequested(string appId)
@@ -983,7 +984,7 @@ Item {
                                        && (rowKey === "leave" || rowKey === "running" || rowKey === "panels")) {
                                 menu.stepColumn(rowKey, toRight ? 1 : -1)
                             } else if (event.isAutoRepeat) {
-                                // Holding Guide repeats the key: not a second press that would close us.
+                                // Holding Back repeats the key: not a second press that would close us.
                             } else if ((event.key === Qt.Key_Menu || event.key === Qt.Key_Delete) && row && row.kind === "item") {
                                 // Start clears the item, as in the centre sheet; a pinned one has no clear().
                                 if (row.clear) {
@@ -996,7 +997,9 @@ Item {
                             } else if (menu.panelId !== "" && BackKey.isBackOrBackspace(event.key)) {
                                 Sfx.back()
                                 menu.closePanel()
-                            } else if (BackKey.isBackOrBackspace(event.key) || menu.guideKey(event.key)) {
+                            } else if (menu.guideKey(event.key)) {
+                                menu.guidePressed(event.key)
+                            } else if (BackKey.isBackOrBackspace(event.key)) {
                                 menu.closeRequested()
                             }
                             event.accepted = true      // modal: nothing leaks to what lies underneath

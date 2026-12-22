@@ -198,7 +198,7 @@ Item {
             openStore(150)
             const page = find("page_store")
             tryCompare(page, "headOpacity", 0)
-            tc.shell.guideDown(false)
+            keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemPanel").open && find("systemActions").activeFocus, 2000, "the Hub")
             wait(50)
             compare(page.headOpacity, 0)

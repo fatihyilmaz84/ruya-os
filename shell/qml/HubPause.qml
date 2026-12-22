@@ -2,7 +2,8 @@ import QtQuick
 import RuyaShell
 
 // The Ruya Hub pauses the game (T-457, 02 §1.6, ADR-033 point 3), and so does "Who's playing?" (RUY-122,
-// 02 §1.9): `overlayOpen` is either of them, and the rest reads "the Hub" for both. When the Hub opens over an app it asks Session1 to freeze that app, and an app that comes to the front
+// 02 §1.9), and so does Guide from its press on (GuideHold, 02 §1.4b): `overlayOpen` is any of them, and the rest reads
+// "the Hub" for all. When the Hub opens over an app it asks Session1 to freeze that app, and an app that comes to the front
 // under the open Hub (a game that was starting) is frozen there; whenever the Hub is closed and an app this object froze is the
 // one in front again, it thaws it. So Resume, B and Guide thaw the app they return to, Home leaves it
 // frozen behind Home (ADR-019) until its Running card brings it back, and "Switch to" brings the
@@ -36,7 +37,7 @@ import RuyaShell
 QtObject {
     id: pause
 
-    // A pausing overlay is open: the Hub (QuickMenu) or "Who's playing?" (RUY-122). Both pause alike.
+    // A pausing overlay is open: the Hub (QuickMenu), "Who's playing?" (RUY-122) or a held Guide. All pause alike.
     property bool overlayOpen: false
     // The Session1 instance of the app in front ("" when none is: Home, a page, nobody signed in).
     property string front: ""
