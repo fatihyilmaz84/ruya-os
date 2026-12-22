@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "SettingsNav.js" as SettingsNav
 
 // The Hub's Notifications panel and Settings > Notifications (RUY-414, 02 §1.2/§1.6, T-245): the panel's
 // rows and keys (focus lands on Quiet mode, A and Start on items, Clear all, See all opens the centre above
@@ -528,12 +529,7 @@ Item {
 
         // ---- Settings > Notifications -------------------------------------------------------------------
 
-        function openPane() {
-            tc.shell.openPage("settings", { category: "notifications" })
-            tryVerify(() => find("paneNotifications") !== null, 3000, "the pane is built")
-            keyClick(Qt.Key_Right)
-            tryVerify(() => find("paneNotifications").activeFocus, 2000, "Right enters the pane")
-        }
+        function openPane() { return SettingsNav.openPane(tc, "notifications") }
         function rowFocus(name) {
             for (let i = 0; i < 30 && !find(name).activeFocus; ++i)
                 keyClick(Qt.Key_Down)

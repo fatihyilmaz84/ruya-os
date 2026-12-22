@@ -10,3 +10,6 @@ rust-version.workspace = true
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 futures-lite = "2"
 async-io = "2"  # the retry timer while Profiles1 does not answer; already in the tree through zbus
+
+[dev-dependencies]
+ruya-contract-test = { path = "../ruya-contract-test" }  # the Profiles1 stand-in (ADR-062)

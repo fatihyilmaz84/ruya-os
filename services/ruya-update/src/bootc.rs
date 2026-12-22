@@ -483,6 +483,13 @@ pub struct FakeRun {
     pub end: FakeEnd,
 }
 
+/// Where the next call named `call` waits: it tells `entered`, then goes on after `release`.
+struct Gate {
+    call: String,
+    entered: Sender<()>,
+    release: Receiver<()>,
+}
+
 /// A host in memory: `check` changes nothing (the cached update is set up front), a pull of the
 /// tracked tag stages it, a pull of another tag stages that, `rollback` queues the previous
 /// deployment. Pulls follow the runs given to `script_pulls`, one per pull; an unscripted pull
@@ -494,8 +501,8 @@ pub struct FakeBootc {
     /// Set by `fail_next_call`: the next call with this name fails with this message.
     fail_named: Mutex<Option<(String, String)>>,
     calls: Mutex<Vec<String>>,
-    /// Set by `hold_next_rollback`.
-    gate: Mutex<Option<(Sender<()>, Receiver<()>)>>,
+    /// Set by `hold_next_call`.
+    gate: Mutex<Option<Gate>>,
     /// The scripted pulls still to come.
     runs: Mutex<std::collections::VecDeque<FakeRun>>,
     /// Told whenever a `HoldForStop` run has sent its events and waits.
@@ -525,13 +532,18 @@ impl FakeBootc {
         self.calls.lock().expect("fake lock").clone()
     }
 
-    /// The next `rollback` stops inside the command: the first channel fires when it has
-    /// started, it goes on when the second is sent to (or dropped). For tests of racing calls.
-    pub fn hold_next_rollback(&self) -> (Receiver<()>, Sender<()>) {
+    /// The next call of this command (`"rollback"`, `"status"`, ...) stops inside the command:
+    /// the first channel fires when it has started, it goes on when the second is sent to (or
+    /// dropped). For tests of racing calls.
+    pub fn hold_next_call(&self, call: &str) -> (Receiver<()>, Sender<()>) {
         let (entered, started) = std::sync::mpsc::channel();
-        let (release, wait) = std::sync::mpsc::channel();
-        *self.gate.lock().expect("fake lock") = Some((entered, wait));
-        (started, release)
+        let (go_on, release) = std::sync::mpsc::channel();
+        *self.gate.lock().expect("fake lock") = Some(Gate {
+            call: call.to_owned(),
+            entered,
+            release,
+        });
+        (started, go_on)
     }
 
     /// The next pulls, in order.
@@ -560,10 +572,19 @@ impl FakeBootc {
                 }
             }
         }
-        match self.fail.lock().expect("fake lock").take() {
-            Some(message) => Err(message),
-            None => Ok(()),
+        if let Some(message) = self.fail.lock().expect("fake lock").take() {
+            return Err(message);
         }
+        // Taken out first: the lock is free while the call is held.
+        let gate = {
+            let mut gate = self.gate.lock().expect("fake lock");
+            gate.take_if(|gate| gate.call == call)
+        };
+        if let Some(gate) = gate {
+            let _ = gate.entered.send(());
+            let _ = gate.release.recv();
+        }
+        Ok(())
     }
 }
 
@@ -633,11 +654,6 @@ impl Bootc for FakeBootc {
     }
     fn rollback(&self) -> Result<(), String> {
         self.enter("rollback")?;
-        let gate = self.gate.lock().expect("fake lock").take();
-        if let Some((entered, wait)) = gate {
-            let _ = entered.send(());
-            let _ = wait.recv();
-        }
         self.host.lock().expect("fake lock").rollback_queued = true;
         Ok(())
     }

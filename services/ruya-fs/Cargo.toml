@@ -6,12 +6,17 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-# No other dependencies: ruya-play-launch, a static program (glibc crt-static, RUY-34), links it;
+# No other dependencies on Linux: ruya-play-launch, a static program (glibc crt-static, RUY-34), links it;
 # nothing here may use NSS, iconv or dlopen.
 [target.'cfg(target_os = "linux")'.dependencies]
 # Folder handles: openat, mkdirat, unlinkat, renameat, statat, readlinkat, symlinkat, fchmod, a
 # safe API with no libc underneath (linux_raw); already in the tree, ruya-play's staging uses it.
 rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+
+[target.'cfg(windows)'.dependencies]
+# Which file an open handle is (`FileId`): std has it on Unix (the inode), not on Windows. Host
+# builds and tests only; tempfile already brings it there.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tempfile = "3"  # the tests' folders (already in the tree)

@@ -4,10 +4,10 @@ import RuyaKit
 // The grid of art cards and tiles that scrolls by whole rows (04 §5.2 "Art card, hero", §5.6; RUY-1409): the one home of
 // the column rule, the glow room and the scroll rule that the shell's `ArtGrid` (the Games and Apps pages) and the ROM
 // Manager's `RomGrid` (its tiles and game cards) share. A subclass gives the place, the item size and the delegate and
-// handles the keys.
+// handles the keys; its parent is the place, whose top and height it sets.
 //
-//   columns    as many as fit `placeWidth` (4 at 1080p); `inset` is where they start in the place: 0, or with `split` half
-//              of the leftover width (the cards' x 124 in a 1728 u place), the subclass puts the grid there
+//   columns    as many as fit `placeWidth` (4 at 1080p), from the place's left edge (04 §5.2 "Left edge"): the leftover
+//              width is all at the right. Mirrored, they start at the right edge.
 //   glow room  the grid is `glowPad` wider than its columns and `glowPadV` higher than its place on each side, so the glow of
 //              an item at an edge is not cut off (04 §3.8); above and below the free gap is `spaceM` only (the heading, the
 //              hint bar), so the glow is clipped there
@@ -27,8 +27,6 @@ GridView {
     property real itemHeight: Theme.cardArtHeight(Theme.cardWidthHero)
     property real gap: Theme.cardGap
     property real topPad: 0
-    // The leftover width is split left and right (else the columns start at the left of the place).
-    property bool split: false
 
     readonly property real cellGap: gap * u
     readonly property real glowPad: Theme.glowPad * u
@@ -43,8 +41,6 @@ GridView {
     readonly property int wholeRows: Math.max(1, Math.floor((clearBottom - topMargin - itemHeight * u) / cellHeight) + 1)
     // A change of the list is under way (`changeList`): the cursor and the rows move with it, which is no step of the player's.
     property bool listChanging: false
-    // Where the columns start inside the place.
-    readonly property real inset: split ? Math.max(0, (placeWidth - (columns * cellWidth - cellGap)) / 2) : 0
 
     // An item the clip or the shade cuts, not the current one (the grid scrolls that into the clear zone).
     function peeks(itemY, itemH, current) {
@@ -86,9 +82,15 @@ GridView {
         contentY = restY() + Math.max(0, Math.min(top, lowest)) * cellHeight
     }
 
+    // The first column stands on the place's edge, the glow room outside it.
+    anchors.left: parent ? parent.left : undefined
+    anchors.leftMargin: -glowPad
     width: columns * cellWidth - cellGap + 2 * glowPad
     clip: true
-    leftMargin: glowPad
+    // The glow room is a margin on the side the row starts at only (mirrored that cell ends with its gap). The other side has
+    // none: a view exactly as wide as its cells loses a column to a rounding error.
+    leftMargin: effectiveLayoutDirection === Qt.RightToLeft ? 0 : glowPad
+    rightMargin: effectiveLayoutDirection === Qt.RightToLeft ? glowPad - cellGap : 0
     topMargin: glowPadV + topPad * u
     // The last whole row may rest at the top of the view's last page, so the view can scroll that far.
     bottomMargin: Math.max(0, height - topMargin - wholeRows * cellHeight)

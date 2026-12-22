@@ -12,6 +12,14 @@ if [ -n "$staged" ] || git diff --cached --name-only | grep -qx 'image/bib/confi
     exit 1
 fi
 root="$(git rev-parse --show-toplevel)"
+# A planted mutation of revert-check.ps1 is in the tree, by a killed or a running check (RUY-2049: one got committed).
+record="$root/output/revert-check-pending.json"
+if [ -e "$record" ]; then
+    file="$(sed -n 's/.*"path":"\([^"]*\)".*/\1/p' "$record" | sed 's/\\\\/\\/g')"
+    printf '%s\n' "pre-commit: a revert check left or still has its mutation in ${file:-a file ($record names none)}." \
+        "  Wait for a running check; after a killed one: .\\scripts\\revert-check.ps1 -Restore" >&2
+    exit 1
+fi
 if command -v powershell.exe >/dev/null 2>&1; then
     ps=powershell.exe
 elif command -v pwsh >/dev/null 2>&1; then

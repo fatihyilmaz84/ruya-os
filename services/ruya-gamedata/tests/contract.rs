@@ -1040,8 +1040,11 @@ fn job_problems_serves_scan_problem_records_and_list_jobs_only_counts() {
     jobs.update(&id, false, |job| {
         job.added = 4;
         job.not_games = 3;
-        job.refusals
-            .add(Problem::Duplicate, "planted/Twice.nes", "");
+        job.refusals.add(
+            ruya_gamedata::mover::Problem::Duplicate,
+            "planted/Twice.nes",
+            "",
+        );
         job.refusals.add(
             ruya_gamedata::mover::Problem::HashMismatch,
             "planted/Pack.zip",

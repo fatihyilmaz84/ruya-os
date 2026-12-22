@@ -146,8 +146,14 @@ fn drive() -> FakeDrive {
 /// What one helper job of `wanted` staged: each entry by its place on the drive, as the mover
 /// takes it, and the staging folder.
 fn helper(wanted: &Wanted) -> (BTreeMap<String, StagedEntry>, MemoryStage) {
+    let (entries, stage) = helper_on(&drive(), wanted);
+    (entries.into_iter().collect(), stage)
+}
+
+/// The same for any drive, in the order the helper sends.
+fn helper_on(drive: &FakeDrive, wanted: &Wanted) -> (Vec<(String, StagedEntry)>, MemoryStage) {
     let run = request(
-        &drive(),
+        drive,
         &ruya_romimport::wire::Request::Import(wanted.clone()),
         MemoryStage::new(),
     );
@@ -173,6 +179,16 @@ fn mover(
     stage: MemoryStage,
     wanted: &Wanted,
 ) -> (BTreeMap<String, Outcome>, BTreeMap<String, String>) {
+    let entries: Vec<_> = entries.clone().into_iter().collect();
+    mover_on(&entries, stage, wanted)
+}
+
+/// The same for entries in the helper's order.
+fn mover_on(
+    entries: &[(String, StagedEntry)],
+    stage: MemoryStage,
+    wanted: &Wanted,
+) -> (BTreeMap<String, Outcome>, BTreeMap<String, String>) {
     let coll = tempfile::tempdir().expect("the collection folder");
     let state = tempfile::tempdir().expect("the state folder");
     let shared = Shared::new(Collection::new(systems(), Ok(Index::default())));
@@ -193,9 +209,13 @@ fn mover(
         wanted,
         journal: &|_| {},
     };
-    let list: Vec<StagedEntry> = entries.values().cloned().collect();
+    let list: Vec<StagedEntry> = entries.iter().map(|(_, e)| e.clone()).collect();
     let moved = mover::import(&shared, &mut job, &list).expect("the import");
-    let outcomes: BTreeMap<String, Outcome> = entries.keys().cloned().zip(moved.outcomes).collect();
+    let outcomes: BTreeMap<String, Outcome> = entries
+        .iter()
+        .map(|(p, _)| p.clone())
+        .zip(moved.outcomes)
+        .collect();
     let collection = shared.read().expect("the collection");
     let index = collection.index().expect("its index");
     let filed = outcomes
@@ -305,4 +325,106 @@ fn the_helper_and_the_mover_choose_the_same_entries_for_every_choice_of_rows() {
             }
         }
     }
+}
+
+/// Each entry of `drive`, imported whole: its place, and the system it is filed under or what
+/// became of it.
+fn imported(drive: &FakeDrive) -> Vec<(String, String)> {
+    let (entries, stage) = helper_on(drive, &Wanted::Every);
+    let (outcomes, filed) = mover_on(&entries, stage, &Wanted::Every);
+    outcomes
+        .into_iter()
+        .map(|(place, outcome)| {
+            let what = match outcome {
+                Outcome::Filed(_) => format!("filed {}", filed[&place]),
+                Outcome::Dropped => "not a game".to_owned(),
+                Outcome::Refused(p) => p.code().to_owned(),
+            };
+            (place, what)
+        })
+        .collect()
+}
+
+fn want(outcomes: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut want: Vec<_> = outcomes
+        .iter()
+        .map(|(p, o)| (p.to_string(), o.to_string()))
+        .collect();
+    want.sort();
+    want
+}
+
+/// ADR-048 A30, the loss it fixes: an archive's `.bin` without a signature is no game, and never
+/// hides the same bytes as a cartridge, whichever is walked first.
+#[test]
+fn a_copy_that_is_no_game_hides_no_game() {
+    for (zipped, loose) in [("A.zip", "B.a26"), ("B.zip", "A.a26")] {
+        let mut d = FakeDrive::new();
+        d.file(zipped, zip(&[Z::file("Combat.bin", *b"cartridge")]))
+            .file(loose, *b"cartridge");
+        let bin = format!("{zipped}/Combat.bin");
+        assert_eq!(
+            imported(&d),
+            want(&[(&bin, "not a game"), (loose, "filed atari2600")])
+        );
+    }
+    // Two of them are two files that are not games, and no problem.
+    let mut d = FakeDrive::new();
+    d.file("A.zip", zip(&[Z::file("Combat.bin", *b"cartridge")]))
+        .file("B.zip", zip(&[Z::file("Combat.bin", *b"cartridge")]));
+    assert_eq!(
+        imported(&d),
+        want(&[
+            ("A.zip/Combat.bin", "not a game"),
+            ("B.zip/Combat.bin", "not a game")
+        ])
+    );
+}
+
+/// A30 points 1 and 2: the sets come first, so a set is filed whole and the loose copy of its
+/// track, walked before or after it, is the duplicate; so is the same set in a second folder.
+#[test]
+fn a_set_is_filed_and_the_copies_of_it_are_duplicates() {
+    let cue = "FILE \"Game.bin\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n";
+    let mut d = FakeDrive::new();
+    d.file("Backup/Game.bin", saturn_disc("game"))
+        .file("m/Game.cue", cue)
+        .file("m/Game.bin", saturn_disc("game"))
+        .file("n/Game.cue", cue)
+        .file("n/Game.bin", saturn_disc("game"))
+        .file("z/Game.bin", saturn_disc("game"));
+    assert_eq!(
+        imported(&d),
+        want(&[
+            ("m/Game.cue", "filed saturn"),
+            ("Backup/Game.bin", "duplicate"),
+            ("n/Game.cue", "duplicate"),
+            ("z/Game.bin", "duplicate"),
+        ])
+    );
+}
+
+/// ADR-048 A28 point 3 inside one job: the discs of a playlist's set, alone in folders walked
+/// before and after it, are duplicates of the whole set, which is the one entry filed.
+#[test]
+fn a_disc_beside_its_whole_set_is_a_duplicate_whichever_is_walked_first() {
+    let cue = |n: u8| {
+        format!("FILE \"Disc {n}.bin\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n")
+    };
+    let mut d = FakeDrive::new();
+    d.file("m/Game.m3u", "Disc 1.cue\nDisc 2.cue\n");
+    for (folder, n) in [("a", 1), ("m", 1), ("m", 2), ("z", 2)] {
+        d.file(&format!("{folder}/Disc {n}.cue"), cue(n)).file(
+            &format!("{folder}/Disc {n}.bin"),
+            saturn_disc(&format!("disc {n}")),
+        );
+    }
+    assert_eq!(
+        imported(&d),
+        want(&[
+            ("m/Game.m3u", "filed saturn"),
+            ("a/Disc 1.cue", "duplicate"),
+            ("z/Disc 2.cue", "duplicate"),
+        ])
+    );
 }

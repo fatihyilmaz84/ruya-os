@@ -9,6 +9,8 @@
 # Exit code 0 = fine, 1 = findings.
 param([switch]$SelfTest, [string]$Root = "")
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 $Repo = Split-Path -Parent $PSScriptRoot
 if (-not $Root) { $Root = $Repo }
 $Pattern = '\b(app-args|x11-apps)\b'
@@ -16,11 +18,13 @@ $Skip = '[\\/](target|build|build-win|node_modules|\.git)[\\/]'
 
 function Find-OldTableNames([string]$root) {
     $hits = New-Object System.Collections.Generic.List[string]
+    $read = 0
     foreach ($dir in "services", "shell", "image", "scripts", ".github", "api") {
         $path = Join-Path $root $dir
-        if (-not (Test-Path $path)) { continue }
-        foreach ($f in Get-ChildItem $path -Recurse -File -ErrorAction SilentlyContinue) {
+        # A build may take a file away while the tree is listed (SilentlyContinue); the folder itself has to be there.
+        foreach ($f in Get-ChildItem -LiteralPath (Get-Item -LiteralPath $path).FullName -Recurse -File -ErrorAction SilentlyContinue) {
             if ($f.FullName -match $Skip) { continue }
+            $read++
             if ($f.Name -eq "lint-app-table.ps1") { continue }
             if ($f.Length -gt 2MB) { continue }
             $n = 0
@@ -33,12 +37,14 @@ function Find-OldTableNames([string]$root) {
             }
         }
     }
+    Assert-Read $read "files under $root"
     return $hits
 }
 
 if ($SelfTest) {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-apps-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force (Join-Path $tmp "services\x\src"), (Join-Path $tmp "image\rootfs\usr\share\ruyaos\apps") | Out-Null
+    foreach ($dir in "shell", "scripts", ".github", "api") { New-Item -ItemType Directory -Force (Join-Path $tmp $dir) | Out-Null }
     try {
         [IO.File]::WriteAllLines((Join-Path $tmp "services\x\src\lib.rs"), @('const A: &str = "/usr/share/ruyaos/app-args";', 'const B: &str = "x11-apps";', 'const C: &str = "app-argsX";'))
         [IO.File]::WriteAllLines((Join-Path $tmp "image\rootfs\usr\share\ruyaos\apps\a.conf"), @("[App]", "args=-a"))

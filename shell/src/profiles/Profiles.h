@@ -10,6 +10,7 @@
 
 #include <memory>
 
+class DeviceSettings;
 class Input;
 
 // QML face of org.ruyaos.Profiles1. Backend: RUYA_SERVICES picks it (ServicesChoice.h).
@@ -106,9 +107,12 @@ private:
     // RUY-468 (06 §7 "Storage"): a console profile that goes takes its controller profiles in
     // ruya-inputd with it: after DeleteProfile answers "ok", for every guest that leaves `guests`,
     // and at start for every id Input1 still stores that is neither a profile nor a live guest, once
-    // both lists have answered "ok" (never on a partial view).
+    // both lists have answered "ok" (never on a partial view). Its performance overlay switch, the one
+    // setting DeviceSettings keeps per profile, goes at the same moments (ADR-062).
     Input *input() const;
-    void forgetInputOf(const QString &id);
+    DeviceSettings *settings() const;
+    void forget(const QString &id);
+    void sweepOverlays();
     void sweepWhenListed();
     void finishSweep(const QString &status, const QStringList &stored);
     QSet<QString> listedIds() const;
@@ -119,7 +123,7 @@ private:
     QVariantList m_guests;
     QString m_active;
     bool m_available = false;
-    QPointer<QQmlEngine> m_engine;   // where the Input singleton is found (set by create())
+    QPointer<QQmlEngine> m_engine;   // where Input and DeviceSettings are found (set by create())
     bool m_profilesListed = false;   // ListProfiles answered "ok" once
     bool m_guestsListed = false;     // ListGuests answered "ok" once
     Sweep m_sweep = Sweep::Waiting;

@@ -4,7 +4,7 @@ import RuyaShell
 
 // The grid of art cards of the Games and Apps pages (spec 02 §1, 04 §5.2, §5.6, §5.9): 2:3 cover cards (`cover`, Games) or
 // 16:9 art cards (Apps) in the page's `cardSize`, as many columns as fit the place (`placeWidth`; 6 covers or 4 art cards
-// at 1080p), the leftover width split left and right, cards `cardGap` apart.
+// at 1080p), from the left edge, cards `cardGap` apart.
 // One home for the column rule, the glow room, the Accept-on-release / hold-for-Options keys, the launch rule and the
 // state of a card, so a page only says which ids it lists, where the grid sits and what Up from its top row does.
 //
