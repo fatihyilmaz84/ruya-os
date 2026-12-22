@@ -1772,8 +1772,9 @@ expect_contains "vm-store-check.sh perms: an app that is not listed has no count
 expect_contains "vm-store-check.sh perms: a failed call has no count" \
     "[$(echo 'sa{su} "failed" 0' | perms_count_of)]" '[]'
 # (the real sleep: the section's shim `sleep` does not wait)
-ms="$(perms_ms /usr/bin/sleep 0.3)"
-{ [ "$ms" -ge 250 ] && [ "$ms" -lt 1500 ]; } && pass "vm-store-check.sh perms: perms_ms measures the wall clock of a command ($ms ms for 0.3 s)" || fail "vm-store-check.sh perms: perms_ms says $ms ms for a 0.3 s command"
+# (never more than the whole call took, by bash's own clock: a loaded PC makes both longer, RUY-2048)
+began="${EPOCHREALTIME/[.,]/}"; ms="$(perms_ms /usr/bin/sleep 0.3)"; whole=$(((${EPOCHREALTIME/[.,]/} - began) / 1000 + 1))
+{ [ "$ms" -ge 250 ] && [ "$ms" -le "$whole" ]; } && pass "vm-store-check.sh perms: perms_ms measures the wall clock of a command ($ms ms for 0.3 s)" || fail "vm-store-check.sh perms: perms_ms says $ms ms for a 0.3 s command, the call took $whole ms"
 # RUY-1244 playmanaged: the status out of a job call's busctl line, and the remote the check stands in for is the
 # one ruya-play installs from.
 eval "$(grep '^store_status_of()' "$here/vm-store-check.sh")"
@@ -3564,10 +3565,10 @@ s = socket.socket()
 s.bind(("127.0.0.1", 0))
 s.listen(4)
 print(s.getsockname()[1], flush=True)
-time.sleep(20)
+time.sleep(600)
 ' > "$np/port" &
 lpid=$!
-n=0; while [ ! -s "$np/port" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+while [ ! -s "$np/port" ] && kill -0 "$lpid" 2>/dev/null; do sleep 0.1; done   # the port, or a listener that died
 lport="$(cat "$np/port")"
 got="$(PROC_NET_DEV="$np/shared" bash -c "$probe" probe "$lport" | tr -d '\r' | tr '\n' ' ')"
 [ "$got" = "net=1 connect=yes " ] && pass "play perms: the sandbox probe sees an interface and reaches a listener" || fail "play perms: the probe says '$got'"

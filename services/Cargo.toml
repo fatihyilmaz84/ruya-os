@@ -7,3 +7,10 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 rust-version = "1.93"
+
+# The size of target\ (RUY-2066, numbers in docs/dev-setup.md): full debug information and the incremental cache made it
+# grow with every merge, and a build with neither is no slower. A panic still names its file and line. To see variables in
+# a debugger: CARGO_PROFILE_DEV_DEBUG=2 for that one command.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false

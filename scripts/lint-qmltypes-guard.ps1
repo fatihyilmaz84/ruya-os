@@ -13,14 +13,17 @@ param(
     [switch]$SelfTest
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 
 # Findings for every CMakeLists.txt under shell/ and apps/ (build folders left out).
 function Invoke-Lint([string]$repo) {
     $findings = New-Object System.Collections.Generic.List[string]
+    $read = 0
     foreach ($top in "shell", "apps") {
         $dir = Join-Path $repo $top
-        if (-not (Test-Path $dir)) { continue }
         foreach ($file in Get-ChildItem $dir -Recurse -File -Filter CMakeLists.txt | Where-Object { $_.FullName -notmatch '[\\/](build[^\\/]*|\.rcc)[\\/]' }) {
+            $read++
             $text = [IO.File]::ReadAllText($file.FullName) -replace '(?m)#.*$', ''   # CMake comments
             $rel = $file.FullName.Substring($repo.Length).TrimStart('\', '/') -replace '\\', '/'
             foreach ($m in [regex]::Matches($text, 'qt_add_qml_module\(\s*(\w+)([^)]*)\)')) {
@@ -32,6 +35,7 @@ function Invoke-Lint([string]$repo) {
             }
         }
     }
+    Assert-Read $read "CMakeLists.txt under $repo"
     return $findings
 }
 
@@ -44,6 +48,7 @@ if ($SelfTest) {
             [IO.File]::WriteAllText((Join-Path $d "CMakeLists.txt"), $text)
         }
         Write-Cmake "shell\guarded" "qt_add_qml_module(guarded URI A SOURCES a.h a.cpp)`nruya_guard_stale_qmltypes(guarded CMAKELISTS x OUTPUTS y z)"
+        Write-Cmake "apps\guarded" "qt_add_qml_module(app URI E SOURCES e.h)`nruya_guard_stale_qmltypes(app CMAKELISTS x OUTPUTS y z)"
         Write-Cmake "shell\qmlonly" "qt_add_qml_module(qmlonly URI B QML_FILES b.qml)"
         Write-Cmake "shell\commented" "# ruya_guard_stale_qmltypes(commented ...)`nqt_add_qml_module(commented URI D SOURCES d.h)"
         $got = @(Invoke-Lint $tmp)

@@ -11,6 +11,7 @@
 # Exit code 0 = fine, 1 = findings.
 param([switch]$SelfTest)
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
 
 # Returns the findings (empty = fine) for the repository tree at $root.

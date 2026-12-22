@@ -16,6 +16,7 @@
 # Exit code 0 = fine, 1 = findings.
 param([switch]$SelfTest, [string]$Root = "")
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
 if (-not $Root) { $Root = $Repo }
 $lintName = "lint-vm-checks.ps1"
@@ -28,8 +29,7 @@ function Find-QuickCallers([string]$root) {
     $hits = New-Object System.Collections.Generic.List[string]
     foreach ($dir in "scripts", ".github", ".githooks") {
         $path = Join-Path $root $dir
-        if (-not (Test-Path -LiteralPath $path)) { continue }
-        foreach ($f in Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction SilentlyContinue) {
+        foreach ($f in Get-ChildItem -LiteralPath $path -Recurse -File) {
             if ($f.Length -gt 2MB -or $f.FullName -match '[\\/](target|build|build-win|node_modules|\.git)[\\/]') { continue }
             $rel = $f.FullName.Substring($root.TrimEnd('\').Length).TrimStart('\')
             if ($exempt -contains $rel) { continue }

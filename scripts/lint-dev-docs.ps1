@@ -54,6 +54,7 @@ param(
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 # `pwsh -File` passes "a,b" as one string (the CI step): split it, as the usage line promises.
 $SkipSample = @($SkipSample | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 if (-not $Repo) { $Repo = Split-Path -Parent $PSScriptRoot }
@@ -75,17 +76,6 @@ $python = Find-Python
 $bash = Find-Bash
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("ruya-devdocs-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmp | Out-Null
-
-# A native tool's complaint on stderr must not end the script (Windows PowerShell 5.1 turns it into
-# an error record, which $ErrorActionPreference = Stop would throw).
-function Run-Native([string]$exe, [string[]]$arguments) {
-    $old = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $out = & $exe @arguments 2>&1 | ForEach-Object { "$_" }
-        return @{ code = $LASTEXITCODE; out = ($out -join "`n") }
-    } finally { $ErrorActionPreference = $old }
-}
 
 function Write-Block([string]$name, [string]$text) {
     $p = Join-Path $tmp $name

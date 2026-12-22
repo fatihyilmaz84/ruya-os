@@ -5,14 +5,16 @@
     "scripts/green-marker.ps1",
     "scripts/lib-test-parts.ps1",
     "scripts/lib-host-lock.ps1",
+    "scripts/lib-revert-check.ps1",
     "scripts/lib-bash.ps1",
+    "scripts/lib-lint.ps1",
     "scripts/test-parts.json",
     "scripts/lint-test-parts.ps1",
     ".gitattributes"
   ],
   "parts": {
     "rust": {
-      "steps": ["Do-Rust"],
+      "steps": ["Limit-RustTarget", "Do-Rust"],
       "state": ["rust"],
       "inputs": [
         "services/**",
