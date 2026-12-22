@@ -107,6 +107,7 @@ public:
     // "item_all" | "item" | "system_all" | "system" | "only", both "" unless status is "ok"; "no_app" when none).
     // `item` may also be "system:<id>": the system's default, from the system layers only (A17.2; "invalid" for a
     // system the library does not know). playWithCandidates lists the apps that can play it
+    // (for a ROM item also the .play ports made for it, kind "port"; else "emulator")
     // (playWithCandidatesListed: [{ app, name, kind, chosen, isDefault, origin }], origin only on the default's
     // record). setPlayWith stores app under key ("system:<id>" or "item:rom:<entry-id>"; app "" clears it) in
     // the profile's choices, or for every profile with allProfiles (a temporary guest gets "not_allowed").

@@ -44,6 +44,7 @@ Item {
 
     Component { id: anchorComponent; Rectangle { color: "red" } }
     Component { id: cardComponent; ArtCard { itemId: "x"; title: "Card" } }
+    Component { id: coverComponent; CoverCard { itemId: "x"; title: "Card"; property bool optionsPlace } }
     Component { id: ringComponent; HoldRing { } }
     Component { id: holdComponent; AcceptHold { } }
 
@@ -568,6 +569,170 @@ Item {
             compare(findChild(card, "cardRing").border.width, 0)
             card.anchored = false
             tryCompare(card, "scale", 1.0)
+        }
+
+        // ---- the options mark on a card (RUY-2041) ----
+
+        function test_a_cards_mark_data() { return [{ tag: "art", make: cardComponent }, { tag: "cover", make: coverComponent }] }
+        function test_a_cards_mark(data) {
+            const card = createTemporaryObject(data.make, host, { optionsOffered: true, optionsPlace: true })
+            const mark = findChild(card, "cardOptionsMark")
+            const art = findChild(card, "cardFocusLayers")
+            verify(!mark.visible, "none at rest")
+            card.focused = true
+            verify(mark.visible)
+            compare(mark.width, 40)
+            compare(mark.height, 40)
+            const end = mark.mapToItem(art, 40, 40)
+            compare(Math.round(art.width - end.x), 8, "8 u in from the art's right")
+            compare(Math.round(art.height - end.y), 8, "and from its foot")
+            const disc = findChild(mark, "optionsMarkDisc")
+            verify(disc.visible)
+            compare(disc.color, Theme.toastBackground)
+            compare(findChild(mark, "optionsMarkGlyph").size, 28)
+            compare(findChild(mark, "optionsMarkGlyph").name, "more_horiz")
+            compare(mark.Accessible.ignored, true)
+            compare(mark.activeFocusOnTab, false)
+            card.holdShown = true
+            verify(!mark.visible, "the Hold ring has the same glyph")
+            card.holdShown = false
+            card.anchored = true
+            verify(!mark.visible, "its menu is open")
+            card.anchored = false
+            verify(mark.visible)
+            card.optionsOffered = false
+            verify(!mark.visible, "no menu, no mark")
+        }
+
+        // The 16:9 card has its title on the art: it ends before the mark's place, and the focus does not change it.
+        function test_an_art_cards_title_ends_before_the_mark() {
+            const card = createTemporaryObject(cardComponent, host, { optionsOffered: true, optionsPlace: true,
+                title: "A game whose title is much too long to fit on the art of the card", detail: "A detail line that is far too long for the card as well" })
+            const place = card.width - 48
+            const title = findChild(card, "artCardTitle")
+            const detail = findChild(card, "artCardDetail")
+            const width = title.width
+            verify(title.truncated && detail.truncated)
+            verify(title.x + title.width <= place && detail.x + detail.width <= place)
+            card.focused = true
+            compare(title.width, width)
+        }
+
+        // ---- the dim's hole (RUY-2041) ----
+
+        // A white page with the anchor on it; the menu dims it. `at(x, y)`: the red of the pixel, 255 bright, 178 dimmed.
+        function dimmedPage(make, props, kind) {
+            DeviceSettings.reducedMotion = true
+            const menu = menuOf(1)
+            const page = createTemporaryObject(anchorComponent, tc.wrap, { width: 1920, height: 1080, z: -2, color: "white" })
+            verify(page)
+            const anchor = createTemporaryObject(make, tc.wrap, Object.assign({ z: -1 }, props))
+            menu.open(anchor, kind, "T", rowsOf(1, false), "")
+            compare(menu.opacity, 1)
+            return { menu: menu, anchor: anchor }
+        }
+        function shades() {
+            const image = grabImage(host)
+            return (x, y) => image.red(x, y)
+        }
+
+        // Cut by the left and the top edge of the screen: what is on the screen is bright, up to the edge, and the edge is dim.
+        function test_an_anchor_cut_by_the_screens_edge() {
+            dimmedPage(anchorComponent, { x: -100, y: -40, width: 300, height: 200, color: "white" }, "row")
+            const at = shades()
+            compare(at(0, 60), 255)
+            compare(at(60, 0), 255)
+            compare(at(120, 60), 255)
+            compare(at(240, 60), 178, "beside it")
+            compare(at(0, 300), 178, "the screen's edge")
+            compare(at(600, 0), 178)
+        }
+
+        // A cover card: its art alone, round at all four corners, at the focus scale; the caption under it is dimmed.
+        function test_the_hole_is_the_arts_outline() {
+            const it = dimmedPage(coverComponent, { x: 60, y: 60, focused: true, anchored: true, title: "" }, "card")
+            verify(it.anchor.artHeight < it.anchor.height, "it has a caption")
+            tryCompare(it.anchor, "scale", Theme.focusScale)
+            it.menu.trackAnchor()
+            const w = it.anchor.width
+            const h = it.anchor.height
+            const hole = it.menu.hole
+            fuzzyCompare(hole.x, 60 - w * 0.04, 0.01)
+            fuzzyCompare(hole.y, 60 - h * 0.04, 0.01)
+            fuzzyCompare(hole.width, w * 1.08, 0.01)
+            fuzzyCompare(hole.height, it.anchor.artHeight * 1.08, 0.01)
+            fuzzyCompare(it.menu.holeRadius, it.anchor.artRadius * 1.08, 0.01)
+            const at = shades()
+            const foot = Math.floor(hole.y + hole.height) - 2
+            const dimmed = (x, y, what) => verify(at(x, y) < 200, what + ": " + at(x, y))
+            dimmed(Math.ceil(hole.x) + 1, Math.ceil(hole.y) + 1, "the art's corner above is round")
+            dimmed(Math.ceil(hole.x) + 1, foot, "and below")
+            dimmed(Math.floor(hole.x + hole.width) - 2, foot, "on both sides")
+            compare(at(Math.ceil(hole.x) + 2, Math.round(60 + h * 1.04) - 4), 178, "the caption")
+        }
+
+        function test_the_hole_follows_a_moving_anchor() {
+            const it = dimmedPage(anchorComponent, { x: 60, y: 60, width: 300, height: 80, color: "white" }, "row")
+            compare(it.menu.hole, Qt.rect(60, 60, 300, 80))
+            it.anchor.y = 200
+            tryCompare(it.menu, "hole", Qt.rect(60, 200, 300, 80))
+        }
+
+        // Until the sheet has faded out: a row that opens a page slides away under it.
+        function test_the_hole_follows_while_the_sheet_fades() {
+            const it = dimmedPage(anchorComponent, { x: 60, y: 60, width: 300, height: 80, color: "white" }, "row")
+            DeviceSettings.reducedMotion = false
+            it.menu.close()
+            const follow = findChild(it.menu, "optionsFollow")
+            verify(it.menu.visible && follow.running, "still on the screen, still following")
+            it.anchor.y = 200
+            follow.triggered()
+            compare(it.menu.hole, Qt.rect(60, 200, 300, 80))
+        }
+
+        // The menu of an item that is not on the screen does not start with the last menu's hole.
+        function test_a_hidden_anchor_has_no_hole() {
+            const it = dimmedPage(anchorComponent, { x: 60, y: 60, width: 300, height: 80, color: "white" }, "row")
+            it.menu.close()
+            it.anchor.visible = false
+            it.menu.open(it.anchor, "row", "T", rowsOf(1, false), "")
+            compare(it.menu.hole, Qt.rect(0, 0, 0, 0))
+        }
+
+        // The item's view is gone: the menu and its dim go with it.
+        function test_the_menu_closes_when_its_anchor_is_gone() {
+            const it = dimmedPage(anchorComponent, { x: 60, y: 60, width: 300, height: 80, color: "white" }, "row")
+            it.anchor.destroy()
+            tryCompare(it.menu, "anchor", null)
+            verify(!it.menu.shown)
+            tryVerify(() => !findChild(it.menu, "optionsDim").visible, 2000)
+            compare(findChild(it.menu, "optionsFollow").running, false, "and there is nothing to follow")
+        }
+
+        // The dim fades with the sheet, and nothing runs once it is gone.
+        function test_the_dim_fades_with_the_sheet() {
+            const menu = menuOf(1)
+            const dim = findChild(menu, "optionsDim")
+            const follow = findChild(menu, "optionsFollow")
+            verify(!dim.visible && !follow.running)
+            menu.open(anchorAt(548, 300, 400, 225), "card", "T", rowsOf(2, false), "")
+            verify(dim.visible)
+            verify(menu.opacity < 1, "it does not come at once")
+            tryCompare(menu, "opacity", 1)
+            menu.close()
+            verify(dim.visible, "it fades out")
+            tryVerify(() => !dim.visible, 2000)
+            verify(!follow.running)
+        }
+
+        function test_the_dim_is_the_same_in_every_theme() {
+            for (const theme of ["dreamglass", "daylight"]) {
+                DeviceSettings.theme = theme
+                tryCompare(Theme, "themeKey", theme)
+                fuzzyCompare(Theme.menuDim.a, 0.3, 0.01)
+                compare(Theme.menuDim.r + Theme.menuDim.g + Theme.menuDim.b, 0)
+            }
+            DeviceSettings.theme = "dreamglass"
         }
 
         // ---- the input times (04 §3.4) ----

@@ -20,8 +20,6 @@ RowGrid {
 
     // The rows of the grid; the page fills it with `apply()`.
     readonly property ListModel items: ListModel {}
-    // A change of the rows is under way (`apply()`): the cursor moves with them, which is no step of the player's.
-    property bool applying: false
 
     // Accept on the current item, and Up from the first row.
     signal activated(int index)
@@ -48,12 +46,11 @@ RowGrid {
     function apply(wanted, keyRole) {
         const key = currentKey(keyRole)
         const was = currentIndex
-        applying = true
-        ModelSync.patch(items, wanted, (have, want) => have[keyRole] === want[keyRole])
-        const at = key === "" ? -1 : indexOfKey(keyRole, key)
-        currentIndex = items.count === 0 ? -1 : (at >= 0 ? at : (key === "" ? 0 : Math.min(Math.max(was, 0), items.count - 1)))
-        applying = false
-        Qt.callLater(scrollToCurrent)
+        changeList(() => {
+            ModelSync.patch(items, wanted, (have, want) => have[keyRole] === want[keyRole])
+            const at = key === "" ? -1 : indexOfKey(keyRole, key)
+            currentIndex = items.count === 0 ? -1 : (at >= 0 ? at : (key === "" ? 0 : Math.min(Math.max(was, 0), items.count - 1)))
+        })
     }
 
     function checkEnd() {
@@ -81,7 +78,7 @@ RowGrid {
     Accessible.name: currentItem ? currentItem.Accessible.name : ""
 
     onCurrentIndexChanged: {
-        if (activeFocus && !applying)
+        if (activeFocus && !listChanging)
             Sfx.navigate()
         checkEnd()
     }

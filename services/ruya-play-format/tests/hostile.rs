@@ -900,7 +900,7 @@ fn requires_rom_dumps_hostile() {
     assert_rejected(check(&dump_with(|d| d["sha1"] = json!(1))), "manifest.type");
 }
 
-/// A label is a package's own text on the console's screen: 1 to 32 characters, not only spaces, plain, on one line,
+/// A label is a package's own text on the console's screen: 1 to 32 characters, plain, on one line,
 /// and one text, never a map of languages.
 #[test]
 fn a_dumps_label_is_short_plain_text_on_one_line() {
@@ -919,7 +919,6 @@ fn a_dumps_label_is_short_plain_text_on_one_line() {
     for (bad, code) in [
         ("", "text.empty"),
         (" ", "text.empty"),
-        ("\u{a0}\u{3000} ", "text.empty"),
         (&*"x".repeat(MAX_ROM_LABEL_CHARS + 1), "text.too_long"),
         ("USA\nAllow", "text.control"),
         ("USA\u{2028}Allow", "text.control"),
@@ -1014,11 +1013,52 @@ fn name_with_bidi_override() {
     assert_rejected_at(check(&fx), "text.bidi", "/name/en");
 }
 
+/// One rule for every text of a package (RUY-2072): each kind of field refuses the same.
+#[test]
+fn every_text_must_be_visible_and_without_stacks_of_marks() {
+    type Set = fn(&mut serde_json::Value, &str);
+    let fields: [(&str, Set); 9] = [
+        ("/name/en", |m, t| m["name"] = json!({ "en": t })),
+        ("/summary/tr", |m, t| {
+            m["summary"] = json!({"en": "A game.", "tr": t})
+        }),
+        ("/description/en", |m, t| {
+            m["description"] = json!({ "en": t })
+        }),
+        ("/version", |m, t| m["version"] = json!(t)),
+        ("/tags/0", |m, t| m["tags"] = json!([t])),
+        ("/developer/name", |m, t| {
+            m["developer"] = json!({ "name": t })
+        }),
+        ("/art/screenshots/0/caption/en", |m, t| {
+            m["art"]["screenshots"][0]["caption"] = json!({ "en": t })
+        }),
+        ("/requires/rom/0/name/en", |m, t| {
+            m["requires"]["rom"][0]["name"] = json!({ "en": t })
+        }),
+        ("/requires/rom/0/dumps/0/label", |m, t| {
+            m["requires"]["rom"][0]["dumps"][0]["label"] = json!(t)
+        }),
+    ];
+    for (at, set) in fields {
+        for (bad, code) in BAD_TEXTS {
+            let mut fx = dump_with(|_| {});
+            fx.manifest["art"]["screenshots"] = json!([{"path": "art/icon.png"}]);
+            set(&mut fx.manifest, bad);
+            assert_rejected_at(check(&fx), code, at);
+        }
+    }
+}
+
 #[test]
 fn invisible_and_markup_text_is_refused() {
     let mut fx = Fx::minimal();
     fx.manifest["name"] = json!({"en": "Ga\u{200B}me"});
     assert_rejected(check(&fx), "text.zero_width");
+    fx.manifest["name"] = json!({"en": format!("G{}ame", "\u{301}".repeat(7))});
+    assert_rejected(check(&fx), "text.marks");
+    fx.manifest["name"] = json!({"en": "Game \u{E000}"});
+    assert_rejected(check(&fx), "text.private_use");
     fx.manifest["name"] = json!({"en": "Game\u{7}"});
     assert_rejected(check(&fx), "text.control");
     fx.manifest["name"] = json!({"en": "Mini"});

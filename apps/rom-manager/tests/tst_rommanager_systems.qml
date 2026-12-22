@@ -238,6 +238,36 @@ Item {
             compare(grid.items.get(1).systemId, "nes")
         }
 
+        // Tiles that change places in a long grid: every cell in the view shows its own, the cursor stays on its system.
+        function test_a_long_grid_shows_its_tiles_after_a_new_order() {
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            const counts = Array.from({ length: 40 }, (x, i) => 100 - i)
+            for (const at of [0, 10, 20, 36, 39]) {
+                answerSystems(app, systemRecords(counts))
+                tryCompare(grid, "count", 40)
+                tryVerify(() => grid.items.get(0).systemId === "sys0", 2000)
+                grid.currentIndex = at
+                const id = grid.currentKey("systemId")
+                const next = counts.slice()
+                next[0] = 1                                         // the first system is the last one now
+                answerSystems(app, systemRecords(next))
+                tryVerify(() => grid.items.get(39).systemId === "sys0", 2000)
+                compare(grid.currentKey("systemId"), id)
+                for (let i = 0; i < 40; ++i) {
+                    const y = grid.originY + Math.floor(i / grid.columns) * grid.cellHeight
+                    if (y + grid.cellHeight <= grid.contentY || y >= grid.contentY + grid.height)
+                        continue
+                    const tile = findChild(grid.contentItem, "systemTile_" + grid.items.get(i).systemId)
+                    verify(tile, "cursor " + at + ": cell " + i + " is empty")
+                    compare(Math.round(tile.x) + "," + Math.round(tile.y), Math.round((i % grid.columns) * grid.cellWidth) + "," + Math.round(y),
+                            "cursor " + at + ": cell " + i)
+                }
+                const top = grid.currentItem.y - grid.contentY
+                verify(top >= grid.glowPadV - 1 && top + grid.currentItem.height <= grid.clearBottom + 1, "cursor " + at + ": the focused tile is whole, at " + top)
+            }
+        }
+
         // The focused tile whose last game goes stays focused where it is: no tile leaves, it moves behind the used ones
         // (a re-sort) and takes the focus with it.
         function test_the_focused_tile_that_empties_keeps_the_focus_and_moves_last() {

@@ -83,7 +83,7 @@
 #          shell answers once with the seeded entry (AnswerAccess as ruya-shell, never root: vm-platform-check.sh
 #          answer_once) and the port gets `--rom /proc/self/fd/N`: its log has the sha1 of that fd and "ROM <crc32 and
 #          24 zeros>: 418 bytes" (chip8 --rom opens no bus and names the ROM by its CRC-32); (2) Session1.LaunchItem of
-#          rom:<id> after SetPlayWith for the port (answer_once is NOT armed: it could pass by answering the card, the
+#          rom:<id> after SetPlayWith item:rom:<id> for the port (answer_once is NOT armed: it could pass by answering the card, the
 #          wrong path): the launcher gets the ROM through HeldChanged, and the door's journal shows one launch record
 #          with it, bound to the instance;
 #          (3) Launch with the player saying no (answer_once deny): Session1 LaunchFailed launch.rom_cancelled directly
@@ -2117,7 +2117,7 @@ drop_media_dirs() {
 
 cleanup() {
     launch_cleanup
-    [ -n "${rd_choice:-}" ] && platform play_with_as_shell SetPlayWith sssb "$lprof" system:chip8 "" false >/dev/null 2>&1
+    [ -n "${rd_choice:-}" ] && platform play_with_as_shell SetPlayWith sssb "$lprof" "$rd_choice" "" false >/dev/null 2>&1
     [ -n "${listener:-}" ] && kill "$listener" 2>/dev/null
     [ -n "${appid:-}" ] && flatpak override --system --reset "play.$appid" >/dev/null 2>&1
     [ -n "${appid:-}" ] && remove_app "play.$appid"
@@ -2189,18 +2189,19 @@ print(len(r), r[0]["system"], " ".join(d["sha1"] for d in r[0]["dumps"]), r[0]["
     start_monitor "$@"
 }
 
-# rom_door_choice: the player's choice of play.$appid for chip8 (LaunchItem answers no-app for a single candidate, A13.3), as
-# the shell stores it; `cleanup` takes it back (rd_choice).
+# rom_door_choice: the player's choice of play.$appid for the game rom:$id (LaunchItem answers no-app for a single candidate,
+# A13.3), as the shell stores it: under the game's key, for Library1 refuses a port under a system's (RUY-2095). `cleanup`
+# takes it back (rd_choice, the key).
 rom_door_choice() {
     local out have
-    rd_choice=1
+    rd_choice="item:rom:$id"
     have=$((SECONDS + 60))
     until platform play_with_as_shell PlayWithCandidates ss "$lprof" "rom:$id" | grep -qF "\"play.$appid\""; do
         [ "$SECONDS" -gt "$have" ] && { bad "Library1 lists no play.$appid as a candidate for rom:$id within 60 s"; return 1; }
         sleep 1
     done
-    out="$(platform play_with_as_shell SetPlayWith sssb "$lprof" system:chip8 "play.$appid" false)"
-    [ "$out" = 's "ok"' ] && ok "SetPlayWith system:chip8 play.$appid: ok" || { bad "SetPlayWith system:chip8 play.$appid: $out"; return 1; }
+    out="$(platform play_with_as_shell SetPlayWith sssb "$lprof" "$rd_choice" "play.$appid" false)"
+    [ "$out" = 's "ok"' ] && ok "SetPlayWith $rd_choice play.$appid: ok" || { bad "SetPlayWith $rd_choice play.$appid: $out"; return 1; }
 }
 
 # rom-door (RUY-1937, RUY-1973): build 1 without requires.rom has no system-bus line and cannot reach the door; build 2,

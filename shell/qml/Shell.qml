@@ -363,6 +363,7 @@ FocusScope {
         const record = recordOf(item)
         if (!record || !appShownTo(record.profile))
             return
+        optionsMenu.dismiss()           // a menu belongs to the page the window now covers
         appsBehindHome = false
         item.z = ++appRaise             // the newest on top: "Switch to" and Resume bring one to the front
         focusedApp = item
@@ -2153,6 +2154,7 @@ FocusScope {
             topLimit: root.homeTop
             clearBottom: hintShade.y
             optionsOpenFor: root.optionsOn && root.optionsSurface === "home" ? root.optionsItemId : ""
+            optionsOffered: root.homeOptionsAvailable
             runState: root.itemRunState
             onAccepted: root.playCard()
             onOptionsRequested: root.openCardOptions()
@@ -2392,16 +2394,8 @@ FocusScope {
     // does not read `optionsOn`, which closing the menu changes.
     readonly property bool optionsItemPresent: optionsPage?.surfaceOptions ? optionsPage.surfaceOptions.exists(optionsItemId)
                                                                            : Library.items.some(i => i.id === optionsItemId)
-    // It went while the menu is open: close it; the surface moves its own focus. `dismiss()` returns the focus to
-    // the item only while it can take it; the menu still holding it means the item (or its row) is gone too, and
-    // the page it came from takes the focus back by its own rule (a Settings pane settles on the row now at that place).
-    onOptionsItemPresentChanged: {
-        if (optionsItemPresent || !optionsOn)
-            return
-        optionsMenu.dismiss()
-        if (optionsMenu.activeFocus && optionsPage)
-            optionsPage.forceActiveFocus()
-    }
+    // It went while the menu is open: close it; the surface moves its own focus.
+    onOptionsItemPresentChanged: if (!optionsItemPresent && optionsOn) optionsMenu.dismiss()
 
     // Opens the menu of item `id` on `surface`, anchored to `anchor` (a card or a pill). False when it
     // could not open (nobody signed in, no anchor, one is open already).
@@ -2453,11 +2447,7 @@ FocusScope {
             openPage("activityGame", { appId: appId !== "" ? appId : id })
             break
         case "uninstall":
-            // The card's place in its list, kept for the focus after it has gone.
-            uninstallConfirm.open(appId, item.title, {
-                itemId: id, surface: surface, page: optionsPage, title: item.title,
-                index: isGridSurface(surface) && optionsPage ? optionsPage.indexOfItem(id) : -1     // Home's column follows by itself
-            })
+            uninstallConfirm.open(appId, item.title, { itemId: id, surface: surface, title: item.title })
             break
         default: {
             // RUY-137: "link:<game>", "separate:<installation>". The item keeps its id, so the focus stays on its
@@ -2526,9 +2516,9 @@ FocusScope {
 
     // ---- Uninstall from a card (02 §1.7, RUY-499) ----
     // The dialog (UninstallConfirm, also the app page's) asks the service that owns the app (the Store, or Play
-    // for a .play app); the Shell follows the job of the apps it started: success toasts and moves the focus once the card has left the list (the Library
-    // service sees the removal a little later than the job's end), failure toasts and leaves the focus.
-    property var uninstallRuns: ({})            // appId -> { itemId, surface, page, title, index }
+    // for a .play app); the Shell follows the job of the apps it started: a toast for success and for failure, and
+    // `settleUninstalled` once the card has left the list (the Library service sees the removal a little after the job's end).
+    property var uninstallRuns: ({})            // appId -> { itemId, surface, title }
     property var uninstallGone: []              // the runs that finished well and wait for their card to leave
 
     function uninstallStarted(appId, context) {
@@ -2584,9 +2574,9 @@ FocusScope {
         }
     }
 
-    // The card of a finished uninstall is gone from the Library: the focus goes to the next card, else the
-    // previous one, else the surface's own default. Only where the focus still is on that surface. Home's column does
-    // it by itself; from a pill of its hero, the hero goes back to the first card.
+    // The card of a finished uninstall is gone from the Library. The cards settle by themselves (Home's column, the grids of
+    // Games and Apps: the next card, else the previous one, wherever the player is by then); a pill of Home's hero, if it
+    // still has the focus, goes back to the first card's.
     function settleUninstalled() {
         const waiting = []
         for (const run of uninstallGone) {
@@ -2594,10 +2584,7 @@ FocusScope {
                 waiting.push(run)
                 continue
             }
-            if (isGridSurface(run.surface)) {
-                if (run.page && hasAncestor(activeItem, run.page))
-                    run.page.focusAfterRemoval(run.index)
-            } else if (home.shown && run.surface === "hero" && heroBlock.activeFocus) {
+            if (home.shown && run.surface === "hero" && heroBlock.activeFocus) {
                 homeColumn.reset()
                 heroBlock.forceActiveFocus()
             }
@@ -2938,6 +2925,11 @@ FocusScope {
         onClosed: {
             root.optionsOn = false
             heroBlock.anchoredItem = null
+            // The menu returns the focus to the item only while that can take it; still holding it means the item (or its
+            // row) is gone, and the page it came from takes the focus back by its own rule (a Settings pane settles on
+            // the row now at that place).
+            if (optionsMenu.activeFocus && root.optionsPage)
+                root.optionsPage.forceActiveFocus()
         }
     }
     // Uninstall… (the Options menu's row and the app page's button): the one dialog, in the modal layer.

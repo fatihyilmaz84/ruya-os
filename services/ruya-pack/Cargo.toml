@@ -17,9 +17,14 @@ path = "src/main.rs"
 ruya-play-format = { path = "../ruya-play-format" }  # the one parser and validator; resolve() for the dry run
 ruya-play-art = { path = "../ruya-play-art" }  # the off-device art and video vetting
 ruya-play-trust = { path = "../ruya-play-trust" }  # keys, play.sig, tiers, inspect
+ruya-romimport = { path = "../ruya-romimport" }  # rom-hash: the console's own ROM import (RUY-2065)
+ruya-systems = { path = "../ruya-systems", features = ["image-copy"] }  # rom-hash: the image's systems file built in
+ruya-fs = { path = "../ruya-fs" }  # rom-hash: the folder of the named file, read as the import reads a drive
+ruya-ids = { path = "../ruya-ids" }  # rom-hash: a set's descriptor by its name
 serde_json = "1"  # the --json result and the play.json skeleton (already in the tree)
 flate2 = "1"  # zip deflate, CRC and the PNG's zlib stream; its backend is miniz_oxide (already in the tree)
 base64ct = { version = "1.8", features = ["alloc"] }  # the key file's seed (already in the tree)
-tempfile = "3"  # scratch directory of the art vetting (already in the tree)
+tempfile = "3"  # scratch directory of the art vetting, and rom-hash's unpacked files (already in the tree)
 
 [dev-dependencies]
+ruya-systems = { path = "../ruya-systems", features = ["fixtures"] }  # tests/rom_hash.rs: the disc and CHD shapes

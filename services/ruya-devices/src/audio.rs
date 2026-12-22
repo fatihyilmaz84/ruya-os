@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::log;
 use crate::output_policy::{rank, Avail, Choice, ChoiceStore, OutKind, Output};
 use crate::store::{Channels, Store};
 
@@ -472,6 +473,14 @@ impl<P: PipeWire> Audio<P> {
         let input_muted = default_source.is_some() && snap.input_muted;
         if self.input_muted != input_muted {
             changes.input_props = true;
+        }
+        for (what, was, is) in [
+            ("sound", self.muted, snap.muted),
+            ("microphone", self.input_muted, input_muted),
+        ] {
+            if was != is {
+                log::mute(what, is, "read from PipeWire, no mute call to Devices1");
+            }
         }
         self.sources = snap.sources;
         self.default_source = default_source;
@@ -2055,6 +2064,36 @@ mod tests {
         assert_eq!(a.default_source(), Some("mic-0"));
         assert_eq!(a.set_input_muted(true), Status::Failed);
         assert!(!a.input_muted());
+    }
+
+    /// RUY-2101: every mute change the service reads leaves a line, once; a write's line is its
+    /// caller's (`dbus.rs`).
+    #[test]
+    fn a_mute_read_from_pipewire_is_logged_once() {
+        let mut a = started();
+        let mutes = || {
+            let lines = log::take().into_iter();
+            lines
+                .filter(|l| l.contains(" mute "))
+                .collect::<Vec<String>>()
+        };
+        mutes();
+        a.pw.muted = true;
+        a.pw.input_muted = true;
+        a.refresh().unwrap();
+        let by = "read from PipeWire, no mute call to Devices1";
+        assert_eq!(
+            mutes(),
+            [
+                format!("sound mute on: {by}"),
+                format!("microphone mute on: {by}")
+            ]
+        );
+        a.refresh().unwrap();
+        assert!(mutes().is_empty(), "no change, no line");
+        assert_eq!(a.set_muted(false), Status::Ok);
+        a.refresh().unwrap();
+        assert!(mutes().is_empty(), "the service's own write");
     }
 
     #[test]

@@ -86,6 +86,9 @@ FocusScope {
     property string hintKind: "item"
     // The row has an Options menu that Start opens beside its own verb on A (02 §1.7): the hint says so.
     property bool optionsHint: false
+    // The hint bar names Options while this row has the focus: on Start, or on A where A opens the menu (a dimmed row's A
+    // is not named, ControlState.resolveHints). The options mark follows it.
+    readonly property bool optionsOffered: optionsHint || (hintKind === "options" && !dimmed)
     // The verb on A of an item row ("Connect" for a network) when it is not "Select"; the Options hint is still added.
     property string acceptVerb: ""
     property var hints: {

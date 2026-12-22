@@ -22,6 +22,7 @@ Item {
     property real topLimit: 0           // the top of Home's content: the highest the slot goes, and the hero at rest
     property real clearBottom: height   // where the hint shade starts: in the rows a row ends above it
     property string optionsOpenFor      // the id whose Options menu is open on the current card, or ""
+    property bool optionsOffered: false // the hint bar names Options for the current card: it shows the options mark
     property var runState: null         // Shell.itemRunState
 
     readonly property bool empty: rowIds.count === 0
@@ -241,6 +242,7 @@ Item {
                 optionsOpenFor: column.currentRow === index ? column.optionsOpenFor : ""
                 holdShown: column.currentRow === index && hold.ringShown
                 holdProgress: hold.ringProgress
+                optionsOffered: column.optionsOffered
                 runState: column.runState
                 // Drawn are the current row and the next one's title, and on the way every row that is passing.
                 cardsShown: below < 1 || column.currentRow === index

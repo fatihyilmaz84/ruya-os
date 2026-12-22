@@ -424,6 +424,7 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/apps-tr-720.png")
             Session.launch("org.example.Terminal", "p2")
             tryVerify(() => find("appsGrid").ids[0] === "flatpak:org.example.Terminal", 2000, "the running app is first")
+            keyClick(Qt.Key_Left)                       // the cursor stayed on its app, now the second
             tryVerify(() => find("appsGrid").currentItem.running, 2000)
             keyClick(Qt.Key_Menu)
             tryVerify(() => menu().opacity >= 1, 2000)

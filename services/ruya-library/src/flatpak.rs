@@ -711,13 +711,16 @@ mod tests {
         let items = parse(row, &lister, Some(&systems));
         assert_eq!(items[0].title, "Evil Emu");
         assert_eq!(
-            crate::play_with::candidates(&items, "psx")[0].name,
+            crate::play_with::candidates(&items, "psx", &[])[0].name,
             "Evil Emu"
         );
         let row = format!("org.example.Emu\t{big}\tflathub\n");
         let lister = FixtureLister::new(&row).with_metainfo("org.example.Emu", &emu);
         let items = parse(&row, &lister, Some(&systems));
-        assert_eq!(crate::play_with::candidates(&items, "psx")[0].name, clipped);
+        assert_eq!(
+            crate::play_with::candidates(&items, "psx", &[])[0].name,
+            clipped
+        );
     }
 
     #[test]

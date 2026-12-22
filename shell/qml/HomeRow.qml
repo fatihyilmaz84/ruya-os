@@ -25,6 +25,7 @@ Item {
     property bool holdShown: false
     property real holdProgress: 0
     property string optionsOpenFor          // the id whose Options menu is open on this row, or ""
+    property bool optionsOffered: false     // HomeColumn.optionsOffered
     property var runState: null             // Shell.itemRunState
 
     readonly property alias count: cards.count
@@ -140,6 +141,7 @@ Item {
             picture: ArtRoles.cover(item.entry.art)
             focused: ListView.isCurrentItem && row.focused
             anchored: ListView.isCurrentItem && row.optionsOpenFor === itemId
+            optionsOffered: row.optionsOffered
             holdShown: ListView.isCurrentItem && row.holdShown
             holdProgress: row.holdProgress
             opacity: cut && !lit ? Theme.peekOpacity : 1

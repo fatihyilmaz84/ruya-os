@@ -367,11 +367,12 @@ fn library1_home_record_has_the_documented_keys() {
 #[test]
 fn library1_candidate_record_and_play_with_keys_are_the_documented_ones() {
     use ruya_library::dbus::{candidate_record, CandidateChoice};
-    use ruya_library::play_with::{parse_key, Candidate, Key, Origin};
+    use ruya_library::play_with::{parse_key, Candidate, CandidateKind, Key, Origin};
     let c = |chosen, default| CandidateChoice {
         candidate: Candidate {
             app: "org.example.Emu".into(),
             name: "Emu".into(),
+            kind: CandidateKind::Emulator,
         },
         chosen,
         default,
@@ -396,6 +397,16 @@ fn library1_candidate_record_and_play_with_keys_are_the_documented_ones() {
     }
     let xml = ruya_contract_test::read_contract("org.ruyaos.Library1.xml");
     let entry = "0123456789abcdef0123456789abcdef";
+    for kind in [CandidateKind::Emulator, CandidateKind::Port] {
+        let mut choice = c(false, None);
+        choice.candidate.kind = kind;
+        let served = String::try_from(candidate_record(&choice)["kind"].try_clone().unwrap());
+        assert_eq!(served.unwrap(), kind.as_str());
+        assert!(
+            xml.contains(&format!("\"{}\" (a", kind.as_str())),
+            "{kind:?}"
+        );
+    }
     for (documented, key, parsed) in [
         (
             "\"system:<id>\"",

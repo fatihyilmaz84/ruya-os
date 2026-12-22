@@ -5966,6 +5966,11 @@ Bu geri alınamaz.</translation>
         <translation>Emülatör</translation>
     </message>
     <message>
+        <location line="-1"/>
+        <source>Made for this game&apos;s file (recomp)</source>
+        <translation>Bu oyunun dosyası için yapıldı (recomp)</translation>
+    </message>
+    <message>
         <location line="+56"/>
         <source>No app here plays %1 games</source>
         <translation>Burada %1 oyunlarını oynatan uygulama yok</translation>
