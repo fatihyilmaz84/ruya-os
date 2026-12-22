@@ -1,5 +1,6 @@
 #include "MockInputBackend.h"
 
+#include "AppId.h"
 #include "ProfileId.h"
 
 #include "InputProfileCalls.h"
@@ -18,27 +19,6 @@
 #include <utility>
 
 namespace {
-// The rule of Session1 and ruya-inputd (accounts.rs valid_app_id): three dot-separated parts or
-// more, each of letters, digits, '_' and '-', not starting with a digit.
-bool validAppId(const QString &id)
-{
-    if (id.isEmpty() || id.size() > 255)
-        return false;
-    const QStringList parts = id.split(QLatin1Char('.'));
-    if (parts.size() < 3)
-        return false;
-    for (const QString &p : parts) {
-        if (p.isEmpty() || p.at(0).isDigit())
-            return false;
-        for (const QChar c : p) {
-            const bool ascii = c.unicode() < 128;
-            if (!ascii || !(c.isLetterOrNumber() || c == QLatin1Char('_') || c == QLatin1Char('-')))
-                return false;
-        }
-    }
-    return true;
-}
-
 // The descriptor of ruya-inputd's rules (services/ruya-inputd/src/caps.rs): every name in order;
 // `model` what the device table says the model has, `usable` the parts that work here, `present`
 // the parts whose node exists but does not open.

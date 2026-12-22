@@ -3295,6 +3295,82 @@ expect_contains "vm-library-check.sh installjudge linked: two games are not link
 expect_contains "vm-library-check.sh installjudge apart: two games pass" "$(ij "$apart" apart "$A" "$B")" "PASS: install_judge apart"
 expect_contains "vm-library-check.sh installjudge apart: one game fails" "$(ij "$linked" apart "$A" "$B")" "$B is not a game of its own"
 expect_contains "vm-library-check.sh installjudge: no reply fails" "$(ij "" apart "$A" "$B")" "no ListItems reply"
+# RUY-1879: homejudge reads a GetHome reply (busctl --json=short): the rows in order (a hidden one with "-"), the pins and
+# the hidden items.
+hj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" homejudge "${@:2}" 2>&1; }
+hj_home='{"type":"sa{sv}","data":["ok",{"hidden":{"type":"as","data":["steam:70"]},"rows":{"type":"a(sb)","data":[["added",false],["continue",true],["pinned",false]]},"pinned":{"type":"as","data":["steam:220","steam:70"]}}]}'
+expect_contains "vm-library-check.sh homejudge: the rows, pins and hidden items in order" "$(hj "$hj_home" added,-continue,pinned steam:220,steam:70 steam:70)" "PASS: home_judge"
+expect_contains "vm-library-check.sh homejudge: another row order fails" "$(hj "$hj_home" -continue,added,pinned steam:220,steam:70 steam:70)" "FAIL: home_judge"
+expect_contains "vm-library-check.sh homejudge: a row that is not hidden fails" "$(hj "$hj_home" added,continue,pinned steam:220,steam:70 steam:70)" "FAIL: home_judge"
+expect_contains "vm-library-check.sh homejudge: another pin order fails" "$(hj "$hj_home" added,-continue,pinned steam:70,steam:220 steam:70)" "FAIL: home_judge"
+expect_contains "vm-library-check.sh homejudge: a missing hidden item fails" "$(hj "$hj_home" added,-continue,pinned steam:220,steam:70 "")" "FAIL: home_judge"
+expect_contains "vm-library-check.sh homejudge: a status that is not ok fails" "$(hj '{"type":"sa{sv}","data":["failed",{}]}' "" "" "")" "FAIL: home_judge"
+expect_contains "vm-library-check.sh homejudge: no reply fails" "$(hj "" "" "" "")" "no GetHome reply"
+# RUY-1879: homesteps runs the setters against a fake Library1 (runuser and busctl on the PATH) that writes the monitor's log
+# before it answers; where it sends no signal it writes "withheld", so no wait runs to its deadline (VMT_DEADLINES).
+hs="$tmp/homesteps"; mkdir -p "$hs/bin"
+printf '#!/usr/bin/env bash\nshift 3; exec "$@"\n' > "$hs/bin/runuser"
+printf '#!/usr/bin/env bash\nexec python3 "$HS_DIR/fake.py" "$@"\n' > "$hs/bin/busctl"
+chmod +x "$hs/bin/"*
+cat > "$hs/fake.py" <<'FAKEEOF'
+import json, os, sys
+bug, where = os.environ.get("FAKE_BUG", ""), os.environ["HS_DIR"]
+args = sys.argv[sys.argv.index("call") + 4:]
+method, args = args[0], args[2:]
+state = os.path.join(where, "state.json")
+home = {"rows": [["continue", False], ["pinned", False], ["added", False]], "pinned": [], "hidden": []}
+if os.path.exists(state):
+    home = json.load(open(state))
+if method == "GetHome":
+    kinds = {"rows": "a(sb)", "pinned": "as", "hidden": "as"}
+    print(json.dumps({"type": "sa{sv}", "data": ["ok", {k: {"type": kinds[k], "data": v} for k, v in home.items()}]}))
+    sys.exit()
+before, key, value = json.dumps(home), args[1], args[-1]
+rows, pins = home["rows"], home["pinned"]
+if method == "PinItem" and key not in pins:
+    pins.append(key)
+elif method == "UnpinItem" and key in pins:
+    pins.remove(key)
+elif method == "MovePin" and bug != "stuck":
+    pins.remove(key)
+    pins.insert(int(value), key)
+elif method == "SetItemHidden":
+    hide = (value == "true") != (bug == "inverted")
+    home["hidden"] = [i for i in home["hidden"] if i != key] + ([key] if hide else [])
+elif method == "SetHomeRowHidden":
+    next(r for r in rows if r[0] == key)[1] = value == "true"
+elif method == "MoveHomeRow":
+    row = next(r for r in rows if r[0] == key)
+    rows.remove(row)
+    rows.insert(int(value), row)
+json.dump(home, open(state, "w"))
+sent = (json.dumps(home) != before or bug == "chatty") and bug != "silent"
+signal = {"type": "signal", "member": "HomeChanged" if sent else "withheld",
+          "payload": {"type": "s", "data": ["other" if bug == "stranger" else args[0]]}}
+if bug == "stranger":
+    signal = [signal, {"type": "signal", "member": "withheld"}]
+with open(os.path.join(where, "signals.log"), "a") as log:
+    for s in signal if isinstance(signal, list) else [signal]:
+        log.write(json.dumps(s, separators=(",", ":")) + "\n")
+print('s "ok"')
+FAKEEOF
+hsrun() { # [bug]
+    rm -f "$hs/state.json" "$hs/signals.log"; : > "$hs/signals.log"
+    HS_DIR="$hs" FAKE_BUG="${1:-}" VMT_DEADLINES="$vmt_deadlines" PATH="$hs/bin:$PATH" \
+        bash "$here/vm-library-check.sh" homesteps steam:70 steam:220 "$hs/signals.log" 2>&1
+}
+out="$(hsrun)"; rc=$?
+expect_lacks "vm-library-check.sh homesteps: a good service: no FAIL" "$out" "FAIL"
+expect_contains "vm-library-check.sh homesteps: a good service: the last Home" "$out" "PASS: GetHome: the rows, the pin and the hidden item"
+[ "$rc" = 0 ] && pass "vm-library-check.sh homesteps: a good service: exit 0" || fail "vm-library-check.sh homesteps: a good service: exit $rc"
+hs_undone="$(HS_DIR="$hs" python3 "$hs/fake.py" call s p i GetHome s x | bash "$here/vm-library-check.sh" homejudge continue,pinned,added "" "" 2>&1)"
+expect_contains "vm-library-check.sh homesteps: home_clean undoes everything" "$hs_undone" "PASS: home_judge"
+for c in "silent|FAIL: PinItem steam:70: 0 HomeChanged" "stranger|FAIL: PinItem steam:70: 0 HomeChanged" \
+    "chatty|FAIL: PinItem steam:70: 2 HomeChanged" "inverted|FAIL: GetHome: the hidden item" "stuck|FAIL: GetHome: the moved pin first"; do
+    out="$(hsrun "${c%%|*}")"; rc=$?
+    expect_contains "vm-library-check.sh homesteps, bug ${c%%|*}: caught" "$out" "${c#*|}"
+    [ "$rc" = 1 ] && pass "vm-library-check.sh homesteps, bug ${c%%|*}: exit 1" || fail "vm-library-check.sh homesteps, bug ${c%%|*}: exit $rc"
+done
 # RUY-1454: imagejudge reads ListItems (busctl --json=short): an app in the image's installation and in --system is
 # ONE record of one installation; the image-only app is one record; a repeated record, a second installation or
 # another source fails.

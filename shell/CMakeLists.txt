@@ -84,7 +84,7 @@ qt_add_qml_module(ruyashell
         src/gamedata/GameData.h src/gamedata/GameData.cpp
         src/gamedata/GameDataImport.h src/gamedata/GameDataJobBook.h src/gamedata/GameDataJobBook.cpp
         src/gamedata/ImportSession.h src/gamedata/ImportSession.cpp
-        src/common/JobListLog.h src/common/ProfileId.h src/common/UserAcl.h
+        src/common/AppId.h src/common/JobListLog.h src/common/ProfileId.h src/common/UserAcl.h
         src/time/TimeBackend.h
         src/time/MockTimeBackend.h src/time/MockTimeBackend.cpp
         src/time/DBusTimeBackend.h src/time/DBusTimeBackend.cpp
@@ -111,6 +111,7 @@ qt_add_qml_module(ruyashell
         src/play/Play.h src/play/Play.cpp
         src/library/LibraryBackend.h
         src/library/MockLibraryBackend.h src/library/MockLibraryBackend.cpp
+        src/library/MockHomeLayout.h src/library/MockHomeLayout.cpp
         src/library/DBusLibraryBackend.h src/library/DBusLibraryBackend.cpp src/library/LibraryItemRecord.h
         src/library/Library.h src/library/Library.cpp
         src/update/UpdateBackend.h

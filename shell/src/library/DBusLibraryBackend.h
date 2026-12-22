@@ -31,6 +31,13 @@ public:
     void playWith(const QString &profile, const QString &item) override;
     void playWithCandidates(const QString &profile, const QString &item) override;
     void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) override;
+    void getHome(const QString &profile) override;
+    void setHomeRowHidden(const QString &profile, const QString &row, bool hidden) override;
+    void moveHomeRow(const QString &profile, const QString &row, uint index) override;
+    void pinItem(const QString &profile, const QString &item) override;
+    void unpinItem(const QString &profile, const QString &item) override;
+    void movePin(const QString &profile, const QString &item, uint index) override;
+    void setItemHidden(const QString &profile, const QString &item, bool hidden) override;
 
 private slots:
     void onPropertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated);
@@ -46,6 +53,9 @@ private:
     void call(const QString &method, const QVariantList &args, int outArgs, Answer done);
     // An installation call (RUY-137): one status string, as installationCallFinished.
     void installationCall(const QString &method, const QString &profile, const QVariantList &args);
+    // A Home setter (RUY-1879): one status string, as homeCallFinished for target (its row or item).
+    void homeCall(const QString &method, const QString &profile, const QString &target, const QVariantList &args,
+                  bool hidden = false);
 
     QDBusConnection m_bus;
     QDBusServiceWatcher m_watcher;
