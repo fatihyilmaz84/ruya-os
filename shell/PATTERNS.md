@@ -77,6 +77,8 @@ Qt's default `Text.AutoText` renders anything that looks like HTML: a Bluetooth 
 
 ## Modals from pages
 
+**Popup or in place (approved 2026-12-22, not built yet, RUY-2105, `04` §5.15).** A short task with a start, an end and a Cancel opens in a popup and never unfolds between a pane's rows; a list of settings stays a pane or a page. A step that needs the keyboard or the PIN pad hides the sheet under the same scrim and brings it back filled in.
+
 A page that needs a full-screen modal (PIN pad, `TextEntry`) declares it as `parent: page.overlay` (the shell's `modalLayer`) with `width/height` taken from that parent, not as a child of the page, so it covers the whole screen and sits above toasts.
 
 **Build a modal on its first opening (T-349).** A modal costs its whole tree (a keyboard `Repeater`, a `GlassSheet` with its crop and mask, a thumbnail grid) when its screen is built, so a Settings pane or page puts it in a `Loader` and switches it on just before the first `open()`; the `Loader` latches (it stays active), so the modal keeps its state between openings. The `Loader` is what sits on the overlay and sizes the modal:

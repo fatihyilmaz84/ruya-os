@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Every flow in Settings: popup, page, or as it is</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>body{margin:0}.iv{position:relative;box-sizing:border-box;width:1920px;padding:72px 96px;background:var(--background);color:var(--text);font-family:Inter,"Segoe UI",sans-serif;--k:1}
+.iv h1{margin:0 0 40px;font-size:48px;line-height:58px;font-weight:600}
+.iv table{border-collapse:collapse;width:100%;font-size:26px;line-height:34px}
+.iv th{text-align:left;font-weight:600;padding:0 24px 16px 0;vertical-align:bottom}
+.iv td{padding:16px 24px 16px 0;vertical-align:top;border-top:1px solid var(--glassBorder)}
+.iv b{font-weight:600}</style>
+</helmet>
+<div class="iv" data-theme="dreamglass" style="height:1560px"><h1>Every flow in Settings: popup, page, or as it is</h1><table><thead><tr><th style="width:400px">Flow</th><th style="width:520px">Today</th><th style="width:280px">Answer</th><th style="width:630px">Why</th></tr></thead><tbody><tr><td>Add profile</td><td>unfolds in the list of profiles</td><td><b>Popup</b></td><td>name, PIN, done: it has a start, an end and a Cancel</td></tr><tr><td>Add a Bluetooth device</td><td>new devices appear in the list of your own</td><td><b>Popup</b>, next ticket</td><td>searching starts and stops; your own devices stay a calm list</td></tr><tr><td>Sound theme from a USB drive</td><td>one row per theme appears in Audio</td><td><b>Popup</b>, later</td><td>a pick from a drive, as Import controls already is</td></tr><tr><td>Rename a profile, device or controller</td><td>the keyboard opens over the page</td><td>Stays</td><td>one field: the keyboard is the popup</td></tr><tr><td>Change, set or remove a PIN</td><td>the PIN pad opens over the page</td><td>Stays</td><td>PINs only: the pad is the popup</td></tr><tr><td>Wi-Fi password</td><td>the keyboard opens over the page</td><td>Stays</td><td>one field</td></tr><tr><td>Delete, forget, reset, restart</td><td>a question in a dialog</td><td>Stays</td><td>already its own popup</td></tr><tr><td>Time zone, resolution, wallpaper, import controls</td><td>a picker opens over the page</td><td>Stays</td><td>already its own popup</td></tr><tr><td>Pair a new controller</td><td>its own full screen</td><td>Stays</td><td>needs the room for the pictures and the button test</td></tr><tr><td>Updates</td><td>the button changes in its place</td><td>Stays</td><td>runs in the background; you may leave the page</td></tr><tr><td>Quiet hours from and until</td><td>two rows appear under the switch</td><td>Stays</td><td>settings, not a task: nothing to finish or cancel</td></tr><tr><td>Controls in games, compatibility, game options, app permissions</td><td>their own pages</td><td>Stay</td><td>lists of settings</td></tr><tr><td>First setup</td><td>its own full screen</td><td>Stays</td><td>there is no page behind it</td></tr><tr><td>Install from USB</td><td>a page, then a confirm sheet</td><td>Stays</td><td>a page to read, then one question</td></tr></tbody></table></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1560}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

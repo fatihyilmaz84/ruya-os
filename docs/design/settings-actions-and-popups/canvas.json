@@ -1,0 +1,787 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T15:00:00Z"
+ },
+ "title": "RuyaOS Settings Actions & Popups",
+ "launch": {
+  "view": "canvas",
+  "page": "actions"
+ },
+ "pages": [
+  {
+   "id": "actions",
+   "name": "Buttons with a second line"
+  },
+  {
+   "id": "popup",
+   "name": "Flows in a popup"
+  }
+ ],
+ "boards": {
+  "Act-a.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "A (recommended): the status at the right",
+   "page": "actions"
+  },
+  "Act-now.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Today: centred, two lines squeezed together",
+   "page": "actions"
+  },
+  "Act-b.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "B: the status under the label, higher row",
+   "page": "actions"
+  },
+  "Act-c.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "C: a short button, the text beside it",
+   "page": "actions"
+  },
+  "Devices-a.dc.html": {
+   "x": 0,
+   "y": 1800,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: Bluetooth, scanning",
+   "page": "actions"
+  },
+  "Devices-now.dc.html": {
+   "x": 2000,
+   "y": 1800,
+   "w": 1920,
+   "h": 1080,
+   "title": "today: Bluetooth, scanning",
+   "page": "actions"
+  },
+  "Devices-b.dc.html": {
+   "x": 4000,
+   "y": 1800,
+   "w": 1920,
+   "h": 1080,
+   "title": "B: Bluetooth, scanning",
+   "page": "actions"
+  },
+  "Devices-c.dc.html": {
+   "x": 6000,
+   "y": 1800,
+   "w": 1920,
+   "h": 1080,
+   "title": "C: Bluetooth, scanning",
+   "page": "actions"
+  },
+  "Drive-a.dc.html": {
+   "x": 0,
+   "y": 3000,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: Controls in games, a USB drive plugged in",
+   "page": "actions"
+  },
+  "Drive-now.dc.html": {
+   "x": 2000,
+   "y": 3000,
+   "w": 1920,
+   "h": 1080,
+   "title": "today: Controls in games, a USB drive plugged in",
+   "page": "actions"
+  },
+  "Drive-b.dc.html": {
+   "x": 4000,
+   "y": 3000,
+   "w": 1920,
+   "h": 1080,
+   "title": "B: Controls in games, a USB drive plugged in",
+   "page": "actions"
+  },
+  "Drive-c.dc.html": {
+   "x": 6000,
+   "y": 3000,
+   "w": 1920,
+   "h": 1080,
+   "title": "C: Controls in games, a USB drive plugged in",
+   "page": "actions"
+  },
+  "Power-a.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: Power, one action not available",
+   "page": "actions"
+  },
+  "Power-now.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1080,
+   "title": "today: Power, one action not available",
+   "page": "actions"
+  },
+  "Power-b.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1080,
+   "title": "B: Power, one action not available",
+   "page": "actions"
+  },
+  "Power-c.dc.html": {
+   "x": 6000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1080,
+   "title": "C: Power, one action not available",
+   "page": "actions"
+  },
+  "Compat-a.dc.html": {
+   "x": 0,
+   "y": 5400,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: A sentence instead of a status",
+   "page": "actions"
+  },
+  "Compat-now.dc.html": {
+   "x": 2000,
+   "y": 5400,
+   "w": 1920,
+   "h": 1080,
+   "title": "today: A sentence instead of a status",
+   "page": "actions"
+  },
+  "Compat-b.dc.html": {
+   "x": 4000,
+   "y": 5400,
+   "w": 1920,
+   "h": 1080,
+   "title": "B: A sentence instead of a status",
+   "page": "actions"
+  },
+  "Compat-c.dc.html": {
+   "x": 6000,
+   "y": 5400,
+   "w": 1920,
+   "h": 1080,
+   "title": "C: A sentence instead of a status",
+   "page": "actions"
+  },
+  "Act-found.dc.html": {
+   "x": 0,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: update found",
+   "page": "actions"
+  },
+  "Act-busy.dc.html": {
+   "x": 2000,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: busy, the row keeps its size",
+   "page": "actions"
+  },
+  "Act-daylight.dc.html": {
+   "x": 4000,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: Daylight",
+   "page": "actions"
+  },
+  "Act-720.dc.html": {
+   "x": 6000,
+   "y": 7200,
+   "w": 1280,
+   "h": 720,
+   "title": "A: 720p",
+   "page": "actions"
+  },
+  "Act-tr.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: Turkish",
+   "page": "actions"
+  },
+  "Compat-tr.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: the longest Turkish sentence",
+   "page": "actions"
+  },
+  "Act-tr-720.dc.html": {
+   "x": 4000,
+   "y": 8400,
+   "w": 1280,
+   "h": 720,
+   "title": "A: Turkish, 720p",
+   "page": "actions"
+  },
+  "Act-125.dc.html": {
+   "x": 0,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: UI size 125 %",
+   "page": "actions"
+  },
+  "Act-150.dc.html": {
+   "x": 2000,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: UI size 150 %",
+   "page": "actions"
+  },
+  "Act-200.dc.html": {
+   "x": 4000,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: UI size 200 %",
+   "page": "actions"
+  },
+  "Act-tr-125.dc.html": {
+   "x": 0,
+   "y": 10800,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: Turkish, UI size 125 %",
+   "page": "actions"
+  },
+  "Act-tr-150.dc.html": {
+   "x": 2000,
+   "y": 10800,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: Turkish, UI size 150 %",
+   "page": "actions"
+  },
+  "Act-tr-200.dc.html": {
+   "x": 4000,
+   "y": 10800,
+   "w": 1920,
+   "h": 1080,
+   "title": "A: Turkish, UI size 200 %",
+   "page": "actions"
+  },
+  "Pop-empty.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 The popup opens, Name first",
+   "page": "popup"
+  },
+  "Pop-now.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1080,
+   "title": "Today: the form unfolds in the list",
+   "page": "popup"
+  },
+  "Pop-keyboard.dc.html": {
+   "x": 0,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 The name, on the keyboard",
+   "page": "popup"
+  },
+  "Pop-named.dc.html": {
+   "x": 2000,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 The name is in, PIN yes or no",
+   "page": "popup"
+  },
+  "Pop-ready.dc.html": {
+   "x": 4000,
+   "y": 1200,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 PIN on, Create profile",
+   "page": "popup"
+  },
+  "Pop-pin.dc.html": {
+   "x": 0,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 A PIN for the new profile",
+   "page": "popup"
+  },
+  "Pop-repeat.dc.html": {
+   "x": 2000,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 The same PIN again",
+   "page": "popup"
+  },
+  "Pop-admin.dc.html": {
+   "x": 4000,
+   "y": 2400,
+   "w": 1920,
+   "h": 1080,
+   "title": "7 The admin enters their PIN",
+   "page": "popup"
+  },
+  "Pop-busy.dc.html": {
+   "x": 0,
+   "y": 3600,
+   "w": 1920,
+   "h": 1080,
+   "title": "8 Creating",
+   "page": "popup"
+  },
+  "Pop-done.dc.html": {
+   "x": 2000,
+   "y": 3600,
+   "w": 1920,
+   "h": 1080,
+   "title": "9 Done: back on Add profile",
+   "page": "popup"
+  },
+  "Pop-noname.dc.html": {
+   "x": 0,
+   "y": 5400,
+   "w": 1920,
+   "h": 1080,
+   "title": "Create without a name",
+   "page": "popup"
+  },
+  "Pop-mismatch.dc.html": {
+   "x": 2000,
+   "y": 5400,
+   "w": 1920,
+   "h": 1080,
+   "title": "The two PINs differ",
+   "page": "popup"
+  },
+  "Pop-wrong.dc.html": {
+   "x": 4000,
+   "y": 5400,
+   "w": 1920,
+   "h": 1080,
+   "title": "The admin's PIN is wrong: only that step again",
+   "page": "popup"
+  },
+  "Pop-error.dc.html": {
+   "x": 6000,
+   "y": 5400,
+   "w": 1920,
+   "h": 1080,
+   "title": "It could not be created",
+   "page": "popup"
+  },
+  "Pop-empty-tr.dc.html": {
+   "x": 0,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish: empty",
+   "page": "popup"
+  },
+  "Pop-ready-tr.dc.html": {
+   "x": 2000,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish: ready",
+   "page": "popup"
+  },
+  "Pop-keyboard-tr.dc.html": {
+   "x": 4000,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish: keyboard",
+   "page": "popup"
+  },
+  "Pop-pin-tr.dc.html": {
+   "x": 6000,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish: pin",
+   "page": "popup"
+  },
+  "Pop-ready-daylight.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1080,
+   "title": "Daylight",
+   "page": "popup"
+  },
+  "Pop-ready-720.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1280,
+   "h": 720,
+   "title": "720p",
+   "page": "popup"
+  },
+  "Pop-pin-720.dc.html": {
+   "x": 3400,
+   "y": 8400,
+   "w": 1280,
+   "h": 720,
+   "title": "720p, the PIN pad",
+   "page": "popup"
+  },
+  "Pop-keyboard-tr-720.dc.html": {
+   "x": 4800,
+   "y": 8400,
+   "w": 1280,
+   "h": 720,
+   "title": "720p, the Turkish keyboard",
+   "page": "popup"
+  },
+  "Pop-ready-125.dc.html": {
+   "x": 0,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "UI size 125 %: ready",
+   "page": "popup"
+  },
+  "Pop-keyboard-125.dc.html": {
+   "x": 2000,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "UI size 125 %: keyboard",
+   "page": "popup"
+  },
+  "Pop-pin-125.dc.html": {
+   "x": 4000,
+   "y": 9600,
+   "w": 1920,
+   "h": 1080,
+   "title": "UI size 125 %: pin",
+   "page": "popup"
+  },
+  "Pop-ready-150.dc.html": {
+   "x": 0,
+   "y": 10800,
+   "w": 1920,
+   "h": 1080,
+   "title": "UI size 150 %: ready",
+   "page": "popup"
+  },
+  "Pop-keyboard-150.dc.html": {
+   "x": 2000,
+   "y": 10800,
+   "w": 1920,
+   "h": 1080,
+   "title": "UI size 150 %: keyboard",
+   "page": "popup"
+  },
+  "Pop-pin-150.dc.html": {
+   "x": 4000,
+   "y": 10800,
+   "w": 1920,
+   "h": 1080,
+   "title": "UI size 150 %: pin",
+   "page": "popup"
+  },
+  "Pop-ready-200.dc.html": {
+   "x": 0,
+   "y": 12000,
+   "w": 1920,
+   "h": 1080,
+   "title": "UI size 200 %: ready",
+   "page": "popup"
+  },
+  "Pop-keyboard-200.dc.html": {
+   "x": 2000,
+   "y": 12000,
+   "w": 1920,
+   "h": 1080,
+   "title": "UI size 200 %: keyboard",
+   "page": "popup"
+  },
+  "Pop-pin-200.dc.html": {
+   "x": 4000,
+   "y": 12000,
+   "w": 1920,
+   "h": 1080,
+   "title": "UI size 200 %: pin",
+   "page": "popup"
+  },
+  "Actions-list.dc.html": {
+   "x": 0,
+   "y": -1700,
+   "w": 1920,
+   "h": 1240,
+   "title": "Every button with a second line, and where the text goes",
+   "page": "actions"
+  },
+  "Flows-list.dc.html": {
+   "x": 0,
+   "y": -2100,
+   "w": 1920,
+   "h": 1560,
+   "title": "Every flow in Settings: popup, page, or as it is",
+   "page": "popup"
+  },
+  "Main.dc.html": {
+   "x": -2000,
+   "y": 1800,
+   "w": 1920,
+   "h": 1080,
+   "title": "Main: the parameterised screen",
+   "page": "actions"
+  }
+ },
+ "order": [
+  "Act-a.dc.html",
+  "Act-now.dc.html",
+  "Act-b.dc.html",
+  "Act-c.dc.html",
+  "Devices-a.dc.html",
+  "Devices-now.dc.html",
+  "Devices-b.dc.html",
+  "Devices-c.dc.html",
+  "Drive-a.dc.html",
+  "Drive-now.dc.html",
+  "Drive-b.dc.html",
+  "Drive-c.dc.html",
+  "Power-a.dc.html",
+  "Power-now.dc.html",
+  "Power-b.dc.html",
+  "Power-c.dc.html",
+  "Compat-a.dc.html",
+  "Compat-now.dc.html",
+  "Compat-b.dc.html",
+  "Compat-c.dc.html",
+  "Act-found.dc.html",
+  "Act-busy.dc.html",
+  "Act-daylight.dc.html",
+  "Act-720.dc.html",
+  "Act-tr.dc.html",
+  "Compat-tr.dc.html",
+  "Act-tr-720.dc.html",
+  "Act-125.dc.html",
+  "Act-150.dc.html",
+  "Act-200.dc.html",
+  "Act-tr-125.dc.html",
+  "Act-tr-150.dc.html",
+  "Act-tr-200.dc.html",
+  "Pop-empty.dc.html",
+  "Pop-now.dc.html",
+  "Pop-keyboard.dc.html",
+  "Pop-named.dc.html",
+  "Pop-ready.dc.html",
+  "Pop-pin.dc.html",
+  "Pop-repeat.dc.html",
+  "Pop-admin.dc.html",
+  "Pop-busy.dc.html",
+  "Pop-done.dc.html",
+  "Pop-noname.dc.html",
+  "Pop-mismatch.dc.html",
+  "Pop-wrong.dc.html",
+  "Pop-error.dc.html",
+  "Pop-empty-tr.dc.html",
+  "Pop-ready-tr.dc.html",
+  "Pop-keyboard-tr.dc.html",
+  "Pop-pin-tr.dc.html",
+  "Pop-ready-daylight.dc.html",
+  "Pop-ready-720.dc.html",
+  "Pop-pin-720.dc.html",
+  "Pop-keyboard-tr-720.dc.html",
+  "Pop-ready-125.dc.html",
+  "Pop-keyboard-125.dc.html",
+  "Pop-pin-125.dc.html",
+  "Pop-ready-150.dc.html",
+  "Pop-keyboard-150.dc.html",
+  "Pop-pin-150.dc.html",
+  "Pop-ready-200.dc.html",
+  "Pop-keyboard-200.dc.html",
+  "Pop-pin-200.dc.html",
+  "Actions-list.dc.html",
+  "Flows-list.dc.html",
+  "Main.dc.html"
+ ],
+ "notes": {
+  "a1": {
+   "x": 0,
+   "y": -300,
+   "text": "Buttons with a second line: today, and three ways",
+   "kind": "title1",
+   "maxW": 7000,
+   "page": "actions"
+  },
+  "a2": {
+   "x": 0,
+   "y": 1500,
+   "text": "The same three on other screens",
+   "kind": "title1",
+   "maxW": 7000,
+   "page": "actions"
+  },
+  "a3": {
+   "x": 0,
+   "y": 6900,
+   "text": "A in every state",
+   "kind": "title1",
+   "maxW": 7000,
+   "page": "actions"
+  },
+  "p1": {
+   "x": 0,
+   "y": -300,
+   "text": "Add profile in its own popup",
+   "kind": "title1",
+   "maxW": 7000,
+   "page": "popup"
+  },
+  "p2": {
+   "x": 0,
+   "y": 5100,
+   "text": "When something is wrong",
+   "kind": "title1",
+   "maxW": 7000,
+   "page": "popup"
+  },
+  "p3": {
+   "x": 0,
+   "y": 6900,
+   "text": "Turkish, Daylight, 720p, big sizes",
+   "kind": "title1",
+   "maxW": 7000,
+   "page": "popup"
+  },
+  "s1": {
+   "x": -1100,
+   "y": 0,
+   "w": 1000,
+   "fill": "orange",
+   "size": 28,
+   "text": "My advice: A. The text moves to the right end of the row, where every other setting already shows its value. One line, one height, nothing jumps when \"Scanning…\" comes and goes. All action buttons start at the left; bold and no arrow says: this does something.",
+   "page": "actions"
+  },
+  "s2": {
+   "x": -1100,
+   "y": 560,
+   "w": 1000,
+   "fill": "gray",
+   "size": 28,
+   "text": "B follows the taller two-line row. It has air, but the row grows and shrinks when a status comes and goes, or stays tall and half empty.",
+   "page": "actions"
+  },
+  "s3": {
+   "x": -1100,
+   "y": 950,
+   "w": 1000,
+   "fill": "gray",
+   "size": 28,
+   "text": "C looks most like a button. But the buttons all get different widths, the focus jumps between wide and short, and long Turkish words leave little room for the text.",
+   "page": "actions"
+  },
+  "s4": {
+   "x": -1100,
+   "y": 7200,
+   "w": 1000,
+   "fill": "blue",
+   "size": 28,
+   "text": "A in every state. Not available: the button is dimmed, the reason is not. A button that deletes something is not red here; the question that follows has the red button.",
+   "page": "actions"
+  },
+  "s5": {
+   "x": -1100,
+   "y": 9600,
+   "w": 1000,
+   "fill": "blue",
+   "size": 28,
+   "text": "From 150 % there is no room beside the label. Then the text goes under it, at the left, and the row is 112 high all the time, so nothing jumps there either.",
+   "page": "actions"
+  },
+  "q1": {
+   "x": -1100,
+   "y": 0,
+   "w": 1000,
+   "fill": "blue",
+   "size": 28,
+   "text": "The popup asks two things: the name and whether you want a PIN. There is no role to choose any more: a new profile is always Standard.",
+   "page": "popup"
+  },
+  "q2": {
+   "x": -1100,
+   "y": 1200,
+   "w": 1000,
+   "fill": "orange",
+   "size": 28,
+   "text": "My advice for B: it closes the popup at once and asks nothing. The name you typed is still there when you open it again, until you leave Settings. A PIN is never kept.",
+   "page": "popup"
+  },
+  "q3": {
+   "x": -1100,
+   "y": 2400,
+   "w": 1000,
+   "fill": "blue",
+   "size": 28,
+   "text": "The keyboard and the PIN pad take the place of the popup, never on top of it. B on an empty pad brings you back to the popup with everything still filled in.",
+   "page": "popup"
+  },
+  "q4": {
+   "x": -1100,
+   "y": 3600,
+   "w": 1000,
+   "fill": "blue",
+   "size": 28,
+   "text": "While it is creating, B does nothing for that moment. Then the popup closes and you are back on Add profile, with a short message.",
+   "page": "popup"
+  },
+  "q5": {
+   "x": -1100,
+   "y": 5400,
+   "w": 1000,
+   "fill": "orange",
+   "size": 28,
+   "text": "Today a wrong PIN of your own throws you out and you choose the new PIN again. Here only that one step is asked again.",
+   "page": "popup"
+  },
+  "q6": {
+   "x": -1100,
+   "y": 10800,
+   "w": 1000,
+   "fill": "orange",
+   "size": 28,
+   "text": "At 150 and 200 % the PIN pad and the keyboard are taller than the screen today. Here they shrink until they fit above the hints.",
+   "page": "popup"
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-22T15:00:00Z"
+  }
+ ]
+}
