@@ -352,6 +352,28 @@ Item {
             compare(findChild(card, "artImage").status, Image.Ready)
         }
 
+        // A cover the grid could not have and the game page then got is on the card after Back, without another call.
+        function test_a_cover_that_came_on_the_page_is_on_the_card_after_back() {
+            RomsManage.mockPut([{ id: gamma, art: "game3" }])
+            RomsManage.mockArt(gamma, "left-out")
+            const app = createTemporaryObject(appComponent, host, { width: 1920, height: 1080 })
+            tryVerify(() => app.page !== null)
+            const systems = child(app, "systemsGrid")
+            tryVerify(() => systems.activeFocus)
+            systems.currentIndex = systems.indexOfKey("systemId", "psx")
+            press(Qt.Key_Return)
+            const card = child(app, "entryCard_" + gamma)
+            tryCompare(findChild(card, "artImage"), "status", Image.Error)
+            RomsManage.mockArt(gamma, "")
+            press(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 3)
+            tryVerify(() => child(app.page, "gameArt").pictureShown, 5000)
+            press(Qt.Key_Escape)
+            tryVerify(() => card.focused, 2000, "Back lands on the card")
+            tryCompare(findChild(card, "artImage"), "status", Image.Ready, 5000, "with the cover")
+            compare(RomsManage.mockArtState().calls.length, 2, "left out once, then read once")
+        }
+
         // ---- focus -----------------------------------------------------------------------------------
 
         // Opens on Play (alive for a game that is there, RUY-1416); Right along the buttons, nothing past Delete, Up from the

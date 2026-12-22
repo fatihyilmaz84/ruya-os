@@ -101,6 +101,7 @@
   "core": {
     "steps": [
       "Test-Text",
+      "Test-SourceLints",
       "Test-HostLock",
       "Test-Boot",
       "Test-DevDocs",
@@ -140,7 +141,6 @@
     { "file": "services/ruya-play-trust/tests/codes.rs", "part": "rust", "anchor": "{}/{path}", "reads": ["services/ruya-play-trust/**", "docs/specs/05-play-packages.md"], "why": "read(path) from the crate's folder; its callers' ../../ literals are read as well" },
     { "file": "services/ruya-session/tests/shutdown_delay.rs", "part": "rust", "anchor": "env!(\"CARGO_MANIFEST_DIR\")", "reads": ["image/rootfs/usr/lib/systemd/logind.conf.d/50-ruyaos-inhibit-delay.conf"], "why": "the constant DROPIN" },
     { "file": "scripts/dev.ps1", "part": "qt", "anchor": "Join-Path $Repo $", "times": 6, "reads": ["shell/**", "apps/**"], "why": "the folders of $Apps and the CMake projects Update-LUpdateProject gets" },
-    { "file": "scripts/dev.ps1", "part": "qt", "anchor": "Join-Path $PSScriptRoot \"..\"", "reads": ["shell/**", "apps/**"], "why": "check-font-coverage.py gets the root and reads the qml, i18n and src folders" },
     { "file": "scripts/dell-perf-bench.sh", "part": "vmlint", "anchor": "${json#", "reads": [], "why": "cuts the root off a path it prints; reads nothing" },
     { "file": "scripts/vm-iso-check.ps1", "part": "vmlint", "anchor": "Join-Path $Root $Path", "reads": [], "why": "the caller's scratch disk, refused outside output\\, which git ignores" },
     { "file": "scripts/vm-queue.ps1", "part": "vmlint", "anchor": "Join-Path $PSScriptRoot $script", "reads": ["scripts/**"], "why": "the check script a queue line names" },

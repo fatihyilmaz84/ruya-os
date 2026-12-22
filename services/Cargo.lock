@@ -1478,6 +1478,7 @@ dependencies = [
  "async-lock",
  "futures-lite",
  "quick-xml",
+ "tempfile",
  "zbus",
 ]
 

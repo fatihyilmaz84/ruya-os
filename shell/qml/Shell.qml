@@ -28,6 +28,9 @@ FocusScope {
     property var slots: []
     property int slotCount: 0
 
+    // Something over the pages has the focus: a menu, a dialog, the Hub, an app. Not the page or the section bar beside it.
+    readonly property bool focusOverPages: activeItem !== null && !hasAncestor(activeItem, pageHost) && !hasAncestor(activeItem, sectionNav)
+
     function openPage(key, params) {
         const component = pageComponents[key]
         if (!signedIn || !component || systemPanel.open) {
@@ -64,6 +67,8 @@ FocusScope {
         page.version = Qt.binding(() => root.version)
         page.marginX = Qt.binding(() => root.marginX)
         page.marginY = Qt.binding(() => root.marginY)
+        page.topBarFoot = Qt.binding(() => sectionNav.y + sectionNav.height)
+        page.covered = Qt.binding(() => !slot.shown || root.focusOverPages)
         page.anchors.fill = slot
         page.backRequested.connect(root.closePage)
         page.openRequested.connect(root.openPage)

@@ -44,7 +44,7 @@ Item {
 
     Component { id: anchorComponent; Rectangle { color: "red" } }
     Component { id: cardComponent; ArtCard { itemId: "x"; title: "Card" } }
-    Component { id: coverComponent; CoverCard { itemId: "x"; title: "Card"; property bool optionsPlace } }
+    Component { id: coverComponent; CoverCard { itemId: "x"; title: "Card" } }
     Component { id: ringComponent; HoldRing { } }
     Component { id: holdComponent; AcceptHold { } }
 
@@ -593,7 +593,7 @@ Item {
 
         function test_a_cards_mark_data() { return [{ tag: "art", make: cardComponent }, { tag: "cover", make: coverComponent }] }
         function test_a_cards_mark(data) {
-            const card = createTemporaryObject(data.make, host, { optionsOffered: true, optionsPlace: true })
+            const card = createTemporaryObject(data.make, host, { optionsOffered: true })
             const mark = findChild(card, "cardOptionsMark")
             const art = findChild(card, "cardFocusLayers")
             verify(!mark.visible, "none at rest")
@@ -623,19 +623,6 @@ Item {
         }
 
         // The 16:9 card has its title on the art: it ends before the mark's place, and the focus does not change it.
-        function test_an_art_cards_title_ends_before_the_mark() {
-            const card = createTemporaryObject(cardComponent, host, { optionsOffered: true, optionsPlace: true,
-                title: "A game whose title is much too long to fit on the art of the card", detail: "A detail line that is far too long for the card as well" })
-            const place = card.width - 48
-            const title = findChild(card, "artCardTitle")
-            const detail = findChild(card, "artCardDetail")
-            const width = title.width
-            verify(title.truncated && detail.truncated)
-            verify(title.x + title.width <= place && detail.x + detail.width <= place)
-            card.focused = true
-            compare(title.width, width)
-        }
-
         // ---- the dim's hole (RUY-2041) ----
 
         // A white page with the anchor on it; the menu dims it. `at(x, y)`: the red of the pixel, 255 bright, 178 dimmed.

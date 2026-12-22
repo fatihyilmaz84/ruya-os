@@ -153,6 +153,18 @@ Item {
             compare(resolve(ashen), ["ok", duck, "system"], "p1's own value is back")
         }
 
+        // ADR-064 point 6: an app that comes back after it was removed is a new one, in both layers.
+        function test_a_removed_app_loses_its_choices() {
+            compare(set("system:psx", duck, false), "ok")
+            compare(set("item:" + ashen, duck, true), "ok")
+            compare(set("system:snes", mednafen, false), "ok")
+            Library.mockRemoveItem("flatpak:" + duck)
+            compare(resolve(ashen), ["ok", mednafen, "only"])
+            Library.mockAddEmulator(duck, "DuckStation", ["psx"])
+            compare(resolve(ashen), ["no_app", "", ""], "two candidates, none chosen")
+            compare(resolve("system:snes"), ["ok", mednafen, "system"], "the other app keeps its own")
+        }
+
         function test_a_temporary_guest_may_not_set_the_all_profiles_layer() {
             Library.mockSetTemporaryGuests(["p11"])
             Library.profile = "p11"

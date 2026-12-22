@@ -114,6 +114,9 @@ void MockStoreBackend::initState()
                                              {QStringLiteral("thumb"), url},
                                              {QStringLiteral("caption"), QString::fromLatin1(captions[n])}});
     }
+    for (const char *id : {"org.example.Player", "org.example.Browser", "org.example.Editor", "org.example.Stream",
+                           "org.example.Tools", "org.example.Future", "org.example.Mednafen"})
+        m_apps[indexOf(QString::fromLatin1(id))].categories = {QStringLiteral("Utility")}; // apps, no games
     m_apps[indexOf(QStringLiteral("org.example.Editor"))].version = QStringLiteral("1.1.0"); // its update
     chess.version = QStringLiteral("1.5.0");
     chess.releaseDate = 1710460800; // 2024-03-15
@@ -164,8 +167,11 @@ void MockStoreBackend::setUpdateAvailable(const QString &id, bool available)
 
 void MockStoreBackend::setArtDir(const QString &dir)
 {
-    for (int i = 0; i < m_apps.size(); ++i)
+    for (int i = 0; i < m_apps.size(); ++i) {
         m_apps[i].tile = mockArtPath(dir, i);
+        if (!m_apps[i].categories.contains(QStringLiteral("Game")))
+            m_apps[i].icon = dir + QStringLiteral("/appicon%1.png").arg(i % 3);
+    }
     // Turbo Racer's screenshots show pictures too, except the third (a broken URL on purpose).
     const int racer = indexOf(QStringLiteral("org.example.Racer"));
     if (racer >= 0) {

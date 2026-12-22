@@ -318,9 +318,10 @@ void MockLibraryBackend::reset(const QString &scenario)
             manager.art = {{QStringLiteral("icon"), QStringLiteral("qrc:/qt/qml/RuyaShell/assets/wallpapers/ember.jpg")}};
             m_items.append(manager);
         }
-        // "apps": nine more apps, eleven with the default two: three rows of four at 1080p (the Apps section's peek
-        // row, RUY-1150). Some carry a picture (a tile) or only an icon, the rest neither; four have been used.
-        if (scenario == QLatin1String("apps")) {
+        // "apps": nine more apps, eleven with the default two: two rows of six covers at 1080p (RUY-1150, RUY-2083). Some
+        // carry a wide picture (a tile) or only an icon, the rest neither; four have been used.
+        // "apps:<dir>": those with icons from <dir>, one with a cover and one with neither (the shots).
+        if (scenario == QLatin1String("apps") || scenario.startsWith(QLatin1String("apps:"))) {
             const QString bundled = QStringLiteral("qrc:/qt/qml/RuyaShell/assets/wallpapers/");
             auto picture = [&](const char *role, const char *file) {
                 return QMap<QString, QString>{{QLatin1String(role), bundled + QLatin1String(file)}};
@@ -339,6 +340,14 @@ void MockLibraryBackend::reset(const QString &scenario)
                             item("flatpak:org.example.Terminal", "app", "Terminal", 0),
                             item("flatpak:org.example.Clock", "app", "Clock", 0),
                             item("flatpak:org.example.Photos", "app", "Photo Viewer", 0)});
+            if (scenario.startsWith(QLatin1String("apps:"))) {
+                const QString dir = scenario.mid(5) + QLatin1Char('/');
+                for (int i = 0; i < m_items.size() - 1; ++i) {
+                    if (m_items[i].kind == QLatin1String("app"))
+                        m_items[i].art.insert(QStringLiteral("icon"), dir + QStringLiteral("appicon%1.png").arg(i % 3));
+                }
+                m_items[m_items.size() - 2].art.insert(QStringLiteral("cover"), dir + QStringLiteral("playcover.png"));
+            }
         }
         // "manygames": eight more games, sixteen with the default eight: rows of 6, 6 and 4 covers at 1080p (the Games
         // grid that scrolls by rows, RUY-1336).
@@ -604,7 +613,46 @@ void MockLibraryBackend::reset(const QString &scenario)
 void MockLibraryBackend::removeItem(const QString &id)
 {
     m_items.removeIf([&](const LibraryItem &i) { return i.id == id; });
+    static const QString flatpak = QStringLiteral("flatpak:");
+    if (id.startsWith(flatpak))
+        forgetApp(id, id.mid(flatpak.size()));
     emit itemsChanged();
+}
+
+void MockLibraryBackend::forgetApp(const QString &id, const QString &app)
+{
+    for (QMap<QString, QString> &runners : m_choices)
+        runners.remove(id);
+    auto forgetPlayWith = [&](QMap<QString, QString> &layer) {
+        layer.removeIf([&](const auto &choice) { return choice.value() == app; });
+    };
+    for (QMap<QString, QString> &layer : m_playWith)
+        forgetPlayWith(layer);
+    forgetPlayWith(m_playWithAll);
+    // While the links still say which game the app was in.
+    const QStringList homes = m_homes.keys();
+    for (const QString &profile : homes)
+        settleHome(profile);
+    for (auto links = m_links.begin(); links != m_links.end(); ++links) {
+        QMap<QString, QString> &preferred = m_preferred[links.key()];
+        QMap<QString, QStringList> left;
+        for (auto link = links->cbegin(); link != links->cend(); ++link) {
+            QStringList ids = QStringList{link.key()} + link.value();
+            const QString used = preferred.take(link.key());
+            ids.removeAll(id);
+            if (ids.isEmpty())
+                continue;
+            // The next linked installation is the anchor when the anchor went.
+            const QString anchor = ids.takeFirst();
+            if (!used.isEmpty())
+                preferred.insert(anchor, used);
+            if (!ids.isEmpty())
+                left.insert(anchor, ids);
+        }
+        *links = left;
+    }
+    for (QMap<QString, QString> &preferred : m_preferred)
+        preferred.removeIf([&](const auto &choice) { return choice.key() == id || choice.value() == id; });
 }
 
 void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels)

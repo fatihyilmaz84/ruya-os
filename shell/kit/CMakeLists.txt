@@ -98,6 +98,7 @@ qt_add_qml_module(ruyakit
         qml/ButtonGlyph.qml
         qml/HintBar.qml
         qml/HintShade.qml
+        qml/FocusedName.qml
         qml/TailText.qml
         qml/TextEntry.qml
         qml/BarChart.qml
@@ -110,6 +111,7 @@ qt_add_qml_module(ruyakit
         qml/RowGrid.qml
         qml/CoverArt.qml
         qml/CoverGrid.qml
+        qml/CoverRoom.qml
         qml/SettingsPane.qml
         qml/TabBar.qml
         qml/DialogCard.qml

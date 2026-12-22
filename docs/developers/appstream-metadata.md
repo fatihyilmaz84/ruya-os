@@ -159,9 +159,9 @@ The label is shown on the app page ("Ages 12+"). **A game without a `<content_ra
 |---|---|---|
 | Icon | `share/icons/hicolor/<size>x<size>/apps/<app-id>.png`, and `share/icons/hicolor/scalable/apps/<app-id>.svg` if you have one | square; a PNG of 512x512 (128x128 at least), see below |
 | `x-ruya-hero` | Key art behind the app page, 16:9 | at least 1920x1080 |
-| `x-ruya-logo` | The card picture in the Store. Today it is drawn as a 16:9 picture that is cropped to fill the card, so give it a 16:9 image; the spec's separate transparent logo and tile come with the art pipeline (**planned**, spec 02 section 6) | 640x360 or more |
+| `x-ruya-logo` | The card picture of a **game** in the Store. The card is 2:3, so of a 16:9 picture only the middle (about 38 % of its width) shows: keep the subject there. An app's card does not use it, it shows the app's icon ([Cover cards](cover-cards.md)); the spec's separate transparent logo and tile come with the art pipeline (**planned**, spec 02 section 6) | 640x360 or more |
 
-Both keys take a URL (`https:` or `file:`). If a picture is missing the shell draws a generated tile from the app's id and name, so nothing breaks. The Store uses the keys above today; the Games row and Home draw art for **installed** games from the library service, which carries only the icon of an installed app so far ([below](#the-icon-in-the-library)), no hero or card art (spec 03 section 5): an installed game shows the generated tile there until the art pipeline (**planned**) fills it in. All of the sample's art is in `samples/hello-game/art/`, and `art/make-art.py` shows how it was made.
+Both keys take a URL (`https:` or `file:`). If a picture is missing the shell draws the app's icon, large, on the icon's colour, and without an icon a generated tile from the app's id and name, so nothing breaks. The Store uses the keys above today; the Games row and Home draw art for **installed** games from the library service, which carries only the icon of an installed app so far ([below](#the-icon-in-the-library)), no hero or card art (spec 03 section 5): an installed game shows its icon there (or the generated tile) until the art pipeline (**planned**) fills it in. All of the sample's art is in `samples/hello-game/art/`, and `art/make-art.py` shows how it was made.
 
 ### The icon in the Library
 
@@ -178,7 +178,7 @@ Good means square, 128 to 1024 px a side and at most 2 MiB. The name of the size
 - [ ] Id, desktop-entry and metainfo file names agree; the desktop entry has `Categories=Game;`.
 - [ ] `<content_rating>` is present and honest.
 - [ ] `<supports><control>gamepad</control></supports>` and `x-ruya-controller` say what is true.
-- [ ] `x-ruya-hero` (16:9, 1920 px or more) and `x-ruya-logo` (16:9) exist; the app exports a square PNG icon, best 512x512.
+- [ ] `x-ruya-hero` (16:9, 1920 px or more) and, for a game, `x-ruya-logo` (16:9, its subject in the middle) exist; the app exports a square PNG icon, best 512x512.
 - [ ] The default-language text is English, complete, and the summary is one short line.
 - [ ] Every screenshot `<image>` has a `width`, and one is 1920 px or less (see the size rule above).
 

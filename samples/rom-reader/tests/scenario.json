@@ -5,7 +5,8 @@
   "apps": {
     "reader": { "app_id": "org.ruyaos.samples.RomReader", "instance": "1" },
     "other": { "app_id": "org.example.Other", "instance": "2" },
-    "snes": { "app_id": "org.example.Snes", "instance": "3" }
+    "snes": { "app_id": "org.example.Snes", "instance": "3" },
+    "tracks": { "app_id": "org.example.Tracks", "instance": "4" }
   },
   "entries": [
     { "id": "0123456789abcdef0123456789abcdef", "system": "psx", "title": "Mock Disc", "primary": 1,
@@ -15,6 +16,30 @@
         { "name": "Mock Disc (Track 2).bin", "text": "audio track" }
       ],
       "art": { "text": "Mock Disc cover" } },
+    { "id": "2020202020202020202020202020202a", "system": "psx", "title": "Mock Tracks", "primary": 1,
+      "members": [
+        { "name": "Mock Tracks.cue", "text": "FILE \"Mock Tracks (Track 01).bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 02).bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 03).bin\" BINARY\n  TRACK 03 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 04).bin\" BINARY\n  TRACK 04 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 05).bin\" BINARY\n  TRACK 05 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 06).bin\" BINARY\n  TRACK 06 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 07).bin\" BINARY\n  TRACK 07 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 08).bin\" BINARY\n  TRACK 08 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 09).bin\" BINARY\n  TRACK 09 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 10).bin\" BINARY\n  TRACK 10 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 11).bin\" BINARY\n  TRACK 11 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 12).bin\" BINARY\n  TRACK 12 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 13).bin\" BINARY\n  TRACK 13 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 14).bin\" BINARY\n  TRACK 14 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 15).bin\" BINARY\n  TRACK 15 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 16).bin\" BINARY\n  TRACK 16 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 17).bin\" BINARY\n  TRACK 17 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 18).bin\" BINARY\n  TRACK 18 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 19).bin\" BINARY\n  TRACK 19 AUDIO\n    INDEX 01 00:00:00\nFILE \"Mock Tracks (Track 20).bin\" BINARY\n  TRACK 20 AUDIO\n    INDEX 01 00:00:00\n" },
+        { "name": "Mock Tracks (Track 01).bin", "text": "track 01" },
+        { "name": "Mock Tracks (Track 02).bin", "text": "track 02" },
+        { "name": "Mock Tracks (Track 03).bin", "text": "track 03" },
+        { "name": "Mock Tracks (Track 04).bin", "text": "track 04" },
+        { "name": "Mock Tracks (Track 05).bin", "text": "track 05" },
+        { "name": "Mock Tracks (Track 06).bin", "text": "track 06" },
+        { "name": "Mock Tracks (Track 07).bin", "text": "track 07" },
+        { "name": "Mock Tracks (Track 08).bin", "text": "track 08" },
+        { "name": "Mock Tracks (Track 09).bin", "text": "track 09" },
+        { "name": "Mock Tracks (Track 10).bin", "text": "track 10" },
+        { "name": "Mock Tracks (Track 11).bin", "text": "track 11" },
+        { "name": "Mock Tracks (Track 12).bin", "text": "track 12" },
+        { "name": "Mock Tracks (Track 13).bin", "text": "track 13" },
+        { "name": "Mock Tracks (Track 14).bin", "text": "track 14" },
+        { "name": "Mock Tracks (Track 15).bin", "text": "track 15" },
+        { "name": "Mock Tracks (Track 16).bin", "text": "track 16" },
+        { "name": "Mock Tracks (Track 17).bin", "text": "track 17" },
+        { "name": "Mock Tracks (Track 18).bin", "text": "track 18" },
+        { "name": "Mock Tracks (Track 19).bin", "text": "track 19" },
+        { "name": "Mock Tracks (Track 20).bin", "text": "track 20" }
+      ] },
     { "id": "fedcba9876543210fedcba9876543210", "system": "nes", "members": [
         { "name": "Mock Cart.nes", "text": "cart" }
       ] },

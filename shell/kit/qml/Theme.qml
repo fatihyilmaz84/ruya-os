@@ -197,12 +197,10 @@ QtObject {
     // the profile card is a portrait with a round avatar. Design px (times `u`); corner radius is
     // `radiusM`, the gap between neighbours `cardGap`, the caption under a card that has one (Store)
     // `cardCaptionHeight`. An art's height comes from `cardArtHeight(width)`, a cover's from `cardCoverHeight(width)`.
-    readonly property real cardWidthLarge: 544      // the large card size of a filtered grid (04 §5.8: 3 columns at 1080p)
-    readonly property real cardWidthHero: 400       // Apps grid
+    readonly property real cardWidthHero: 400       // screenshots
     readonly property real cardWidthShelf: 320      // the small 16:9 card
-    readonly property real cardWidthCover: 264      // cover card, 2:3 (04 §5.9): the Games grid, 6 columns at 1080p
-    readonly property real cardWidthCoverSmall: 224 // ... and its small size, 7 columns
-    readonly property real cardWidthCompact: 288    // Store rows and results
+    readonly property real cardWidthCover: 264      // cover card, 2:3 (04 §5.9): the Games and Apps grids, 6 columns at 1080p
+    readonly property real cardWidthCoverSmall: 224 // ... and its small size, 7 columns: Home and the Store
     readonly property real cardIconSize: 160        // square app icon card (the art is drawn at this size; no page lists them yet)
     readonly property real cardProfileWidth: 260    // profile picker card ...
     readonly property real cardProfileHeight: 320   // ... avatar (`avatarSize`) over the name

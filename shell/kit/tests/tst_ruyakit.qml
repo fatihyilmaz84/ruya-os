@@ -47,6 +47,11 @@ Item {
         }
     }
 
+    Component {
+        id: otherWindow
+        Window { width: 80; height: 60; visible: true }
+    }
+
     // RUY-2082: a cover grid in a page's place at any UI size and overscan, as 04 §5.13 "Room" counts it: a top bar 92 u high
     // stays, the place starts 204 u under the safe area's top and ends 64 u above its foot.
     FocusScope {
@@ -79,6 +84,23 @@ Item {
                     focused: GridView.isCurrentItem && coverGrid.activeFocus
                 }
             }
+        }
+    }
+
+    // RUY-2166: the full name of a focused card, beside its hint bar.
+    Item {
+        id: nameHost
+        width: 1000
+        height: 200
+        HintBar {
+            id: nameHints
+            y: 160
+            hints: [{ action: "accept", text: "Open" }]
+        }
+        FocusedName {
+            id: nameLine
+            marginX: 20
+            hintBar: nameHints
         }
     }
 
@@ -304,7 +326,7 @@ Item {
                         const top = firstCardTop()
                         verify(top - more >= 1080 * area + 92 * u, at + ": under the top bar")
                         verify(top + high + more <= 1080 * (1 - area) - (64 + Theme.spaceXxl) * u + 0.01, at + ": above the shade")
-                        verify(coverGrid.itemWidth <= coverGrid.askedWidth, at + ": never larger than asked")
+                        verify(coverGrid.itemWidth <= (size === "small" ? Theme.cardWidthCoverSmall : Theme.cardWidthCover), at + ": never larger than asked")
                     }
                 }
             }
@@ -368,8 +390,69 @@ Item {
             coverPage.uiScale = 1
         }
 
+        // Another window takes the activation: no item has the focus then, and the page must not move under that window.
+        function test_a_risen_grid_stays_while_the_window_is_inactive() {
+            coverPage.height = 1080
+            coverPage.width = 1920
+            coverPage.uiScale = 1.25
+            coverGrid.forceActiveFocus()
+            tryCompare(coverGrid, "headOpacity", 0)
+            const other = createTemporaryObject(otherWindow, root)
+            other.requestActivate()
+            tryVerify(() => other.active && !coverGrid.activeFocus, 2000, "the other window is active")
+            wait(0)
+            compare(coverGrid.raised, true, "it stays risen")
+            compare(coverGrid.headOpacity, 0)
+            other.destroy()
+            root.Window.window.requestActivate()
+            tryVerify(() => coverGrid.activeFocus, 2000, "the page is back")
+            wait(0)
+            compare(coverGrid.raised, true)
+            playButton.forceActiveFocus()
+            tryCompare(coverGrid, "headOpacity", 1, 2000, "and it still comes down when the focus leaves it")
+            coverPage.uiScale = 1
+        }
+
+        function test_the_focused_name_keeps_its_brackets_data() {
+            return [
+                { tag: "short", full: "Alpha (USA)", name: "Alpha", tail: " (USA)" },
+                { tag: "long", full: "A name that is far too long for the line (Europe) (Rev 1)", name: "A name that is far too long for the line", tail: " (Europe) (Rev 1)" },
+                { tag: "long brackets", full: "Alpha (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)", name: "Alpha", tail: " (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)" },
+                { tag: "nested", full: "Alpha (USA) (Rev (1))", name: "Alpha", tail: " (USA) (Rev (1))" },
+                { tag: "unclosed", full: "Alpha (USA) (Rev 1", name: "Alpha", tail: " (USA) (Rev 1" },
+                { tag: "square", full: "Alpha (USA) [b1]", name: "Alpha", tail: " (USA) [b1]" },
+                { tag: "in the middle", full: "Alpha (Beta) Gamma (USA)", name: "Alpha (Beta) Gamma", tail: " (USA)" },
+                { tag: "none", full: "Alpha", name: "Alpha", tail: "" },
+                { tag: "brackets only", full: "(USA)", name: "(USA)", tail: "" }
+            ]
+        }
+        function test_the_focused_name_keeps_its_brackets(data) {
+            nameLine.fullName = data.full
+            compare([nameLine.name, nameLine.tail], [data.name, data.tail])
+            verify(nameLine.visible)
+            verify(nameLine.text.endsWith(data.tail), nameLine.text)
+            verify(nameLine.contentWidth <= 961, "between the margins")
+            compare(nameLine.text === data.full && !nameLine.truncated, !data.tag.startsWith("long"))
+            compare(nameLine.truncated, data.tag === "long brackets", "cut in its middle only when the brackets alone are too wide")
+            compare(nameLine.y + nameLine.height, 160 - Theme.spaceS)
+            nameLine.fullName = ""
+            verify(!nameLine.visible)
+        }
+
+        // The line stands at the left edge for a right-to-left name too, and has no place without a hint bar.
+        function test_the_focused_names_place() {
+            nameLine.fullName = "שלום (USA)"
+            compare(nameLine.effectiveHorizontalAlignment, Text.AlignLeft)
+            verify(nameLine.visible)
+            nameLine.hintBar = null
+            verify(!nameLine.visible)
+            nameLine.hintBar = nameHints
+            nameLine.fullName = ""
+        }
+
         // The guide's page (docs/developers/cover-cards.md) is this file.
         function test_the_sample_page() {
+            failOnWarning(/TypeError/)
             const component = Qt.createComponent("../../../samples/kit-covers/CoverWall.qml")
             compare(component.status, Component.Ready, component.errorString())
             const icon = Qt.resolvedUrl("fixtures/icon-orange.png").toString()
@@ -392,7 +475,12 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             compare(seen, ["b"])
+            keyClick(Qt.Key_Enter)
+            compare(seen, ["b", "b"])
             tryCompare(cards[1], "scale", Theme.focusScale)
+            page.items = []
+            keyClick(Qt.Key_Return)
+            compare(seen, ["b", "b"], "an empty grid opens nothing")
         }
     }
 }

@@ -130,6 +130,22 @@ Item {
 
         // RUY-1706: before the first read of the catalogue ended the view says "Loading…", not that no app plays the
         // system; after an empty answer it says "No apps for %1 yet.".
+        // An app arrives in an empty view: the empty grid kept the focus, not the Search row nobody sees, so its card has it.
+        function test_an_app_that_arrives_has_the_focus() {
+            start()
+            Store.mockSetMinApiLevel(tc.mednafen, 1)
+            openView("snes", "Super Nintendo")
+            tryVerify(() => findChild(view(), "storeMessage").visible, 2000, "no app yet")
+            wait(50)
+            verify(grid().activeFocus, "the empty grid has the focus")
+            keyClick(Qt.Key_Return)
+            verify(!findChild(tc.shell, "storeSearchEntry").visible, "Accept opens no search")
+            Store.mockSetMinApiLevel(tc.mednafen, 0)
+            tryVerify(() => card(tc.mednafen) && card(tc.mednafen).focused, 2000, "its card has the focus")
+            wait(50)
+            verify(card(tc.mednafen).focused)
+        }
+
         function test_the_view_says_loading_until_the_first_read_ended() {
             start()
             Store.mockCatalogueUnread()

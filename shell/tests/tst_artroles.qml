@@ -110,19 +110,6 @@ Item {
             compare(ArtRoles.tile(undefined), "")
         }
 
-        function test_cover_is_cover_tile_card_hero() {
-            compare(ArtRoles.cover({ hero: "h", card: "c", cover: "v", tile: "t" }), "v")
-            compare(ArtRoles.cover({ hero: "h", card: "c", tile: "t" }), "t")
-            compare(ArtRoles.cover({ hero: "h", card: "c" }), "c")
-            compare(ArtRoles.cover({ hero: "h" }), "h")
-            compare(ArtRoles.cover({ icon: "i", logo: "l" }), "", "icon and logo are no roles of this rule")
-            compare(ArtRoles.cover({ cover: "", tile: undefined, card: null, hero: "h" }), "h", "empty roles are skipped")
-            compare(ArtRoles.cover({ cover: "", tile: "", card: "", hero: "" }), "")
-            compare(ArtRoles.cover({}), "")
-            compare(ArtRoles.cover(null), "")
-            compare(ArtRoles.cover(undefined), "")
-        }
-
         // The 2:3 cards of the Games grid and of Home's rows ask for the cover.
         function test_the_cover_cards_ask_for_the_cover_role() {
             Library.resetMockForTests("playart:" + artFixtures)

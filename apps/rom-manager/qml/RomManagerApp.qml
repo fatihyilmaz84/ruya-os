@@ -258,6 +258,15 @@ FocusScope {
         hintBar: hintBar
     }
 
+    FocusedName {
+        objectName: "focusedName"
+        z: 30
+        u: root.u
+        marginX: root.marginX
+        hintBar: hintBar
+        fullName: root.page ? root.page.focusedName : ""
+    }
+
     HintBar {
         id: hintBar
         objectName: "hintBar"
