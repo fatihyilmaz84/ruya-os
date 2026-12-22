@@ -1134,6 +1134,20 @@ mod tests {
         assert_eq!(problems(&w.run(&[whole]).unwrap()), ["hash-mismatch"]);
     }
 
+    /// ADR-048 A27: the header's bytes are outside the check (the changed dump byte is the test
+    /// above): a file with one changed header byte is imported, and copied as staged.
+    #[test]
+    fn a_headered_smc_whose_header_changed_is_imported() {
+        let (body, file) = dump_and_headered();
+        let mut w = image_world();
+        let e = staged_as(&mut w, "Game.smc", &file, &body);
+        w.stage.files.get_mut(&1).unwrap().0[0] ^= 1;
+        let moved = w.run(&[e]).unwrap();
+        assert_eq!(problems(&moved), ["ok"]);
+        let copied = std::fs::read(w.path(&format!("snes/{}/Game.smc", moved.added[0]))).unwrap();
+        assert_eq!(copied[0], file[0] ^ 1);
+    }
+
     /// ADR-048 A23 point 3: a member of a set has no header, whatever its size.
     #[test]
     fn a_sets_member_is_hashed_whole() {
