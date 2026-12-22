@@ -148,8 +148,9 @@ for o in objs:
 # RUY-2101: WirePlumber restores a saved mute and volume on the card's route, which the node's Props do
 # not show; the service must say what wpctl says after a restart. Muted at 45, then unmuted at 45:
 # set through Devices1, saved, WirePlumber restarted, then ruya-devices, so that its answer is a first
-# read and not what it still held. Ends unmuted at 50.
-sound_wpctl() { as_shell wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | awk '$1 == "Volume:" { printf "%d %s\n", $2 * 100 + 0.5, / \[MUTED\]/ ? "true" : "false" }'; }
+# read and not what it still held. Whatever happens, the volume and mute it found are put back, the speaker's
+# and the microphone's (sound_restore, also on an exit half way), with wpctl: the service is what is under test.
+sound_wpctl() { as_shell wpctl get-volume "${1:-@DEFAULT_AUDIO_SINK@}" 2>/dev/null | awk '$1 == "Volume:" { printf "%d %s\n", $2 * 100 + 0.5, / \[MUTED\]/ ? "true" : "false" }'; }
 sound_devices1() {
     echo "$(busctl --system get-property "$svc" "$path" "$ifc" MasterVolume 2>/dev/null | cut -d' ' -f2) $(busctl --system get-property "$svc" "$path" "$ifc" Muted 2>/dev/null | cut -d' ' -f2)"
 }
@@ -161,8 +162,28 @@ sound_until() {
     done
     echo "$got"
 }
+# sound_put <target> <volume> <muted>: writes both and prints what wpctl then says.
+sound_put() {
+    as_shell wpctl set-volume "$1" "$2%" 2>/dev/null
+    as_shell wpctl set-mute "$1" "$([ "$3" = true ] && echo 1 || echo 0)" 2>/dev/null
+    sound_wpctl "$1"
+}
+sound_restore() {
+    trap - EXIT
+    # shellcheck disable=SC2086
+    left="$(sound_until "$speaker" sound_put @DEFAULT_AUDIO_SINK@ $speaker)"
+    if [ "$left" = "$speaker" ]; then ok "the speaker is back at $speaker (volume, muted)"; else bad "the speaker is left at '$left', it was '$speaker'"; fi
+    [ -n "$microphone" ] || return 0
+    # shellcheck disable=SC2086
+    left="$(sound_until "$microphone" sound_put @DEFAULT_AUDIO_SOURCE@ $microphone)"
+    if [ "$left" = "$microphone" ]; then ok "the microphone is back at $microphone (volume, muted)"; else bad "the microphone is left at '$left', it was '$microphone'"; fi
+}
 mute_restart_check() {
     echo "--- a mute and its volume over a restart (RUY-2101)"
+    speaker="$(sound_wpctl)"
+    microphone="$(sound_wpctl @DEFAULT_AUDIO_SOURCE@)"
+    [ -n "$speaker" ] || { bad "wpctl names no volume of a default output"; return; }
+    trap sound_restore EXIT
     for muted in true false; do
         busctl --system set-property "$svc" "$path" "$ifc" MasterVolume u 45
         busctl --system set-property "$svc" "$path" "$ifc" Muted b "$muted"
@@ -174,7 +195,7 @@ mute_restart_check() {
         own="$(sound_until "$pw" sound_devices1)"
         if [ -n "$pw" ] && [ "$own" = "$pw" ]; then ok "Devices1 says what wpctl says after a restart: $own"; else bad "Devices1 says '$own' after a restart, wpctl '$pw' (volume, muted)"; fi
     done
-    busctl --system set-property "$svc" "$path" "$ifc" MasterVolume u 50
+    sound_restore
 }
 
 # T-133: PipeWire is followed by events (one long-running pw-dump --monitor), not polled.

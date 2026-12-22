@@ -127,7 +127,7 @@ fn classify_source(props: &Value) -> SourceKind {
 
 /// The card route a node plays or records through (`props` are the node's): the entry of its
 /// card's `Route` for the node's card device, in this direction ("output" or "input"). None for a
-/// node without a card route (Bluetooth, a virtual sink).
+/// node without a card route (Bluetooth, for example).
 fn node_route<'a>(objects: &'a [Value], props: &Value, direction: &str) -> Option<&'a Value> {
     let device_id = props["device.id"].as_u64()?;
     let route_device = props["card.profile.device"].as_u64()?;
@@ -1270,7 +1270,7 @@ mod tests {
             let name = "alsa_output.pci-0000_00_1f.3.analog-stereo";
             parse_node_volume(dump, "Audio/Sink", name).unwrap()
         };
-        // A sink of no card (Bluetooth, a virtual one), one of another card device, one of
+        // A sink without a card route (Bluetooth, for example), one of another card device, one of
         // another card.
         for (from, to) in [
             (r#""device.id":39,"card.profile.device":7,"#, ""),

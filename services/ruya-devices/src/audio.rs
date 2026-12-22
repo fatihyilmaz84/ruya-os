@@ -479,11 +479,7 @@ impl<P: PipeWire> Audio<P> {
             ("microphone", self.input_muted, input_muted),
         ] {
             if was != is {
-                log::mute(
-                    what,
-                    is,
-                    "read from PipeWire (restored, or not by this service)",
-                );
+                log::mute(what, is, "read from PipeWire, no mute call to Devices1");
             }
         }
         self.sources = snap.sources;
@@ -2085,7 +2081,7 @@ mod tests {
         a.pw.muted = true;
         a.pw.input_muted = true;
         a.refresh().unwrap();
-        let by = "read from PipeWire (restored, or not by this service)";
+        let by = "read from PipeWire, no mute call to Devices1";
         assert_eq!(
             mutes(),
             [

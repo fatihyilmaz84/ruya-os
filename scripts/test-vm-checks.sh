@@ -2844,13 +2844,14 @@ expect_contains "AdapterInUse set with both adapters on: FAIL" "$out" "not '' / 
 # --- vm-devices-check.sh mute_restart_check (RUY-2101): Devices1 against wpctl after a restart -------------------
 echo "vm-devices-check.sh: mute_restart_check, a mute that a restart hides"
 mrd="$tmp/mute-restart"; mkdir -p "$mrd"
-# $1 = the service's bug. The files: route (what PipeWire has, "<volume> <muted>") and own (what the service holds).
+# $1 = the bug, $2 = the speaker as found, $3 = the microphone ("": none). The files, "<volume> <muted>": route (what
+# PipeWire has), own (what the service holds) and mic.
 muterun() {
     (
         export VM_CHECK_LIB_ONLY=1
         # shellcheck disable=SC1090
         . "$here/vm-devices-check.sh"
-        bug="${1:-}"; SOUND_SAVE_S=0; echo "70 false" > "$mrd/route"; cp "$mrd/route" "$mrd/own"
+        bug="${1:-}"; SOUND_SAVE_S=0; echo "${2:-70 false}" > "$mrd/route"; cp "$mrd/route" "$mrd/own"; echo "${3:-}" > "$mrd/mic"
         sleep() { :; }
         busctl() {
             read -r v m < "$mrd/own"
@@ -2862,22 +2863,41 @@ muterun() {
             esac
         }
         as_shell() {
-            read -r v m < "$mrd/route"
+            f="$mrd/route"; case "$*" in *SOURCE*) f="$mrd/mic" ;; esac
+            read -r v m < "$f"
             case "$*" in
-            "wpctl get-volume"*) echo "Volume: $(awk -v v="$v" 'BEGIN { printf "%.2f", v / 100 }')$([ "$m" = true ] && echo ' [MUTED]')" ;;
-            *"restart wireplumber.service") [ "$bug" != lost ] || echo "40 false" > "$mrd/route" ;;
+            "wpctl set-"*" @DEFAULT_AUDIO_SOURCE@ "*) [ "$bug" = stuck ] && return
+                case "$2" in set-volume) echo "${4%\%} $m" ;; *) echo "$v $([ "$4" = 1 ] && echo true || echo false)" ;; esac > "$f" ;;
+            "wpctl set-volume"*) echo "${4%\%} $m" | tee "$f" > "$mrd/own" ;;
+            "wpctl set-mute"*) echo "$v $([ "$4" = 1 ] && echo true || echo false)" | tee "$f" > "$mrd/own" ;;
+            "wpctl get-volume"*) [ -z "$v" ] || echo "Volume: $(awk -v v="$v" 'BEGIN { printf "%.2f", v / 100 }')$([ "$m" = true ] && echo ' [MUTED]')" ;;
+            *"restart wireplumber.service")
+                [ -z "$(cat "$mrd/mic")" ] || echo "100 false" > "$mrd/mic"
+                [ "$bug" != lost ] || echo "40 false" > "$mrd/route" ;;
             *"restart ruya-devices.service")
+                [ "$bug" != dies ] || exit 1
                 case "$bug" in props) echo "100 false" ;; mute) echo "$v false" ;; *) echo "$v $m" ;; esac > "$mrd/own" ;;
             esac
         }
         mute_restart_check
-        echo "fail=$fail left=$(cat "$mrd/own")"
+        echo "fail=$fail"
     ) 2>&1
+    echo "left: $(cat "$mrd/route"), microphone: $(cat "$mrd/mic")"
 }
 out="$(muterun)"
 expect_contains "muted, restarted: PASS" "$out" "PASS: Devices1 says what wpctl says after a restart: 45 true"
 expect_contains "unmuted, restarted: PASS" "$out" "PASS: Devices1 says what wpctl says after a restart: 45 false"
-expect_contains "the sound is left on at 50" "$out" "fail=0 left=50 false"
+expect_contains "all passed" "$out" "fail=0"
+expect_contains "the speaker as found, no microphone" "$out" "left: 70 false, microphone: "
+expect_lacks "no microphone: nothing said of one" "$out" "the microphone is"
+out="$(muterun "" "33 true" "61 true")"
+expect_contains "a muted speaker and microphone as found" "$out" "left: 33 true, microphone: 61 true"
+expect_contains "put back: PASS" "$out" "fail=0"
+out="$(muterun dies "33 true" "61 true")"
+expect_lacks "it stopped half way" "$out" "fail="
+expect_contains "stopped half way: put back all the same" "$out" "left: 33 true, microphone: 61 true"
+out="$(muterun stuck "33 true" "61 true")"
+expect_contains "a microphone that stays changed: FAIL" "$out" "FAIL: the microphone is left at '100 false', it was '61 true'"
 out="$(muterun props)"
 expect_contains "the node's Props read: FAIL, muted" "$out" "FAIL: Devices1 says '100 false' after a restart, wpctl '45 true'"
 expect_contains "the node's Props read: FAIL, unmuted" "$out" "FAIL: Devices1 says '100 false' after a restart, wpctl '45 false'"

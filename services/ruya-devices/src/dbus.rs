@@ -110,11 +110,29 @@ impl AudioIface {
         self.view.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// `InputMuted`'s write.
-    async fn mute_input(&self, muted: bool) -> fdo::Result<()> {
-        let status = with_audio(&self.audio, move |audio| audio.set_input_muted(muted)).await;
+    /// `Muted`'s write: whether it changed the mute.
+    async fn mute_sound(&self, muted: bool) -> bool {
+        let (status, changed) = with_audio(&self.audio, move |audio| {
+            let changed = audio.muted() != muted;
+            (audio.set_muted(muted), changed)
+        })
+        .await;
+        if status != crate::Status::Ok {
+            log::warn("setting mute failed");
+            return false;
+        }
+        changed
+    }
+
+    /// `InputMuted`'s write: whether it changed the mute.
+    async fn mute_input(&self, muted: bool) -> fdo::Result<bool> {
+        let (status, changed) = with_audio(&self.audio, move |audio| {
+            let changed = audio.input_muted() != muted;
+            (audio.set_input_muted(muted), changed)
+        })
+        .await;
         if status == crate::Status::Ok {
-            Ok(())
+            Ok(changed)
         } else {
             log::warn("setting the microphone mute failed");
             Err(fdo::Error::Failed(
@@ -330,11 +348,8 @@ impl AudioIface {
         #[zbus(header)] header: Option<Header<'_>>,
         #[zbus(connection)] connection: &Connection,
     ) {
-        let status = with_audio(&self.audio, move |audio| audio.set_muted(value)).await;
-        if status == crate::Status::Ok {
+        if self.mute_sound(value).await {
             log::mute("sound", value, &asked_by(header.as_ref(), connection).await);
-        } else {
-            log::warn("setting mute failed");
         }
     }
 
@@ -350,12 +365,10 @@ impl AudioIface {
         #[zbus(header)] header: Option<Header<'_>>,
         #[zbus(connection)] connection: &Connection,
     ) -> zbus::fdo::Result<()> {
-        self.mute_input(value).await?;
-        log::mute(
-            "microphone",
-            value,
-            &asked_by(header.as_ref(), connection).await,
-        );
+        if self.mute_input(value).await? {
+            let by = asked_by(header.as_ref(), connection).await;
+            log::mute("microphone", value, &by);
+        }
         Ok(())
     }
 
@@ -2813,8 +2826,17 @@ mod tests {
         );
         assert!(!without.input_muted());
         let with = make(true);
-        futures_lite::future::block_on(with.mute_input(true)).unwrap();
+        let block = futures_lite::future::block_on::<fdo::Result<bool>>;
+        assert!(block(with.mute_input(true)).unwrap(), "a change");
         assert!(with.input_muted());
+        // The mute that is already set: written, and no change to log (RUY-2101).
+        assert!(!block(with.mute_input(true)).unwrap());
+        assert!(block(with.mute_input(false)).unwrap());
+        let sound = |muted| futures_lite::future::block_on(with.mute_sound(muted));
+        assert!(!sound(false), "it was not muted");
+        assert!(sound(true));
+        assert!(!sound(true));
+        assert!(with.muted());
     }
 
     #[test]
