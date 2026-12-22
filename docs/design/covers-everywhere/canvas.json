@@ -1,0 +1,346 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T08:00:00Z"
+ },
+ "title": "RuyaOS Covers Everywhere",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Compare.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1800,
+   "title": "1 An app without a 2:3 picture: three ways"
+  },
+  "Compare-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1800,
+   "title": "1 An app without a 2:3 picture: three ways · Türkçe"
+  },
+  "Rules.dc.html": {
+   "x": 0,
+   "y": 1920,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 Which picture a card shows, and the icon at every size"
+  },
+  "Rules-tr.dc.html": {
+   "x": 2000,
+   "y": 1920,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 Which picture a card shows, and the icon at every size · Türkçe"
+  },
+  "Apps.dc.html": {
+   "x": 0,
+   "y": 3120,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 Apps page, Medium cards"
+  },
+  "Apps-tr.dc.html": {
+   "x": 2000,
+   "y": 3120,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 Apps page, Medium cards · Türkçe"
+  },
+  "Apps-720.dc.html": {
+   "x": 4000,
+   "y": 3120,
+   "w": 1280,
+   "h": 720,
+   "title": "3 Apps page, Medium cards · 720p"
+  },
+  "Apps-tr-720.dc.html": {
+   "x": 5360,
+   "y": 3120,
+   "w": 1280,
+   "h": 720,
+   "title": "3 Apps page, Medium cards · Türkçe · 720p"
+  },
+  "Apps-light.dc.html": {
+   "x": 0,
+   "y": 4320,
+   "w": 1920,
+   "h": 1080,
+   "title": "3b Apps page in a light theme"
+  },
+  "Apps-bar.dc.html": {
+   "x": 0,
+   "y": 5520,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 Apps page with the filter bar"
+  },
+  "Apps-bar-tr.dc.html": {
+   "x": 2000,
+   "y": 5520,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 Apps page with the filter bar · Türkçe"
+  },
+  "Apps-small.dc.html": {
+   "x": 0,
+   "y": 6720,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Apps page, Small cards"
+  },
+  "Apps-small-tr.dc.html": {
+   "x": 2000,
+   "y": 6720,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Apps page, Small cards · Türkçe"
+  },
+  "Apps-small-720.dc.html": {
+   "x": 4000,
+   "y": 6720,
+   "w": 1280,
+   "h": 720,
+   "title": "5 Apps page, Small cards · 720p"
+  },
+  "Apps-small-tr-720.dc.html": {
+   "x": 5360,
+   "y": 6720,
+   "w": 1280,
+   "h": 720,
+   "title": "5 Apps page, Small cards · Türkçe · 720p"
+  },
+  "Store.dc.html": {
+   "x": 0,
+   "y": 7920,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 Store rows"
+  },
+  "Store-tr.dc.html": {
+   "x": 2000,
+   "y": 7920,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 Store rows · Türkçe"
+  },
+  "Store-720.dc.html": {
+   "x": 4000,
+   "y": 7920,
+   "w": 1280,
+   "h": 720,
+   "title": "6 Store rows · 720p"
+  },
+  "Store-tr-720.dc.html": {
+   "x": 5360,
+   "y": 7920,
+   "w": 1280,
+   "h": 720,
+   "title": "6 Store rows · Türkçe · 720p"
+  },
+  "Store-games.dc.html": {
+   "x": 0,
+   "y": 9120,
+   "w": 1920,
+   "h": 1080,
+   "title": "7 Store, the Games row"
+  },
+  "Store-search.dc.html": {
+   "x": 0,
+   "y": 10320,
+   "w": 1920,
+   "h": 1080,
+   "title": "8 Store search results"
+  },
+  "Store-search-tr.dc.html": {
+   "x": 2000,
+   "y": 10320,
+   "w": 1920,
+   "h": 1080,
+   "title": "8 Store search results · Türkçe"
+  },
+  "Store-search-720.dc.html": {
+   "x": 4000,
+   "y": 10320,
+   "w": 1280,
+   "h": 720,
+   "title": "8 Store search results · 720p"
+  },
+  "Store-search-tr-720.dc.html": {
+   "x": 5360,
+   "y": 10320,
+   "w": 1280,
+   "h": 720,
+   "title": "8 Store search results · Türkçe · 720p"
+  },
+  "Rom.dc.html": {
+   "x": 0,
+   "y": 11520,
+   "w": 1920,
+   "h": 1080,
+   "title": "9 ROM Manager, the games of a system (the kit's cover grid)"
+  },
+  "Rom-tr.dc.html": {
+   "x": 2000,
+   "y": 11520,
+   "w": 1920,
+   "h": 1080,
+   "title": "9 ROM Manager, the games of a system (the kit's cover grid) · Türkçe"
+  },
+  "Rom-720.dc.html": {
+   "x": 4000,
+   "y": 11520,
+   "w": 1280,
+   "h": 720,
+   "title": "9 ROM Manager, the games of a system (the kit's cover grid) · 720p"
+  },
+  "Rom-tr-720.dc.html": {
+   "x": 5360,
+   "y": 11520,
+   "w": 1280,
+   "h": 720,
+   "title": "9 ROM Manager, the games of a system (the kit's cover grid) · Türkçe · 720p"
+  },
+  "Room-125-bar.dc.html": {
+   "x": 0,
+   "y": 12720,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 UI size 125 %, focus on the filter bar"
+  },
+  "Room-125.dc.html": {
+   "x": 0,
+   "y": 13920,
+   "w": 1920,
+   "h": 1080,
+   "title": "11 UI size 125 %, focus in the grid: title and bar give way"
+  },
+  "Room-125-tr.dc.html": {
+   "x": 2000,
+   "y": 13920,
+   "w": 1920,
+   "h": 1080,
+   "title": "11 UI size 125 %, focus in the grid: title and bar give way · Türkçe"
+  },
+  "Room-150.dc.html": {
+   "x": 0,
+   "y": 15120,
+   "w": 1920,
+   "h": 1080,
+   "title": "12 UI size 150 %"
+  },
+  "Room-200.dc.html": {
+   "x": 0,
+   "y": 16320,
+   "w": 1920,
+   "h": 1080,
+   "title": "13 UI size 200 %"
+  },
+  "Main.dc.html": {
+   "x": 0,
+   "y": 17820,
+   "w": 1920,
+   "h": 1080,
+   "title": "Main: the parameterised screen (scene, lang, theme)"
+  }
+ },
+ "order": [
+  "Compare.dc.html",
+  "Compare-tr.dc.html",
+  "Rules.dc.html",
+  "Rules-tr.dc.html",
+  "Apps.dc.html",
+  "Apps-tr.dc.html",
+  "Apps-720.dc.html",
+  "Apps-tr-720.dc.html",
+  "Apps-light.dc.html",
+  "Apps-bar.dc.html",
+  "Apps-bar-tr.dc.html",
+  "Apps-small.dc.html",
+  "Apps-small-tr.dc.html",
+  "Apps-small-720.dc.html",
+  "Apps-small-tr-720.dc.html",
+  "Store.dc.html",
+  "Store-tr.dc.html",
+  "Store-720.dc.html",
+  "Store-tr-720.dc.html",
+  "Store-games.dc.html",
+  "Store-search.dc.html",
+  "Store-search-tr.dc.html",
+  "Store-search-720.dc.html",
+  "Store-search-tr-720.dc.html",
+  "Rom.dc.html",
+  "Rom-tr.dc.html",
+  "Rom-720.dc.html",
+  "Rom-tr-720.dc.html",
+  "Room-125-bar.dc.html",
+  "Room-125.dc.html",
+  "Room-125-tr.dc.html",
+  "Room-150.dc.html",
+  "Room-200.dc.html",
+  "Main.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": -200,
+   "text": "2:3 covers everywhere",
+   "kind": "title1",
+   "maxW": 1920
+  },
+  "n1": {
+   "x": -1100,
+   "y": 0,
+   "w": 1000,
+   "fill": "orange",
+   "size": 24,
+   "text": "For the owner to decide: what an app shows when it has no 2:3 picture. Recommended is B: its own icon, large, on its own colour, the same everywhere. The apps on these boards are made up and their icons are drawn as stand-ins, except ROM Manager, which is ours."
+  },
+  "n2": {
+   "x": -1100,
+   "y": 1920,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "text": "One rule for every card: a real cover first; for a game, its wide picture cropped; then the icon; then the first letter. An app's wide picture is never cropped into a card."
+  },
+  "n3": {
+   "x": -1100,
+   "y": 6720,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "text": "Apps get the Games page's two sizes, Medium (6 columns) and Small (7). Large goes away, as it did for games."
+  },
+  "n4": {
+   "x": -1100,
+   "y": 7920,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "text": "The Store uses the Small card: seven in a row instead of five and a half, and one row on screen with the next one's title under it."
+  },
+  "n5": {
+   "x": -1100,
+   "y": 12720,
+   "w": 1000,
+   "fill": "orange",
+   "size": 24,
+   "text": "Today a large UI size falls back to wide cards. Instead, the title and the bar give way while you are in the grid, as the top of Home does, and come back when you go up. The card size you chose stays. If a whole cover still does not fit (150 and 200 %), the cover gets smaller and keeps its shape."
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-22T08:00:00Z"
+  }
+ ]
+}
