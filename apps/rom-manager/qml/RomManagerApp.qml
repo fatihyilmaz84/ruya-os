@@ -64,7 +64,8 @@ FocusScope {
     // stack shows it.
     function createPage(component, properties) {
         const item = component.createObject(pageHost, Object.assign({
-            overlay: dialogLayer, jobs: romJobs, bleedSide: marginX, bleedBottom: marginY + (Theme.glyphSize + Theme.spaceM) * u
+            overlay: dialogLayer, jobs: romJobs, bleedSide: marginX, bleedBottom: marginY + (Theme.glyphSize + Theme.spaceM) * u,
+            headRoom: Qt.binding(() => pageHost.y - tabBar.y - tabBar.height)
         }, properties))
         if (!item) {
             console.warn("rom-manager: a page could not be made:", component.errorString())
@@ -213,6 +214,7 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         text: root.page ? root.page.title : ""
+        opacity: root.page ? root.page.headOpacity : 1
     }
 
     // The content area: 204 u under the safe area's top, y 258 at 1080p (04 §5.6 "Frame": where the first row of every

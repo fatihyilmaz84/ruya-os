@@ -49,6 +49,33 @@ Item {
         }
     }
 
+    readonly property string kitFixtures: Qt.resolvedUrl("../kit/tests/fixtures").toString()
+
+    Component {
+        id: iconBoardComponent
+        Rectangle {
+            width: 1520
+            height: 560
+            color: Theme.background
+            Row {
+                anchors.centerIn: parent
+                spacing: Theme.spaceXl
+                Repeater {
+                    model: [{ size: 264, icon: "/icon-orange.png", lit: true }, { size: 224, icon: "/icon-orange.png" },
+                            { size: 264, icon: "/icon-grey.png" }, { size: 224, icon: "/icon-grey.png" }, { size: 224, icon: "" }]
+                    CoverCard {
+                        required property var modelData
+                        width: modelData.size
+                        itemId: "org.example.App" + modelData.size
+                        title: "An app"
+                        focused: modelData.lit ?? false
+                        art: ({ icon: modelData.icon === "" ? "" : host.kitFixtures + modelData.icon })
+                    }
+                }
+            }
+        }
+    }
+
     TestCase {
         id: tc
         name: "CoverCard"
@@ -247,6 +274,57 @@ Item {
             tryCompare(card, "scale", Theme.focusScale)
             compare(art.decodeSize, wanted)
             compare(make({ width: 0 }).decodeSize, Qt.size(1, 1), "never 0, which means the file's size")
+        }
+
+        // RUY-2082 (04 §5.13 "Icon card"): an item with no picture but an icon shows the icon whole in the middle, 0.6 of the
+        // art's width in whole pixels, decoded at the size the focused card draws; no letter.
+        function test_the_icon_card_data() {
+            return [{ tag: "medium", width: 264, u: 1, icon: 158 }, { tag: "small", width: 224, u: 1, icon: 134 },
+                    { tag: "medium, 720p", width: 264, u: 2 / 3, icon: 106 }]
+        }
+        function test_the_icon_card(data) {
+            const card = make({ u: data.u, width: data.width * data.u, art: { hero: "/x.png", icon: host.kitFixtures + "/icon-orange.png" } })
+            const icon = findChild(card, "artIcon")
+            tryVerify(() => icon.visible, 5000)
+            compare(card.picture, "", "an app's wide picture is not used")
+            compare(icon.width, data.icon)
+            compare(icon.height, data.icon)
+            const r = inCard(card, icon)
+            fuzzyCompare(r.x + r.width / 2, card.width / 2, 0.01)
+            fuzzyCompare(r.y + r.height / 2, card.artHeight / 2, 0.01)
+            compare(icon.sourceSize.width, Math.ceil(data.icon * Theme.focusScale * Screen.devicePixelRatio))
+            verify(!findChild(card, "artMonogram").visible)
+        }
+
+        // Its ground and glow are the icon's hue; an icon without one (grey) leaves both the id's; a picture takes over.
+        function test_the_icon_cards_ground() {
+            const art = c => artOf(c)
+            const orange = make({ art: { icon: host.kitFixtures + "/icon-orange.png" } })
+            tryVerify(() => art(orange).iconGround && art(orange).sampled, 5000)
+            const hue = Qt.rgba(230 / 255, 120 / 255, 30 / 255, 1).hslHue
+            fuzzyCompare(art(orange).groundHue, hue, 0.01)
+            fuzzyCompare(art(orange).glowColor.hslHue, hue, 0.01)
+            verify(Math.abs(art(orange).hue - hue) > 0.05, "not the id's hue: the test would prove nothing")
+            verify(Qt.colorEqual(art(orange).gradient.stops[0].color, Theme.artTop(art(orange).groundHue)))
+            const grey = make({ art: { icon: host.kitFixtures + "/icon-grey.png" } })
+            tryVerify(() => art(grey).iconGround && art(grey).sampled, 5000)
+            compare(art(grey).groundHue, art(grey).hue)
+            verify(Qt.colorEqual(art(grey).glowColor, Theme.glowFallback(art(grey).hue)), "no grey glow on a coloured ground")
+            compare(art(grey).glowStrength, Theme.glowFallbackStrength)
+            orange.art = { cover: artFixtures + "/romcover.png", icon: host.kitFixtures + "/icon-orange.png" }
+            tryVerify(() => art(orange).pictureReady, 20000)
+            verify(!findChild(orange, "artIcon").visible, "the cover covers the card")
+        }
+
+        // The icon card at both sizes: a coloured icon, a grey one, and the letter beside them (dev.ps1 shots).
+        function test_zz_screenshots_icons() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = 1520
+            const board = createTemporaryObject(iconBoardComponent, host)
+            wait(900)
+            grabImage(board).save(shotsDir + "/" + "covercard-icons.png")
+            host.width = 600
         }
 
         // Every state on the small card, in Turkish (dev.ps1 shots).

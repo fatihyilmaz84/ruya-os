@@ -41,7 +41,7 @@ else()
     qt_add_library(ruyakit STATIC)
 endif()
 
-set_source_files_properties(qml/Theme.qml qml/themes/Themes.qml qml/themes/ThemeMath.qml qml/Glyphs.qml qml/CapsText.qml qml/BackKey.qml qml/ControlState.qml qml/GlareGate.qml qml/LiquidGate.qml qml/ItemOffset.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/themes/Themes.qml qml/themes/ThemeMath.qml qml/Glyphs.qml qml/CapsText.qml qml/BackKey.qml qml/ControlState.qml qml/GlareGate.qml qml/LiquidGate.qml qml/ItemOffset.qml qml/CoverArt.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(ruyakit
     URI RuyaKit
@@ -108,6 +108,8 @@ qt_add_qml_module(ruyakit
         qml/CoverCard.qml
         qml/SystemTile.qml
         qml/RowGrid.qml
+        qml/CoverArt.qml
+        qml/CoverGrid.qml
         qml/SettingsPane.qml
         qml/TabBar.qml
         qml/DialogCard.qml

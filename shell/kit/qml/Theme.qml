@@ -210,6 +210,8 @@ QtObject {
     readonly property real cardCaptionHeight: 72    // name + one line under the art (Store card, cover card)
     function cardArtHeight(width) { return width * 9 / 16 }
     function cardCoverHeight(width) { return width * 3 / 2 }
+    // The caption under a cover: name and one line, or the one-line name alone (`spaceXs` and its 30 line box, 04 §5.7, §5.13).
+    function cardCoverCaption(lines) { return lines > 1 ? cardCaptionHeight : spaceXs + 30 }
     readonly property real glyphSize: 40    // controller button glyph (hint bar)
     readonly property real focusRingWidth: 4
     readonly property real focusRingOffset: 7

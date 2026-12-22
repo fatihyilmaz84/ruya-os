@@ -17,6 +17,9 @@ Rectangle {
     // The app's own icon (RUY-1150, 04 §5.6): drawn, 128 u, centred with its top 26 u from the art's top, on the tint
     // while there is no picture, in place of the letter. "" for art that never takes an icon (the letter stays).
     property string icon
+    // The icon's share of the art's width (the icon card, 04 §5.13): the icon stands in the middle, on a ground of its own hue,
+    // and the glow is that hue too. 0 is the wide card's icon as described above.
+    property real iconShare: 0
     property bool monogram: true // the letter; off for full-screen art (the Home hero)
     property real monogramSize: Theme.typeHero   // the letter's size (a type token); smaller art takes a smaller one (the Hub's running strip)
     property real monogramTop: -1                // the letter's top from the art's top, in u; negative: centred (a system tile's, 04 §5.6)
@@ -57,8 +60,10 @@ Rectangle {
     property bool glowing: false
     property var sample: ({})
     readonly property bool sampled: sample.color !== undefined
-    readonly property color glowColor: sampled ? sample.color : Theme.glowFallback(hue)
-    readonly property real glowStrength: sampled ? sample.strength : Theme.glowFallbackStrength
+    // An icon with no hue of its own (black, white, grey) leaves its card the id's, ground and glow.
+    readonly property bool glowSampled: sampled && !(iconGround && sample.neutral)
+    readonly property color glowColor: glowSampled ? sample.color : Theme.glowFallback(hue)
+    readonly property real glowStrength: glowSampled ? sample.strength : Theme.glowFallbackStrength
 
     // The current `picture` has loaded (RUY-1480): the one rule for "this art's picture is there" (Shell's top-bar light
     // reads it). Not the Image's status alone: it describes `picture` only once showPicture() has handed it over.
@@ -97,9 +102,9 @@ Rectangle {
         return Qt.rect(fitAlign === Qt.AlignRight ? fitArea.x + fitArea.width - w : fitArea.x + (fitArea.width - w) / 2,
                        fitArea.y + (fitArea.height - h) / 2, w, h)
     }
-    // The ground of a fitted picture: the placeholder tint (light 0.42 to 0.18) of the picture's own hue, the id's until it
-    // is sampled. An achromatic picture (no hue, -1) keeps the id's.
-    readonly property real groundHue: sampled && glowColor.hslHue >= 0 ? glowColor.hslHue : hue
+    // The ground of a fitted picture or of an icon card: the placeholder tint (light 0.42 to 0.18) of the picture's or the
+    // icon's own hue, the id's until it is sampled. One without a hue (black, white, grey) keeps the id's.
+    readonly property real groundHue: (fitted || iconGround) && sampled && !sample.neutral ? sample.color.hslHue : hue
     // The picture is drawn: the cropped one or the fitted one.
     readonly property bool pictureShown: fitted ? fitImage.status === Image.Ready : image.visible
 
@@ -114,9 +119,12 @@ Rectangle {
     // Asked once the picture itself has loaded (RUY-1480): a remote picture's bytes are then in the host's cache,
     // so the palette's fetch reads them there instead of downloading them a second time.
     function lookup() {
-        sample = (glowing || fitted) && pictureReady ? ArtPalette.colorsOf(picture) : ({})
+        const source = pictureReady ? (glowing || fitted ? picture : "") : (iconGround ? icon : "")
+        sample = source !== "" ? ArtPalette.colorsOf(source) : ({})
     }
     onFittedChanged: lookup()
+    onIconGroundChanged: lookup()
+    onIconChanged: lookup()
     onPictureReadyChanged: lookup()
     onPictureChanged: {
         showPicture()
@@ -130,7 +138,7 @@ Rectangle {
     Connections {
         target: ArtPalette
         function onSampled(source) {
-            if (source === art.picture)
+            if (source === art.picture || source === art.icon)
                 art.lookup()
         }
     }
@@ -160,8 +168,8 @@ Rectangle {
     readonly property bool fillClear: !fitted && (bare || (masked && image.visible))
     // Both stops clear. (Setting `gradient` to null instead leaves a white rectangle on a GPU window.)
     gradient: Gradient {
-        GradientStop { position: 0.0; color: art.fillClear ? "transparent" : Theme.artTop(art.fitted ? art.groundHue : art.hue) }
-        GradientStop { position: 1.0; color: art.fillClear ? "transparent" : Theme.artBottom(art.fitted ? art.groundHue : art.hue) }
+        GradientStop { position: 0.0; color: art.fillClear ? "transparent" : Theme.artTop(art.groundHue) }
+        GradientStop { position: 1.0; color: art.fillClear ? "transparent" : Theme.artBottom(art.groundHue) }
     }
 
     // A path (Linux "/..." or a Windows drive "C:/...") becomes a file URL; a URL stays as it is.
@@ -171,6 +179,7 @@ Rectangle {
 
     // Shown once the icon has loaded and no picture covers the tint.
     readonly property bool iconShown: icon.length > 0 && iconImage.status === Image.Ready && !pictureShown
+    readonly property bool iconGround: iconShare > 0 && iconShown
 
     Text {
         objectName: "artMonogram"
@@ -220,12 +229,16 @@ Rectangle {
         id: iconImage
         objectName: "artIcon"
         visible: art.iconShown
-        width: 128 * art.u // token-ok: component-local, 04 §5.6 (a second component that needs it makes it a token)
+        // The icon card's icon is a whole number of pixels, decoded at the size the focused card draws.
+        readonly property real decoded: art.iconShare > 0 ? Math.ceil(width * Theme.focusScale * Screen.devicePixelRatio) : width
+        width: art.iconShare > 0 ? Math.round(art.width * art.iconShare)
+                                 : 128 * art.u // token-ok: component-local, 04 §5.6 (goes with the wide Apps card, RUY-2083)
         height: width
         x: (art.width - width) / 2
-        y: 26 * art.u // token-ok: component-local, clears the caption (04 §5.6)
+        y: art.iconShare > 0 ? (art.height - height) / 2
+                             : 26 * art.u // token-ok: component-local, clears the caption (04 §5.6)
         source: art.urlOf(art.icon)
-        sourceSize: Qt.size(width, height)
+        sourceSize: Qt.size(decoded, decoded)
         fillMode: Image.PreserveAspectFit
         asynchronous: true
     }

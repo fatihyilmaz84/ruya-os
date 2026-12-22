@@ -4,18 +4,17 @@ import RuyaKit
 import "modelSync.js" as ModelSync
 
 // The grid of the Systems tab (tiles) and of one system (game cards), 04 §5.6 "Systems" and "One system" (RUY-1409): the
-// kit's `RowGrid` (columns, glow room, whole-row scroll and the peek cue, shared with the shell's ArtGrid) with what the
-// ROM Manager's pages need. A page gives it the size of an item, the gap and a delegate. What it adds:
+// kit's `CoverGrid` (its place is the page's content area; cover sizes, columns, glow room, whole-row scroll, the peek cue
+// and the room rule) with what the ROM Manager's pages need. The game cards take the grid's cover size; the tiles give
+// their own size and gap. What it adds:
 //
-//   place     `y` and `height` from its parent (the page's content area): the first row rests at the area's top, y 258 at
-//             1080p, with the glow room above and below it
 //   model     `items` (a ListModel) is kept in step with the page's list by `apply()`: rows are matched by their key, so a
 //             delegate and the focus on it survive an update, and the focus follows the key: a removed focused row moves it
 //             to the next row, else the previous one
 //   keys      Accept is one press (ControlState.once: a key held down opens nothing again), Up from the first row is the
 //             page's `topReached()` (the frame takes the focus to the tab pill and Down brings it back to this item)
 //   endNear() the focus is within one row of the last item: the page loads the next page of a long list
-RowGrid {
+CoverGrid {
     id: grid
 
     // The rows of the grid; the page fills it with `apply()`.
@@ -62,15 +61,12 @@ RowGrid {
     function accept() {
         if (currentIndex < 0 || currentIndex >= count)
             return
-        const card = currentItem as ArtCard
+        const card = currentItem as CardBase
         card?.pulse()
         Sfx.select()
         activated(currentIndex)
     }
 
-    y: -glowPadV
-    height: parent ? parent.height + 2 * glowPadV : 0
-    placeWidth: parent ? parent.width : 0
     focus: true
     model: items
 
