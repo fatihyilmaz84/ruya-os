@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Shapes
 import RuyaShell
 
 // The Options menu (04 §5, 02 §1.7, designed RUY-4): the context menu of the one focused item. A glass
@@ -17,6 +18,7 @@ import RuyaShell
 //
 // `note` is the error note under the last row ("Store options are unavailable right now."); with no
 // row at all the sheet holds the title and the note, or the title and "No options for this yet.".
+// Under the sheet a light dim covers the screen, but for the item the menu belongs to (`hole`).
 // The owner (the Shell) fills the rows and the note and does what a row means.
 FocusScope {
     id: menu
@@ -117,6 +119,7 @@ FocusScope {
         currentId = rows.length > 0 ? rows[0].id : ""
         returnTo = Window.activeFocusItem
         place()
+        trackAnchor()
         shown = true
         const side = placedSide === "edge" ? Theme.pageSlide * u : (placedSide === "right" || placedSide === "above" ? -1 : 1) * Theme.spaceM * u
         slideVertical = placedSide === "above" || placedSide === "below"
@@ -235,14 +238,43 @@ FocusScope {
         placedY = y
     }
 
-    // The sheet follows its anchor while it is on screen: a list that is still scrolling to the card when the
-    // menu opens (Home's Continue playing) would otherwise leave it where the card was. A Timer, not a
+    // The dim's hole: the anchor's outline as it is drawn now (its scale and its page's slide included), in this item. A card's
+    // is its art's outline carried on around the caption under it, a row's its bar, a pill's its own. An anchor that is
+    // gone leaves no hole while the menu is open; the sheet's fade-out ends over the last one.
+    property rect hole
+    property real holeRadius: 0
+    property real holeFootRadius: 0
+
+    function trackAnchor() {
+        if (!anchor || !anchor.visible) {
+            if (shown)
+                hole = Qt.rect(0, 0, 0, 0)
+            return
+        }
+        const card = anchor as CardBase
+        const drawn = anchor.mapToItem(menu, Qt.rect(0, 0, anchor.width, anchor.height))
+        const radius = (card ? card.artRadius : (anchor as SettingControl)?.cornerRadius ?? anchor.height / 2)
+                       * drawn.height / Math.max(1, anchor.height)
+        hole = drawn
+        holeRadius = radius
+        holeFootRadius = card && card.artHeight < card.height ? 0 : radius     // a caption fills its corners
+    }
+    onAnchorChanged: if (!anchor) trackAnchor()
+
+    // The sheet follows its anchor while it is open: a list that is still scrolling to the card when the
+    // menu opens (Home's Continue playing) would otherwise leave it where the card was. The hole follows it until the
+    // fade-out ends: a row that opens a page slides the item away under it. A Timer, not a
     // FrameAnimation: it also runs in a window that presents no frames (PATTERNS.md, T-460).
     Timer {
+        objectName: "optionsFollow"
         interval: 16        // token-ok: one frame at 60 Hz, a poll and not an animation
         repeat: true
-        running: menu.shown && menu.anchor !== null
-        onTriggered: menu.place()
+        running: menu.visible && menu.anchor !== null
+        onTriggered: {
+            if (menu.shown)
+                menu.place()
+            menu.trackAnchor()
+        }
     }
 
     // ---- motion ----
@@ -259,6 +291,37 @@ FocusScope {
         property: "opacity"
         to: 0
         duration: Theme.focusMs
+    }
+
+    // ---- the dim ----
+    // One flat shape, no blur and no layer: it fades with the menu, so it is never there without one. The outer rectangle
+    // reaches past the screen, whose edge would otherwise get its antialiased rim.
+    Shape {
+        objectName: "optionsDim"
+        anchors.fill: parent
+        preferredRendererType: Shape.CurveRenderer
+
+        ShapePath {
+            fillRule: ShapePath.OddEvenFill
+            fillColor: Theme.menuDim
+            strokeColor: "transparent"
+
+            PathRectangle {
+                x: -Theme.spaceXs
+                y: -Theme.spaceXs
+                width: menu.width + 2 * Theme.spaceXs
+                height: menu.height + 2 * Theme.spaceXs
+            }
+            PathRectangle {
+                x: menu.hole.x
+                y: menu.hole.y
+                width: menu.hole.width
+                height: menu.hole.height
+                radius: menu.holeRadius
+                bottomLeftRadius: menu.holeFootRadius
+                bottomRightRadius: menu.holeFootRadius
+            }
+        }
     }
 
     // ---- the sheet ----

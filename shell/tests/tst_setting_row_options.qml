@@ -50,6 +50,15 @@ Item {
             acceptVerb: "Connect"
         }
         SettingRow {
+            id: inUse
+            objectName: "inUse"
+            kind: "item"
+            label: "The one in use, with a name that is far too long to stay whole beside what it says"
+            value: "Connected"
+            current: true
+            hasOptions: true
+        }
+        SettingRow {
             id: fact
             objectName: "fact"
             kind: "info"
@@ -156,6 +165,60 @@ Item {
         function test_an_item_row_can_name_its_verb() {
             compare(hintTexts(verbed), "accept Connect|options Options|back Back")
             compare(hintTexts(withMenu), "accept Select|options Options|back Back", "the default is untouched")
+        }
+
+        // ---- the options mark (RUY-2041) ----
+
+        function mark(row) { return findChild(row, "rowOptionsMark") }
+
+        // On the focused row, exactly while the hint bar (the resolver's list) names Options; dimmed rows included.
+        function test_the_mark_follows_the_options_hint() {
+            for (const dimmed of [false, true]) {
+                for (const row of [plain, withMenu, opensMenu, verbed, inUse, fact]) {
+                    row.dimmed = dimmed
+                    focusRow(row)
+                    const named = ControlState.resolveHints(row, row.hints).some(h => h.text === "Options")
+                    compare(mark(row)?.visible ?? false, named, row.objectName + (dimmed ? ", dimmed" : ""))
+                    row.dimmed = false
+                }
+            }
+            focusRow(plain)
+            for (const row of [withMenu, opensMenu, verbed, inUse])
+                verify(!mark(row).visible, row.objectName + ": none at rest")
+            compare(mark(plain), null, "a row without a menu has no such item")
+        }
+
+        function test_the_marks_place_is_kept_free() {
+            const placeOf = row => [findChild(row, "label").x, findChild(row, "label").width, valueOf(row).x, valueOf(row).width,
+                                    findChild(row, "currentMark").x].join(" ")
+            for (const row of [withMenu, inUse]) {
+                focusRow(plain)
+                const rest = placeOf(row)
+                focusRow(row)
+                compare(placeOf(row), rest, row.objectName + ": the focus moves nothing")
+                row.anchored = true
+                verify(!mark(row).visible, "the menu is open")
+                row.anchored = false
+                const m = mark(row)
+                compare(m.width, Theme.iconM)
+                compare(row.width - m.mapToItem(row, m.width, 0).x, 26, "26 u from the right edge")
+                compare(m.mapToItem(row, 0, m.height / 2).y, row.height / 2, "centred")
+                verify(!findChild(m, "optionsMarkDisc").visible, "the glyph alone")
+                compare(findChild(m, "optionsMarkGlyph").size, Theme.iconM)
+                const end = row === inUse ? findChild(row, "currentMark") : valueOf(row)
+                verify(end.x + end.width <= m.mapToItem(row, 0, 0).x, "what the row shows ends before it")
+                verify(findChild(row, "label").x + findChild(row, "label").width <= valueOf(row).x, "and the label before that")
+            }
+        }
+
+        function test_the_mark_goes_for_the_hold_ring() {
+            focusRow(withMenu)
+            keyPress(Qt.Key_Return)
+            verify(mark(withMenu).visible)
+            tryVerify(() => ring(withMenu).shown, 2000)
+            verify(!mark(withMenu).visible)
+            keyRelease(Qt.Key_Return)
+            verify(mark(withMenu).visible, "and comes back with a release")
         }
 
         // hasOptions: a tap acts on release.

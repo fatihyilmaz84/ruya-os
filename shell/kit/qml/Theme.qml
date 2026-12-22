@@ -98,6 +98,8 @@ QtObject {
     readonly property color entryKeyActiveFill: tok("entryKeyActiveFill") // latched key (Shift, symbols)
     readonly property color scrim: tok("scrim")                    // behind PIN pad and keyboard
     readonly property color scrimOverlay: tok("scrimOverlay")      // behind the Guide overlay
+    // Behind an open Options menu (04 §5, RUY-2041): the same light dim on every theme and tier, not themeable.
+    readonly property color menuDim: Qt.rgba(0, 0, 0, 0.3)
     readonly property color panel: tok("panel")                    // card of the Guide overlay
     readonly property color dangerFill: tok("dangerFill")          // confirm button of restart / power off
     readonly property color primaryFill: tok("primaryFill")        // the one main verb per screen (Play, Open Store)

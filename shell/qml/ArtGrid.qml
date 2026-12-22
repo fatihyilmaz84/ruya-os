@@ -50,8 +50,8 @@ RowGrid {
     readonly property real cardWidth: itemWidth * u
     readonly property real cardHeight: itemHeight * u
 
-    // The item under the cursor has an Options menu with at least one row: the hint bar offers Options (02 §1.7). An
-    // item with an empty menu gets no Options hint; its Menu key still opens the empty menu.
+    // The item under the cursor has an Options menu with at least one row: the hint bar offers Options (02 §1.7) and its card
+    // shows the options mark. An item with an empty menu gets neither; its Menu key still opens the empty menu.
     readonly property bool optionsOffered: activeFocus && currentIndex >= 0 && optionRows !== null
         && optionRows(surface, ids[currentIndex] ?? "").length > 0
     // The item under the cursor is running (the hint bar says Resume instead of Open).
@@ -138,6 +138,7 @@ RowGrid {
             picture: ArtRoles.cover(item.entry.art)
             focused: GridView.isCurrentItem && GridView.view.activeFocus
             anchored: GridView.isCurrentItem && grid.optionsOpenFor === modelData
+            optionsOffered: grid.optionsOffered
             holdShown: GridView.isCurrentItem && hold.ringShown
             holdProgress: hold.ringProgress
             opacity: grid.peeks(y, height, GridView.isCurrentItem) ? Theme.peekOpacity : 1
@@ -162,6 +163,8 @@ RowGrid {
             icon: grid.iconFallback ? (item.entry.art?.icon ?? "") : ""
             focused: GridView.isCurrentItem && GridView.view.activeFocus
             anchored: GridView.isCurrentItem && grid.optionsOpenFor === modelData
+            optionsPlace: grid.optionRows !== null
+            optionsOffered: grid.optionsOffered
             holdShown: GridView.isCurrentItem && hold.ringShown
             holdProgress: hold.ringProgress
             opacity: grid.peeks(y, height, GridView.isCurrentItem) ? Theme.peekOpacity : 1
