@@ -3399,10 +3399,17 @@ case "$*" in
 *CreateProfile*) echo "create ${*: -5}" >> "$MP_LOG"; [ "$FAKE_BUG" = refused ] && echo 'ssuu "not-allowed" "" 0 0' || echo 'ssuu "ok" "p7" 0 0';;
 *SwitchTo*) echo "switch ${*: -2}" >> "$MP_LOG"; echo 'suu "ok" 0 0';;
 *DeleteProfile*) echo "delete ${*: -3}" >> "$MP_LOG"; [ "$FAKE_BUG" = stays ] && echo 'suu "failed" 0 0' || echo 'suu "ok" 0 0';;
+*GetHome*) echo '{"type":"sa{sv}","data":["ok",{"hidden":{"type":"as","data":[]},"rows":{"type":"a(sb)","data":[["continue",false],["pinned",false],["added",false]]},"pinned":{"type":"as","data":[]}}]}';;
 esac
 FAKEEOF
-chmod +x "$mp/bin/busctl"
-mprun() { : > "$mp/log"; MP_LOG="$mp/log" FAKE_BUG="${1:-}" PATH="$mp/bin:$PATH" bash "$here/vm-library-check.sh" madeprofile 2>&1; }
+printf '#!/usr/bin/env bash\nshift 3; exec "$@"\n' > "$mp/bin/runuser"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$mp/bin/systemctl"
+printf '#!/usr/bin/env bash\nexit 1\n' | tee "$mp/bin/gpg" > "$mp/bin/flatpak"
+chmod +x "$mp/bin/"*
+mprun() { # [bug [mode]]
+    : > "$mp/log"
+    MP_LOG="$mp/log" FAKE_BUG="${1:-}" PATH="$mp/bin:$PATH" bash "$here/vm-library-check.sh" "${2:-madeprofile}" 2>&1
+}
 out="$(mprun)"; rc=$?
 [ "$rc" = 0 ] && pass "vm-library-check.sh madeprofile: exit 0" || fail "vm-library-check.sh madeprofile: exit $rc: $out"
 [ "$(cat "$mp/log")" = "create p1 1234 Check Profile standard 
@@ -3414,6 +3421,11 @@ for c in "nobody|FAIL: a profile is needed" "refused|FAIL: CreateProfile Check P
     expect_contains "vm-library-check.sh madeprofile, ${c%%|*}: caught" "$out" "${c#*|}"
     [ "$rc" = 1 ] && pass "vm-library-check.sh madeprofile, ${c%%|*}: exit 1" || fail "vm-library-check.sh madeprofile, ${c%%|*}: exit $rc"
 done
+# home stops half way (gpg fails, so there is no test repository): the exit trap removes the profile it made.
+out="$(mprun "" home)"; rc=$?
+[ "$rc" = 1 ] && expect_contains "vm-library-check.sh home, stopped half way: it says why" "$out" "FAIL: cannot build the test repository" || fail "vm-library-check.sh home, stopped half way: exit $rc: $out"
+[ "$(cat "$mp/log")" = "create p1 1234 Check Home standard 
+delete p1 1234 p7" ] && pass "vm-library-check.sh home, stopped half way: the made profile is removed" || fail "vm-library-check.sh home, stopped half way: calls: $(cat "$mp/log")"
 for c in home runners; do
     body="$(sed -n "/^${c}_check() {/,/^}/p" "$here/vm-library-check.sh")"
     made="$(echo "$body" | grep -n '="$made_profile"' | cut -d: -f1 | head -1)"; again="$(echo "$body" | grep -n 'systemctl restart ruya-library' | cut -d: -f1 | head -1)"

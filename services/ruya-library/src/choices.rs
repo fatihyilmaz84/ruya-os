@@ -95,9 +95,8 @@ pub fn valid_choice(choice: &str) -> bool {
 }
 
 /// The profile whose file (`<id>.json`), a copy of it moved aside or the temporary file of a write
-/// that never ended (a power cut) `name` is. The console's files
-/// have a dot before their `.json`, so they are nobody's; `all-profiles.json` is the profile
-/// `all-profiles`' file.
+/// that never ended (a power cut) `name` is. The console's files have a dot before their `.json`, so
+/// they are nobody's; `all-profiles.json` is the profile `all-profiles`' file.
 fn profile_of(name: &str) -> Option<&str> {
     original_name(name)
         .strip_suffix(PROFILE_SUFFIX)

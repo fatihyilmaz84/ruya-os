@@ -180,6 +180,21 @@ fn the_next_start_cleans_up_after_a_delete_it_missed() {
     library.check(&["p1"], "after the start");
 }
 
+/// A profile that chose nothing has no file: after a restart its Steam record is all there is of it.
+#[test]
+fn a_profile_with_a_steam_record_only_leaves_nothing() {
+    let (_, before) = Profiles1::absent();
+    let library = Library::new(before);
+    library.with(|lib| lib.put_steam("p9", steam_read(&["70"], &[], true)));
+    library.with(|lib| lib.put_steam("p9", steam_read(&["70", "220"], &[], true)));
+    let (mut profiles1, service) = Profiles1::new(&["p1"], &[]);
+    let library = serve(service, library.state);
+    assert_eq!(library.kept("p9"), (0, true, true, 0));
+    library.follow(&mut profiles1);
+    profiles1.settle();
+    assert_eq!(library.kept("p9"), (0, false, false, 0));
+}
+
 #[test]
 fn no_answer_an_error_or_half_an_answer_removes_nothing() {
     let (mut profiles1, service) = Profiles1::absent();
