@@ -60,8 +60,17 @@
   /var/lib/ruyaos/platform/profiles/<profile-id>.json (removed with the profile), or unset
   (Manage.ClearPermission), which is the capability's default: "allow" for "lifecycle", "ask" for
   the ROM families (the app has to ask; an unset key is never a silent no). A temporary guest keeps
-  nothing (a set or a clear for it is "not-allowed"). The capability keys follow one grammar, the
-  families of ListCapabilities:
+  nothing (a set or a clear for it is "not-allowed").
+  A choice is for the app it was made for, not for whoever has the app id (ADR-064): it is stored
+  with the app's deployed commit and its maker (Library1.InstalledApps). It counts for an instance
+  that runs that commit, or another commit of the same maker (an update). For another build, one of
+  another maker or of an unsigned app, it is as if unset: the app has to ask again, and until the
+  player answers its calls are "not-allowed". While the service cannot tell whose build runs
+  (Library1 has no answer yet, or no commit for the app), an allowed choice for another commit is
+  unset and a denied one holds. The choices of an app that is removed, or replaced by another
+  maker's, are deleted once the service sees it, also when that happened while it was down. The
+  commit is read from the instance's own .flatpak-info, which no app can write.
+  The capability keys follow one grammar, the families of ListCapabilities:
     "lifecycle"       the Lifecycle interface
     "rom.<sha1>"      one ROM by its primary hash: 40 lowercase hex digits; at most 256 of these
                       per (profile, app), a 257th SetPermission is "limit-reached"
@@ -143,7 +152,8 @@
                         never returned until in-place locations exist (ADR-048 A11 point 10);
                         ManageResponse of Play: a member of the entry is on a drive that is absent
     "failed"            internal error (the permission file could not be read or written; a
-                        corrupt file is never overwritten; SetPermission of a "roms.<system>"
+                        corrupt file is never overwritten; SetPermission: an allow for an app that
+                        is not installed, or whose build is not known now; SetPermission of a "roms.<system>"
                         while the systems file was not read when the service started; the ROM
                         door: GameData1 did not answer, or the instance holds as many ROMs as it
                         may this time; RomsManage: GameData1 did not answer, or answered a word
@@ -875,7 +885,8 @@
     </method>
 
     <!-- The player's choices for `profile_id`: every (app id, capability, allowed) that was set,
-         true for allowed and false for denied. A pair that is not listed is unset: its family's
+         true for allowed and false for denied (the installed app's; one that is out of date goes
+         within seconds of the change, see Permissions above). A pair that is not listed is unset: its family's
          default. "ok", "invalid-argument" (also: no such profile), "not-allowed", "failed". -->
     <method name="ListPermissions">
       <arg name="profile_id" type="s" direction="in"/>
@@ -883,7 +894,9 @@
       <arg name="permissions" type="a(ssb)" direction="out"/>
     </method>
 
-    <!-- Sets one choice, allowed (true) or denied (false), written at once. Denying ends what the
+    <!-- Sets one choice, allowed (true) or denied (false), for the app installed now, written at
+         once. An allow for an app whose build is not known (not installed, or Library1 has no answer
+         within 2 seconds) is "failed": it would count for nobody. A denial is stored anyway. Denying ends what the
          app holds of it (Lifecycle: its registrations; the instance grants of that key). "ok",
          "invalid-argument" (a malformed profile or app id, a key that is no family's, no such
          profile; a "roms.<system>" of a system the systems file does not list), "not-allowed"
@@ -1030,7 +1043,7 @@
          "roms.all"; a "pick" has no key, so it counts only this time, and so does a temporary
          guest's), "once" (only this time: kept in memory for this instance, never written),
          "deny" (stored as a no: the same keys; a "pick" stores nothing) or "cancel" (nothing
-         stored). `ids` are the entries the player picked ("pick") or confirmed ("hash"), each
+         stored). What is stored is for the build of the app that asked (Permissions above). `ids` are the entries the player picked ("pick") or confirmed ("hash"), each
          checked with GameData1 (its system, and for "hash" its primary SHA-1 against the
          request's); empty for "system", "all", "deny" and "cancel". The app then hears
          RomAccessResponse: granted with those ids for "always" and "once", cancelled for "deny"

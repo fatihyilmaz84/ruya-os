@@ -1521,7 +1521,7 @@ fn installed_apps(scenario: &Instances) -> AppList {
                 commit: IMAGE_LAUNCH_COMMIT.to_owned(),
                 maker: Some("image".to_owned()),
             };
-            (app.app_id.clone(), build)
+            (app.app_id.clone(), Some(build))
         })
         .collect();
     AppList::new(move || {

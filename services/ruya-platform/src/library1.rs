@@ -18,7 +18,8 @@ pub const LIBRARY_PATH: &str = "/org/ruyaos/Library1";
 /// While Library1 has no complete list it is asked again this often.
 const RETRY: Duration = Duration::from_secs(5);
 
-/// A row of `InstalledApps`: app id, installation, commit, maker ("" for nobody).
+/// A row of `InstalledApps`: app id, installation, commit ("": its build cannot be told now), maker
+/// ("" for nobody).
 type Row = (String, String, String, String);
 
 /// The list of an `InstalledApps` answer; `None` unless it is `ok` and every row is well formed (a
@@ -29,8 +30,14 @@ pub fn apps_of(status: &str, rows: Vec<Row>) -> Option<Apps> {
     }
     rows.into_iter()
         .map(|(id, _installation, commit, maker)| {
+            if !valid_app_id(&id) {
+                return None;
+            }
+            if commit.is_empty() && maker.is_empty() {
+                return Some((id, None));
+            }
             let maker = (!maker.is_empty()).then_some(maker);
-            (valid_app_id(&id) && valid_checksum(&commit)).then_some((id, Build { commit, maker }))
+            valid_checksum(&commit).then_some((id, Some(Build { commit, maker })))
         })
         .collect()
 }
@@ -115,13 +122,17 @@ mod tests {
         let commit = "a1".repeat(32);
         let good = row("org.example.Racer", &commit, "remote:flathub");
         let nobodys = row("org.example.Chess", &commit, "");
-        let apps = apps_of("ok", vec![good.clone(), nobodys]).expect("a list");
-        assert_eq!(
-            apps["org.example.Racer"].maker.as_deref(),
-            Some("remote:flathub")
-        );
-        assert_eq!(apps["org.example.Racer"].commit, commit);
-        assert_eq!(apps["org.example.Chess"].maker, None);
+        let half = row("org.example.Half", "", "");
+        let apps = apps_of("ok", vec![good.clone(), nobodys, half]).expect("a list");
+        let build = |maker: Option<&str>| {
+            Some(Build {
+                commit: commit.clone(),
+                maker: maker.map(str::to_owned),
+            })
+        };
+        assert_eq!(apps["org.example.Racer"], build(Some("remote:flathub")));
+        assert_eq!(apps["org.example.Chess"], build(None));
+        assert_eq!(apps["org.example.Half"], None, "cannot be told");
         assert_eq!(
             apps_of("ok", Vec::new()),
             Some(Apps::new()),
@@ -132,6 +143,7 @@ mod tests {
         for bad in [
             row("racer", &commit, ""),
             row("org.example.Chess", "a1b2", ""),
+            row("org.example.Chess", "", "remote:flathub"),
         ] {
             assert_eq!(apps_of("ok", vec![good.clone(), bad]), None);
         }

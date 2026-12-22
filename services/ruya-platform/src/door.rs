@@ -963,7 +963,7 @@ pub(crate) mod tests {
     /// The installed apps `ids`, each in the build [`World::app`]'s callers run, one maker's.
     pub fn installed(ids: &[String]) -> Apps {
         ids.iter()
-            .map(|id| (id.clone(), build(IMAGE_LAUNCH_COMMIT, Some("image"))))
+            .map(|id| (id.clone(), Some(build(IMAGE_LAUNCH_COMMIT, Some("image")))))
             .collect()
     }
 

@@ -1677,11 +1677,13 @@ fn grant(
         }
         Scope::System { .. } | Scope::All => {
             let key = scope.library_key().unwrap_or_default();
-            let stored = always && {
+            // A stored yes counts for nobody while the app's build cannot be told (`builds.rs`): the
+            // instance that was answered holds the key itself then.
+            let holds = always && {
                 status = store(door, who, std::slice::from_ref(&key), true, by);
-                status == Status::Ok
+                status == Status::Ok && door.may_use(who, &key) == Ok(true)
             };
-            (stored || door.grants_mut().grant_key(who, &key), Vec::new())
+            (holds || door.grants_mut().grant_key(who, &key), Vec::new())
         }
     };
     let Ok(r) = handler(door) else {
@@ -2805,6 +2807,25 @@ mod tests {
             }
             assert_eq!(t.library.reads(), 1, "{now:?}");
         }
+    }
+
+    /// An app Flatpak left half changed: no stored yes counts, so the player is asked at each start,
+    /// and what they answer holds for the instance that asked.
+    #[test]
+    fn an_always_for_an_app_whose_build_cannot_be_told_holds_for_the_instance() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, APP, "2")]);
+        t.library.installs(&[(APP, "", None)]);
+        assert!(block_on(t.apps.read(&t.core)));
+        let opened = t.request(&apps[0], "all", &Args::new());
+        assert!(requested(&t.notices()), "the card");
+        assert_eq!(t.answer(&opened.request, "always", &[]), Status::Ok);
+        assert_eq!(t.list(&apps[0], "all").map(|l| l.len()), Ok(4));
+        let next = t.list(&apps[1], "all").err();
+        assert_eq!(next, Some(Status::NotAllowed), "the next instance asks");
+        // Its build is known again: the stored answer counts.
+        t.library.installs(&[(APP, IMAGE_LAUNCH_COMMIT, None)]);
+        assert!(block_on(t.apps.read(&t.core)));
+        assert_eq!(t.list(&apps[1], "all").map(|l| l.len()), Ok(4));
     }
 
     /// RUY-1369: `args` that cannot be read end the request `invalid-argument`: nothing opens

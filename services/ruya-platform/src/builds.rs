@@ -11,7 +11,9 @@
 //!
 //! Every good list is also gone through with the stored choices ([`AppList::read`],
 //! `Platform::follow_apps`): the maker's update takes them along, those of an app that is gone or
-//! another maker's are deleted. No answer deletes nothing.
+//! another maker's are deleted. No answer deletes nothing. An app whose build cannot be told now
+//! (Flatpak changes it, or was stopped by a power cut) keeps its choices: no allow of it counts, a no
+//! does.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -19,7 +21,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use futures_lite::future::Boxed;
-use ruya_flatpak::maker::Build;
+use ruya_flatpak::maker::{Build, Carried};
 
 use crate::door::{with, Gate, Platform};
 use crate::identity::{Caller, Identity};
@@ -32,8 +34,8 @@ pub const READ_LIMIT: Duration = Duration::from_secs(2);
 /// an update.
 const MAX_EARLIER: usize = 4;
 
-/// The installed apps: app id -> its build.
-pub type Apps = BTreeMap<String, Build>;
+/// The installed apps: app id -> its build, `None` when that cannot be told now.
+pub type Apps = BTreeMap<String, Option<Build>>;
 
 /// What the door knows of the installed apps.
 #[derive(Debug, Default)]
@@ -47,13 +49,22 @@ pub struct Builds {
 }
 
 impl Builds {
-    /// The build of `app_id` in the last good list.
-    pub fn installed(&self, app_id: &str) -> Option<&Build> {
-        self.installed.as_ref()?.get(app_id)
+    /// What the last good list says of `app_id`: `None` when it is not in it (or there is none).
+    fn listed(&self, app_id: &str) -> Option<Option<&Build>> {
+        Some(self.installed.as_ref()?.get(app_id)?.as_ref())
     }
 
-    /// The build of `app_id` with this `commit`, installed now or before an update.
+    /// The build of `app_id` in the last good list.
+    pub fn installed(&self, app_id: &str) -> Option<&Build> {
+        self.listed(app_id).flatten()
+    }
+
+    /// The build of `app_id` with this `commit`, installed now or before an update; `None` too while
+    /// the installed one cannot be told.
     pub fn of_commit(&self, app_id: &str, commit: &str) -> Option<&Build> {
+        if self.listed(app_id) == Some(None) {
+            return None;
+        }
         self.installed(app_id)
             .into_iter()
             .chain(self.earlier.get(app_id).into_iter().flatten())
@@ -61,14 +72,17 @@ impl Builds {
     }
 
     /// Is `choice` for the instance of `app_id` that runs `commit`? `None`: that cannot be told, a
-    /// maker is not known.
+    /// maker or the installed build is not known.
     fn is_for(&self, choice: &Choice, app_id: &str, commit: Option<&str>) -> Option<bool> {
         let (made_for, commit) = (choice.build.as_ref()?, commit?);
+        if self.listed(app_id) == Some(None) {
+            return None;
+        }
         if made_for.commit == commit {
             return Some(true);
         }
         let running = self.of_commit(app_id, commit)?;
-        Some(made_for.carried_to(running).is_some())
+        Some(made_for.carried_to(Some(running)) != Carried::Not)
     }
 
     /// Does `choice` count for the instance of `app_id` that runs `commit`? While that cannot be
@@ -92,14 +106,18 @@ impl Builds {
     /// 6): the choice to keep, or `None` when it goes. A no that was given while the app was not
     /// known belongs to the installed one.
     pub fn reconciled(&self, app_id: &str, choice: &Choice) -> Option<Choice> {
-        let app = self.installed(app_id)?;
+        let app = self.listed(app_id)?;
         let build = match &choice.build {
-            Some(made_for) => made_for.carried_to(app)?,
-            None => app.clone(),
+            Some(made_for) => match made_for.carried_to(app) {
+                Carried::To(build) => Some(build),
+                Carried::Waits => Some(made_for.clone()),
+                Carried::Not => return None,
+            },
+            None => app.cloned(),
         };
         Some(Choice {
             allowed: choice.allowed,
-            build: Some(build),
+            build,
         })
     }
 
@@ -107,7 +125,8 @@ impl Builds {
     pub fn follow(&mut self, apps: Apps) {
         self.earlier.retain(|id, _| apps.contains_key(id));
         for (id, was) in self.installed.take().unwrap_or_default() {
-            let updated = apps.get(&id).is_some_and(|now| now.commit != was.commit);
+            let Some(was) = was else { continue };
+            let updated = apps.get(&id).is_some_and(|now| now.as_ref() != Some(&was));
             if updated && was.maker.is_some() {
                 let earlier = self.earlier.entry(id).or_default();
                 earlier.retain(|build| build.commit != was.commit);
@@ -260,7 +279,8 @@ pub(crate) mod fake {
                 apps.iter()
                     .map(|(id, commit, maker)| {
                         let build = crate::door::tests::build(commit, *maker);
-                        ((*id).to_owned(), build)
+                        // No commit: installed, and its build cannot be told.
+                        ((*id).to_owned(), (!commit.is_empty()).then_some(build))
                     })
                     .collect(),
             );
@@ -543,6 +563,38 @@ mod tests {
         t.installs(&[(OTHER, &c(8), None)]);
         assert_eq!(t.stored(APP, "roms.all"), None, "removed");
         assert_eq!(t.stored(APP, "roms.snes"), None, "removed");
+    }
+
+    /// Stopped in the middle of an install or an uninstall, for good perhaps: its choices are kept,
+    /// no allow counts (not even for the same commit), and the other apps go on.
+    #[test]
+    fn an_app_whose_build_cannot_be_told_is_asked_and_keeps_its_choices() {
+        let t = setup(&[1, 2]);
+        t.installs(&[(APP, &c(1), FLATHUB), (OTHER, &c(9), FLATHUB)]);
+        t.answer(0, "roms.all", true);
+        t.answer(0, "roms.snes", false);
+        t.installs(&[(APP, "", None), (OTHER, &c(9), FLATHUB)]);
+        for i in [0, 1] {
+            assert_eq!(t.state(i, "roms.all"), State::Ask, "{i}");
+            assert_eq!(t.state(i, "roms.snes"), State::Deny, "{i}");
+            assert_eq!(t.library.reads(), 1, "{i}: once, it may be told by now");
+            assert_eq!(t.state(i, "roms.all"), State::Ask, "{i}, again");
+            assert_eq!(t.library.reads(), 0, "{i}, again");
+        }
+        assert_eq!(t.stored_for("roms.all"), Some(build(&c(1), FLATHUB)));
+        assert_eq!(t.stored_for("roms.snes"), Some(build(&c(1), FLATHUB)));
+        // SetPermission has no build to store an allow for.
+        let by = Manager::Shell;
+        let set = |app| t.door().set_permission("p1", app, "roms.nes", true, by);
+        assert_eq!(set(APP), Status::Failed);
+        assert_eq!(set(OTHER), Status::Ok);
+        // Told again, as its maker's update: the builds before it are still known.
+        t.installs(&[(APP, &c(2), FLATHUB)]);
+        assert_eq!(t.state(0, "roms.all"), State::Allow);
+        assert_eq!(t.state(1, "roms.all"), State::Allow);
+        t.installs(&[(APP, "", None)]);
+        t.installs(&[]);
+        assert_eq!(t.stored(APP, "roms.all"), None, "removed after all");
     }
 
     /// The first list after a start: an app removed while the service was down.
