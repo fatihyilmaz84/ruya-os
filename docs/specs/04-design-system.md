@@ -634,7 +634,7 @@ Method statuses become an error toast: `forbidden` "Only an admin can install fr
 
 **Card sizes** (the column count follows the size; `RowGrid` computes the columns as `floor((placeWidth + cardGap) / (width + cardGap))`, from the left edge (§5.2 "Left edge"); the counts are the same at 720p and 4K, because both terms scale with `u`).
 
-| Size | Token | Card (art 16:9) | Columns at 1080p | Leftover, each side | Whole rows (clear zone ends y 898) | Pitch (card + `cardGap` 24) |
+| Size | Token | Card (art 16:9) | Columns at 1080p | Leftover, each side (superseded: twice this, all at the right, §5.13) | Whole rows (clear zone ends y 898) | Pitch (card + `cardGap` 24) |
 |---|---|---|---|---|---|---|
 | Small | `cardWidthShelf` | 320 x 180 | **5** | 16 | 2, the third row peeks | 204 |
 | **Medium** (default) | `cardWidthHero` | 400 x 225 | **4** | 28 | 2, the third row peeks | 249 |
@@ -823,6 +823,25 @@ What each level shows, the states and the rules are in `02` §1.6 ("Target: the 
 | Hints | Next; Change; Resume; Tabs | İleri; Değiştir; Devam et; Sekmeler |
 
 Frame time has one decimal below 100 ms, with the language's own decimal mark ("16.7 ms", "16,7 ms").
+
+### 5.13 Covers everywhere: apps, the Store, search and the kit (*the 2:3 shape is decided (owner, 2026-12-22: "yes everywhere the same. make sure to use that for the kit too") and so is "Left edge" (owner, 2026-12-22: "they always should start from the left like in other designs"); the rest is approved as drawn (owner, 2026-12-22: "the designs are approved by me")*; the left edge is built (RUY-2088, §5.2 "Left edge"), the rest is not; RUY-2081, canvas "RuyaOS Covers Everywhere", https://claude.ai/artifact/VhK5jxr2Npt1Bmf6XxX8dy, exported to `docs/design/covers-everywhere/`)
+
+Every grid or row of items shows the Cover card of §5.9. This replaces "Apps stay 16:9" in §5.2, §5.6, §5.8 and §5.9, whose text says what is built until RUY-2082 (kit, ROM Manager) and RUY-2083 (shell) land. Not item cards, unchanged: the system tiles, the game page's hero, the launch splash, trailers and screenshots.
+
+| Part | Rule (1080p design px, times `u`) |
+|---|---|
+| **Left edge (decided, owner, 2026-12-22; built, RUY-2088)** | the first card's art starts at the left safe edge (x 96 at 1080p and 5 % overscan), in line with the title and the bar, in every grid and row of cards or tiles, at every card size, UI size, resolution and overscan. **All leftover width is at the right**; never centred, never split. A last row that is not full starts at the left too. At 1080p the leftover is 24 u with Medium and 16 u with Small; at 125 % Medium leaves 254 u, at 150 % the 223 card leaves 188 u. `RowGrid.split` and `inset` are gone |
+| Focus at the left edge | as Home's rows (§5.7): nothing moves inwards to make room. The focused first card grows 1.08 about its middle, so its art reaches 4 % of its width past the edge (Medium 10.6 u, to x 85.4; Small 9 u, to x 87; a system tile 16 u, to x 80) and the ring lies on that art edge; this overhang into the safe margin is allowed, as on Home and the game page's screenshots. The glow must not end in a straight edge: the grid stays `glowPad` (60 u) wider than its place on both sides, starts that much further left (x 36) and has it as its left margin, as `RowGrid` does today, and nothing between it and the screen clips it. Where the safe margin is smaller than that (low overscan, 200 %), only the screen's own edge cuts the glow, and at 0 % overscan the lift too |
+| Picture, one order for every card | (1) `cover`; (2) **a game only:** `tile`, `card`, `hero`, filling the art and centre-cropped as in §5.9; (3) the **icon card**; (4) the id's tint and the initial. An app's wide picture is never cropped into a card: 37.5 % of it is left, a slice of a window. This replaces the order in §5.9 "Art roles". It is one function in RuyaKit, used by the shell and by apps |
+| Icon card | the icon in the middle of the art, **0.6 x the art's width**, square, rounded to a whole pixel (Medium 158, Small 134, a running app in the Hub 48, a download 43), whole, no mask, no shadow of its own. The ground is `artTop` to `artBottom` in the **icon's** hue (`ArtPalette`, the rule of a fitted picture's ground, §5.4); an icon without a hue (black, white, grey) keeps the id's. The glow uses the same colour. It replaces the 128 u icon at the top of the 16:9 Apps card. Decoded at the size the focused card draws; the source gives its largest file |
+| Rejected | cropping an app's wide picture (board `Compare`, A) and the icon on one neutral ground (C) |
+| Apps page | the Games grid as it is (§5.9): Medium 264 (6 columns, the default) and Small 224 (7); no Large, a stored Large reads as Medium. The grid starts where the Games grid does under the bar (y 393), or at y 274 while the page has no bar |
+| Store rows | the Small card (224 x 336 and the 72 caption), `cardGap` apart: 7 in view where 5.5 were. One line for the name, the second line as today (Update available in `warningText`, Installed, else the developer). The source badge stays bottom left, 8 u in. Heading 56, card 408, `spaceL` under it: a pitch of 500. One whole row on screen, the next row's heading under it |
+| Store search results, "Apps that play" | the Small card, 7 columns, `RowGrid`'s whole-row scroll |
+| ROM Manager, the games of a system | the Medium card, 6 columns, from y 274; the box art fills it, else the tint and initial (an entry has no icon); "2 discs" on the second line |
+| Kit | an app draws games and apps with `CoverCard` in the kit's cover grid; `ArtCard` is not offered for items |
+| Room (replaces "Room" of §5.9, Games too) | the size the player chose stays; there is no fall back to a 16:9 card. (a) It fits as it is: nothing changes. (b) A whole focused card does not fit: while the focus is in the grid the title and the bar (in the Store the toolbar) fade out and the grid moves up to 40 u under the top bar (a literal of the grid; the lift takes 19 of it), over `glideMs` with `easeGlide` (reduced motion: at once), as Home's hero does (§5.7 "Room"); Up from the first row brings them back. (c) It still does not fit: the card shrinks, 2:3 kept, with the one-line name (38): width = (room / 1.04 - 38) / 1.5, rounded down. At 5 % overscan: 125 % shows Medium in 4 columns, 150 % a 223 wide card in 4, 200 % a 119 wide card in 6 |
+| Focus, pills, Options mark, menu, Hold ring | the Cover card's, unchanged. No new token, no new string |
 
 ## 6. Writing
 
