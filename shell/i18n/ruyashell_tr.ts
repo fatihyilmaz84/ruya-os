@@ -3519,7 +3519,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location filename="../qml/HomeRowModel.qml" line="+24"/>
         <source>Installed</source>
-        <translation>Kurulu</translation>
+        <translation>Kurulu olanlar</translation>
     </message>
     <message>
         <location line="+0"/>
