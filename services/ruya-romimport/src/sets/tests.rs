@@ -309,6 +309,99 @@ fn a_gd_rom_cue_boots_from_its_high_density_area() {
     assert_eq!(boot_of(&audio), ("a.bin".into(), 0));
 }
 
+/// The layout of a tool that appends each gap to the file before: a track's `TRACK` and `INDEX 00`
+/// are under that file and its `INDEX 01` under the next, which is the file the track is in.
+#[test]
+fn a_track_is_in_the_file_its_index_01_is_in() {
+    // Audio first; the data track's gap is at the end of the audio file.
+    let text = "FILE \"a.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  \
+                TRACK 02 MODE1/2352\n    INDEX 00 05:00:00\n\
+                FILE \"b.bin\" BINARY\n    INDEX 01 00:00:00\n  \
+                TRACK 03 AUDIO\n    INDEX 00 10:00:00\n\
+                FILE \"c.bin\" BINARY\n    INDEX 01 00:00:00\n";
+    assert_eq!(boot_of(text), ("b.bin".into(), 0));
+    let sized = |text: &str| {
+        let f = Folder::new()
+            .text("g.cue", text)
+            .sized("a.bin", 900)
+            .sized("b.bin", 10)
+            .sized("c.bin", 800);
+        f.name(f.recognise().sets[0].primary).to_owned()
+    };
+    assert_eq!(
+        sized(text),
+        "b.bin",
+        "the one data track, not the largest file"
+    );
+    // The next track in the new file is counted from the one placed there.
+    let next = text.replace(
+        "TRACK 03 AUDIO\n    INDEX 00 10:00:00",
+        "TRACK 03 MODE1/2048\n    INDEX 01 00:00:10",
+    );
+    let next = next.replace("TRACK 02 MODE1/2352", "TRACK 02 AUDIO");
+    assert_eq!(boot_of(&next), ("b.bin".into(), 10 * 2352));
+    // A GD-ROM's area is the one its INDEX 01 is in.
+    let gd = "FILE \"a.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n  \
+              TRACK 02 MODE1/2352\n    INDEX 00 05:00:00\nREM HIGH-DENSITY AREA\n\
+              FILE \"b.bin\" BINARY\n    INDEX 01 00:00:00\n";
+    assert_eq!(boot_of(gd), ("b.bin".into(), 0));
+}
+
+/// A file of several tracks is what its first track is.
+#[test]
+fn a_file_of_several_tracks_is_data_when_its_first_track_is() {
+    for (first, second, primary) in [
+        ("MODE1/2352", "AUDIO", "a.bin"),
+        ("AUDIO", "MODE1/2352", "b.bin"),
+    ] {
+        let text = format!(
+            "FILE \"a.bin\" BINARY\n  TRACK 01 {first}\n    INDEX 01 00:00:00\n  \
+             TRACK 02 {second}\n    INDEX 01 00:02:00\n\
+             FILE \"b.bin\" BINARY\n  TRACK 03 MODE1/2352\n    INDEX 01 00:00:00\n"
+        );
+        let f = Folder::new()
+            .text("g.cue", &text)
+            .sized("a.bin", 900)
+            .sized("b.bin", 10);
+        assert_eq!(f.name(f.recognise().sets[0].primary), primary, "{first}");
+    }
+}
+
+/// Hostile orders of the same lines: every one is a set with a boot track in one of its files.
+#[test]
+fn an_index_01_under_another_file_never_fails_the_set() {
+    let cue = |lines: &[&str]| lines.join("\n") + "\n";
+    const A: &str = "FILE \"a.bin\" BINARY";
+    const B: &str = "FILE \"b.bin\" BINARY";
+    const C: &str = "FILE \"c.bin\" BINARY";
+    const DATA: &str = "TRACK 01 MODE1/2048";
+    const AUDIO: &str = "TRACK 02 AUDIO";
+    let gap = "INDEX 00 00:01:00";
+    let at = "INDEX 01 00:02:00";
+    for (lines, file, byte) in [
+        // An index before any track, or with no file.
+        (&[at, A, at, DATA, at][..], "a.bin", 150 * 2048),
+        // The gap under the new file too: the first byte of the new file counts, not the gap's.
+        (&[A, DATA, B, gap, at], "b.bin", 150 * 2048),
+        // Only a gap under the new file: the track stays where its TRACK is.
+        (&[A, DATA, B, gap], "a.bin", 0),
+        (&[A, DATA, gap, B, "INDEX 02 00:09:00"], "a.bin", 75 * 2048),
+        // Files without a track between the two lines.
+        (&[A, DATA, gap, B, C, at], "c.bin", 150 * 2048),
+        // The first INDEX 01 counts, in the same file and in a later one.
+        (&[A, DATA, at, "INDEX 01 00:00:00"], "a.bin", 150 * 2048),
+        (&[A, DATA, at, B, "INDEX 01 00:00:00"], "a.bin", 150 * 2048),
+        // The gap's time is a file's own: a huge one moves nothing in the next file.
+        (
+            &[A, DATA, "INDEX 00 4294967295:0:0", B, at, AUDIO, gap],
+            "b.bin",
+            150 * 2048,
+        ),
+    ] {
+        assert_eq!(boot_of(&cue(lines)), (file.into(), byte), "{lines:?}");
+    }
+}
+
 /// A cue is the drive's: numbers that make no sense give an offset nothing signs at, no problem.
 #[test]
 fn an_index_that_makes_no_sense_never_fails_the_set() {
