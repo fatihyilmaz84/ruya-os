@@ -129,5 +129,5 @@ Page {
         }
     }
 
-    Component.onCompleted: Qt.callLater(page.focusContent)
+    Component.onCompleted: page.toContent()
 }

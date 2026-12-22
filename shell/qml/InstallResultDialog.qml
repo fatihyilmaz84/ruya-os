@@ -16,6 +16,8 @@ DialogCard {
     property string status: ""
     property string toFree: ""
     property Item returnTo: null
+    // Whose dialog it is: takes the focus back when the item it opened over has gone (the Cancel button of a job that ended).
+    property Item owner: null
 
     // `offline`: the platform needs the internet once; connecting and trying again can fix it.
     readonly property bool retryable: status === "offline"
@@ -38,10 +40,11 @@ DialogCard {
     }
 
     function close() {
+        const had = activeFocus
         shown = false
-        const target = returnTo
+        const target = returnTo && returnTo.visible && returnTo.enabled ? returnTo : owner
         returnTo = null
-        if (target && target.visible && target.enabled)
+        if (had && target)
             target.forceActiveFocus()
         closed()
     }
