@@ -40,7 +40,7 @@ import vm_uinput_trust  # root vouches for its keyboard (RUY-1063)
 KEY = {"up": 103, "down": 108, "left": 105, "right": 106, "accept": 28, "back": 1,
        "lb": 104, "rb": 109}
 
-# From Play, the Recent row or any pill: Up until the nav (Up there is swallowed), then the Home pill.
+# From Play, a row or any pill: Up until the nav (Up there is swallowed), then the Home pill.
 TO_NAV = ["up", "up", "up", "left", "left", "left", "left"]
 SCENARIOS = {
     "home-settings": (TO_NAV + ["right"] * 4 + ["accept"], "settings", ["settings"]),
