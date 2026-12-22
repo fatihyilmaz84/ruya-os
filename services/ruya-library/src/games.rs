@@ -101,9 +101,10 @@ impl GameChoices {
         })
     }
 
-    /// Takes the installations `gone` names out of the links and the preferences, as
-    /// `UnlinkInstallation` does: the next linked installation is the anchor when the anchor went,
-    /// the game's preference goes on under it, and a link of one installation is none.
+    /// Takes the installations `gone` names out of the links and the preferences. The next linked
+    /// installation is the anchor when the anchor went, and a link of one installation is none. The
+    /// game's preference goes on under the anchor unless it named a gone installation. Unlike
+    /// `unlink` this knows no games, so a preference stays when one installation is left.
     pub fn forget(&mut self, gone: impl Fn(&str) -> bool) {
         for (anchor, members) in std::mem::take(&mut self.links) {
             let used = self.preferred.remove(&anchor);

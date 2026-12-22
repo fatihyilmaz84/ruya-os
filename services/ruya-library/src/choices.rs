@@ -475,6 +475,7 @@ fn parse_profile(bytes: &[u8]) -> Result<ProfileState, String> {
 mod tests {
     use super::*;
     use crate::catalog::{Kind, Source};
+    use crate::home;
     use crate::play::PlayInfo;
     use std::fs;
 
@@ -772,8 +773,8 @@ mod tests {
         }
     }
 
-    /// A layer and a Home as full as they get still fit, with ids and makers far longer than real
-    /// ones.
+    /// As many Play with choices, pins and hidden marks as there can be still fit, with ids and makers
+    /// far longer than real ones.
     #[test]
     fn a_full_profile_fits_in_its_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -785,10 +786,17 @@ mod tests {
                 let choice = made(&format!("org.{long}.Emu"), Some(&maker));
                 s.play_with.insert(format!("item:rom:{n:032x}"), choice);
             }
+            let items: Vec<String> = (0..home::MAX_ITEMS)
+                .map(|n| format!("flatpak:org.{long}.A{n}"))
+                .collect();
+            let lists = serde_json::json!({ "rows": [], "pinned": items, "hidden": items });
+            s.home = HomeLayout::from_json(Some(&lists)).unwrap();
             Ok(true)
         });
         assert!(stored.is_ok());
-        assert_eq!(c.state("p1").unwrap().play_with.len(), play_with::MAX_KEYS);
+        let state = c.state("p1").unwrap();
+        assert_eq!(state.play_with.len(), play_with::MAX_KEYS);
+        assert_eq!(state.home.items().count(), 2 * home::MAX_ITEMS);
     }
 
     #[test]
