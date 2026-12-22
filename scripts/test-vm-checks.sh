@@ -3577,11 +3577,12 @@ icon="\"icon\":\"$LIBRARY_ART_DIR/x.webp\""; id="flatpak:$IC_APP"
 printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"%s"},"art":{"type":"a{ss}","data":{%s}}}]]}\n' "$id" "$icon"
 FAKEEOF
 chmod +x "$ic/bin/"*
-icf() { # [bug]
+icf() ( # [bug]; the check's waits run on a clock of their own: a sleep is over at once and took two minutes
+    sleep() { SECONDS=$((SECONDS + 120)); }; export -f sleep
     mkdir -p "$ic/art"
-    IC="$ic" IC_APP="${fixture_ns}.TestNotes" LIBRARY_ART_DIR="$ic/art" LIBRARY_ICON_WAIT=0 FAKE_BUG="${1:-}" PATH="$ic/bin:$PATH" \
+    IC="$ic" IC_APP="${fixture_ns}.TestNotes" LIBRARY_ART_DIR="$ic/art" FAKE_BUG="${1:-}" PATH="$ic/bin:$PATH" \
         bash "$here/vm-library-check.sh" iconfolder "${fixture_ns}.TestNotes" 2>&1
-}
+)
 out="$(icf)"
 expect_lacks "vm-library-check.sh iconfolder: a good library: no FAIL" "$out" "FAIL"
 expect_contains "vm-library-check.sh iconfolder: a good library: the icon is back" "$out" "PASS: with the folder the icon is back"

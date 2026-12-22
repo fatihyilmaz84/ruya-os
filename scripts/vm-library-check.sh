@@ -223,7 +223,6 @@ icon_judge() {
     done
 }
 
-icon_wait="${LIBRARY_ICON_WAIT:-60}"
 # icon_folder_check <app id>: a missing picture folder costs the pictures, never the library (RUY-2119)
 icon_folder_check() {
     local since
@@ -231,11 +230,11 @@ icon_folder_check() {
     icon_folder_gone=1
     rm -rf "${icon_dir:?}"
     systemctl restart ruya-library && systemctl is-active --quiet ruya-library && ok "ruya-library starts without $icon_dir" || bad "ruya-library does not start without $icon_dir"
-    wait_for "$icon_wait" no_icons_said "$since" && ok "and says so in the journal" || bad "no line about the missing $icon_dir in the journal"
+    wait_for 60 no_icons_said "$since" && ok "and says so in the journal" || bad "no line about the missing $icon_dir in the journal"
     list_items_json | grep -q "\"flatpak:$1\"" && ok "it lists $1" || bad "$1 is not listed without $icon_dir"
     icon_other "$1" "" && bad "$1 has the icon '$icon_now' without $icon_dir" || ok "$1 has no icon"
     icon_folder_back
-    wait_for "$icon_wait" icon_other "$1" "" && ok "with the folder the icon is back" || bad "no icon after $icon_dir was made again"
+    wait_for 60 icon_other "$1" "" && ok "with the folder the icon is back" || bad "no icon after $icon_dir was made again"
 }
 no_icons_said() { journalctl -u ruya-library --since "$1" -o cat --no-pager 2>/dev/null | grep -qF "ruya-library: no icons, $icon_dir does not open"; }
 icon_folder_back() {
