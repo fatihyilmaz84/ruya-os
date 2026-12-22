@@ -1,7 +1,8 @@
 #include "MockHomeLayout.h"
 
+#include "AppId.h"
+
 #include <QRegularExpression>
-#include <QSet>
 
 #include <algorithm>
 
@@ -20,15 +21,31 @@ bool validItem(const QString &item)
     return id.match(item).hasMatch();
 }
 
-// The place in list of item: the entry itself, or the one of the same game; -1 when there is none.
-int position(const QStringList &list, const QString &item, const MockHomeLayout::Holders &holders)
+// The row id grammar of Library1.
+bool validRow(const QString &row)
 {
-    const QString game = holders.value(item).game;
-    for (int n = 0; n < list.size(); ++n) {
-        if (list.at(n) == item || (!game.isEmpty() && holders.value(list.at(n)).game == game))
-            return n;
-    }
-    return -1;
+    const QString app = QStringLiteral("app:");
+    return row == QLatin1String("continue") || row == QLatin1String("pinned") || row == QLatin1String("added")
+        || (row.startsWith(app) && validAppId(row.mid(app.size())));
+}
+
+// Whether entry is item or an installation of the same game.
+bool sameGame(const QString &entry, const QString &item, const MockHomeLayout::Holders &holders)
+{
+    const auto a = holders.constFind(entry);
+    const auto b = holders.constFind(item);
+    return entry == item || (a != holders.cend() && b != holders.cend() && a->game == b->game);
+}
+
+// Takes every entry of item's game out of list, and answers them.
+QStringList take(QStringList &list, const QString &item, const MockHomeLayout::Holders &holders)
+{
+    QStringList taken;
+    QStringList kept;
+    for (const QString &entry : std::as_const(list))
+        (sameGame(entry, item, holders) ? taken : kept).append(entry);
+    list = kept;
+    return taken;
 }
 
 QStringList served(const QStringList &list, const MockHomeLayout::Holders &holders)
@@ -42,11 +59,6 @@ QStringList served(const QStringList &list, const MockHomeLayout::Holders &holde
     return out;
 }
 
-template <typename List>
-void moveTo(List &list, int from, uint to)
-{
-    list.move(from, int(std::min<uint>(to, uint(list.size() - 1))));
-}
 } // namespace
 
 LibraryHome MockHomeLayout::home(const Holders &holders) const
@@ -62,24 +74,20 @@ void MockHomeLayout::settle(const Holders &holders)
 {
     for (QStringList *list : {&m_pinned, &m_hidden}) {
         QStringList kept;
-        QSet<QString> games;
         for (const QString &entry : std::as_const(*list)) {
             const auto holder = holders.constFind(entry);
-            if (holder == holders.cend() || games.contains(holder->game))
-                continue;
-            games.insert(holder->game);
-            kept.append(holder->listed ? entry : holder->preferred);
+            if (holder != holders.cend())
+                kept.append(holder->listed ? entry : holder->preferred);
         }
+        kept.removeDuplicates(); // only a move makes two entries the same
         *list = kept;
     }
 }
 
 int MockHomeLayout::rowAt(const QString &row, QString *status) const
 {
-    static const QRegularExpression grammar(QRegularExpression::anchoredPattern(
-        QStringLiteral("continue|pinned|added|app:[A-Za-z_-][A-Za-z0-9_-]*(\\.[A-Za-z_-][A-Za-z0-9_-]*){2,}")));
     const auto at = std::find_if(m_rows.cbegin(), m_rows.cend(), [&](const LibraryHomeRow &r) { return r.id == row; });
-    *status = at != m_rows.cend() ? Ok : grammar.match(row).hasMatch() ? Unknown : Invalid;
+    *status = at != m_rows.cend() ? Ok : validRow(row) ? Unknown : Invalid;
     return at != m_rows.cend() ? int(at - m_rows.cbegin()) : -1;
 }
 
@@ -97,7 +105,7 @@ QString MockHomeLayout::moveRow(const QString &row, uint index)
     QString status;
     const int at = rowAt(row, &status);
     if (at >= 0)
-        moveTo(m_rows, at, index);
+        m_rows.move(at, int(std::min<uint>(index, uint(m_rows.size() - 1))));
     return status;
 }
 
@@ -107,7 +115,7 @@ QString MockHomeLayout::add(QStringList &list, const QString &item, const Holder
         return Invalid;
     if (!holders.value(item).listed)
         return Unknown;
-    if (position(list, item, holders) >= 0)
+    if (std::any_of(list.cbegin(), list.cend(), [&](const QString &e) { return sameGame(e, item, holders); }))
         return Ok;
     if (list.size() >= MaxItems)
         return QStringLiteral("failed");
@@ -119,22 +127,26 @@ QString MockHomeLayout::unpin(const QString &item, const Holders &holders)
 {
     if (!validItem(item))
         return Invalid;
-    const int at = position(m_pinned, item, holders);
-    if (at < 0)
-        return Unknown;
-    m_pinned.removeAt(at);
-    return Ok;
+    return take(m_pinned, item, holders).isEmpty() ? Unknown : Ok;
 }
 
 QString MockHomeLayout::movePin(const QString &item, uint index, const Holders &holders)
 {
     if (!validItem(item))
         return Invalid;
-    // Every pin of a settled layout is served (the mock's reads are complete), so index is the stored place.
-    const int at = position(m_pinned, item, holders);
-    if (at < 0)
+    // index counts the games GetHome serves; every entry of the game goes beside the game that has that place now.
+    const QStringList shown = served(m_pinned, holders);
+    const int from = int(shown.indexOf(holders.value(item).game));
+    if (from < 0)
         return Unknown;
-    moveTo(m_pinned, at, index);
+    const int to = int(std::min<uint>(index, uint(shown.size() - 1)));
+    if (to == from)
+        return Ok;
+    const QStringList moved = take(m_pinned, item, holders);
+    const auto beside = std::find_if(m_pinned.cbegin(), m_pinned.cend(),
+                                     [&](const QString &e) { return holders.value(e).game == shown.at(to); });
+    const qsizetype at = beside - m_pinned.cbegin() + (to > from ? 1 : 0);
+    m_pinned = m_pinned.first(at) + moved + m_pinned.sliced(at);
     return Ok;
 }
 
@@ -144,9 +156,5 @@ QString MockHomeLayout::setItemHidden(const QString &item, bool hidden, const Ho
         return add(m_hidden, item, holders);
     if (!validItem(item))
         return Invalid;
-    const int at = position(m_hidden, item, holders);
-    if (at < 0)
-        return holders.contains(item) ? Ok : Unknown;
-    m_hidden.removeAt(at);
-    return Ok;
+    return !take(m_hidden, item, holders).isEmpty() || holders.contains(item) ? Ok : Unknown;
 }

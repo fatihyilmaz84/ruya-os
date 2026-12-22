@@ -24,6 +24,7 @@ Item {
             function onHomeChanged() { tc.pinsSeen = tc.pinsSeen.concat([Library.pinnedIds.join(",")]) }
         }
         SignalSpy { id: finished; target: Library; signalName: "homeCallFinished" }
+        SignalSpy { id: installed; target: Library; signalName: "installationCallFinished" }
 
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
@@ -63,6 +64,48 @@ Item {
             return finished.signalArguments[0][1]
         }
 
+        // Whether the last answer was of a call that asked to hide.
+        function asked() { return finished.signalArguments[0][3] ? "hide" : "show" }
+
+        function test_the_mock_holds_to_the_shared_cases_data() {
+            const xhr = new XMLHttpRequest()
+            xhr.open("GET", Qt.resolvedUrl("../../api/cases/library-home.json"), false)
+            xhr.send()
+            return JSON.parse(xhr.responseText).cases.map(c => ({ tag: c.name, steps: c.steps }))
+        }
+        // The cases ruya-library runs too (tests/home_cases.rs): the mock's rules are the service's.
+        function test_the_mock_holds_to_the_shared_cases(data) {
+            verify(data.steps.length > 0)
+            for (let n = 0; n < data.steps.length; ++n) {
+                const step = data.steps[n]
+                const at = "step " + (n + 1) + ": " + JSON.stringify(step)
+                changed.clear()
+                if (step.gone !== undefined) {
+                    Library.mockRemoveItem(step.gone)
+                    settled()
+                } else if (step.home !== undefined) {
+                    compare(Library.homeRows.map(r => (r.hidden ? "-" : "") + r.id).join(","), step.home.rows, at)
+                    compare(Library.pinnedIds, step.home.pinned, at)
+                    compare(Library.hiddenItemIds, step.home.hidden, at)
+                } else if (step.changed === undefined) {
+                    installed.clear()
+                    invoke(step)
+                    tryVerify(() => installed.count === 1, 2000, at)
+                    compare(installed.signalArguments[0][1], step.status, at)
+                    settled()
+                } else {
+                    answered(step.call, step.status, () => invoke(step))
+                    compare(changed.count, step.changed ? 1 : 0, "HomeChanged, " + at)
+                }
+            }
+        }
+
+        // Calls the facade's method of a Library1 one: the same name, its first letter small.
+        function invoke(step) {
+            const name = step.call.charAt(0).toLowerCase() + step.call.slice(1)
+            Library[name](...step.args)
+        }
+
         function test_a_profile_that_changed_nothing_has_the_default_home() {
             compare(rows(), "continue,pinned,added")
             compare(Library.pinnedIds, [])
@@ -73,6 +116,7 @@ Item {
             compare(answered("MoveHomeRow", "ok", () => Library.moveHomeRow("added", 0)), "added", "the answer names the row")
             compare(rows(), "added,continue,pinned")
             answered("SetHomeRowHidden", "ok", () => Library.setHomeRowHidden("continue", true))
+            compare(asked(), "hide")
             compare(rows(), "added,continue hidden,pinned")
             answered("SetHomeRowHidden", "ok", () => Library.setHomeRowHidden("continue", false))
             answered("MoveHomeRow", "ok", () => Library.moveHomeRow("added", 99))
@@ -116,6 +160,7 @@ Item {
         // RUY-496: the flag is the profile's, and the item stays in the library.
         function test_an_item_is_hidden_and_shown_for_one_profile() {
             answered("SetItemHidden", "ok", () => Library.setItemHidden(racer, true))
+            compare(asked(), "hide")
             compare(Library.hiddenItemIds, [racer])
             compare(Library.item(racer).id, racer, "still in the library")
             signIn("p2")
@@ -125,6 +170,7 @@ Item {
             compare(Library.hiddenItemIds, [racer])
             compare(Library.pinnedIds, [], "Ada's pin is not Player One's")
             answered("SetItemHidden", "ok", () => Library.setItemHidden(racer, false))
+            compare(asked(), "show")
             compare(Library.hiddenItemIds, [])
         }
 

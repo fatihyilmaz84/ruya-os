@@ -7,7 +7,8 @@
 // One profile's Home in the mock Library, by the rules of ruya-library's home.rs (RUY-1879): a pin and a hidden
 // item are kept under the installation id the caller named and served as their game's id, once per game; an
 // entry whose installation is gone goes on under the installation its linked game still has, else it is dropped by
-// the next change. Each change answers a Library1 status string.
+// the next change. Each change answers a Library1 status string. api/cases/library-home.json holds the cases the
+// service and this are both tested with.
 class MockHomeLayout
 {
 public:

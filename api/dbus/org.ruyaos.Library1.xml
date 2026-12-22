@@ -309,16 +309,23 @@
                                     this order and not hidden for a profile that changed nothing
     "app:<flatpak id>"              an app's own row (RUY-1874, later; nothing adds one yet)
   A stored row whose id the service does not know is kept and listed, and takes both row calls. The
-  built-in rows are always listed. A layout holds at most 64 rows, 1024 pins and 1024 hidden items.
+  built-in rows are always listed. A layout holds at most 64 rows, 1024 pins and 1024 hidden items
+  (counted as they are stored, by installation).
   An item is named by a game's id or by the id of any of its installations. It is kept under that
   installation and served as the game that holds it, once per game, so a link of two
-  installations keeps the pin and the hidden flag of either.
+  installations keeps the pin and the hidden flag of either. When both were pinned (or hidden),
+  both stay stored: the linked game shows once, a call that names it means both, and an unlink gives
+  each its own back.
+  An index (MoveHomeRow, MovePin) is a place in what GetHome answers: rows with the hidden ones
+  counted, pinned games with the ones that are hidden from Home counted. A screen that leaves those
+  out must translate the place it shows into this one.
   An entry whose item the list does not hold is not served. The next change of the layout (a Home call
   or an installation call) drops it only when its installation is known to be gone: the latest
   complete read of its source does not list it. A source that was not read yet, a library or a
   drive that is missing and a game that is being updated keep it, in its place. When the
   installation is gone and the player had linked it to one that is still there, the entry goes on
-  in its place under the installation Play uses.
+  in its place under the installation Play uses; when that one has an entry already, the two are
+  one, in the first one's place.
   What GetHome serves so depends on the list too: read it again after ItemsChanged.
 
   Home record (a{sv}), keys (GetHome):
@@ -573,14 +580,15 @@
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- `item` is not pinned any more. -->
+    <!-- `item` is not pinned any more, by none of its installations. -->
     <method name="UnpinItem">
       <arg name="profile" type="s" direction="in"/>
       <arg name="item" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
 
-    <!-- The pinned `item` goes to place `index` (0 is the first) of GetHome's pins. -->
+    <!-- The pinned `item` goes to place `index` (0 is the first) of GetHome's pins, the hidden items
+         counted. -->
     <method name="MovePin">
       <arg name="profile" type="s" direction="in"/>
       <arg name="item" type="s" direction="in"/>

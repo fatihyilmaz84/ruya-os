@@ -4,11 +4,16 @@
 //!
 //! A pin and a hidden item are stored under the installation id the caller named and served as the
 //! id of the game that installation belongs to (`games::holders`), once per game, so linking two
-//! installations keeps both flags. An entry no game of the list belongs to is ignored when read.
+//! installations keeps both flags. Two entries of one linked game both stay stored, so an unlink
+//! gives each its own back; a call that names the game means every entry of it, and a place counts
+//! games. An entry no game of the list belongs to is ignored when read.
 //! Every change first settles the lists (`settle`): an installation known to be gone
 //! (`View::is_gone`, and nothing else) leaves its place to the installation Play uses of the game it
 //! was linked into, and is dropped when nothing of that game is left. What is only missing (a
 //! drive that is not there, a game being updated, a source not read yet) stays.
+//!
+//! The shell's mock has the same rules (`MockHomeLayout`); `api/cases/library-home.json` holds the
+//! cases both are tested with.
 
 use std::collections::{HashMap, HashSet};
 
@@ -84,12 +89,22 @@ fn move_to<T>(list: &mut Vec<T>, from: usize, to: usize) {
     list.insert(to.min(list.len()), moved);
 }
 
-/// The place in `list` of `item`: the entry itself, or the one of the same game.
-fn position(list: &[String], item: &str, holders: &Holders) -> Option<usize> {
-    let game = holders.get(item).map(|g| &g.id);
-    list.iter().position(|e| {
-        e == item || (game.is_some() && holders.get(e.as_str()).map(|g| &g.id) == game)
-    })
+/// Whether `entry` is `item` or an installation of the same game.
+fn same_game(entry: &str, item: &str, holders: &Holders) -> bool {
+    entry == item
+        || matches!((holders.get(entry), holders.get(item)), (Some(a), Some(b)) if a.id == b.id)
+}
+
+/// Whether `list` has `item`'s game.
+fn has(list: &[String], item: &str, holders: &Holders) -> bool {
+    list.iter().any(|e| same_game(e, item, holders))
+}
+
+/// Takes every entry of `item`'s game out of `list`; false when there is none.
+fn remove(list: &mut Vec<String>, item: &str, holders: &Holders) -> bool {
+    let before = list.len();
+    list.retain(|e| !same_game(e, item, holders));
+    list.len() != before
 }
 
 /// Adds `item`, an installation of the list, at the end (nothing when its game is there).
@@ -97,7 +112,7 @@ fn add(list: &mut Vec<String>, item: &str, holders: &Holders) -> Result<(), Stat
     if !holders.get(item).is_some_and(|g| g.holds(item)) {
         return Err(Status::Unknown);
     }
-    if position(list, item, holders).is_some() {
+    if has(list, item, holders) {
         return Ok(());
     }
     if list.len() >= MAX_ITEMS {
@@ -151,17 +166,19 @@ impl HomeLayout {
     /// comment); `gone` is `View::is_gone` for the profile.
     pub fn settle(&mut self, holders: &Holders, gone: impl Fn(&str) -> bool) {
         for list in [&mut self.pinned, &mut self.hidden] {
-            let mut seen = HashSet::new();
             list.retain_mut(|entry| {
-                let game = holders.get(entry.as_str());
-                if gone(entry) {
-                    match game {
-                        Some(g) => entry.clone_from(&g.preferred().id),
-                        None => return false,
-                    }
+                if !gone(entry) {
+                    return true;
                 }
-                game.is_none_or(|g| seen.insert(g.id.as_str()))
+                let Some(game) = holders.get(entry.as_str()) else {
+                    return false;
+                };
+                entry.clone_from(&game.preferred().id);
+                true
             });
+            // Only a move makes two entries the same: they are one, in the first one's place.
+            let mut seen = HashSet::new();
+            list.retain(|entry| seen.insert(entry.clone()));
         }
     }
 
@@ -207,26 +224,39 @@ impl HomeLayout {
     /// `UnpinItem`.
     pub fn unpin(&mut self, item: &str, holders: &Holders) -> Result<(), Status> {
         valid_item(item)?;
-        let at = position(&self.pinned, item, holders).ok_or(Status::Unknown)?;
-        self.pinned.remove(at);
-        Ok(())
+        if remove(&mut self.pinned, item, holders) {
+            Ok(())
+        } else {
+            Err(Status::Unknown)
+        }
     }
 
-    /// `MovePin`: `index` counts the pins `GetHome` serves; a pin it does not serve now keeps its
-    /// place among the others. The lists are settled.
+    /// `MovePin`: `index` counts the pins `GetHome` serves (games, not entries); a pin it does not
+    /// serve now keeps its place among the others. The lists are settled.
     pub fn move_pin(&mut self, item: &str, index: usize, holders: &Holders) -> Result<(), Status> {
         valid_item(item)?;
-        let shown: Vec<usize> = (0..self.pinned.len())
-            .filter(|&n| holders.contains_key(self.pinned[n].as_str()))
-            .collect();
-        let from = position(&self.pinned, item, holders)
-            .filter(|at| shown.contains(at))
+        let shown = served(&self.pinned, holders);
+        let game = holders.get(item).ok_or(Status::Unknown)?;
+        let from = shown
+            .iter()
+            .position(|id| *id == game.id)
             .ok_or(Status::Unknown)?;
-        // The place of the pin that has `index` now: moving there puts the pin before it when it
-        // comes from after it, and behind it when it comes from before.
-        if let Some(&to) = shown.get(index).or(shown.last()) {
-            move_to(&mut self.pinned, from, to);
+        let to = index.min(shown.len() - 1);
+        if to == from {
+            return Ok(());
         }
+        // Every entry of the game goes beside the game that has the place now: before it when the
+        // pin comes from after it, behind it when it comes from before.
+        let beside = &shown[to];
+        let (moved, mut rest): (Vec<String>, Vec<String>) = std::mem::take(&mut self.pinned)
+            .into_iter()
+            .partition(|e| same_game(e, item, holders));
+        let at = rest
+            .iter()
+            .position(|e| holders.get(e.as_str()).is_some_and(|g| g.id == *beside))
+            .map_or(rest.len(), |at| at + usize::from(to > from));
+        rest.splice(at..at, moved);
+        self.pinned = rest;
         Ok(())
     }
 
@@ -241,13 +271,10 @@ impl HomeLayout {
         if hidden {
             return add(&mut self.hidden, item, holders);
         }
-        match position(&self.hidden, item, holders) {
-            Some(at) => {
-                self.hidden.remove(at);
-                Ok(())
-            }
-            None if holders.contains_key(item) => Ok(()),
-            None => Err(Status::Unknown),
+        if remove(&mut self.hidden, item, holders) || holders.contains_key(item) {
+            Ok(())
+        } else {
+            Err(Status::Unknown)
         }
     }
 
