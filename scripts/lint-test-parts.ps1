@@ -13,13 +13,14 @@
 #       A folder, or a path cut short by a placeholder, needs a glob for the whole folder.
 #   - Core: a core step is run by `dev.ps1 docs` or stands on `core.no_docs` with a reason, and then it names no path
 #       under docs\. `on_fixture` names a script it runs on files of its own and the text each `call` of it must hold
-#       (without it the script is read as usual); `writes` names the files it writes itself.
+#       (without it the script is read as usual); `writes` names the files it writes itself (a name nothing names is stale).
 #   - Declared: a read the lint sees but cannot follow (a path in a variable, an include of a build output) needs a
 #     `declared` entry: file, part, `anchor` (text of that one line), reads, why. An entry that matches no such
 #     line, or more than its `times` (left out: 1), is a finding, and so is a read outside the part's inputs.
 # Comments are left out where the language makes them certain (Get-Code).
 # Not seen: a path with no literal file name, tracked folder or root in it (a name read from a file, a glob over a
-# variable), and what a program does with a folder it is given. CI runs every part on every push (ADR-061 point 5).
+# variable), and what a program does with a folder it is given. CI runs every part on every push (ADR-061 point 5),
+# and this lint too: a change that never met the local gates must not leave the map stale.
 #
 #   .\scripts\lint-test-parts.ps1 [-Root <repo>] [-SelfTest]
 # Exit code 0 = fine, 1 = findings.
@@ -28,8 +29,8 @@ trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exce
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "green-marker.ps1")
 
-$Git = Join-Path $env:ProgramFiles "Git\cmd\git.exe"
-if (-not (Test-Path $Git)) { $Git = "git" }
+$Git = "$env:ProgramFiles\Git\cmd\git.exe"
+if (-not (Test-Path -LiteralPath $Git)) { $Git = "git" }   # CI's Linux has no ProgramFiles
 
 # The tool fingerprints a part may name in `state` (RUY-1998 implements them).
 $PartStates = @("rust", "qt", "python", "wsl")
@@ -84,7 +85,7 @@ function Get-RepoFiles([string]$Repo) {
 function New-LintState([string]$Repo, [string[]]$Files) {
     if (-not $Files) { $Files = Get-RepoFiles $Repo }
     $s = [pscustomobject]@{
-        Repo = $Repo; Files = $files; Known = @{}; Folders = @{}; Tops = @{}; TopRegex = ""; Leaves = @{}; PathMatcher = $null; NameMatcher = $null; PieceMatcher = $null; OwnNames = @(); Tokens = @{}
+        Repo = $Repo; Files = $files; Known = @{}; Folders = @{}; Tops = @{}; TopRegex = ""; Leaves = @{}; PathMatcher = $null; NameMatcher = $null; PieceMatcher = $null; OwnNames = @{}; Tokens = @{}
         Problems = New-Object System.Collections.Generic.List[string]
         Reads = @{}                                                  # "part|path|folder?" -> the first reader
         Sites = New-Object System.Collections.Generic.List[object]   # what the lint could not decide
@@ -193,7 +194,7 @@ function Add-TokenReads($S, [string]$Part, [string]$File, [string]$Text) {
     $names = New-Object System.Collections.Generic.HashSet[string]
     foreach ($m in $S.NameMatcher.Matches($Text)) { $null = $names.Add($m.Groups[1].Value + $m.Value) }
     foreach ($n in $names) {
-        if ($n -in $S.OwnNames) { continue }
+        if ($S.OwnNames.ContainsKey($n)) { $S.OwnNames[$n] = $true; continue }
         $same = $S.Leaves[$n.Substring($n.LastIndexOf('/') + 1)]
         if (-not $same) { continue }
         # The files whose path ends in the longest tail of $n that any has: "docs/specs/x.md", "specs/x.md", "x.md".
@@ -222,8 +223,9 @@ function Add-TokenReads($S, [string]$Part, [string]$File, [string]$Text) {
     }
     foreach ($f in $folders_) { Add-Read $S $Part $File $f $true }
 }
-# What makes a bare top-level name a folder: "../docs", "$root/docs", "${root}/docs", "$(...)/docs", "{}/docs", "%1/docs", "$root"/docs.
-$PathPrefix = [regex]'(?:\.|\}|\)|[$%]\w+(?::\w+)?)["'']?/+\z'
+# What makes a bare top-level name a folder: "../docs", "$root/docs", "${root}/docs", "$(...)/docs", "{}/docs", "%1/docs", "$root"/docs;
+# and a macro the C++ compiler joins to the string after it: SRC "/docs".
+$PathPrefix = [regex]'(?:(?:\.|\}|\)|[$%]\w+(?::\w+)?)["'']?|\b[A-Z][A-Z0-9_]+\s*")/+\z'
 $FileExtension = [regex]'\G\.\w'
 # What stands between two pieces of a path, and the next piece ($BeforePiece's `join` is also Join-Path, os.path.join and .join).
 $NextPiece = [regex]'\G[\s)]*(?:/|,|\+|\.join\(|\.push\(|(?<=[\s)]))\s*&?["'']/?([\w.@+-][\w.@+/-]*)["'']'
@@ -348,12 +350,27 @@ function Get-DotSources($S, [string]$File) {
 # The repository root as the scripts write it ($root in lower case is some folder of a loop).
 $RootText = '^\(?\s*(?:\$(?:script:|global:)?(?:(?i:repo)|Root)|Split-Path -Parent \$PSScriptRoot)\s*\)?$'
 
+# The commands whose bare argument is a path (elsewhere "docs" is also a word: dev.ps1 docs).
+$PathCommands = @("Join-Path", "Set-Location", "Push-Location", "Get-ChildItem", "Get-Item", "Get-Content", "Select-String", "Copy-Item", "Resolve-Path", "Test-Path",
+    "cd", "chdir", "sl", "pushd", "ls", "dir", "gci", "gi", "gc", "cat", "type", "sls", "copy", "cp", "cpi", "rvpa")
+
 # Reads a piece of PowerShell; returns the scripts it names.
 function Add-PowerShellReads($S, [string]$Part, [string]$File, $Node) {
     $code = (Get-Code $S $File).Substring($Node.Extent.StartOffset, $Node.Extent.EndOffset - $Node.Extent.StartOffset)
     Add-TokenReads $S $Part $File $code
     Add-RootSites $S $Part $File $code
     foreach ($c in (Find-Ast $Node "CommandAst")) {
+        # A top-level folder without quotes or a prefix: Join-Path $Repo docs, Set-Location docs.
+        if ($c.GetCommandName() -in $PathCommands) {
+            foreach ($a in ($c.CommandElements | Select-Object -Skip 1)) {
+                if ($a -is [System.Management.Automation.Language.CommandParameterAst]) { $a = $a.Argument }   # -Path:docs
+                foreach ($word in @(if ($a -is [System.Management.Automation.Language.ArrayLiteralAst]) { $a.Elements } else { $a })) {
+                    if ($word -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { continue }
+                    $folder = $S.Folders[($word.Value -replace '^\.[\\/]', '').TrimEnd('\', '/')]
+                    if ($folder) { Add-Read $S $Part $File $folder $true }
+                }
+            }
+        }
         if ($c.GetCommandName() -ne "Join-Path") { Add-RootArguments $S $Part $File $c; continue }
         $args_ = @($c.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })
         if ($args_.Count -ne 2) { Add-Site $S $Part $File $c.Extent.Text "a Join-Path the lint cannot read"; continue }
@@ -565,9 +582,10 @@ function Get-TestPartsProblems([string]$Repo, [string[]]$Files) {
     foreach ($c in $Map.NoDocs.Keys) {
         if ($c -notin $Map.CoreSteps -or $c -in $inDocs) { $S.Problems.Add("core.no_docs names ${c}, which is no core step or runs in ``dev.ps1 docs``") }
         else {
-            $S.OwnNames = $Map.NoDocs[$c].Writes   # the bare name only, a path with a folder still counts
+            foreach ($w in $Map.NoDocs[$c].Writes) { $S.OwnNames[$w] = $false }   # the bare name only, a path with a folder still counts
             Add-StepReads $S "core" @($c) $steps $Map.NoDocs[$c].OnFixture
-            $S.OwnNames = @()
+            foreach ($w in $Map.NoDocs[$c].Writes) { if (-not $S.OwnNames[$w]) { $S.Problems.Add("core.no_docs for $c writes ${w}, which nothing it runs names: a stale entry") } }
+            $S.OwnNames = @{}
         }
     }
     $gaps = @($S.Reads.Values | Where-Object { -not (Test-Covered $Map $_.Part $_.Path $_.Folder) })
@@ -700,6 +718,10 @@ const HOSTILE: &str = "../../etc/passwd";
         @("Python, %s/ and a top-level folder", $py, "", "os.walk($q%s/docs$q % root)`n", "^vmlint: scripts/run\.py $d"),
         @("QML, ../../ and a top-level folder", "shell/tests/tst_a.qml", "", "Item { property url v: Qt.resolvedUrl(${q}../../docs$q) }`n", "^qt: shell/tests/tst_a\.qml $d"),
         @("C++, ../ and a top-level folder", "shell/a.cpp", "", "QDir(${q}../docs$q).entryList();`n", "^qt: shell/a\.cpp $d"),
+        @("C++, a macro and a top-level folder", "shell/a.cpp", "", "QDir(RUYA_SRC $q/docs$q).entryList();`n", "^qt: shell/a\.cpp $d"),
+        @("PowerShell, Join-Path and a folder without quotes", $ps, "", "Get-ChildItem (Join-Path `$Repo docs)`n", "^qt: scripts/lint-qt\.ps1 $d"),
+        @("PowerShell, Set-Location and a folder without quotes", $ps, "", "Set-Location docs`n", "^qt: scripts/lint-qt\.ps1 $d"),
+        @("PowerShell, a list of folders with a parameter", $ps, "", "gci -Path:docs, image -Recurse`n", "^qt: scripts/lint-qt\.ps1 $d"),
         @("CMake, `${R}/ and a top-level folder", "shell/CMakeLists.txt", "", "file(COPY `${R}/docs DESTINATION x)`n", "^qt: shell/CMakeLists\.txt $d"),
         @("C++, cdUp and a path", "shell/a.cpp", "", "d.cdUp(); d.filePath(${q}docs/m/x.md$q);`n", "^qt: shell/a\.cpp $x"),
         @("C++, cd to a folder", "shell/a.cpp", "", "d.cd(${q}docs$q); d.entryList();`n", "^qt: shell/a\.cpp $d"),
@@ -723,6 +745,7 @@ const HOSTILE: &str = "../../etc/passwd";
         @("a no_docs script called a second time without its text", "scripts/dev.ps1", "; ${q}own.md$q }", "; & (Join-Path `$PSScriptRoot ${q}lint-fixture.ps1$q) }", "^core: scripts/lint-fixture\.ps1 reads docs/m/x\.md, a doc, in a step"),
         @("a no_docs script called through a variable too", "scripts/dev.ps1", "; ${q}own.md$q }", "; `$l = ${q}lint-fixture.ps1$q; & `$l }", "^core: scripts/lint-fixture\.ps1 reads docs/m/x\.md, a doc, in a step"),
         @("a no_docs script without the text of its call", "scripts/test-parts.json", ", ${q}call$q`: $q-Dir `$fx$q", "", "on_fixture of core\.no_docs for Test-Selfs has an entry without call"),
+        @("a no_docs name the step no longer writes", "scripts/dev.ps1", "; ${q}own.md$q }", " }", "^core\.no_docs for Test-Selfs writes own\.md, which nothing it runs names"),
         @("a script variable of dev.ps1 a step uses", "scripts/dev.ps1", "image\units", "api\b.xml", "^rust: scripts/dev\.ps1 reads api/b\.xml, "),
         @("a script a step runs that is no input", "scripts/test-parts.json", ", ${q}scripts/lint-qt.ps1$q", "", "^qt: scripts/dev\.ps1 reads scripts/lint-qt\.ps1, "),
         @("a script that a script names", "scripts/lint-qt.ps1", "", "Start-It ${q}lib-three.ps1$q`n", "^qt: scripts/lint-qt\.ps1 reads scripts/lib-three\.ps1, "),
