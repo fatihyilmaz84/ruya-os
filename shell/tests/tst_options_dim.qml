@@ -142,14 +142,14 @@ Item {
             verify(layer.visible)
             // The two pictures tell the dim only if nothing else moved between them (a Settings pane may still glide to
             // the focused row): the plain one is taken again after, and must be the same.
-            let before, after
+            let before, after, again   // not in the arrow: a local there blinds qmllint for the whole file
             tryVerify(() => {
                 layer.visible = false
                 before = grabImage(tc.shell)
                 layer.visible = true
                 after = grabImage(tc.shell)
                 layer.visible = false
-                const again = grabImage(tc.shell)
+                again = grabImage(tc.shell)
                 layer.visible = true
                 return again.equals(before)
             }, 3000, "the page is at rest")
