@@ -251,6 +251,33 @@ fn a_launch_rom_bound_while_the_request_waits_ends_the_wait() {
     );
 }
 
+/// ADR-048 A32 (RUY-2110): the port takes two dumps and the player started the second one's tile. The
+/// door answers with that id alone, so the launcher opens it although the other is first in the
+/// package's list, whether the answer or the console's word comes first. From the port's own tile the
+/// door gives both, and the package's order decides.
+#[test]
+fn the_copy_the_player_started_is_opened_although_the_other_is_first_in_the_list() {
+    let (first, second) = (single(ID1, SHA_A), single(ID2, SHA_B));
+    for (held, events, opened) in [
+        (vec![second.clone()], vec![answer("ok", &[ID2])], ID2),
+        (vec![second.clone()], vec![DoorEvent::HeldChanged], ID2),
+        (vec![second, first], vec![answer("ok", &[ID1, ID2])], ID1),
+    ] {
+        let mut os = installed(&rom_port());
+        let mut door = FakeDoor::reachable(vec![], one_fd());
+        door.held.push_back(Ok(("ok".into(), held)));
+        door.events.extend(events);
+        start(&mut os, &mut door).unwrap();
+        assert_eq!(door.calls[2], request_call());
+        let opens: Vec<_> = door
+            .calls
+            .iter()
+            .filter(|c| matches!(c, DoorCall::OpenRom(_)))
+            .collect();
+        assert_eq!(opens, [&DoorCall::OpenRom(opened.into())]);
+    }
+}
+
 #[test]
 fn several_matches_go_in_the_packages_sha1_order_then_by_discs_then_by_id() {
     let need = rom_port();

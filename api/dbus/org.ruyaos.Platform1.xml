@@ -214,20 +214,23 @@
          `system` is a system id of the image's systems file. For "hash", "system" and "all" the
          player's stored choices are read first, before the collection is looked at: a stored no
          ends the request as cancelled (RomAccessResponse), an allow grants it without asking
-         ("hash": the matching entries; with none the player is asked as for an unset key), and
-         unset asks the player. "pick" reads no stored choice and opens the picker, except for a
-         request that waited for the launch record and got a ROM of its system (next). A "hash" or
-         "pick" that would ask the player is shown to nobody while the console does not know yet
-         what it started the instance with, at most 8 s from the instance's first call (ADR-048
-         A24; an app the console did not start waits the full 8 s). Started with a ROM that fits
-         the request ("hash": its system and one of the sha1s; "pick": its system), it ends as "ok"
-         with that one id and no card or picker, also with `several`; else the player is asked.
-         This holds only for a request made before the record came: one made after it asks the
-         player as usual. So call ListRoms("held") first and ask only when it holds nothing that
-         fits; an app that needs a different or a second ROM checks the id against
-         ListRoms("held") and calls "pick" again, which then opens the picker. "system" and "all"
-         never wait. One request per instance at a time: a second is "busy" until the first ended. A request ends as cancelled after 600 s,
-         when the instance ends, or when the app's profile is no longer the active one (a switch
+         ("hash": the matching entries, except the next rule; with none the player is asked as for
+         an unset key), and unset asks the player. "pick" reads no stored choice and opens the
+         picker, except for a request that waited for the launch record and got a ROM of its system
+         (next). Every "hash" without a stored no, a stored allow's too, and every "pick" waits,
+         shown to nobody and with nothing granted, while the console does not know yet what it
+         started the instance with, at most 8 s from the instance's first call (ADR-048 A24, A32;
+         an app the console did not start waits the full 8 s, also for a stored allow). Started
+         with a ROM that fits the request ("hash": its system and one of the sha1s; "pick": its
+         system), it ends as "ok" with that one id and no card or picker, also with `several`, and
+         also when a stored allow has more matches: no other entry is granted. Else it goes on by
+         the stored choices as they are then. A "hash" made after the record came is answered the
+         same way, without the wait; a "pick" made after it opens the picker. So call
+         ListRoms("held") first and ask only when it holds nothing that fits; an app that wants
+         another copy than the one the player started names only that copy's sha1 in a "hash", or
+         calls "pick" again once ListRoms("held") has the first. "system" and "all" never wait. One
+         request per instance at a time: a second is "busy" until the first ended. A request ends as
+         cancelled after 600 s, when the instance ends, or when the app's profile is no longer the active one (a switch
          or a lock: the app is frozen, its request is not kept for later). After three requests
          of an instance were cancelled or denied by an AnswerAccess (the player's through the
          shell, or root's: for now root's counts too, RUY-1753), every further request of it
@@ -904,7 +907,8 @@
          instance's first call. An identified instance whose app is not the record's drops it. A
          "hash" or "pick" request of the instance that waits for the record (ADR-048 A24, see
          Roms.RequestRomAccess) is settled after this answer: with a `rom_id` that fits it, it
-         ends as "ok" with that id, else the shell gets AccessRequested. A
+         ends as "ok" with that id alone, else it goes on by the stored choices (A32: an allow
+         gives its matches, unset sends the shell AccessRequested). A
          record, bound or not, has no wait limit: it ends at the first of EndLaunch (below: the
          run's unit or its scope has ended), NotifyLifecycle "ended" and the end of the profile
          (ADR-048 A15 amendment k.4, RUY-1640). The record is in memory only, so after a restart of

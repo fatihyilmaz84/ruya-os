@@ -410,9 +410,9 @@ mod serve {
                     watch_names(connection.clone(), core.clone()),
                     // The door's one follower of GameData1, over the mock collection's
                     // announcements (RUY-1677).
-                    follow_gamedata(connection.clone(), core.clone(), gd, announced),
+                    follow_gamedata(connection.clone(), core.clone(), gd.clone(), announced),
                 ),
-                watch_requests::<MockGameData>(connection.clone(), core, opened),
+                watch_requests(connection.clone(), core, gd, after.clone(), opened),
             )
             .await;
             Ok::<(), Box<dyn Error>>(())
