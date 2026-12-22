@@ -46,8 +46,9 @@ class Library : public QObject
     // The signed-in profile's Home (Library1 GetHome, RUY-1879, 02 section 1.10). homeRows: every row in the player's order,
     // { id, hidden }, id "continue" | "pinned" | "added" | "app:<flatpak id>" (an id the shell does not know may be
     // listed). pinnedIds: the pinned games' ids in order. hiddenItemIds: the ids of the games hidden from Home. The ids are
-    // those of `items`, once both were read after a change. All three are empty and homeLoaded false from a profile change until its own answer is here;
-    // when that first read fails, it is the default Home, so Home is never left without its rows.
+    // those of `items`, once both were read after a change. All three are empty and homeLoaded false from a profile
+    // change until its own answer is here; when that first read fails, it is the default Home, so Home is never left
+    // without its rows.
     Q_PROPERTY(QVariantList homeRows READ homeRows NOTIFY homeChanged)
     Q_PROPERTY(QStringList pinnedIds READ pinnedIds NOTIFY homeChanged)
     Q_PROPERTY(QStringList hiddenItemIds READ hiddenItemIds NOTIFY homeChanged)
