@@ -1970,11 +1970,19 @@ FocusScope {
         x: root.width - root.marginX - width
         y: root.marginY
 
-        // The tray is sized from the room between the nav and the right margin (T-223): the
-        // profile name elides to what is left (never under about six characters) and the battery
-        // chips are as many as fit (the rest collapse into "+N"), so the tray never reaches the
-        // nav (a Theme.spaceM gap stays) however long the name or many the devices. The bell's pill sits at the tray's
-        // left edge (RUY-1170) and counts on the right: it and a Theme.spaceM gap come off the room.
+        // Room in the top bar (04 §5.5, RUY-2177): the nav, the bell and the tray never overlap. `navRoom` is what the nav
+        // may take: the line less the bell, the gaps and the least the tray needs (avatar, widest clock, "+N"), so it does
+        // not change with the minute or a pad that connects. It leaves the shortest name and the other players' chips
+        // their place while every section shows beside them; else those give way (`fit`), and what is still short scrolls.
+        readonly property real playersWidth: otherPlayers.length * (Theme.statusAvatarSize + Theme.spaceS) * root.u
+        readonly property real leastWidth: (Theme.statusAvatarSize + 2 * Theme.spaceL) * root.u + probeClock.implicitWidth + probeCompact2.implicitWidth
+        readonly property real navRoom: {
+            const most = root.width - 2 * root.marginX - sectionNav.bellWidth - 2 * Theme.spaceM * root.u - leastWidth
+            const beside = most - playersWidth - Theme.spaceS * root.u - nameMin
+            return beside >= sectionNav.compactWidth ? beside : Math.min(most, sectionNav.compactWidth)
+        }
+        // The tray takes what the nav leaves: the profile name elides (never under about six characters), the battery
+        // chips are as many as fit (the rest collapse into "+N"), then the name goes, then the other players.
         readonly property real room: root.width - root.marginX - (sectionNav.x + sectionNav.width + Theme.spaceM * root.u)
                                      - (sectionNav.bellWidth + Theme.spaceM * root.u)
         // Every device that earns a chip, in the order the slots are given out (T-301): pads and headsets
@@ -1995,20 +2003,18 @@ FocusScope {
         readonly property var firstSeat: seated.find(p => p.slot === 1) ?? null
         readonly property var otherPlayers: seated.filter(p => p.slot !== 1).slice(0, 3)
         readonly property bool manyPlayers: seated.length >= 2
-        // Avatar, its gap to the name, the clock and the gap between profile and clock, and each further
-        // player's chip with its gap (the battery chips give way first).
-        readonly property real fixedWidth: (Theme.statusAvatarSize + Theme.spaceS + Theme.spaceL) * root.u + clock.implicitWidth
-                                           + otherPlayers.length * (Theme.statusAvatarSize + Theme.spaceS) * root.u
-        // How many chips fit, and whether the "N more" chip has to drop its words to fit (T-301).
-        readonly property var fit: fitChips()
+        // Avatar, clock and the gap between them, and the other players' chips while they show.
+        readonly property real fixedWidth: (Theme.statusAvatarSize + Theme.spaceL) * root.u + clock.implicitWidth + (showsPlayers ? playersWidth : 0)
+        // How many chips fit, whether the "N more" chip has to drop its words to fit (T-301), and whether the name and the
+        // other players have a place.
+        readonly property var fit: fitTray()
+        readonly property bool showsName: fit.name
+        readonly property bool showsPlayers: fit.players
         readonly property int chipCount: fit.chips
         readonly property bool moreCompact: fit.compact
         // The pill stops growing here however much room there is (T-312): the name elides.
         readonly property real nameCap: 220 * root.u
-        readonly property real nameWidth: Math.max(nameMin, Math.min(nameFull, nameCap, room - fixedWidth - batteryWidth(chipCount, moreCompact)))
-        // False when not even the "+N" chip alone fits beside the shortest name (fitChips' last case): the
-        // pill then reaches into the nav's gap. Where that starts depends on the fonts (tests, lead-9).
-        readonly property bool fitsRoom: batteryWidth(chipCount, moreCompact) + fixedWidth + nameMin <= room
+        readonly property real nameWidth: Math.max(nameMin, Math.min(nameFull, nameCap, room - fixedWidth - Theme.spaceS * root.u - batteryWidth(chipCount, moreCompact)))
 
         // Probes of the real fonts, never shown: a chip is budgeted with its percentage in the widest
         // digit (8) for its number of digits, the "+N" the same, and the name's minimum is six wide
@@ -2022,6 +2028,7 @@ FocusScope {
         BatteryMore { id: probeCompact1; visible: false; count: 8; compact: true; u: root.u }
         BatteryMore { id: probeCompact2; visible: false; count: 88; compact: true; u: root.u }
         Text { id: probeName; visible: false; text: "nnnnnn"; font.pixelSize: Theme.typeBody * root.u }
+        Text { id: probeClock; visible: false; text: clock.text.replace(/[0-9]/g, "8"); font: clock.font }
         Icon { id: iconProbe; visible: false; name: "battery_full"; u: root.u }
 
         function chipBudget(device) {
@@ -2044,19 +2051,22 @@ FocusScope {
             }
             return w + Theme.spaceL * root.u
         }
-        // The most chips that fit with the "N more" chip and the shortest profile name (nameMin) in the
-        // room, at the current UI size. At least one chip is kept if it fits in any form: first with the
-        // words "N more", then without them; if no chip fits, the "N more" chip stands alone, with its
-        // words if they fit, else without. (Nothing fits at 150 % and more: the nav takes the room.)
-        function fitChips() {
+        // What fits in the room, best first: everything, then without the name, then without the other players too. Each
+        // time the most chips that fit with the "N more" chip: at least one if it fits in any form, first with the words
+        // "N more", then without them; if none fits, the "N more" chip alone, with its words if they fit, else without.
+        function fitTray() {
             const most = Math.min(statusTray.batteryDevices.length, Batteries.chips.length)
-            for (const compact of [false, true]) {
-                for (let n = most; n > 0; --n) {
-                    if (batteryWidth(n, compact) + fixedWidth + nameMin <= room)
-                        return { chips: n, compact: compact }
-                }
+            const base = (Theme.statusAvatarSize + Theme.spaceL) * root.u + clock.implicitWidth
+            const counts = Array.from({ length: most }, (_, i) => most - i)
+            const forms = counts.map(n => ({ chips: n, compact: false })).concat(counts.map(n => ({ chips: n, compact: true })),
+                                                                                [{ chips: 0, compact: false }, { chips: 0, compact: true }])
+            for (const [name, players] of [[true, true], [false, true], [false, false]]) {
+                const rest = room - base - (name ? Theme.spaceS * root.u + nameMin : 0) - (players ? playersWidth : 0)
+                const form = forms.find(f => batteryWidth(f.chips, f.compact) <= rest + 0.5)
+                if (form)
+                    return { chips: form.chips, compact: form.compact, name: name, players: players }
             }
-            return { chips: 0, compact: batteryWidth(0, false) + fixedWidth + nameMin > room }
+            return { chips: 0, compact: true, name: false, players: false }
         }
 
         // The tray's items, each in its own ink and its own layer for the glyph halo (busy art under it, 04 §5.5).
@@ -2149,6 +2159,7 @@ FocusScope {
                 Text {
                     id: profileName
                     objectName: "activeProfileName"
+                    visible: statusTray.showsName
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: Profiles.active.name ?? ""
@@ -2158,7 +2169,7 @@ FocusScope {
                     font.pixelSize: Theme.typeBody * root.u
                 }
                 Repeater {
-                    model: statusTray.otherPlayers
+                    model: statusTray.showsPlayers ? statusTray.otherPlayers : []
                     PlayerChip {
                         required property var modelData
                         objectName: "playerChip_" + modelData.slot
@@ -2925,6 +2936,7 @@ FocusScope {
         visible: root.navShown || opacity > 0     // visible at once, so focus can be given in the same step
         enabled: root.navShown && !systemPanel.open
         light: barLight
+        maximumWidth: statusTray.navRoom
         // The bell's glass pill: Theme.spaceM left of the tray's first item, the one place that decides its x (RUY-1170).
         bellX: statusTray.x - Theme.spaceM * root.u - bellWidth - x
         notificationCount: NotificationCentre.unreadCount

@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Effects
 import RuyaKit
 
 // Tab bar (04 §5 "Tab bar", RUY-1405): a glass pill of tab pills, the console's section nav and an app's tabs (the ROM
@@ -16,6 +17,11 @@ import RuyaKit
 //                 keeps the focus itself and forwards the keys (SectionNav) binds its own
 //   restColor     the words and glyphs of the pills at rest (neither selected nor focused); `restEffect` is the
 //                 `layer.effect` such a pill gets while `restEffectShown` (the shell's glyph halo over busy art)
+//
+//   maximumWidth  the room the bar may take (by default as much as it needs). In a short one the word pills' side padding
+//                 gives way first (`spaceL`, `spaceM`, `spaceS`), then the row is cut to it and scrolls (04 §5.5 "Room in
+//                 the top bar"): the focused pill, or the selected one without the focus, stays whole. `compactWidth` is the
+//                 width that shows every tab at the smallest padding
 //
 // The bar is one focus item: the pills never take focus. Left/Right move between the pills and do not wrap: at an end the
 // key is left unaccepted for the owner (the section nav moves to its bell). Accept emits `activated(key)`, Down
@@ -43,9 +49,35 @@ FocusScope {
     property real blurX: 0               // position of this item in `blurSource` coordinates
     property real blurY: 0
 
-    // The glass and the row of pills, for an owner that measures or names them.
+    property real maximumWidth: Infinity
+
+    // The glass and what shows of the row of pills, for an owner that measures or names them.
     readonly property alias glass: glassPill
-    readonly property alias pillRow: pills
+    readonly property Item pillRow: overflows ? viewport : pills
+
+    // The bar's width at a side padding of the pills, every word at its widest (the selected weight), so that a step from
+    // tab to tab never changes the padding.
+    function widthAt(padding) {
+        return widthOf(pill => pill.widthFor(pill.widestWord, padding))
+    }
+    // The bar's width with each pill as wide as `pillWidth(pill)`. Summed here: the Row's own width is a frame late.
+    function widthOf(pillWidth) {
+        let sum = 2 * Theme.spaceXs * u + Math.max(0, repeater.count - 1) * Theme.spaceXxs * u
+        for (let i = 0; i < repeater.count; ++i) {
+            const pill = repeater.itemAt(i)
+            if (pill)
+                sum += pillWidth(pill)
+        }
+        return sum
+    }
+    readonly property real compactWidth: widthAt(Theme.spaceS)
+    readonly property real pillPadding: [Theme.spaceL, Theme.spaceM].find(p => widthAt(p) <= maximumWidth) ?? Theme.spaceS
+    readonly property real contentWidth: widthOf(pill => pill.width)
+    readonly property bool overflows: contentWidth > maximumWidth + 0.5
+    // How far the row is scrolled: the pill to keep in view stands in the middle, as far as the row's ends allow.
+    readonly property Item keptPill: pillOf(focused ? currentKey : selectedKey) ?? pillOf(currentKey)
+    readonly property real maxOffset: overflows ? contentWidth - width : 0
+    readonly property real offset: keptPill ? Math.max(0, Math.min(maxOffset, pills.x + keptPill.x + keptPill.width / 2 - width / 2)) : 0
 
     signal activated(string key)
     signal downRequested()
@@ -58,7 +90,7 @@ FocusScope {
         return i >= 0 && repeater.count === keys.length ? repeater.itemAt(i) : null
     }
 
-    implicitWidth: pills.width + 2 * Theme.spaceXs * u
+    implicitWidth: Math.min(contentWidth, maximumWidth)
     implicitHeight: Theme.buttonHeight * u + 2 * Theme.spaceXs * u
     width: implicitWidth
     height: implicitHeight
@@ -76,113 +108,164 @@ FocusScope {
         sourceY: bar.blurY
     }
 
-    // One highlight glides to the focused pill (04 §3.8, T-205). It is a picture under the pills:
-    // focus, keys and names stay on the bar and the pills, and each pill keeps its own ring. When
-    // the highlight is not drawn (the bar has no focus) a pill shows its own focus fill.
-    FocusGlide {
-        id: glide
-        objectName: "navGlide"
-        u: bar.u
-        target: bar.pillOf(bar.currentKey)
-        shown: bar.focused && bar.keys.length > 1
-    }
+    // What shows of the row: all of it, or a window on it with soft edges where there is more (a GPU effect: the software
+    // renderer cuts it hard).
+    Item {
+        id: viewport
+        objectName: "navViewport"
+        anchors.fill: parent
+        clip: bar.overflows
+        layer.enabled: bar.overflows && GraphicsInfo.api !== GraphicsInfo.Software
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: fadeMask
+            maskThresholdMin: fadeMask.threshold
+            maskSpreadAtMin: fadeMask.spread
+        }
 
-    // The pills' fills and rings, each under its pill of `pills` (which owns the geometry), so the effect of the words
-    // and glyphs at rest (on each pill's own layer) never draws around a pill.
-    Repeater {
-        model: bar.keys
-
-        delegate: Item {
-            id: under
-
-            required property string modelData
-            readonly property Item pill: bar.pillOf(modelData)
-            readonly property bool isSelected: modelData === bar.selectedKey
-            readonly property bool focused: bar.focused && modelData === bar.currentKey
-
-            readonly property var at: ItemOffset.of(pill, bar)
-            x: at ? at.x : 0
-            y: at ? at.y : 0
-            width: pill ? pill.width : 0
-            height: pill ? pill.height : 0
-
-            Rectangle {
-                objectName: "navPillFill_" + under.modelData
-                anchors.fill: parent
-                radius: height / 2
-                color: under.isSelected ? Theme.primaryFill : (under.focused && !glide.active ? Theme.focusFill : "transparent")
-                border.width: under.focused && !under.isSelected ? Theme.focusRingWidth * bar.u : 0
-                border.color: Theme.focusRing
+        Item {
+            id: strip
+            width: bar.contentWidth
+            height: parent.height
+            x: -bar.offset
+            Behavior on x {
+                enabled: bar.overflows
+                NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
             }
-            // The selected pill is white, so its ring sits outside with a gap (PrimaryButton).
-            Rectangle {
-                objectName: "navPillRing_" + under.modelData
-                anchors.fill: parent
-                anchors.margins: -Theme.focusRingOffset * bar.u
-                radius: height / 2
-                color: "transparent"
-                border.width: Theme.focusRingWidth * bar.u
-                border.color: Theme.focusRing
-                visible: under.focused && under.isSelected
+
+            // One highlight glides to the focused pill (04 §3.8, T-205). It is a picture under the pills:
+            // focus, keys and names stay on the bar and the pills, and each pill keeps its own ring. When
+            // the highlight is not drawn (the bar has no focus) a pill shows its own focus fill.
+            FocusGlide {
+                id: glide
+                objectName: "navGlide"
+                u: bar.u
+                target: bar.pillOf(bar.currentKey)
+                shown: bar.focused && bar.keys.length > 1
+            }
+
+            // The pills' fills and rings, each under its pill of `pills` (which owns the geometry), so the effect of the words
+            // and glyphs at rest (on each pill's own layer) never draws around a pill.
+            Repeater {
+                model: bar.keys
+
+                delegate: Item {
+                    id: under
+
+                    required property string modelData
+                    readonly property Item pill: bar.pillOf(modelData)
+                    readonly property bool isSelected: modelData === bar.selectedKey
+                    readonly property bool focused: bar.focused && modelData === bar.currentKey
+
+                    readonly property var at: ItemOffset.of(pill, strip)
+                    x: at ? at.x : 0
+                    y: at ? at.y : 0
+                    width: pill ? pill.width : 0
+                    height: pill ? pill.height : 0
+
+                    Rectangle {
+                        objectName: "navPillFill_" + under.modelData
+                        anchors.fill: parent
+                        radius: height / 2
+                        color: under.isSelected ? Theme.primaryFill : (under.focused && !glide.active ? Theme.focusFill : "transparent")
+                        border.width: under.focused && !under.isSelected ? Theme.focusRingWidth * bar.u : 0
+                        border.color: Theme.focusRing
+                    }
+                    // The selected pill is white, so its ring sits outside with a gap (PrimaryButton).
+                    Rectangle {
+                        objectName: "navPillRing_" + under.modelData
+                        anchors.fill: parent
+                        anchors.margins: -Theme.focusRingOffset * bar.u
+                        radius: height / 2
+                        color: "transparent"
+                        border.width: Theme.focusRingWidth * bar.u
+                        border.color: Theme.focusRing
+                        visible: under.focused && under.isSelected
+                    }
+                }
+            }
+
+            // The words and glyphs, each pill its own layer for the effect at rest.
+            Row {
+                id: pills
+                objectName: "navPills"
+                x: Theme.spaceXs * bar.u
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spaceXxs * bar.u
+
+                Repeater {
+                    id: repeater
+                    model: bar.keys
+
+                    delegate: Item {
+                        id: pill
+
+                        required property int index
+                        required property string modelData
+                        readonly property bool isSelected: modelData === bar.selectedKey
+                        readonly property bool focused: bar.focused && modelData === bar.currentKey
+                        readonly property string icon: bar.icons[index] ?? ""
+                        readonly property bool atRest: !isSelected && !focused
+                        // At rest the owner's colour; on its own surface (selected or focused) that surface's text colour.
+                        readonly property color ink: isSelected ? Theme.onPrimary : focused ? Theme.text : bar.restColor
+                        layer.enabled: atRest && bar.restEffectShown && bar.restEffect !== null
+                        layer.effect: bar.restEffect
+
+                        objectName: "navPill_" + modelData
+                        width: widthFor(text.implicitWidth, bar.pillPadding)
+                        height: Theme.buttonHeight * bar.u
+
+                        Accessible.role: Accessible.PageTab
+                        Accessible.name: bar.labels[index] ?? ""
+                        Accessible.selected: isSelected
+
+                        readonly property real widestWord: Math.max(selectedWord.advanceWidth, text.implicitWidth)
+                        function widthFor(word, padding) {
+                            return Math.max(height, word + 2 * padding * bar.u)
+                        }
+                        TextMetrics {
+                            id: selectedWord
+                            text: text.text
+                            font.family: text.font.family
+                            font.pixelSize: text.font.pixelSize
+                            font.weight: Theme.weightDemiBold
+                        }
+
+                        Text {
+                            id: text
+                            objectName: "navLabel_" + pill.modelData
+                            anchors.centerIn: parent
+                            text: pill.icon !== "" ? "" : (bar.labels[pill.index] ?? "")
+                            color: pill.ink
+                            font.pixelSize: Theme.typeBody * bar.u
+                            font.weight: pill.isSelected ? Theme.weightDemiBold : Theme.weightRegular
+                        }
+                        // An icon pill: filled while its tab is selected (or its key is in `filledKeys`); its label is its
+                        // accessible name.
+                        Icon {
+                            objectName: "navIcon_" + pill.modelData
+                            anchors.centerIn: parent
+                            visible: pill.icon !== ""
+                            name: pill.icon
+                            u: bar.u
+                            filled: pill.isSelected || bar.filledKeys.indexOf(pill.modelData) >= 0
+                            color: pill.ink
+                        }
+                    }
+                }
             }
         }
     }
 
-    // The words and glyphs, each pill its own layer for the effect at rest.
-    Row {
-        id: pills
-        objectName: "navPills"
-        anchors.centerIn: parent
-        spacing: Theme.spaceXxs * bar.u
-
-        Repeater {
-            id: repeater
-            model: bar.keys
-
-            delegate: Item {
-                id: pill
-
-                required property int index
-                required property string modelData
-                readonly property bool isSelected: modelData === bar.selectedKey
-                readonly property bool focused: bar.focused && modelData === bar.currentKey
-                readonly property string icon: bar.icons[index] ?? ""
-                readonly property bool atRest: !isSelected && !focused
-                // At rest the owner's colour; on its own surface (selected or focused) that surface's text colour.
-                readonly property color ink: isSelected ? Theme.onPrimary : focused ? Theme.text : bar.restColor
-                layer.enabled: atRest && bar.restEffectShown && bar.restEffect !== null
-                layer.effect: bar.restEffect
-
-                objectName: "navPill_" + modelData
-                width: Math.max(height, text.implicitWidth + 2 * Theme.spaceL * bar.u)
-                height: Theme.buttonHeight * bar.u
-
-                Accessible.role: Accessible.PageTab
-                Accessible.name: bar.labels[index] ?? ""
-                Accessible.selected: isSelected
-
-                Text {
-                    id: text
-                    objectName: "navLabel_" + pill.modelData
-                    anchors.centerIn: parent
-                    text: pill.icon !== "" ? "" : (bar.labels[pill.index] ?? "")
-                    color: pill.ink
-                    font.pixelSize: Theme.typeBody * bar.u
-                    font.weight: pill.isSelected ? Theme.weightDemiBold : Theme.weightRegular
-                }
-                // An icon pill: filled while its tab is selected (or its key is in `filledKeys`); its label is its
-                // accessible name.
-                Icon {
-                    objectName: "navIcon_" + pill.modelData
-                    anchors.centerIn: parent
-                    visible: pill.icon !== ""
-                    name: pill.icon
-                    u: bar.u
-                    filled: pill.isSelected || bar.filledKeys.indexOf(pill.modelData) >= 0
-                    color: pill.ink
-                }
-            }
-        }
+    FadeMask {
+        id: fadeMask
+        objectName: "navFadeMask"
+        width: viewport.width
+        height: viewport.height
+        orientation: Qt.Horizontal
+        readonly property real length: width > 0 ? Theme.spaceL * bar.u / width : 0
+        before: bar.offset > 0.5 ? length : 0
+        after: bar.offset < bar.maxOffset - 0.5 ? length : 0
     }
 
     onCurrentIndexChanged: if (focused) Sfx.navigate()
