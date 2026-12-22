@@ -475,8 +475,9 @@
          primary that needs a system (ADR-048 A18 and A20: at most 16 small reads and one 64 KiB root,
          so such a file is a system's row when one signature names it, "" on a conflict or for a CHD
          container, and else not a game, except a set's primary, which stays "" because a set is
-         always a game (A20 point 3); an archive member is never read, it is "" and the import
-         decides) only; nothing is copied, hashed or staged and /var is not written. Answers at once
+         always a game (A20 point 3); an archive member is never read: it is in its name's row,
+         "" when only its bytes could tell or it needs a system, and the import decides what it is
+         filed under) only; nothing is copied, hashed or staged and /var is not written. Answers at once
          with "scan-<n>"; ScanFinished tells when it stopped. One scan is held: a new Scan replaces it; it
          is dropped by CancelScan, by an Import naming it, when Devices1 no longer lists its volume
          removable and mounted, 15 minutes after it ended, and when the service stops.
@@ -519,13 +520,16 @@
            member      s  the entry in the archive `file` the problem is about, in the same form; ""
                           for the file itself
            reason      s  "unreadable", "damaged", "unsupported", "too-large", "bad-name",
-                          "not-a-file", "bad-set", "too-many-files" or "duplicate"
+                          "not-a-file", "bad-set", "too-many-files", "duplicate", "no-space" or
+                          "failed"
            code        s  the helper's exact problem name ("unsupported-archive", "set-bad", ...), for
                           a Details line
          The first 16 the import would refuse, in the walk's order; `problems` in the Scan record counts
          them all (an entry of a group systems.toml does not name is counted only, it has no file). A
          scan sees what names, sizes, set descriptors and archive headers show: a damaged member or a
-         ratio bomb shows at import only. A scan that did not end "ok": none.
+         ratio bomb shows at import only. A scan never gives the reasons "no-space" and "failed":
+         they are for a game an import read from the drive and did not add to the collection. A scan
+         that did not end "ok": none.
          While running: the Scan record only, its counts 0.
          Statuses: "ok", "not-found" (no scan held has that id). -->
     <method name="ScanResult">

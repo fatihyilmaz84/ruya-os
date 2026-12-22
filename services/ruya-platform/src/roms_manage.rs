@@ -3381,6 +3381,19 @@ mod tests {
             FakeValue::Bool(false),
             "an empty owner is nobody's"
         );
+        // A `mine` of GameData1's that is no boolean is dropped too (A21 point 6).
+        for planted in [FakeValue::Text("p1".into()), FakeValue::Other("aa{sv}")] {
+            for (owner, mine) in [("p1", true), ("p2", false)] {
+                let mut odd = full_job("job-3", JobState::Running);
+                odd.insert("mine".into(), planted.clone());
+                let served = served_job(owner, odd, "p1").expect("served");
+                assert_eq!(
+                    served["mine"],
+                    FakeValue::Bool(mine),
+                    "{owner}'s job, {planted:?} planted"
+                );
+            }
+        }
     }
 
     /// Every forwarded record is rebuilt from its table (A12.2 point 2): a planted `path`,
