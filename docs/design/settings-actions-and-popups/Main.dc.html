@@ -193,9 +193,9 @@ class Component extends DCLogic {
     } else if (scene === 'power') {
       title = T('Power', 'Güç');
       const na = T('Not available', 'Kullanılamıyor');
-      action(T('Suspend', 'Askıya al'), na, { f: 1, off: 1 });
+      action(T('Sleep', 'Uyku'), na, { f: 1, off: 1 });
       action(T('Restart', 'Yeniden başlat'));
-      action(T('Power off', 'Kapat'));
+      action(T('Turn off', 'Kapat'));
       hint = 'none';
     } else {
       cat = 'profiles';
@@ -252,7 +252,7 @@ class Component extends DCLogic {
     const mid = (w, h, s) => 'left:' + (W / 2 - w / 2) + 'px;top:' + (Math.max(bandTop, Math.min(H / 2 - h * s / 2, bottom - h * s))) + 'px;width:' + w + 'px;transform:scale(' + s + ');transform-origin:50% 0;';
     const pinN = pop === 'pin' ? 2 : pop === 'repeat' ? 3 : pop === 'admin' ? 4 : 0;
     const padTitle = pop === 'pin' ? T('Choose a PIN for ' + who, who + ' için bir PIN seçin') : pop === 'repeat' ? T('Repeat the PIN', 'PIN’i tekrar girin')
-      : pop === 'mismatch' ? T('Choose a PIN for ' + who, who + ' için bir PIN seçin') : T('Enter your own PIN', 'Kendi PIN’inizi girin');
+      : pop === 'mismatch' ? T('Choose a PIN for ' + who, who + ' için bir PIN seçin') : T('Player One, enter your PIN', 'Birinci Oyuncu, PIN’inizi girin');
     const kf = pop === 'pin' ? '4' : pop === 'repeat' ? '7' : pop === 'admin' ? 'ok' : '1';
     const padKeys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'ok'].map((k) => ({
       t: k === 'del' ? T('Del', 'Sil') : k === 'ok' ? T('OK', 'Tamam') : k, cls: 'key b' + (k === kf ? ' f' : ''),
