@@ -6,7 +6,7 @@
 //! the system-id grammar, so no system folder can be it). While the mover fills a set it is the
 //! hidden folder `<system>/.<entry-id>/` ([`temp_set_name`]): no entry id and no member name starts
 //! with a dot, so it can collide with nothing. A FixMatch of the system (RUY-1399) renames
-//! `<old>/<entry-id>` to `<new>/<entry-id>` whole (`CollectionFs::move_set`); a Delete removes it
+//! `<old>/<entry-id>` to `<new>/<entry-id>` whole (`fsio::CollectionFs::move_set`); a Delete removes it
 //! (never through a link). A drive's copy (`RuyaOS/ROMs/`, later) has the same
 //! layout. This module is the one place that turns ids and names into a path: every part is
 //! checked first, so nothing a caller or the index says reaches the file system as `..`, a slash

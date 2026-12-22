@@ -1,14 +1,15 @@
 //! RUY-403: the interface ruya-gamedata serves is the one in api/dbus/org.ruyaos.GameData1.xml,
 //! and its records have exactly the documented keys (RUY-885): Entry, and the manager's
 //! ManageEntry, Candidate, Location and Settings (RUY-1366), the import's Job (RUY-1384), and the
-//! import preview's Scan, ScanSystem and ScanIncomplete (RUY-1745) and ScanProblem (RUY-1885).
+//! import preview's Scan, ScanSystem and ScanIncomplete (RUY-1745) and ScanProblem (RUY-1885), which
+//! JobProblems serves too (RUY-1960).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use ruya_contract_test::{
     assert_interfaces_are, assert_record_served, assert_serves, member_annotations, parse_records,
-    read_contract, record_signatures,
+    quoted_values, read_contract, record_signatures,
 };
 use ruya_gamedata::collection::{Candidate, Collection, Location, LocationKind};
 use ruya_gamedata::dbus::{
@@ -17,7 +18,8 @@ use ruya_gamedata::dbus::{
 };
 use ruya_gamedata::index::{Filter, Index, ManageFilter};
 use ruya_gamedata::open::ViewOpener;
-use ruya_gamedata::scan::{Counts, ScanProblem, Summary, SystemRow};
+use ruya_gamedata::refusals::NamedProblem;
+use ruya_gamedata::scan::{Counts, Summary, SystemRow};
 use ruya_gamedata::settings::{Settings, SettingsFile, SettingsStore};
 use ruya_gamedata::status::Status;
 use ruya_romimport_wire::problem::REASONS;
@@ -1026,6 +1028,66 @@ fn the_job_record_is_the_rom_job_keys_without_mine() {
     }
 }
 
+/// ADR-048 A21 point 4: JobProblems serves a finished job's refusals as ScanProblem records, a
+/// helper's and the mover's, reason and code both; nothing for a job that runs, not-found for an id
+/// no job has. ListJobs counts them and names none.
+#[test]
+fn job_problems_serves_scan_problem_records_and_list_jobs_only_counts() {
+    let state = tempfile::tempdir().unwrap();
+    let iface = iface(state.path());
+    let jobs = iface.jobs();
+    let (id, _) = jobs.start("p1", "STICK", 1_764_460_800).unwrap();
+    jobs.update(&id, false, |job| {
+        job.added = 4;
+        job.not_games = 3;
+        job.refusals
+            .add(Problem::Duplicate, "planted/Twice.nes", "");
+        job.refusals.add(
+            ruya_gamedata::mover::Problem::HashMismatch,
+            "planted/Pack.zip",
+            "Torn.nes",
+        );
+    });
+    assert_eq!(iface.job_problems_reply(&id), ("ok".to_owned(), vec![]));
+    jobs.finish(&id, "ok", "", 1_764_460_900);
+    let (status, problems) = iface.job_problems_reply(&id);
+    assert_eq!(status, "ok");
+    assert_record_served(
+        FILE,
+        "ScanProblem",
+        &[
+            ("a problem", record_signatures(&problems[0])),
+            ("a duplicate", record_signatures(&problems[1])),
+        ],
+    );
+    let text = |r: &Dict, k: &str| <&str>::try_from(&*r[k]).unwrap().to_owned();
+    let served: Vec<[String; 4]> = problems
+        .iter()
+        .map(|p| ["file", "member", "reason", "code"].map(|k| text(p, k)))
+        .collect();
+    assert_eq!(
+        served,
+        [
+            ["planted/Pack.zip", "Torn.nes", "damaged", "hash-mismatch"],
+            ["planted/Twice.nes", "", "duplicate", "duplicate"],
+        ]
+        .map(|r| r.map(str::to_owned))
+    );
+    assert_eq!(
+        iface.job_problems_reply("job-9"),
+        ("not-found".to_owned(), vec![])
+    );
+    let (_, listed) = iface.list_jobs_reply();
+    let counts = ["added", "duplicates", "not_games", "problems"]
+        .map(|k| u32::try_from(&*listed[0].1[k]).unwrap());
+    assert_eq!(counts, [4, 1, 3, 1]);
+    let text = format!("{listed:?}");
+    assert!(
+        !text.contains("planted") && !text.contains("Torn"),
+        "{text}"
+    );
+}
+
 /// Import's checks over the bus's types, before Devices1 is asked (ADR-048 A12.2, the lead's
 /// decisions of RUY-1384): an empty owner is not-allowed, a malformed owner or volume id or any
 /// key of `args` invalid-argument, a corrupt index failed, a running job busy.
@@ -1128,7 +1190,7 @@ fn gamedata_may_call_list_volumes_only() {
 #[test]
 fn the_scan_is_the_shells_alone() {
     let shell = shell_only();
-    for member in ["Scan", "ScanResult", "CancelScan", "Import"] {
+    for member in ["Scan", "ScanResult", "CancelScan", "Import", "JobProblems"] {
         assert!(
             shell.iter().any(|m| m == member),
             "{member} is not the shell's"
@@ -1169,12 +1231,14 @@ fn found() -> Summary {
                 games: 1,
                 multi_disc: 1,
                 bytes: 1000,
+                unchecked: 0,
             },
             SystemRow {
                 system: String::new(),
                 games: 2,
                 multi_disc: 0,
                 bytes: 234,
+                unchecked: 1,
             },
         ],
         incomplete: vec![ScanIncomplete {
@@ -1182,8 +1246,8 @@ fn found() -> Summary {
             missing: vec!["Missing (Track 1).bin".into()],
         }],
         problems: vec![
-            ScanProblem::new(Problem::UnsupportedArchive, "zip/Locked.zip", ""),
-            ScanProblem::new(Problem::NestedArchive, "zip/Set.zip", "inner.zip"),
+            NamedProblem::new(Problem::UnsupportedArchive, "zip/Locked.zip", ""),
+            NamedProblem::new(Problem::NestedArchive, "zip/Set.zip", "inner.zip"),
         ],
     }
 }
@@ -1228,6 +1292,7 @@ fn the_scan_records_have_the_documented_keys() {
         ],
     );
     assert_eq!(<&str>::try_from(&*systems[1]["system"]).unwrap(), "");
+    assert_eq!(u32::try_from(&*systems[1]["unchecked"]).unwrap(), 1);
     assert_record_served(
         FILE,
         "ScanIncomplete",
@@ -1258,14 +1323,9 @@ fn the_scan_records_have_the_documented_keys() {
         .map(|r| r.map(str::to_owned))
     );
     assert_eq!(u32::try_from(&*scan["problems"]).unwrap(), 2);
-    // The XML names every reason the service can serve.
-    let contract = read_contract(FILE);
-    for reason in REASONS {
-        assert!(
-            contract.contains(&format!("\"{reason}\"")),
-            "GameData1.xml does not name the reason {reason}"
-        );
-    }
+    // The XML's list of the key's words is the one word list (ADR-048 A21.7 point 5).
+    let words = quoted_values(&read_contract(FILE), "ScanProblem", "reason").unwrap();
+    assert_eq!(words.expect("the key is documented"), REASONS);
     for record in std::iter::once(&scan)
         .chain(&systems)
         .chain(&incomplete)

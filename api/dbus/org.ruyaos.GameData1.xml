@@ -21,7 +21,7 @@
   the collection or ask where an entry is; and the shell's executions Delete, Move, AddLocation and
   RemoveLocation (A12 point 4: the shell confirms, then calls them itself), and Import (A12 point 6: the
   import sheet is the shell's) with its preview Scan, ScanResult and CancelScan (A16 point 1; no
-  service receives ScanFinished). The manager's calls
+  service receives ScanFinished) and the files it refused, JobProblems (A21 point 4). The manager's calls
   trust their caller for who may (A12.2 point 1: the admin gate of SetSetting and FixMatch is the
   door's and the shell's). There is no profile argument and no per-profile state: the collection and its
   settings are shared by every profile (ADR-048 point 2); a profile's grants are Platform1's.
@@ -142,8 +142,8 @@
                         the service's next start completes or takes back the change); Import: the job
                         table could not be written, the import helper's user does not exist, or the
                         job's thread did not start (no job); Scan: the import helper's user does not
-                        exist, or the scan's thread did not start (no scan); ListJobs, CancelJob: the job table cannot
-                        be read (its lock is poisoned by a panic)
+                        exist, or the scan's thread did not start (no scan); ListJobs, JobProblems, CancelJob: the
+                        job table cannot be read (its lock is poisoned by a panic)
 -->
 <node>
   <interface name="org.ruyaos.GameData1">
@@ -475,8 +475,9 @@
          primary that needs a system (ADR-048 A18 and A20: at most 16 small reads and one 64 KiB root,
          so such a file is a system's row when one signature names it, "" on a conflict or for a CHD
          container, and else not a game, except a set's primary, which stays "" because a set is
-         always a game (A20 point 3); an archive member is never read, it is "" and the import
-         decides) only; nothing is copied, hashed or staged and /var is not written. Answers at once
+         always a game (A20 point 3); an archive member is never read: it is in its name's row,
+         "" when only its bytes could tell or it needs a system, and the import decides what it is
+         filed under) only; nothing is copied, hashed or staged and /var is not written. Answers at once
          with "scan-<n>"; ScanFinished tells when it stopped. One scan is held: a new Scan replaces it; it
          is dropped by CancelScan, by an Import naming it, when Devices1 no longer lists its volume
          removable and mounted, 15 minutes after it ended, and when the service stops.
@@ -507,6 +508,11 @@
            games       u  its entries, each set once
            multi_disc  u  of them, those with more than one disc
            bytes       t  the bytes of their members
+           unchecked   u  of its games, those the scan could not check: only their bytes tell which
+                          system's they are or that they are not games, and the scan does not read
+                          them (a disc image in an archive, ADR-048 A25). The import files each under
+                          its system, leaves it needing one, or drops it (its Job record's
+                          not_games). Only in the "" row; 0 in a system's
          One per group with a game, systems.toml's order, "" last.
          ScanIncomplete record (a{sv}), keys:
            title       s  the set descriptor's file stem
@@ -519,13 +525,17 @@
            member      s  the entry in the archive `file` the problem is about, in the same form; ""
                           for the file itself
            reason      s  "unreadable", "damaged", "unsupported", "too-large", "bad-name",
-                          "not-a-file", "bad-set", "too-many-files" or "duplicate"
-           code        s  the helper's exact problem name ("unsupported-archive", "set-bad", ...), for
-                          a Details line
+                          "not-a-file", "bad-set", "too-many-files", "duplicate", "no-space" or
+                          "failed"
+           code        s  the exact name of the problem ("unsupported-archive", "set-bad", ...), the
+                          helper's or, for a job (JobProblems), the import's own ("hash-mismatch",
+                          "copy-failed", ...), for a Details line
          The first 16 the import would refuse, in the walk's order; `problems` in the Scan record counts
          them all (an entry of a group systems.toml does not name is counted only, it has no file). A
          scan sees what names, sizes, set descriptors and archive headers show: a damaged member or a
-         ratio bomb shows at import only. A scan that did not end "ok": none.
+         ratio bomb shows at import only. A scan never gives the reasons "no-space" and "failed":
+         they are for a game an import read from the drive and did not add to the collection. A scan
+         that did not end "ok": none.
          While running: the Scan record only, its counts 0.
          Statuses: "ok", "not-found" (no scan held has that id). -->
     <method name="ScanResult">
@@ -572,8 +582,10 @@
          the drive's folder and the job's staging folder as descriptors (no path) and walks,
          unpacks, recognises the sets and stages their files, of the `systems` groups only when
          `args` names them (phase "scan"); the mover then checks every staged file (an entry of
-         another group is refused, "not-chosen"; a disc image's group is decided again by the
-         signature of its staged primary, and an archive's disc image, the scan's "" row, is filed
+         another group is refused, "not-chosen", where an archive's entry belongs to the group
+         its names give, the scan's row for it, ADR-048 A25 point 3; a disc image's group is
+         decided again by the signature of its staged primary, and an archive's disc image, the
+         scan's "" row, is filed
          under that signature, or, when none holds, dropped as not a game: its staged copy removed,
          journalled "not-a-game", no problem; ADR-048 A18 and A20 point 6), copies each set into the collection whole (a primary
          whose copy then signs as another group is refused, "signature-mismatch", and nothing of its
@@ -621,13 +633,34 @@
            eta_s        u  0 (unknown)
            started      x  when it started, seconds since the epoch
            finished     x  when it ended; 0 before
+           added        u  the games it added to the collection, each set once
+           duplicates   u  the games it found there already, or a second time on the drive
+           not_games    u  the files that are not games, on the drive or in an archive; 0 when the
+                           helper did not finish
+           problems     u  everything else it refused (what JobProblems names, without the
+                           duplicates)
 
-         The record carries no path, mount, volume, profile id or owner, and never `mine`. What
-         was refused (each named problem) is kept with the job but served by no record yet (the
-         import sheet's preview, RUY-1386). Statuses: "ok", "failed". -->
+         The last four are what the import did (ADR-048 A21 point 3): 0 while it runs, final once it
+         is finished, however it ended. The record carries counts only: no file name, path, mount,
+         volume, profile id or owner, and never `mine`; the names are JobProblems'. Statuses: "ok",
+         "failed". -->
     <method name="ListJobs">
       <arg name="status" type="s" direction="out"/>
       <arg name="jobs" type="a(sa{sv})" direction="out"/>
+    </method>
+
+    <!-- The files the job `job` refused (ADR-048 A21 point 4), each a ScanProblem record (ScanResult's
+         block; here every reason can occur): the problems first, then the games that were there
+         already (reason "duplicate"), each in the job's order, the first 16 in all; the Job
+         record's `problems` and `duplicates` count them all. Kept as long as the job, across a
+         restart too; empty while it runs. The names are what is on the player's drive, so they are
+         the shell's: no other record or signal carries them, and Platform1 does not forward this
+         call. Statuses: "ok", "not-found" (no job has that id), "failed". -->
+    <method name="JobProblems">
+      <annotation name="org.ruyaos.Caller" value="shell"/>
+      <arg name="job" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="problems" type="aa{sv}" direction="out"/>
     </method>
 
     <!-- Cancels the job `job` for `profile`, an admin when `admin` (A12.1 point 5 on the actor its

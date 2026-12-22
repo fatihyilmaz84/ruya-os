@@ -21,6 +21,10 @@ QVariantMap gameDataJobRecord(const GameDataJob &job, const QString &profile)
         {QStringLiteral("etaS"), d.value(QStringLiteral("eta_s")).toUInt()},
         {QStringLiteral("started"), d.value(QStringLiteral("started")).toLongLong()},
         {QStringLiteral("finished"), d.value(QStringLiteral("finished")).toLongLong()},
+        {QStringLiteral("added"), d.value(QStringLiteral("added")).toUInt()},
+        {QStringLiteral("duplicates"), d.value(QStringLiteral("duplicates")).toUInt()},
+        {QStringLiteral("notGames"), d.value(QStringLiteral("not_games")).toUInt()},
+        {QStringLiteral("problems"), d.value(QStringLiteral("problems")).toUInt()},
         {QStringLiteral("mine"), !profile.isEmpty() && job.owner == profile},
     };
 }

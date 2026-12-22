@@ -28,6 +28,7 @@ use crate::index::{Entry, EntryState, Filter, ManageFilter, MAX_PAGE};
 use crate::jobs::{Change, Jobs, JOBS_FILE, JOBS_FORMAT, REASON_HELPER};
 use crate::manage::{self, Fix};
 use crate::open::ViewOpener;
+use crate::refusals::NamedProblem;
 use crate::scan::{self, HelperScan, Scans, SystemRow, View};
 use crate::settings::{Setting, Settings, SettingsStore};
 use crate::status::Status;
@@ -82,7 +83,7 @@ impl Folders {
 }
 
 /// Where an import finds what it needs: the shell's media folder (`volume::MEDIA_DIR`), the
-/// staging folder (`mover::STAGE_DIR`) and the import helper's socket
+/// staging folder (`fsio::STAGE_DIR`) and the import helper's socket
 /// (`ruya_romimport_wire::wire::SOCKET`); `main.rs` reads overrides from the environment.
 #[derive(Debug, Clone)]
 pub struct ImportPlaces {
@@ -95,7 +96,7 @@ impl Default for ImportPlaces {
     fn default() -> ImportPlaces {
         ImportPlaces {
             media: PathBuf::from(volume::MEDIA_DIR),
-            stage: PathBuf::from(crate::mover::STAGE_DIR),
+            stage: PathBuf::from(crate::fsio::STAGE_DIR),
             socket: PathBuf::from(ruya_romimport_wire::wire::SOCKET),
         }
     }
@@ -306,6 +307,15 @@ impl GameDataIface {
 
     pub fn list_jobs_reply(&self) -> (String, Vec<(String, JobDict)>) {
         reply(self.jobs.list())
+    }
+
+    /// JobProblems: the ScanProblem records of the job; none for an id no job has.
+    pub fn job_problems_reply(&self, job: &str) -> (String, Vec<Dict>) {
+        reply(
+            self.jobs
+                .problems(job)
+                .map(|named| named.iter().map(scan_problem_record).collect()),
+        )
     }
 
     pub fn cancel_job_reply(&self, job: &str, profile: &str, admin: bool) -> String {
@@ -920,6 +930,7 @@ pub fn scan_system_record(row: &SystemRow) -> Dict {
         ("games", Value::from(row.games)),
         ("multi_disc", Value::from(row.multi_disc)),
         ("bytes", Value::from(row.bytes)),
+        ("unchecked", Value::from(row.unchecked)),
     ])
 }
 
@@ -931,14 +942,14 @@ pub fn scan_incomplete_record(i: &ruya_romimport_wire::wire::ScanIncomplete) -> 
     ])
 }
 
-/// The ScanProblem record (public for the contract test): a drive-relative name, never a host
-/// path or a mount point (A16 point 12); `reason` the stable word, `code` the helper's name.
-pub fn scan_problem_record(p: &scan::ScanProblem) -> Dict {
+/// The ScanProblem record, a scan's and a job's (public for the contract test): a drive-relative name, never a host
+/// path or a mount point (A16 point 12); `reason` the stable word, `code` the problem's exact name.
+pub fn scan_problem_record(p: &NamedProblem) -> Dict {
     dict([
         ("file", Value::from(p.file.clone())),
         ("member", Value::from(p.member.clone())),
-        ("reason", Value::from(p.problem.reason())),
-        ("code", Value::from(p.problem.as_str())),
+        ("reason", Value::from(p.code.reason())),
+        ("code", Value::from(p.code.name())),
     ])
 }
 
@@ -1176,6 +1187,10 @@ macro_rules! gamedata_interface {
 
             fn list_jobs(&self) -> (String, Vec<(String, JobDict)>) {
                 self.list_jobs_reply()
+            }
+
+            fn job_problems(&self, job: String) -> (String, Vec<Dict>) {
+                self.job_problems_reply(&job)
             }
 
             fn cancel_job(&self, job: String, profile: String, admin: bool) -> String {
@@ -1483,6 +1498,7 @@ mod tests {
                 entries: 2,
                 problems: 0,
                 bytes: 11,
+                not_games: 0,
             }))),
         ];
         let world = Arc::new(std::sync::Mutex::new(world));

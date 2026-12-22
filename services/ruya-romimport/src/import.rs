@@ -23,7 +23,8 @@
 //!    (`Systems::group`, never signed: its bytes are known only once unpacked; an Unchecked member
 //!    is `""` and the mover signs it, A20 point 6). A file or archive member that is not a game
 //!    (outside A20 point 1's allowlist, or no signature held) is counted in `not_games`, one each,
-//!    and never staged; so is a descriptor that names nothing (A20 point 5).
+//!    and never staged; so is a descriptor that names nothing (A20 point 5). `scan-done` and `done`
+//!    both carry the count: of one drive it is the same number.
 //! 4. A **scan** sends each entry as `scan-entry` (its group, its members' names and sizes, never
 //!    their bytes), each set with a missing member as `scan-incomplete` (at most
 //!    `MAX_INCOMPLETE`), then `scan-done`. It copies, hashes and stages nothing (A16 point 2).
@@ -170,6 +171,8 @@ struct Candidate {
     discs: usize,
     /// A system id, or `""`.
     group: String,
+    /// The wire's mark (`ScanEntry::unchecked`).
+    unchecked: bool,
 }
 
 pub(crate) struct Job<'a> {
@@ -188,7 +191,9 @@ pub(crate) struct Job<'a> {
     entries: Vec<Entry>,
     /// Descriptor bytes read and not yet released, within `limits.descriptor_text`.
     text_held: u64,
-    not_games: u32,
+    /// Files that are not games: what [`Job::recognise`] finds, and for an import the archive
+    /// members it never reads ([`crate::archive`]), so a scan and an import of a drive agree.
+    pub(crate) not_games: u32,
     incomplete: u32,
 }
 
@@ -737,7 +742,9 @@ impl Job<'_> {
                 }
                 None => self.systems.group(first, name),
             };
-            // An Unchecked archive member is "" (A20 point 6): the mover signs it once unpacked.
+            // An Unchecked archive member is "" (A20 point 6): the mover signs it once unpacked,
+            // and a scan marks it (A25 point 1). `group_signed` never answers Unchecked.
+            let unchecked = group == Group::Unchecked;
             let group = match group {
                 Group::System(id) => id.to_owned(),
                 Group::NeedsSystem | Group::Unchecked => String::new(),
@@ -752,6 +759,7 @@ impl Job<'_> {
                 primary,
                 discs,
                 group,
+                unchecked,
             });
         }
         Ok(candidates)
@@ -787,6 +795,7 @@ impl Job<'_> {
         self.send(&Message::ScanEntry(ScanEntry {
             group: c.group,
             kind: c.kind,
+            unchecked: c.unchecked,
             // At most MAX_MEMBERS (a set has no more members, each disc one of them).
             discs: c.discs as u16,
             members: c
@@ -922,6 +931,7 @@ impl Job<'_> {
                 .iter()
                 .flat_map(|e| e.members.iter().map(|m| m.size))
                 .sum(),
+            not_games: self.not_games,
         })
     }
 }

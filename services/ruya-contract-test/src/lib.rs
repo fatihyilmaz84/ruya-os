@@ -401,7 +401,15 @@ pub type Record = BTreeMap<String, RecordKey>;
 
 const RECORD_MARK: &str = " record (a{sv}), ";
 
-/// The block being read by [`parse_records`].
+/// A key as its block writes it: what [`parse_records`] gives, and its description, the words of
+/// its continuation lines joined by one space. Apart from [`RecordKey`], because two contracts that
+/// serve the same record compare its keys, never their wording.
+struct WrittenKey {
+    key: RecordKey,
+    description: String,
+}
+
+/// The block being read by [`read_records`].
 struct OpenBlock {
     name: String,
     heading_indent: usize,
@@ -422,7 +430,27 @@ struct OpenBlock {
 /// block's heading (`..., extra keys of a .play app (... absent for any other item)`) to every key
 /// of the block.
 pub fn parse_records(xml: &str) -> Result<BTreeMap<String, Record>, String> {
-    let mut records: BTreeMap<String, Record> = BTreeMap::new();
+    let records = read_records(xml)?.into_iter().map(|(name, keys)| {
+        let keys = keys.into_iter().map(|(k, written)| (k, written.key));
+        (name, keys.collect())
+    });
+    Ok(records.collect())
+}
+
+/// The texts the description of a record's key quotes (`"ok"`), in its order: for a key whose
+/// description lists its values, that list. `None` when no block has the key.
+pub fn quoted_values(xml: &str, record: &str, key: &str) -> Result<Option<Vec<String>>, String> {
+    let records = read_records(xml)?;
+    let written = records.get(record).and_then(|keys| keys.get(key));
+    Ok(written.map(|w| {
+        let quoted = w.description.split('"').skip(1).step_by(2);
+        quoted.map(str::to_owned).collect()
+    }))
+}
+
+/// Every record block of a contract file, by [`parse_records`]' rules.
+fn read_records(xml: &str) -> Result<BTreeMap<String, BTreeMap<String, WrittenKey>>, String> {
+    let mut records: BTreeMap<String, BTreeMap<String, WrittenKey>> = BTreeMap::new();
     let mut errors: Vec<String> = Vec::new();
     let mut open: Option<OpenBlock> = None;
 
@@ -469,18 +497,24 @@ pub fn parse_records(xml: &str) -> Result<BTreeMap<String, Record>, String> {
                 ));
                 continue;
             }
-            let new = RecordKey {
-                signature: (*sig).to_owned(),
-                optional: block.all_optional,
+            let new = WrittenKey {
+                key: RecordKey {
+                    signature: (*sig).to_owned(),
+                    optional: block.all_optional,
+                },
+                description: words[2..].join(" "),
             };
             if record.insert((*key).to_owned(), new).is_some() {
                 errors.push(format!("line {}: {name}.{key} is written twice", n + 1));
             }
             block.last_key = Some((*key).to_owned());
+        } else if let Some(last) = block.last_key.as_ref().and_then(|k| record.get_mut(k)) {
+            last.description.push(' ');
+            last.description.push_str(&words.join(" "));
         }
         if line.to_ascii_lowercase().contains("absent") {
-            if let Some(key) = block.last_key.as_ref().and_then(|k| record.get_mut(k)) {
-                key.optional = true;
+            if let Some(last) = block.last_key.as_ref().and_then(|k| record.get_mut(k)) {
+                last.key.optional = true;
             }
         }
     }
@@ -822,8 +856,8 @@ mod tests {
   Thing record (a{sv}), keys:
     id    s    the id
     size  t    bytes; absent when unknown
-    tags  as   first line
-               continued, deeper
+    tags  as   first line, \"one\",
+               \"two\" continued, deeper
     note  s    last, and
                absent for most
 
@@ -848,6 +882,16 @@ mod tests {
         // key of that block optional; "Other"'s heading has no "absent", so `one` stays required.
         assert_eq!(optional, ["extra", "note", "size"]);
         assert_eq!(r["Other"]["one"].signature, "u");
+    }
+
+    /// The values a key's description lists, over its continuation lines, and no other key's.
+    #[test]
+    fn the_quoted_values_of_a_record_key() {
+        let quoted = |record: &str, key: &str| quoted_values(RECORDS, record, key).unwrap();
+        assert_eq!(quoted("Thing", "tags").unwrap(), ["one", "two"]);
+        assert!(quoted("Thing", "note").unwrap().is_empty());
+        assert_eq!(quoted("Thing", "missing"), None);
+        assert_eq!(quoted("Nothing", "tags"), None);
     }
 
     #[test]

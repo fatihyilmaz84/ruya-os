@@ -17,10 +17,10 @@
 //! a scan, so nothing can be staged; the helper copies and hashes nothing either, A16 point 2).
 //! The helper's messages are tallied as they arrive ([`Tally`]; no entry is kept): each
 //! `scan-entry` that is not a predicted duplicate counts as a game of its group, with its members'
-//! bytes and its discs; at most [`MAX_INCOMPLETE`] `scan-incomplete` and the first [`MAX_PROBLEMS`]
-//! `problem`s are kept (each name cut to its last [`MAX_PROBLEM_NAME`] bytes, A16 point 12);
-//! `scan-done` brings the counts the service cannot make (files, folders, not games, incomplete
-//! sets, problems). It
+//! bytes and its discs; at most [`MAX_INCOMPLETE`] `scan-incomplete` and the first [`MAX_NAMED`]
+//! `problem`s are kept (each name cut to its last
+//! [`MAX_PROBLEM_NAME`](crate::refusals::MAX_PROBLEM_NAME) bytes, A16 point 12); `scan-done` brings
+//! the counts the service cannot make (files, folders, not games, incomplete sets, problems). It
 //! ends `ok`, `cancelled` (CancelScan, a new Scan, an unplug), or `failed` with a reason:
 //! `drive-unreadable` (the helper's), `bad-archive` (the connection ended after an `archive`
 //! message), `helper-failed` (not reached, refused, `no-systems` included, a broken wire, any other
@@ -29,7 +29,7 @@
 //!
 //! **Duplicates are predicted, not decided** (A16 point 4): a scanned entry is "already in the
 //! collection" when an entry of the index of its group has the same (name, size) members, by the
-//! mover's one duplicate rule (`mover::Twins`, its key the member's name and size instead of its
+//! mover's one duplicate rule (`twins::Twins`, its key the member's name and size instead of its
 //! sha1): a set by all its members, a single file also as a member of a known set, a group `""`
 //! against every system (an entry that needs a system could be filed under any, as the mover
 //! decides it). Nothing is hashed; duplicates within the drive are not predicted.
@@ -56,18 +56,15 @@ use crate::helper::Exchange;
 use crate::import::{converse, Ending};
 use crate::index::Index;
 use crate::jobs::{Control, REASON_BAD_ARCHIVE, REASON_HELPER};
-use crate::mover::Twins;
+use crate::refusals::{NamedProblem, MAX_NAMED};
 use crate::status::Status;
+use crate::twins::Twins;
 use crate::volume::{self, Volume};
 
 /// How long a scan that ended stays held (A16 point 7).
 pub const KEEP: Duration = Duration::from_secs(15 * 60);
 /// The incomplete sets a result names (A16 point 9); all are counted.
 pub const MAX_INCOMPLETE: usize = wire::MAX_INCOMPLETE;
-/// The problems a result names (A16 point 12), the first in the walk's order; all are counted.
-pub const MAX_PROBLEMS: usize = 16;
-/// The bytes a problem's file or member name keeps: its last ones (A16 point 12).
-pub const MAX_PROBLEM_NAME: usize = 255;
 /// The scan record's `state` while the helper reads the drive, and after.
 pub const STATE_RUNNING: &str = "running";
 pub const STATE_FINISHED: &str = "finished";
@@ -93,37 +90,9 @@ pub struct SystemRow {
     pub games: u32,
     pub multi_disc: u32,
     pub bytes: u64,
-}
-
-/// One problem a result names (GameData1's ScanProblem record, A16 point 12): the helper's code
-/// and where, as the helper shows them (`names::shown`), each cut to its last
-/// [`MAX_PROBLEM_NAME`] bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScanProblem {
-    pub problem: Problem,
-    /// The file (or folder) on the drive, relative to its root.
-    pub file: String,
-    /// The entry of the archive `file` it is about; `""` for the file itself.
-    pub member: String,
-}
-
-impl ScanProblem {
-    pub fn new(problem: Problem, file: &str, member: &str) -> ScanProblem {
-        ScanProblem {
-            problem,
-            file: tail(file, MAX_PROBLEM_NAME).to_owned(),
-            member: tail(member, MAX_PROBLEM_NAME).to_owned(),
-        }
-    }
-}
-
-/// `text` cut to its last `max` bytes at a character boundary (a path's end names the file).
-pub fn tail(text: &str, max: usize) -> &str {
-    let mut start = text.len().saturating_sub(max);
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    &text[start..]
+    /// Of its games, those whose bytes decide and the scan did not read (ADR-048 A25 point 2: the
+    /// helper's mark, only ever in the `""` row): the import decides them.
+    pub unchecked: u32,
 }
 
 /// How a scan ended, and what it found.
@@ -138,8 +107,8 @@ pub struct Summary {
     pub systems: Vec<SystemRow>,
     /// At most [`MAX_INCOMPLETE`], in the walk's order.
     pub incomplete: Vec<ScanIncomplete>,
-    /// The first [`MAX_PROBLEMS`], in the walk's order (`counts.problems` counts them all).
-    pub problems: Vec<ScanProblem>,
+    /// The first [`MAX_NAMED`], in the walk's order (`counts.problems` counts them all).
+    pub problems: Vec<NamedProblem>,
 }
 
 impl Summary {
@@ -368,7 +337,7 @@ pub struct Tally {
     /// A group's place in `rows`.
     at: HashMap<String, usize>,
     incomplete: Vec<ScanIncomplete>,
-    problems: Vec<ScanProblem>,
+    problems: Vec<NamedProblem>,
     /// Entries of a group systems.toml does not name (the helper reads the same file, so never):
     /// counted as problems.
     strays: u32,
@@ -426,6 +395,9 @@ impl Tally {
         if e.discs > 1 {
             add(&mut row.multi_disc);
         }
+        if e.unchecked {
+            add(&mut row.unchecked);
+        }
         row.bytes = row.bytes.saturating_add(bytes);
         add(&mut self.counts.games);
         self.counts.bytes = self.counts.bytes.saturating_add(bytes);
@@ -438,11 +410,11 @@ impl Tally {
         }
     }
 
-    /// One problem the helper sent: kept while fewer than [`MAX_PROBLEMS`] are (scan-done counts
+    /// One problem the helper sent: kept while fewer than [`MAX_NAMED`] are (scan-done counts
     /// them all).
     pub fn problem(&mut self, problem: Problem, file: &str, member: &str) {
-        if self.problems.len() < MAX_PROBLEMS {
-            self.problems.push(ScanProblem::new(problem, file, member));
+        if self.problems.len() < MAX_NAMED {
+            self.problems.push(NamedProblem::new(problem, file, member));
         }
     }
 
@@ -503,7 +475,7 @@ pub fn ending_of(ending: &Ending) -> Option<(&'static str, &'static str)> {
         Ending::Failed(Failure::DriveUnreadable) => {
             Some((STATUS_FAILED, Failure::DriveUnreadable.as_str()))
         }
-        Ending::BadArchive => Some((STATUS_FAILED, REASON_BAD_ARCHIVE)),
+        Ending::BadArchive(_) => Some((STATUS_FAILED, REASON_BAD_ARCHIVE)),
         Ending::Failed(_) | Ending::Refused(_) | Ending::Broken(_) => {
             Some((STATUS_FAILED, REASON_HELPER))
         }
@@ -680,6 +652,7 @@ mod tests {
         ScanEntry {
             group: group.to_owned(),
             kind,
+            unchecked: false,
             discs,
             members: members.iter().map(|(n, s)| member(n, *s)).collect(),
         }
@@ -1024,6 +997,7 @@ mod tests {
             games,
             multi_disc,
             bytes,
+            unchecked: 0,
         };
         assert_eq!(
             s.systems,
@@ -1046,13 +1020,75 @@ mod tests {
         );
         assert_eq!(
             s.problems,
-            [ScanProblem {
-                problem: ruya_romimport_wire::Problem::LinkOrDevice,
+            [NamedProblem {
+                code: ruya_romimport_wire::Problem::LinkOrDevice.into(),
                 file: "link.nes".into(),
                 member: String::new(),
             }]
         );
         assert_eq!(io.opened, 1);
+    }
+
+    /// ADR-048 A25 point 2: a row counts the entries the helper marked as unchecked, a duplicate
+    /// not among them. The mark alone counts: an entry of `""`
+    /// without it (a loose container, a set) is a game that needs a system.
+    #[test]
+    fn a_row_counts_the_entries_the_scan_could_not_check() {
+        let marked = |name: &str, size| {
+            let mut e = file("", name, size);
+            e.unchecked = true;
+            Message::ScanEntry(e)
+        };
+        let set = entry("", EntryKind::Cue, 1, &[("Set.cue", 10), ("Set.bin", 2000)]);
+        let (view, _) = run_scan(&mut FakeIo::new(vec![
+            Message::ScanEntry(file("nes", "Zelda.nes", 300)),
+            Message::ScanEntry(file("", "Loose.chd", 900)),
+            Message::ScanEntry(set),
+            marked("Zipped.iso", 700),
+            marked("Zipped.chd", 800),
+            // The collection has it: a duplicate.
+            marked("Mystery.iso", 7),
+            done(ScanDone::default()),
+        ]));
+        let View::Finished(s) = view else {
+            panic!("the scan ended")
+        };
+        let rows: Vec<_> = s
+            .systems
+            .iter()
+            .map(|r| (r.system.as_str(), r.games, r.unchecked))
+            .collect();
+        assert_eq!(rows, [("nes", 1, 0), ("", 4, 2)]);
+        assert_eq!(s.counts.duplicates, 1);
+    }
+
+    /// The wire checks only a path's length, so gamedata makes a problem's names plain itself: a
+    /// control character and a direction override are `?` in the record.
+    #[test]
+    fn a_heard_problems_names_are_made_plain() {
+        let msgs = vec![
+            Message::Problem {
+                problem: Problem::BadArchive,
+                path: "zi\u{1b}p/\u{202e}Set.zip".into(),
+                inner: "in\u{7}ner/\u{2066}Game.nes".into(),
+            },
+            done(ScanDone {
+                problems: 1,
+                ..ScanDone::default()
+            }),
+        ];
+        let (view, _) = run_scan(&mut FakeIo::new(msgs));
+        let View::Finished(s) = view else {
+            panic!("the scan ended")
+        };
+        assert_eq!(
+            s.problems,
+            [NamedProblem {
+                code: Problem::BadArchive.into(),
+                file: "zi?p/?Set.zip".into(),
+                member: "in?ner/?Game.nes".into(),
+            }]
+        );
     }
 
     /// RUY-1885 (A16 point 12): the first 16 problems are kept in the walk's order with their
@@ -1074,28 +1110,28 @@ mod tests {
             problem(Problem::TooDeep, &long, &long),
         ];
         msgs.extend(
-            (0..MAX_PROBLEMS + 2).map(|n| problem(Problem::BadName, &format!("p{n:02}.nes"), "")),
+            (0..MAX_NAMED + 2).map(|n| problem(Problem::BadName, &format!("p{n:02}.nes"), "")),
         );
         msgs.push(done(ScanDone {
-            problems: (MAX_PROBLEMS + 5) as u32,
+            problems: (MAX_NAMED + 5) as u32,
             ..ScanDone::default()
         }));
         let (view, _) = run_scan(&mut FakeIo::new(msgs.clone()));
         let View::Finished(s) = view else {
             panic!("the scan ended")
         };
-        assert_eq!(s.counts.problems as usize, MAX_PROBLEMS + 5);
-        assert_eq!(s.problems.len(), MAX_PROBLEMS);
+        assert_eq!(s.counts.problems as usize, MAX_NAMED + 5);
+        assert_eq!(s.problems.len(), MAX_NAMED);
         assert_eq!(
             s.problems[..2],
             [
-                ScanProblem {
-                    problem: Problem::UnsupportedArchive,
+                NamedProblem {
+                    code: Problem::UnsupportedArchive.into(),
                     file: "zip/Locked.zip".into(),
                     member: String::new(),
                 },
-                ScanProblem {
-                    problem: Problem::NestedArchive,
+                NamedProblem {
+                    code: Problem::NestedArchive.into(),
                     file: "zip/Set.zip".into(),
                     member: "inner.zip".into(),
                 },
@@ -1109,12 +1145,7 @@ mod tests {
             (cut.as_str(), cut.as_str())
         );
         assert_eq!(s.problems[3].file, "p00.nes");
-        assert_eq!(s.problems[MAX_PROBLEMS - 1].file, "p12.nes");
-        assert_eq!(tail("abc", MAX_PROBLEM_NAME), "abc");
-        assert_eq!(
-            tail(&"a".repeat(300), MAX_PROBLEM_NAME).len(),
-            MAX_PROBLEM_NAME
-        );
+        assert_eq!(s.problems[MAX_NAMED - 1].file, "p12.nes");
 
         // The same problems, then the helper fails: no problem is served.
         msgs.pop();

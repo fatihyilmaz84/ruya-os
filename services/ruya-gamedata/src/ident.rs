@@ -56,9 +56,8 @@ use ruya_seqpacket::WireError;
 use crate::collection::{Candidate, IndexWrite, Shared, Work};
 use crate::covers::{Cover, Covers};
 use crate::fetch::{ArtSource, DatSource};
-use crate::fsio::StateDir;
+use crate::fsio::{StateDir, StateStore};
 use crate::index::{Change, Entry};
-use crate::mover::StateStore;
 use crate::settings::SettingsStore;
 
 /// The most rows one `Candidates` answer holds (Platform1's RomsManage states the same 50).

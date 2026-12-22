@@ -3307,7 +3307,7 @@ mod tests {
     /// A full ruya-jobs record, of `p1`'s import, as the fake carries it, with a profile id and a
     /// `mine` of GameData1's planted.
     fn full_job(id: &str, state: ruya_jobs::record::State) -> Record<FakeValue> {
-        use ruya_jobs::record::JobRecord;
+        use ruya_jobs::record::{ImportCounts, JobRecord};
         let full = JobRecord {
             id: id.into(),
             source: "gamedata",
@@ -3329,6 +3329,7 @@ mod tests {
             finished: 0,
             detail: Some("copying /run/media/ruya-p1/USB".into()),
             path: Some("/run/media/ruya-p1/USB/roms".into()),
+            import: Some(ImportCounts::default()),
         };
         let mut job = fake_job(&full);
         job.insert("profile".into(), FakeValue::Text("p1".into()));
@@ -3381,6 +3382,19 @@ mod tests {
             FakeValue::Bool(false),
             "an empty owner is nobody's"
         );
+        // A `mine` of GameData1's that is no boolean is dropped too (A21 point 6).
+        for planted in [FakeValue::Text("p1".into()), FakeValue::Other("aa{sv}")] {
+            for (owner, mine) in [("p1", true), ("p2", false)] {
+                let mut odd = full_job("job-3", JobState::Running);
+                odd.insert("mine".into(), planted.clone());
+                let served = served_job(owner, odd, "p1").expect("served");
+                assert_eq!(
+                    served["mine"],
+                    FakeValue::Bool(mine),
+                    "{owner}'s job, {planted:?} planted"
+                );
+            }
+        }
     }
 
     /// Every forwarded record is rebuilt from its table (A12.2 point 2): a planted `path`,
