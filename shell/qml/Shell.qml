@@ -2298,8 +2298,9 @@ FocusScope {
     // one (endReturnWithItsGame) or the profile leaves. An app started from the Hub or over the game leaves it.
     property var gameReturn: null
     // The game has run and ended, and another app is in front: the place is not that one's. Asked again whenever anything it
-    // depends on changes (Session's list and the three below), and it reads those themselves, not properties made of them, which may still have
-    // the value from before the change. Not decided during a launch, nor while the front window has no name yet (`pending`).
+    // depends on changes (Session's list and the three below). It reads those themselves, not properties made of them, which
+    // may still have the value from before the change. Not decided during a launch, nor while the front window has no name
+    // yet (`pending`).
     function endReturnWithItsGame() {
         if (!gameReturn)
             return
