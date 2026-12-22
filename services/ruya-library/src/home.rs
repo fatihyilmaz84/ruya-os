@@ -10,7 +10,9 @@
 //! Every change first settles the lists (`settle`): an installation known to be gone
 //! (`View::is_gone`, and nothing else) leaves its place to the installation Play uses of the game it
 //! was linked into, and is dropped when nothing of that game is left. What is only missing (a
-//! drive that is not there, a game being updated, a source not read yet) stays.
+//! drive that is not there, a game being updated, a source not read yet) stays. A Flatpak app that
+//! was removed leaves the lists in the same way without a change of the player's (ADR-064,
+//! `choices::ProfileState::forget`).
 //!
 //! The shell's mock has the same rules (`MockHomeLayout`); `api/cases/library-home.json` holds the
 //! cases both are tested with.
@@ -144,6 +146,11 @@ impl HomeLayout {
         self.rows.is_empty() && self.pinned.is_empty() && self.hidden.is_empty()
     }
 
+    /// The installations the lists name.
+    pub fn items(&self) -> impl Iterator<Item = &String> {
+        self.pinned.iter().chain(&self.hidden)
+    }
+
     /// Every row in order.
     fn rows(&self) -> Vec<Row> {
         if self.rows.is_empty() {
@@ -165,15 +172,24 @@ impl HomeLayout {
     /// Brings the pinned and the hidden items in step with the list before a change (module
     /// comment); `gone` is `View::is_gone` for the profile.
     pub fn settle(&mut self, holders: &Holders, gone: impl Fn(&str) -> bool) {
+        self.leave(gone, |entry| {
+            let game = holders.get(entry)?;
+            Some(game.preferred().id.clone())
+        });
+    }
+
+    /// Every pinned or hidden installation that is `gone` leaves its place to its `heir`, or its list
+    /// when it has none.
+    pub fn leave(&mut self, gone: impl Fn(&str) -> bool, heir: impl Fn(&str) -> Option<String>) {
         for list in [&mut self.pinned, &mut self.hidden] {
             list.retain_mut(|entry| {
                 if !gone(entry) {
                     return true;
                 }
-                let Some(game) = holders.get(entry.as_str()) else {
+                let Some(heir) = heir(entry) else {
                     return false;
                 };
-                entry.clone_from(&game.preferred().id);
+                *entry = heir;
                 true
             });
             // Only a move makes two entries the same: they are one, in the first one's place.

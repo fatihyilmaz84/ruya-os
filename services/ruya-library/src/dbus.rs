@@ -21,14 +21,14 @@ use ruya_systems::Systems;
 
 use crate::added::{self, Added, Scope};
 use crate::catalog::{self, Item, Scan};
-use crate::choices::{self, Choices, Status};
+use crate::choices::{self, Choices, Kept, ProfileState, Status};
 use crate::flatpak::AppLister;
 use crate::games::{self, Game, GameChoices};
 use crate::home::{Holders, Home, HomeLayout};
-use crate::installed::{App as InstalledApp, Installed};
+use crate::installed::{Announcer, App as InstalledApp, Builds, Installed};
 use crate::pictures::{App, Icons};
 use crate::play;
-use crate::play_with::{self, Candidate, Key, Layers, Origin};
+use crate::play_with::{self, Candidate, Choice, Key, Layer, Layers, Origin};
 use crate::profile_items;
 use crate::runners::{self, Resolution, Runner};
 use crate::view::{may_put, View};
@@ -112,15 +112,73 @@ struct Subject {
     candidates: Vec<Candidate>,
 }
 
-impl Subject {
-    /// The app Play uses for the subject and where it comes from: the game's own resolution, or
-    /// for a system only its default (the system layers).
-    fn resolve(&self, layers: &Layers) -> Option<(String, Origin)> {
-        match &self.item {
-            Some(item) => layers.resolve(item, &self.system, &self.candidates),
-            None => layers.default_app(&self.system, &self.candidates),
+/// A Play with read before its answer: what it asks about and the two layers. The answer needs the
+/// deployed builds of the apps the layers name for it (`apps`): a choice counts only for its build
+/// (ADR-064 point 5).
+struct Question {
+    subject: Subject,
+    all: Layer,
+    mine: Layer,
+}
+
+impl Question {
+    fn apps(&self) -> BTreeSet<String> {
+        let subject = &self.subject;
+        play_with::chosen_apps(
+            &self.all,
+            &self.mine,
+            subject.item.as_deref(),
+            &subject.system,
+        )
+    }
+
+    fn layers<'a>(&'a self, builds: &'a Builds) -> Layers<'a> {
+        Layers {
+            all: &self.all,
+            profile: &self.mine,
+            builds,
         }
     }
+
+    /// `PlayWith`'s answer: the app Play uses for the subject and where it comes from, the game's own
+    /// resolution or for a system only its default (the system layers); `no_app` when nothing
+    /// resolves.
+    fn app(&self, builds: &Builds) -> Result<(String, Origin), Status> {
+        let (subject, layers) = (&self.subject, self.layers(builds));
+        match &subject.item {
+            Some(item) => layers.resolve(item, &subject.system, &subject.candidates),
+            None => layers.default_app(&subject.system, &subject.candidates),
+        }
+        .ok_or(Status::NoApp)
+    }
+
+    /// `PlayWithCandidates`' answer: the candidates, the one Play uses and the system's default marked
+    /// with where it comes from.
+    fn candidates(&self, builds: &Builds) -> Vec<CandidateChoice> {
+        let chosen = self.app(builds).ok().map(|(app, _)| app);
+        let subject = &self.subject;
+        let default = self
+            .layers(builds)
+            .default_app(&subject.system, &subject.candidates);
+        let choice = |c: &Candidate| CandidateChoice {
+            chosen: chosen.as_deref() == Some(c.app.as_str()),
+            default: default
+                .as_ref()
+                .filter(|(app, _)| *app == c.app)
+                .map(|(_, origin)| *origin),
+            candidate: c.clone(),
+        };
+        subject.candidates.iter().map(choice).collect()
+    }
+}
+
+/// What a look at the installed apps changed (`LibraryIface::follow_apps`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Forgot {
+    /// The served list: send `ItemsChanged`.
+    pub items: bool,
+    /// The profiles whose Home is another one: send each `HomeChanged`.
+    pub homes: Vec<String>,
 }
 
 impl LibraryIface {
@@ -174,9 +232,65 @@ impl LibraryIface {
         self
     }
 
-    /// The reader behind InstalledApps, for the thread that watches the installation.
-    pub fn installed(&self) -> Arc<Installed> {
-        self.installed.clone()
+    /// A look at the installed apps for the thread that watches the installation; `changed`:
+    /// something happened there since the last one. When the list is news (at the start, and after an
+    /// install, an update or a removal) the stored choices are brought in line with it first, and the
+    /// caller then sends `InstalledAppsChanged` and what `Forgot` says. `None`: nothing to tell. A list
+    /// that cannot be read whole is none and changes nothing.
+    pub fn follow_apps(&self, announcer: &mut Announcer, changed: bool) -> Option<Forgot> {
+        if !announcer.due(changed) {
+            return None;
+        }
+        // Before the list: only what was chosen before it is judged by it.
+        let kept = self.choices.kept();
+        let apps = self.installed.read();
+        let news = announcer.heard(apps.as_deref());
+        let apps = apps.filter(|_| news)?;
+        Some(self.forget_apps(&kept, &apps))
+    }
+
+    /// Brings what the library keeps in line with `apps`, the whole list of the installed apps
+    /// (ADR-064 point 6): `kept` is what it kept before the list was read. A store that cannot be
+    /// written is logged and stays as it was until the next change or start.
+    pub fn forget_apps(&self, kept: &Kept, apps: &[InstalledApp]) -> Forgot {
+        let installed = choices::by_id(apps);
+        let mut forgot = Forgot::default();
+        for (profile, held) in &kept.profiles {
+            let mut home_changed = false;
+            let stored = self.choices.update(profile, |state| {
+                let before = state.clone();
+                if !state.forget(held, &installed) {
+                    return Ok(false);
+                }
+                let view = self.view.lock().map_err(|_| Status::Failed)?;
+                let served = |s: &ProfileState| {
+                    let seen = view.games_of(profile, &s.games);
+                    s.home.home(&games::holders(&seen, &s.games))
+                };
+                home_changed = served(&before) != served(state);
+                Ok(true)
+            });
+            let Ok((true, state)) = stored else { continue };
+            eprintln!("ruya-library: the choices of {profile} follow the installed apps");
+            forgot.items |= self.store(|view| view.set_choices(profile, state.games));
+            if home_changed {
+                forgot.homes.push(profile.clone());
+            }
+        }
+        let held = &kept.console.play_with;
+        if !held.is_empty() {
+            let stored = self.choices.update_console(|console| {
+                Ok(play_with::reconcile(
+                    &mut console.play_with,
+                    held,
+                    &installed,
+                ))
+            });
+            if matches!(stored, Ok((true, _))) {
+                eprintln!("ruya-library: the choices for all profiles follow the installed apps");
+            }
+        }
+        forgot
     }
 
     /// The icon worker's queue (RUY-458): asked now, for the first scan, and after every later one.
@@ -494,58 +608,48 @@ impl LibraryIface {
         })
     }
 
-    /// The all-profiles layer and `profile`'s (two small file reads).
-    fn layers(&self, profile: &str) -> Result<(play_with::Layer, play_with::Layer), Status> {
-        let mine = self.choices.state(profile)?.play_with;
-        let all = self.choices.console()?.play_with;
-        Ok((all, mine))
+    /// What a Play with read of `profile` about `item` asks (two small file reads).
+    fn question(&self, profile: &str, item: &str) -> Result<Question, Status> {
+        if !ruya_ids::valid_profile_id(profile) {
+            return Err(Status::Invalid);
+        }
+        Ok(Question {
+            subject: self.subject(item)?,
+            mine: self.choices.state(profile)?.play_with,
+            all: self.choices.console()?.play_with,
+        })
+    }
+
+    /// The deployed builds of the apps `question` names, read off the executor.
+    async fn builds_for(&self, question: &Question) -> Builds {
+        let apps = question.apps();
+        if apps.is_empty() {
+            return Builds::new();
+        }
+        let installed = self.installed.clone();
+        blocking::unblock(move || installed.builds(&apps)).await
     }
 
     /// `PlayWith`'s rule: the app Play of ROM item `item` uses for `profile`, and where the choice
     /// comes from; `no_app` when nothing resolves.
-    pub fn play_with_app(&self, profile: &str, item: &str) -> Result<(String, Origin), Status> {
-        if !ruya_ids::valid_profile_id(profile) {
-            return Err(Status::Invalid);
-        }
-        let subject = self.subject(item)?;
-        let (all, mine) = self.layers(profile)?;
-        let layers = Layers {
-            all: &all,
-            profile: &mine,
-        };
-        subject.resolve(&layers).ok_or(Status::NoApp)
+    pub async fn play_with_app(
+        &self,
+        profile: &str,
+        item: &str,
+    ) -> Result<(String, Origin), Status> {
+        let question = self.question(profile, item)?;
+        question.app(&self.builds_for(&question).await)
     }
 
     /// `PlayWithCandidates`' rule: the apps that play ROM item `item` (or system `system:<id>`), the
     /// one Play uses for `profile` and the system's default marked with where it comes from.
-    pub fn play_with_choices(
+    pub async fn play_with_choices(
         &self,
         profile: &str,
         item: &str,
     ) -> Result<Vec<CandidateChoice>, Status> {
-        if !ruya_ids::valid_profile_id(profile) {
-            return Err(Status::Invalid);
-        }
-        let subject = self.subject(item)?;
-        let (all, mine) = self.layers(profile)?;
-        let layers = Layers {
-            all: &all,
-            profile: &mine,
-        };
-        let chosen = subject.resolve(&layers).map(|(app, _)| app);
-        let default = layers.default_app(&subject.system, &subject.candidates);
-        Ok(subject
-            .candidates
-            .into_iter()
-            .map(|c| CandidateChoice {
-                chosen: chosen.as_deref() == Some(c.app.as_str()),
-                default: default
-                    .as_ref()
-                    .filter(|(app, _)| *app == c.app)
-                    .map(|(_, origin)| *origin),
-                candidate: c,
-            })
-            .collect())
+        let question = self.question(profile, item)?;
+        Ok(question.candidates(&self.builds_for(&question).await))
     }
 
     /// `SetPlayWith`'s checks before anything is stored: a profile id, a key in the grammar whose
@@ -576,7 +680,8 @@ impl LibraryIface {
 
     /// `SetPlayWith`'s rule (`temporary_guest`: Profiles1 lists `profile` among its temporary
     /// guests; the D-Bus adapter asks only for `all_profiles`): sets or clears (`app` "") `key` in
-    /// the all-profiles layer or in `profile`'s. True when the layer changed.
+    /// the all-profiles layer or in `profile`'s. The choice is for the build of `app` that is deployed
+    /// now: `failed` when that cannot be told. True when the layer changed.
     pub fn store_play_with(
         &self,
         profile: &str,
@@ -586,8 +691,25 @@ impl LibraryIface {
         temporary_guest: bool,
     ) -> Result<bool, Status> {
         self.check_play_with(profile, key, app)?;
-        let set = |layer: &mut play_with::Layer| {
-            play_with::store(layer, key, app).map_err(|play_with::Full| {
+        // Owner (RUY-838): every profile may set the all-profiles layer but a temporary guest.
+        if all_profiles && temporary_guest {
+            return Err(Status::NotAllowed);
+        }
+        let choice = if app.is_empty() {
+            None
+        } else {
+            let build = self.installed.builds(&BTreeSet::from([app.to_owned()]));
+            let build = build.into_values().next().ok_or_else(|| {
+                eprintln!("ruya-library: SetPlayWith {key:?}: the build of {app} cannot be told");
+                Status::Failed
+            })?;
+            Some(Choice {
+                app: app.to_owned(),
+                build,
+            })
+        };
+        let set = |layer: &mut Layer| {
+            play_with::store(layer, key, choice).map_err(|play_with::Full| {
                 eprintln!(
                     "ruya-library: SetPlayWith {key:?}: already {} choices, not stored",
                     play_with::MAX_KEYS
@@ -596,10 +718,6 @@ impl LibraryIface {
             })
         };
         if all_profiles {
-            // Owner (RUY-838): every profile may set the all-profiles layer but a temporary guest.
-            if temporary_guest {
-                return Err(Status::NotAllowed);
-            }
             return self
                 .choices
                 .update_console(|s| set(&mut s.play_with))
@@ -663,9 +781,7 @@ impl LibraryIface {
         match result {
             Ok(changed) => {
                 if changed {
-                    if let Err(err) = Self::home_changed(emitter, profile).await {
-                        eprintln!("ruya-library: emitting HomeChanged failed: {err}");
-                    }
+                    Self::announce_homes(&[profile.to_owned()], emitter).await;
                 }
                 Status::Ok.as_str().to_owned()
             }
@@ -699,6 +815,15 @@ impl LibraryIface {
             .lock()
             .map(|view| view.active().to_owned())
             .unwrap_or_default()
+    }
+
+    /// Sends `HomeChanged` for each of `profiles`.
+    pub async fn announce_homes(profiles: &[String], emitter: &SignalEmitter<'_>) {
+        for profile in profiles {
+            if let Err(err) = Self::home_changed(emitter, profile).await {
+                eprintln!("ruya-library: emitting HomeChanged failed: {err}");
+            }
+        }
     }
 
     /// Sends `InstalledAppsChanged`.
@@ -1183,8 +1308,8 @@ impl LibraryIface {
         Self::answer(result, "UnlinkInstallation", &emitter).await
     }
 
-    fn play_with(&self, profile: &str, item: &str) -> (String, String, String) {
-        match self.play_with_app(profile, item) {
+    async fn play_with(&self, profile: &str, item: &str) -> (String, String, String) {
+        match self.play_with_app(profile, item).await {
             Ok((app, origin)) => (
                 Status::Ok.as_str().to_owned(),
                 app,
@@ -1194,8 +1319,8 @@ impl LibraryIface {
         }
     }
 
-    fn play_with_candidates(&self, profile: &str, item: &str) -> (String, Vec<Dict>) {
-        match self.play_with_choices(profile, item) {
+    async fn play_with_candidates(&self, profile: &str, item: &str) -> (String, Vec<Dict>) {
+        match self.play_with_choices(profile, item).await {
             Ok(list) => (
                 Status::Ok.as_str().to_owned(),
                 list.iter().map(candidate_record).collect(),
@@ -1329,10 +1454,17 @@ mod tests {
     use crate::catalog::{Kind, Source};
     use crate::play::PlayInfo;
     use crate::romlink::tests::{entry, labelled, port, A, B};
+    use ruya_contract_test::installation::{commit, Console};
 
     /// A library with these Flatpak items and ROM entries, as a scan and a read of the collection
-    /// bring them (off Linux a scan reads no `play.json`, so the ports are given).
-    fn library(state: &std::path::Path, flatpak: Vec<Item>, roms: Vec<Item>) -> LibraryIface {
+    /// bring them (off Linux a scan reads no `play.json`, so the ports are given); the Flatpaks are
+    /// deployed on `console`.
+    fn library(
+        console: &Console,
+        state: &Path,
+        flatpak: Vec<Item>,
+        roms: Vec<Item>,
+    ) -> LibraryIface {
         struct Nothing;
         impl crate::flatpak::AppLister for Nothing {
             fn list(&self, _: ruya_flatpak::Installation) -> Result<Option<String>, String> {
@@ -1346,11 +1478,15 @@ mod tests {
             "[[system]]\nid = \"megadrive\"\nname = \"Mega Drive\"\nlibretro = \"M\"\n";
         let lib = LibraryIface::new(Sources {
             lister: Box::new(Nothing),
-            play_root: "/nonexistent".into(),
+            play_root: console.system(),
             play_runners: "/nonexistent".into(),
             choices_dir: state.to_path_buf(),
             systems: Some(Systems::parse(SYSTEMS).unwrap()),
         });
+        for item in &flatpak {
+            let id = item.id.strip_prefix(ruya_ids::FLATPAK_ITEM).unwrap();
+            console.deploy(id, "flathub", &commit('a'));
+        }
         lib.show_flatpak(Scan::whole(flatpak));
         lib.set_roms(roms);
         lib
@@ -1367,7 +1503,7 @@ mod tests {
 
     /// [app, kind, chosen, default] of PlayWithCandidates for p1.
     fn listed(lib: &LibraryIface, item: &str) -> Vec<(String, &'static str, bool, bool)> {
-        lib.play_with_choices("p1", item)
+        zbus::block_on(lib.play_with_choices("p1", item))
             .unwrap()
             .into_iter()
             .map(|c| {
@@ -1375,6 +1511,10 @@ mod tests {
                 (c.candidate.app, kind, c.chosen, c.default.is_some())
             })
             .collect()
+    }
+
+    fn play(lib: &LibraryIface, profile: &str, item: &str) -> Result<(String, Origin), Status> {
+        zbus::block_on(lib.play_with_app(profile, item))
     }
 
     fn set(lib: &LibraryIface, key: &str, app: &str) -> Result<bool, Status> {
@@ -1386,6 +1526,9 @@ mod tests {
 
     #[test]
     fn a_port_is_a_candidate_for_its_rom_and_never_for_the_system() {
+        let Some(console) = Console::new() else {
+            return;
+        };
         let state = tempfile::tempdir().unwrap();
         let (own, other) = (
             entry(1, "megadrive", Some(A)),
@@ -1394,35 +1537,41 @@ mod tests {
         // Whatever its metainfo declares, a port plays its one game.
         let mut dx = port("org.example.dx", &[A]);
         dx.systems = vec!["megadrive".into()];
-        let lib = library(state.path(), vec![dx], vec![own.clone(), other.clone()]);
+        let lib = library(
+            &console,
+            state.path(),
+            vec![dx],
+            vec![own.clone(), other.clone()],
+        );
         let rom_key = play_with::item_key(&own.id);
         assert_eq!(listed(&lib, &own.id), [(DX.into(), "port", true, false)]);
         assert_eq!(
-            lib.play_with_app("p1", &own.id),
+            play(&lib, "p1", &own.id),
             Ok((DX.into(), Origin::Only)),
             "the only candidate, which is no choice of the player (A13.3)"
         );
         assert!(listed(&lib, &other.id).is_empty());
         assert!(listed(&lib, MEGADRIVE).is_empty());
-        assert_eq!(lib.play_with_app("p1", MEGADRIVE), Err(Status::NoApp));
+        assert_eq!(play(&lib, "p1", MEGADRIVE), Err(Status::NoApp));
 
         let refused = Err(Status::Invalid);
         assert_eq!(set(&lib, MEGADRIVE, DX), refused);
         assert_eq!(set(&lib, &play_with::item_key(&other.id), DX), refused);
         assert_eq!(set(&lib, &rom_key, DX), Ok(true));
-        assert_eq!(
-            lib.play_with_app("p1", &own.id),
-            Ok((DX.into(), Origin::Item))
-        );
+        assert_eq!(play(&lib, "p1", &own.id), Ok((DX.into(), Origin::Item)));
     }
 
     #[test]
     fn a_port_stands_beside_the_systems_apps_and_leaves_their_default_alone() {
+        let Some(console) = Console::new() else {
+            return;
+        };
         let state = tempfile::tempdir().unwrap();
         let rom = entry(1, "megadrive", Some(B));
         // The dump the package labels, not its first one.
         let dx = labelled("org.example.dx", &[(A, None), (B, Some("Europe, Rev 1"))]);
         let lib = library(
+            &console,
             state.path(),
             vec![dx, emulator("x.y.Emu")],
             vec![rom.clone()],
@@ -1435,7 +1584,7 @@ mod tests {
             ],
             "two candidates and nothing chosen; the system's only app is its default"
         );
-        assert_eq!(lib.play_with_app("p1", &rom.id), Err(Status::NoApp));
+        assert_eq!(play(&lib, "p1", &rom.id), Err(Status::NoApp));
         assert_eq!(
             listed(&lib, MEGADRIVE),
             [("x.y.Emu".into(), "emulator", true, true)]
@@ -1443,7 +1592,7 @@ mod tests {
 
         assert_eq!(set(&lib, MEGADRIVE, "x.y.Emu"), Ok(true));
         assert_eq!(
-            lib.play_with_app("p1", &rom.id),
+            play(&lib, "p1", &rom.id),
             Ok(("x.y.Emu".into(), Origin::System))
         );
         assert_eq!(set(&lib, &play_with::item_key(&rom.id), DX), Ok(true));
@@ -1458,9 +1607,13 @@ mod tests {
 
     #[test]
     fn two_ports_of_one_rom_are_both_offered() {
+        let Some(console) = Console::new() else {
+            return;
+        };
         let state = tempfile::tempdir().unwrap();
         let rom = entry(1, "megadrive", Some(A));
         let lib = library(
+            &console,
             state.path(),
             vec![
                 port("org.example.remix", &[A]),
@@ -1475,14 +1628,18 @@ mod tests {
                 ("play.org.example.remix".into(), "port", false, false)
             ]
         );
-        assert_eq!(lib.play_with_app("p1", &rom.id), Err(Status::NoApp));
+        assert_eq!(play(&lib, "p1", &rom.id), Err(Status::NoApp));
     }
 
     #[test]
     fn a_chosen_port_counts_only_while_it_is_there_and_made_for_the_rom() {
+        let Some(console) = Console::new() else {
+            return;
+        };
         let state = tempfile::tempdir().unwrap();
         let rom = entry(1, "megadrive", Some(A));
         let lib = library(
+            &console,
             state.path(),
             vec![port("org.example.dx", &[A])],
             vec![rom.clone()],
@@ -1492,22 +1649,22 @@ mod tests {
         let show = |flatpak| lib.show_flatpak(Scan::whole(flatpak));
 
         show(vec![]);
-        let gone = lib.play_with_app("p1", &rom.id);
-        assert_eq!(gone, Err(Status::NoApp), "uninstalled");
+        let gone = play(&lib, "p1", &rom.id);
+        assert_eq!(gone, Err(Status::NoApp), "not in the list");
         show(vec![port("org.example.dx", &[B]), emulator("x.y.Emu")]);
         assert_eq!(
-            lib.play_with_app("p1", &rom.id),
+            play(&lib, "p1", &rom.id),
             Ok(("x.y.Emu".into(), Origin::Only)),
             "an update asks for another dump: the player is asked again"
         );
         show(vec![port("org.example.dx", &[A])]);
-        assert_eq!(lib.play_with_app("p1", &rom.id), chosen, "back");
+        assert_eq!(play(&lib, "p1", &rom.id), chosen, "back");
 
         lib.set_roms(vec![]);
-        let deleted = lib.play_with_app("p1", &rom.id);
+        let deleted = play(&lib, "p1", &rom.id);
         assert_eq!(deleted, Err(Status::Unknown), "the entry was deleted");
         lib.set_roms(vec![rom.clone()]);
-        assert_eq!(lib.play_with_app("p1", &rom.id), chosen);
+        assert_eq!(play(&lib, "p1", &rom.id), chosen);
     }
 
     fn item(play: Option<PlayInfo>) -> Item {

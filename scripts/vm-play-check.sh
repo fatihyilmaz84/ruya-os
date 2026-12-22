@@ -111,6 +111,9 @@
 #          Then ruya-platform and ruya-library are stopped, Play1.Remove takes the app away, and once both run again the
 #          permission is gone (the first whole list of installed apps after the start). Build 3, signed with a key made
 #          for this run, has the card once; build 4, its update with the same key, has none and keeps the permission.
+#          RUY-2147 (ruya-library's half of it): each build is also chosen with Play with for the game, for the profile and
+#          for all profiles, and is pinned. Build 1's choice counts until build 2 and is gone from both files then, the pin
+#          is not; the removal takes the choices and the pin; build 3's choice goes along with build 4.
 #          Needs what rom-door needs, and is SKIPPED (exit 2) without it. Leaves one small trust record, as check does
 #   rompkg host fixtures only: `rompkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]` writes rom-door's
 #          source folder (ldd names the libraries); vm-library-check.sh romlink uses it too
@@ -2130,7 +2133,10 @@ drop_media_dirs() {
 cleanup() {
     launch_cleanup
     local key
-    for key in ${rd_choice:-}; do platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "" false >/dev/null 2>&1; done
+    for key in ${rd_choice:-}; do
+        platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "" false >/dev/null 2>&1
+        platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "" true >/dev/null 2>&1
+    done
     for key in ${rd_always:-}; do door_manage ClearPermission sss "$lprof" "play.$appid" "$key" >/dev/null 2>&1; done
     [ -n "${listener:-}" ] && kill "$listener" 2>/dev/null
     [ -n "${appid:-}" ] && flatpak override --system --reset "play.$appid" >/dev/null 2>&1
@@ -2207,18 +2213,18 @@ print(len(r), r[0]["system"], " ".join(d["sha1"] for d in r[0]["dumps"]), r[0]["
 # door_manage <member> <signature> <args>: a call of the ROM door's Manage as root; prints busctl's answer, `s "ok"`.
 door_manage() { busctl --system call org.ruyaos.Platform1 /org/ruyaos/Platform1 org.ruyaos.Platform1.Manage "$@" 2>&1; }
 
-# rom_door_choice <id>: the player's choice of play.$appid for the game rom:<id> (LaunchItem answers no-app for a single candidate,
+# rom_door_choice <id> [<all profiles: true|false>]: the player's choice of play.$appid for the game rom:<id> (LaunchItem answers no-app for a single candidate,
 # A13.3), as the shell stores it: under the game's key, for Library1 refuses a port under a system's (RUY-2095). `cleanup`
 # takes it back (rd_choice, the keys).
 rom_door_choice() {
-    local out have id="$1" key="item:rom:$1"
+    local out have id="$1" key="item:rom:$1" all="${2:-false}"
     rd_choice="${rd_choice:-} $key"
     have=$((SECONDS + 60))
     until platform play_with_as_shell PlayWithCandidates ss "$lprof" "rom:$id" | grep -qF "\"play.$appid\""; do
         [ "$SECONDS" -gt "$have" ] && { bad "Library1 lists no play.$appid as a candidate for rom:$id within 60 s"; return 1; }
         sleep 1
     done
-    out="$(platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "play.$appid" false)"
+    out="$(platform play_with_as_shell SetPlayWith sssb "$lprof" "$key" "play.$appid" "$all")"
     [ "$out" = 's "ok"' ] && ok "SetPlayWith $key play.$appid: ok" || { bad "SetPlayWith $key play.$appid: $out"; return 1; }
 }
 
@@ -2380,6 +2386,48 @@ rom_stored() {
     done
 }
 
+# rom_choose <what>: the player's Play with choice of play.$appid for the game, for the profile and for all profiles, and its pin.
+rom_choose() {
+    local out
+    rom_door_choice "$id" && rom_door_choice "$id" true || return 1
+    out="$(platform play_with_as_shell PinItem ss "$lprof" "flatpak:play.$appid")"
+    [ "$out" = 's "ok"' ] && ok "$1 is chosen for the game and pinned" || { bad "$1: PinItem: $out"; return 1; }
+}
+
+# rom_chosen <yes|no> <what>: PlayWith answers play.$appid by the all-profiles choice (yes), or by no choice (no: "only" is the
+# one candidate, which starts nothing).
+rom_chosen() {
+    local out want="no choice"
+    [ "$1" = no ] || want="the choice"
+    out="$(platform play_with_as_shell PlayWith ss "$lprof" "rom:$id")"
+    case "$1 $out" in
+        "yes sss \"ok\" \"play.$appid\" \"item_all\"" | "no sss \"ok\" \"play.$appid\" \"only\"" | 'no sss "no_app" "" ""')
+            ok "$2: PlayWith has $want" ;;
+        *) bad "$2: PlayWith: $out, want $want"; return 1 ;;
+    esac
+}
+
+# rom_library <want>: within 15 s the library's files say <want> of play.$appid: "<choices of the profile> <of all profiles>
+# <pins>", 0 or 1 each.
+rom_library() {
+    local out="" end=$((SECONDS + 15))
+    while :; do
+        out="$(python3 -I -c 'import json, os, sys
+folder, profile, app = sys.argv[1:]
+def of(name):
+    try:
+        return json.load(open(os.path.join(folder, name), encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+mine, everyone = of(profile + ".json"), of("all-profiles.console.json")
+chosen = lambda state: sum(c["app"] == app for c in state.get("play_with", {}).values())
+print(chosen(mine), chosen(everyone), mine.get("home", {}).get("pinned", []).count("flatpak:" + app))' "${rd_library:-/var/lib/ruyaos/library}" "$lprof" "play.$appid" 2>&1)"
+        [ "$out" = "$1" ] && return 0
+        [ "$SECONDS" -lt "$end" ] || { echo "$out"; return 1; }
+        sleep 1
+    done
+}
+
 # rom_build_start <what> <always|none>: one start of play.$appid from its own page, which reads the ROM: `always` has the
 # card, which the shell answers so; `none` has no card (answer_once is not armed).
 rom_build_start() {
@@ -2398,7 +2446,7 @@ rom_build_start() {
     out="$(rom_stored yes)" && ok "$1: the Always is stored" || { bad "$1: no stored Always: $out"; return 1; }
 }
 
-# rom-build (RUY-2146): the header of this file says what each step shows.
+# rom-build (RUY-2146, RUY-2147): the header of this file says what each step shows.
 rom_build_checks() {
     local rom id sha out log failed_json
     rom_door_ready "c$(date +%s)x$$" org.ruyaos.Platform1 || return
@@ -2409,28 +2457,39 @@ rom_build_checks() {
     [ "$out" = ok ] && ok "build 1 installs unsigned (developer mode)" || { bad "build 1: $out"; return; }
     rom_build_start "build 1" always || return
     rom_build_start "build 1 again" none || return
+    rom_choose "build 1" && rom_chosen yes "build 1" || return
 
     echo "--- build 2, unsigned, the same id: nobody can say it is the same maker's"
     out="$(rom_door_install 2 "")"
     [ "$out" = ok ] && ok "build 2 installs over it" || { bad "build 2: $out"; return; }
     out="$(rom_stored no)" && ok "the Always of build 1 is gone" || { bad "after build 2 the Always of build 1 is still stored: $out"; return; }
+    rom_chosen no "build 2" || return
+    out="$(rom_library "0 0 1")" && ok "both choices of build 1 are gone, the pin is not" || { bad "after build 2 the library keeps (choice, for all, pin): $out, want 0 0 1"; return; }
     rom_build_start "build 2" always || return
+    rom_choose "build 2" && rom_chosen yes "build 2" || return
 
     echo "--- removed while ruya-platform and ruya-library are down"
     systemctl stop ruya-platform.service ruya-library.service
     remove_app "play.$appid" || return
-    systemctl is-active -q ruya-platform.service && { bad "ruya-platform came back during the removal: this run proves nothing of it"; return; }
+    for out in ruya-platform ruya-library; do
+        systemctl is-active -q "$out.service" && { bad "$out came back during the removal: this run proves nothing of it"; return; }
+    done
     systemctl start ruya-library.service ruya-platform.service
     out="$(rom_stored no)" && ok "the Always went with the app, seen at the next start" || { bad "the app was removed and its Always is still stored: $out"; return; }
+    out="$(rom_library "0 0 0")" && ok "its choices and its pin went with it" || { bad "the app was removed and the library keeps (choice, for all, pin): $out"; return; }
 
     echo "--- build 3, signed, and its update with the same key"
     (cd "$work" && "$pack" keygen a >/dev/null) || { bad "ruya-pack keygen"; return; }
     out="$(rom_door_install 3 "" a)"
     [ "$out" = ok ] && ok "build 3 installs signed" || { bad "build 3: $out"; return; }
+    rom_chosen no "build 3" || return
     rom_build_start "build 3" always || return
+    rom_choose "build 3" || return
     out="$(rom_door_install 4 "" a)"
     [ "$out" = ok ] && ok "build 4, signed with the same key, installs over it" || { bad "build 4: $out"; return; }
+    rom_chosen yes "build 4" || return
     rom_build_start "build 4" none
+    out="$(rom_library "1 1 1")" && ok "build 4 has the choices and the pin of build 3" || bad "after build 4 the library keeps (choice, for all, pin): $out, want 1 1 1"
 }
 
 [ -f "$zip" ] || { echo "FAIL: no package at $zip (build it as scripts/ci-samples-linux.sh does)"; exit 1; }
