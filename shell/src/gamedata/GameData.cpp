@@ -43,6 +43,10 @@ GameData::GameData(std::unique_ptr<GameDataBackend> backend, QObject *parent)
     connect(m_backend.get(), &GameDataBackend::cancelPreviewFinished, this, &GameData::cancelPreviewFinished);
     connect(m_backend.get(), &GameDataBackend::scanFinished, this, &GameData::scanFinished);
     connect(m_backend.get(), &GameDataBackend::importFinished, this, &GameData::importFinished);
+    connect(m_backend.get(), &GameDataBackend::jobProblemsFinished, this,
+            [this](quint64 call, const QString &status, const QList<QVariantMap> &problems) {
+        emit jobProblemsFinished(call, status, records(problems));
+    });
     connect(m_backend.get(), &GameDataBackend::cancelJobFinished, this, &GameData::cancelJobFinished);
     connect(m_backend.get(), &GameDataBackend::locationsFinished, this,
             [this](quint64 call, const QString &status, const QList<QVariantMap> &locations) {
@@ -214,6 +218,13 @@ quint64 GameData::refreshJobs()
     const quint64 call = ++m_calls;
     m_listRequests.insert(call, m_book.listSent());
     m_backend->listJobs(call);
+    return call;
+}
+
+quint64 GameData::jobProblems(const QString &job)
+{
+    const quint64 call = ++m_calls;
+    m_backend->jobProblems(call, job);
     return call;
 }
 

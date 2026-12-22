@@ -56,7 +56,8 @@ use crate::roms_manage_dbus::{send_manage_pending, ManageRecord, RomsManageIface
 use crate::store::Store;
 use crate::{Platform, Status};
 use ruya_jobs::record::{
-    JobRecord, State as JobState, ROM_IMPORT, STATUS_CANCELLED, STATUS_FAILED, STATUS_OK,
+    ImportCounts, JobRecord, State as JobState, ROM_IMPORT, STATUS_CANCELLED, STATUS_FAILED,
+    STATUS_OK,
 };
 use ruya_platform_identify::serve::{files_of, InMemory, Kernel};
 
@@ -738,6 +739,15 @@ struct MockJob {
 /// The `free` bytes the mock's one location reports (a fixed 64 GiB).
 const MOCK_FREE: u64 = 64 << 30;
 
+/// What a job of the mock that ended `ok` counts, each count its own number (Platform1Mock.xml's
+/// FinishJob); every other job counts nothing.
+const MOCK_IMPORTED: ImportCounts = ImportCounts {
+    added: 3,
+    duplicates: 1,
+    not_games: 4,
+    problems: 2,
+};
+
 /// Seconds since the epoch, now.
 fn epoch_now() -> i64 {
     std::time::SystemTime::now()
@@ -770,6 +780,11 @@ impl MockJob {
             finished: self.finished,
             detail: None,
             path: None,
+            import: Some(if self.status == STATUS_OK {
+                MOCK_IMPORTED
+            } else {
+                ImportCounts::default()
+            }),
         }
         .gamedata_dict()
     }
@@ -2671,6 +2686,16 @@ mod tests {
         );
         let jobs = block_on(gd.list_jobs()).expect("listed");
         assert_eq!(jobs.len(), 2);
+        let counts = |record: &ManageRecord| {
+            ["added", "duplicates", "not_games", "problems"]
+                .map(|k| u32::try_from(&*record[k]).expect("a count"))
+        };
+        assert_eq!(counts(&jobs[0].1), [0; 4], "a cancelled one");
+        assert_eq!(
+            counts(&jobs[1].1),
+            [3, 1, 4, 2],
+            "as Platform1Mock.xml says"
+        );
         assert!(jobs.iter().all(|(owner, _)| owner == "p1"));
         assert_eq!(
             told(&gd),

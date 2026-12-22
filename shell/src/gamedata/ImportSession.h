@@ -52,7 +52,8 @@ class ImportSession : public QObject
     // The Scan record with the XML's keys (state, status, reason, files, folders, games, bytes,
     // duplicates, not_games, incomplete, problems); empty until the scan finished.
     Q_PROPERTY(QVariantMap result READ result NOTIFY changed)
-    // The ScanSystem records ({ system, games, multi_disc, bytes }; systems.toml's order, "" last),
+    // The ScanSystem records ({ system, games, multi_disc, bytes, unchecked }; systems.toml's order,
+    // "" last; `unchecked`: those of the games only the import can check, ADR-048 A25),
     // the ScanIncomplete records ({ title, missing }) and the ScanProblem records ({ file, member,
     // reason, code }; the first 16, `result.problems` counts them all; ADR-048 A16 point 12).
     Q_PROPERTY(QVariantList systems READ systems NOTIFY changed)

@@ -252,6 +252,7 @@ impl Job {
             finished: self.finished,
             detail: None,
             path: None,
+            import: None,
         }
     }
 
