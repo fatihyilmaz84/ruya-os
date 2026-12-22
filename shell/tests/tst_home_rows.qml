@@ -414,7 +414,8 @@ Item {
             compare(find("homeRow_continue").count, 5)
         }
         // Library1 is not told who signed in (SetActiveProfile is late or fails): the items that are nobody's in particular are
-        // on Home and play. The Steam games that join them later leave the focus and the hero's game where they are.
+        // on Home and play. The Steam games join them later. A player on a card stays on it. While the player has not gone into
+        // the row the hero shows its first card, the newest game: here that is still the same one, in the next test a Steam game.
         function test_a_sign_in_the_library_never_hears_of_data() {
             return [{ tag: "on Play", card: false }, { tag: "on a card", card: true }]
         }
@@ -446,6 +447,26 @@ Item {
             verify(continueIds().some(i => Library.item(i).source === "steam"), "the Steam games are in")
             compare([column().currentId, find("heroTitle").text], [id, title])
             verify(data.card ? column().activeFocus : find("homePlay").activeFocus, "the focus stays")
+        }
+        function test_a_late_steam_game_that_is_the_newest_takes_the_hero() {
+            start("home:" + artFixtures)
+            Library.mockRemoveItem("flatpak:org.example.Racer")     // the newest is Counter Strike now, a Steam game
+            tryVerify(() => find("heroTitle").text === "Counter Strike")
+            Profiles.lock()
+            tryCompare(Library, "activeProfile", "")
+            tryVerify(() => find("profileList").activeFocus)
+            Library.mockHoldActiveProfile(true)
+            keyClick(Qt.Key_Return)                                 // the picker stands on Ada
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryCompare(Library, "homeLoaded", true)
+            tryVerify(() => find("homePlay").activeFocus)
+            verify(Library.item(column().currentId).source !== "steam", column().currentId)
+            Library.mockHoldActiveProfile(false)
+            tryCompare(tc.shell, "homeRead", true)
+            compare(continueIds()[0], column().currentId)
+            compare(find("heroTitle").text, "Counter Strike")
+            verify(!find("homePlay").visible, "a Steam game of nobody's: no Play")
+            verify(find("homeDetails").activeFocus, "the first button that can be used")
         }
         // Nothing but Steam games, or nothing at all: which of the two is not known, so Home says neither.
         function test_a_sign_in_the_library_never_hears_of_with_steam_only() {

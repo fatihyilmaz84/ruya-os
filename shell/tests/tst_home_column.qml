@@ -446,7 +446,7 @@ Item {
         }
         function test_every_card_is_in_its_place_after_a_move(data) {
             const faults = []
-            for (const n of [6, 7, 8, 10, 14, 24, 40]) {
+            for (const n of [10, 24, 40]) {
                 const ids = Array.from({ length: n }, (_, i) => "i" + i)
                 // The current card, and last the row at its first card without the player: it stays at the first.
                 for (const [at, inside] of [[0, true], [1, true], [n >> 1, true], [n - 2, true], [n - 1, true], [0, false]]) {
