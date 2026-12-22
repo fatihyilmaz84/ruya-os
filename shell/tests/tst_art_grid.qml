@@ -324,13 +324,16 @@ Item {
                 grid.currentIndex = grid.ids.indexOf("rom:7a00000000000000000000000000000" + entry)
                 tryCompare(line, "fullText", grid.currentItem.fullName)
                 verify(name.visible && !line.truncated && line.contentWidth <= host.width * 0.9 + 1, "inside the safe area: " + line.text)
+                tryRest(grid, line.text)
                 checkFocusedClear(grid, line.text)
                 tryVerify(() => grid.currentItem.mapToItem(tc.shell, 0, grid.currentItem.height).y <= name.y, 2000, "under the focused card")
                 return line.text
             }
             const first = say("a")
             verify(first.startsWith("Harbour Lights") && first.endsWith(" (Europe) (Rev 1)"), first)
-            compare(say("b"), first.replace("Rev 1", "Rev 2"))
+            // The start and the brackets, not the whole line: a "1" is narrower than a "2", so the cut may fall a letter apart.
+            const second = say("b")
+            verify(second.startsWith("Harbour Lights") && second.endsWith(" (Europe) (Rev 2)"), second)
             verify(findChild(grid.currentItem, "artCardTitle").truncated, "the card cuts it")
             compare(say("c"), "Usagi Story (USA)")
             compare(grid.currentItem.Accessible.name, "Usagi Story (USA)", "a screen reader says it too")
