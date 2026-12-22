@@ -2918,7 +2918,7 @@ function Get-TreeState([string]$Root = $Repo) {
 # RUY-2011: what moved since $Asked, the tree a queued `test` was asked to test ("<old> -> <new>"), or $null.
 function Get-TreeMove($Asked, [string]$Root = $Repo) {
     $now = Get-TreeState $Root
-    if ($now.Head -eq $Asked.Head -and $true) { return $null }
+    if ($now.Head -eq $Asked.Head -and $now.Changes -ceq $Asked.Changes) { return $null }
     return (@($Asked, $now) | ForEach-Object { ($_.Head -replace '^(.{8}).*', '$1') + $(if (-not $_.Clean) { " with uncommitted changes" }) }) -join " -> "
 }
 
