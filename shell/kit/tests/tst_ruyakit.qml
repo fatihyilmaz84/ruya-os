@@ -390,6 +390,8 @@ Item {
                 { tag: "short", full: "Alpha (USA)", name: "Alpha", tail: " (USA)" },
                 { tag: "long", full: "A name that is far too long for the line (Europe) (Rev 1)", name: "A name that is far too long for the line", tail: " (Europe) (Rev 1)" },
                 { tag: "long brackets", full: "Alpha (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)", name: "Alpha", tail: " (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)" },
+                { tag: "nested", full: "Alpha (USA) (Rev (1))", name: "Alpha", tail: " (USA) (Rev (1))" },
+                { tag: "unclosed", full: "Alpha (USA) (Rev 1", name: "Alpha", tail: " (USA) (Rev 1" },
                 { tag: "square", full: "Alpha (USA) [b1]", name: "Alpha", tail: " (USA) [b1]" },
                 { tag: "in the middle", full: "Alpha (Beta) Gamma (USA)", name: "Alpha (Beta) Gamma", tail: " (USA)" },
                 { tag: "none", full: "Alpha", name: "Alpha", tail: "" },
@@ -402,11 +404,22 @@ Item {
             verify(nameLine.visible)
             verify(nameLine.text.endsWith(data.tail), nameLine.text)
             verify(nameLine.contentWidth <= 961, "between the margins")
-            compare(nameLine.text === data.full, !data.tag.startsWith("long"))
+            compare(nameLine.text === data.full && !nameLine.truncated, !data.tag.startsWith("long"))
             compare(nameLine.truncated, data.tag === "long brackets", "cut in its middle only when the brackets alone are too wide")
             compare(nameLine.y + nameLine.height, 160 - Theme.spaceS)
             nameLine.fullName = ""
             verify(!nameLine.visible)
+        }
+
+        // The line stands at the left edge for a right-to-left name too, and has no place without a hint bar.
+        function test_the_focused_names_place() {
+            nameLine.fullName = "שלום (USA)"
+            compare(nameLine.effectiveHorizontalAlignment, Text.AlignLeft)
+            verify(nameLine.visible)
+            nameLine.hintBar = null
+            verify(!nameLine.visible)
+            nameLine.hintBar = nameHints
+            nameLine.fullName = ""
         }
 
         // The guide's page (docs/developers/cover-cards.md) is this file.

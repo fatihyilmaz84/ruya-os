@@ -100,22 +100,6 @@ A player can choose a UI size of up to 200 %. The card keeps its size and the pa
 
 If you open a menu over the grid, set `keepRaised` before the menu takes the focus, so the grid does not move under it.
 
-## The focused card's full name
-
-A card cuts a long name at its end, which is where two versions of one game differ: "(Europe) (Rev 1)". `FocusedName` shows the whole name of the focused card in one line over the hint bar. Put it beside your `HintBar`, over the hint shade:
-
-```qml
-FocusedName {
-    z: 30
-    u: page.u
-    marginX: page.marginX
-    hintBar: hints
-    fullName: grid.activeFocus && grid.currentItem ? grid.currentItem.title : ""
-}
-```
-
-Give it an empty text while no card has the focus. A name that is wider than the page is cut before the brackets at its end; those stay whole. Leave the band between the grid's place and the hint bar free, as the console's pages do: the line stands there at every UI size.
-
 ## Sources
 
-Checked on 2026-12-22 against: `docs/specs/04-design-system.md` sections 5.9 and 5.13; `shell/kit/qml/CoverCard.qml`, `CoverGrid.qml`, `CoverArt.qml`, `RowGrid.qml`, `FocusedName.qml` and `AppArt.qml`; `services/ruya-play-art` (`cover-900`); `samples/kit-covers/CoverWall.qml`, which `shell/kit/tests/tst_ruyakit.qml` loads and drives.
+Checked on 2026-12-22 against: `docs/specs/04-design-system.md` sections 5.9 and 5.13; `shell/kit/qml/CoverCard.qml`, `CoverGrid.qml`, `CoverArt.qml`, `RowGrid.qml` and `AppArt.qml`; `services/ruya-play-art` (`cover-900`); `samples/kit-covers/CoverWall.qml`, which `shell/kit/tests/tst_ruyakit.qml` loads and drives.
