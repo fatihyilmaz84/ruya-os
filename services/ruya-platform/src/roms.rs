@@ -3052,6 +3052,29 @@ mod tests {
         assert!(requested(&t.notices()));
     }
 
+    /// Security: the door checks the answer of the launch ROM's lookup itself. A GameData1 that lists
+    /// more than the filter asks for (another entry, or the launch ROM of another system than the
+    /// request's) gives the app nothing: the card.
+    #[test]
+    fn a_launch_lookup_that_lists_another_entry_is_the_card() {
+        for (launched, listed) in [(2, 3), (3, 3)] {
+            let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+            t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+            let (_, lookup) = t.grant(APP, "1", &entry(launched));
+            let only = Filter {
+                ids: Some(vec![entry(listed)]),
+                ..Filter::default()
+            };
+            let found = block_on(t.gd.list_entries(&only, 0, MAX_PAGE));
+            assert_eq!(found.as_ref().map(Vec::len), Ok(1));
+            lookup_done(&mut t.door(), &lookup.expect("a lookup"), found, t.now);
+            assert!(
+                requested(&t.notices()),
+                "launched {launched}, listed {listed}"
+            );
+        }
+    }
+
     /// A `pick` gets the launch ROM when it is of its system, else the picker.
     #[test]
     fn a_waiting_pick_gets_a_launch_rom_of_its_system_only() {
