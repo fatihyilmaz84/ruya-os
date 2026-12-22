@@ -707,6 +707,20 @@ try {
     [IO.File]::WriteAllText((Join-Path $rd "test.ch8.hex"), "12 0A")
     $got = @((Get-SampleVmFiles $qt).data | ForEach-Object { Split-Path $_ -Leaf })
     if ($got.Count -ne 1 -or $got[0] -ne "test.ch8.hex") { $problems.Add("vm-queue rules: Get-SampleVmFiles data with the ROM text lists: $($got -join ' ')") }
+    # The ROM-door sample's package is zipped as data (RUY-1973): play.json and art/ with "/" names, no payload.
+    $pd = Join-Path $qt "samples\hello-recomp\package"
+    New-Item -ItemType Directory -Force (Join-Path $pd "art") | Out-Null
+    New-Item -ItemType Directory -Force (Join-Path $pd "payload") | Out-Null
+    [IO.File]::WriteAllText((Join-Path $pd "play.json"), "{}")
+    [IO.File]::WriteAllText((Join-Path $pd "art\icon.png"), "x")
+    [IO.File]::WriteAllText((Join-Path $pd "payload\chip8"), "x")
+    $got = @((Get-SampleVmFiles $qt).data | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object)
+    if ($got.Count -ne 2 -or $got[0] -ne "hello-recomp-package.zip" -or $got[1] -ne "test.ch8.hex") { $problems.Add("vm-queue rules: Get-SampleVmFiles data with the sample package lists: $($got -join ' ')") }
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zr = [IO.Compression.ZipFile]::OpenRead((Join-Path $qt "output\sample-vm\hello-recomp-package.zip"))
+    $names = @($zr.Entries | ForEach-Object { $_.FullName } | Sort-Object); $zr.Dispose()
+    if (($names -join ",") -ne "art/icon.png,play.json") { $problems.Add("vm-queue rules: the sample package zip holds: $($names -join ',') (want art/icon.png and play.json, no payload, '/' names)") }
+    Remove-Item -Recurse -Force (Join-Path $qt "samples\hello-recomp") -ErrorAction SilentlyContinue
     if (@((Get-SampleVmFiles $qt).files | Where-Object { (Split-Path $_ -Leaf) -eq "test.ch8.hex" }).Count -ne 0) { $problems.Add("vm-queue rules: the ROM text is listed as a built file (it would be chmod +x'ed)") }
 } finally { Remove-Item -Recurse -Force $qt -ErrorAction SilentlyContinue }
 

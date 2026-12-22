@@ -375,7 +375,30 @@ function Get-SampleVmFiles([string]$Repo) {
     # repository (RUY-1534): the guest has no compiler, so vm-platform-check.sh chip8 makes the 418 bytes from it with
     # python3, from /root/test.ch8.hex.
     $data = @(Join-Path $Repo "samples\chip8\rom\test.ch8.hex" | Where-Object { Test-Path $_ })
+    # The ROM-door sample's package folder (play.json and art/), zipped: vm-play-check.sh rom-door and vm-library-check.sh
+    # romlink build their .play from it (RUY-1973), so the sample and the checks cannot drift.
+    $pkgZip = New-RomPackageZip $Repo
+    if ($pkgZip) { $data += $pkgZip }
     return @{ files = $have; data = $data }
+}
+
+# New-RomPackageZip <repo>: output\sample-vm\hello-recomp-package.zip holding samples\hello-recomp\package's files (no
+# payload: the guest adds the binary it built), entry names with "/". Returns its path, or $null without that folder.
+function New-RomPackageZip([string]$Repo) {
+    $dir = Join-Path $Repo "samples\hello-recomp\package"
+    if (-not (Test-Path (Join-Path $dir "play.json"))) { return $null }
+    $zip = Join-Path $Repo "output\sample-vm\hello-recomp-package.zip"
+    New-Item -ItemType Directory -Force (Split-Path $zip) | Out-Null
+    Remove-Item -Force $zip -ErrorAction SilentlyContinue
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($f in (Get-ChildItem $dir -Recurse -File | Where-Object { $_.FullName -notlike (Join-Path $dir "payload\*") })) {
+            $name = $f.FullName.Substring($dir.Length + 1).Replace("\", "/")
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $f.FullName, $name)
+        }
+    } finally { $z.Dispose() }
+    return $zip
 }
 
 # Is this check one of the .play checks that need the package and ruya-pack on the guest?
