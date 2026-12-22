@@ -29,6 +29,10 @@ if ($SelfTest) {
     # The kit's card, one level above the type the row uses, as in RUY-1954.
     $given = @{
         "kit\qml\CardBase.qml" = "FocusScope {`n    property string itemId: `"`"`n    readonly property list<Item> rows: []`n    component Badge: Rectangle { property int count: 0 }`n}"
+        # Its base has the name of a type of the shell; in the kit it is the kit's.
+        "kit\qml\Plate.qml" = "Ground { }"
+        "kit\qml\Ground.qml" = "Item { property int depth: 0 }"
+        "qml\Ground.qml" = "Item { property int gap: 0 }"
         "kit\qml\CoverCard.qml" = "CardBase {`n    id: card`n    property bool cover: true`n}"
     }
     $row = "Item {`n    ListView {`n        delegate: CoverCard {`n            required property int index`n            {0}`n        }`n    }`n}"
@@ -43,6 +47,11 @@ if ($SelfTest) {
         "an inline component as the object" = @("Item {`n    component Part: CoverCard {`n        property bool cover: false`n    }`n}", "Row\.qml:3: property 'cover' .* of this CoverCard")
         "an inline component as the base" = @("Item {`n    component Part: Item { property int gap: 1 }`n    Part {`n        property int gap: 2`n    }`n}", "Row\.qml:4: property 'gap' .* of this Part")
         "another file's inline component" = @("CardBase.Badge {`n    property int count: 1`n}", "Row\.qml:2: property 'count' .* of this CardBase\.Badge")
+        "a base looked up from the kit's file, not from this one" = @("Plate {`n    property int gap: 1`n    property int depth: 1`n}", "Row\.qml:3: property 'depth' .* of this Plate \(kit.qml.Ground\.qml:1\)")
+        "a regular expression with a quote after a bracket" = @("CoverCard {`n    function f(s) { if (s.has(1)) /[`"{]/.test(s) }`n    property bool cover`n}", "Row\.qml:3: property 'cover' ")
+        "a division after ++, then a string with a brace" = @("CoverCard {`n    function f(i) { return i++ / 2 + `"}/`" + (i) / 2 + `"{`" }`n    property bool cover`n}", "Row\.qml:3: property 'cover' ")
+        "a brace that is never closed" = @("CoverCard {`n    Item {`n        property int own`n}", "Row\.qml:1: this brace has no other half")
+        "a brace too many" = @("Item {`n}`n}", "Row\.qml:3: this brace has no other half")
         "an object inside, and its neighbour" = @("CoverCard {`n    Item { property string itemId }`n    QtObject { property bool cover }`n}", "")
         "code, comments, strings and expressions with braces" = @(("CoverCard {`n    // property bool cover`n    /* } property bool cover */`n    property var made: ({ a: `"}`", b: '{' })`n" +
             "    property string text: ``}`${ [1].map(n => { return `"}`" }) }{```n    function f(s): Item { const property = { cover: 1 }; return s.replace(/[`"\/}]/g, `"`") / 2 / 1 }`n" +
@@ -56,11 +65,11 @@ if ($SelfTest) {
             [IO.File]::WriteAllText((Join-Path $fx "qml\Row.qml"), $cases[$k][0])
             $said = @(& $PSCommandPath -QmlDir $fx 6>&1 | ForEach-Object { "$_" }) -join " "
             $want = $cases[$k][1]
-            if (($LASTEXITCODE -ne 0) -ne [bool]$want -or $said -notmatch $want -or ([regex]::Matches($said, "already exists").Count -ne [int][bool]$want)) { $bad += "${k}: exit $LASTEXITCODE, $said" }
+            if (($LASTEXITCODE -ne 0) -ne [bool]$want -or $said -notmatch $want -or ([regex]::Matches($said, "already exists|no other half").Count -ne [int][bool]$want)) { $bad += "${k}: exit $LASTEXITCODE, $said" }
         }
     } finally { Remove-Item -LiteralPath $fx -Recurse -Force -ErrorAction SilentlyContinue }
     if ($bad) { $bad | ForEach-Object { Write-Host "    self-test: $_" -ForegroundColor Yellow }; exit 1 }
-    Write-Host "    QML member lint self-test: ok ($($cases.Count) cases: base types several levels up, delegates, inline components)"
+    Write-Host "    QML member lint self-test: ok ($($cases.Count) cases: base types several levels up, delegates, inline components, braces that do not balance)"
     exit 0
 }
 
@@ -113,6 +122,7 @@ public static class QmlMembers
     class Doc
     {
         public string Rel, Scope, Name; public Obj Root;
+        public int Unbalanced;   // the line of a brace without its other half, 0 = none
         public Dictionary<string, Obj> Inline = new Dictionary<string, Obj>();
         public List<Obj> Objects = new List<Obj>();
     }
@@ -173,9 +183,19 @@ public static class QmlMembers
     static bool EndsValue(List<Tok> toks)
     {
         if (toks.Count == 0) return false;
-        string t = toks[toks.Count - 1].S;
+        int last = toks.Count - 1;
+        string t = toks[last].S;
+        // `i++ / 2` divides. In `if (s) /x/` the bracket belongs to the statement, so a regular expression follows.
+        if ((t == "+" || t == "-") && last > 1 && toks[last - 1].S == t) { toks = toks.GetRange(0, last - 1); return EndsValue(toks); }
+        if (t == ")")
+        {
+            int depth = 0, k = last;
+            for (; k > 0; k--) { if (toks[k].S == ")") depth++; else if (toks[k].S == "(" && --depth == 0) break; }
+            string before = k > 0 ? toks[k - 1].S : "";
+            return before != "if" && before != "while" && before != "for";
+        }
         if (t == "return" || t == "case" || t == "typeof" || t == "in" || t == "of") return false;
-        return IsWord(t[0]) || t == ")" || t == "]" || t == "}" || t == "\"";
+        return IsWord(t[0]) || t == "]" || t == "}" || t == "\"";
     }
 
     static Doc Parse(string rel, string scope, string text)
@@ -184,13 +204,19 @@ public static class QmlMembers
         var t = Tokenize(text);
         t.Insert(0, new Tok { S = ";" }); t.Insert(0, new Tok { S = ";" }); t.Insert(0, new Tok { S = ";" }); t.Add(new Tok { S = ";" });
         var open = new Stack<Obj>();   // null: a block of code, a grouped property, a JavaScript object
+        var openAt = new Stack<int>();
         for (int i = 3; i < t.Count; i++)
         {
             string s = t[i].S;
             bool inObject = open.Count == 0 || open.Peek() != null;
-            if (s == "}") { if (open.Count > 0) open.Pop(); }
+            if (s == "}")
+            {
+                if (open.Count > 0) { open.Pop(); openAt.Pop(); }
+                else if (doc.Unbalanced == 0) doc.Unbalanced = t[i].Line;
+            }
             else if (s == "{")
             {
+                openAt.Push(t[i].Line);
                 int k = t[i - 2].S == "on" ? i - 3 : i - 1;   // `Behavior on x {`
                 bool isObject = inObject && IsWord(t[k].S[0]) && IsType(t[k].S) && t[k - 1].S != "enum"
                                 && !(t[k - 1].S == ":" && t[k - 2].S == ")");   // `function f(): Item {`
@@ -210,6 +236,7 @@ public static class QmlMembers
                 if (!over && name < t.Count && IsWord(t[name].S[0])) open.Peek().Props[t[name].S] = t[name].Line;
             }
         }
+        if (doc.Unbalanced == 0 && openAt.Count > 0) doc.Unbalanced = openAt.Peek();
         return doc;
     }
 
@@ -237,6 +264,7 @@ public static class QmlMembers
         for (int i = 0; i < rel.Length; i++)
         {
             Doc d = Parse(rel[i], scope[i], text[i]); docs.Add(d);
+            if (d.Unbalanced > 0) found.Add(string.Format("{0}:{1}: this brace has no other half as this lint reads the file, so its properties are not all checked: a missing brace, or a string or regular expression that the lint misreads (then correct its Tokenize)", d.Rel, d.Unbalanced));
             types[Folder(d) + ":" + d.Name] = d;   // the folder first, as in QML, then the rest of the scope
             if (!types.ContainsKey(d.Scope + ":" + d.Name)) types[d.Scope + ":" + d.Name] = d;
         }

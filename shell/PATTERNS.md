@@ -164,7 +164,7 @@ qmllint runs over `tests/*.qml` and any finding fails. A read of a member QML ca
 
 ## A property the base type already has (RUY-2080, `scripts/lint-qml-members.ps1`)
 
-A delegate, inline component or file that declares `property string itemId` over a type that has it (`CoverCard` gets it from `CardBase`) makes a second property: the base keeps reading its own, empty one. Windows' qmllint takes it, Fedora's stops CI (`property-override`). Write `required itemId` when the model fills it, set `itemId: ...` when you know the value, or take another name. The lint follows the project's QML types (the file's folder, its shell or app, the kit) through every level, and knows QQuickItem's names; it does not know the properties of the project's C++ types.
+A delegate, inline component or file that declares `property string itemId` over a type that has it (`CoverCard` gets it from `CardBase`) makes a second property: the base keeps reading its own, empty one. Windows' qmllint takes it, Fedora's stops CI (`property-override`). Write `required itemId` when the model fills it, set `itemId: ...` when you know the value, or take another name. The lint follows the project's QML types (the file's folder, its shell or app, the kit) through every level, and knows QQuickItem's names; it does not know the properties of the project's C++ types. A file whose braces do not balance as the lint reads it is a finding too, since the rest of it was not checked.
 
 ## A `shots` window that presents no frames (T-460, T-462)
 
