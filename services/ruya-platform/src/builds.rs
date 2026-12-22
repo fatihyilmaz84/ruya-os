@@ -692,7 +692,8 @@ mod tests {
         let deployed = format!("/var/lib/flatpak/app/{APP}/x86_64/stable/{}/files", c(1));
         let other = format!("/var/lib/flatpak/app/{APP}/x86_64/stable/{}/files", c(2));
         let own = format!("/var/home/ruya-p1/.var/app/{APP}/cache/fake");
-        let rows: [(&[(&str, Option<&str>)], _); 5] = [
+        type Keys<'a> = &'a [(&'a str, Option<&'a str>)];
+        let rows: [(Keys, _); 5] = [
             (&[("app-path", Some(&deployed))], Some(c(1))),
             (
                 &[
