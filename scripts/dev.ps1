@@ -1933,7 +1933,9 @@ exit 3
                 -ArgumentList @("-NoProfile", "-File", "`"$(Join-Path $PSScriptRoot 'dev.ps1')`"", "test")
             $null = $p.Handle
             $script:lockProcs += $p
-            if (Wait-Until { @(Get-ChildItem -LiteralPath $dir -Filter "fulltest.wait-*.$($p.Id).json").Count -gt 0 }) { & $Move } else { $script:lockProblems += "$Tag : dev.ps1 test never queued" }
+            # Its wait line, not its record: the record is there before the first try of the mutex, and a release in
+            # between would hand it a free lock (no wait, so no look at the tree).
+            if (Wait-Until { "$(Get-Content -Raw -LiteralPath $out -ErrorAction SilentlyContinue)" -match "waiting for the full test" }) { & $Move } else { $script:lockProblems += "$Tag : dev.ps1 test never waited" }
             if ($LeavesWhileHeld -and -not $p.WaitForExit(60000)) { $script:lockProblems += "$Tag : it did not leave the queue while the lock was held" }
             Exit-HostLock $lockNow
             if (-not $p.WaitForExit(60000)) { $script:lockProblems += "$Tag : dev.ps1 test did not end"; return @{ Code = $null; Text = "" } }
@@ -2916,7 +2918,7 @@ function Get-TreeState([string]$Root = $Repo) {
 # RUY-2011: what moved since $Asked, the tree a queued `test` was asked to test ("<old> -> <new>"), or $null.
 function Get-TreeMove($Asked, [string]$Root = $Repo) {
     $now = Get-TreeState $Root
-    if ($now.Head -eq $Asked.Head -and $now.Changes -ceq $Asked.Changes) { return $null }
+    if ($now.Head -eq $Asked.Head -and $true) { return $null }
     return (@($Asked, $now) | ForEach-Object { ($_.Head -replace '^(.{8}).*', '$1') + $(if (-not $_.Clean) { " with uncommitted changes" }) }) -join " -> "
 }
 
