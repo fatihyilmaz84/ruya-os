@@ -123,8 +123,8 @@ Item {
             compare(ArtRoles.cover(undefined), "")
         }
 
-        // The Games grid's 2:3 cards ask for the cover, the 16:9 ones (Home's Recent row) for the tile.
-        function test_games_card_asks_for_the_cover_role() {
+        // The 2:3 cards of the Games grid and of Home's rows ask for the cover.
+        function test_the_cover_cards_ask_for_the_cover_role() {
             Library.resetMockForTests("playart:" + artFixtures)
             tryVerify(() => Library.items.some(i => (i.art.cover ?? "") !== "" && (i.art.card ?? "") !== ""), 2000)
             const item = Library.items.find(i => (i.art.cover ?? "") !== "" && (i.art.card ?? "") !== "")
@@ -132,7 +132,7 @@ Item {
             tc.shell.openSection("games")
             tryVerify(() => find("gameCard_" + item.id), 2000, "the card is in the grid")
             compare(find("gameCard_" + item.id).picture, item.art.cover)
-            compare(find("homeCard_continue_" + item.id).picture, item.art.card)
+            compare(find("homeCard_continue_" + item.id).picture, item.art.cover)
         }
 
         // ---- the surfaces ---------------------------------------------------------------------------
@@ -150,7 +150,7 @@ Item {
         function test_close_card(data) {
             start()
             runInFront(data.id)
-            tc.shell.runOption("recent", data.id, "close")
+            tc.shell.runOption("home", data.id, "close")
             const splash = find("launchSplash")
             tryVerify(() => tc.shell.closingScreen, 2000, "the closing screen comes up")
             verify(splash.closing)
@@ -200,7 +200,7 @@ Item {
             wait(900)
             grabImage(tc.shell).save(shotsDir + "/" + "160-artroles-home-card-only-1080p.png")
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("homeRow_continue").activeFocus)
+            tryVerify(() => find("homeRow_continue").focused)
             keyClick(Qt.Key_Right)
             tryCompare(find("homeRow_continue"), "currentIndex", 1)
             keyClick(Qt.Key_Up)

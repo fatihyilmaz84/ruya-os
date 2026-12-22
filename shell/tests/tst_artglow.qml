@@ -525,12 +525,12 @@ Item {
         function test_games_home_and_store_use_the_documented_sizes() {
             signIn()
             const u = tc.shell.u
-            // Home: the Recent row is the shelf size, its cards carry the picture's glow.
+            // Home: its rows show the small cover with a one-line name (04 §5.7), the cards carry the picture's glow.
             const recent = find("homeRow_continue")
             tryVerify(() => recent.currentItem !== null)
-            compare(recent.currentItem.width, Theme.cardWidthShelf * u)
-            compare(recent.currentItem.height, Theme.cardArtHeight(Theme.cardWidthShelf) * u)
-            compare(recent.spacing, Theme.cardGap * u)
+            compare(recent.currentItem.width, Theme.cardWidthCoverSmall * u)
+            compare(artOf(recent.currentItem).height, Theme.cardCoverHeight(Theme.cardWidthCoverSmall) * u)
+            compare(find("homeCards_continue").spacing, Theme.cardGap * u)
             const first = recent.currentItem
             tryVerify(() => artOf(first).sampled, 60000, "the picture of the focused Home card is sampled")
             // Games: the 2:3 cover and its caption (04 §5.9), the documented gap.
@@ -649,7 +649,7 @@ Item {
             signIn()
             keyClick(Qt.Key_Down)                                  // to the Recent row
             const recent = find("homeRow_continue")
-            tryVerify(() => recent.activeFocus, 2000)
+            tryVerify(() => recent.focused, 2000)
             const a = recent.currentItem
             tryCompare(a, "focused", true)
             const shadowA = findChild(a, "cardLiftShadow")
@@ -659,7 +659,7 @@ Item {
             const b = recent.currentItem
             tryCompare(b, "focused", true)
             compare(a.focused, false)
-            verify(recent.activeFocus)
+            verify(recent.focused)
             const shadowB = findChild(b, "cardLiftShadow")
             tryCompare(shadowB, "glowMix", 1, 3000)
             tryCompare(shadowA, "glowMix", 0, 3000)
@@ -701,7 +701,7 @@ Item {
                 tryCompare(Theme, "lightness", theme === "daylight" ? 1 : 0, 3000)
                 signIn()
                 keyClick(Qt.Key_Down)                              // to the Recent row: the red card
-                tryVerify(() => find("homeRow_continue").activeFocus, 2000)
+                tryVerify(() => find("homeRow_continue").focused, 2000)
                 shoot(out + "home-red-" + theme)
                 keyClick(Qt.Key_Right)                             // the blue one
                 shoot(out + "home-blue-" + theme)

@@ -494,6 +494,7 @@ FocusScope {
             dropCloseScreen()
             dropAllPages()       // the next sign-in starts at home
             homeSavedFocus = null
+            homeColumn.reset()
         }
         routeFocus()
     }
@@ -864,7 +865,7 @@ FocusScope {
     }
 
     // ---- Launching, running and leaving apps (the call: T-386; the flow: T-147) ----
-    // Play on a game (Home hero, a Recent card, the Games grid): the Library says what to start and
+    // Play on a game (Home's hero, a card of its rows, the Games grid): the Library says what to start and
     // `launchApp` runs the launch: the splash comes up and takes the input (Guide still works),
     // Input1.PreparePads makes the player's pads (RUY-837), then Session1.Launch starts the app as
     // the signed-in profile (at most 1 s later without Input's answer), and the splash goes when
@@ -1211,16 +1212,10 @@ FocusScope {
         while (pageOpen)
             closePage()
         const found = Library.itemForApp(appId)
-        const at = found.id !== undefined ? recentIds.indexOf(found.id) : -1
         appsBehindHome = true
         focusedApp = null
         endWindowGap()
-        if (at >= 0) {
-            recentRow.currentIndex = at
-            homeSavedFocus = recentRow
-        } else {
-            homeSavedFocus = null
-        }
+        homeSavedFocus = found.id !== undefined && homeColumn.select(found.id) ? homeColumn : null
         systemPanel.open = false        // -> focusCurrent(): Home
     }
 
@@ -1675,7 +1670,7 @@ FocusScope {
     })
     readonly property var pageComponents: Object.assign({}, builtinPages, extraPages)
 
-    // L0: the backdrop and, on Home, the hero art of the focused Recent item. Glass blurs a
+    // L0: the backdrop and, on Home, the hero art of the focused card's item. Glass blurs a
     // crop of this layer (SectionNav.Glass).
     Item {
         id: l0
@@ -1732,11 +1727,12 @@ FocusScope {
                 monogram: false
                 shimmer: false
                 // A fitted portrait cover (RUY-1823, 04 §5.4): against the right edge of the safe area, in the clear zone between the top
-                // bar and the Recent row (the line the hero text stands on), so no chrome or card covers it.
+                // bar and the rows (the line the hero text stands on), so no chrome covers it. Where the rows move up over the
+                // hero's place (HomeColumn.raised) it stays, and they lie on it.
                 fitAlign: Qt.AlignRight
                 fitMarginX: root.marginX
-                fitMarginTop: Math.max(statusTray.y + statusTray.height, sectionNav.y + sectionNav.height) + Theme.spaceM * root.u
-                fitMarginBottom: Math.max(0, height - (recentRow.y - Theme.spaceL * root.u))
+                fitMarginTop: root.homeTop
+                fitMarginBottom: Math.max(0, height - (heroBlock.y + heroBlock.height))
                 // Decoded at the drawn size, not the file's (up to ~19 MB a layer, two layers, held behind an app).
                 // At least 1 px a side: before layout it decodes tiny and again once sized, never at file size.
                 decodeSize: Qt.size(Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
@@ -1756,7 +1752,7 @@ FocusScope {
                 showB = !showB
             }
 
-            // Left scrim for the text, bottom fade for the Recent row (04 §3.1).
+            // Left scrim for the text, bottom fade for the rows (04 §3.1).
             Rectangle {
                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
                 width: parent.width * 0.75
@@ -2089,8 +2085,8 @@ FocusScope {
         }
     }
 
-    // Home (04 §2, art-led): the section nav top left, the hero block of the focused Recent item
-    // and the Recent row of art cards. The hero art itself is in `l0`.
+    // Home (04 §2 and §5.7, art-led): the section nav top left, the hero block of the focused card's item and the column
+    // of rows. The hero art itself is in `l0`.
     Item {
         id: home
         objectName: "home"
@@ -2120,15 +2116,38 @@ FocusScope {
             }
         }
 
+        // The rows (02 §1.10). Under the hero block: a row that leaves upwards passes behind its text.
+        HomeColumn {
+            id: homeColumn
+            objectName: "homeColumn"
+            anchors.fill: parent
+            u: root.u
+            marginX: root.marginX
+            rows: root.homeRows
+            slotTop: heroBlock.y + heroBlock.height + Theme.spaceM * root.u
+            topLimit: root.homeTop
+            clearBottom: hintShade.y
+            optionsOpenFor: root.optionsOn && root.optionsSurface === "home" ? root.optionsItemId : ""
+            runState: root.itemRunState
+            onAccepted: root.playCard()
+            onOptionsRequested: root.openCardOptions()
+            onTopReached: { Sfx.navigate(); heroBlock.forceActiveFocus() }
+            onLastRowGone: heroBlock.forceActiveFocus()
+        }
+
         HeroBlock {
             id: heroBlock
             objectName: "heroBlock"
             focus: true
             u: root.u
             width: Math.min(960 * root.u, root.width * 0.55)
-            anchors { left: parent.left; leftMargin: root.marginX; bottom: recentRow.top; bottomMargin: Theme.spaceL * root.u }
+            anchors { left: parent.left; leftMargin: root.marginX }
+            y: root.homeTop
+            // Only where a whole row does not fit under it (04 §5.7): it makes room while the player is in the rows.
+            opacity: homeColumn.raised ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
+            onActiveFocusChanged: if (activeFocus) homeColumn.toTop()
 
-            eyebrow: root.libraryEmpty ? "" : (root.recentIsFallback ? qsTr("Installed") : qsTr("Continue playing"))
             title: root.libraryEmpty ? qsTr("Your library is empty") : (root.heroItem.title ?? "")
             // A .play app's logo replaces the title text (RUY-856); only for an item Library1 says is a .play app.
             logo: !root.libraryEmpty && root.heroItem.play === true && root.heroItem.art ? (root.heroItem.art.logo ?? "") : ""
@@ -2152,99 +2171,28 @@ FocusScope {
             onPrimaryBlocked: root.sayStillClosing(root.heroItem.title ?? root.heroItem.id)    // the only reason it is dimmed
             onSecondaryAccepted: root.openDetails()
             onUpRequested: { Sfx.navigate(); sectionNav.forceActiveFocus() }
-            onDownRequested: if (!root.libraryEmpty) { Sfx.navigate(); recentRow.forceActiveFocus() }
-        }
-
-        // Recent: the eight last played items (else the first installed ones, `recentIsFallback`).
-        // Moving along it changes the hero.
-        ListView {
-            id: recentRow
-            objectName: "homeRow_continue"
-            Accessible.role: Accessible.List
-            Accessible.name: currentItem ? currentItem.Accessible.name : (root.recentIsFallback ? qsTr("Installed") : qsTr("Recent"))
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: root.marginY + hintBar.height + Theme.spaceM * root.u }
-            leftMargin: root.marginX
-            rightMargin: root.marginX
-            height: (Theme.cardArtHeight(Theme.cardWidthShelf) + 2 * Theme.cardGap) * root.u
-            orientation: ListView.Horizontal
-            spacing: Theme.cardGap * root.u
-            keyNavigationWraps: false
-            highlightMoveDuration: Theme.focusMs
-            highlightRangeMode: ListView.ApplyRange
-            preferredHighlightBegin: root.marginX
-            preferredHighlightEnd: width - root.marginX
-            interactive: false           // no flicking...
-            keyNavigationEnabled: true   // ...but keys still navigate (defaults to `interactive`)
-            clip: false
-
-            // Item ids: a model of records would rebuild the row on every library change.
-            model: root.recentIds
-
-            delegate: ArtCard {
-                id: recentCard
-
-                required property int index
-                required property string modelData
-                readonly property var entry: Library.item(modelData)
-
-                objectName: "homeCard_continue_" + modelData
-                u: root.u
-                width: Theme.cardWidthShelf * root.u
-                y: (ListView.view.height - height) / 2
-                itemId: modelData
-                title: entry.title ?? ""
-                picture: ArtRoles.tile(entry.art)
-                focused: ListView.isCurrentItem && ListView.view.activeFocus
-                anchored: ListView.isCurrentItem && root.optionsOn && root.optionsSurface === "recent"
-                holdShown: ListView.isCurrentItem && recentHold.ringShown
-                holdProgress: recentHold.ringProgress
-                running: root.gameAppIn(modelData, root.runningAppIds) !== ""
-                         && root.gameAppIn(modelData, root.closingAppIds) === ""
-                closing: root.gameAppIn(modelData, root.closingAppIds) !== ""
-                unavailable: InstallationText.unavailable(entry) || PortCopy.copyAbsent(modelData)
-                needsCopy: PortCopy.needsCopy(modelData)
-            }
-
-            onCurrentIndexChanged: {
-                recentHold.cancel()
-                if (activeFocus)
-                    Sfx.navigate()
-            }
-            onActiveFocusChanged: if (!activeFocus) recentHold.cancel()
-            // Accept acts on release and a long press opens the Options menu (02 §1.7); Menu opens it at once.
-            Keys.onPressed: event => {
-                if (recentHold.press(event)) {
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Menu) {
-                    if (!event.isAutoRepeat)
-                        root.openRecentOptions()
-                    event.accepted = true
-                }
-            }
-            Keys.onReleased: event => {
-                if (recentHold.release(event))
-                    event.accepted = true
-            }
-            Keys.onUpPressed: { Sfx.navigate(); heroBlock.forceActiveFocus() }
-        }
-
-        AcceptHold {
-            id: recentHold
-            objectName: "homeHold"
-            active: !root.libraryEmpty
-            onTapped: root.playRecent()
-            onLongPressed: root.openRecentOptions()
+            onDownRequested: if (!root.libraryEmpty) { Sfx.navigate(); homeColumn.enter() }
         }
     }
 
-    // What Home shows. The row holds ids; the hero follows its current item. Nothing played yet
-    // (no `lastPlayed`) but something installed: the row falls back to the first eight installed
-    // items, in the order the Games page uses (the library's: played first, then by title). The
-    // empty state is for a library with nothing installed (T-183).
-    readonly property bool recentIsFallback: Library.recent.length === 0 && Library.items.length > 0
+    // The top of Home's content: `spaceM` under the top bar.
+    readonly property real homeTop: Math.max(statusTray.y + statusTray.height, sectionNav.y + sectionNav.height) + Theme.spaceM * u
+
+    // The rows of Home (02 §1.10), as `HomeColumn` takes them. Continue playing: the running items first, then the last
+    // played ones, eight in all. Nothing played yet (no `lastPlayed`) but something installed: the first eight installed
+    // items instead, in the order the Games page uses (the library's), under the title "Installed" (T-183). Made from the
+    // whole list, not from `Library.recent`, which is cut to eight already.
+    readonly property bool nothingPlayed: !Library.items.some(i => i.lastPlayed > 0)
+    readonly property var homeRows: [{ id: "continue", title: nothingPlayed ? qsTr("Installed") : qsTr("Continue playing"),
+                                       ids: continueIds }]
+    readonly property var continueIds: {
+        const running = runningItemKey === "" ? [] : runningItemKey.split("|")
+        const rest = Library.items.filter(i => (nothingPlayed || i.lastPlayed > 0) && !running.includes(i.id)).map(i => i.id)
+        return running.concat(rest).slice(0, 8)
+    }
     // Running apps of the signed-in profile (T-147): their application ids, and the library items they
-    // are (a string, so that the row is rebuilt only when this set changes, not on every Session1
-    // state change). An app that is running but not among the recent ones comes first in the row.
+    // are (a string, so that the row is made again only when this set changes, not on every Session1
+    // state change).
     readonly property var runningAppIds: Session.running.filter(r => r.profile === Profiles.activeProfile).map(r => r.appId)
     readonly property string runningItemKey: Library.items.filter(i => gameAppIn(i.id, runningAppIds) !== "")
                                                           .map(i => i.id).join("|")
@@ -2269,16 +2217,14 @@ FocusScope {
     function gameBusy(id) {
         return gameAppIn(id, runningAppIds.concat(closingAppIds)) !== ""
     }
-    readonly property var recentIds: {
-        const base = (recentIsFallback ? Library.items.slice(0, 8) : Library.recent).map(r => r.id)
-        const extra = runningItemKey === "" ? [] : runningItemKey.split("|").filter(id => !base.includes(id))
-        return extra.concat(base).slice(0, 8)
-    }
     readonly property bool heroClosing: !libraryEmpty && gameAppIn(heroItem.id ?? "", closingAppIds) !== ""
     readonly property bool heroRunning: !libraryEmpty && !heroClosing && gameAppIn(heroItem.id ?? "", runningAppIds) !== ""
-    readonly property bool libraryEmpty: recentIds.length === 0
-    readonly property var heroItem: libraryEmpty ? ({}) : Library.item(recentIds[Math.max(0, Math.min(recentRow.currentIndex, recentIds.length - 1))])
-    onHeroItemChanged: heroArt.show(libraryEmpty ? null : heroItem)
+    readonly property bool libraryEmpty: homeColumn.empty
+    readonly property var heroItem: libraryEmpty ? ({}) : (Library.items.length > 0 ? Library.item(homeColumn.currentId) : ({}))
+    onHeroItemChanged: {
+        if (libraryEmpty || heroItem.id !== undefined)      // not in the moment its item left and the column has yet to follow
+            heroArt.show(libraryEmpty ? null : heroItem)
+    }
 
     // The home item to give focus back to after a page or the overlay (set by rememberHomeFocus,
     // used once by focusHome). After an app closes, focus goes to Play.
@@ -2299,20 +2245,20 @@ FocusScope {
         }
         const id = heroItem.id
         if (!PortCopy.canPlay(id))
-            return                      // no Play for it (the button is not drawn); see playRecent
+            return                      // no Play for it (the button is not drawn); see playCard
         Sfx.select()
         Library.launch(id)              // the splash is the feedback (launchApp); a running app comes back
     }
 
-    // Accept on a Recent card: the card pulses, then the game starts (the hero follows the row). A
+    // Accept on a card of Home: the card pulses, then the game starts (the hero follows the card). A
     // card with no launch path opens its details instead.
-    function playRecent() {
+    function playCard() {
         if (!libraryEmpty && !PortCopy.canPlay(heroItem.id)) {
             Sfx.select()
             openDetails()
             return
         }
-        (recentRow.currentItem as ArtCard)?.pulse()
+        homeColumn.currentCard()?.pulse()
         playHero()
     }
 
@@ -2322,7 +2268,7 @@ FocusScope {
 
     // ---- The Options menu (02 §1.7, designed RUY-4) ----
     // One menu in the modal layer for every surface that has one. A surface asks `openOptions(surface, id,
-    // anchor, kind)`: "recent" (Home's Recent row), "hero" (its Play / Details pills) and "games" and "apps" (the
+    // anchor, kind)`: "home" (the current card of Home's rows), "hero" (its Play / Details pills) and "games" and "apps" (the
     // Games and Apps grids, a page asking through `Page.optionsRequested`) all show a game or app card's rows (`gameRows`).
     // While it is open the rows are bound to the item's state (a game starts, the Store answers), and the
     // menu closes by itself when the item goes.
@@ -2434,16 +2380,14 @@ FocusScope {
         optionsPage = page ?? null
         optionsOn = true                    // the anchor keeps its look before the menu takes the focus
         Sfx.select()
-        optionsMenu.overArt = surface === "hero" || surface === "recent" || isGridSurface(surface)
+        optionsMenu.overArt = surface === "hero" || surface === "home" || isGridSurface(surface)
         optionsMenu.open(anchor, kind, optionTitle(surface, id), optionRows(surface, id), optionNote(surface, id))
         return true
     }
 
-    function openRecentOptions() {
-        if (libraryEmpty)
-            return
-        recentRow.forceLayout()             // the card the focus just moved to may not be laid out yet
-        openOptions("recent", heroItem.id, recentRow.currentItem, "card", null)
+    function openCardOptions() {
+        if (!libraryEmpty)
+            openOptions("home", homeColumn.currentId, homeColumn.currentCard(), "card", null)
     }
 
     // A row was chosen (the menu has closed and the focus is on the item).
@@ -2479,7 +2423,7 @@ FocusScope {
             // The card's place in its list, kept for the focus after it has gone.
             uninstallConfirm.open(appId, item.title, {
                 itemId: id, surface: surface, page: optionsPage, title: item.title,
-                index: isGridSurface(surface) && optionsPage ? optionsPage.indexOfItem(id) : recentIds.indexOf(id)
+                index: isGridSurface(surface) && optionsPage ? optionsPage.indexOfItem(id) : -1     // Home's column follows by itself
             })
             break
         default: {
@@ -2608,7 +2552,8 @@ FocusScope {
     }
 
     // The card of a finished uninstall is gone from the Library: the focus goes to the next card, else the
-    // previous one, else the surface's own default. Only where the focus still is on that surface.
+    // previous one, else the surface's own default. Only where the focus still is on that surface. Home's column does
+    // it by itself; from a pill of its hero, the hero goes back to the first card.
     function settleUninstalled() {
         const waiting = []
         for (const run of uninstallGone) {
@@ -2619,15 +2564,9 @@ FocusScope {
             if (isGridSurface(run.surface)) {
                 if (run.page && hasAncestor(activeItem, run.page))
                     run.page.focusAfterRemoval(run.index)
-            } else if (home.shown && (heroBlock.activeFocus || recentRow.activeFocus)) {
-                if (libraryEmpty) {
-                    heroBlock.forceActiveFocus()                    // the empty Home's "Open Store"
-                } else if (run.surface === "hero") {
-                    heroBlock.forceActiveFocus()                    // its primary button; the row, rebuilt, starts at its first card
-                } else {
-                    recentRow.currentIndex = Math.max(0, Math.min(run.index, recentIds.length - 1))
-                    recentRow.forceActiveFocus()
-                }
+            } else if (home.shown && run.surface === "hero" && heroBlock.activeFocus) {
+                homeColumn.reset()
+                heroBlock.forceActiveFocus()
             }
         }
         uninstallGone = waiting
@@ -2643,7 +2582,7 @@ FocusScope {
     }
 
     // Whether the focused item of Home has at least one row (the hint bar offers Options then).
-    readonly property bool homeOptionsAvailable: home.shown && !libraryEmpty && (heroBlock.activeFocus || recentRow.activeFocus)
+    readonly property bool homeOptionsAvailable: home.shown && !libraryEmpty && (heroBlock.activeFocus || homeColumn.activeFocus)
                                                  && gameRows(heroItem.id).length > 0
 
     // Opens a section from the nav or LB/RB. From Home, "home" just brings focus to Play. On a
@@ -3269,10 +3208,9 @@ FocusScope {
             return (top.glyphFamily ?? "") === "" ? own
                 : own.map(h => Object.assign({ family: top.glyphFamily, confirmMode: top.glyphConfirmMode }, h))
         }
-        // Accept on a Recent card starts the item (resumes it while it runs), like a card grid (RUY-1337); on the
+        // Accept on a card of Home's rows starts the item (resumes it while it runs), like a card grid (RUY-1337); on the
         // hero's pills it chooses between Play and Details.
-        const recentCard = home.shown && !libraryEmpty && recentRow.activeFocus
-        const accept = { action: "accept", text: !recentCard ? qsTr("Select") : heroRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app") }
+        const accept = { action: "accept", text: !homeColumn.activeFocus ? qsTr("Select") : heroRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app") }
         if (homeOptionsAvailable) {
             return [accept,
                     { action: "options", text: qsTr("Options") },

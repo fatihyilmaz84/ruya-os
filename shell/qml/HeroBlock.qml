@@ -1,14 +1,13 @@
 import QtQuick
 import RuyaShell
 
-// Hero block (04 §5): eyebrow, title, meta and the buttons of the focused item, over the hero
-// art. Play is the primary button and takes focus first; Left/Right move to Details. Up and
+// Hero block (04 §5, the compact form of §5.7): one title line, the meta line and the buttons of the focused item, over
+// the hero art. Play is the primary button and takes focus first; Left/Right move to Details. Up and
 // Down are the owner's: it decides what lies above and below.
 FocusScope {
     id: hero
 
     property real u: 1
-    property string eyebrow
     property string title
     property string logo               // a .play app's logo (path or URL): drawn instead of the title once it has loaded (RUY-856)
     property string meta
@@ -33,101 +32,93 @@ FocusScope {
     signal upRequested()
     signal downRequested()
 
+    // One height whatever it shows (04 §5.7): the title's line, the meta line and the buttons keep their places when a text
+    // is missing or a logo takes the title's place.
+    readonly property real titleHeight: 110 * u // token-ok: component-local, 04 §5.7
+    readonly property real metaHeight: Math.round(Theme.typeBody * Theme.lineFactor * u)
+    readonly property real metaTop: titleHeight + Theme.spaceXs * u
+    readonly property real buttonsTop: metaTop + metaHeight + Theme.spaceM * u
+
     implicitWidth: 960 * u
-    implicitHeight: column.implicitHeight
+    implicitHeight: buttonsTop + Theme.rowHeight * u
 
-    Column {
-        id: column
+    // The logo takes the title's line, as wide as the block, never stretched. The title stays the item's accessible name;
+    // a logo that cannot load leaves the text.
+    Image {
+        id: logoImage
+        objectName: "heroLogo"
+        visible: hero.logoShown
         width: parent.width
-        spacing: Theme.spaceS * hero.u
+        height: hero.titleHeight
+        horizontalAlignment: Image.AlignLeft
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+        source: hero.logo.length === 0 ? "" : hero.logo.startsWith("/") ? "file://" + hero.logo
+                : /^[A-Za-z]:\//.test(hero.logo) ? "file:///" + hero.logo : hero.logo
+        sourceSize.height: Math.ceil(hero.titleHeight)
+        Accessible.role: Accessible.StaticText
+        Accessible.name: hero.title
+    }
+    Text {
+        objectName: "heroTitle"
+        visible: !hero.logoShown
+        width: parent.width
+        height: hero.titleHeight
+        verticalAlignment: Text.AlignVCenter
+        textFormat: Text.PlainText
+        text: hero.title
+        color: Theme.text
+        font.pixelSize: Theme.typeHero * hero.u
+        font.weight: Theme.weightBold
+        font.letterSpacing: -0.02 * Theme.typeHero * hero.u
+        maximumLineCount: 1
+        elide: Text.ElideRight
+    }
+    Text {
+        objectName: "heroMeta"
+        y: hero.metaTop
+        width: parent.width
+        height: hero.metaHeight
+        verticalAlignment: Text.AlignVCenter
+        textFormat: Text.PlainText
+        text: hero.meta
+        color: Theme.text
+        font.pixelSize: Theme.typeBody * hero.u
+        elide: Text.ElideRight
+    }
+    Row {
+        y: hero.buttonsTop
+        spacing: Theme.spaceM * hero.u
 
-        Text {
-            objectName: "heroEyebrow"
-            width: parent.width
-            visible: text.length > 0
-            textFormat: Text.PlainText
-            text: CapsText.upper(hero.eyebrow)
-            color: Theme.text
-            font.pixelSize: Theme.typeCaption * hero.u
-            font.weight: Theme.weightDemiBold
-            font.letterSpacing: 2 * hero.u
-            elide: Text.ElideRight
+        PrimaryButton {
+            id: play
+            objectName: "homePlay"
+            visible: hero.primaryShown
+            focus: hero.primaryShown
+            u: hero.u
+            text: hero.primaryText
+            dimmed: hero.primaryDimmed
+            acceptOnRelease: hero.holdEnabled
+            anchored: hero.anchoredItem === play
+            holdShown: hold.ringShown && play.activeFocus
+            holdProgress: hold.ringProgress
+            onActiveFocusChanged: hold.cancel()
+            onAccepted: hero.primaryAccepted()
+            onBlocked: hero.primaryBlocked()
         }
-        // The logo takes the title's place: as high as two title lines, as wide as the block, never
-        // stretched. The title stays the item's accessible name; a logo that cannot load leaves the text.
-        Image {
-            id: logoImage
-            objectName: "heroLogo"
-            visible: hero.logoShown
-            width: parent.width
-            height: visible ? 2 * Theme.typeHero * hero.u : 0
-            horizontalAlignment: Image.AlignLeft
-            fillMode: Image.PreserveAspectFit
-            asynchronous: true
-            source: hero.logo.length === 0 ? "" : hero.logo.startsWith("/") ? "file://" + hero.logo
-                    : /^[A-Za-z]:\//.test(hero.logo) ? "file:///" + hero.logo : hero.logo
-            sourceSize.height: Math.ceil(2 * Theme.typeHero * hero.u)
-            Accessible.role: Accessible.StaticText
-            Accessible.name: hero.title
-        }
-        Text {
-            objectName: "heroTitle"
-            visible: !hero.logoShown
-            width: parent.width
-            textFormat: Text.PlainText
-            text: hero.title
-            color: Theme.text
-            font.pixelSize: Theme.typeHero * hero.u
-            font.weight: Theme.weightBold
-            font.letterSpacing: -0.02 * Theme.typeHero * hero.u
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-        }
-        Text {
-            objectName: "heroMeta"
-            width: parent.width
-            visible: text.length > 0
-            textFormat: Text.PlainText
-            text: hero.meta
-            color: Theme.text
-            font.pixelSize: Theme.typeBody * hero.u
-            elide: Text.ElideRight
-        }
-        Item { width: 1; height: Theme.spaceS * hero.u }
-        Row {
-            spacing: Theme.spaceM * hero.u
-
-            PrimaryButton {
-                id: play
-                objectName: "homePlay"
-                visible: hero.primaryShown
-                focus: hero.primaryShown
-                u: hero.u
-                text: hero.primaryText
-                dimmed: hero.primaryDimmed
-                acceptOnRelease: hero.holdEnabled
-                anchored: hero.anchoredItem === play
-                holdShown: hold.ringShown && play.activeFocus
-                holdProgress: hold.ringProgress
-                onActiveFocusChanged: hold.cancel()
-                onAccepted: hero.primaryAccepted()
-                onBlocked: hero.primaryBlocked()
-            }
-            SecondaryButton {
-                id: details
-                objectName: "homeDetails"
-                visible: hero.secondaryText.length > 0
-                focus: !hero.primaryShown
-                u: hero.u
-                text: hero.secondaryText
-                acceptOnRelease: hero.holdEnabled
-                anchored: hero.anchoredItem === details
-                holdShown: hold.ringShown && details.activeFocus
-                holdProgress: hold.ringProgress
-                onActiveFocusChanged: hold.cancel()
-                onAccepted: hero.secondaryAccepted()
-            }
+        SecondaryButton {
+            id: details
+            objectName: "homeDetails"
+            visible: hero.secondaryText.length > 0
+            focus: !hero.primaryShown
+            u: hero.u
+            text: hero.secondaryText
+            acceptOnRelease: hero.holdEnabled
+            anchored: hero.anchoredItem === details
+            holdShown: hold.ringShown && details.activeFocus
+            holdProgress: hold.ringProgress
+            onActiveFocusChanged: hold.cancel()
+            onAccepted: hero.secondaryAccepted()
         }
     }
 

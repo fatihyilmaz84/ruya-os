@@ -266,7 +266,7 @@ Item {
             const rowTop = find("homeRow_continue").mapToItem(sh, 0, 0).y
             const hb = find("heroBlock")
             verify(at.y >= barBottom - 0.5, "under the top bar: " + at.y + " >= " + barBottom)
-            verify(at.y + f.height <= rowTop - Theme.spaceL * sh.u + 0.5, "above the Recent row: " + (at.y + f.height) + " <= " + rowTop)
+            verify(at.y + f.height <= rowTop - Theme.spaceM * sh.u + 0.5, "above the rows: " + (at.y + f.height) + " <= " + rowTop)
             verify(at.x >= hb.x + hb.width, "clear of the hero text block: " + at.x + " >= " + (hb.x + hb.width))
             fuzzyCompare(at.x + f.width, sh.width - sh.marginX, 0.5, "against the right edge of the safe area")
             verify(f.implicitHeight < 1024, "decoded to what it can show, not the file's 1024")
@@ -418,15 +418,14 @@ Item {
             compare(cropImageOf(wide).parent.fitted, false)
         }
 
-        function test_the_recent_card_draws_the_cover_fitted_and_centred() {
+        function test_the_home_card_fills_with_the_cover() {
             start()
             const card = find("homeCard_continue_" + tc.romId)
             verify(card)
             const art = fitImageOf(card).parent
-            tryVerify(() => art.fitted, tc.decodeMs)
-            const f = fitImageOf(art)
-            tryVerify(() => f.visible, tc.decodeMs)
-            fuzzyCompare(f.x + f.width / 2, art.width / 2, 0.5, "centred")
+            tryVerify(() => art.pictureReady, tc.decodeMs)
+            compare(art.fitted, false, "2:3 cards never fit a picture (04 §5.9)")
+            compare(fitImageOf(card).visible, false)
         }
 
         function test_the_games_card_fills_with_the_cover() {

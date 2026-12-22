@@ -75,7 +75,7 @@ Item {
         function test_arrows_move_between_hero_row_and_nav() {
             start("")
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("homeRow_continue").activeFocus, 2000, "Down goes to the Recent row")
+            tryVerify(() => find("homeRow_continue").focused, 2000, "Down goes to the Recent row")
             keyClick(Qt.Key_Up)
             tryVerify(() => find("homePlay").activeFocus, 2000, "Up goes back to Play")
             keyClick(Qt.Key_Up)
@@ -99,11 +99,11 @@ Item {
         function test_moving_along_recent_changes_the_hero() {
             start("")
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("homeRow_continue").activeFocus)
+            tryVerify(() => find("homeRow_continue").focused)
             compare(find("heroTitle").text, "Turbo Racer")
             keyClick(Qt.Key_Right)
             tryCompare(find("heroTitle"), "text", "Counter Strike")
-            verify(find("homeRow_continue").activeFocus)
+            verify(find("homeRow_continue").focused)
             keyClick(Qt.Key_Left)
             tryCompare(find("heroTitle"), "text", "Turbo Racer")
             keyClick(Qt.Key_Left)
@@ -159,7 +159,7 @@ Item {
             compare(launchSpy.signalArguments[1][0], "flatpak:org.example.Puzzle")
             tryVerify(() => tc.shell.launching)
             tc.shell.endLaunch(true)
-            tryVerify(() => find("homeRow_continue").activeFocus, 2000, "the focus is back on the card")
+            tryVerify(() => find("homeRow_continue").focused, 2000, "the focus is back on the card")
             keyClick(Qt.Key_Up)
             tryVerify(() => find("homePlay").activeFocus)
             keyClick(Qt.Key_Return)                     // and Play follows the card
@@ -212,7 +212,7 @@ Item {
             tryCompare(tc.shell, "currentPage", "games")
             keyClick(Qt.Key_Escape)
             tryCompare(tc.shell, "currentPage", "")
-            tryVerify(() => find("homeRow_continue").activeFocus, 2000, "the Recent row has focus again")
+            tryVerify(() => find("homeRow_continue").focused, 2000, "the Recent row has focus again")
             compare(find("homeRow_continue").currentIndex, 1)
             compare(find("heroTitle").text, "Counter Strike")
         }
@@ -297,7 +297,7 @@ Item {
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("systemActions").activeFocus)
             keyClick(Qt.Key_Escape)
-            tryVerify(() => find("homeRow_continue").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
             compare(find("homeRow_continue").currentIndex, 1)
         }
 
@@ -307,7 +307,8 @@ Item {
             compare(Library.items.length, 0, "the empty state is for nothing installed")
             compare(find("homePlay").Accessible.name, "Open Store")
             verify(!find("homeDetails").visible)
-            compare(find("homeRow_continue").count, 0)
+            verify(find("homeColumn").empty, "no rows")
+            compare(find("homeRow_continue"), null)
             keyClick(Qt.Key_Down)
             wait(100)
             verify(find("homePlay").activeFocus, "nothing below")
@@ -329,10 +330,10 @@ Item {
             compare(find("heroTitle").text, "Block Puzzle")
             compare(find("homePlay").Accessible.name, "Play")
             verify(find("homeDetails").visible)
-            compare(find("heroEyebrow").text, "INSTALLED")
+            compare(find("homeRowTitle_continue").text, "Installed")
             compare(find("homeRow_continue").count, 8, "the first eight installed items")
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("homeRow_continue").activeFocus, 2000, "Down goes to the row")
+            tryVerify(() => find("homeRow_continue").focused, 2000, "Down goes to the row")
             compare(find("homeRow_continue").currentIndex, 0, "focus lands on the first card")
             verify(find("homeCard_continue_flatpak:org.example.Puzzle").focused, "the first card is focused")
             keyClick(Qt.Key_Right)
@@ -346,7 +347,7 @@ Item {
 
         function test_played_items_still_win_over_the_installed_fallback() {
             start("")
-            compare(find("heroEyebrow").text, "CONTINUE PLAYING")
+            compare(find("homeRowTitle_continue").text, "Continue playing")
             compare(find("heroTitle").text, "Turbo Racer", "the played order, not the title order")
         }
 

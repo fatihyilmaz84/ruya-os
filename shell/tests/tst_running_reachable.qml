@@ -165,7 +165,7 @@ Item {
             tryVerify(() => recordOf(racer).frozen === true, 2000, "the Hub paused the game")
             verify(!app.activeFocus)
             const row = find("homeRow_continue")
-            tryVerify(() => row.activeFocus, 2000, "the focus is on the game's card")
+            tryVerify(() => row.focused, 2000, "the focus is on the game's card")
             compare(row.currentItem.itemId, itemIdOf("org.example.Racer"))
             verify(row.currentItem.running, "with its Running pill")
             keyClick(Qt.Key_Return)                          // Play on the Running card
@@ -307,7 +307,7 @@ Item {
             tc.shell.focusApp(w.second)
             goHome()
             const row = find("homeRow_continue")
-            tryVerify(() => row.activeFocus, 2000)
+            tryVerify(() => row.focused, 2000)
             keyClick(Qt.Key_Return)                          // Play on the Running card
             tryVerify(() => w.second.activeFocus, 2000, "the window that was in front is back")
             verify(!w.first.activeFocus)
@@ -348,7 +348,7 @@ Item {
             start()
             const racer = launchBare("org.example.Racer")
             compare(tc.shell.windowOf("org.example.Racer"), undefined)
-            find("homeRow_continue").forceActiveFocus()
+            find("homeColumn").enter()
             tc.shell.launchApp("org.example.Racer", "Turbo Racer", "")
             tryVerify(() => toastTexts().some(t => t.endsWith(" is running")), 2000)
             verify(!tc.shell.launching)

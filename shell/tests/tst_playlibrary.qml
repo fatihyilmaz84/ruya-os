@@ -69,7 +69,7 @@ Item {
         function heroOn(id) {
             const order = [hopper, quiet, oddity]
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("homeRow_continue").activeFocus)
+            tryVerify(() => find("homeRow_continue").focused)
             for (let i = 0; i < order.indexOf(id); ++i)
                 keyClick(Qt.Key_Right)
             tryCompare(find("homeRow_continue"), "currentIndex", order.indexOf(id))
@@ -99,13 +99,14 @@ Item {
             compare(find("heroTitle").visible, false, "the logo replaces the text")
             compare(find("heroLogo").Accessible.name, "Star Hopper", "the title stays the accessible name")
             verify(find("heroLogo").height > 0)
-            verify(find("heroLogo").height <= 2 * Theme.typeHero * hero.u + 1, "no taller than two title lines")
+            compare(find("heroLogo").height, find("heroTitle").height, "it takes the title's one line")
+            fuzzyCompare(hero.height, 262 * hero.u, 1, "and the hero keeps its size")
         }
 
         function test_hero_art_and_cards_take_the_play_roles() {
             start()
             verify(heroArtPicture().endsWith("playhero.png"), "the hero role: " + heroArtPicture())
-            verify(find("homeCard_continue_" + hopper).picture.endsWith("playcard.png"), "the card role: " + find("homeCard_continue_" + hopper).picture)
+            verify(find("homeCard_continue_" + hopper).picture.endsWith("playcover.png"), "the cover role: " + find("homeCard_continue_" + hopper).picture)
             // An icon-only .play app has no card art: the card keeps its monogram, as any item without art.
             compare(find("homeCard_continue_" + quiet).picture, "")
         }

@@ -452,7 +452,7 @@ Item {
             verify(find("homeDetails").visible)
             tryVerify(() => find("homeDetails").activeFocus, 2000, "Details is focused")
             keyClick(Qt.Key_Down)                                // the Recent row, on the same item
-            tryVerify(() => find("homeRow_continue").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "appDetail")
             compare(page().item.id, tc.pong)

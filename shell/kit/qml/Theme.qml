@@ -197,7 +197,7 @@ QtObject {
     // `cardCaptionHeight`. An art's height comes from `cardArtHeight(width)`, a cover's from `cardCoverHeight(width)`.
     readonly property real cardWidthLarge: 544      // the large card size of a filtered grid (04 §5.8: 3 columns at 1080p)
     readonly property real cardWidthHero: 400       // Apps grid
-    readonly property real cardWidthShelf: 320      // Home "Recent" row
+    readonly property real cardWidthShelf: 320      // the small 16:9 card
     readonly property real cardWidthCover: 264      // cover card, 2:3 (04 §5.9): the Games grid, 6 columns at 1080p
     readonly property real cardWidthCoverSmall: 224 // ... and its small size, 7 columns
     readonly property real cardWidthCompact: 288    // Store rows and results
