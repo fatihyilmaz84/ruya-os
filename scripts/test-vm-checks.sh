@@ -5222,6 +5222,10 @@ if tool == "busctl":
             print('s "ok"')
         elif "--json=short" not in args:
             print('sa{sv}aa{sv}aa{sv}aa{sv} "ok" 1 "state" s "finished" 0 0 0')
+        elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
+            # RUY-2060 (import): the zipped cartridge's drive, its scan ended.
+            rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [], [], []])))
         elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso")):
             # RUY-1899 (signature): the synthetic xiso is the xbox row (sig_row: the "" row, as before the signature);
             # RUY-1900: the PlayStation discs are the psx and ps2 rows (sig_ps_row: one "" row of both, as before A19).
@@ -5291,7 +5295,12 @@ if tool == "busctl":
                 one = lambda eid, system, name: {"id": eid, "system": system, "title": "t", "added": 0, "primary": 0, "discs": 1,
                                                  "members": [{"name": name, "size": 16, "sha1": "0" * 40}]}
                 sig = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature")
-                if os.path.isfile(os.path.join(sig, "Signed.iso")):
+                if os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
+                    # RUY-2060: the zipped cartridge under the chosen nes (zip_not_chosen: nothing, as the mover
+                    # that chose every archive entry by the "" row).
+                    if "zip_not_chosen" not in bugs:
+                        doc["entries"].append(one("a" * 32, "nes", "Zipped.nes"))
+                elif os.path.isfile(os.path.join(sig, "Signed.iso")):
                     # RUY-1899 (signature): the xiso filed under xbox and copied into xbox/<id>/ (sig_needs_system: under "",
                     # as the mover did before the signature; sig_no_file: the index names it, the file is not there).
                     # RUY-1900: Ps1.bin under psx, Ps2.iso under ps2 (sig_ps2_as_psx: both under psx, a lookup that took
@@ -6036,7 +6045,9 @@ for want in "PASS: ruya-romimport.socket is active" "PASS: $rt/ruya-romimport.so
     "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the five new ids" \
     "PASS: JobChanged carried the owner and the final state" "PASS: ManageList (as ruya-platform) has the nes and the snes file" \
     "PASS: ListEntries (as ruya-platform) lists the nes and the snes file" "PASS: CancelJob by another profile, not an admin, is not-allowed" \
-    "PASS: CancelJob of the finished job by its owner is ok" "PASS: the imported entries are deleted again" "ALL CHECKS PASSED"; do
+    "PASS: CancelJob of the finished job by its owner is ok" "PASS: the imported entries are deleted again" \
+    "PASS: Import of the scan with systems [nes] answers ok and a job id" "PASS: the zipped import's job finished ok in its copy phase" \
+    "PASS: the zipped cartridge is filed under the chosen nes, and nothing else" "ALL CHECKS PASSED"; do
     expect_contains "roms import: $want" "$out" "$want"
 done
 expect_lacks "roms import: no FAIL when all is well" "$out" "FAIL"
@@ -6082,7 +6093,8 @@ for case in "no_signals:FAIL: EntriesChanged carried 0 new ids" \
     "no_signals:FAIL: JobChanged carried the owner" "few_ids:FAIL: EntriesChanged carried 3 new ids, want 5" \
     "bus_members:FAIL: ManageList (as ruya-platform) has the nes and the snes file" "nes_unlisted:FAIL: ListEntries (as ruya-platform) lists the nes and the snes file" \
     "bus_header_whole:FAIL: the headered .smc is found by its dump's sha1" "bus_header_zero:FAIL: the headered .smc is found by its dump's sha1" \
-    "cancel_any:FAIL: CancelJob by another profile"; do
+    "cancel_any:FAIL: CancelJob by another profile" \
+    "zip_not_chosen:FAIL: the zipped cartridge is filed under the chosen nes"; do
     roms_case import "$case"
 done
 #@@ section roms-scan uses roms-fake

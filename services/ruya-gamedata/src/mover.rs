@@ -23,8 +23,9 @@
 //!    not a game (a loose or drive-set one) is `not-a-game`, which the helper should have dropped;
 //!    an entry the import did not choose, `Job::wanted` from `Import`'s `systems`
 //!    (A16 point 6), is `not-chosen`, as the helper should have dropped it too: a drive's entry is
-//!    chosen by its decided group, an archive's (`StagedEntry::from_archive`) by `""`, the scan's
-//!    row for it, and is still filed by its signature) and its
+//!    chosen by its decided group, an archive's (`StagedEntry::from_archive`) by the row the scan
+//!    showed for it, its group by names (`Systems::group`; `""` when only its bytes can tell or it
+//!    needs a system, A25 point 3), and is still filed under its decided group) and its
 //!    title the first member's file stem (`ruya_systems::title`; the first
 //!    member is the descriptor of a set), cut to `MAX_TITLE` at a character boundary;
 //! 2. a duplicate (`twins.rs`): the same system (or a new entry that needs one, or an entry that needs one is
@@ -173,7 +174,8 @@ pub struct StagedEntry {
     pub discs: usize,
     pub members: Vec<StagedMember>,
     /// Unpacked from an archive (the wire's `inner` is not empty): the helper never read its
-    /// signature, so it was chosen as `""` and is filed by the mover's (ADR-048 A18 point 6).
+    /// signature, so it was chosen by its group by names (ADR-048 A25 point 3) and is filed by the
+    /// mover's (A18 point 6).
     pub from_archive: bool,
 }
 
@@ -251,8 +253,9 @@ fn check_form(e: &StagedEntry) -> Result<String, Problem> {
 struct Decision<'s> {
     /// A system id, or `""` (it needs one).
     system: &'s str,
-    /// `system`, or `""` for an entry unpacked from an archive: the row the player saw (the
-    /// helper never signs an archive member).
+    /// The row the player saw: `system`, or for an entry unpacked from an archive its group by
+    /// names, `""` when only its bytes can tell or it needs a system (the helper never signs an
+    /// archive member; ADR-048 A25 point 3).
     chosen_by: &'s str,
     /// The systems whose signatures all held (a conflict: `system` is then `""`).
     conflict: Vec<&'s str>,
@@ -287,6 +290,8 @@ fn decide<'s, S: Staging>(
     });
     let signed = sign(systems, e, &mut src);
     drop(src);
+    // The group the helper gave an archive member, which it never reads.
+    let by_name = systems.group(&e.members[0].name, &primary.name);
     let signed = signed.map_err(|err| {
         journal(&format!(
             "ruya-gamedata: import: staged file {} not read for its signature: {err}",
@@ -299,7 +304,6 @@ fn decide<'s, S: Staging>(
         Group::NeedsSystem => "",
         // `group_signed` never returns Unchecked; were it to, the entry is undecided, so no game.
         Group::NotAGame | Group::Unchecked => {
-            let by_name = systems.group(&e.members[0].name, &primary.name);
             return if e.from_archive && by_name == Group::Unchecked {
                 Ok(None)
             } else {
@@ -309,7 +313,11 @@ fn decide<'s, S: Staging>(
     };
     Ok(Some(Decision {
         system,
-        chosen_by: if e.from_archive { "" } else { system },
+        chosen_by: if e.from_archive {
+            by_name.id().unwrap_or_default()
+        } else {
+            system
+        },
         conflict: signed.conflict,
     }))
 }
@@ -1790,9 +1798,9 @@ mod tests {
         assert_eq!(filed(&w), pairs(&[("xbox", "Real.iso")]));
     }
 
-    /// A18 point 6: an entry unpacked from an archive was the scan's `""` row (the helper never
-    /// signs an archive member), so `""` chooses it, and it is filed under its signature; `xbox`
-    /// does not choose it.
+    /// A18 point 6 and A25 point 3: a disc image unpacked from an archive was the scan's `""` row
+    /// (the helper never signs an archive member), so `""` chooses it, and it is filed under its
+    /// signature; `xbox` does not choose it.
     #[test]
     fn an_archive_entry_is_chosen_as_empty_and_filed_by_its_signature() {
         let mut w = World::with_systems(image_systems());
@@ -1810,6 +1818,22 @@ mod tests {
             filed(&w),
             pairs(&[("", "Plain.chd"), ("xbox", "Packed.iso")])
         );
+    }
+
+    /// ADR-048 A25 point 3 (RUY-2060): an archive's entry is chosen by the row the player saw, its
+    /// group by names: a zipped cartridge by its system, not by the `""` row.
+    #[test]
+    fn an_archive_cartridge_is_chosen_by_the_system_its_name_gives() {
+        let mut w = World::new();
+        w.wanted = Wanted::Only(vec![String::new()]);
+        let mut packed = w.stage.entry(0, &[("Zelda.nes", b"rom")]);
+        packed.from_archive = true;
+        assert_eq!(problems(&w.run(&[packed]).unwrap()), ["not-chosen"]);
+        w.wanted = Wanted::Only(vec!["nes".into()]);
+        let mut packed = w.stage.entry(0, &[("Zelda.nes", b"rom")]);
+        packed.from_archive = true;
+        assert_eq!(problems(&w.run(&[packed]).unwrap()), ["ok"]);
+        assert_eq!(filed(&w), pairs(&[("nes", "Zelda.nes")]));
     }
 
     /// A18 point 6: the staged primary changed after the decision (an xbox disc at the decision's
