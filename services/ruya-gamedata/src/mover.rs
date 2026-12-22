@@ -23,11 +23,12 @@
 //!    not a game (a loose or drive-set one) is `not-a-game`, which the helper should have dropped;
 //!    an entry the import did not choose, `Job::wanted` from `Import`'s `systems`
 //!    (A16 point 6), is `not-chosen`, as the helper should have dropped it too: a drive's entry is
-//!    chosen by its decided group, an archive's (`StagedEntry::from_archive`) by `""`, the scan's
-//!    row for it, and is still filed by its signature) and its
+//!    chosen by its decided group, an archive's (`StagedEntry::from_archive`) by the row the scan
+//!    showed for it, its group by names (`Systems::group`; `""` when only its bytes can tell or it
+//!    needs a system, A25 point 3), and is still filed under its decided group) and its
 //!    title the first member's file stem (`ruya_systems::title`; the first
 //!    member is the descriptor of a set), cut to `MAX_TITLE` at a character boundary;
-//! 2. a duplicate: the same system (or a new entry that needs one, or an entry that needs one is
+//! 2. a duplicate (`twins.rs`): the same system (or a new entry that needs one, or an entry that needs one is
 //!    known: A18 point 7) and the same member sha1s as an entry of the index or an earlier one of
 //!    this job (a set by its whole list of member sha1s, never the primary alone; a single file also when it is a
 //!    member of a known set, so it is not counted twice; not one with a copier header, whose sha1
@@ -69,21 +70,21 @@
 //! no lock; the write lock is held for the swap only.
 
 use sha1::{Digest, Sha1};
-use std::collections::{HashMap, HashSet};
-use std::io::{self, Read, Seek, Write};
+use std::collections::HashSet;
+use std::io::{self, Read, Write};
 
 use crate::collection::{IndexWrite, Shared};
 use crate::entry_rules::{self, EntryFault, MemberRef};
-use crate::index::{Change, Entry, Index, Member, Shape, MAX_TITLE};
+use crate::fsio::{CollectionFs, Staging, StateStore, PENDING_FILE};
+use crate::index::{Change, Entry, Member, Shape, MAX_TITLE};
 use crate::layout;
-use crate::pending::{PendingSet, Plan, PENDING_FILE};
+use crate::pending::{PendingSet, Plan};
 use crate::status::Status;
+use crate::twins::Known;
 use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
 use ruya_romimport_wire::wire::Wanted;
 use ruya_systems::{after_header, display_text, Group, OpenOnRead, ReadAt, Signed, Systems};
 
-/// The import's staging folder (`tmpfiles.d/ruyaos.conf`, 2770 ruya-gamedata:ruya-romstage).
-pub const STAGE_DIR: &str = "/var/lib/ruyaos/romstage";
 /// How many times a new id is drawn when an entry has it already.
 const ID_DRAWS: usize = 4;
 
@@ -173,69 +174,9 @@ pub struct StagedEntry {
     pub discs: usize,
     pub members: Vec<StagedMember>,
     /// Unpacked from an archive (the wire's `inner` is not empty): the helper never read its
-    /// signature, so it was chosen as `""` and is filed by the mover's (ADR-048 A18 point 6).
+    /// signature, so it was chosen by its group by names (ADR-048 A25 point 3) and is filed by the
+    /// mover's (A18 point 6).
     pub from_archive: bool,
-}
-
-/// What `fstat` of an opened staged file says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StagedStat {
-    pub regular: bool,
-    pub links: u64,
-    pub uid: u32,
-    pub size: u64,
-}
-
-/// The job's staging folder `<job>/` (`StageJob` on Linux, a fake in tests).
-pub trait Staging {
-    type File: Read + Seek;
-    /// Open `<job>/<staged>` for reading (never through a link) and `fstat` the handle.
-    fn open(&mut self, staged: u32) -> io::Result<(Self::File, StagedStat)>;
-    /// Remove `<job>/<staged>`.
-    fn remove(&mut self, staged: u32) -> io::Result<()>;
-}
-
-/// The collection's writes, below its root (`CollectionDir`, or a fake in tests). `dir` is a
-/// system folder (`layout::system_dir`), `id` an entry id.
-pub trait CollectionFs {
-    /// An open hidden set folder.
-    type Set;
-    type File: Write;
-    /// A member of an open set folder, opened again for reading.
-    type Member: Read + Seek;
-    /// Make `<dir>/.<id>/` (0700) empty: whatever is there is removed first, never followed.
-    fn start_set(&mut self, dir: &str, id: &str) -> io::Result<Self::Set>;
-    /// Create the member `name` in the set folder, exclusively, with mode 0644.
-    fn create(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::File>;
-    /// Flush a member's bytes (`fsync`).
-    fn finish(&mut self, file: Self::File) -> io::Result<()>;
-    /// Open the member `name` of the set folder for reading, never through a link (the mover's
-    /// confirm read of its own copy, ADR-048 A18 point 6).
-    fn open_member(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::Member>;
-    /// Flush the set folder, rename `<dir>/.<id>` to `<dir>/<id>` and flush `<dir>`.
-    fn commit_set(&mut self, set: Self::Set, dir: &str, id: &str) -> io::Result<()>;
-    /// Remove `<dir>/<name>` (a set folder or a hidden one) and what is in it, never through a
-    /// link; nothing there is not an error.
-    fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()>;
-    /// Rename the set folder `<from>/<id>` to `<to>/<id>` whole (FixMatch of the system; `<to>`
-    /// made 0700 when missing), then flush both folders (and the root when `<to>` is new).
-    /// Nothing at `<from>/<id>` is `NotFound` (a live FixMatch fails on it; the take-back and the
-    /// sweep read it as "moved already", [`moved_already`]); a folder at `<to>/<id>` as well is
-    /// `AlreadyExists`, and nothing moves.
-    fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()>;
-}
-
-/// The service's state files: the index and the pending sets (`StateDir`, or a fake in tests).
-pub trait StateStore {
-    /// Write `index.json` atomically (0600).
-    fn write_index(&mut self, text: &str) -> io::Result<()>;
-    /// Write `pending.json` atomically (0600).
-    fn write_pending(&mut self, text: &str) -> io::Result<()>;
-    /// `pending.json`; `None` when there is none.
-    fn read_pending(&self) -> io::Result<Option<String>>;
-    /// `index.json` as it is on disk (`None` when there is none): read back only when its write
-    /// reported an error (`Shared::write`).
-    fn read_index(&self) -> io::Result<Option<String>>;
 }
 
 /// What one job needs besides its entries.
@@ -282,116 +223,6 @@ pub struct Moved {
     pub added: Vec<String>,
 }
 
-/// The one duplicate rule (module docs, step 2), over any key of a member: the mover's is its
-/// sha1, the scan's prediction its (name, size) (ADR-048 A16 point 4, `scan.rs`). A set is a
-/// duplicate by the sorted keys of all its members, never one alone; a single file also when it is
-/// a member of a known set (by the mover's key never one with a copier header: its sha1 is of its
-/// dump, a set member's of the whole file); and only within its group: a known entry of the same system, or of any
-/// system for a new entry that needs one (`""`), as that entry could be filed under any; and a
-/// known entry that needs one (`""`) is a twin of a new entry of any system (A18 point 7).
-pub(crate) struct Twins<K> {
-    /// A set's sorted member keys -> the systems of the entries that have them.
-    sets: HashMap<Vec<K>, Vec<String>>,
-    /// Any member's key -> the systems of the entries that have it.
-    files: HashMap<K, Vec<String>>,
-}
-
-impl<K: Clone + Eq + Ord + std::hash::Hash> Twins<K> {
-    pub(crate) fn new() -> Twins<K> {
-        Twins {
-            sets: HashMap::new(),
-            files: HashMap::new(),
-        }
-    }
-
-    /// The members' keys, sorted: a set's key, whatever the order of its members.
-    fn set_key(keys: &[K]) -> Vec<K> {
-        let mut key = keys.to_vec();
-        key.sort();
-        key
-    }
-
-    /// An entry of `system` with members of `keys` is known from now on.
-    pub(crate) fn remember(&mut self, system: &str, keys: &[K]) {
-        let push = |list: &mut Vec<String>| {
-            if !list.iter().any(|s| s == system) {
-                list.push(system.to_owned());
-            }
-        };
-        if keys.len() > 1 {
-            push(self.sets.entry(Self::set_key(keys)).or_default());
-        }
-        for k in keys {
-            push(self.files.entry(k.clone()).or_default());
-        }
-    }
-
-    /// An entry of `system` (`""`: a new one that needs a system) with members of `keys` would be
-    /// a duplicate. A known entry of `""` is a twin of a new entry of any system (ADR-048 A18
-    /// point 7: the same disc imported once as `""` and once signed is one disc).
-    pub(crate) fn duplicate(&self, system: &str, keys: &[K]) -> bool {
-        let same = |systems: &Vec<String>| {
-            system.is_empty() || systems.iter().any(|s| s.is_empty() || s == system)
-        };
-        match keys {
-            [one] => self.files.get(one).is_some_and(same),
-            _ => self.sets.get(&Self::set_key(keys)).is_some_and(same),
-        }
-    }
-}
-
-/// What the collection and the job so far hold, for the duplicate rule (an import's and
-/// FixMatch's, `manage.rs`): the members' sha1s, and the ids taken.
-pub(crate) struct Known {
-    twins: Twins<String>,
-    ids: HashSet<String>,
-}
-
-fn sha1s(members: &[Member]) -> Vec<String> {
-    members.iter().map(|m| m.sha1.clone()).collect()
-}
-
-impl Known {
-    pub(crate) fn of(index: &Index) -> Known {
-        Known::build(index, None)
-    }
-
-    /// As [`Self::of`], but entry `id` does not count as a twin: FixMatch's fix of that entry is
-    /// not a duplicate of itself (a needs-a-system entry is a twin of any system, A18 point 7).
-    /// Its id stays taken.
-    pub(crate) fn of_except(index: &Index, id: &str) -> Known {
-        Known::build(index, Some(id))
-    }
-
-    fn build(index: &Index, except: Option<&str>) -> Known {
-        let mut known = Known {
-            twins: Twins::new(),
-            ids: HashSet::new(),
-        };
-        for e in index.all() {
-            if except == Some(e.id.as_str()) {
-                known.ids.insert(e.id.clone());
-            } else {
-                known.remember(&e.system, &e.id, &e.members);
-            }
-        }
-        // A left-out entry's id stays its own: it is written back and may be read again.
-        known.ids.extend(index.kept_ids().iter().cloned());
-        known
-    }
-
-    fn remember(&mut self, system: &str, id: &str, members: &[Member]) {
-        self.twins.remember(system, &sha1s(members));
-        self.ids.insert(id.to_owned());
-    }
-
-    /// Module docs, step 2: an entry of `system` (`""`: a new one that needs a system) with these
-    /// members would be a duplicate.
-    pub(crate) fn duplicate(&self, system: &str, members: &[Member]) -> bool {
-        self.twins.duplicate(system, &sha1s(members))
-    }
-}
-
 /// Step 1 of the module docs: the entry's form and its title (its group is [`decide`]'s).
 fn check_form(e: &StagedEntry) -> Result<String, Problem> {
     // The shape rules the index is read with (`entry_rules.rs`, RUY-1532); the mover adds its
@@ -422,8 +253,9 @@ fn check_form(e: &StagedEntry) -> Result<String, Problem> {
 struct Decision<'s> {
     /// A system id, or `""` (it needs one).
     system: &'s str,
-    /// `system`, or `""` for an entry unpacked from an archive: the row the player saw (the
-    /// helper never signs an archive member).
+    /// The row the player saw: `system`, or for an entry unpacked from an archive its group by
+    /// names, `""` when only its bytes can tell or it needs a system (the helper never signs an
+    /// archive member; ADR-048 A25 point 3).
     chosen_by: &'s str,
     /// The systems whose signatures all held (a conflict: `system` is then `""`).
     conflict: Vec<&'s str>,
@@ -446,22 +278,25 @@ fn decide<'s, S: Staging>(
     e: &StagedEntry,
     staging: &mut S,
     helper_uid: u32,
+    journal: &dyn Fn(&str),
 ) -> Result<Option<Decision<'s>>, Problem> {
     let primary = &e.members[e.primary];
     let refused = std::cell::Cell::new(None);
     let mut src = OpenOnRead::new(|| {
-        open_staged(staging, primary, helper_uid).map_err(|p| {
+        open_staged(staging, journal, primary, helper_uid).map_err(|p| {
             refused.set(Some(p));
             io::Error::other(p.code())
         })
     });
     let signed = sign(systems, e, &mut src);
     drop(src);
+    // The group the helper gave an archive member, which it never reads.
+    let by_name = systems.group(&e.members[0].name, &primary.name);
     let signed = signed.map_err(|err| {
-        eprintln!(
+        journal(&format!(
             "ruya-gamedata: import: staged file {} not read for its signature: {err}",
             primary.staged
-        );
+        ));
         refused.get().unwrap_or(Problem::StagedUnreadable)
     })?;
     let system = match signed.group {
@@ -469,7 +304,6 @@ fn decide<'s, S: Staging>(
         Group::NeedsSystem => "",
         // `group_signed` never returns Unchecked; were it to, the entry is undecided, so no game.
         Group::NotAGame | Group::Unchecked => {
-            let by_name = systems.group(&e.members[0].name, &primary.name);
             return if e.from_archive && by_name == Group::Unchecked {
                 Ok(None)
             } else {
@@ -479,7 +313,11 @@ fn decide<'s, S: Staging>(
     };
     Ok(Some(Decision {
         system,
-        chosen_by: if e.from_archive { "" } else { system },
+        chosen_by: if e.from_archive {
+            by_name.id().unwrap_or_default()
+        } else {
+            system
+        },
         conflict: signed.conflict,
     }))
 }
@@ -493,16 +331,18 @@ fn drop_not_a_game<S: Staging>(
     e: &StagedEntry,
 ) {
     for m in &e.members {
-        remove_staged(staging, m.staged);
+        remove_staged(staging, journal, m.staged);
     }
     journal(&format!("ruya-gamedata: import: entry {at}: not-a-game"));
 }
 
 /// Remove `<job>/<staged>`; a failure is only logged: the job's folder goes when the job ends, and
 /// a file left there is only space until then.
-fn remove_staged<S: Staging>(staging: &mut S, staged: u32) {
+fn remove_staged<S: Staging>(staging: &mut S, journal: &dyn Fn(&str), staged: u32) {
     if let Err(e) = staging.remove(staged) {
-        eprintln!("ruya-gamedata: import: staged file {staged} not removed: {e}");
+        journal(&format!(
+            "ruya-gamedata: import: staged file {staged} not removed: {e}"
+        ));
     }
 }
 
@@ -514,18 +354,19 @@ fn confirm<C: CollectionFs>(
     systems: &Systems,
     e: &StagedEntry,
     system: &str,
+    journal: &dyn Fn(&str),
 ) -> Result<(), Problem> {
     let name = &e.members[e.primary].name;
     let mut src = OpenOnRead::new(|| fs.open_member(set, name));
-    let again = sign(systems, e, &mut src).map_err(|err| copy_failed(name, &err))?;
+    let again = sign(systems, e, &mut src).map_err(|err| copy_failed(journal, name, &err))?;
     if again.group.id() == Some(system) {
         Ok(())
     } else {
-        eprintln!(
+        journal(&format!(
             "ruya-gamedata: import: the copy of staged file {} signs as {:?}, not {system:?}",
             e.members[e.primary].staged,
             again.group.id()
-        );
+        ));
         Err(Problem::SignatureMismatch)
     }
 }
@@ -589,8 +430,8 @@ pub(crate) fn copy_hashing(
     Ok((copied, hex))
 }
 
-fn copy_failed(what: &str, e: &io::Error) -> Problem {
-    eprintln!("ruya-gamedata: import: {what}: {e}");
+fn copy_failed(journal: &dyn Fn(&str), what: &str, e: &io::Error) -> Problem {
+    journal(&format!("ruya-gamedata: import: {what}: {e}"));
     Problem::CopyFailed
 }
 
@@ -599,11 +440,15 @@ fn copy_failed(what: &str, e: &io::Error) -> Problem {
 /// ([`decide`]) and the copy ([`copy_member`]) both open it here.
 fn open_staged<S: Staging>(
     staging: &mut S,
+    journal: &dyn Fn(&str),
     m: &StagedMember,
     helper_uid: u32,
 ) -> Result<S::File, Problem> {
     let (file, stat) = staging.open(m.staged).map_err(|e| {
-        eprintln!("ruya-gamedata: import: staged file {}: {e}", m.staged);
+        journal(&format!(
+            "ruya-gamedata: import: staged file {}: {e}",
+            m.staged
+        ));
         Problem::StagedUnreadable
     })?;
     if !stat.regular {
@@ -628,14 +473,15 @@ fn copy_member<C: CollectionFs, S: Staging>(
     m: &StagedMember,
     header: u32,
 ) -> Result<(), Problem> {
-    let mut file = open_staged(job.staging, m, job.helper_uid)?;
+    let journal = job.journal;
+    let mut file = open_staged(job.staging, journal, m, job.helper_uid)?;
     let mut out = job
         .fs
         .create(set, &m.name)
-        .map_err(|e| copy_failed(&m.name, &e))?;
+        .map_err(|e| copy_failed(journal, &m.name, &e))?;
     let (copied, sha1) = match copy_hashing(&mut file, &mut out, m.size, header) {
         Ok(done) => done,
-        Err(e) => return Err(copy_failed(&m.name, &e)),
+        Err(e) => return Err(copy_failed(journal, &m.name, &e)),
     };
     if copied != m.size {
         return Err(Problem::StagedSize);
@@ -643,8 +489,10 @@ fn copy_member<C: CollectionFs, S: Staging>(
     if sha1 != m.sha1 {
         return Err(Problem::HashMismatch);
     }
-    job.fs.finish(out).map_err(|e| copy_failed(&m.name, &e))?;
-    remove_staged(job.staging, m.staged);
+    job.fs
+        .finish(out)
+        .map_err(|e| copy_failed(journal, &m.name, &e))?;
+    remove_staged(job.staging, journal, m.staged);
     Ok(())
 }
 
@@ -659,10 +507,11 @@ fn copy_set<C: CollectionFs, S: Staging>(
     left: &mut bool,
 ) -> Result<(), Problem> {
     let (dir, id) = (p.dir.as_str(), p.entry.id.as_str());
+    let journal = job.journal;
     let set = job
         .fs
         .start_set(dir, id)
-        .map_err(|e| copy_failed(&format!("{dir}/{id}"), &e))?;
+        .map_err(|e| copy_failed(journal, &format!("{dir}/{id}"), &e))?;
     let mut copied = Ok(());
     for m in &staged.members {
         copied = copy_member(job, &set, m, p.entry.header());
@@ -671,16 +520,18 @@ fn copy_set<C: CollectionFs, S: Staging>(
         }
     }
     let done = copied
-        .and_then(|()| confirm(job.fs, &set, systems, staged, &p.entry.system))
+        .and_then(|()| confirm(job.fs, &set, systems, staged, &p.entry.system, journal))
         .and_then(|()| {
             job.fs
                 .commit_set(set, dir, id)
-                .map_err(|e| copy_failed(&format!("{dir}/{id}"), &e))
+                .map_err(|e| copy_failed(journal, &format!("{dir}/{id}"), &e))
         });
     if done.is_err() {
         if let Err(e) = job.fs.remove_set(dir, &layout::temp_set_name(id)) {
             // The next start removes it (pending.json names it).
-            eprintln!("ruya-gamedata: import: {dir}/.{id} not removed: {e}");
+            journal(&format!(
+                "ruya-gamedata: import: {dir}/.{id} not removed: {e}"
+            ));
             *left = true;
         }
     }
@@ -691,18 +542,23 @@ fn copy_set<C: CollectionFs, S: Staging>(
 fn new_id(
     random: &mut dyn FnMut() -> io::Result<[u8; ENTRY_ID_BYTES]>,
     known: &Known,
+    journal: &dyn Fn(&str),
 ) -> Result<String, Status> {
     for _ in 0..ID_DRAWS {
         let bytes = random().map_err(|e| {
-            eprintln!("ruya-gamedata: import: no random bytes for an entry id: {e}");
+            journal(&format!(
+                "ruya-gamedata: import: no random bytes for an entry id: {e}"
+            ));
             Status::Failed
         })?;
         let id = ruya_ids::entry_id_from(bytes);
-        if !known.ids.contains(&id) {
+        if !known.has_id(&id) {
             return Ok(id);
         }
     }
-    eprintln!("ruya-gamedata: import: {ID_DRAWS} entry ids drawn were all taken");
+    journal(&format!(
+        "ruya-gamedata: import: {ID_DRAWS} entry ids drawn were all taken"
+    ));
     Err(Status::Failed)
 }
 
@@ -731,18 +587,12 @@ pub fn import<C: CollectionFs, S: Staging>(
     let mut planned = Vec::new();
     for (at, e) in entries.iter().enumerate() {
         let entry = check_form(e).and_then(|title| {
-            let Some(decision) = decide(&systems, e, job.staging, job.helper_uid)? else {
+            let Some(decision) = decide(&systems, e, job.staging, job.helper_uid, job.journal)?
+            else {
                 return Ok(None);
             };
             if !job.wanted.takes(decision.chosen_by) {
                 return Err(Problem::NotChosen);
-            }
-            if !decision.conflict.is_empty() {
-                // ADR-048 A18 point 2: no problem, no refusal; the entry stays "".
-                (job.journal)(&format!(
-                    "ruya-gamedata: import: entry {at}: signature-conflict {}",
-                    decision.conflict.join(" ")
-                ));
             }
             let system = decision.system.to_owned();
             let members: Vec<Member> = e
@@ -757,9 +607,9 @@ pub fn import<C: CollectionFs, S: Staging>(
             if known.duplicate(&system, &members) {
                 return Err(Problem::Duplicate);
             }
-            Ok(Some((system, title, members)))
+            Ok(Some((system, title, members, decision.conflict)))
         });
-        let (system, title, members) = match entry {
+        let (system, title, members, conflict) = match entry {
             Ok(Some(parts)) => parts,
             Ok(None) => {
                 drop_not_a_game(job.staging, job.journal, at, e);
@@ -771,7 +621,7 @@ pub fn import<C: CollectionFs, S: Staging>(
                 continue;
             }
         };
-        let id = new_id(job.random, &known)?;
+        let id = new_id(job.random, &known, job.journal)?;
         let shape = Shape {
             primary: e.primary,
             discs: e.discs,
@@ -780,11 +630,19 @@ pub fn import<C: CollectionFs, S: Staging>(
         let entry = match Entry::new(id, system, title, shape, members, job.added, &systems) {
             Ok(entry) => entry,
             Err(why) => {
-                eprintln!("ruya-gamedata: import: entry {at}: {why}");
+                (job.journal)(&format!("ruya-gamedata: import: entry {at}: {why}"));
                 outcomes[at] = Outcome::Refused(Problem::BadEntry);
                 continue;
             }
         };
+        if !conflict.is_empty() {
+            // ADR-048 A18 point 2: no problem, no refusal; the entry stays "". Journalled only for
+            // an entry that goes on, never for one refused above.
+            (job.journal)(&format!(
+                "ruya-gamedata: import: entry {at}: signature-conflict {}",
+                conflict.join(" ")
+            ));
+        }
         known.remember(&entry.system, &entry.id, &entry.members);
         let dir = layout::system_dir(&systems, &entry.system)
             .map_err(|_| Status::Failed)?
@@ -801,7 +659,9 @@ pub fn import<C: CollectionFs, S: Staging>(
         .collect();
     if !own.is_empty() {
         plan.write(&mut *job.store, &own).map_err(|e| {
-            eprintln!("ruya-gamedata: import: {PENDING_FILE} not written, nothing copied: {e}");
+            (job.journal)(&format!(
+                "ruya-gamedata: import: {PENDING_FILE} not written, nothing copied: {e}"
+            ));
             Status::Failed
         })?;
     }
@@ -818,7 +678,7 @@ pub fn import<C: CollectionFs, S: Staging>(
         let room = match (job.free_bytes)() {
             Ok(free) => free >= need,
             Err(e) => {
-                eprintln!("ruya-gamedata: import: statvfs: {e}");
+                (job.journal)(&format!("ruya-gamedata: import: statvfs: {e}"));
                 false
             }
         };
@@ -847,7 +707,9 @@ pub fn import<C: CollectionFs, S: Staging>(
         if let IndexWrite::Unknown(why) = &wrote {
             // index.json may name the sets: nothing is removed and pending.json keeps them, so
             // the next start keeps the listed ones and removes the others.
-            eprintln!("ruya-gamedata: import: {why}; the job's sets are left to the next start");
+            (job.journal)(&format!(
+                "ruya-gamedata: import: {why}; the job's sets are left to the next start"
+            ));
             for p in &placed {
                 outcomes[p.at] = Outcome::Refused(Problem::IndexFailed);
             }
@@ -857,14 +719,16 @@ pub fn import<C: CollectionFs, S: Staging>(
             });
         }
         if let IndexWrite::NotWritten(why) = wrote {
-            eprintln!("ruya-gamedata: import: {why}; the job's sets are removed");
+            (job.journal)(&format!(
+                "ruya-gamedata: import: {why}; the job's sets are removed"
+            ));
             for p in &placed {
                 outcomes[p.at] = Outcome::Refused(Problem::IndexFailed);
                 if let Err(e) = job.fs.remove_set(&p.dir, &p.entry.id) {
-                    eprintln!(
+                    (job.journal)(&format!(
                         "ruya-gamedata: import: {}/{} not removed: {e}",
                         p.dir, p.entry.id
-                    );
+                    ));
                     left = true;
                 }
             }
@@ -892,12 +756,12 @@ pub fn import<C: CollectionFs, S: Staging>(
 mod tests {
     use super::*;
     use crate::collection::Collection;
-    use crate::fsio::{free_bytes, CollectionDir, StateDir};
-    use crate::index::{INDEX_FILE, MAX_INDEX, MAX_MEMBERS};
+    use crate::fsio::{free_bytes, CollectionDir, StagedStat, StateDir};
+    use crate::index::{Index, INDEX_FILE, MAX_INDEX, MAX_MEMBERS};
     use crate::layout::NEEDS_SYSTEM_DIR;
     use crate::pending::{pending_text, sweep, sweep_staging, Swept};
     use crate::testsupport::{
-        chd, id, ok, problems, sha1_of, signed_systems, systems, FakeStage, World, ADDED, HELPER,
+        chd, id, image_systems, ok, problems, sha1_of, systems, FakeStage, World, ADDED, HELPER,
     };
     #[cfg(target_os = "linux")]
     use std::path::PathBuf;
@@ -1171,6 +1035,10 @@ mod tests {
         let set = w.stage.entry(0, &[("A.nes", b"a")]);
         w.stage.files.clear();
         assert_eq!(problems(&w.run(&[set]).unwrap()), ["staged-unreadable"]);
+        assert_eq!(
+            *w.journal.lock().unwrap(),
+            ["ruya-gamedata: import: staged file 1: entity not found"]
+        );
         // Bytes that are not what the helper staged: the size it said, then fewer.
         let mut w = World::new();
         let set = w.stage.entry(0, &[("A.nes", b"abc")]);
@@ -1194,7 +1062,7 @@ mod tests {
 
     /// A world of the image's systems (`snes` has the copier-header rule).
     fn image_world() -> World {
-        World::with_systems(Systems::parse(ruya_systems::IMAGE_SYSTEMS).unwrap())
+        World::with_systems(image_systems())
     }
 
     /// A 1024-byte dump, and the same behind a 512-byte copier header.
@@ -1266,6 +1134,20 @@ mod tests {
         assert_eq!(problems(&w.run(&[whole]).unwrap()), ["hash-mismatch"]);
     }
 
+    /// ADR-048 A27: the header's bytes are outside the check (the changed dump byte is the test
+    /// above): a file with one changed header byte is imported, and copied as staged.
+    #[test]
+    fn a_headered_smc_whose_header_changed_is_imported() {
+        let (body, file) = dump_and_headered();
+        let mut w = image_world();
+        let e = staged_as(&mut w, "Game.smc", &file, &body);
+        w.stage.files.get_mut(&1).unwrap().0[0] ^= 1;
+        let moved = w.run(&[e]).unwrap();
+        assert_eq!(problems(&moved), ["ok"]);
+        let copied = std::fs::read(w.path(&format!("snes/{}/Game.smc", moved.added[0]))).unwrap();
+        assert_eq!(copied[0], file[0] ^ 1);
+    }
+
     /// ADR-048 A23 point 3: a member of a set has no header, whatever its size.
     #[test]
     fn a_sets_member_is_hashed_whole() {
@@ -1287,7 +1169,7 @@ mod tests {
     #[test]
     fn the_helpers_digest_is_the_movers_hash() {
         use ruya_romimport::{digest::Hashing, stage};
-        let systems = Systems::parse(ruya_systems::IMAGE_SYSTEMS).unwrap();
+        let systems = image_systems();
         let bytes: Vec<u8> = (0..600 * 1024u32).map(|i| (i % 249) as u8).collect();
         for (system, len, header) in [
             ("snes", 512, 0),
@@ -1616,6 +1498,10 @@ mod tests {
         let a = w.stage.entry(0, &[("A.nes", b"a")]);
         let moved = w.run(&[a]).unwrap();
         assert_eq!(problems(&moved), ["index-failed"]);
+        assert_eq!(
+            *w.journal.lock().unwrap(),
+            ["ruya-gamedata: import: the index was not written: read-only; the job's sets are removed"]
+        );
         assert!(moved.added.is_empty());
         assert_eq!(w.tree(), ["nes"]);
         assert!(w.collection.read().unwrap().index().unwrap().is_empty());
@@ -1867,7 +1753,7 @@ mod tests {
     /// open more than its copy), never a cartridge's.
     #[test]
     fn a_disc_image_is_filed_by_its_staged_signature() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         w.wanted = Wanted::Only(vec!["xbox".into(), "nes".into(), String::new()]);
         let halo = w.stage.entry(0, &[("Halo.iso", &xbox_disc("halo"))]);
         let set = w
@@ -1909,7 +1795,7 @@ mod tests {
     /// so the helper and the mover disagree, `not-a-game`. An Xbox disc is not the `""` row's.
     #[test]
     fn staged_bytes_that_lost_their_signature_are_no_game_and_an_xbox_disc_is_not_the_empty_rows() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         w.wanted = Wanted::Only(vec!["xbox".into()]);
         let changed = w
             .stage
@@ -1926,12 +1812,12 @@ mod tests {
         assert_eq!(filed(&w), pairs(&[("xbox", "Real.iso")]));
     }
 
-    /// A18 point 6: an entry unpacked from an archive was the scan's `""` row (the helper never
-    /// signs an archive member), so `""` chooses it, and it is filed under its signature; `xbox`
-    /// does not choose it.
+    /// A18 point 6 and A25 point 3: a disc image unpacked from an archive was the scan's `""` row
+    /// (the helper never signs an archive member), so `""` chooses it, and it is filed under its
+    /// signature; `xbox` does not choose it.
     #[test]
     fn an_archive_entry_is_chosen_as_empty_and_filed_by_its_signature() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         w.wanted = Wanted::Only(vec!["xbox".into()]);
         let mut packed = w.stage.entry(0, &[("Packed.iso", &xbox_disc("packed"))]);
         packed.from_archive = true;
@@ -1948,13 +1834,29 @@ mod tests {
         );
     }
 
+    /// ADR-048 A25 point 3 (RUY-2060): an archive's entry is chosen by the row the player saw, its
+    /// group by names: a zipped cartridge by its system, not by the `""` row.
+    #[test]
+    fn an_archive_cartridge_is_chosen_by_the_system_its_name_gives() {
+        let mut w = World::new();
+        w.wanted = Wanted::Only(vec![String::new()]);
+        let mut packed = w.stage.entry(0, &[("Zelda.nes", b"rom")]);
+        packed.from_archive = true;
+        assert_eq!(problems(&w.run(&[packed]).unwrap()), ["not-chosen"]);
+        w.wanted = Wanted::Only(vec!["nes".into()]);
+        let mut packed = w.stage.entry(0, &[("Zelda.nes", b"rom")]);
+        packed.from_archive = true;
+        assert_eq!(problems(&w.run(&[packed]).unwrap()), ["ok"]);
+        assert_eq!(filed(&w), pairs(&[("nes", "Zelda.nes")]));
+    }
+
     /// A18 point 6: the staged primary changed after the decision (an xbox disc at the decision's
     /// read, other bytes of the same size at the copy, whose sha1 the helper gave): the copy signs
     /// as `""`, so the entry is `signature-mismatch`, its hidden folder is removed, the index and
     /// pending.json name nothing of it, and the job's other entries are in.
     #[test]
     fn a_primary_changed_after_the_decision_is_signature_mismatch() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         let first = xbox_disc("halo");
         let mut later = first.clone();
         // The magic gone: the same size, no signature.
@@ -1966,6 +1868,12 @@ mod tests {
         let nes = w.stage.entry(0, &[("Zelda.nes", b"rom")]);
         let moved = w.run(&[halo, nes]).unwrap();
         assert_eq!(problems(&moved), ["signature-mismatch", "ok"]);
+        assert_eq!(
+            *w.journal.lock().unwrap(),
+            [format!(
+                "ruya-gamedata: import: the copy of staged file {at} signs as None, not \"xbox\""
+            )]
+        );
         assert_eq!(filed(&w), pairs(&[("nes", "Zelda.nes")]));
         assert!(
             w.tree().iter().all(|p| !p.starts_with("xbox/")),
@@ -1980,15 +1888,30 @@ mod tests {
     /// problem and no refusal; the entry stays `""` and the journal names the systems.
     #[test]
     fn a_signature_conflict_stays_empty_and_is_journalled() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         let both = ruya_systems::fixture::xiso(&["default.xbe", "default.xex"]);
         let entry = w.stage.entry(0, &[("Both.iso", &both)]);
         assert_eq!(problems(&w.run(&[entry]).unwrap()), ["ok"]);
         assert_eq!(filed(&w), pairs(&[("", "Both.iso")]));
-        assert_eq!(
-            *w.journal.lock().unwrap(),
-            ["ruya-gamedata: import: entry 0: signature-conflict xbox xbox360"]
-        );
+        let line = ["ruya-gamedata: import: entry 0: signature-conflict xbox xbox360"];
+        assert_eq!(*w.journal.lock().unwrap(), line);
+        // Imported again it is a duplicate, which journals no conflict (RUY-1944).
+        let again = w.stage.entry(0, &[("Both.iso", &both)]);
+        assert_eq!(problems(&w.run(&[again]).unwrap()), ["duplicate"]);
+        assert_eq!(*w.journal.lock().unwrap(), line);
+    }
+
+    /// RUY-1943: `reread` and `restart` read with the World's own systems, so an entry filed under
+    /// a system only they know is read back and not left out.
+    #[test]
+    fn a_reread_and_a_restart_know_the_worlds_systems() {
+        let mut w = World::with_systems(image_systems());
+        let halo = w.stage.entry(0, &[("Halo.iso", &xbox_disc("halo"))]);
+        let added = ok(&w.run(&[halo]).unwrap());
+        assert_eq!(w.reread().get(&added[0]).map(|e| &*e.system), Some("xbox"));
+        // `restart` asserts that nothing was left out.
+        assert_eq!(w.restart(), Swept::default());
+        assert_eq!(filed(&w), pairs(&[("xbox", "Halo.iso")]));
     }
 
     /// A18 point 6: the decision's read is the copy's: a staged primary that fails a check on its
@@ -1996,7 +1919,7 @@ mod tests {
     /// `staged-unreadable`.
     #[test]
     fn a_staged_primary_that_fails_its_checks_is_refused_at_the_decision() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         let theirs = w.stage.entry(0, &[("Theirs.iso", &xbox_disc("theirs"))]);
         w.stage
             .files
@@ -2016,8 +1939,7 @@ mod tests {
     /// `.bin` that also shows that header is `segacd`.
     #[test]
     fn a_signed_archive_bin_is_filed_by_its_signature() {
-        let image = Systems::parse(ruya_systems::IMAGE_SYSTEMS).unwrap();
-        let mut w = World::with_systems(image);
+        let mut w = World::with_systems(image_systems());
         w.wanted = Wanted::Only(vec![String::new()]);
         let mut md = vec![0u8; 0x200];
         md[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
@@ -2050,7 +1972,7 @@ mod tests {
     /// refused too.
     #[test]
     fn an_unsigned_archive_bin_is_dropped_and_a_loose_one_refused() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         let mut packed = w.stage.entry(0, &[("isolinux.bin", b"\xfa boot code")]);
         packed.from_archive = true;
         let staged = packed.members[0].staged;

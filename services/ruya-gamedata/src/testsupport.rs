@@ -7,12 +7,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::collection::{Collection, Shared};
-use crate::fsio::{CollectionDir, OpenSet, StateDir};
-use crate::index::{Index, MAX_INDEX};
-use crate::mover::{
-    copy_hashing, import, CollectionFs, Job, Moved, Outcome, StagedEntry, StagedMember, StagedStat,
-    Staging, StateStore,
+use crate::fsio::{
+    CollectionDir, CollectionFs, OpenSet, StagedStat, Staging, StateDir, StateStore,
 };
+use crate::index::{Index, MAX_INDEX};
+use crate::mover::{copy_hashing, import, Job, Moved, Outcome, StagedEntry, StagedMember};
 use crate::pending::{parse_pending, sweep, PendingSet, Swept};
 use crate::status::Status;
 use ruya_ids::ENTRY_ID_BYTES;
@@ -272,23 +271,16 @@ impl StateStore for Store {
     }
 }
 
-/// [`systems`] and two systems by signature (ADR-048 A18; the image's xdvdfs rows): an xiso whose
-/// root holds `default.xbe` is `xbox`, `default.xex` `xbox360`, both a conflict.
-pub(crate) fn signed_systems() -> Systems {
-    Systems::parse(
-        "disc_images = [\"bin\", \"iso\", \"img\", \"chd\"]\n\
-         [[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n\
-         [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\n\
-         [[system]]\nid = \"xbox\"\nname = \"X\"\nlibretro = \"L\"\n\
-         [[system.signature]]\nmedia = \"xdvdfs\"\nroot_file = \"default.xbe\"\n\
-         [[system]]\nid = \"xbox360\"\nname = \"X\"\nlibretro = \"L\"\n\
-         [[system.signature]]\nmedia = \"xdvdfs\"\nroot_file = \"default.xex\"\n",
-    )
-    .unwrap()
+/// The image's systems table (`ruya_systems::IMAGE_SYSTEMS`): its rows sign disc images, an xiso
+/// whose root holds `default.xbe` as `xbox`, `default.xex` as `xbox360`.
+pub(crate) fn image_systems() -> Systems {
+    Systems::parse(ruya_systems::IMAGE_SYSTEMS).unwrap()
 }
 
 /// A collection folder, a state folder and the service's collection over them.
 pub(crate) struct World {
+    /// The collection's systems: a reread and a restart read with them too.
+    systems: Systems,
     pub(crate) coll: tempfile::TempDir,
     pub(crate) state: tempfile::TempDir,
     pub(crate) collection: std::sync::Arc<Shared>,
@@ -312,7 +304,7 @@ impl World {
         World::with_systems(systems())
     }
 
-    /// A world whose collection has `systems` (`reread` reads with this module's).
+    /// A world whose collection has `systems`.
     pub(crate) fn with_systems(systems: Systems) -> World {
         let coll = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
@@ -330,9 +322,10 @@ impl World {
         };
         World {
             collection: std::sync::Arc::new(Shared::new(Collection::new(
-                systems,
+                systems.clone(),
                 Ok(Index::default()),
             ))),
+            systems,
             coll,
             state,
             stage: FakeStage::default(),
@@ -400,7 +393,7 @@ impl World {
 
     /// The index file as a restarted service reads it.
     pub(crate) fn reread(&self) -> Index {
-        Index::read(self.state.path(), &systems()).unwrap().0
+        Index::read(self.state.path(), &self.systems).unwrap().0
     }
 
     pub(crate) fn pending(&self) -> Vec<PendingSet> {
@@ -413,12 +406,15 @@ impl World {
 
     /// A restart: the index read again, then the sweep.
     pub(crate) fn restart(&mut self) -> Swept {
-        let (index, left_out) = Index::read(self.state.path(), &systems()).unwrap();
+        let (index, left_out) = Index::read(self.state.path(), &self.systems).unwrap();
         assert!(left_out.is_empty(), "{left_out:?}");
         let mut fs = CollectionDir::open(self.coll.path()).unwrap();
         let swept = sweep(&mut fs, &mut self.store, Some(&index));
         // A new process: a lock the crash poisoned is a new one, and so are the fakes.
-        self.collection = std::sync::Arc::new(Shared::new(Collection::new(systems(), Ok(index))));
+        self.collection = std::sync::Arc::new(Shared::new(Collection::new(
+            self.systems.clone(),
+            Ok(index),
+        )));
         self.fs = Faulty::new(self.coll.path());
         self.store.pending_dies_at = None;
         self.store.index_dies = false;
