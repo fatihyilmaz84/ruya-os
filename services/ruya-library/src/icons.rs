@@ -74,24 +74,33 @@ impl IconFolders {
                 return folders;
             }
         }
-        let exports = folders.list(&folders.root.join("exports/share/icons/hicolor"));
-        folders.exported = exports
-            .into_iter()
-            .filter_map(|(name, folder)| Some((side_of(&name)?, folder.join("apps"))))
-            .collect();
+        folders.exported = folders.sizes(&folders.root.join("exports/share/icons/hicolor"), "apps");
         for (remote, folder) in folders.list(&folders.root.join("appstream")) {
             let mut sizes = Vec::new();
             for (_arch, folder) in folders.list(&folder) {
-                let icons = folders.list(&folder.join("active/icons"));
-                sizes.extend(
-                    icons
-                        .into_iter()
-                        .filter_map(|(name, folder)| Some((side_of(&name)?, folder))),
-                );
+                sizes.extend(folders.sizes(&folder.join("active/icons"), ""));
             }
             folders.cached.insert(remote, sizes);
         }
         folders
+    }
+
+    /// The side and the folder of the files of each size folder in `dir`: its `files`, itself for
+    /// "". Each is listed only to know that it can be read: an app's file is asked for by its name,
+    /// and one missing from a folder that cannot be read would count as no icon.
+    fn sizes(&mut self, dir: &Path, files: &str) -> Vec<(u32, PathBuf)> {
+        let mut sizes = Vec::new();
+        for (name, folder) in self.list(dir) {
+            let Some(side) = side_of(&name) else { continue };
+            let folder = if files.is_empty() {
+                folder
+            } else {
+                folder.join(files)
+            };
+            self.list(&folder);
+            sizes.push((side, folder));
+        }
+        sizes
     }
 
     /// [`names`] of `dir`; when it cannot be listed, none and no longer complete.
@@ -537,5 +546,23 @@ mod tests {
         let folders = IconFolders::read(i.dir.path());
         assert!(!folders.complete, "a link to itself cannot be listed");
         assert_eq!(folders.candidates(ID, "flathub").len(), 1, "the others are");
+    }
+
+    /// RUY-2119: a size folder that cannot be listed, one of either kind, makes the read incomplete.
+    #[test]
+    fn a_size_folder_that_cannot_be_listed_is_not_an_empty_one() {
+        for bad in [
+            "exports/share/icons/hicolor/128x128",
+            "exports/share/icons/hicolor/128x128/apps",
+            "appstream/flathub/x86_64/active/icons/128x128",
+        ] {
+            let Some(i) = Installation::new() else { return };
+            let bad = i.at(bad);
+            std::fs::create_dir_all(bad.parent().unwrap()).unwrap();
+            assert!(IconFolders::read(i.dir.path()).complete, "not there yet");
+            link(&bad, &bad, true);
+            let folders = IconFolders::read(i.dir.path());
+            assert!(!folders.complete, "{}", bad.display());
+        }
     }
 }
