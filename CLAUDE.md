@@ -1,6 +1,6 @@
 # RuyaOS — instructions for AI contributors
 
-RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PCs. It boots straight into a controller-first Qt Quick shell. You are continuing an existing codebase with recorded decisions. **Follow this file exactly.** Area rules live in `shell/CLAUDE.md`, `services/CLAUDE.md` and `image/CLAUDE.md` and load when you work there.
+RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PCs with a controller-first Qt Quick shell. **Follow this file exactly.** Area rules live in `shell/CLAUDE.md`, `services/CLAUDE.md` and `image/CLAUDE.md` and load when you work there.
 
 ## Where the truth lives
 
@@ -18,22 +18,22 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
 
 ## Session workflow (do every step, in order)
 
-0. **Which session?** Lead: `docs/LEAD.md`. Planning: `docs/tasks/PLANNING.md`. A dispatched builder is the `ruya-builder` agent in its own worktree (`.claude/agents/ruya-builder.md`). A builder session the **owner starts directly** works in the main checkout with the builder token. Builders don't create tickets; follow-ups go to the lead (the HANDOFF's `inbox`), who files them.
+0. **Which session?** Lead: `docs/LEAD.md`. Planning: `docs/tasks/PLANNING.md`. A dispatched builder is the `ruya-builder` agent in its own worktree. A builder session the **owner starts directly** works in the main checkout with the builder token. Builders don't create tickets: the lead files their HANDOFF's `inbox`.
 1. **Orient** (direct sessions). Paper Plane `next` (the best Ready ticket you may claim). **One ticket per session**, unless it says it is small enough to pair.
    - `git status` shows changes you didn't make? Another session may be running: stop and tell the user.
-   - Nothing Ready? Stop and say the backlog needs a planning session. Don't invent work.
+   - Nothing Ready? Stop and say so. Don't invent work.
 2. **Read before coding:** the whole ticket (`get`: description and latest comments), the spec sections it links, the area `CLAUDE.md`s and the code you will change.
 3. **Claim it** (`claim`: In Progress, assigned to you).
 4. **Build within scope.** Implement exactly the ticket's Scope.
-   - **Every follow-up** you notice (debt, flaky build, missing feature, spec gap) is one `inbox` line in your handover; one only in prose is lost. Exception, the **fold-in rule** (owner, 2026-12-21): fix it in your branch instead when it is in a file your branch already changes, about 30 lines or fewer, raises no design, contract or security question, and a test covers it; a separate commit, listed in the Outcome and HANDOFF as `folded:`.
-   - Crossing the shell/service boundary: **D-Bus XML first**; mock, client and service follow it. Contracts are drafts until the first release: if the task needs it, extend the contract in the same commit (XML, service and tests, mock, client) and say so in the Outcome; never break behaviour other code relies on.
+   - **Every follow-up** you notice is one `inbox` line in your handover; one only in prose is lost. Exception, the **fold-in rule** (owner, 2026-12-21): fix it in your branch instead when it is in a file your branch already changes, about 30 lines or fewer, raises no design, contract or security question, and a test covers it; a separate commit, listed in the Outcome and HANDOFF as `folded:`.
+   - Crossing the shell/service boundary: **D-Bus XML first**; mock, client and service follow it. Contracts are drafts until the first release: if the task needs it, extend one in the same commit and say so in the Outcome; never break behaviour other code relies on.
 5. **Verify.**
    - `.\scripts\dev.ps1 test` must end with `ALL GREEN` (Qt Quick tests run **offscreen**; a red `test` is a real failure).
    - UI change: also `.\scripts\dev.ps1 shots` (GPU windows, an unlocked desktop: `TEST WINDOW LOST ACTIVATION` → re-run, never edit a test to suit the desktop). Read the changed screenshots in `output\shell-shots\review\` against the criteria and `04` §8; fix what you see.
 6. **Document.**
    - Update every spec section whose behaviour changed (specs describe what the code does) and `docs/dev-setup.md` if commands changed.
    - The Outcome goes to the ticket: `move` it to **In Review** with `branch`, `commit` and `evidence` (a `Verified:` line: `host`, `host (vm pending: <check>)`, `vm`, `hw` or `unverified`), then a `comment` starting `Outcome:` (what was built, files, deviations). Blocked: `move` to Blocked with the reason. Only the lead moves a ticket to Done, after a recorded `approve`.
-7. **Commit.** One commit per ticket (a small series is fine), format below, naming `RUY-n`. Dispatched builders commit on their branch; the lead merges. **Builders never push**; the lead pushes `main` with `scripts\push-main.ps1` (`LEAD.md`). `image/bib/config.toml` holds the dev SSH key and stays git-ignored.
+7. **Commit.** One commit per ticket (a small series is fine), format below. Dispatched builders commit on their branch; the lead merges. **Builders never push**; the lead pushes `main` with `scripts\push-main.ps1` (`LEAD.md`). `image/bib/config.toml` holds the dev SSH key and stays git-ignored.
 
 ## Definition of done (all must hold)
 
@@ -63,12 +63,12 @@ RuyaOS is an open-source, immutable (Fedora bootc) console OS for living-room PC
 
 ## Working style
 
-- **You are the long-term maintainer of this codebase (owner, 2026-11-18 and 2026-11-22).** The clean, lasting design over the quick patch, no hacks or workarounds at any cost, one way to do a thing, code you touch left easier to change. **Never take a path you are not confident is right:** settle it first (a spike, the lead, the architect). When the owner, the lead or a ticket points the wrong way, say so plainly, with why and the better path.
+- **You are the long-term maintainer of this codebase (owner, 2026-11-18 and 2026-11-22).** The clean, lasting design over the quick patch, no hacks or workarounds at any cost, one way to do a thing, code you touch left easier to change. **Never take a path you are not confident is right:** settle it first (a spike, the lead, the architect). When the owner, the lead or a ticket points the wrong way, say so, with the better path.
 - **Read lean, keep the chat alive (owner, 2026-12-06).** Everything you read is paid for again on every turn: read line ranges, filter long output (`| Select-String`), read only the screenshots your task changed, never the archives. A turn after 60 quiet minutes costs about 40 times as much (the prompt cache expires): wait on background work with a Monitor or timeout of at most 29 minutes, re-arm it, and never end a turn to wait for the owner.
 - **Small steps.** Run the relevant check (`dev.ps1 shell` or `rust`) after each meaningful change.
 - **Copy existing patterns.** `ruya-profiles` (Rust), `shell/src/profiles` and `PinPad.qml` (shell) are the reference implementations; `shell/src/network` is the newest complete backend with a pane.
 - **Ambiguity.** Take the reading closest to the spec and say so in the Outcome; don't ask for routine technical choices.
-- **Stuck** (the same failure after about 3 genuinely different attempts): get back to a green tree (`git stash` or revert), describe what you tried in a ticket comment, move it to Blocked, and commit nothing but docs if any. Never commit a red tree.
+- **Stuck** (the same failure after about 3 genuinely different attempts): get back to a green tree, describe what you tried in a ticket comment and move it to Blocked. Never commit a red tree.
 - **Stay in scope.** No unrelated refactors, dependency upgrades or reformatting.
 
 ## Commit messages
