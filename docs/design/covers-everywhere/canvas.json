@@ -331,7 +331,7 @@
    "w": 1000,
    "fill": "orange",
    "size": 24,
-   "text": "Today a large UI size falls back to wide cards. Instead, the title and the bar give way while you are in the grid, as the top of Home does, and come back when you go up. The card size you chose stays. If a whole cover still does not fit (150 and 200 %), the cover gets smaller and keeps its shape."
+   "text": "Today a large UI size falls back to wide cards. Instead, the title and the bar give way while you are in the grid, as the top of Home does, and come back when you go up. The card size you chose stays. The cards always start at the left, in line with the title; the space left over is at the right (decided). If a whole cover still does not fit (150 and 200 %), the cover gets smaller and keeps its shape."
   }
  },
  "designSystems": [

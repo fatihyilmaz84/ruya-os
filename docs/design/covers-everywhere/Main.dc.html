@@ -148,7 +148,7 @@ class Component extends DCLogic {
     const place = VW - 2 * mx, clear = VH - my - 64 - 64;            // where the hint shade starts
     const grid = (list, w, y, o) => {
       o = o || {};
-      const n = Math.floor((place + 24) / (w + 24)), x0 = mx + (place - (n * (w + 24) - 24)) / 2, ch = w * 1.5 + (o.lines === 1 ? 38 : 72);
+      const n = Math.floor((place + 24) / (w + 24)), x0 = mx, ch = w * 1.5 + (o.lines === 1 ? 38 : 72);
       list.forEach((i, k) => {
         const r = Math.floor(k / n), cy = y + r * (ch + 24);
         if (cy > VH) return;
@@ -167,7 +167,7 @@ class Component extends DCLogic {
       l.forEach((q, k) => chips.push({ cls: 'ch', style: 'left:' + (mx + k * (w + 24)) + 'px;top:258px;width:' + w + 'px;height:84px;border-radius:42px', icon: q[1], label: q[0] }));
     };
     const com = L('Community', 'Topluluk'), off = L('Official', 'Resmî');
-    const srow = (list, y, f, peek) => list.forEach((i, k) => put(mx + 16 + k * 248, y, 224, i, { f: k === f, nodots: 1, peek: peek, src: i === RM ? off : com, det: i === wave ? L('Update available', 'Güncelleme var') : (i === home || i === RM) ? L('Installed', 'Yüklü') : i.dev, warn: i === wave }));
+    const srow = (list, y, f, peek) => list.forEach((i, k) => put(mx + k * 248, y, 224, i, { f: k === f, nodots: 1, peek: peek, src: i === RM ? off : com, det: i === wave ? L('Update available', 'Güncelleme var') : (i === home || i === RM) ? L('Installed', 'Yüklü') : i.dev, warn: i === wave }));
     const games = [kart, cov('Lanternfall', 212, 'Harbor Nine'), cov('Glass Orchard', 292, 'Studio Pebble'), cov('Tide Runner', 176, 'Blue Kite'), it('kart', 'Marble Alley', 352, 'P. Lind', { iconGame: 1 }), cov('Rook & Ember', 16, 'Two Lamps'), cov('Paper Comet', 318, 'Folded Sky')];
     const roms = [cov('Crystal Courier', 190), cov('Moss Run', 120), Object.assign(cov('Iron Lagoon', 30), {}), cov('Starfall Drift', 222), it('', 'Untitled Cartridge 04', 78, ''), cov('Harbor Lights', 28), cov('Velvet Rally', 340), cov('Owl and Lantern: The Long Winter', 262), cov('Dune Courier', 45), cov('Pine Hollow', 150), cov('Tin Harbor', 60), cov('Night Signal', 275), cov('Wren', 12), cov('Kite Story', 300)];
 
@@ -175,7 +175,7 @@ class Component extends DCLogic {
     else if (scene === 'apps-bar') { bar(277); grid(APPS, 264, 393, { focus: 1, each: run }); hints = [OPEN, OPT, BACK, SEC]; }
     else if (scene === 'apps-small') { bar(277); grid(APPS, 224, 393, { focus: 1, each: run }); hints = [OPEN, OPT, BACK, SEC]; }
     else if (scene === 'store') { store(); head(mx, 374, L('Featured', 'Öne çıkanlar')); srow([RM, home, wave, globe, reel, chat, note], 438, 1); head(mx, 890, L('Games', 'Oyunlar')); hints = [DET, BACK, SEC]; }
-    else if (scene === 'store-games') { store(); head(mx, 374, L('Games', 'Oyunlar')); games.forEach((i, k) => put(mx + 16 + k * 248, 438, 224, i, { f: k === 0, nodots: 1, gameicon: k === 4, src: com, det: i.dev })); head(mx, 890, L('Apps & media', 'Uygulamalar ve medya')); hints = [DET, BACK, SEC]; }
+    else if (scene === 'store-games') { store(); head(mx, 374, L('Games', 'Oyunlar')); games.forEach((i, k) => put(mx + k * 248, 438, 224, i, { f: k === 0, nodots: 1, gameicon: k === 4, src: com, det: i.dev })); head(mx, 890, L('Apps & media', 'Uygulamalar ve medya')); hints = [DET, BACK, SEC]; }
     else if (scene === 'store-search') { store(); chips[0] = Object.assign({}, chips[0], { cls: 'ch on', label: L('Search: “no”', 'Ara: “no”') }); const r = [note, it('wave', 'Night Radio', 141, 'S. Kaya'), it('home', 'Attic Nodes', 199, 'Attic'), cov('Northwind', 205, 'Two Lamps'), it('reel', 'Monocle', 29, 'Open Frame'), it('chat', 'Nomad Mail', 234, 'Nomad'), none, it('term', 'Nocturne', 220, 'Ravel'), it('globe', 'Nova Maps', 262, 'Nova')]; grid(r, 224, 382, { focus: 0, each: (i) => ({ nodots: 1, src: com, det: i.dev }) }); hints = [DET, BACK, SEC]; }
     else if (scene === 'rom') { page = 'rom'; title = 'Super Nintendo'; grid(roms, 264, 274, { focus: 0, each: (i, k) => k === 4 ? { pill: L('Not identified', 'Tanınmadı'), pillK: 'warn', nodots: 1 } : k === 2 ? { det: L('2 discs', '2 disk'), nodots: 1 } : { nodots: 1 } }); hints = [DET, BACK, H(['LB', 'RB'], L('Tabs', 'Sekmeler'))]; }
     else if (scene === 'room-125-bar') { bar(my + 92 + 131, true); grid(APPS, 264, my + 92 + 247, { each: run }); hints = [H(['A'], L('Select', 'Seç')), BACK, SEC]; }
@@ -186,22 +186,22 @@ class Component extends DCLogic {
       isPage = false; VH = 1800;
       const set = [home, wave, globe, reel, chat, note, term];
       heads.push({ cls: 'cv-title', style: 'left:96px;top:54px', label: L('An app without a 2:3 picture', '2:3 resmi olmayan uygulama') });
-      const row = (y, l, n, mode) => { head(96, y, l); say(96, y + 47, 1700, n); set.forEach((i, k) => put(100 + k * 248, y + 96, 224, i, { mode: mode, lines: 1 })); };
+      const row = (y, l, n, mode) => { head(96, y, l); say(96, y + 47, 1700, n); set.forEach((i, k) => put(96 + k * 248, y + 96, 224, i, { mode: mode, lines: 1 })); };
       row(170, L('A  Crop a wide picture', 'A  Geniş resmi kırp'), L('A 16:9 screenshot keeps 37.5 % of itself: a slice of a window. It never says which app it is.', '16:9 ekran görüntüsünün %37,5’i kalır: bir pencereden dilim. Hangi uygulama olduğu anlaşılmaz.'), 'crop');
       row(700, L('B  The icon, large, on the app’s own colour (recommended)', 'B  Simge, büyük, uygulamanın kendi renginde (önerilen)'), L('The same for every app without a real cover, everywhere. The ground takes its colour from the icon.', 'Gerçek kapağı olmayan her uygulamada, her yerde aynı. Zemin rengini simgeden alır.'), 'icon');
       row(1230, L('C  The icon on one neutral ground', 'C  Simge, tek nötr zeminde'), L('Calmer, but a page of them is grey, and beside real covers they read as empty.', 'Daha sakin, ama sayfa gri kalır; gerçek kapakların yanında boş görünür.'), 'neutral');
     } else if (scene === 'rules') {
       isPage = false;
       heads.push({ cls: 'cv-title', style: 'left:96px;top:54px', label: L('Which picture a card shows', 'Bir kartta hangi resim görünür') });
-      const lab = (k, a, b) => { head(100 + k * 292, 166, a); say(100 + k * 292, 212, 270, b); };
-      lab(0, L('1 A real cover', '1 Gerçek kapak'), L('Always first, games and apps alike', 'Her zaman önce o gelir')); put(100, 306, 264, RM, { lines: 1 });
-      lab(1, L('2 Game art', '2 Oyun resmi'), L('Only games: a wide picture, cropped', 'Yalnızca oyunlar: geniş resim, kırpılmış')); put(392, 306, 264, kart, { lines: 1 });
-      lab(2, L('3 The icon', '3 Simge'), L('An app, or a game with nothing else', 'Uygulama veya başka resmi olmayan oyun')); put(684, 306, 264, home, { lines: 1 });
-      lab(3, L('4 The letter', '4 Harf'), L('No picture and no icon', 'Ne resim ne simge')); put(976, 306, 264, none, { lines: 1 });
-      lab(4, L('Focused', 'Odakta'), L('Lift, ring and options mark as on Games', 'Oyunlar’daki gibi')); put(1268, 306, 264, wave, { lines: 1, f: true });
-      lab(5, L('With a pill', 'Etiketle'), L('The pill never touches the icon', 'Etiket simgeye değmez')); put(1560, 306, 264, chat, { lines: 1, pill: L('Install 42 %', 'Kurulum %42'), pillK: 'info' });
-      head(100, 806, L('The icon is 0.6 of the card’s width, at every size', 'Simge her boyutta kart genişliğinin 0,6’sı'));
-      say(100, 853, 1040, L('Medium 158, Small 134, a running app in the Hub 48, a download 43. The ground takes its hue from the icon; a black, white or grey icon (Paper Notes, Black Box) keeps the colour the app has today.', 'Orta 158, Küçük 134, Hub’da çalışan uygulama 48, indirme 43. Zemin rengini simgeden alır; siyah, beyaz veya gri simgede uygulamanın bugünkü rengi kalır.'));
+      const lab = (k, a, b) => { head(96 + k * 292, 166, a); say(96 + k * 292, 212, 270, b); };
+      lab(0, L('1 A real cover', '1 Gerçek kapak'), L('Always first, games and apps alike', 'Her zaman önce o gelir')); put(96, 306, 264, RM, { lines: 1 });
+      lab(1, L('2 Game art', '2 Oyun resmi'), L('Only games: a wide picture, cropped', 'Yalnızca oyunlar: geniş resim, kırpılmış')); put(388, 306, 264, kart, { lines: 1 });
+      lab(2, L('3 The icon', '3 Simge'), L('An app, or a game with nothing else', 'Uygulama veya başka resmi olmayan oyun')); put(680, 306, 264, home, { lines: 1 });
+      lab(3, L('4 The letter', '4 Harf'), L('No picture and no icon', 'Ne resim ne simge')); put(972, 306, 264, none, { lines: 1 });
+      lab(4, L('Focused', 'Odakta'), L('Lift, ring and options mark as on Games', 'Oyunlar’daki gibi')); put(1264, 306, 264, wave, { lines: 1, f: true });
+      lab(5, L('With a pill', 'Etiketle'), L('The pill never touches the icon', 'Etiket simgeye değmez')); put(1556, 306, 264, chat, { lines: 1, pill: L('Install 42 %', 'Kurulum %42'), pillK: 'info' });
+      head(96, 806, L('The icon is 0.6 of the card’s width, at every size', 'Simge her boyutta kart genişliğinin 0,6’sı'));
+      say(96, 853, 1040, L('Medium 158, Small 134, a running app in the Hub 48, a download 43. The ground takes its hue from the icon; a black, white or grey icon (Paper Notes, Black Box) keeps the colour the app has today.', 'Orta 158, Küçük 134, Hub’da çalışan uygulama 48, indirme 43. Zemin rengini simgeden alır; siyah, beyaz veya gri simgede uygulamanın bugünkü rengi kalır.'));
       put(1268, 800, 80, wave, { lines: 0 }); put(1388, 806, 72, home, { lines: 0 }); put(1500, 806, 72, RM, { lines: 0 }); put(1612, 806, 72, none, { lines: 0 });
     }
     const names = page === 'rom' ? [L('Systems', 'Sistemler'), L('Import', 'İçe aktar'), L('Settings', 'Ayarlar')] : [L('Home', 'Ana ekran'), L('Games', 'Oyunlar'), L('Apps', 'Uygulamalar'), L('Media', 'Medya'), L('Store', 'Mağaza')];
