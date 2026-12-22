@@ -1,0 +1,413 @@
+//! Where an installed Flatpak's icon is on the disk (RUY-458): the PNG files Flatpak exported for
+//! the app and the ones the AppStream data of its remote brought along, the largest first. It
+//! names files and reads none of them: an icon is an untrusted picture, so what is in it is for
+//! the vetting (`ruya-play-art`) to say, which takes the first candidate it accepts.
+//!
+//! An SVG is never a candidate (`ruya-play-art` refuses it, 05 "Art"): an app that exports only
+//! one has the PNG its remote drew from it.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// The largest side a size folder may name; a folder of anything larger is not looked in.
+const MAX_SIDE: u32 = 1024;
+
+/// One file that may be the app's icon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    /// The file itself, every link resolved: inside the app's own folder (an export) or its
+    /// remote's AppStream folder. The path holds the commit, so an updated app has another one.
+    pub path: PathBuf,
+    /// The side in pixels its folder names (`256x256@2` is 512): the order, not a checked fact.
+    pub side: u32,
+}
+
+/// The size folders of one installation, listed once for all of its apps.
+#[derive(Default)]
+pub struct IconFolders {
+    /// The installation's folder, links resolved.
+    root: PathBuf,
+    exported: Vec<(u32, PathBuf)>,
+    /// By remote.
+    cached: HashMap<String, Vec<(u32, PathBuf)>>,
+}
+
+impl IconFolders {
+    /// The icon folders of the installation at `root`; none of them for one that is not there.
+    pub fn read(root: &Path) -> IconFolders {
+        let Ok(root) = std::fs::canonicalize(root) else {
+            return IconFolders::default();
+        };
+        let exported = names(&root.join("exports/share/icons/hicolor"))
+            .into_iter()
+            .filter_map(|(name, folder)| Some((side_of(&name)?, folder.join("apps"))))
+            .collect();
+        let cached = names(&root.join("appstream"))
+            .into_iter()
+            .map(|(remote, folder)| {
+                let sizes = names(&folder)
+                    .into_iter()
+                    .flat_map(|(_arch, folder)| names(&folder.join("active/icons")))
+                    .filter_map(|(name, folder)| Some((side_of(&name)?, folder)))
+                    .collect();
+                (remote, sizes)
+            })
+            .collect();
+        IconFolders {
+            root,
+            exported,
+            cached,
+        }
+    }
+
+    /// The files that may be the icon of app `id`, installed from the remote `origin`: regular
+    /// files of 1 to `max_bytes` bytes named `<id>.png`, the largest side first and an exported
+    /// one before a cached one of the same side, each file once. An export counts only when it
+    /// ends inside the app's own folder, a cached icon only inside its remote's; another remote's
+    /// icon for the same id is never taken.
+    pub fn candidates(&self, id: &str, origin: &str, max_bytes: u64) -> Vec<Candidate> {
+        if !ruya_flatpak::valid_app_id(id) {
+            return Vec::new();
+        }
+        let file = format!("{id}.png");
+        let mut found: Vec<Candidate> = Vec::new();
+        let mut look = |sizes: &[(u32, PathBuf)], within: PathBuf| {
+            for (side, folder) in sizes {
+                if let Some(path) = file_within(&folder.join(&file), &within, max_bytes) {
+                    found.push(Candidate { path, side: *side });
+                }
+            }
+        };
+        look(&self.exported, self.root.join("app").join(id));
+        if let Some(sizes) = self.cached.get(origin) {
+            look(sizes, self.root.join("appstream").join(origin));
+        }
+        // Stable: the exported ones were found first.
+        found.sort_by_key(|c| std::cmp::Reverse(c.side));
+        let mut seen = std::collections::HashSet::new();
+        found.retain(|c| seen.insert(c.path.clone()));
+        found
+    }
+}
+
+/// The entries of `dir` with a UTF-8 name, none when it cannot be listed.
+fn names(dir: &Path) -> Vec<(String, PathBuf)> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
+        .collect()
+}
+
+/// The side in pixels of a size folder's name: `<n>x<n>`, or `<n>x<n>@<scale>`; `None` for any
+/// other name (`scalable`, `symbolic`) and for more than `MAX_SIDE`.
+fn side_of(name: &str) -> Option<u32> {
+    let (size, scale) = match name.split_once('@') {
+        Some((size, scale)) => (size, scale.parse::<u32>().ok()?),
+        None => (name, 1),
+    };
+    let (width, height) = size.split_once('x')?;
+    let side = width.parse::<u32>().ok()?.checked_mul(scale)?;
+    (width == height && (1..=MAX_SIDE).contains(&side)).then_some(side)
+}
+
+/// The file `path` leads to, links resolved, when it is a regular file of 1 to `max_bytes` bytes
+/// inside the folder `within` (itself free of links).
+fn file_within(path: &Path, within: &Path, max_bytes: u64) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(path).ok()?;
+    let meta = std::fs::symlink_metadata(&real).ok()?;
+    (real.starts_with(within) && meta.is_file() && (1..=max_bytes).contains(&meta.len()))
+        .then_some(real)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "org.example.Racer";
+    const MAX: u64 = 1000;
+
+    /// An installation as Flatpak lays it out: `app/<id>/current` -> `x86_64/stable`, `active` ->
+    /// the commit, and every exported file a link through both into the deployment.
+    struct Installation {
+        dir: tempfile::TempDir,
+    }
+
+    fn native(path: &str) -> PathBuf {
+        path.split('/').collect()
+    }
+
+    /// A link at `at`, replacing one that is there.
+    fn link(target: &Path, at: &Path, _folder: bool) {
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        #[cfg(unix)]
+        {
+            let _ = std::fs::remove_file(at);
+            std::os::unix::fs::symlink(target, at).unwrap();
+        }
+        #[cfg(windows)]
+        if _folder {
+            let _ = std::fs::remove_dir(at);
+            std::os::windows::fs::symlink_dir(target, at).unwrap();
+        } else {
+            let _ = std::fs::remove_file(at);
+            std::os::windows::fs::symlink_file(target, at).unwrap();
+        }
+    }
+
+    fn write(path: &Path, bytes: usize) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![b'x'; bytes]).unwrap();
+    }
+
+    impl Installation {
+        /// `None` where this host lets nobody make a link (Windows without developer mode).
+        fn new() -> Option<Installation> {
+            let dir = tempfile::tempdir().unwrap();
+            #[cfg(windows)]
+            if std::os::windows::fs::symlink_file("a", dir.path().join("probe")).is_err() {
+                eprintln!("cannot create a symlink on this host");
+                return None;
+            }
+            Some(Installation { dir })
+        }
+
+        fn at(&self, path: &str) -> PathBuf {
+            self.dir.path().join(native(path))
+        }
+
+        /// Deploys `commit` of app `id` and makes it the active one.
+        fn deploy(&self, id: &str, commit: &str) {
+            std::fs::create_dir_all(self.at(&format!("app/{id}/x86_64/stable/{commit}"))).unwrap();
+            let branch = format!("app/{id}/x86_64/stable");
+            link(&native(commit), &self.at(&format!("{branch}/active")), true);
+            link(
+                &native("x86_64/stable"),
+                &self.at(&format!("app/{id}/current")),
+                true,
+            );
+        }
+
+        /// The link Flatpak exports for `<size>/apps/<name>` of app `id`.
+        fn export_link(&self, id: &str, size: &str, name: &str) {
+            let inside = format!("share/icons/hicolor/{size}/apps/{name}");
+            link(
+                &native(&format!(
+                    "../../../../../../app/{id}/current/active/export/{inside}"
+                )),
+                &self.at(&format!("exports/{inside}")),
+                false,
+            );
+        }
+
+        fn deployed(&self, id: &str, commit: &str, size: &str, name: &str) -> PathBuf {
+            self.at(&format!(
+                "app/{id}/x86_64/stable/{commit}/export/share/icons/hicolor/{size}/apps/{name}"
+            ))
+        }
+
+        fn export(&self, id: &str, commit: &str, size: &str, name: &str, bytes: usize) {
+            write(&self.deployed(id, commit, size, name), bytes);
+            self.export_link(id, size, name);
+        }
+
+        fn cache(&self, remote: &str, size: &str, bytes: usize) {
+            let arch = format!("appstream/{remote}/x86_64");
+            write(
+                &self.at(&format!("{arch}/c0ffee/icons/{size}/{ID}.png")),
+                bytes,
+            );
+            link(&native("c0ffee"), &self.at(&format!("{arch}/active")), true);
+        }
+
+        /// The candidates as `(side, path below the installation)`.
+        fn found(&self, id: &str, origin: &str) -> Vec<(u32, String)> {
+            let root = std::fs::canonicalize(self.dir.path()).unwrap();
+            IconFolders::read(self.dir.path())
+                .candidates(id, origin, MAX)
+                .into_iter()
+                .map(|c| {
+                    let below = c.path.strip_prefix(&root).unwrap().to_string_lossy();
+                    (c.side, below.replace('\\', "/"))
+                })
+                .collect()
+        }
+
+        fn sides(&self) -> Vec<u32> {
+            self.found(ID, "flathub").iter().map(|(s, _)| *s).collect()
+        }
+    }
+
+    fn exported(commit: &str, size: &str) -> String {
+        format!("app/{ID}/x86_64/stable/{commit}/export/share/icons/hicolor/{size}/apps/{ID}.png")
+    }
+
+    fn cached(remote: &str, size: &str) -> String {
+        format!("appstream/{remote}/x86_64/c0ffee/icons/{size}/{ID}.png")
+    }
+
+    #[test]
+    fn a_size_folder_names_a_square_of_at_most_the_largest_side() {
+        assert_eq!(side_of("48x48"), Some(48));
+        assert_eq!(side_of("256x256@2"), Some(512));
+        assert_eq!(side_of("1024x1024"), Some(1024));
+        for name in [
+            "scalable",
+            "symbolic",
+            "",
+            "x",
+            "0x0",
+            "64x48",
+            "64",
+            "-64x-64",
+            "2048x2048",
+            "1024x1024@2",
+            "64x64@",
+            "64x64@0",
+            "4294967295x4294967295@2",
+        ] {
+            assert_eq!(side_of(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_largest_comes_first_and_an_export_before_a_cached_icon_of_its_size() {
+        let Some(i) = Installation::new() else { return };
+        i.deploy(ID, "aaaa");
+        for size in ["48x48", "512x512", "128x128"] {
+            i.export(ID, "aaaa", size, &format!("{ID}.png"), 10);
+        }
+        i.cache("flathub", "128x128", 10);
+        i.cache("flathub", "128x128@2", 10);
+        assert_eq!(
+            i.found(ID, "flathub"),
+            [
+                (512, exported("aaaa", "512x512")),
+                (256, cached("flathub", "128x128@2")),
+                (128, exported("aaaa", "128x128")),
+                (128, cached("flathub", "128x128")),
+                (48, exported("aaaa", "48x48")),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_app_that_exports_only_an_svg_has_its_remotes_png() {
+        let Some(i) = Installation::new() else { return };
+        i.deploy(ID, "aaaa");
+        i.export(ID, "aaaa", "scalable", &format!("{ID}.svg"), 10);
+        i.export(ID, "aaaa", "256x256", &format!("{ID}.svg"), 10);
+        assert_eq!(i.found(ID, "flathub"), []);
+        i.cache("flathub", "128x128", 10);
+        assert_eq!(
+            i.found(ID, "flathub"),
+            [(128, cached("flathub", "128x128"))]
+        );
+    }
+
+    #[test]
+    fn another_remotes_icon_or_another_apps_is_never_taken() {
+        let Some(i) = Installation::new() else { return };
+        i.deploy(ID, "aaaa");
+        i.export(ID, "aaaa", "64x64", &format!("{ID}.Helper.png"), 10);
+        i.cache("elsewhere", "128x128", 10);
+        for origin in ["flathub", "", "..", "elsewhere/../elsewhere"] {
+            assert_eq!(i.found(ID, origin), [], "{origin}");
+        }
+        assert_eq!(i.found(ID, "elsewhere").len(), 1);
+    }
+
+    #[test]
+    fn an_empty_file_a_huge_one_and_a_folder_are_left_out() {
+        let Some(i) = Installation::new() else { return };
+        i.deploy(ID, "aaaa");
+        let png = format!("{ID}.png");
+        i.export(ID, "aaaa", "512x512", &png, MAX as usize + 1);
+        i.export(ID, "aaaa", "256x256", &png, 0);
+        std::fs::create_dir_all(i.deployed(ID, "aaaa", "128x128", &png)).unwrap();
+        i.export_link(ID, "128x128", &png);
+        i.export(ID, "aaaa", "64x64", &png, MAX as usize);
+        assert_eq!(i.sides(), [64]);
+    }
+
+    #[test]
+    fn a_link_out_of_the_apps_own_folder_is_refused() {
+        let Some(i) = Installation::new() else { return };
+        let png = format!("{ID}.png");
+        let other = "org.example.Other";
+        i.deploy(ID, "aaaa");
+        i.deploy(other, "bbbb");
+        i.export(other, "bbbb", "256x256", "org.example.Other.png", 10);
+        let outside = tempfile::tempdir().unwrap();
+        write(&outside.path().join("secret.png"), 10);
+        // The export is a proper link; the deployed file behind it is one that leads away: out of
+        // the installation, and into another app.
+        for (size, target) in [
+            ("512x512", outside.path().join("secret.png")),
+            (
+                "256x256",
+                i.deployed(other, "bbbb", "256x256", "org.example.Other.png"),
+            ),
+        ] {
+            link(&target, &i.deployed(ID, "aaaa", size, &png), false);
+            i.export_link(ID, size, &png);
+        }
+        // An app whose id only starts with this one's is another app too.
+        let longer = format!("{ID}.Extra");
+        i.deploy(&longer, "cccc");
+        i.export(&longer, "cccc", "128x128", "x.png", 10);
+        link(
+            &i.deployed(&longer, "cccc", "128x128", "x.png"),
+            &i.deployed(ID, "aaaa", "128x128", &png),
+            false,
+        );
+        i.export_link(ID, "128x128", &png);
+        // A cached icon that leads out of its remote's folder.
+        i.cache("flathub", "64x64", 10);
+        link(
+            &outside.path().join("secret.png"),
+            &i.at(&cached("flathub", "64x64")),
+            false,
+        );
+        assert!(i.sides().is_empty());
+        // A link that stays inside the app's folder is the app's own business, and one file
+        // under two sizes is one candidate, of the larger.
+        i.export(ID, "aaaa", "32x32", &png, 10);
+        link(
+            &i.deployed(ID, "aaaa", "32x32", &png),
+            &i.deployed(ID, "aaaa", "48x48", &png),
+            false,
+        );
+        i.export_link(ID, "48x48", &png);
+        assert_eq!(i.found(ID, "flathub"), [(48, exported("aaaa", "32x32"))]);
+    }
+
+    #[test]
+    fn an_update_names_another_file_and_a_removed_app_none() {
+        let Some(i) = Installation::new() else { return };
+        let png = format!("{ID}.png");
+        i.deploy(ID, "aaaa");
+        i.export(ID, "aaaa", "128x128", &png, 10);
+        assert_eq!(i.found(ID, "flathub"), [(128, exported("aaaa", "128x128"))]);
+        write(&i.deployed(ID, "bbbb", "128x128", &png), 10);
+        i.deploy(ID, "bbbb");
+        assert_eq!(i.found(ID, "flathub"), [(128, exported("bbbb", "128x128"))]);
+        // Removed: the deployment is gone, the export's link leads nowhere.
+        std::fs::remove_dir_all(i.at(&format!("app/{ID}"))).unwrap();
+        assert_eq!(i.found(ID, "flathub"), []);
+    }
+
+    #[test]
+    fn no_icon_no_installation_and_no_id_are_no_candidates() {
+        let Some(i) = Installation::new() else { return };
+        i.deploy(ID, "aaaa");
+        assert_eq!(i.found(ID, "flathub"), []);
+        i.cache("flathub", "128x128", 10);
+        for id in ["", "..", "../org.example.Racer", "org.example.Racer/x"] {
+            assert_eq!(i.found(id, "flathub"), [], "{id}");
+        }
+        let gone = IconFolders::read(&i.at("not-there"));
+        assert_eq!(gone.candidates(ID, "flathub", MAX), []);
+    }
+}

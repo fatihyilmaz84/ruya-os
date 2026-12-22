@@ -15,6 +15,7 @@ pub mod dbus;
 pub mod flatpak;
 pub mod games;
 pub mod home;
+pub mod icons;
 pub mod play;
 pub mod play_with;
 pub mod profile_items;
