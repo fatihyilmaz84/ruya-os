@@ -414,10 +414,13 @@ Item {
         }
 
         function test_the_focused_name_keeps_its_brackets_data() {
+            // Too long for 960 px in every font: Linux's letters are narrower than those of the offscreen run on Windows.
+            const longName = "A name that is far too long for the line".repeat(4)
+            const longTail = " (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)".repeat(4)
             return [
                 { tag: "short", full: "Alpha (USA)", name: "Alpha", tail: " (USA)" },
-                { tag: "long", full: "A name that is far too long for the line (Europe) (Rev 1)", name: "A name that is far too long for the line", tail: " (Europe) (Rev 1)" },
-                { tag: "long brackets", full: "Alpha (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)", name: "Alpha", tail: " (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)" },
+                { tag: "long", full: longName + " (Europe) (Rev 1)", name: longName, tail: " (Europe) (Rev 1)" },
+                { tag: "long brackets", full: "Alpha" + longTail, name: "Alpha", tail: longTail },
                 { tag: "nested", full: "Alpha (USA) (Rev (1))", name: "Alpha", tail: " (USA) (Rev (1))" },
                 { tag: "unclosed", full: "Alpha (USA) (Rev 1", name: "Alpha", tail: " (USA) (Rev 1" },
                 { tag: "square", full: "Alpha (USA) [b1]", name: "Alpha", tail: " (USA) [b1]" },
