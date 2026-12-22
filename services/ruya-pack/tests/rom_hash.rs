@@ -25,6 +25,15 @@ struct Folder {
     source: DirSource,
 }
 
+impl Folder {
+    fn new(dir: &Path) -> Folder {
+        Folder {
+            dir: Dir::open(dir).unwrap(),
+            source: DirSource::new(Dir::open(dir).unwrap()),
+        }
+    }
+}
+
 impl ScanSource for Folder {
     fn list(&self, dir: &str, max: usize, stop: &dyn Fn() -> bool) -> Result<Listing, String> {
         self.source.list(dir, max, stop)
@@ -43,10 +52,7 @@ impl Drive for Folder {
 
 /// What an import of `dir` records: (sha1, system or `""` as its scan shows it) of each entry.
 fn imported(dir: &Path) -> Vec<(String, String)> {
-    let folder = Folder {
-        dir: Dir::open(dir).unwrap(),
-        source: DirSource::new(Dir::open(dir).unwrap()),
-    };
+    let folder = Folder::new(dir);
     let systems = Systems::parse(IMAGE_SYSTEMS).unwrap();
     let now = || Duration::ZERO;
     let (mut entries, mut scan) = (Vec::new(), Vec::new());
@@ -95,6 +101,19 @@ fn as_imported(dir: &Path, name: &str) -> (Value, Outcome) {
     assert_eq!(told, imported(dir), "{}", o.text);
     assert_eq!(told.len(), 1);
     (games[0].clone(), o.clone())
+}
+
+/// A file of a zip.
+fn entry(name: &str, data: &[u8]) -> Entry<'static> {
+    Entry {
+        name: name.into(),
+        item: Item::File {
+            src: FileSrc::Bytes(data.to_vec()),
+            size: data.len() as u64,
+            crc: None,
+            executable: false,
+        },
+    }
 }
 
 fn warnings(o: &Outcome) -> Vec<&str> {
@@ -197,7 +216,7 @@ fn a_chd_has_its_own_hash_and_a_warning() {
     let (game, o) = as_imported(dir.path(), "Game.chd");
     assert_eq!(game["system"], Value::Null);
     assert_eq!(game["sha1"], json!(digest::of(&chd).sha1_hex()));
-    assert_eq!(warnings(&o), ["rom.system_unknown", "rom.chd"]);
+    assert_eq!(warnings(&o), ["rom.no_system", "rom.chd"]);
 }
 
 /// An archive's game has the unpacked file's hash, and the system its unpacked bytes sign: the
@@ -206,15 +225,6 @@ fn a_chd_has_its_own_hash_and_a_warning() {
 fn a_zipped_disc_has_the_unpacked_files_hash_and_signs() {
     let dir = tempfile::tempdir().unwrap();
     let disc = fixture::ps1_disc("zipped");
-    let entry = |name: &str, data: &[u8]| Entry {
-        name: name.into(),
-        item: Item::File {
-            src: FileSrc::Bytes(data.to_vec()),
-            size: data.len() as u64,
-            crc: None,
-            executable: false,
-        },
-    };
     let entries = vec![entry("Game.bin", &disc), entry("readme.txt", b"hello")];
     let out = File::create(dir.path().join("Game.zip")).unwrap();
     write_zip(out, entries, Options::default()).unwrap();
@@ -246,7 +256,113 @@ fn what_the_import_refuses_is_a_problem() {
     let o = rom_hash(dir.path(), "Game.cue");
     assert_eq!(o.exit, 1);
     assert_eq!(problem_codes(&o), ["rom.refused"]);
-    assert!(o.text.contains("member-missing"), "{}", o.text);
+    let problem = &o.json["problems"][0];
+    assert_eq!(problem["reason"], json!("member-missing"));
+    let message = problem["message"].as_str().unwrap();
+    assert!(message.contains("(gone.bin)"), "{message}");
+}
+
+/// The import's problems of the descriptor `path`, when the whole folder is a drive.
+fn refused(dir: &Path, path: &str) -> Vec<String> {
+    let folder = Folder::new(dir);
+    let systems = Systems::parse(IMAGE_SYSTEMS).unwrap();
+    let import = Request::Import(Wanted::Every);
+    let (mut stage, mut sent) = (MemoryStage::default(), Vec::new());
+    let now = || Duration::ZERO;
+    import::run(&folder, &systems, &import, &mut stage, &mut sent, &now).unwrap();
+    sent.iter()
+        .filter_map(|m| match m {
+            Message::Problem {
+                problem, path: at, ..
+            } if at == path => Some(problem.as_str().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A cue that names a folder is refused as the import refuses it, and what is in the folder is not
+/// looked at, also when it holds the same names.
+#[test]
+fn a_cue_that_names_a_folder_is_refused_as_the_import_does() {
+    let cue = b"FILE \"t.bin\" BINARY\n  TRACK 01 MODE1/2048\n";
+    let empty = tempfile::tempdir().unwrap();
+    std::fs::create_dir(empty.path().join("t.bin")).unwrap();
+    let same = tempfile::tempdir().unwrap();
+    put(same.path(), "t.bin/Game.cue", cue);
+    put(same.path(), "t.bin/t.bin", &bytes(8, 2048));
+    for dir in [empty.path(), same.path()] {
+        put(dir, "Game.cue", cue);
+        let o = rom_hash(dir, "Game.cue");
+        assert_eq!(o.exit, 1, "{}", o.text);
+        assert_eq!(o.json["games"], json!([]));
+        let problems = o.json["problems"].as_array().unwrap();
+        let reasons: Vec<&str> = problems
+            .iter()
+            .map(|p| p["reason"].as_str().unwrap())
+            .collect();
+        assert_eq!(reasons, ["member-not-file"]);
+        assert_eq!(reasons, refused(dir, "Game.cue"));
+    }
+}
+
+/// The games of an archive come with its problems: `ok` is false and the hashes are right.
+#[test]
+fn an_archive_gives_its_games_and_its_problems() {
+    let dir = tempfile::tempdir().unwrap();
+    let (nes, gb) = (bytes(9, 4096), bytes(10, 2048));
+    let entries = vec![
+        entry("Game.gb", &gb),
+        entry("Game.nes", &nes),
+        entry("more.zip", b"PK"),
+        entry(
+            "sub/Two.cue",
+            b"FILE \"two.bin\" BINARY\n  TRACK 01 MODE1/2048\n",
+        ),
+    ];
+    let out = File::create(dir.path().join("Games.zip")).unwrap();
+    write_zip(out, entries, Options::default()).unwrap();
+    let o = rom_hash(dir.path(), "Games.zip");
+    assert_eq!((o.exit, &o.json["ok"]), (1, &json!(false)), "{}", o.text);
+    let games = o.json["games"].as_array().unwrap();
+    let mut sha1s: Vec<&str> = games.iter().map(|g| g["sha1"].as_str().unwrap()).collect();
+    sha1s.sort_unstable();
+    let mut want = [digest::of(&nes).sha1_hex(), digest::of(&gb).sha1_hex()];
+    want.sort_unstable();
+    assert_eq!(sha1s, want);
+    let problems = o.json["problems"].as_array().unwrap();
+    let mut told: Vec<(&str, &str)> = problems
+        .iter()
+        .map(|p| (p["path"].as_str().unwrap(), p["reason"].as_str().unwrap()))
+        .collect();
+    told.sort_unstable();
+    assert_eq!(
+        told,
+        [
+            ("Games.zip/more.zip", "nested-archive"),
+            ("Games.zip/sub/Two.cue", "member-missing")
+        ]
+    );
+    assert!(o.text.contains("member-missing (two.bin)"), "{}", o.text);
+}
+
+/// An empty file is no dump, alone or as a set's track; `size` is never 0.
+#[test]
+fn an_empty_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "Game.sfc", b"");
+    put(dir.path(), "track.bin", b"");
+    put(
+        dir.path(),
+        "Game.cue",
+        b"FILE \"track.bin\" BINARY\n  TRACK 01 MODE1/2048\n",
+    );
+    for name in ["Game.sfc", "Game.cue"] {
+        let o = rom_hash(dir.path(), name);
+        assert_eq!(o.exit, 1, "{}", o.text);
+        assert_eq!(problem_codes(&o), ["rom.empty"]);
+        assert_eq!(o.json["games"], json!([]));
+        assert!(!o.text.contains("dumps"), "{}", o.text);
+    }
 }
 
 #[test]

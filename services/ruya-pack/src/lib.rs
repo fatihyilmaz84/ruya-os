@@ -97,7 +97,9 @@ usage: ruya-pack <command> [options]   (every command takes --json)
         show what the console will show
   rom-hash <file>
         print a ROM's system and the SHA-1 the console's import records, ready for requires.rom's
-        dumps; <file> is a dump, a zip or 7z, or a disc's cue, gdi or m3u (not one of its tracks)
+        dumps; <file> is a dump, a zip or 7z, or a disc's cue, gdi or m3u (not one of its tracks);
+        --json: games[] with path, kind, system (null when the file does not tell it), sha1, size,
+        header and primary, one for each game of an archive; games can be there with ok false
   runner-check <dir> [--write-hash]
         check a runner folder's runner.json and entries and print its runner hash;
         --write-hash writes .ruya-runner-hash (image build; the folder needs a system runner's name)

@@ -19,15 +19,17 @@ use ruya_romimport::import::{self, Drive, Ended};
 use ruya_romimport::limits::{MAX_DESCRIPTOR, MAX_WALKED};
 use ruya_romimport::names::archive_kind;
 use ruya_romimport::sets::named;
-use ruya_romimport::stage::Stage;
-use ruya_romimport::wire::{Entry, EntryKind, Message, Request, Wanted};
+use ruya_romimport::stage::{NoStage, Stage};
+use ruya_romimport::wire::{Entry, EntryKind, Message, Request, ScanIncomplete, Wanted};
 use ruya_romimport::Problem;
 use ruya_systems::{Boot, Group, OpenOnRead, ReadAt, Signed, Systems, IMAGE_SYSTEMS};
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::path::Path;
+use std::rc::Rc;
 use std::time::Instant;
 
 const SPEC: Spec = Spec {
@@ -35,6 +37,12 @@ const SPEC: Spec = Spec {
     switches: &[],
     positionals: (1, 1),
 };
+
+/// The most an archive's files take in the temporary folder: 8 GiB, which holds the image of a
+/// dual-layer DVD (8.5 GB). The import itself unpacks up to 32 GiB, too much to write unasked to a
+/// developer's temporary folder for a small hostile archive. A larger file is hashed unpacked, with
+/// no temporary file.
+const MAX_SCRATCH: u64 = 8 << 30;
 
 /// The drive the import sees: the named file, and what it names when it is a set's descriptor.
 struct OneRom {
@@ -77,11 +85,13 @@ impl OneRom {
 }
 
 impl ScanSource for OneRom {
-    fn list(&self, _dir: &str, _max: usize, _stop: &dyn Fn() -> bool) -> Result<Listing, String> {
-        Ok(Listing {
-            names: self.shown.iter().cloned().collect(),
-            ..Listing::default()
-        })
+    /// A folder a descriptor names is there, and told to be no file; what is in it is not shown.
+    fn list(&self, dir: &str, _max: usize, _stop: &dyn Fn() -> bool) -> Result<Listing, String> {
+        let mut listing = Listing::default();
+        if dir == DirSource::ROOT {
+            listing.names = self.shown.iter().cloned().collect();
+        }
+        Ok(listing)
     }
 
     fn stat(&self, path: &str) -> Result<Meta, String> {
@@ -102,6 +112,45 @@ impl Drive for OneRom {
 /// console's mover reads it. A full disk is then a failed write.
 struct Scratch {
     unpacked: Option<BTreeMap<u32, File>>,
+    /// The bytes the temporary files may still take.
+    left: Rc<Cell<u64>>,
+    /// A write was refused because it would take more.
+    full: Rc<Cell<bool>>,
+}
+
+impl Scratch {
+    /// For the file `name`: temporary files of `max` bytes at most when it is an archive.
+    fn new(name: &str, max: u64) -> Scratch {
+        Scratch {
+            unpacked: archive_kind(name).map(|_| BTreeMap::new()),
+            left: Rc::new(Cell::new(max)),
+            full: Rc::default(),
+        }
+    }
+}
+
+/// A temporary file being written, its bytes taken off [`Scratch::left`].
+struct Bounded {
+    file: File,
+    left: Rc<Cell<u64>>,
+    full: Rc<Cell<bool>>,
+}
+
+impl Write for Bounded {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let Some(left) = self.left.get().checked_sub(buf.len() as u64) else {
+            self.full.set(true);
+            return Err(io::Error::other("the temporary files are at their limit"));
+        };
+        // What a failed or short write leaves over stays taken: the bound is never passed.
+        self.left.set(left);
+        self.file.write_all(buf)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
 }
 
 impl Stage for Scratch {
@@ -111,16 +160,21 @@ impl Stage for Scratch {
         };
         let file = tempfile::tempfile()?;
         files.insert(id, file.try_clone()?);
-        Ok(Box::new(file))
+        Ok(Box::new(Bounded {
+            file,
+            left: Rc::clone(&self.left),
+            full: Rc::clone(&self.full),
+        }))
     }
 
     fn remove(&mut self, id: u32) -> io::Result<()> {
-        if let Some(files) = &mut self.unpacked {
-            files.remove(&id);
+        if let Some(file) = self.unpacked.as_mut().and_then(|files| files.remove(&id)) {
+            self.left.set(self.left.get() + file.metadata()?.len());
         }
         Ok(())
     }
 
+    /// The bound is [`Bounded`]'s: exact, and told apart from a full disk.
     fn free_bytes(&self) -> io::Result<u64> {
         Ok(u64::MAX)
     }
@@ -179,8 +233,16 @@ fn tell(
         EntryKind::File => systems.header_len(system.unwrap_or_default(), primary.size),
         _ => 0,
     };
-    let sha1 = entry.sha1_hex();
     let size = primary.size - header;
+    if size == 0 {
+        reply.problems.push(Item::new(
+            codes::ROM_EMPTY,
+            at,
+            format!("{} is empty, so its hash names no game.", primary.name),
+        ));
+        return;
+    }
+    let sha1 = entry.sha1_hex();
     let dump = format!("{{ \"sha1\": \"{sha1}\", \"size\": {size} }}");
     reply.text.push_str(&format!(
         "{at}: {}\n  system {}\n  sha1   {sha1}\n",
@@ -219,7 +281,7 @@ fn tell(
         };
         reply
             .warnings
-            .push(Item::new(codes::ROM_SYSTEM_UNKNOWN, at.clone(), why));
+            .push(Item::new(codes::ROM_NO_SYSTEM, at.clone(), why));
     }
     if ruya_ids::extension(&primary.name).as_deref() == Some("chd") {
         reply.warnings.push(Item::new(
@@ -230,10 +292,36 @@ fn tell(
     }
 }
 
+/// The files each set that misses one names in vain, by the set's title, in the import's order: its
+/// problem is only `member-missing`, but a scan by the same code names them.
+fn missing(drive: &OneRom, systems: &Systems) -> io::Result<Vec<ScanIncomplete>> {
+    let mut sent: Vec<Message> = Vec::new();
+    let started = Instant::now();
+    import::run(
+        drive,
+        systems,
+        &Request::Scan,
+        &mut NoStage,
+        &mut sent,
+        &|| started.elapsed(),
+    )?;
+    Ok(sent
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::ScanIncomplete(set) => Some(set),
+            _ => None,
+        })
+        .collect())
+}
+
 /// `rom-hash`.
 pub fn run(args: &[String], _ctx: &Context) -> Result<Reply, Stop> {
     let p = parse(args, &SPEC)?;
-    let path = Path::new(&p.positional[0]);
+    rom_hash(Path::new(&p.positional[0]), MAX_SCRATCH)
+}
+
+/// The command for the file `path`, with `max_scratch` bytes of temporary files.
+fn rom_hash(path: &Path, max_scratch: u64) -> Result<Reply, Stop> {
     let not_a_file = || {
         Stop::Usage(format!(
             "{} is not a file; rom-hash takes one ROM file, archive, cue, gdi or m3u",
@@ -251,9 +339,7 @@ pub fn run(args: &[String], _ctx: &Context) -> Result<Reply, Stop> {
     };
     let systems = Systems::parse(IMAGE_SYSTEMS).map_err(Stop::Io)?;
     let drive = OneRom::new(folder, name).map_err(|e| Stop::io("cannot read", folder, &e))?;
-    let mut stage = Scratch {
-        unpacked: archive_kind(name).map(|_| BTreeMap::new()),
-    };
+    let mut stage = Scratch::new(name, max_scratch);
     let mut sent: Vec<Message> = Vec::new();
     let started = Instant::now();
     let ended = import::run(
@@ -265,6 +351,21 @@ pub fn run(args: &[String], _ctx: &Context) -> Result<Reply, Stop> {
         &|| started.elapsed(),
     )
     .map_err(|e| Stop::io("cannot read", path, &e))?;
+    let mut reply = Reply::default();
+    let mut games = Vec::new();
+    if stage.full.get() {
+        reply.problems.push(Item::new(
+            codes::ROM_SCRATCH_FULL,
+            name,
+            format!(
+                "The archive unpacks to more than {} MiB, the most rom-hash writes to the \
+                 temporary folder. The console may still import it.",
+                max_scratch >> 20
+            ),
+        ));
+        reply.fields.insert("games".into(), Value::Array(games));
+        return Ok(reply);
+    }
     if let Ended::Failed(failure) = ended {
         return Err(Stop::IoAt {
             path: path.display().to_string(),
@@ -272,8 +373,12 @@ pub fn run(args: &[String], _ctx: &Context) -> Result<Reply, Stop> {
         });
     }
 
-    let mut reply = Reply::default();
-    let mut games = Vec::new();
+    let misses = |m: &Message| matches!(m, Message::Problem { problem, .. } if *problem == Problem::MemberMissing);
+    let mut incomplete = if sent.iter().any(misses) {
+        missing(&drive, &systems).map_err(|e| Stop::io("cannot read", path, &e))?
+    } else {
+        Vec::new()
+    };
     for message in &sent {
         match message {
             Message::Problem {
@@ -295,11 +400,17 @@ pub fn run(args: &[String], _ctx: &Context) -> Result<Reply, Stop> {
                     "" => path.clone(),
                     inner => format!("{path}/{inner}"),
                 };
-                reply.problems.push(Item::new(
-                    codes::ROM_REFUSED,
-                    at,
-                    format!("The console's import refuses this: {problem}."),
-                ));
+                let mut why = format!("The console's import refuses this: {problem}");
+                if *problem == Problem::MemberMissing {
+                    let title = ruya_systems::title(at.rsplit('/').next().unwrap_or(&at));
+                    if let Some(n) = incomplete.iter().position(|set| set.title == title) {
+                        why.push_str(&format!(" ({})", incomplete.remove(n).missing.join(", ")));
+                    }
+                }
+                why.push('.');
+                reply
+                    .problems
+                    .push(Item::new(codes::ROM_REFUSED, at, why).because(problem.as_str()));
             }
             Message::Entry(entry) => {
                 let signed = sign(&systems, entry, &drive, &mut stage)
@@ -323,6 +434,47 @@ pub fn run(args: &[String], _ctx: &Context) -> Result<Reply, Stop> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::zipw::{write_zip, Entry, FileSrc, Item, Options};
+
+    /// An archive's files take the bound and no byte more; a loose file takes nothing.
+    #[test]
+    fn the_temporary_files_are_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = |name: &str, tag: u8| Entry {
+            name: name.into(),
+            item: Item::File {
+                src: FileSrc::Bytes(vec![tag; 3000]),
+                size: 3000,
+                crc: None,
+                executable: false,
+            },
+        };
+        let zip = dir.path().join("Game.zip");
+        let entries = vec![entry("a.nes", 1), entry("b.gb", 2)];
+        write_zip(File::create(&zip).unwrap(), entries, Options::default()).unwrap();
+        let codes = |path: &Path, max| -> Vec<String> {
+            let reply = rom_hash(path, max).unwrap();
+            assert!(reply.fields["games"].is_array());
+            reply.problems.into_iter().map(|p| p.code).collect()
+        };
+        assert_eq!(codes(&zip, 6000), [""; 0]);
+        assert_eq!(codes(&zip, 5999), ["rom.scratch_full"]);
+        let loose = dir.path().join("a.nes");
+        std::fs::write(&loose, vec![7; 3000]).unwrap();
+        assert_eq!(codes(&loose, 0), [""; 0]);
+    }
+
+    /// The bytes of a removed file may be written again.
+    #[test]
+    fn a_removed_file_gives_its_bytes_back() {
+        let mut stage = Scratch::new("Game.zip", 10);
+        stage.create(1).unwrap().write_all(&[0; 8]).unwrap();
+        assert!(stage.create(2).unwrap().write_all(&[0; 8]).is_err());
+        assert!(stage.full.get());
+        stage.remove(1).unwrap();
+        assert_eq!(stage.left.get(), 10);
+        stage.create(3).unwrap().write_all(&[0; 10]).unwrap();
+    }
 
     /// The drive shows the named file, the files its descriptors name whatever their case, and
     /// nothing else of the folder.

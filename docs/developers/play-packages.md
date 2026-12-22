@@ -515,14 +515,30 @@ Game.smc: file
   dumps  { "sha1": "0123456789abcdef0123456789abcdef01234567", "size": 524288 }
 ```
 
-Name the dump, its zip or 7z, or for a disc in tracks its `.cue`, `.gdi` or `.m3u`, never one track. It reads that file and the files a set names next to it, nothing else, and sends nothing anywhere. When the file does not tell its system (`rom.system_unknown`), you write the system yourself. The rules it follows:
+Name the dump, its zip or 7z, or for a disc in tracks its `.cue`, `.gdi` or `.m3u`, never one track. It reads that file and the files a set names next to it, nothing else, and sends nothing anywhere. A zip's or 7z's files are unpacked to temporary files, at most 8 GiB (a dual-layer DVD image fits); for a larger archive (`rom.scratch_full`) unpack it and name the file. When the file does not tell its system (`rom.no_system`), you write the system yourself.
+
+With `--json` the result has `games`, a list with one object for each game found:
+
+| Field | Meaning |
+|---|---|
+| `path` | The file you named; for a game in an archive the archive, `/` and the path in it |
+| `kind` | `file`, `cue`, `gdi` or `m3u` |
+| `system` | The system id for `requires.rom[].system`, or `null` when the file does not tell it (`rom.no_system`) |
+| `sha1` | The dump's `sha1` |
+| `size` | The dump's `size` in bytes, without a copier header; never 0 (an empty file is the problem `rom.empty`) |
+| `header` | The bytes of the copier header before the dump, 0 for none |
+| `primary` | The name of the file whose hash it is: a set's largest data track, else the file itself |
+
+An archive can give several games, or none. The import judges each file on its own, so a result with problems (`ok` is `false`, exit code `1`) can still have games, whose hashes are right: check `ok` and `problems` before you use the list as complete. A `rom.refused` problem has one more field, `reason`, the import's own name of the problem, such as `member-missing`, `member-not-file` or `bad-archive`; the message names the files a set misses. On exit codes `2` and `3` there is no `games`.
+
+The rules it follows:
 
 - **One file** (a cartridge, a plain disc image): the file's own SHA-1, as `sha1sum` prints it. A game imported from a zip or 7z has the hash of the unpacked file, never the archive's.
 - **A SNES file with a copier header** (`.smc`, its size % 1024 is 512): the SHA-1 of the bytes **after** the 512-byte header, which is the headerless `.sfc`'s `sha1sum`. The player may have either file. The one you get is the file as it was imported: skip its `header` bytes ([ListRoms](roms.md#listing-and-opening)) if your code reads the dump.
 - **No other header or byte order is taken into account.** A `.nes` file's hash includes its 16-byte iNES header, so the hash of the bytes without it matches nothing. A Nintendo 64 dump has another hash in each byte order (`.z64`, `.v64`, `.n64`): list every one your game can read, each as its own dump.
 - **A cue or gdi set** (a disc in tracks): the SHA-1 of the whole file of its **largest data track**, the first on a tie, as the disc databases list it; on a Dreamcast disc that is usually track 3. In a cue that keeps every track in one `.bin`, that file is the whole `.bin`. It is never the `.cue`'s or `.gdi`'s own hash: that is a text file that differs between copies.
 - **An m3u set** (several discs): the first disc's hash, by the rules above.
-- **A CHD**: the console records the SHA-1 of the `.chd` file itself, a compressed container whose bytes depend on the tool and settings that made it. So **never list a CHD's hash alone**: it matches no cue or bin copy, and few other CHDs. List the track's hash too; a player whose copy is another CHD then has no match.
+- **A CHD**: the console records the SHA-1 of the `.chd` file itself, a compressed container whose bytes depend on the tool and settings that made it. So **never list a CHD's hash alone**: it matches no cue or bin copy, and few other CHDs. List the track's hash too; a player whose copy is another CHD then has no match. The same holds for the other compressed containers the console takes: `.cso` and `.pbp` (PSP, PlayStation), `.gcz` and `.rvz` (GameCube, Wii), `.wux` and `.wua` (Wii U), `.adz` and `.dms` (Amiga); and for `.wbfs`, which leaves out the unused parts of a Wii disc. The console records the hash of the container, never of the disc in it. `ruya-pack` warns for a CHD only (`rom.chd`).
 
 - **What it grants.** Your generated app gets exactly one more sandbox line, `[System Bus Policy] org.ruyaos.Platform1=talk`: the console's ROM door, the same one every sandboxed ROM app talks to ([ROMs](roms.md)). Nothing else: no bus name, policy or value is read from your package, and a package without `requires.rom` has no system bus at all. The player reads it as "Asks for your own copy of a game", low risk, so an unsigned package with it installs in developer mode; an update that adds it is shown as "The update adds: Asks for your own copy of a game".
 - **What it does not grant.** It pre-authorises nothing. Your game asks the door like any app: `org.ruyaos.Platform1.Roms.RequestRomAccess` with the scope `hash`, the `system` and the `sha1`s of your dumps as `sha1s`, then `OpenRom` of the entry the answer names, which gives read-only file descriptors ([ROMs](roms.md) has the calls, statuses and the order to set them up in). The player answers on the console's card, and that card is the only gate: your hash list tells the player which dumps your game can use, but it does not limit what your game may ask the door for. When the player's collection has no matching dump, your game gets no file: the card says so and offers only Cancel.
@@ -724,9 +740,11 @@ Common ones first:
 | `revoked.key` | This package, key or runner is on the revocation list; do not distribute it. |
 | `revoked.runner` | This package, key or runner is on the revocation list; do not distribute it. |
 | `rom.chd` | List the hash of the disc's cue, gdi or iso copy as well: run rom-hash on that copy. |
+| `rom.empty` | Name a whole dump: an empty file is a failed copy or a placeholder. |
+| `rom.no_system` | Write the game's system into requires.rom yourself, as a system id of the console's systems.toml. |
 | `rom.not_a_game` | Name a dump of a system the console knows, with its usual file extension; for a disc in tracks, name its .cue, .gdi or .m3u. |
 | `rom.refused` | Give the import what the message names: a set needs every file it lists next to it, and an archive must be whole, unencrypted and hold no other archive. |
-| `rom.system_unknown` | Write the game's system into requires.rom yourself, as a system id of the console's systems.toml. |
+| `rom.scratch_full` | Unpack the archive yourself and run rom-hash on the file in it, or on its cue, gdi or m3u: that writes no temporary file. |
 | `rotation.not_by_old_key` | Rotate with ruya-pack sign --rotate-from &lt;old key file&gt;, from the key the console last saw. |
 | `rotation.replayed` | Rotate with ruya-pack sign --rotate-from &lt;old key file&gt;, from the key the console last saw. |
 | `rotation.to_retired_key` | Rotate with ruya-pack sign --rotate-from &lt;old key file&gt;, from the key the console last saw. |

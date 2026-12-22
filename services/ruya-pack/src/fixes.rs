@@ -42,7 +42,11 @@ pub mod codes {
     /// The hash is a CHD container's, which matches no other copy of the disc.
     pub const ROM_CHD: &str = "rom.chd";
     /// The file does not tell which system it is for; the player chooses one on the console.
-    pub const ROM_SYSTEM_UNKNOWN: &str = "rom.system_unknown";
+    pub const ROM_NO_SYSTEM: &str = "rom.no_system";
+    /// The file whose hash is the game's is empty.
+    pub const ROM_EMPTY: &str = "rom.empty";
+    /// An archive unpacks to more than the tool writes to the temporary folder.
+    pub const ROM_SCRATCH_FULL: &str = "rom.scratch_full";
 
     /// Every code of this module.
     pub const ALL: &[&str] = &[
@@ -64,7 +68,9 @@ pub mod codes {
         ROM_NOT_A_GAME,
         ROM_REFUSED,
         ROM_CHD,
-        ROM_SYSTEM_UNKNOWN,
+        ROM_NO_SYSTEM,
+        ROM_EMPTY,
+        ROM_SCRATCH_FULL,
     ];
 }
 
@@ -97,7 +103,9 @@ const FIXES: &[(&str, &str)] = &[
     ("rom.not_a_game", "Name a dump of a system the console knows, with its usual file extension; for a disc in tracks, name its .cue, .gdi or .m3u."),
     ("rom.refused", "Give the import what the message names: a set needs every file it lists next to it, and an archive must be whole, unencrypted and hold no other archive."),
     ("rom.chd", "List the hash of the disc's cue, gdi or iso copy as well: run rom-hash on that copy."),
-    ("rom.system_unknown", "Write the game's system into requires.rom yourself, as a system id of the console's systems.toml."),
+    ("rom.empty", "Name a whole dump: an empty file is a failed copy or a placeholder."),
+    ("rom.scratch_full", "Unpack the archive yourself and run rom-hash on the file in it, or on its cue, gdi or m3u: that writes no temporary file."),
+    ("rom.no_system", "Write the game's system into requires.rom yourself, as a system id of the console's systems.toml."),
     // runner.json of a bundled copy (05 section 6.2.1)
     ("runner.format_too_new", "Install a newer ruya-pack; the bundled runner's runner.json uses a newer format than the tool knows."),
     ("runner.kind_mismatch", "Set kind in runner.json to the component's type, or bundle the runner under a component of its own type."),

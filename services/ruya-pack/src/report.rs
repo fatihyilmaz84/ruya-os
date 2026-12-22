@@ -30,6 +30,8 @@ pub struct Item {
     pub message: String,
     /// One line on how to fix it, from [`fixes::fix_for`].
     pub fix: String,
+    /// The cause as another tool of the console names it ([`Item::because`]).
+    pub reason: Option<String>,
 }
 
 impl Item {
@@ -40,11 +42,24 @@ impl Item {
             path: path.into(),
             message: message.into(),
             fix: fixes::fix_for(code).to_string(),
+            reason: None,
         }
     }
 
+    /// The item with its `reason`, a name a program can compare: `rom.refused` has the console's
+    /// import's own name of the problem.
+    pub fn because(mut self, reason: &str) -> Item {
+        self.reason = Some(reason.to_string());
+        self
+    }
+
     pub(crate) fn json(&self) -> Value {
-        json!({"code": self.code, "path": self.path, "message": self.message, "fix": self.fix})
+        let mut item =
+            json!({"code": self.code, "path": self.path, "message": self.message, "fix": self.fix});
+        if let Some(reason) = &self.reason {
+            item["reason"] = json!(reason);
+        }
+        item
     }
 
     fn text(&self, label: &str) -> String {
