@@ -53,6 +53,7 @@ fn with_flatpak(state: PathBuf, runner: Arc<FakeRunner>) -> (Harness, Seen) {
             tier: req.tier,
             assessment: req.assessment,
             signatures: req.signatures,
+            record: req.record,
         };
         let fc = FlatpakCommit::new(&state, Box::new(runner.clone())).keeping_owner();
         let mut phases = Vec::new();
@@ -228,6 +229,7 @@ fn the_layout_still_refuses_a_reserved_top_level_name_in_the_tree() {
                 tier: req.tier,
                 assessment: req.assessment,
                 signatures: req.signatures,
+                record: req.record,
             };
             s2.lock().unwrap().push(
                 commit::lay_out(&request)

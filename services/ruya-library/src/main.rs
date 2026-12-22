@@ -20,6 +20,7 @@ use ruya_library::dbus::{
     OBJECT_PATH,
 };
 use ruya_library::flatpak::{AppLister, FixtureLister};
+use ruya_library::installed::Announcer;
 use ruya_library::pictures::{IconWorker, CACHE_DIR};
 use ruya_library::roms::{self, SystemNames};
 use ruya_library::watch::Watcher;
@@ -335,16 +336,16 @@ const FLATPAK_ROOT: &str = "/var/lib/flatpak";
 const POLL: Duration = Duration::from_secs(2);
 
 /// Looks at the installation every `POLL`; when apps were installed or removed, scans again and
-/// sends `ItemsChanged` if the list differs (T-163). Runs on its own thread: the scan runs
+/// sends `ItemsChanged` if the list differs (T-163). `InstalledAppsChanged` goes first: it needs no
+/// `flatpak`, and who waits for it asks a player (ADR-064). Runs on its own thread: the scan runs
 /// `flatpak`. The change detection is `ruya_flatpak::installation::apps` and `ruya_library::watch`.
 fn watch_installation(connection: &zbus::Connection, root: &Path, baseline: Fingerprint) {
     let mut watcher = Watcher::new();
     watcher.changed(baseline);
+    let mut announcer = Announcer::default();
     loop {
         std::thread::sleep(POLL);
-        if !watcher.changed(installation::apps(root)) {
-            continue;
-        }
+        let moved = watcher.changed(installation::apps(root));
         futures_lite::future::block_on(async {
             let iface = match connection
                 .object_server()
@@ -357,8 +358,11 @@ fn watch_installation(connection: &zbus::Connection, root: &Path, baseline: Fing
                     return;
                 }
             };
-            let changed = iface.get().await.refresh();
-            if changed {
+            let installed = iface.get().await.installed();
+            if announcer.look(&installed, moved) {
+                LibraryIface::announce_installed(iface.signal_emitter()).await;
+            }
+            if moved && iface.get().await.refresh() {
                 LibraryIface::announce(iface.signal_emitter()).await;
             }
         });

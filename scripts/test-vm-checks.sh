@@ -3329,6 +3329,17 @@ grep -q 'remove_app "play.$appid"' "$here/vm-play-check.sh" && pass "vm-play-che
 ! sed -n '/^play_clean() {/,/^}/p' "$here/vm-library-check.sh" | grep -q 'flatpak uninstall' && sed -n '/^play_clean() {/,/^}/p' "$here/vm-library-check.sh" | grep -q 'vm-play-check.sh" removeapp' && pass "vm-library-check.sh play_clean removes the sample through vm-play-check.sh removeapp" || fail "vm-library-check.sh play_clean: not through removeapp"
 # RUY-1001: GetRunnerChoice returns status and choice (two strings, `ss`).
 cj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" choicejudge "$2" 2>&1; }
+# RUY-2145 (ADR-064): InstalledApps as busctl --json=short prints it.
+inj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" installedjudge "${@:2}" 2>&1; }
+in_app="${fixture_ns}.TestGame"
+in_ok='{"type":"sa(ssss)","data":["ok",[["org.ruyaos.RomManager","image","c0","image"],["'"$in_app"'","system","ab12","remote:libtest"]]]}'
+expect_contains "vm-library-check.sh installedjudge: the build and the maker" "$(inj "$in_ok" "$in_app" ab12 remote:libtest)" "PASS: InstalledApps has $in_app in ab12 build"
+expect_contains "vm-library-check.sh installedjudge: another commit fails" "$(inj "$in_ok" "$in_app" ab13 remote:libtest)" "FAIL: InstalledApps: status ok, $in_app is [['system', 'ab12', 'remote:libtest']]"
+expect_contains "vm-library-check.sh installedjudge: another maker fails" "$(inj "$in_ok" "$in_app" ab12 "")" "FAIL: InstalledApps:"
+expect_contains "vm-library-check.sh installedjudge: an app that should be gone fails" "$(inj "$in_ok" "$in_app")" "FAIL: InstalledApps:"
+expect_contains "vm-library-check.sh installedjudge: an app that is gone" "$(inj "$in_ok" org.example.Gone)" "PASS: InstalledApps has org.example.Gone in no build"
+expect_contains "vm-library-check.sh installedjudge: gone from an answer that is not ok fails" "$(inj '{"type":"sa(ssss)","data":["failed",[]]}' org.example.Gone)" "FAIL: InstalledApps: status failed"
+expect_contains "vm-library-check.sh installedjudge: an error is no reply" "$(inj 'Call failed: Access denied' org.example.Gone)" "FAIL: InstalledApps: status no reply"
 expect_contains "vm-library-check.sh choicejudge: ss \"ok\" \"system\" is the system choice" "$(cj 'ss "ok" "system"' system)" "PASS: the reply is ok with the choice system"
 expect_contains "vm-library-check.sh choicejudge: ss \"ok\" \"package\" is the package choice" "$(cj 'ss "ok" "package"' package)" "PASS: the reply is ok with the choice package"
 expect_contains "vm-library-check.sh choicejudge: the one-string form is not the reply" "$(cj 's "ok" "system"' system)" "FAIL: the reply is not ok with the choice system"

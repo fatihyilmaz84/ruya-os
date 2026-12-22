@@ -186,6 +186,7 @@ fn a_rotation_hands_the_id_to_a_new_key_and_the_console_follows_it() {
             first_seen: 0,
             seq: 0,
             retired: vec![],
+            claim: "5b0c6f1de2a94738b1c05d9e7f3a2648".into(),
         })
         .unwrap();
 
@@ -288,6 +289,7 @@ fn a_second_rotation_carries_the_first_and_numbers_itself_two() {
             first_seen: 0,
             seq: 0,
             retired: vec![],
+            claim: "5b0c6f1de2a94738b1c05d9e7f3a2648".into(),
         })
         .unwrap();
     let i = console(&zip_source(&zip), &store).unwrap_or_else(|e| panic!("{:?}", e.problems()));

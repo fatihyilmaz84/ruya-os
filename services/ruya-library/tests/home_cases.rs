@@ -5,13 +5,12 @@
 use futures_lite::{future, StreamExt};
 use ruya_library::dbus::{LibraryIface, Sources, OBJECT_PATH};
 use serde_json::Value as Json;
-use zbus::connection::{socket::Channel, Builder};
 use zbus::export::serde::Serialize;
 use zbus::zvariant::{DynamicType, OwnedValue};
 use zbus::{Connection, MessageStream};
 
 mod common;
-use common::{steam_read, Lister};
+use common::{served, steam_read, Lister};
 
 const CASES: &str = include_str!("../../../api/cases/library-home.json");
 const INTERFACE: &str = "org.ruyaos.Library1";
@@ -39,20 +38,7 @@ impl Bus {
             systems: None,
         });
         lib.activate("p1").unwrap();
-        let (served, called) = Channel::pair();
-        let guid = zbus::Guid::generate();
-        let end = |socket| {
-            Builder::authenticated_socket(socket, guid.clone())
-                .unwrap()
-                .p2p()
-        };
-        let server = end(served)
-            .serve_at(OBJECT_PATH, lib)
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
-        let client = end(called).build().await.unwrap();
+        let (server, client) = served(lib).await;
         let bus = Bus {
             messages: MessageStream::from(&client),
             server,

@@ -9,6 +9,7 @@
 
 pub mod escape;
 pub mod installation;
+pub mod maker;
 pub mod oars;
 pub mod reserved;
 pub mod scope;
@@ -149,6 +150,14 @@ impl Installation {
         match self {
             Installation::System => "--system",
             Installation::Image => "--installation=ruyaos",
+        }
+    }
+
+    /// Its word on the bus (`Library1.InstalledApps`).
+    pub fn word(self) -> &'static str {
+        match self {
+            Installation::System => "system",
+            Installation::Image => "image",
         }
     }
 
