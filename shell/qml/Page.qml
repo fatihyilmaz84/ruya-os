@@ -62,16 +62,33 @@ FocusScope {
     // `rows`, `note` and `exists` are read in bindings: they follow what they read. null: the Library's items.
     property var surfaceOptions: null
 
+    // A page moves the focus only while it has it, and settles when it gets it back (RUY-2096): under "Who's playing?", the
+    // Hub, a page or a dialog over it, its content comes and goes without a word. So a page never calls `focusContent()` for
+    // a change that comes by itself (an answer, a job, a drive, its own opening): it asks `settleFocus` after the change, or
+    // `toContent()` to start over on the content. Both wait for the focus.
+
     // Gives the focus to what the page starts on; a page whose content comes and goes has its own.
     function focusContent() {}
     // The items of the page that hold the focus for want of something better: its own scope, a grid with no card left.
     property var idleHolders: []
-    // After a change of the content: the focus goes to the content when nothing has it, or only the page or an idle holder.
+    property bool contentWanted: false
+    // After a change of the content: the focus goes to the content when only the page or an idle holder has it, or an item
+    // that has gone.
     function settleFocus() {
+        if (!activeFocus)
+            return
         const holder = Window.activeFocusItem
-        if (!holder || holder === page || idleHolders.includes(holder))
+        if (contentWanted || holder === page || !holder.visible || !holder.enabled || idleHolders.includes(holder)) {
+            contentWanted = false
             focusContent()
+        }
     }
+    // The focus goes to the content, wherever in the page it is: now, or when the page gets it back.
+    function toContent() {
+        contentWanted = true
+        Qt.callLater(settleFocus)
+    }
+    onActiveFocusChanged: if (activeFocus) Qt.callLater(settleFocus)
 
     // Whether a Library item runs for the signed-in profile, set by the Shell: function (itemId) -> "running" |
     // "closing" | "". A grid of cards shows the state as the card's pill and the Apps page lists running ones first.

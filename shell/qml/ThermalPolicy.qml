@@ -19,7 +19,10 @@ Item {
     // How long a critical level may hold before the console powers off.
     property int poweroffMs: 60000
 
+    readonly property alias notice: notice
     readonly property bool noticeShown: notice.shown
+    // The notice closed; `target` is the item it opened over, or what the Shell put there since.
+    signal noticeClosed(Item target)
     readonly property bool poweroffPending: poweroffTimer.running
 
     property bool hotNotified: false
@@ -139,6 +142,7 @@ Item {
         objectName: "thermalNotice"
         anchors.fill: parent
         u: policy.u
+        onClosed: target => policy.noticeClosed(target)
     }
 
     Component.onCompleted: apply()

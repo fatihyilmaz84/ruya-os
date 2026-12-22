@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use crate::usage::{
-    day_of, format_day, parse_day, DayRow, EndReason, Ledger, SessionRecord, Zone, MIN_SESSION_SECS,
+    day_of, format_day, parse_day, DayRow, EndReason, Ledger, SessionRecord, Zone, MAX_LAST_PLAYED,
+    MIN_SESSION_SECS,
 };
 use crate::usage_store::UsageStore;
 use ruya_ids::valid_profile_id;
@@ -533,6 +534,18 @@ impl<S: UsageStore, Z: Zone> Tracker<S, Z> {
         Ok((format_day(today), rows))
     }
 
+    /// `GetLastPlayed`: item id to unix seconds, running ones included.
+    pub fn last_played(
+        &mut self,
+        profile: &str,
+        unix: i64,
+    ) -> Result<HashMap<String, i64>, String> {
+        let open = self.open_records(profile, unix);
+        Ok(self
+            .ledger(profile, unix)?
+            .last_played(unix, MAX_LAST_PLAYED, &open))
+    }
+
     /// `ClearHistory`: the ledger and the saved heartbeats go; running sessions start again
     /// from zero (what was already counted belongs to the history that was just cleared).
     pub fn clear(&mut self, profile: &str, unix: i64) {
@@ -1017,6 +1030,12 @@ mod tests {
             .list("p1", 0, 10, c.wall)
             .map(|s| s.len() == 1)
             .unwrap_or(false));
+        let item = ruya_ids::flatpak_item(A);
+        assert_eq!(
+            t.last_played("p1", c.wall),
+            Ok(HashMap::from([(item, c.wall)]))
+        );
+        assert_eq!(t.last_played("p2", c.wall), Ok(HashMap::new()));
     }
 
     #[test]
@@ -1167,7 +1186,9 @@ mod tests {
         quit(&mut t, &c, IA);
         start(&mut t, &c, IB, "p1", B);
         run(&mut t, &mut c, 60, "p1", Some(IB), Attention::Active);
+        assert_eq!(t.last_played("p1", c.wall).map(|l| l.len()), Ok(2));
         t.clear("p1", c.wall);
+        assert_eq!(t.last_played("p1", c.wall), Ok(HashMap::new()));
         assert!(t.store().ledgers.is_empty());
         assert!(t.store().opens.is_empty());
         assert!(sessions(&mut t, "p1", &c).is_empty());
@@ -1195,6 +1216,39 @@ mod tests {
         assert!(sessions(&mut t, "p1", &c).is_empty());
         assert_eq!(sessions(&mut t, "p2", &c).len(), 1);
         assert_eq!(t.store.profiles(), ["p2"]);
+    }
+
+    /// On the disk: everything in the folder goes, also what is written once the profile is gone.
+    #[test]
+    fn deleting_a_profile_leaves_no_file_of_it() {
+        use crate::usage::testing::rec;
+        use crate::usage_store::FileStore;
+        let root = std::env::temp_dir().join(format!("ruya-usage-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = FileStore::new(&root);
+        for p in ["p1", "p2"] {
+            assert_eq!(store.append(p, &rec(A, 1_000, 60, 5)), Ok(()));
+            assert_eq!(
+                store.write_open(p, "100-unit", &rec(A, 2_000, 60, 5)),
+                Ok(())
+            );
+            assert!(std::fs::write(root.join(p).join("ledger.corrupt-7"), "x").is_ok());
+        }
+        let mut t = Tracker::new(store, FixedZone(0));
+        let keep = ["p2".to_owned()];
+        assert_eq!(t.purge_except(&keep), ["p1"]);
+        assert!(!root.join("p1").exists());
+        for left in ["ledger.tsv", "open", "ledger.corrupt-7"] {
+            assert!(root.join("p2").join(left).exists(), "{left} of who stays");
+        }
+        assert_eq!(t.store.append("p1", &rec(A, 3_000, 60, 5)), Ok(()));
+        assert_eq!(
+            t.purge_except(&keep),
+            ["p1"],
+            "a late write goes the next time"
+        );
+        assert!(!root.join("p1").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

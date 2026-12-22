@@ -8,6 +8,10 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+namespace ruya::boxart {
+class Loader;
+}
+
 // QML face of org.ruyaos.Platform1.RomsManage (RuyaPlatform, ADR-015 A3.1, ADR-048 A12), the manager door
 // the ROM Manager app uses. Public and first-party only (every element tagged experimental, RUY-1390): on a
 // console the service admits the image's manager apps alone, any other caller hears "not-allowed". One-to-one with
@@ -16,6 +20,7 @@
 // XML's keys (ManageEntry, Candidate, Location, Settings, ManageJob), ListSystems' and a member's
 // structs maps by the XML's field names. The signals reach an app only after Lifecycle.registerInstance().
 // Backend: RUYA_SERVICES (ServicesChoice.h), as Lifecycle.
+// Beside the XML's members it has one of its own, artUrl(): OpenArt's fds as pictures (BoxArtLoader.h, ADR-048 A33.8).
 class RomsManage : public QObject
 {
     Q_OBJECT
@@ -53,9 +58,15 @@ public:
     Q_INVOKABLE int cancelJob(const QString &job);
     Q_INVOKABLE int importAvailable();
     // An admin's (RUY-1834): every box art file goes, the entries stay; entriesChanged names the entries
-    // that had art in `changed`. Direct, no card. (OpenArt is served but not bound: an fd needs a kit
-    // image path.)
+    // that had art in `changed`. Direct, no card.
     Q_INVOKABLE int deleteArtwork();
+
+    // The box art of an entry as an Image source (CoverCard's `picture`), from the `id` and `art` of its
+    // ManageEntry record; "" for an empty or malformed one. Opaque and good for this run of the app only: never
+    // store or take it apart. The kit opens the pictures (OpenArt) in batches, for the cards that are there, asks
+    // again after "busy" and "rate-limited" and keeps them in memory; the picture may be newer than the token. An
+    // image error means "show the placeholder", which CoverCard does by itself. No call of its own, so no signal.
+    Q_INVOKABLE QString artUrl(const QString &id, const QString &token) const;
 
     // Tests only, and only with the mock (otherwise no-ops; MockRomsManageBackend.h has the collection and
     // the rules). mockFire(event, value): "entries-changed" ({added, removed, changed}), "job-changed" (a
@@ -74,6 +85,10 @@ public:
     // RUY-1409); mockRemove(ids): removes entries; both send EntriesChanged as the door does.
     // mockSetSystems(records): the door's systems become these `{id, name}` records (the systems file's order; a library
     // with the image's whole table of 100 and more systems, RUY-1876); the entries stay.
+    // An entry with an `art` token (mockPut) has a cover: a small picture of one colour, made of its id and token.
+    // mockArt(id, kind): what OpenArt gives for it instead: "left-out", "newer" (the token "newer"), "broken" (no
+    // picture), "huge" (over the kit's 1024 px); "" the cover again. mockArtState(): {calls: the ids of each OpenArt
+    // call since mockReset(), files: how many of the files it gave are open}.
     Q_INVOKABLE bool mockFire(const QString &event, const QVariant &value = QVariant());
     Q_INVOKABLE bool mockRole(const QString &role);
     Q_INVOKABLE void mockAdmit(bool admitted);
@@ -87,6 +102,8 @@ public:
     Q_INVOKABLE void mockPut(const QVariantList &records);
     Q_INVOKABLE void mockRemove(const QStringList &ids);
     Q_INVOKABLE void mockSetSystems(const QVariantList &records);
+    Q_INVOKABLE void mockArt(const QString &id, const QString &kind);
+    Q_INVOKABLE QVariantMap mockArtState() const;
 
 signals:
     void listEntriesFinished(int call, const QString &status, const QVariantList &entries);
@@ -116,6 +133,9 @@ signals:
 private:
     template<typename Mock>
     Mock *mockBackend() const;
+    // Sends a call of the app: DoorCalls::send, counted against the rate the box art shares with it.
+    int send(const char *name, const QVariantList &args);
 
     DoorCalls m_door;
+    ruya::boxart::Loader *m_art;
 };

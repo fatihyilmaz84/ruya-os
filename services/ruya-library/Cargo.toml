@@ -16,7 +16,7 @@ futures-lite = "2"
 serde_json = "1"  # play.json and trust.json of a .play app; already built for ruya-play, no new download
 ruya-play-art = { path = "../ruya-play-art" }  # art_roles, shared with ruya-play, and the picture roles' limits; never its decoders (ADR-063 point 1, tests/icons.rs)
 ruya-artvet-wire = { path = "../ruya-artvet-wire" }  # the picture helper's client: an untrusted picture's bytes in, one WebP out (ADR-063)
-ruya-flatpak = { path = "../ruya-flatpak" }  # PLAY_REMOTE, the remote a .play app is installed from, shared with ruya-play and ruya-store (RUY-1270)
+ruya-flatpak = { path = "../ruya-flatpak" }  # PLAY_REMOTE, shared with ruya-play and ruya-store (RUY-1270); who made an app (ADR-064)
 ruya-play-launch = { path = "../ruya-play-launch" }  # dry_run: the launcher's own runner resolution, so the item says what the launch will say (pulls in ruya-play-format)
 ruya-play-format = { path = "../ruya-play-format" }  # Override, the runner choice dry_run takes (already built for ruya-play-launch)
 blocking = "1"  # runs the scan (file and process I/O) off the executor; already in the tree through zbus

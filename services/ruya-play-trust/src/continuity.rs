@@ -5,7 +5,7 @@ use crate::error::TrustError;
 use crate::keys::PublicKey;
 use crate::signing::Signatures;
 use crate::statement::RotationStatement;
-use crate::store::{IdRecord, TrustStore, MAX_RETIRED};
+use crate::store::{new_claim, IdRecord, TrustStore, MAX_RETIRED};
 use crate::time::UnixSeconds;
 
 /// How the package's key relates to the id's record.
@@ -127,7 +127,8 @@ pub fn continuity_of(
 }
 
 /// Record a finished install of `id` (after the commit step succeeded): first sight records the
-/// key, a rotation moves the id to the new key and retires the old one.
+/// key and draws the id's claim, a rotation moves the id to the new key, retires the old one and
+/// keeps the claim (ADR-064).
 pub fn record_install(
     store: &mut dyn TrustStore,
     id: &str,
@@ -142,6 +143,7 @@ pub fn record_install(
             first_seen: now,
             seq: *seq,
             retired: Vec::new(),
+            claim: new_claim()?,
         }),
         (Continuity::Rotated { from, to, seq }, _) => {
             let Some(mut record) = store.get(id)? else {

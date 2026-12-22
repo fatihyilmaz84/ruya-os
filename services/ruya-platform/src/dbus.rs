@@ -15,6 +15,7 @@ use zbus::names::{BusName, UniqueName};
 use zbus::object_server::{ResponseDispatchNotifier, SignalEmitter};
 use zbus::{interface, Connection, MatchRule, MessageStream};
 
+use crate::builds::AppList;
 use crate::door::{may_manage, may_notify, with, Manager};
 use crate::identity::Caller;
 use crate::lifecycle::{self, Event};
@@ -255,15 +256,23 @@ pub struct ManageIface<G> {
     core: Shared,
     checks: Checks,
     gd: Arc<G>,
+    apps: Arc<AppList>,
     after: Arc<Executor<'static>>,
 }
 
 impl<G: BusGameData> ManageIface<G> {
-    pub fn new(core: Shared, checks: Checks, gd: Arc<G>, after: Arc<Executor<'static>>) -> Self {
+    pub fn new(
+        core: Shared,
+        checks: Checks,
+        gd: Arc<G>,
+        apps: Arc<AppList>,
+        after: Arc<Executor<'static>>,
+    ) -> Self {
         ManageIface {
             core,
             checks,
             gd,
+            apps,
             after,
         }
     }
@@ -323,9 +332,19 @@ impl<G: BusGameData> ManageIface<G> {
         conn: &Connection,
         change: impl FnOnce(&mut Platform, Manager) -> Status,
     ) -> String {
-        let Some(by) = self.manager(header, conn).await else {
-            return Status::NotAllowed.as_str().to_owned();
-        };
+        match self.manager(header, conn).await {
+            Some(by) => self.changed(by, conn, change).await,
+            None => Status::NotAllowed.as_str().to_owned(),
+        }
+    }
+
+    /// [`ManageIface::change`] by `by`, who may manage.
+    async fn changed(
+        &self,
+        by: Manager,
+        conn: &Connection,
+        change: impl FnOnce(&mut Platform, Manager) -> Status,
+    ) -> String {
         let status = answer(with(&self.core, |door| change(door, by)));
         send_manage_pending(&self.core, conn).await;
         status
@@ -395,7 +414,13 @@ impl<G: BusGameData> ManageIface<G> {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> String {
-        self.change(&header, conn, |door, by| {
+        let Some(by) = self.manager(&header, conn).await else {
+            return Status::NotAllowed.as_str().to_owned();
+        };
+        if allowed {
+            self.apps.know(&self.core, app_id).await;
+        }
+        self.changed(by, conn, |door, by| {
             door.set_permission(profile_id, app_id, capability, allowed, by)
         })
         .await

@@ -378,7 +378,7 @@ function Get-SampleVmFiles([string]$Repo) {
     # repository (RUY-1534): the guest has no compiler, so vm-platform-check.sh chip8 makes the 418 bytes from it with
     # python3, from /root/test.ch8.hex.
     $data = @(Join-Path $Repo "samples\chip8\rom\test.ch8.hex" | Where-Object { Test-Path $_ })
-    # The ROM-door sample's package folder (play.json and art/), zipped: vm-play-check.sh rom-door, rom-tile and vm-library-check.sh
+    # The ROM-door sample's package folder (play.json and art/), zipped: vm-play-check.sh rom-build, rom-door, rom-tile and vm-library-check.sh
     # romlink build their .play from it (RUY-1973), so the sample and the checks cannot drift.
     $pkgZip = New-RomPackageZip $Repo
     if ($pkgZip) { $data += $pkgZip }
@@ -404,10 +404,45 @@ function New-RomPackageZip([string]$Repo) {
     return $zip
 }
 
+# Why a built file must not go to the guest, "" when it may: its <file>.sources list (scripts/lib-samples.sh's
+# samples_stamp) is missing, or names a source that has changed or gone since (RUY-2168). A new source file counts when an
+# old one names it, as a Rust module or a C file of the Makefile must be.
+function Get-VmFileProblem([string]$Repo, [string]$File) {
+    $name = "output\$(Split-Path -Leaf (Split-Path -Parent $File))\$(Split-Path -Leaf $File)"
+    if (-not (Test-Path -LiteralPath "$File.sources")) { return "$name has no .sources list, so nobody knows what it was built from" }
+    $sources = @([IO.File]::ReadAllLines("$File.sources") | Where-Object { $_ })
+    if ($sources.Count -eq 0) { return "$name has an empty .sources list" }
+    foreach ($line in $sources) {
+        if ($line -cnotmatch '^([0-9a-f]{64}) [ *](.+)$') { return "$name.sources has a line that is no hash and file: $line" }
+        $want = $Matches[1]; $source = $Matches[2]
+        $path = Join-Path $Repo $source
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return "$name was built from $source, which is not there any more" }
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $want) { return "$name is older than its sources: $source has changed" }
+    }
+    return ""
+}
+
+# The built files the queue copies to the guest: { File; Command = what builds it again }. The .play files go only together.
+function Get-VmBuiltFiles([string]$Repo) {
+    $play = Get-PlayVmFiles $Repo
+    if ($play.ready) { foreach ($f in $play.files) { @{ File = $f; Command = (Get-PlayCommand $Repo) } } }
+    foreach ($f in (Get-SampleVmFiles $Repo).files) { @{ File = $f; Command = (Get-SampleCommand $Repo) } }
+}
+
+# What the queue refuses before it boots: one line per file it would copy that is not what the checkout builds now, with
+# the command. Every copied file counts, whatever is queued: which check uses which file is written down nowhere, and a
+# list of it here missed four users of chip8.
+function Get-StaleVmFiles([string]$Repo) {
+    foreach ($b in @(Get-VmBuiltFiles $Repo)) {
+        $problem = Get-VmFileProblem $Repo $b.File
+        if ($problem) { "$problem; build it again: $($b.Command)" }
+    }
+}
+
 # Is this check one of the .play checks that need the package and ruya-pack on the guest?
 # (vm-runner-check.sh needs only ruya-pack, RUY-34; the two are built together.)
 function Test-PlayCheck([string]$Script, [string]$Mode) {
-    if ($Script -eq "vm-play-check.sh") { return (-not $Mode) -or ($Mode -in @("check", "helper", "verify", "perms", "remove", "launch", "running", "rollback", "launch-windows", "bundled", "exit-codes", "exit-codes-windows", "rom-door", "rom-tile")) }
+    if ($Script -eq "vm-play-check.sh") { return (-not $Mode) -or ($Mode -in @("check", "helper", "verify", "perms", "remove", "launch", "running", "rollback", "launch-windows", "bundled", "exit-codes", "exit-codes-windows", "rom-build", "rom-door", "rom-tile")) }
     if ($Script -eq "vm-library-check.sh") { return $Mode -in @("play", "romlink") }  # romlink builds a port with ruya-pack (RUY-1985)
     if ($Script -eq "vm-runner-check.sh") { return $true }
     return $false

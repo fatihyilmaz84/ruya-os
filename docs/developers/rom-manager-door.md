@@ -36,6 +36,7 @@ Reads, for every admitted manager:
 - `org.ruyaos.Platform1.RomsManage.OpenArt` `(ids as) -> (status s, art a(ssh))` (experimental): the box art of 1 to 32 entries. `ok` carries one record per cover, the entry's id, its art token and one read-only fd of a WebP image; any other status carries an empty array. A manager sees the whole collection, an entry that needs a system included. The records follow the order of the ids and an id named twice comes once, but match them by id: an entry that is gone, one without art (its `art` is `""`: no need to ask) and one whose file did not open are left out, and with nothing left the answer is `ok` and empty. No id, more than 32 or a malformed one is `invalid-argument` for the whole call.
   - **Tokens.** The token in the answer names exactly the picture that came with it and may be newer than the one in your record: cache the picture under it. An fd stays readable after the cover is replaced or removed. A new cover has a new `art` token, announced in `EntriesChanged` (`changed`). Ask again for an id that was left out only when its record has another token, when `EntriesChanged` names it, or when the player opens the page that shows it anew.
   - **Limits.** A call takes one token of the call bucket every member counts against (each connection and each instance: a burst of 10 calls, then 2 per second), however many ids it has: a screen of 40 covers is two calls. Ask for the covers on screen only, one call after the other: a second art call of your instance while one is in flight is `busy`. All art calls together, every app's, hold at most 128 of the service's 512 fds in flight, and one that does not fit whole is `rate-limited`. Both mean ask again after a pause, never that there is no cover.
+  - In QML, do not call it: use [`RomsManage.artUrl`](#box-art-in-a-qml-manager-experimental).
 - `org.ruyaos.Platform1.RomsManage.ListSystems`: every system of the image with its entry count and bytes, as `a(ssut)` (id, name, entries, bytes). A catalogue record of the system's own facts is planned (RUY-1635); the struct stays as it is.
 - `org.ruyaos.Platform1.RomsManage.Candidates`: what an entry could be, from its system's identification table.
 - `org.ruyaos.Platform1.RomsManage.ListLocations`: where the collection lives; today `internal` only. Locations have opaque ids, never a path. A record counts `entries` (the games: entries that have a system) and `needs_system` (the entries that still need one) apart; `bytes` holds both.
@@ -64,6 +65,31 @@ Signals reach only a manager instance that called `Register` (the lifecycle inte
 Declared and planned, not served yet (a call is the D-Bus error `UnknownMethod`; the signal is never sent): `org.ruyaos.Platform1.RomsManage.Move`, `org.ruyaos.Platform1.RomsManage.AddLocation` and `org.ruyaos.Platform1.RomsManage.RemoveLocation` (in-place locations, RUY-1420) and `org.ruyaos.Platform1.RomsManage.LocationsChanged`.
 
 No record of the door carries a path, a mount or a volume; every record is rebuilt from its key table.
+
+## Box art in a QML manager (experimental)
+
+`RomsManage.artUrl(id, token)` of the QML module `RuyaPlatform` gives an entry's box art as an `Image` source, from the `id` and `art` of its record:
+
+```qml
+import RuyaKit
+import RuyaPlatform
+
+CoverCard {
+    title: entry.title
+    picture: RomsManage.artUrl(entry.id, entry.art)
+}
+```
+
+- It is `""` for an empty or malformed id or token, so an entry without art needs no case of its own: `CoverCard` then shows its colour and the title's initial.
+- The URL is **opaque and good for this run of your app only**. Never store it, take it apart or build one yourself.
+- The picture may be newer than the token, when the cover changed since you read the record. `EntriesChanged` then names the entry; read its record again.
+- The kit does the rest: it asks for the cards that are there, up to 16 in one call and one call at a time, asks again after `busy` and `rate-limited` (five calls at most for each card), keeps half of your call budget free for your own calls, reads and decodes off the GUI thread at the size you draw, and keeps the pictures in memory (64 MiB at most, never on disk).
+- An image error (`Image.Error`) means **show the placeholder**, which `CoverCard` does. An `Image` that failed does not load again while its URL stays the same: only a new token, or a card made anew, asks again. For a cover the console left out, that new card's question goes to the console only after `EntriesChanged` named the entry or you called `listEntries` again, as a page does when it opens; after `busy` or `rate-limited` it goes at once.
+- Show the cards in a `GridView` or a `ListView`, not a `Repeater`: the kit asks for every card that exists, on screen or not.
+- A plain `Image` needs a `sourceSize`, or each cover is decoded at its full size (up to 1024 pixels a side). `CoverCard` sets it.
+- After "Delete artwork" the kit drops every picture. Your cards follow as soon as you read the records again: their `art` is `""`.
+
+With `RUYA_SERVICES=mock` an entry with an `art` token has a small picture of one colour. `RomsManage.mockArt(id, kind)` plays `"left-out"`, `"broken"`, `"huge"` and `"newer"`, and `mockArtState()` tells the calls made and the files still open.
 
 ## Residual risk
 

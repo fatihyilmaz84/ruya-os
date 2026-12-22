@@ -109,7 +109,7 @@ When the player chooses "Close game" in Ruya Hub, or the console must stop it, t
 
 1. if your game is frozen (the Hub froze it, or it sat frozen behind Home), **thaws it first**, so that it can handle the signal;
 2. if your game registered for [Lifecycle events](#lifecycle-events-experimental) (experimental), sends it `Resume` (when it was frozen or held) and then `Stopping(5000)`, and waits until you call `SaveDone` or the 5 seconds have passed, never longer. **An app that did not register gets no `Stopping` and no wait: only the `SIGTERM`.** Neither does an app whose profile has been deleted. If the thaw in step 1 failed, the `Stopping` reaches a game that is still frozen and cannot read it: the 5 seconds run out, and the `SIGTERM` stays the safety net, as always;
-3. stops the unit and the scope with `systemctl --user stop`: **SIGTERM** to every process of your app;
+3. stops the unit and the scope with `systemctl --user stop`: **SIGTERM** to every process of your app (a Stop that comes while the sandbox is still being set up, before any of your code has run, ends it at once instead, without a `SIGTERM`);
 4. waits up to **30 seconds** (`STOP_GRACE`, RUY-736; it was 5 s before; counted from the moment the `SIGTERM` is sent, after the thaw (T-466), so a slow thaw of a large game does not shorten the time you get; at power off they count from the `Stopping` instead, so the save window is part of them, see [Power off](#suspend-profile-switch-and-sleep));
 5. if anything is still running, sends **SIGKILL** to the whole group.
 

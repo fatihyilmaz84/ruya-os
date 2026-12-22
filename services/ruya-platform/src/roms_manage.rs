@@ -582,6 +582,10 @@ pub fn image_launch_extensions() -> ImageExtensions {
     )
 }
 
+/// The app's commit [`image_launch_info`] records in `app-path`.
+pub const IMAGE_LAUNCH_COMMIT: &str =
+    "facade00facade00facade00facade00facade00facade00facade00facade00";
+
 /// The `.flatpak-info` of a console launch of the image app `app_id` as instance `instance_id`,
 /// as Flatpak writes it for Session1's run (ADR-048 A15 amendment l): `app-path` below
 /// [`IMAGE_APPS`]`/<app_id>/`, `runtime-path` below [`IMAGE_RUNTIMES`], `extra-args` of
@@ -598,7 +602,7 @@ pub fn image_launch_info(
         ("instance-id".into(), instance_id.into()),
         (
             "app-path".into(),
-            format!("{IMAGE_APPS}/{app_id}/x86_64/stable/c0ffee/files"),
+            format!("{IMAGE_APPS}/{app_id}/x86_64/stable/{IMAGE_LAUNCH_COMMIT}/files"),
         ),
         (
             "runtime-path".into(),
@@ -2039,7 +2043,7 @@ mod tests {
         let (app_ext, app_commit) = IMAGE_LAUNCH_APP_EXTENSION;
         let want = format!(
             "app={MANAGER}\ninstance-id=77\n\
-             app-path={IMAGE_APPS}/{MANAGER}/x86_64/stable/c0ffee/files\n\
+             app-path={IMAGE_APPS}/{MANAGER}/x86_64/stable/{IMAGE_LAUNCH_COMMIT}/files\n\
              runtime-path={IMAGE_RUNTIMES}/org.fedoraproject.KDE6Platform/x86_64/f44/c0ffee/files\n\
              original-app-path=(none)\noriginal-runtime-path=(none)\n\
              extra-args=--device=input;--usb-list=;--usb-list=;\n\
@@ -2972,7 +2976,9 @@ mod tests {
         let pick: Args = [("system".to_owned(), ArgValue::Str("snes".into()))].into();
         let request = |app: &App| {
             let ok = || Ok(pick.clone());
-            crate::roms::request_access(&mut t.door(), &app.caller(), "pick", ok, t.now)
+            let mut door = t.door();
+            let who = door.identify_caller(&app.caller(), Gate::ActiveProfile, t.now);
+            crate::roms::request_access(&mut door, &who.expect("an app"), "pick", ok, t.now)
         };
         let opened = request(&apps[0]);
         assert_eq!(

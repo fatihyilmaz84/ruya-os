@@ -453,6 +453,7 @@ cat > "$sec/baseline.json" <<'JSONEOF'
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "ImportAvailableChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
+   {"sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "InstalledAppsChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "VolumesChanged", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"}]},
  "ports": [{"port": "tcp:any:22", "reason": "sshd"}, {"port": "udp:any:68", "reason": "dhcp"}, {"port": "tcp:loopback:53", "reason": "stub"}, {"port": "udp:loopback:323", "reason": "chronyd"}],
  "unconfined": [{"process": "ruya-odd", "reason": "t"}, {"process": "ruya-notifications", "reason": "t"}],
@@ -585,12 +586,15 @@ expect_contains "measure prints a draft baseline" "$out" '"max_exposure": 1.1'
 # --- the bus receive rules (RUY-594) ---
 echo "vm-security-check.sh: the bus policy's receive rules"
 out="$(runsec)"
-for n in org.ruyaos.Input1 org.ruyaos.Library1 org.ruyaos.Session1 org.ruyaos.Store1 org.ruyaos.Update1; do
+for n in org.ruyaos.Input1 org.ruyaos.Session1 org.ruyaos.Store1 org.ruyaos.Update1; do
     expect_contains "the shipped $n policy: its signals go to root and ruya-shell only" "$out" "PASS: busrecv: $n signals go to root and ruya-shell only"
 done
 # RUY-1384: ruya-gamedata, a follower that is not root, hears exactly Devices1's VolumesChanged.
 expect_contains "the shipped Devices1 policy: root, ruya-shell and the one signal ruya-gamedata follows" "$out" \
     "PASS: busrecv: org.ruyaos.Devices1 signals go to root and ruya-shell; followers hear only ruya-gamedata org.ruyaos.Devices1.Storage.VolumesChanged"
+# RUY-2146 (ADR-064): of Library1 ruya-platform hears InstalledAppsChanged only.
+expect_contains "the shipped Library1 policy: root, ruya-shell and the one signal ruya-platform follows" "$out" \
+    "PASS: busrecv: org.ruyaos.Library1 signals go to root and ruya-shell; followers hear only ruya-platform org.ruyaos.Library1.InstalledAppsChanged"
 # RUY-1137 (ADR-047): ruya-platform, a follower that is not root, hears exactly the two Profiles1 signals it follows;
 # ruya-library the one it follows (ADR-062).
 expect_contains "the shipped Profiles1 policy: root, ruya-shell and the signals ruya-library and ruya-platform follow" "$out" \
@@ -948,6 +952,27 @@ expect_lacks "frozen_sign_in: an unlocked console signs nobody in" "$out" "sign_
 out="$(FAKE_SIGN_REPLY='s "wrong-pin"' runfs 'locked_console=yes; frozen_sign_in; echo "locked=$locked_console"')"
 expect_contains "frozen_sign_in: a refused sign-in is a FAIL" "$out" "FAIL: SwitchTo p1 at the end"
 expect_contains "frozen_sign_in: a refused sign-in keeps the lock for the trap" "$out" "locked=yes"
+# quick_stops (`restart`, RUY-2097), with a console in files: a Stop ends the app, but for the launch numbers in $STUCK.
+qsrc="$tmp/quick-stops.sh"
+sed -n '/^# --- quick_stops begin/,/^# --- quick_stops end/p' "$here/vm-session-check.sh" > "$qsrc"
+[ -s "$qsrc" ] && pass "vm-session-check.sh has the quick_stops block" || fail "no quick_stops block in vm-session-check.sh"
+runqs() { # <launch numbers whose Stop is lost>
+    rm -rf "$tmp/qs"; mkdir "$tmp/qs"
+    STUCK=" $1 " QS="$tmp/qs" bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; user=u
+        launch() { echo x >> \"\$QS/launches\"; echo unit > \"\$QS/running\"; echo unit; }; unit_of() { cat; }
+        stop_app() { case \"\$STUCK\" in *\" \$(wc -l < \"\$QS/launches\" | tr -d ' ') \"*) ;; *) rm -f \"\$QS/running\" ;; esac; }
+        kill_app() { echo x >> \"\$QS/kills\"; rm -f \"\$QS/running\"; }; wait_unit_gone() { :; }
+        running() { [ -f \"\$QS/running\" ] && echo '\"unit\"'; }; . '$qsrc'; quick_stops app p1 0.001 1" 2>&1
+    echo "launches $(wc -l < "$tmp/qs/launches" | tr -d ' ') kills $(cat "$tmp/qs/kills" 2>/dev/null | wc -l | tr -d ' ')"
+}
+out="$(runqs "")"
+expect_contains "quick_stops: 20 apps that end pass" "$out" "PASS: 20 stops, 0 to 0.019 s"
+expect_contains "quick_stops: 20 launches, nothing killed" "$out" "launches 20 kills 0"
+out="$(runqs "3 20")"
+expect_contains "quick_stops: apps that live on are a FAIL with their delays" "$out" "FAIL: still listed 1 s after a Stop, by seconds from the launch to the Stop: 0.002 0.019"
+expect_contains "quick_stops: they are killed and the rest still runs" "$out" "launches 20 kills 2"
+sed -n '/^restart)$/,/^[a-z-]*)$/p' "$here/vm-session-check.sh" | grep -q '^ *quick_stops "$sleeper" "$pid"$' \
+    && pass "vm-session-check.sh restart runs the quick stops" || fail "vm-session-check.sh restart does not run quick_stops"
 # ensure_signed_in (`restart`, `check`; RUY-1852): the app of a profile that is not signed in is frozen before its process
 # exists, so the profile is signed in first (the same fake busctl and sign_in as above).
 out="$(FAKE_ACTIVE=p1 runfs 'ensure_signed_in; echo "rc=$?"')"
@@ -3331,6 +3356,17 @@ grep -q 'remove_app "play.$appid"' "$here/vm-play-check.sh" && pass "vm-play-che
 ! sed -n '/^play_clean() {/,/^}/p' "$here/vm-library-check.sh" | grep -q 'flatpak uninstall' && sed -n '/^play_clean() {/,/^}/p' "$here/vm-library-check.sh" | grep -q 'vm-play-check.sh" removeapp' && pass "vm-library-check.sh play_clean removes the sample through vm-play-check.sh removeapp" || fail "vm-library-check.sh play_clean: not through removeapp"
 # RUY-1001: GetRunnerChoice returns status and choice (two strings, `ss`).
 cj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" choicejudge "$2" 2>&1; }
+# RUY-2145 (ADR-064): InstalledApps as busctl --json=short prints it.
+inj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" installedjudge "${@:2}" 2>&1; }
+in_app="${fixture_ns}.TestGame"
+in_ok='{"type":"sa(ssss)","data":["ok",[["org.ruyaos.RomManager","image","c0","image"],["'"$in_app"'","system","ab12","remote:libtest"]]]}'
+expect_contains "vm-library-check.sh installedjudge: the build and the maker" "$(inj "$in_ok" "$in_app" ab12 remote:libtest)" "PASS: InstalledApps has $in_app in ab12 build"
+expect_contains "vm-library-check.sh installedjudge: another commit fails" "$(inj "$in_ok" "$in_app" ab13 remote:libtest)" "FAIL: InstalledApps: status ok, $in_app is [['system', 'ab12', 'remote:libtest']]"
+expect_contains "vm-library-check.sh installedjudge: another maker fails" "$(inj "$in_ok" "$in_app" ab12 "")" "FAIL: InstalledApps:"
+expect_contains "vm-library-check.sh installedjudge: an app that should be gone fails" "$(inj "$in_ok" "$in_app")" "FAIL: InstalledApps:"
+expect_contains "vm-library-check.sh installedjudge: an app that is gone" "$(inj "$in_ok" org.example.Gone)" "PASS: InstalledApps has org.example.Gone in no build"
+expect_contains "vm-library-check.sh installedjudge: gone from an answer that is not ok fails" "$(inj '{"type":"sa(ssss)","data":["failed",[]]}' org.example.Gone)" "FAIL: InstalledApps: status failed"
+expect_contains "vm-library-check.sh installedjudge: an error is no reply" "$(inj 'Call failed: Access denied' org.example.Gone)" "FAIL: InstalledApps: status no reply"
 expect_contains "vm-library-check.sh choicejudge: ss \"ok\" \"system\" is the system choice" "$(cj 'ss "ok" "system"' system)" "PASS: the reply is ok with the choice system"
 expect_contains "vm-library-check.sh choicejudge: ss \"ok\" \"package\" is the package choice" "$(cj 'ss "ok" "package"' package)" "PASS: the reply is ok with the choice package"
 expect_contains "vm-library-check.sh choicejudge: the one-string form is not the reply" "$(cj 's "ok" "system"' system)" "FAIL: the reply is not ok with the choice system"
@@ -3844,8 +3880,11 @@ out="$(bash "$here/vm-play-check.sh" runid "$short" 2>&1)"; rc=$?
 grep -q 'appid="\$(run_id "\$appid")"' "$here/vm-play-check.sh" && grep -q 'with_id "\$zip" "\$work/run.play.zip"' "$here/vm-play-check.sh" && pass "vm-play-check.sh check builds every package from the run-id copy (RUY-879)" || fail "vm-play-check.sh check: not built from the run-id copy"
 ids="$(grep -o 'appid="\$(pkg_id "\$appid" [a-z]*)"' "$here/vm-play-check.sh" | sort | tr '\n' ' ')"
 [ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" rollback)" appid="$(pkg_id "$appid" running)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, rollback, running, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887, RUY-1245, RUY-1265)" || fail "vm-play-check.sh: mode ids '$ids'"
-# rom-door and rom-tile share rom_door_ready, which installs under the part it is given (RUY-1994).
-parts="$(grep -o '^    rom_door_ready [a-z]*' "$here/vm-play-check.sh" | tr -s ' \n' ' ')"
+# rom-door, rom-tile and rom-build share rom_door_ready, which installs under the part it is given (RUY-1994). rom-build
+# signs with a key of its run, so its part is the run's, as run_id's (RUY-2146).
+grep -qF '    rom_door_ready "c$(date +%s)x$$" ' "$here/vm-play-check.sh" && grep -qF 'run_id() { pkg_id "$1" "c$(date +%s)x$$"; }' "$here/vm-play-check.sh" \
+    && pass "vm-play-check.sh: rom-build installs under an id of its run, as check does" || fail "vm-play-check.sh: rom-build's part is not run_id's"
+parts="$(grep -o '^    rom_door_ready [a-z][a-z]*' "$here/vm-play-check.sh" | tr -s ' \n' ' ')"
 [ "$parts" = " rom_door_ready romdoor rom_door_ready romtile " ] && sed -n '/^rom_door_ready() {$/,/^}$/p' "$here/vm-play-check.sh" | grep -qF 'part="$1"' \
     && sed -n '/^rom_door_ready() {$/,/^}$/p' "$here/vm-play-check.sh" | grep -qF 'appid="$(pkg_id "$appid" "$part")"' \
     && pass "vm-play-check.sh: rom-door and rom-tile install under their own ids, through pkg_id" || fail "vm-play-check.sh: the ROM modes' parts are '$parts'"
@@ -4503,10 +4542,45 @@ samples_clean_outputs "$root" hello-play-native
 left="$(cd "$root" && find samples -type f | sort | tr '\n' ' ')"
 expect_contains "samples_clean_outputs: the named sample keeps its sources" "$left" "samples/hello-play-native/package/play.json"
 [ "$(cd "$root" && find samples/hello-play-native -type f | wc -l)" = 1 ] && pass "samples_clean_outputs: payload, play.files, play.sig and the zip of the named sample are gone" || fail "samples_clean_outputs: left $left"
+# The stamps (RUY-2168): what a file was built from, as sha256sum reads it back; ruya-pack's sources are cargo's own list.
+mkdir -p "$root/services/ruya-pack/src" "$root/services/ruya-ids/src" "$root/image" "$root/rel" "$root/out"
+(cd "$root" && for f in rust-toolchain.toml services/Cargo.toml services/Cargo.lock services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs services/ruya-ids/Cargo.toml services/ruya-ids/src/lib.rs image/systems.toml; do echo "$f" > "$f"; done)
+echo "$root/rel/ruya-pack: $root/services/ruya-ids/src/lib.rs $root/services/ruya-pack/src/../../../image/systems.toml $root/services/ruya-pack/src/main.rs" > "$root/rel/ruya-pack.d"
+got="$(RUYA_PACK="$root/rel/ruya-pack" samples_pack_sources "$root" | sort | tr '\n' ' ')"
+[ "$got" = "image/systems.toml rust-toolchain.toml services/Cargo.lock services/Cargo.toml services/ruya-ids/Cargo.toml services/ruya-ids/src/lib.rs services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs " ] \
+    && pass "samples_pack_sources: cargo's list, the crates' manifests, the lock file and the toolchain" || fail "samples_pack_sources: $got"
+RUYA_PACK="$root/rel/none" samples_pack_sources "$root" >/dev/null 2>&1 && fail "samples_pack_sources: no list of cargo's was accepted" || pass "samples_pack_sources: without cargo's list it fails"
+samples_stamp "$root" "$root/out/zip" samples/hello-play-native image/systems.toml
+[ "$(cut -c67- "$root/out/zip.sources" | tr '\n' ' ')" = "image/systems.toml samples/hello-play-native/package/play.json " ] && (cd "$root" && sha256sum -c --quiet "$root/out/zip.sources") \
+    && pass "samples_stamp: every source with its hash" || fail "samples_stamp: $(cat "$root/out/zip.sources")"
+samples_stamp "$root" "$root/out/none" samples/no-such image/systems.toml 2>/dev/null; [ ! -e "$root/out/none.sources" ] && pass "samples_stamp: a source that is not there, no stamp" || fail "samples_stamp: wrote $(cat "$root/out/none.sources")"
 expect_contains "samples_clean_outputs: another sample is untouched" "$left" "samples/hello-play-wine/hello-play-wine.play.zip"
-[ "$(grep -c 'samples_clean_outputs' "$here/ci-samples-linux.sh" "$here/play-vm-files.sh" | tr '\n' ' ')" = "$here/ci-samples-linux.sh:1 $here/play-vm-files.sh:1 " ] && pass "ci-samples-linux.sh and play-vm-files.sh share samples_clean_outputs" || fail "the sample clean-up is not shared"
+[ "$(grep -l 'samples_clean_outputs' "$here/ci-samples-linux.sh" "$here/play-vm-files.sh" | wc -l)" = 2 ] && pass "ci-samples-linux.sh and play-vm-files.sh share samples_clean_outputs" || fail "the sample clean-up is not shared"
 ! grep -q 'rm -rf "\$p/package' "$here/ci-samples-linux.sh" "$here/play-vm-files.sh" && pass "no copy of the sample clean-up outside lib-samples.sh" || fail "a copy of the sample clean-up"
 grep -q 'trap .samples_clean_outputs' "$here/play-vm-files.sh" && grep -q 'output/play-vm' "$here/play-vm-files.sh" && pass "play-vm-files.sh cleans up on exit and writes output/play-vm" || fail "play-vm-files.sh: no clean-up trap or wrong folder"
+
+# The whole script in a fake repo, with a fake cargo and fake sample builds: each file's list names what it was built from.
+pv="$tmp/pv-root"; mkdir -p "$pv/bin" "$pv/scripts" "$pv/services/ruya-pack/src" "$pv/samples/hello-game/src"
+cp "$here/play-vm-files.sh" "$here/lib-samples.sh" "$pv/scripts/"
+for s in hello-play-native hello-play-wine; do
+    mkdir -p "$pv/samples/$s/package"; echo "$s" > "$pv/samples/$s/package/play.json"
+    printf 'cd "$(dirname "$0")" && mkdir -p package/payload && echo built > package/payload/game && echo zip > %s.play.zip\n' "$s" > "$pv/samples/$s/build.sh"
+done
+(cd "$pv" && for f in rust-toolchain.toml services/Cargo.toml services/Cargo.lock services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs samples/hello-game/src/main.c; do echo "$f" > "$f"; done)
+cat > "$pv/bin/cargo" <<'EOF'
+#!/bin/bash
+mkdir -p "$CARGO_TARGET_DIR/release"; printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/ruya-pack"; chmod +x "$CARGO_TARGET_DIR/release/ruya-pack"
+echo "$CARGO_TARGET_DIR/release/ruya-pack: $PWD/ruya-pack/src/main.rs" > "$CARGO_TARGET_DIR/release/ruya-pack.d"
+EOF
+chmod +x "$pv/bin/cargo"
+out="$(env -u CARGO_TARGET_DIR PATH="$pv/bin:$PATH" MINGW_CC=true MINGW_CC32=true bash "$pv/scripts/play-vm-files.sh" 2>&1)"; rc=$?
+pvlist() { (cd "$pv" && sha256sum -c --quiet "output/play-vm/$1.sources" 2>&1 && cut -c67- "output/play-vm/$1.sources" | tr '\n' ' '); }
+pvwant() { printf '%s\n' rust-toolchain.toml scripts/lib-samples.sh scripts/play-vm-files.sh services/Cargo.lock services/Cargo.toml services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs "$@" | sort | tr '\n' ' '; }
+[ "$rc" = 0 ] && [ "$(pvlist ruya-pack)" = "$(pvwant)" ] && pass "play-vm-files: ruya-pack.sources lists its sources, the toolchain and the build scripts" || fail "play-vm-files: exit $rc, ruya-pack.sources: $(pvlist ruya-pack), out: $out"
+got="$(pvlist hello-play-native.play.zip)"
+[ "$got" = "$(pvwant samples/hello-game/src/main.c samples/hello-play-native/build.sh samples/hello-play-native/package/play.json)" ] && pass "play-vm-files: the native package's list adds the sample and its game, not what the build left" || fail "play-vm-files: hello-play-native.play.zip.sources: $got"
+got="$(pvlist hello-play-wine.play.zip)"
+[ "$got" = "$(pvwant samples/hello-play-wine/build.sh samples/hello-play-wine/package/play.json)" ] && pass "play-vm-files: the Windows package's list adds its sample" || fail "play-vm-files: hello-play-wine.play.zip.sources: $got"
 
 #@@ section sample-vm-files
 echo "== C sample VM files (RUY-1531) =="
@@ -4514,7 +4588,8 @@ echo "== C sample VM files (RUY-1531) =="
 # target and a fake cc and pkg-config: the files it writes, what it leaves behind, and the one-line reasons.
 sv="$tmp/sv-root"; svb="$tmp/sv-bin"
 mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$svb"
-cp "$here/sample-vm-files.sh" "$sv/scripts/"
+cp "$here/sample-vm-files.sh" "$here/lib-samples.sh" "$sv/scripts/"
+echo source > "$sv/samples/rom-reader/Makefile"; echo source > "$sv/samples/chip8/Makefile"
 cat > "$svb/make" <<'EOF'
 #!/bin/bash
 [ "$1" = -C ] || exit 2
@@ -4532,9 +4607,13 @@ EOF
 printf '#!/bin/bash\nexit 0\n' > "$svb/cc"
 chmod +x "$svb/make" "$svb/pkg-config" "$svb/cc"
 svrun() { (cd "$sv" && PATH="$svb:$PATH" "$@" bash "$sv/scripts/sample-vm-files.sh" 2>&1); }
-svleft() { (cd "$sv" && find samples -type f | tr '\n' ' '); }
+svleft() { (cd "$sv" && find samples -type f ! -name Makefile | tr '\n' ' '); }
 out="$(svrun env)"; rc=$?
 [ "$rc" = 0 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ -s "$sv/output/sample-vm/chip8" ] && pass "sample-vm-files: writes output/sample-vm/rom-reader and chip8" || fail "sample-vm-files: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1), out: $out"
+for s in rom-reader chip8; do
+    [ "$(cut -c67- "$sv/output/sample-vm/$s.sources" | tr '\n' ' ')" = "samples/$s/Makefile scripts/lib-samples.sh scripts/sample-vm-files.sh " ] && (cd "$sv" && sha256sum -c --quiet "output/sample-vm/$s.sources") \
+        && pass "sample-vm-files: $s.sources lists its sources and the build scripts, not what the build left" || fail "sample-vm-files: $s.sources: $(cat "$sv/output/sample-vm/$s.sources" 2>&1)"
+done
 [ -x "$sv/output/sample-vm/rom-reader" ] && pass "sample-vm-files: the copies keep the exec bit" || fail "sample-vm-files: rom-reader is not executable"
 [ -z "$(svleft)" ] && ! ls "$sv/output/sample-vm" | grep -q log && pass "sample-vm-files: make clean ran in both sample folders, no build log is left" || fail "sample-vm-files: left $(svleft)"
 rm -rf "$sv/output"
@@ -4546,9 +4625,9 @@ out="$(svrun env FAKE_PKG_MISSING=sdl3)"; rc=$?
 [ "$rc" = 1 ] && [ "$(printf '%s\n' "$out" | wc -l)" = 1 ] && pass "sample-vm-files: no SDL3 exits 1 with one line" || fail "sample-vm-files: no sdl3: exit $rc, out: $out"
 expect_contains "sample-vm-files: the line names the module" "$out" "finds no sdl3"
 # chip8 fails after rom-reader was built: rom-reader stays usable, a stale chip8 is gone, the sample folders are clean.
-mkdir -p "$sv/output/sample-vm"; printf 'old' > "$sv/output/sample-vm/chip8"
+mkdir -p "$sv/output/sample-vm"; printf 'old' > "$sv/output/sample-vm/chip8"; printf 'old' > "$sv/output/sample-vm/chip8.sources"
 out="$(svrun env FAKE_MAKE_FAIL=chip8)"; rc=$?
-[ "$rc" = 1 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ ! -e "$sv/output/sample-vm/chip8" ] && pass "sample-vm-files: a failed chip8 build keeps rom-reader and removes a stale chip8" || fail "sample-vm-files: chip8 failure: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1)"
+[ "$rc" = 1 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ ! -e "$sv/output/sample-vm/chip8" ] && [ ! -e "$sv/output/sample-vm/chip8.sources" ] && pass "sample-vm-files: a failed chip8 build keeps rom-reader and removes a stale chip8" || fail "sample-vm-files: chip8 failure: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1)"
 expect_contains "sample-vm-files: the failure names the sample" "$out" "samples/chip8 chip8 failed"
 [ -z "$(svleft)" ] && pass "sample-vm-files: a failed build still cleans the sample folders" || fail "sample-vm-files: after a failure left $(svleft)"
 # the one place that builds them is the one the queue names
@@ -8346,6 +8425,161 @@ else
     echo "    --   rom-tile: samples/chip8 is not built here (no cc, sdl3 or libsystemd): only the fake one was judged"
 fi
 
+#@@ section play-rom-build uses rom-door-fake
+# RUY-2146 (ADR-064): vm-play-check.sh rom-build. Its own code (rom_build_checks, rom_build_start, rom_stored and what they
+# call, as the file has them) runs over a fake console that keeps what the real one does: the installed build with its
+# signer, and the stored Always with the build and signer it was given to. The fake door goes through it at an install and
+# at its start, never while it is stopped. A bug variant breaks one rule; the check must name it.
+echo "== vm-play-check.sh rom-build: an Always is for one build or one maker (RUY-2146) =="
+bu="$tmp/rombuild"; mkdir -p "$bu/guest" "$bu/bin"
+(cd "$here/../samples/hello-recomp/package" && python3 -c 'import os, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for top, _, files in os.walk("."):
+        for f in files:
+            z.write(os.path.join(top, f))' "$bu/package.zip")
+bu_id=c0ffee00000000000000000000000008
+printf '#!/bin/sh\ncase "$1" in seedids) echo %s ;; seed) echo "ALL CHECKS PASSED" ;; esac\n' "$bu_id" > "$bu/guest/vm-roms-check.sh"
+{
+    echo "c8_hex='$here/../samples/chip8/rom/test.ch8.hex' c8_bytes=418"
+    sed -n '/^c8_rom() {$/,/^}$/p' "$here/vm-platform-check.sh"
+    cat <<'PLATEOF'
+answer_once() {
+    [ -e "$work/card" ] || { bad "the app ($2) asked for nothing: "; return 1; }
+    rm "$work/card"
+    [ "${4:-once}" = always ] && cp "$work/installed" "$work/stored"
+    ok "AnswerAccess ${4:-once} $1 ($2): ok"
+    bus_msg signal RomAccessResponse '"req","ok",[]'; port_plays; bus_exit
+}
+PLATEOF
+} > "$bu/guest/vm-platform-check.sh"
+cat > "$bu/fakes.sh" <<'FAKEEOF'
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+ok() { echo "PASS: $*"; }
+bad() { echo "FAIL: $*"; fail=1; }
+# A poll's sleep takes a second off its deadline and no real time.
+sleep() { SECONDS=$((SECONDS + $1)); }
+bus_msg() { printf '{"type":"%s","member":"%s","payload":{"data":[%s]}}\n' "$1" "$2" "$3" >> "$work/signals.log"; }
+bus_exit() { bus_msg signal AppExited "\"i\",\"play.$appid\",0,\"quit\""; }
+port_plays() {
+    mkdir -p "${log%/*}"
+    XDG_DATA_HOME="${log%/*}" sh "$work/romdoor-1/payload/run" --rom /proc/self/fd/9 9< "$rom"
+}
+# "<build> <signer>" of the installed app and of the build the Always was given to; no file: none.
+counts() { # the stored Always is for the installed app
+    [ -f "$work/stored" ] && [ -f "$work/installed" ] || return 1
+    cmp -s "$work/stored" "$work/installed" && return 0
+    has any_build && return 0
+    local signer; signer="$(cut -d' ' -f2 "$work/installed")"
+    [ "$signer" != - ] && [ "$signer" = "$(cut -d' ' -f2 "$work/stored")" ] && ! has same_key_asks
+}
+follow() { # the door with a whole list of the installed apps
+    [ -e "$work/down" ] && return 0
+    if counts; then cp "$work/installed" "$work/stored"; return 0; fi
+    has keeps_all && return 0
+    [ ! -f "$work/installed" ] && has keeps_removed && return 0
+    rm -f "$work/stored"
+}
+busctl() {
+    case "$*" in
+        *" monitor "*) return 0 ;;
+        *" ListPermissions s p1")
+            [ -e "$work/down" ] && { echo "Call failed: no such name"; return 1; }
+            if [ -f "$work/stored" ]; then
+                echo "sa(ssb) \"ok\" 2 \"org.example.Other\" \"roms.all\" true \"play.$appid\" \"rom.$sha\" true"
+            else
+                echo 'sa(ssb) "ok" 1 "org.example.Other" "roms.all" true'
+            fi ;;
+        *" Launch "*)
+            echo "$(cat "$work/installed")" >> "$work/launches"
+            bus_msg signal AppStarted "\"i\",\"play.$appid\""
+            bus_msg method_call RequestRomAccess '"hash",{}'
+            if counts && ! has always_asks; then
+                bus_msg signal RomAccessResponse '"req","ok",[]'; port_plays; bus_exit
+            else
+                bus_msg signal AccessRequested "\"req\",\"p1\",\"play.$appid\",\"hash\",{}"
+                : > "$work/card"
+            fi
+            echo 'ss "ok" "i"' ;;
+    esac
+}
+systemctl() {
+    case "$1" in
+        stop) has starts_itself || : > "$work/down"; echo "stop ${*:2}" >> "$work/units" ;;
+        start) rm -f "$work/down"; echo "start ${*:2}" >> "$work/units"; follow ;;
+        is-active) [ ! -e "$work/down" ] ;;
+    esac
+}
+install_wait() { cp "$1" "$work/installed"; follow; echo ok; }
+remove_app() { rm -f "$work/installed"; follow; }
+as_shell() { "$@"; }
+dev_mode() { :; }
+launch_profile() { lprof=p1; }
+sign_in() { :; }
+pkg_id() { echo "$1_$2"; }
+FAKEEOF
+# A package is one line, "<build> <signer>"; `sign` answers only for a key that keygen made.
+cat > "$bu/bin/ruya-pack" <<'PACKEOF'
+#!/bin/sh
+case "$1" in
+    keygen) echo "$2" > "$2.key" ;;
+    build) echo "$(sed -n 's/^  "build": \([0-9]*\).*/\1/p' "$2/play.json") -" > "$4" ;;
+    sign) echo "$(cut -d' ' -f1 "$2") $(cat "$4")" > "$2.new" && [ -s "$4" ] && mv "$2.new" "$2" ;;
+esac
+PACKEOF
+chmod +x "$bu/bin/ruya-pack"
+{
+    cat "$bu/fakes.sh"
+    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal start_app expect_exit start_monitor rom_door_install rom_door_ready rom_stored rom_build_start rom_build_checks; do
+        sed -n "/^$f() {\$/,/^}\$/p" "$here/vm-play-check.sh"
+    done
+    sed -n '/^rom_end() /p; /^platform() /p; /^door_manage() /p' "$here/vm-play-check.sh"
+    echo 'set -u'
+    echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_always=""'
+    echo 'appid=org.example.hello'
+    echo 'rom_build_checks; echo "always=$rd_always"; echo "fail=$fail"'
+} | sed "s|/var/home|$bu/home|g" > "$bu/run.sh"
+for f in rom_build_checks rom_build_start rom_stored rom_door_ready rom_door_install rom_wait_judge rom_end platform door_manage; do
+    grep -q "^$f() " "$bu/run.sh" || fail "rom-build fixture: $f is not taken from vm-play-check.sh"
+done
+rombuild() { # FAKE_BUG in the environment
+    rm -rf "${bu:?}/work" "${bu:?}/home" "${bu:?}/state"; mkdir -p "$bu/work"
+    rd_bin="$rd/chip8" rd_hex="$here/../samples/chip8/rom/test.ch8.hex" rd_pkg="$bu/package.zip" work="$bu/work" state="$bu/state" \
+        pack="$bu/bin/ruya-pack" PATH="$rd/bin:$PATH" bash -c '. "$1"' "$bu/guest/vm-play-check.sh" "$bu/run.sh" 2>&1
+}
+out="$(rombuild)"
+for want in "build 1 installs unsigned" "AnswerAccess always $bu_id (build 1): ok" "build 1: the port read the ROM" "build 1: the Always is stored" \
+    "build 1 again: 1 request(s), each ended, no card" "the Always of build 1 is gone" "AnswerAccess always $bu_id (build 2): ok" \
+    "the Always went with the app, seen at the next start" "build 3 installs signed" "AnswerAccess always $bu_id (build 3): ok" \
+    "build 4, signed with the same key, installs over it" "build 4: 1 request(s), each ended, no card" "build 4: the Always is stored" "fail=0"; do
+    expect_contains "rom-build: $want" "$out" "$want"
+done
+expect_lacks "rom-build: no FAIL when all is well" "$out" "FAIL"
+expect_contains "rom-build: the cleanup clears the ROM's key" "$out" "always=rom.$(sha1sum < "$bu/work/test.ch8" | cut -d' ' -f1)"
+[ "$(cat "$bu/work/launches")" = "$(printf '%s\n' '1 -' '1 -' '2 -' '3 a' '4 a')" ] \
+    && pass "rom-build: build 1 twice, build 2, then the signed 3 and 4" || fail "rom-build started: $(tr '\n' '|' < "$bu/work/launches")"
+[ "$(head -1 "$bu/work/units")" = "stop ruya-platform.service ruya-library.service" ] && [ "$(sed -n 2p "$bu/work/units")" = "start ruya-library.service ruya-platform.service" ] \
+    && pass "rom-build: both services are down for the removal and started after it" || fail "rom-build's units: $(tr '\n' '|' < "$bu/work/units")"
+for case in "any_build:FAIL: after build 2 the Always of build 1 is still stored: sa(ssb)" \
+    "keeps_all:FAIL: after build 2 the Always of build 1 is still stored: sa(ssb)" \
+    "keeps_removed:FAIL: the app was removed and its Always is still stored: sa(ssb)" \
+    "starts_itself:FAIL: ruya-platform came back during the removal" \
+    "same_key_asks:FAIL: build 4 ends by itself: no AppExited" \
+    "always_asks:FAIL: build 1 again ends by itself: no AppExited"; do
+    out="$(FAKE_BUG="${case%%:*}" rombuild)"
+    expect_contains "rom-build: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "rom-build: ${case%%:*} ends failed" "$out" "fail=1"
+done
+out="$(PLAY_CHIP8="$bu/none" bash "$here/vm-play-check.sh" rom-build 2>&1; echo "exit $?")"
+expect_contains "rom-build: without the built sample it is SKIPPED" "$out" "SKIPPED: no chip8 at $bu/none"
+expect_contains "rom-build: without the built sample it exits 2" "$out" "exit 2"
+# The shell's answer is what the check asks for (vm-platform-check.sh answer_once, over a fake Manage).
+got="$(req=r1; c8_wait=60; ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; wait_for() { :; }; manage_as_shell() { echo "$*" >&2; echo 's "ok"'; }
+    eval "$(sed -n '/^answer_once() {$/,/^}$/p' "$here/vm-platform-check.sh" | sed 's/local out req=""/local out/')"
+    answer_once e1 x /dev/null 2>&1; answer_once e1 x /dev/null always 2>&1; answer_once e1 x /dev/null deny 2>&1)"
+expect_contains "answer_once: once is the default" "$got" "AnswerAccess ssas r1 once 1 e1"
+expect_contains "answer_once: always" "$got" "AnswerAccess ssas r1 always 1 e1"
+expect_contains "answer_once: deny names no entry" "$got" "AnswerAccess ssas r1 deny 0"
+
 #@@ shared sandbox-fake
 # RUY-1456: vm-platform-check.sh sandbox (ADR-048 A15.2, amendment (a), (c), (f)): the global override's link, the
 # empty user folder, the user managers' FLATPAK_USER_DIR, the fixture app's probe (as the probe prints it on the Dell
@@ -8771,7 +9005,7 @@ got="$(fin busy pass)"
     && pass "play: a failed cleanup makes the verdict FAIL (no FAIL after a PASS line) and exit 1" || fail "play: a failed cleanup: $got"
 got="$(fin ok fail)"
 [ "$(echo "$got" | tail -2 | head -1)" = "vm-play-check perms: FAIL" ] && [ "$(echo "$got" | tail -1)" = "rc=1" ] && pass "play: a failed step ends with the FAIL verdict and exit 1" || fail "play: a failed step: $got"
-grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 12 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
+grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 13 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
     && pass "play: every mode with the EXIT trap ends through finish" || fail "play: a mode prints its verdict before the cleanup"
 # the check mode stops the app it launched and waits for its end before the cleanup removes it
 stop_fn="$(sed -n '/^stop_wait() {/,/^}/p' "$pcs")"
@@ -10459,7 +10693,7 @@ import os, re
 from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
 MANAGER, C8, ID = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestChip8", "c0ffee00000000000000000000000029"
 REMOTE, UID = "ruya-platform-test", 1001
-load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "choice": "", "plays": 0, "game": False})
+load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "choice": "", "plays": 0, "game": False, "front": {}, "played": {}})
 def unit(app):
     return "ruya-app-ruya-p1-%s.service" % app
 def new_instance(app, launched=False):
@@ -10544,6 +10778,8 @@ if tool == "systemctl":
         list_units()
     elif "show" in args:
         print("4321")
+    elif "restart" in args and "ruya-session" in args and "record_lost" in bugs:
+        st["played"] = {}
     save()
     sys.exit(0)
 if tool != "busctl":
@@ -10582,8 +10818,18 @@ elif method == "Stop":
     for i in list(st["inst"].values()):
         if i["unit"] == rest[1] and not (i["app"] == C8 and ("game_survives" in bugs or "game_stuck" in bugs)):
             drop_instance(i, UID)
+            # A run counts from 10 s in front: five reports, 2 s apart.
+            if st["front"].get(i["unit"], 0) >= 5 and not (i["app"] == C8 and "rom_unrecorded" in bugs):
+                st["ends"] = st.get("ends", 1760000000) + 1
+                st["played"]["rom:" + ID if i["app"] == C8 else "flatpak:" + i["app"]] = st["ends"]
     save()
     print('s "ok"')
+elif method == "ReportPresence":
+    st["front"][rest[2]] = st["front"].get(rest[2], 0) + 1
+    save()
+    print('s "ok"')
+elif method == "GetLastPlayed":
+    print(" ".join(['sa{sx} "ok" %d' % len(st["played"])] + ['"%s" %d' % (k, 0 if "rom_first" in bugs and k.startswith("rom:") else v) for k, v in sorted(st["played"].items())]))
 else:
     print('s "ok"')
 PYEOF
@@ -10639,7 +10885,7 @@ rmplay() { # <run folder> [<chip8 binary> [<ROM text>]], FAKE_BUG in the environ
     echo "exit $?" >> "$rd.out"
 }
 # The good run and the mutation runs at once. Each FAKE_BUG breaks one fact and fails its own line.
-rm_bugs="seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left leftover"
+rm_bugs="rom_unrecorded rom_first record_lost seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left leftover"
 rmplay "$rmx/good" &
 for b in $rm_bugs; do FAKE_BUG="$b" rmplay "$rmx/bug-$b" & done
 (MODE=check rmplay "$rmx/check") &
@@ -10655,6 +10901,8 @@ for want in "profile p1 is signed in" "the test ROM is 418 bytes, made from its 
     "the shell answered the request: ManageResponse(req-play, ok), the game is starting" "Session1.ListRunning has rom:$rm_id: the game runs" \
     "the door's journal has ruya-session's launch record of $rm_c8 (rom $rm_id)" \
     "PASS: nothing is over Home: the shell has not opened a Hub over a game since it started" \
+    "PASS: GetLastPlayed: rom:$rm_id (1760000002) was played after flatpak:$rm_app (1760000001)" \
+    "PASS: GetLastPlayed after a restart of ruya-session: rom:$rm_id (1760000002) was played after" \
     "the VM is clean: no fixture ref, no ruya-platform-test remote" "ALL CHECKS PASSED" "exit 0"; do
     expect_contains "rom manager: $want" "$out" "$want"
 done
@@ -10678,6 +10926,9 @@ for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
     "no_game_record:FAIL: no ': launch record of $rm_c8 (rom $rm_id)' in the door's journal" \
     "rom_none:FAIL: no ': launch record of $rm_c8 (rom $rm_id)' in the door's journal" \
     "game_survives:FAIL: the game (ruya-app-ruya-p1-$rm_c8.service) is still in ListRunning 15 s after Stop" \
+    "rom_unrecorded:FAIL: GetLastPlayed: rom:$rm_id at ''" \
+    "rom_first:FAIL: GetLastPlayed: rom:$rm_id at '0'" \
+    "record_lost:FAIL: GetLastPlayed after a restart of ruya-session: rom:$rm_id at ''" \
     "c8_kept:FAIL: left on the VM after the mode: ${rm_c8}" \
     "game_stuck:FAIL: left on the VM after the mode: running:app-flatpak-${rm_c8}-" \
     "remote_kept:FAIL: left on the VM after the mode: remote:ruya-platform-test" \
@@ -11257,9 +11508,9 @@ grep -q 'python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json"' "$here/vm-sess
     && pass "pw probe: vm-session-check.sh and vm-kit-check.sh both read the dump through vm_pw_probe.py (one copy)" || fail "pw probe: a check carries its own reader of pw-dump"
 
 #@@ section linux-bash
-# RUY-1968: what linux-bash.sh counts as an image or disk build (Invoke-LinuxBash's preflight waits for one, and
-# free-space-wsl.sh refuses during one), proved on command lines as /proc shows them: the real builds, and the
-# fixtures' own fake podman and a grep that reads build.sh, which a parallel run of these fixtures would otherwise wait for.
+# RUY-1968: what linux-bash.sh counts as an image or disk build (Invoke-LinuxBash's preflight names it, and
+# free-space-wsl.sh and ci-shell-linux.sh refuse during one), proved on command lines as /proc shows them: the real builds, and the
+# fixtures' own fake podman and a grep that reads build.sh, which are none.
 for line in "podman build -t localhost/ruyaos:dev -f image/Containerfile ." "sudo podman build --target first-party-tools ." \
         "/usr/bin/podman build -t x ." "bash scripts/image-chain.sh" "/bin/bash scripts/build.sh" "bash /mnt/d/dev/RuyaOS/scripts/make-disk.sh qcow2" \
         "podman run --rm --privileged quay.io/centos-bootc/bootc-image-builder:latest --type qcow2" \

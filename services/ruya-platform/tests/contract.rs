@@ -9,6 +9,7 @@ use ruya_contract_test::{
     assert_interfaces_are, assert_record_served, assert_serves, member_annotations,
     member_comments, parse, parse_records, read_contract, record_signatures, served_xml,
 };
+use ruya_platform::builds::AppList;
 use ruya_platform::dbus::{Checks, LifecycleIface, ManageIface, Shared};
 use ruya_platform::gamedata::{
     Actor, Cover, Entry, Filter, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter,
@@ -82,11 +83,16 @@ fn core(dir: &tempfile::TempDir) -> Shared {
     )))
 }
 
+fn no_apps() -> Arc<AppList> {
+    Arc::new(AppList::new(|| async { None }))
+}
+
 fn roms(core: Shared) -> RomsIface<NoGameData> {
     let (wake, _) = async_channel::bounded(1);
     RomsIface::new(
         core,
         Arc::new(NoGameData),
+        no_apps(),
         Arc::new(async_executor::Executor::new()),
         wake,
     )
@@ -182,6 +188,7 @@ fn platform1_matches_the_contract() {
             core.clone(),
             checks,
             Arc::new(NoGameData),
+            no_apps(),
             Arc::new(async_executor::Executor::new()),
         ),
         &[],
@@ -773,5 +780,28 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
         "org.ruyaos.GameData1.xml",
         "Entry",
         &[("the mock's set", record_signatures(&page[0].record))],
+    );
+}
+
+/// ADR-064 point 3 and ADR-048 A17.3: of Library1 the door every sandbox talks to calls these
+/// methods and hears this signal, and nothing else (`lint-bus-policies.ps1` holds the bus policy to
+/// the two tables, this holds the tables). RUY-1817 adds PlayWithCandidates.
+#[test]
+fn of_the_library_the_door_reads_the_installed_apps_only() {
+    const LIBRARY1: &str = "org.ruyaos.Library1";
+    let baseline: serde_json::Value =
+        serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap();
+    let members = |rows: &serde_json::Value, of: &str, follower: Option<&str>| -> Vec<String> {
+        let rows = rows.as_array().expect("a table").iter();
+        rows.filter(|row| row[of] == LIBRARY1 && row["follower"].as_str() == follower)
+            .map(|row| row["member"].as_str().expect("a member").to_owned())
+            .collect()
+    };
+    let methods = &baseline["method_callers"]["ruya-platform"]["methods"];
+    assert_eq!(members(methods, "destination", None), ["InstalledApps"]);
+    let followers = &baseline["signal_followers"]["followers"];
+    assert_eq!(
+        members(followers, "name", Some("ruya-platform")),
+        ["InstalledAppsChanged"]
     );
 }

@@ -1,6 +1,9 @@
 #include "MockRomsManageBackend.h"
+#include "DoorFile.h"
 #include "MockDoorConnection.h"
 
+#include <QBuffer>
+#include <QImage>
 #include <QRegularExpression>
 #include <QTimer>
 
@@ -18,6 +21,7 @@ constexpr int MaxCandidates = 50;
 constexpr int MaxQuery = 256;      // Candidates' query, FixMatch's title (bytes)
 constexpr int MaxJobId = 64;
 constexpr int MaxSetting = 64;
+constexpr int MaxArtIds = 32;      // OpenArt's ids
 
 const QString Ok = QStringLiteral("ok");
 const QString NotAllowed = QStringLiteral("not-allowed");
@@ -117,6 +121,39 @@ bool collectionOrder(const QVariantMap &a, const QVariantMap &b)
     return key(a) < key(b);
 }
 
+// A file OpenArt gave: `openFiles` counts it until it is closed. No picture is made before it is read.
+class MockArtFile final : public DoorFile
+{
+public:
+    MockArtFile(const QString &name, const QString &kind, std::shared_ptr<std::atomic_int> openFiles)
+        : m_name(name)
+        , m_kind(kind)
+        , m_openFiles(std::move(openFiles))
+    {
+        ++*m_openFiles;
+    }
+    ~MockArtFile() override { --*m_openFiles; }
+
+    QByteArray read(qint64 most) override
+    {
+        if (m_kind == QLatin1String("broken"))
+            return QByteArrayLiteral("no picture");
+        QImage image(m_kind == QLatin1String("huge") ? QSize(1025, 8) : QSize(200, 300), QImage::Format_RGB32);
+        image.fill(QColor::fromHsv(int(qHash(m_name) % 360), 160, 200));
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        image.save(&buffer, "PNG");
+        return bytes.left(most);
+    }
+    QByteArray format() const override { return QByteArrayLiteral("png"); }
+
+private:
+    const QString m_name;
+    const QString m_kind;
+    const std::shared_ptr<std::atomic_int> m_openFiles;
+};
+
 bool isAdminOnly(const QString &member)
 {
     return member == QLatin1String("FixMatch") || member == QLatin1String("Delete") || member == QLatin1String("SetSetting")
@@ -176,6 +213,8 @@ void MockRomsManageBackend::reset()
     m_replied.clear();
     m_outbox.clear();
     m_nextId = 0;
+    m_art.clear();
+    m_artCalls.clear();
 }
 
 void MockRomsManageBackend::clear()
@@ -200,6 +239,16 @@ void MockRomsManageBackend::setSystems(const QVariantList &records)
         if (grammar.match(id).hasMatch() && !name.isEmpty())
             m_systems.append({id, name});
     }
+}
+
+void MockRomsManageBackend::setArt(const QString &id, const QString &kind)
+{
+    m_art.insert(id, kind);
+}
+
+QVariantMap MockRomsManageBackend::artState() const
+{
+    return {{QStringLiteral("calls"), m_artCalls}, {QStringLiteral("files"), m_openFiles->load()}};
 }
 
 void MockRomsManageBackend::put(const QVariantList &records)
@@ -532,6 +581,30 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
         if (!scripted.isEmpty())
             return scripted;
         values = {m_importAvailable};
+        return Ok;
+    }
+    if (name == QLatin1String("OpenArt")) {
+        const QStringList ids = args.value(0).toStringList();
+        m_artCalls.append(QVariant(ids));
+        if (ids.isEmpty() || ids.size() > MaxArtIds || !std::all_of(ids.cbegin(), ids.cend(), [](const QString &id) { return isEntryId(id); }))
+            return InvalidArgument;
+        if (!scripted.isEmpty())
+            return scripted;
+        QVariantList out;
+        QSet<QString> given;
+        for (const QString &id : ids) {
+            const QVariantMap *e = entry(id);
+            const QString kind = m_art.value(id);
+            QString token = e ? e->value(QStringLiteral("art")).toString() : QString();
+            if (token.isEmpty() || kind == QLatin1String("left-out") || given.contains(id))
+                continue;
+            given.insert(id);
+            if (kind == QLatin1String("newer"))
+                token = kind;
+            out.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("token"), token},
+                                   {QStringLiteral("file"), QVariant::fromValue(DoorFilePtr(std::make_shared<MockArtFile>(id + token, kind, m_openFiles)))}});
+        }
+        values = {QVariant(out)};
         return Ok;
     }
     if (name == QLatin1String("DeleteArtwork")) {

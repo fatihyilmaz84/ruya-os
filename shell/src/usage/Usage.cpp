@@ -4,7 +4,12 @@
 #include "DBusUsageBackend.h"
 #include "MockUsageBackend.h"
 #include "Profiles.h"
+#include "Session.h"
 #include "UsageStats.h"
+
+#include <QDateTime>
+
+#include <utility>
 
 Usage::Usage(std::unique_ptr<UsageBackend> backend, QObject *parent)
     : QObject(parent)
@@ -15,8 +20,22 @@ Usage::Usage(std::unique_ptr<UsageBackend> backend, QObject *parent)
         if (profile != activeProfile())
             return;
         emit clearFinished(status);
-        if (status == QLatin1String("ok"))
+        if (status == QLatin1String("ok")) {
             refresh();
+            m_lastPlayed.clear();
+            m_justEnded.clear();
+            setLastPlayedHeld(std::nullopt);
+            emit lastPlayedChanged();
+            readLastPlayed(Show::AtOnce);
+        }
+    });
+    connect(m_backend.get(), &UsageBackend::lastPlayedRead, this, &Usage::onLastPlayedRead);
+    connect(m_backend.get(), &UsageBackend::serviceAppeared, this, [this] { readLastPlayed(Show::Quietly); });
+    m_lastPlayedWait.setSingleShot(true);
+    m_lastPlayedWait.setInterval(kLastPlayedWaitMs);
+    connect(&m_lastPlayedWait, &QTimer::timeout, this, [this] {
+        m_lastPlayedOf = activeProfile();
+        emit lastPlayedChanged();
     });
     connect(m_backend.get(), &UsageBackend::usageChanged, this, [this](const QString &profile) {
         // Not while no Activity page is shown: the page reads the ledger when it opens (RUY-48).
@@ -39,11 +58,14 @@ Usage *Usage::create(QQmlEngine *qmlEngine, QJSEngine *)
     usage->m_engine = qmlEngine;
     // The ledger belongs to one profile: when another signs in, nothing of the old one stays.
     if (auto *profiles = qmlEngine ? qmlEngine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr) {
-        connect(profiles, &Profiles::activeProfileChanged, usage, [usage] {
-            usage->forget();
-            if (!usage->m_watchers.isEmpty())
-                usage->refresh();
-        });
+        connect(profiles, &Profiles::activeProfileChanged, usage, &Usage::onProfileChanged);
+        usage->onProfileChanged();      // somebody may be signed in already
+    }
+    if (auto *session = qmlEngine ? qmlEngine->singletonInstance<Session *>("RuyaShell", "Session") : nullptr) {
+        connect(session, &Session::appExited, usage,
+                [usage](const QString &instance, const QString &, int, const QString &reason) {
+                    usage->onAppExited(instance, reason);
+                });
     }
     return usage;
 }
@@ -52,6 +74,106 @@ QString Usage::activeProfile() const
 {
     auto *profiles = m_engine ? m_engine->singletonInstance<Profiles *>("RuyaShell", "Profiles") : nullptr;
     return profiles ? profiles->activeProfile() : QString();
+}
+
+void Usage::onProfileChanged()
+{
+    forget();
+    if (!m_watchers.isEmpty())
+        refresh();
+    m_lastPlayedOf.clear();
+    m_lastPlayed.clear();
+    m_justEnded.clear();
+    m_lastPlayedKnown = false;
+    m_lastPlayedFailed = false;
+    setLastPlayedHeld(std::nullopt);
+    m_lastPlayedWait.stop();
+    emit lastPlayedChanged();
+    if (activeProfile().isEmpty())
+        return;
+    m_lastPlayedWait.start();
+    readLastPlayed(Show::Quietly);
+}
+
+bool Usage::awaitsLastPlayed(const QString &profile) const
+{
+    return !profile.isEmpty() && profile == activeProfile() && profile != m_lastPlayedOf;
+}
+
+qint64 Usage::lastPlayed(const QString &profile, const QString &item) const
+{
+    if (profile.isEmpty() || profile != m_lastPlayedOf)
+        return 0;
+    return qMax(m_lastPlayed.value(item), m_justEnded.value(item));
+}
+
+void Usage::readLastPlayed(Show show)
+{
+    const QString profile = activeProfile();
+    if (profile.isEmpty())
+        return;
+    m_show = show;
+    m_lastPlayedFailed = false;
+    setLastPlayedHeld(std::nullopt);     // from before what this read is for
+    m_backend->readLastPlayed(profile);
+}
+
+void Usage::onLastPlayedRead(const QString &profile, const QString &status, const QHash<QString, qint64> &times)
+{
+    if (profile != activeProfile())
+        return;
+    m_lastPlayedFailed = status != QLatin1String("ok");
+    const bool waiting = m_lastPlayedOf != profile;
+    m_lastPlayedWait.stop();
+    m_lastPlayedOf = profile;
+    if (!m_lastPlayedFailed) {
+        setLastPlayedHeld(times);
+        if (waiting || m_lastPlayedKnown || m_show == Show::AtOnce)
+            takeLastPlayed();
+    } else if (waiting) {
+        emit lastPlayedChanged();
+    }
+}
+
+void Usage::setLastPlayedHeld(const std::optional<QHash<QString, qint64>> &times)
+{
+    const bool was = m_lastPlayedHeld.has_value();
+    m_lastPlayedHeld = times;
+    if (was != times.has_value())
+        emit lastPlayedHeldChanged();
+}
+
+void Usage::takeLastPlayed()
+{
+    if (!m_lastPlayedHeld)
+        return;
+    m_lastPlayed = *m_lastPlayedHeld;
+    m_lastPlayedKnown = true;
+    m_justEnded.clear();
+    setLastPlayedHeld(std::nullopt);
+    emit lastPlayedChanged();
+}
+
+// The service has the session in its record before it sends AppExited, but its answer comes later than the list without the
+// app: the item keeps its place in between.
+void Usage::onAppExited(const QString &instance, const QString &reason)
+{
+    const QString profile = activeProfile();
+    const auto *session = m_engine->singletonInstance<Session *>("RuyaShell", "Session");
+    const QVariantList running = session->running();
+    for (const QVariant &v : running) {
+        const QVariantMap run = v.toMap();
+        if (run.value(QStringLiteral("instance")).toString() != instance)
+            continue;
+        if (run.value(QStringLiteral("profile")).toString() != profile)
+            return;
+        if (reason != QLatin1String("launch-failed")) {
+            m_justEnded.insert(run.value(QStringLiteral("item")).toString(), QDateTime::currentSecsSinceEpoch());
+            emit lastPlayedChanged();
+        }
+        break;
+    }
+    readLastPlayed(Show::AtOnce);
 }
 
 void Usage::forget()
@@ -173,6 +295,12 @@ void Usage::clearHistory()
 void Usage::reportPresence(const QString &instance, const QString &attention)
 {
     m_backend->reportPresence(activeProfile(), instance, attention);
+    if (std::exchange(m_presence, {instance, attention}) == qMakePair(instance, attention))
+        return;
+    if (m_lastPlayedHeld)
+        takeLastPlayed();
+    else if (m_lastPlayedFailed)
+        readLastPlayed(Show::AtOnce);
 }
 
 void Usage::mockReset()
@@ -195,6 +323,43 @@ void Usage::mockSeedDemo(const QString &profile, const QString &today)
 {
     if (auto *mock = qobject_cast<MockUsageBackend *>(m_backend.get()))
         mock->seedDemo(profile, today);
+}
+
+void Usage::mockSetPlayRecord(const QHash<QString, qint64> &times)
+{
+    if (auto *mock = qobject_cast<MockUsageBackend *>(m_backend.get())) {
+        mock->setPlayRecord(times);
+        readLastPlayed(Show::AtOnce);
+    }
+}
+
+void Usage::mockSetLastPlayed(const QString &profile, const QVariantMap &times)
+{
+    auto *mock = qobject_cast<MockUsageBackend *>(m_backend.get());
+    if (!mock)
+        return;
+    QHash<QString, qint64> record;
+    for (auto it = times.cbegin(); it != times.cend(); ++it)
+        record.insert(it.key(), it.value().toLongLong());
+    mock->setLastPlayed(profile, record);
+}
+
+void Usage::mockHoldLastPlayed(bool hold)
+{
+    if (auto *mock = qobject_cast<MockUsageBackend *>(m_backend.get()))
+        mock->holdLastPlayed(hold);
+}
+
+void Usage::mockFailLastPlayed(bool fail)
+{
+    if (auto *mock = qobject_cast<MockUsageBackend *>(m_backend.get()))
+        mock->failLastPlayed(fail);
+}
+
+int Usage::mockLastPlayedReads() const
+{
+    auto *mock = qobject_cast<MockUsageBackend *>(m_backend.get());
+    return mock ? mock->lastPlayedReads() : 0;
 }
 
 void Usage::mockRefreshDelayed(int ms)

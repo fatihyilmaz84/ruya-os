@@ -137,7 +137,10 @@
                       A .play app (below) adds the roles "logo", "card", "cover", "preview" (a short
                       video) and "trailer" (a video); each is present only when the package has it.
                       A ROM has "cover" only (its box art), present only when it has one
-    last_played  x    unix seconds, 0 if unknown; the latest of its installations
+    last_played  x    unix seconds, 0 if unknown; the latest of its installations. Known for Steam games
+                      only (Steam's own time): this service does not see what is played. For a
+                      Flatpak app, a .play app and a ROM it is always 0; when a profile last played
+                      them is in Session1's GetLastPlayed, by the ids of the installations
     added        x    unix seconds the library first saw it (Recently added, RUY-1880), 0 if unknown;
                       the latest of its installations. See "When an item arrived" above
     installations aa{sv} its installations (Installation records, below), at least one, in the fixed
@@ -256,7 +259,7 @@
   collection (GameData1's EntriesChanged, a new owner, Rescan), and ItemsChanged follows when the
   list changed.
 
-  Order (of the games): last_played descending, then title (case-insensitive), then id.
+  Order (of the games): last_played (Steam's, above) descending, then title (case-insensitive), then id.
 
   Runners (RUY-959). The image's runners are the folders of /usr/lib/ruyaos/play/runners that the
   launcher itself would accept (ruya_play_launch::runners::scan_in, ADR-038): a folder whose
@@ -416,6 +419,41 @@
 
     <!-- The list changed; call ListItems again. -->
     <signal name="ItemsChanged"/>
+
+    <!-- Every installed Flatpak app with the build it is and who made it (ADR-064): what a stored
+         permission or Play with choice is compared with, because an app id alone does not say who
+         made the app. Internal: no reply to a sandboxed app carries any of it.
+         Read from the installations when it is called, so an app deployed just before is in it.
+         One row (id, installation, commit, maker) per app, by id, in the installation it is run from:
+           installation  "system" (the Store, .play packages) or "image" (the image's own apps)
+           commit        the deployed Flatpak commit, 64 lowercase hex digits; "" the app is
+                         installed and its build cannot be told now: Flatpak is changing it, or was
+                         stopped while it did (a power cut). The second stays: after a stopped
+                         first install until the app is removed, after a stopped uninstall (Flatpak
+                         refuses another one) until it is installed again, which takes two
+                         installs. Its maker is "" too. A client keeps what it holds for
+                         the app and lets none of it count;
+           maker         "image": an app of the image's installation;
+                         "play:<claim>": a signed .play; the claim (32 lowercase hex digits) belongs to
+                         the id's key record, so it stays through updates and key rotations and is
+                         another one after the key was forgotten;
+                         "remote:<name>": an app of a remote Flatpak enumerates;
+                         "" nobody can say: an unsigned .play, a .flatpak bundle or another app of a
+                         hidden remote (xa.noenumerate), a .play whose trust record cannot be read.
+         "ok" when every installed app is in the list; else "failed" with no rows: an installation,
+         its app folder or the system installation's repo/config is unreadable. A client that got
+         "failed" knows nothing new and forgets nothing.
+         The bus policy lets root, the shell and ruya-platform call it; it is the one method of
+         Library1 that ruya-platform calls, for the permissions it stores. -->
+    <method name="InstalledApps">
+      <arg name="status" type="s" direction="out"/>
+      <arg name="apps" type="a(ssss)" direction="out"/>
+    </method>
+
+    <!-- InstalledApps may answer something else now: an app was installed, updated or removed (seen
+         within about 2 seconds), or the service started. A hint to read again, nothing more. Root,
+         the shell and ruya-platform receive it. -->
+    <signal name="InstalledAppsChanged"/>
 
     <!-- Root only (ruya-session): the Steam items of `profile`, a JSON v1 document (above). The
          profile's list is replaced by the document's items; ItemsChanged follows when `profile`

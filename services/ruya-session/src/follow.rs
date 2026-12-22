@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 use futures_lite::{future, Stream, StreamExt};
 use zbus::message::{Message, Type};
 
-use crate::scope::{ProbeRequest, RunScopes, Stop, Sweep};
+use crate::scope::{Late, ProbeRequest, RunScopes, Stop, Sweep};
 use crate::spawner::{ShowUnit, UnitChange, UnitEvent, UnitWatch, STARTED_TIMESTAMP};
 use ruya_ids::profile_of_user;
 
@@ -286,6 +286,9 @@ pub trait Sink {
     /// Stops a run that could not be identified (RUY-1495): its unit and every scope of its app,
     /// as `Spawner::stop` does, and returns once the stop was asked (bounded).
     fn stop(&self, stop: &Stop);
+    /// Asks of scopes that came after their run's Stop or Kill what that asked (RUY-2097), and
+    /// returns once it was asked (bounded).
+    fn late(&self, late: &Late);
     /// An event on its way to the core.
     fn send(&self, event: UnitEvent);
     /// Probes to run (`steam-probe`), on a worker of their own; each verdict comes back through
@@ -299,10 +302,11 @@ fn scopes_of(sink: &dyn Sink) -> MutexGuard<'_, RunScopes> {
 
 /// Runs `judge` on the scopes and hands on what it released: the sweeps first, then the launch
 /// ends (`RunScopes::take_launch_ends`), then the ends (a child's before its parent's, in
-/// `RunScopes`' order), then the stops of the runs it could not identify (`stop_unidentified`),
-/// then the probes it asked for.
+/// `RunScopes`' order), then the stops of the runs it could not identify (`stop_unidentified`) and
+/// of the scopes that came after their run's stop (`RunScopes::take_late`), then the probes it
+/// asked for.
 pub fn settle(sink: &dyn Sink, judge: impl FnOnce(&mut RunScopes) -> Vec<UnitEvent>) {
-    let (ended, sweeps, stops, probes) = {
+    let (ended, sweeps, stops, late, probes) = {
         let mut scopes = scopes_of(sink);
         let mut ended = judge(&mut scopes);
         ended.splice(0..0, scopes.take_launch_ends());
@@ -310,6 +314,7 @@ pub fn settle(sink: &dyn Sink, judge: impl FnOnce(&mut RunScopes) -> Vec<UnitEve
             ended,
             scopes.take_sweeps(),
             scopes.take_stops(),
+            scopes.take_late(),
             scopes.take_probes(),
         )
     };
@@ -318,6 +323,9 @@ pub fn settle(sink: &dyn Sink, judge: impl FnOnce(&mut RunScopes) -> Vec<UnitEve
         sink.send(event);
     }
     stop_unidentified(sink, stops);
+    for late in &late {
+        sink.late(late);
+    }
     sink.probe(probes);
 }
 
@@ -1000,6 +1008,7 @@ mod tests {
         sent: RefCell<Vec<UnitEvent>>,
         sweeps: RefCell<Vec<Sweep>>,
         stops: RefCell<Vec<Stop>>,
+        late: RefCell<Vec<Late>>,
         probes: RefCell<Vec<ProbeRequest>>,
         /// The unit's end that comes (`deliver`, as from its `systemd-run --wait` thread) while
         /// its stop runs, and whether `deliver` held it.
@@ -1020,6 +1029,9 @@ mod tests {
                 let held = deliver(self, end, Instant::now()).held;
                 *self.held_in_stop.borrow_mut() = Some(held);
             }
+        }
+        fn late(&self, late: &Late) {
+            self.late.borrow_mut().push(late.clone());
         }
         fn send(&self, event: UnitEvent) {
             self.sent.borrow_mut().push(event);
@@ -1469,7 +1481,8 @@ mod tests {
         scope_gone, scope_show, starting_unit, steam_unit, unit_show, APP, ATTACHED, GAME, ID,
         SCOPE, STEAM, STEAM_UNIT, UNIT,
     };
-    use crate::scope::{CHILD_GRACE, CPU_EVERY, IDENTIFY_WINDOW};
+    use crate::scope::{Ask, CHILD_GRACE, CPU_EVERY, IDENTIFY_WINDOW};
+    use crate::spawner::StopBy;
 
     /// The manager makes `show` (it loads it and it becomes active): its `UnitNew`, then its
     /// `PropertiesChanged`.
@@ -1886,6 +1899,39 @@ READY=1"
         assert_eq!(drain(&mut w, &mut link, &sink), [run_exited(137)]);
         assert!(link.now() - held < crate::dbus::LAUNCH_WAIT);
         assert_eq!(link.spawns, 0);
+    }
+
+    /// RUY-2097: the scope that shows up after the Stop's listing is stopped on its own `UnitNew`,
+    /// with no wait, and the held end follows its `UnitRemoved`.
+    #[test]
+    fn a_scope_that_starts_after_the_stops_listing_is_stopped_on_its_signal() {
+        let sink = Recorder::default();
+        let mut link = connected_link();
+        let mut w = UserWatch::new(USER);
+        sink.runs().begin(UNIT, USER, APP, link.now());
+        link.mgr.set(unit_show(1000, None));
+        step(&mut w, &mut link, &sink);
+        let ask = Ask::Stop(StopBy::Player);
+        sink.runs().command(UNIT, ask);
+        sink.runs().command_listed(UNIT, ask, false);
+        settle(&sink, |runs| runs.command_done(UNIT).into_iter().collect());
+        let asked = link.now();
+        link.mgr.set(scope_show(SCOPE, 1001, None));
+        link.signal(ManagerEvent::New {
+            unit: SCOPE.to_owned(),
+        });
+        step(&mut w, &mut link, &sink);
+        let late = sink.late.borrow().clone();
+        assert_eq!(late.len(), 1);
+        assert_eq!(
+            (late[0].scopes.as_slice(), late[0].ask),
+            (&[SCOPE.to_owned()][..], ask)
+        );
+        assert_eq!(link.now(), asked, "on the signal, not on a timer");
+        assert!(deliver(&sink, run_exited(143), link.now()).held);
+        removed(&mut link, SCOPE);
+        assert_eq!(drain(&mut w, &mut link, &sink), [run_exited(143)]);
+        assert_eq!(sink.late.borrow().len(), 1, "once");
     }
 
     // ADR-060: a `.play` launcher's code, which app-run puts in the unit's StatusText before the

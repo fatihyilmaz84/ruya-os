@@ -804,7 +804,7 @@ pub fn lay_out(request: &CommitRequest<'_>) -> Result<PathBuf, CommitError> {
     std::fs::create_dir_all(&art_parent).map_err(|e| io_fail("the art folder", &e))?;
     std::fs::rename(request.art, files.join(ART_IN_APP))
         .map_err(|e| io_fail("moving the art", &e))?;
-    let record = TrustRecord::of(request.tier, request.signatures, manifest);
+    let record = TrustRecord::of(request.tier, request.signatures, manifest, request.record);
     std::fs::write(files.join(TRUST_RECORD_IN_APP), record.to_json())
         .map_err(|e| io_fail("the trust record", &e))?;
     write_generated(&app, manifest, request.assessment)?;

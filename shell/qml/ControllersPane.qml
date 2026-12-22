@@ -73,11 +73,7 @@ SettingsPane {
         const rows = focusableRows()
         if (rows.length === 0)
             return
-        const target = rows[Math.max(0, Math.min(index - 1, rows.length - 1))]
-        if (pane.activeFocus)
-            target.forceActiveFocus()
-        else
-            target.focus = true          // a covered page: only its own focus item moves (T-356)
+        takeFocus(rows[Math.max(0, Math.min(index - 1, rows.length - 1))])
         ensureFocusedVisible()
     }
 
@@ -87,12 +83,8 @@ SettingsPane {
     }
     // The list could not be read: Try again takes the focus (the pad rows it was on are hidden).
     onFailedChanged: {
-        if (!failed)
-            return
-        if (pane.activeFocus)
-            retryRow.forceActiveFocus()
-        else
-            retryRow.focus = true
+        if (failed)
+            takeFocus(retryRow)
     }
     Connections {
         target: Input

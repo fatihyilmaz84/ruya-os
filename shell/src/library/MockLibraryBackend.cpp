@@ -3,6 +3,7 @@
 #include "ProfileId.h"
 
 #include <algorithm>
+#include <utility>
 
 #include <QDateTime>
 #include <QRegularExpression>
@@ -19,6 +20,7 @@ bool hasSteamGames(const QString &profile)
     return profiles.contains(profile);
 }
 
+// lastPlayed: in the scenario; reset() moves it to the play record, but for a Steam game.
 LibraryItem item(const char *id, const char *kind, const char *title, qlonglong lastPlayed)
 {
     LibraryItem i;
@@ -255,6 +257,7 @@ void MockLibraryBackend::setResolution(const QString &id, const QString &choice,
 void MockLibraryBackend::reset(const QString &scenario)
 {
     m_items.clear();
+    m_playRecord.clear();
     // Every scenario has the image's pinned runner and no stored runner choice (RUY-959), and every
     // runner call answers (RUY-905).
     m_runners = pinnedRunners();
@@ -597,6 +600,11 @@ void MockLibraryBackend::reset(const QString &scenario)
         // "steamonly": what a player without a single Flatpak app has.
         if (scenario == QLatin1String("steamonly"))
             m_items.removeIf([](const LibraryItem &i) { return i.source != QLatin1String("steam"); });
+        // The scenario's times are the play record's; Library1 knows Steam's only.
+        for (LibraryItem &i : m_items) {
+            if (i.source != QLatin1String("steam") && i.lastPlayed > 0)
+                m_playRecord.insert(i.id, std::exchange(i.lastPlayed, 0));
+        }
         std::sort(m_items.begin(), m_items.end(), before);
     }
     emit itemsChanged();

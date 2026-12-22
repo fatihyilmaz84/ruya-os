@@ -48,7 +48,6 @@ Page {
     readonly property string phase: job ? (job.phase ?? "") : removing ? "removing" : "staging"
     readonly property int percent: job ? job.percent : removeJob ? removeJob.percent : 0
     readonly property bool cancelShown: working && !removing && PlayCopy.cancelAllowed(phase)
-    readonly property bool anyModal: confirmSheet.shown || signerSheet.shown || resultDialog.shown || pad.shown
 
     // "loading" | "install" | "play" | "busy" | "none": which buttons there are (keys only, so a progress tick
     // does not rebuild the focus order).
@@ -100,7 +99,7 @@ Page {
         if (!admin) {
             Sfx.error()
             Notifications.show(ProfileStatus.describe("not-allowed", 0, 0), "error")
-            focusMain()
+            toContent()
             return
         }
         pad.verifyAdmin(qsTr("Enter an admin's PIN"), admin.id)
@@ -146,7 +145,7 @@ Page {
 
     Component.onCompleted: {
         inspect()
-        Qt.callLater(focusMain)
+        toContent()
     }
 
     Connections {
@@ -157,9 +156,11 @@ Page {
             page.info = record
             page.loading = false
             // The page starts on its main button (Install, or Play, or Cancel): the screenshot row holds the focus
-            // flag by default, so a plain "nothing is focused" check would leave it there.
-            Qt.callLater(page.focusStart)
-            Qt.callLater(page.ensureFocus)
+            // flag by default, so `settleFocus` alone would leave it there.
+            if (!page.started) {
+                page.started = true
+                page.toContent()
+            }
         }
         function onAnswered(op, key, status) {
             if (status === "ok")
@@ -173,13 +174,13 @@ Page {
                 page.requested = false
                 Sfx.error()
                 PlayCopy.showMethodRefused(status)
-                Qt.callLater(page.focusMain)
+                page.toContent()
             } else if (op === "cancel" && key === page.path) {
                 Sfx.error()
                 PlayCopy.showMethodRefused(status)
             } else if (op === "remove" && key === page.appId) {
                 // Refused: the Shell toasts it (uninstallFinished); the page is no longer busy, so Remove is back.
-                Qt.callLater(page.focusMain)
+                page.toContent()
             }
         }
         function onJobFinished(key, status, kind) {
@@ -187,21 +188,21 @@ Page {
                 // The app is gone (or still there, when Flatpak failed): what the page offers follows Inspect;
                 // the busy page had no button, so the focus goes back to the main one.
                 page.inspect()
-                Qt.callLater(page.focusMain)
+                page.toContent()
                 return
             }
             if (key !== page.path)
                 return
             page.requested = false
             page.inspect()          // the installed build, and what Install would end with now
+            page.toContent()        // Play, or Install again: what the player waited for
             if (status === "ok") {
                 Notifications.show(PlayCopy.installedToast(), "success", "", "", page.info ? page.info.name : "")
-                Qt.callLater(page.focusMain)
             } else if (status === "cancelled") {
                 Notifications.show(qsTr("Install cancelled"), "info")
-                Qt.callLater(page.focusMain)
             } else {
-                resultDialog.open(status, page.toFree)
+                page.failedStatus = status
+                page.showFailure()
             }
         }
         // An admin turned developer mode on or off: what Install would end with changes.
@@ -238,7 +239,7 @@ Page {
         width: parent ? parent.width : 0
         height: parent ? parent.height : 0
         u: page.u
-        onClosed: Qt.callLater(page.focusMain)
+        owner: page
         onRetryRequested: page.confirmed()      // the same start as Install's: an admin's PIN again for a Standard profile
     }
 
@@ -250,7 +251,7 @@ Page {
         height: parent ? parent.height : 0
         u: page.u
         onVerified: page.start()
-        onCancelled: Qt.callLater(page.focusMain)
+        owner: page
     }
 
     // ---- Focus: stops in reading order, rows of one or two; Up/Down between rows, Left/Right in a row ----
@@ -275,41 +276,29 @@ Page {
         return [installButton, playButton, removeButton, cancelButton].find(b => b.visible) ?? null
     }
 
-    // The first time the record is in and the page is on screen: onto the main button, once.
+    // The first record has come.
     property bool started: false
-    function focusStart() {
-        if (started || info === null || !page.activeFocus || !mainButton())
-            return
-        started = true
-        focusMain()
-    }
-    onVisibleChanged: Qt.callLater(focusStart)
 
-    function focusMain() {
-        if (anyModal)
-            return
-        const main = mainButton()
-        if (main)
-            main.forceActiveFocus()
+    // The main button, else (a stage of the install with no button) the first stop there is.
+    function focusContent() {
+        const to = mainButton() ?? stopRows()[0]?.[0]
+        if (to)
+            to.forceActiveFocus()
     }
 
-    // After a stop has gone (or the record came): the focus goes to the main button. Only while the page itself has the
-    // focus, so a page covered by another one is not pulled out from under it (T-356).
-    function ensureFocus() {
-        if (anyModal || !page.activeFocus)
+    // How the install failed, until the player has been told: the dialog takes the focus, so it waits for the page to have it.
+    property string failedStatus: ""
+    function showFailure() {
+        if (failedStatus === "" || !activeFocus)
             return
-        const rows = stopRows()
-        if (rows.length === 0 || rows.some(r => r.some(s => s.activeFocus)))
-            return
-        const main = mainButton()
-        if (main)
-            main.forceActiveFocus()
-        else
-            rows[0][0].forceActiveFocus()
+        const status = failedStatus
+        failedStatus = ""
+        resultDialog.open(status, toFree)
     }
+    onActiveFocusChanged: if (activeFocus) Qt.callLater(showFailure)
 
     readonly property string stopKey: mode + "#" + factKeys + "#" + (trustRow.opensSheet && info !== null) + "#" + shotList.length
-    onStopKeyChanged: Qt.callLater(ensureFocus)
+    onStopKeyChanged: Qt.callLater(settleFocus)
 
     function moveFocus(dx, dy) {
         const rows = stopRows()

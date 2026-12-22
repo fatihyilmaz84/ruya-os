@@ -26,6 +26,7 @@
 //! id and folder (whose metadata says which apps declare an extension point, ADR-053).
 
 use std::collections::BTreeSet;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 /// A sorted list of entries; equal when nothing was installed, updated or removed. The entries
@@ -79,6 +80,23 @@ fn deployments(dir: &Path, id: &str, out: &mut Fingerprint) {
             }
         }
     }
+}
+
+/// The most of a deployment's `deploy` file read to find its origin (the origin is its first
+/// string; the rest is the commit, subpaths and metadata).
+const MAX_DEPLOY_HEAD_BYTES: u64 = 4096;
+
+/// The remote a deployment came from: the first, NUL-terminated string of its `deploy` file (a
+/// GVariant `(ssasta{sv})`), which the caller opened in the deployment's folder. `None` when the
+/// file has no NUL in its first [`MAX_DEPLOY_HEAD_BYTES`] or the string is not UTF-8.
+pub fn read_origin(deploy: impl Read) -> io::Result<Option<String>> {
+    let mut head = Vec::new();
+    deploy.take(MAX_DEPLOY_HEAD_BYTES).read_to_end(&mut head)?;
+    Ok(head
+        .iter()
+        .position(|&b| b == 0)
+        .and_then(|end| std::str::from_utf8(&head[..end]).ok())
+        .map(str::to_owned))
 }
 
 /// Every complete deployment of the refs of `kind` (`app` or `runtime`) of the installation at
@@ -211,6 +229,16 @@ pub fn everything(root: &Path) -> Fingerprint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_origin_is_the_first_string_of_the_deploy_file() {
+        let read = |bytes: &[u8]| read_origin(bytes).unwrap();
+        assert_eq!(read(b"flathub\0c0ffee\0rest"), Some("flathub".to_owned()));
+        assert_eq!(read(b""), None);
+        assert_eq!(read(b"flathub"), None, "no end");
+        assert_eq!(read(b"\xff\0"), None, "not UTF-8");
+        assert_eq!(read(&[b'a'; 5000]), None, "no end in what is read");
+    }
 
     fn install(root: &Path, id: &str) {
         std::fs::create_dir_all(root.join("app").join(id)).unwrap();

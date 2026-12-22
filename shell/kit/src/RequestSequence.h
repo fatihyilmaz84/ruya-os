@@ -23,6 +23,10 @@ public:
         return true;
     }
 
+    // As accept(), for a reply that counts only when nothing was asked after it: what it says may be from before the event
+    // the newer request was sent for.
+    bool acceptLatest(quint64 request) { return request == m_issued && accept(request); }
+
 private:
     quint64 m_issued = 0;
     quint64 m_applied = 0;

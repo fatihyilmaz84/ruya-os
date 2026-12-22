@@ -499,6 +499,16 @@ Page {
         }
     }
 
+    // The button was pressed before the details were in. It can open the PIN pad, which takes the focus: so it waits until the
+    // page has the focus ("Who's playing?" can be up, RUY-2096).
+    function runPending() {
+        if (!actionPending || !detailsReady || !activeFocus)
+            return
+        actionPending = false
+        primaryAction()
+    }
+    onActiveFocusChanged: if (activeFocus) Qt.callLater(runPending)
+
     // The Uninstall dialog asked the Store or Play (it closed, the focus is back on its row).
     function uninstallStarted() {
         page.errorText = ""
@@ -531,10 +541,7 @@ Page {
             if (id !== page.appId)
                 return
             page.detailsReady = true
-            if (page.actionPending) {
-                page.actionPending = false
-                page.primaryAction()
-            }
+            page.runPending()
         }
         function onAppLoadFailed(id) {
             if (id !== page.appId)
@@ -554,6 +561,7 @@ Page {
         width: parent ? parent.width : 0
         height: parent ? parent.height : 0
         u: page.u
+        owner: page
         onCollected: pin => {
             if (page.pinStep === "pin") {
                 page.pinStep = "working"
@@ -563,7 +571,7 @@ Page {
         onCancelled: {
             if (page.pinStep === "pin") {
                 page.pinStep = "idle"
-                page.focusFirst()
+                page.toContent()
             }
         }
     }
@@ -574,7 +582,7 @@ Page {
             if (page.pinStep !== "working")
                 return
             page.pinStep = "idle"
-            page.focusFirst()
+            page.toContent()
             if (status === "ok") {
                 page.start(page.installed ? "update" : "install")
             } else {
@@ -680,7 +688,7 @@ Page {
         return rows.filter(r => r.length > 0)
     }
 
-    function focusFirst() {
+    function focusContent() {
         const rows = stopRows()
         if (rows.length > 0)
             rows[0][0].forceActiveFocus()
@@ -1263,7 +1271,7 @@ Page {
         if (target && target.visible && target.enabled)
             target.forceActiveFocus()
         else
-            focusFirst()
+            focusContent()
     }
 
     // The Text sheet (04 §5), in the modal layer and built on its first opening.

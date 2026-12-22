@@ -497,10 +497,16 @@ Item {
                     compare(grid.columns, data.small ? 7 : 6)
                     grid.forceActiveFocus()
                     grid.currentIndex = at
+                    const above = grid.rowsAbove()
                     grid.ids = changes[name](list, at)
                     const what = name + ", cursor " + at + ":"
                     compare(what + wrongCells(grid), what, "at once")
                     compare(grid.currentItem.itemId, list[at])
+                    // The row that was the first in view still is, when the current card is in the clear zone from there.
+                    const row = Math.floor(grid.currentIndex / grid.columns)
+                    const lowest = Math.max(0, Math.floor((grid.count - 1) / grid.columns) - grid.wholeRows + 1)
+                    if (above <= lowest && row >= above && row < above + grid.wholeRows)
+                        compare(grid.rowsAbove(), above, what + " the same rows in view")
                     wait(0)
                     compare(what + wrongCells(grid), what, "and after the turn")
                     keyClick(Qt.Key_Up)

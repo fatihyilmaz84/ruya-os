@@ -72,6 +72,17 @@ Besides the sandbox, the console keeps a second kind of permission: what your ap
 
 "Ask" means your app gets nothing until it asks and the player answers; a permission nobody chose is never a silent no that your app cannot recover from. The player can answer **Always** (stored for the profile), **Only this time** (kept in memory until your app's instance closes, never stored) or **Don't allow**, and can change a stored answer later in Settings; taking a permission back, or setting it back to "not chosen", ends what your running app holds of it at once, though a file it already opened stays open. A ROM the player picks for your app, or the one a game was started with, is that ROM only: it never grants a whole system or the collection. Per profile the console keeps at most 512 choices for your app, of which at most 256 are `rom.<sha1>` ones; a choice beyond that is not stored (the player's answer then counts only this time, and Settings shows `limit-reached`), and a `roms.<system>` of a system the console does not know is refused as `invalid-argument`. Your app never sets these itself: they are the player's answers to the ROM door below.
 
+**An answer is for your app, not for its id** (*experimental*; spec 03 section 4.4). The console stores it with the build that asked and with who made it, and asks the player again when it cannot tell that a new build is yours:
+
+| Your app comes from | After an update |
+|---|---|
+| a signed `.play`, updated with the same developer key (or one you rotated to) | the answers stay |
+| a remote the player added, such as Flathub, updated from there | the answers stay |
+| an unsigned `.play`, or a single `.flatpak` file | the player is asked again after every new build |
+| another source than before: another remote, another key, unsigned before and signed now | the player is asked again |
+
+Until then your calls get `not-allowed`, as before the first answer. So ask when your app needs the ROMs, not only at its first start, and never store "the player allowed this" yourself. When your app is removed, its answers go; installed again, it asks again. Sign your `.play` if you want the answers to stay.
+
 ## ROMs: the ROM door
 
 An emulator or a recomp asks for the player's ROMs through the console's ROM door, `org.ruyaos.Platform1.Roms` (*experimental*), with the same one bus permission, `--system-talk-name=org.ruyaos.Platform1`; the player's answers are the `rom.*` and `roms.*` permissions above. The door, its calls and statuses, multi-disc sets and how to open one by path are in [ROMs](roms.md).

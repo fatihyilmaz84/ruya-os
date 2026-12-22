@@ -2,6 +2,7 @@
 
 #include <QDBusArgument>
 #include <QDBusMessage>
+#include <QDBusMetaType>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusVariant>
@@ -11,6 +12,8 @@ namespace {
 const QString Service = QStringLiteral("org.ruyaos.Session1");
 const QString Path = QStringLiteral("/org/ruyaos/Session1");
 const QString Interface = QStringLiteral("org.ruyaos.Session1");
+
+using ItemTimes = QMap<QString, qlonglong>; // a{sx}
 
 QDBusConnection chooseBus()
 {
@@ -84,9 +87,11 @@ DBusUsageBackend::DBusUsageBackend(QObject *parent)
     , m_bus(chooseBus())
     , m_watcher(Service, m_bus, QDBusServiceWatcher::WatchForRegistration, this)
 {
+    qDBusRegisterMetaType<ItemTimes>();
     connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] {
         if (!m_lastProfile.isEmpty())
             refresh(m_lastProfile, m_lastLimit);
+        emit serviceAppeared();
     });
     m_bus.connect(Service, Path, Interface, QStringLiteral("UsageChanged"), this, SIGNAL(usageChanged(QString)));
 }
@@ -153,6 +158,28 @@ void DBusUsageBackend::refresh(const QString &profile, int limit)
         for (const QVariantMap &d : sessions)
             pending->snapshot.sessions.append(sessionOf(d));
         finish({});
+    });
+}
+
+void DBusUsageBackend::readLastPlayed(const QString &profile)
+{
+    const quint64 request = beginLastPlayed();
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("GetLastPlayed"));
+    msg << profile;
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request, profile](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString, ItemTimes> reply = *w;       // checks the signature too
+        if (!reply.isValid()) {
+            qWarning("ruya-shell: Session1 GetLastPlayed failed: %s", qPrintable(reply.error().message()));
+            deliverLastPlayed(request, profile, QStringLiteral("failed"), {});
+            return;
+        }
+        const ItemTimes map = reply.argumentAt<1>();
+        QHash<QString, qint64> times;
+        for (auto it = map.cbegin(); it != map.cend(); ++it)
+            times.insert(it.key(), it.value());
+        deliverLastPlayed(request, profile, reply.argumentAt<0>(), times);
     });
 }
 

@@ -1958,7 +1958,10 @@ impl Importer {
         // its old trust record names.
         let developer_mode = self.trust().developer_mode().map_err(|e| e.to_problem())?;
         let tier = decide_tier(&sigs, developer_mode).map_err(|e| e.to_problem())?;
-        write_trust_record(files, &TrustRecord::of(tier.tier, &sigs, manifest))?;
+        write_trust_record(
+            files,
+            &TrustRecord::of(tier.tier, &sigs, manifest, owner.as_ref()),
+        )?;
         reconcile::installed_app(files)
     }
 
@@ -2283,7 +2286,7 @@ impl Importer {
         // The key record and the installed build are written before the commit, so a failure
         // leaves at worst a record that refuses another key (fail closed), never a committed app
         // without one.
-        let mut prior = match self.record(insp) {
+        let (mut prior, record) = match self.record(insp) {
             Ok(p) => p,
             Err(problems) => return fail(problems),
         };
@@ -2306,6 +2309,7 @@ impl Importer {
             tier: insp.tier.tier,
             assessment: &insp.assessment,
             signatures: &insp.signatures,
+            record: record.as_ref(),
         };
         let committed = self.commit.commit(&request, &mut |phase, frac| {
             let frac = frac.clamp(0.0, 1.0);
@@ -2338,9 +2342,10 @@ impl Importer {
     }
 
     /// Step 7, before the commit: `record_install` in the trust store, then the installed build.
-    /// Returns what was there before, for [`Self::roll_back`]. When the second write fails, the
-    /// first one is rolled back.
-    fn record(&self, insp: &Inspection) -> Result<Prior, Vec<Problem>> {
+    /// Returns what was there before, for [`Self::roll_back`], and the id's key record as it is now
+    /// (`None`: unsigned), for the app's trust record. When a later step fails, what was written is
+    /// rolled back.
+    fn record(&self, insp: &Inspection) -> Result<(Prior, Option<IdRecord>), Vec<Problem>> {
         let manifest = &insp.package.manifest;
         let id = manifest.id.clone();
         // Only first sight and a rotation change the trust record.
@@ -2365,15 +2370,18 @@ impl Importer {
         let before = self.installed().get(&prior.id);
         let written = before.and_then(|b| {
             prior.build_before = b.map(|r| r.build);
-            self.installed().record(&prior.id, manifest.build)
+            self.installed().record(&prior.id, manifest.build)?;
+            prior.build_written = true;
+            self.trust().get(&id).map_err(|e| e.to_problem())
         });
-        if let Err(p) = written {
-            let mut problems = vec![p];
-            problems.extend(self.roll_back("", prior));
-            return Err(problems);
+        match written {
+            Ok(record) => Ok((prior, record)),
+            Err(p) => {
+                let mut problems = vec![p];
+                problems.extend(self.roll_back("", prior));
+                Err(problems)
+            }
         }
-        prior.build_written = true;
-        Ok(prior)
     }
 
     /// An update (RUY-1245): the build deployed now, `replaced`, is kept for a rollback before the

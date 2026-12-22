@@ -155,18 +155,18 @@ Page {
         page.query = text
         page.searching = text.length > 0
         Store.search(text)
-        Qt.callLater(page.focusContent)
+        page.toContent()
     }
 
     // The rows come back with the empty search's answer, which is asynchronous (always later than a
-    // callLater over D-Bus): the first row takes focus when that answer arrives (onSearchFinished). The
-    // callLater stays as the fallback for a reply that never comes (no failure signal exists).
+    // callLater over D-Bus): the first row takes focus when that answer arrives (onSearchFinished).
+    // `toContent` stays as the fallback for a reply that never comes (no failure signal exists).
     function endSearch() {
         page.searching = false
         page.query = ""
         page.focusOnRows = true
         Store.search("")
-        Qt.callLater(page.focusContent)
+        page.toContent()
     }
 
     // First card of the first non-empty row, or the results grid, else the toolbar.
@@ -237,7 +237,8 @@ Page {
         function onSearchFinished(query) {
             if (page.focusOnRows && query === "" && !page.searching) {
                 page.focusOnRows = false
-                page.focusContent()
+                page.contentWanted = true
+                page.settleFocus()
             }
         }
         function onInstalledChanged() { page.rebuildRows(); Qt.callLater(page.settleFocus) }

@@ -82,6 +82,34 @@ Item {
             compare(ids(model, "continue"), [])
         }
 
+        // Nothing played: what "Installed" shows is not in Recently added a second time (RUY-2089).
+        function test_a_new_console_shows_each_card_once_data() {
+            return [{ tag: "0", count: 0, first: 0, added: [] }, { tag: "1", count: 1, first: 1, added: [] },
+                    { tag: "8", count: 8, first: 8, added: [] }, { tag: "9", count: 9, first: 8, added: ["n8"] }]
+        }
+        function test_a_new_console_shows_each_card_once(data) {
+            const items = Array.from({ length: data.count }, (_, n) => item("n" + n, 0, 1))
+            const model = make({ items: items })
+            compare(model.rows[0].title, "Installed")
+            compare(ids(model, "continue").length, data.first)
+            compare(ids(model, "added"), data.added)
+        }
+        // The first game: while it runs the row is still "Installed", from its end the others are new again.
+        function test_the_first_game_played() {
+            const items = [item("a", 0, 3), item("b", 0, 2), item("c", 0, 1)]
+            const model = make({ items: items, runningIds: ["b"] })
+            compare(seen(model), "continue:b a c;pinned:;added:")
+            model.items = [item("b", 5, 2), item("a", 0, 3), item("c", 0, 1)]
+            model.runningIds = []
+            compare(model.rows[0].title, "Continue playing")
+            compare(seen(model), "continue:b;pinned:;added:c a")
+        }
+        // "Installed" is not on Home: Recently added is the only place that shows them.
+        function test_a_hidden_first_row_takes_nothing_out() {
+            const layout = [{ id: "continue", hidden: true }, { id: "added", hidden: false }]
+            compare(seen(make({ items: [item("a", 0, 1)], layout: layout })), "added:a")
+        }
+
         function test_pinned_keeps_its_order_and_has_no_cap() {
             const items = played(20)
             const pins = items.map(i => i.id).reverse()
@@ -93,13 +121,13 @@ Item {
             const model = make({ items: [item("played", 7, 1), item("old", 0, 14), item("almost", 0, 13.99), item("undated", 0),
                                          item("today", 0, 0), item("week", 0, 7), item("running", 0, 2)], runningIds: ["running"] })
             compare(ids(model, "added"), ["today", "week", "almost"])
-            model.items = Array.from({ length: 10 }, (_, n) => item("n" + n, 0, 10 - n))
+            model.items = [item("played", 7)].concat(Array.from({ length: 10 }, (_, n) => item("n" + n, 0, 10 - n)))
             compare(ids(model, "added"), ["n9", "n8", "n7", "n6", "n5", "n4", "n3", "n2"])
         }
 
         // A clock that was set back: what it dates in the future is new.
         function test_an_item_from_the_future_is_new() {
-            compare(ids(make({ items: [item("a", 0, -3)] }), "added"), ["a"])
+            compare(ids(make({ items: [item("played", 7), item("a", 0, -3)] }), "added"), ["a"])
         }
 
         // Two installations became one game (or two again): the list is here, the stored Home still names the other one.
