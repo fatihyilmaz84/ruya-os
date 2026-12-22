@@ -89,12 +89,12 @@ Item {
 
         function toRecent() {
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
         }
 
         function toRecentItem(itemId) {
             toRecent()
-            const row = find("recentRow")
+            const row = find("homeRow_continue")
             for (let i = 0; i < 8 && row.currentItem.itemId !== itemId; ++i)
                 keyClick(Qt.Key_Right)
             compare(row.currentItem.itemId, itemId)
@@ -188,13 +188,13 @@ Item {
             start()
             toRecent()
             keyClick(Qt.Key_Right)                       // Counter Strike
-            compare(find("recentRow").currentItem.itemId, "steam:730")
+            compare(find("homeRow_continue").currentItem.itemId, "steam:730")
             keyClick(Qt.Key_Menu)
             compare(rowIds(), ["details", "activity"], "not a Flatpak: no Uninstall…")
             keyClick(Qt.Key_Escape)
 
             keyClick(Qt.Key_Left)                        // Turbo Racer: a Store job runs on its card
-            compare(find("recentRow").currentItem.itemId, "flatpak:org.example.Racer")
+            compare(find("homeRow_continue").currentItem.itemId, "flatpak:org.example.Racer")
             keyClick(Qt.Key_Menu)
             verify(rowIds().indexOf("uninstall") >= 0)
             Store.install("org.example.Racer")
@@ -274,8 +274,8 @@ Item {
             compare(find("uninstallDeleteData").checked, true)
             keyClick(Qt.Key_Escape)                      // Back = Cancel
             tryVerify(() => !confirm().shown)
-            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is on the card")
-            compare(find("recentRow").currentItem.itemId, tc.puzzle)
+            tryVerify(() => find("homeRow_continue").focused, 2000, "the focus is on the card")
+            compare(find("homeRow_continue").currentItem.itemId, tc.puzzle)
             verify(Library.items.some(i => i.id === tc.puzzle))
             compare(Object.keys(Store.jobs).length, 0)
             // Cancel too, and the toggle is off on every opening
@@ -284,7 +284,7 @@ Item {
             compare(find("uninstallDeleteData").checked, false)
             keyClick(Qt.Key_Return)                      // Cancel has the focus
             tryVerify(() => !confirm().shown)
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
             verify(Store.app(tc.puzzleApp).installed)
         }
 
@@ -390,7 +390,7 @@ Item {
             compare(hintVerbs(), "accept Select|back Back")
             keyClick(Qt.Key_Escape)                      // Back on the empty pad
             tryVerify(() => !pad().shown && !confirm().shown, 2000, "Back cancels everything")
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
             compare(Object.keys(Store.jobs).length, 0)
             verify(Store.app(tc.puzzleApp).installed)
         }
@@ -448,25 +448,25 @@ Item {
         function test_success_toasts_and_focuses_the_next_recent_card() {
             start()
             toRecentItem(tc.puzzle)
-            const row = find("recentRow")
+            const row = find("homeRow_continue")
             const at = row.currentIndex
-            const ids = tc.shell.recentIds.slice()
+            const ids = tc.shell.continueIds.slice()
             keyClick(Qt.Key_Menu)
             chooseUninstall()
             goAndPin("1234")
             tryVerify(() => Store.app(tc.puzzleApp).installed === false, 5000)
             tryVerify(() => toastTexts().indexOf("Block Puzzle was uninstalled") >= 0, 2000)
             Library.mockRemoveItem(tc.puzzle)            // Library1 sees the app go
-            tryVerify(() => !tc.shell.recentIds.includes(tc.puzzle), 2000, "the card leaves")
-            tryVerify(() => row.activeFocus && row.currentIndex === at, 2000, "the focus is at its place")
-            compare(row.currentItem.itemId, tc.shell.recentIds[at])
+            tryVerify(() => !tc.shell.continueIds.includes(tc.puzzle), 2000, "the card leaves")
+            tryVerify(() => row.focused && row.currentIndex === at, 2000, "the focus is at its place")
+            compare(row.currentItem.itemId, tc.shell.continueIds[at])
             verify(ids[at] !== row.currentItem.itemId)
         }
 
         function test_the_card_may_leave_before_the_job_ends() {
             start()
             toRecentItem(tc.puzzle)
-            const row = find("recentRow")
+            const row = find("homeRow_continue")
             const at = row.currentIndex
             Store.mockPauseJobs(true)                    // the job stands still: the card leaves first
             keyClick(Qt.Key_Menu)
@@ -479,10 +479,10 @@ Item {
             compare(rowIds(), ["play", "details", "activity"])
             keyClick(Qt.Key_Escape)
             Library.mockRemoveItem(tc.puzzle)
-            tryVerify(() => !tc.shell.recentIds.includes(tc.puzzle), 2000)
+            tryVerify(() => !tc.shell.continueIds.includes(tc.puzzle), 2000)
             Store.mockPauseJobs(false)
             tryVerify(() => toastTexts().indexOf("Block Puzzle was uninstalled") >= 0, 5000)
-            tryVerify(() => row.activeFocus && row.currentIndex === at, 2000)
+            tryVerify(() => row.focused && row.currentIndex === at, 2000)
             verify(row.currentItem.itemId !== tc.puzzle)
         }
 
@@ -499,9 +499,9 @@ Item {
             Library.mockRemoveItem(tc.puzzle)
             tryVerify(() => find("heroTitle").text !== "Block Puzzle", 2000)
             tryVerify(() => find("homePlay").activeFocus, 2000, "the hero's primary button")
-            compare(find("recentRow").currentIndex, 0, "it shows the Recent row's first item")
+            compare(find("homeRow_continue").currentIndex, 0, "it shows the Recent row's first item")
             compare(find("heroTitle").text, tc.shell.heroItem.title)
-            compare(find("heroTitle").text, Library.item(tc.shell.recentIds[0]).title)
+            compare(find("heroTitle").text, Library.item(tc.shell.continueIds[0]).title)
         }
 
         function test_nothing_installed_any_more_focuses_open_store() {
@@ -510,7 +510,7 @@ Item {
                 if (i.id !== tc.puzzle)
                     Library.mockRemoveItem(i.id)
             }
-            tryVerify(() => tc.shell.recentIds.length === 1, 2000)
+            tryVerify(() => tc.shell.continueIds.length === 1, 2000)
             tryVerify(() => find("homePlay").activeFocus, 2000)
             keyClick(Qt.Key_Menu)
             chooseUninstall()
@@ -525,13 +525,13 @@ Item {
         function test_a_failure_toasts_and_keeps_the_focus() {
             start()
             toRecent()                                   // Turbo Racer: the Store does not have it installed
-            compare(find("recentRow").currentItem.itemId, "flatpak:org.example.Racer")
+            compare(find("homeRow_continue").currentItem.itemId, "flatpak:org.example.Racer")
             keyClick(Qt.Key_Menu)
             chooseUninstall()
             goAndPin("1234")
             tryVerify(() => toastTexts().indexOf("Turbo Racer was not removed") >= 0, 5000)
-            verify(find("recentRow").activeFocus, "the focus stays on the item")
-            compare(find("recentRow").currentItem.itemId, "flatpak:org.example.Racer")
+            verify(find("homeRow_continue").focused, "the focus stays on the item")
+            compare(find("homeRow_continue").currentItem.itemId, "flatpak:org.example.Racer")
             verify(Library.items.some(i => i.id === "flatpak:org.example.Racer"))
         }
 
@@ -701,7 +701,7 @@ Item {
             start()
             Play.mockSetInstalled("com.example.starhopper", 3)
             Play.mockSetRunning(tc.hopper, true)
-            tc.shell.uninstallStarted(tc.hopper, { itemId: "flatpak:" + tc.hopper, surface: "recent", title: "Star Hopper", index: 0 })
+            tc.shell.uninstallStarted(tc.hopper, { itemId: "flatpak:" + tc.hopper, surface: "home", title: "Star Hopper", index: 0 })
             Play.remove(tc.hopper, true)
             tryVerify(() => toastTexts().indexOf("Star Hopper was not removed") >= 0, 5000)
             let detail = ""

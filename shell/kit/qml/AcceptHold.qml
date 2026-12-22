@@ -2,7 +2,7 @@ import QtQuick
 import RuyaKit
 
 // Accept on release, and a long press (02 §1.7, 04 §3.4), for an item that has an Options menu (Home's
-// Recent row and hero buttons, the Games grid). The owner forwards the key events of the item to
+// rows and hero buttons, the Games grid). The owner forwards the key events of the item to
 // `press()` / `release()` from its own Keys handlers and listens to two signals:
 //
 //   tapped()       Accept was released before `Theme.longPressMs`: do what a press did before.

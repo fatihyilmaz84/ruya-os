@@ -9,7 +9,8 @@ CardFacts {
     // The Shell's function (itemId) -> "running" | "closing" | "" (Shell.itemRunState).
     property var runState: null
 
-    readonly property var entry: Library.item(itemId)
+    // Reads the list as well, so a card that stays follows its record.
+    readonly property var entry: Library.items.length > 0 ? Library.item(itemId) : ({})
     readonly property string runStateNow: runState ? runState(itemId) : ""
 
     title: entry.title ?? ""

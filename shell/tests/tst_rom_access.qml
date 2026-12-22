@@ -154,6 +154,8 @@ Item {
             tryVerify(() => door().shown && door().current === card(), 2000, "the access card shows")
             const name = "accessCard_" + (first ?? "once")
             tryVerify(() => find(name) !== null && find(name).activeFocus, 2000, name + " has the focus")
+            // The door gives the focus while the card still fades in from opacity 0, where nothing in it is `visible`.
+            tryVerify(() => card().visible, 2000, "the card is drawn")
         }
 
         function answers() { return Platform.mockAccessAnswers() }

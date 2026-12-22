@@ -56,7 +56,7 @@ Item {
         when: windowShown
 
         property Shell shell: null
-        readonly property string racerCard: "recentCard_flatpak:org.example.Racer"
+        readonly property string racerCard: "homeCard_continue_flatpak:org.example.Racer"
 
         function find(name) { return findChild(tc.shell, name) }
 
@@ -175,7 +175,7 @@ Item {
             Library.launch("flatpak:org.example.Racer")      // a second Play while one is pending
             wait(60)
             verify(splash.shown && splash.activeFocus)
-            verify(!find("recentRow").activeFocus && !find("homePlay").activeFocus)
+            verify(!find("homeRow_continue").focused && !find("homePlay").activeFocus)
             compare(launchedSpy.count, 1, "a second Play while a launch is pending is ignored")
             compare(Notifications.model.count, 0, "no Starting toast: the splash is the feedback")
 
@@ -272,7 +272,7 @@ Item {
             verify(find("quickMenuItem_home").focused)
             keyClick(Qt.Key_Return)                          // Home
             tryVerify(() => !tc.shell.appOpen, 2000)
-            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is on the Recent row")
+            tryVerify(() => find("homeRow_continue").focused, 2000, "the focus is on the Recent row")
             const card = find(tc.racerCard)
             verify(card, "the game's card is there")
             verify(card.focused, "and focused")
@@ -314,7 +314,7 @@ Item {
             tryVerify(() => find("quickMenuItem_resume").focused)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                          // Home
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
             const card = find(tc.racerCard)
             verify(card && card.focused && card.running, "the Running card has the focus")
             keyClick(Qt.Key_Return)
@@ -340,7 +340,7 @@ Item {
             tryVerify(() => find("quickMenuItem_resume").focused)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
-            tryVerify(() => find("recentRow").activeFocus)
+            tryVerify(() => find("homeRow_continue").focused)
             keyClick(Qt.Key_Up)
             tryVerify(() => find("homePlay").activeFocus)
             compare(find("heroBlock").primaryText, "Resume")
@@ -369,7 +369,7 @@ Item {
             compare(Notifications.model.count, 0, "a normal quit is silent")
             tc.shell.removeApp(app)                          // the compositor drops the window
             wait(100)
-            verify(find("recentRow").activeFocus, "an app behind Home going away leaves the focus where it was")
+            verify(find("homeRow_continue").focused, "an app behind Home going away leaves the focus where it was")
             verify(!tc.shell.appOpen)
             verify(!tc.shell.appRunning)
         }
@@ -416,7 +416,7 @@ Item {
             tryCompare(exitedSpy, "count", 1)
             tryVerify(() => !tc.shell.closingScreen, 2000)
             tryCompare(splash, "shown", false)
-            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is where Close left it")
+            tryVerify(() => find("homeRow_continue").focused, 2000, "the focus is where Close left it")
             tryVerify(() => find(tc.racerCard).stateText === "", 2000, "no pill after AppExited")
             compare(Session.running.length, 0)
             compare(Notifications.model.count, 0)
@@ -433,7 +433,7 @@ Item {
             tryVerify(() => find("launchForceQuit").activeFocus, 2000, "stuck: Force quit has the focus")
             keyClick(Qt.Key_Escape)                          // B: Wait at Home
             tryVerify(() => !tc.shell.closingScreen, 2000, "Home comes back")
-            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is where Close left it: the card")
+            tryVerify(() => find("homeRow_continue").focused, 2000, "the focus is where Close left it: the card")
             compare(Session.mockCalls().filter(c => c.startsWith("kill")).length, 0, "Wait at Home kills nothing")
             const card = find(tc.racerCard)
             verify(card.focused)
@@ -526,8 +526,8 @@ Item {
             tryCompare(exitedSpy, "count", 1)
             compare(exitedSpy.signalArguments[0][3], "killed")
             tryVerify(() => !tc.shell.closingScreen, 2000, "AppExited ends the screen")
-            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is where Close left it: the card")
-            verify(find(tc.racerCard).activeFocus)
+            tryVerify(() => find("homeRow_continue").focused, 2000, "the focus is where Close left it: the card")
+            verify(find(tc.racerCard).focused)
             tryVerify(() => find(tc.racerCard).stateText === "", 2000, "no pill after AppExited")
             compare(Session.running.length, 0)
             compare(Notifications.model.count, 0, "a Force quit needs no message")
@@ -546,7 +546,7 @@ Item {
             compare(exitedSpy.signalArguments[0][3], "quit")
             tryVerify(() => !tc.shell.closingScreen, 2000)
             compare(offerSpy.count, 0, "Force quit was never offered")
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
             wait(2500)                                       // past the 5 s since the Close: still nothing
             compare(offerSpy.count, 0)
             verify(!tc.shell.closingScreen)
@@ -566,7 +566,7 @@ Item {
             tryVerify(() => toastTexts().includes("Could not stop Turbo Racer"), 2000)
             compare(Notifications.model.get(0).kind, "error")
             tryVerify(() => !tc.shell.closingScreen, 2000, "Home")
-            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is where Close left it")
+            tryVerify(() => find("homeRow_continue").focused, 2000, "the focus is where Close left it")
             compare(find(tc.racerCard).stateText, "Closing", "the stop still runs: the card says Closing")
             compare(Session.mockCalls().filter(c => c.startsWith("kill")).length, 0, "nothing was killed")
         }
@@ -588,7 +588,7 @@ Item {
             compare(hintVerbs(), "accept Force quit|back Wait at Home")
             keyClick(Qt.Key_Escape)                          // B: Wait at Home
             tryVerify(() => !tc.shell.closingScreen, 2000)
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
             compare(find(tc.racerCard).stateText, "Closing")
         }
 
@@ -800,7 +800,7 @@ Item {
             tryVerify(() => find("quickMenuItem_resume").focused)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                          // Home
-            tryVerify(() => find("recentRow").activeFocus)
+            tryVerify(() => find("homeRow_continue").focused)
             Library.launch("flatpak:org.example.Racer")      // Play again on the running game
             tryVerify(() => app.activeFocus, 2000)
             compare(launchedSpy.count, 1, "the window is there: nothing is launched again")
@@ -846,7 +846,7 @@ Item {
         function test_a_game_with_no_launch_path_has_no_play_button() {
             start()
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("recentRow").activeFocus)
+            tryVerify(() => find("homeRow_continue").focused)
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Right)
             compare(find("heroTitle").text, "Portal 2")
@@ -985,7 +985,7 @@ Item {
             tryVerify(() => find("quickMenuItem_resume").focused)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
             wait(900)
             grabImage(tc.shell).save(shotsDir + "/appflow-6-home-running-card.png")
             verify(app)
@@ -1077,7 +1077,7 @@ Item {
             tryVerify(() => find("launchForceQuit").activeFocus, 4000)
             keyClick(Qt.Key_Escape)                          // Wait at Home (RUY-736)
             tryVerify(() => !tc.shell.closingScreen, 4000)
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/appflow-8-home-closing-pill.png")
         }

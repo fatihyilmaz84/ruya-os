@@ -336,7 +336,7 @@ Item {
             for (const tier of ["high", "performance"]) {
                 DeviceSettings.effectsQuality = tier
                 const bar = find("hintBar")
-                const row = find("recentRow")
+                const row = find("homeRow_continue")
                 const bottomOfRow = row.mapToItem(tc.shell, 0, row.height).y
                 const barTop = bar.mapToItem(tc.shell, 0, 0).y
                 const barBottom = bar.mapToItem(tc.shell, 0, bar.height).y

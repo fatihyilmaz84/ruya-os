@@ -102,7 +102,7 @@ Item {
             compare(find("heroTitle").text, "Ashen Odyssey")
             compare(find("heroMeta").text, "ROM Manager")
             verify(!find("homePlay").visible, "no Play for a ROM")
-            const kart = find("recentCard_" + tc.kartId)
+            const kart = find("homeCard_continue_" + tc.kartId)
             verify(kart, "the unavailable cartridge is on the row")
             compare(kart.stateText, "Unavailable")
             keyClick(Qt.Key_Return)
