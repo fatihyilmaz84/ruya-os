@@ -11274,9 +11274,9 @@ grep -q 'python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json"' "$here/vm-sess
     && pass "pw probe: vm-session-check.sh and vm-kit-check.sh both read the dump through vm_pw_probe.py (one copy)" || fail "pw probe: a check carries its own reader of pw-dump"
 
 #@@ section linux-bash
-# RUY-1968: what linux-bash.sh counts as an image or disk build (Invoke-LinuxBash's preflight waits for one, and
-# free-space-wsl.sh refuses during one), proved on command lines as /proc shows them: the real builds, and the
-# fixtures' own fake podman and a grep that reads build.sh, which a parallel run of these fixtures would otherwise wait for.
+# RUY-1968: what linux-bash.sh counts as an image or disk build (Invoke-LinuxBash's preflight names it, and
+# free-space-wsl.sh and ci-shell-linux.sh refuse during one), proved on command lines as /proc shows them: the real builds, and the
+# fixtures' own fake podman and a grep that reads build.sh, which are none.
 for line in "podman build -t localhost/ruyaos:dev -f image/Containerfile ." "sudo podman build --target first-party-tools ." \
         "/usr/bin/podman build -t x ." "bash scripts/image-chain.sh" "/bin/bash scripts/build.sh" "bash /mnt/d/dev/RuyaOS/scripts/make-disk.sh qcow2" \
         "podman run --rm --privileged quay.io/centos-bootc/bootc-image-builder:latest --type qcow2" \

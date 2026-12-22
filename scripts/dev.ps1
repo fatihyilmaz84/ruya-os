@@ -911,7 +911,7 @@ function Test-RevertCheckKilled {
     $problems = @()
     $holder = $null
     $oldLockDir = $env:RUYA_LOCK_DIR
-    $dir = New-DevFixture "revert-killed" "function Invoke-Stub([string]`$Name) { Step `$Name; Record `$Name `$true }`r`n" @("revert-check.ps1", "linux-bash.sh")
+    $dir = New-DevFixture "revert-killed" "function Invoke-Stub([string]`$Name) { Step `$Name; Record `$Name `$true }`r`n" @("revert-check.ps1", "lib-bash.ps1", "linux-bash.sh")
     try {
         $env:RUYA_LOCK_DIR = Join-Path $dir "output\locks"
         New-Item -ItemType Directory -Force -Path (Join-Path $dir ".githooks") | Out-Null
@@ -1292,8 +1292,8 @@ function Test-FindBash {
 # distribution, no such user, a package missing (a copy of linux-bash.sh that needs one more command), WSL compacting (a
 # second process holds a compaction lock of the check's own). free-space.ps1 refuses while a full test holds the lock (a
 # lock of the check's own, held here; the distribution it is given does not exist, so a refusal that failed could not
-# reach the shutdown either). The image-build wait is once per run: a give-up is repeated at once, a finished wait is not
-# waited again. On Linux (CI) the function is plain bash; only the good run applies.
+# reach the shutdown either). While an image build runs, a call runs at once and
+# says so (RUY-2092). On Linux (CI) the function is plain bash; only the good run applies.
 function Test-LinuxBash {
     . (Join-Path $PSScriptRoot "lib-bash.ps1")
     $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-linuxbash-" + [guid]::NewGuid().ToString("N"))
@@ -1348,36 +1348,17 @@ function Test-LinuxBash {
                 $said = try { Get-LinuxBashState @splat } catch { "" }
                 if ($said) { $problems += "the state of Linux with $($splat.Keys) $($splat.Values): $said (want an exception)" }
             }
-            # The image-build wait is once per run (RUY-1968 review). A copy of linux-bash.sh that always sees a build and
-            # gives up after 0 min: the run's wait gives up and records it; a later call (the real helper, which would
-            # run) fails at once with the same line; after a finished wait, a call with that copy does not wait again
-            # (it would give up) but runs and says a build runs beside it.
-            if ($global:LinuxBashBuildWait -ne "done") { $problems += "the good run's wait was not recorded: '$global:LinuxBashBuildWait' (want 'done')" }
+            # RUY-2092: an image build holds nothing a call needs. With a copy of linux-bash.sh that always sees a build, the
+            # call runs at once, its output is only the script's, and the console says once what runs beside it.
             $building = Join-Path $fx "building\scripts\linux-bash.sh"
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $building) | Out-Null
-            if ($real -notmatch "(?m)^builds\(\) \{ .*\}$" -or $real -notmatch "(?m)^cap_min=90$") { $problems += "linux-bash.sh has no 'builds() { ... }' or no 'cap_min=90' line" }
-            [IO.File]::WriteAllText($building, ($real -replace "(?m)^builds\(\) \{ .*\}$", "builds() { echo 'fake build 4242'; }" -replace "(?m)^cap_min=90$", "cap_min=0"), $enc)
-            $savedWait = $global:LinuxBashBuildWait
-            try {
-                $global:LinuxBashBuildWait = $null
-                $gaveUp = "an image or disk build still runs in WSL after 0 min: fake build 4242; run again when it has ended"
-                $w = @(Wait-LinuxBashBuilds -Helper $building)
-                if ($global:LinuxBashBuildWait -ne $gaveUp -or $w -notcontains "    FAIL Linux bash: $gaveUp") { $problems += "a wait that gives up: recorded '$global:LinuxBashBuildWait', said '$($w -join ' | ')' (want '$gaveUp')" }
-                $problems += & $one "a call after the run gave up waiting" ([regex]::Escape($gaveUp) + '$') @{}
-                $global:LinuxBashBuildWait = "done"
-                Push-Location $fx
-                try { $o = @(Invoke-LinuxBash $probe @{ PROBE_A = "one"; PROBE_B = "two words" } -Helper $building); $c = $LASTEXITCODE } finally { Pop-Location }
-                if ($c -ne 7 -or $o -notcontains $want -or -not ($o -match '^\s+an image or disk build runs in WSL; this run waited for builds once already, so it runs beside it: fake build 4242$')) {
-                    $problems += "a second call waited again or did not say a build runs: exit $c (want 7), output '$($o -join ' | ')'"
-                }
-            } finally { $global:LinuxBashBuildWait = $savedWait }
-            # RUY-2008: two top-level script runs in one PowerShell: each starts with no wait recorded, and a script it
-            # calls (which dot-sources the library again) sees the run's.
-            $lib = "`"$(Join-Path $PSScriptRoot "lib-bash.ps1")`""
-            [IO.File]::WriteAllText((Join-Path $fx "outer.ps1"), ". $lib`r`n`"outer [`$global:LinuxBashBuildWait]`"`r`n`$global:LinuxBashBuildWait = 'done'`r`n& `"`$PSScriptRoot\nested.ps1`"`r`n", $enc)
-            [IO.File]::WriteAllText((Join-Path $fx "nested.ps1"), ". $lib`r`n`"nested [`$global:LinuxBashBuildWait]`"`r`n", $enc)
-            $runs = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$fx\outer.ps1'; & '$fx\outer.ps1'") -join "; "
-            if ($runs -ne "outer []; nested [done]; outer []; nested [done]") { $problems += "the wait is not once per top-level run: '$runs' (want 'outer []; nested [done]' twice)" }
+            if ($real -notmatch "(?m)^builds\(\) \{ .*\}$") { $problems += "linux-bash.sh has no 'builds() { ... }' line" }
+            [IO.File]::WriteAllText($building, ($real -replace "(?m)^builds\(\) \{ .*\}$", "builds() { echo 'fake build 4242'; }"), $enc)
+            Push-Location $fx
+            try { $said = @(& { $script:besideBuild = @(Invoke-LinuxBash $probe @{ PROBE_A = "one"; PROBE_B = "two words" } -Helper $building) } 6>&1 | ForEach-Object { "$_" }); $c = $LASTEXITCODE } finally { Pop-Location }
+            if ($c -ne 7 -or ($script:besideBuild -join "|") -cne $want -or ($said -join "|") -cne "    an image or disk build runs in WSL; this run goes on beside it, slower: fake build 4242") {
+                $problems += "a call while an image build runs: exit $c (want 7), output '$($script:besideBuild -join ' | ')' (want only '$want'), said '$($said -join ' | ')'"
+            }
             # free-space.ps1 during a full test: this process holds a full-test lock of its own; the child must refuse.
             $fixLockName = "Local\RuyaOS-fulltestcheck-$([guid]::NewGuid().ToString('N'))"
             $fixLock = New-Object System.Threading.Mutex($false, $fixLockName)
@@ -1394,7 +1375,7 @@ function Test-LinuxBash {
     }
     $problems = @($problems | Where-Object { $_ })
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "Linux bash self-check (Invoke-LinuxBash: a good run in WSL as $LinuxBashUser with its environment, directory and exit code; no distribution, no user, a missing package and WSL compacting are one FAIL line naming the fix; the image-build wait is once per run; free-space.ps1 refuses during a full test, RUY-1968)" (-not $problems)
+    Record "Linux bash self-check (Invoke-LinuxBash: a good run in WSL as $LinuxBashUser with its environment, directory and exit code; no distribution, no user, a missing package and WSL compacting are one FAIL line naming the fix; an image build is run beside, never waited for; free-space.ps1 refuses during a full test, RUY-1968, RUY-2092)" (-not $problems)
 }
 
 # RUY-1217: the gate proves its own run. The lint's quick mode (it skips test-vm-checks.sh, the minutes) is for the
@@ -2714,11 +2695,10 @@ function Test-ExceptionTraps {
 }
 
 # A script fixture whose dev.ps1 is this file with every step replaced by `Invoke-Stub '<its name>'`; $Stubs defines
-# Invoke-Stub and what else the check replaces. The copy has its own mutex and a stand-in lib-bash.ps1 (no wait for WSL);
-# the caller sets RUYA_LOCK_DIR and commits.
+# Invoke-Stub and what else the check replaces. The copy has its own mutex; the caller
+# sets RUYA_LOCK_DIR and commits.
 function New-DevFixture([string]$Name, [string]$Stubs, [string[]]$Scripts = @()) {
     $dir = New-ScriptFixture $Name ($ProofFiles + $Scripts)
-    Set-Content -LiteralPath (Join-Path $dir "scripts\lib-bash.ps1") -Value 'function Wait-LinuxBashBuilds { }'
     $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "dev.ps1"))
     $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
     $steps = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and
@@ -4219,12 +4199,6 @@ switch ($Command) {
     "test" {
         # A stale marker must never outlive a run that did not finish green.
         Remove-Item $GreenMarker -ErrorAction SilentlyContinue
-        # The run's one wait for an image or disk build in WSL, before the queue for the lock below (RUY-1968 review): a
-        # build must not hold that lock, and the run's Invoke-LinuxBash calls then never wait again (lib-bash.ps1). The
-        # host-lock self-check's child (RUYA_FULLTEST_MUTEX) only queues for a lock and never tests: it does not wait.
-        . (Join-Path $PSScriptRoot "lib-bash.ps1")
-        $global:LinuxBashBuildWait = $null
-        if (-not $env:RUYA_FULLTEST_MUTEX) { Wait-LinuxBashBuilds | ForEach-Object { Write-Host $_ } }
         # One full test at a time on this PC (RUY-1969; merge-gate.ps1 and push-main.ps1 run this mode, so
         # they queue too). Targeted modes never take it. A wait over the limit is "NOT RUN" (exit 3), never a red
         # run: nothing was tested and no green marker exists.
