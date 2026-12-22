@@ -479,8 +479,9 @@ FocusScope {
             focusHome()
     }
 
-    // A dialog that kept the focus closed: back to `target` if that can still take it; with the Hub open it stays in the Hub;
-    // else to what is on top (an app that came to the front meanwhile).
+    // A dialog that kept the focus closed: back to `target` if that can still take it; with the Hub open it stays in the Hub
+    // or in what lies over it (the power dialog, the notifications); else to what is on top (an app that came to the front
+    // meanwhile). A dialog that closed under another one leaves the keys there and hands its `target` on.
     function giveBack(target) {
         const usable = target && target.visible && target.enabled
         if (!signedIn) {
@@ -491,14 +492,19 @@ FocusScope {
         const keeper = focusKeeper()
         if (keeper && hasAncestor(target, keeper)) {        // it lay over that dialog
             const back = usable ? target : keeper
-            back.forceActiveFocus()
+            const above = [thermalPolicy.notice, modeConfirm].find(d => d.shown && hasAncestor(Window.activeFocusItem, d))
+            if (above)
+                above.returnTo = back
+            else
+                back.forceActiveFocus()
             return
         }
         if (!systemPanel.open) {
             focusCurrent(target)
             return
         }
-        const to = usable && hasAncestor(target, systemPanel) ? target : systemPanel.actions
+        const inHub = [systemPanel, powerConfirm, notificationSheet].some(o => hasAncestor(target, o))
+        const to = usable && inHub ? target : systemPanel.actions
         if (keeper)
             keeper.returnTo = to
         else
@@ -707,7 +713,8 @@ FocusScope {
         appId: root.quickMenuApp ? root.quickMenuApp.appId : ""
         frozen: root.quickMenuApp ? root.quickMenuApp.frozen : false
         // A ROM door card over the app (RUY-1736) holds its pads too: the app is not frozen, but the card has the input.
-        overlay: root.overlayUp() || modeConfirm.shown || IdleClock.covered || romDoor.shown
+        // The heat notice has the input too: when the Stop is refused the game stays in front and only a pad can answer it.
+        overlay: root.overlayUp() || modeConfirm.shown || thermalPolicy.noticeShown || IdleClock.covered || romDoor.shown
         heldInstance: root.heldGame ? root.heldGame.instance : ""
         heldAppId: root.heldGame ? root.heldGame.appId : ""
         heldInFront: root.stopHeldInFront

@@ -836,15 +836,69 @@ Item {
         // Nothing opens over the player's keys while it is up: no prompt, and no Hub for player 1's lost pad or for Guide.
         function test_nothing_opens_under_the_heat_notice() {
             signIn()
-            const app = playRacer().app
+            const racer = playRacer()
             overheat()
             Input.mockPadButton(host.pro, "south")
             tc.shell.guideDown(false)
             tc.shell.openLostPadHub()
+            find("hubPause").sleptInFront(racer.instance)           // a wake with the game frozen in front
             wait(100)
             verify(!prompt().shown && !find("systemPanel").open)
             verify(find("thermalNoticeOk").activeFocus, "the notice keeps the focus, not " + focusItem())
-            tc.shell.removeApp(app)
+            tc.shell.removeApp(racer.app)
+        }
+        // Over what lies over the Hub: the power dialog and the notifications are not inside the Hub, and get the keys back.
+        function test_the_heat_notice_over_a_layer_of_the_hub_data() {
+            return [{ tag: "power dialog", layer: "overlayPowerConfirm", open: hub => hub.powerRequested("poweroff") },
+                    { tag: "notifications", layer: "notificationSheet", open: hub => hub.notificationsRequested() }]
+        }
+        function test_the_heat_notice_over_a_layer_of_the_hub(data) {
+            signIn()
+            tc.shell.guideDown(false)
+            tryVerify(() => find("systemPanel").open && find("systemActions").activeFocus, 2000, "the Hub")
+            data.open(find("systemPanel"))
+            tryVerify(() => inside(focusItem(), data.layer) && focusItem().visible, 2000, "it shows and has the focus, not " + focusItem())
+            overheat()
+            keyClick(Qt.Key_Return)
+            verify(!find("thermalNotice").shown, "A answers it")
+            wait(50)
+            verify(inside(focusItem(), data.layer), "back in it, not " + focusItem())
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => inside(focusItem(), "systemPanel"), 2000, "B closes the layer and not the Hub under it, not " + focusItem())
+            verify(find("systemPanel").open)
+            compare(tc.shell.focusRepairs, 0)
+        }
+        // A refused Stop leaves the game in front: the pads are the shell's while the notice is up, else none could answer it.
+        function test_the_heat_notice_has_the_pads_when_the_stop_is_refused() {
+            signIn()
+            const racer = playRacer()
+            Session.mockStopAnswer("failed")
+            overheat()
+            wait(50)                                                // the refusal has come
+            compare(recordOf(racer.instance).state, "running")
+            tryVerify(() => Input.mockServiceRoute() === "overlay", 2000, "the pads are the shell's")
+            keyClick(Qt.Key_Return)
+            verify(!find("thermalNotice").shown, "A answers it")
+            tryVerify(() => Input.mockServiceRoute() === "app", 2000, "the pads are the game's again")
+            tryVerify(() => racer.app.activeFocus, 2000, "the game, not " + focusItem())
+            Session.mockStopAnswer("")
+        }
+        // Three at once: the one in the middle goes by itself and leaves the keys with the notice, which gives them to the prompt.
+        function test_the_heat_notice_over_two_dialogs() {
+            signIn()
+            const on = toHomeCard()
+            askWith(host.pro)
+            const dialog = find("modeConfirm")
+            dialog.shown = true
+            overheat()
+            dialog.shown = false
+            wait(50)
+            verify(find("thermalNoticeOk").activeFocus, "the notice keeps the focus, not " + focusItem())
+            keyClick(Qt.Key_Return)
+            verifyKept("the notice closed")
+            notNow()
+            tryVerify(() => focusItem() === on, 2000, "the player's place, not " + focusItem())
+            compare(tc.shell.focusRepairs, 0)
         }
         // With "Keep this resolution?" up as well: the notice opened later, and the dialog reverts under it by itself.
         function test_the_heat_notice_over_keep_this_resolution() {
