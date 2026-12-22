@@ -14,8 +14,6 @@ pub enum Status {
     Cancelled,
     Busy,
     NotFound,
-    /// OpenRomArt, RomsManage.OpenArt: the entry has no box art now (RUY-1798).
-    NoArt,
     /// ManageResponse of Play: no installed app plays the entry's system (ADR-048 A22).
     NoApp,
     Unavailable,
@@ -24,7 +22,7 @@ pub enum Status {
 
 impl Status {
     /// Every status, in the order of the XML header.
-    pub const ALL: [Status; 16] = [
+    pub const ALL: [Status; 15] = [
         Status::Ok,
         Status::NotAnApp,
         Status::NotAllowed,
@@ -37,7 +35,6 @@ impl Status {
         Status::Cancelled,
         Status::Busy,
         Status::NotFound,
-        Status::NoArt,
         Status::NoApp,
         Status::Unavailable,
         Status::Failed,
@@ -57,7 +54,6 @@ impl Status {
             Status::Cancelled => "cancelled",
             Status::Busy => "busy",
             Status::NotFound => "not-found",
-            Status::NoArt => "no-art",
             Status::NoApp => "no-app",
             Status::Unavailable => "unavailable",
             Status::Failed => "failed",

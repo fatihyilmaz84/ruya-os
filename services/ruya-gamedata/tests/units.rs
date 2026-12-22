@@ -3,9 +3,9 @@
 //! mounts by path through the search ACL on /run/media/ruya-shell. The box art folder (RUY-1796):
 //! written by gamedata, read by the shell, seen by gamedata's fd door through a read-only view.
 
-use ruya_contract_test::unit_files::{one, repo_file};
+use ruya_contract_test::unit_files::{one, repo_file, values};
 use ruya_gamedata::art::{ART_DIR, ART_VIEW_DIR};
-use ruya_gamedata::open::VIEW_DIR;
+use ruya_gamedata::open::{LIMIT_NOFILE, VIEW_DIR};
 
 const STAGING: &str = "/var/lib/ruyaos/romstage";
 
@@ -35,6 +35,17 @@ fn gamedata_writes_the_staging_folder_and_keeps_its_hardening() {
     assert_eq!(one(&unit, "RestrictSUIDSGID"), "yes");
     assert_eq!(one(&unit, "UMask"), "0077");
     assert_eq!(one(&unit, "User"), "ruya-gamedata");
+}
+
+/// ADR-048 A33: the fds of the ROM doors are opened here, so the unit allows their peak.
+#[test]
+fn gamedata_may_hold_the_fds_of_the_doors_peak() {
+    let unit = repo_file("image/rootfs/usr/lib/systemd/system/ruya-gamedata.service");
+    assert_eq!(
+        values(&unit, "LimitNOFILE"),
+        [LIMIT_NOFILE.to_string()],
+        "LimitNOFILE= is set exactly once, as one value, to open::LIMIT_NOFILE"
+    );
 }
 
 /// RUY-1796: the collection and the art folder are each bound read-only to the view the fd door

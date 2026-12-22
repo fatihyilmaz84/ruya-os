@@ -32,9 +32,7 @@ use crate::gamedata::{
 use crate::limits::MANAGE_ARGS;
 use crate::roms::{ArgValue, Args};
 #[cfg(target_os = "linux")]
-use crate::roms::{FdLease, Held};
-#[cfg(target_os = "linux")]
-use crate::roms_dbus::BusFd;
+use crate::roms_dbus::ArtRecord;
 use crate::roms_dbus::{
     answered as gamedata_answered, arg_value, args_dict, args_within, unicast, BusGameData, Dict,
     GameDataClient, GAMEDATA_NAME, GAMEDATA_PATH,
@@ -475,18 +473,18 @@ impl<M: BusManage> RomsManageIface<M> {
         (status.as_str().to_owned(), reply)
     }
 
-    /// OpenArt's one fd, holding its call's lease until it was sent (RUY-1834).
+    /// OpenArt's covers, their fds holding the call's seat until they were sent (RUY-1834).
     #[cfg(target_os = "linux")]
     async fn art(
         &self,
-        id: &str,
+        ids: Vec<String>,
         header: &Header<'_>,
         conn: &Connection,
-    ) -> Result<Vec<Held<BusFd, FdLease>>, Status> {
+    ) -> Result<Vec<ArtRecord>, Status> {
         let art = for_app!(self, header, conn, Err, |caller| {
-            roms_manage::open_art(&self.core, &*self.gd, &caller, id, Instant::now())
+            roms_manage::open_art(&self.core, &*self.gd, &caller, ids, Instant::now())
         })?;
-        Ok(vec![art])
+        Ok(art.into_records())
     }
 }
 
@@ -705,15 +703,15 @@ macro_rules! roms_manage_interface {
 
 #[cfg(target_os = "linux")]
 roms_manage_interface! {
-    /// One fd on "ok", none otherwise (never a placeholder); the fd drops once the reply was
-    /// sent, and only then its lease.
+    /// The covers on "ok", none otherwise (never a placeholder); their fds drop once the reply was
+    /// sent, and only then their seat.
     async fn open_art(
         &self,
-        id: &str,
+        ids: Vec<String>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
-    ) -> (String, Vec<Held<BusFd, FdLease>>) {
-        answered(self.art(id, &header, conn).await)
+    ) -> (String, Vec<ArtRecord>) {
+        answered(self.art(ids, &header, conn).await)
     }
 }
 

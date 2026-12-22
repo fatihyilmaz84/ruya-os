@@ -1248,17 +1248,23 @@ gamedata_interface! {
         }
     }
 
-    /// The lookup under the read locks, the open after them (no I/O under a lock); the answer is
-    /// the core's (`art::reply`: one fd on `ok`, none on any other status). The fd is dropped
-    /// (closed) once the reply is sent.
-    fn open_art(&self, id: String) -> (String, Vec<zbus::zvariant::OwnedFd>) {
-        let path = self
+    /// The lookup under the read locks, the opens after them (no I/O under a lock); the answer is
+    /// the core's (`art::reply`: the covers that opened on `ok`, none on any other status). The fds
+    /// are dropped (closed) once the reply is sent.
+    fn open_art(
+        &self,
+        ids: Vec<String>,
+    ) -> (String, Vec<(String, String, zbus::zvariant::OwnedFd)>) {
+        let covers = self
             .read()
-            .and_then(|c| crate::art::art_path(&c, &*self.art.tokens()?, &id));
-        let (status, fds) = crate::art::reply(self.art.view(), &id, path);
+            .and_then(|c| crate::art::covers(&c, &*self.art.tokens()?, ids));
+        let (status, opened) = crate::art::reply(self.art.view(), covers);
         (
             status.as_str().to_owned(),
-            fds.into_iter().map(Into::into).collect(),
+            opened
+                .into_iter()
+                .map(|(id, token, fd)| (id, token, fd.into()))
+                .collect(),
         )
     }
 }

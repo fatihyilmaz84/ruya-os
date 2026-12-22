@@ -97,9 +97,9 @@ if grep -qF "NOT as the record says" "$work/pick.log"; then fail "a member is no
 # The path to open is the cue's link (the first member), never the primary data track's.
 has pick.log "open this: $XDG_RUNTIME_DIR/ruya-roms/$cue/Mock Disc.cue"
 has pick.log "through the folder: Mock Disc (Track 2).bin reads as its fd"
-# Its record has a cover (the scenario's "art"): OpenRomArt gives one fd with those bytes.
-has pick.log "OpenRomArt $cue: ok"
-has pick.log "box art: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
+# Its record has a cover (the scenario's "art"): OpenRomArt gives those bytes.
+has pick.log "OpenRomArt: ok, 1 of 1 covers"
+has pick.log "box art $cue: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
 has pick.log "done"
 
 # 3. The same instance holds the set this time: --held reads it without asking.
@@ -115,7 +115,7 @@ grep -qF "$token" "$work/pick.log" || fail "the token changed without a new cove
 cover=$("$mock" deliver-cover "$cue" 2>> "$work/mock.log") || fail "the mock could not deliver a cover"
 [ "$cover" = ok ] || fail "DeliverCover answered '$cover', not 'ok'"
 "$reader" --held > "$work/cover.log" 2>&1 || fail "the reader failed after a new cover"
-has cover.log "box art: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
+has cover.log "box art $cue: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
 if grep -qF "$token" "$work/cover.log"; then fail "the new cover kept the old token"; fi
 
 # 3c. A dump behind a copier header: the record's hash is of the bytes after it, the fd the whole file.

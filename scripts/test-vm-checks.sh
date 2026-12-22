@@ -55,7 +55,9 @@
 #                          (RUY-1307) the `roms` mode: a refused key, no answer to the hash request, a wrong member
 #                          sha1, a set of 127, a reopen for writing, a missing id unlike an ungranted one, an fd left
 #                          in the door, a refused clear, an open after the withdrawal and a held fd that no longer
-#                          reads each can FAIL; (RUY-1456) the `sandbox` mode: the global override's link and file, the empty no-user
+#                          reads each can FAIL; (RUY-2140) a batch of box art with a record too many, a short one of the
+#                          32, and beside an app that never reads an fd left in either service, a refused second app and a
+#                          restarted service each can FAIL; (RUY-1456) the `sandbox` mode: the global override's link and file, the empty no-user
 #                          folder, FLATPAK_USER_DIR in the user manager, each withdrawal the fixture's probe reports,
 #                          a re-grant by a user override and Steam's start each can FAIL; the fixture asks for
 #                          every deny of security-baseline.json; (RUY-1482) its per-app half: the Store1 install of
@@ -5215,7 +5217,7 @@ if tool == "systemctl":
     elif "CapabilityBoundingSet" in line:
         print("cap_dac_read_search cap_sys_ptrace" + (" cap_sys_admin" if "config_caps" in bugs else ""))
     elif "LimitNOFILE" in line:  # --value prints the soft limit, then the hard one (RUY-1372)
-        print("1024" if "limit_soft" in bugs else "4096")
+        print("1024" if ("gamedata_limit" if "ruya-gamedata.service" in line else "limit_soft") in bugs else "4096")
         print("4096")
     elif "MainPID" in line:
         print("200" if "ruya-platform-identify@" in line else "100")
@@ -5337,7 +5339,8 @@ plat() { # <mode>; FAKE_BUG in the environment
     return $?
 }
 out="$(plat identity)"
-for want in "the door's CapBnd is 0" "the door's CapEff is 0" "the door's open-file limit is 4096, soft and hard" "ruya-platform-identify.socket is active" "is 0600 ruya-platform" \
+for want in "the door's CapBnd is 0" "the door's CapEff is 0" "the door's open-file limit is 4096, soft and hard" \
+    "ruya-gamedata's open-file limit is 4096, soft and hard" "ruya-platform-identify.socket is active" "is 0600 ruya-platform" \
     "bounds it to CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE" "a live helper's CapBnd is exactly the two" "a request of ruya-platform is answered" \
     "ruya-p1 cannot connect to the helper" "a request for uid 0 is refused" "root is refused by the helper (not-the-door)" \
     "the door runs as ruya-platform (every uid 985)" "$pt/state is 0700 ruya-platform" "as ruya-platform, Profiles1.ListProfiles answers" \
@@ -5357,6 +5360,8 @@ expect_contains "platform identity: a live helper with more caps FAILs" "$out" "
 # RUY-1372: the door's open-file limit is 4096, soft and hard.
 out="$(FAKE_BUG=limit_soft plat identity)"
 expect_contains "platform identity: a soft limit of 1024 FAILs" "$out" "FAIL: the door's LimitNOFILESoft and LimitNOFILE are '1024 4096 '"
+out="$(FAKE_BUG=gamedata_limit plat identity)"
+expect_contains "platform identity: ruya-gamedata with a soft limit of 1024 FAILs" "$out" "FAIL: ruya-gamedata's LimitNOFILESoft and LimitNOFILE are '1024 4096 '"
 out="$(DOOR_UID=0 plat identity)"
 expect_contains "platform identity: a door running as root FAILs" "$out" "FAIL: the door's uids are '0 0 0 0', want ruya-platform's 985"
 for case in "socket_down:FAIL: ruya-platform-identify.socket is not active" "socket_mode:want '600 ruya-platform socket'" \
@@ -5556,8 +5561,8 @@ if tool == "busctl":
         if not allowed:
             print(denied)
         elif member == "OpenArt":
-            # RUY-1826: `ah`, no fd on any status but ok; art_h_reply is the old `h` answer.
-            print('sh "invalid-argument" 0' if "art_h_reply" in bugs else 'sah "invalid-argument" 0')
+            # ADR-048 A33: records of an id, a token and an fd; art_ah_reply is the old answer of one entry.
+            print('sah "invalid-argument" 0' if "art_ah_reply" in bugs else 'sa(ssh) "invalid-argument" 0')
         else:
             if "art_delete_keeps" not in bugs:
                 for name in os.listdir(art_dir):
@@ -6104,26 +6109,29 @@ if tool == "probe":
         print("CALL ok" if "sandbox_reaches" in bugs else "CALL org.freedesktop.DBus.Error.ServiceUnknown")
         sys.exit(0)
     if args[0] == "gd-art":
-        # RUY-1796, RUY-1826: OpenArt as the service answers it: the planted entry's file (one fd), no fd for
-        # the rest. art_pipe_on_empty and art_file_on_empty put a placeholder fd back (the image 0.0.121 bug);
-        # art_cut is what that did there: the service is off the bus afterwards.
-        rid = args[1]
-        n = int(rid[-2:], 16) if len(rid) == 32 else -1
-        status = {31: "ok", 32: "no-art"}.get(n, "not-found") if n != -1 else "invalid-argument"
-        if status == "ok":
-            size = sum(os.path.getsize(os.path.join(os.environ["ROMS_ART"], f)) for f in os.listdir(os.environ["ROMS_ART"]) if f.startswith(rid))
-            print("ART status=ok kind=file flags=%s mode=0640 bytes=%d count=1" % ("O_RDWR" if "art_rdwr" in bugs else "O_RDONLY", size))
+        # OpenArt as the service answers it (ADR-048 A33): a record and an fd for each id with a planted file, each id
+        # once, no fd for the rest (RUY-1826). art_pipe_on_empty and art_file_on_empty put a placeholder fd back (the
+        # image 0.0.121 bug); art_cut is what that did there: the service is off the bus afterwards. art_twice answers
+        # a repeated id twice, art_old_token names another file's token.
+        ids = [i for i in args[1].split(",") if i]
+        well = bool(ids) and all(len(i) == 32 for i in ids)
+        status = "ok" if well else "invalid-argument"
+        if "art_twice" not in bugs:
+            ids = list(dict.fromkeys(ids))
+        files = {f.split("-", 1)[0]: f for f in os.listdir(os.environ["ROMS_ART"])}
+        given = [i for i in ids if well and i in files]
+        fds = len(given) or (1 if bugs & {"art_pipe_on_empty", "art_file_on_empty"} else 0)
+        print("ART status=%s covers=%d fds=%d" % (status, fds, fds))
+        for i in given:
+            print("COVER id=%s token=%s kind=file flags=%s mode=0640 bytes=%d" % (
+                i, "c0ffee00" if "art_old_token" in bugs else files[i].split("-", 1)[1].split(".")[0],
+                "O_RDWR" if "art_rdwr" in bugs else "O_RDONLY", os.path.getsize(os.path.join(os.environ["ROMS_ART"], files[i]))))
+        if len(given) == 1:
             print("REOPEN art as root O_RDONLY: ok")
             print("REOPEN art as root O_RDWR: %s" % ("ok" if "art_writable" in bugs else "EROFS"))
             print("REOPEN art as root O_WRONLY|O_APPEND: %s" % ("ok" if "art_writable" in bugs else "EROFS"))
-        elif "art_pipe_on_empty" in bugs:
-            print("ART status=%s kind=pipe flags=O_RDONLY mode=0600 bytes=0 count=1" % status)
-        elif "art_file_on_empty" in bugs:
-            print("ART status=%s kind=file flags=O_RDONLY mode=0640 bytes=0 count=1" % status)
-        else:
-            print("ART status=%s kind=none count=0" % status)
-            if "art_cut" in bugs:
-                open(os.path.join(rt, "art-cut"), "w").close()
+        elif not given and "art_cut" in bugs:
+            open(os.path.join(rt, "art-cut"), "w").close()
         sys.exit(0)
     rid = args[1]
     n = int(rid[-2:], 16) if len(rid) == 32 else -1
@@ -6377,17 +6385,27 @@ ids="$(roms seedids big)"
 [ "$ids" = "c0ffee$(printf '%026x' 22) c0ffee$(printf '%026x' 23) c0ffee$(printf '%026x' 28)" ] && pass "roms seedids big: the set, the file, the set of 128" \
     || fail "roms seedids big: '$ids'"
 out="$(roms seed big)"
-expect_contains "roms seed big: the three entries are listed" "$out" "PASS: the seeded entries are listed: three, the set once"
-seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%d:%s:%d" % (e["id"][-2:], len(e["members"]), e["members"][0]["name"], e["primary"]) for e in d["entries"]))' "$rt/state/index.json" 2>&1)"
+expect_contains "roms seed big: the three entries and the covers' 31 are listed" "$out" "PASS: the seeded entries are listed: 34 (31 of them for their covers), the set once"
+seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%d:%s:%d" % (e["id"][-2:], len(e["members"]), e["members"][0]["name"], e["primary"]) for e in d["entries"][:3]))' "$rt/state/index.json" 2>&1)"
 [ "$seeded" = "16:5:set.m3u:2 17:1:one.nes:0 1c:128:m000.cue:1" ] && pass "roms seed big: the index holds the set of 128, the descriptor m000.cue first, m001.bin the primary" || fail "roms seed big: index '$seeded'"
 [ -f "$rt/coll/nes/c0ffee$(printf '%026x' 28)/m127.bin" ] && pass "roms seed big: its 128th member is planted" || fail "roms seed big: no m127.bin"
-# RUY-1798: and the single file's box art in the art store's form, the bytes seedart names.
+# RUY-1798, RUY-2140: and 32 covers in the art store's form, the single file's first, each of an entry of the index and with
+# the token and the bytes seedart names.
 f="$rt/romart/c0ffee$(printf '%026x' 23)-c0ffee02.webp"
-[ -f "$f" ] && [ "$(sha1sum < "$f" | cut -d' ' -f1)" = "$(roms seedart)" ] && pass "roms seed big: the single file's cover is planted, the bytes seedart names" \
-    || fail "roms seed big: cover '$(ls "$rt/romart" 2>&1 | tr '\n' ' ')', seedart '$(roms seedart)'"
+roms seedart > "$rt/work/seedart"
+planted="$("$realpy" -c '
+import hashlib, json, os, sys
+art, index, lines = sys.argv[1], sys.argv[2], open(sys.argv[3]).read().split()
+ids = {e["id"] for e in json.load(open(index, encoding="utf-8"))["entries"]}
+good = [l for l in lines for i, t, how, sha in [l.split(":")] if i in ids and how == "O_RDONLY"
+        and hashlib.sha1(open(os.path.join(art, "%s-%s.webp" % (i, t)), "rb").read()).hexdigest() == sha]
+print(len(lines), len(good), len(set(l.split(":")[3] for l in good)), len(os.listdir(art)), lines[0].split(":")[0][-2:])
+' "$rt/romart" "$rt/state/index.json" "$rt/work/seedart" 2>&1)"
+[ "$planted" = "32 32 32 32 17" ] && pass "roms seed big: 32 covers are planted, each the token and the bytes seedart names" \
+    || fail "roms seed big: seedart's lines, the planted ones, their different bytes, the files: '$planted'"
 roms clean >/dev/null
 [ ! -d "$rt/coll/nes" ] && pass "roms clean: the set of 128 is gone too" || fail "roms clean after seed big: $(ls "$rt/coll/nes" 2>&1 | tr '\n' ' ')"
-[ ! -e "$f" ] && pass "roms clean: the seeded cover is gone" || fail "roms clean after seed big: $f is left"
+[ ! -e "$f" ] && [ -z "$(ls -A "$rt/romart")" ] && pass "roms clean: the seeded covers are gone" || fail "roms clean after seed big: left $(ls "$rt/romart" | tr '\n' ' ')"
 # RUY-1534: seed chip8 <file> plants that file alone as an entry of the system chip8, its size and sha1 in the index (the
 # nes seed's members are 16 bytes); seedids chip8 names it; clean removes it and puts the real index back.
 printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
@@ -6790,9 +6808,10 @@ printf '{"version": 1, "entries": []}' > "$rt/state/index.json"
 out="$(roms art)"
 for want in "PASS: $rt/romart is 2750 ruya-gamedata:ruya-shell" "PASS: an art file is 640 ruya-gamedata:ruya-shell" \
     "PASS: ruya-shell opens the art file" "PASS: a profile uid cannot open it (EACCES)" "PASS: ListEntries carries the planted file's token as art" \
-    "PASS: and \"\" for the entry without art" "PASS: OpenArt of the entry with art: ok" "PASS: root cannot reopen it for writing: EROFS" \
-    "PASS: OpenArt of the entry without art: no-art and no fd" "PASS: OpenArt of an id no entry has: not-found and no fd" \
-    "PASS: OpenArt of an id that is not one: invalid-argument and no fd" "PASS: ruya-gamedata.service is still active after those answers" \
+    "PASS: and \"\" for the entry without art" "PASS: OpenArt of a batch with one entry with art: ok, one record and one fd" \
+    "PASS: it is that entry's: its id, its token and an O_RDONLY fd of the file" "PASS: root cannot reopen it for writing: EROFS" \
+    "PASS: OpenArt of an entry without art and an id no entry has: ok and nothing" \
+    "PASS: OpenArt with an id that is not one beside a good one: invalid-argument and no fd" "PASS: OpenArt of no id: invalid-argument and no fd" "PASS: ruya-gamedata.service is still active after those answers" \
     "PASS: ruya-platform may call OpenArt" "PASS: a profile uid may not call OpenArt" \
     "PASS: a profile uid may not call DeleteArtwork" "PASS: ruya-platform may call DeleteArtwork" "PASS: DeleteArtwork emptied $rt/romart" \
     "PASS: ListEntries then carries \"\" as art" "ALL CHECKS PASSED"; do
@@ -6803,14 +6822,15 @@ expect_lacks "roms art: no FAIL when all is well" "$out" "FAIL"
     && pass "roms art: the planted entries and the art file are gone and the real index is back" || fail "roms art: left '$(cat "$rt/state/index.json")', $(ls "$rt/coll" "$rt/romart" 2>&1 | tr '\n' ' ')"
 for case in "art_open:FAIL: $rt/romart is '2755 ruya-gamedata ruya-shell'" "art_group:FAIL: the art file is '640 ruya-gamedata ruya-gamedata'" \
     "art_profile_reads:FAIL: a profile uid cannot open it" "art_token_missing:FAIL: ListEntries carries the planted file's token as art" \
-    "art_rdwr:FAIL: OpenArt of the entry with art: ok" "art_writable:FAIL: root cannot reopen it for writing" \
+    "art_rdwr:FAIL: it is that entry's: its id, its token" "art_old_token:FAIL: it is that entry's: its id, its token" \
+    "art_twice:FAIL: OpenArt of a batch with one entry with art" "art_writable:FAIL: root cannot reopen it for writing" \
     "art_platform_denied:FAIL: ruya-platform may call OpenArt" "art_platform_denied:FAIL: ruya-platform may call DeleteArtwork" \
     "art_profile_calls:FAIL: a profile uid may not call OpenArt" "art_profile_calls:FAIL: a profile uid may not call DeleteArtwork" \
     "art_delete_keeps:FAIL: DeleteArtwork left in $rt/romart" \
-    "art_pipe_on_empty:FAIL: OpenArt of the entry without art: no-art and no fd" "art_pipe_on_empty:FAIL: OpenArt of an id no entry has: not-found and no fd" \
-    "art_pipe_on_empty:FAIL: OpenArt of an id that is not one: invalid-argument and no fd" \
-    "art_file_on_empty:FAIL: OpenArt of the entry without art: no-art and no fd" "art_cut:FAIL: ruya-gamedata.service is still active after those answers" \
-    "art_h_reply:FAIL: ruya-platform may call OpenArt"; do
+    "art_pipe_on_empty:FAIL: OpenArt of an entry without art and an id no entry has: ok and nothing" \
+    "art_pipe_on_empty:FAIL: OpenArt with an id that is not one beside a good one: invalid-argument and no fd" \
+    "art_file_on_empty:FAIL: OpenArt of no id: invalid-argument and no fd" "art_cut:FAIL: ruya-gamedata.service is still active after those answers" \
+    "art_ah_reply:FAIL: ruya-platform may call OpenArt"; do
     out="$(FAKE_BUG="${case%%:*}" roms art)"
     expect_contains "roms art: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms art: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -7608,20 +7628,34 @@ echo "one cart" > "$ro/coll/nes/$ro_one/one.nes"
 # The set of 128 as the seeder plants it (RUY-1530): the descriptor m000.cue, then m001.bin (the primary) to m127.bin.
 printf 'track 0\n' > "$ro/coll/nes/$ro_big/m000.cue"
 for n in $(seq 1 127); do printf 'track %d\n' "$n" > "$ro/coll/nes/$ro_big/$(printf 'm%03d.bin' "$n")"; done
+mkdir -p "$ro/proc/4343/fd"   # ruya-gamedata's, beside the door's
 for n in 1 2 3 4 5; do : > "$ro/proc/4242/fd/$n"; done
+for n in 1 2 3; do : > "$ro/proc/4343/fd/$n"; done
 # What the app's fds read: name=sha1 of each member, in the order the fixture made them.
 (cd "$ro/coll/nes/$ro_one" && sha1sum one.nes) | awk '{printf "%s=%s", $2, $1}' > "$ro/one.plant"
 (cd "$ro/coll/nes/$ro_big" && sha1sum m*) | awk '{printf "%s%s=%s", (NR > 1 ? "," : ""), $2, $1}' > "$ro/big.plant"
 realtouch="$(command -v touch)"
 sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$ro/app.sh" <<'APPEOF'
 #!/bin/bash
-# The probe's roms flow, one phase per call: launch, go, withdrawn.
-d="$FAKE_HOME/.var/app/@FIXTURE_NS@.TestPlatformA/data"; log="$d/platform.log"
+# The probe of app $2 (A or B): its roms flow, one phase per call: launch, go, withdrawn; with covers.json its covers flow
+# (RUY-2140): launch, then open-1 and open-2 (B) or stall-1, stall-2 and stall-end (A).
+d="$FAKE_HOME/.var/app/@FIXTURE_NS@.TestPlatform$2/data"; log="$d/platform.log"
 has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
 one="$(cat "$FAKE_DIR/one.plant")"; big="$(cat "$FAKE_DIR/big.plant")"
+arts() { head -n "$1" "$FAKE_DIR/arts" | paste -sd' ' -; }
+ids="$(cut -d: -f1 "$FAKE_DIR/arts" | paste -sd, -)"
 case "$1" in
 launch)
     printf 'register ok\nheld ok \n' >> "$log"
+    if [ -e "$d/covers.json" ]; then
+        # Only the 32 ids and the set, with roms.nes allowed for this app, and only A told to stall.
+        if ! grep -qxF "{\"ids\": \"$ids\", \"open\": \"$FAKE_BIG\", \"stall\": $([ "$2" = A ] && echo 20 || echo 0)}" "$d/covers.json" \
+            || ! grep -qxF "@FIXTURE_NS@.TestPlatform$2 roms.nes" "$FAKE_DIR/allowed"; then echo listening >> "$log"; exit 0; fi
+        if [ "$2" = A ]; then echo "stall ready" >> "$log"
+        elif has covers_short; then echo "covers ok 31 31 $(arts 31)" >> "$log"
+        else echo "covers ok 32 32 $(arts 32)" >> "$log"; fi
+        exit 0
+    fi
     # The probe asks only when roms.json names the ids and the record hashes (the primaries' sha1s: the file's
     # first member, the set of 128's second, after its descriptor, RUY-1530).
     if ! grep -q "\"open\": \[\"$FAKE_ONE\", \"$FAKE_BIG\"\]" "$d/roms.json" 2>/dev/null \
@@ -7636,73 +7670,119 @@ go)
     printf 'open %s ok 1 %s\nrdwr %s %s\n' "$FAKE_ONE" "$one" "$FAKE_ONE" "$(has rdwr_ok && echo ok || echo EACCES)" >> "$log"
     printf 'open %s ok %d %s\nrdwr %s EACCES\n' "$FAKE_BIG" "$n" "$big" "$FAKE_BIG" >> "$log"
     printf 'ungranted not-allowed\nmissing %s\n' "$(has missing_differs && echo not-found || echo not-allowed)" >> "$log"
-    # RUY-1798: OpenRomArt of the art ids roms.json names, then of the ungranted and the missing one.
-    if grep -q "\"art\": \[\"$FAKE_ONE\", \"$FAKE_BIG\"\]" "$d/roms.json"; then
-        printf 'art %s ok 1 %s %s\n' "$FAKE_ONE" "$(has art_writable && echo O_RDWR || echo O_RDONLY)" "$(has art_wrong && echo 0000 || echo "$FAKE_ART")" >> "$log"
-        printf 'art %s %s\n' "$FAKE_BIG" "$(has art_none_fd && echo 'no-art 1 O_RDONLY 0000' || echo 'no-art 0')" >> "$log"
+    # RUY-1798, ADR-048 A33: OpenRomArt of the art lists roms.json names: the single file twice among the ids that give
+    # nothing, then those alone.
+    none="$FAKE_BIG,$FAKE_SET,ffffffffffffffffffffffffffffffff"
+    five="$FAKE_BIG,$FAKE_ONE,$FAKE_SET,ffffffffffffffffffffffffffffffff,$FAKE_ONE"
+    if grep -qF "\"art\": [\"$five\", \"$none\"]" "$d/roms.json"; then
+        art="$(arts 1)"
+        has art_writable && art="${art/O_RDONLY/O_RDWR}"
+        has art_wrong && art="${art%:*}:0000"
+        if has art_twice; then echo "art $five ok 2 2 $art $art"; else echo "art $five ok 1 1 $art"; fi >> "$log"
+        if has art_none_fd; then echo "art $none ok 0 1"; elif has art_ungranted; then echo "art $none ok 1 1 $FAKE_SET:c0ffee02:O_RDONLY:0000"
+        else echo "art $none ok 0 0"; fi >> "$log"
     fi
-    printf 'art-ungranted not-allowed 0\nart-missing %s\n' "$(has art_missing_differs && echo 'not-found 0' || echo 'not-allowed 0')" >> "$log"
     has fd_leak && : > "$FAKE_PROC/4242/fd/99"
+    has gd_fd_leak && : > "$FAKE_PROC/4343/fd/99"
     echo opened >> "$log" ;;
 withdrawn)
     # Not allowed any more once the check cleared the single file's key.
     after=ok; grep -qx "rom.${one#*=}" "$FAKE_DIR/cleared" 2>/dev/null && ! has after_ok && after=not-allowed
     has heldfd_gone && one=""
     printf 'after %s\nheldfd %s\ndone\nlistening\n' "$after" "$one" >> "$log" ;;
+stall-1|stall-2)
+    # What the calls A does not read may do: keep the door's or ruya-gamedata's fds, end one of them.
+    has stall_leak && : > "$FAKE_PROC/4242/fd/99"
+    has stall_gd_leak && : > "$FAKE_PROC/4343/fd/99"
+    has stall_restart && : > "$FAKE_DIR/restarted"
+    echo "stalled-${1#stall-} $((20 * ${1#stall-})) ok" >> "$log" ;;
+open-1|open-2)
+    n="${1#open-}"
+    if has stall_blocks && [ "$n" = 2 ]; then printf 'open-2 rate-limited 0 \ncovers-2 busy 0 0\n' >> "$log"
+    else printf 'open-%s ok 128 %s\ncovers-%s ok 32 32 %s\n' "$n" "$big" "$n" "$(arts 32)" >> "$log"; fi ;;
+stall-end)
+    echo "$(has stall_silent && echo "withheld: ")drained 40 1280 ok" >> "$log" ;;
 esac
 APPEOF
-sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$ro/bin/busctl" <<'SHIMEOF'
+cat > "$ro/bin/busctl" <<'SHIMEOF'
 #!/bin/bash
 has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
 [ "$2" = get-property ] && { echo 's "p1"'; exit 0; }
-inst=ruya-app-ruya-p1-@FIXTURE_NS@.TestPlatformA.service
 case "$6" in
-SetPermission) if has key_refused; then echo 's "invalid-argument"'; else echo 's "ok"'; fi ;;
+SetPermission) if has key_refused; then echo 's "invalid-argument"'; else echo "$9 ${10}" >> "$FAKE_DIR/allowed"; echo 's "ok"'; fi ;;
 ClearPermission) if has clear_refused; then echo 's "not-allowed"'; else echo "${10}" >> "$FAKE_DIR/cleared"; echo 's "ok"'; fi ;;
-Launch) : > "$FAKE_DIR/running"; bash "$FAKE_DIR/app.sh" launch; echo "ss \"ok\" \"$inst\"" ;;
-ListRunning) if [ -e "$FAKE_DIR/running" ]; then echo "aa{sv} 1 1 \"instance\" s \"$inst\""; else echo 'aa{sv} 0'; fi ;;
-Stop) rm -f "$FAKE_DIR/running"; echo 's "ok"' ;;
+Launch) inst="ruya-app-ruya-p1-$8.service"; : > "$FAKE_DIR/running/$inst"; bash "$FAKE_DIR/app.sh" launch "${8: -1}"; echo "ss \"ok\" \"$inst\"" ;;
+ListRunning) for f in "$FAKE_DIR/running"/*; do [ -e "$f" ] && echo "aa{sv} 1 1 \"instance\" s \"${f##*/}\""; done; exit 0 ;;
+Stop) rm -f "$FAKE_DIR/running/$8"; echo 's "ok"' ;;
 *) echo 's "ok"' ;;
 esac
 SHIMEOF
-printf '#!/bin/sh\n"%s" "$@"\ncase "$1" in */go) bash "$FAKE_DIR/app.sh" go ;; */withdrawn) bash "$FAKE_DIR/app.sh" withdrawn ;; esac\n' "$realtouch" > "$ro/bin/touch"
+cat > "$ro/bin/touch" <<SHIMEOF
+#!/bin/sh
+"$realtouch" "\$@"
+case "\$1" in *.TestPlatformA/data/*) app=A ;; *.TestPlatformB/data/*) app=B ;; *) exit 0 ;; esac
+exec bash "\$FAKE_DIR/app.sh" "\${1##*/}" "\$app"
+SHIMEOF
 printf '#!/bin/sh\n[ "$1" = info ] && exit 1\nexit 0\n' > "$ro/bin/flatpak"
-printf '#!/bin/sh\ncase "$*" in *MainPID*) echo 4242 ;; esac\nexit 0\n' > "$ro/bin/systemctl"
+cat > "$ro/bin/systemctl" <<'SHIMEOF'
+#!/bin/sh
+case "$*" in *MainPID*ruya-gamedata*) echo 4343 ;; *MainPID*) if [ -e "$FAKE_DIR/restarted" ]; then echo 5555; else echo 4242; fi ;; esac
+exit 0
+SHIMEOF
 printf '#!/bin/sh\nexit 0\n' > "$ro/bin/ldd"
 printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$ro/bin/getent"
-# The seeder: the ids (the set's first), and a seed that plants the set of 128 only when asked for it.
-ro_art=5eed00000000000000000000000000000000a17a
-printf '#!/bin/sh\ncase "$1" in seedids) [ "$2" = big ] && echo "%s %s %s" ;; seedart) echo %s ;; seed) [ "$2" = big ] && echo "ALL CHECKS PASSED" ;; esac\n' \
-    "$ro_set" "$ro_one" "$ro_big" "$ro_art" > "$ro/roms-check.sh"
+# The seeder: the ids (the set's first), what its 32 covers are (the real one's lines), and a seed that plants the set of
+# 128 only when asked for it.
+bash "$here/vm-roms-check.sh" seedart > "$ro/arts"
+printf '#!/bin/sh\ncase "$1" in seedids) [ "$2" = big ] && echo "%s %s %s" ;; seedart) cat "%s" ;; seed) [ "$2" = big ] && echo "ALL CHECKS PASSED" ;; esac\n' \
+    "$ro_set" "$ro_one" "$ro_big" "$ro/arts" > "$ro/roms-check.sh"
 chmod +x "$ro/bin"/*
 platroms() { # FAKE_BUG in the environment
-    rm -rf "$ro/work" "$ro/home/.var" "$ro/cleared" "$ro/running" "$ro/proc/4242/fd/99"
-    FAKE_DIR="$ro" FAKE_HOME="$ro/home" FAKE_PROC="$ro/proc" FAKE_ONE="$ro_one" FAKE_BIG="$ro_big" FAKE_ART="$ro_art" PLAT_WORK="$ro/work" \
+    rm -rf "$ro/work" "$ro/home/.var" "$ro/cleared" "$ro/allowed" "$ro/running" "$ro/restarted" "$ro/proc/4242/fd/99" "$ro/proc/4343/fd/99"
+    mkdir -p "$ro/running"
+    FAKE_DIR="$ro" FAKE_HOME="$ro/home" FAKE_PROC="$ro/proc" FAKE_ONE="$ro_one" FAKE_BIG="$ro_big" FAKE_SET="$ro_set" PLAT_WORK="$ro/work" \
         PLAT_PROC="$ro/proc" PLAT_ROMS_CHECK="$ro/roms-check.sh" PLAT_ROMS_COLL="$ro/coll" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$ro/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" roms 2>&1
 }
 out="$(platroms)"
 for want in "GameData1 holds the seeded nes entries, one of 128 members" "the plant of $ro_big has 128 members" \
     "SetPermission rom.$(cut -d= -f2 "$ro/one.plant") for A as root: ok" "RequestRomAccess(\"hash\") from the sandbox: ok" \
-    "the stored keys answer it with both entries, no card" "the door holds 5 fds after the replies, as before them" \
+    "the stored keys answer it with both entries, no card" "the door holds 5 fds after the replies, as before" \
+    "ruya-gamedata holds 3 fds after the replies, as before" \
     "OpenRom $ro_one: its one member, the planted bytes" "OpenRom $ro_big: 128 members in one reply" \
     "a reopen of $ro_one's first fd for writing is refused (EACCES)" "an ungranted and a missing id answer alike: not-allowed" \
     "OpenRom $ro_one after the withdrawal: not-allowed" "the fds of the earlier OpenRom still read the planted bytes" \
-    "OpenRomArt $ro_one: one read-only fd, the planted cover" "OpenRomArt $ro_big (no cover): no-art and no fd" \
-    "OpenRomArt of an ungranted and a missing id: not-allowed alike, no fd" "ALL CHECKS PASSED"; do
+    "OpenRomArt of $ro_one among a coverless, an ungranted and a missing id, asked twice: one read-only fd, the planted cover" \
+    "OpenRomArt of a coverless, an ungranted and a missing id: ok, nothing and no fd" \
+    "SetPermission roms.nes for B as root: ok" "OpenRomArt of 32 ids: 32 covers in one reply through xdg-dbus-proxy" \
+    "the door holds 5 fds after the 32 covers, as before" "info: A sent 20 art calls of 32 covers and read no reply (its last send: ok)" \
+    "the door holds 5 fds after A's unread replies (640 fds), as before" "ruya-gamedata holds 3 fds after A's unread replies (640 fds), as before" \
+    "beside A's 640 unread fds B's OpenRom of the set of 128 is ok" "info: A sent 40 art calls of 32 covers and read no reply (its last send: ok)" \
+    "the door holds 5 fds after A's unread replies (1280 fds), as before" "beside A's 1280 unread fds B's OpenRom of the set of 128 is ok" \
+    "and its OpenRomArt of the 32 gives them all" "the door and ruya-gamedata ran on" \
+    "info: the stalled A then read 40 replies with 1280 fds (ok)" "ALL CHECKS PASSED"; do
     expect_contains "platform roms: $want" "$out" "$want"
 done
 expect_lacks "platform roms: no FAIL when all is well" "$out" "FAIL"
 expect_contains "platform roms: both keys are cleared at the end" "$(cat "$ro/cleared")" "rom.$(cut -d, -f2 "$ro/big.plant" | cut -d= -f2)"
+[ "$(grep -cx roms.nes "$ro/cleared")" = 2 ] && pass "platform roms: roms.nes is cleared for A and for B" || fail "platform roms: roms.nes cleared $(grep -cx roms.nes "$ro/cleared") times, want 2"
+[ -z "$(ls -A "$ro/running")" ] && pass "platform roms: A and B are stopped at the end" || fail "platform roms: still running: $(ls "$ro/running" | tr '\n' ' ')"
+out="$(FAKE_BUG=stall_silent platroms)"
+expect_contains "platform roms: a stalled app that writes no more is an info line" "$out" "info: the stalled A wrote no more: "
+expect_contains "platform roms: and no failure" "$out" "ALL CHECKS PASSED"
 for case in "key_refused:FAIL: SetPermission rom." "response_none:FAIL: the hash request's answer: 'response none'" \
     "wrong_sha:FAIL: OpenRom of $ro_one: 'open $ro_one ok 1 one.nes=0000" "short_big:FAIL: OpenRom of $ro_big: 'open $ro_big ok 127 " \
     "rdwr_ok:FAIL: a reopen of $ro_one's first fd for writing: 'rdwr $ro_one ok'" \
     "missing_differs:FAIL: the ungranted and the missing id: 'ungranted not-allowed missing not-found '" \
-    "fd_leak:FAIL: the door's fds: 5 before the opens, 6 after" "clear_refused:FAIL: ClearPermission rom." \
+    "fd_leak:FAIL: the door's fds: 5 before, 6 after the replies" "gd_fd_leak:FAIL: ruya-gamedata's fds: 3 before, 4 after the replies" "clear_refused:FAIL: ClearPermission rom." \
     "after_ok:FAIL: OpenRom of $ro_one after the withdrawal: 'after ok'" "heldfd_gone:FAIL: the held fds after the withdrawal: 'heldfd '" \
-    "art_writable:FAIL: OpenRomArt of $ro_one: 'art $ro_one ok 1 O_RDWR" "art_wrong:FAIL: OpenRomArt of $ro_one: 'art $ro_one ok 1 O_RDONLY 0000'" \
-    "art_none_fd:FAIL: OpenRomArt of $ro_big: 'art $ro_big no-art 1 O_RDONLY 0000'" \
-    "art_missing_differs:FAIL: OpenRomArt of the ungranted and the missing id: 'art-ungranted not-allowed 0 art-missing not-found 0 '"; do
+    "art_writable:$ro_one ok 1 1 $ro_one:c0ffee02:O_RDWR:" "art_wrong:$ro_one ok 1 1 $ro_one:c0ffee02:O_RDONLY:0000'" \
+    "art_twice:FAIL: OpenRomArt of the five: 'art $ro_big,$ro_one," "art_none_fd:FAIL: OpenRomArt of the coverless, the ungranted and the missing id: '" \
+    "art_ungranted:FAIL: OpenRomArt of the coverless, the ungranted and the missing id: '" \
+    "covers_short:FAIL: OpenRomArt of the 32: 'covers ok 31 31 " "stall_leak:FAIL: the door's fds: 5 before, 6 after A's unread replies (640 fds)" \
+    "stall_gd_leak:FAIL: ruya-gamedata's fds: 3 before, 4 after A's unread replies (640 fds)" \
+    "stall_blocks:FAIL: B's OpenRom beside A's 1280 unread fds: 'open-2 rate-limited 0 " "stall_blocks:FAIL: B's OpenRomArt beside A's 1280 unread fds: 'covers-2 busy" \
+    "stall_restart:FAIL: a service was restarted: the door 4242, now 5555"; do
     out="$(FAKE_BUG="${case%%:*}" platroms)"
     expect_contains "platform roms: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform roms: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -9939,19 +10019,21 @@ def call(i, member, user):
         return "not-allowed"
     return "ok"
 def covers():
-    """The fake GameData1's box art: {entry id: the bytes of its file} in ROMART (named <id>-<token>.webp)."""
+    """The fake GameData1's box art: {entry id: (its token, the bytes of its file)} in ROMART (named <id>-<token>.webp)."""
     if not ROMART or not os.path.isdir(ROMART):
         return {}
-    return {f.split("-", 1)[0]: open(os.path.join(ROMART, f), "rb").read() for f in os.listdir(ROMART)}
-def open_art(i, entry, user):
-    """The manager's OpenArt line, as vm-platform-probe.py prints it."""
+    return {f.split("-", 1)[0]: (f.split("-", 1)[1].split(".")[0], open(os.path.join(ROMART, f), "rb").read()) for f in os.listdir(ROMART)}
+def open_art(i, ids, user):
+    """The manager's OpenArt line, as vm-platform-probe.py prints it (ADR-048 A33)."""
     s = call(i, "OpenArt", user)
-    cover = covers().get(entry)
     if s != "ok" or "art_refused" in bugs:
-        return "art %s %s 0" % (entry, "not-allowed" if s == "ok" else s)
-    if cover is None:
-        return "art %s no-art 0" % entry
-    return "art %s ok 1 %s %s" % (entry, "O_RDWR" if "art_rdwr" in bugs else "O_RDONLY", hashlib.sha1(cover).hexdigest())
+        return "art %s %s 0 0" % (ids, "not-allowed" if s == "ok" else s)
+    have = covers()
+    if have and "art_leak" in bugs:   # the door keeps an fd of a reply (4321: every unit's main process here)
+        os.makedirs(proc + "/4321/fd/9", exist_ok=True)
+    given = ["%s:%s:%s:%s" % (e, have[e][0], "O_RDWR" if "art_rdwr" in bugs else "O_RDONLY", hashlib.sha1(have[e][1]).hexdigest())
+             for e in ids.split(",") if e in have][:31 if "art_short" in bugs else 32]
+    return " ".join(["art", ids, "ok", str(len(given)), str(len(given))] + given)
 def delete_artwork(i, user):
     """DeleteArtwork: an admin's empties ROMART and announces the entries that had a cover in `changed`."""
     s = call(i, "DeleteArtwork", user)
@@ -10211,15 +10293,25 @@ FAKE_AS_USER=1 exec "\$@"
 SHIMEOF
 chmod +x "$mb/bin/"*
 sed "s|^Path=.*|Path=$mb/root|" "$here/../image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf" > "$mb/ruyaos.conf.good"
-# The ROM seeder (RUY-1834): its three nes ids, the single file's cover in the run's box art folder, `clean` empties it
-# and leaves a mark. A FAKE_BUG seed_failed seed fails.
+# The ROM seeder (RUY-1834): its three nes ids, the 32 covers in the run's box art folder ($mb/romart, their lines in
+# $mb/arts), `clean` empties it and leaves a mark. A FAKE_BUG seed_failed seed fails.
 mb_set=c0ffee00000000000000000000000001; mb_one=c0ffee00000000000000000000000002; mb_big=c0ffee00000000000000000000000003
+"$realpy" - "$mb" "$mb_one" <<'PYEOF'
+import hashlib, os, sys
+mb, one = sys.argv[1:]
+os.makedirs(mb + "/romart", exist_ok=True)
+with open(mb + "/arts", "w", newline="\n") as lines:
+    for n in range(32):
+        eid, token, data = one if n == 0 else "c0ffeeca%024x" % n, "c0ff%04x" % n, b"cover %d" % n
+        open("%s/romart/%s-%s.webp" % (mb, eid, token), "wb").write(data)
+        lines.write("%s:%s:O_RDONLY:%s\n" % (eid, token, hashlib.sha1(data).hexdigest()))
+PYEOF
 cat > "$mb/roms-check.sh" <<SHEOF
 case "\$1" in
 seedids) echo "$mb_set $mb_one $mb_big" ;;
-seedart) printf '%s' ruya-seed-art | sha1sum | cut -d' ' -f1 ;;
+seedart) cat "$mb/arts" ;;
 seed) case ",\${FAKE_BUG:-}," in *,seed_failed,*) echo "SOME CHECKS FAILED"; exit 1 ;; esac
-      mkdir -p "\$FAKE_ROMART" && printf '%s' ruya-seed-art > "\$FAKE_ROMART/$mb_one-c0ffee02.webp" && echo "ALL CHECKS PASSED" ;;
+      mkdir -p "\$FAKE_ROMART" && cp "$mb/romart/"* "\$FAKE_ROMART/" && echo "ALL CHECKS PASSED" ;;
 clean) rm -rf "\$FAKE_ROMART" && touch "\$FAKE_ROMART.cleaned" ;;
 esac
 SHEOF
@@ -10235,7 +10327,7 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only,no_jobs play_unanswered,seed_failed hub_left art_rdwr,art_unannounced art_refused,job_counts art_role_ignored std_stays leftover"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only,no_jobs play_unanswered,seed_failed hub_left art_rdwr,art_unannounced,art_leak art_refused,job_counts art_role_ignored std_stays,art_short leftover"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -10263,9 +10355,10 @@ for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-
     "Priority=10, a record granted: ListSystems is ok" "Priority=-1, a record granted: ListSystems is not-allowed" \
     "info: Priority=-1: [Instance] runtime-extensions=org.fedoraproject.Platform.GL.default=c8var" "$mb/good/ruyaos.conf is restored (Priority=10)" \
     "CreateProfile made the standard profile p2" "the standard profile's manager: ListSystems ok, Delete and DeleteArtwork not-allowed (RUY-1834), Play ok (a request, RUY-1416)" \
-    "GameData1 holds the seeded nes entries, $mb_one with a cover" "the manager's OpenArt $mb_one: one read-only fd, the planted cover" \
-    "the manager's OpenArt $mb_set (no cover): no-art and no fd" "the admin's DeleteArtwork: ok" "the manager heard EntriesChanged with $mb_one in changed" \
-    "after it the manager's OpenArt $mb_one: no-art and no fd" "DeleteArtwork emptied $mb/good.romart" \
+    "GameData1 holds the seeded nes entries, 32 with a cover" "the manager's OpenArt of 32 ids: 32 covers in one reply" \
+    "the manager's OpenArt $mb_set (no cover): ok, nothing and no fd" "the door holds 0 fds after the manager's covers, as before" \
+    "ruya-gamedata holds 0 fds after the manager's covers, as before" "the admin's DeleteArtwork: ok" "the manager heard EntriesChanged with $mb_one in changed" \
+    "after it the manager's OpenArt of the 32: ok, nothing and no fd" "DeleteArtwork emptied $mb/good.romart" \
     "the shell answered the standard profile's Play: ManageResponse(req-play, not-found), no such game in its Library" \
     "p1 is signed in again" "the standard profile p2 is deleted" "PASS: nothing is over Home: the shell has not opened a Hub over a game since it started" \
     "info: (vi) $mb_app exports no D-Bus name" "the VM is clean: no fixture ref, no ruya-platform-test remote" "ALL CHECKS PASSED"; do
@@ -10294,7 +10387,8 @@ for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impe
     "sandbox_gone:FAIL: (ii) --sandbox: no instance with its sandbox's process came" \
     "no_sandbox_key:FAIL: (ii) --sandbox (app-flatpak-$mb_app-" "no_sandbox_key:no system bus but no [Instance] sandbox=true" \
     "remote_kept:FAIL: left on the VM after the mode: " "remote_kept:remote:ruya-platform-test" "scope_kept:running:app-flatpak-$mb_app-" \
-    "art_rdwr:FAIL: the manager's OpenArt of $mb_one: 'art $mb_one ok 1 O_RDWR" "art_refused:FAIL: the manager's OpenArt of $mb_one: 'art $mb_one not-allowed 0'" \
+    "art_rdwr:FAIL: the manager's OpenArt of the 32: 'ok 32 32 $mb_one:c0ff0000:O_RDWR" "art_refused:FAIL: the manager's OpenArt of the 32: 'not-allowed 0 0'" \
+    "art_short:FAIL: the manager's OpenArt of the 32: 'ok 31 31 " "art_leak:FAIL: the door's fds: 0 before, 1 after the manager's covers" \
     "art_unannounced:FAIL: the manager's EntriesChanged after DeleteArtwork: 'entries none'" "art_kept:FAIL: DeleteArtwork left in $mb/bug-" \
     "art_role_ignored:FAIL: the standard profile's manager: '" "seed_failed:FAIL: the seed failed" \
     "std_stays:FAIL: org.ruyaos.RomManager (ruya-app-ruya-p2-org.ruyaos.RomManager.service) is still in ListRunning 15 s after Stop" \
