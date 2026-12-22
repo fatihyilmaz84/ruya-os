@@ -140,10 +140,19 @@ Item {
         function verifyDimmed(item) {
             const layer = dim()
             verify(layer.visible)
-            layer.visible = false
-            const before = grabImage(tc.shell)
-            layer.visible = true
-            const after = grabImage(tc.shell)
+            // The two pictures tell the dim only if nothing else moved between them (a Settings pane may still glide to
+            // the focused row): the plain one is taken again after, and must be the same.
+            let before, after
+            tryVerify(() => {
+                layer.visible = false
+                before = grabImage(tc.shell)
+                layer.visible = true
+                after = grabImage(tc.shell)
+                layer.visible = false
+                const again = grabImage(tc.shell)
+                layer.visible = true
+                return again.equals(before)
+            }, 3000, "the page is at rest")
 
             // The item as it is drawn, worked out from its centre: of a card its art alone, a caption under it is dimmed.
             const card = item as CardBase

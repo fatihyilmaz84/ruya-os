@@ -39,13 +39,9 @@ Page {
             grid.forceActiveFocus()
     }
 
-    // The library answers after the page opens: take focus once something can hold it. And the grid that lost its last card
-    // hands the focus on (to the Store button); as long as it has cards, its cursor finds its own place.
-    function settleFocus() {
-        const holder = Window.activeFocusItem
-        if (!holder || holder === root || holder === page || (grid.activeFocus && grid.count === 0))
-            page.focusContent()
-    }
+    // The library answers after the page opens, and the last card may go: the focus then finds its place again (`settleFocus`).
+    // As long as the grid has cards, its cursor finds its own.
+    idleHolders: grid.count === 0 ? [root, grid] : [root]
 
     Connections {
         target: Library

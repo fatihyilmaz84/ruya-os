@@ -53,6 +53,17 @@ FocusScope {
     // `rows`, `note` and `exists` are read in bindings: they follow what they read. null: the Library's items.
     property var surfaceOptions: null
 
+    // Gives the focus to what the page starts on; a page whose content comes and goes has its own.
+    function focusContent() {}
+    // The items of the page that hold the focus for want of something better: its own scope, a grid with no card left.
+    property var idleHolders: []
+    // After a change of the content: the focus goes to the content when nothing has it, or only the page or an idle holder.
+    function settleFocus() {
+        const holder = Window.activeFocusItem
+        if (!holder || holder === page || idleHolders.includes(holder))
+            focusContent()
+    }
+
     // Whether a Library item runs for the signed-in profile, set by the Shell: function (itemId) -> "running" |
     // "closing" | "". A grid of cards shows the state as the card's pill and the Apps page lists running ones first.
     property var itemRunState: null
