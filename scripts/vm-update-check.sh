@@ -32,7 +32,7 @@ field() { status | python3 -c "import json,sys; v=json.load(sys.stdin)['data'][0
 call() { busctl --system call "$svc" "$path" "$ifc" "$@" | sed -E 's/^ss? "([^"]*)".*/\1/'; }
 wait_state() { # wait_state <not-this-state> <seconds>
     local i=0
-    while [ "$i" -lt "$2" ]; do
+    while [ "$i" -lt "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
         [ "$(field state)" != "$1" ] && return 0
         sleep 1; i=$((i + 1))
     done
@@ -49,7 +49,7 @@ jfield() { job | job_key "$1"; }
 cached_layers() { sed -nE "s/.*ruya-update: download $1: ([0-9]+) layers \([0-9]+ bytes\) here, .*/\1/p"; }
 wait_job() { # wait_job <key> <value> <seconds>
     local i=0
-    while [ "$i" -lt "$3" ]; do
+    while [ "$i" -lt "$3" ]; do   # vmt-wait: RUY-2050 a counted poll
         [ "$(jfield "$1")" = "$2" ] && return 0
         sleep 1; i=$((i + 1))
     done
@@ -57,7 +57,7 @@ wait_job() { # wait_job <key> <value> <seconds>
 }
 wait_bytes() { # wait_bytes <more-than> <seconds>: bytes_done grows past the value in phase download
     local i=0
-    while [ "$i" -lt "$2" ]; do
+    while [ "$i" -lt "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
         [ "$(jfield phase)" = download ] && [ "$(jfield bytes_done)" -gt "$1" ] 2>/dev/null && return 0
         sleep 1; i=$((i + 1))
     done
@@ -206,7 +206,7 @@ if [ "${1:-check}" = reboot ]; then
     # a second quiet stretch ends in the reboot.
     wait_restart_at() { # wait_restart_at <nonzero|zero> <seconds>
         local i=0
-        while [ "$i" -lt "$2" ]; do
+        while [ "$i" -lt "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
             if [ "$1" = nonzero ]; then [ "$(field restart_at)" != 0 ] && return 0
             else [ "$(field restart_at)" = 0 ] && return 0; fi
             sleep 2; i=$((i + 2))

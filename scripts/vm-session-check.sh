@@ -321,7 +321,7 @@ wait_fstate() {
     while :; do
         got="$(fstate "$1" "$2")"
         [ "$got" = "$3" ] && { ok "$2 is $3 (after $n s)"; return 0; }
-        [ "$n" -ge "$4" ] && break
+        [ "$n" -ge "$4" ] && break   # vmt-wait: RUY-2050 a counted poll
         sleep 1; n=$((n + 1))
     done
     bad "$2: FreezerState $got, not $3, after $n s"
@@ -351,7 +351,7 @@ wait_unit_gone() {
     while :; do
         got="$(unit_state "$1" "$2")"
         case "$got" in inactive|failed) ok "$2 is gone ($got, after $n s)"; return 0;; esac
-        [ "$n" -ge "$3" ] && break
+        [ "$n" -ge "$3" ] && break   # vmt-wait: RUY-2050 a counted poll
         sleep 1; n=$((n + 1))
     done
     bad "$2 is still '$got' after $n s"
@@ -513,7 +513,7 @@ wait_seat() {
 # wait_audio <pid> <extended regex> <seconds> [label]: waits until audio_probe prints a line matching it.
 wait_audio() {
     n=0
-    while [ "$n" -lt "$3" ]; do
+    while [ "$n" -lt "$3" ]; do   # vmt-wait: RUY-2050 a counted poll
         audio_probe "$1" | grep -E -q "$2" && { wait_report ok "${4:-audio: $2}" "$n" "$3"; return 0; }
         sleep 1; n=$((n + 1))
     done
@@ -659,7 +659,7 @@ start_monitor() {
 # Waits for a line of the signal log (an extended-regex pattern), up to $2 seconds; $3 is an optional label.
 wait_sig() {
     n=0
-    while [ "$n" -lt "$2" ]; do
+    while [ "$n" -lt "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
         grep -E -q "$1" "$work/signals.log" && { wait_report ok "${3:-signal: $1}" "$n" "$2"; return 0; }
         sleep 1; n=$((n + 1))
     done
@@ -673,6 +673,7 @@ wait_sig() {
 # --- refused_client_ends begin (test-vm-checks.sh sources these lines)
 refused_client_ends() {
     local n=0
+    # vmt-wait: RUY-2050 session drop: the two defences are polled a counted 30 times, not awaited by the clock
     while [ "$n" -lt "${REFUSED_WAIT:-30}" ]; do
         grep -E -q "\"member\":\"AppExited\".*$wclient" "$work/signals.log" && { ok "$3 ended (AppExited)"; return 0; }
         journalctl -u ruya-session -b --no-pager -o cat --since "@$2" 2>/dev/null | grep -a -q "froze $1: its profile is not signed in" \
@@ -689,7 +690,7 @@ refused_client_ends() {
 # when neither shows within <seconds> (both defences broken). Needs shell_log_since.
 refused_or_frozen() {
     local n=0
-    while [ "$n" -lt "$4" ]; do
+    while [ "$n" -lt "$4" ]; do   # vmt-wait: RUY-2050 a counted poll
         shell_log_since "$2" | grep -a -E -q "$3" && { ok "the compositor refused $5"; return 0; }
         journalctl -u ruya-session -b --no-pager -o cat --since "@$2" 2>/dev/null | grep -a -q "froze $1: its profile is not signed in" \
             && { ok "ruya-session froze $5 as it started: the compositor never saw it connect"; return 0; }
@@ -902,7 +903,7 @@ shell_log_since() { journalctl -b _UID="$uid" --since "@$1" --no-pager -o cat 2>
 # Waits for an extended-regex line $1 in the shell's journal since $2, up to $3 seconds; $4 is an optional label.
 wait_shell() {
     n=0
-    while [ "$n" -lt "$3" ]; do
+    while [ "$n" -lt "$3" ]; do   # vmt-wait: RUY-2050 a counted poll
         shell_log_since "$2" | grep -a -E -q "$1" && { wait_report ok "${4:-shell journal: $1}" "$n" "$3"; return 0; }
         sleep 1; n=$((n + 1))
     done
@@ -1393,7 +1394,7 @@ kill)
     exited_secs() {
         local n=0
         while [ "$(grep -c "\"member\":\"AppExited\".*$stubborn" "$work/signals.log")" -le "$3" ]; do
-            [ "$n" -ge "$2" ] && return 0
+            [ "$n" -ge "$2" ] && return 0   # vmt-wait: RUY-2050 a counted poll
             sleep 1; n=$((n + 1))
         done
         echo "$(( $(date +%s) - $1 ))"

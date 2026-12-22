@@ -100,10 +100,11 @@ TestCase {
         const ids = r[2].map(e => e.id)
         compare(ids, [mystery, beta, alpha, dump, gamma])
         const g = r[2][4]
-        compare(Object.keys(g).sort(), ["added", "art", "available", "discs", "hashes", "id", "identified", "location", "match",
+        compare(Object.keys(g).sort(), ["added", "art", "available", "discs", "hashes", "header", "id", "identified", "location", "match",
                                         "members", "missing", "region", "system", "title"])
         compare(g.members.length, 5, "a multi-disc set is one entry")
         compare(g.discs, 2, "the record says how many discs the set is")
+        compare(g.header, 0, "and how many bytes stand before its dump")
         compare(r[2][2].discs, 1, "a single file is one disc")
         compare(g.members[0].name, "Gamma Saga.m3u")
         compare(Object.keys(g.members[0]).sort(), ["hashes", "name", "size"])

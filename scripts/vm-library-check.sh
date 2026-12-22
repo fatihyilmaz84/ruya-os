@@ -243,7 +243,7 @@ install_app() {
 # wait_listed <id> <yes|no> <seconds>: until ListItems has (or has not) flatpak:<id>
 wait_listed() {
     local n=0
-    while [ "$n" -lt "$3" ]; do
+    while [ "$n" -lt "$3" ]; do   # vmt-wait: RUY-2050 a counted poll
         if list_items | grep -q "\"flatpak:$1\""; then [ "$2" = yes ] && { echo "$n"; return 0; }
         else [ "$2" = no ] && { echo "$n"; return 0; }; fi
         sleep 1; n=$((n + 1))
@@ -254,7 +254,7 @@ wait_listed() {
 # wait_record <id> <text> <seconds>: until the item's record contains <text> (no Rescan is sent)
 wait_record() {
     local n=0
-    while [ "$n" -lt "$3" ]; do
+    while [ "$n" -lt "$3" ]; do   # vmt-wait: RUY-2050 a counted poll
         if record_of "$1" | grep -q "$2"; then echo "$n"; return 0; fi
         sleep 1; n=$((n + 1))
     done
@@ -537,7 +537,7 @@ sign_in() {
 # prints the seconds it took.
 wait_steam() {
     local n=0
-    while [ "$n" -lt "$2" ]; do
+    while [ "$n" -lt "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
         [ "$(list_items | steam_ids)" = "$1" ] && { echo "$n"; return 0; }
         sleep 1; n=$((n + 1))
     done
@@ -713,7 +713,7 @@ installs_are() {
     local n=0 last secs="${*: -1}" args=("${@:1:$#-1}")
     while :; do
         last="$(list_items_json 2>/dev/null | install_judge "${args[@]}")"
-        [ "$last" = PASS ] || [ "$n" -ge "$secs" ] && break
+        [ "$last" = PASS ] || [ "$n" -ge "$secs" ] && break   # vmt-wait: RUY-2050 a counted poll
         sleep 1; n=$((n + 1))
     done
     echo "$last"
@@ -887,7 +887,7 @@ roms_are() {
     local n=0 last
     while :; do
         last="$(list_items_json 2>/dev/null | roms_judge "$1" "$2" "$3")"
-        [ "$last" = PASS ] || [ "$n" -ge "$4" ] && break
+        [ "$last" = PASS ] || [ "$n" -ge "$4" ] && break   # vmt-wait: RUY-2050 a counted poll
         sleep 1; n=$((n + 1))
     done
     echo "$last"
@@ -977,7 +977,7 @@ added_are() {
     shift 2
     while :; do
         last="$(list_items_json 2>/dev/null | added_judge "$floor" "$@")"
-        [ "$last" = PASS ] || [ "$n" -ge "$secs" ] && break
+        [ "$last" = PASS ] || [ "$n" -ge "$secs" ] && break   # vmt-wait: RUY-2050 a counted poll
         sleep 1; n=$((n + 1))
     done
     echo "$last"
@@ -1076,7 +1076,7 @@ romlink_are() {
     local n=0 last
     while :; do
         last="$(list_items_json 2>/dev/null | romlink_judge "$1" "$2" "$3")"
-        [ "$last" = PASS ] || [ "$n" -ge "$4" ] && break
+        [ "$last" = PASS ] || [ "$n" -ge "$4" ] && break   # vmt-wait: RUY-2050 a counted poll
         sleep 1; n=$((n + 1))
     done
     echo "$last"
@@ -1302,7 +1302,7 @@ image_listed() {
     while :; do
         as_shell busctl --system call "$svc" "$path" "$ifc" Rescan >/dev/null 2>&1
         last="$(list_items_json 2>/dev/null | image_judge "$@")"
-        [ "$last" = PASS ] || [ "$n" -ge "$secs" ] && break
+        [ "$last" = PASS ] || [ "$n" -ge "$secs" ] && break   # vmt-wait: RUY-2050 a counted poll
         sleep 1; n=$((n + 1))
     done
     echo "$last"
