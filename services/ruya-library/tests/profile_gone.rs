@@ -64,7 +64,7 @@ impl Library {
     }
 
     fn with<T>(&self, ask: impl FnOnce(&LibraryIface) -> T) -> T {
-        ask(&*zbus::block_on(self.iface.get()))
+        ask(&zbus::block_on(self.iface.get()))
     }
 
     fn write(&self, name: &str, text: &str) {

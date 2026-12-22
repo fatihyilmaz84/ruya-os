@@ -30,11 +30,14 @@ struct Answers {
     guests_of_read: List,
 }
 
+/// ListProfiles' record: id, name, avatar colour, role, has PIN.
+type Profile = (String, String, String, String, bool);
+
 struct Served(Arc<Mutex<Answers>>);
 
 #[interface(name = "org.ruyaos.Profiles1")]
 impl Served {
-    fn list_profiles(&self) -> fdo::Result<Vec<(String, String, String, String, bool)>> {
+    fn list_profiles(&self) -> fdo::Result<Vec<Profile>> {
         let ids = {
             let mut answers = self.0.lock().unwrap();
             answers.guests_of_read = answers.guests.clone();
