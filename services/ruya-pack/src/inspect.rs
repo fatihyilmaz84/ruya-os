@@ -51,18 +51,25 @@ pub fn permission_lines(a: &Assessment) -> Vec<(String, String, Risk)> {
 }
 
 /// The ROM a package needs (`requires.rom`, ADR-039), one text line each: what the console shows as
-/// "Needs your copy of <name>", with the system, how many good dumps it knows and the size.
+/// "Needs your copy of <name>", with the system and how many good dumps it knows, then a line per
+/// dump: its SHA-1, its label and its size, as far as the package gives them.
 fn rom_lines(r: &Requires) -> String {
     r.rom
         .iter()
         .map(|rom| {
-            let size = rom.size.map_or(String::new(), |b| format!("; {b} bytes"));
-            format!(
-                "  needs your copy of: {} (system {}; {} known good dump(s){size})\n",
+            let mut lines = format!(
+                "  needs your copy of: {} (system {}; {} known good dump(s))\n",
                 english(&rom.name).unwrap_or_default(),
                 rom.system,
-                rom.sha1.len()
-            )
+                rom.dumps.len()
+            );
+            for dump in &rom.dumps {
+                let label = dump.label.iter().map(|l| format!("; {l}"));
+                let size = dump.size.iter().map(|b| format!("; {b} bytes"));
+                let rest: String = label.chain(size).collect();
+                lines.push_str(&format!("    {}{rest}\n", dump.sha1));
+            }
+            lines
         })
         .collect()
 }
@@ -185,7 +192,14 @@ pub fn run(args: &[String], _ctx: &Context) -> Result<Reply, Stop> {
         .requires
         .rom
         .iter()
-        .map(|r| json!({"system": r.system, "sha1": r.sha1, "name": r.name, "size": r.size}))
+        .map(|r| {
+            let dumps: Vec<serde_json::Value> = r
+                .dumps
+                .iter()
+                .map(|d| json!({"sha1": d.sha1, "label": d.label, "size": d.size}))
+                .collect();
+            json!({"system": r.system, "name": r.name, "dumps": dumps})
+        })
         .collect();
     f.insert("requires_rom".into(), json!(roms));
     f.insert("gate".into(), json!(gate_name(inspection.assessment.gate)));

@@ -22,12 +22,17 @@ const ID2: &str = "22222222222222222222222222222222";
 const ID3: &str = "33333333333333333333333333333333";
 const RT: &str = "/run/user/1000";
 
+/// The labels [`port`] gives its dumps: text the launcher must never hand on.
+const LABELS: [&str; 2] = ["PlantedLabelA", "PlantedLabelB"];
+
 /// A native port that needs the player's chip8 game (either dump) and takes it as `${rom}`.
 fn port(command: serde_json::Value) -> Game {
     let mut g = Game::native();
     g.set("/run", json!({"runner": "native", "command": command}));
     g.manifest["requires"] = json!({"rom": [{
-        "system": "chip8", "sha1": [SHA_A, SHA_B], "name": {"en": "Pong"}
+        "system": "chip8", "name": {"en": "Pong"}, "dumps": [
+            {"sha1": SHA_A, "label": LABELS[0], "size": 418}, {"sha1": SHA_B, "label": LABELS[1]}
+        ]
     }]});
     g
 }
@@ -254,6 +259,38 @@ fn several_matches_go_in_the_packages_sha1_order_then_by_id() {
     let mut other_system = single(ID1, SHA_A);
     other_system.system = "nes".into();
     assert_eq!(rom::pick(need, vec![other_system]), None);
+}
+
+/// ADR-039 amendment 3: a dump's label stays in the package. The request the console's card is made
+/// from carries the system and the SHA-1s, and no call, status file or message has the label,
+/// whether the player gives a ROM, says no, or gives one the game cannot use.
+#[test]
+fn a_label_reaches_neither_the_door_nor_the_status_file_nor_a_message() {
+    let mut given = asked(answer("ok", &[ID1]));
+    given
+        .held
+        .push_back(Ok(("ok".into(), vec![single(ID1, SHA_A)])));
+    let mut mismatch = asked(answer("ok", &[ID2]));
+    mismatch
+        .held
+        .push_back(Ok(("ok".into(), vec![single(ID2, SHA_OTHER)])));
+    for (mut door, code) in [
+        (given, None),
+        (asked(answer("cancelled", &[])), Some(codes::CANCELLED)),
+        (mismatch, Some(codes::MISMATCH)),
+    ] {
+        let mut os = installed(&rom_port());
+        let result = start(&mut os, &mut door);
+        let status = state(&os);
+        assert_eq!(status.launch_failed.as_deref(), code);
+        assert!(door.calls.contains(&request_call()), "{:?}", door.calls);
+        let command = result.as_ref().ok().map(|c| (&c.argv, &c.env));
+        let message = result.as_ref().err().map(|e| &e.message);
+        let seen = format!("{:?} {status:?} {command:?} {message:?}", door.calls);
+        for label in LABELS {
+            assert!(!seen.contains(label), "{label} in {seen}");
+        }
+    }
 }
 
 // ---- what each answer becomes ----

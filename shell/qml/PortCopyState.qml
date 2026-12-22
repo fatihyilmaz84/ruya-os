@@ -117,19 +117,26 @@ Item {
     function sizeText(bytes) {
         return (bytes ?? 0) > 0 ? Storage.formatBytes(bytes) : ""
     }
-    // "Europe · Sega Mega Drive / Genesis" and "1.0 MB": a copy's row line (region, system) and its tail (size), which the
-    // row never cuts. A copy linked into another game that Play prefers has none of the ROM's own keys: the port's (its
-    // requires.rom's) system and size stand in.
+    // The matches the game `game` (a row of Your copy) holds, in the pick order.
+    function matchesOf(game) {
+        return matchIds.filter(id => PortCopy.itemHolding(id).id === game.id)
+    }
+    // "Europe, Rev 1 · Sega Mega Drive / Genesis" and "1.0 MB": a copy's row line (which dump it is, its system) and its
+    // tail (size), which the row never cuts. The dump is named by the label the package gives the row's first match in the
+    // pick order (package text: the row draws it as plain text), else by the entry's region. A copy linked into another
+    // game that Play prefers has none of the ROM's own keys: the port's (its requires.rom's) system stands in, and the row
+    // has no size (the port's is its preferred dump's, which this copy need not be).
     function copyLine(rom) {
+        const label = item?.playRomMatchLabels?.[matchesOf(rom)[0]] ?? ""
         const system = (rom.romSystemName ?? "") !== "" ? rom.romSystemName : (item?.playRomSystemName ?? "")
-        return [rom.romRegion ?? "", system].filter(t => t !== "").join(" · ")
+        return [label !== "" ? label : (rom.romRegion ?? ""), system].filter(t => t !== "").join(" · ")
     }
     function copySize(rom) {
-        return sizeText((rom.romSize ?? 0) > 0 ? rom.romSize : (item?.playRomSize ?? 0))
+        return sizeText(rom.romSize)
     }
-    // Every match held by the game `game` (a row of Your copy) has its files on an absent drive.
+    // Every match held by `game` has its files on an absent drive.
     function copyUnavailable(game) {
-        const ids = matchIds.filter(id => PortCopy.itemHolding(id).id === game.id)
+        const ids = matchesOf(game)
         return ids.length > 0 && ids.every(id => PortCopy.installationOf(id)?.available === false)
     }
     readonly property string needsText: {

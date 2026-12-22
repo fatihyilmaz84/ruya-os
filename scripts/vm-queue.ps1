@@ -4,11 +4,11 @@
 # A check is "<script> [mode]". *.sh scripts run in the guest over SSH (all vm-* helper files are
 # copied to /root first); vm-reboot-check.ps1 and vm-storage-check.ps1 run on the host against the
 # VM. A check whose script does not exist, or whose mode is not in the script's `# modes:` line, is
-# SKIPPED (the reason is in the summary). The .play checks (vm-play-check.sh check|helper|verify|perms|remove|launch,
+# SKIPPED (the reason is in the summary). The .play checks (vm-play-check.sh check|helper|verify|perms|remove|launch|running|rollback|exit-codes and the ROM modes,
 # vm-library-check.sh play|romlink) need output\play-vm\hello-play-native.play.zip and ruya-pack, copied to /root
 # when both exist (build them with `Get-PlayCommand $Repo` of vm-queue-lib.ps1: the command names the checkout the queue runs
 # in, a worktree included, RUY-1667); otherwise they are SKIPPED with that command.
-# vm-play-check.sh launch-windows and bundled also need output\play-vm\hello-play-wine.play.zip (same command).
+# vm-play-check.sh launch-windows, bundled and exit-codes-windows also need output\play-vm\hello-play-wine.play.zip (same command).
 # vm-platform-check.sh rom-reader (and chip8, RUY-1534) need the C samples' binaries output\sample-vm\rom-reader and chip8,
 # copied to /root/ when they exist (build them with `Get-SampleCommand $Repo` of vm-queue-lib.ps1, which the queue prints as a NOTE
 # when one is missing); without one the check says SKIPPED itself.

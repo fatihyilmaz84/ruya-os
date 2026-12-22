@@ -423,8 +423,9 @@
       <arg name="app_id" type="s"/>
     </signal>
 
-    <!-- Sent once per instance. reason: "quit" (stopped on request or ended normally), "crashed"
-         (exited abnormally by itself; an X11-mode app whose X11 bridge, the xwayland-satellite or its
+    <!-- Sent once per instance. reason: "quit" (stopped on request or ended normally: with
+         status 0, or with one its .play package's run.exit_codes declares "ok", exit_code is then 0,
+         ADR-060), "crashed" (exited abnormally by itself; an X11-mode app whose X11 bridge, the xwayland-satellite or its
          Xwayland, ended under it is "crashed" too, and the journal says "the X11 bridge stopped:
          ..."), "killed" (ended by Kill, by the kill after a Stop it ignored, or by a signal from the
          system while it ran, also while it was frozen: a frozen app ended from outside, a SIGKILL or

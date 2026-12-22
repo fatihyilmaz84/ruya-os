@@ -296,14 +296,16 @@ mod tests {
     fn one_read_gives_the_resolution_and_the_rom_the_package_needs() {
         let sha = "a".repeat(40);
         let os = package(serde_json::json!({"requires": {"rom": [
-            {"system": "megadrive", "sha1": [sha], "name": {"en": "Lanternfall"}, "size": 7}
+            {"system": "megadrive", "name": {"en": "Lanternfall"},
+             "dumps": [{"sha1": sha, "label": "USA", "size": 7}]}
         ]}}));
         let got = read(&os, "/files", DIR, Override::PackageDefault);
         assert_eq!(got.resolution, Resolution::default(), "a native game");
         let need = got.requires_rom.expect("the package needs a ROM");
         assert_eq!(need.system, "megadrive");
-        assert_eq!(need.sha1, [sha]);
-        assert_eq!(need.size, Some(7));
+        assert_eq!(need.sha1s(), [sha]);
+        assert_eq!(need.dumps[0].label.as_deref(), Some("USA"));
+        assert_eq!(need.dumps[0].size, Some(7));
 
         let plain = read(
             &package(serde_json::json!({})),
@@ -315,7 +317,7 @@ mod tests {
 
         // The format refuses a requires.rom without a name: damaged, so no ROM is claimed.
         let bad = package(serde_json::json!({"requires": {"rom": [
-            {"system": "megadrive", "sha1": ["a".repeat(40)]}
+            {"system": "megadrive", "dumps": [{"sha1": "a".repeat(40)}]}
         ]}}));
         let got = read(&bad, "/files", DIR, Override::PackageDefault);
         assert!(got.requires_rom.is_none());

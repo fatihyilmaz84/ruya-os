@@ -413,6 +413,18 @@ fn env_limits() {
 }
 
 #[test]
+fn exit_code_limits() {
+    bound(MAX_EXIT_CODES, "list.too_long", |n| {
+        let map: serde_json::Map<String, Value> =
+            (1..=n).map(|i| (i.to_string(), json!("ok"))).collect();
+        run_set("exit_codes", Value::Object(map))
+    });
+    bound(MAX_EXIT_CODE as usize, "run.exit_code", |n| {
+        run_set("exit_codes", json!({ n.to_string(): "ok" }))
+    });
+}
+
+#[test]
 fn command_limits() {
     bound(MAX_COMMAND_ARGS, "list.too_long", |n| {
         let mut cmd = vec!["${payload}/game".to_string()];
@@ -564,6 +576,7 @@ fn the_constants_are_the_numbers_of_the_spec() {
         (MAX_ENV_ENTRIES, MAX_ENV_NAME_BYTES, MAX_ENV_VALUE_BYTES),
         (64, 64, 1024)
     );
+    assert_eq!((MAX_EXIT_CODES, MAX_EXIT_CODE), (16, 124));
     assert_eq!((MAX_COMMAND_ARGS, MAX_ARG_BYTES), (64, 4096));
     assert_eq!((MAX_SETUP_STEPS, MAX_DISCS, MAX_DATA_PATHS), (16, 16, 32));
     assert_eq!(

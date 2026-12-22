@@ -193,6 +193,7 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `run.writable` | *Experimental (ADR-040).* Folders of `payload/` the game writes into, such as `["System", "Save"]`; see [A game that writes next to its program](windows-games.md#a-game-that-writes-next-to-its-program). It adds the placeholder `${game}` and the save root `game:`. |
 | `run.env` | Extra environment variables. A deny list applies: the variables the platform sets (`PATH`, `HOME`, `WINEPREFIX`, `LD_*`, `XDG_*`, `SDL_*`, ...) are refused with `env.reserved`; `WINEDLLOVERRIDES`, `DXVK_*` and `PROTON_*` pass. Names match `[A-Z][A-Z0-9_]*` (at most 64 characters), values are at most 1024 bytes without control characters, at most 64 variables. The full deny list is `PATH`, `HOME`, `DISPLAY`, `XAUTHORITY`, `WINEPREFIX`, `WINESERVER`, `WINELOADER`, `WINEDLLPATH`, `WINEARCH`, `TMPDIR`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `PWD`, `UMU_ID` and every name starting `LD_`, `XDG_`, `FLATPAK_`, `DBUS_`, `WAYLAND_`, `PULSE_`, `PIPEWIRE_`, `SDL_`, `STEAM_COMPAT_`, `PRESSURE_VESSEL_`, `VK_`, `MESA_`, `LIBGL_`, `GST_`, `QT_`, `GTK_`, `GDK_`, `GIO_` or `RUYA_`. |
 | `run.launch_mode` | `fullscreen` (default), `gamescope` or `default`. |
+| `run.exit_codes` | *Experimental (ADR-060).* The exit codes that are a normal end of your game, such as `{ "42": "ok" }`: at most 16, each `"1"` to `"124"`; the only value is `"ok"`. See [How your game ends](#how-your-game-ends). |
 | `run.prefix` | The Wine prefix settings (Windows runners). |
 | `run.prefix.arch` | `win32` or `win64`. |
 | `run.prefix.template` | A prefix you ship, copied on first run. Must not contain a folder named `dosdevices`. |
@@ -214,9 +215,11 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `requires` | *Experimental.* What your package needs from the player's console; see [Ports that need the player's ROM](#ports-that-need-the-players-rom). Strict: a key the console does not know is refused (`requires.unknown_key`). |
 | `requires.rom` | A list of exactly one entry (`requires.rom_empty`, `requires.rom_too_many`): the game whose ROM you need. A disc set is one entry. |
 | `requires.rom[].system` | A system id of the console's `systems.toml` (`nes`, `chip8`, ...): 1 to 32 of `a-z`, `0-9` and `_`, not `all` or `manage` (`requires.system_invalid`); one the console does not know is refused at install (`requires.system_unknown`). |
-| `requires.rom[].sha1` | 1 to 16 distinct SHA-1s of the good dumps you support, 40 lowercase hex digits each (`requires.sha1_*`). For a set, its primary member's (for a cue or gdi set the whole file of its largest data track, for a gdi usually track 3; in a cue that keeps every track in one `.bin`, that whole `.bin`; for an m3u set its first disc's). It is the SHA-1 the console keys the game by; for a cartridge file that is the No-Intro one: for a headered SNES `.smc` the SHA-1 of the bytes after its 512-byte copier header (the headerless `.sfc`'s `sha1sum`). The fd you get is the file as the player imported it: skip `header` bytes ([ListRoms](roms.md#listing-and-opening)) if your code reads the dump. |
 | `requires.rom[].name` | The game's name, a localized map (`en` required, at most 60 characters, plain text), for "Needs your copy of <name>". |
-| `requires.rom[].size` | Optional: the primary file's size in bytes, shown to the player. Never checked. |
+| `requires.rom[].dumps` | The good dumps you support, 1 to 16 (`requires.dumps_empty`, `requires.dumps_too_many`), the one you prefer first. Each is an object with the three keys below and no other. |
+| `requires.rom[].dumps[].sha1` | The dump's SHA-1, 40 lowercase hex digits, no two alike (`requires.sha1_*`). [Which hash to list](#which-hash-to-list) says which file's it is. |
+| `requires.rom[].dumps[].label` | Optional: what the catalogues call this dump, `USA` or `Europe, Rev 1`: 1 to 32 characters of plain text on one line, not only spaces. It is a name, not a sentence, so it is one text for every language, not a localized map. The console shows it on your game's own page, next to the copy the player has, and nowhere else. |
+| `requires.rom[].dumps[].size` | Optional: that dump's file size in bytes (a set's: its primary file's), shown to the player. Never checked. |
 | `data` | Where your saves are, for backup. |
 | `data.saves` | Up to 32 paths with a root name: `data:` (your `$XDG_DATA_HOME`), `config:`, `prefix:` (inside the Wine prefix) or `game:` (inside the `run.writable` folder tree, *experimental*). Each is at most 1030 bytes and has no `..` or `.` part and no `\`. |
 | `data.cache` | The same rules, for things that can be rebuilt (never backed up). |
@@ -357,7 +360,7 @@ A Windows game keeps its saves in a Wine **prefix**, a fake `C:` drive. The cons
 - **Saves paths** in `data.saves` start with a root name. For a Windows game write `prefix:` and the path inside the prefix, for example `prefix:drive_c/users/steamuser/Documents/Hello Play`. The sample's program writes to `Documents\Hello Play` and the manifest lists that folder, so the console can back it up and keep it across a prefix rebuild. The user folder is `steamuser` for the Proton-style runners; check the folder your runner creates when you can run the game on a console (**planned**: the launcher reaches the console image with RUY-34). A native game writes to `$XDG_DATA_HOME` and lists `data:saves` ([Saves and data](saves-and-data.md)).
 - **`run.prefix.epoch`** is a whole number. When an update raises it, the first launch backs up the `prefix:` paths of `data.saves` to `.ruya-play/epoch-<old>-backup/` in your data folder, recreates the prefix, and restores them; the backup stays until the next raise, which keeps only its own newer backup. Raise it only when a new runner or a new redistributable needs a clean prefix. Links inside your saves are copied as links, never followed.
 - **A new prefix** is your `run.prefix.template` copied (links as links), then the launcher adds `dosdevices` (`c:` and `z:`); without a template the runner creates the prefix on the first run, with `run.prefix.arch` as `WINEARCH`.
-- **First-run setup** (`run.setup[]`) runs commands such as a Visual C++ redistributable **once per prefix, at the first launch, inside the sandbox with the game's own permissions**; never at install time and never as root. They show on the launch splash and time out after 10 minutes; a failed step is reported, not ignored: the game does not start, the player sees which step failed, and the next launch runs it again. There is **no network** at setup (no `winetricks` downloads): ship the redistributable in the package. The sample's step, `setup.exe`, does nothing and exits `0`, to show the field.
+- **First-run setup** (`run.setup[]`) runs commands such as a Visual C++ redistributable **once per prefix, at the first launch, inside the sandbox with the game's own permissions**; never at install time and never as root. They show on the launch splash and time out after 10 minutes; a failed step is reported, not ignored: the game does not start, the journal names the step, and the next launch runs it again. The player sees "<name> crashed" ([below](#how-your-game-ends)). There is **no network** at setup (no `winetricks` downloads): ship the redistributable in the package. The sample's step, `setup.exe`, does nothing and exits `0`, to show the field.
 - Under Wine the `Z:` drive is the sandbox's root, not the host's. The Flatpak sandbox limits files, not Wine's drive mapping.
 - **32-bit Windows programs** need `"multiarch": true` (below); without it the sandbox kills them. The console mounts the runtime's 32-bit libraries (`org.freedesktop.Platform.Compat.i386` and `GL32`) for every `wine` and `proton` package; the permission is what lets 32-bit code run (the folder is reserved, see [Layout](#layout)). *The generated metadata is verified on the host; the mounts on a console are pending: `vm-play-check.sh launch-windows` runs a 32-bit command-line program of the sample on the console's GE-Proton, offline, and the lead's VM run has not happened yet.*
 - Windows packages show through X11 on the console's compositor; you do not need to do anything for it.
@@ -371,8 +374,37 @@ A Windows game keeps its saves in a Wine **prefix**, a fake `C:` drive. The cons
 - **Placeholders**, the only substitutions: `${payload}` (`/app/payload`), `${data}` (`$XDG_DATA_HOME`, your per-profile data folder), `${config}` (`$XDG_CONFIG_HOME`), `${prefix}` (the Wine or Proton prefix), `${disc}` (the first of `run.discs`), `${component:<id>}` (the folder of the runner that component got) and, *experimental*, `${rom}` (the player's own copy of the game your `requires.rom` names, opened by the console for this run: [below](#ports-that-need-the-players-rom); `run.rom_placeholder_without_requires` without `requires.rom`, and never your working folder). Anything else, `${HOME}` or `$data` for example, stays literal. A named placeholder with no value for your runner (`${prefix}` in a native game) stops the launch with `launch.placeholder`.
 - **Environment**, in this order: the sandbox's own variables, then your `run.env` (its deny list, see the [field reference](#field-reference)), then the launcher's. Wine gets `WINEPREFIX`, `WINESERVER` and `WINELOADER`, plus `WINEARCH` from `run.prefix.arch` only on the launch that creates the prefix. Proton gets `STEAM_COMPAT_DATA_PATH` (`${data}/proton`) and `STEAM_COMPAT_CLIENT_INSTALL_PATH` (`${data}/proton/client`), and no `WINEPREFIX`, because Proton derives its own (`${data}/proton/pfx`); it also gets `SteamAppId=0` and `SteamGameId=0`, because a game outside Steam has no Steam id and GE-Proton's `protonfixes` needs one (it applies only its defaults for `0`). Every game gets `PWD`, the working folder it is started in.
 - **Setup steps:** a step with `"once": true` runs once per prefix (once per profile for a runner without a prefix); a step without it runs at every launch, before the game. Each step gets 10 minutes.
-- **Failures are one sentence**, which the console shows, for example "The game's first-time setup step vcredist ended with code 3." After a failed setup step the game does not start, and the next launch tries the step again.
+- **A failure of the launcher** is exit status 125, which you cannot declare as your own ([below](#how-your-game-ends)), and one sentence in the journal, for example "The game's first-time setup step vcredist ended with code 3." The player does not see that sentence: the toast is "<name> crashed". Only a ROM the launcher could not get says "<name> could not start" with a reason (the launch codes `launch.rom_*`). After a failed setup step the game does not start, and the next launch tries the step again.
 - **`${data}/.ruya-play/` belongs to the launcher**: its status file `state.json` and the epoch backups. Do not write there. If `state.json` is damaged, the launcher reads it as epoch 0: an existing prefix is rebuilt with your `data.saves` kept, and setup runs again.
+
+## How your game ends
+
+*Experimental (ADR-060 amendment 1); built, the run on a console is pending.* A game that ends by itself with exit code 0 ended normally. Any other code is a crash to the console: the player sees "<name> crashed", and the play history says so. If your game quits with another code when nothing is wrong, and you cannot change it, declare that code:
+
+```json
+{
+  "run": { "exit_codes": { "42": "ok" } }
+}
+```
+
+- **The key** is the exit code, `"1"` to `"124"`, as plain digits: `"042"`, `"+42"` and `"42 "` are refused (`run.exit_code`), and so are `"0"` (always a normal end) and everything from 125. 125 is the console's launcher when it could not start your game; 126, 127 and 128 plus a signal's number are what a shell and the sandbox use. At most 16 codes.
+- **The value** is `"ok"`, the only one there is. A sentence per code may come later; a console older than that would refuse the whole package that uses one.
+- **What the console does.** It treats the end as if your game had ended with 0: no toast, `quit` in the play history. The real code is in the journal: `play.<id> ended with exit code 42, which its package declares a normal end`.
+- **What it does not do.** A signal is never a normal end: a segfault inside the sandbox arrives as 139 (128 plus the signal's number) and is "<name> crashed". A failure of the console's launcher (125) or of the sandbox before your game started is never taken for a normal end either, whatever you declare. That promise stops there: when Proton or Wine itself fails, or a DLL of your game cannot load, the code looks like your game's own.
+- **Do not declare a code that a crash also uses**: you would hide the crash from your players and yourself. So pick a code of your own, such as 42, and never declare these:
+
+| Code | Who else ends with it |
+|---|---|
+| 1 | Python and Java after an uncaught exception, many crash handlers; expect it from a runner (Proton, Wine) that fails itself too, which is not measured |
+| 3 | `abort()` and a failed `assert` in a Windows program built with Microsoft's C runtime; some crash handlers |
+| 5, 9, 99, 116 | the lowest 8 bits of Windows crash codes: access violation (`0xC0000005`), stack buffer overrun or fail-fast (`0xC0000409`), uncaught C++ exception (`0xE06D7363`), heap corruption (`0xC0000374`) |
+| 101 | a Rust program after a panic |
+
+The rows for 3 and for 5, 9, 99 and 116 are Windows conventions, **not measured on the console**.
+
+- **Windows games.** A Linux exit code has 8 bits, so of a Windows program's code only the lowest 8 can arrive (256 looks like 0). Whether a code of 1 to 124 arrives unchanged through Proton is **not measured yet** (`scripts/vm-play-check.sh exit-codes-windows` does that); through Wine it is not checked. Test yours on a console before you rely on it.
+
+[`samples/hello-play-wine`](../../samples/hello-play-wine/README.md) declares a code for its command-line test program.
 
 ## Permissions and what each costs the player
 
@@ -430,19 +462,32 @@ An update never runs while the game is running, and never adds a permission sile
   "requires": {
     "rom": [{
       "system": "n64",
-      "sha1": ["0123456789abcdef0123456789abcdef01234567"],
       "name": { "en": "The Game" },
-      "size": 8388608
+      "dumps": [
+        { "sha1": "0123456789abcdef0123456789abcdef01234567", "label": "USA", "size": 8388608 },
+        { "sha1": "89abcdef0123456789abcdef0123456789abcdef", "label": "Europe, Rev 1" }
+      ]
     }]
   }
 }
 ```
 
-(the part of `play.json` it adds; the SHA-1 stands for the one of the dump you support)
+(the part of `play.json` it adds; the SHA-1s stand for those of the dumps you support)
+
+### Which hash to list
+
+The console knows each game of the player's collection by one SHA-1, and a dump of yours matches only that one. List the hash the console records:
+
+- **One file** (a cartridge, a plain disc image): the file's own SHA-1, as `sha1sum` prints it. A game imported from a zip or 7z has the hash of the unpacked file, never the archive's.
+- **A SNES file with a copier header** (`.smc`, its size % 1024 is 512): the SHA-1 of the bytes **after** the 512-byte header, which is the headerless `.sfc`'s `sha1sum`. The player may have either file. The one you get is the file as it was imported: skip its `header` bytes ([ListRoms](roms.md#listing-and-opening)) if your code reads the dump.
+- **No other header or byte order is taken into account.** A `.nes` file's hash includes its 16-byte iNES header, so the hash of the bytes without it matches nothing. A Nintendo 64 dump has another hash in each byte order (`.z64`, `.v64`, `.n64`): list every one your game can read, each as its own dump.
+- **A cue or gdi set** (a disc in tracks): the SHA-1 of the whole file of its **largest data track**, the first on a tie, as the disc databases list it; on a Dreamcast disc that is usually track 3. In a cue that keeps every track in one `.bin`, that file is the whole `.bin`. It is never the `.cue`'s or `.gdi`'s own hash: that is a text file that differs between copies.
+- **An m3u set** (several discs): the first disc's hash, by the rules above.
+- **A CHD**: the console records the SHA-1 of the `.chd` file itself, a compressed container whose bytes depend on the tool and settings that made it. So **never list a CHD's hash alone**: it matches no cue or bin copy, and few other CHDs. List the track's hash too; a player whose copy is another CHD then has no match.
 
 - **What it grants.** Your generated app gets exactly one more sandbox line, `[System Bus Policy] org.ruyaos.Platform1=talk`: the console's ROM door, the same one every sandboxed ROM app talks to ([ROMs](roms.md)). Nothing else: no bus name, policy or value is read from your package, and a package without `requires.rom` has no system bus at all. The player reads it as "Asks for your own copy of a game", low risk, so an unsigned package with it installs in developer mode; an update that adds it is shown as "The update adds: Asks for your own copy of a game".
-- **What it does not grant.** It pre-authorises nothing. Your game asks the door like any app: `org.ruyaos.Platform1.Roms.RequestRomAccess` with the scope `hash`, the `system` and your `sha1s`, then `OpenRom` of the entry the answer names, which gives read-only file descriptors ([ROMs](roms.md) has the calls, statuses and the order to set them up in). The player answers on the console's card, and that card is the only gate: your hash list tells the player which dumps your game can use, but it does not limit what your game may ask the door for. When the player's collection has no matching dump, your game gets no file: the card says so and offers only Cancel.
-- **Let the console open it: `${rom}`** (*experimental*, ADR-039 amendment 2). Name `${rom}` in `run.command` (or in a setup step) and your game needs no D-Bus code: the console's launcher, which starts your game inside its sandbox, asks the door for you before your program starts, with your game's own identity and the same card as above. It first uses a ROM your game already holds this time (one of your `sha1`s); else it asks by hash and waits for the player's answer; started from the ROM's own tile, it gets that ROM with no card ([ROMs](roms.md) says why a card can take up to 8 s). `${rom}` is then a path your program opens as it is, never canonicalised: `/proc/self/fd/<n>` for a single file, or, for a set (a cue, gdi or m3u with its files), the descriptor's link in `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>/`, where every member sits under its own name, as [Opening a set by path](roms.md#opening-a-set-by-path) describes. The file at `${rom}` is the player's file as it was imported, while a `sha1` in `requires.rom` is of the dump: a SNES file whose size % 1024 is 512 starts with a 512-byte copier header your program skips. The file descriptors are your process's: keep the path's process (or a child it starts) the one that opens it. A setup step that names `${rom}` gets it too; a `once` step that is done asks for nothing, so a port that only unpacks the ROM once asks the player once. A port that calls the door itself leaves `${rom}` out: then the launcher asks nothing.
+- **What it does not grant.** It pre-authorises nothing. Your game asks the door like any app: `org.ruyaos.Platform1.Roms.RequestRomAccess` with the scope `hash`, the `system` and the `sha1`s of your dumps as `sha1s`, then `OpenRom` of the entry the answer names, which gives read-only file descriptors ([ROMs](roms.md) has the calls, statuses and the order to set them up in). The player answers on the console's card, and that card is the only gate: your hash list tells the player which dumps your game can use, but it does not limit what your game may ask the door for. When the player's collection has no matching dump, your game gets no file: the card says so and offers only Cancel.
+- **Let the console open it: `${rom}`** (*experimental*, ADR-039 amendment 2). Name `${rom}` in `run.command` (or in a setup step) and your game needs no D-Bus code: the console's launcher, which starts your game inside its sandbox, asks the door for you before your program starts, with your game's own identity and the same card as above. It first uses a ROM your game already holds this time (one of your dumps); else it asks by hash and waits for the player's answer; started from the ROM's own tile, it gets that ROM with no card ([ROMs](roms.md) says why a card can take up to 8 s). `${rom}` is then a path your program opens as it is, never canonicalised: `/proc/self/fd/<n>` for a single file, or, for a set (a cue, gdi or m3u with its files), the descriptor's link in `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>/`, where every member sits under its own name, as [Opening a set by path](roms.md#opening-a-set-by-path) describes. The file at `${rom}` is the player's file as it was imported, while a dump's `sha1` in `requires.rom` leaves a copier header out: a SNES file whose size % 1024 is 512 starts with a 512-byte copier header your program skips. The file descriptors are your process's: keep the path's process (or a child it starts) the one that opens it. A setup step that names `${rom}` gets it too; a `once` step that is done asks for nothing, so a port that only unpacks the ROM once asks the player once. A port that calls the door itself leaves `${rom}` out: then the launcher asks nothing.
 
   ```json
   {
@@ -464,10 +509,10 @@ An update never runs while the game is running, and never adds a permission sile
   A code outside this table is ignored: the run ends as if no code had been given (a non-zero exit is `crashed`), and the player sees the generic toast without a reason.
 
   Verified for native packages on the host; under Wine and Proton `${rom}` is not verified yet.
-- **Before the game runs.** The console checks the `system` against its `systems.toml` at install (`requires.system_unknown`); a port of a system the console has no ROMs of cannot be installed. The console links your port with the player's collection by the same rule the launcher picks a ROM by: an entry matches when its system is your `system` and its primary SHA-1 is one of your `sha1` (for a cue or gdi set the SHA-1 of the whole file of its largest data track; in a cue that keeps every track in one `.bin`, that whole `.bin`: [ROMs](roms.md)), and of several the one whose SHA-1 comes first in your list is tried first (then the lowest entry id). So order `sha1` best dump first. **Planned (RUY-1986):** the game's page and the Library show "Needs your copy of <name>" until a matching dump is in the collection, and the entry's page lists the ports that use it.
+- **Before the game runs.** The console checks the `system` against its `systems.toml` at install (`requires.system_unknown`); a port of a system the console has no ROMs of cannot be installed. The console links your port with the player's collection by the same rule the launcher picks a ROM by: an entry matches when its system is your `system` and its primary SHA-1 is the `sha1` of one of your dumps, and of several the one whose dump comes first in your list is tried first (then the lowest entry id). So order `dumps` best first. A `label` or `size` never decides anything. Until a matching dump is in the collection the game's page says that it plays the player's own copy of <name>, with the system and your first dump's `size`; once there is one, the page lists it under "Your copy", named by your `label` of that dump (without a label, by the region the console's own database gives it), and the entry's page lists the ports that use it. The card on which the player allows your game a ROM never shows a label: it is your text, and the console vouches for that card.
 - **Ship no game data.** RuyaOS ships, downloads and suggests no ROMs, BIOS or game data, and neither may your package: the hashes are only a description of what the player's own dump must be. The sample is [`samples/hello-recomp`](../../samples/hello-recomp/README.md): the CHIP-8 player packaged with `requires.rom` for its CC0 test program (made from text, never committed as a binary), `run.command` `["${payload}/chip8", "--rom", "${rom}"]`, and a how-to for a player who builds a port on their own PC (build, `ruya-pack build`, USB, Install from USB, import your own copy in the ROM Manager, play from Games); `services/ruya-pack/tests/samples.rs` builds and inspects it.
 
-`ruya-pack inspect` prints the ROM your package needs and its line in the permissions.
+`ruya-pack inspect` prints the ROM your package needs, each dump with its label and size, and its line in the permissions.
 
 ## Legal duties for what you bundle
 
@@ -622,14 +667,14 @@ Common ones first:
 | `prefix.template_missing` | Fix run.prefix; the launcher creates dosdevices itself. |
 | `problems.truncated` | Fix the problems listed first, then run the command again. |
 | `requirements.arch` | Set requirements.arch to x86_64. |
-| `requires.rom_empty` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
-| `requires.rom_too_many` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
-| `requires.sha1_duplicate` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
-| `requires.sha1_empty` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
+| `requires.dumps_empty` | Fix requires in play.json (05 section 4.1): one rom entry with system, name and dumps, and nothing else; dumps is 1 to 16 objects with a distinct sha1 each and an optional label and size. |
+| `requires.dumps_too_many` | Fix requires in play.json (05 section 4.1): one rom entry with system, name and dumps, and nothing else; dumps is 1 to 16 objects with a distinct sha1 each and an optional label and size. |
+| `requires.rom_empty` | Fix requires in play.json (05 section 4.1): one rom entry with system, name and dumps, and nothing else; dumps is 1 to 16 objects with a distinct sha1 each and an optional label and size. |
+| `requires.rom_too_many` | Fix requires in play.json (05 section 4.1): one rom entry with system, name and dumps, and nothing else; dumps is 1 to 16 objects with a distinct sha1 each and an optional label and size. |
+| `requires.sha1_duplicate` | Fix requires in play.json (05 section 4.1): one rom entry with system, name and dumps, and nothing else; dumps is 1 to 16 objects with a distinct sha1 each and an optional label and size. |
 | `requires.sha1_invalid` | Write each SHA-1 as its 40 hex digits in lower case, as sha1sum prints it. |
-| `requires.sha1_too_many` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
 | `requires.system_invalid` | Use a system id of the console's systems.toml, such as nes or chip8. |
-| `requires.unknown_key` | Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else. |
+| `requires.unknown_key` | Fix requires in play.json (05 section 4.1): one rom entry with system, name and dumps, and nothing else; dumps is 1 to 16 objects with a distinct sha1 each and an optional label and size. |
 | `resolve.no_bundled` | Add the bundled block (path, version, licence) and the files under components/, or choose source system. |
 | `resolve.no_system_runner` | Give the component a bundled copy and source prefer-system or newest, or accept that the installer fetches the runner. |
 | `resolve.not_checked` | Pass --system-wine &lt;version&gt; (or --system-proton-ge, --system-runner family=version) to check the dry run. |
@@ -654,6 +699,7 @@ Common ones first:
 | `run.disc_not_in_table` | Fix the run block of play.json (05 section 6.3). |
 | `run.disc_path` | Fix the run block of play.json (05 section 6.3). |
 | `run.disc_placeholder_without_discs` | Fix the run block of play.json (05 section 6.3). |
+| `run.exit_code` | Declare exit codes 1 to 124 as plain digits ("42", not "042"): 0 is always a normal end, and 125 and above are the console's. |
 | `run.game_placeholder_without_writable` | List the folders the game writes into in run.writable, or use ${payload} and prefix:, data: or config: instead of ${game} and game:. |
 | `run.lib_i386_reserved` | Move the files out of lib/i386-linux-gnu/ (for example below payload/): a wine or proton package gets the runtime's 32-bit libraries mounted there. |
 | `run.placeholder_component` | Fix the run block of play.json (05 section 6.3). |
