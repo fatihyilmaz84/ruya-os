@@ -59,6 +59,7 @@
         "scripts/subset-icons.sh",
         "scripts/subset-icons-requirements.txt",
         "scripts/ci-shell-linux.sh",
+        "scripts/linux-bash.sh",
         "scripts/fetch-inter.sh",
         "scripts/run-qml-tests.sh",
         "scripts/push-main.ps1",

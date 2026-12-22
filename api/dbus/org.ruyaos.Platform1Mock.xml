@@ -112,6 +112,14 @@
       <arg name="calls" type="u" direction="out"/>
     </method>
 
+    <!-- Every ListEntries the ROM door makes from now on is answered after `ms` milliseconds (0: at
+         once, as at the start; at most 60000), for showing what does not wait for GameData1
+         (RUY-1994, ADR-048 A24: GrantLaunch's reply). "ok", "invalid-argument". -->
+    <method name="StallGameData">
+      <arg name="ms" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
     <!-- Takes the entry `id` out of the mock's collection, as a deletion in the ROM Manager takes
          it out of GameData1's (its files stay in the state folder): an id an instance still holds
          then answers OpenRom "not-found" (RUY-1307), and the mock's GameData1 announces it

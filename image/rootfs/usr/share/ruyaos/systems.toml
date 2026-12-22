@@ -424,6 +424,10 @@ name = "PC Engine CD / TurboGrafx-CD"
 libretro = "NEC - PC Engine CD - TurboGrafx-CD"
 dat = "redump"
 
+[[system.signature]]
+media = "cd"
+match = [{ sector = 0, at = 0, hex = "82b182cc8376838d834f8389838082cc92988dec8ca082cd8a948eae89ef8ed0" }]
+
 [[system]]
 id = "supergrafx"
 name = "PC Engine SuperGrafx"
@@ -436,6 +440,10 @@ id = "pcfx"
 name = "NEC PC-FX"
 libretro = "NEC - PC-FX"
 dat = "redump"
+
+[[system.signature]]
+media = "cd"
+match = [{ sector = 0, at = 0, text = "PC-FX:Hu_CD-ROM" }]
 
 [[system]]
 id = "pc98"
@@ -873,11 +881,19 @@ name = "3DO"
 libretro = "The 3DO Company - 3DO"
 dat = "redump"
 
+[[system.signature]]
+media = "cd"
+match = [{ sector = 0, at = 0, hex = "015a5a5a5a5a01" }]
+
 [[system]]
 id = "cdi"
 name = "Philips CD-i"
 libretro = "Philips - CD-i"
 dat = "redump"
+
+[[system.signature]]
+media = "cd"
+match = [{ sector = 16, at = 1, text = "CD-I" }]
 
 [[system]]
 id = "j2me"

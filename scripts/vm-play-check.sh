@@ -799,7 +799,7 @@ PY
 # has a line matching the pattern, polled once a second for up to <seconds>; 0 when it has.
 wait_play_log() {
     local n=0
-    while [ "$n" -lt "$3" ]; do
+    while [ "$n" -lt "$3" ]; do   # vmt-wait: RUY-2050 a counted poll
         journalctl -u ruya-play.service --since "$1" -o cat | grep -qE "$2" && return 0
         sleep 1; n=$((n + 1))
     done
@@ -1001,7 +1001,7 @@ winebus_pids() {
 watch_winebus() {
     local out="$1" i=0 got
     : > "$out"
-    while [ "$i" -lt "$2" ]; do
+    while [ "$i" -lt "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
         # shellcheck disable=SC2046 # the pids are numbers
         got="$(pad_event_fd $(winebus_pids))" && { echo "$got" > "$out"; return 0; }
         sleep 1; i=$((i + 1))
@@ -1502,7 +1502,7 @@ start_monitor() {
 # wait_signal <member> <app id> <n> <seconds>: the fields of the n-th such signal, once it came.
 wait_signal() {
     local i=0 line
-    while [ "$i" -lt "$4" ]; do
+    while [ "$i" -lt "$4" ]; do   # vmt-wait: RUY-2050 a counted poll
         line="$(signals "$work/signals.log" "$1" "$2" | sed -n "${3}p")"
         [ -n "$line" ] && { echo "$line"; return 0; }
         sleep 1; i=$((i + 1))
@@ -1580,7 +1580,7 @@ kv() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tr -d '\r' | head -1; }
 # wait_kv <file> <key> <value> <seconds>
 wait_kv() {
     local i=0
-    while [ "$i" -lt "$4" ]; do
+    while [ "$i" -lt "$4" ]; do   # vmt-wait: RUY-2050 a counted poll
         [ "$(kv "$1" "$2")" = "$3" ] && return 0
         sleep 1; i=$((i + 1))
     done
@@ -1881,7 +1881,7 @@ resolved() {
     local i=0 got
     while :; do
         got="$(as_shell busctl --system --json=short call "$lsvc" "$lpath" "$lsvc" ResolveRunner ss "flatpak:$1" "$2" | parse resolution)"
-        { [ "$got" = "$3" ] || [ "$i" -ge "$4" ]; } && break
+        { [ "$got" = "$3" ] || [ "$i" -ge "$4" ]; } && break   # vmt-wait: RUY-2050 a counted poll
         sleep 1; i=$((i + 1))
     done
     echo "$got"
@@ -2188,9 +2188,12 @@ rom_tile_checks() {
     out="$(platform grants_since "$t0" "$id")"
     [ "$out" = 5 ] && ok "ruya-session sent the door five launch records with $id" || bad "launch records with $id: $out, want 5"
     if out="$(rom_wait_judge "$work/signals.log" "play.$appid" tile 2>&1)"; then
-        ok "five starts from the tile: $out"
         early="${out%% *}"
-        echo "INFO: $early of 5 starts asked before their launch record came (0: this run never met the race A24 closes)"
+        if [ "$early" = 0 ]; then
+            bad "0 of 5 starts asked before their launch record came: this run proves nothing of A24, run rom-tile again"
+        else
+            ok "five starts from the tile: $out; $early of 5 asked before their launch record came"
+        fi
     else
         bad "five starts from the tile: $out"
     fi

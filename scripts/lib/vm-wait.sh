@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The VM checks' one wait (ADR-058), sourced by vm-roms-check.sh and vm-platform-check.sh (and through it by
-# vm-rom-manager-check.sh and vm-kit-check.sh). vm-queue.ps1 copies it to /root/lib/, where each check sources it as
+# The VM checks' one wait (ADR-058), sourced by vm-roms-check.sh, vm-platform-check.sh (and through it by
+# vm-rom-manager-check.sh and vm-kit-check.sh), vm-notifications-check.sh and vm-input-check.sh (join). vm-queue.ps1 copies
+# it to /root/lib/, where each check sources it as
 # $here/lib/vm-wait.sh: the same place as in the repository.
 #
 # wait_for <seconds> <command...>: the command once a second until it succeeds; 1 once <seconds> s passed by the clock.
