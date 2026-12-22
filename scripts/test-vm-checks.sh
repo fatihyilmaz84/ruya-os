@@ -953,16 +953,19 @@ out="$(FAKE_SIGN_REPLY='s "wrong-pin"' runfs 'locked_console=yes; frozen_sign_in
 expect_contains "frozen_sign_in: a refused sign-in is a FAIL" "$out" "FAIL: SwitchTo p1 at the end"
 expect_contains "frozen_sign_in: a refused sign-in keeps the lock for the trap" "$out" "locked=yes"
 # quick_stops (`restart`, RUY-2097), with a console in files: a Stop ends the app, but for the launch numbers in $STUCK.
+# FAKE_STOP is what Stop answers; from launch $MUTE on ListRunning fails, or with
+# FAKE_LIST ends well with that text.
 qsrc="$tmp/quick-stops.sh"
 sed -n '/^# --- quick_stops begin/,/^# --- quick_stops end/p' "$here/vm-session-check.sh" > "$qsrc"
 [ -s "$qsrc" ] && pass "vm-session-check.sh has the quick_stops block" || fail "no quick_stops block in vm-session-check.sh"
-runqs() { # <launch numbers whose Stop is lost>
+runqs() { # <launch numbers whose Stop is lost>; FAKE_STOP, MUTE and FAKE_LIST from the environment
     rm -rf "$tmp/qs"; mkdir "$tmp/qs"
     STUCK=" $1 " QS="$tmp/qs" bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; user=u
         launch() { echo x >> \"\$QS/launches\"; echo unit > \"\$QS/running\"; echo unit; }; unit_of() { cat; }
-        stop_app() { case \"\$STUCK\" in *\" \$(wc -l < \"\$QS/launches\" | tr -d ' ') \"*) ;; *) rm -f \"\$QS/running\" ;; esac; }
+        stop_app() { case \"\$STUCK\" in *\" \$(wc -l < \"\$QS/launches\" | tr -d ' ') \"*) ;; *) rm -f \"\$QS/running\" ;; esac; echo \"\${FAKE_STOP-s \\\"ok\\\"}\"; }
         kill_app() { echo x >> \"\$QS/kills\"; rm -f \"\$QS/running\"; }; wait_unit_gone() { :; }
-        running() { [ -f \"\$QS/running\" ] && echo '\"unit\"'; }; . '$qsrc'; quick_stops app p1 0.001 1" 2>&1
+        running() { [ \"\$(wc -l < \"\$QS/launches\")\" -lt \"\${MUTE:-99}\" ] || { [ -n \"\${FAKE_LIST+x}\" ] && echo \"\$FAKE_LIST\" || { echo 'Call failed' >&2; return 1; }; return; }
+            echo \"{\\\"type\\\":\\\"aa{sv}\\\",\\\"data\\\":[[\$([ -f \"\$QS/running\" ] && echo '{\"instance\":{\"type\":\"s\",\"data\":\"unit\"}}')]]}\"; }; . '$qsrc'; quick_stops app p1 0.001 1" 2>&1
     echo "launches $(wc -l < "$tmp/qs/launches" | tr -d ' ') kills $(cat "$tmp/qs/kills" 2>/dev/null | wc -l | tr -d ' ')"
 }
 out="$(runqs "")"
@@ -971,6 +974,19 @@ expect_contains "quick_stops: 20 launches, nothing killed" "$out" "launches 20 k
 out="$(runqs "3 20")"
 expect_contains "quick_stops: apps that live on are a FAIL with their delays" "$out" "FAIL: still listed 1 s after a Stop, by seconds from the launch to the Stop: 0.002 0.019"
 expect_contains "quick_stops: they are killed and the rest still runs" "$out" "launches 20 kills 2"
+expect_lacks "quick_stops: and no PASS beside it" "$out" "PASS"
+# RUY-2173: neither a failed Stop nor a failed ListRunning is an app that has gone.
+out="$(MUTE=19 runqs "")"
+expect_contains "quick_stops: a ListRunning that fails is a FAIL with its delays" "$out" "FAIL: ListRunning gave no answer 1 s after a Stop, by seconds from the launch to the Stop: 0.018 0.019"
+expect_lacks "quick_stops: and no PASS beside it either" "$out" "PASS"
+out="$(MUTE=20 FAKE_LIST= runqs "")"
+expect_contains "quick_stops: an empty ListRunning is no answer" "$out" "FAIL: ListRunning gave no answer 1 s after a Stop, by seconds from the launch to the Stop: 0.019"
+out="$(FAKE_STOP= runqs "1")"
+expect_contains "quick_stops: a Stop without an answer is a FAIL" "$out" "FAIL: quick stop 1 of 20, 0.000 s after the launch: Stop answered nothing"
+expect_contains "quick_stops: it kills that app and ends there" "$out" "launches 1 kills 1"
+out="$(FAKE_STOP='s "not-allowed"' MUTE=1 runqs "")"
+expect_contains "quick_stops: a refused Stop is a FAIL although ListRunning fails too" "$out" 'FAIL: quick stop 1 of 20, 0.000 s after the launch: Stop answered s "not-allowed"'
+expect_lacks "quick_stops: both failing is no PASS" "$out" "PASS"
 sed -n '/^restart)$/,/^[a-z-]*)$/p' "$here/vm-session-check.sh" | grep -q '^ *quick_stops "$sleeper" "$pid"$' \
     && pass "vm-session-check.sh restart runs the quick stops" || fail "vm-session-check.sh restart does not run quick_stops"
 # ensure_signed_in (`restart`, `check`; RUY-1852): the app of a profile that is not signed in is frozen before its process
