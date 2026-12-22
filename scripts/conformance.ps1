@@ -11,6 +11,7 @@ param(
     [switch]$SelfTest,
     [string]$Distro = "FedoraLinux-44"
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $Root = Split-Path -Parent $PSScriptRoot
 if (-not $Wsl) {
     Write-Host "CONFORMANCE: NOT RUN (Linux only: scripts/conformance.sh; pass -Wsl to run it in the $Distro WSL distribution)"

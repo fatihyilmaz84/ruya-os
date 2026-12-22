@@ -9,10 +9,13 @@
 # marker is copied to main's output\ so push-main.ps1 can use it too. Otherwise (no marker, older than 24 h,
 # code differs) the full `dev.ps1 test` runs. Several worktrees (a merge train): reuse only when the merged
 # tree equals one tested tree. Without -Worktree it runs the full test. Exit 0 = green.
+# A run made here counts only with exit code 0, the ALL GREEN line and the green marker it wrote for this HEAD
+# (Get-RunGaps in green-marker.ps1, RUY-2051); a RED line names what was missing.
 # -DryRun says which path it takes and why, and runs nothing.
 # Not Mandatory: a mandatory parameter left out under `powershell -NonInteractive` printed nothing
 # and exited 0 without testing anything (lead-23).
 param([string[]]$Worktree = @(), [switch]$DryRun)
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 
 $ErrorActionPreference = "Continue"
 $Repo = Split-Path -Parent $PSScriptRoot
@@ -20,6 +23,7 @@ Set-Location $Repo
 $git = Join-Path $env:ProgramFiles "Git\cmd\git.exe"
 if (-not (Test-Path $git)) { $git = "git" }
 $dev = Join-Path $PSScriptRoot "dev.ps1"
+$marker = Join-Path $Repo "output\last-green-test.txt"
 . (Join-Path $PSScriptRoot "green-marker.ps1")
 . (Join-Path $PSScriptRoot "lib-host-lock.ps1")      # Invoke-DevTest, $HostLockNotRunExit (RUY-1989)
 
@@ -44,15 +48,16 @@ if ($proof -and $proof.Mode) {
         exit 0
     }
     if ($proof.Mode -eq "docs") {
-        $docs = & $dev docs *>&1 | Out-String
-        if ($docs -notmatch "ALL GREEN \(docs\)") {
-            ($docs -split "`n") | Select-String -Pattern "FAIL" | Select-Object -First 15 | ForEach-Object { Write-Host "    $_" }
-            Say "RED: dev.ps1 docs"
+        $run = Invoke-DevTest $dev "docs"
+        $gaps = @(Get-RunGaps -Run $run -Head $head -Git $git)
+        if ($gaps) {
+            ($run.Text -split "`n") | Select-String -Pattern "FAIL" | Select-Object -First 15 | ForEach-Object { Write-Host "    $_" }
+            Say "RED: dev.ps1 docs, missing: $($gaps -join '; ')"
             exit 1
         }
         Say "dev.ps1 docs ALL GREEN"
     }
-    Copy-Item -LiteralPath $proof.Marker -Destination (Join-Path $Repo "output\last-green-test.txt") -Force
+    Copy-Item -LiteralPath $proof.Marker -Destination $marker -Force
     Say "GREEN: the full test was skipped (the builder's green run covers this code)"
     exit 0
 }
@@ -68,14 +73,15 @@ Set-Content -LiteralPath $log -Value $test -Encoding utf8
 $totals = ($test -split "`n") | Select-String -Pattern "Totals:" | Select-Object -Last 1
 if ($totals) { Say "$($totals.Line.Trim())" }
 if ($run.NotRun) {
-    Say "NOT RUN (lock): dev.ps1 test waited for the full-test lock and never got it; nothing was tested, so keep the merge and run the gate again (full log: $log)"
+    Say "NOT RUN: dev.ps1 test ran nothing (its NOT RUN line says why); keep the merge and run the gate again (full log: $log)"
     exit $HostLockNotRunExit
 }
-if ($test -notmatch "ALL GREEN \(test\)") {
+$gaps = @(Get-RunGaps -Run $run -Marker $marker -Head $head -Git $git)
+if ($gaps) {
     ($test -split "`n") | Select-String -Pattern "FAIL|RED|error" |
         Where-Object { $_.Line -notmatch "^\s+ok\b" } |
         Select-Object -Last 15 | ForEach-Object { Write-Host "    $_" }
-    Say "RED: dev.ps1 test (full log: $log; revert the merge and the docs commit, reopen the task)"
+    Say "RED: dev.ps1 test, missing: $($gaps -join '; ') (full log: $log; revert the merge and the docs commit, reopen the task)"
     exit 1
 }
 Say "GREEN: dev.ps1 test ALL GREEN"

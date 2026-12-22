@@ -38,6 +38,7 @@ param(
     # app's apps\<App>\tests files and only its runner runs; `shots -App x` with no name takes all of its screenshots.
     [Alias("App")][string]$AppFolder = ""
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 
 # Native tools write progress to stderr; never let PowerShell turn that into errors.
 $ErrorActionPreference = "Continue"
@@ -47,11 +48,13 @@ $Repo = Split-Path -Parent $PSScriptRoot
 # The most a full `test` waits for the full-test lock (RUY-1969/1989). The mutex proves its holder is alive (a dead
 # holder's lock is taken over at once), so a wait only ends by the cap. A full run takes 25-60 min, so a queue of
 # three ahead is 75-180 min; 240 covers that with room and still ends a wait that hangs behind a stuck run.
-# RUYA_FULLTEST_WAIT_SEC / RUYA_FULLTEST_MUTEX exist for the host-lock self-check only (like RUYA_ASSUME_LOCKED).
+# RUYA_FULLTEST_WAIT_SEC / RUYA_FULLTEST_MUTEX exist for the host-lock self-check only (like RUYA_ASSUME_LOCKED),
+# as do RUYA_FULLTEST_NOTE_SEC and RUYA_FULLTEST_TREE_REPO, read in `test` beside the MUTEX hook.
 $FullTestWaitMin = 240
 $FullTestWaitSec = if ($env:RUYA_FULLTEST_WAIT_SEC) { [double]$env:RUYA_FULLTEST_WAIT_SEC } else { $FullTestWaitMin * 60 }
 $FullTestMutex = if ($env:RUYA_FULLTEST_MUTEX) { $env:RUYA_FULLTEST_MUTEX } else { "Local\RuyaOS-fulltest" }
 $script:LockNotRun = $null
+$script:TreeMove = $null
 $null = Show-HostLockWaitRecords $Repo         # a run of this worktree that was killed while it waited says so now
 $QtDir = if ($env:RUYA_QT_DIR) { $env:RUYA_QT_DIR } else { "D:\dev\Qt\6.10.3\msvc2022_64" }
 $ShellBuild = Join-Path $Repo "shell\build-win"
@@ -1747,12 +1750,12 @@ function Test-HostLock {
     $log = Join-Path $dir "order.log"
     $child = Join-Path $dir "holder.ps1"
     Set-Content -LiteralPath $child -Encoding utf8 -Value @'
-param($Lib, $Name, $Dir, $Log, $Tag, $HoldSec)
+param($Lib, $Name, $Dir, $Log, $Tag, $HoldSec, $BeatSec = 15)
 $env:RUYA_LOCK_DIR = $Dir
 . $Lib
-$l = Enter-HostLock $Name "check.json" $Tag
+$l = Enter-HostLock $Name "check.json" $Tag -Resource "the check lock" -BeatSec $BeatSec
 Add-Content -LiteralPath $Log "$Tag start"
-Start-Sleep -Seconds $HoldSec
+if ($HoldSec -lt 0) { while (-not (Test-Path -LiteralPath "$Log.go")) { Start-Sleep -Milliseconds 100 } } else { Start-Sleep -Seconds $HoldSec }
 Add-Content -LiteralPath $Log "$Tag end"
 Exit-HostLock $l
 '@
@@ -1781,9 +1784,13 @@ $null = Enter-HostLock $Name "check.json" "K" -Resource "the check lock" -NoteEv
     }
     try {
         # 1. Two concurrent holders run one after the other.
-        $a = Start-Holder "A" 3; $procs += $a
+        # A holds until B is in the queue.
+        $a = Start-Holder "A" -1; $procs += $a
         if (-not (Wait-LogLine "A start" 30)) { $problems += "the first holder never got the lock" }
-        $b = Start-Holder "B" 1; $procs += $b
+        $b = Start-Holder "B" 0; $procs += $b
+        $t = [Diagnostics.Stopwatch]::StartNew()
+        while (-not (Test-Path -LiteralPath (Join-Path $dir "check.wait-B.$($b.Id).json")) -and $t.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 100 }
+        Set-Content -LiteralPath "$log.go" -Value ""
         $null = $a.WaitForExit(60000); $null = $b.WaitForExit(60000)
         $order = (@(Get-Content -LiteralPath $log) -join ",")
         if ($order -ne "A start,A end,B start,B end") { $problems += "two holders overlapped or did not both run: $order" }
@@ -1828,18 +1835,9 @@ $null = Enter-HostLock $Name "check.json" "K" -Resource "the check lock" -NoteEv
         if ($said.Count -ne 1 -or $said[0] -notmatch "pid $($k.Id)\) was killed while waiting for the check lock") { $problems += "a killed waiter was not reported: $($said -join ' | ')" }
         if (Test-Path -LiteralPath $rec) { $problems += "the wait record of a killed waiter stays after it was reported" }
         if (@(Show-HostLockWaitRecords "K").Count -ne 0) { $problems += "a killed waiter was reported twice" }
-        # 6. dev.ps1 test whose lock wait runs out ends "NOT RUN" with exit $HostLockNotRunExit, no FAILED, no ALL GREEN
-        #    (the child waits on the lock $h2 holds; the hooks are read by dev.ps1 for this check only).
-        $env:RUYA_FULLTEST_MUTEX = $name; $env:RUYA_FULLTEST_WAIT_SEC = "3"
-        $devOut = (& powershell.exe -NoProfile -File (Join-Path $PSScriptRoot "dev.ps1") test *>&1 | Out-String)
-        $devCode = $LASTEXITCODE
-        Remove-Item Env:\RUYA_FULLTEST_MUTEX, Env:\RUYA_FULLTEST_WAIT_SEC -ErrorAction SilentlyContinue
-        if ($devCode -ne $HostLockNotRunExit -or $devOut -notmatch "(?m)^NOT RUN: waited \d+ min for the full-test lock" -or $devOut -match "FAILED:|ALL GREEN") {
-            $problems += "a lock timeout of dev.ps1 test was not 'NOT RUN' with exit ${HostLockNotRunExit}: exit $devCode, $devOut"
-        }
         }
         } else { $problems += "the holder for the give-up case never got the lock" }
-        # 7. The gates' runner shows the wait lines live, keeps the rest, and reports the exit code.
+        # 6. The gates' runner shows the wait lines live, keeps the rest, and reports the exit code.
         $stub = Join-Path $dir "stub-dev.ps1"
         Set-Content -LiteralPath $stub -Encoding utf8 -Value @'
 param($Cmd)
@@ -1849,13 +1847,197 @@ exit 3
 '@
         $live = Invoke-DevTest $stub 6>$null
         if (-not $live.NotRun -or $live.Code -ne $HostLockNotRunExit -or $live.Text -notmatch "some other line") { $problems += "Invoke-DevTest did not report a lock timeout: NotRun $($live.NotRun), code $($live.Code)" }
+
+        # RUY-2011: the queue. This process holds a new mutex while waiters arrive.
+        if ($h2 -and -not $h2.HasExited) { Stop-Process -Id $h2.Id -Force; $null = $h2.WaitForExit(30000) }
+        $name = "Local\RuyaOS-lockcheck-$([guid]::NewGuid().ToString('N'))"
+        Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+        # Starts a waiter and returns once its wait record says it is in the queue.
+        function Start-Waiter([string]$Tag, [int]$Beat = 15) {
+            $p = Start-Process powershell.exe -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $dir "$Tag.out") `
+                -ArgumentList @("-NoProfile", "-File", $child, $lib, $name, $dir, $log, $Tag, 0, $Beat)
+            $null = $p.Handle
+            if (-not (Wait-Until { Test-Path -LiteralPath (Join-Path $dir "check.wait-$Tag.$($p.Id).json") })) { $script:lockProblems += "waiter $Tag wrote no wait record" }
+            return $p
+        }
+        function Wait-Until([scriptblock]$Done, [int]$Sec = 60) {
+            $t = [Diagnostics.Stopwatch]::StartNew()
+            while ($t.Elapsed.TotalSeconds -lt $Sec) { if (& $Done) { return $true }; Start-Sleep -Milliseconds 100 }
+            return $false
+        }
+        $script:lockProblems = @()
+        # 7. Waiters get the lock in the order they arrived; one killed in the middle blocks nobody, and its record
+        #    stays for Show-HostLockWaitRecords. The wait line says the position and who is ahead.
+        $held = Enter-HostLock $name "check.json" "P" -TimeoutSec 30 -Resource "the check lock" 6>$null
+        $q = @{}
+        foreach ($tag in "W1", "W2", "W3", "W4") { $q[$tag] = Start-Waiter $tag; $procs += $q[$tag] }
+        $line = "position 4 in the queue \(behind W1, pid $($q.W1.Id) and W2, pid $($q.W2.Id) and W3, pid $($q.W3.Id); held by P, pid $PID"
+        if (-not (Wait-Until { "$(Get-Content -Raw -LiteralPath (Join-Path $dir 'W4.out') -ErrorAction SilentlyContinue)" -match $line })) {
+            $problems += "the wait line does not say the position and who is ahead: $(Get-Content -Raw -LiteralPath (Join-Path $dir 'W4.out'))"
+        }
+        Stop-Process -Id $q.W2.Id -Force; $null = $q.W2.WaitForExit(30000)
+        Exit-HostLock $held
+        foreach ($tag in "W1", "W3", "W4") { if (-not $q[$tag].WaitForExit(60000)) { $problems += "waiter $tag never got the lock" } }
+        $order = (@(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue) -match " start$") -join ","
+        if ($order -ne "W1 start,W3 start,W4 start") { $problems += "waiters did not get the lock in arrival order: $order" }
+        if (-not (Test-Path -LiteralPath (Join-Path $dir "check.wait-W2.$($q.W2.Id).json"))) { $problems += "the queue deleted a killed waiter's record" }
+        $null = Show-HostLockWaitRecords "W2" 6>$null
+        # 8. On a free lock, a live earlier waiter is not passed, not even without waiting (TimeoutSec 0,
+        #    free-space.ps1); a record that is stale, of a reused pid, later or unreadable is ahead of nobody.
+        $sleeper = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-Command", "Start-Sleep -Seconds 600"); $procs += $sleeper
+        $started = $sleeper.StartTime.ToUniversalTime().Ticks
+        $fake = Join-Path $dir "check.wait-F.$($sleeper.Id).json"
+        $cases = @(
+            @{ What = "a live earlier waiter"; Arrival = -60; Last = 0; Start = 0; Want = "timeout" }
+            @{ What = "a waiter that stopped updating its record"; Arrival = -900; Last = -600; Start = 0; Want = "held" }
+            @{ What = "a record of an earlier process with the same pid"; Arrival = -60; Last = 0; Start = -1; Want = "held" }
+            @{ What = "a waiter that arrived later"; Arrival = 600; Last = 0; Start = 0; Want = "held" }
+            @{ What = "an unreadable record"; Want = "held" }
+        )
+        foreach ($c in $cases) {
+            if ($c.ContainsKey("Arrival")) {
+                $null = Write-HostLockWaitRecord $fake @{ pid = $sleeper.Id; processStart = $started + $c.Start; arrival = [DateTime]::UtcNow.AddSeconds($c.Arrival).Ticks
+                                                          worktree = "F"; last = (Get-Date).AddSeconds($c.Last).ToString("o") }
+            } else { [IO.File]::WriteAllText($fake, "{ half a rec") }
+            $said = (& { $script:lockCase = Enter-HostLock $name "check.json" "Z" -TimeoutSec 0 -Resource "the check lock" } 6>&1 | Out-String)
+            if ($script:lockCase.State -ne $c.Want) { $problems += "$($c.What): got '$($script:lockCase.State)', want '$($c.Want)'" }
+            if ($c.Want -eq "timeout" -and $said -notmatch "behind F, pid $($sleeper.Id)") { $problems += "a give-up behind a waiter does not name it: $said" }
+            Exit-HostLock $script:lockCase
+        }
+        Remove-Item -LiteralPath $fake -ErrorAction SilentlyContinue
+        # 9. A lock folder that cannot be written leaves the plain mutex.
+        $env:RUYA_LOCK_DIR = $child          # a file, so no folder
+        $plain = Enter-HostLock $name "check.json" "Z" -TimeoutSec 5 -Resource "the check lock" 6>$null
+        if ($plain.State -ne "held") { $problems += "an unwritable lock folder did not fall back to the mutex: $($plain.State)" }
+        Exit-HostLock $plain
+        $env:RUYA_LOCK_DIR = $dir
+        # 10. A waiter refreshes `last` while it waits.
+        $held = Enter-HostLock $name "check.json" "P" -TimeoutSec 30 -Resource "the check lock" 6>$null
+        $b = Start-Waiter "B" 1; $procs += $b
+        $rec = Join-Path $dir "check.wait-B.$($b.Id).json"
+        function Read-Last { try { "$((Get-Content -Raw -LiteralPath $rec -ErrorAction Stop | ConvertFrom-Json).last)" } catch { "" } }
+        $first = Read-Last
+        if (-not (Wait-Until { $now = Read-Last; $now -and $now -ne $first } 30)) { $problems += "a waiter did not refresh its record" }
+        Exit-HostLock $held
+        if (-not $b.WaitForExit(60000)) { $problems += "waiter B never got the lock" }
+        # 11. dev.ps1 test itself, side by side: each case has its own mutex (this process holds it), lock folder and
+        #     scratch tree (RUYA_FULLTEST_TREE_REPO). One that gets the lock ends in the hook's refusal (exit 4:
+        #     never a test); everything else is NOT RUN with exit 3. A case: Arrange before the child starts, Move
+        #     once it waits, Release says when the lock may be let go, After looks at what is left.
+        function T { & $Git -C $c.Tree -c user.name=check -c user.email=check@example.org -c core.autocrlf=false @args 2>&1 | Out-Null }
+        function Short { "$(& $Git -C $c.Tree rev-parse HEAD)".Substring(0, 8) }
+        function Write-Code([string]$Text) { Set-Content -LiteralPath (Join-Path $c.Tree "code.txt") -Value $Text }
+        # Spoils a file of the scratch repository (config: every git read fails; index: only status).
+        function Break-Tree([string]$File) {
+            $c.Broken = Join-Path $c.Tree ".git\$File"
+            $c.Bytes = [IO.File]::ReadAllBytes($c.Broken)
+            [IO.File]::WriteAllText($c.Broken, "[broken")
+        }
+        function Get-Index { [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $c.Tree ".git\index"))) }
+        function Count-Notes { [regex]::Matches("$(Get-Content -Raw -LiteralPath $c.Out -ErrorAction SilentlyContinue)", "waiting for the full test").Count }
+        $left = { param($c) $c.Process.HasExited }
+        $notRead = "when it got the full-test lock"
+        $cases = @(
+            @{ Tag = "timeout"; Wait = 3; Release = $left; Code = 3; Text = "(?m)^NOT RUN: waited \d+ min for the full-test lock" }
+            @{ Tag = "moved"; Note = 1; Release = $left; Code = 3; Text = "(?!)"
+               Move = { param($c) $old = Short; Write-Code "two"; T commit -q -am two
+                        $c.Text = "(?m)^NOT RUN: the tree changed while it waited for the full-test lock \($old -> $(Short)\)" } }
+            # The same bytes written again are no change, and the look does not rewrite the index for them.
+            @{ Tag = "same"; Code = 4; Text = "self-check hook"
+               Arrange = { param($c) Write-Code "dirty"; T status; $c.Index = Get-Index }
+               Move = { param($c) Write-Code "dirty"; (Get-Item -LiteralPath (Join-Path $c.Tree "base.txt")).LastWriteTime = (Get-Date).AddMinutes(-5) }
+               After = { param($c) if ((Get-Index) -cne $c.Index) { "the look at the tree rewrote its index" } } }
+            @{ Tag = "edited"; Code = 3; Text = "(?!)"
+               Arrange = { param($c) Write-Code "dirty" }
+               Move = { param($c) Write-Code "dirty, then edited"; $c.Text = "(?m)^NOT RUN: the tree changed .*with uncommitted changes -> $(Short) with uncommitted changes" } }
+            # A changed file that somebody is writing (the run's own redirected log) is read, on a free lock.
+            @{ Tag = "writer"; Free = $true; Code = 4; Text = "self-check hook"
+               Arrange = { param($c) Write-Code "dirty"; $c.Held = [IO.File]::Open((Join-Path $c.Tree "code.txt"), "Open", "Write", "Read") } }
+            # A tree that cannot be read: at once before queueing ...
+            @{ Tag = "before"; Wait = 5; Release = $left; Code = 3; Text = "(?m)^NOT RUN: git could not read the tree \("
+               Arrange = { param($c) Break-Tree "config" } }
+            # ... no verdict at a look while it waits (it stays through two more notes) ...
+            @{ Tag = "blind"; Note = 1; Code = 4; Text = "self-check hook"
+               Move = { param($c) Break-Tree "config"; $c.Notes = (Count-Notes) + 3 }
+               Release = { param($c)
+                   if (-not $c.Process.HasExited -and (Count-Notes) -lt $c.Notes) { return $false }
+                   if ($c.Process.HasExited) { $script:lockProblems += "a failed look while waiting took the run out of the queue" }
+                   [IO.File]::WriteAllBytes($c.Broken, $c.Bytes); return $true } }
+            # ... and nothing tested when the lock is obtained: a failed look, a failed status alone, a file held shut.
+            @{ Tag = "unread-config"; Code = 3; Text = "(?m)^NOT RUN: git could not read the tree .*$notRead"
+               Move = { param($c) Break-Tree "config" } }
+            @{ Tag = "unread-index"; Code = 3; Text = "(?m)^NOT RUN: git could not read the tree .*$notRead"
+               Move = { param($c) Set-Content -LiteralPath (Join-Path $c.Tree "new.txt") -Value "added"; Break-Tree "index" } }
+            @{ Tag = "shut"; Code = 3; Text = "(?m)^NOT RUN: cannot open .*code\.txt to compare it $notRead"
+               Arrange = { param($c) Write-Code "dirty" }
+               Move = { param($c) $c.Held = [IO.File]::Open((Join-Path $c.Tree "code.txt"), "Open", "ReadWrite", "None") } }
+        )
+        $c = @{ Tree = Join-Path $dir "tree" }
+        New-Item -ItemType Directory -Force -Path $c.Tree | Out-Null
+        T init -q
+        Write-Code "one"
+        Set-Content -LiteralPath (Join-Path $c.Tree "base.txt") -Value "base"
+        T add -A; T commit -q -m base
+        $template = $c.Tree
+        $script:lockProcs = @()
+        try {
+            foreach ($c in $cases) {
+                $at = Join-Path $dir "case-$($c.Tag)"
+                New-Item -ItemType Directory -Force -Path $at | Out-Null
+                Copy-Item -LiteralPath $template -Destination (Join-Path $at "tree") -Recurse -Force
+                $c.Tree = Join-Path $at "tree"; $c.Out = Join-Path $at "out.txt"
+                $env:RUYA_LOCK_DIR = $at
+                $env:RUYA_FULLTEST_MUTEX = "$name-$($c.Tag)"; $env:RUYA_FULLTEST_TREE_REPO = $c.Tree
+                if (-not $c.Free) { $c.Lock = Enter-HostLock $env:RUYA_FULLTEST_MUTEX "check.json" "P" -TimeoutSec 30 -Resource "the check lock" 6>$null }
+                if ($c.Arrange) { & $c.Arrange $c }
+                # A case's own limit is past the deadline below: a run that should leave the queue and does not is a failure,
+                # not a late timeout with the same message.
+                if ($c.Wait) { $env:RUYA_FULLTEST_WAIT_SEC = "$($c.Wait)" } else { $env:RUYA_FULLTEST_WAIT_SEC = "600" }
+                if ($c.Note) { $env:RUYA_FULLTEST_NOTE_SEC = "$($c.Note)" } else { Remove-Item Env:\RUYA_FULLTEST_NOTE_SEC -ErrorAction SilentlyContinue }
+                $c.Process = Start-Process powershell.exe -PassThru -WindowStyle Hidden -RedirectStandardOutput $c.Out `
+                    -ArgumentList @("-NoProfile", "-File", "`"$(Join-Path $PSScriptRoot 'dev.ps1')`"", "test")
+                $null = $c.Process.Handle
+                $script:lockProcs += $c.Process
+            }
+            $env:RUYA_LOCK_DIR = $dir
+            $t = [Diagnostics.Stopwatch]::StartNew()
+            $pending = $cases
+            while ($pending.Count -gt 0 -and $t.Elapsed.TotalSeconds -lt 90) {
+                foreach ($c in $pending) {
+                    # Its wait line, not its record: the record is there before the first try of the mutex, and a
+                    # release in between would hand it a free lock (no wait, so no look at the tree).
+                    if (-not $c.Waits -and $c.Lock -and ($c.Process.HasExited -or (Count-Notes) -gt 0)) {
+                        $c.Waits = $true
+                        if ($c.Move) { & $c.Move $c }
+                    }
+                    if ($c.Waits -and $c.Lock -and ((-not $c.Release) -or (& $c.Release $c))) { Exit-HostLock $c.Lock; $c.Lock = $null }
+                }
+                $pending = @($pending | Where-Object { $_.Lock -or -not $_.Process.HasExited })
+                Start-Sleep -Milliseconds 100
+            }
+            foreach ($c in $cases) {
+                $said = "$(Get-Content -Raw -LiteralPath $c.Out -ErrorAction SilentlyContinue)"
+                if ($c.Held) { $c.Held.Dispose() }
+                if (-not $c.Process.HasExited) { $problems += "$($c.Tag): dev.ps1 test did not end: $said"; continue }
+                if ($c.Process.ExitCode -ne $c.Code -or $said -notmatch $c.Text -or $said -match "FAILED:|ALL GREEN") {
+                    $problems += "$($c.Tag): exit $($c.Process.ExitCode), want $($c.Code) and '$($c.Text)': $said"
+                }
+                if ($c.After) { $problems += & $c.After $c }
+            }
+        } finally {
+            foreach ($c in $cases) { if ($c.Lock) { Exit-HostLock $c.Lock } }
+            $procs += $script:lockProcs
+            $env:RUYA_LOCK_DIR = $dir
+            Remove-Item Env:\RUYA_FULLTEST_MUTEX, Env:\RUYA_FULLTEST_WAIT_SEC, Env:\RUYA_FULLTEST_TREE_REPO, Env:\RUYA_FULLTEST_NOTE_SEC -ErrorAction SilentlyContinue
+        }
+        $problems += $script:lockProblems
     } finally {
         foreach ($p in $procs) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
         $env:RUYA_LOCK_DIR = $oldDir
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "host lock self-check (two holders run one after the other, a wait over its limit fails, a killed holder's lock is taken over, a waiter can give up, a killed waiter is reported, a lock timeout is NOT RUN with exit 3, RUY-1969/1989)" (-not $problems)
+    Record "host lock self-check (two holders run one after the other, a wait over its limit fails, a killed holder's lock is taken over, a waiter can give up, a killed waiter is reported, a lock timeout is NOT RUN with exit 3, waiters are served in arrival order, a dead or stale one is skipped, a queued test whose tree moved or cannot be read is NOT RUN, RUY-1969/1989/2011)" (-not $problems)
 }
 
 # RUY-1981: the green marker records the tested tree, and the gates reuse a run by tree: the same tree on
@@ -1964,6 +2146,205 @@ function Test-GreenMarker {
     }
     if ($script:gmProblems) { Write-Host "    $($script:gmProblems -join "`n    ")" -ForegroundColor Yellow }
     Record "green marker self-check (same tree, docs only, a doc a part reads, an unmapped doc, no valid map, code changed, stale, dirty writes none, train, RUY-1981/1997)" (-not $script:gmProblems)
+}
+
+# A scratch repository on main at output\<Name> with this checkout's $Scripts, for the checks that run a gate or
+# dev.ps1 itself (RUY-2051); output\ in it is ignored, as here.
+function New-ScriptFixture([string]$Name, [string[]]$Scripts) {
+    $dir = Join-Path $Repo "output\$Name"
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir "scripts"), (Join-Path $dir "output"), (Join-Path $dir "docs") | Out-Null
+    foreach ($s in $Scripts) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $s) -Destination (Join-Path $dir "scripts") }
+    [IO.File]::WriteAllText((Join-Path $dir ".gitignore"), "output/`n")
+    & $Git -C $dir init -q -b main
+    return $dir
+}
+# Everything in the fixture as one commit; returns its sha.
+function Save-ScriptFixture([string]$Dir) {
+    & $Git -C $Dir -c core.autocrlf=false -c core.safecrlf=false add -A
+    & $Git -C $Dir -c user.name=check -c user.email=check@example.org commit -q -m fixture
+    return "$(& $Git -C $Dir rev-parse HEAD)".Trim()
+}
+
+# RUY-2051: the gates themselves, with a stand-in dev.ps1. Each case names what the stand-in does: text (prints ALL
+# GREEN), red (exit 1), marker (writes one for HEAD), old (its time is before the run), other (it names another
+# commit). Only a run with all three proofs is accepted, and push-main pushes nothing else.
+function Test-GateProof {
+    Step "gate proof self-check (merge-gate and push-main want the exit code, the text and the marker, RUY-2051)"
+    $dir = New-ScriptFixture "gate-proof-check" @("merge-gate.ps1", "push-main.ps1", "green-marker.ps1", "lib-host-lock.ps1")
+    $origin = Join-Path $dir "output\origin.git"
+    $problems = @()
+    try {
+        Set-Content -LiteralPath (Join-Path $dir "scripts\dev.ps1") -Encoding utf8 -Value @'
+param($Mode)
+. (Join-Path $PSScriptRoot "green-marker.ps1")
+Set-Content -LiteralPath (Join-Path $PSScriptRoot "..\output\ran.txt") -Value $Mode
+if ($global:Case -match "text") { Write-Host "ALL GREEN ($Mode)" }
+if ($global:Case -match "marker") {
+    $commit = & $global:GitExe rev-parse $(if ($global:Case -match "other") { "HEAD~1" } else { "HEAD" })
+    $time = (Get-Date).ToUniversalTime().AddMinutes($(if ($global:Case -match "old") { -5 } else { 0 }))
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot "..\output\last-green-test.txt"),
+        (Format-GreenMarker $commit (& $global:GitExe rev-parse "HEAD^{tree}") $time.ToString("yyyy-MM-ddTHH:mm:ssZ")))
+}
+exit [int]($global:Case -match "red")
+'@
+        Set-Content -LiteralPath (Join-Path $dir "scripts\scan-secrets.ps1") -Encoding utf8 -Value 'if ($global:Case -match "scan") { [Ruya.NoSuchType]::Scan() }; exit 0'
+        $null = Save-ScriptFixture $dir
+        # The same tree on a second commit, so that `other` differs by its commit alone.
+        & $Git -C $dir -c user.name=check -c user.email=check@example.org commit -q --allow-empty -m second
+        $code = "$(& $Git -C $dir rev-parse HEAD)".Trim()
+        & $Git init -q --bare $origin
+        & $Git -C $dir remote add origin $origin
+        # push-main's Linux CI job counts as done.
+        [IO.File]::WriteAllText((Join-Path $dir "output\last-green-linux.txt"), "commit $code`n")
+        # One child runs every case in turn, without a try or a trap of its own, and writes one line per case.
+        $driver = Join-Path $dir "output\driver.ps1"
+        Set-Content -LiteralPath $driver -Encoding utf8 -Value @'
+param([string]$Cases, [string]$GitExe)
+$global:GitExe = $GitExe          # not the `git` on PATH ($Git above)
+$out = Split-Path -Parent $PSCommandPath
+foreach ($c in ($Cases -split ",")) {
+    $gate, $global:Case = $c -split ":"
+    Remove-Item "$out\ran.txt", "$out\last-green-test.txt" -ErrorAction SilentlyContinue
+    if ($global:Case -match "^docs") { Copy-Item "$out\earlier.txt" "$out\last-green-test.txt" }
+    $with = @{}
+    if ($global:Case -match "^docs" -and $gate -eq "merge-gate") { $with = @{ Worktree = (Split-Path -Parent $out) } }
+    $text = (& "$out\..\scripts\$gate.ps1" @with *>&1 | Out-String) -replace "\s+", " "
+    $code = $LASTEXITCODE
+    $pushed = [bool](& $GitExe --git-dir "$out\origin.git" rev-parse -q --verify refs/heads/main)
+    if ($pushed) { & $GitExe --git-dir "$out\origin.git" update-ref -d refs/heads/main }
+    "$c|$code|$pushed|$(Get-Content "$out\ran.txt" -ErrorAction SilentlyContinue)|$text"
+}
+'@
+        # case -> what the gate must name as missing ("" = accepted)
+        $exit = "exit code 0"; $line = "the line 'ALL GREEN"; $mark = "a green marker for HEAD"; $own = "a green marker written by this run"
+        $wantTest = [ordered]@{ "text marker" = ""; "text" = $mark; "text marker other" = $mark; "text marker old" = $own; "marker" = $line; "text marker red" = $exit }
+        $wantDocs = [ordered]@{ "docs text" = ""; "docs text red" = $exit; "docs" = $line }
+        $all = @($exit, $line, $mark, $own)
+        function Test-Gates($Want, [string]$Mode) {
+            $cases = @(foreach ($gate in "merge-gate", "push-main") { foreach ($k in $Want.Keys) { "${gate}:$k" } })
+            $rows = @(& powershell.exe -NoProfile -File $driver ($cases -join ",") $Git)
+            foreach ($c in $cases) {
+                $gate, $name = $c -split ":"
+                $row = @($rows | Where-Object { $_.StartsWith("$c|") })
+                if ($row.Count -ne 1) { "$c : no result"; continue }
+                $null, $code, $pushed, $ran, $text = $row[0] -split "\|", 5
+                $accept = ($Want[$name] -eq "")
+                $named = @($all | Where-Object { $text.Contains($_) })
+                if ($ran -ne $Mode -or ($code -eq "0") -ne $accept -or $pushed -ne "$($accept -and $gate -eq 'push-main')" -or ($named -join "|") -ne $Want[$name]) {
+                    "$c : exit $code, pushed $pushed, ran '$ran', named '$($named -join ' + ')', wanted '$($Want[$name])': $text"
+                }
+            }
+        }
+        $problems += @(Test-Gates $wantTest "test")
+        # An exception in the secret scan never ends in a push (the scan stopped, and the exit code before it was 0).
+        $scan = "$(& powershell.exe -NoProfile -File $driver "push-main:text marker scan" $Git)"
+        if ($scan -notmatch "^push-main:text marker scan\|1\|False\|test\|.*stopped by an exception") { $problems += "an exception in scan-secrets.ps1: $scan" }
+        # A docs change after a green run: the gates run `docs`, and its exit code counts too.
+        [IO.File]::WriteAllText((Join-Path $dir "output\earlier.txt"), (Format-GreenMarker $code "$(& $Git -C $dir rev-parse 'HEAD^{tree}')".Trim() ((Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))))
+        Set-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "doc"
+        $null = Save-ScriptFixture $dir
+        $problems += @(Test-Gates $wantDocs "docs")
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "gate proof self-check (a run without exit code 0, without ALL GREEN, or without its own marker for HEAD is refused by name; nothing is pushed)" (-not $problems)
+}
+
+# The rules live in scripts\lint-exception-traps.ps1 (shared with CI, which runs it with pwsh): RUY-2051.
+function Test-ExceptionTraps {
+    Step "exception trap lint (every lint and gate script ends with exit 1 on an uncaught exception)"
+    & (Join-Path $PSScriptRoot "lint-exception-traps.ps1")
+    Record "exception trap lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-exception-traps.ps1") -SelfTest
+    Record "exception trap lint self-test" ($LASTEXITCODE -eq 0)
+}
+
+# RUY-2051: this file, copied, with every step replaced by one that only records ok, and one mistake planted in a step
+# or in a lint that step runs. `test` (a full run: lock, tree state, marker) and `docs` must both end red. The copy
+# has its own mutex and lock folder and a stand-in lib-bash.ps1 (no wait for WSL).
+function Test-ExceptionStops {
+    Step "exception self-check (a mistake planted in a step or a lint fails dev.ps1 test and docs)"
+    $dir = New-ScriptFixture "exception-check" @("green-marker.ps1", "lib-host-lock.ps1", "lint-exception-traps.ps1")
+    $problems = @()
+    $oldLockDir = $env:RUYA_LOCK_DIR
+    try {
+        $env:RUYA_LOCK_DIR = Join-Path $dir "output\locks"
+        Set-Content -LiteralPath (Join-Path $dir "scripts\lib-bash.ps1") -Value 'function Wait-LinuxBashBuilds { }'
+        $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "dev.ps1"))
+        $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
+        $steps = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and
+            $_.Name -match '^(Test|Do)-' -and $_.Name -notin "Do-Docs", "Test-SessionLocked" } | ForEach-Object { $_.Name })
+        $stubs = @'
+function Invoke-Stub([string]$Name) {
+    Step $Name
+    if ($Name -eq "Test-DevDocs") {
+        switch ($global:Case) {
+            "step type" { [Ruya.NoSuchType]::Check() }
+            "step throw" { throw "planted" }
+            "step exit" { exit 1 }
+            { $_ -match "lint" } { & (Join-Path $PSScriptRoot "lint-planted.ps1") ($_ -split " ")[1]; Record "planted lint" ($LASTEXITCODE -eq 0) }
+            { $_ -match "bare" } { & (Join-Path $PSScriptRoot "bare-planted.ps1") ($_ -split " ")[1]; Record "planted script" ($LASTEXITCODE -eq 0) }
+        }
+        if ($global:Case -eq "native") { cmd.exe /c "echo a warning 1>&2"; $null = cmd.exe /c "echo a warning 1>&2" 2>&1; Get-Item "Q:\planted" }
+    }
+    Record $Name $true
+}
+if ($global:Case -eq "release") { function Exit-HostLock($Lock) { $Lock.Mutex.ReleaseMutex(); throw "planted" } }
+
+'@ + (@($steps | ForEach-Object { "function $_ { Invoke-Stub '$_' }`r`n" }) -join "")
+        $switch = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Command' }, $true))[0]
+        $at = $switch
+        while ($at.Parent -ne $ast.EndBlock) { $at = $at.Parent }
+        $mutex = '"Local\RuyaOS-fulltest"'
+        $copy = $source.Insert($at.Extent.StartOffset, $stubs).Replace($mutex, "`"Local\RuyaOS-exceptioncheck-$([guid]::NewGuid().ToString('N'))`"")
+        if ($copy -notmatch '(?m)^\$FullTestMutex = .*RuyaOS-exceptioncheck-') { throw "the copy of dev.ps1 would take the real full-test lock" }
+        $utf8 = New-Object Text.UTF8Encoding($false)
+        [IO.File]::WriteAllText((Join-Path $dir "scripts\dev.ps1"), $copy, $utf8)
+        # The planted lint as the trap lint's rule makes it, and the same script without the trap.
+        $trap = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "lint-text.ps1") | Where-Object { $_ -match '^trap \{' })[0]
+        $body = 'switch ($Kind) { "type" { [Ruya.NoSuchType]::Check() } "throw" { throw "planted" } "exit" { exit 1 } }' + "`r`nexit 0`r`n"
+        [IO.File]::WriteAllText((Join-Path $dir "scripts\lint-planted.ps1"), "param([string]`$Kind)`r`n$trap`r`n$body", $utf8)
+        [IO.File]::WriteAllText((Join-Path $dir "scripts\bare-planted.ps1"), "param([string]`$Kind)`r`n$body", $utf8)
+        $null = Save-ScriptFixture $dir
+        # In one child, in-process as the gates call dev.ps1, without a try or a trap of its own.
+        $driver = Join-Path $dir "output\driver.ps1"
+        Set-Content -LiteralPath $driver -Encoding utf8 -Value @'
+param([string]$Cases, [string]$Dev, [string]$Marker)
+foreach ($c in ($Cases -split ",")) {
+    $mode, $global:Case = $c -split ":"
+    $global:LASTEXITCODE = -1
+    $text = (& $Dev $mode *>&1 | Out-String) -replace "\s+", " "
+    "$c|$LASTEXITCODE|$(Test-Path -LiteralPath $Marker)|$text"
+}
+'@
+        $devCopy = Join-Path $dir "scripts\dev.ps1"; $markerCopy = Join-Path $dir "output\last-green-test.txt"
+        # case -> what the run must say; "" = it is green (harmless stderr and a cmdlet error stay green).
+        $want = [ordered]@{ "none" = ""; "native" = ""; "step type" = "stopped by an exception: Unable to find type"; "step throw" = "stopped by an exception: planted"
+            "step exit" = "==> Test-DevDocs"; "lint type" = "FAILED: planted lint"; "lint throw" = "FAILED: planted lint"; "lint exit" = "FAILED: planted lint"
+            "bare type" = "stopped by an exception: Unable to find type"; "bare throw" = "stopped by an exception: planted" }
+        $cases = @(foreach ($mode in "test", "docs") { foreach ($k in $want.Keys) { "${mode}:$k" } }) + "test:release"
+        $rows = @(& powershell.exe -NoProfile -File $driver ($cases -join ",") $devCopy $markerCopy 2>&1 | ForEach-Object { "$_" })
+        foreach ($c in $cases) {
+            $mode, $name = $c -split ":"
+            $says = if ($name -eq "release") { "stopped by an exception: planted" } else { $want[$name] }
+            $row = @($rows | Where-Object { $_.StartsWith("$c|") })
+            if ($row.Count -ne 1) { $problems += "$c : no result"; continue }
+            $null, $code, $marked, $text = $row[0] -split "\|", 4
+            $green = ($says -eq "")
+            $wantMarker = "$($green -and $mode -eq 'test')"
+            if (($code -eq "0") -ne $green -or $text.Contains("ALL GREEN ($mode)") -ne $green -or -not $text.Contains($says) -or ($mode -eq "test" -and $marked -ne $wantMarker)) {
+                $problems += "$c : exit $code, marker $marked, wanted '$says': $text"
+            }
+        }
+        # The same from the command line, where an uncaught exception has other exit rules.
+        $direct = "$(& powershell.exe -NoProfile -Command "`$global:Case = 'step type'; & '$devCopy' test; exit `$LASTEXITCODE" 2>&1)"
+        if ($LASTEXITCODE -ne 1 -or $direct.Contains("ALL GREEN")) { $problems += "a direct run: exit $LASTEXITCODE, $direct" }
+    } finally {
+        $env:RUYA_LOCK_DIR = $oldLockDir
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "exception self-check (an unknown type, a throw and an exit 1 in a step, a lint and a script without the trap each fail test and docs; native stderr does not)" (-not $problems)
 }
 
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
@@ -2498,6 +2879,9 @@ function Test-ScriptSelfChecks {
     if ($script:ScriptChecksDone) { return }
     $script:ScriptChecksDone = $true
     Test-GreenMarker
+    Test-GateProof
+    Test-ExceptionTraps
+    Test-ExceptionStops
     Step "Shard runner self-check (T-463)"
     Test-QmlShardRunner
     Step "Revert check self-check (RUY-654)"
@@ -2826,16 +3210,57 @@ function Test-Apps {
 # when nothing but docs\*.md changed since a green `test`.
 function Do-Docs { Test-Text; Test-DevDocs; Test-ApiChangelog; Test-TestParts; Test-GameSettingsSchema; Test-SpecComponents; Test-ScriptSelfChecks }
 
-# HEAD and whether the working tree is clean (no tracked change, no untracked file that is not ignored).
-function Get-TreeState {
-    $head = "$(& $Git -C $Repo rev-parse HEAD 2>$null)".Trim()
+# HEAD and whether the working tree is clean (no tracked change, no untracked file that is not ignored). Changes
+# names every changed or untracked file with a hash of its content, so two states of a dirty tree compare. Problem
+# says what could not be read (git, or the first such file); then the other fields are no state to compare. No optional locks:
+# a queued run looks while its worktree is in use, and a plain status may take index.lock under a commit (RUY-2011).
+function Get-TreeState([string]$Root = $Repo) {
+    $head = "$(& $Git -C $Root rev-parse HEAD 2>$null)".Trim()
     $okHead = ($LASTEXITCODE -eq 0) -and ($head -match '^[0-9a-f]{40}$')
-    $dirty = & $Git -C $Repo status --porcelain 2>$null
+    $dirty = @(& $Git -C $Root --no-optional-locks -c core.quotepath=false status --porcelain --untracked-files=all 2>$null)
     $okStatus = ($LASTEXITCODE -eq 0)
+    $unopened = ""
+    $sha = [Security.Cryptography.SHA1]::Create()
+    $changes = @($dirty | ForEach-Object {
+        $path = Join-Path $Root (($_.Substring(3) -split ' -> ')[-1].Trim('"'))
+        $content = ""      # a deleted file has none
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            # A stream that shares with a writer (a log being written is a file of the tree too) and takes any size.
+            try {
+                $stream = [IO.File]::Open($path, "Open", "Read", "ReadWrite, Delete")
+                try { $content = [Convert]::ToBase64String($sha.ComputeHash($stream)) } finally { $stream.Dispose() }
+            } catch { if (-not $unopened) { $unopened = $path } }
+        }
+        "$_ $content"
+    }) -join "`n"
     # The tree of the commit already read, so a commit between two reads cannot pair this HEAD with another tree.
     $tree = ""
-    if ($okHead) { $tree = "$(& $Git -C $Repo rev-parse "$head^{tree}" 2>$null)".Trim(); if ($LASTEXITCODE -ne 0) { $tree = "" } }
-    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and (-not $dirty) }
+    if ($okHead) { $tree = "$(& $Git -C $Root rev-parse "$head^{tree}" 2>$null)".Trim(); if ($LASTEXITCODE -ne 0) { $tree = "" } }
+    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and (-not $dirty); Changes = $changes
+        Problem = $(if (-not ($okHead -and $okStatus)) { "git could not read the tree ($Root)" } elseif ($unopened) { "cannot open $unopened to compare it" }) }
+}
+
+# RUY-2011: the tree a `test` is asked to test. A run that cannot read it could not tell whether it moved: it stops.
+function Get-AskedTree([string]$Root = $Repo) {
+    $asked = Get-TreeState $Root
+    if ($asked.Problem) {
+        Write-Host "NOT RUN: $($asked.Problem); nothing was queued or tested (exit $HostLockNotRunExit); run it again." -ForegroundColor Yellow
+        exit $HostLockNotRunExit
+    }
+    return $asked
+}
+
+# RUY-2011: why a queued `test` asked to test $Asked must not run now, or $null. A tree that cannot be read is no
+# verdict while the run still waits (it keeps its place and looks again); with the lock in hand (-Last) nothing is tested.
+function Get-TreeMove($Asked, [string]$Root = $Repo, [switch]$Last) {
+    $now = Get-TreeState $Root
+    if ($now.Problem) {
+        if ($Last) { return "$($now.Problem) when it got the full-test lock" }
+        return $null
+    }
+    if ($now.Head -eq $Asked.Head -and $now.Changes -ceq $Asked.Changes) { return $null }
+    $moved = (@($Asked, $now) | ForEach-Object { ($_.Head -replace '^(.{8}).*', '$1') + $(if (-not $_.Clean) { " with uncommitted changes" }) }) -join " -> "
+    return "the tree changed while it waited for the full-test lock ($moved)"
 }
 
 function Write-GreenMarker($Before, $After, [string]$Path = $GreenMarker) {
@@ -2961,6 +3386,12 @@ if ($Command -eq "shots" -and $TestNames.Count -gt 0) {
     $ShotFiles = @($sel.Files)
 }
 
+# One catch around every mode (RUY-2051); the switch keeps its indentation. PowerShell only prints a statement-
+# terminating error (an unknown type, a failed .NET call or cast, a missing command or script) and goes on with the
+# next statement, or, inside a try without a catch, leaves that try and goes on after it: a `test` cut short like
+# that printed ALL GREEN. Under a catch every such error, and every `throw`, in any function or script a step calls
+# ends here. Cmdlet errors and the stderr of native tools are not exceptions and do not (ErrorActionPreference above).
+try {
 switch ($Command) {
     "check" { Do-Check }
     "build" { Do-Build }
@@ -3029,15 +3460,31 @@ switch ($Command) {
         # One full test at a time on this PC (RUY-1969; merge-gate.ps1 and push-main.ps1 run this mode, so
         # they queue too). Targeted modes never take it. A wait over the limit is "NOT RUN" (exit 3), never a red
         # run: nothing was tested and no green marker exists.
+        # A run that had to wait tests only the tree it was asked to test (RUY-2011): looked at again at every note
+        # while it waits (git status costs) and when it gets the lock.
+        $treeRoot = $Repo; $staleEverySec = 180
+        if ($env:RUYA_FULLTEST_MUTEX -and $env:RUYA_FULLTEST_TREE_REPO) { $treeRoot = $env:RUYA_FULLTEST_TREE_REPO }
+        if ($env:RUYA_FULLTEST_MUTEX -and $env:RUYA_FULLTEST_NOTE_SEC) { $staleEverySec = [double]$env:RUYA_FULLTEST_NOTE_SEC }
+        $askedTree = Get-AskedTree $treeRoot
+        $staleClock = [Diagnostics.Stopwatch]::StartNew()
+        $script:StaleAt = $staleEverySec
         $fullLock = Enter-HostLock $FullTestMutex "fulltest.json" $Repo -TimeoutSec $FullTestWaitSec `
-            -Resource "the full test of another worktree"
-        if ($fullLock.State -eq "held" -and $env:RUYA_FULLTEST_MUTEX) {
+            -Resource "the full test of another worktree" -NoteEverySec $staleEverySec -GiveUp {
+                if ($staleClock.Elapsed.TotalSeconds -lt $script:StaleAt) { return $false }
+                $script:StaleAt = $staleClock.Elapsed.TotalSeconds + $staleEverySec
+                $script:TreeMove = Get-TreeMove $askedTree $treeRoot
+                return [bool]$script:TreeMove
+            }
+        if ($fullLock.State -eq "held" -and $fullLock.Waited) { $script:TreeMove = Get-TreeMove $askedTree $treeRoot -Last }
+        if ($script:TreeMove) { Exit-HostLock $fullLock }
+        elseif ($fullLock.State -eq "held" -and $env:RUYA_FULLTEST_MUTEX) {
             # The host-lock self-check's child must never get the lock (it would run a whole full test beside its parent).
             Exit-HostLock $fullLock
             Write-Host "ERROR: RUYA_FULLTEST_MUTEX is set (self-check hook) and the lock was free: not running a full test" -ForegroundColor Red
             exit 4
         }
-        if ($fullLock.State -ne "held") { $script:LockNotRun = $fullLock } else {
+        if ($script:TreeMove) { }
+        elseif ($fullLock.State -ne "held") { $script:LockNotRun = $fullLock } else {
             try {
                 $treeBefore = Get-TreeState
                 Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-TestParts; Test-GameSettingsSchema
@@ -3108,9 +3555,19 @@ switch ($Command) {
         & (Join-Path $ShellBuild "Release\ruya-shell.exe") --windowed
     }
 }
+} catch {
+    # A red run leaves no marker, also when the exception came after it was written (the release of the lock).
+    if ($Command -eq "test") { Remove-Item $GreenMarker -ErrorAction SilentlyContinue }
+    Record "dev.ps1 $Command stopped by an exception: $_" $false
+    Write-Host "    $($_.InvocationInfo.PositionMessage)`n$($_.ScriptStackTrace)" -ForegroundColor Red
+}
 
 Close-Step
 Write-Host ""
+if ($script:TreeMove) {
+    Write-Host "NOT RUN: $($script:TreeMove). No test ran and none failed (exit $HostLockNotRunExit); run it again." -ForegroundColor Yellow
+    exit $HostLockNotRunExit
+}
 if ($script:LockNotRun) {
     Write-Host ("NOT RUN: waited {0:N0} min for the full-test lock, {1}. No test ran and none failed (exit {2}); run it again when the other run is done." -f $script:LockNotRun.WaitedMin, $script:LockNotRun.Holder, $HostLockNotRunExit) -ForegroundColor Yellow
     exit $HostLockNotRunExit
