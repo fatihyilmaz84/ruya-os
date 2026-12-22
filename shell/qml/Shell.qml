@@ -435,24 +435,32 @@ FocusScope {
         return systemPanel.open || whosPlaying.pausing
     }
 
-    // The item the player is on: what has the focus, or what "Who's playing?" gives it back to.
+    // The dialog that keeps the focus over the player's place and gives it back there (its `returnTo`): "Who's playing?",
+    // "Keep this resolution?" or the heat notice; null when none is up. With two up it is the one that opened first: the other
+    // one gives the focus back to that dialog.
+    function focusKeeper() {
+        if (whosPlaying.pausing)
+            return whosPlaying
+        const up = [thermalPolicy.notice, modeConfirm].filter(d => d.shown)
+        return up.find(d => !up.some(o => o !== d && hasAncestor(d.returnTo, o))) ?? null
+    }
+
+    // The item the player is on: what has the focus, or what the dialog over it gives it back to.
     function playersItem() {
-        return whosPlaying.pausing ? whosPlaying.returnTo : Window.activeFocusItem
+        const keeper = focusKeeper()
+        return keeper ? keeper.returnTo : Window.activeFocusItem
     }
 
     // Gives focus to `target` if it can take it, else to whatever is on top: the focused app, else the open page, else
     // Home. The one rule for who may take it (RUY-2096): under an overlay nothing does, whatever opens, closes or comes to
-    // the front there. The Hub asks again when it closes; "Who's playing?" then goes to `target`, or to what is on top by
-    // then, and no longer to the item it opened over.
+    // the front there. The Hub asks again when it closes; a dialog that keeps the focus (`focusKeeper`) then goes to
+    // `target`, or to what is on top by then, and no longer to the item it opened over.
     function focusCurrent(target) {
         if (!signedIn || systemPanel.open)
             return
-        if (whosPlaying.pausing) {
-            whosPlaying.returnTo = target ?? null
-            return
-        }
-        if (modeConfirm.shown) {
-            modeConfirm.returnTo = target ?? null       // "Keep this resolution?" lies over everything and gives it back
+        const keeper = focusKeeper()
+        if (keeper) {
+            keeper.returnTo = target ?? null
             return
         }
         if (target && target.visible && target.enabled)
@@ -469,6 +477,32 @@ FocusScope {
             slots[slots.length - 1].restoreFocus()
         else
             focusHome()
+    }
+
+    // A dialog that kept the focus closed: back to `target` if that can still take it; with the Hub open it stays in the Hub;
+    // else to what is on top (an app that came to the front meanwhile).
+    function giveBack(target) {
+        const usable = target && target.visible && target.enabled
+        if (!signedIn) {
+            if (usable)
+                target.forceActiveFocus()       // the profile picker or the setup
+            return
+        }
+        const keeper = focusKeeper()
+        if (keeper && hasAncestor(target, keeper)) {        // it lay over that dialog
+            const back = usable ? target : keeper
+            back.forceActiveFocus()
+            return
+        }
+        if (!systemPanel.open) {
+            focusCurrent(target)
+            return
+        }
+        const to = usable && hasAncestor(target, systemPanel) ? target : systemPanel.actions
+        if (keeper)
+            keeper.returnTo = to
+        else
+            to.forceActiveFocus()
     }
 
     // Home: the place the game that was in front was started from, else the item that had focus before a page or the
@@ -574,6 +608,8 @@ FocusScope {
     }
 
     function guideDown(autoRepeat) {
+        if (thermalPolicy.noticeShown)
+            return                              // the heat notice keeps the keys (RUY-2096)
         if (!autoRepeat) {
             if (!systemPanel.open) {
                 pageProbe.begin("hub")          // the Hub's open time goes to the journal like a page's (T-455)
@@ -1510,6 +1546,8 @@ FocusScope {
     property bool player1Held: false
     property bool lostPadHubPending: false
     function openLostPadHub() {
+        if (thermalPolicy.noticeShown)
+            return                              // its game is being closed, and the notice keeps the keys
         console.info("ruya-shell: player 1's controller is gone: the Hub opens over the game")
         systemPanel.open = true
     }
@@ -1549,6 +1587,8 @@ FocusScope {
         }
         // The game in front was frozen by the sleep (ADR-051): the player wakes to the Hub over it.
         onSleptInFront: {
+            if (thermalPolicy.noticeShown)
+                return                          // its game is being closed, and the notice keeps the keys
             console.info("ruya-shell: the game in front slept frozen: the Hub opens over it")
             systemPanel.open = true
         }
@@ -3211,7 +3251,7 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         allowed: root.signedIn && !root.setupActive
-        blocked: IdleClock.covered || modeConfirm.shown || powerConfirm.shown || root.launching || root.closingScreen
+        blocked: IdleClock.covered || modeConfirm.shown || thermalPolicy.noticeShown || powerConfirm.shown || root.launching || root.closingScreen
                  || root.modalShown(whosPlaying)
         overGame: root.appOpen && root.focusedApp !== null
         gameName: root.quickMenuApp ? root.quickMenuApp.title : ""
@@ -3226,19 +3266,7 @@ FocusScope {
                     && !systemPanel.open)
                 root.openLostPadHub()
         }
-        // The focus goes back where it was (a Hub row, a page's row, Home's tile) if that can still take it;
-        // with the Hub open it stays in the Hub; else to what is on top (an app that came to the front meanwhile).
-        onClosed: target => {
-            if (systemPanel.open) {
-                const to = target && target.visible && target.enabled && root.hasAncestor(target, systemPanel) ? target : systemPanel.actions
-                if (modeConfirm.shown)
-                    modeConfirm.returnTo = to
-                else
-                    to.forceActiveFocus()
-            } else {
-                root.focusCurrent(target)
-            }
-        }
+        onClosed: target => root.giveBack(target)
     }
 
     // "Keep this resolution?" (T-198): above the hint bar and every other modal.
@@ -3248,7 +3276,7 @@ FocusScope {
         anchors.fill: parent
         z: 40
         u: root.u
-        onClosed: handed => { if (!handed) root.focusCurrent() }
+        onClosed: target => root.giveBack(target)
     }
 
     // The screen saver and the dark screen (T-202): above everything, the OSD and the dialogs too.
@@ -3510,6 +3538,7 @@ FocusScope {
         anchors.fill: parent
         z: 26
         u: root.u
+        onNoticeClosed: target => root.giveBack(target)
     }
 
     // Always-on version tag: the update/rollback checks read it off the screen.

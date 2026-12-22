@@ -78,6 +78,8 @@ Item {
             Storage.mockReset(false)
             Bluetooth.mockReset()
             Usage.mockReset()
+            Thermal.mockReset()
+            Power.mockReset()
             Session.mockReset()
             Profiles.resetMockForTests("seeded")
             Profiles.mockSetAvailable(true)
@@ -97,6 +99,7 @@ Item {
 
         function cleanup() {
             DeviceSettings.language = "en"
+            Thermal.mockReset()
             Profiles.mockSetAvailable(true)
             Input.mockFailJoin("")
             Input.mockSeatHoldMs(60000)
@@ -650,6 +653,33 @@ Item {
             compare(tc.shell.focusRepairs, 0)
         }
 
+        // Install pressed before the app's details are in: the admin's PIN pad they lead to waits for the page's focus.
+        function test_an_install_that_waits_for_the_details_under_it() {
+            signIn()
+            Profiles.switchTo("p2", "")
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryVerify(() => find("homePlay").activeFocus, 2000)
+            tc.shell.openPage("appDetail", { appId: "org.example.Stream" })
+            const page = find("page_appDetail")
+            tryVerify(() => page.activeFocus && page.detailsReady, 2000)
+            verify(page.needsAdminPin)
+            page.detailsReady = false                               // the mock answers at once
+            page.primaryAction()
+            verify(page.actionPending)
+            askWith(host.pro)
+            Store.loadApp("org.example.Stream")
+            tryVerify(() => page.detailsReady, 2000)
+            wait(50)
+            verifyKept("the details came")
+            verify(!find("detailPinPad").shown, "no PIN pad under it")
+            notNow()
+            tryVerify(() => find("detailPinPad").shown && inside(focusItem(), "detailPinPad"), 2000, "the PIN pad, not " + focusItem())
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("detailPinPad").shown && page.activeFocus, 2000)
+            wait(50)
+            verify(!find("detailPinPad").shown, "asked once")
+        }
+
         // A settings pane's answer after a PIN pad comes under it: the prompt keeps the focus, then the pane has it on the row.
         function test_a_settings_answer_under_it_data() {
             return [{ tag: "a rename fails", pane: "paneMyProfile", from: "rowWho", row: "rowRenameMe",
@@ -728,6 +758,122 @@ Item {
             dialog.shown = false
             tryVerify(() => find("gamesGrid").activeFocus, 2000, "the page on top now, not " + focusItem())
             compare(tc.shell.focusRepairs, 0, "the dialog handed it on, not the net for a lost focus")
+        }
+
+        // A launch under that dialog remembers the player's place, not the dialog's button.
+        function test_a_failed_launch_under_keep_this_resolution() {
+            signIn()
+            const on = toHomeCard()
+            const dialog = find("modeConfirm")
+            dialog.shown = true
+            tc.shell.launchApp("org.nope.Missing", "Not there", "")
+            verify(tc.shell.launchState)
+            compare(tc.shell.launchState.restore, on)
+            tryVerify(() => !tc.shell.launchState, 3000, "it could not start")
+            verify(inside(focusItem(), "modeConfirm"), "the dialog keeps the focus, not " + focusItem())
+            dialog.shown = false
+            tryVerify(() => focusItem() === on, 2000, "back where the player was, not " + focusItem())
+            compare(tc.shell.focusRepairs, 0)
+        }
+
+        // A game started from a card under the prompt comes back to that card.
+        function test_a_game_started_from_a_card_under_it_comes_back_there() {
+            signIn()
+            const on = toHomeCard()
+            askWith(host.pro)
+            const item = tc.shell.heroItem
+            Library.launch(item.id)
+            tryVerify(() => Session.running.length === 1, 3000)
+            const app = createTemporaryObject(appComponent, host, { appId: Session.running[0].appId })
+            tc.shell.addApp(app, "p1")
+            notNow()
+            tryVerify(() => app.activeFocus, 2000, "the game in front")
+            Session.mockEndFromOutside(Session.running[0].instance)
+            tc.shell.removeApp(app)
+            tryVerify(() => focusItem() === on, 2000, "the card, not " + focusItem())
+        }
+
+        // ---- the heat notice keeps the keys (RUY-2096) ----
+        function overheat() {
+            Thermal.mockSet("mock:cpu", "cpu", 96, "critical")
+            tryVerify(() => find("thermalNotice").shown && find("thermalNoticeOk").activeFocus, 2000)
+        }
+        function test_a_game_that_ends_under_the_heat_notice() {
+            signIn()
+            const app = playRacer().app
+            overheat()
+            tryVerify(() => Session.running.length === 0, 3000, "it is asked to stop")
+            tc.shell.removeApp(app)
+            wait(50)
+            verify(find("thermalNoticeOk").activeFocus, "the notice keeps the focus, not " + focusItem())
+            keyClick(Qt.Key_Return)
+            verify(!find("thermalNotice").shown, "A answers it")
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Home, not " + focusItem())
+            compare(tc.shell.focusRepairs, 0)
+        }
+        // Over the prompt: it gives the focus back to the prompt, or, when that has gone, to the player's place.
+        function test_the_heat_notice_over_the_prompt_data() { return [{ tag: "the prompt stays", goes: false }, { tag: "the prompt goes", goes: true }] }
+        function test_the_heat_notice_over_the_prompt(data) {
+            signIn()
+            const on = toHomeCard()
+            askWith(host.pro)
+            overheat()
+            if (data.goes) {
+                Input.mockRemoveDevice(host.pro)
+                tryVerify(() => !prompt().shown, 2000, "the asking pad went")
+                wait(50)
+                verify(find("thermalNoticeOk").activeFocus, "the notice keeps the focus, not " + focusItem())
+            }
+            keyClick(Qt.Key_Return)
+            verify(!find("thermalNotice").shown, "A answers it")
+            if (!data.goes) {
+                verifyKept("the notice closed")
+                notNow()
+            }
+            tryVerify(() => focusItem() === on, 2000, "the player's place, not " + focusItem())
+            compare(tc.shell.focusRepairs, 0)
+        }
+        // Nothing opens over the player's keys while it is up: no prompt, and no Hub for player 1's lost pad or for Guide.
+        function test_nothing_opens_under_the_heat_notice() {
+            signIn()
+            const app = playRacer().app
+            overheat()
+            Input.mockPadButton(host.pro, "south")
+            tc.shell.guideDown(false)
+            tc.shell.openLostPadHub()
+            wait(100)
+            verify(!prompt().shown && !find("systemPanel").open)
+            verify(find("thermalNoticeOk").activeFocus, "the notice keeps the focus, not " + focusItem())
+            tc.shell.removeApp(app)
+        }
+        // With "Keep this resolution?" up as well: the notice opened later, and the dialog reverts under it by itself.
+        function test_the_heat_notice_over_keep_this_resolution() {
+            signIn()
+            const on = toHomeCard()
+            const dialog = find("modeConfirm")
+            dialog.shown = true
+            overheat()
+            dialog.shown = false
+            verify(find("thermalNoticeOk").activeFocus, "the notice keeps the focus, not " + focusItem())
+            keyClick(Qt.Key_Return)
+            tryVerify(() => focusItem() === on, 2000, "the player's place, not " + focusItem())
+            compare(tc.shell.focusRepairs, 0)
+        }
+
+        // Both are up and a page opens under them: A goes back to the dialog under the notice, which gives the focus to the page.
+        function test_a_page_that_opens_under_both_dialogs() {
+            signIn()
+            const dialog = find("modeConfirm")
+            dialog.shown = true
+            overheat()
+            tc.shell.openPage("games")
+            wait(50)
+            verify(find("thermalNoticeOk").activeFocus, "the notice keeps the focus, not " + focusItem())
+            keyClick(Qt.Key_Return)
+            verify(inside(focusItem(), "modeConfirm"), "the dialog under it, not " + focusItem())
+            dialog.shown = false
+            tryVerify(() => find("gamesGrid").activeFocus, 2000, "the page on top now, not " + focusItem())
+            compare(tc.shell.focusRepairs, 0)
         }
 
         // The Hub keeps the focus by the same rule, with the prompt over it and without.

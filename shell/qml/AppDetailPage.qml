@@ -499,6 +499,16 @@ Page {
         }
     }
 
+    // The button was pressed before the details were in. It can open the PIN pad, which takes the focus: so it waits until the
+    // page has the focus ("Who's playing?" can be up, RUY-2096).
+    function runPending() {
+        if (!actionPending || !detailsReady || !activeFocus)
+            return
+        actionPending = false
+        primaryAction()
+    }
+    onActiveFocusChanged: if (activeFocus) Qt.callLater(runPending)
+
     // The Uninstall dialog asked the Store or Play (it closed, the focus is back on its row).
     function uninstallStarted() {
         page.errorText = ""
@@ -531,10 +541,7 @@ Page {
             if (id !== page.appId)
                 return
             page.detailsReady = true
-            if (page.actionPending) {
-                page.actionPending = false
-                page.primaryAction()
-            }
+            page.runPending()
         }
         function onAppLoadFailed(id) {
             if (id !== page.appId)

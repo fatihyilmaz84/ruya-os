@@ -4,8 +4,8 @@ import RuyaShell
 
 // The notice for a critical temperature (T-200): says what is happening (apps are being closed,
 // the console powers off if it does not cool down) with the seconds that are left. One button,
-// "OK", which only hides the notice; the policy goes on. Modal: it accepts every key. Focus
-// returns to the item that had it before open() (checked for still being usable). RuyaKit's Dialog card,
+// "OK", which only hides the notice; the policy goes on. Modal: it accepts every key. It keeps the focus
+// until it closes; the Shell then gives it back (Shell.giveBack). RuyaKit's Dialog card,
 // its content 1000 u wide.
 DialogCard {
     id: dialog
@@ -15,6 +15,7 @@ DialogCard {
     property Item returnTo: null
 
     signal dismissed()
+    signal closed(Item target)
 
     function open() {
         if (shown)
@@ -30,8 +31,7 @@ DialogCard {
         shown = false
         const target = returnTo
         returnTo = null
-        if (target && target.visible && target.enabled)
-            target.forceActiveFocus()
+        closed(target)
     }
 
     function dismiss() {

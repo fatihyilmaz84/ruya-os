@@ -35,8 +35,8 @@ DialogCard {
     readonly property string modeText: DisplayText.modeLabel(Display.pendingWidth, Display.pendingHeight,
                                                               Display.pendingRefreshMhz)
 
-    // `handed`: the item it opened over has the focus back; else the Shell finds what has it.
-    signal closed(bool handed)
+    // `target`: the item it opened over, or what the Shell put there since; the Shell gives the focus back (Shell.giveBack).
+    signal closed(Item target)
 
     function keep() {
         Sfx.select()
@@ -74,10 +74,7 @@ DialogCard {
             grace.stop()
             const target = returnTo
             returnTo = null
-            const handed = target !== null && target.visible && target.enabled
-            if (handed)
-                target.forceActiveFocus()
-            closed(handed)
+            closed(target)
         }
     }
 
