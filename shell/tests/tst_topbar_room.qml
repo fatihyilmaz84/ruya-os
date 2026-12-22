@@ -35,7 +35,7 @@ Item {
 
         property Shell shell: null
         readonly property SectionNav nav: shell ? find("sectionNav") as SectionNav : null
-        readonly property Item tray: shell ? find("statusTray") : null
+        readonly property var tray: shell ? find("statusTray") : null
 
         function find(name) { return findChild(tc.shell, name) }
 
