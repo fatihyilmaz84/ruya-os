@@ -7,6 +7,7 @@
 # vm-store-check.sh), adds it through Store1, installs and uninstalls through Store1 and watches
 # Library1 over the system bus. Copy and run:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-library-check.sh root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (home)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-library-check.sh [check|seed|security|clean]
 #   check     the whole cycle (install, title, update without Rescan, ItemsChanged, uninstall,
 #             refused callers), cleans up after (also when it stops early: an exit trap, T-193)
@@ -787,17 +788,17 @@ print("PASS" if got == want else "FAIL: %s, not %s" % (got if got else "no GetHo
 home_call() { as_shell busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
 home_of() { as_shell busctl --system --json=short call "$svc" "$path" "$ifc" GetHome s "$1" 2>/dev/null; }
 
-# home_is <seconds> <profile> <rows> <pinned> <hidden>: until home_judge passes; prints its last line.
+# home_matches <profile> <rows> <pinned> <hidden>: home_judge on the profile's Home now; its line in $home_last.
+home_matches() {
+    home_last="$(home_of "$1" | home_judge "${@:2}")"
+    [ "$home_last" = PASS ]
+}
+# home_is <seconds> <profile> <rows> <pinned> <hidden>: until home_matches; prints home_judge's last line.
 home_is() {
-    local n=0 last secs="$1" who="$2"
-    shift 2
-    while :; do
-        last="$(home_of "$who" | home_judge "$@")"
-        [ "$last" = PASS ] || [ "$n" -ge "$secs" ] && break
-        sleep 1; n=$((n + 1))
-    done
-    echo "$last"
-    [ "$last" = PASS ]
+    local home_last="" got=0
+    wait_for "$1" home_matches "${@:2}" || got=1
+    echo "$home_last"
+    return "$got"
 }
 
 home_profile=vmhome
@@ -810,6 +811,9 @@ home_clean() {
 }
 
 home_check() {
+    local here; here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    # wait_for (ADR-058): lib/vm-wait.sh, next to this script (vm-queue.ps1 copies it to /root/lib/).
+    . "$here/lib/vm-wait.sh" || { bad "lib/vm-wait.sh must be next to this script"; exit 1; }
     local out file="/var/lib/ruyaos/library/$home_profile.json" plain="continue,pinned,added"
     systemctl is-active ruya-library >/dev/null && ok "ruya-library is active" || { bad "ruya-library is not active"; exit 1; }
     out="$(home_is 5 "$home_profile" "$plain" "" "")" && [ ! -e "$file" ] && ok "a profile that changed nothing has the default Home and no file" || bad "the default Home: $out, $(ls -l "$file" 2>&1)"
