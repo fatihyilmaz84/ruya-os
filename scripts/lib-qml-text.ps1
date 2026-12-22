@@ -1,6 +1,7 @@
 # Shared by the QML/C++ text lints (dot-source it): lint-tokens.ps1, lint-kit-boundary.ps1, lint-glyph-actions.ps1,
 # lint-setting-notes.ps1, lint-qml-members.ps1, lint-tests.ps1, lint-translations.ps1, lint-hint-resolver.ps1.
-# Works on Windows PowerShell 5.1 and on pwsh (Linux).
+# Works on Windows PowerShell 5.1 and on pwsh (Linux). Brings lib-lint.ps1 (Assert-Read, Run-Native, Get-CSharpType) along.
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 
 # The text with every // and /* */ comment turned into spaces (same offsets, newlines kept), so a rule
 # matches code only and a match's index still points at the right line. Strings are kept as they are

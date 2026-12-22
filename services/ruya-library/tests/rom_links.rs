@@ -184,6 +184,21 @@ fn one_and_several_matches_are_in_the_launchers_pick_order() {
     );
 }
 
+/// ADR-048 A28 point 4: a set and its disc 1 alone have the same primary SHA-1; the set comes first
+/// whatever the ids are.
+#[test]
+fn a_whole_set_comes_before_its_first_disc_alone() {
+    let mut set = entry(9, B, true);
+    let rom = set.rom.as_mut().unwrap();
+    (rom.members, rom.discs) = (3, 2);
+    let mut view = View::new(library());
+    view.set_roms(vec![entry(1, B, true), set]);
+    assert_eq!(
+        strings(find(&served(&view), "flatpak:play.one"), "play_rom_matches"),
+        [entry_id(9), entry_id(1)]
+    );
+}
+
 /// ADR-039 amendment 3: `play_rom_match_labels` names the dump of each match that has a label, on
 /// the port's record only: no key of the entry's own record holds it.
 #[test]

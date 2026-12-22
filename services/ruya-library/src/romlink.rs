@@ -4,8 +4,8 @@
 //!
 //! The one matching rule is the format's ([`RomRequirement::rank`] and its pick order), the rule
 //! the launcher picks a held ROM by: an entry of the package's system whose primary SHA-1 is one of
-//! the package's, the earliest SHA-1 of its list first, then the lowest id. ROM items are
-//! console-wide, so the link is the same in every profile's view (a guest's too): consent stays per
+//! the package's, the earliest SHA-1 of its list first, then the most discs, then the lowest id.
+//! ROM items are console-wide, so the link is the same in every profile's view (a guest's too): consent stays per
 //! profile at the ROM door, and nothing of it is here.
 //!
 //! Cost: one pass over the entries to index them by SHA-1, then per port only the entries of its
@@ -16,20 +16,20 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use ruya_play_format::manifest::RomRequirement;
+use ruya_play_format::manifest::{RomCandidate, RomRequirement};
 
 use crate::catalog::{clip, Item};
 
-/// An entry as the pick order takes it (`(system, primary sha1, id)`), with its index in `roms`.
-type Entry<'a> = (usize, (&'a str, &'a str, &'a str));
+/// An entry as the pick order takes it, with its index in `roms`.
+type Entry<'a> = (usize, RomCandidate<'a>);
 
 /// One match of a port: the entry's index in `roms` and the label of the dump it is.
 type Match = (usize, Option<String>);
 
 /// The label `need` gives the dump that `entry` is, cleaned like every outside text.
 fn label(need: &RomRequirement, entry: &Entry) -> Option<String> {
-    let (_, (system, sha1, _)) = *entry;
-    let dump = &need.dumps[need.rank(system, sha1)?];
+    let (_, rom) = entry;
+    let dump = &need.dumps[need.rank(rom.system, rom.sha1)?];
     clip(dump.label.as_deref()?)
 }
 
@@ -42,10 +42,13 @@ pub fn link(flatpak: &mut [Item], roms: &mut [Item]) {
         for (n, item) in roms.iter().enumerate() {
             if let Some(rom) = &item.rom {
                 if let Some(sha1) = rom.sha1.as_deref() {
-                    by_sha1
-                        .entry(sha1)
-                        .or_default()
-                        .push((n, (rom.system.as_str(), sha1, item.id.as_str())));
+                    let candidate = RomCandidate {
+                        system: &rom.system,
+                        sha1,
+                        discs: rom.discs,
+                        id: &item.id,
+                    };
+                    by_sha1.entry(sha1).or_default().push((n, candidate));
                 }
             }
         }

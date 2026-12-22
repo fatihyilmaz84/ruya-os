@@ -675,24 +675,6 @@ fn the_package_rules_keep_a_play_folder_unwrapped() {
     assert_eq!(names(rom), ["Top/Game.gb", "Top/play.json"]);
 }
 
-/// A duplicate the job drops is journalled with its entry (RUY-1868).
-#[test]
-fn a_duplicate_is_journalled_with_its_entry() {
-    let g = rom("game");
-    let mut drive = FakeDrive::new();
-    drive
-        .file("Game.gb", g.clone())
-        .file(AT, zip(&[Z::file("Again.gb", g)]));
-    let run = run(&drive);
-    assert_eq!(run.codes(), [Problem::Duplicate]);
-    assert_eq!(run.journal.len(), 1, "{:?}", run.journal);
-    assert!(
-        run.journal[0].starts_with("problem duplicate: ") && run.journal[0].contains("Again.gb"),
-        "{:?}",
-        run.journal
-    );
-}
-
 /// A drive of many broken names cannot flood the journal: the first problems are journalled,
 /// then one line says the rest are counted only.
 #[test]

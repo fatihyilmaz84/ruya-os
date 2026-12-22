@@ -446,6 +446,7 @@ cat > "$sec/baseline.json" <<'JSONEOF'
  "signal_followers": {"followers": [
    {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ProfilesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "PropertiesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
+   {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ProfilesChanged", "follower": "ruya-library", "follower_name": "org.ruyaos.Library1", "reason": "t"},
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-library", "follower_name": "org.ruyaos.Library1", "reason": "t"},
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
@@ -588,9 +589,10 @@ done
 # RUY-1384: ruya-gamedata, a follower that is not root, hears exactly Devices1's VolumesChanged.
 expect_contains "the shipped Devices1 policy: root, ruya-shell and the one signal ruya-gamedata follows" "$out" \
     "PASS: busrecv: org.ruyaos.Devices1 signals go to root and ruya-shell; followers hear only ruya-gamedata org.ruyaos.Devices1.Storage.VolumesChanged"
-# RUY-1137 (ADR-047): ruya-platform, a follower that is not root, hears exactly the two Profiles1 signals it follows.
-expect_contains "the shipped Profiles1 policy: root, ruya-shell and the two signals ruya-platform follows" "$out" \
-    "PASS: busrecv: org.ruyaos.Profiles1 signals go to root and ruya-shell; followers hear only ruya-platform org.freedesktop.DBus.Properties.PropertiesChanged, ruya-platform org.ruyaos.Profiles1.ProfilesChanged"
+# RUY-1137 (ADR-047): ruya-platform, a follower that is not root, hears exactly the two Profiles1 signals it follows;
+# ruya-library the one it follows (ADR-062).
+expect_contains "the shipped Profiles1 policy: root, ruya-shell and the signals ruya-library and ruya-platform follow" "$out" \
+    "PASS: busrecv: org.ruyaos.Profiles1 signals go to root and ruya-shell; followers hear only ruya-library org.ruyaos.Profiles1.ProfilesChanged, ruya-platform org.freedesktop.DBus.Properties.PropertiesChanged, ruya-platform org.ruyaos.Profiles1.ProfilesChanged"
 expect_contains "the door's unit runs as its baseline user" "$out" "PASS: unit ruya-platform.service runs as ruya-platform"
 # RUY-1310, RUY-1677: ruya-library hears exactly GameData1's EntriesChanged, ruya-platform exactly the three it follows.
 expect_contains "the shipped GameData1 policy: root, ruya-shell and the signals ruya-library and ruya-platform follow" "$out" \
@@ -1772,8 +1774,9 @@ expect_contains "vm-store-check.sh perms: an app that is not listed has no count
 expect_contains "vm-store-check.sh perms: a failed call has no count" \
     "[$(echo 'sa{su} "failed" 0' | perms_count_of)]" '[]'
 # (the real sleep: the section's shim `sleep` does not wait)
-ms="$(perms_ms /usr/bin/sleep 0.3)"
-{ [ "$ms" -ge 250 ] && [ "$ms" -lt 1500 ]; } && pass "vm-store-check.sh perms: perms_ms measures the wall clock of a command ($ms ms for 0.3 s)" || fail "vm-store-check.sh perms: perms_ms says $ms ms for a 0.3 s command"
+# (never more than the whole call took, by bash's own clock: a loaded PC makes both longer, RUY-2048)
+began="${EPOCHREALTIME/[.,]/}"; ms="$(perms_ms /usr/bin/sleep 0.3)"; whole=$(((${EPOCHREALTIME/[.,]/} - began) / 1000 + 1))
+{ [ "$ms" -ge 250 ] && [ "$ms" -le "$whole" ]; } && pass "vm-store-check.sh perms: perms_ms measures the wall clock of a command ($ms ms for 0.3 s)" || fail "vm-store-check.sh perms: perms_ms says $ms ms for a 0.3 s command, the call took $whole ms"
 # RUY-1244 playmanaged: the status out of a job call's busctl line, and the remote the check stands in for is the
 # one ruya-play installs from.
 eval "$(grep '^store_status_of()' "$here/vm-store-check.sh")"
@@ -2023,7 +2026,8 @@ done
 # follow (RUY-1275, ADR-045 amendment 2026-11-28): a fake Profiles1 whose broadcasts reach a fake
 # Notifications1 and a fake Platform1 (each re-reads both values on any signal it gets, as
 # ruya_profiles_client::follow does), and a fake journal of ruya-platform. FAKE_BUG drops one signal at
-# one follower (n_props, n_profiles, p_props, p_profiles).
+# one follower (n_props, n_profiles, p_props, p_profiles, l_profiles). ruya-library's folder is
+# $RUYA_LIBRARY_STATE; library_no_file makes it answer ok and keep nothing.
 echo "vm-profiles-check.sh follow: each follower's missed signal fails"
 cat > "$tmp/fake-follow.py" <<'PYEOF'
 import json, os, sys
@@ -2052,7 +2056,14 @@ def ids():
 def is_guest(pid):
     return pid in st["guests"]
 
+def library_file(pid):
+    return os.path.join(os.environ["RUYA_LIBRARY_STATE"], pid + ".json")
+
 def emit(kind):  # kind: props | profiles; a follower that gets it reads both values again
+    if kind == "profiles" and bug != "l_profiles":  # ruya-library follows ProfilesChanged alone
+        for name in os.listdir(os.environ["RUYA_LIBRARY_STATE"]):
+            if name[:-len(".json")] not in ids():
+                os.remove(os.path.join(os.environ["RUYA_LIBRARY_STATE"], name))
     for who in ("n", "p"):
         if bug == "%s_%s" % (who, kind):
             continue
@@ -2143,6 +2154,11 @@ elif a[0] == "call" and a[1] == "org.ruyaos.Notifications1":
             reply("su", "invalid", 0)
     elif method == "List":
         reply("a(ussssssa(ss)sbbx)", n["items"].get(rest[0], []))
+elif a[0] == "call" and a[1] == "org.ruyaos.Library1" and a[4] == "SetHomeRowHidden":
+    if bug != "library_no_file":
+        with open(library_file(a[6]), "w") as f:
+            f.write("{}")
+    reply("s", "ok")
 elif a[0] == "call" and a[1] == "org.ruyaos.Platform1":
     method, rest, p = a[4], a[6:], st["p"]
     if method == "ListPermissions":
@@ -2166,8 +2182,8 @@ for t in busctl journalctl systemctl; do
     chmod +x "$tmp/follow-bin/$t"
 done
 runfollow() { # FAKE_BUG comes from the caller's prefix
-    rm -rf "$tmp/follow"; mkdir -p "$tmp/follow"
-    FOLLOW_PY="$tmp/fake-follow.py" FOLLOW_STATE="$tmp/follow/state.json" FOLLOW_TRIES=1 \
+    rm -rf "$tmp/follow"; mkdir -p "$tmp/follow/library"
+    FOLLOW_PY="$tmp/fake-follow.py" FOLLOW_STATE="$tmp/follow/state.json" FOLLOW_TRIES=1 RUYA_LIBRARY_STATE="$tmp/follow/library" \
         PATH="$tmp/follow-bin:$PATH" bash "$here/vm-profiles-check.sh" follow 2>&1
 }
 out="$(runfollow)"; rc=$?
@@ -2180,7 +2196,9 @@ for case in \
     "p_props|FAIL: ruya-platform saw the switch to p2" \
     "p_profiles|FAIL: ruya-platform saw the new guest p11" \
     "guest_perm_ok|FAIL: SetPermission for the temporary guest p11: " \
-    "p_sweep|FAIL: ruya-platform dropped p12's permissions"; do
+    "p_sweep|FAIL: ruya-platform dropped p12's permissions" \
+    "library_no_file|FAIL: ruya-library keeps no " \
+    "l_profiles|FAIL: ruya-library removed p12's data"; do
     bug="${case%%|*}"; needle="${case#*|}"
     out="$(FAKE_BUG="$bug" runfollow)"; rc=$?
     expect_contains "follow, bug $bug: caught" "$out" "$needle"
@@ -3371,6 +3389,50 @@ for c in "silent|FAIL: PinItem steam:70: 0 HomeChanged" "stranger|FAIL: PinItem 
     expect_contains "vm-library-check.sh homesteps, bug ${c%%|*}: caught" "$out" "${c#*|}"
     [ "$rc" = 1 ] && pass "vm-library-check.sh homesteps, bug ${c%%|*}: exit 1" || fail "vm-library-check.sh homesteps, bug ${c%%|*}: exit $rc"
 done
+# RUY-971 (ADR-062): home and runners keep state across a restart of ruya-library for a profile that exists: madeprofile
+# makes it and removes it against a fake Profiles1 whose log names each call; the admin signs in only when it is active.
+mp="$tmp/madeprofile"; mkdir -p "$mp/bin"
+cat > "$mp/bin/busctl" <<'FAKEEOF'
+#!/usr/bin/env bash
+case "$*" in
+*ListProfiles) [ "$FAKE_BUG" = nobody ] && echo 'a(ssssb) 0' || echo 'a(ssssb) 1 "p1" "Check Admin" "#3a5bd9" "admin" true';;
+*ActiveProfile) [ "$FAKE_BUG" = active ] && echo 's "p7"' || echo 's "p1"';;
+*CreateProfile*) echo "create ${*: -5}" >> "$MP_LOG"; [ "$FAKE_BUG" = refused ] && echo 'ssuu "not-allowed" "" 0 0' || echo 'ssuu "ok" "p7" 0 0';;
+*SwitchTo*) echo "switch ${*: -2}" >> "$MP_LOG"; echo 'suu "ok" 0 0';;
+*DeleteProfile*) echo "delete ${*: -3}" >> "$MP_LOG"; [ "$FAKE_BUG" = stays ] && echo 'suu "failed" 0 0' || echo 'suu "ok" 0 0';;
+*GetHome*) echo '{"type":"sa{sv}","data":["ok",{"hidden":{"type":"as","data":[]},"rows":{"type":"a(sb)","data":[["continue",false],["pinned",false],["added",false]]},"pinned":{"type":"as","data":[]}}]}';;
+esac
+FAKEEOF
+printf '#!/usr/bin/env bash\nshift 3; exec "$@"\n' > "$mp/bin/runuser"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$mp/bin/systemctl"
+printf '#!/usr/bin/env bash\nexit 1\n' | tee "$mp/bin/gpg" > "$mp/bin/flatpak"
+chmod +x "$mp/bin/"*
+mprun() { # [bug [mode]]
+    : > "$mp/log"
+    MP_LOG="$mp/log" FAKE_BUG="${1:-}" PATH="$mp/bin:$PATH" bash "$here/vm-library-check.sh" "${2:-madeprofile}" 2>&1
+}
+out="$(mprun)"; rc=$?
+[ "$rc" = 0 ] && pass "vm-library-check.sh madeprofile: exit 0" || fail "vm-library-check.sh madeprofile: exit $rc: $out"
+[ "$(cat "$mp/log")" = "create p1 1234 Check Profile standard 
+delete p1 1234 p7" ] && pass "vm-library-check.sh madeprofile: made, then removed, nobody signed in" || fail "vm-library-check.sh madeprofile: calls: $(cat "$mp/log")"
+mprun active >/dev/null
+grep -q '^switch p1' "$mp/log" && pass "vm-library-check.sh madeprofile: the admin signs in when the made profile is active" || fail "vm-library-check.sh madeprofile, active: $(cat "$mp/log")"
+for c in "nobody|FAIL: a profile is needed" "refused|FAIL: CreateProfile Check Profile" "stays|FAIL: DeleteProfile p7"; do
+    out="$(mprun "${c%%|*}")"; rc=$?
+    expect_contains "vm-library-check.sh madeprofile, ${c%%|*}: caught" "$out" "${c#*|}"
+    [ "$rc" = 1 ] && pass "vm-library-check.sh madeprofile, ${c%%|*}: exit 1" || fail "vm-library-check.sh madeprofile, ${c%%|*}: exit $rc"
+done
+# home stops half way (gpg fails, so there is no test repository): the exit trap removes the profile it made.
+out="$(mprun "" home)"; rc=$?
+[ "$rc" = 1 ] && expect_contains "vm-library-check.sh home, stopped half way: it says why" "$out" "FAIL: cannot build the test repository" || fail "vm-library-check.sh home, stopped half way: exit $rc: $out"
+[ "$(cat "$mp/log")" = "create p1 1234 Check Home standard 
+delete p1 1234 p7" ] && pass "vm-library-check.sh home, stopped half way: the made profile is removed" || fail "vm-library-check.sh home, stopped half way: calls: $(cat "$mp/log")"
+for c in home runners; do
+    body="$(sed -n "/^${c}_check() {/,/^}/p" "$here/vm-library-check.sh")"
+    made="$(echo "$body" | grep -n '="$made_profile"' | cut -d: -f1 | head -1)"; again="$(echo "$body" | grep -n 'systemctl restart ruya-library' | cut -d: -f1 | head -1)"
+    [ -n "$made" ] && [ -n "$again" ] && [ "$made" -lt "$again" ] && pass "vm-library-check.sh $c: what a restart must keep is a real profile's" \
+        || fail "vm-library-check.sh $c: state across a restart for an id the check did not make"
+done
 # RUY-1454: imagejudge reads ListItems (busctl --json=short): an app in the image's installation and in --system is
 # ONE record of one installation; the image-only app is one record; a repeated record, a second installation or
 # another source fails.
@@ -3564,10 +3626,10 @@ s = socket.socket()
 s.bind(("127.0.0.1", 0))
 s.listen(4)
 print(s.getsockname()[1], flush=True)
-time.sleep(20)
+time.sleep(600)
 ' > "$np/port" &
 lpid=$!
-n=0; while [ ! -s "$np/port" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+while [ ! -s "$np/port" ] && kill -0 "$lpid" 2>/dev/null; do sleep 0.1; done   # the port, or a listener that died
 lport="$(cat "$np/port")"
 got="$(PROC_NET_DEV="$np/shared" bash -c "$probe" probe "$lport" | tr -d '\r' | tr '\n' ' ')"
 [ "$got" = "net=1 connect=yes " ] && pass "play perms: the sandbox probe sees an interface and reaches a listener" || fail "play perms: the probe says '$got'"

@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "SettingsNav.js" as SettingsNav
 
 // App permissions (RUY-744, 02 §1.2, 03 §4.4): Settings -> Privacy lists the installed apps, each opening a
 // page with a row per permission; an admin withdraws what the service can withdraw (switches), everyone else
@@ -73,15 +74,7 @@ Item {
         }
 
         // Settings on Privacy, the focus in the pane.
-        function openPane() {
-            tc.shell.openPage("settings", { category: "privacy" })
-            tryCompare(tc.shell, "currentPage", "settings")
-            tryVerify(() => find("categoryList").activeFocus, 2000)
-            compare(find("page_settings").current.key, "privacy")
-            keyClick(Qt.Key_Right)
-            tryVerify(() => find("panePrivacy").activeFocus, 2000, "the pane has the focus")
-            return find("panePrivacy")
-        }
+        function openPane() { return SettingsNav.openPane(tc, "privacy") }
 
         function appRow(id) { return find("rowPrivacyApp_" + id) }
 

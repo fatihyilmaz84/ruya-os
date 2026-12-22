@@ -18,6 +18,7 @@ param(
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 $Repo = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) { $Exe = Join-Path $Repo "shell\build-win\Release\ruya-shell.exe" }
 if ($Theme.Count -eq 0) {
@@ -37,23 +38,13 @@ function Find-Python {
     return $null
 }
 
-# A native tool's complaint on stderr must not end the script (Windows PowerShell 5.1).
-function Run-Native([string]$exe, [string[]]$arguments) {
-    $old = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $out = & $exe @arguments 2>&1 | ForEach-Object { "$_" }
-        return @{ code = $LASTEXITCODE; out = $out }
-    } finally { $ErrorActionPreference = $old }
-}
-
 # 1. The generator.
 $python = Find-Python
 if (-not $python) {
     $problems.Add("python was not found (the generator check needs python with numpy)")
 } else {
     $r = Run-Native $python @("-I", (Join-Path $PSScriptRoot "make-sounds.py"), "--verify")
-    $r.out | ForEach-Object { Write-Host "    $_" }
+    $r.out -split "`n" | ForEach-Object { Write-Host "    $_" }
     if ($r.code -ne 0) { $problems.Add("make-sounds.py --verify failed") }
 }
 
@@ -62,14 +53,15 @@ if (-not (Test-Path $Exe)) {
     $problems.Add("$Exe is missing: build the shell first (.\scripts\dev.ps1 shell)")
 } else {
     $r = Run-Native $Exe (@("--check-sound-theme") + $Theme)
-    $r.out | ForEach-Object { Write-Host "    $_" }
+    $r.out -split "`n" | ForEach-Object { Write-Host "    $_" }
     if ($r.code -ne 0) { $problems.Add("a sound theme did not pass the checker") }
 
     $r = Run-Native $Exe @("--check-sound-theme-fixtures")
-    $bad = @($r.out | Where-Object { $_ -like "FAIL*" })
-    $r.out | Where-Object { $_ -like "FAIL*" } | ForEach-Object { Write-Host "    $_" }
-    Write-Host ("    fixtures: {0} cases, {1} not as expected" -f @($r.out).Count, $bad.Count)
-    if ($r.code -ne 0 -or @($r.out).Count -lt 10) { $problems.Add("the checker fixtures did not all end as expected") }
+    $cases = @($r.out -split "`n" | Where-Object { $_ })
+    $bad = @($cases | Where-Object { $_ -like "FAIL*" })
+    $bad | ForEach-Object { Write-Host "    $_" }
+    Write-Host ("    fixtures: {0} cases, {1} not as expected" -f $cases.Count, $bad.Count)
+    if ($r.code -ne 0 -or $cases.Count -lt 10) { $problems.Add("the checker fixtures did not all end as expected") }
 }
 
 foreach ($p in $problems) { Write-Host "    FAIL: $p" -ForegroundColor Red }

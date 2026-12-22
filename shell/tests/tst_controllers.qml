@@ -2,6 +2,8 @@ import QtQuick
 import QtTest
 import RuyaShell
 import "LiveRows.js" as LiveRows
+import "PadPrompt.js" as PadPrompt
+import "SettingsNav.js" as SettingsNav
 
 // Settings -> Controllers, the controller page and the Button test (RUY-39 / T-368) against the
 // Input mock's three pads (a DualSense over Bluetooth, an Xbox pad over USB, a Pro Controller over
@@ -74,14 +76,14 @@ Item {
         }
 
         // Settings on Controllers, the focus in the pane.
-        function openPane() {
-            tc.shell.openPage("settings", { category: "controllers" })
-            tryCompare(tc.shell, "currentPage", "settings")
-            tryVerify(() => find("categoryList").activeFocus, 2000)
-            compare(find("page_settings").current.key, "controllers")
-            keyClick(Qt.Key_Right)
-            tryVerify(() => find("paneControllers").activeFocus, 2000, "the pane has the focus")
-            return find("paneControllers")
+        function openPane() { return SettingsNav.openPane(tc, "controllers") }
+
+        // A fourth pad with no player connects at Home, and its "Who's playing?" is answered with Not now.
+        function addPad(device) {
+            Input.mockAddDevice(device)
+            tryVerify(() => Input.devices.some(d => d.id === device.id), 2000, device.id + " is listed")
+            PadPrompt.notNow(tc)
+            tryVerify(() => find("homePlay").activeFocus, 2000, "the focus is back on Play")
         }
 
         function padRow(id) { return find("pad_" + id) }
@@ -216,14 +218,13 @@ Item {
         // neither is the generic gamepad.
         function test_a_pad_is_drawn_as_its_model_else_its_family() {
             const wiiu = "bluetooth-057e-0330-c1d2e3f4a5b6"
-            Input.mockAddDevice({ id: wiiu, name: "Nintendo RVL-CNT-01-UC", family: "nintendo", model: "wiiu_pro",
-                                  connection: "bluetooth", battery: 80 })
+            addPad({ id: wiiu, name: "Nintendo RVL-CNT-01-UC", family: "nintendo", model: "wiiu_pro",
+                    connection: "bluetooth", battery: 80 })
             const newer = "usb-1234-0001-aaaaaaaaaaaa"
-            Input.mockAddDevice({ id: newer, name: "Pad from the future", family: "xbox", model: "no_such_model",
-                                  connection: "usb" })
+            addPad({ id: newer, name: "Pad from the future", family: "xbox", model: "no_such_model",
+                    connection: "usb" })
             const plain = "usb-1234-0002-aaaaaaaaaaaa"
-            Input.mockAddDevice({ id: plain, name: "Plain pad", family: "generic", connection: "usb" })
-            tryVerify(() => Input.devices.length === 6)
+            addPad({ id: plain, name: "Plain pad", family: "generic", connection: "usb" })
             openPane()
             tryVerify(() => padRow(plain) !== null, 2000)
             compare(padRow(ds).iconName, "pad_dualsense")
@@ -411,7 +412,7 @@ Item {
             Bluetooth.disconnectDevice("AA:00:00:00:00:05")   // the second like pad would make the match ambiguous
             tryVerify(() => !Bluetooth.gamepads.some(g => g.id === "AA:00:00:00:00:05"))
             Bluetooth.mockGamepad(true, "AA:00:00:00:00:04", "Wireless Controller", "playstation", "bluetooth")
-            Input.mockAddDevice({ id: tc.wc, name: "Wireless Controller", family: "playstation", model: "dualsense", connection: "bluetooth" })
+            addPad({ id: tc.wc, name: "Wireless Controller", family: "playstation", model: "dualsense", connection: "bluetooth" })
             tryVerify(() => Input.devices.length === 4 && ControllerPads.controllers().some(p => p.id === tc.wc && p.btId !== ""), 2000)
         }
 
@@ -531,11 +532,29 @@ Item {
             verify(find("buttonTestKeys").activeFocus, "the focus stayed on the test")
         }
 
+        // RUY-2084: a pad that connects while the player goes into the pane asks "Who's playing?" over it; Not now gives the pane
+        // its focus back. The pane is entered in the pad list's change itself: the prompt is due then, and not open yet.
+        function test_a_pad_that_connects_as_the_pane_is_entered_gives_it_back() {
+            let entered = false
+            const enter = () => {
+                Input.devicesChanged.disconnect(enter)
+                tc.shell.openPage("settings", { category: "controllers" })
+                find("page_settings").enterPane()
+                entered = find("paneControllers").activeFocus && !find("whosPlaying").shown
+            }
+            Input.devicesChanged.connect(enter)
+            Input.mockAddDevice({ id: "usb-2dc8-6001-aaaaaaaaaaaa", name: "8BitDo Pro 2", family: "generic", connection: "usb" })
+            tryVerify(() => find("whosPlaying").shown, 2000, "the prompt opens")
+            verify(entered, "the pane had the focus before it")
+            verify(!find("paneControllers").activeFocus, "the prompt has it now")
+            PadPrompt.notNow(tc)
+            tryVerify(() => find("paneControllers").activeFocus, 2000, "and gives it back")
+        }
+
         function test_a_wii_u_pro_gets_its_layout_and_its_minus_plus_and_home_light() {
             const wiiu = "bluetooth-057e-0330-c1d2e3f4a5b6"
-            Input.mockAddDevice({ id: wiiu, name: "Nintendo Wii Remote Pro Controller", family: "nintendo",
-                                  layout: "nintendo-wiiu", connection: "bluetooth", battery: 80 })
-            tryVerify(() => Input.devices.length === 4)
+            addPad({ id: wiiu, name: "Nintendo Wii Remote Pro Controller", family: "nintendo",
+                    layout: "nintendo-wiiu", connection: "bluetooth", battery: 80 })
             openTest(wiiu)
             const d = find("padDiagram")
             compare(d.kind, "nintendo-wiiu")
@@ -554,9 +573,8 @@ Item {
 
         function test_a_wii_u_pro_names_its_face_buttons_the_nintendo_way() {
             const wiiu = "bluetooth-057e-0330-c1d2e3f4a5b6"
-            Input.mockAddDevice({ id: wiiu, name: "Nintendo Wii Remote Pro Controller", family: "nintendo",
-                                  layout: "nintendo-wiiu", connection: "bluetooth", battery: 80 })
-            tryVerify(() => Input.devices.length === 4)
+            addPad({ id: wiiu, name: "Nintendo Wii Remote Pro Controller", family: "nintendo",
+                    layout: "nintendo-wiiu", connection: "bluetooth", battery: 80 })
             openTest(wiiu)
             const letter = (pos) => find("padCtl_" + pos).children.filter(c => c.text !== undefined)[0].text
             compare(letter("north"), "X")
@@ -606,9 +624,8 @@ Item {
 
         function test_the_button_test_follows_the_confirm_choice_the_layout_and_remaps() {
             const wiiu = "bluetooth-057e-0330-c1d2e3f4a5b6"
-            Input.mockAddDevice({ id: wiiu, name: "Nintendo Wii Remote Pro Controller", family: "nintendo",
-                                  layout: "nintendo-wiiu", connection: "bluetooth", battery: 80 })
-            tryVerify(() => Input.devices.length === 4)
+            addPad({ id: wiiu, name: "Nintendo Wii Remote Pro Controller", family: "nintendo",
+                    layout: "nintendo-wiiu", connection: "bluetooth", battery: 80 })
             openTest(wiiu)
             // As on the controller, By position: the right button (A) confirms; games see it as B.
             Input.mockTestInput(wiiu, "east", 1, "raw:pad:1:0")
@@ -1127,10 +1144,6 @@ Item {
             DeviceSettings.language = lang
             addMatchedPad()
             wait(800)
-            if (find("whosPlayingFrame") && find("whosPlayingFrame").visible) {
-                keyClick(Qt.Key_Escape)                  // the new pad's "wants to play": Not now
-                tryVerify(() => !find("whosPlayingFrame").visible, 3000)
-            }
             openController(tc.wc)
             tryVerify(() => page("rowPadRename").visible, 2000)
             page("rowPadRename").forceActiveFocus()
@@ -1209,14 +1222,8 @@ Item {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             DeviceSettings.language = lang || "en"
-            if (device.id !== ds && device.id !== xbox && device.id !== pro) {
-                Input.mockAddDevice(device)
-                tryVerify(() => Input.devices.length === 4)
-                // A pad with no player that connects asks "Who's playing?" (RUY-122): Not now, then the test.
-                tryVerify(() => find("whosPlaying").shown, 2000)
-                keyClick(Qt.Key_Escape)
-                tryVerify(() => !find("whosPlaying").shown, 2000)
-            }
+            if (device.id !== ds && device.id !== xbox && device.id !== pro)
+                addPad(device)
             openTest(device.id)
             for (const i of inputs) {
                 Input.mockTestInput(device.id, i, 1, "raw:pad:1:0")

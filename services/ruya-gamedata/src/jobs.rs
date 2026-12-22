@@ -692,7 +692,7 @@ pub(crate) mod tests {
         let mut job = RomJob::new(id.to_owned(), "p1", "STICK", NOW);
         job.added = 3;
         job.not_games = 5;
-        job.refusals.add(HelperProblem::Duplicate, "Dup.nes", "");
+        job.refusals.add(MoverProblem::Duplicate, "Dup.nes", "");
         job.refusals
             .add(HelperProblem::BadArchive, "zips/Broken.zip", "");
         job.refusals

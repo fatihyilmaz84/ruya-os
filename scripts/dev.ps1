@@ -14,12 +14,13 @@
 #   .\scripts\dev.ps1 qml tst_themes tst_glass   # PARTIAL: builds the test runner, runs only these files
 #   .\scripts\dev.ps1 qml -App rom-manager tst_rommanager_game   # the same for a file of apps\rom-manager\tests (shots takes -App too)
 #   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all six; RUY-1849)
+#   .\scripts\dev.ps1 step Test-HostLock   # PARTIAL: runs only these core steps or script self-checks of `test` (RUY-2049)
 #   .\scripts\dev.ps1 docs      # the checks that read docs\ (text, board, developer guide, spec lint)
 #
 # Qt location: $env:RUYA_QT_DIR, default D:\dev\Qt\6.10.3\msvc2022_64.
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("check", "build", "test", "run", "shots", "rust", "shell", "qml", "kit", "docs")]
+    [ValidateSet("check", "build", "test", "run", "shots", "rust", "shell", "qml", "kit", "docs", "step")]
     [string]$Command = "test",
     # qml only: test files of shell\tests by name (tst_themes, tst_themes.qml; several, or comma-separated).
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)]
@@ -60,6 +61,13 @@ $FullTestWaitSec = if ($env:RUYA_FULLTEST_WAIT_SEC) { [double]$env:RUYA_FULLTEST
 $FullTestMutex = if ($env:RUYA_FULLTEST_MUTEX) { $env:RUYA_FULLTEST_MUTEX } else { "Local\RuyaOS-fulltest" }
 $script:LockNotRun = $null
 $script:TreeMove = $null
+# A revert check's mutation in this checkout: whatever this run built, tested or recorded would be about that (RUY-2049).
+. (Join-Path $PSScriptRoot "lib-revert-check.ps1")
+$refusal = Get-RevertRefusal $Repo
+if ($refusal) {
+    Write-Host "NOT RUN: $refusal" -ForegroundColor Yellow
+    exit $HostLockNotRunExit
+}
 $null = Show-HostLockWaitRecords $Repo         # a run of this worktree that was killed while it waited says so now
 $ShellBuild = Join-Path $Repo "shell\build-win"
 # RuyaKit and RuyaPlatform alone, SHARED (Test-RuyaKitModule): the import folder the apps build against.
@@ -178,7 +186,8 @@ function Read-SharedText([string]$Path) {
     # UTF-8 (BOM detected), as File.ReadAllText
     try { return (New-Object IO.StreamReader($fs, $true)).ReadToEnd() } finally { $fs.Dispose() }
 }
-function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$Tag) {
+# -Clock: self-check only (RUY-2048), minutes that go on when the check says so, not when the PC is slow.
+function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$Tag, [scriptblock]$Clock) {
     $dir = Join-Path $Repo "output"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $outFile = Join-Path $dir "$Tag.out.txt"
@@ -190,13 +199,17 @@ function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$T
     $stallMin = Get-StallMinutes
     $files = @(New-Object IO.FileInfo($outFile); New-Object IO.FileInfo($errFile))
     $lastSize = -1L
-    $quiet = [Diagnostics.Stopwatch]::StartNew()
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $Clock) { $Clock = { $watch.Elapsed.TotalMinutes } }
+    $quietSince = & $Clock
     $warned = $false
     while (-not $p.WaitForExit(250)) {
+        # The clock before the files: what a step wrote up to $now is in the size.
+        $now = & $Clock
         $size = 0L
         foreach ($f in $files) { $f.Refresh(); if ($f.Exists) { $size += $f.Length } }
-        if ($size -ne $lastSize) { $lastSize = $size; $quiet.Restart(); continue }
-        if (-not $warned -and $quiet.Elapsed.TotalMinutes -ge $stallMin) {
+        if ($size -ne $lastSize) { $lastSize = $size; $quietSince = $now; continue }
+        if (-not $warned -and $now - $quietSince -ge $stallMin) {
             $warned = $true
             $kids = @()
             try { $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" -ErrorAction Stop | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) } catch { }
@@ -280,6 +293,131 @@ function Do-Build([string]$Target) {
     $targetArgs = @()
     if ($Target) { $targetArgs = @("--target", $Target) }
     Invoke-Native "cmake build$(if ($Target) { " ($Target)" })" { & $script:CMake --build $ShellBuild --config Release @targetArgs -- -m '-v:minimal' -nologo }   # quoted: PS 5.1 splits -v:x
+}
+
+# The limit on services\target (RUY-2066): cargo never removes the files a changed Cargo.lock or toolchain replaces. Runs
+# before the full test's rust part, under the full-test lock. Over $MaxGB it removes this checkout's two dev folders (the
+# tests build there too) and the build after it is a cold one; target\release stays.
+#   Size: the files of the two `deps` folders, 97 % of the whole and one flat listing each (no walk of 90,000 files).
+#   Delete: the folder is renamed first. Windows refuses that while a file in it is open (cargo's build lock), and a delete
+#   that stops half way leaves a folder cargo never looks at; the next run tries it again. A junction or link on the way to
+#   a folder is refused, one inside it goes as a link: `rd /s` does not follow it (.NET's delete stops at one).
+function Limit-RustTarget([string]$Root = $Repo, [double]$MaxGB = 20) {
+    $Root = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $target = Join-Path $Root "services\target"
+    $said = New-Object System.Collections.Generic.List[string]
+    $bytes = [long]0; $dirs = @()
+    foreach ($sub in "debug", "x86_64-unknown-linux-gnu\debug") {
+        $dir = Join-Path $target $sub
+        $link = ""
+        for ($d = $dir; $d.Length -gt $Root.Length; $d = Split-Path -Parent $d) {
+            if ((Test-Path -LiteralPath $d) -and ([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint)) { $link = $d }
+        }
+        if ($link) { $said.Add("WARNING: $link is a link, left alone"); continue }
+        try {
+            if (Test-Path -LiteralPath (Split-Path -Parent $dir)) {
+                foreach ($old in [IO.Directory]::GetDirectories((Split-Path -Parent $dir), "debug.removing-*")) { Remove-RustTargetFolder $old $said }
+            }
+            if (-not (Test-Path -LiteralPath $dir)) { continue }
+            $deps = Join-Path $dir "deps"
+            if (Test-Path -LiteralPath $deps) { foreach ($f in ([IO.DirectoryInfo]$deps).GetFiles()) { $bytes += $f.Length } }
+            $dirs += $dir
+        } catch { $said.Add("WARNING: $dir cannot be listed, left alone and not counted: $($_.Exception.InnerException.Message)") }
+    }
+    $did = "under the limit of $MaxGB GB, kept"
+    if ($bytes -gt $MaxGB * 1GB) {
+        # A test program that runs does not hold its folder's name (the rename would work), but Windows opens no running
+        # program for writing. The process list is no answer: under load it had a new process without its path.
+        $busy = @(foreach ($dir in $dirs) { if (Test-Path -LiteralPath "$dir\deps") { foreach ($exe in [IO.Directory]::GetFiles("$dir\deps", "*.exe")) {
+            # A read-only one cannot be opened for writing either, running or not: it is build output, so it loses that first.
+            try { [IO.File]::SetAttributes($exe, "Normal"); [IO.File]::Open($exe, "Open", "ReadWrite", "ReadWrite, Delete").Dispose() } catch { $exe; break } } } })
+        $did = "over the limit of $MaxGB GB, NOT removed: "
+        if ($busy) { $did += "$(Split-Path -Leaf $busy[0]) runs there" }
+        else {
+            $gone = 0
+            foreach ($dir in $dirs) {
+                $away = "$dir.removing-$([DateTime]::UtcNow.Ticks)"
+                try { [IO.Directory]::Move($dir, $away) } catch { $said.Add("WARNING: $dir is in use, left alone: $($_.Exception.InnerException.Message)"); continue }
+                $gone++
+                Remove-RustTargetFolder $away $said
+            }
+            if ($gone) { $did = "over the limit of $MaxGB GB, removed $gone of $($dirs.Count) dev folders: a cold build follows" } else { $did += "a build runs there" }
+        }
+    }
+    Write-Host ("    services\target: {0:N1} GB, {1}" -f ($bytes / 1GB), $did)
+    foreach ($s in $said) { Write-Host "    $s" -ForegroundColor Yellow }
+}
+
+function Remove-RustTargetFolder([string]$Path, $Said) {
+    $r = Invoke-NativeCaptured "$env:SystemRoot\System32\cmd.exe" @("/d", "/c", "rd /s /q `"$Path`"") "rust-target-rd"
+    if (Test-Path -LiteralPath $Path) { $Said.Add("WARNING: $Path is not all removed, the next full test tries again: $($r.Text.Trim())") }
+}
+
+# RUY-2066: Limit-RustTarget on a small stand-in checkout with a limit of 1 MB.
+function Test-RustTargetLimit {
+    $fx = Join-Path $Repo "output\rust-target-fixture"
+    $debug = Join-Path $fx "services\target\debug"; $linux = Join-Path $fx "services\target\x86_64-unknown-linux-gnu\debug"
+    $release = Join-Path $fx "services\target\release"; $other = Join-Path $fx "other"; $kept = Join-Path $other "kept.txt"
+    $bad = @()
+    $run = { param([double]$MaxGB = 0.001) @(Limit-RustTarget $fx $MaxGB 6>&1 | ForEach-Object { "$_" }) -join " " }
+    $fill = {
+        foreach ($d in "$debug\deps", "$linux\deps", $release, $other) { [void][IO.Directory]::CreateDirectory($d) }
+        foreach ($f in "$debug\deps\a.pdb", "$linux\deps\b.rmeta") { [IO.File]::WriteAllBytes($f, (New-Object byte[] 800KB)) }
+        [IO.File]::WriteAllText("$release\ruya-pack.exe", "x"); [IO.File]::WriteAllText($kept, "x")
+    }
+    # What the call has to say, and whether each of the two folders is still there.
+    $check = { param($Name, $Text, $Want, $DebugStays, $LinuxStays)
+        if ($Text -notmatch $Want -or (Test-Path "$debug\deps") -ne $DebugStays -or (Test-Path "$linux\deps") -ne $LinuxStays -or
+            -not (Test-Path "$release\ruya-pack.exe") -or -not (Test-Path $kept)) { "${Name}: '$Text', debug $(Test-Path "$debug\deps"), linux $(Test-Path "$linux\deps")" } }
+    $exe = $null
+    $said = New-Object System.Collections.Generic.List[string]
+    try {
+        Remove-RustTargetFolder $fx $said
+        $bad += $said
+        $text = & $run
+        & $fill
+        $bad += & $check "no target" $text "0[.,]0 GB, under the limit" $true $true
+        $bad += & $check "under" (& $run 0.01) "under the limit of .* kept" $true $true
+        # Each folder alone is under 1 MB, together they are over. The junction inside goes, what it points to stays.
+        New-Item -ItemType Junction -Path "$debug\link" -Target $other | Out-Null
+        $bad += & $check "over, a junction inside" (& $run) "removed 2 of 2 dev folders: a cold build follows$" $false $false
+        & $fill
+        $lock = [IO.File]::Open("$debug\.cargo-lock", "Create", "ReadWrite", "ReadWrite, Delete")
+        try { $bad += & $check "cargo's lock held" (& $run) "removed 1 of 2 .*WARNING: .*debug is in use, left alone" $true $false } finally { $lock.Close() }
+        & $fill
+        # What an earlier delete left (a file is open): a warning, the call goes on, and the next one removes the rest.
+        $rest = "$debug.removing-1"; [void][IO.Directory]::CreateDirectory($rest)
+        $lock = [IO.File]::Open("$rest\held", "Create", "ReadWrite", "None")
+        try { $bad += & $check "a delete that stops" (& $run) "removed 2 of 2 .*WARNING: .*debug\.removing-1 is not all removed" $false $false } finally { $lock.Close() }
+        $bad += & $check "the next run" (& $run) "0[.,]0 GB, under the limit .* kept$" $false $false
+        if (Test-Path $rest) { $bad += "the next run did not remove the rest" }
+        # A target folder that is itself a junction, to a folder that is over the limit.
+        $away = Join-Path $fx "elsewhere"; [void][IO.Directory]::CreateDirectory("$away\debug\deps"); [void][IO.Directory]::CreateDirectory("$fx\linked\services")
+        [IO.File]::WriteAllBytes("$away\debug\deps\a.pdb", (New-Object byte[] 2MB))
+        New-Item -ItemType Junction -Path "$fx\linked\services\target" -Target $away | Out-Null
+        $text = @(Limit-RustTarget "$fx\linked" 0.001 6>&1 | ForEach-Object { "$_" }) -join " "
+        if ($text -notmatch "WARNING: .*services.target is a link, left alone" -or -not (Test-Path "$away\debug\deps\a.pdb")) { $bad += "a linked target: '$text'" }
+        # A deps folder this user may not list (the deny rule goes again before the clean-up), and a read-only program.
+        & $fill
+        $rule = New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User, "ListDirectory", "Deny")
+        $acl = [IO.Directory]::GetAccessControl("$debug\deps"); $acl.AddAccessRule($rule); [IO.Directory]::SetAccessControl("$debug\deps", $acl)
+        try { $text = & $run 0.0005 } finally { [void]$acl.RemoveAccessRule($rule); [IO.Directory]::SetAccessControl("$debug\deps", $acl) }
+        $bad += & $check "a folder that cannot be listed" $text "removed 1 of 1 .*WARNING: .*target.debug cannot be listed, left alone" $true $false
+        & $fill
+        [IO.File]::WriteAllText("$debug\deps\read_only-1.exe", "x"); [IO.File]::SetAttributes("$debug\deps\read_only-1.exe", "ReadOnly")
+        $bad += & $check "a read-only program that does not run" (& $run) "removed 2 of 2 dev folders" $false $false
+        # Last, read-only too: a program that was just ended may hold its file for a moment longer, so nothing after this needs it gone.
+        & $fill
+        Copy-Item (Join-Path $env:SystemRoot "System32\PING.EXE") "$debug\deps\ruya_x-1.exe"
+        [IO.File]::SetAttributes("$debug\deps\ruya_x-1.exe", "ReadOnly")
+        $exe = Start-Process "$debug\deps\ruya_x-1.exe" "-n 120 127.0.0.1" -PassThru -WindowStyle Hidden
+        $bad += & $check "a test program runs" (& $run) "NOT removed: ruya_x-1\.exe runs there$" $true $true
+    } finally {
+        if ($exe) { Stop-Process -Id $exe.Id -Force -ErrorAction SilentlyContinue; $exe.WaitForExit() }
+        Remove-RustTargetFolder $fx $said   # what stays is removed by the next run
+    }
+    foreach ($b in $bad) { Write-Host "    $b" -ForegroundColor Yellow }
+    Record "services\target limit self-check (over and under it, cargo's lock, a running test program, a delete that stops, junctions, a folder it may not list, a read-only program; release stays, RUY-2066)" ($bad.Count -eq 0)
 }
 
 function Do-Rust {
@@ -417,8 +555,9 @@ function Test-ShotsFilterAndRetry {
 # them at a time, biggest file first (a size heuristic: the long ones start early, so the last one does not
 # run alone), each with its own log in <LogDir>. A file whose process exits non-zero, crashes (no "Totals"
 # line) or runs longer than $TimeoutSec fails the run and its log is named. Returns the sums and the failures.
-# -MakeCommand { param($file, $log) } returns @{ Exe; Args } and exists for the self-check below.
-function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]$TimeoutSec = 600, [scriptblock]$MakeCommand) {
+# -MakeCommand { param($file, $log) } returns @{ Exe; Args }, and -Clock { param($running) } seconds that go on when the
+# check says so, not when the PC is slow (RUY-2048): both exist for the self-check below.
+function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]$TimeoutSec = 600, [scriptblock]$MakeCommand, [scriptblock]$Clock) {
     New-Item -ItemType Directory -Force $LogDir | Out-Null
     Get-ChildItem $LogDir -Filter "*.txt" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
     if (-not $MakeCommand) {
@@ -430,7 +569,8 @@ function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]
     $running = @()
     $missing = @()
     $res = [pscustomobject]@{ Passed = 0; Failed = 0; Skipped = 0; Files = 0; Bad = @(); Lines = @() }
-    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $Clock) { $Clock = { $watch.Elapsed.TotalSeconds } }
     while ($queue.Count -gt 0 -or $running.Count -gt 0) {
         while ($queue.Count -gt 0 -and $running.Count -lt $Shards) {
             $f = $queue.Dequeue()
@@ -447,12 +587,13 @@ function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]
             $p = Start-Process -FilePath $cmd.Exe -ArgumentList $cmd.Args -PassThru -WindowStyle Hidden `
                 -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
             $null = $p.Handle    # keeps the exit code readable after the process ended (Windows PowerShell 5.1)
-            $running += [pscustomobject]@{ Proc = $p; Base = $base; Log = $log; Start = $clock.Elapsed.TotalSeconds }
+            $running += [pscustomobject]@{ Proc = $p; Base = $base; Log = $log; Start = (& $Clock $running) }
         }
         Start-Sleep -Milliseconds 100
         $still = @()
+        $now = & $Clock $running
         foreach ($r in $running) {
-            $timedOut = (-not $r.Proc.HasExited) -and (($clock.Elapsed.TotalSeconds - $r.Start) -gt $TimeoutSec)
+            $timedOut = (-not $r.Proc.HasExited) -and (($now - $r.Start) -gt $TimeoutSec)
             if (-not $r.Proc.HasExited -and -not $timedOut) { $still += $r; continue }
             if ($timedOut) { try { $r.Proc.Kill() } catch { } ; $r.Proc.WaitForExit(5000) | Out-Null }
             $res.Files++
@@ -480,7 +621,7 @@ function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]
         }
         $running = $still
     }
-    $res | Add-Member -NotePropertyName Seconds -NotePropertyValue $clock.Elapsed.TotalSeconds
+    $res | Add-Member -NotePropertyName Seconds -NotePropertyValue $watch.Elapsed.TotalSeconds
     return $res
 }
 
@@ -507,15 +648,10 @@ function Test-QmlShardRunner {
     $names = "tst_ok1", "tst_ok2", "tst_fail", "tst_crash", "tst_hang"
     foreach ($n in $names) { Set-Content -LiteralPath (Join-Path $fx "$n.qml") -Value "x" }
     $ps = (Get-Command powershell.exe).Source
-    # RUY-928: the hang limit is derived from how long one powershell.exe takes to start and exit right now (a
-    # stand-in file needs about that long), so a loaded machine gets a longer limit: 10x the measurement, never
-    # under 4 s. The hang stand-in sleeps three times the limit, so it is always still running when killed.
-    $probe = [Diagnostics.Stopwatch]::StartNew()
-    & $ps -NoProfile -Command exit | Out-Null
-    $startupSec = $probe.Elapsed.TotalSeconds
-    $hangLimit = [int][Math]::Max(4, [Math]::Ceiling(10 * $startupSec))
-    $hangSleep = 3 * $hangLimit
-    Write-Host ("    shard runner self-check: powershell.exe start-up {0:N2} s, hang limit {1} s" -f $startupSec, $hangLimit)
+    # RUY-2048: no limit here is a guess about the PC. The runner's time stands still until the hanging file is the only one
+    # left (a look comes after the free places are filled, so the queue is empty then), and is past the limit from there on.
+    $hangLimit = 4
+    $aloneClock = { param($running) if (@($running).Count -eq 1 -and @($running)[0].Base -eq "tst_hang") { 1000 } else { 0 } }
     $make = {
         param($file, $log)
         $base = [IO.Path]::GetFileNameWithoutExtension($file)
@@ -523,13 +659,13 @@ function Test-QmlShardRunner {
         $body = switch ($base) {
             "tst_fail"  { "Set-Content -LiteralPath '$log' 'FAIL!  : x::test_y() boom'; Add-Content -LiteralPath '$log' 'Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 5ms'; exit 1" }
             "tst_crash" { "Set-Content -LiteralPath '$log' 'Start testing of x'; exit 3" }
-            "tst_hang"  { "Start-Sleep -Seconds $hangSleep" }
+            "tst_hang"  { "Start-Sleep -Seconds 600" }
             default     { "Set-Content -LiteralPath '$log' '$line'; exit 0" }
         }
         @{ Exe = $ps; Args = @("-NoProfile", "-Command", "`"$body`"") }
     }.GetNewClosure()
     $all = @($names | ForEach-Object { Join-Path $fx "$_.qml" })
-    $r = Invoke-QmlShards $all (Join-Path $fx "logs") 2 $hangLimit $make
+    $r = Invoke-QmlShards $all (Join-Path $fx "logs") 2 $hangLimit $make $aloneClock
     $bad = $r.Bad -join "`n"
     $ok = ($r.Files -eq 5) -and ($r.Bad.Count -eq 3) -and ($r.Passed -eq 8) -and ($r.Failed -eq 1) -and ($r.Skipped -eq 2) `
         -and ($bad -match 'tst_fail: failed .*tst_fail\.txt') -and ($bad -match 'tst_crash: crashed .*tst_crash\.txt') -and ($bad -match "tst_hang: hung \(killed after $hangLimit s\) .*tst_hang\.txt") `
@@ -540,12 +676,12 @@ function Test-QmlShardRunner {
     # RUY-994: a program that is not there (the build failed) is a named failure at once, not a wait for the limit.
     $gone = Join-Path $fx "build\tst_gone.exe"
     $makeGone = { param($file, $log) @{ Exe = $gone; Args = @("-input", "`"$file`"") } }.GetNewClosure()
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $g = Invoke-QmlShards $all (Join-Path $fx "logs-gone") 2 30 $makeGone
-    $goneSec = $clock.Elapsed.TotalSeconds
-    $goneOk = ($g.Files -eq 5) -and ($g.Bad.Count -eq 1) -and ($g.Bad[0] -eq "$gone not found: the build failed") -and ($g.Passed -eq 0) -and ($goneSec -lt 10)
-    if (-not $goneOk) { Write-Host ("    got: files $($g.Files), bad $($g.Bad.Count): $($g.Bad -join ' | '), {0:N1} s" -f $goneSec) -ForegroundColor Yellow }
-    Record "shard runner self-check (a missing test program is one FAILED naming the file, in seconds, not a wait for the limit)" $goneOk
+    # The clock goes on by a second per look: "at once" is one look, whatever the PC does (RUY-2048).
+    $looks = @{ N = 0 }
+    $g = Invoke-QmlShards $all (Join-Path $fx "logs-gone") 2 30 $makeGone { ++$looks.N; return $looks.N }
+    $goneOk = ($g.Files -eq 5) -and ($g.Bad.Count -eq 1) -and ($g.Bad[0] -eq "$gone not found: the build failed") -and ($g.Passed -eq 0) -and ($looks.N -le 1)
+    if (-not $goneOk) { Write-Host ("    got: files $($g.Files), bad $($g.Bad.Count): $($g.Bad -join ' | '), $($looks.N) looks") -ForegroundColor Yellow }
+    Record "shard runner self-check (a missing test program is one FAILED naming the file, at the first look, not a wait for the limit)" $goneOk
 
     # The same for CI's twin, scripts/run-qml-tests.sh (Git's bash), with a stand-in test program.
     # RUY-1232: the bash is lib-bash.ps1's Find-Bash (never the WSL launcher); none is a failure, not a skip.
@@ -556,13 +692,17 @@ function Test-QmlShardRunner {
     } else {
         $fake = "#!/bin/bash`nlog=`"`${2%,txt}`"; base=`$(basename `"`$4`" .qml)`ncase `$base in`n" +
             "  tst_fail) echo 'FAIL!  : x::test_y() boom' > `"`$log`"; echo 'Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 5ms' >> `"`$log`"; exit 1;;`n" +
-            "  tst_crash) echo Start > `"`$log`"; exit 3;;`n  tst_hang) sleep 30;;`n" +
+            "  tst_crash) echo Start > `"`$log`"; exit 3;;`n  tst_hang) exec sleep 600;;`n" +
             "  *) echo 'Totals: 3 passed, 0 failed, 1 skipped, 0 blacklisted, 5ms' > `"`$log`";;`nesac`n"
         $fakePath = Join-Path $fx "fake-tst.sh"
         [IO.File]::WriteAllText($fakePath, $fake, (New-Object System.Text.UTF8Encoding($false)))
+        # Only the hanging file gets the real limit of 2 s: a loaded PC can need longer for a file that ends (RUY-2048).
+        $limitHang = Join-Path $fx "limit-hang.sh"
+        [IO.File]::WriteAllText($limitHang, "timeout() { case `"`$*`" in *tst_hang*) command timeout `"`$@`";; *) shift; `"`$@`";; esac; }`n" +
+            "export -f timeout`nexec bash `"`$@`"`n", (New-Object System.Text.UTF8Encoding($false)))
         $env:RUYA_QML_TIMEOUT = "2"
         $logsSh = (Join-Path $fx "logs-sh") -replace '\\', '/'
-        $out = (& $bash (Join-Path $PSScriptRoot "run-qml-tests.sh") ($fakePath -replace '\\', '/') 2 $logsSh ($fx -replace '\\', '/') 2>&1 | Out-String)
+        $out = (& $bash ($limitHang -replace '\\', '/') ((Join-Path $PSScriptRoot "run-qml-tests.sh") -replace '\\', '/') ($fakePath -replace '\\', '/') 2 $logsSh ($fx -replace '\\', '/') 2>&1 | Out-String)
         $shExit = $LASTEXITCODE
         Remove-Item Env:\RUYA_QML_TIMEOUT -ErrorAction SilentlyContinue
         $shOk = ($shExit -eq 1) -and ($out -match 'tst_fail: failed .*logs-sh/tst_fail\.txt') -and ($out -match 'tst_crash: crashed or hung .*logs-sh/tst_crash\.txt') `
@@ -573,13 +713,13 @@ function Test-QmlShardRunner {
 
         # RUY-1202: the same script with a program that is not there: one named line, exit 1, at once, no per-file lines.
         $goneSh = ((Join-Path $fx "build\tst_gone") -replace '\\', '/')
-        $clockSh = [Diagnostics.Stopwatch]::StartNew()
-        $outGone = (& $bash (Join-Path $PSScriptRoot "run-qml-tests.sh") $goneSh 2 ((Join-Path $fx "logs-sh-gone") -replace '\\', '/') ($fx -replace '\\', '/') 2>&1 | Out-String)
+        # At once: it ends before it makes its log folder.
+        $goneLogs = Join-Path $fx "logs-sh-gone"
+        $outGone = (& $bash (Join-Path $PSScriptRoot "run-qml-tests.sh") $goneSh 2 ($goneLogs -replace '\\', '/') ($fx -replace '\\', '/') 2>&1 | Out-String)
         $goneShExit = $LASTEXITCODE
-        $goneShSec = $clockSh.Elapsed.TotalSeconds
         $goneShLines = @($outGone -split "`r?`n" | Where-Object { $_ -ne '' })
-        $goneShOk = ($goneShExit -eq 1) -and ($goneShLines.Count -eq 1) -and ($goneShLines[0] -eq "SHARD FAILED: $goneSh not found: the build failed") -and ($goneShSec -lt 10)
-        if (-not $goneShOk) { Write-Host ("    exit $goneShExit, {0:N1} s, output:`n$outGone" -f $goneShSec) -ForegroundColor Yellow }
+        $goneShOk = ($goneShExit -eq 1) -and ($goneShLines.Count -eq 1) -and ($goneShLines[0] -eq "SHARD FAILED: $goneSh not found: the build failed") -and -not (Test-Path -LiteralPath $goneLogs)
+        if (-not $goneShOk) { Write-Host "    exit $goneShExit, log folder $(Test-Path -LiteralPath $goneLogs), output:`n$outGone" -ForegroundColor Yellow }
         Record "shard runner (sh) self-check (CI's script names a missing test program once and exits 1 at once, no line per file)" $goneShOk
     }
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
@@ -652,8 +792,7 @@ function Test-RevertCheckPiping {
     $rustRepo = Join-Path $fx "rust-checkout"
     New-Item -ItemType Directory -Path (Join-Path $rustRepo "scripts"), (Join-Path $rustRepo "services\fixturecrate") -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $rustRepo ".git") -Value "gitdir: elsewhere"
-    Copy-Item -LiteralPath $script -Destination (Join-Path $rustRepo "scripts\revert-check.ps1")
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib-bash.ps1") -Destination (Join-Path $rustRepo "scripts\lib-bash.ps1")
+    foreach ($s in $RevertCheckFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $s) -Destination (Join-Path $rustRepo "scripts") }
     $rustTarget = Join-Path $rustRepo "services\fixturecrate\lib.rs"
     [IO.File]::WriteAllText($rustTarget, "value=good`n")
     $rustThrow = { if ((Get-Content -Raw -LiteralPath $rustTarget) -match 'value=bad') { throw "fixture cargo died" } else { "test result: ok. 1 passed; 0 failed" } }.GetNewClosure()
@@ -693,7 +832,8 @@ function Test-RevertCheckRestore {
     $original = "value=good`n"
     $script = Join-Path $PSScriptRoot "revert-check.ps1"
     $ok = $true
-    $writeRecord = { [IO.File]::WriteAllText($record, (@{ path = $target; bytes = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($original)) } | ConvertTo-Json -Compress)) }.GetNewClosure()
+    $mutated = Get-RevertHash ([Text.Encoding]::UTF8.GetBytes("value=bad`n"))
+    $writeRecord = { [IO.File]::WriteAllText($record, (@{ path = $target; bytes = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($original)); mutated = $mutated } | ConvertTo-Json -Compress)) }.GetNewClosure()
     $plain = { "Totals: 1 passed, 0 failed" }
     # A normal run leaves no record behind, whatever the verdict; the record is there while the file is mutated
     # (the stand-in "fails" a test named after what it saw, which the verdict lists).
@@ -726,19 +866,113 @@ function Test-RevertCheckRestore {
         $ok = $false; Write-Host "    stale record: not just removed (output:`n$($lines -join "`n"))" -ForegroundColor Yellow
     }
     Record "revert-check stale record self-check (a record whose file is already original is only removed, RUY-752)" $ok
+    # What may not be undone or forgotten (RUY-2049): each ends exit 2, leaves the file as it is and keeps the record. In the
+    # last two the check itself runs, and its file is held open, or edited, before it restores.
+    $problems = @()
+    $held = @{}
+    $hold = { $held.Lock = [IO.File]::Open($target, "Open", "Read", "Read"); "FAIL!  : tst_fixture::test_value()" }.GetNewClosure()
+    $edit = { [IO.File]::AppendAllText($target, "my work`n"); "FAIL!  : tst_fixture::test_value()" }.GetNewClosure()
+    $changed = "has changed since the mutation.*$([regex]::Escape("$record.original")).*delete the record by hand: $([regex]::Escape($record))"
+    foreach ($case in @(
+        @{ Name = "edited after the kill"; File = "value=bad`nmy work`n"; Said = $changed },
+        @{ Name = "held open after the kill"; File = "value=bad`n"; Before = $hold; Said = "could not restore .* -Restore" },
+        @{ Name = "gone after the kill"; File = ""; Said = "is not there any more.*delete the record by hand: $([regex]::Escape($record))" },
+        @{ Name = "a damaged record"; File = "value=bad`n"; Broken = $true; Said = "cannot be read.*a mutation may be left.*delete the record by hand: $([regex]::Escape($record))" },
+        @{ Name = "held open during the check"; File = "value=bad`n"; Runner = $hold; Said = "NOT restored == could not restore .* -Restore" },
+        @{ Name = "edited during the check"; File = "value=bad`nmy work`n"; Runner = $edit; Said = "NOT restored == .*$changed" })) {
+        Remove-Item -LiteralPath $record, "$record.original" -Force -ErrorAction SilentlyContinue
+        $runner = $plain
+        if ($case.Runner) { [IO.File]::WriteAllText($target, $original); $runner = $case.Runner }
+        else {
+            if ($case.File) { [IO.File]::WriteAllText($target, $case.File) } else { Remove-Item -LiteralPath $target }
+            if ($case.Broken) { [IO.File]::WriteAllText($record, '{"path":') } else { & $writeRecord }
+            if ($case.Before) { $null = & $case.Before }
+        }
+        try { $said = & $script -File $target -Old "value=good" -New "value=bad" -Runner $runner *>&1 | Out-String -Width 4096; $code = $LASTEXITCODE }
+        finally { if ($held.Lock) { $held.Lock.Dispose(); $held.Lock = $null } }
+        $here = if (Test-Path -LiteralPath $target) { [IO.File]::ReadAllText($target) } else { "" }
+        $copy = if (Test-Path -LiteralPath "$record.original") { [IO.File]::ReadAllText("$record.original") } else { "" }
+        if ($code -ne 2 -or $here -ne $case.File -or -not (Test-Path -LiteralPath $record) -or $said -notmatch $case.Said -or $said -match "restored a mutation|== restored" -or
+            ($case.Said -match "original" -and $copy -ne $original)) {
+            $problems += "$($case.Name): exit $code, file '$here', record $(Test-Path -LiteralPath $record), original '$copy', said: $said"
+        }
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "revert-check refused restore self-check (a file edited, held open or gone since the mutation, or a damaged record: exit 2, nothing overwritten, the record stays, RUY-2049)" (-not $problems)
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
 }
 
+# revert-check.ps1 and what it reads from its own folder.
+$RevertCheckFiles = @("revert-check.ps1", "lib-revert-check.ps1", "lib-host-lock.ps1", "lib-bash.ps1", "linux-bash.sh")
+
+# RUY-2049: a check that is killed with its mutation in the file, in a real repository with the real hook. Until it is
+# restored nothing may be committed or tested there, and while a check runs nobody else restores its mutation.
+function Test-RevertCheckKilled {
+    $problems = @()
+    $holder = $null
+    $oldLockDir = $env:RUYA_LOCK_DIR
+    $dir = New-DevFixture "revert-killed" "function Invoke-Stub([string]`$Name) { Step `$Name; Record `$Name `$true }`r`n" @("revert-check.ps1", "linux-bash.sh")
+    try {
+        $env:RUYA_LOCK_DIR = Join-Path $dir "output\locks"
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir ".githooks") | Out-Null
+        Copy-Item -LiteralPath (Join-Path $Repo ".githooks\pre-commit") -Destination (Join-Path $dir ".githooks")
+        [IO.File]::WriteAllText((Join-Path $dir "scripts\lint-text.ps1"), "exit 0`n")
+        $target = Join-Path $dir "scripts\target.txt"; $flag = Join-Path $dir "output\mutated"
+        [IO.File]::WriteAllText($target, "value=good`n")
+        $null = Save-ScriptFixture $dir
+        & $Git -C $dir config core.hooksPath .githooks
+        $check = Join-Path $dir "scripts\revert-check.ps1"; $dev = Join-Path $dir "scripts\dev.ps1"
+        # Each returns "<exit code> <output on one line>".
+        $commit = { $t = @(& $Git -C $dir -c user.name=check -c user.email=check@example.org commit -q --allow-empty -m try 2>&1); "$LASTEXITCODE $t" }
+        $docs = { $t = @(& powershell.exe -NoProfile -File $dev docs 2>&1); "$LASTEXITCODE $t" }
+        $again = { $t = @(& powershell.exe -NoProfile -Command "& '$check' -File '$target' -Old 'value=' -New 'other=' -Runner { 'Totals: 1 passed' } *>&1; exit `$LASTEXITCODE" 2>&1); "$LASTEXITCODE $t" }
+        # Without the spaces: a child's console breaks its lines anywhere.
+        $want = { param($When, $Said, $Pattern) if (($Said -replace "\s", "") -notmatch ($Pattern -replace "\\? ", "")) { "${When}: $Said (wanted /$Pattern/)" } }
+        # What the run itself starts may use the checkout.
+        $own = "$(& powershell.exe -NoProfile -Command "& '$check' -File '$target' -Old 'value=good' -New 'value=bad' -Runner { & '$dev' docs } *>&1; exit `$LASTEXITCODE" 2>&1)"
+        $problems += & $want "a check's own dev.ps1 docs" "$LASTEXITCODE $own" "^1 .*NOT CAUGHT"
+        $holder = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-Command",
+            "`"& '$check' -File '$target' -Old 'value=good' -New 'value=bad' -Runner { [IO.File]::WriteAllText('$flag', 'x'); Start-Sleep -Seconds 300 }`"")
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while (-not (Test-Path -LiteralPath $flag) -and -not $holder.HasExited -and $clock.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 100 }
+        if (-not (Test-Path -LiteralPath $flag)) { $problems += "the check that is to be killed never mutated its file" }
+        $name = [regex]::Escape($target)
+        $problems += & $want "a second check beside a running one" (& $again) "^2 another revert check \(pid $($holder.Id)\) is running in this checkout, on $name"
+        $problems += & $want "a commit beside a running check" (& $commit) "^1 .*pre-commit: a revert check .*$name"
+        $problems += & $want "dev.ps1 beside a running check" (& $docs) "^3 NOT RUN: a revert check \(pid $($holder.Id)\) is running .*$name"
+        if ([IO.File]::ReadAllText($target) -ne "value=bad`n") { $problems += "a running check's mutation was restored by another run" }
+        Stop-Process -Id $holder.Id -Force; $holder.WaitForExit()
+        $problems += & $want "a commit after a killed check" (& $commit) "^1 .*pre-commit: a revert check .*$name\..* \.\\scripts\\revert-check\.ps1 -Restore"
+        $problems += & $want "dev.ps1 after a killed check" (& $docs) "^3 NOT RUN: a killed revert check .*$name.* \.\\scripts\\revert-check\.ps1 -Restore"
+        [IO.File]::WriteAllText($target, "value=bad`nmy work`n")
+        $said = @(& powershell.exe -NoProfile -File $check -Restore 2>&1); $problems += & $want "-Restore after an edit" "$LASTEXITCODE $said" "^2 $name has changed since the mutation"
+        if ([IO.File]::ReadAllText($target) -ne "value=bad`nmy work`n") { $problems += "-Restore overwrote work done after the kill" }
+        $problems += & $want "a commit after a refused -Restore" (& $commit) "^1 .*pre-commit: a revert check .*$name"
+        [IO.File]::WriteAllText($target, "value=bad`n")
+        $said = @(& powershell.exe -NoProfile -File $check -Restore 2>&1); $problems += & $want "-Restore" "$LASTEXITCODE $said" "^0 restored a mutation .*$name"
+        if ([IO.File]::ReadAllText($target) -ne "value=good`n") { $problems += "-Restore did not put the file back" }
+        $said = @(& powershell.exe -NoProfile -File $check -Restore 2>&1); $problems += & $want "a second -Restore" "$LASTEXITCODE $said" "^0 nothing to restore"
+        $problems += & $want "a commit after the restore" (& $commit) "^0 "
+        $problems += & $want "dev.ps1 after the restore" (& $docs) "^0 .*ALL GREEN \(docs\)"
+        $status = "$(& $Git -C $dir status --porcelain)"
+        if ($status) { $problems += "git sees what the checks left: $status" }
+    } finally {
+        if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
+        $env:RUYA_LOCK_DIR = $oldLockDir
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "revert-check killed run self-check (while a check runs, or after it was killed, the hook, dev.ps1 and a second check refuse and name the file; -Restore ends that, RUY-2049)" (-not $problems)
+}
+
 # A fixture checkout (a temp folder with a .git file, so it is a checkout of its own) holding copies of
-# revert-check.ps1, lib-bash.ps1 and linux-bash.sh in scripts\; the command-mode self-checks add their fake children. Returns its path.
+# revert-check.ps1 and what it dot-sources in scripts\; the command-mode self-checks add their fake children. Returns its path.
 function New-RevertCheckFixture([string]$Name) {
     $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-revert-$Name-" + [guid]::NewGuid().ToString("N"))
     $scripts = Join-Path $fx "scripts"
     New-Item -ItemType Directory -Path $scripts | Out-Null
     Set-Content -LiteralPath (Join-Path $fx ".git") -Value "gitdir: elsewhere"
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "revert-check.ps1") -Destination (Join-Path $scripts "revert-check.ps1")
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib-bash.ps1") -Destination (Join-Path $scripts "lib-bash.ps1")
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "linux-bash.sh") -Destination (Join-Path $scripts "linux-bash.sh")
+    foreach ($s in $RevertCheckFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $s) -Destination $scripts }
     return $fx
 }
 
@@ -1391,7 +1625,7 @@ function Test-Tokens {
     & (Join-Path $PSScriptRoot "lint-tokens.ps1")
     Record "token lint" ($LASTEXITCODE -eq 0)
 
-    Step "QML member lint (no property redeclares a QQuickItem member: CI's Fedora qmllint rejects it)"
+    Step "QML member lint (no property redeclares a member of QQuickItem or of its own base type: CI's Fedora qmllint rejects it)"
     & (Join-Path $PSScriptRoot "lint-qml-members.ps1")
     Record "QML member lint" ($LASTEXITCODE -eq 0)
     $memberFix = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-members-" + [guid]::NewGuid().ToString("N"))
@@ -2119,13 +2353,15 @@ function Test-GreenMarker {
         $mapText = [IO.File]::ReadAllText((Join-Path $Repo $TestPartsFile))
         [IO.File]::WriteAllText($mapFile, $mapText, $utf8)
         Save-Change "services\x.rs"
-        $state = [pscustomobject]@{ Head = (Get-Id HEAD); Tree = (Get-Id "HEAD^{tree}"); Clean = $true; Problem = "" }
+        $stamps = @{ "a.txt" = "1 1" }
+        $state = [pscustomobject]@{ Head = (Get-Id HEAD); Tree = (Get-Id "HEAD^{tree}"); Clean = $true; Problem = ""; Stamps = $stamps }
         $mk = Join-Path $dir ".git\marker.txt"
         # A dirty tree, or a moved HEAD, writes no marker.
-        $dirty = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $false; Problem = "" }
-        $moved = [pscustomobject]@{ Head = "0" * 40; Tree = $state.Tree; Clean = $true; Problem = "" }
-        $unread = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $true; Problem = "cannot open a file" }
-        foreach ($pair in @($dirty, $dirty), @($dirty, $state), @($state, $dirty), @($state, $moved), @($state, $unread), @($unread, $state)) { Write-GreenMarker $pair[0] $pair[1] $mk 6>$null }
+        $dirty = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $false; Problem = ""; Stamps = $stamps }
+        $moved = [pscustomobject]@{ Head = "0" * 40; Tree = $state.Tree; Clean = $true; Problem = ""; Stamps = $stamps }
+        $unread = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $true; Problem = "cannot open a file"; Stamps = $stamps }
+        $blind = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $true; Problem = ""; Stamps = $null }
+        foreach ($pair in @($dirty, $dirty), @($dirty, $state), @($state, $dirty), @($state, $moved), @($state, $unread), @($unread, $state), @($state, $blind), @($blind, $state)) { Write-GreenMarker $pair[0] $pair[1] $mk 6>$null }
         if (Test-Path -LiteralPath $mk) { $script:gmProblems += "a dirty, moved or unread tree wrote a marker" }
         Write-GreenMarker $state $state $mk 6>$null
         if (-not (Test-Path -LiteralPath $mk) -or ((Get-Content -LiteralPath $mk) -notcontains "tree $($state.Tree)")) { $script:gmProblems += "the marker does not record the tree" }
@@ -2291,7 +2527,7 @@ function New-ScriptFixture([string]$Name, [string[]]$Scripts) {
     return $dir
 }
 # What dev.ps1 test and the gates decide with: every fixture below needs them.
-$ProofFiles = @("lib-test-parts.ps1", "green-marker.ps1", "lib-host-lock.ps1", "test-parts.json")
+$ProofFiles = @("lib-test-parts.ps1", "green-marker.ps1", "lib-host-lock.ps1", "lib-revert-check.ps1", "test-parts.json")
 # Everything in the fixture as one commit; returns its sha.
 function Save-ScriptFixture([string]$Dir) {
     & $Git -C $Dir -c core.autocrlf=false -c core.safecrlf=false add -A
@@ -2601,6 +2837,8 @@ function Invoke-Stub([string]$Name) {
     if ($what -eq "break") { break }
     if ($what -eq "kill") { Stop-Process -Id $PID -Force }
     if ($what -eq "move") { & $Git -C $Repo -c user.name=check -c user.email=check@example.org commit -q --allow-empty -m moved }
+    if ($what -eq "edit") { $f = "$Repo\services\a.rs"; $was = [IO.File]::ReadAllBytes($f); [IO.File]::WriteAllText($f, "other"); [IO.File]::WriteAllBytes($f, $was) }
+    if ($what -eq "build") { Set-Content -LiteralPath "$Repo\output\built.txt" -Value (Get-Date); $null = & $Git -C $Repo status; $null = & $Git -C $Repo update-index --refresh }
     if ($what -eq "tools") { $global:Tools = "b" * 64 }
     Record $Name ($what -ne "red")
 }
@@ -2657,6 +2895,9 @@ foreach ($c in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json)) {
             @{ Tag = "after thrown"; Ran = "vmlint rust"; Reused = "qt=full" }
             @{ Tag = "moved"; Full = $true; Case = "move Do-Shell"; Ran = $all; Reused = $null }
             @{ Tag = "after moved"; Ran = $all; Reused = "" }
+            # RUY-2071: a file that was changed and put back while the run went on: no marker, no record, and its name.
+            @{ Tag = "edited"; Full = $true; Case = "edit Do-Shell"; Ran = $all; Reused = $null; Says = "no green marker: services/a.rs was written during the run" }
+            @{ Tag = "after edited"; Case = "build Do-Rust"; Ran = $all; Reused = "" }
             @{ Tag = "tools"; Full = $true; Case = "tools Do-Shell"; Ran = $all; Reused = "" }
             # Its tools changed under it and are back: nobody knows which it was tested with, so it is not recorded.
             @{ Tag = "after tools"; Do = "tools a"; Ran = "vmlint"; Reused = "rust=full qt=full" }
@@ -2685,6 +2926,7 @@ foreach ($c in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json)) {
             $want = "exit $([int]$c.Code), ran '$($c.Ran)', marker '$(if ($null -ne $c.Reused) { "marker " + ((@($c.Reused -split " " | Where-Object { $_ }) | ForEach-Object { $p, $t = $_ -split "="; "$p=$($trees[$t])" }) -join " ") })'"
             $got = "exit $code, ran '$ran', marker '$marker'"
             if ($got -cne $want) { $problems += "$($c.Tag): $got, wanted $want : $text" }
+            if ($c.Says -and -not $text.Contains($c.Says)) { $problems += "$($c.Tag): does not say '$($c.Says)': $text" }
             if ($c.Kept -and $kept -ne "True") { $problems += "$($c.Tag): the records changed" }
             if ($text.Contains("ALL GREEN") -ne (-not $c.Code)) { $problems += "$($c.Tag): ALL GREEN is there, or is not: $text" }
             $said = @([regex]::Matches($text.Substring([Math]::Max(0, $text.LastIndexOf(" time: "))), "REUSED (\w+) from tree [0-9a-f]{10}, \S+ (?:min|h) ago") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique).Count
@@ -2696,7 +2938,7 @@ foreach ($c in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json)) {
         if ($dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "part reuse self-check (a change runs the parts it touches; a red, killed, left or moved run, changed tools, a dirty tree, a refused map or a spoiled file reuse nothing; a reuse keeps the first run's tree)" (-not $problems)
+    Record "part reuse self-check (a change runs the parts it touches; a red, killed, left or moved run, a file edited and restored, changed tools, a dirty tree, a refused map or a spoiled file reuse nothing; a reuse keeps the first run's tree)" (-not $problems)
 }
 
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
@@ -3198,6 +3440,21 @@ function Test-QmlTypesGuard {
     Record "qmltypes guard lint self-test (a module with headers and no guard is caught; a guarded one, a QML-only one and a commented call are judged right)" ($LASTEXITCODE -eq 0)
 }
 
+# RUY-2080: a lint's C# in a session that has already run another version of it, as after a revert-check.ps1 mutation.
+function Test-LintCSharp {
+    Step "lint C# self-check (changed source is compiled again, the same source is not)"
+    . (Join-Path $PSScriptRoot "lib-lint.ps1")
+    $types = foreach ($n in 1, 2, 1) { Get-CSharpType "LintProbe" "using System; public static class LintProbe { public static int Answer() { return $n; } }" }
+    Record "lint C# self-check (each version answers for itself: 1, 2, 1)" ((@($types | ForEach-Object { $_::Answer() }) -join ",") -eq "1,2,1" -and $types[0] -eq $types[2])
+}
+
+# RUY-2080: the member lint's base type rule (its other rules have their fixtures in Test-Tokens).
+function Test-QmlMembers {
+    Step "QML member lint self-test (a property that a project base type already has)"
+    & (Join-Path $PSScriptRoot "lint-qml-members.ps1") -SelfTest
+    Record "QML member lint self-test (a delegate two levels under the kit's card, inline components, code that only looks like it)" ($LASTEXITCODE -eq 0)
+}
+
 # RUY-1408: the QML lints read the first-party apps by default (apps\<app>\qml, apps\<app>\tests). Each lint runs
 # with only -Root on a temporary repo whose one finding is in an app, and must find it.
 function Test-AppLintCoverage {
@@ -3213,12 +3470,19 @@ function Test-AppLintCoverage {
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     foreach ($lint in $cases.Keys) {
         $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-app-lints-" + [guid]::NewGuid().ToString("N"))
-        foreach ($d in "shell\qml", "shell\kit\qml", "shell\tests") { New-Item -ItemType Directory -Force (Join-Path $fx $d) | Out-Null }
+        # A clean file in each folder: a lint that found nothing to read ends red too (RUY-2054).
+        $clean = @{ "shell\qml\CleanPane.qml" = "Item { }"; "shell\kit\qml\Clean.qml" = "Item { }"; "shell\tests\tst_clean.qml" = "Item { }"
+                    "shell\qml\themes\ThemeSet.qml" = "QtObject { required property color ink }"; "shell\qml\themes\Themes.qml" = "QtObject { readonly property var tokenNames: [`"ink`"] }" }
+        foreach ($k in $clean.Keys) {
+            New-Item -ItemType Directory -Force (Split-Path -Parent (Join-Path $fx $k)) | Out-Null
+            [IO.File]::WriteAllText((Join-Path $fx $k), "import QtQuick`n$($clean[$k])`n", $utf8)
+        }
         $file = Join-Path $fx $cases[$lint][0]
         New-Item -ItemType Directory -Force (Split-Path -Parent $file) | Out-Null
         [IO.File]::WriteAllText($file, $cases[$lint][1], $utf8)
-        & (Join-Path $PSScriptRoot $lint) -Root $fx 6>&1 | Out-Null
-        $found = ($LASTEXITCODE -eq 1)
+        $said = @(& (Join-Path $PSScriptRoot $lint) -Root $fx 6>&1 | ForEach-Object { "$_" }) -join "`n"
+        $found = ($LASTEXITCODE -eq 1) -and $said.Contains((Split-Path -Leaf $file)) -and -not $said.Contains("stopped by an exception")
+        if (-not $found) { Write-Host "    ${lint}: exit $LASTEXITCODE, $said" -ForegroundColor Yellow }
         Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
         Record "app lint coverage self-check ($lint finds a finding planted in $($cases[$lint][0]))" $found
     }
@@ -3241,6 +3505,8 @@ function Test-ScriptSelfChecks {
     Test-RevertCheckPiping
     Step "Revert check restore self-check (RUY-752)"
     Test-RevertCheckRestore
+    Step "Revert check killed run self-check (RUY-2049)"
+    Test-RevertCheckKilled
     Step "Revert check command modes self-check (RUY-1221)"
     Test-RevertCheckCommandModes
     Step "Revert check kit mode self-check (RUY-1849)"
@@ -3262,9 +3528,13 @@ function Test-ScriptSelfChecks {
     Test-StageTimesFormat
     Test-NativeCapture
     Test-NativeCaptureStalls
+    Step "services\target limit self-check (RUY-2066)"
+    Test-RustTargetLimit
     Test-CMakeConfigureCapture
     Test-QmlNameParsing
     Test-AppLintCoverage
+    Test-LintCSharp
+    Test-QmlMembers
     Test-Duplicates
     Test-KitBoundary
     Test-QmlTypesGuard
@@ -3322,7 +3592,8 @@ function Test-NativeCapture {
 
 # Self-check (RUY-1714): a step returns when its own process exits even though a child it left behind (the
 # stand-in for vctip.exe) still holds the inherited output handles; a step silent for RUYA_STALL_MINUTES prints
-# one STALLED line naming it and is not killed; a step that keeps writing prints none.
+# one STALLED line naming it and is not killed; a step that keeps writing prints none. Nothing here is decided by how
+# fast the PC is (RUY-2048): the children end on a flag file, and the writing step's clock is counted in its own lines.
 function Test-NativeCaptureStalls {
     $fx = Join-Path $Repo "output\native-capture-stall-fixture"
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
@@ -3333,7 +3604,7 @@ function Test-NativeCaptureStalls {
     # The parent starts a child with no redirection (it inherits the parent's output handles), notes its pid, exits.
     $parentScript = Join-Path $fx "parent.ps1"
     [IO.File]::WriteAllText($parentScript, @"
-`$i = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', '-NoProfile -Command Start-Sleep 40'
+`$i = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', '-NoProfile -Command Start-Sleep 120'
 `$i.UseShellExecute = `$false
 `$c = [Diagnostics.Process]::Start(`$i)
 [IO.File]::WriteAllText('$($pidFile -replace "'", "''")', [string]`$c.Id)
@@ -3341,9 +3612,28 @@ function Test-NativeCaptureStalls {
 exit 4
 "@, $utf8)
     $stallScript = Join-Path $fx "silent.ps1"
-    [IO.File]::WriteAllText($stallScript, "'start'`nStart-Sleep 4`n'end'`n", $utf8)
+    # Both children wait for their flag file: 2 min at most, so a rule that never fires ends the check red, not hung.
+    $untilFlag = "`$w = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path -LiteralPath '{0}') -and `$w.Elapsed.TotalMinutes -lt 2) {{ Start-Sleep -Milliseconds 100 }}`n"
+    $stallFlag = Join-Path $fx "stalled"; $chattyFlag = Join-Path $fx "seen"
+    [IO.File]::WriteAllText($stallScript, "'start'`n$($untilFlag -f $stallFlag)'end'`n", $utf8)
     $chattyScript = Join-Path $fx "chatty.ps1"
-    [IO.File]::WriteAllText($chattyScript, "1..8 | ForEach-Object { 'tick'; Start-Sleep -Milliseconds 500 }`n", $utf8)
+    [IO.File]::WriteAllText($chattyScript, "1..8 | ForEach-Object { 'tick'; Start-Sleep -Milliseconds 300 }`n$($untilFlag -f $chattyFlag)", $utf8)
+    # 0.6 of the limit goes by per line written, so 4.8 limits in all, and none between two lines. The step may end once
+    # the loop has looked three times after the last line.
+    $chattyOut = Join-Path $Repo "output\native-capture-chatty.out.txt"
+    $looks = @{ Last = 0 }
+    $lineClock = {
+        $lines = [regex]::Matches((Read-SharedText $chattyOut), "tick").Count
+        if ($lines -eq 8 -and (++$looks.Last) -eq 3) { [IO.File]::WriteAllText($chattyFlag, "") }
+        return 0.03 * 0.6 * $lines
+    }
+    # And one where 0.6 of the limit goes by per look, for ten looks after the step's only line: silent for long, one line.
+    $silentOut = Join-Path $Repo "output\native-capture-once.out.txt"
+    $turns = @{ All = 0; Quiet = 0 }
+    $lookClock = {
+        if ((Read-SharedText $silentOut) -match "start" -and (++$turns.Quiet) -eq 10) { [IO.File]::WriteAllText($stallFlag, "") }
+        return 0.03 * 0.6 * (++$turns.All)
+    }
     $savedStall = $env:RUYA_STALL_MINUTES
     $orphanPid = 0
     try {
@@ -3353,24 +3643,31 @@ exit 4
         if (Test-Path $pidFile) { $orphanPid = [int][IO.File]::ReadAllText($pidFile) }
         $orphanAlive = $orphanPid -gt 0 -and [bool](Get-Process -Id $orphanPid -ErrorAction SilentlyContinue)
         $env:RUYA_STALL_MINUTES = "0.03"   # 1.8 s
-        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$stallScript`"") "native-capture-silent" 6>&1)
+        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$stallScript`"") "native-capture-silent" 6>&1 |
+            ForEach-Object { if ("$_" -match '^STALLED: ') { [IO.File]::WriteAllText($stallFlag, "") }; $_ })
         $silent = $all | Where-Object { $_ -isnot [Management.Automation.InformationRecord] }
         $stalled = @($all | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { "$_" } | Where-Object { $_ -match '^STALLED: ' })
-        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$chattyScript`"") "native-capture-chatty" 6>&1)
+        Remove-Item -LiteralPath $stallFlag -ErrorAction SilentlyContinue
+        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$stallScript`"") "native-capture-once" $lookClock 6>&1)
+        $once = @($all | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { "$_" } | Where-Object { $_ -match '^STALLED: ' })
+        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$chattyScript`"") "native-capture-chatty" $lineClock 6>&1)
+        $chatty = $all | Where-Object { $_ -isnot [Management.Automation.InformationRecord] }
         $chattyStalled = @($all | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { "$_" } | Where-Object { $_ -match '^STALLED: ' })
     } finally {
         if ($orphanPid -gt 0) { Stop-Process -Id $orphanPid -Force -ErrorAction SilentlyContinue }   # by pid, never by name
         if ($null -eq $savedStall) { Remove-Item Env:\RUYA_STALL_MINUTES -ErrorAction SilentlyContinue } else { $env:RUYA_STALL_MINUTES = $savedStall }
         Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
     }
-    $ok = ($o.ExitCode -eq 4) -and ($o.Text -match 'parent done') -and ($orphanSec -lt 20) -and $orphanAlive
+    $ok = ($o.ExitCode -eq 4) -and ($o.Text -match 'parent done') -and $orphanAlive
     Record "native capture returns when the step's process exits, though an orphan child keeps its output handles open (RUY-1714)" $ok
     if (-not $ok) { Write-Host "    orphan: exit $($o.ExitCode), $([int]$orphanSec) s, child alive $orphanAlive, text '$($o.Text)'" -ForegroundColor Yellow }
-    $ok = ($silent.ExitCode -eq 0) -and ($silent.Text -match 'end') -and ($stalled.Count -eq 1) `
+    $ok = ($silent.ExitCode -eq 0) -and ($silent.Text -match 'end') -and ($stalled.Count -eq 1) -and ($once.Count -eq 1) -and ($turns.Quiet -ge 10) `
         -and ($stalled[0] -match '^STALLED: .+ silent for 0\.03 min \(native-capture-silent, pid \d+, children: ')
     Record "a step silent for RUYA_STALL_MINUTES prints one STALLED line naming it and is not killed (RUY-1714)" $ok
-    if (-not $ok) { Write-Host "    silent: exit $($silent.ExitCode), text '$($silent.Text)', STALLED lines: $($stalled -join ' | ')" -ForegroundColor Yellow }
-    Record "a step that keeps writing prints no STALLED line (RUY-1714)" ($chattyStalled.Count -eq 0)
+    if (-not $ok) { Write-Host "    silent: exit $($silent.ExitCode), text '$($silent.Text)', STALLED lines: $($stalled -join ' | '); in ten looks: $($once -join ' | ')" -ForegroundColor Yellow }
+    $ok = ($chattyStalled.Count -eq 0) -and $looks.Last -ge 3 -and ([regex]::Matches($chatty.Text, "tick").Count -eq 8)
+    Record "a step that keeps writing prints no STALLED line (RUY-1714)" $ok
+    if (-not $ok) { Write-Host "    writing: $($looks.Last) looks after the last line, text '$($chatty.Text)', STALLED lines: $($chattyStalled -join ' | ')" -ForegroundColor Yellow }
 }
 
 # Self-check (RUY-1660): a configure whose CMake prints a warning on stderr stays green, shows the warning as
@@ -3563,11 +3860,26 @@ function Test-Apps {
 # gates run `test`, which leaves out the parts such a change does not touch (RUY-1998).
 function Do-Docs { Test-Text; Test-DevDocs; Test-ApiChangelog; Test-TestParts; Test-GameSettingsSchema; Test-SpecComponents; Test-ScriptSelfChecks }
 
+# path -> "<last write, UTC ticks> <bytes>" of every tracked file; $null when git cannot list them.
+function Get-FileStamps([string]$Root) {
+    $files = ("$(& $Git -C $Root ls-files -z 2>$null)").Split([char[]]@([char]0), [StringSplitOptions]::RemoveEmptyEntries)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $stamps = @{}
+    foreach ($f in $files) {
+        $info = New-Object IO.FileInfo ([IO.Path]::Combine($Root, $f))
+        $stamps[$f] = if ($info.Exists) { "$($info.LastWriteTimeUtc.Ticks) $($info.Length)" } else { "missing" }
+    }
+    return $stamps
+}
+
 # HEAD and whether the working tree is clean (no tracked change, no untracked file that is not ignored). Changes
 # names every changed or untracked file with a hash of its content, so two states of a dirty tree compare. Problem
 # says what could not be read (git, or the first such file); then the other fields are no state to compare. No optional locks:
 # a queued run looks while its worktree is in use, and a plain status may take index.lock under a commit (RUY-2011).
-function Get-TreeState([string]$Root = $Repo) {
+# -Stamps (RUY-2071): also when each tracked file was last written and its size, so two states tell that a file was
+# written in between although its content is the same again. Read first: a write after it counts.
+function Get-TreeState([string]$Root = $Repo, [switch]$Stamps) {
+    $written = if ($Stamps) { Get-FileStamps $Root }
     $head = "$(& $Git -C $Root rev-parse HEAD 2>$null)".Trim()
     $okHead = ($LASTEXITCODE -eq 0) -and ($head -match '^[0-9a-f]{40}$')
     $dirty = @(& $Git -C $Root --no-optional-locks -c core.quotepath=false status --porcelain --untracked-files=all 2>$null)
@@ -3589,7 +3901,7 @@ function Get-TreeState([string]$Root = $Repo) {
     # The tree of the commit already read, so a commit between two reads cannot pair this HEAD with another tree.
     $tree = ""
     if ($okHead) { $tree = "$(& $Git -C $Root rev-parse "$head^{tree}" 2>$null)".Trim(); if ($LASTEXITCODE -ne 0) { $tree = "" } }
-    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and [bool]$tree -and (-not $dirty); Changes = $changes
+    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and [bool]$tree -and (-not $dirty); Changes = $changes; Stamps = $written
         Problem = $(if (-not ($okHead -and $okStatus -and $tree)) { "git could not read the tree ($Root)" } elseif ($unopened) { "cannot open $unopened to compare it" }) }
 }
 
@@ -3621,6 +3933,11 @@ function Get-RunDoubt($Before, $After) {
     if (-not $Before.Clean -or $Before.Problem) { return "the tree was not clean when the run started" }
     if (-not $After.Clean -or $After.Problem) { return "the tree changed during the run" }
     if ($Before.Head -ne $After.Head) { return "HEAD moved during the run" }
+    # RUY-2071: the content is the same at both ends, but a part may have read what stood there in between.
+    if (-not $Before.Stamps -or -not $After.Stamps) { return "nobody can tell which files were written during the run" }
+    foreach ($f in $After.Stamps.Keys) {
+        if ($After.Stamps[$f] -eq "missing" -or $After.Stamps[$f] -cne $Before.Stamps[$f]) { return "$f was written during the run" }
+    }
     return ""
 }
 
@@ -3663,7 +3980,7 @@ function Invoke-Part([string]$Name, [scriptblock]$Steps) {
 function Complete-Parts($Before) {
     Step "green marker and records of the parts"
     $map = ConvertFrom-TestParts ([IO.File]::ReadAllText((Join-Path $Repo $TestPartsFile)))
-    $after = Get-TreeState
+    $after = Get-TreeState -Stamps
     $reused = @()
     if ($script:PartPlan) {
         $green = @($script:PartPlan.Values | Where-Object { $script:PartsDone[$_.Part] -eq "green" })
@@ -3747,6 +4064,13 @@ function Test-QmlNameParsing {
     Record "qml -App self-check (an app by its apps\ folder name, its tests folder, an unknown app and an unknown file)" $okApp
 }
 
+# The functions `dev.ps1 step` runs: the map's core steps, and what Test-ScriptSelfChecks calls.
+function Get-NamedSteps {
+    $map = Get-Content -Raw -LiteralPath (Join-Path $Repo $TestPartsFile) | ConvertFrom-Json
+    $calls = ${function:Test-ScriptSelfChecks}.Ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() }
+    return @(@($map.core.steps) + @($calls) | Where-Object { $_ -match '^Test-' } | Select-Object -Unique)
+}
+
 $PartialBanner = "PARTIAL: dev.ps1 qml ran only the named test files (no lints, no Rust, no other tests). NOT a substitute for dev.ps1 test."
 $KitPartialBanner = "PARTIAL: dev.ps1 kit ran only the named kit runners (no lints, no Rust, no shell tests). NOT a substitute for dev.ps1 test."
 $TestNames = @(ConvertTo-TestNames $Tests)
@@ -3758,8 +4082,8 @@ if ($Full -and $Command -ne "test") {
     Write-Host "-Full only applies to 'test': the other modes reuse nothing" -ForegroundColor Red
     exit 2
 }
-if ($TestNames.Count -gt 0 -and $Command -ne "qml" -and $Command -ne "shots" -and $Command -ne "kit") {
-    Write-Host "Only 'qml', 'shots' and 'kit' take test names: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red
+if ($TestNames.Count -gt 0 -and $Command -notin "qml", "shots", "kit", "step") {
+    Write-Host "Only 'qml', 'shots', 'kit' and 'step' take test names: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red
     exit 2
 }
 # RUY-1849: `kit` takes the kit build's runner names; an unknown one stops at once, before anything is built.
@@ -3769,6 +4093,16 @@ if ($Command -eq "kit") {
     $unknownKit = @($KitNames | Where-Object { $_ -like "unknown:*" } | ForEach-Object { $_.Substring(8) })
     if ($unknownKit.Count -gt 0) {
         Write-Host "no such test file: $($unknownKit -join ', '). Kit runners: $(@($KitRunners.Keys) -join ', ')" -ForegroundColor Red
+        exit 2
+    }
+}
+# RUY-2049: `step` takes the core steps of `test` and the self-checks Test-ScriptSelfChecks calls, by function name.
+$StepPartialBanner = "PARTIAL: dev.ps1 step ran only the named steps. NOT a substitute for dev.ps1 test."
+if ($Command -eq "step") {
+    $known = @(Get-NamedSteps)
+    $unknownStep = @($TestNames | Where-Object { $_ -notin $known })
+    if ($unknownStep.Count -gt 0 -or $TestNames.Count -eq 0) {
+        Write-Host "no such self-check: $(if ($unknownStep) { $unknownStep -join ', ' } else { 'name at least one' }). Steps: $($known -join ', ')" -ForegroundColor Red
         exit 2
     }
 }
@@ -3822,6 +4156,11 @@ switch ($Command) {
     "rust" { Do-Rust; Test-CargoDeny; $script:Ended = "done" }
     "shell" { Do-Shell; $script:Ended = "done" }
     "docs" { Do-Docs; $script:Ended = "done" }
+    "step" {
+        Write-Host $StepPartialBanner -ForegroundColor Yellow
+        foreach ($name in $TestNames) { Step $name; & $name }
+        $script:Ended = "done"
+    }
     "kit" {
         Write-Host $KitPartialBanner -ForegroundColor Yellow
         Use-Qt     # the runners load the Qt DLLs from PATH (without it they die with exit -1073741515)
@@ -3912,11 +4251,11 @@ switch ($Command) {
         if ($script:TreeMove) { }
         elseif ($fullLock.State -ne "held") { $script:LockNotRun = $fullLock } else {
             try {
-                $treeBefore = Get-TreeState
+                $treeBefore = Get-TreeState -Stamps
                 Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-TestParts; Test-GameSettingsSchema
                 Start-Parts $treeBefore -Full:$Full
                 Invoke-Part "vmlint" { Test-VmChecks }
-                Invoke-Part "rust" { Do-Rust }
+                Invoke-Part "rust" { Limit-RustTarget; Do-Rust }
                 Test-CargoDeny; Test-Conformance; Test-ScriptSelfChecks
                 Invoke-Part "qt" { Do-Shell }
                 Complete-Parts $treeBefore
@@ -4027,6 +4366,7 @@ if ($script:Failures.Count -gt 0) {
     Write-Host "FAILED: $($script:Failures -join ', ')" -ForegroundColor Red
     if ($Command -eq "qml") { Write-Host $PartialBanner -ForegroundColor Yellow }
     if ($Command -eq "kit") { Write-Host $KitPartialBanner -ForegroundColor Yellow }
+    if ($Command -eq "step") { Write-Host $StepPartialBanner -ForegroundColor Yellow }
     exit 1
 }
 # The fast modes never print ALL GREEN: that phrase means a full gate (push-main.ps1 matches it).
@@ -4038,6 +4378,11 @@ if ($Command -eq "qml") {
 if ($Command -eq "kit") {
     Write-Host "PARTIAL PASS (kit: $($KitNames -join ', '))" -ForegroundColor Yellow
     Write-Host $KitPartialBanner -ForegroundColor Yellow
+    exit 0
+}
+if ($Command -eq "step") {
+    Write-Host "PARTIAL PASS (step: $($TestNames -join ', '))" -ForegroundColor Yellow
+    Write-Host $StepPartialBanner -ForegroundColor Yellow
     exit 0
 }
 if ($Command -ne "run") { Write-Host "ALL GREEN ($Command)" -ForegroundColor Green }

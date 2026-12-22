@@ -32,6 +32,8 @@ param(
     [string]$CanaryType = "Storage"
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 
 $canary = "ruyaCanaryNoSuchMember"
 $utf8 = New-Object System.Text.UTF8Encoding($false)   # no BOM
@@ -49,8 +51,8 @@ try {
         $rsp = Join-Path $tmp "$Name.rsp"
         [IO.File]::WriteAllLines($rsp, [string[]]($opts + $Files), $utf8)
         # --max-warnings 0: without it qmllint exits 0 even when it reports warnings.
-        $out = & $Qmllint --max-warnings 0 --unqualified disable "@$rsp" 2>&1
-        return @{ Code = $LASTEXITCODE; Lines = @($out | ForEach-Object { "$_" }) }
+        $r = Run-Native $Qmllint @("--max-warnings", "0", "--unqualified", "disable", "@$rsp")
+        return @{ Code = $r.code; Lines = @($r.out -split "`n") }
     }
 
     if (-not $failed) {

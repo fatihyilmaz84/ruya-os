@@ -15,3 +15,15 @@ function select(tc, key) {
         tc.keyClick(Qt.Key_Up)
     tc.compare(list.currentItem.objectName, "category_" + key, "the " + key + " category is selected")
 }
+
+// Opens Settings on the category `key` and enters its pane with Right: the pane, which has the focus.
+function openPane(tc, key) {
+    tc.shell.openPage("settings", { category: key })
+    tc.tryCompare(tc.shell, "currentPage", "settings")
+    const page = tc.findChild(tc.shell, "page_settings")
+    tc.compare(page.current.key, key, "Settings opens on " + key)
+    tc.tryVerify(() => tc.findChild(page, "categoryList").activeFocus, 2000, "the category list has the focus")
+    tc.keyClick(Qt.Key_Right)
+    tc.tryVerify(() => page.currentPane.activeFocus, 2000, "the pane has the focus")
+    return page.currentPane
+}
