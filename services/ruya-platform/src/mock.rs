@@ -17,7 +17,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use async_executor::Executor;
 use zbus::zvariant::{OwnedValue, Value};
@@ -48,7 +48,7 @@ use crate::limits::{MAX_APP_ID, MAX_PROFILE_ID};
 use crate::registry::{Registry, RegistryError};
 use crate::roms;
 use crate::roms::ArgValue;
-use crate::roms_dbus::{send_pending, BusFd, Dict, RomsIface};
+use crate::roms_dbus::{run_lookup, send_pending, BusFd, Dict, RomsIface};
 use crate::roms_manage::{
     self, image_launch_extensions, image_launch_info, Announced, ManagerApps, INTERNAL,
 };
@@ -66,6 +66,8 @@ pub const MOCK_PATH: &str = "/org/ruyaos/Platform1Mock";
 pub const APP_ENV: &str = "RUYA_MOCK_APP";
 /// The Lifecycle methods `Fault` can make answer wrongly.
 pub const FAULTABLE: &[&str] = &["Register", "SaveDone"];
+/// The longest `StallGameData`.
+const MAX_STALL_MS: u32 = 60_000;
 /// The longest status `Fault` takes (every real one is far shorter).
 const MAX_STATUS: usize = 32;
 
@@ -680,6 +682,8 @@ pub struct MockGameData {
     dir: PathBuf,
     entries: Mutex<Vec<MockEntry>>,
     calls: AtomicU32,
+    /// How long a ListEntries takes, in ms (`Platform1Mock.StallGameData`).
+    stall_ms: AtomicU32,
     manage: Mutex<MockManage>,
     announce: async_channel::Sender<Announced<OwnedValue>>,
     announced: async_channel::Receiver<Announced<OwnedValue>>,
@@ -963,6 +967,7 @@ impl MockGameData {
             dir: dir.to_owned(),
             entries: Mutex::new(served),
             calls: AtomicU32::new(0),
+            stall_ms: AtomicU32::new(0),
             manage: Mutex::new(MockManage {
                 artwork: true,
                 import_available: false,
@@ -1395,6 +1400,10 @@ impl GameData for MockGameData {
         limit: u32,
     ) -> Result<Vec<Entry<Dict>>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        let stall = self.stall_ms.load(Ordering::SeqCst);
+        if stall > 0 {
+            async_io::Timer::after(Duration::from_millis(stall.into())).await;
+        }
         let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
         // An entry that needs a system is in no ListEntries page (GameData1.xml).
         let takes = |e: &&MockEntry| {
@@ -1505,7 +1514,7 @@ impl Objects {
         let (wake, opened) = async_channel::bounded(1);
         Objects {
             lifecycle: MockLifecycle::new(core.clone(), faults.clone()),
-            manage: ManageIface::new(core.clone(), checks, gd.clone()),
+            manage: ManageIface::new(core.clone(), checks, gd.clone(), after.clone()),
             roms: RomsIface::new(core.clone(), gd.clone(), after.clone(), wake.clone()),
             roms_manage: RomsManageIface::new(core.clone(), gd.clone(), after, wake),
             control: MockIface::new(core, scenario, faults, gd),
@@ -1649,15 +1658,16 @@ impl MockIface {
         status
     }
 
-    /// `Launch` without the signals: GrantLaunch for the app's current scope.
-    fn grant(&self, app: &str, rom_id: &str) -> Status {
+    /// `Launch` without the signals: GrantLaunch for the app's current scope, and the lookup it
+    /// leaves for a request that waited for the record.
+    fn grant(&self, app: &str, rom_id: &str) -> (Status, Option<roms::Lookup>) {
         let Some((_, found, scope)) = self.named(app) else {
-            return Status::InvalidArgument;
+            return (Status::InvalidArgument, None);
         };
         with(&self.core, |door| {
             roms::grant_launch(door, &self.scenario.profile, &found.app_id, &scope, rom_id)
         })
-        .unwrap_or(Status::Failed)
+        .unwrap_or((Status::Failed, None))
     }
 
     /// `EndLaunch` without the signals: Manage's EndLaunch for the app's current scope. The
@@ -1762,8 +1772,11 @@ impl MockIface {
         rom_id: &str,
         #[zbus(connection)] conn: &Connection,
     ) -> String {
-        let status = self.grant(app, rom_id);
+        let (status, lookup) = self.grant(app, rom_id);
         send_pending::<MockGameData>(&self.core, conn).await;
+        if let Some(lookup) = lookup {
+            run_lookup(&self.core, &*self.gd, conn, lookup).await;
+        }
         status.as_str().to_owned()
     }
 
@@ -1803,6 +1816,14 @@ impl MockIface {
 
     async fn game_data_calls(&self) -> (String, u32) {
         (Status::Ok.as_str().to_owned(), self.gd.calls())
+    }
+
+    async fn stall_game_data(&self, ms: u32) -> String {
+        if ms > MAX_STALL_MS {
+            return Status::InvalidArgument.as_str().to_owned();
+        }
+        self.gd.stall_ms.store(ms, Ordering::SeqCst);
+        Status::Ok.as_str().to_owned()
     }
 
     async fn remove_entry(&self, id: &str) -> String {
@@ -2118,11 +2139,11 @@ mod tests {
             }))
         };
         let first = m.named("").expect("the default app").2;
-        assert_eq!(m.grant("", ONE), Status::Ok);
-        assert_eq!(m.grant("", SET), Status::InvalidArgument, "never swapped");
+        assert_eq!(m.grant("", ONE).0, Status::Ok);
+        assert_eq!(m.grant("", SET).0, Status::InvalidArgument, "never swapped");
         // The launch ends and the instance lives on: a Launch of it is still refused.
         assert_eq!(m.finish(""), Status::Ok);
-        assert_eq!(m.grant("", ONE), Status::InvalidArgument);
+        assert_eq!(m.grant("", ONE).0, Status::InvalidArgument);
         assert_eq!(m.named("").expect("the app").2, first);
         // An event that is not "ended" does not move the run either.
         assert_eq!(fire("background", 0), Status::NotRegistered);
@@ -2134,18 +2155,18 @@ mod tests {
         let second = m.named("").expect("the default app").2;
         assert_ne!(second, first);
         assert_eq!(
-            m.grant("", ONE),
+            m.grant("", ONE).0,
             Status::Ok,
             "the next run is a new instance"
         );
         // The ended run's own scope stays refused (a grant that lands late for it).
         let app = m.scenario.app("").expect("the default app");
         let late = with(&m.core, |door| {
-            roms::grant_launch(door, &m.scenario.profile, &app.app_id, &first, ONE)
+            roms::grant_launch(door, &m.scenario.profile, &app.app_id, &first, ONE).0
         });
         assert_eq!(late, Some(Status::InvalidArgument));
         // And a scenario app the file lacks is no app.
-        assert_eq!(m.grant("nope", ONE), Status::InvalidArgument);
+        assert_eq!(m.grant("nope", ONE).0, Status::InvalidArgument);
     }
 
     /// A scenario with entries: a 3-member m3u set whose primary is its first disc, a single file

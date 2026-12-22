@@ -10,7 +10,10 @@
 //!   (`roms::Held`), so the fds close when the reply was sent and only then is the seat released.
 //!   `OpenRomArt`'s one fd holds its call's lease (`roms::FdLease`) the same way. GameData1's
 //!   reply message, with its own copies of the fds, is dropped right after it was read.
-//! - Requests run out ([`watch_requests`]): the timer sleeps until the next deadline.
+//! - `GrantLaunch` (`dbus.rs`) replies before the lookup that may answer a request waiting for that
+//!   launch record ([`run_lookup`]).
+//! - Requests, and their waits for a launch record, run out ([`watch_requests`]): the timer sleeps
+//!   until the next deadline.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -414,7 +417,19 @@ pub async fn send_pending<G: BusGameData>(core: &Shared, conn: &Connection) {
     send_notices::<G>(conn, notices).await;
 }
 
-/// Ends every request of both ROM doors whose 600 s ran out, for as long as the door runs: it
+/// Runs a request's lookup (`roms::finish_lookup`) and sends its outcome.
+pub(crate) async fn run_lookup<G: BusGameData>(
+    core: &Shared,
+    gd: &G,
+    conn: &Connection,
+    lookup: Lookup,
+) {
+    roms::finish_lookup(core, gd, lookup, Instant::now).await;
+    send_pending::<G>(core, conn).await;
+}
+
+/// Ends every request of both ROM doors whose 600 s ran out, and every wait for a launch record
+/// that did (the shell is asked), for as long as the door runs: it
 /// sleeps until the next deadline, or until `opened` says a request was opened (none may have
 /// been waiting).
 pub async fn watch_requests<G: BusGameData>(
@@ -482,7 +497,8 @@ impl<G: BusGameData> RomsIface<G> {
     }
 
     /// Once `sent` fires (the reply went out): the request's response may go (`replied`), the
-    /// outbox is sent, then a stored allow's lookup runs and its outcome is sent.
+    /// outbox is sent, then a stored allow's lookup runs and its outcome is sent. A lookup with no
+    /// match may leave the request waiting for its launch record: the timer is told.
     fn after_reply(
         &self,
         conn: &Connection,
@@ -491,6 +507,7 @@ impl<G: BusGameData> RomsIface<G> {
         lookup: Option<Lookup>,
     ) {
         let (core, gd, conn) = (self.core.clone(), self.gd.clone(), conn.clone());
+        let opened = self.opened.clone();
         self.after
             .spawn(async move {
                 sent.await;
@@ -499,8 +516,8 @@ impl<G: BusGameData> RomsIface<G> {
                 }
                 send_pending::<G>(&core, &conn).await;
                 if let Some(lookup) = lookup {
-                    roms::finish_lookup(&core, &*gd, lookup).await;
-                    send_pending::<G>(&core, &conn).await;
+                    run_lookup(&core, &*gd, &conn, lookup).await;
+                    let _ = opened.try_send(());
                 }
             })
             .detach();
@@ -815,7 +832,7 @@ mod tests {
                 &crate::door::tests::scope_of(APP, "1"),
                 &entry(2),
             ),
-            Status::Ok
+            (Status::Ok, None)
         );
         let now = f.now;
         let core = Mutex::new(f.door);

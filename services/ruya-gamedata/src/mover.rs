@@ -29,8 +29,9 @@
 //!    member is the descriptor of a set), cut to `MAX_TITLE` at a character boundary;
 //! 2. a duplicate: the same system (or a new entry that needs one, or an entry that needs one is
 //!    known: A18 point 7) and the same member sha1s as an entry of the index or an earlier one of
-//!    this job (a set by its whole list of member sha1s, never the primary alone; a single file also when it is a member of a known set, so it is not
-//!    counted twice) is `duplicate`;
+//!    this job (a set by its whole list of member sha1s, never the primary alone; a single file also when it is a
+//!    member of a known set, so it is not counted twice; not one with a copier header, whose sha1
+//!    is of its dump and a set member's of the whole file) is `duplicate`;
 //! 3. its id, from 16 bytes of `getrandom` through `ruya_ids::entry_id_from`, drawn again when an
 //!    entry has it; its `added` is the job's time (`Job::added`). Before anything is copied the job's planned sets are written to `pending.json`
 //!    (the service's state, beside the index): the start-up [`sweep`](crate::pending::sweep) removes only what it names;
@@ -284,7 +285,8 @@ pub struct Moved {
 /// The one duplicate rule (module docs, step 2), over any key of a member: the mover's is its
 /// sha1, the scan's prediction its (name, size) (ADR-048 A16 point 4, `scan.rs`). A set is a
 /// duplicate by the sorted keys of all its members, never one alone; a single file also when it is
-/// a member of a known set; and only within its group: a known entry of the same system, or of any
+/// a member of a known set (by the mover's key never one with a copier header: its sha1 is of its
+/// dump, a set member's of the whole file); and only within its group: a known entry of the same system, or of any
 /// system for a new entry that needs one (`""`), as that entry could be filed under any; and a
 /// known entry that needs one (`""`) is a twin of a new entry of any system (A18 point 7).
 pub(crate) struct Twins<K> {

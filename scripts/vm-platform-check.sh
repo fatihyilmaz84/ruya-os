@@ -1340,7 +1340,7 @@ EOF
 rr_inst=""
 rr_clean() { sample_clean "$rr_app" "$rr_inst"; }
 check_rom_reader() {
-    local ids set out log req line m sha n want
+    local ids set out log line m sha n want
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
     ids="$(bash "$roms_check" seedids)"; set="${ids%% *}"
     out="$(bash "$roms_check" seed 2>&1)"
@@ -1356,10 +1356,8 @@ check_rom_reader() {
     [ "$line" = "RequestRomAccess: ok" ] && ok "RequestRomAccess(\"pick\") from the sandbox: ok" || { bad "RequestRomAccess from the sandbox: '$line'"; return; }
 
     echo "--- the player picks the seeded set, only this time (AnswerAccess as the shell)"
-    req="$(manage_as_shell ListAccessRequests | grep -o '"request" s "[0-9a-f]\{32\}"' | head -1 | grep -o '[0-9a-f]\{32\}')"
-    [ -n "$req" ] && ok "ListAccessRequests as the shell names the request" || { bad "ListAccessRequests as the shell names no request"; return; }
-    out="$(manage_as_shell AnswerAccess ssas "$req" once 1 "$set")"
-    [ "$out" = 's "ok"' ] && ok "AnswerAccess once $set: ok" || { bad "AnswerAccess once $set: $out"; return; }
+    # The request reaches the shell once the app's launch record came (ADR-048 A24): answer_once waits for it.
+    answer_once "$set" rom-reader "$log" || return
     wait_line "$rr_app" '^(done|no ROM|.*NOT as the record says|cannot make the folder)' "$rr_wait" \
         || { bad "rom-reader did not finish: $(tail -n 5 "$log" 2>&1 | tr '\n' ' ')"; return; }
     line="$(grep '^RomAccessResponse: ' "$log")"
@@ -1413,7 +1411,7 @@ access_request() {
 answer_once() {
     local out req="" decision="${4:-once}"
     wait_for "$c8_wait" access_request
-    [ -n "$req" ] && ok "ListAccessRequests as the shell names the request ($2)" || { bad "chip8 ($2) asked for nothing: $(tr '\n' ' ' < "$3" 2>&1)"; return 1; }
+    [ -n "$req" ] && ok "ListAccessRequests as the shell names the request ($2)" || { bad "the app ($2) asked for nothing: $(tr '\n' ' ' < "$3" 2>&1)"; return 1; }
     if [ "$decision" = deny ]; then
         out="$(manage_as_shell AnswerAccess ssas "$req" deny 0)"
         [ "$out" = 's "ok"' ] && ok "AnswerAccess deny ($2): ok" || { bad "AnswerAccess deny ($2): $out"; return 1; }
