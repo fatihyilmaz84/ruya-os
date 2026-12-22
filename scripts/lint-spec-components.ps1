@@ -19,6 +19,7 @@ param(
     [string]$Baseline = (Join-Path $PSScriptRoot "lint-spec-components.baseline.txt"),
     [switch]$WriteBaseline
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 
 $specText = [IO.File]::ReadAllText($Spec, [Text.Encoding]::UTF8)
 $files = $QmlDir | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Filter *.qml } | Where-Object { $_.FullName -notmatch '[\\/]themes[\\/]' }
