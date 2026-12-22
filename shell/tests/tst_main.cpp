@@ -46,7 +46,7 @@ Q_IMPORT_QML_PLUGIN(RuyaKitPlugin)
 // Pictures for the art glow (T-281): solid-ish 160 x 90 pictures in a temporary directory, so no
 // binary is committed. red, blue, green, white and dark are a gentle diagonal gradient of one
 // colour; redblue is red on the left half and blue on the right; grey and pastel exercise the
-// sampler's limits; appicon0 to 2 are square app icons with clear corners; brighttop, darktop, portraitdarktop, squaredarktop, darkpatch, clockstrip, clockbusy, bellstrip and greyflat exercise the top band. Exposed to the tests as `artFixtures` (a path); the mock library and store take
+// sampler's limits; appicon0 to 2 are square app icons with clear corners; brighttop, darktop, portraitdarktop, squaredarktop, darkpatch, clockstrip, clockbusy, bellstrip and greyflat exercise the top band; coverwhite, coverblack and coverbusy the ring on art. Exposed to the tests as `artFixtures` (a path); the mock library and store take
 // the first six as card art (MockArt.h).
 static QString writeArtFixtures(const QTemporaryDir &dir)
 {
@@ -134,6 +134,22 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     QImage flat(160, 90, QImage::Format_RGB32);
     flat.fill(QColor(150, 150, 150));
     flat.save(dir.filePath(QStringLiteral("greyflat.png")));
+
+    // Covers for the ring on art (RUY-2180, 04 §4): all white, all black, and a check of both with a strong colour.
+    for (const char *name : {"coverwhite", "coverblack", "coverbusy"}) {
+        const bool white = qstrcmp(name, "coverwhite") == 0;
+        QImage cover(300, 450, QImage::Format_RGB32);
+        cover.fill(white ? Qt::white : Qt::black);
+        if (qstrcmp(name, "coverbusy") == 0) {
+            QPainter painter(&cover);
+            const QColor colours[] = {Qt::white, Qt::black, QColor(230, 60, 40)};
+            for (int y = 0; y < 450; y += 15) {
+                for (int x = 0; x < 300; x += 15)
+                    painter.fillRect(x, y, 15, 15, colours[(x / 15 + y / 15) % 3]);
+            }
+        }
+        cover.save(dir.filePath(QLatin1String(name) + QStringLiteral(".png")));
+    }
     // Three pictures that cannot be mistaken for a dark failed load (RUY-856, the .play fixture's hero, card and cover): a teal
     // scene with a sun and stripes, an orange card with big circles, a portrait violet cover with a diamond.
     auto scene = [&](const char *name, int w, int h, const QColor &from, const QColor &to, const QColor &mark, int kind) {
