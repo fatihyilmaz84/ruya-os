@@ -1097,6 +1097,27 @@ Item {
             tryVerify(() => !find("installSigner").shown, 2000)
         }
 
+        // At 125 % the text column and the hero do not both fit at their full width: the column gives way.
+        function test_the_header_never_runs_under_the_hero_data() {
+            return [{ tag: "100", scale: 0 }, { tag: "125", scale: 125 }]
+        }
+        function test_the_header_never_runs_under_the_hero(data) {
+            host.width = 1920
+            host.height = 1080
+            Display.setUiScale(data.scale)
+            DeviceSettings.language = "tr"          // the longest signer line
+            start("admin")
+            openPackage("pongremix")
+            tryCompare(page().portCopy, "copyState", "needs")
+            const hero = find("installHero").mapToItem(page(), 0, 0).x
+            for (const name of ["installBadges", "installTrustRow", "installMeta", "installSummary", "installButton", "installPortCopy"]) {
+                const item = find(name)
+                verify(item.visible, name)
+                const right = item.mapToItem(page(), item.width, 0).x
+                verify(right < hero, name + " ends at " + right + ", the hero starts at " + hero)
+            }
+        }
+
         // ---- A port that needs the player's own copy of a game (RUY-2009, 04 §5.4 "Your copy") ----
 
         readonly property string shaA: "a".repeat(40)

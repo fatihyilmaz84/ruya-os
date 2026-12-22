@@ -423,7 +423,8 @@ Page {
 
             Column {
                 id: left
-                width: 960 * page.u                          // token-ok: AppDetailPage's header, 04 §5.4
+                // Never under the hero: at 125 % the two do not both fit at their full width.
+                width: Math.min(960 * page.u, art.x - Theme.spaceL * page.u)       // token-ok: AppDetailPage's header, 04 §5.4
                 spacing: Theme.spaceS * page.u
 
                 Text {
@@ -472,6 +473,7 @@ Page {
                 TrustRow {
                     id: trustRow
                     objectName: "installTrustRow"
+                    width: Math.min(implicitWidth, parent.width)
                     visible: page.info !== null
                     u: page.u
                     info: page.info
