@@ -19,13 +19,16 @@ using namespace ruya::platform1;
 namespace {
 
 // Not bound. Declared in the XML, not served by ruya-platform (a call is UnknownMethod): their bindings
-// come with the service (in-place locations RUY-1420). And one that is served but not bound (RUY-1834).
+// come with the service (in-place locations RUY-1420).
 const QStringList NotBuilt = {
     QStringLiteral("org.ruyaos.Platform1.RomsManage.Move"),
     QStringLiteral("org.ruyaos.Platform1.RomsManage.AddLocation"),
     QStringLiteral("org.ruyaos.Platform1.RomsManage.RemoveLocation"),
-    // served, not bound: an fd needs a kit image path
-    QStringLiteral("org.ruyaos.Platform1.RomsManage.OpenArt"),
+};
+
+// The facades' members that are no member of the XML: OpenArt's pictures (ADR-048 A33.8).
+const QHash<QByteArray, QByteArray> KitOnly = {
+    {"artUrl", "QString artUrl(QString id, QString token)"},
 };
 
 // The interfaces RuyaPlatform binds, with the QML singleton of each.
@@ -302,8 +305,8 @@ private slots:
             QVERIFY2(facade, qPrintable(QStringLiteral("RuyaPlatform.") + b.second + QStringLiteral(" did not load")));
             QList<Expected> expected;
             for (const Member &m : Members) {
-                if (QString::fromLatin1(m.interface) != b.first)
-                    continue;
+                if (QString::fromLatin1(m.interface) != b.first || !*m.qml)
+                    continue;   // another interface's, or called by the binding itself
                 Expected e;
                 e.name = m.qml;
                 const QList<Arg> ins = args(m.in);
@@ -339,6 +342,11 @@ private slots:
                 const QByteArray name = method.name();
                 if (name.startsWith("mock"))
                     continue;   // the tests' hooks, no-ops on D-Bus
+                if (KitOnly.contains(name)) {
+                    QCOMPARE(method.typeName() + QByteArray(" ") + name + '(' + signatureOf(method.parameterTypes(), method.parameterNames()).toLatin1() + ')',
+                             KitOnly.value(name));
+                    continue;
+                }
                 const auto e = std::find_if(expected.cbegin(), expected.cend(), [&](const Expected &x) { return x.name == name; });
                 QVERIFY2(e != expected.cend(), qPrintable(b.second + QLatin1Char('.') + QString::fromLatin1(name) + QStringLiteral(" is not in the member table")));
                 QVERIFY2(method.methodType() == e->type, qPrintable(b.second + QLatin1Char('.') + QString::fromLatin1(name) + QStringLiteral(": wrong kind")));
