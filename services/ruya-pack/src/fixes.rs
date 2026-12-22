@@ -175,7 +175,7 @@ const FIXES: &[(&str, &str)] = &[
     ("requires.sha1_invalid", "Write each SHA-1 as its 40 hex digits in lower case, as sha1sum prints it."),
     ("requires.system_invalid", "Use a system id of the console's systems.toml, such as nes or chip8."),
     ("requires.system_unknown", "Use a system id of the console's systems.toml, such as nes or chip8: the console has no ROMs of another."),
-    ("requires.", "Fix requires in play.json (05 section 4.1): one rom entry with system, sha1 (1 to 16 distinct) and name, and nothing else."),
+    ("requires.", "Fix requires in play.json (05 section 4.1): one rom entry with system, name and dumps, and nothing else; dumps is 1 to 16 objects with a distinct sha1 each and an optional label and size."),
     ("component.", "Fix the components block of play.json (05 section 6.2)."),
     ("env.", "Remove or rename the environment variable; the console sets its own."),
     ("prefix.", "Fix run.prefix; the launcher creates dosdevices itself."),

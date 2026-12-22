@@ -109,9 +109,6 @@ fn unknown_run_key() {
 #[test]
 fn requires_rom_is_strict_in_the_schema_too() {
     assert_schema_ok(&with("requires", rom_requires()));
-    let mut no_size = rom_requires();
-    no_size["rom"][0].as_object_mut().unwrap().remove("size");
-    assert_schema_ok(&with("requires", no_size));
     // An unknown key in `requires` or in an entry, as the crate refuses it (requires.unknown_key).
     let mut m = rom_requires();
     m["talk_name"] = json!("org.freedesktop.Flatpak");
@@ -119,28 +116,55 @@ fn requires_rom_is_strict_in_the_schema_too() {
     let mut m = rom_requires();
     m["rom"][0]["bus"] = json!("org.ruyaos.Platform1");
     assert_schema_rejects(&with("requires", m), "/requires/rom/0/bus");
-    // The lists: none, two, no hash, 17 hashes, a bad, an upper-case and a repeated hash.
+    // The entry's own sha1 and size of the first draft (ADR-039 amendment 3).
+    for (key, value) in [("sha1", json!([ROM_SHA1])), ("size", json!(418))] {
+        let mut m = rom_requires();
+        m["rom"][0][key] = value;
+        assert_schema_rejects(&with("requires", m), &format!("/requires/rom/0/{key}"));
+    }
+    // The lists: none, two, no dump, 17 dumps.
     assert_schema_rejects(&with("requires", json!({"rom": []})), "/requires/rom");
     let two = rom_requires()["rom"][0].clone();
     assert_schema_rejects(
         &with("requires", json!({"rom": [two.clone(), two]})),
         "/requires/rom",
     );
-    let sha1 = |v: Value| {
+    let dumps = |v: Value| {
         let mut m = rom_requires();
-        m["rom"][0]["sha1"] = v;
+        m["rom"][0]["dumps"] = v;
         with("requires", m)
     };
-    assert_schema_rejects(&sha1(json!([])), "/requires/rom/0/sha1");
-    let many: Vec<String> = (0..17).map(|i| format!("{i:040x}")).collect();
-    assert_schema_rejects(&sha1(json!(many)), "/requires/rom/0/sha1");
-    assert_schema_ok(&sha1(json!(many[..16])));
-    assert_schema_rejects(&sha1(json!(["abc"])), "/requires/rom/0/sha1/0");
-    assert_schema_rejects(
-        &sha1(json!([ROM_SHA1.to_uppercase()])),
-        "/requires/rom/0/sha1/0",
-    );
-    assert_schema_rejects(&sha1(json!([ROM_SHA1, ROM_SHA1])), "/requires/rom/0/sha1");
+    assert_schema_rejects(&dumps(json!([])), "/requires/rom/0/dumps");
+    let many: Vec<Value> = (0..17)
+        .map(|i| json!({"sha1": format!("{i:040x}")}))
+        .collect();
+    assert_schema_rejects(&dumps(json!(many)), "/requires/rom/0/dumps");
+    assert_schema_ok(&dumps(json!(many[..16])));
+    // A dump: a bare or a bad hash, no hash, an unknown key, a label or a size the crate refuses.
+    // (The same hash in two dumps is the crate's to refuse: a schema cannot compare them.)
+    assert_schema_rejects(&dumps(json!([ROM_SHA1])), "/requires/rom/0/dumps/0");
+    assert_schema_rejects(&dumps(json!([{"label": "USA"}])), "sha1");
+    for (key, bad) in [
+        ("sha1", json!("abc")),
+        ("sha1", json!(ROM_SHA1.to_uppercase())),
+        ("label", json!("")),
+        ("label", json!(" \u{a0}\u{3000}")),
+        ("label", json!("x".repeat(33))),
+        ("label", json!("USA\nAllow")),
+        ("label", json!("USA\u{2028}Allow")),
+        ("label", json!("USA\u{202E}ylno")),
+        ("label", json!("<b>USA</b>")),
+        ("label", json!({"en": "USA"})),
+        ("size", json!(0)),
+        ("crc32", json!("01234567")),
+    ] {
+        let mut dump = json!({"sha1": ROM_SHA1});
+        dump[key] = bad;
+        assert_schema_rejects(
+            &dumps(json!([dump])),
+            &format!("/requires/rom/0/dumps/0/{key}"),
+        );
+    }
     // The system: the grammar of ruya_ids::valid_system_id, the two key words refused.
     let long = "x".repeat(33);
     for bad in ["all", "manage", "NES", "", "a-b", long.as_str()] {
@@ -340,12 +364,16 @@ fn the_schema_states_the_same_limits_as_the_crate() {
     );
     assert_eq!(n("/$defs/requires/properties/rom/minItems"), 1);
     assert_eq!(
-        n("/$defs/romRequirement/properties/sha1/maxItems"),
-        MAX_ROM_SHA1S
+        n("/$defs/romRequirement/properties/dumps/maxItems"),
+        MAX_ROM_DUMPS
     );
-    assert_eq!(n("/$defs/romRequirement/properties/sha1/minItems"), 1);
+    assert_eq!(n("/$defs/romRequirement/properties/dumps/minItems"), 1);
     assert_eq!(
-        at("/$defs/romRequirement/properties/sha1/items/pattern"),
+        n("/$defs/romDump/properties/label/maxLength"),
+        MAX_ROM_LABEL_CHARS
+    );
+    assert_eq!(
+        at("/$defs/romDump/properties/sha1/pattern"),
         json!(format!("^[0-9a-f]{{{}}}$", ruya_ids::SHA1_HEX))
     );
     assert_eq!(
@@ -358,7 +386,7 @@ fn the_schema_states_the_same_limits_as_the_crate() {
     );
     assert_eq!(n("/$defs/localizedRomName/maxProperties"), MAX_LANGUAGES);
     assert_eq!(
-        at("/$defs/romRequirement/properties/size/maximum"),
+        at("/$defs/romDump/properties/size/maximum"),
         json!(MAX_ROM_SIZE_BYTES)
     );
 

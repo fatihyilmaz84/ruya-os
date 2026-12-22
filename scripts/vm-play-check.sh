@@ -2075,7 +2075,7 @@ rom_door_ready() {
     need="$(python3 -I -c 'import json, sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
 r = json.loads(z.read(next(n for n in z.namelist() if n.endswith("play.json") and n.count("/") <= 1)))["requires"]["rom"]
-print(len(r), r[0]["system"], " ".join(r[0]["sha1"]), r[0].get("size"))' "$rd_pkg" 2>&1)"
+print(len(r), r[0]["system"], " ".join(d["sha1"] for d in r[0]["dumps"]), r[0]["dumps"][0].get("size"))' "$rd_pkg" 2>&1)"
     [ "$need" = "1 chip8 $sha $(stat -c %s "$rom")" ] && ok "the sample's requires.rom is the test ROM: chip8, $sha, $(stat -c %s "$rom") bytes" \
         || { bad "the sample's requires.rom is '$need', the test ROM is chip8 $sha $(stat -c %s "$rom") (samples/hello-recomp/package/play.json and samples/chip8/rom drifted apart)"; return 1; }
     id="$(bash "$(dirname "$0")/vm-roms-check.sh" seedids chip8)"

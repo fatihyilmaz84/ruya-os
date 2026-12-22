@@ -81,6 +81,15 @@ struct LibraryInstallation
     }
 };
 
+// An a{ss} of the contract as QML reads it.
+inline QVariantMap stringMapToVariant(const QMap<QString, QString> &map)
+{
+    QVariantMap out;
+    for (auto it = map.constBegin(); it != map.constEnd(); ++it)
+        out.insert(it.key(), it.value());
+    return out;
+}
+
 // One item record of org.ruyaos.Library1 (api/dbus/org.ruyaos.Library1.xml, "Item record"): one game,
 // with the keys of its preferred installation (RUY-137).
 struct LibraryItem
@@ -109,15 +118,17 @@ struct LibraryItem
     // The launcher's own runner resolution for the package's default choice (RUY-903).
     LibraryResolution resolution;
     // A port that needs the player's own copy of a game (play.json requires.rom, RUY-1985; Library1
-    // "play_rom_*"): its system, the system's display name, the game's name, the primary file's size
-    // (0: the package names none) and the ROM items it can use, in the launcher's pick order (empty:
-    // the player has no copy yet).
+    // "play_rom_*"): its system, the system's display name, the game's name, the preferred dump's size
+    // (0: the package names none), the ROM items it can use, in the launcher's pick order (empty: the
+    // player has no copy yet), and by such an item's id the label the package gives that dump ("Europe,
+    // Rev 1"; a dump without one is not there). A label is package text for the port's own page only.
     bool requiresRom = false;
     QString playRomSystem;
     QString playRomSystemName;
     QString playRomName;
     qint64 playRomSize = 0;
     QStringList playRomMatches;
+    QMap<QString, QString> playRomMatchLabels;
 
     // A ROM entry of the console's collection (RUY-144, Library1 "extra keys of a ROM"): one item per
     // entry, a multi-disc set included.
@@ -157,16 +168,13 @@ struct LibraryItem
     // The record as QML sees it (camelCase keys).
     QVariantMap toVariant() const
     {
-        QVariantMap artMap;
-        for (auto it = art.constBegin(); it != art.constEnd(); ++it)
-            artMap.insert(it.key(), it.value());
         QVariantMap out = {
             {QStringLiteral("id"), id},
             {QStringLiteral("kind"), kind},
             {QStringLiteral("title"), title},
             {QStringLiteral("source"), source},
             {QStringLiteral("launch"), launch},
-            {QStringLiteral("art"), artMap},
+            {QStringLiteral("art"), stringMapToVariant(art)},
             {QStringLiteral("lastPlayed"), lastPlayed},
             {QStringLiteral("added"), added},
             {QStringLiteral("confidence"), confidence},
@@ -182,10 +190,7 @@ struct LibraryItem
             out.insert(QStringLiteral("playersMin"), playersMin);
             out.insert(QStringLiteral("playersMax"), playersMax);
             out.insert(QStringLiteral("controller"), controller);
-            QVariantMap rating;
-            for (auto it = ageRating.constBegin(); it != ageRating.constEnd(); ++it)
-                rating.insert(it.key(), it.value());
-            out.insert(QStringLiteral("ageRating"), rating);
+            out.insert(QStringLiteral("ageRating"), stringMapToVariant(ageRating));
             out.insert(QStringLiteral("playTier"), playTier);
             out.insert(QStringLiteral("playSigner"), playSigner);
             out.insert(QStringLiteral("playSignerKeyId"), playSignerKeyId);
@@ -197,6 +202,7 @@ struct LibraryItem
                 out.insert(QStringLiteral("playRomName"), playRomName);
                 out.insert(QStringLiteral("playRomSize"), playRomSize);
                 out.insert(QStringLiteral("playRomMatches"), playRomMatches);
+                out.insert(QStringLiteral("playRomMatchLabels"), stringMapToVariant(playRomMatchLabels));
             }
         }
         if (source == QLatin1String("rom")) { // the keys of a ROM exist only for one

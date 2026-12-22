@@ -128,17 +128,17 @@
   },
   "$defs": {
     "line": {
-      "description": "Plain text on one line: no control characters, bidi overrides or zero-width characters, no markup, no inline links.",
+      "description": "Plain text on one line: no control characters, line separators, bidi overrides or zero-width characters, no markup, no inline links.",
       "type": "string",
       "minLength": 1,
-      "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u00AD\\u061C\\u200B-\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]*$",
+      "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u00AD\\u061C\\u200B-\\u200F\\u2028-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]*$",
       "not": { "pattern": "<[A-Za-z/!]|://" }
     },
     "multiline": {
       "description": "Plain text; a line break (U+000A) is allowed.",
       "type": "string",
       "minLength": 1,
-      "pattern": "^[^\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F\\u00AD\\u061C\\u200B-\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]*$",
+      "pattern": "^[^\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F\\u00AD\\u061C\\u200B-\\u200F\\u2028-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]*$",
       "not": { "pattern": "<[A-Za-z/!]|://" }
     },
     "languageTag": { "type": "string", "maxLength": 35, "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$" },
@@ -309,15 +309,28 @@
       }
     },
     "romRequirement": {
-      "description": "The player's own copy of a game, by the SHA-1s of its good dumps (of a set: its primary member's). It pre-authorises nothing: the player answers the console's card. Whether the console knows the system is checked at install, not here.",
+      "description": "The player's own copy of a game, by its good dumps. It pre-authorises nothing: the player answers the console's card. Whether the console knows the system is checked at install, not here.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["system", "sha1", "name"],
+      "required": ["system", "name", "dumps"],
       "properties": {
         "system": { "type": "string", "pattern": "^[a-z0-9_]{1,32}$", "not": { "enum": ["all", "manage"] } },
-        "sha1": { "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": { "type": "string", "pattern": "^[0-9a-f]{40}$" } },
         "name": { "$ref": "#/$defs/localizedRomName" },
-        "size": { "description": "The primary file's size in bytes, shown to the player.", "type": "integer", "minimum": 1, "maximum": 9007199254740992 }
+        "dumps": {
+          "description": "The dumps the package can use, the preferred one first. No SHA-1 may appear twice (ruya-pack and the console check it; a schema cannot).",
+          "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/romDump" }
+        }
+      }
+    },
+    "romDump": {
+      "description": "One good dump of the game (ADR-039 amendment 3).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha1"],
+      "properties": {
+        "sha1": { "description": "The dump's SHA-1; of a set, its primary member's.", "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "label": { "description": "The dump's catalogue notation (USA; Europe, Rev 1), in one spelling for every language. Shown on the game's own page only.", "$ref": "#/$defs/line", "maxLength": 32, "pattern": "\\S" },
+        "size": { "description": "The dump's primary file in bytes, shown to the player, never checked.", "type": "integer", "minimum": 1, "maximum": 9007199254740992 }
       }
     }
   }

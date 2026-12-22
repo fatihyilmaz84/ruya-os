@@ -6165,9 +6165,11 @@ expect_contains "vm-library-check.sh addedjudge: a record without added fails" "
 expect_contains "vm-library-check.sh addedjudge: no reply fails" "$(aj "" "$aj_floor" flatpak:t.New=new)" "no ListItems reply"
 # RUY-1985: vm-library-check.sh romlinkjudge reads ListItems (busctl --json=short): the port and its entry linked both ways.
 P=play.test.romlink_library
-rl_port() { # <matches json> [name]
-    printf '{"id":{"type":"s","data":"flatpak:%s"},"source":{"type":"s","data":"flatpak"},"play":{"type":"b","data":true},"play_rom_system":{"type":"s","data":"chip8"},"play_rom_system_name":{"type":"s","data":"CHIP-8"},"play_rom_name":{"type":"s","data":"%s"},"play_rom_size":{"type":"t","data":24},"play_rom_matches":{"type":"as","data":%s},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"flatpak:%s"},"source":{"type":"s","data":"flatpak"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":true}}]}}' \
-        "$P" "${2:-RomLink test ROM}" "$1" "$P"
+rl_port() { # <matches json> [name [labels json]]: by default the entry's label when it is a match
+    local labels="${3:-}"
+    [ -n "$labels" ] || { [ "$1" = "[]" ] && labels='{}' || labels="{\"rom:$S\":\"Test, Rev 1\"}"; }
+    printf '{"id":{"type":"s","data":"flatpak:%s"},"source":{"type":"s","data":"flatpak"},"play":{"type":"b","data":true},"play_rom_system":{"type":"s","data":"chip8"},"play_rom_system_name":{"type":"s","data":"CHIP-8"},"play_rom_name":{"type":"s","data":"%s"},"play_rom_size":{"type":"t","data":24},"play_rom_matches":{"type":"as","data":%s},"play_rom_match_labels":{"type":"a{ss}","data":%s},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"flatpak:%s"},"source":{"type":"s","data":"flatpak"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":true}}]}}' \
+        "$P" "${2:-RomLink test ROM}" "$1" "$labels" "$P"
 }
 rl_entry() { # <ports json> [size]
     printf '{"id":{"type":"s","data":"rom:%s"},"source":{"type":"s","data":"rom"},"rom_system":{"type":"s","data":"chip8"},"rom_size":{"type":"t","data":%s},"rom_ports":{"type":"as","data":%s},"installations":{"type":"aa{sv}","data":[{"id":{"type":"s","data":"rom:%s"},"source":{"type":"s","data":"rom"},"available":{"type":"b","data":true},"preferred":{"type":"b","data":true}}]}}' \
@@ -6180,6 +6182,9 @@ expect_contains "vm-library-check.sh romlinkjudge linked: no match fails" "$(rlj
 expect_contains "vm-library-check.sh romlinkjudge linked: no port back fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")" "$(rl_entry '[]')")" linked "$P" "$S")" "rom:$S ports []"
 expect_contains "vm-library-check.sh romlinkjudge linked: a size of 0 fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")" "$(rl_entry "[\"flatpak:$P\"]" 0)")" linked "$P" "$S")" "size 0"
 expect_contains "vm-library-check.sh romlinkjudge linked: another name fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]" Other)" "$(rl_entry "[\"flatpak:$P\"]")")" linked "$P" "$S")" "names Other"
+expect_contains "vm-library-check.sh romlinkjudge linked: no label fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]" "" '{}')" "$(rl_entry "[\"flatpak:$P\"]")")" linked "$P" "$S")" "labels {}, want {'rom:$S': 'Test, Rev 1'}"
+expect_contains "vm-library-check.sh romlinkjudge linked: another label fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]" "" "{\"rom:$S\":\"USA\"}")" "$(rl_entry "[\"flatpak:$P\"]")")" linked "$P" "$S")" "labels {'rom:$S': 'USA'}"
+expect_contains "vm-library-check.sh romlinkjudge apart: a label left fails" "$(rlj "$(ij_list "$(rl_port '[]' "" "{\"rom:$S\":\"Test, Rev 1\"}")")" apart "$P" "$S")" "want {}"
 expect_contains "vm-library-check.sh romlinkjudge linked: no entry fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")")" linked "$P" "$S")" "0 records hold rom:$S"
 expect_contains "vm-library-check.sh romlinkjudge apart: no match and no entry passes" "$(rlj "$(ij_list "$(rl_port '[]')")" apart "$P" "$S")" "PASS: romlink_judge apart"
 expect_contains "vm-library-check.sh romlinkjudge apart: a match left fails" "$(rlj "$(ij_list "$(rl_port "[\"rom:$S\"]")")" apart "$P" "$S")" "matches ['rom:$S'], want []"
@@ -7524,7 +7529,7 @@ python3 - "$rd/in.zip" <<'PY'
 import json, sys, zipfile
 m = {"format": 1, "id": "org.example.hellorecomp", "build": 1, "name": {"en": "Hello"},
      "run": {"runner": "native", "command": ["${payload}/chip8", "--rom", "${rom}"], "cwd": "${payload}"},
-     "requires": {"rom": [{"system": "chip8", "sha1": ["8" * 40], "name": {"en": "Old"}, "size": 418}]},
+     "requires": {"rom": [{"system": "chip8", "name": {"en": "Old"}, "dumps": [{"sha1": "8" * 40, "size": 418}]}]},
      "permissions": {"network": False}, "art": {"icon": "art/icon.png"}}
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("play.json", json.dumps(m))
@@ -7566,7 +7571,7 @@ rdjudge() { bash "$here/vm-play-check.sh" romlogjudge "$rdlog" "${1:-$rd/rom.bin
 # trust crate's golden grant; the parse of `flatpak info --show-permissions` keeps that line; without the sample, its ROM
 # text or its package it is SKIPPED.
 echo "== vm-play-check.sh rom-door: the ROM-door sample as a .play, requires.rom and the door's one line (RUY-1937, RUY-1973) =="
-rdjson() { python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); print(m["id"], m["run"]["command"], m.get("requires", {}).get("rom", [{}])[0].get("sha1"))' "$rd/out/play.json" 2>&1; }
+rdjson() { python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); r = m.get("requires"); print(m["id"], m["run"]["command"], r and [d["sha1"] for d in r["rom"][0]["dumps"]])' "$rd/out/play.json" 2>&1; }
 if rdpkg; then pass "rompkg: the folder is written"; else fail "rompkg: status $?"; fi
 got="$(rdjson)"
 [ "$got" = "org.example.x_romdoor ['\${payload}/run', '--rom', '\${rom}'] ['$(printf '8%.0s' $(seq 40))']" ] \
@@ -7579,7 +7584,7 @@ cmp -s "$rd/chip8" "$rd/out/payload/chip8" && [ "$(cat "$rd/out/payload/lib/libS
 rdpkg none || fail "rompkg none: status $?"
 got="$(rdjson)"
 [ "$got" = "org.example.x_romdoor ['\${payload}/run'] None" ] && pass "rompkg none: no requires and no \${rom} in the command (build 1)" || fail "rompkg none: '$got'"
-want='{"rom": [{"system": "chip8", "sha1": ["'"$(printf 'a%.0s' $(seq 40))"'"], "name": {"en": "T"}, "size": 418}]}'
+want='{"rom": [{"system": "chip8", "name": {"en": "T"}, "dumps": [{"sha1": "'"$(printf 'a%.0s' $(seq 40))"'", "size": 418}]}]}'
 rdpkg "$want" || fail "rompkg with requires: status $?"
 got="$(rdjson)"
 [ "$got" = "org.example.x_romdoor ['\${payload}/run', '--rom', '\${rom}'] ['$(printf 'a%.0s' $(seq 40))']" ] \
@@ -7634,7 +7639,8 @@ expect_contains "romfailjudge: AppExited with another reason FAILs" "$(rdfail)" 
 python3 -I -c 'import hashlib, json, re, sys
 rom = bytes.fromhex(re.sub(r";[^\n]*", "", open(sys.argv[1], encoding="utf-8").read()))
 need = json.load(open(sys.argv[2], encoding="utf-8"))["requires"]["rom"][0]
-sys.exit(0 if (need["system"], need["sha1"], need["size"]) == ("chip8", [hashlib.sha1(rom).hexdigest()], len(rom)) else 1)' \
+got = [(d["sha1"], d["size"]) for d in need["dumps"]]
+sys.exit(0 if need["system"] == "chip8" and got == [(hashlib.sha1(rom).hexdigest(), len(rom))] else 1)' \
     "$here/../samples/chip8/rom/test.ch8.hex" "$here/../samples/hello-recomp/package/play.json" \
     && pass "samples/hello-recomp's requires.rom is the ROM samples/chip8/rom/test.ch8.hex makes (sha1 and size)" || fail "samples/hello-recomp/package/play.json's requires.rom is not the test ROM"
 grep -q '"--rom"' "$here/../samples/hello-recomp/package/play.json" && grep -q 'printf("ROM %s: %zu bytes\\n"' "$here/../samples/chip8/src/main.c" \
