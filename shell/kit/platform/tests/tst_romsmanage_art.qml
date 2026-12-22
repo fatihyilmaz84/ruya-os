@@ -148,6 +148,7 @@ TestCase {
         tryCompare(image(c), "status", Image.Error)
         tryCompare(image(other), "status", Image.Ready)
         const before = [c.picture, other.picture]
+        const asked = calls().length
         compare(RomsManage.artUrl(alpha, root.token), before[0], "nothing was read yet")
         RomsManage.mockArt(alpha, "")
         data.read()
@@ -155,8 +156,8 @@ TestCase {
         compare(RomsManage.artUrl(beta, root.token), before[1], "a cover that is there keeps its URL")
         c.picture = RomsManage.artUrl(alpha, root.token)
         tryCompare(image(c), "status", Image.Ready)
-        compare(calls().length, 2)
-        compare(calls()[1], [alpha])
+        compare(calls().length, asked + 1)
+        compare(calls()[asked], [alpha])
     }
 
     // A cover of another shape fills the card.
@@ -180,7 +181,8 @@ TestCase {
         compare(calls().length, 2, "it is not in memory any more: the door was asked")
     }
 
-    // 500 games: only the cards that are there ask, and a fast scroll leaves the app's other calls their share.
+    // 500 games: only the cards that are there ask, and a fast scroll leaves the app's other calls their share. No number
+    // here depends on how fast the cards come (RUY-2183): the first answer is held until all of them have asked.
     function test_a_grid_of_500_asks_for_what_is_there() {
         const records = []
         for (let i = 0; i < 500; ++i) {
@@ -189,17 +191,34 @@ TestCase {
             rows.append({ entryId: id })
         }
         RomsManage.mockPut(records)
+        RomsManage.mockHold("OpenArt", true)
+        const start = Date.now()
         const g = createTemporaryObject(grid, root)
-        tryVerify(() => { const c = g.itemAtIndex(0); return c !== null && image(c).status === Image.Ready })
-        const opened = calls().length
-        verify(opened <= 2, "the page opened with " + opened + " calls")
+        const cards = 24   // two rows on screen, two in the view's cacheBuffer
+        tryVerify(() => RomsManage.mockArtState().waiting === cards, 20000)
+        RomsManage.mockHold("OpenArt", false)
+        tryVerify(() => {
+            for (let i = 0; i < cards; ++i) {
+                const c = g.itemAtIndex(i)
+                if (c === null || image(c).status !== Image.Ready)
+                    return false
+            }
+            return true
+        }, 20000)
+        const first = calls()[0].length
+        compare(calls().length, 1 + Math.ceil((cards - first) / 16), "calls of " + calls().map(ids => ids.length))
+        const asked = calls().reduce((all, ids) => all.concat(ids), [])
+        compare(asked.length, cards, "no cover is asked for twice")
+        compare(new Set(asked).size, cards)
         for (let i = 0; i < 20; ++i) {
             g.contentY += 600
             wait(20)
         }
         const last = g.indexAt(10, g.contentY + 10)
-        tryVerify(() => { const c = g.itemAtIndex(last); return c !== null && image(c).status === Image.Ready }, 8000)
-        verify(calls().length <= opened + 12, calls().length + " calls")
+        tryVerify(() => { const c = g.itemAtIndex(last); return c !== null && image(c).status === Image.Ready }, 20000)
+        // Five of the burst's ten calls, then the door's two a second.
+        const most = 5 + Math.ceil((Date.now() - start) / 500)
+        verify(calls().length <= most, calls().length + " calls, at most " + most)
         verify(calls().every(ids => ids.length <= 16))
         rows.clear()
     }

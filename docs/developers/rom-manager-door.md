@@ -89,7 +89,7 @@ CoverCard {
 - A plain `Image` needs a `sourceSize`, or each cover is decoded at its full size (up to 1024 pixels a side). `CoverCard` sets it.
 - After "Delete artwork" the kit drops every picture. Your cards follow as soon as you read the records again: their `art` is `""`.
 
-With `RUYA_SERVICES=mock` an entry with an `art` token has a small picture in a colour of its own. `RomsManage.mockArt(id, kind)` plays `"left-out"`, `"broken"`, `"huge"`, `"newer"` and a cover of another shape (`"300x200"`), and `mockArtState()` tells the calls made and the files still open.
+With `RUYA_SERVICES=mock` an entry with an `art` token has a small picture in a colour of its own. `RomsManage.mockArt(id, kind)` plays `"left-out"`, `"broken"`, `"huge"`, `"newer"` and a cover of another shape (`"300x200"`), and `mockArtState()` tells the calls made, the files still open and the pictures that wait for a call.
 
 ## Residual risk
 
