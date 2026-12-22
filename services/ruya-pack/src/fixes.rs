@@ -39,8 +39,10 @@ pub mod codes {
     pub const ROM_NOT_A_GAME: &str = "rom.not_a_game";
     /// The console's import refuses the file or the set (its own problem name in the message).
     pub const ROM_REFUSED: &str = "rom.refused";
-    /// The hash is a CHD container's, which matches no other copy of the disc.
-    pub const ROM_CHD: &str = "rom.chd";
+    /// The hash is a packed file's (a CHD, a CSO, ...), which matches no other copy of the disc.
+    pub const ROM_PACKED: &str = "rom.packed";
+    /// A game of an archive has the hash of one before it.
+    pub const ROM_DUPLICATE: &str = "rom.duplicate";
     /// The file does not tell which system it is for; the player chooses one on the console.
     pub const ROM_NO_SYSTEM: &str = "rom.no_system";
     /// The file whose hash is the game's is empty.
@@ -67,7 +69,8 @@ pub mod codes {
         RESOLVE_NOT_CHECKED,
         ROM_NOT_A_GAME,
         ROM_REFUSED,
-        ROM_CHD,
+        ROM_PACKED,
+        ROM_DUPLICATE,
         ROM_NO_SYSTEM,
         ROM_EMPTY,
         ROM_SCRATCH_FULL,
@@ -102,7 +105,8 @@ const FIXES: &[(&str, &str)] = &[
     // rom-hash
     ("rom.not_a_game", "Name a dump of a system the console knows, with its usual file extension; for a disc in tracks, name its .cue, .gdi or .m3u."),
     ("rom.refused", "Give the import what the message names: a set needs every file it lists next to it, and an archive must be whole, unencrypted and hold no other archive."),
-    ("rom.chd", "List the hash of the disc's cue, gdi or iso copy as well: run rom-hash on that copy."),
+    ("rom.packed", "Also list the hash of an unpacked copy, if there is one (cue, gdi, iso, adf): run rom-hash on that copy."),
+    ("rom.duplicate", "Nothing to do: dumps takes each hash once, and games has it."),
     ("rom.empty", "Name a whole dump: an empty file is a failed copy or a placeholder."),
     ("rom.scratch_full", "Unpack the archive yourself and run rom-hash on the file in it, or on its cue, gdi or m3u: that writes no temporary file."),
     ("rom.no_system", "Write the game's system into requires.rom yourself, as a system id of the console's systems.toml."),

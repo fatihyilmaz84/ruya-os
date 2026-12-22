@@ -216,7 +216,7 @@ fn a_chd_has_its_own_hash_and_a_warning() {
     let (game, o) = as_imported(dir.path(), "Game.chd");
     assert_eq!(game["system"], Value::Null);
     assert_eq!(game["sha1"], json!(digest::of(&chd).sha1_hex()));
-    assert_eq!(warnings(&o), ["rom.no_system", "rom.chd"]);
+    assert_eq!(warnings(&o), ["rom.no_system", "rom.packed"]);
 }
 
 /// An archive's game has the unpacked file's hash, and the system its unpacked bytes sign: the
@@ -302,7 +302,70 @@ fn a_cue_that_names_a_folder_is_refused_as_the_import_does() {
             .collect();
         assert_eq!(reasons, ["member-not-file"]);
         assert_eq!(reasons, refused(dir, "Game.cue"));
+        assert!(o.text.contains("member-not-file (t.bin)"), "{}", o.text);
     }
+}
+
+/// Every name with the problem that refuses the set is told, the names with another problem not.
+#[test]
+fn a_set_is_refused_with_the_names_at_fault() {
+    let dir = tempfile::tempdir().unwrap();
+    put(
+        dir.path(),
+        "Game.cue",
+        b"FILE \"../a.bin\" BINARY\n  TRACK 01 MODE1/2048\n\
+          FILE \"gone.bin\" BINARY\n  TRACK 02 MODE1/2048\n\
+          FILE \"sub/b.bin\" BINARY\n  TRACK 03 MODE1/2048\n",
+    );
+    let o = rom_hash(dir.path(), "Game.cue");
+    assert_eq!(o.exit, 1);
+    let problem = &o.json["problems"][0];
+    assert_eq!(problem["reason"], json!("member-not-sibling"));
+    let message = problem["message"].as_str().unwrap();
+    assert!(message.contains("(../a.bin, sub/b.bin)"), "{message}");
+}
+
+/// Every packed format has the warning, which names it; an unpacked one has none.
+#[test]
+fn a_packed_file_has_a_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    for (n, ext) in [
+        "cso", "pbp", "gcz", "rvz", "wux", "wua", "wbfs", "adz", "dms", "adf",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("Game.{ext}");
+        put(dir.path(), &name, &bytes(20 + n as u8, 2048));
+        let o = rom_hash(dir.path(), &name);
+        assert_ok(&o);
+        assert_eq!(warnings(&o).contains(&"rom.packed"), ext != "adf", "{ext}");
+        let told = o.text.contains(&format!("the .{ext} file as it is"));
+        assert_eq!(told, ext != "adf", "{}", o.text);
+    }
+}
+
+/// The same game twice in an archive is one game with its hash, and a warning that names the copy.
+#[test]
+fn a_game_twice_in_an_archive_is_listed_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (nes, gb) = (bytes(11, 4096), bytes(12, 2048));
+    let entries = vec![
+        entry("Again.nes", &nes),
+        entry("Game.gb", &gb),
+        entry("Game.nes", &nes),
+    ];
+    let out = File::create(dir.path().join("Games.zip")).unwrap();
+    write_zip(out, entries, Options::default()).unwrap();
+    let o = rom_hash(dir.path(), "Games.zip");
+    assert_ok(&o);
+    let games = o.json["games"].as_array().unwrap();
+    let paths: Vec<&str> = games.iter().map(|g| g["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["Games.zip/Again.nes", "Games.zip/Game.gb"]);
+    assert_eq!(warnings(&o), ["rom.duplicate"]);
+    let warning = &o.json["warnings"][0];
+    assert_eq!(warning["path"], json!("Games.zip/Game.nes"));
+    assert!(o.text.contains("hash as Games.zip/Again.nes"), "{}", o.text);
 }
 
 /// The games of an archive come with its problems: `ok` is false and the hashes are right.

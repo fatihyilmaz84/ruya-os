@@ -40,7 +40,7 @@
 //! A [`Failure`] ends either with `failed`; the files staged so far stay for `ruya-gamedata` to
 //! remove with `<job>/`.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Read, Seek};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -76,6 +76,10 @@ pub trait Sink {
     /// One line for the journal: a problem, with the entry it is about as [`shown`] makes it
     /// ([`Job::problem_because`]).
     fn journal(&mut self, line: &str);
+    /// The names a refused set gives that are its problem ([`sets::Recognised::at_fault`], each as
+    /// [`shown`] makes it), just before the set's `Message::Problem`, which has no names. For a
+    /// caller in this process (`ruya-pack rom-hash`): the helper's connection does not carry them.
+    fn at_fault(&mut self, _names: Vec<String>) {}
 }
 
 /// The messages alone (the journal lines are not kept).
@@ -693,8 +697,12 @@ impl Job<'_> {
         let recognised = sets::recognise(&items);
         drop(items);
         let scanning = self.scanning();
+        let mut at_fault: HashMap<usize, Vec<String>> = recognised.at_fault.into_iter().collect();
+        let mut incomplete = Vec::new();
         for (i, p) in recognised.problems {
+            let names = at_fault.remove(&i).unwrap_or_default();
             if scanning && p == Problem::MemberMissing {
+                incomplete.push((i, names));
                 continue;
             }
             if p == Problem::SetEmpty {
@@ -703,12 +711,13 @@ impl Job<'_> {
                 continue;
             }
             let (path, inner) = place.of(&found[i].name);
+            if !names.is_empty() {
+                self.sink.at_fault(names.iter().map(|n| shown(n)).collect());
+            }
             self.problem(p, &path, &inner)?;
         }
-        if scanning {
-            for (d, missing) in recognised.incomplete {
-                self.incomplete_set(&found[d].name, &missing)?;
-            }
+        for (d, missing) in incomplete {
+            self.incomplete_set(&found[d].name, &missing)?;
         }
         let mut out = Vec::new();
         for set in recognised.sets {

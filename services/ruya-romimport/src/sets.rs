@@ -102,10 +102,10 @@ pub struct Recognised {
     pub sets: Vec<Set>,
     pub loose: Vec<usize>,
     pub problems: Vec<(usize, Problem)>,
-    /// Of the refused sets, those refused as [`Problem::MemberMissing`]: the descriptor's index and
-    /// the names it gives that are not in the folder, in its order (a scan names them, ADR-048 A16
-    /// point 5).
-    pub incomplete: Vec<(usize, Vec<String>)>,
+    /// Of the refused sets, those refused for a name they give (`member-missing`, `member-not-file`,
+    /// `member-not-sibling`, ...): the descriptor's index and every name with that problem, in its
+    /// order (a scan names the missing ones, ADR-048 A16 point 5).
+    pub at_fault: Vec<(usize, Vec<String>)>,
 }
 
 /// A name a descriptor gives, and whether it is a data track (cue, gdi).
@@ -167,14 +167,14 @@ pub fn recognise(items: &[Item]) -> Recognised {
             seen: HashSet::from([d]),
             touched: Vec::new(),
             problem: None,
-            missing: Vec::new(),
+            faults: Vec::new(),
         };
         let found = build.set(d, kind);
         let Build {
             members,
             touched,
             problem,
-            missing,
+            faults,
             ..
         } = build;
         match (problem, found) {
@@ -197,8 +197,12 @@ pub fn recognise(items: &[Item]) -> Recognised {
                 for t in touched {
                     claimed[t] = true;
                 }
-                if problem == Problem::MemberMissing {
-                    out.incomplete.push((d, missing));
+                let names: Vec<String> = faults
+                    .into_iter()
+                    .filter_map(|(p, name)| (p == problem).then_some(name))
+                    .collect();
+                if !names.is_empty() {
+                    out.at_fault.push((d, names));
                 }
                 out.problems.push((d, problem));
             }
@@ -239,8 +243,8 @@ struct Build<'a, 'b> {
     /// The first problem met (the set is then refused; the rest is still resolved, so that all
     /// it names is claimed).
     problem: Option<Problem>,
-    /// The names it gives that are not in the folder, in its order.
-    missing: Vec<String>,
+    /// The names it gives that are no file of its folder, and why, in its order.
+    faults: Vec<(Problem, String)>,
 }
 
 impl Build<'_, '_> {
@@ -350,9 +354,7 @@ impl Build<'_, '_> {
                 Some(i)
             }
             Err(p) => {
-                if p == Problem::MemberMissing {
-                    self.missing.push(name.to_owned());
-                }
+                self.faults.push((p, name.to_owned()));
                 self.note(p);
                 None
             }

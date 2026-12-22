@@ -30,8 +30,9 @@ fn is_variation_selector(c: char) -> bool {
 /// and Bidi_Control (their own rules) and Prepended_Concatenation_Mark (drawn). Among them the tag
 /// characters, the Hangul fillers, the soft hyphen, the zero-width space, and three kinds of
 /// invisible mark: U+034F, the Khmer inherent vowels and the Mongolian selectors. Some real
-/// spellings use them; play-packages.md ("Text") says what to write instead. Generated: `the_table_is_unicodes` below derives it from
-/// regex-syntax's copy of the Unicode Character Database and prints it when it differs.
+/// spellings use them; play-packages.md ("Text") says what to write instead. Generated:
+/// `the_table_is_unicodes` below derives it from regex-syntax's copy of the Unicode Character
+/// Database and prints it when it differs.
 const INVISIBLE: &[(u32, u32)] = &[
     (0x00AD, 0x00AD),
     (0x034F, 0x034F),
@@ -207,9 +208,9 @@ fn check_characters(s: &str, multiline: bool) -> Result<(), TextFault> {
 
 /// The one rule for a text of a package: plain and visible. No control characters and no Unicode
 /// line separators (a line break, `\n`, only when `multiline`), no bidi controls, no invisible
-/// characters (a joiner only between visible ones, a variation selector only after one), no private use
-/// characters, combining marks only on a character and not in stacks, something to see, no markup, no
-/// inline links.
+/// characters (a joiner only between visible ones, a variation selector only after one), no private
+/// use characters, combining marks only on a character and not in stacks, something to see, no
+/// markup, no inline links.
 ///
 /// The spec text said such characters are stripped; a signed manifest is shown exactly as written,
 /// so the format refuses them and the developer removes them.

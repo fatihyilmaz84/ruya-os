@@ -15,12 +15,12 @@ use crate::Context;
 use ruya_fs::walk::{DirSource, Listing, Meta, ScanSource};
 use ruya_fs::Dir;
 use ruya_ids::set_kind;
-use ruya_romimport::import::{self, Drive, Ended};
+use ruya_romimport::import::{self, Drive, Ended, Sink};
 use ruya_romimport::limits::{MAX_DESCRIPTOR, MAX_WALKED};
 use ruya_romimport::names::archive_kind;
 use ruya_romimport::sets::named;
-use ruya_romimport::stage::{NoStage, Stage};
-use ruya_romimport::wire::{Entry, EntryKind, Message, Request, ScanIncomplete, Wanted};
+use ruya_romimport::stage::Stage;
+use ruya_romimport::wire::{Entry, EntryKind, Message, Request, Wanted};
 use ruya_romimport::Problem;
 use ruya_systems::{Boot, Group, OpenOnRead, ReadAt, Signed, Systems, IMAGE_SYSTEMS};
 use serde_json::{json, Value};
@@ -43,6 +43,13 @@ const SPEC: Spec = Spec {
 /// developer's temporary folder for a small hostile archive. A larger file is hashed unpacked, with
 /// no temporary file.
 const MAX_SCRATCH: u64 = 8 << 30;
+
+/// The extensions of the disc and disk formats that pack or leave out part of what they hold, with
+/// bytes that depend on the tool and settings that made the file: its hash is no other copy's.
+/// `systems.toml` lists most of them as extensions of their systems, but not that they are packed.
+const PACKED: [&str; 10] = [
+    "chd", "cso", "pbp", "gcz", "rvz", "wux", "wua", "wbfs", "adz", "dms",
+];
 
 /// The drive the import sees: the named file, and what it names when it is a set's descriptor.
 struct OneRom {
@@ -180,6 +187,29 @@ impl Stage for Scratch {
     }
 }
 
+/// What the import says, in its order: each message, and the names at fault of the refused set it
+/// is about.
+#[derive(Default)]
+struct Heard {
+    messages: Vec<(Message, Vec<String>)>,
+    /// Told before the message they belong to.
+    at_fault: Vec<String>,
+}
+
+impl Sink for Heard {
+    fn send(&mut self, msg: &Message) -> io::Result<()> {
+        let names = std::mem::take(&mut self.at_fault);
+        self.messages.push((msg.clone(), names));
+        Ok(())
+    }
+
+    fn journal(&mut self, _line: &str) {}
+
+    fn at_fault(&mut self, names: Vec<String>) {
+        self.at_fault = names;
+    }
+}
+
 /// The entry's system as the console's mover decides it: by its names, else by its boot track.
 fn sign<'s>(
     systems: &'s Systems,
@@ -243,6 +273,21 @@ fn tell(
         return;
     }
     let sha1 = entry.sha1_hex();
+    // The import tells every copy; `dumps` takes a hash once.
+    if let Some(first) = games
+        .iter()
+        .find(|g| g["sha1"] == json!(sha1) && g["system"] == json!(system))
+    {
+        reply.warnings.push(Item::new(
+            codes::ROM_DUPLICATE,
+            at,
+            format!(
+                "This has the same hash as {}, which is in the list already; it is left out.",
+                first["path"].as_str().unwrap_or_default()
+            ),
+        ));
+        return;
+    }
     let dump = format!("{{ \"sha1\": \"{sha1}\", \"size\": {size} }}");
     reply.text.push_str(&format!(
         "{at}: {}\n  system {}\n  sha1   {sha1}\n",
@@ -283,35 +328,17 @@ fn tell(
             .warnings
             .push(Item::new(codes::ROM_NO_SYSTEM, at.clone(), why));
     }
-    if ruya_ids::extension(&primary.name).as_deref() == Some("chd") {
+    let extension = ruya_ids::extension(&primary.name).unwrap_or_default();
+    if PACKED.contains(&extension.as_str()) {
         reply.warnings.push(Item::new(
-            codes::ROM_CHD,
+            codes::ROM_PACKED,
             at,
-            "This is the hash of the CHD file itself: it matches no cue, gdi or iso copy of the disc, and few other CHDs.",
+            format!(
+                "This is the hash of the .{extension} file as it is, not of the disc in it: it \
+                 matches no unpacked copy, and few other .{extension} files."
+            ),
         ));
     }
-}
-
-/// The files each set that misses one names in vain, by the set's title, in the import's order: its
-/// problem is only `member-missing`, but a scan by the same code names them.
-fn missing(drive: &OneRom, systems: &Systems) -> io::Result<Vec<ScanIncomplete>> {
-    let mut sent: Vec<Message> = Vec::new();
-    let started = Instant::now();
-    import::run(
-        drive,
-        systems,
-        &Request::Scan,
-        &mut NoStage,
-        &mut sent,
-        &|| started.elapsed(),
-    )?;
-    Ok(sent
-        .into_iter()
-        .filter_map(|message| match message {
-            Message::ScanIncomplete(set) => Some(set),
-            _ => None,
-        })
-        .collect())
 }
 
 /// `rom-hash`.
@@ -340,14 +367,14 @@ fn rom_hash(path: &Path, max_scratch: u64) -> Result<Reply, Stop> {
     let systems = Systems::parse(IMAGE_SYSTEMS).map_err(Stop::Io)?;
     let drive = OneRom::new(folder, name).map_err(|e| Stop::io("cannot read", folder, &e))?;
     let mut stage = Scratch::new(name, max_scratch);
-    let mut sent: Vec<Message> = Vec::new();
+    let mut heard = Heard::default();
     let started = Instant::now();
     let ended = import::run(
         &drive,
         &systems,
         &Request::Import(Wanted::Every),
         &mut stage,
-        &mut sent,
+        &mut heard,
         &|| started.elapsed(),
     )
     .map_err(|e| Stop::io("cannot read", path, &e))?;
@@ -373,13 +400,7 @@ fn rom_hash(path: &Path, max_scratch: u64) -> Result<Reply, Stop> {
         });
     }
 
-    let misses = |m: &Message| matches!(m, Message::Problem { problem, .. } if *problem == Problem::MemberMissing);
-    let mut incomplete = if sent.iter().any(misses) {
-        missing(&drive, &systems).map_err(|e| Stop::io("cannot read", path, &e))?
-    } else {
-        Vec::new()
-    };
-    for message in &sent {
+    for (message, names) in &heard.messages {
         match message {
             Message::Problem {
                 problem: Problem::Unreadable,
@@ -401,11 +422,8 @@ fn rom_hash(path: &Path, max_scratch: u64) -> Result<Reply, Stop> {
                     inner => format!("{path}/{inner}"),
                 };
                 let mut why = format!("The console's import refuses this: {problem}");
-                if *problem == Problem::MemberMissing {
-                    let title = ruya_systems::title(at.rsplit('/').next().unwrap_or(&at));
-                    if let Some(n) = incomplete.iter().position(|set| set.title == title) {
-                        why.push_str(&format!(" ({})", incomplete.remove(n).missing.join(", ")));
-                    }
+                if !names.is_empty() {
+                    why.push_str(&format!(" ({})", names.join(", ")));
                 }
                 why.push('.');
                 reply

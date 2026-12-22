@@ -660,6 +660,27 @@ fn a_member_that_is_not_a_plain_sibling_name_is_refused() {
     }
 }
 
+/// A refused set tells the names with its problem, the first met, and not those with another.
+#[test]
+fn a_refused_set_tells_the_names_at_fault() {
+    let audio = |name| (name, "AUDIO");
+    let f = Folder::new()
+        .text(
+            "g.cue",
+            &cue(&["gone", "sub/t.bin", "t.bin", "lost"].map(audio)),
+        )
+        .file("t.bin");
+    let r = f.recognise();
+    assert_eq!(r.problems, [(0, Problem::MemberMissing)]);
+    assert_eq!(
+        r.at_fault,
+        [(0, vec!["gone".to_owned(), "lost".to_owned()])]
+    );
+    // A set refused for no name of its own has none.
+    let f = Folder::new().text("g.cue", &cue(&[]));
+    assert!(f.recognise().at_fault.is_empty());
+}
+
 #[test]
 fn a_member_that_is_a_link_or_a_folder_is_refused() {
     let f = Folder::new()
