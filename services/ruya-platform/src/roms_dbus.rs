@@ -8,7 +8,8 @@
 //!   response back until then (`roms::replied`), whoever drains it.
 //! - `OpenRom` replies with the fds GameData1 gave, unchanged; each member holds its call's seat
 //!   (`roms::Held`), so the fds close when the reply was sent and only then is the seat released.
-//!   `OpenRomArt`'s fds hold theirs the same way. GameData1's reply message, with its own copies of the fds, is dropped right after it was read.
+//!   `OpenRomArt`'s fds hold theirs the same way. GameData1's reply message, with its own copies of
+//!   the fds, is dropped right after it was read.
 //! - `GrantLaunch` (`dbus.rs`) replies before the lookup that may answer a request waiting for that
 //!   launch record ([`run_lookup`]).
 //! - Requests, and their waits for a launch record, run out ([`watch_requests`]): the timer sleeps

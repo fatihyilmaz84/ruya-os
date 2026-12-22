@@ -427,7 +427,8 @@ out:
  * asked for, and the reply names each cover's entry, because one that has gone since is left out.
  * A cover is optional (none fetched yet, artwork off, offline), so no cover is never an error here.
  * A cache of the pictures is keyed by the token that came with each. A new cover has a new token,
- * which an app sees when it reads ListRoms again (Roms sends no signal for it). */
+ * which an app sees when it reads ListRoms again (Roms sends no signal for it). Left out here: after
+ * "busy" or "rate-limited" an app asks for the same entries again after a pause. */
 static void read_covers(sd_bus *bus, const struct entry *entries, int n)
 {
     int at = 0;

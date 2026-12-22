@@ -366,8 +366,9 @@
          once, at its first place; still, match them by id, because an id is left out, and the app
          is not told why, when: the instance may not see the entry, no entry has the id, the entry
          has no art (its record's `art` is ""; do not ask for those), or the file did not open.
-         With none left "ok" carries an empty array. Do not ask again for an id that was left out
-         until its record has another token.
+         With none left "ok" carries an empty array. An id that was left out may be asked for
+         again when its record has another token, when the app's grants changed (HeldChanged, an
+         "ok" RomAccessResponse), or when the page that shows it is opened anew; not before.
          The grant rules are OpenRom's: an entry the instance holds this time, or one of a system
          it may list ("roms.<system>" or "roms.all"). An instance with no ROM grant at all is
          "not-allowed". The grants are read again after the files were opened: a cover whose grant
@@ -768,8 +769,9 @@
          the ids and an id given twice is answered once, at its first place; still, match them by
          id, because an id is left out, and the manager is not told why, when no entry has it (any
          more), when its entry has no art (its record's `art` is ""; do not ask for those) or when
-         the file did not open. With none left "ok" carries an empty array. Do not ask again for
-         an id that was left out until EntriesChanged names it.
+         the file did not open. With none left "ok" carries an empty array. An id that was
+         left out may be asked for again when its record has another token, when EntriesChanged
+         names it, or when the page that shows it is opened anew; not before.
          The fds stay valid after a cover is replaced or removed; a new cover is a new token,
          announced in EntriesChanged's `changed`, and read with a new call. Any status but "ok"
          carries an empty array.
