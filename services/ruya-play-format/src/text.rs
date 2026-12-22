@@ -2,6 +2,7 @@
 
 use crate::limits::{MAX_LANGUAGE_TAG_BYTES, MAX_TEXT_MARKS, MAX_URL_BYTES, RESERVED_APP_NAMES};
 use crate::problem::codes;
+use crate::unassigned::UNASSIGNED;
 use unicode_normalization::char::is_combining_mark;
 
 /// A broken text rule: the stable code and a message for the developer.
@@ -18,16 +19,25 @@ fn is_joiner(c: char) -> bool {
     matches!(c, '\u{200C}' | '\u{200D}')
 }
 
-/// The characters that are drawn as nothing and that no text needs: Unicode 16.0.0's
-/// Default_Ignorable_Code_Point and general category Cf, without the marks (variation selectors
-/// are counted as marks), Join_Control and Bidi_Control (their own rules) and
-/// Prepended_Concatenation_Mark (drawn). Among them the tag characters, the Hangul fillers, the soft
-/// hyphen and the zero-width space. Generated: `the_table_is_unicodes` below derives it from
+/// The variation selectors VS1 to VS256: invisible marks that choose the form of the character
+/// before them (an emoji's colour form, a variant of an ideograph).
+fn is_variation_selector(c: char) -> bool {
+    matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// The invisible characters no text may have: Unicode 16.0.0's Default_Ignorable_Code_Point and
+/// general category Cf, without the variation selectors ([`is_variation_selector`]), Join_Control
+/// and Bidi_Control (their own rules) and Prepended_Concatenation_Mark (drawn). Among them the tag
+/// characters, the Hangul fillers, the soft hyphen, the zero-width space, and three kinds of
+/// invisible mark: U+034F, the Khmer inherent vowels and the Mongolian selectors. Some real
+/// spellings use them; play-packages.md ("Text") says what to write instead. Generated: `the_table_is_unicodes` below derives it from
 /// regex-syntax's copy of the Unicode Character Database and prints it when it differs.
 const INVISIBLE: &[(u32, u32)] = &[
     (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
     (0x115F, 0x1160),
-    (0x180E, 0x180E),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
     (0x200B, 0x200B),
     (0x2060, 0x2065),
     (0x206A, 0x206F),
@@ -42,9 +52,22 @@ const INVISIBLE: &[(u32, u32)] = &[
     (0xE01F0, 0xE0FFF),
 ];
 
-fn is_invisible(c: char) -> bool {
+/// Whether `c` is in one of `ranges`, which are in ascending order.
+fn is_in(ranges: &[(u32, u32)], c: char) -> bool {
     let c = u32::from(c);
-    INVISIBLE.iter().any(|&(from, to)| (from..=to).contains(&c))
+    let at = ranges.partition_point(|&(_, to)| to < c);
+    ranges.get(at).is_some_and(|&(from, _)| from <= c)
+}
+
+fn is_invisible(c: char) -> bool {
+    is_in(INVISIBLE, c)
+}
+
+/// Unicode's private use characters (Co) and noncharacters: they mean nothing outside one font or
+/// program, and in the shell's icon font they would be its icons.
+fn is_private(c: char) -> bool {
+    matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{FDD0}'..='\u{FDEF}' | '\u{F0000}'..='\u{10FFFF}')
+        || u32::from(c) & 0xFFFE == 0xFFFE
 }
 
 /// Unicode's line and paragraph separators: a second line in a text that is one line, and one more
@@ -53,15 +76,36 @@ fn is_line_separator(c: char) -> bool {
     matches!(c, '\u{2028}' | '\u{2029}')
 }
 
-/// Drawn as an empty space: white space, and the Braille cell without dots, a graphic symbol that
-/// no Unicode property calls blank. Fine between other characters, not as the whole text.
+/// Shows nothing of its own: white space, and the characters no Unicode property calls blank: the
+/// Braille cell without dots, the object replacement character, the Egyptian blanks and the musical
+/// null notehead. Fine between other characters, not as the whole text, and no base for a mark.
 fn is_blank(c: char) -> bool {
-    c.is_whitespace() || c == '\u{2800}'
+    c.is_whitespace()
+        || matches!(
+            c,
+            '\u{2800}' | '\u{FFFC}' | '\u{13441}' | '\u{13442}' | '\u{1D159}'
+        )
+}
+
+/// Not assigned in Unicode 16.0.0: a font draws a box at most. Not refused, because a newer Unicode
+/// version may assign it, but it is not something to see.
+fn is_unassigned(c: char) -> bool {
+    is_in(UNASSIGNED, c)
+}
+
+/// What a character of a text is to the one after it.
+#[derive(Clone, Copy, PartialEq)]
+enum After {
+    /// Neither a mark nor a joiner; a blank too.
+    Base,
+    Mark,
+    Joiner,
 }
 
 /// The characters of `s`, one after the other: none that is refused anywhere, the joiners only
-/// where they join, at most [`MAX_TEXT_MARKS`] marks in a row, and something to see. The text is
-/// judged as it is written, not normalised.
+/// where they join, a variation selector only directly after the character it varies, a mark only on
+/// a character, at most [`MAX_TEXT_MARKS`] marks in a row (selectors count), and something to see.
+/// The text is judged as it is written, not normalised.
 fn check_characters(s: &str, multiline: bool) -> Result<(), TextFault> {
     let refused = |code, what: &str, c: char| {
         Err((
@@ -81,8 +125,9 @@ fn check_characters(s: &str, multiline: bool) -> Result<(), TextFault> {
         ))
     };
     let mut visible = false; // some character is drawn
-    let mut base = false; // the last character that is no mark and no joiner is drawn
-    let mut joiner = false; // the last character is a joiner
+    let mut base = false; // the last character that is no mark and no joiner is there and no blank
+    let mut joining = false; // a joiner waits for the visible character after it (marks may come first)
+    let mut after = After::Mark; // what the last character is
     let mut marks = 0; // since the last character that is no mark; a joiner does not end the run
     for c in s.chars() {
         if is_bidi(c) {
@@ -94,13 +139,38 @@ fn check_characters(s: &str, multiline: bool) -> Result<(), TextFault> {
         if (c.is_control() && !(c == '\n' && multiline)) || is_line_separator(c) {
             return refused(codes::TEXT_CONTROL, "control character", c);
         }
+        if is_private(c) {
+            return refused(codes::TEXT_PRIVATE_USE, "private use character", c);
+        }
         if is_joiner(c) {
-            if joiner || !base {
+            if after == After::Joiner || !base {
                 return lone_joiner();
             }
-            joiner = true;
+            joining = true;
+            after = After::Joiner;
         } else if is_combining_mark(c) {
-            joiner = false;
+            if is_variation_selector(c) && !(base && after == After::Base) {
+                return Err((
+                    codes::TEXT_ZERO_WIDTH,
+                    format!(
+                        "The text contains the variation selector U+{:04X} that is not directly \
+                         after a visible character; remove it.",
+                        c as u32
+                    ),
+                ));
+            }
+            if !base {
+                return Err((
+                    codes::TEXT_MARKS,
+                    format!(
+                        "The text contains the combining mark U+{:04X} at its start or after a \
+                         space, where it has no character to stand on; it would be drawn over \
+                         something else.",
+                        c as u32
+                    ),
+                ));
+            }
+            after = After::Mark;
             marks += 1;
             if marks > MAX_TEXT_MARKS {
                 return Err((
@@ -112,16 +182,17 @@ fn check_characters(s: &str, multiline: bool) -> Result<(), TextFault> {
                 ));
             }
         } else {
-            if joiner && is_blank(c) {
+            base = !is_blank(c);
+            if joining && !base {
                 return lone_joiner();
             }
-            joiner = false;
+            joining = false;
+            after = After::Base;
             marks = 0;
-            base = !is_blank(c);
-            visible |= base;
+            visible |= base && !is_unassigned(c);
         }
     }
-    if joiner {
+    if joining {
         return lone_joiner();
     }
     if !visible {
@@ -136,8 +207,9 @@ fn check_characters(s: &str, multiline: bool) -> Result<(), TextFault> {
 
 /// The one rule for a text of a package: plain and visible. No control characters and no Unicode
 /// line separators (a line break, `\n`, only when `multiline`), no bidi controls, no invisible
-/// characters (a joiner only between visible ones), no stacks of combining marks, something to see,
-/// no markup, no inline links.
+/// characters (a joiner only between visible ones, a variation selector only after one), no private use
+/// characters, combining marks only on a character and not in stacks, something to see, no markup, no
+/// inline links.
 ///
 /// The spec text said such characters are stripped; a signed manifest is shown exactly as written,
 /// so the format refuses them and the developer removes them.
@@ -252,23 +324,29 @@ mod tests {
     use super::*;
     use regex::Regex;
 
-    /// `INVISIBLE` is what its comment says, by the Unicode data of the regex crate.
-    #[test]
-    fn the_table_is_unicodes() {
-        let class = Regex::new(
-            r"[[\p{Default_Ignorable_Code_Point}\p{Cf}]--[\p{M}\p{Join_Control}\p{Bidi_Control}\p{Prepended_Concatenation_Mark}]]",
-        )
-        .expect("class");
+    /// The ranges of the characters `class` matches, by the Unicode data of the regex crate.
+    fn ranges(class: &str) -> Vec<(u32, u32)> {
+        let class = Regex::new(class).expect("class");
         let mut table: Vec<(u32, u32)> = Vec::new();
         for c in '\0'..=char::MAX {
             if class.is_match(c.encode_utf8(&mut [0; 4])) {
                 let n = u32::from(c);
                 match table.last_mut() {
+                    // The surrogates are no characters: a range may span them.
                     Some(last) if last.1 + 1 == n => last.1 = n,
                     _ => table.push((n, n)),
                 }
             }
         }
+        table
+    }
+
+    /// `INVISIBLE` is what its comment says.
+    #[test]
+    fn the_table_is_unicodes() {
+        let table = ranges(
+            r"[[\p{Default_Ignorable_Code_Point}\p{Cf}]--[\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}\p{Join_Control}\p{Bidi_Control}\p{Prepended_Concatenation_Mark}]]",
+        );
         let printed: String = table
             .iter()
             .map(|(a, b)| format!("    (0x{a:04X}, 0x{b:04X}),\n"))
@@ -276,7 +354,29 @@ mod tests {
         assert!(INVISIBLE == table, "INVISIBLE should be:\n{printed}");
     }
 
-    /// The marks and the two small sets of this file are Unicode's too.
+    /// `UNASSIGNED` is Unicode's too, and both tables are in the order `is_in` needs.
+    #[test]
+    fn the_unassigned_characters_are_unicodes() {
+        let table = ranges(r"\p{Cn}");
+        let rows: Vec<String> = table
+            .chunks(6)
+            .map(|row| {
+                let row: Vec<String> = row
+                    .iter()
+                    .map(|(a, b)| format!("(0x{a:04X}, 0x{b:04X})"))
+                    .collect();
+                format!("    {},\n", row.join(", "))
+            })
+            .collect();
+        assert!(
+            UNASSIGNED == table,
+            "UNASSIGNED should be:\n{}",
+            rows.concat()
+        );
+        assert!(INVISIBLE.is_sorted() && UNASSIGNED.is_sorted());
+    }
+
+    /// The marks and the small sets of this file are Unicode's too.
     #[test]
     fn marks_joiners_and_direction_characters_are_unicodes() {
         let unassigned = Regex::new(r"\p{Cn}").expect("class");
@@ -284,6 +384,11 @@ mod tests {
             (r"\p{M}", is_combining_mark as fn(char) -> bool),
             (r"\p{Join_Control}", is_joiner),
             (r"\p{Bidi_Control}", is_bidi),
+            (r"[\p{Co}\p{Noncharacter_Code_Point}]", is_private),
+            (
+                r"[\p{Variation_Selector}--[\x{180B}-\x{180F}]]",
+                is_variation_selector,
+            ),
         ] {
             let re = Regex::new(class).expect("class");
             for c in '\0'..=char::MAX {

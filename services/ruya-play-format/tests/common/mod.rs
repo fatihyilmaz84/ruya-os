@@ -609,8 +609,37 @@ pub const BAD_TEXTS: &[(&str, &str)] = &[
     (" ", "text.empty"),
     ("\u{a0}\u{3000} ", "text.empty"),
     ("\u{2800}\u{2800}", "text.empty"), // the Braille cell without dots
-    (" \u{301}", "text.empty"),         // a mark on a space
-    ("\u{3164}", "text.zero_width"),    // the Hangul filler
+    ("\u{FFFC}", "text.empty"),         // the object replacement character
+    ("\u{1D159}\u{13441}", "text.empty"), // the null notehead, an Egyptian blank
+    ("\u{378}", "text.empty"),          // unassigned
+    // A mark with nothing to stand on is drawn beside the text.
+    ("\u{301}Game", "text.marks"),
+    ("\u{20E0}Game", "text.marks"),
+    ("A \u{20E0}\u{20DD}B", "text.marks"),
+    ("Game \u{301}", "text.marks"),
+    ("\u{2800}\u{301}", "text.marks"),
+    ("\u{1D159}\u{1D165}", "text.marks"),
+    // Private use and noncharacters.
+    ("\u{E000}", "text.private_use"),
+    ("Game \u{F8FF}", "text.private_use"),
+    ("\u{FDD0}", "text.private_use"),
+    ("Ga\u{FFFE}me", "text.private_use"),
+    ("Game\u{F0000}", "text.private_use"),
+    ("Game\u{10FFFF}", "text.private_use"),
+    // Invisible marks.
+    ("Ga\u{34F}me", "text.zero_width"),
+    ("\u{1780}\u{17B4}", "text.zero_width"),
+    ("\u{1780}\u{17B5}", "text.zero_width"),
+    ("\u{1820}\u{180B}", "text.zero_width"),
+    ("\u{1820}\u{180F}", "text.zero_width"),
+    // A variation selector varies the character right before it, once.
+    ("\u{FE0F}Game", "text.zero_width"),
+    ("Game \u{FE0F}", "text.zero_width"),
+    ("\u{2764}\u{FE0F}\u{FE0F}", "text.zero_width"),
+    ("e\u{301}\u{FE00}", "text.zero_width"),
+    ("\u{2764}\u{200D}\u{FE0F}x", "text.zero_width"),
+    ("\u{845b}\u{E0100}\u{E0101}", "text.zero_width"),
+    ("\u{3164}", "text.zero_width"), // the Hangul filler
     ("Game\u{115F}", "text.zero_width"),
     ("Ga\u{AD}me", "text.zero_width"),
     ("Game\u{E0001}\u{E0041}", "text.zero_width"), // tag characters
@@ -621,12 +650,14 @@ pub const BAD_TEXTS: &[(&str, &str)] = &[
     ("Game \u{200C}Two", "text.zero_width"),
     ("Game\u{200C} Two", "text.zero_width"),
     ("Ga\u{200C}\u{200D}me", "text.zero_width"),
+    ("a\u{200D}\u{301}", "text.zero_width"), // a joiner with only a mark after it
+    ("a\u{200D}\u{301} b", "text.zero_width"),
     (
         "G\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}",
         "text.marks",
     ),
     (
-        "G\u{334}\u{489}\u{FE0F}\u{34F}\u{301}\u{302}\u{303}",
+        "G\u{FE0F}\u{334}\u{489}\u{301}\u{302}\u{303}\u{304}",
         "text.marks",
     ),
     // A joiner does not start a new stack.
@@ -651,5 +682,10 @@ pub const GOOD_TEXTS: &[&str] = &[
     "\u{f66}\u{f92}\u{fb2}\u{f74}\u{f56}",                      // Tibetan
     "\u{845b}\u{e0100}\u{98fe}",                                // an ideographic variant
     "\u{2764}\u{fe0f} \u{1f468}\u{1f3fd}\u{200d}\u{1f680} 1\u{fe0f}\u{20e3}", // emoji
-    "\u{2813}\u{2800}\u{280a}",                                 // Braille with its space
+    "\u{1f3f3}\u{fe0f}\u{200d}\u{26a7}\u{fe0f}", // a flag: selector, joiner, selector
+    "\u{2813}\u{2800}\u{280a}",                  // Braille with its space
+    "\u{25cc}\u{301}",                           // a mark shown alone, on the dotted circle
+    "\u{647}\u{640} 1447",                       // Arabic: the Hijri sign, with a tatweel
+    "\u{989}\u{9ce}\u{9b8}\u{9ac}",              // Bengali: khanda ta by its own letter
+    "Game \u{378}",                              // unassigned today, next to something to see
 ];

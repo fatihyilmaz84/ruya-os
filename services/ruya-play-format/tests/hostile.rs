@@ -1057,6 +1057,8 @@ fn invisible_and_markup_text_is_refused() {
     assert_rejected(check(&fx), "text.zero_width");
     fx.manifest["name"] = json!({"en": format!("G{}ame", "\u{301}".repeat(7))});
     assert_rejected(check(&fx), "text.marks");
+    fx.manifest["name"] = json!({"en": "Game \u{E000}"});
+    assert_rejected(check(&fx), "text.private_use");
     fx.manifest["name"] = json!({"en": "Game\u{7}"});
     assert_rejected(check(&fx), "text.control");
     fx.manifest["name"] = json!({"en": "Mini"});

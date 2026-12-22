@@ -184,6 +184,7 @@ codes! {
     TEXT_CONTROL = "text.control",
     TEXT_BIDI = "text.bidi",
     TEXT_ZERO_WIDTH = "text.zero_width",
+    TEXT_PRIVATE_USE = "text.private_use",
     TEXT_MARKS = "text.marks",
     TEXT_MARKUP = "text.markup",
     TEXT_LINK = "text.link",

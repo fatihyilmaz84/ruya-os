@@ -231,13 +231,29 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 
 One rule holds for every text of the package: names, summary, description, version, tags, captions, permission reasons, a dump's label. The console refuses a text that breaks it; it never changes one.
 
-- **Something to see** (`text.empty`): at least one visible character. Spaces, the empty Braille cell (U+2800) and combining marks alone are none.
-- **No invisible characters** (`text.zero_width`, `text.bidi`, `text.control`): control characters (a line break is fine in `description`), direction controls, and everything Unicode calls default-ignorable or a format character and does not draw, such as the zero-width space, the soft hyphen, the Hangul filler and the tag characters. So the emoji flags of England, Scotland and Wales, which are made of tag characters, are refused.
-- **Joiners join** (`text.zero_width`): U+200C and U+200D are allowed between two visible characters, as Persian, Hindi and emoji such as a family need them; not at the start or end of a text, next to a space, or two in a row. For a Malayalam chillu at the end of a word use its own letter (U+0D7A to U+0D7F).
-- **At most 6 combining marks in a row** (`text.marks`): more would be drawn over the lines above and below. Vietnamese, Thai, Arabic with vowel marks, Hindi, Hebrew and Burmese stay below it. The marks are counted as you wrote them, without normalising; a joiner does not start a new count.
+- **Something to see** (`text.empty`): at least one visible character. White space is none, nor are the characters that draw nothing of their own: U+2800 (the empty Braille cell), U+FFFC, U+13441, U+13442 and U+1D159. A character that Unicode 16 has not assigned does not count either; next to others it is accepted.
+- **No control and direction characters** (`text.control`, `text.bidi`): a line break is fine in `description`.
+- **No invisible characters** (`text.zero_width`): everything Unicode calls default-ignorable or a format character is refused, such as the zero-width space, the soft hyphen, the Hangul fillers, U+034F, the Mongolian selectors and the tag characters. Accepted are only the Arabic, Syriac and Kaithi number and verse signs, which are drawn, and, in their place, the joiners and the variation selectors below. The emoji flags of England, Scotland and Wales are made of tag characters, so they are refused.
+- **Joiners join** (`text.zero_width`): U+200C and U+200D are allowed between two visible characters, as Persian, Hindi and emoji such as a family need them, also with marks in between; not at the start or end of a text, next to a space, or two in a row.
+- **One variation selector** (`text.zero_width`): U+FE00 to U+FE0F and U+E0100 to U+E01EF are allowed directly after a visible character, one for each.
+- **No private use characters and noncharacters** (`text.private_use`): U+E000 to U+F8FF, U+FDD0 to U+FDEF, U+F0000 and above, and the last two code points of each plane. They mean something in one font only.
+- **Marks stand on a character, at most 6 in a row** (`text.marks`): a combining mark at the start of a text or after a space would be drawn over what stands beside the text, and a stack over the lines above and below. To show a mark alone, put it on the dotted circle U+25CC. Vietnamese, Thai, Arabic with vowel marks, Hindi, Hebrew and Burmese stay within 6. The marks are counted as you wrote them, without normalising; a variation selector counts, and a joiner does not start a new count.
 - **No markup and no links** (`text.markup`, `text.link`): no `<b>`, no `://`.
 
-[`play.schema.json`](../../api/play/play.schema.json) does not know which characters are combining marks, so it takes a stack of them and a text of marks alone, and it takes the invisible characters beyond U+FFFF, such as the tag characters; only `ruya-pack` and the console check those.
+Some real spellings use a character the rule refuses. Write them like this:
+
+| Refused | Write instead |
+|---|---|
+| Malayalam: a chillu made with U+200D at the end of a word | Its own letter, U+0D7A to U+0D7F |
+| Bengali: khanda ta made with U+200D at the end of a word | Its own letter, U+09CE |
+| Arabic: heh with U+200D at the end, as in the sign of the Hijri year | Heh and a tatweel, U+0647 U+0640 |
+| Mongolian script: the vowel separator U+180E and the selectors U+180B to U+180D and U+180F | No exact spelling: leave the character out, which changes the shape of the letter, or write Mongolian in Cyrillic |
+| Hebrew, Arabic: the direction marks U+200E, U+200F and U+061C | Leave them out, and word the text so that a number, a bracket or a Latin name does not stand at its edge |
+| Hebrew: U+034F between points or accents | Leave it out |
+| Khmer: the inherent vowels U+17B4 and U+17B5 | Leave them out; they are never drawn |
+| Any language: the soft hyphen U+00AD | Leave it out; lines break at spaces |
+
+[`play.schema.json`](../../api/play/play.schema.json) cannot tell marks and unassigned characters from others and stops at U+FFFF. So it also takes a mark with nothing to stand on, a stack of marks, a joiner at the end with only marks after it, a variation selector after a mark, a text of unassigned characters alone, and the refused characters beyond U+FFFF, such as the tag characters; only `ruya-pack` and the console check those.
 
 ## Artwork
 
@@ -786,10 +802,11 @@ Common ones first:
 | `text.control` | Write plain text: no markup, no links, no control or invisible characters. |
 | `text.empty` | Write at least one visible character, or leave the field out. |
 | `text.link` | Write plain text: no markup, no links, no control or invisible characters. |
-| `text.marks` | Use at most 6 combining marks in a row; more are drawn over other text. |
+| `text.marks` | Put each combining mark on a character, at most 6 in a row; others are drawn over other text. The dotted circle U+25CC carries a mark shown alone. |
 | `text.markup` | Write plain text: no markup, no links, no control or invisible characters. |
+| `text.private_use` | Remove the character: private use characters and noncharacters mean something in one font only. |
 | `text.too_long` | Write plain text: no markup, no links, no control or invisible characters. |
-| `text.zero_width` | Remove the invisible character; a joiner (U+200C, U+200D) may only stand between two visible characters. |
+| `text.zero_width` | Remove the invisible character; a joiner (U+200C, U+200D) may only stand between two visible characters, a variation selector only directly after one. The guide's Text section lists other spellings. |
 | `trust.different_developer` | Sign the package with your developer key. |
 | `trust.needs_developer_mode` | Sign the package (ruya-pack sign), or turn on developer mode on the console. |
 | `url.invalid` | Use a plain https:// address. |

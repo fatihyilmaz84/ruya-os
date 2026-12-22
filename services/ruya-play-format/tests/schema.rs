@@ -66,7 +66,7 @@ fn text_errors(s: &Value, def: &str, text: &str) -> Vec<String> {
 // ----- accepts -------------------------------------------------------------------------------
 
 /// Every text the validator takes, the schema takes; what only the validator refuses is what the
-/// guide names (what needs to know a mark, characters beyond U+FFFF).
+/// guide names (what needs to know a mark or an unassigned character, characters beyond U+FFFF).
 #[test]
 fn the_text_rule_is_the_validators_as_far_as_a_schema_can_say_it() {
     let s = schema();
@@ -78,8 +78,17 @@ fn the_text_rule_is_the_validators_as_far_as_a_schema_can_say_it() {
         for (bad, code) in BAD_TEXTS {
             let got = check_plain(bad, def == "multiline").map_err(|(code, _)| code);
             assert_eq!(got, Err(*code), "{bad:?}");
-            let marks = *code != "text.zero_width" && bad.chars().any(is_combining_mark);
-            let beyond = marks || bad.chars().any(|c| c > '\u{FFFF}');
+            // The schema knows of the invisible characters and the blanks, but no class of
+            // characters: a mark, an unassigned one.
+            let beyond = *code == "text.marks"
+                || [
+                    "a\u{200D}\u{301}",
+                    "a\u{200D}\u{301} b",
+                    "e\u{301}\u{FE00}",
+                    "\u{378}",
+                ]
+                .contains(bad)
+                || bad.chars().any(|c| c > '\u{FFFF}');
             assert_eq!(
                 text_errors(&s, def, bad).is_empty(),
                 beyond,
@@ -98,17 +107,21 @@ fn the_text_rule_is_the_validators_as_far_as_a_schema_can_say_it() {
 #[test]
 fn each_character_is_judged_the_same_in_the_schema() {
     let s = schema();
+    let unassigned = Regex::new(r"^\p{Cn}$").expect("a regex");
     for def in ["line", "multiline"] {
         let pattern = |v: &Value| Regex::new(v.as_str().expect("a pattern")).expect("a regex");
         let takes = pattern(&s["$defs"][def]["pattern"]);
         let not = pattern(&s["$defs"][def]["not"]["pattern"]);
-        // All that is assigned but the ideographs of planes 2 and 3, and all that is private.
+        // All that is assigned but the ideographs of planes 2 and 3, the private planes aside.
         for c in ('\0'..='\u{1FFFF}').chain('\u{E0000}'..='\u{E0FFF}') {
             for text in [format!("a{c}a"), c.to_string()] {
                 let schema = takes.is_match(&text) && !not.is_match(&text);
                 let crate_ = check_plain(&text, def == "multiline").is_ok();
-                // A mark alone shows nothing: only the validator knows which characters are marks.
-                let same = c <= '\u{FFFF}' && (text.len() > c.len_utf8() || !is_combining_mark(c));
+                // Alone, a mark has no character to stand on and an unassigned character shows
+                // nothing: only the validator knows which characters these are.
+                let alone = text.len() == c.len_utf8();
+                let class = is_combining_mark(c) || unassigned.is_match(&text);
+                let same = c <= '\u{FFFF}' && !(alone && class);
                 assert!(
                     if same {
                         schema == crate_
