@@ -40,20 +40,51 @@ $OtherModes = @("Do-Check", "Do-Docs")
 # Rust helpers that take a path from the repository root: their callers are read, not their bodies.
 $RustHelpers = "repo_file|load_schema|repo"
 
-$Ast = "System.Management.Automation.Language"
+# The nodes of one type in a piece of PowerShell, itself included, in the order of the text. The tree of a file is
+# walked once (a walk costs a script block call per node); a piece of it is the stretch of that walk inside its extent.
+$AstTypes = @("CommandAst", "StringConstantExpressionAst", "VariableExpressionAst", "FunctionDefinitionAst", "SwitchStatementAst")
+$AstNodes = New-Object 'System.Runtime.CompilerServices.ConditionalWeakTable[object,object]'
 function Find-Ast($Node, [string]$Type) {
-    $t = "$Ast.$Type" -as [type]
-    return @($Node.FindAll({ param($n) $n -is $t }.GetNewClosure(), $true))
+    $file = $Node
+    while ($file.Parent) { $file = $file.Parent }
+    $byType = $null
+    if (-not $AstNodes.TryGetValue($file, [ref]$byType)) {
+        $byType = @{}
+        foreach ($t in $AstTypes) { $byType[$t] = New-Object System.Collections.Generic.List[object] }
+        foreach ($n in $file.FindAll({ param($n) $byType.ContainsKey($n.GetType().Name) }, $true)) { $byType[$n.GetType().Name].Add($n) }
+        foreach ($t in $AstTypes) {
+            $nodes = $byType[$t].ToArray()
+            [Array]::Sort([long[]]@($nodes | ForEach-Object { ([long]$_.Extent.StartOffset -shl 32) - $_.Extent.EndOffset }), $nodes)
+            $byType[$t] = $nodes
+        }
+        $AstNodes.Add($file, $byType)
+    }
+    if (-not $byType.ContainsKey($Type)) { throw "Find-Ast does not collect $Type" }
+    $all = $byType[$Type]
+    if ($Node -eq $file) { return $all }
+    $from = $Node.Extent.StartOffset; $to = $Node.Extent.EndOffset
+    $low = 0; $high = $all.Count
+    while ($low -lt $high) {
+        $mid = [int][Math]::Floor(($low + $high) / 2)
+        if ($all[$mid].Extent.StartOffset -lt $from) { $low = $mid + 1 } else { $high = $mid }
+    }
+    return @(for (; $low -lt $all.Count -and $all[$low].Extent.StartOffset -lt $to; $low++) { if ($all[$low].Extent.EndOffset -le $to) { $all[$low] } })
 }
 
-# The state of one run over one repository.
-function New-LintState([string]$Repo) {
+# The files git knows and the new ones it does not ignore.
+function Get-RepoFiles([string]$Repo) {
     $files = @(& $Git -C $Repo -c core.quotepath=false ls-files --cached --others --exclude-standard)
     if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw "git ls-files failed in $Repo" }
     $gone = @(& $Git -C $Repo -c core.quotepath=false ls-files --deleted)   # deleted, but not yet committed
     if ($gone.Count -gt 0) { $files = @($files | Where-Object { $_ -cnotin $gone }) }
+    return $files
+}
+
+# The state of one run over one repository.
+function New-LintState([string]$Repo, [string[]]$Files) {
+    if (-not $Files) { $Files = Get-RepoFiles $Repo }
     $s = [pscustomobject]@{
-        Repo = $Repo; Files = $files; Known = @{}; Folders = @{}; Tops = @{}; TopRegex = ""; Tails = @{}; PathMatcher = $null; NameMatcher = $null; PieceMatcher = $null; OwnNames = @(); Tokens = @{}
+        Repo = $Repo; Files = $files; Known = @{}; Folders = @{}; Tops = @{}; TopRegex = ""; Leaves = @{}; PathMatcher = $null; NameMatcher = $null; PieceMatcher = $null; OwnNames = @(); Tokens = @{}
         Problems = New-Object System.Collections.Generic.List[string]
         Reads = @{}                                                  # "part|path|folder?" -> the first reader
         Sites = New-Object System.Collections.Generic.List[object]   # what the lint could not decide
@@ -62,13 +93,10 @@ function New-LintState([string]$Repo) {
     $ends = @{}
     foreach ($f in $files) {
         $s.Known[$f] = $f
-        # Every tail of the path that ends in its file name: "x.md", "specs/x.md", "docs/specs/x.md".
         if ($f -match '\.[A-Za-z]\w*$') { $ends[$Matches[0].Substring(1)] = $true }
-        for ($t = $f; ; $t = $t.Substring($i + 1)) {
-            if (-not $s.Tails.ContainsKey($t)) { $s.Tails[$t] = New-Object System.Collections.Generic.List[string] }
-            $s.Tails[$t].Add($f)
-            if (($i = $t.IndexOf('/')) -lt 0) { break }
-        }
+        $leaf = $f.Substring($f.LastIndexOf('/') + 1)
+        if (-not $s.Leaves.ContainsKey($leaf)) { $s.Leaves[$leaf] = New-Object System.Collections.Generic.List[string] }
+        $s.Leaves[$leaf].Add($f)
         $s.Tops[($f -split '/')[0]] = $true
         for ($d = $f; ($i = $d.LastIndexOf('/')) -gt 0;) {
             $d = $d.Substring(0, $i)
@@ -77,10 +105,11 @@ function New-LintState([string]$Repo) {
         }
     }
     $s.TopRegex = "(?:" + ((@($s.Tops.Keys) | Sort-Object Length -Descending | ForEach-Object { [regex]::Escape($_) }) -join '|') + ")"
-    $fast = [System.Text.RegularExpressions.RegexOptions]"IgnoreCase, CultureInvariant, Compiled"
+    $fast = [System.Text.RegularExpressions.RegexOptions]"IgnoreCase, CultureInvariant"
+    if ($files.Count -gt 200) { $fast = $fast -bor [System.Text.RegularExpressions.RegexOptions]::Compiled }   # compiling costs more than reading a few files
     $s.PathMatcher = New-Object regex "(?<![\w.@+-])$($s.TopRegex)(?![\w@+-])(?=((?:/+[\w.@+-]+)*/?)([\s\S]?))", $fast
-    $s.NameMatcher = New-Object regex ("(?<=([\w.@+/-]+))\.(?:" + (@($ends.Keys | ForEach-Object { [regex]::Escape($_) }) -join '|') + ")(?![\w/])"), $fast
-    $s.PieceMatcher = New-Object regex "$BeforePiece($($s.TopRegex)(?:/[\w.@+-]+)*/?)[`"']", $fast
+    $s.NameMatcher = New-Object regex ("\.(?<=([\w.@+/-]+)\.)(?:" + (@($ends.Keys | ForEach-Object { [regex]::Escape($_) }) -join '|') + ")(?![\w/])"), $fast
+    $s.PieceMatcher = New-Object regex "[`"'](?=/?$($s.TopRegex))$BeforePiece/?($($s.TopRegex)(?:/[\w.@+-]+)*/?)[`"']", $fast
     return $s
 }
 
@@ -165,8 +194,15 @@ function Add-TokenReads($S, [string]$Part, [string]$File, [string]$Text) {
     foreach ($m in $S.NameMatcher.Matches($Text)) { $null = $names.Add($m.Groups[1].Value + $m.Value) }
     foreach ($n in $names) {
         if ($n -in $S.OwnNames) { continue }
-        while (-not $S.Tails.ContainsKey($n) -and $n.Contains('/')) { $n = $n.Substring($n.IndexOf('/') + 1) }
-        if ($S.Tails.ContainsKey($n)) { foreach ($f in $S.Tails[$n]) { $null = $files_.Add($f) } }
+        $same = $S.Leaves[$n.Substring($n.LastIndexOf('/') + 1)]
+        if (-not $same) { continue }
+        # The files whose path ends in the longest tail of $n that any has: "docs/specs/x.md", "specs/x.md", "x.md".
+        while ($true) {
+            $hits = @(foreach ($f in $same) { if ("/$f".EndsWith("/$n", "OrdinalIgnoreCase")) { $f } })
+            if ($hits.Count -gt 0) { break }
+            $n = $n.Substring($n.IndexOf('/') + 1)
+        }
+        foreach ($f in $hits) { $null = $files_.Add($f) }
     }
     foreach ($m in $S.PieceMatcher.Matches($Text)) {
         $p = $m.Groups[1].Value.TrimEnd('/')
@@ -191,7 +227,8 @@ $PathPrefix = [regex]'(?:\.|\}|\)|[$%]\w+(?::\w+)?)["'']?/+\z'
 $FileExtension = [regex]'\G\.\w'
 # What stands between two pieces of a path, and the next piece ($BeforePiece's `join` is also Join-Path, os.path.join and .join).
 $NextPiece = [regex]'\G[\s)]*(?:/|,|\+|\.join\(|\.push\(|(?<=[\s)]))\s*&?["'']/?([\w.@+-][\w.@+/-]*)["'']'
-$BeforePiece = '(?<=(?:/=?|\+=?|\.(?:push|joinpath|filePath|cd)\(|\b(?:join|Combine)\b[^;\n]*[\s,(])\s*&?)["'']/?'
+# A look back from behind the quote: PieceMatcher looks back only from a quote with a top-level name after it.
+$BeforePiece = '(?<=(?:/=?|\+=?|\.(?:push|joinpath|filePath|cd)\(|\b(?:join|Combine)\b[^;\n]*[\s,(])\s*&?["''])'
 
 # A path that starts at the repository root and goes on in a variable: nothing names what is read.
 $RootSite = '(?i)\$(?:\{(?:repo|root|repo_root)\}|(?:repo|root|repo_root)\b)/+(?:\.\./)*[$%{*]' +   # "$Repo\$name"
@@ -498,8 +535,9 @@ function Add-DeclaredProblems($S, $Map) {
     }
 }
 
-function Get-TestPartsProblems([string]$Repo) {
-    $S = New-LintState $Repo
+# $Files: the repository's files, for the self-test, which knows them; left out, git says.
+function Get-TestPartsProblems([string]$Repo, [string[]]$Files) {
+    $S = New-LintState $Repo $Files
     $file = Join-Path $Repo $TestPartsFile
     if (-not (Test-Path -LiteralPath $file)) { return @("$TestPartsFile does not exist") }
     try { $Map = ConvertFrom-TestParts ([IO.File]::ReadAllText($file)) } catch { return @("${TestPartsFile}: $($_.Exception.Message)") }
@@ -507,11 +545,9 @@ function Get-TestPartsProblems([string]$Repo) {
     foreach ($p in $Map.Parts.Keys) {
         foreach ($t in $Map.Parts[$p].State) { if ($t -cnotin $PartStates) { $S.Problems.Add("part ${p}: unknown state '$t' (known: $($PartStates -join ', '))") } }
     }
-    $all = @($Map.Harness, $Map.Core) + @($Map.Parts.Values | ForEach-Object { $_.Match })
+    $all = ConvertTo-GlobRegex (@($Map.HarnessGlobs) + @($Map.CoreOnly) + @($Map.Parts.Values | ForEach-Object { $_.Inputs }))
     foreach ($f in $S.Files) {
-        $known = $false
-        foreach ($m in $all) { if ($m.IsMatch($f)) { $known = $true; break } }
-        if (-not $known) { $S.Problems.Add("$f is in no part, not in harness and not in core.only") }
+        if (-not $all.IsMatch($f)) { $S.Problems.Add("$f is in no part, not in harness and not in core.only") }
     }
     Add-HarnessProblems $S $Map
     $clause = Get-TestClause $S
@@ -716,7 +752,7 @@ const HOSTILE: &str = "../../etc/passwd";
             $text = "$($files[$file])"
             if ($old -and -not $text.Contains($old)) { $failed += "${name}: the fixture $file does not hold '$old'"; continue }
             & $write $file $(if ($old) { $text.Replace($old, $new) } else { "$text`n$new" })
-            $found = @(Get-TestPartsProblems $dir)
+            $found = @(Get-TestPartsProblems $dir (@($files.Keys) + @($file) | Select-Object -Unique))
             if (@($found | Where-Object { $_ -cmatch $want }).Count -eq 0) { $failed += "$name was not found (findings: $($found -join ' | '))" }
             if ($files.Contains($file)) { & $write $file $text } else { Remove-Item -LiteralPath (Join-Path $dir $file) }
         }
@@ -725,7 +761,7 @@ const HOSTILE: &str = "../../etc/passwd";
     # The parts a changed path touches, by the map of this repository.
     $real = ConvertFrom-TestParts ([IO.File]::ReadAllText((Join-Path $Root $TestPartsFile)))
     $touch = @(
-        @("rust,vmlint", @("services/x.rs")), @("qt", @("shell/qml/x.qml")), @("rust,qt", @("shell/art/pads/x.svg")),
+        @("rust,vmlint", @("services/x.rs")), @("qt", @("shell/qml/x.qml", "shell/kit/qml/x.qml", "shell/cmake/x.cmake", "shell/qml/Shell.qml")), @("rust,qt", @("apps/x/x.qml")), @("qt,vmlint", @("shell/sounds/dreamglass/theme.json")), @("rust,qt", @("shell/art/pads/x.svg")),
         @("rust,qt,vmlint", @("scripts/dev.ps1")), @("rust,qt,vmlint", @("nobody/knows.txt")), @("rust,qt,vmlint", @("Shell/qml/x.qml")),
         @("", @("docs/LEAD.md", "AGENTS.md")), @("qt,vmlint", @("docs/dev-setup.md", "shell/x.cpp")), @("vmlint", @("scripts/lint-a/b.txt")), @("vmlint", @("docs/image-packages.md")), @("qt,vmlint", @("scripts/lint-a.txt"))
     )
