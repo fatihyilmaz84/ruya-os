@@ -226,6 +226,7 @@ qt_add_qml_module(ruyashell
         qml/StorePage.qml
         qml/AppDetailPage.qml
         qml/ArtGrid.qml
+        qml/LibraryCardState.qml
         qml/HeroBlock.qml
         qml/OptionsMenu.qml
         qml/SectionNav.qml

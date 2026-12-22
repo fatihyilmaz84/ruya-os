@@ -47,7 +47,8 @@ Item {
             Session.mockReset()
         }
 
-        function start() {
+        // Signs in; the library holds `items` items (0: any number).
+        function start(items = 12) {
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             tc.shell = createTemporaryObject(shellComponent, host)
@@ -58,7 +59,7 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(Profiles, "activeProfile", "p2")
-            tryVerify(() => Library.items.length === 12)
+            tryVerify(() => items === 0 || Library.items.length === items)
             tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
         }
 
@@ -107,6 +108,31 @@ Item {
             compare(ArtRoles.wide(undefined), "")
             compare(ArtRoles.tile(null), "")
             compare(ArtRoles.tile(undefined), "")
+        }
+
+        function test_cover_is_cover_tile_card_hero() {
+            compare(ArtRoles.cover({ hero: "h", card: "c", cover: "v", tile: "t" }), "v")
+            compare(ArtRoles.cover({ hero: "h", card: "c", tile: "t" }), "t")
+            compare(ArtRoles.cover({ hero: "h", card: "c" }), "c")
+            compare(ArtRoles.cover({ hero: "h" }), "h")
+            compare(ArtRoles.cover({ icon: "i", logo: "l" }), "", "icon and logo are no roles of this rule")
+            compare(ArtRoles.cover({ cover: "", tile: undefined, card: null, hero: "h" }), "h", "empty roles are skipped")
+            compare(ArtRoles.cover({ cover: "", tile: "", card: "", hero: "" }), "")
+            compare(ArtRoles.cover({}), "")
+            compare(ArtRoles.cover(null), "")
+            compare(ArtRoles.cover(undefined), "")
+        }
+
+        // The Games grid's 2:3 cards ask for the cover, the 16:9 ones (Home's Recent row) for the tile.
+        function test_games_card_asks_for_the_cover_role() {
+            Library.resetMockForTests("playart:" + artFixtures)
+            tryVerify(() => Library.items.some(i => (i.art.cover ?? "") !== "" && (i.art.card ?? "") !== ""), 2000)
+            const item = Library.items.find(i => (i.art.cover ?? "") !== "" && (i.art.card ?? "") !== "")
+            start(0)
+            tc.shell.openSection("games")
+            tryVerify(() => find("gameCard_" + item.id), 2000, "the card is in the grid")
+            compare(find("gameCard_" + item.id).picture, item.art.cover)
+            compare(find("recentCard_" + item.id).picture, item.art.card)
         }
 
         // ---- the surfaces ---------------------------------------------------------------------------

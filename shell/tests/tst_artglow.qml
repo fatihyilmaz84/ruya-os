@@ -533,13 +533,14 @@ Item {
             compare(recent.spacing, Theme.cardGap * u)
             const first = recent.currentItem
             tryVerify(() => artOf(first).sampled, 5000, "the picture of the focused Home card is sampled")
-            // Games: hero size, the documented gap.
+            // Games: the 2:3 cover and its caption (04 §5.9), the documented gap.
             openSection(1, "games")
             const grid = find("gamesGrid")
             tryVerify(() => grid.activeFocus, 2000)
             const game = grid.currentItem
-            compare(game.width, Theme.cardWidthHero * u)
-            compare(game.height, Theme.cardArtHeight(Theme.cardWidthHero) * u)
+            compare(game.width, Theme.cardWidthCover * u)
+            compare(artOf(game).height, Theme.cardCoverHeight(Theme.cardWidthCover) * u)
+            compare(game.height, artOf(game).height + Theme.cardCaptionHeight * u)
             compare(grid.cellWidth, game.width + Theme.cardGap * u)
             // Room for the glow on every side, and the leftover width split between left and right.
             const pad = Theme.glowPad * u

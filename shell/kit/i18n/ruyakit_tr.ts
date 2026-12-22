@@ -2,9 +2,9 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="tr_TR" sourcelanguage="en_US">
 <context>
-    <name>ArtCard</name>
+    <name>CardBase</name>
     <message>
-        <location filename="../qml/ArtCard.qml" line="+47"/>
+        <location filename="../qml/CardBase.qml" line="+51"/>
         <source>Closing</source>
         <translation>Kapanıyor</translation>
     </message>

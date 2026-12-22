@@ -77,7 +77,8 @@ public:
     // art.tile and art.icon = a picture of <dir>, see mockArtPath), or "installations" (the default items
     // and a .play "Turbo Racer", the title of the Flatpak one, never played: RUY-137), or "roms" (the default
     // items unplayed and two ROM entries, a two-disc set and an unavailable cartridge: RUY-144), or "playwith" (the
-    // "roms" scenario and two emulator apps: DuckStation plays psx, Mednafen psx and snes; RUY-1413). Every scenario
+    // "roms" scenario and two emulator apps: DuckStation plays psx, Mednafen psx and snes; RUY-1413), or
+    // "covers:<dir>" (sixteen games with one art role each: the shapes a cover card gets, RUY-1954). Every scenario
     // lists the pinned runner again and forgets the runner choices, the links, the preferences, the Play with choices
     // and the temporary guests.
     void reset(const QString &scenario);

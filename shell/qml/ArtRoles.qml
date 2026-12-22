@@ -9,8 +9,9 @@ import QtQuick
 //   wide(art)  hero, card, cover, tile: the surfaces wider than tall. The launch splash and the close card,
 //              the quick menu's picture, the app page's header, the Home hero and the screen saver (which
 //              also keeps only the apps for which this is not "").
-//   tile(art)  tile, card, cover, hero: the cards. The games grid, the Home Recent row and the Hub's
+//   tile(art)  tile, card, cover, hero: the 16:9 cards. The Apps grid, the Home Recent row and the Hub's
 //              running strip.
+//   cover(art) cover, tile, card, hero: the 2:3 cover cards of the Games grid (04 §5.9).
 //
 // The install sheets read the Inspect record of a package that is not installed yet (its `icon` is the
 // designed last fallback) and do not use this.
@@ -21,5 +22,9 @@ QtObject {
 
     function tile(art) {
         return art ? (art.tile || art.card || art.cover || art.hero || "") : ""
+    }
+
+    function cover(art) {
+        return art ? (art.cover || art.tile || art.card || art.hero || "") : ""
     }
 }

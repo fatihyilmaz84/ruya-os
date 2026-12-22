@@ -2,6 +2,7 @@ import QtQuick
 import RuyaKit
 
 // Small status pill (04 §5): one or two words in caps. kind: neutral | success | info | warning | error (RUY-802).
+// As wide as its words; an owner with less room sets a smaller `width` and the words elide (RUY-1954).
 Rectangle {
     id: badge
 
@@ -48,6 +49,8 @@ Rectangle {
         anchors.horizontalCenterOffset: badge.edge / 2
         textFormat: Text.PlainText
         objectName: "badgeLabel"
+        width: Math.min(implicitWidth, Math.ceil(badge.width - 2 * Theme.spaceS * badge.u - badge.edge))
+        elide: Text.ElideRight
         text: CapsText.upper(badge.text)
         color: badge.tone
         font.pixelSize: Theme.typeMicro * badge.u

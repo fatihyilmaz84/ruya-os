@@ -319,7 +319,10 @@ void MockLibraryBackend::reset(const QString &scenario)
         }
         // "manygames": eight more games, sixteen with the default eight: four rows of four at 1080p (the Games grid
         // that scrolls by rows, RUY-1336).
-        if (scenario == QLatin1String("manygames")) {
+        // "covers:<dir>": the same games with one art role each from <dir>, the shapes a cover card gets (04 §5.9, RUY-1954):
+        // a 2:3 cover, a 1.43 box, a 0.55 box, a .play cover, a wide card, a tile and none; one title takes two lines.
+        const bool covers = scenario.startsWith(QLatin1String("covers:"));
+        if (scenario == QLatin1String("manygames") || covers) {
             m_items.append({item("flatpak:org.example.Game9", "game", "Game Nine", 1749000000),
                             item("flatpak:org.example.Game10", "game", "Game Ten", 1748000000),
                             item("flatpak:org.example.Game11", "game", "Game Eleven", 1747000000),
@@ -328,6 +331,18 @@ void MockLibraryBackend::reset(const QString &scenario)
                             item("flatpak:org.example.Game14", "game", "Game Fourteen", 1744000000),
                             item("flatpak:org.example.Game15", "game", "Game Fifteen", 1743000000),
                             item("flatpak:org.example.Game16", "game", "Game Sixteen", 1742000000)});
+        }
+        if (covers) {
+            const QString dir = scenario.mid(7);
+            const QList<QPair<const char *, const char *>> art = {
+                {"cover", "romcover"}, {"cover", "boxwide"}, {"cover", "boxtall"}, {"cover", "playcover"},
+                {"card", "playcard"}, {"tile", "fourthree"}, {"", ""}};
+            for (int i = 0; i < m_items.size(); ++i) {
+                const auto &[role, file] = art.at(i % art.size());
+                if (*role)
+                    m_items[i].art.insert(QString::fromLatin1(role), dir + QLatin1Char('/') + QLatin1String(file) + QStringLiteral(".png"));
+            }
+            m_items[2].title = QStringLiteral("Portal 2: The Final Hours of the Aperture Science Laboratories");
         }
         // "play": one .play app with every field and the image roles (RUY-852; the real art is on the VM). It
         // has no screenshots, preview or trailer: the mock ships no image or video for them (RUY-886); "playart:<dir>"
