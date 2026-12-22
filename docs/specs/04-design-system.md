@@ -447,9 +447,10 @@ Method statuses become an error toast: `forbidden` "Only an admin can install fr
 **Download pill (planned, `DownloadPill.qml`, RUY-2019).** A flat tray item: the `download` glyph (`iconM`), `spaceXs`, then the percentage of the first running download in the list's order (`typeBody`; "42%", TR "%42"), one number also when more run or wait. The glyph alone while that download has no percentage (a USB drive is being looked through, a system update is being finished). It is there **only while something runs**: all paused, waiting, failed or finished, it goes; a failure or a finished download is told by the bell. Hidden behind an app with the tray, drawn over the Hub's scrim with it (§5.11). Accept opens the Downloads page; hints `A Open`, `LB RB Sections`. Accessible name "Downloads, %1%, %2" / "İndirmeler, %%1, %2" (%2 the title); without a percentage "Downloads, %2". Boards `Tray*`.
 
 **Download row (planned, `DownloadRow.qml`, RUY-2019; one row for the page and the Hub tab).** **140 u** high (a literal: the cover and `spaceS` above and below; the 112 u of a two-line row has no room for the bar), the list's width, `radiusL`, `spaceS` between rows, padding `spaceS`, right `spaceM`. On the page the Setting row's glass, in the Hub the Hub pill's fill; focused `focusFill` under the ring; `selectedFill` without the ring while its menu is open.
-- **Cover** 72 × 108 (2:3), `radiusM`, through `AppArt` and `ArtRoles.cover`, always filled (§5.9). A row that is no app shows a plate: `tileAccent("settings")` with `system_update` for the system, `tileAccent("store")` with `usb` for an import, the glyph `iconM`.
+- **Cover** 72 × 108 (2:3), `radiusM`, through `AppArt`. Picture: the card order of §5.13; icon card with the icon at 0.6 x the width (row 43, notification 34, big cover 243). A row that is no app shows a plate: `tileAccent("settings")` with `system_update` for the system, `tileAccent("store")` with `usb` for an import, the glyph `iconM`.
 - `spaceM`, then the text column, centred. **Line 1:** the name `typeBody` DemiBold, one line, elided; at its right the percentage `typeBody`, only while it runs and one is known. **Bar** (running and paused): `ProgressBar`, height `spaceS`, 8 above and below. **Last line:** `typeCaption` `text`, `spaceXxs` under the name when there is no bar; it says the state in words first, with a 28 u glyph before it where the table says so; a failure in `errorText`. One line, elided.
-- The options mark `more_horiz` (`iconM`) sits `spaceM` from the right edge while focused and only when the row has more than one action. No source badge, no captions between rows, no rate in the Hub.
+- The options mark `more_horiz` (`iconM`) sits at the end of the last line, `spaceM` from the right edge, while focused and only when the row has a menu (`02` §1.6). Its place (`iconM` and `spaceS`) is kept free at rest too, so the line is cut at the same letter with and without focus. No source badge, no captions between rows, no rate in the Hub.
+- **Accessible name:** the name, the last line, then the percentage ("Harbor Nights, 1.7 of 4.0 GB, 3 min left, 42 %" in the row's own strings); a failure's sentence is read as it stands.
 
 | State | Glyph | EN | TR |
 |---|---|---|---|
@@ -457,6 +458,7 @@ Method statuses become an error toast: `forbidden` "Only an admin can install fr
 | Running, no numbers | | Installing | Kuruluyor |
 | Waiting | | Waiting · 860 MB | Sırada · 860 MB |
 | Paused | `pause` | Paused · 1.7 of 4.0 GB | Duraklatıldı · 1,7 / 4,0 GB |
+| Paused, the console restarted since | `pause` | Paused · Starts over | Duraklatıldı · Baştan başlar |
 | Failed | `error` | Not enough space. Free up 1.2 GB. (else the reason, one sentence) | Yeterli alan yok. 1,2 GB yer açın. |
 | Update that waits | `download` | Update available · 1.4 → 1.5 | Güncelleme var · 1.4 → 1.5 |
 | Finished | `check_circle` | Installed · 5 min ago; Updated · 14:20 | Yüklendi · 5 dk önce; Güncellendi · 14:20 |
@@ -464,7 +466,7 @@ Method statuses become an error toast: `forbidden` "Only an admin can install fr
 | Import (title: the drive's name) | | Importing games · 1.2 of 3.1 GB | Oyunlar aktarılıyor · 1,2 / 3,1 GB |
 | Import, finished | `check_circle` | 12 games added · 2 problems | 12 oyun eklendi · 2 sorun |
 | `.play` from a drive | | Installing from USB · 0.9 of 1.2 GB | USB’den kuruluyor · 0,9 / 1,2 GB |
-| Steam | | Downloading in Steam | Steam’de indiriliyor |
+| Steam (not shown until RUY-2136) | | Downloading in Steam | Steam’de indiriliyor |
 
 **Downloads page (planned, `DownloadsPage.qml`, RUY-2019; the owner chose the layout with the cover, 2026-12-22: "ok you can do option A.").** A `Page` without the nav (a detail page), with the tray. Numbers at 1080p:
 
@@ -475,16 +477,19 @@ Method statuses become an error toast: `forbidden` "Only an admin can install fr
 | List | x 96, y 274, **1251** wide: the place less the cover and `spaceXxl` (72); whole rows only, four at 1080p, the last one in view (and the first, once scrolled) at `peekOpacity` while more lie beyond; scrolls by whole rows with the focus |
 | Cover | the focused row's cover, **405 × 608**, `radiusM`, right edge on the safe area, top on the list's; as high as the whole rows, 2:3; a plate row shows its plate with the glyph at 160; it cross-fades over `focusMs` (reduced motion: a cut); not focusable, not in the accessible tree |
 | UI size | 125 % and up (the place under 1700 u): no cover, the list at most 1200 wide. Where fewer than two rows fit under the title (200 %) the title and Checked go and the list starts 108 under the top safe-area edge, so two rows stay; the `Y` hint is dropped there |
-| Empty | `download_done` 64, "Nothing is downloading" / "İndirilen bir şey yok" `typeHeadline` DemiBold, "Apps and updates you start show up here." / "Başlattığınız uygulamalar ve güncellemeler burada görünür." `typeBody`, `spaceM` apart, centred in the place, all `text` (the page lies on the Backdrop) |
+| Empty | `download_done` 64, "Nothing is downloading" / "Şu anda indirilen bir şey yok" `typeHeadline` DemiBold, "Apps and updates you start show up here." / "Başlattığınız uygulamalar ve güncellemeler burada görünür." `typeBody`, `spaceM` apart, centred in the place, all `text` (the page lies on the Backdrop) |
 
 **Options over a row.** The standard sheet, its right edge on the safe area, its top on the row's top, clamped `spaceS` above the hint bar. On the page its ground is `panel` (`OptionsMenu.overArt`), because it lies over the big cover. The rows are in `02` §1.7. Boards `Page*`, `Side-*` (the three layouts shown).
 
 **Notification row (planned change of `NotificationRow.qml`, RUY-2020; one row for the bell's page and the Hub tab).** **112 u** high, `radiusL`, `spaceS` between rows, padding `spaceM`; ground and focus as the Download row's.
-- A 64 u slot: a game's or an app's item shows its **cover** 56 × 84 (2:3, radius 12, a literal), centred in the slot; every other item the badge as built (64 u, `toastBadgeFill(kind)`, the glyph `iconM`).
+- A 64 u slot: a game's or an app's item shows its **cover** 56 × 84 (2:3, radius 12, a literal; the picture as on the Download row), centred in the slot; every other item the badge as built (64 u, `toastBadgeFill(kind)`, the glyph `iconM`).
 - `spaceM`, then line 1: the title `typeBody`, **DemiBold while new, Regular once read**, one line, elided; at its right the time `typeCaption`. `spaceXxs` below, the detail `typeCaption` `text`, one line; a failure starts with `error` at 28 u and is in `errorText`.
-- On the detail's line, right-aligned, 12 apart (a literal): the 14 u dot while new, or the filled `push_pin` (32 u, `toastWarning`) on a pinned item, then `more_horiz` while focused and only with more than one action.
+- On the detail's line, right-aligned, 12 apart (a literal): the 14 u dot while new, or the filled `push_pin` (32 u, `toastWarning`) on a pinned item, then `more_horiz` while focused and only when the item has a menu; its place is kept free at rest.
 - **The focused row shows its whole text:** when the title or the detail is cut, the row grows by the lines it needs (at most two of the title, three of the detail; two and two is 184 high), over `focusMs`; the time stays on the first line. A pinned item is never cut, focused or not (148 with a two-line title).
 - **No action pills in the row** (built today): A does the first action, Options has them all.
+- **Accessible name:** title, detail, time, then "new" or "pinned" (the words of today's row).
+
+**Contrast (both rows).** `errorText` at 24 px is drawn on two grounds the gate of §7 does not measure for it yet: the page's glass over the Backdrop and the Hub pill's fill on `glassOpaque`, each also under `focusFill`. RUY-2132 adds both pairs at 4.5:1 for every theme. A theme that fails is fixed in its token, not in the row.
 
 **Notifications page (planned change of `NotificationsPage.qml` and `NotificationCentreView.qml`, RUY-2020; the owner, 2026-12-22: "A, newest first").** A section page: the nav, the bell's pill filled. Title "Notifications" / "Bildirimler"; the list and the cover stand where the Downloads page's do (x 96, y 274, 1251 wide; cover 405 × 608, a plate with the item's glyph for an item without art). First the **Quiet mode** toggle row (76 high, `notifications_paused`), then every item, 112 high: Quiet mode and four items at 1080p. Pinned items first, then newest first. **No captions** ("Pinned until resolved", "New" and "Earlier" go: the pin, the dot and the weight say it), no "N new", no Clear all button. Quiet mode scrolls away with the list. Focus on Quiet mode: no cover. UI sizes as on the Downloads page; at 200 % one item and the next. **Empty:** Quiet mode, then `notifications` 64, "No notifications" / "Bildirim yok", "New ones show up here." / "Yenileri burada görünür.", as the Downloads page's. Boards `Notes*`, `Order-*` (the two orders shown).
 
@@ -779,7 +784,7 @@ What each tab does, the keys and the navigation map are in `02` §1.6 ("Target")
 | Tab name | `spaceM` under the bar: y 152, height 58, `typeTitle` DemiBold, `text`; not focusable; the accessible heading |
 | Region | `spaceS` under the name: y 226, height **646**; scrolls with a `spaceL` fade at an edge that has more; the rest of the frame never scrolls |
 | Hints | the shell's `HintBar`, y 986 on the screen |
-| Tray | the status tray of §5.5 at its page place (centre `marginY` + 46, right edge `marginX`), above the scrim, always in the light ink; over the Hub it starts with the network glyph and, muted, `mic_off` (`iconM`, `spaceL` between groups); battery chips give way first, as on a page |
+| Tray | the status tray of §5.5 at its page place (centre `marginY` + 46, right edge `marginX`), above the scrim, always in the light ink; over the Hub it starts with the network glyph and, muted, `mic_off` (`iconM`, `spaceL` between groups); battery chips give way first, as on a page. Where the panel leaves less than the rest needs (about 125 % and up) the chips go, then the profile's name; where the clock alone would touch the panel (150 % and up) the tray is not drawn while the Hub is open |
 | Toast | the compact toast, at its page place under the top bar (y 150 on the screen) while the Hub is open |
 
 **Tab change.** The region cross-fades over `focusMs` while the new content moves in by `pageSlide` from the side of the step (RB: from the right); the bar's pill moves as `TabBar` does. Reduced motion: a cut. The frame does not move.
@@ -796,7 +801,7 @@ What each tab does, the keys and the navigation map are in `02` §1.6 ("Target")
 
 **Notifications tab (RUY-2020).** The bell page's view (§5.5 "Notification row", "Notifications page") at 688 wide, without the cover: Quiet mode (toggle row, 76), then the items, 112 high, pinned first, then newest first; no captions and **no Clear all row** (it is in a notification's Options). Quiet mode, four items and the top of a fifth under the fade. Empty: Quiet mode (focus), then the empty state of the page, centred in what is left. **Options:** the `OptionsMenu` beside the panel as on the Apps tab. Boards `NotesHub*` of the canvas in §5.5; the `Notifications*` boards of this canvas are history.
 
-**Downloads tab (RUY-2019).** The Downloads page's view (§5.5 "Download row") at 688 wide, without the cover and without the rate. "Checked 5 min ago" is `typeCaption` on the tab name's line, right-aligned to the content, so the list keeps the whole region: four rows and the top of a fifth under the fade. Empty: the page's empty state in the region, focus on the tab bar. **Options (Menu, or holding A):** the `OptionsMenu` beside the panel as on the Apps tab, with the Downloads row's actions of `02` §1.7; two rows and a divider are 278 high, three 362, four 446. The row keeps `selectedFill` while its menu is open. After Cancel download the menu closes, the focus is on the row now at its place (else the previous, else the tab bar) and a compact `info` toast says "%1: download cancelled". Boards `Hub*` of the canvas in §5.5; the `Downloads*` boards of this canvas are history.
+**Downloads tab (RUY-2019).** The Downloads page's view (§5.5 "Download row") at 688 wide, without the cover and without the rate. "Checked 5 min ago" is `typeCaption` on the tab name's line, right-aligned to the content, so the list keeps the whole region: four rows and the top of a fifth under the fade. Empty: the page's empty state in the region, focus on the tab bar. **Options (Menu, or holding A):** the `OptionsMenu` beside the panel as on the Apps tab, with the Downloads row's actions of `02` §1.7; two rows and a divider are 278 high, three 362, four 446. The row keeps `selectedFill` while its menu is open. After Cancel download the menu closes, the focus is on the row now at its place (else the previous, else the tab bar) and a compact `info` toast says "%1: download cancelled" (when it shows: `02` §1.6). Boards `Hub*` of the canvas in §5.5; the `Downloads*` boards of this canvas are history.
 
 **Icons.** Three glyphs are not in the subset: `apps` and `home` (new with this design) and `download` (f090, RUY-30's cut adds it).
 
@@ -812,7 +817,7 @@ What each tab does, the keys and the navigation map are in `02` §1.6 ("Target")
 | Apps tab, nothing runs | No app running / An app you start shows up here. | Çalışan uygulama yok / Başlattığınız uygulama burada görünür. |
 | Button under the list | Home | Ana ekran |
 | Options menu | Resume; Switch to; Close app; Details; App options | Devam et; Geç; Uygulamayı kapat; Ayrıntılar; Uygulama seçenekleri |
-| Downloads tab, nothing there | Nothing is downloading / Apps and updates you start show up here. | İndirilen bir şey yok / Başlattığınız uygulamalar ve güncellemeler burada görünür. |
+| Downloads tab, nothing there | Nothing is downloading / Apps and updates you start show up here. | Şu anda indirilen bir şey yok / Başlattığınız uygulamalar ve güncellemeler burada görünür. |
 | Notifications, Options | Clear; Clear all | Temizle; Tümünü temizle |
 | Downloads caption | Checked %1 ago | %1 önce denetlendi |
 | Output not switched (toast) | Could not switch the audio output | Ses çıkışı değiştirilemedi |

@@ -159,7 +159,7 @@ class Component extends DCLogic {
       update: ['download', L('Update', 'Güncelle')], restart: ['restart_alt', L('Restart now', 'Şimdi yeniden başlat')], steam: ['play_arrow', L('Open Steam', 'Steam’i aç')], dl: ['download', L('Open Downloads', 'İndirmeler’i aç')], set: ['settings', L('Open Settings', 'Ayarlar’ı aç')],
       nclear: ['close', L('Clear', 'Temizle'), 1], nall: ['clear_all', L('Clear all', 'Tümünü temizle')],
       details: ['info', L('Details', 'Ayrıntılar')], cancel: ['close', L('Cancel download', 'İndirmeyi iptal et'), 1], cancelI: ['close', L('Cancel import', 'İçe aktarmayı iptal et'), 1],
-      remove: ['close', L('Remove from list', 'Listeden kaldır'), 1], clear: ['clear_all', L('Remove all finished', 'Bitenlerin tümünü kaldır')]
+      remove: ['close', L('Remove from list', 'Listeden kaldır'), 1], clear: ['clear_all', L('Remove all finished', 'Bitenleri listeden temizle')]
     };
     const PAUSED = L('Paused', 'Duraklatıldı'), WAIT = L('Waiting', 'Sırada');
     const rate = (e, t) => wide ? L(' · ' + e, ' · ' + t) : '';
@@ -289,7 +289,7 @@ class Component extends DCLogic {
       coverStyle: 'left:' + (VW - mx - cw) + 'px;top:' + top + 'px;width:' + cw + 'px;height:' + ch + 'px;border-radius:18px;font-size:160px;' + (coverOn ? (note ? (fj.h !== undefined ? G(fj.h) : plain('tile' + ({ system_update: 'Settings', usb: 'Store' }[fj.g] || 'Settings'))) : fj.gl ? plain(fj.c) : G(fj.h)) : ''),
       speed: side === 'speed', speedStyle: 'left:' + (VW - mx - 464) + 'px;top:' + top + 'px;width:464px;border-radius:32px;padding:48px;display:flex;flex-direction:column;gap:16px;box-sizing:border-box',
       sp: { a: L('Download speed', 'İndirme hızı'), b: L('12.4 MB/s', '12,4 MB/sn'), c: L('1 waiting', '1 sırada'), d: L('3.2 GB to go', '3,2 GB kaldı') },
-      empty: key === 'empty', eIcon: note ? 'notifications' : 'download_done', e1: note ? L('No notifications', 'Bildirim yok') : L('Nothing is downloading', 'İndirilen bir şey yok'), e2: note ? L('New ones show up here.', 'Yenileri burada görünür.') : L('Apps and updates you start show up here.', 'Başlattığınız uygulamalar ve güncellemeler burada görünür.'),
+      empty: key === 'empty', eIcon: note ? 'notifications' : 'download_done', e1: note ? L('No notifications', 'Bildirim yok') : L('Nothing is downloading', 'Şu anda indirilen bir şey yok'), e2: note ? L('New ones show up here.', 'Yenileri burada görünür.') : L('Apps and updates you start show up here.', 'Başlattığınız uygulamalar ve güncellemeler burada görünür.'),
       emptyStyle: page ? 'left:' + mx + 'px;top:' + top + 'px;width:' + space + 'px;height:' + listH + 'px' : 'left:' + (mx + 36) + 'px;top:' + top + 'px;width:688px;height:' + listH + 'px',
       shadeStyle: 'height:' + (my + 64) + 'px', trayStyle: 'right:' + mx + 'px;top:' + my + 'px;' + ((hub && VW < 1500) || sheet || trayGone ? 'display:none;' : ''),
       pill: pill, wifi: hub, chip: chipOn, pillT: running ? L(running.bar + '%', '%' + running.bar) : '', bat: L('62%', '%62'),
