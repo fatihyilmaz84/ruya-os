@@ -18,6 +18,15 @@ pub fn warn(line: &str) {
     info(&format!("warning: {line}"));
 }
 
+/// The journal line of a mute or unmute (RUY-2101): `what` is "sound" or "microphone", `by` who
+/// or what changed it.
+pub fn mute(what: &str, muted: bool, by: &str) {
+    info(&format!(
+        "{what} mute {}: {by}",
+        if muted { "on" } else { "off" }
+    ));
+}
+
 /// A name or address made safe for one journal line: control characters (a newline in a name
 /// a remote device chose) become `?`.
 pub fn clean(text: &str) -> String {

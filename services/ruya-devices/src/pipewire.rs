@@ -125,15 +125,13 @@ fn classify_source(props: &Value) -> SourceKind {
     }
 }
 
-/// The `available` of the input route in use on the node's card device, "unknown" if none says.
-fn source_availability(objects: &[Value], props: &Value) -> Avail {
-    let (Some(device_id), Some(route_device)) = (
-        props["device.id"].as_u64(),
-        props["card.profile.device"].as_u64(),
-    ) else {
-        return Avail::Unknown;
-    };
-    let route = objects
+/// The card route a node plays or records through (`props` are the node's): the entry of its
+/// card's `Route` for the node's card device, in this direction ("output" or "input"). None for a
+/// node without a card route (Bluetooth, a virtual sink).
+fn node_route<'a>(objects: &'a [Value], props: &Value, direction: &str) -> Option<&'a Value> {
+    let device_id = props["device.id"].as_u64()?;
+    let route_device = props["card.profile.device"].as_u64()?;
+    objects
         .iter()
         .filter(|o| {
             o.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Device")
@@ -148,10 +146,14 @@ fn source_availability(objects: &[Value], props: &Value) -> Avail {
         .find(|r| {
             r["direction"]
                 .as_str()
-                .is_some_and(|d| d.eq_ignore_ascii_case("input"))
+                .is_some_and(|d| d.eq_ignore_ascii_case(direction))
                 && r["device"].as_u64() == Some(route_device)
-        });
-    match route.and_then(|r| r["available"].as_str()) {
+        })
+}
+
+/// The `available` of the input route in use on the node's card device, "unknown" if none says.
+fn source_availability(objects: &[Value], props: &Value) -> Avail {
+    match node_route(objects, props, "input").and_then(|r| r["available"].as_str()) {
         Some("yes") => Avail::Yes,
         Some("no") => Avail::No,
         _ => Avail::Unknown,
@@ -577,38 +579,48 @@ pub fn parse_snapshot(dump: &str) -> Result<Snapshot, String> {
 }
 
 /// The volume (0-100) and the mute of the node of this `media.class` and `node.name`, from the
-/// `Props` the dump already holds (what `wpctl get-volume` read until RUY-1251, one more process
-/// per refresh). The volume is the loudest channel (`channelVolumes`, else `volume`), a linear
-/// level that is shown on the cubic scale WirePlumber and the shell's slider use: 0.064 is 40.
-/// Rounded, clamped to 0-100.
+/// dump, read where `wpctl` reads and writes them: the `props` of the card route the node uses
+/// ([`node_route`]), and the node's own `Props` only without one. WirePlumber restores a saved
+/// mute and volume on the route, and the node's `Props` do not follow until the next change
+/// (RUY-2101: a muted speaker shown as not muted after a restart).
 pub fn parse_node_volume(json: &str, class: &str, name: &str) -> Result<(u32, bool), String> {
     let doc: Value = serde_json::from_str(json).map_err(|e| format!("pw-dump: {e}"))?;
     let objects = doc.as_array().ok_or("pw-dump: not an array")?;
-    let props = objects
+    let direction = if class == "Audio/Sink" {
+        "output"
+    } else {
+        "input"
+    };
+    objects
         .iter()
         .filter(|o| o.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Node"))
-        .filter(|o| {
-            let p = &o["info"]["props"];
+        .map(|o| &o["info"])
+        .filter(|node| {
+            let p = &node["props"];
             p["media.class"].as_str() == Some(class) && p["node.name"].as_str() == Some(name)
         })
-        .flat_map(|o| {
-            o["info"]["params"]["Props"]
-                .as_array()
-                .into_iter()
-                .flatten()
+        .find_map(|node| {
+            node_route(objects, &node["props"], direction)
+                .and_then(|route| level(&route["props"]))
+                .or_else(|| node["params"]["Props"].as_array()?.iter().find_map(level))
         })
-        .find(|p| p["mute"].is_boolean())
-        .ok_or_else(|| format!("pw-dump: no volume in the Props of {name}"))?;
+        .ok_or_else(|| format!("pw-dump: no volume for {name}"))
+}
+
+/// The volume and the mute a `props` object holds, `None` unless it has both. The volume is the
+/// loudest channel (`channelVolumes`, else `volume`), a linear level that is shown on the cubic
+/// scale WirePlumber and the shell's slider use: 0.064 is 40. Rounded, clamped to 0-100.
+fn level(props: &Value) -> Option<(u32, bool)> {
+    let muted = props["mute"].as_bool()?;
     let loudest = props["channelVolumes"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_f64)
         .reduce(f64::max)
-        .or_else(|| props["volume"].as_f64())
-        .ok_or_else(|| format!("pw-dump: no volume in the Props of {name}"))?;
+        .or_else(|| props["volume"].as_f64())?;
     let percent = (loudest.max(0.0).cbrt() * 100.0).round().clamp(0.0, 100.0) as u32;
-    Ok((percent, props["mute"].as_bool().unwrap_or(false)))
+    Some((percent, muted))
 }
 
 #[cfg(target_os = "linux")]
@@ -1208,6 +1220,73 @@ mod tests {
         assert!(one("").is_err(), "no Props");
         assert!(parse_node_volume(LEVELS, "Audio/Sink", "gone").is_err());
         assert!(parse_node_volume("{}", "Audio/Sink", "out").is_err());
+    }
+
+    /// The Dell after a mute and a restart (0.0.127, trimmed to what is read): the card's speaker
+    /// route and the sink on it, each with a mute and a linear volume; and, not from the Dell (it
+    /// has no microphone), a microphone of the same shape on another device of the card.
+    fn routed(route: (bool, f64), props: (bool, f64)) -> String {
+        let level = |(mute, v): (bool, f64)| {
+            format!(r#"{{"mute":{mute},"channelVolumes":[{v},{v}],"channelMap":["FL","FR"]}}"#)
+        };
+        let (route, props) = (level(route), level(props));
+        format!(
+            r#"[
+          {{"id":45,"type":"PipeWire:Interface:Metadata","props":{{"metadata.name":"default"}},
+           "metadata":[
+             {{"subject":0,"key":"default.audio.sink","value":{{"name":"alsa_output.pci-0000_00_1f.3.analog-stereo"}}}},
+             {{"subject":0,"key":"default.audio.source","value":{{"name":"mic"}}}}]}},
+          {{"id":39,"type":"PipeWire:Interface:Device","info":{{"props":{{
+             "device.name":"alsa_card.pci-0000_00_1f.3","device.api":"alsa","media.class":"Audio/Device"}},
+           "params":{{"Route":[
+             {{"index":3,"direction":"Output","name":"analog-output-speaker","available":"unknown","device":7,"props":{route}}},
+             {{"index":1,"direction":"Input","name":"analog-input-mic","available":"unknown","device":8,"props":{route}}}]}}}}}},
+          {{"id":64,"type":"PipeWire:Interface:Node","info":{{"props":{{
+             "media.class":"Audio/Sink","node.name":"alsa_output.pci-0000_00_1f.3.analog-stereo",
+             "device.id":39,"card.profile.device":7,"device.api":"alsa"}},
+           "params":{{"Props":[{props},{{"device":"front:0","latencyOffsetNsec":0}}]}}}}}},
+          {{"id":65,"type":"PipeWire:Interface:Node","info":{{"props":{{
+             "media.class":"Audio/Source","node.name":"mic",
+             "device.id":39,"card.profile.device":8,"device.api":"alsa"}},
+           "params":{{"Props":[{props}]}}}}}}
+        ]"#
+        )
+    }
+
+    #[test]
+    fn a_card_routes_volume_and_mute_win_over_the_nodes_props() {
+        let (saved, stale) = (0.342996, 1.0);
+        for muted in [true, false] {
+            let snap = parse_snapshot(&routed((muted, saved), (!muted, stale))).unwrap();
+            assert_eq!((snap.volume, snap.muted), (70, muted), "the speaker");
+            assert_eq!(snap.input_muted, muted, "the microphone");
+        }
+    }
+
+    #[test]
+    fn a_node_without_a_usable_route_keeps_its_own_props() {
+        let dump = routed((true, 0.342996), (false, 0.125));
+        let volume = |dump: &str| {
+            let name = "alsa_output.pci-0000_00_1f.3.analog-stereo";
+            parse_node_volume(dump, "Audio/Sink", name).unwrap()
+        };
+        // A sink of no card (Bluetooth, a virtual one), one of another card device, one of
+        // another card.
+        for (from, to) in [
+            (r#""device.id":39,"card.profile.device":7,"#, ""),
+            (r#""card.profile.device":7"#, r#""card.profile.device":9"#),
+            (r#"{"id":39,"#, r#"{"id":38,"#),
+        ] {
+            let other = dump.replace(from, to);
+            assert_ne!(other, dump);
+            assert_eq!(volume(&other), (50, false), "{from}");
+        }
+        // An input route on the sink's device number is not the sink's.
+        let swapped = dump.replace(r#""direction":"Output""#, r#""direction":"Input""#);
+        assert_eq!(volume(&swapped), (50, false));
+        // A route without a level says nothing.
+        let bare = dump.replace(r#""props":{"mute":true"#, r#""props":{"m":true"#);
+        assert_eq!(volume(&bare), (50, false));
     }
 
     #[test]

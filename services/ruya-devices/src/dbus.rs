@@ -109,6 +109,19 @@ impl AudioIface {
     fn view(&self) -> crate::audio::View {
         self.view.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
+
+    /// `InputMuted`'s write.
+    async fn mute_input(&self, muted: bool) -> fdo::Result<()> {
+        let status = with_audio(&self.audio, move |audio| audio.set_input_muted(muted)).await;
+        if status == crate::Status::Ok {
+            Ok(())
+        } else {
+            log::warn("setting the microphone mute failed");
+            Err(fdo::Error::Failed(
+                "no microphone, or PipeWire refused".to_owned(),
+            ))
+        }
+    }
 }
 
 #[interface(name = "org.ruyaos.Devices1.Audio")]
@@ -311,9 +324,16 @@ impl AudioIface {
     }
 
     #[zbus(property)]
-    async fn set_muted(&mut self, value: bool) {
+    async fn set_muted(
+        &mut self,
+        value: bool,
+        #[zbus(header)] header: Option<Header<'_>>,
+        #[zbus(connection)] connection: &Connection,
+    ) {
         let status = with_audio(&self.audio, move |audio| audio.set_muted(value)).await;
-        if status != crate::Status::Ok {
+        if status == crate::Status::Ok {
+            log::mute("sound", value, &asked_by(header.as_ref(), connection).await);
+        } else {
             log::warn("setting mute failed");
         }
     }
@@ -324,16 +344,19 @@ impl AudioIface {
     }
 
     #[zbus(property)]
-    async fn set_input_muted(&mut self, value: bool) -> zbus::fdo::Result<()> {
-        let status = with_audio(&self.audio, move |audio| audio.set_input_muted(value)).await;
-        if status == crate::Status::Ok {
-            Ok(())
-        } else {
-            log::warn("setting the microphone mute failed");
-            Err(zbus::fdo::Error::Failed(
-                "no microphone, or PipeWire refused".to_owned(),
-            ))
-        }
+    async fn set_input_muted(
+        &mut self,
+        value: bool,
+        #[zbus(header)] header: Option<Header<'_>>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> zbus::fdo::Result<()> {
+        self.mute_input(value).await?;
+        log::mute(
+            "microphone",
+            value,
+            &asked_by(header.as_ref(), connection).await,
+        );
+        Ok(())
     }
 
     #[zbus(property)]
@@ -834,6 +857,32 @@ pub struct BluetoothIface {
     /// Told when the Bluetooth devices changed, because a controller's family in `ListBatteries`
     /// comes from them (T-300).
     batteries: SharedBatteries,
+}
+
+/// Who sent this call, for a journal line: "asked by <program> (<unit>)". A caller that is gone or
+/// cannot be read is "asked by an unknown caller": the line is a trace, never a decision.
+async fn asked_by(header: Option<&Header<'_>>, connection: &Connection) -> String {
+    let pid = async {
+        let sender = header?.sender()?.clone();
+        let bus = fdo::DBusProxy::new(connection).await.ok()?;
+        bus.get_connection_unix_process_id(sender.into()).await.ok()
+    };
+    let read = |pid: u32, file: &str| std::fs::read_to_string(format!("/proc/{pid}/{file}")).ok();
+    let caller = match pid.await {
+        Some(pid) => read(pid, "comm").zip(read(pid, "cgroup")),
+        None => None,
+    };
+    match caller {
+        Some((comm, cgroup)) => caller_text(&comm, &cgroup),
+        None => "asked by an unknown caller".to_owned(),
+    }
+}
+
+/// [`asked_by`]'s text from the caller's `/proc/<pid>/comm` and `/proc/<pid>/cgroup` (cgroup v2:
+/// one line `0::<path>`, whose last part is the unit).
+fn caller_text(comm: &str, cgroup: &str) -> String {
+    let unit = cgroup.trim_end().rsplit('/').next().unwrap_or_default();
+    log::clean(&format!("asked by {} ({unit})", comm.trim_end()))
 }
 
 /// Root and the user the service runs as may open the controller pairing window (the bus policy
@@ -2756,16 +2805,29 @@ mod tests {
             lock(&audio).refresh().unwrap();
             AudioIface::new(audio)
         };
-        let mut without = make(false);
-        let refused = futures_lite::future::block_on(without.set_input_muted(true));
+        let without = make(false);
+        let refused = futures_lite::future::block_on(without.mute_input(true));
         assert!(
             matches!(refused, Err(zbus::fdo::Error::Failed(_))),
             "{refused:?}"
         );
         assert!(!without.input_muted());
-        let mut with = make(true);
-        futures_lite::future::block_on(with.set_input_muted(true)).unwrap();
+        let with = make(true);
+        futures_lite::future::block_on(with.mute_input(true)).unwrap();
         assert!(with.input_muted());
+    }
+
+    #[test]
+    fn a_mute_line_names_the_program_and_its_unit() {
+        assert_eq!(
+            caller_text(
+                "ruya-shell\n",
+                "0::/user.slice/user-972.slice/session-4.scope\n"
+            ),
+            "asked by ruya-shell (session-4.scope)"
+        );
+        // A program names itself: no second line from it.
+        assert_eq!(caller_text("a\nb\n", "0::/\n"), "asked by a?b ()");
     }
 
     #[test]
