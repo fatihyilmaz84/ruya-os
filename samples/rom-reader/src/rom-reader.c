@@ -316,7 +316,7 @@ out:
     return n;
 }
 
-/* OpenRom(id): its fds, each duplicated before the reply goes (the message owns its own), with
+/* OpenRom(id, max_fds): its fds, each duplicated before the reply goes (the message owns its own), with
  * close-on-exec set. The number of members, or -1 after saying why. */
 static int open_rom(sd_bus *bus, const char *id, struct ruya_rom_member *out, char **names)
 {
@@ -325,7 +325,10 @@ static int open_rom(sd_bus *bus, const char *id, struct ruya_rom_member *out, ch
     const char *status = NULL, *name = NULL;
     int fd = -1, n = 0, r;
 
-    r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, ROMS, "OpenRom", &error, &reply, "s", id);
+    /* The most fds this connection takes in one message: sd-bus has no limit of its own, so the
+     * largest set there is (128). With libdbus or QtDBus it is 16 until the app raises it. */
+    r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, ROMS, "OpenRom", &error, &reply, "su", id,
+                           (uint32_t)RUYA_ROM_MAX_MEMBERS);
     if (r >= 0)
         r = sd_bus_message_read(reply, "s", &status);
     if (r < 0) {

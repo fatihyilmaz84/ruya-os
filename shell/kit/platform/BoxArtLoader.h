@@ -86,10 +86,12 @@ private:
     void endAsked();
     // What a worker made of one file: the tokens it was asked for with, and its picture's form ("webp, 600 x 900"),
     // "" when it is no cover, null when every card was gone and it was not read.
+    // `drawn`: a card got its picture.
     struct Reading
     {
         QStringList tokens;
         QString form;
+        bool drawn = false;
     };
     void readingDone(const QString &id, const Reading &reading);
     // Ends the waits without a picture.

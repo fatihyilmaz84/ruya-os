@@ -41,6 +41,7 @@ RomPage {
     firstStop: grid
     reading: entries.call !== 0
     headOpacity: ready ? grid.headOpacity : 1
+    focusedName: grid.activeFocus && grid.currentItem ? (grid.currentItem as GameCard)?.fullName ?? "" : ""
     stateTexts: ({
         empty: {
             sentence: qsTr("No games in this system yet. Plug in a USB drive with your game files to add them.")
@@ -54,7 +55,7 @@ RomPage {
     // The rows the games ask for, in the door's order: every role every time (a ListModel takes its roles from what it
     // is given). The cover's URL is asked for at each reading: it changes only when there is another cover to ask for.
     function cards() {
-        return entries.list.map(e => ({ entryId: e.id, title: e.title, discs: e.discs, available: e.available,
+        return entries.list.map(e => ({ entryId: e.id, title: e.title, region: e.region ?? "", discs: e.discs, available: e.available,
                                         identified: e.identified, cover: RomsManage.artUrl(e.id, e.art) }))
     }
 
@@ -72,11 +73,29 @@ RomPage {
     }
 
     onRetried: entries.reload()
+    // Back from a game: its page has read the entry again, so a cover that could not be had here may have come there.
+    onVisibleChanged: {
+        if (visible)
+            grid.apply(cards(), "entryId")
+    }
 
     RomEntries {
         id: entries
         systemId: page.systemId
         onListChanged: page.sync()
+    }
+
+    component GameCard: CoverCard {
+        property string region: ""
+        // A title from the database names its region in brackets; one the player gave may not.
+        readonly property string fullName: region === "" || words((title.match(/[(\[][^)\]]*/g) ?? []).join(" ")).includes(words(region))
+            ? title : title + " (" + region + ")"
+        spokenTitle: fullName
+
+        // `text` as lower case words with one space around each.
+        function words(text) {
+            return " " + text.toLowerCase().split(/[\s,()\[\]]+/).filter(w => w !== "").join(" ") + " "
+        }
     }
 
     RomGrid {
@@ -92,7 +111,7 @@ RomPage {
             page.pushRequested("game", { entryId: row.entryId, title: row.title })
         }
 
-        delegate: CoverCard {
+        delegate: GameCard {
             id: card
 
             required property var model
@@ -103,11 +122,13 @@ RomPage {
             captionLines: grid.captionLines
             itemId: card.model.entryId
             title: card.model.title
+            region: card.model.region
             game: true
             art: ({ cover: card.model.cover })
             detail: card.model.discs > 1 ? qsTr("%n disc(s)", "A game card's second line: how many discs the set has", card.model.discs) : ""
             unavailable: !card.model.available
             unidentified: !card.model.identified
+            pillOffered: !grid.peeks(card.y, card.height, GridView.isCurrentItem)
             focused: GridView.isCurrentItem && GridView.view.activeFocus
             opacity: grid.opacityOf(card.y, card.height, GridView.isCurrentItem)
             Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }

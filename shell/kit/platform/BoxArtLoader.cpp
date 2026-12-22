@@ -219,8 +219,14 @@ void Loader::answered(const QString &status, const QVariantList &records)
                 reading.tokens.append(token);
                 for (const RequestPtr &q : std::as_const(requests)) {
                     reading.tokens.append(q->token);
-                    if (!q->isDone())
-                        q->finish(problem.isEmpty() ? decode(picture, q->size) : QImage());
+                    if (q->isDone())
+                        continue;
+                    const QImage image = problem.isEmpty() ? decode(picture, q->size) : QImage();
+                    if (!image.isNull())
+                        reading.drawn = true;
+                    else if (problem.isEmpty())
+                        qWarning("ruya-platform-binding: the box art of %s: it does not decode", qPrintable(id));
+                    q->finish(image);
                 }
             }
             file.reset();
@@ -285,9 +291,9 @@ void Loader::readingDone(const QString &id, const Reading &reading)
         else if (const auto it = m_without.find(id); it != m_without.end())
             it->remove(token);   // it is there after all: its URL stays as it is
     }
-    if (!reading.form.isEmpty() && !m_said) {
+    if (reading.drawn && !m_said) {
         m_said = true;
-        qInfo("ruya-platform-binding: box art: the first cover is read (%s)", qPrintable(reading.form));
+        qInfo("ruya-platform-binding: box art: the first cover is decoded (%s)", qPrintable(reading.form));
     }
     // Cards that asked for it meanwhile.
     QList<RequestPtr> later;
