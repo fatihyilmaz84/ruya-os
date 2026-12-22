@@ -542,8 +542,9 @@ function Test-ShotsFilterAndRetry {
 # them at a time, biggest file first (a size heuristic: the long ones start early, so the last one does not
 # run alone), each with its own log in <LogDir>. A file whose process exits non-zero, crashes (no "Totals"
 # line) or runs longer than $TimeoutSec fails the run and its log is named. Returns the sums and the failures.
-# -MakeCommand { param($file, $log) } returns @{ Exe; Args } and exists for the self-check below.
-function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]$TimeoutSec = 600, [scriptblock]$MakeCommand) {
+# -MakeCommand { param($file, $log) } returns @{ Exe; Args }, and -Clock { param($running) } seconds that go on when the
+# check says so, not when the PC is slow (RUY-2048): both exist for the self-check below.
+function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]$TimeoutSec = 600, [scriptblock]$MakeCommand, [scriptblock]$Clock) {
     New-Item -ItemType Directory -Force $LogDir | Out-Null
     Get-ChildItem $LogDir -Filter "*.txt" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
     if (-not $MakeCommand) {
@@ -555,7 +556,8 @@ function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]
     $running = @()
     $missing = @()
     $res = [pscustomobject]@{ Passed = 0; Failed = 0; Skipped = 0; Files = 0; Bad = @(); Lines = @() }
-    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $Clock) { $Clock = { $watch.Elapsed.TotalSeconds } }
     while ($queue.Count -gt 0 -or $running.Count -gt 0) {
         while ($queue.Count -gt 0 -and $running.Count -lt $Shards) {
             $f = $queue.Dequeue()
@@ -572,12 +574,13 @@ function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]
             $p = Start-Process -FilePath $cmd.Exe -ArgumentList $cmd.Args -PassThru -WindowStyle Hidden `
                 -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
             $null = $p.Handle    # keeps the exit code readable after the process ended (Windows PowerShell 5.1)
-            $running += [pscustomobject]@{ Proc = $p; Base = $base; Log = $log; Start = $clock.Elapsed.TotalSeconds }
+            $running += [pscustomobject]@{ Proc = $p; Base = $base; Log = $log; Start = (& $Clock $running) }
         }
         Start-Sleep -Milliseconds 100
         $still = @()
+        $now = & $Clock $running
         foreach ($r in $running) {
-            $timedOut = (-not $r.Proc.HasExited) -and (($clock.Elapsed.TotalSeconds - $r.Start) -gt $TimeoutSec)
+            $timedOut = (-not $r.Proc.HasExited) -and (($now - $r.Start) -gt $TimeoutSec)
             if (-not $r.Proc.HasExited -and -not $timedOut) { $still += $r; continue }
             if ($timedOut) { try { $r.Proc.Kill() } catch { } ; $r.Proc.WaitForExit(5000) | Out-Null }
             $res.Files++
@@ -605,7 +608,7 @@ function Invoke-QmlShards([string[]]$Files, [string]$LogDir, [int]$Shards, [int]
         }
         $running = $still
     }
-    $res | Add-Member -NotePropertyName Seconds -NotePropertyValue $clock.Elapsed.TotalSeconds
+    $res | Add-Member -NotePropertyName Seconds -NotePropertyValue $watch.Elapsed.TotalSeconds
     return $res
 }
 
@@ -632,15 +635,10 @@ function Test-QmlShardRunner {
     $names = "tst_ok1", "tst_ok2", "tst_fail", "tst_crash", "tst_hang"
     foreach ($n in $names) { Set-Content -LiteralPath (Join-Path $fx "$n.qml") -Value "x" }
     $ps = (Get-Command powershell.exe).Source
-    # RUY-928: the hang limit is derived from how long one powershell.exe takes to start and exit right now (a
-    # stand-in file needs about that long), so a loaded machine gets a longer limit: 10x the measurement, never
-    # under 4 s. The hang stand-in sleeps three times the limit, so it is always still running when killed.
-    $probe = [Diagnostics.Stopwatch]::StartNew()
-    & $ps -NoProfile -Command exit | Out-Null
-    $startupSec = $probe.Elapsed.TotalSeconds
-    $hangLimit = [int][Math]::Max(4, [Math]::Ceiling(10 * $startupSec))
-    $hangSleep = 3 * $hangLimit
-    Write-Host ("    shard runner self-check: powershell.exe start-up {0:N2} s, hang limit {1} s" -f $startupSec, $hangLimit)
+    # RUY-2048: no limit here is a guess about the PC. The runner's time stands still until the hanging file is the only one
+    # left (a look comes after the free places are filled, so the queue is empty then), and is past the limit from there on.
+    $hangLimit = 4
+    $aloneClock = { param($running) if (@($running).Count -eq 1 -and @($running)[0].Base -eq "tst_hang") { 1000 } else { 0 } }
     $make = {
         param($file, $log)
         $base = [IO.Path]::GetFileNameWithoutExtension($file)
@@ -648,13 +646,13 @@ function Test-QmlShardRunner {
         $body = switch ($base) {
             "tst_fail"  { "Set-Content -LiteralPath '$log' 'FAIL!  : x::test_y() boom'; Add-Content -LiteralPath '$log' 'Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 5ms'; exit 1" }
             "tst_crash" { "Set-Content -LiteralPath '$log' 'Start testing of x'; exit 3" }
-            "tst_hang"  { "Start-Sleep -Seconds $hangSleep" }
+            "tst_hang"  { "Start-Sleep -Seconds 600" }
             default     { "Set-Content -LiteralPath '$log' '$line'; exit 0" }
         }
         @{ Exe = $ps; Args = @("-NoProfile", "-Command", "`"$body`"") }
     }.GetNewClosure()
     $all = @($names | ForEach-Object { Join-Path $fx "$_.qml" })
-    $r = Invoke-QmlShards $all (Join-Path $fx "logs") 2 $hangLimit $make
+    $r = Invoke-QmlShards $all (Join-Path $fx "logs") 2 $hangLimit $make $aloneClock
     $bad = $r.Bad -join "`n"
     $ok = ($r.Files -eq 5) -and ($r.Bad.Count -eq 3) -and ($r.Passed -eq 8) -and ($r.Failed -eq 1) -and ($r.Skipped -eq 2) `
         -and ($bad -match 'tst_fail: failed .*tst_fail\.txt') -and ($bad -match 'tst_crash: crashed .*tst_crash\.txt') -and ($bad -match "tst_hang: hung \(killed after $hangLimit s\) .*tst_hang\.txt") `
@@ -665,12 +663,12 @@ function Test-QmlShardRunner {
     # RUY-994: a program that is not there (the build failed) is a named failure at once, not a wait for the limit.
     $gone = Join-Path $fx "build\tst_gone.exe"
     $makeGone = { param($file, $log) @{ Exe = $gone; Args = @("-input", "`"$file`"") } }.GetNewClosure()
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $g = Invoke-QmlShards $all (Join-Path $fx "logs-gone") 2 30 $makeGone
-    $goneSec = $clock.Elapsed.TotalSeconds
-    $goneOk = ($g.Files -eq 5) -and ($g.Bad.Count -eq 1) -and ($g.Bad[0] -eq "$gone not found: the build failed") -and ($g.Passed -eq 0) -and ($goneSec -lt 10)
-    if (-not $goneOk) { Write-Host ("    got: files $($g.Files), bad $($g.Bad.Count): $($g.Bad -join ' | '), {0:N1} s" -f $goneSec) -ForegroundColor Yellow }
-    Record "shard runner self-check (a missing test program is one FAILED naming the file, in seconds, not a wait for the limit)" $goneOk
+    # The clock goes on by a second per look: "at once" is one look, whatever the PC does (RUY-2048).
+    $looks = @{ N = 0 }
+    $g = Invoke-QmlShards $all (Join-Path $fx "logs-gone") 2 30 $makeGone { ++$looks.N; return $looks.N }
+    $goneOk = ($g.Files -eq 5) -and ($g.Bad.Count -eq 1) -and ($g.Bad[0] -eq "$gone not found: the build failed") -and ($g.Passed -eq 0) -and ($looks.N -le 1)
+    if (-not $goneOk) { Write-Host ("    got: files $($g.Files), bad $($g.Bad.Count): $($g.Bad -join ' | '), $($looks.N) looks") -ForegroundColor Yellow }
+    Record "shard runner self-check (a missing test program is one FAILED naming the file, at the first look, not a wait for the limit)" $goneOk
 
     # The same for CI's twin, scripts/run-qml-tests.sh (Git's bash), with a stand-in test program.
     # RUY-1232: the bash is lib-bash.ps1's Find-Bash (never the WSL launcher); none is a failure, not a skip.
@@ -681,13 +679,17 @@ function Test-QmlShardRunner {
     } else {
         $fake = "#!/bin/bash`nlog=`"`${2%,txt}`"; base=`$(basename `"`$4`" .qml)`ncase `$base in`n" +
             "  tst_fail) echo 'FAIL!  : x::test_y() boom' > `"`$log`"; echo 'Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 5ms' >> `"`$log`"; exit 1;;`n" +
-            "  tst_crash) echo Start > `"`$log`"; exit 3;;`n  tst_hang) sleep 30;;`n" +
+            "  tst_crash) echo Start > `"`$log`"; exit 3;;`n  tst_hang) exec sleep 600;;`n" +
             "  *) echo 'Totals: 3 passed, 0 failed, 1 skipped, 0 blacklisted, 5ms' > `"`$log`";;`nesac`n"
         $fakePath = Join-Path $fx "fake-tst.sh"
         [IO.File]::WriteAllText($fakePath, $fake, (New-Object System.Text.UTF8Encoding($false)))
+        # Only the hanging file gets the real limit of 2 s: a loaded PC can need longer for a file that ends (RUY-2048).
+        $limitHang = Join-Path $fx "limit-hang.sh"
+        [IO.File]::WriteAllText($limitHang, "timeout() { case `"`$*`" in *tst_hang*) command timeout `"`$@`";; *) shift; `"`$@`";; esac; }`n" +
+            "export -f timeout`nexec bash `"`$@`"`n", (New-Object System.Text.UTF8Encoding($false)))
         $env:RUYA_QML_TIMEOUT = "2"
         $logsSh = (Join-Path $fx "logs-sh") -replace '\\', '/'
-        $out = (& $bash (Join-Path $PSScriptRoot "run-qml-tests.sh") ($fakePath -replace '\\', '/') 2 $logsSh ($fx -replace '\\', '/') 2>&1 | Out-String)
+        $out = (& $bash ($limitHang -replace '\\', '/') ((Join-Path $PSScriptRoot "run-qml-tests.sh") -replace '\\', '/') ($fakePath -replace '\\', '/') 2 $logsSh ($fx -replace '\\', '/') 2>&1 | Out-String)
         $shExit = $LASTEXITCODE
         Remove-Item Env:\RUYA_QML_TIMEOUT -ErrorAction SilentlyContinue
         $shOk = ($shExit -eq 1) -and ($out -match 'tst_fail: failed .*logs-sh/tst_fail\.txt') -and ($out -match 'tst_crash: crashed or hung .*logs-sh/tst_crash\.txt') `
@@ -698,13 +700,13 @@ function Test-QmlShardRunner {
 
         # RUY-1202: the same script with a program that is not there: one named line, exit 1, at once, no per-file lines.
         $goneSh = ((Join-Path $fx "build\tst_gone") -replace '\\', '/')
-        $clockSh = [Diagnostics.Stopwatch]::StartNew()
-        $outGone = (& $bash (Join-Path $PSScriptRoot "run-qml-tests.sh") $goneSh 2 ((Join-Path $fx "logs-sh-gone") -replace '\\', '/') ($fx -replace '\\', '/') 2>&1 | Out-String)
+        # At once: it ends before it makes its log folder.
+        $goneLogs = Join-Path $fx "logs-sh-gone"
+        $outGone = (& $bash (Join-Path $PSScriptRoot "run-qml-tests.sh") $goneSh 2 ($goneLogs -replace '\\', '/') ($fx -replace '\\', '/') 2>&1 | Out-String)
         $goneShExit = $LASTEXITCODE
-        $goneShSec = $clockSh.Elapsed.TotalSeconds
         $goneShLines = @($outGone -split "`r?`n" | Where-Object { $_ -ne '' })
-        $goneShOk = ($goneShExit -eq 1) -and ($goneShLines.Count -eq 1) -and ($goneShLines[0] -eq "SHARD FAILED: $goneSh not found: the build failed") -and ($goneShSec -lt 10)
-        if (-not $goneShOk) { Write-Host ("    exit $goneShExit, {0:N1} s, output:`n$outGone" -f $goneShSec) -ForegroundColor Yellow }
+        $goneShOk = ($goneShExit -eq 1) -and ($goneShLines.Count -eq 1) -and ($goneShLines[0] -eq "SHARD FAILED: $goneSh not found: the build failed") -and -not (Test-Path -LiteralPath $goneLogs)
+        if (-not $goneShOk) { Write-Host "    exit $goneShExit, log folder $(Test-Path -LiteralPath $goneLogs), output:`n$outGone" -ForegroundColor Yellow }
         Record "shard runner (sh) self-check (CI's script names a missing test program once and exits 1 at once, no line per file)" $goneShOk
     }
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
@@ -3452,10 +3454,10 @@ function Test-ScriptSelfChecks {
     Test-StageTimesFormat
     Test-NativeCapture
     Test-NativeCaptureStalls
-    Test-CMakeConfigureCapture
-    Test-QmlNameParsing
     Step "services\target limit self-check (RUY-2066)"
     Test-RustTargetLimit
+    Test-CMakeConfigureCapture
+    Test-QmlNameParsing
     Test-AppLintCoverage
     Test-Duplicates
     Test-KitBoundary
