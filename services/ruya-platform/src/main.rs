@@ -162,7 +162,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         server
             .at(
                 OBJECT_PATH,
-                ManageIface::new(core.clone(), checks, gd.clone()),
+                ManageIface::new(core.clone(), checks, gd.clone(), after.clone()),
             )
             .await?;
         server

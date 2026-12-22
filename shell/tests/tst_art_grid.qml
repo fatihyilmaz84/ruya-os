@@ -87,12 +87,17 @@ Item {
             verify(onWholeRow(grid), label + ": scrolled by " + rowsScrolled(grid) + " rows")
         }
 
+        // The foot of a card's title as drawn, in the Shell's coordinates.
+        function captionFoot(card) {
+            const caption = findChild(card, "artCardTitle")
+            return caption.mapToItem(null, 0, caption.height).y
+        }
+
         // The focused card: whole, at full opacity, its caption above the fade of the shade.
         function checkFocusedClear(grid, label) {
             const card = grid.currentItem
             tryVerify(() => card.opacity === 1, 2000, label + ": the focused card is never drawn at peekOpacity")
-            const caption = findChild(card, "artCardTitle")
-            const bottom = caption.mapToItem(null, 0, caption.height).y
+            const bottom = captionFoot(card)
             verify(bottom <= shadeTop() + 0.5, label + ": the caption's foot " + bottom + " lies in the shade, which starts at " + shadeTop())
             const cardTop = card.mapToItem(null, 0, 0).y
             const gridTop = grid.mapToItem(null, 0, 0).y
@@ -244,10 +249,7 @@ Item {
                 verify(grid.currentItem.focused, label + ": its card shows it")
                 tryVerify(() => onWholeRow(grid), 2000, label + ": at rest on a whole row")
                 // The page's layout follows the new safe area on the next frame (as after a resize, below).
-                tryVerify(() => {
-                    const caption = findChild(grid.currentItem, "artCardTitle")
-                    return caption.mapToItem(null, 0, caption.height).y <= shadeTop() + 0.5
-                }, 2000, label + ": the caption settles above the shade")
+                tryVerify(() => captionFoot(grid.currentItem) <= shadeTop() + 0.5, 2000, label + ": the caption settles above the shade")
                 checkFocusedClear(grid, label)
             }
         }
@@ -293,8 +295,7 @@ Item {
             checkFocusedClear(grid, "1080p row 2")
             size(1280, 720)
             tryVerify(() => grid.height < 700, 2000, "the grid follows the window")
-            const caption = findChild(grid.currentItem, "artCardTitle")
-            tryVerify(() => caption.mapToItem(null, 0, caption.height).y <= shadeTop() + 0.5, 2000,
+            tryVerify(() => captionFoot(grid.currentItem) <= shadeTop() + 0.5, 2000,
                       "the grid scrolls the card back above the shade")
             // The grid re-aligns after the resize (`onHeightChanged` -> Qt.callLater(scrollToCurrent)): until it has run, the
             // old contentY is read against the new row height (RUY-1383: "scrolled by 1.42 rows" under load).

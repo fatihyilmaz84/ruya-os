@@ -8,16 +8,18 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use async_executor::Executor;
 use zbus::fdo::{ConnectionCredentials, DBusProxy};
 use zbus::message::Header;
 use zbus::names::{BusName, UniqueName};
-use zbus::object_server::SignalEmitter;
+use zbus::object_server::{ResponseDispatchNotifier, SignalEmitter};
 use zbus::{interface, Connection, MatchRule, MessageStream};
 
 use crate::door::{may_manage, may_notify, with, Manager};
 use crate::identity::Caller;
 use crate::lifecycle::{self, Event};
-use crate::roms_dbus::{request_record, send_notices, send_pending, BusGameData, Dict};
+use crate::roms::Lookup;
+use crate::roms_dbus::{request_record, run_lookup, send_notices, send_pending, BusGameData, Dict};
 use crate::roms_manage_dbus::{manage_request_record, send_manage_notices, send_manage_pending};
 use crate::{roms, roms_manage};
 use crate::{Platform, Status};
@@ -247,16 +249,23 @@ async fn send_unicast(conn: &Connection, names: &[String], event: Event) {
 }
 
 /// `org.ruyaos.Platform1.Manage` over the core, with the GameData1 the ROM door checks the
-/// player's answers with (`G`: the bus client, or the developer mock's collection).
+/// player's answers with (`G`: the bus client, or the developer mock's collection). `after` runs
+/// what follows a reply (zbus `ResponseDispatchNotifier`), as `RomsIface`'s does.
 pub struct ManageIface<G> {
     core: Shared,
     checks: Checks,
     gd: Arc<G>,
+    after: Arc<Executor<'static>>,
 }
 
 impl<G: BusGameData> ManageIface<G> {
-    pub fn new(core: Shared, checks: Checks, gd: Arc<G>) -> Self {
-        ManageIface { core, checks, gd }
+    pub fn new(core: Shared, checks: Checks, gd: Arc<G>, after: Arc<Executor<'static>>) -> Self {
+        ManageIface {
+            core,
+            checks,
+            gd,
+            after,
+        }
     }
 
     /// The message's sender, when `rule` allows its uid (from the bus): `Some(Some(uid))`;
@@ -324,19 +333,30 @@ impl<G: BusGameData> ManageIface<G> {
 
     /// A launch record call, root only (`GrantLaunch`, `EndLaunch`): `call` on the core; the
     /// `HeldChanged` it queued (a bind that grew, an end that shrank what an instance holds) goes
-    /// out through the ROM door's outbox.
+    /// out through the ROM door's outbox. The lookup a `GrantLaunch` leaves (a request that waited
+    /// for the record) runs once the reply was sent, so ruya-session never waits for GameData1.
     async fn launch_record(
         &self,
         header: &Header<'_>,
         conn: &Connection,
-        call: impl FnOnce(&mut Platform) -> Status,
-    ) -> String {
+        call: impl FnOnce(&mut Platform) -> (Status, Option<Lookup>),
+    ) -> ResponseDispatchNotifier<String> {
         if self.caller(header, conn, may_notify).await.is_none() {
-            return Status::NotAllowed.as_str().to_owned();
+            return ResponseDispatchNotifier::new(Status::NotAllowed.as_str().to_owned()).0;
         }
-        let status = answer(with(&self.core, call));
+        let (status, lookup) = with(&self.core, call).unwrap_or((Status::Failed, None));
         send_pending::<G>(&self.core, conn).await;
-        status
+        let (reply, sent) = ResponseDispatchNotifier::new(status.as_str().to_owned());
+        if let Some(lookup) = lookup {
+            let (core, gd, conn) = (self.core.clone(), self.gd.clone(), conn.clone());
+            self.after
+                .spawn(async move {
+                    sent.await;
+                    run_lookup(&core, &*gd, &conn, lookup).await;
+                })
+                .detach();
+        }
+        reply
     }
 }
 
@@ -404,7 +424,7 @@ impl<G: BusGameData> ManageIface<G> {
         rom_id: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
-    ) -> String {
+    ) -> ResponseDispatchNotifier<String> {
         self.launch_record(&header, conn, |door| {
             roms::grant_launch(door, profile_id, app_id, scope, rom_id)
         })
@@ -418,9 +438,9 @@ impl<G: BusGameData> ManageIface<G> {
         scope: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
-    ) -> String {
+    ) -> ResponseDispatchNotifier<String> {
         self.launch_record(&header, conn, |door| {
-            roms::end_launch(door, profile_id, scope)
+            (roms::end_launch(door, profile_id, scope), None)
         })
         .await
     }

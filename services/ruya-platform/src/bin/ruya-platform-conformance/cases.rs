@@ -432,6 +432,26 @@ impl Ctx {
         App::spawn(app_name(n), app_of(n))
     }
 
+    /// A fresh app the console started without a ROM (`Launch` first, as Session1's GrantLaunch
+    /// comes for every run), its connection 0 open: its `hash` and `pick` requests reach the
+    /// player at once (ADR-048 A24).
+    fn launched(&mut self) -> Result<App, String> {
+        let mut app = self.app()?;
+        self.launch(&app, "", Status::Ok)?;
+        app.peer.open()?;
+        Ok(app)
+    }
+
+    /// A fresh app that asked by the hash of [`ONE`] on its connection 0 before its launch record
+    /// came (ADR-048 A24): the app, the request's args and its id.
+    fn asked_early(&mut self) -> Result<(App, String, String), String> {
+        let hash = format!(r#"{{"system":"nes","sha1s":["{}"]}}"#, primary_sha1(ONE)?);
+        let mut app = self.app()?;
+        app.peer.open()?;
+        let request = self.request(&mut app, "hash", &hash)?;
+        Ok((app, hash, request))
+    }
+
     /// A fresh instance of the image's manager app (RUY-1390), not launched yet.
     fn manager(&mut self) -> Result<App, String> {
         let n = self.next_manager;
@@ -950,6 +970,13 @@ impl Ctx {
     /// The mock's SetAdmin: `profile`'s role changes at once.
     fn set_admin(&self, profile: &str, admin: bool) -> Result<(), String> {
         self.mock_ok("SetAdmin", &(profile, admin))
+    }
+
+    /// `f`, with every ListEntries of the mock's collection taking `ms` meanwhile.
+    fn stalled(&self, ms: u32, f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        self.mock_ok("StallGameData", &(ms,))?;
+        let result = f();
+        result.and(self.mock_ok("StallGameData", &(0u32,)))
     }
 
     /// `f`, with the scenario's profile a standard one meanwhile; it is an admin again afterwards,
@@ -1532,8 +1559,7 @@ pub const CASES: &[Case] = &[
         name: "a-picked-rom-is-granted-once-and-opens-as-one-set",
         covers: &[REQUEST, RESPONSE, LIST_ROMS, OPEN_ROM],
         run: |ctx| {
-            let mut app = ctx.app()?;
-            app.peer.open()?;
+            let mut app = ctx.launched()?;
             // Before any grant nothing is listed or opened, whether the entry exists or not.
             ctx.roms(&mut app, "list 0 psx", LIST_ROMS, Status::NotAllowed)?;
             let open = format!("open-rom 0 {SET3}");
@@ -1574,8 +1600,7 @@ pub const CASES: &[Case] = &[
         run: |ctx| {
             // ADR-048 A23: the record hash is of the bytes after the copier header, which `header`
             // counts; the fd is the whole file.
-            let mut app = ctx.app()?;
-            app.peer.open()?;
+            let mut app = ctx.launched()?;
             let dump = sha1_hex(HEADERED_DUMP.0.repeat(HEADERED_DUMP.1).as_bytes());
             let hash = format!(r#"{{"system":"snes","sha1s":["{dump}"]}}"#);
             ctx.granted(&mut app, "hash", &hash, "once", &[HEADERED])?;
@@ -1585,9 +1610,17 @@ pub const CASES: &[Case] = &[
                 return Err(format!("ListRoms held header: {header}, expected {want}"));
             }
             ctx.opens_whole(&mut app, HEADERED)?;
+            // The whole file's SHA-1 does not name it: the player cannot answer with that entry.
+            let mut other = ctx.launched()?;
+            let whole = [HEADERED_HEADER, HEADERED_DUMP].map(|(letter, n)| letter.repeat(n));
+            let whole = sha1_hex(whole.concat().as_bytes());
+            let hash = format!(r#"{{"system":"snes","sha1s":["{whole}"]}}"#);
+            let request = ctx.request(&mut other, "hash", &hash)?;
+            ctx.answer(&request, "once", &[HEADERED], Status::InvalidArgument)?;
+            ctx.answer(&request, "cancel", &[], Status::Ok)?;
+            ctx.response(&mut other, &request, Status::Cancelled, &[])?;
             // A file without one says 0.
-            let mut nes = ctx.app()?;
-            nes.peer.open()?;
+            let mut nes = ctx.launched()?;
             ctx.granted(&mut nes, "pick", r#"{"system":"nes"}"#, "once", &[ONE])?;
             let header = ctx.roms(&mut nes, "header 0 held", LIST_ROMS, Status::Ok)?;
             if header != format!("{ONE}:0") {
@@ -1643,6 +1676,59 @@ pub const CASES: &[Case] = &[
                 ));
             }
             Ok(())
+        },
+    },
+    Case {
+        name: "a-request-before-the-launch-record-waits-for-it",
+        covers: &[REQUEST, RESPONSE, HELD],
+        run: |ctx| {
+            // ADR-048 A24: the player started the app with a ROM, and the app asks before the
+            // record came: the player sees nothing, and the record answers with that ROM.
+            let (mut app, hash, request) = ctx.asked_early()?;
+            if ctx.waiting()?.iter().any(|w| w.0 == request) {
+                return Err("a request without a launch record was shown to the player".into());
+            }
+            // It is the instance's one open request.
+            let again = format!("request 0 hash {hash}");
+            ctx.roms(&mut app, &again, REQUEST, Status::Busy)?;
+            ctx.launch(&app, ONE, Status::Ok)?;
+            let granted = format!("RomAccessResponse {request} ok {ONE}");
+            ctx.signals_are(&mut app, 0, &["HeldChanged".to_owned(), granted])?;
+            // Started without a ROM: the record shows the request to the player at once.
+            let (mut page, _, request) = ctx.asked_early()?;
+            ctx.launch(&page, "", Status::Ok)?;
+            ctx.answer(&request, "once", &[ONE], Status::Ok)?;
+            ctx.response(&mut page, &request, Status::Ok, &[ONE])
+        },
+    },
+    Case {
+        name: "a-launch-rom-that-does-not-match-shows-the-card",
+        covers: &[REQUEST, RESPONSE, HELD],
+        run: |ctx| {
+            // ADR-048 A24: the record's ROM is not one the waiting request names: the card.
+            let (mut app, _, request) = ctx.asked_early()?;
+            ctx.launch(&app, SET3, Status::Ok)?;
+            ctx.signal(&mut app, 0, "HeldChanged")?;
+            ctx.answer(&request, "once", &[ONE], Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Ok, &[ONE])
+        },
+    },
+    Case {
+        name: "grant-launch-replies-before-its-lookup-ends",
+        covers: &[REQUEST, RESPONSE, HELD],
+        run: |ctx| {
+            // The service's own GrantLaunch, with a collection that takes 2 s to list: after the
+            // reply the request is still open (`busy`), so the reply did not wait for the lookup.
+            let (mut app, hash, request) = ctx.asked_early()?;
+            ctx.stalled(2000, || {
+                let record = (PROFILE, app.app_id.as_str(), app.scope.as_str(), ONE);
+                let got = ctx.call(BUS_NAME, OBJECT_PATH, MANAGE, "GrantLaunch", &record)?;
+                ctx.expect(GRANT, &got, Status::Ok)?;
+                let again = format!("request 0 hash {hash}");
+                ctx.roms(&mut app, &again, REQUEST, Status::Busy)?;
+                ctx.signal(&mut app, 0, "HeldChanged")?;
+                ctx.response(&mut app, &request, Status::Ok, &[ONE])
+            })
         },
     },
     // ---- the launch record's end (RUY-1630, ADR-048 A15 amendment e) ----
@@ -1892,8 +1978,7 @@ pub const CASES: &[Case] = &[
             // ""; the token is stable between reads and changes only after the cover came
             // (GameData1's EntriesChanged `changed`, which a registered manager hears; Roms has no
             // signal: the app reads ListRoms again). Deleted since, the held id is "not-found".
-            let mut app = ctx.app()?;
-            app.peer.open()?;
+            let mut app = ctx.launched()?;
             ctx.granted(&mut app, "pick", r#"{"system":"nes"}"#, "once", &[FADED])?;
             ctx.art(&mut app, FADED, Status::NoArt, "")?;
             let before = ctx.art_token(&mut app, "held", FADED)?;
@@ -1997,10 +2082,8 @@ pub const CASES: &[Case] = &[
             // An owned and an absent SHA-1 with the key unset, and an owned one with a stored
             // no: each request opens alike, none ends with anything but "cancelled", and the door
             // asks the collection nothing (ADR-048 A11 point 1).
-            let (mut owned, mut absent, mut denied) = (ctx.app()?, ctx.app()?, ctx.app()?);
-            for a in [&mut owned, &mut absent, &mut denied] {
-                a.peer.open()?;
-            }
+            let (mut owned, mut absent, mut denied) =
+                (ctx.launched()?, ctx.launched()?, ctx.launched()?);
             let sha1 = primary_sha1(SET3)?;
             let no = ctx.set_key(&denied, &format!("rom.{sha1}"), false)?;
             ctx.expect(SET, &no, Status::Ok)?;
@@ -2068,8 +2151,7 @@ pub const CASES: &[Case] = &[
         covers: &[REQUEST, RESPONSE, OPEN_ROM],
         run: |ctx| {
             // 128 members (ADR-048 A10 point 3): one OpenRom reply carries every fd, in order.
-            let mut app = ctx.app()?;
-            app.peer.open()?;
+            let mut app = ctx.launched()?;
             let pick = r#"{"system":"psx"}"#;
             ctx.granted(&mut app, "pick", pick, "once", &[BIG])?;
             ctx.opens_whole(&mut app, BIG)
@@ -2115,8 +2197,7 @@ pub const CASES: &[Case] = &[
                 }
             }
             // not-found is only for an id the instance holds whose entry has gone.
-            let mut held = ctx.app()?;
-            held.peer.open()?;
+            let mut held = ctx.launched()?;
             ctx.granted(&mut held, "pick", r#"{"system":"nes"}"#, "once", &[GONE])?;
             ctx.remove_entry(GONE)?;
             let open = format!("open-rom 0 {GONE}");
@@ -2130,8 +2211,7 @@ pub const CASES: &[Case] = &[
         covers: &[REQUEST, RESPONSE, OPEN_ROM, LIST_ROMS],
         run: |ctx| {
             // ADR-048 A4: a withdrawn grant stops new OpenRom calls; the fds handed out stay.
-            let mut app = ctx.app()?;
-            app.peer.open()?;
+            let mut app = ctx.launched()?;
             let key = format!("rom.{}", primary_sha1(ONE)?);
             let hash = format!(r#"{{"system":"nes","sha1s":["{}"]}}"#, primary_sha1(ONE)?);
             let open = format!("open-rom 0 {ONE}");

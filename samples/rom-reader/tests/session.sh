@@ -60,6 +60,13 @@ finish() {
     [ "$code" -eq 0 ] || fail "the reader exited $code ($1)"
 }
 
+# launch <app>: the console starts the scenario app without a ROM (the mock's `launch`), so its pick
+# is shown to the player at once; without a launch the console waits up to 8 s for one.
+launch() {
+    got=$("$mock" launch "$1" "" 2>> "$work/mock.log") || fail "the mock's launch failed ($1)"
+    [ "$got" = ok ] || fail "Launch $1 answered '$got', not 'ok'"
+}
+
 sha1_of() {
     printf '%s' "$1" | sha1sum | cut -d' ' -f1
 }
@@ -72,6 +79,7 @@ has alone.log "no Platform service: no ROM to read"
 "$mock" --scenario "$here/tests/scenario.json" --state "$work/state" 2> "$work/mock.log" &
 mock_pid=$!
 "$mock" wait 10 2>> "$work/mock.log" || fail "the mock did not start"
+launch ""
 "$reader" --pick psx > "$work/pick.log" 2>&1 &
 reader_pid=$!
 wait_for pick.log "RequestRomAccess: ok"
@@ -111,6 +119,7 @@ has cover.log "box art: 15 bytes, sha1 $(sha1_of "Mock Disc cover")"
 if grep -qF "$token" "$work/cover.log"; then fail "the new cover kept the old token"; fi
 
 # 3c. A dump behind a copier header: the record's hash is of the bytes after it, the fd the whole file.
+launch snes
 RUYA_MOCK_APP=snes "$reader" --pick snes > "$work/smc.log" 2>&1 &
 reader_pid=$!
 wait_for smc.log "RequestRomAccess: ok"
@@ -123,6 +132,7 @@ has smc.log "member Mock Headered.smc: 1536 bytes, sha1 $(sha1_of "$dump"), as t
 if grep -qF "header of" "$work/pick.log"; then fail "a set has a header"; fi
 
 # 4. Without permission: another app asks, the player says no. It exits 0 with no ROM.
+launch other
 RUYA_MOCK_APP=other "$reader" --pick nes > "$work/deny.log" 2>&1 &
 reader_pid=$!
 wait_for deny.log "RequestRomAccess: ok"
