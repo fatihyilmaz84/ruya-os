@@ -118,12 +118,12 @@ Item {
         }
 
         // Play on the hero, the answer, and the app's window: the app item is returned focused.
-        function playRacer() {
+        function playRacer(appId) {
             keyClick(Qt.Key_Return)
             tryCompare(launchedSpy, "count", 1)
             compare(launchedSpy.signalArguments[0][2], "ok")
             tryVerify(() => Session.running.length === 1)
-            const app = createTemporaryObject(appComponent, host)
+            const app = createTemporaryObject(appComponent, host, { appId: appId ?? "org.example.Racer" })
             verify(app)
             tc.shell.addApp(app, "p2")
             tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
@@ -263,30 +263,197 @@ Item {
 
         // ---- Home and Close ---------------------------------------------------------------------
 
-        // RUY-2100: the focus says whether the rows are up; a game that ends itself gives it back to where it was.
-        function test_a_game_that_ends_leaves_home_as_it_was_opened_data() {
-            return [{ tag: "from Play", down: false }, { tag: "from a card", down: true }]
+        // ---- Coming back from a game (02 §1.10, RUY-2100): Home is as the player left it ----
+
+        function leaveByHubsHome() {
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("quickMenuItem_resume").focused)
+            keyClick(Qt.Key_Down)
+            verify(find("quickMenuItem_home").focused)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !tc.shell.appOpen, 2000)
         }
-        function test_a_game_that_ends_leaves_home_as_it_was_opened(data) {
-            start()
-            const column = find("homeColumn")
-            compare(column.lift, 0, "a sign-in starts at rest")
-            if (data.down) {
-                keyClick(Qt.Key_Down)
-                tryVerify(() => column.lift === 1)
+        // The game in front ends by itself, or the player leaves it by the Hub's Home or its Close game.
+        function leave(how, app) {
+            if (how === "home") {
+                leaveByHubsHome()
+            } else if (how === "close") {
+                Session.mockStopDelay(100)
+                closeGameFromHub()
+                tc.shell.removeApp(app)
+                tryVerify(() => Session.running.length === 0 && !tc.shell.closingScreen, 3000)
+            } else {
+                Session.mockEndFromOutside(Session.running[0].instance)
+                tc.shell.removeApp(app)
+                tryVerify(() => Session.running.length === 0)
             }
-            const app = playRacer()
-            compare(column.lift, data.down ? 1 : 0)
-            Session.mockEndFromOutside(Session.running[0].instance)
+        }
+        function onCard(row, id) {
+            const column = find("homeColumn")
+            tryVerify(() => column.activeFocus, 2000, "the focus is in the rows")
+            compare([column.currentRowId, column.currentId], [row, id])
+            tryVerify(() => column.lift === 1, 2000, "the rows are up")
+        }
+        function atRest(button) {
+            tryVerify(() => find(button).activeFocus, 2000, "the focus is on " + button)
+            tryVerify(() => find("homeColumn").lift === 0, 2000, "Home is at rest")
+        }
+        function downTo(row) {
+            keyClick(Qt.Key_Down)
+            for (let i = 0; i < 3 && find("homeColumn").currentRowId !== row; ++i)
+                keyClick(Qt.Key_Down)
+            compare(find("homeColumn").currentRowId, row)
+        }
+
+        function test_home_comes_back_as_it_was_left_data() {
+            const out = []
+            for (const how of ["itself", "home", "close"]) {
+                for (const from of ["play", "details", "continue", "pinned"])
+                    out.push({ tag: from + ", " + how, how: how, from: from })
+            }
+            return out
+        }
+        function test_home_comes_back_as_it_was_left(data) {
+            // The mock Store has Turbo Racer as not installed, so its game page has no Play: there it is Block Puzzle.
+            const appId = data.from === "details" ? "org.example.Puzzle" : "org.example.Racer"
+            const game = "flatpak:" + appId
+            start()
+            compare(find("homeColumn").lift, 0, "a sign-in starts at rest")
+            Library.pinItem(game)
+            tryVerify(() => find("homeColumn").rows.some(r => r.id === "pinned" && r.ids.includes(game)))
+            if (data.from === "details") {
+                downTo("continue")
+                for (let i = 0; i < 8 && find("homeColumn").currentId !== game; ++i)
+                    keyClick(Qt.Key_Right)
+                keyClick(Qt.Key_Up)
+                atRest("homePlay")
+                compare(find("heroTitle").text, "Block Puzzle")
+                keyClick(Qt.Key_Right)
+                keyClick(Qt.Key_Return)
+                tryCompare(tc.shell, "currentPage", "appDetail")
+                tryVerify(() => find("detailPrimary").activeFocus && find("detailPrimary").text === "Play", 5000,
+                          "the Store has said that it is installed")
+            } else if (data.from !== "play") {
+                downTo(data.from)
+                compare(find("homeColumn").currentId, game)
+            }
+            const app = playRacer(appId)
+            leave(data.how, app)
+            if (data.from === "details" && data.how === "itself") {
+                tryVerify(() => find("detailPrimary").activeFocus, 2000, "the game page is what was left")
+                keyClick(Qt.Key_Escape)
+            }
+            if (data.from === "play" || data.from === "details") {
+                atRest(data.from === "play" ? "homePlay" : "homeDetails")
+                tryVerify(() => find("homeColumn").currentId === game, 2000, "the hero still shows the game")
+                compare(find("homePlay").text, data.how === "home" ? "Resume" : "Play")
+            } else {
+                onCard(data.from, game)
+            }
+            compare(tc.shell.gameReturn, null, "used once")
+        }
+
+        // The Hub opened and closed over the splash does not touch the place.
+        function test_the_hub_over_the_splash_keeps_the_place() {
+            start()
+            downTo("continue")
+            const id = find("homeColumn").currentId
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("launchSplash").activeFocus, 2000)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("launchSplash").activeFocus, 2000)
+            tryVerify(() => Session.running.length === 1)
+            const app = createTemporaryObject(appComponent, host)
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000)
+            leave("itself", app)
+            onCard("continue", id)
+        }
+
+        // A launch that failed has no game to come back from: a window that comes later is not its.
+        function test_a_failed_launch_leaves_no_place_behind() {
+            start()
+            downTo("continue")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => tc.shell.launching)
+            tc.shell.endLaunch(true)
+            tryVerify(() => find("homeColumn").activeFocus)
+            compare(tc.shell.gameReturn, null)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => find("homePlay").activeFocus)
+            const app = createTemporaryObject(appComponent, host)
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000)
             tc.shell.removeApp(app)
-            tryVerify(() => find(data.down ? "homeColumn" : "homePlay").activeFocus, 2000)
+            atRest("homePlay")
+        }
+
+        // It fails under the Hub: closing the Hub gives the card back.
+        function test_a_launch_that_fails_under_the_hub_gives_the_card_back() {
+            start()
+            downTo("continue")
+            const id = find("homeColumn").currentId
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("launchSplash").activeFocus, 2000)
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open)
+            tc.shell.endLaunch(true)
+            keyClick(Qt.Key_Escape)
+            onCard("continue", id)
+            compare(tc.shell.gameReturn, null)
+        }
+
+        // Another game than the one started from Home is in front: its card (02 §1.6), whatever the place was.
+        function test_home_from_a_game_chosen_in_the_hub_shows_its_card() {
+            start()
+            playRacer()                                      // from Play
+            const puzzle = createTemporaryObject(appComponent, host, { appId: "org.example.Puzzle" })
+            tc.shell.addApp(puzzle, "p2")
+            tryVerify(() => puzzle.activeFocus, 2000)
+            leaveByHubsHome()
+            tryVerify(() => find("homeColumn").activeFocus, 2000)
+            compare(Library.item(find("homeColumn").currentId).title, "Block Puzzle")
+        }
+
+        // The game started from Home ends behind another one, which then ends too: nothing of it is left.
+        function test_a_place_ends_with_its_game() {
+            start()
+            downTo("continue")
+            const racer = playRacer()
+            const puzzle = createTemporaryObject(appComponent, host, { appId: "org.example.Puzzle" })
+            tc.shell.addApp(puzzle, "p2")
+            tryVerify(() => puzzle.activeFocus, 2000)
+            verify(tc.shell.gameReturn)
+            Session.mockEndFromOutside(Session.running[0].instance)
+            tc.shell.removeApp(racer)
             tryVerify(() => Session.running.length === 0)
-            wait(Theme.glideMs + 50)
-            compare(column.lift, data.down ? 1 : 0)
+            verify(puzzle.activeFocus)
+            compare(tc.shell.gameReturn, null)
+        }
+
+        // One window of the game goes and its next one comes (an installer, then the game): still the same game.
+        function test_the_place_lasts_over_the_windows_of_a_game() {
+            start()
+            downTo("continue")
+            const id = find("homeColumn").currentId
+            const first = playRacer()
+            tc.shell.removeApp(first)
+            verify(tc.shell.gapInstance !== "")
+            onCard("continue", id)
+            const second = createTemporaryObject(appComponent, host)
+            tc.shell.addApp(second, "p2")
+            tryVerify(() => second.activeFocus, 2000)
+            verify(tc.shell.gameReturn)
+            leave("itself", second)
+            onCard("continue", id)
+            tryCompare(tc.shell, "gameReturn", null)
         }
 
         function test_home_leaves_the_game_running_with_its_card_focused_and_accept_resumes() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             const app = playRacer()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("quickMenuItem_resume").focused)
@@ -323,6 +490,7 @@ Item {
             // client sets its app_id. Accept on the Running card launched again ("ACBR is already
             // running") instead of bringing the window back.
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             keyClick(Qt.Key_Return)                          // Play on Turbo Racer
             tryCompare(launchedSpy, "count", 1)
             tryVerify(() => Session.running.length === 1)
@@ -363,8 +531,6 @@ Item {
             tryVerify(() => find("quickMenuItem_resume").focused)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
-            tryVerify(() => find("homeRow_continue").focused)
-            keyClick(Qt.Key_Up)
             tryVerify(() => find("homePlay").activeFocus)
             compare(find("heroBlock").primaryText, "Resume")
             keyClick(Qt.Key_Return)
@@ -373,6 +539,7 @@ Item {
 
         function test_close_game_stops_the_game_and_the_pill_goes_when_it_has_exited() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             const app = playRacer()
             const instance = Session.running[0].instance
             keyClick(Qt.Key_HomePage)
@@ -411,6 +578,7 @@ Item {
 
         function test_close_game_shows_the_closing_screen_until_the_game_has_exited() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             const app = playRacer()
             Session.mockStopDelay(700)
             closeGameFromHub()
@@ -448,6 +616,7 @@ Item {
         // RUY-736: no longer after a fixed 5 s; Wait at Home (B on the stuck screen) brings Home back.
         function test_a_slow_exit_brings_home_back_with_a_closing_pill_and_play_only_toasts() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             const app = playRacer()
             tc.shell.forceQuitAfterMs = 250
             Session.mockStopDelay(3000)
@@ -513,6 +682,7 @@ Item {
 
         function test_a_game_that_does_not_close_is_offered_force_quit_which_ends_it() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             playRacer()
             tc.shell.forceQuitAfterMs = 800
             Session.mockIgnoreStop(true)
@@ -558,6 +728,7 @@ Item {
 
         function test_a_game_that_ends_by_itself_at_3s_never_shows_force_quit() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             playRacer()
             compare(tc.shell.forceQuitAfterMs, 5000, "the one constant (RUY-736)")
             Session.mockStopDelay(3000)
@@ -577,6 +748,7 @@ Item {
 
         function test_a_refused_force_quit_toasts_and_brings_home_back() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             playRacer()
             tc.shell.forceQuitAfterMs = 250
             Session.mockIgnoreStop(true)
@@ -596,6 +768,7 @@ Item {
 
         function test_the_hub_over_a_stuck_close_keeps_the_timer_and_back_returns_to_force_quit() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             playRacer()
             tc.shell.forceQuitAfterMs = 600
             Session.mockIgnoreStop(true)
@@ -818,6 +991,7 @@ Item {
 
         function test_already_running_with_a_window_brings_it_to_the_front() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             const app = playRacer()
             keyClick(Qt.Key_HomePage)
             tryVerify(() => find("quickMenuItem_resume").focused)

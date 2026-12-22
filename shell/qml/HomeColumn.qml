@@ -61,14 +61,39 @@ Item {
     // The current row left with none below it while something else had the focus: told when the focus comes back.
     property bool lost: false
 
+    // The game the player came back from, { id, row } (`comeBack`). The rows change once more when it has ended (it was first
+    // in Continue playing, or not yet in Recently added), so the column stays with it until the player acts in the rows.
+    property var followed: null
+
+    // Back from game `id`: on its card, in row `rowId` when it has one there, else in the first row that has it; false when
+    // no row has it. "" for `rowId`: at rest, the first row at that card if it has one. The focus is the owner's to give.
+    function comeBack(id, rowId) {
+        let found = true
+        if (rowId !== "")
+            found = select(id, rowId)
+        else if (currentRowItem && currentRowItem.indexOf(id) >= 0)
+            currentRowItem.show(currentRowItem.indexOf(id))
+        followed = found ? { id: id, row: rowId } : null
+        return found
+    }
+    function follow() {
+        if (!followed || comeBack(followed.id, followed.row))
+            return
+        toTop()
+        lost = true                 // in no row any more: the hero
+        tellLost()
+    }
+
     // Down from the hero: the first row, at the card it last had.
     function enter() {
         lost = false
+        followed = null
         forceActiveFocus()
     }
     // The focus is above the rows: the column counts as at its first row.
     function toTop() {
         lost = false
+        followed = null
         inRows = false
         setRow(0)
     }
@@ -78,19 +103,24 @@ Item {
         if (currentRowItem)
             currentRowItem.show(0)
     }
-    // Makes the first card of item `id` the current one (the focus is the owner's to give); false when no row has it.
-    function select(id) {
+    // Makes a card of item `id` the current one (the focus is the owner's to give): the one in row `rowId` when it has one,
+    // else the first; false when no row has it.
+    function select(id, rowId) {
+        let to = -1
         for (let i = 0; i < rowIds.count; ++i) {
-            const row = rowViews.itemAt(i) as HomeRow
-            if (row.indexOf(id) < 0)
+            if ((rowViews.itemAt(i) as HomeRow).indexOf(id) < 0)
                 continue
-            lost = false
-            inRows = true
-            setRow(i)
-            row.show(row.indexOf(id))
-            return true
+            if (to < 0 || rowIds.get(i).itemId === rowId)
+                to = i
         }
-        return false
+        if (to < 0)
+            return false
+        lost = false
+        followed = null
+        inRows = true
+        setRow(to)
+        currentRowItem.show(currentRowItem.indexOf(id))
+        return true
     }
     function currentCard() {
         return currentRowItem ? currentRowItem.currentCard() : null
@@ -102,6 +132,7 @@ Item {
     }
 
     function moveTo(index) {
+        followed = null
         hold.cancel()
         Sfx.navigate()
         setRow(index)
@@ -121,7 +152,10 @@ Item {
         }
         rowIds.sync(now)
         scroll.enabled = false
-        if (gone) {
+        if (followed) {
+            setRow(inRows && !gone ? to : 0)
+            Qt.callLater(follow)        // once every row has its new cards
+        } else if (gone) {
             const wasIn = inRows
             toTop()
             lost = wasIn
@@ -159,12 +193,15 @@ Item {
         // Left and Right are visual: under a mirrored layout the next card is on the left.
         const next = LayoutMirroring.enabled ? Qt.Key_Left : Qt.Key_Right
         if (hold.press(event)) {
+            followed = null
             event.accepted = true
         } else if (event.key === Qt.Key_Menu) {
+            followed = null
             if (!event.isAutoRepeat)
                 column.optionsRequested()
             event.accepted = true
         } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+            followed = null
             if (currentRowItem && currentRowItem.step(event.key === next ? 1 : -1))
                 Sfx.navigate()
             event.accepted = true

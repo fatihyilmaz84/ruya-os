@@ -18,6 +18,8 @@ Item {
     }
 
     Component { id: factsComponent; LibraryCardState {} }
+    // A window of an app.
+    Component { id: windowComponent; Item { property string appId } }
 
     SignalSpy { id: homeCallSpy; target: Library; signalName: "homeCallFinished" }
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
@@ -47,6 +49,7 @@ Item {
             DeviceSettings.language = "en"
             DeviceSettings.overscan = 0.05
             DeviceSettings.effectsQuality = "high"
+            DeviceSettings.theme = "dreamglass"
             Display.setUiScale(0)
         }
 
@@ -96,7 +99,7 @@ Item {
             compare(topOf(find("homeCards_continue")), 738)
             compare(find("hintShade").y, 898)
             const first = find("homeRow_continue").currentItem
-            compare(first.mapToItem(tc.shell, 0, 0).x, 96, "the first card at the safe area's edge")
+            tryVerify(() => first.mapToItem(tc.shell, 0, 0).x === 96, 2000, "the first card at the safe area's edge")
             keyClick(Qt.Key_Down)
             tryVerify(() => column().lift === 1)
             compare([topOf(hero), bottomOf(hero)], [214, 432])
@@ -397,6 +400,55 @@ Item {
             verify(find("homeRow_continue").focused)
         }
 
+        // A first play leaves Recently added (02 §1.10 "Coming back from a game"): the game's own card in another row, never
+        // the neighbour, or A would start another game; in no row, the hero.
+        function test_a_first_play_leaves_the_row_it_was_started_from_data() {
+            return [{ tag: "in Continue playing", hidden: false, ends: false }, { tag: "in no row", hidden: true, ends: false },
+                    { tag: "it ends", hidden: false, ends: true }]
+        }
+        function test_a_first_play_leaves_the_row_it_was_started_from(data) {
+            start("home:" + artFixtures)
+            if (data.hidden)
+                change(() => Library.setHomeRowHidden("continue", true))
+            const id = column().rows.find(r => r.id === "added").ids[1]
+            verify(column().select(id))
+            compare(column().currentRowId, "added")
+            column().forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Session.running.length === 1)
+            const app = createTemporaryObject(windowComponent, host, { appId: Library.sessionAppId(id) })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus)
+            if (data.ends) {
+                // Its window goes while it still runs, so its card is in Continue playing; the mock keeps no last played, so
+                // then it is new again and Continue playing has it no longer: the focus goes with it, not to a neighbour.
+                tc.shell.removeApp(app)
+                tryVerify(() => column().activeFocus && column().currentRowId === "continue" && column().currentId === id)
+                Session.mockEndFromOutside(Session.running[0].instance)
+                tryVerify(() => Session.running.length === 0)
+                tryVerify(() => column().currentRowId === "added" && column().currentId === id)
+                verify(column().activeFocus)
+                keyClick(Qt.Key_Left)
+                verify(column().currentId !== id)
+                compare(column().followed, null, "the player moved: no longer followed")
+                return
+            }
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("quickMenuItem_resume").focused)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)                          // Home
+            tryVerify(() => !tc.shell.appOpen)
+            verify(!column().rows.some(r => r.id === "added" && r.ids.includes(id)), "it is no longer new")
+            if (data.hidden) {
+                tryVerify(() => find("homePlay").activeFocus || find("homeDetails").activeFocus)
+                tryVerify(() => column().lift === 0)
+            } else {
+                tryVerify(() => column().activeFocus)
+                compare([column().currentRowId, column().currentId], ["continue", id])
+                tryVerify(() => column().lift === 1)
+            }
+        }
+
         // Every row hidden is the empty Home.
         function test_with_every_row_hidden_home_is_empty() {
             start("")
@@ -409,6 +461,26 @@ Item {
             compare(find("homePlay").text, "Play")
             verify(find("homePlay").activeFocus)
             compare(tc.shell.currentPage, "")
+        }
+
+        // Details goes with the last row: Play has the focus and its ring, at once and under the Hub.
+        function test_home_becomes_empty_with_the_focus_on_details_data() {
+            return [{ tag: "on Home", hub: false }, { tag: "under the Hub", hub: true }]
+        }
+        function test_home_becomes_empty_with_the_focus_on_details(data) {
+            start("")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("homeDetails").activeFocus)
+            if (data.hub) {
+                keyClick(Qt.Key_HomePage)
+                tryVerify(() => find("systemActions").activeFocus)
+            }
+            for (const row of ["continue", "pinned", "added"])
+                change(() => Library.setHomeRowHidden(row, true))
+            if (data.hub)
+                keyClick(Qt.Key_Escape)
+            tryVerify(() => find("homePlay").activeFocus)
+            tryCompare(findChild(find("homePlay"), "focusRing"), "opacity", 1)
         }
 
         // The Home is read after the sign-in. Until it is there nothing is drawn that could be wrong (not the empty Home, not a
@@ -801,6 +873,14 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/home-rows-empty.png")
         }
 
+        function test_zz_shot_daylight() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.theme = "daylight"
+            start("covers:" + artFixtures)
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-daylight-play.png")
+        }
         function test_zz_shot_no_room_data() {
             return [{ tag: "125", scale: 125, overscan: 0.05 }, { tag: "150", scale: 150, overscan: 0.05 },
                     { tag: "200", scale: 200, overscan: 0.05 }, { tag: "overscan10", scale: 0, overscan: 0.1 }]

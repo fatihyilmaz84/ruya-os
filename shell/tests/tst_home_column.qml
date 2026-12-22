@@ -571,6 +571,34 @@ Item {
             compare(tc.column.currentRowId, data.order[0], "Down enters the first row")
         }
 
+        // Back from a game the column stays with its card when the rows change, also into another row, until the player acts:
+        // then the next card takes over as always (it is hidden from its Options menu).
+        function test_the_card_of_the_game_is_followed_until_a_key_data() {
+            return [{ tag: "no key", key: 0 }, { tag: "Menu", key: Qt.Key_Menu }, { tag: "Accept", key: Qt.Key_Return }]
+        }
+        function test_the_card_of_the_game_is_followed_until_a_key(data) {
+            make()
+            const id = threeRows()[0].ids[0]
+            verify(tc.column.comeBack(id, "one"))
+            tc.column.forceActiveFocus()
+            if (data.key)
+                keyClick(data.key)
+            tc.column.rows = tc.column.rows.map(r => ({ id: r.id, title: r.title,
+                                                       ids: r.id === "one" ? r.ids.slice(1) : r.id === "three" ? r.ids.concat([id]) : r.ids }))
+            wait(0)
+            compare([tc.column.currentRowId, tc.column.currentId], data.key ? ["one", threeRows()[0].ids[1]] : ["three", id])
+            verify(tc.column.activeFocus)
+        }
+        function test_a_followed_game_in_no_row_gives_the_hero_the_focus() {
+            make()
+            const id = threeRows()[0].ids[0]
+            verify(tc.column.comeBack(id, "one"))
+            tc.column.forceActiveFocus()
+            without("one", id)
+            tryVerify(() => above.activeFocus)
+            compare(leftSpy.count, 1)
+        }
+
         function test_an_id_that_stood_twice_is_cut_to_the_list() {
             const model = createTemporaryObject(idModelComponent, host)
             const ids = () => Array.from({ length: model.count }, (_, i) => model.get(i).itemId)

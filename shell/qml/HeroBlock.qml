@@ -145,6 +145,12 @@ FocusScope {
             play.forceActiveFocus()
     }
 
+    // Details went while it had the focus (Home became empty): Play has it, also when the hero gets the focus back later.
+    onSecondaryTextChanged: {
+        if (secondaryText.length === 0 && primaryShown)
+            play.focus = true
+    }
+
     Keys.onReleased: event => {
         if (hero.holdEnabled && hold.release(event))
             event.accepted = true
