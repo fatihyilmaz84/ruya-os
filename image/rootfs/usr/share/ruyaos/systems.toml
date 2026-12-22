@@ -43,7 +43,8 @@
 # the root, case-insensitive, its ;version ignored) or `boot_key` (a key of the root's SYSTEM.CNF,
 # at most 2 KiB of it read); the lookup reads at most three PVD sectors, a 64 KiB root and that
 # 2 KiB. All of a block's 1-4 matches must hold; hex is lowercase, text printable ASCII, a match
-# 1-32 bytes, every read below 1 GiB, the whole table at most 16 merged reads of 64 bytes, and no
+# 1-32 bytes, a set's read in its boot track from its INDEX 01 on (ADR-048 A29), every read below
+# 1 GiB, the whole table at most 16 merged reads of 64 bytes, and no
 # block under two systems. One system holding = that system; two = a conflict, still needs one; a held disc block (cd, xdvdfs, iso9660) outranks a held
 # file block (a cooked Sega CD image also shows the Mega Drive's header).
 # `header` (optional, ADR-048 A23, RUY-1941): `{ size = N, size_mod = M }`, 0 < N < M <= 1048576. A
@@ -154,6 +155,10 @@ name = "Sega Dreamcast"
 libretro = "Sega - Dreamcast"
 dat = "redump"
 extensions = ["gdi", "cdi"]
+
+[[system.signature]]
+media = "cd"
+match = [{ sector = 0, at = 0, text = "SEGA SEGAKATANA " }]
 
 [[system]]
 id = "psx"

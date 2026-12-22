@@ -140,8 +140,9 @@ impl Entry {
         true
     }
 
-    /// The primary member (A10 point 6: the file itself; for a cue the first data track, for a gdi
-    /// the largest (A26 point 3); for an m3u the first disc's primary), whose sha1 is the record's `hashes.sha1`.
+    /// The primary member (A10 point 6: the file itself; for a cue or a gdi the largest
+    /// data track (A26 point 3, A29 point 1); for an m3u the first disc's primary), whose sha1 is the
+    /// record's `hashes.sha1`.
     pub fn primary(&self) -> &Member {
         &self.members[self.primary]
     }

@@ -7,7 +7,7 @@
 //! 2. **The helper** (phase `scan`): the job's staging folder `<stage>/<job>/` is made (`mkdir`, then
 //!    `fchmod` 0770: its group comes from the staging folder's setgid bit, and a setgid mode is
 //!    never asked for, which the unit's `RestrictSUIDSGID` refuses, A11 point 4), a connection to
-//!    `ruya-romimport`'s socket is made and the request (wire version 3: an import of the groups
+//!    `ruya-romimport`'s socket is made and the request (wire version 4: an import of the groups
 //!    `Import`'s `systems` chose, every group without it: [`run`]'s `wanted`; ADR-048 A16 point
 //!    6) sent with two descriptors, the drive's folder and the job's
 //!    (`ruya_seqpacket::send_with_fds`). Then [`hear`] reads its messages until `done` or
@@ -129,6 +129,8 @@ pub fn staged(entry: wire::Entry) -> StagedEntry {
         path: shown(&entry.path),
         inner: shown(&entry.inner),
         primary: usize::from(entry.primary),
+        boot: usize::from(entry.boot),
+        boot_at: entry.boot_at,
         discs: usize::from(entry.discs),
         members: entry
             .members
@@ -538,6 +540,8 @@ pub(crate) mod tests {
             path: "roms/x".into(),
             inner: String::new(),
             primary,
+            boot: primary,
+            boot_at: 0,
             discs,
             members: names
                 .iter()

@@ -52,8 +52,9 @@ use serde::Deserialize;
 pub mod fixture;
 mod signature;
 
+use signature::FromByte;
 pub use signature::{
-    OpenOnRead, ReadAt, MAX_BLOCKS, MAX_MATCH, MAX_MATCHES, MAX_READ, MAX_READS, MAX_ROOT,
+    Boot, OpenOnRead, ReadAt, MAX_BLOCKS, MAX_MATCH, MAX_MATCHES, MAX_READ, MAX_READS, MAX_ROOT,
     READ_LIMIT, XDVDFS_BASES, XDVDFS_MAGIC,
 };
 
@@ -664,11 +665,11 @@ impl Systems {
             .collect()
     }
 
-    /// An entry's group decided by its primary member's bytes where its names cannot decide it
+    /// An entry's group decided by its boot track's bytes ([`Boot`], ADR-048 A29) where its names cannot decide it
     /// (ADR-048 A18 point 2 as A20 point 3 amends it): the helper (scan and import) and the mover
     /// call it; [`Systems::group`] stays the rule for names only (an archive member,
     /// `reads_member`). It never returns Unchecked. Only an Unchecked entry, or a set that needs a
-    /// system whose primary's extension needs a signature, is read; any other gets `group`
+    /// system whose boot track's extension needs a signature, is read; any other gets `group`
     /// decided by its names, and `src` is not touched. Of one that is read, the one candidate
     /// system ([`Systems::candidates`]) whose signature `src` holds is its group (decided by
     /// signature; a held disc block beats a held file block, A20 point 3); two or more are a conflict (`NeedsSystem`, `conflict` names them). When none
@@ -683,6 +684,7 @@ impl Systems {
         &self,
         descriptor: &str,
         primary: &str,
+        boot: Boot<'_>,
         src: &mut dyn ReadAt,
     ) -> io::Result<Signed<'_>> {
         let group = self.group(descriptor, primary);
@@ -691,13 +693,15 @@ impl Systems {
             by: Decided::Extension,
             conflict: Vec::new(),
         };
-        let ext = ruya_ids::extension(primary).unwrap_or_default();
+        // A loose file is its own boot track; a set's may be another member than its primary.
+        let ext = ruya_ids::extension(boot.name).unwrap_or_default();
         let set_to_sign = group == Group::NeedsSystem
             && ruya_ids::set_kind(descriptor).is_some()
             && self.needs_signature(&ext);
         if group != Group::Unchecked && !set_to_sign {
             return Ok(decided(group));
         }
+        let src = &mut FromByte { src, at: boot.at };
         let candidates = self.candidates(&ext);
         let matched: Vec<usize> = if candidates.is_empty() {
             Vec::new()

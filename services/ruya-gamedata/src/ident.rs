@@ -676,8 +676,8 @@ pub(crate) mod tests {
     }
 
     /// Criterion: a cue/bin, a gdi and an m3u set identify through their primary member (the import
-    /// helper's: a cue's first data track, a gdi's largest, the first disc's primary), never through the descriptor or
-    /// another member.
+    /// helper's: a cue's or a gdi's largest data track, the first disc's primary), never through the
+    /// descriptor or another member.
     #[test]
     fn multi_disc_and_multi_track_sets_identify_through_their_primary() {
         let mut t = Ident::new();
