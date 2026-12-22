@@ -3,9 +3,12 @@
 # dev.ps1 plans and records with it, merge-gate.ps1 and push-main.ps1 say with it what a run would do.
 #
 # output\green-parts.json holds one verdict per part and tree: { part, tree, time (UTC), state, green }.
-#   - Written only for a clean tree. A part that starts gets a red verdict at once; it turns green at the end of the
-#     run, when HEAD, the tree and the part's tools are still what they were. So a red, killed, crashed or cut-off
-#     run leaves red, whatever it said before.
+#   - Written only for a clean tree. A part that starts gets a red verdict at once; it turns green when its steps have
+#     ended green and HEAD, the tree and the part's tools are still what they were when the run began. So a part that
+#     goes red, or is killed or cut off, stays red whatever it said before, and what fails after a part takes nothing
+#     from it (RUY-2176).
+#   - A write that cannot put its file in place, because another program has the old one open, leaves the records in
+#     green-parts.tmp beside it. While that file is there it is the newest state, so it is the one that is read.
 #   - A reused part writes nothing: its record keeps the tree and the time of the run that tested it, so reuse never
 #     makes a record younger.
 #   - `state` is a hash of the part's tools (test-parts.json `state`; Get-PartState): what a tree id cannot see.
@@ -102,11 +105,23 @@ function ConvertFrom-PartRecords([string]$Json) {
     }
 }
 
+# Runs a body that throws while another program (a virus scanner, a reader) has its file open: again and again for
+# $PartRecordsTrySec seconds, then the last error is the caller's.
+$PartRecordsTrySec = 5
+function Invoke-FileTries([scriptblock]$Body) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try { return (& $Body) } catch { if ($clock.Elapsed.TotalSeconds -ge $PartRecordsTrySec) { throw } }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
 # { Records; Problem } of a records file. No file is no records; one that cannot be read whole is a Problem.
 function Read-PartRecords([string]$Path) {
     $problem = ""; $records = @()
-    if (Test-Path -LiteralPath $Path) {
-        try { $records = @(ConvertFrom-PartRecords ([IO.File]::ReadAllText($Path))) } catch { $problem = "$Path cannot be read ($_)" }
+    $from = @(@((Get-JsonTemp $Path), $Path) | Where-Object { Test-Path -LiteralPath $_ })[0]
+    if ($from) {
+        try { $records = @(ConvertFrom-PartRecords (Invoke-FileTries { [IO.File]::ReadAllText($from) })) } catch { $problem = "$from cannot be read ($_)" }
     }
     return [pscustomobject]@{ Records = $records; Problem = $problem }
 }
@@ -136,9 +151,16 @@ function Use-PartRecords([scriptblock]$Body) {
     }
 }
 
+# Throws when the records are nowhere: neither in place nor whole in the file beside it.
 function Write-PartRecords([string]$Path, $Records) {
     $list = @($Records | ForEach-Object { @{ part = $_.Part; tree = $_.Tree; time = (Format-Stamp $_.Time); state = $_.State; green = $_.Green } })
-    if (-not (Write-JsonFile $Path @{ version = 1; records = $list })) { throw "cannot write $Path" }
+    $file = @{ version = 1; records = $list }
+    try { Invoke-FileTries { if (-not (Write-JsonFile $Path $file)) { throw "cannot write $Path" } } } catch {
+        $temp = Get-JsonTemp $Path
+        $beside = try { [IO.File]::ReadAllText($temp) } catch { "" }
+        if ($beside -cne ($file | ConvertTo-Json -Compress)) { throw }
+        Write-Host "    cannot replace $Path (another program has it open): its new text is in $temp, which counts until a later write" -ForegroundColor Yellow
+    }
 }
 
 # Writes this run's verdicts ({ Part; Tree; State; Green } each, timed now) over the older ones on the same tree. A file
