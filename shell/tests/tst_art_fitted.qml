@@ -274,8 +274,36 @@ Item {
             compare(tc.shell.trayBackground().kind, "unknown", "the top bar's text reads on the ground, as on a placeholder")
         }
 
-        // Where a row does not fit under the hero (04 §5.7 "Room") it takes the picture's place too: the picture leaves and
-        // returns with the hero block, its ground stays.
+        // With the rows up it is drawn smaller, from the top bar to the hero's new foot, against the same edge: a transform,
+        // so the picture is neither laid out nor decoded again (04 §5.7, RUY-2100).
+        function test_the_fitted_hero_picture_shrinks_with_the_rows_up() {
+            host.width = 1920
+            host.height = 1080
+            start()
+            const heroes = [find("heroArtA"), find("heroArtB")]
+            tryVerify(() => heroes.some(h => h.fitted && fitImageOf(h).visible), 5000)
+            const hero = heroes.find(h => h.fitted)
+            const f = fitImageOf(hero)
+            const box = () => f.mapToItem(tc.shell, 0, 0, f.width, f.height)
+            tryVerify(() => Math.abs(box().y - 170) < 0.5 && Math.abs(box().height - 476) < 0.5, 2000, "at rest: " + box())
+            const laidOut = [f.x, f.y, f.width, f.height, f.sourceSize.height]
+            let loads = 0
+            const count = () => ++loads
+            f.statusChanged.connect(count)
+            keyClick(Qt.Key_Down)
+            tryVerify(() => find("homeColumn").lift === 1)
+            fuzzyCompare(box().y, 170, 0.5)
+            fuzzyCompare(box().height, 262, 0.5)
+            fuzzyCompare(box().x + box().width, 1824, 0.5)
+            compare([f.x, f.y, f.width, f.height, f.sourceSize.height], laidOut)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => find("homeColumn").lift === 0)
+            fuzzyCompare(box().height, 476, 0.5)
+            f.statusChanged.disconnect(count)
+            compare(loads, 0)
+        }
+
+        // Where the hero would rise into the top bar (125 %) it fades out on the way, and the picture with it; its ground stays.
         function test_the_fitted_hero_picture_fades_with_the_hero_block() {
             Display.setUiScale(125)
             host.width = 1920
@@ -285,7 +313,6 @@ Item {
             tryVerify(() => heroes.some(h => h.fitted && fitImageOf(h).visible), 5000)
             compare(fitImageOf(heroes.find(h => h.fitted)).opacity, 1)
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("homeColumn").raised)
             const shown = () => heroes.find(h => h.fitted && h.opacity === 1)
             tryVerify(() => shown() !== undefined && fitImageOf(shown()).opacity === 0, 3000, "no picture under the row")
             compare(find("heroBlock").opacity, 0)
@@ -485,6 +512,9 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             open(data)
             grabImage(tc.shell).save(shotsDir + "/" + "fitted-hero-" + data.tag + ".png")
+            keyClick(Qt.Key_Down)
+            wait(1200)
+            grabImage(tc.shell).save(shotsDir + "/" + "fitted-hero-rows-" + data.tag + ".png")
         }
 
         function test_zz_shot_game_page_data() { return shotData() }

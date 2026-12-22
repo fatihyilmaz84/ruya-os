@@ -429,6 +429,7 @@ Item {
 
         function test_home_keeps_the_game_frozen_until_its_card_resumes_it() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             const run = playRacer()
             openHubAndPause(run.instance)
             goTo("home")
@@ -873,6 +874,7 @@ Item {
 
         // The Racer frozen by the Hub and left behind Home: returns { app, instance }.
         function racerFrozenBehindHome() {
+            keyClick(Qt.Key_Down)                            // from its card
             const run = playRacer()
             openHubAndPause(run.instance)
             goTo("home")
@@ -1090,6 +1092,7 @@ Item {
         // and its Running card resumes it after the wake.
         function test_a_game_behind_home_sleeps_frozen_and_its_card_resumes_it() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             DeviceSettings.pauseGamesInHub = false
             const run = playRacer()
             openHub()

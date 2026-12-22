@@ -70,6 +70,7 @@ Item {
         // Launches Turbo Racer, adds its window, and registers an inhibitor on the window's surface.
         function playWithInhibitor() {
             tryVerify(() => findChild(tc.shell, "homePlay").activeFocus, 2000, "Play has the focus")
+            keyClick(Qt.Key_Down)                           // from its card, which has the focus again at Home
             keyClick(Qt.Key_Return)
             tryCompare(launchedSpy, "count", 1)
             tryVerify(() => Session.running.length === 1 && Session.running[0].state === "running")

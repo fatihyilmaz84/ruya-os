@@ -156,6 +156,7 @@ Item {
         function playRacer() {
             tryVerify(() => Library.items.length === 10)
             tryVerify(() => find("homePlay").activeFocus, 2000, "Play has the focus")
+            keyClick(Qt.Key_Down)                        // from its card, which has the focus again at Home
             keyClick(Qt.Key_Return)
             tryCompare(launchedSpy, "count", 1)
             const instance = launchedSpy.signalArguments[0][3]
