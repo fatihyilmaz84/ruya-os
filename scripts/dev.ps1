@@ -1573,7 +1573,7 @@ function Test-Tokens {
     & (Join-Path $PSScriptRoot "lint-tokens.ps1")
     Record "token lint" ($LASTEXITCODE -eq 0)
 
-    Step "QML member lint (no property redeclares a QQuickItem member: CI's Fedora qmllint rejects it)"
+    Step "QML member lint (no property redeclares a member of QQuickItem or of its own base type: CI's Fedora qmllint rejects it)"
     & (Join-Path $PSScriptRoot "lint-qml-members.ps1")
     Record "QML member lint" ($LASTEXITCODE -eq 0)
     $memberFix = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-members-" + [guid]::NewGuid().ToString("N"))
@@ -3388,6 +3388,13 @@ function Test-QmlTypesGuard {
     Record "qmltypes guard lint self-test (a module with headers and no guard is caught; a guarded one, a QML-only one and a commented call are judged right)" ($LASTEXITCODE -eq 0)
 }
 
+# RUY-2080: the member lint's base type rule (its other rules have their fixtures in Test-Tokens).
+function Test-QmlMembers {
+    Step "QML member lint self-test (a property that a project base type already has)"
+    & (Join-Path $PSScriptRoot "lint-qml-members.ps1") -SelfTest
+    Record "QML member lint self-test (a delegate two levels under the kit's card, inline components, code that only looks like it)" ($LASTEXITCODE -eq 0)
+}
+
 # RUY-1408: the QML lints read the first-party apps by default (apps\<app>\qml, apps\<app>\tests). Each lint runs
 # with only -Root on a temporary repo whose one finding is in an app, and must find it.
 function Test-AppLintCoverage {
@@ -3466,6 +3473,7 @@ function Test-ScriptSelfChecks {
     Test-CMakeConfigureCapture
     Test-QmlNameParsing
     Test-AppLintCoverage
+    Test-QmlMembers
     Test-Duplicates
     Test-KitBoundary
     Test-QmlTypesGuard

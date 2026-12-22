@@ -34,7 +34,9 @@ jobs:
       - name: Token lint
         run: pwsh -NoProfile -File scripts/lint-tokens.ps1
       - name: QML member lint
-        run: pwsh -NoProfile -File scripts/lint-qml-members.ps1
+        run: |
+          pwsh -NoProfile -File scripts/lint-qml-members.ps1
+          pwsh -NoProfile -File scripts/lint-qml-members.ps1 -SelfTest
       - name: Glyph action lint (hints name actions, RUY-41)
         run: pwsh -NoProfile -File scripts/lint-glyph-actions.ps1
       - name: Hint resolver lint (the dimmed rule of the hint bar lives in ControlState.resolveHints, RUY-1733)
