@@ -57,6 +57,8 @@ public:
     void playWithCandidates(const QString &profile, const QString &item) override;
     // By the entries addRom gave a SHA-1: the package's list first, then the lowest id (the mock has no disc sets here).
     void matchRom(const QString &system, const QStringList &sha1s) override;
+    // MatchRom of the collection as it is now, answered after ms.
+    void matchRomDelayed(const QString &system, const QStringList &sha1s, int ms);
     void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) override;
     // RUY-1879, Home, by Library1's rules (MockHomeLayout), kept per profile in memory. What the profile's list does not
     // hold is gone: the mock's reads are always complete.

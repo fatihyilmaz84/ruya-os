@@ -380,11 +380,12 @@ void DBusLibraryBackend::playWithCandidates(const QString &profile, const QStrin
 
 void DBusLibraryBackend::matchRom(const QString &system, const QStringList &sha1s)
 {
-    call(QStringLiteral("MatchRom"), {system, sha1s}, 2, [this, system, sha1s](bool ok, const QVariantList &out) {
+    const quint64 request = beginMatchRequest();
+    call(QStringLiteral("MatchRom"), {system, sha1s}, 2, [this, request, system, sha1s](bool ok, const QVariantList &out) {
         if (ok)
-            emit romMatched(system, sha1s, out.at(0).toString(), out.at(1).toStringList());
+            deliverMatch(request, system, sha1s, out.at(0).toString(), out.at(1).toStringList());
         else
-            emit romMatched(system, sha1s, QStringLiteral("failed"), {});
+            deliverMatch(request, system, sha1s, QStringLiteral("failed"), {});
     });
 }
 

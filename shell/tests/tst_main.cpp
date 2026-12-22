@@ -348,11 +348,9 @@ static QString checkGameDataEntry()
     return problem.trimmed();
 }
 
-// The Item record of Library1.ListItems as the client reads it (RUY-1985 keys, RUY-1986): every play_rom_* key of a port and
-// every rom_* key of a ROM entry reaches the item; play_rom_size missing is 0 and the port still requires a ROM; no
-// play_rom_system, no ROM requirement; a port linked into a Steam game (RUY-137: the game's keys are its preferred
-// installation's, under the game's id) reads the same keys as a port of its own id. Returns "" or what went wrong;
-// tst_library_roms.qml asserts it (`libraryItemCheck`).
+// The Inspect record of Play1 as the client reads it (RUY-2009): every play_rom_* key of a package that needs a ROM reaches
+// QML, and a package that needs none has none of them. Returns "" or what went wrong; tst_installusb.qml asserts it
+// (`playInfoCheck`).
 static QString checkPlayInfoRecord()
 {
     const QStringList sha1s{QString(40, QLatin1Char('a')), QString(40, QLatin1Char('b'))};
@@ -378,6 +376,11 @@ static QString checkPlayInfoRecord()
     return problem;
 }
 
+// The Item record of Library1.ListItems as the client reads it (RUY-1985 keys, RUY-1986): every play_rom_* key of a port and
+// every rom_* key of a ROM entry reaches the item; play_rom_size missing is 0 and the port still requires a ROM; no
+// play_rom_system, no ROM requirement; a port linked into a Steam game (RUY-137: the game's keys are its preferred
+// installation's, under the game's id) reads the same keys as a port of its own id. Returns "" or what went wrong;
+// tst_library_roms.qml asserts it (`libraryItemCheck`).
 static QString checkLibraryItemRecord()
 {
     QString problem;

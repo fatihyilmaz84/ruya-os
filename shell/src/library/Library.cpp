@@ -575,6 +575,12 @@ void Library::mockSetCollectionRead(bool read)
         mock->setCollectionRead(read);
 }
 
+void Library::mockMatchRomDelayed(const QString &system, const QStringList &sha1s, int ms)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->matchRomDelayed(system, sha1s, ms);
+}
+
 int Library::mockPendingReplies() const
 {
     auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get());

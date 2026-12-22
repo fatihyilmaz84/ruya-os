@@ -697,6 +697,12 @@ void MockLibraryBackend::setCollectionRead(bool read)
 
 void MockLibraryBackend::matchRom(const QString &system, const QStringList &sha1s)
 {
+    matchRomDelayed(system, sha1s, 0);
+}
+
+void MockLibraryBackend::matchRomDelayed(const QString &system, const QStringList &sha1s, int ms)
+{
+    const quint64 request = beginMatchRequest();
     QStringList entries;
     for (const QString &sha1 : sha1s) {
         QStringList ofDump;
@@ -710,8 +716,10 @@ void MockLibraryBackend::matchRom(const QString &system, const QStringList &sha1
     const QString status = m_collectionRead ? QStringLiteral("ok") : QStringLiteral("failed");
     if (!m_collectionRead)
         entries.clear();
-    QTimer::singleShot(0, this, [this, system, sha1s, status, entries] {
-        emit romMatched(system, sha1s, status, entries);
+    ++m_pending;
+    QTimer::singleShot(ms, this, [this, request, system, sha1s, status, entries] {
+        --m_pending;
+        deliverMatch(request, system, sha1s, status, entries);
     });
 }
 

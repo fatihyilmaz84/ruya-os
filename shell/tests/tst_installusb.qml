@@ -163,7 +163,7 @@ Item {
             tc.shell.openPage("installSources", {})
             tryCompare(tc.shell, "currentPage", "installSources")
             const list = find("sourcesList")
-            tryVerify(() => list.count === 14, 2000)
+            tryVerify(() => list.count === 15, 2000)
             tryVerify(() => list.activeFocus, 2000, "the list has the focus")
             compare(list.currentIndex, 0)
             compare(find("sourcesDrive").text.indexOf("GAME DISK"), 0, "the drive's label heads its rows")
@@ -1116,7 +1116,7 @@ Item {
             tryCompare(page().portCopy, "copyState", "needs")
             verify(copyBadge().visible)
             compare(copyBadge().text, "Needs your copy")
-            compare(copyLine().text, "It plays your own copy of Pong (CHIP-8 · 246 B). Import it from a USB drive.")
+            compare(copyLine().text, "It plays your own copy of Pong (CHIP-8 · 246 bytes). Import it from a USB drive.")
             verify(copyLine().visible)
             verify(copyLine().mapToItem(page(), 0, 0).y > find("installButton").mapToItem(page(), 0, 0).y, "under the buttons")
             // It informs: Install works, and there is no stop of its own.
@@ -1140,7 +1140,7 @@ Item {
             Library.mockAddRom("rom:000000000000000000000000000000c3", "Other", "chip8", "c".repeat(40))
             Library.mockAddRom("rom:000000000000000000000000000000d4", "Pong", "nes", shaA)
             tryVerify(() => Library.items.some(i => i.title === "Other"))
-            wait(50)
+            tryVerify(() => Library.mockPendingReplies() === 0, 2000)
             compare(page().portCopy.copyState, "needs")
             Library.mockAddRom(romB, "Pong", "chip8", shaB)
             tryCompare(page().portCopy, "copyState", "has")
@@ -1179,7 +1179,7 @@ Item {
             answers.wait(2000)
             compare(answers.signalArguments[0][2], "failed")
             compare(page().portCopy.copyState, "unknown")
-            compare(copyLine().text, "It plays your own copy of Pong (CHIP-8 · 246 B).")
+            compare(copyLine().text, "It plays your own copy of Pong (CHIP-8 · 246 bytes).")
             verify(!copyBadge().visible)
             verify(!find("installButton").dimmed)
             Library.mockSetCollectionRead(true)
@@ -1193,12 +1193,25 @@ Item {
             const answers = createTemporaryObject(matchSpy, host)
             openPackage("pongremix")
             tryCompare(page().portCopy, "copyState", "needs")
-            wait(50)
+            tryVerify(() => Library.mockPendingReplies() === 0, 2000)
             compare(answers.count, 1)
             Library.mockAddRom(romA, "Pong", "chip8", shaA)
             tryCompare(page().portCopy, "copyState", "has")
-            wait(50)
+            tryVerify(() => Library.mockPendingReplies() === 0, 2000)
             compare(answers.count, 2)
+        }
+
+        // An answer from before the copy arrived lands after the newer one: it is stale (RequestSequence).
+        function test_a_late_answer_of_an_older_question_is_dropped() {
+            start("admin")
+            openPackage("pongremix")
+            tryCompare(page().portCopy, "copyState", "needs")
+            Library.mockMatchRomDelayed("chip8", [shaA, shaB], 200)
+            Library.mockAddRom(romA, "Pong", "chip8", shaA)
+            tryCompare(page().portCopy, "copyState", "has")
+            verify(Library.mockPendingReplies() > 0, "the old answer is still on its way")
+            tryVerify(() => Library.mockPendingReplies() === 0, 2000)
+            compare(page().portCopy.copyState, "has")
         }
 
         function test_a_package_that_needs_no_copy_says_nothing_of_one() {

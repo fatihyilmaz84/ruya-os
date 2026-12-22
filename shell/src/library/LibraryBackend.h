@@ -429,9 +429,18 @@ protected:
         if (m_homeSeq.accept(request))
             emit homeAnswered(profile, status, home);
     }
+    // MatchRom replies, the same way: the newest question is the one that counts (one package page asks at a time).
+    quint64 beginMatchRequest() { return m_matchSeq.begin(); }
+    void deliverMatch(quint64 request, const QString &system, const QStringList &sha1s, const QString &status,
+                      const QStringList &entries)
+    {
+        if (m_matchSeq.accept(request))
+            emit romMatched(system, sha1s, status, entries);
+    }
 
 private:
     RequestSequence m_listSeq;
     RequestSequence m_runnersSeq;
     RequestSequence m_homeSeq;
+    RequestSequence m_matchSeq;
 };

@@ -177,6 +177,8 @@ public:
     Q_INVOKABLE void mockAddRom(const QString &id, const QString &title, const QString &system, const QString &sha1,
                                 bool available = true);
     Q_INVOKABLE void mockSetCollectionRead(bool read);
+    // Tests only, mock only: a matchRom sent now, with the collection as it is now, whose answer takes ms.
+    Q_INVOKABLE void mockMatchRomDelayed(const QString &system, const QStringList &sha1s, int ms);
     // Tests only, mock only: the runners the mock lists from now on (maps as in runners), then a
     // ListRunners whose reply arrives after ms. No-ops with the D-Bus backend.
     Q_INVOKABLE void mockSetRunners(const QVariantList &runners, int ms = 0);

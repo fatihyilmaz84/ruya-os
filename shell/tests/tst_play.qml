@@ -93,7 +93,7 @@ Item {
 
         function test_sources_are_data_only() {
             const names = Play.sources.map(s => s.name).sort()
-            compare(names.length, 14)
+            compare(names.length, 15)
             verify(names.indexOf("starhopper") >= 0 && names.indexOf("pixelforest.play.zip") >= 0)
             const s = Play.sources.find(x => x.name === "pixelforest.play.zip")
             compare(s.kind, "zip")
