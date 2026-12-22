@@ -11,7 +11,7 @@ For every run of your game, **only these facts**:
 | App id and version | Your Flatpak id, and the version in your AppStream file when the run began (an update while the game runs does not start a new run) |
 | Start and end | Unix seconds (UTC) |
 | Foreground seconds | How long your game was the one in front, with the player there |
-| Exit reason | `quit`, `crashed`, `killed`, `launch-failed` (a `.play` whose launcher could not start the game, for instance it got no ROM; ADR-060), `time-limit` or `bedtime` |
+| Exit reason | `quit` (also a `.play` game's exit code its package declares a normal end, [`run.exit_codes`](play-packages.md#how-your-game-ends)), `crashed`, `killed`, `launch-failed` (a `.play` whose launcher could not start the game, for instance it got no ROM; ADR-060), `time-limit` or `bedtime` |
 
 Nothing about what happens inside your game is recorded: no scores, levels, screenshots, frame rates, controller input or save files. Nothing is sent anywhere: the history stays on the console, in a file only the system can read, per profile (`/var/lib/ruya-session/usage/<profile>/`). Players see their own history only, and a profile's history is deleted with the profile. It is not part of the save backup.
 

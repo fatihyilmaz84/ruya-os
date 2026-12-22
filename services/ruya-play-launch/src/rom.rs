@@ -45,8 +45,8 @@ pub fn fd_path(n: i32) -> String {
     format!("/proc/self/fd/{n}")
 }
 
-/// The failure codes of the ROM step: one stderr sentence, exit status 1, and the code in the
-/// status file. Frozen (RUY-1939); their one list is `ruya_play_format::state::rom_codes`, which
+/// The failure codes of the ROM step: one stderr sentence, exit status 125
+/// (`EXIT_LAUNCHER_FAILED`), and the code in the status file. Frozen (RUY-1939); their one list is `ruya_play_format::state::rom_codes`, which
 /// app-run reads them back through (ADR-060, RUY-1972).
 pub use ruya_play_format::state::rom_codes as codes;
 
@@ -130,7 +130,7 @@ fn held_match(
 /// launch ROM a `HeldChanged` bound meanwhile.
 fn ask(need: &RomRequirement, door: &mut dyn DoorClient) -> Result<HeldRom, Failure> {
     let (word, request) = door
-        .request_hash(&need.system, &need.sha1)
+        .request_hash(&need.system, &need.sha1s())
         .map_err(|e| door_error(need, e))?;
     if word != status::OK {
         return Err(refused(need, "RequestRomAccess", &word));

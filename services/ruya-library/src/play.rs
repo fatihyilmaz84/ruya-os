@@ -4,6 +4,7 @@
 //! is no metainfo). Nothing here verifies a signature: the tier and the signer are what
 //! `ruya-play` recorded at install time.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ruya_play_format::manifest::{english, RomRequirement};
@@ -54,11 +55,11 @@ pub struct PlayInfo {
 }
 
 /// A port that needs the player's own copy of a game (`requires.rom`, ADR-039 amendment): the
-/// Library1 keys `play_rom_system`, `play_rom_system_name`, `play_rom_name`, `play_rom_size` and
-/// `play_rom_matches`.
+/// Library1 keys `play_rom_system`, `play_rom_system_name`, `play_rom_name`, `play_rom_size`,
+/// `play_rom_matches` and `play_rom_match_labels`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayRom {
-    /// The validated `requires.rom` entry (its system, SHA-1s, name and size).
+    /// The validated `requires.rom` entry (its system, name and dumps).
     pub need: RomRequirement,
     /// The system's display name from `systems.toml`; the id when the file does not name it.
     pub system_name: String,
@@ -68,6 +69,9 @@ pub struct PlayRom {
     /// The ROM items (`rom:<entry-id>`) of the collection the package can use, in the launcher's
     /// pick order (`romlink::link`); empty when none is there.
     pub matches: Vec<String>,
+    /// The label the package gives the dump a match is, by the match's id, cleaned by
+    /// `catalog::clip` (`romlink::link`); a match of a dump without one is not here. Display only.
+    pub match_labels: BTreeMap<String, String>,
 }
 
 impl PlayRom {
@@ -82,7 +86,13 @@ impl PlayRom {
             system_name,
             name,
             matches: Vec::new(),
+            match_labels: BTreeMap::new(),
         }
+    }
+
+    /// The size the package names for its preferred dump (the first of the list).
+    pub fn size(&self) -> Option<u64> {
+        self.need.dumps.first()?.size
     }
 }
 
@@ -299,18 +309,35 @@ pub fn deployment_files(root: &Path, flatpak_id: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ruya_play_format::manifest::Localized;
+    use ruya_play_format::manifest::{Localized, RomDump};
 
     fn need(system: &str, names: &[(&str, &str)]) -> RomRequirement {
         RomRequirement {
             system: system.into(),
-            sha1: vec!["a".repeat(40)],
             name: names
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect::<Localized>(),
-            size: None,
+            dumps: vec![RomDump {
+                sha1: "a".repeat(40),
+                label: None,
+                size: None,
+            }],
         }
+    }
+
+    /// ADR-039 amendment 3: the size shown for the package is its first dump's, never another's.
+    #[test]
+    fn a_ports_rom_has_the_size_of_its_first_dump() {
+        let mut need = need("chip8", &[("en", "Pong")]);
+        need.dumps.push(RomDump {
+            sha1: "b".repeat(40),
+            label: None,
+            size: Some(9),
+        });
+        assert_eq!(PlayRom::new(need.clone(), None).size(), None);
+        need.dumps[0].size = Some(7);
+        assert_eq!(PlayRom::new(need, None).size(), Some(7));
     }
 
     /// RUY-1985: the system's name is systems.toml's, else its id; the game's name is the English

@@ -142,8 +142,9 @@ Item {
             rest("two", 456)
             verify(row("three").visible)
             verify(!list("three").visible)
+            Theme.motionFactor = 4                      // a glide long enough to look into on a loaded machine
             keyClick(Qt.Key_Up)
-            verify(row("one").opacity < 1 || Theme.glideMs === 0)
+            verify(row("one").opacity < 1, "the row above fades in")
             tryCompare(row("one"), "opacity", 1)
             rest("one", 456)
             tryVerify(() => !list("two").visible, 2000)

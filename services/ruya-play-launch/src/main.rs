@@ -1,10 +1,15 @@
 //! `ruya-play-launch [--runner=package|bundled|system]`: prepare the game and `exec` it (ADR-037).
-//! A failure is one sentence on stderr and exit status 1.
+//! A failure is one sentence on stderr and exit status 125 (`EXIT_LAUNCHER_FAILED`, ADR-060).
 
 use std::process::ExitCode;
 
-#[cfg(target_os = "linux")]
 fn main() -> ExitCode {
+    ExitCode::from(ruya_play_launch::failure_status(launch))
+}
+
+/// Prepare the game and `exec` it: returns only when that failed, the reason said on stderr.
+#[cfg(target_os = "linux")]
+fn launch() {
     use ruya_play_launch::linux::{exec, LinuxDoor, LinuxOs};
     use ruya_play_launch::os::LaunchOs;
     use std::collections::BTreeMap;
@@ -18,7 +23,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(_) => {
             os.log("The launcher was started with an argument it does not know.");
-            return ExitCode::FAILURE;
+            return;
         }
     };
     let mut base_env = BTreeMap::new();
@@ -40,11 +45,9 @@ fn main() -> ExitCode {
         }
         Err(f) => os.log(&format!("{} [{}]", f.message, f.code)),
     }
-    ExitCode::FAILURE
 }
 
 #[cfg(not(target_os = "linux"))]
-fn main() -> ExitCode {
+fn launch() {
     eprintln!("ruya-play-launch: the launcher runs inside a game's sandbox on RuyaOS (Linux).");
-    ExitCode::FAILURE
 }

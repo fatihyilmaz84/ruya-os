@@ -176,6 +176,14 @@ pub const COMPONENT_SOURCES: [&str; 5] = [
 ];
 /// `run.launch_mode`, closed.
 pub const LAUNCH_MODES: [&str; 3] = ["fullscreen", "gamescope", "default"];
+/// Most entries in `run.exit_codes` (ADR-060 amendment 1).
+pub const MAX_EXIT_CODES: usize = 16;
+/// The largest exit status `run.exit_codes` may declare (the smallest is 1: 0 is always a normal
+/// end). 125 is the launcher's own ([`crate::state::EXIT_LAUNCHER_FAILED`]), and 126, 127 and
+/// 128+signal are the shell convention's.
+pub const MAX_EXIT_CODE: u8 = 124;
+/// What `run.exit_codes` may say of a status, closed: `ok`, a normal end.
+pub const EXIT_CODE_MEANINGS: [&str; 1] = ["ok"];
 /// `run.prefix.arch`, closed.
 pub const PREFIX_ARCHES: [&str; 2] = ["win32", "win64"];
 /// `permissions.input`, closed; the first is the default.
@@ -200,24 +208,30 @@ pub const PERMISSION_KEYS: [&str; 8] = [
 /// ROM door's), so a key this console does not know is refused, not ignored.
 pub const REQUIRES_KEYS: [&str; 1] = ["rom"];
 /// Every key a `requires.rom[]` entry accepts.
-pub const ROM_KEYS: [&str; 4] = ["system", "sha1", "name", "size"];
+pub const ROM_KEYS: [&str; 3] = ["system", "name", "dumps"];
+/// Every key a `requires.rom[].dumps[]` object accepts (ADR-039 amendment 3).
+pub const ROM_DUMP_KEYS: [&str; 3] = ["sha1", "label", "size"];
 /// Most entries in `requires.rom` (format 1: one game, a disc set being one entry).
 pub const MAX_REQUIRED_ROMS: usize = 1;
-/// Most `sha1` values of one `requires.rom` entry: the known good dumps, as many as the ROM door's
-/// `hash` scope takes (Platform1, `RequestRomAccess`).
-pub const MAX_ROM_SHA1S: usize = 16;
+/// Most `dumps` of one `requires.rom` entry: the known good dumps, one SHA-1 each, as many as the
+/// ROM door's `hash` scope takes (Platform1, `RequestRomAccess`).
+pub const MAX_ROM_DUMPS: usize = 16;
+/// Longest `requires.rom[].dumps[].label`, in characters: a dump's catalogue notation ("Europe,
+/// Rev 1"), short enough for one line of the game's page.
+pub const MAX_ROM_LABEL_CHARS: usize = 32;
 /// Longest `requires.rom[].name`, in characters: a game's name, as long as the package's own.
 pub const MAX_ROM_NAME_CHARS: usize = MAX_NAME_CHARS;
-/// Largest `requires.rom[].size`, in bytes: the largest whole number JSON readers keep exactly.
+/// Largest `requires.rom[].dumps[].size`, in bytes: the largest whole number JSON readers keep exactly.
 pub const MAX_ROM_SIZE_BYTES: u64 = 1 << 53;
 /// Every key `run` accepts.
-pub const RUN_KEYS: [&str; 10] = [
+pub const RUN_KEYS: [&str; 11] = [
     "runner",
     "component",
     "command",
     "cwd",
     "env",
     "launch_mode",
+    "exit_codes",
     "prefix",
     "setup",
     "discs",

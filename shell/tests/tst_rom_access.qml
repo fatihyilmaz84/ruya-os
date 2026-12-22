@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "ItemTexts.js" as ItemTexts
 
 // RUY-1738 (ADR-048 A11.3, 04 §5.6 "The ROM door's shell surfaces"): an app's ROM request of scope `hash`,
 // `system` or `all` is asked with the access card over that app, by the Shell's RomDoorHost (the second card beside
@@ -262,6 +263,28 @@ Item {
                 compare(text("accessCard_always"), "Her zaman izin ver")
                 compare(text("accessCardNote"), "“Yalnızca bu sefer”, Retro Station kapanana kadar geçerlidir. Bunu Ayarlar, Gizlilik, Retro Station bölümünden değiştirebilirsiniz.")
             }
+        }
+
+        // ADR-039 amendment 3: a dump's label is the port package's own text, so it never stands on the card the player gives
+        // the permission on, although the shell holds the port's label of the very entry the card asks about.
+        function test_the_card_of_a_port_never_shows_its_packages_labels() {
+            const dx = "flatpak:play.com.example.lanternfalldx"
+            start()
+            Library.resetMockForTests("romports")
+            tryVerify(() => Library.item(dx).id === dx, 2000, "the port is listed")
+            const label = "USA, Rev 9"
+            const quest = "rom:" + tc.e1
+            Library.mockSetRomMatches(dx, [quest], { [quest]: label })
+            tryVerify(() => Library.item(dx).playRomMatchLabels[quest] === label, 2000, "the planted label")
+            compare(Object.keys(Library.item(dx).playRomMatchLabels).length, 1, "a label only for a match")
+            openApp("play.com.example.lanternfalldx")
+            const id = Platform.mockAccessRequest(tc.profile, "play.com.example.lanternfalldx", "hash",
+                                                  { system: "snes", sha1s: [questSha1] })
+            settled(id)
+            waitCard()
+            const texts = ItemTexts.textsIn(card())
+            verify(texts.some(t => t.includes("Mock Quest")), "the card names the entry: " + texts.join("|"))
+            verify(!texts.some(t => t.includes(label)), label + " in " + texts.join("|"))
         }
 
         // Nothing matches: "You don't have this game" with Cancel only, no near match, and Cancel is a `cancel`.

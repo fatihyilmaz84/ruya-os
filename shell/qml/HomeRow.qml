@@ -125,7 +125,7 @@ Item {
             id: card
 
             required property int index
-            required property string itemId
+            required itemId
             readonly property LibraryCardState item: LibraryCardState { itemId: card.itemId; runState: row.runState }
             // Cut by the safe area's edge, so there is more that way.
             readonly property bool cut: x - list.contentX < row.marginX - 1
