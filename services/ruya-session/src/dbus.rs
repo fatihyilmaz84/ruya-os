@@ -933,6 +933,20 @@ impl SessionIface {
         }
     }
 
+    async fn get_last_played(
+        &self,
+        profile: &str,
+        #[zbus(connection)] connection: &Connection,
+    ) -> (String, HashMap<String, i64>) {
+        if let Some(status) = self.read_gate(profile, connection).await {
+            return (status.to_owned(), HashMap::new());
+        }
+        match usage_lock(&self.usage).last_played(profile, unix_now()) {
+            Ok(times) => ("ok".to_owned(), times),
+            Err(_) => ("failed".to_owned(), HashMap::new()),
+        }
+    }
+
     async fn clear_history(
         &self,
         profile: &str,

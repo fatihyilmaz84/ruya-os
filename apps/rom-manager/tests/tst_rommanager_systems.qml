@@ -470,7 +470,8 @@ Item {
 
         // ---- one system's grid ----------------------------------------------------------------------
 
-        // Cards 400 x 225, 24 apart, 4 columns from the safe area's left edge (x 96), from y 258; the focus on the first card.
+        // Medium cover cards (04 §5.13), 24 apart, 6 columns from the safe area's left edge (x 96), from y 274; the focus on the
+        // first card.
         function test_card_geometry_data() {
             return [{ tag: "1080p", w: 1920, h: 1080 }, { tag: "720p", w: 1280, h: 720 }]
         }
@@ -488,21 +489,73 @@ Item {
             tryCompare(grid, "count", 14)
             tryVerify(() => grid.activeFocus)
             compare(grid.currentIndex, 0)
-            compare(grid.columns, 4)
-            compare(grid.wholeRows, 2)
+            compare(grid.columns, 6)
+            compare(grid.wholeRows, 1)
             const card = (i) => child(app, "entryCard_" + grid.items.get(i).entryId)    // the i-th card of the grid
             const at = (i) => placeOf(app, grid, card(i))
-            fuzzyCompare(at(1).x, (96 + 400 + 24) * u, 0.5, "x 96 for the first column, 24 apart")
-            fuzzyCompare(at(1).y, 258 * u, 0.5, "from y 258")
-            fuzzyCompare(at(2).x, (96 + 2 * (400 + 24)) * u, 0.5)
-            fuzzyCompare(card(1).width, 400 * u, 0.5)
-            fuzzyCompare(card(1).height, 225 * u, 0.5)
-            fuzzyCompare(at(5).y, (258 + 225 + 24) * u, 0.5, "the second row")
+            fuzzyCompare(at(1).x, (96 + 264 + 24) * u, 0.5, "x 96 for the first column, 24 apart")
+            fuzzyCompare(at(1).y, 274 * u, 0.5, "from y 274")
+            fuzzyCompare(at(2).x, (96 + 2 * (264 + 24)) * u, 0.5)
+            fuzzyCompare(card(1).width, 264 * u, 0.5)
+            fuzzyCompare(card(1).height, (396 + 72) * u, 0.5)
+            fuzzyCompare(at(5).x, (96 + 5 * (264 + 24)) * u, 0.5, "six in a row")
+            fuzzyCompare(at(6).y, (274 + 396 + 72 + 24) * u, 0.5, "the second row")
             fuzzyCompare(at(0).x, 96 * u, 0.5, "the first card is at x 96 (its scale left out)")
-            tryVerify(() => grid.count > 9 && findChild(app, "entryCard_" + grid.items.get(9).entryId) !== null, 2000, "the third row exists")
             // The fade-in animation ends at the peek opacity: wait for that end state, never read it mid-fade (RUY-1637).
-            tryCompare(card(9), "opacity", Theme.peekOpacity, 2000, "the third row peeks")
+            tryCompare(card(9), "opacity", Theme.peekOpacity, 2000, "the second row peeks")
             compare(card(5).opacity, 1)
+            compare(child(app, "pageTitle").opacity, 1, "a whole card fits: the title stays")
+        }
+
+        // At 125 % a whole card does not fit under the title (04 §5.13 "Room"): the title gives way while the focus is in the
+        // grid, Up from the first row brings it back, and a game page opened from there has its own title.
+        function test_a_large_ui_size_takes_the_titles_place() {
+            hooks.setUiScale(1.25)
+            const app = systemsApp()
+            const title = child(app, "pageTitle")
+            const grid = openSystem(app, "psx")
+            const y = () => placeOf(app, grid, grid.itemAtIndex(0)).y
+            tryCompare(title, "opacity", 0)
+            compare(grid.itemWidth, Theme.cardWidthCover, "the size is kept")
+            fuzzyCompare(y(), 54 + (92 + 40) * 1.25, 0.5, "40 u under the tab bar")
+            press(Qt.Key_Up)
+            verify(child(app, "tabBar").activeFocus)
+            tryCompare(title, "opacity", 1)
+            fuzzyCompare(y(), 54 + 220 * 1.25, 0.5)
+            press(Qt.Key_Down)
+            tryCompare(title, "opacity", 0)
+            press(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 3)
+            compare(title.opacity, 1, "the game page's title")
+            press(Qt.Key_Escape)
+            tryVerify(() => grid.activeFocus)
+            compare(title.opacity, 0, "back on the grid as it was left")
+            RomsManage.mockFail("ListEntries", "failed")
+            RomsManage.mockPut([{ id: gamma, title: "Changed" }])
+            tryCompare(app.page, "condition", "failed")
+            compare(title.opacity, 1, "a state panel has its title")
+        }
+
+        // A game's card draws the entry's `cover` when it has one (the slot of RUY-1800), else the letter; Accept pulses it.
+        function test_a_games_card_takes_the_entrys_cover() {
+            const app = systemsApp()
+            const grid = openSystem(app, "psx")
+            const card = child(app, "entryCard_" + gamma)
+            verify(findChild(card, "artMonogram").visible)
+            const cover = Qt.resolvedUrl("../../../shell/kit/tests/fixtures/icon-orange.png").toString()
+            grid.items.setProperty(0, "cover", cover)
+            compare(card.picture, cover)
+            tryVerify(() => findChild(card, "artImage").visible, 5000)
+        }
+
+        function test_accept_pulses_the_card_data() { return [{ tag: "a tile", games: false }, { tag: "a game", games: true }] }
+        function test_accept_pulses_the_card(data) {
+            const app = systemsApp()
+            const grid = data.games ? openSystem(app, "psx") : child(app, "systemsGrid")
+            const pulse = findChild(grid.currentItem, "pulseAnimation")
+            verify(!pulse.running)
+            grid.accept()
+            verify(pulse.running)
         }
 
         // The grid's first cell stands in line with the title, at every UI size, resolution and overscan.
@@ -774,7 +827,7 @@ Item {
             grid.currentIndex = 400
             wait(50)
             compare(entriesSpy.count, 1, "the focus is far from the end: no second page")
-            grid.currentIndex = 494                                   // more than a row from the end: 5 left
+            grid.currentIndex = 492                                   // more than a row of 6 from the end: 7 left
             wait(50)
             compare(entriesSpy.count, 1)
             grid.currentIndex = 497                                   // within a row of the end
@@ -948,6 +1001,15 @@ Item {
                          { id: idOf(209), title: "Moonlit Court", system: "psx", discs: 2, available: false, missing: ["Moonlit Court (Disc 2).cue"] }]))
         }
 
+        // A system of 40 games: the shot scrolled to its second row.
+        function seedMany() {
+            const words = ["Harbour", "Lantern", "Orchard", "Meridian", "Copper", "Winter", "Signal", "Velvet"]
+            const many = []
+            for (let i = 0; i < 40; ++i)
+                many.push({ id: idOf(400 + i), title: words[i % 8] + " " + words[(i * 3 + 1) % 8] + " " + (i + 1), system: "psx" })
+            RomsManage.mockPut(many)
+        }
+
         // The same with an incomplete set and a game with no match (Rm-grid-gone).
         function seedGone() {
             const titles = ["Night Garden", "Rustbelt", "Hollow Sun", "Quiet Harbour", "Paper Moon", "Glass Orchard", "Stone Ferry", "Last Lamp"]
@@ -983,10 +1045,11 @@ Item {
                 { name: "grid-empty", prepare: () => RomsManage.mockSetSystems([{ id: "psx", name: "PlayStation" }, { id: "x32", name: "32X" }]) },
                 { name: "grid-set", prepare: () => seedSet() },
                 { name: "grid-gone", prepare: () => seedGone() },
+                { name: "grid-many", prepare: () => seedMany() },
                 { name: "grid-failed", prepare: () => RomsManage.mockFail("ListEntries", "failed") }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" },
-                                { w: 1920, h: 1080, tag: "ui125-1080", scale: 1.25, only: ["systems", "grid-set"] }]) {
+                                { w: 1920, h: 1080, tag: "ui125-1080", scale: 1.25, only: ["systems", "grid-set", "grid-many"] }]) {
                 for (const setup of setups.filter(s => !size.only || size.only.includes(s.name))) {
                     init()
                     hooks.setUiScale(size.scale ?? 1)
@@ -1016,6 +1079,8 @@ Item {
                         tryVerify(() => child(app, "entriesGrid").count >= 2)
                         if (setup.name === "grid-set")
                             child(app, "entriesGrid").currentIndex = child(app, "entriesGrid").indexOfKey("entryId", gamma)
+                        else if (setup.name === "grid-many")
+                            child(app, "entriesGrid").currentIndex = 8
                     }
                     for (const lang of ["en", "tr"]) {
                         hooks.setLanguage(lang)

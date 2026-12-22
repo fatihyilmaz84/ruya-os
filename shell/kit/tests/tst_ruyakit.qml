@@ -47,6 +47,41 @@ Item {
         }
     }
 
+    // RUY-2082: a cover grid in a page's place at any UI size and overscan, as 04 §5.13 "Room" counts it: a top bar 92 u high
+    // stays, the place starts 204 u under the safe area's top and ends 64 u above its foot.
+    FocusScope {
+        id: coverPage
+        property real uiScale: 1
+        property real area: 0.05
+        readonly property real u: height / 1080 * uiScale
+        width: 1920
+        height: 1080
+        Item {
+            id: coverPlace
+            x: coverPage.width * coverPage.area
+            y: coverPage.height * coverPage.area + 204 * coverPage.u
+            width: coverPage.width - 2 * x
+            height: coverPage.height * (1 - coverPage.area) - 64 * coverPage.u - y
+            CoverGrid {
+                id: coverGrid
+                u: coverPage.u
+                topPad: Theme.spaceS
+                headRoom: 112 * coverPage.u
+                focus: true
+                model: 24
+                delegate: CoverCard {
+                    required property int index
+                    u: coverGrid.u
+                    width: coverGrid.itemWidth * coverGrid.u
+                    captionLines: coverGrid.captionLines
+                    itemId: "item" + index
+                    title: "Item " + index
+                    focused: GridView.isCurrentItem && coverGrid.activeFocus
+                }
+            }
+        }
+    }
+
     TestCase {
         name: "RuyaKit"
         when: windowShown
@@ -191,6 +226,173 @@ Item {
                     }
                 }
             }
+        }
+
+        // RUY-2082 (04 §5.13 "Picture"): the cover; for a game the wide pictures after it, never for an app.
+        function test_the_picture_of_a_card_data() {
+            const wide = { tile: "t", card: "c", hero: "h", icon: "i" }
+            return [{ tag: "a cover, a game", art: Object.assign({ cover: "v" }, wide), game: true, picture: "v" },
+                    { tag: "a cover, an app", art: Object.assign({ cover: "v" }, wide), game: false, picture: "v" },
+                    { tag: "a game's tile", art: wide, game: true, picture: "t" },
+                    { tag: "a game's card", art: { cover: "", tile: "", card: "c", hero: "h" }, game: true, picture: "c" },
+                    { tag: "a game's hero", art: { hero: "h" }, game: true, picture: "h" },
+                    { tag: "an app's wide pictures", art: wide, game: false, picture: "" },
+                    { tag: "an icon only", art: { icon: "i" }, game: true, picture: "" },
+                    { tag: "nothing", art: {}, game: true, picture: "" },
+                    { tag: "no map", art: null, game: true, picture: "" },
+                    { tag: "undefined", art: undefined, game: false, picture: "" }]
+        }
+        function test_the_picture_of_a_card(data) {
+            compare(CoverArt.pictureOf(data.art, data.game), data.picture)
+        }
+
+        // Where the first card's art stands in the page, the focus scale left out.
+        function firstCardTop() {
+            return coverGrid.mapToItem(coverPage, 0, 0).y + coverGrid.itemAtIndex(0).y - coverGrid.contentY
+        }
+
+        // RUY-2082 (04 §5.13 "Room"): the sizes at 5 % overscan, and that a focused card always lies whole between the top bar
+        // and the shade, whatever the room.
+        function test_the_room_of_a_cover_grid_data() {
+            return [{ tag: "100 %", scale: 1, size: "medium", width: 264, columns: 6, lines: 2, rises: false },
+                    { tag: "100 %, small", scale: 1, size: "small", width: 224, columns: 7, lines: 2, rises: false },
+                    { tag: "125 %", scale: 1.25, size: "medium", width: 264, columns: 4, lines: 2, rises: true },
+                    { tag: "125 %, small", scale: 1.25, size: "small", width: 224, columns: 5, lines: 2, rises: false },
+                    { tag: "150 %", scale: 1.5, size: "medium", width: 223, columns: 4, lines: 1, rises: true },
+                    { tag: "200 %", scale: 2, size: "medium", width: 119, columns: 6, lines: 1, rises: true },
+                    { tag: "200 %, small", scale: 2, size: "small", width: 119, columns: 6, lines: 1, rises: true }]
+        }
+        function test_the_room_of_a_cover_grid(data) {
+            for (const h of [1080, 720, 2160]) {
+                coverPage.height = h
+                coverPage.width = h * 16 / 9
+                coverPage.uiScale = data.scale
+                coverGrid.cardSize = data.size
+                coverGrid.keepRaised = false
+                playButton.forceActiveFocus()
+                tryCompare(coverGrid, "raised", false)
+                tryCompare(coverGrid, "headOpacity", 1, 2000, h + "p: at rest")
+                compare(coverGrid.itemWidth, data.width)
+                compare(coverGrid.columns, data.columns)
+                compare(coverGrid.captionLines, data.lines)
+                compare(coverGrid.rises, data.rises)
+                tryVerify(() => Math.abs(firstCardTop() - (0.05 * h + 220 * coverPage.u)) < 0.5, 2000, h + "p: the first row at rest")
+                coverGrid.forceActiveFocus()
+                tryCompare(coverGrid, "raised", true)
+                tryCompare(coverGrid, "headOpacity", data.rises ? 0 : 1)
+                compare(coverGrid.itemWidth, data.width, "the focus does not change a card's size")
+                const top = 0.05 * h + (data.rises ? 92 + 40 : 220) * coverPage.u
+                tryVerify(() => Math.abs(firstCardTop() - top) < 0.5, 2000, h + "p: the first row with the focus")
+            }
+            coverGrid.cardSize = "medium"
+        }
+
+        function test_a_focused_card_is_whole_at_every_size() {
+            coverPage.height = 1080
+            coverPage.width = 1920
+            coverGrid.forceActiveFocus()
+            for (const scale of [1, 1.25, 1.5, 2]) {
+                for (const area of [0, 0.03, 0.05, 0.1]) {
+                    for (const size of ["medium", "small"]) {
+                        coverPage.uiScale = scale
+                        coverPage.area = area
+                        coverGrid.cardSize = size
+                        const at = scale + ", overscan " + area + ", " + size
+                        tryVerify(() => coverGrid.headOpacity === (coverGrid.rises ? 0 : 1), 2000, at)
+                        const u = coverPage.u, high = coverGrid.itemHeight * u, more = high * (Theme.focusScale - 1) / 2
+                        tryVerify(() => Math.abs(firstCardTop() - 1080 * area - (coverGrid.rises ? 132 : 220) * u) < 0.5, 2000, at)
+                        const top = firstCardTop()
+                        verify(top - more >= 1080 * area + 92 * u, at + ": under the top bar")
+                        verify(top + high + more <= 1080 * (1 - area) - (64 + Theme.spaceXxl) * u + 0.01, at + ": above the shade")
+                        verify(coverGrid.itemWidth <= coverGrid.askedWidth, at + ": never larger than asked")
+                    }
+                }
+            }
+            coverPage.area = 0.05
+            coverGrid.cardSize = "medium"
+        }
+
+        // The row above the first whole one: the end of its caption lies in the grid's top room, and is not drawn.
+        function test_the_row_above_leaves_nothing_in_view() {
+            coverPage.height = 1080
+            coverPage.width = 1920
+            coverPage.uiScale = 1
+            coverPage.area = 0.05
+            coverGrid.cardSize = "medium"
+            coverGrid.currentIndex = 0
+            coverGrid.forceActiveFocus()
+            const opacityAt = i => coverGrid.opacityOf(coverGrid.itemAtIndex(i).y, coverGrid.itemHeight * coverGrid.u, i === coverGrid.currentIndex)
+            tryVerify(() => opacityAt(0) === 1 && opacityAt(6) === Theme.peekOpacity, 2000)
+            const top = coverGrid.contentY
+            coverGrid.currentIndex = 6
+            tryVerify(() => Math.abs(coverGrid.contentY - top - (coverGrid.itemHeight + coverGrid.gap) * coverGrid.u) < 0.5, 2000, "one row further")
+            verify(coverGrid.itemAtIndex(0).y + coverGrid.itemHeight * coverGrid.u > coverGrid.contentY, "it reaches into the grid")
+            compare(opacityAt(0), 0)
+            compare(opacityAt(6), 1)
+            coverGrid.currentIndex = 0
+        }
+
+        // The grid stays risen under a menu and under another page, and comes down when the focus goes elsewhere on its page.
+        function test_a_risen_grid_stays_until_the_focus_leaves_it() {
+            coverPage.height = 1080
+            coverPage.width = 1920
+            coverPage.uiScale = 1.25
+            coverGrid.forceActiveFocus()
+            tryCompare(coverGrid, "raised", true)
+            tryCompare(coverGrid, "headOpacity", 0)
+            coverGrid.keepRaised = true
+            playButton.forceActiveFocus()
+            wait(0)
+            compare(coverGrid.raised, true, "a menu has the focus")
+            coverGrid.keepRaised = false
+            tryCompare(coverGrid, "headOpacity", 1, 2000, "the menu is gone and the focus is elsewhere")
+            coverGrid.forceActiveFocus()
+            tryCompare(coverGrid, "headOpacity", 0)
+            coverPage.visible = false
+            playButton.forceActiveFocus()
+            wait(0)
+            compare(coverGrid.raised, true, "another page lies over it")
+            coverPage.visible = true
+            coverGrid.forceActiveFocus()
+            wait(0)
+            compare(coverGrid.headOpacity, 0, "and it comes back as it was")
+            playButton.forceActiveFocus()
+            tryCompare(coverGrid, "headOpacity", 1)
+            verify(coverGrid.peeks(coverGrid.itemAtIndex(0).y, coverGrid.itemHeight * coverGrid.u, true), "at rest the current card is cut as its neighbours are")
+            coverGrid.model = 0
+            coverGrid.forceActiveFocus()
+            wait(0)
+            compare(coverGrid.raised, false, "an empty grid leaves the title")
+            coverGrid.model = 24
+            tryCompare(coverGrid, "headOpacity", 0, 2000, "until its cards are there")
+            coverPage.uiScale = 1
+        }
+
+        // The guide's page (docs/developers/cover-cards.md) is this file.
+        function test_the_sample_page() {
+            const component = Qt.createComponent("../../../samples/kit-covers/CoverWall.qml")
+            compare(component.status, Component.Ready, component.errorString())
+            const icon = Qt.resolvedUrl("fixtures/icon-orange.png").toString()
+            const page = createTemporaryObject(component, root, { width: 1920, height: 1080, focus: true, items: [
+                { id: "a", title: "Alpha", game: true, art: { cover: icon, hero: "x" } },
+                { id: "b", title: "Beta", game: false, art: { hero: "x", icon: icon } },
+                { id: "c", title: "Gamma", game: false, art: null }] })
+            verify(page)
+            page.forceActiveFocus()
+            const grid = page.Window.activeFocusItem.GridView.view    // a grid hands the focus to its current card
+            compare(grid.count, 3, "the grid has the focus")
+            compare(grid.columns, 6)
+            const cards = [0, 1, 2].map(i => grid.itemAtIndex(i))
+            fuzzyCompare(cards[0].mapToItem(page, 0, 0).x + cards[0].width * 0.04, 96, 11, "in line with the title")
+            compare(cards.map(c => c.picture), [icon, "", ""])
+            tryVerify(() => findChild(cards[1], "artIcon").visible, 5000, "an app with an icon is an icon card")
+            tryVerify(() => findChild(cards[2], "artMonogram").visible)
+            const seen = []
+            page.opened.connect(id => seen.push(id))
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            compare(seen, ["b"])
+            tryCompare(cards[1], "scale", Theme.focusScale)
         }
     }
 }

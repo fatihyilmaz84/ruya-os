@@ -13,7 +13,7 @@ For every run of your game, **only these facts**:
 | Foreground seconds | How long your game was the one in front, with the player there |
 | Exit reason | `quit` (also a `.play` game's exit code its package declares a normal end, [`run.exit_codes`](play-packages.md#how-your-game-ends)), `crashed`, `killed`, `launch-failed` (a `.play` whose launcher could not start the game, for instance it got no ROM; ADR-060), `time-limit` or `bedtime` |
 
-Nothing about what happens inside your game is recorded: no scores, levels, screenshots, frame rates, controller input or save files. Nothing is sent anywhere: the history stays on the console, in a file only the system can read, per profile (`/var/lib/ruya-session/usage/<profile>/`). Players see their own history only, and a profile's history is deleted with the profile. It is not part of the save backup.
+Nothing about what happens inside your game is recorded: no scores, levels, screenshots, frame rates, controller input or save files. Nothing is sent anywhere: the history stays on the console, in a file only the system can read, per profile (`/var/lib/ruya-session/usage/<profile>/`). It also puts the player's games in order on Home and in the Library (last played first). Players see their own history only, and a profile's history is deleted with the profile, within a minute. A temporary guest has no history of its own: what it plays counts for the profile that is signed in. It is not part of the save backup.
 
 ## What counts as play time
 
@@ -34,4 +34,4 @@ Durations come from the monotonic clock, so a clock change (the console sets its
 
 ## Sources
 
-Checked on 2026-11-07 against: `api/dbus/org.ruyaos.Session1.xml` (ledger records, `ReportPresence`, `ListSessions`, `GetTotals`, `ClearHistory`); `services/ruya-session/src/usage_tracker.rs` (accounting rules and tests), `usage.rs` (retention, caps), `usage_store.rs` (files); `shell/qml/UsagePresence.qml` (what the shell reports, and the 10-minute idle rule); `docs/specs/03-services-and-apps.md` section 4.1; task files T-247, T-211, T-202, T-220, T-224.
+Checked on 2026-11-07 against: `api/dbus/org.ruyaos.Session1.xml` (ledger records, `ReportPresence`, `ListSessions`, `GetTotals`, `GetLastPlayed`, `ClearHistory`); `services/ruya-session/src/usage_tracker.rs` (accounting rules and tests), `usage.rs` (retention, caps), `usage_store.rs` (files); `shell/qml/UsagePresence.qml` (what the shell reports, and the 10-minute idle rule); `docs/specs/03-services-and-apps.md` section 4.1; task files T-247, T-211, T-202, T-220, T-224.

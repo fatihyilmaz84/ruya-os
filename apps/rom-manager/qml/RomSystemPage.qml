@@ -2,12 +2,15 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaKit
 
-// One system, pushed over the Systems tab (04 §5.6 "One system", RUY-1409, RM-1): the grid of its games, cards 400 x 225 u
-// (`cardWidthHero`) `cardGap` apart, 4 columns from the left safe edge (x 96 at 1080p; 04 §5.2 "Left edge"), from y 258,
-// whole rows, the next row peeking (RomGrid). The frame creates it with `systemId` and `title` (the system's name). A card
-// is an ArtCard: the tint of the entry's id with the title's first letter until the door serves art, the title, and under
-// it "2 discs" for a set (the record's `discs`; the page is titled with the system, so a card does not repeat it, and a
-// one-disc game has no second line); a pill says Unavailable (a set with a member on a drive that is away) or, if that does not hold, Not identified. A set is one card.
+// One system, pushed over the Systems tab (04 §5.6 "One system", §5.13, RUY-1409, RM-1): the grid of its games, Medium cover
+// cards (264 x 396 u and the caption) `cardGap` apart, 6 columns from the left safe edge (x 96 at 1080p; 04 §5.2 "Left edge"),
+// from y 274, whole rows, the next row peeking (RomGrid). Where a whole card does not fit under the title (a large UI size),
+// the title gives way while the focus is in the grid (CoverGrid). The frame creates it with `systemId` and `title` (the
+// system's name). A card is a CoverCard: its picture is the entry's `cover` (a path or URL; no entry has one until the kit
+// binds the door's `OpenArt`, RUY-1800), else the tint of the entry's id with the title's first letter; the title, and
+// under it "2 discs" for a set (the record's `discs`; the page is titled with the system, so a card does not repeat it, and
+// a one-disc game has no second line); a pill says Unavailable (a set with a member on a drive that is away) or, if that
+// does not hold, Not identified. A set is one card.
 //
 // The games are RomEntries: ListEntries by system, pages of 500, read again when EntriesChanged says the collection
 // changed. The grid keeps its rows by entry id (RomGrid.apply), so the focus stays on its card through every change; when
@@ -36,6 +39,7 @@ RomPage {
     condition: library.problem !== "" ? library.problem : (entries.problem !== "" ? entries.problem : (entries.loaded && entries.list.length === 0 ? "empty" : "ready"))
     firstStop: grid
     reading: entries.call !== 0
+    headOpacity: ready ? grid.headOpacity : 1
     stateTexts: ({
         empty: {
             sentence: qsTr("No games in this system yet. Plug in a USB drive with your game files to add them.")
@@ -49,7 +53,8 @@ RomPage {
     // The rows the games ask for, in the door's order: every role every time (a ListModel takes its roles from what it
     // is given).
     function cards() {
-        return entries.list.map(e => ({ entryId: e.id, title: e.title, discs: e.discs, available: e.available, identified: e.identified }))
+        return entries.list.map(e => ({ entryId: e.id, title: e.title, discs: e.discs, available: e.available,
+                                        identified: e.identified, cover: e.cover ?? "" }))
     }
 
     // A page that had games and has none left asks the frame to take it away; one that opens on a system with none (the
@@ -77,6 +82,8 @@ RomPage {
         id: grid
         objectName: "entriesGrid"
         u: page.u
+        topPad: Theme.spaceS
+        headRoom: page.headRoom
         onTopReached: page.leaveRequested()
         onEndNear: entries.loadMore()
         onActivated: index => {
@@ -84,7 +91,7 @@ RomPage {
             page.pushRequested("game", { entryId: row.entryId, title: row.title })
         }
 
-        delegate: ArtCard {
+        delegate: CoverCard {
             id: card
 
             required property var model
@@ -92,13 +99,16 @@ RomPage {
             objectName: "entryCard_" + card.model.entryId
             u: grid.u
             width: grid.itemWidth * grid.u
+            captionLines: grid.captionLines
             itemId: card.model.entryId
             title: card.model.title
+            game: true
+            art: ({ cover: card.model.cover })
             detail: card.model.discs > 1 ? qsTr("%n disc(s)", "A game card's second line: how many discs the set has", card.model.discs) : ""
             unavailable: !card.model.available
             unidentified: !card.model.identified
             focused: GridView.isCurrentItem && GridView.view.activeFocus
-            opacity: grid.peeks(card.y, card.height, GridView.isCurrentItem) ? Theme.peekOpacity : 1
+            opacity: grid.opacityOf(card.y, card.height, GridView.isCurrentItem)
             Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
         }
     }

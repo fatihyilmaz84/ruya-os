@@ -2,8 +2,8 @@ import QtQuick
 import RuyaKit
 
 // The grid of art cards and tiles that scrolls by whole rows (04 §5.2 "Art card, hero", §5.6; RUY-1409): the one home of
-// the column rule, the glow room and the scroll rule that the shell's `ArtGrid` (the Games and Apps pages) and the ROM
-// Manager's `RomGrid` (its tiles and game cards) share. A subclass gives the place, the item size and the delegate and
+// the column rule, the glow room and the scroll rule that the shell's `ArtGrid` (the Games and Apps pages) and the
+// kit's `CoverGrid` (an app's games, the ROM Manager's `RomGrid`) share. A subclass gives the place, the item size and the delegate and
 // handles the keys; its parent is the place, whose top and height it sets.
 //
 //   columns    as many as fit `placeWidth` (4 at 1080p), from the place's left edge (04 §5.2 "Left edge"): the leftover
@@ -13,7 +13,7 @@ import RuyaKit
 //              hint bar), so the glow is clipped there
 //   rows       it scrolls by whole rows, just far enough that the focused item lies above the hint shade (`clearBottom`,
 //              RUY-1336), and an item that is not whole in that clear zone, the row beyond the whole ones, is a peek item
-//              (`peeks()`: the owner draws it at `peekOpacity`, the scroll cue), never the focused one
+//              (`peeks()`; the owner draws it at `opacityOf()`: `peekOpacity`, the scroll cue), never the focused one
 //
 // `itemWidth`, `itemHeight`, `gap` and `topPad` are design units; the grid scales them by `u`. The first row rests
 // `topPad` below the glow room's top (0: the first row starts where the place does).
@@ -42,9 +42,20 @@ GridView {
     // A change of the list is under way (`changeList`): the cursor and the rows move with it, which is no step of the player's.
     property bool listChanging: false
 
+    // The current item lies in the clear zone, so it never peeks. False while a grid rests where no whole item fits.
+    property bool currentClear: true
+
     // An item the clip or the shade cuts, not the current one (the grid scrolls that into the clear zone).
     function peeks(itemY, itemH, current) {
-        return !current && (itemY - contentY < glowPadV - 1 || itemY + itemH - contentY > clearBottom + 1)
+        return !(current && currentClear) && (itemY - contentY < glowPadV - 1 || itemY + itemH - contentY > clearBottom + 1)
+    }
+
+    // The opacity an owner gives an item: `peekOpacity` for one that is not whole in the clear zone; 0 for the row above once
+    // only its last bit reaches into the grid (`topPad` can be that high): half a line of a caption is no cue.
+    function opacityOf(itemY, itemH, current) {
+        if (itemY + itemH - contentY <= glowPadV + (topPad - gap) * u + 1)
+            return 0
+        return peeks(itemY, itemH, current) ? Theme.peekOpacity : 1
     }
 
     // Where the first row rests: `contentY` is always this plus a whole number of rows. A function, not a property: the view

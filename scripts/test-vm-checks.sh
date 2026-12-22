@@ -10459,7 +10459,7 @@ import os, re
 from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
 MANAGER, C8, ID = "org.ruyaos.RomManager", "@FIXTURE_NS@.TestChip8", "c0ffee00000000000000000000000029"
 REMOTE, UID = "ruya-platform-test", 1001
-load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "choice": "", "plays": 0, "game": False})
+load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "installed": [], "remote": False, "choice": "", "plays": 0, "game": False, "front": {}, "played": {}})
 def unit(app):
     return "ruya-app-ruya-p1-%s.service" % app
 def new_instance(app, launched=False):
@@ -10544,6 +10544,8 @@ if tool == "systemctl":
         list_units()
     elif "show" in args:
         print("4321")
+    elif "restart" in args and "ruya-session" in args and "record_lost" in bugs:
+        st["played"] = {}
     save()
     sys.exit(0)
 if tool != "busctl":
@@ -10582,8 +10584,18 @@ elif method == "Stop":
     for i in list(st["inst"].values()):
         if i["unit"] == rest[1] and not (i["app"] == C8 and ("game_survives" in bugs or "game_stuck" in bugs)):
             drop_instance(i, UID)
+            # A run counts from 10 s in front: five reports, 2 s apart.
+            if st["front"].get(i["unit"], 0) >= 5 and not (i["app"] == C8 and "rom_unrecorded" in bugs):
+                st["ends"] = st.get("ends", 1760000000) + 1
+                st["played"]["rom:" + ID if i["app"] == C8 else "flatpak:" + i["app"]] = st["ends"]
     save()
     print('s "ok"')
+elif method == "ReportPresence":
+    st["front"][rest[2]] = st["front"].get(rest[2], 0) + 1
+    save()
+    print('s "ok"')
+elif method == "GetLastPlayed":
+    print(" ".join(['sa{sx} "ok" %d' % len(st["played"])] + ['"%s" %d' % (k, 0 if "rom_first" in bugs and k.startswith("rom:") else v) for k, v in sorted(st["played"].items())]))
 else:
     print('s "ok"')
 PYEOF
@@ -10639,7 +10651,7 @@ rmplay() { # <run folder> [<chip8 binary> [<ROM text>]], FAKE_BUG in the environ
     echo "exit $?" >> "$rd.out"
 }
 # The good run and the mutation runs at once. Each FAKE_BUG breaks one fact and fails its own line.
-rm_bugs="seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left leftover"
+rm_bugs="rom_unrecorded rom_first record_lost seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left leftover"
 rmplay "$rmx/good" &
 for b in $rm_bugs; do FAKE_BUG="$b" rmplay "$rmx/bug-$b" & done
 (MODE=check rmplay "$rmx/check") &
@@ -10655,6 +10667,8 @@ for want in "profile p1 is signed in" "the test ROM is 418 bytes, made from its 
     "the shell answered the request: ManageResponse(req-play, ok), the game is starting" "Session1.ListRunning has rom:$rm_id: the game runs" \
     "the door's journal has ruya-session's launch record of $rm_c8 (rom $rm_id)" \
     "PASS: nothing is over Home: the shell has not opened a Hub over a game since it started" \
+    "PASS: GetLastPlayed: rom:$rm_id (1760000002) was played after flatpak:$rm_app (1760000001)" \
+    "PASS: GetLastPlayed after a restart of ruya-session: rom:$rm_id (1760000002) was played after" \
     "the VM is clean: no fixture ref, no ruya-platform-test remote" "ALL CHECKS PASSED" "exit 0"; do
     expect_contains "rom manager: $want" "$out" "$want"
 done
@@ -10678,6 +10692,9 @@ for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
     "no_game_record:FAIL: no ': launch record of $rm_c8 (rom $rm_id)' in the door's journal" \
     "rom_none:FAIL: no ': launch record of $rm_c8 (rom $rm_id)' in the door's journal" \
     "game_survives:FAIL: the game (ruya-app-ruya-p1-$rm_c8.service) is still in ListRunning 15 s after Stop" \
+    "rom_unrecorded:FAIL: GetLastPlayed: rom:$rm_id at ''" \
+    "rom_first:FAIL: GetLastPlayed: rom:$rm_id at '0'" \
+    "record_lost:FAIL: GetLastPlayed after a restart of ruya-session: rom:$rm_id at ''" \
     "c8_kept:FAIL: left on the VM after the mode: ${rm_c8}" \
     "game_stuck:FAIL: left on the VM after the mode: running:app-flatpak-${rm_c8}-" \
     "remote_kept:FAIL: left on the VM after the mode: remote:ruya-platform-test" \

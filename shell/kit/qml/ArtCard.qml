@@ -2,7 +2,8 @@ import QtQuick
 import RuyaKit
 
 // Art card (04 §5): 16:9 art edge to edge with the title on a caption fade at the bottom. The state pill, the card focus,
-// the pulse and the art itself are `CardBase`'s, shared with `CoverCard`.
+// the pulse and the art itself are `CardBase`'s, shared with `CoverCard`. It is for what is not an item (a system's tile, a wide
+// picture with its name on it): a game or an app is a `CoverCard` (04 §5.13). The shell's Apps grid still uses it (RUY-2083).
 CardBase {
     id: card
 
