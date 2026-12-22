@@ -460,7 +460,7 @@ The bell, the avatar, the clock and "+N" always stay. The nav's room is counted 
 | UI size (5 % overscan) | Room | English | Turkish |
 |---|---|---|---|
 | 100 % | 1728 u | as designed | as designed |
-| 125 % | 1382 u | pills at `spaceM` | pills at `spaceS`; the name goes when a device shows |
+| 125 % | 1382 u | pills at `spaceM` | pills at `spaceS`; a longer name goes while a device shows, a short one stays |
 | 150 % | 1152 u | pills at `spaceS`, no name | the words scroll |
 | 200 % | 864 u | the words scroll | the words scroll |
 
