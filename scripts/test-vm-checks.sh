@@ -10351,7 +10351,7 @@ pad)
             if [ "$1" = tap ] && [ "$2" = east ] && [ -e "$FAKE_KX/prompt-open" ]; then
                 bug prompt_stays || { rm "$FAKE_KX/prompt-open"; log 'navigator cleared (SetNavigator "")'; sync; }
                 echo "tapped $2"
-            elif [ "$1" = tap ]; then echo "$2" > "$FAKE_KX/tapped"; echo "tapped $2"
+            elif [ "$1" = tap ]; then echo "$2" > "$FAKE_KX/tapped.new"; mv "$FAKE_KX/tapped.new" "$FAKE_KX/tapped"; echo "tapped $2"
             elif [ "$1" = join ]; then join
             elif [ "$1" = quit ] && ! bug quit_ignored; then lost; rm -rf "$FAKE_SYS/input50"; echo quit; touch "$FAKE_KX/quit"; exit 0
             else echo "unknown command '$line'"; fi
