@@ -94,7 +94,7 @@ use std::time::{Duration, Instant};
 
 use crate::app_run::{parse_launch_failed, parse_status};
 use crate::follow::{ManagerEvent, Read, Serial, Signal};
-use crate::spawner::{child_name, scope_pattern, ShowUnit, UnitEvent};
+use crate::spawner::{child_name, scope_pattern, ShowUnit, StopBy, UnitEvent};
 use crate::steam_probe::Verdict;
 use ruya_flatpak::scope::{instance_scope, is_app_scope};
 
@@ -167,6 +167,13 @@ enum Stopping {
     Done,
 }
 
+/// What the core asks of a run's unit and scopes (`Spawner::stop`, `Spawner::kill`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    Stop(StopBy),
+    Kill,
+}
+
 #[derive(Debug)]
 struct Run {
     user: String,
@@ -196,8 +203,15 @@ struct Run {
     /// `scope_cpu`'s, whether or not its CPU was readable), kept after it has gone: the scopes
     /// Platform1 is told have ended when the run's end is handed on (`take_ended`).
     seen: BTreeSet<String>,
-    /// The unit's end, kept until the scope is gone.
+    /// The unit's end, kept until the scope is gone and no command is out (`release`).
     held: Option<UnitEvent>,
+    /// The Stops and Kills of the run that still run (`command`, `command_done`).
+    commands: u32,
+    /// A Stop or Kill whose listing found no scope (RUY-2097): the scope that shows up is asked the
+    /// same (`ask_late`).
+    late: Option<Ask>,
+    /// The last Stop was the player's or the shell's (`StopBy::Player`).
+    by_player: bool,
     next_at: Instant,
     misses: u32,
     /// Is a look in flight (between `plan` and `apply`)?
@@ -257,6 +271,21 @@ impl Run {
         Some(UnitEvent::LaunchEnded {
             unit: unit.to_owned(),
             scope: self.scope.clone()?,
+        })
+    }
+
+    /// The Stop or Kill that waits for a scope (`late`), for the live `scopes`, if any: once.
+    fn ask_late(&mut self, unit: &str, scopes: Vec<String>) -> Option<Late> {
+        if scopes.is_empty() {
+            return None;
+        }
+        let ask = self.late.take()?;
+        Some(Late {
+            unit: unit.to_owned(),
+            user: self.user.clone(),
+            app_id: self.app_id.clone(),
+            scopes,
+            ask,
         })
     }
 
@@ -350,6 +379,20 @@ impl Run {
 pub struct Sweep {
     pub user: String,
     pub app_id: String,
+    /// The run ended after a Stop of the player: a scope of which nothing runs yet is ended
+    /// without a SIGTERM (`stop_setup`).
+    pub by_player: bool,
+}
+
+/// The scopes of a run that showed up after its Stop or Kill had listed them (RUY-2097): the same
+/// is asked of them, by exact name and never of the unit, which that command reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Late {
+    pub unit: String,
+    pub user: String,
+    pub app_id: String,
+    pub scopes: Vec<String>,
+    pub ask: Ask,
 }
 
 /// A run that could not be identified (RUY-1495): its unit and every scope of its app are to be
@@ -367,6 +410,31 @@ pub struct Stop {
 fn concerns(runs: &HashMap<String, Run>, user: &str, unit: &str) -> bool {
     runs.iter()
         .any(|(u, r)| r.user == user && !r.done && (u == unit || is_app_scope(&r.app_id, unit)))
+}
+
+/// The live scopes of the run `unit` of `app_id` among `shows`.
+fn own_scopes<'a>(
+    unit: &str,
+    app_id: &str,
+    shows: impl Iterator<Item = &'a ShowUnit> + Clone,
+) -> Vec<&'a ShowUnit> {
+    let entered = shows
+        .clone()
+        .find(|s| s.id == unit)
+        .map_or(0, |s| s.entered);
+    shows
+        .filter(|s| is_app_scope(app_id, &s.id) && s.alive())
+        // A scope is made after the unit started. A second of slack: the timestamps
+        // are whole seconds.
+        .filter(|s| entered == 0 || s.entered + 1 >= entered)
+        .collect()
+}
+
+/// The names of `scopes`, each once (an answer has a scope twice that was asked for by its name and
+/// by the pattern).
+fn scope_names(scopes: &[&ShowUnit]) -> Vec<String> {
+    let names: BTreeSet<&String> = scopes.iter().map(|s| &s.id).collect();
+    names.into_iter().cloned().collect()
 }
 
 /// The end of a child instance as the core takes it: an `Exited` of its name.
@@ -431,6 +499,7 @@ pub struct RunScopes {
     ended: HashMap<String, Vec<String>>,
     sweeps: Vec<Sweep>,
     stops: Vec<Stop>,
+    late: Vec<Late>,
     probes: Vec<ProbeRequest>,
     /// The launch ends (`LaunchEnded`) since the last `take_launch_ends`, in order.
     launch_ends: Vec<UnitEvent>,
@@ -463,6 +532,9 @@ impl RunScopes {
                 scope_cpu: BTreeMap::new(),
                 seen: BTreeSet::new(),
                 held: None,
+                commands: 0,
+                late: None,
+                by_player: false,
                 next_at: now,
                 misses: 0,
                 queried: false,
@@ -602,9 +674,59 @@ impl RunScopes {
             return None;
         }
         run.unidentified = Some(Stopping::Done);
+        self.release(unit)
+    }
+
+    /// The held end of the run `unit`, when nothing keeps it any more: its scope is gone (or it
+    /// never had one), and no stop or kill of it still runs. Unit names are fixed per user and app,
+    /// so a command that outlived its run would reach the relaunch.
+    fn release(&mut self, unit: &str) -> Option<UnitEvent> {
+        let run = self.runs.get_mut(unit)?;
+        if run.attached() || run.commands > 0 || run.unidentified == Some(Stopping::Due) {
+            return None;
+        }
         let event = run.held.take()?;
         self.end_run(unit);
         Some(event)
+    }
+
+    /// A Stop or Kill of the run `unit` begins: called before it lists the app's scopes, then
+    /// `command_listed`, and `command_done` once it has run.
+    pub fn command(&mut self, unit: &str, ask: Ask) {
+        let Some(run) = self.runs.get_mut(unit) else {
+            return;
+        };
+        run.commands += 1;
+        if let Ask::Stop(by) = ask {
+            run.by_player = by == StopBy::Player;
+        }
+    }
+
+    /// The command of `command` has listed the app's scopes, and `found` one to name. When it found
+    /// none, `ask` waits for the scope that is just starting (`take_late`): the one a look has seen
+    /// since the listing, or the first one a look sees (RUY-2097).
+    pub fn command_listed(&mut self, unit: &str, ask: Ask, found: bool) {
+        let Some(run) = self.runs.get_mut(unit) else {
+            return;
+        };
+        run.late = (!found).then_some(ask);
+        let seen = match self.pictures.get(&run.user) {
+            Some(p) => scope_names(&own_scopes(unit, &run.app_id, p.units.values())),
+            None => run.scope.iter().filter(|_| !run.done).cloned().collect(),
+        };
+        self.late.extend(run.ask_late(unit, seen));
+    }
+
+    /// The command of `command` has run: the run's end, when it waited only for that.
+    pub fn command_done(&mut self, unit: &str) -> Option<UnitEvent> {
+        let run = self.runs.get_mut(unit)?;
+        run.commands = run.commands.saturating_sub(1);
+        self.release(unit)
+    }
+
+    /// The scopes that came too late for their run's Stop or Kill since the last call.
+    pub fn take_late(&mut self) -> Vec<Late> {
+        std::mem::take(&mut self.late)
     }
 
     /// Platform1 refused the launch record of the identified run `unit` (RUY-1455): it goes the
@@ -645,6 +767,7 @@ impl RunScopes {
             self.sweeps.push(Sweep {
                 user: run.user,
                 app_id: run.app_id,
+                by_player: run.by_player,
             });
         }
     }
@@ -704,7 +827,7 @@ impl RunScopes {
 
     /// An event of a unit on its way to the core. `Started` and the events of units without a
     /// live scope pass; the end of a unit whose scope still lives is kept (`None`) until `apply`
-    /// sees the scope go.
+    /// sees the scope go, and one whose stop still runs until that has run (`release`).
     pub fn on_unit_event(&mut self, event: UnitEvent, now: Instant) -> Option<UnitEvent> {
         let unit = match &event {
             UnitEvent::Exited { unit, .. } | UnitEvent::ExecFailed { unit } => unit.clone(),
@@ -717,22 +840,17 @@ impl RunScopes {
         let Some(run) = self.runs.get_mut(&unit) else {
             return Some(event);
         };
-        if let Some(stopping) = run.unidentified {
+        let event = if run.unidentified.is_some() {
             // The launch failed (RUY-1495): `launch-failed` for the core, whatever the stop made
-            // the unit end with. Held until the stop has run, so it never reaches a relaunch.
-            let failed = UnitEvent::ExecFailed { unit: unit.clone() };
-            if stopping == Stopping::Due {
-                run.held.get_or_insert(failed);
-                return None;
-            }
-            self.end_run(&unit);
-            return Some(failed);
-        }
-        let event = run.coded(event);
+            // the unit end with.
+            UnitEvent::ExecFailed { unit: unit.clone() }
+        } else {
+            run.coded(event)
+        };
+        run.held.get_or_insert(event);
         if run.attached() {
             // The unit ended first: the launch has ended, whatever keeps the scope alive.
             self.launch_ends.extend(run.close_record(&unit));
-            run.held.get_or_insert(event);
             // The scope is looked at every second from now on, not every `WATCH_EVERY`: a `Stop`
             // that needed the kill (a Force quit) must end inside `LAUNCH_WAIT`, or the launch
             // after it answers "already-running". With the connection its `UnitRemoved` hands the
@@ -741,10 +859,8 @@ impl RunScopes {
             if let Some(picture) = self.pictures.get_mut(&run.user) {
                 picture.cpu_at = picture.cpu_at.min(now);
             }
-            return None;
         }
-        self.end_run(&unit);
-        Some(event)
+        self.release(&unit)
     }
 
     /// The runs of `user` still followed (their scope not gone), by unit name.
@@ -857,10 +973,7 @@ impl RunScopes {
         }
         if run.done {
             run.end_kids(released);
-            if let Some(event) = run.held.take() {
-                released.push(event);
-                self.end_run(unit);
-            }
+            released.extend(self.release(unit));
         }
     }
 
@@ -1172,14 +1285,7 @@ impl RunScopes {
         if let Some(cpu) = unit_show.and_then(|s| s.cpu_nsec) {
             run.unit_cpu = Some(run.unit_cpu.map_or(cpu, |old| old.max(cpu)));
         }
-        let entered = unit_show.map_or(0, |s| s.entered);
-        let own: Vec<&ShowUnit> = shows
-            .iter()
-            .filter(|s| is_app_scope(&run.app_id, &s.id) && s.alive())
-            // A scope is made after the unit started. A second of slack: the timestamps
-            // are whole seconds.
-            .filter(|s| entered == 0 || s.entered + 1 >= entered)
-            .collect();
+        let own = own_scopes(unit, &run.app_id, shows.iter());
         for scope in &own {
             run.seen.insert(scope.id.clone());
             if let Some(cpu) = scope.cpu_nsec {
@@ -1187,6 +1293,7 @@ impl RunScopes {
                 *seen = (*seen).max(cpu);
             }
         }
+        self.late.extend(run.ask_late(unit, scope_names(&own)));
         match run.scope.clone() {
             None => {
                 if let Some(why) = run.identify(unit, shows, now) {
@@ -1281,9 +1388,8 @@ impl RunScopes {
         }
         if run.done {
             run.end_kids(released);
-            if let Some(event) = run.held.take() {
-                released.push(event);
-                self.end_run(unit);
+            if run.held.is_some() {
+                released.extend(self.release(unit));
             } else if gone && unit_lives {
                 // The unit lives on without its game (ADR-052): ended from outside. A frozen
                 // app-run cannot end by itself, so the core is told, after the children's ends.
@@ -1888,6 +1994,120 @@ pub(crate) mod tests {
         assert!(scopes.take_ended(UNIT).is_empty());
     }
 
+    fn late(ask: Ask) -> Late {
+        Late {
+            unit: UNIT.to_owned(),
+            user: USER.to_owned(),
+            app_id: APP.to_owned(),
+            scopes: vec![SCOPE.to_owned()],
+            ask,
+        }
+    }
+
+    const PLAYER: Ask = Ask::Stop(StopBy::Player);
+
+    /// RUY-2097: the Stop listed the app's scopes a moment before `flatpak run` made its scope, so
+    /// it reached the unit alone: the scope is asked the same as soon as a look sees it.
+    #[test]
+    fn a_scope_that_starts_after_the_stops_listing_is_stopped_when_it_is_seen() {
+        for ask in [PLAYER, Ask::Stop(StopBy::System), Ask::Kill] {
+            let now = t0();
+            let mut scopes = RunScopes::new();
+            scopes.begin(UNIT, USER, APP, now);
+            let mut mgr = FakeManager::new(vec![unit_show(1000, None)]);
+            round(&mut scopes, &mut mgr, now);
+            scopes.command(UNIT, ask);
+            scopes.command_listed(UNIT, ask, false);
+            assert_eq!(scopes.command_done(UNIT), None);
+            assert!(scopes.take_late().is_empty(), "no scope yet");
+            mgr.set(scope_show(SCOPE, 1001, None));
+            let mut at = now + ATTACH_EVERY;
+            round(&mut scopes, &mut mgr, at);
+            assert_eq!(scopes.take_late(), [late(ask)]);
+            // The end is the scope's own, as ever.
+            assert_eq!(scopes.on_unit_event(exited(143), at), None);
+            at += WATCH_EVERY;
+            assert!(round(&mut scopes, &mut mgr, at).is_empty());
+            assert!(scopes.take_late().is_empty(), "asked once");
+            mgr.gone(SCOPE);
+            at += WATCH_EVERY;
+            assert_eq!(round(&mut scopes, &mut mgr, at), [exited(143)]);
+        }
+    }
+
+    /// The same, when a look saw the scope before the listing (taken a moment earlier) answered.
+    #[test]
+    fn a_scope_seen_while_the_stop_lists_is_stopped_at_once() {
+        let now = t0();
+        let (mut scopes, _) = attached(now);
+        scopes.command(UNIT, PLAYER);
+        assert!(scopes.take_late().is_empty(), "the listing may name it");
+        scopes.command_listed(UNIT, PLAYER, false);
+        assert_eq!(scopes.take_late(), [late(PLAYER)]);
+    }
+
+    #[test]
+    fn a_stop_that_reaches_the_scope_leaves_nothing_for_later() {
+        const PORTALS: &str = "app-flatpak-net.supertuxkart.SuperTuxKart-17.scope";
+        // The scope is known, or the listing found one that no look has seen yet.
+        for known in [true, false] {
+            let now = t0();
+            let (mut scopes, mut mgr) = if known {
+                attached(now)
+            } else {
+                let mut scopes = RunScopes::new();
+                scopes.begin(UNIT, USER, APP, now);
+                (scopes, FakeManager::new(vec![unit_show(1000, None)]))
+            };
+            scopes.command(UNIT, PLAYER);
+            scopes.command_listed(UNIT, PLAYER, true);
+            if !known {
+                mgr.set(scope_show(SCOPE, 1001, None));
+            }
+            mgr.set(scope_show(PORTALS, 1002, None));
+            round(&mut scopes, &mut mgr, now + WATCH_EVERY);
+            assert!(scopes.take_late().is_empty(), "known: {known}");
+        }
+    }
+
+    /// Stop, a quick restart, and Stop again: the end waits for the stop still on its way, so that
+    /// never reaches the new run, which starts with nothing of the old one.
+    #[test]
+    fn a_restart_waits_for_the_stop_and_inherits_nothing_of_it() {
+        let now = t0();
+        let mut scopes = RunScopes::new();
+        scopes.begin(UNIT, USER, APP, now);
+        let mut mgr = FakeManager::new(vec![unit_show(1000, None)]);
+        round(&mut scopes, &mut mgr, now);
+        scopes.command(UNIT, PLAYER);
+        scopes.command_listed(UNIT, PLAYER, false);
+        scopes.command(UNIT, Ask::Kill);
+        assert_eq!(scopes.on_unit_event(exited(143), now), None, "held");
+        assert_eq!(scopes.command_done(UNIT), None, "the kill still runs");
+        assert_eq!(scopes.command_done(UNIT), Some(exited(143)));
+        let by_player = Sweep {
+            by_player: true,
+            ..sweep()
+        };
+        assert_eq!(scopes.take_sweeps(), [by_player]);
+        // The relaunch, under the same unit name.
+        scopes.begin(UNIT, USER, APP, now);
+        mgr.set(unit_show(2000, None));
+        mgr.set(scope_show(SCOPE, 2001, None));
+        round(&mut scopes, &mut mgr, now);
+        assert_eq!(scopes.scope_of(UNIT).as_deref(), Some(SCOPE));
+        assert!(scopes.take_late().is_empty(), "nobody stopped this run");
+        // Its own stop, at a power off.
+        scopes.command(UNIT, Ask::Stop(StopBy::System));
+        scopes.command_listed(UNIT, Ask::Stop(StopBy::System), true);
+        assert_eq!(scopes.on_unit_event(exited(0), now), None);
+        mgr.gone(SCOPE);
+        let at = now + WATCH_EVERY;
+        assert!(round(&mut scopes, &mut mgr, at).is_empty(), "held");
+        assert_eq!(scopes.command_done(UNIT), Some(exited(0)));
+        assert_eq!(scopes.take_sweeps(), [sweep()], "no player's stop");
+    }
+
     #[test]
     fn the_run_ends_only_when_the_scope_is_gone() {
         let now = t0();
@@ -2118,6 +2338,7 @@ pub(crate) mod tests {
 
     fn sweep() -> Sweep {
         Sweep {
+            by_player: false,
             user: USER.to_owned(),
             app_id: APP.to_owned(),
         }

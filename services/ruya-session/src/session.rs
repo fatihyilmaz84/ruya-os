@@ -26,7 +26,8 @@ use std::time::{Duration, Instant};
 use crate::directory::ProfileDirectory;
 use crate::rom_play::PlayChoice;
 use crate::spawner::{
-    app_env, unit_app_id, with_pulse_server, AdoptLister, Listing, ScopeLister, Spawner, UnitEvent,
+    app_env, unit_app_id, with_pulse_server, AdoptLister, Listing, ScopeLister, Spawner, StopBy,
+    UnitEvent,
 };
 use crate::steam_tool::{steam_run_url, STEAM_APP_ID};
 use async_channel::Sender;
@@ -408,6 +409,8 @@ struct Instance {
     state: State,
     /// Did the app ever get to `running`? Decides `launch-failed`.
     reached_running: bool,
+    /// Who asked for the stop, for its SIGTERM and one sent again.
+    stop_by: StopBy,
     stop_asked: Option<Instant>,
     kill_sent: bool,
     /// `kill` was asked (RUY-736): its end is "killed", whatever signal the unit died of.
@@ -797,6 +800,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     started: unix,
                     state: State::Starting,
                     reached_running: false,
+                    stop_by: StopBy::System,
                     stop_asked: None,
                     kill_sent: false,
                     kill_asked: false,
@@ -929,6 +933,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 State::Starting
             },
             reached_running: runs,
+            stop_by: StopBy::System,
             stop_asked: None,
             kill_sent: false,
             kill_asked: false,
@@ -1031,6 +1036,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
         if self.instances[at].state == State::Stopping {
             // A wait still out, or settled but held back by a child: its SIGTERM is not sent yet.
             if kind == StopKind::PowerOff {
+                self.instances[at].stop_by = StopBy::System;
                 self.instances[at].save = match self.instances[at].save {
                     SaveWait::Waiting { since, .. } => SaveWait::Waiting {
                         since,
@@ -1069,6 +1075,10 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
     /// (`send_stop`).
     fn stop_at(&mut self, at: usize, clock: impl Clock, kind: StopKind) -> Status {
         let inst = &mut self.instances[at];
+        inst.stop_by = match kind {
+            StopKind::Close => StopBy::Player,
+            StopKind::PowerOff => StopBy::System,
+        };
         let held_since = inst.held.take();
         let mut paused_since = held_since;
         if inst.frozen {
@@ -1126,7 +1136,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
             _ => None,
         };
         let user = inst.user.clone();
-        let status = match self.spawner.stop(&inst.unit) {
+        let status = match self.spawner.stop(&inst.unit, inst.stop_by) {
             Ok(()) => {
                 inst.stop_asked = Some(grace_from.unwrap_or_else(|| clock.now()));
                 self.enter_stopping(at);
@@ -1653,6 +1663,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                 },
                 state: State::Running,
                 reached_running: true,
+                stop_by: StopBy::System,
                 stop_asked: None,
                 kill_sent: false,
                 kill_asked: false,
@@ -1681,7 +1692,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     inst.frozen = false;
                     inst.frozen_at = None;
                 }
-                match self.spawner.stop(&inst.unit) {
+                match self.spawner.stop(&inst.unit, inst.stop_by) {
                     Ok(()) => {
                         inst.state = State::Stopping;
                         inst.stop_asked = Some(now);
@@ -1793,7 +1804,7 @@ impl<S: Spawner, D: ProfileDirectory> Session<S, D> {
                     let sent = if inst.kill_sent {
                         Some(("killing", self.spawner.kill(&inst.unit)))
                     } else if inst.stop_asked.is_some() {
-                        Some(("stopping", self.spawner.stop(&inst.unit)))
+                        Some(("stopping", self.spawner.stop(&inst.unit, inst.stop_by)))
                     } else {
                         // A lifecycle save wait is still out: its own `send_stop` comes later.
                         None
@@ -3465,6 +3476,24 @@ mod tests {
             })
             .is_empty());
         assert!(s.on_event(exited("x.service", 1, false)).is_empty());
+    }
+
+    /// RUY-2097: only the player's or the shell's Stop may end an app of which nothing runs yet
+    /// without a SIGTERM; a power off never does, not even of an app whose Stop still waits.
+    #[test]
+    fn a_stop_says_who_asked_for_it() {
+        let mut s = session();
+        let (_, unit) = s.launch(APP, "p1", 0, &[]);
+        assert_eq!(s.stop(&unit, Instant::now()), Status::Ok);
+        // Sent again when the unit exists (RUY-1666): the same Stop.
+        s.on_event(UnitEvent::Started { unit });
+        assert_eq!(s.spawner.stops_by(), [StopBy::Player, StopBy::Player]);
+
+        let mut s = session();
+        let (_, unit) = s.launch(APP, "p1", 0, &[]);
+        s.stop_all(Instant::now());
+        s.on_event(UnitEvent::Started { unit });
+        assert_eq!(s.spawner.stops_by(), [StopBy::System, StopBy::System]);
     }
 
     #[test]
@@ -5598,6 +5627,11 @@ mod tests {
             "no second Stopping"
         );
         assert_eq!(s.saved(&unit, t0 + Duration::from_secs(4)), Status::Ok);
+        assert_eq!(
+            s.spawner.stops_by(),
+            [StopBy::System],
+            "the power off's now"
+        );
         s.tick(t0 + STOP_GRACE);
         assert_eq!(s.spawner.calls().last(), Some(&format!("kill {unit}")));
     }

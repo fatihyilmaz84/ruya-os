@@ -40,6 +40,11 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(ruya_session::steam_probe::SUBCOMMAND) {
         std::process::exit(ruya_session::steam_probe::main_step(&args[2..]));
     }
+    // `kill-setup <scope>...`: ends an app that is stopped before anything of it runs, as the
+    // profile user (RUY-2097).
+    if args.get(1).map(String::as_str) == Some(ruya_session::stop_setup::SUBCOMMAND) {
+        std::process::exit(ruya_session::stop_setup::main_step(&args[2..]));
+    }
     match ruya_session::app_run::subcommand(&args) {
         Subcommand::AppRun {
             mode,

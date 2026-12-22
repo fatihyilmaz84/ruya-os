@@ -743,6 +743,32 @@ judge_adopted_frozen() {
     ok "the adopted $1 is listed frozen and its unit is still frozen"
 }
 # --- judge_adopted_frozen end
+# --- quick_stops begin
+# quick_stops <app> <profile> [step s] [bound s] (RUY-2097): 20 launches, each stopped a step (0.02 s) later after its
+# Launch answered than the one before, so the Stops fall before the app's scope, while its sandbox is set up, and after.
+# Each app must have left ListRunning within the bound (8 s, the wait of a Launch after a Stop): one that lived on is
+# ended only by the 30 s backstop.
+quick_stops() {
+    local i out inst delay t0 bad_ones=""
+    for i in $(seq 0 19); do
+        delay="$(awk -v i="$i" -v s="${3:-0.02}" 'BEGIN { printf "%.3f", i * s }')"
+        out="$(launch "$1" "$2")"; inst="$(echo "$out" | unit_of)"
+        [ -n "$inst" ] || { bad "quick stop $((i + 1)) of 20: Launch answered $out"; return 1; }
+        sleep "$delay"
+        stop_app "$inst" >/dev/null
+        t0="$(date +%s%N)"
+        while running | grep -q -F "\"$inst\"" && [ "$(( ($(date +%s%N) - t0) / 1000000000 ))" -lt "${4:-8}" ]; do sleep 0.2; done
+        if running | grep -q -F "\"$inst\""; then
+            bad_ones="$bad_ones $delay"
+            kill_app "$inst" >/dev/null
+            wait_unit_gone "$user" "$inst" 30
+        fi
+    done
+    [ -z "$bad_ones" ] && ok "20 stops, 0 to $delay s after the launch: each app was gone within ${4:-8} s" \
+        || bad "still listed ${4:-8} s after a Stop, by seconds from the launch to the Stop:$bad_ones"
+}
+# --- quick_stops end
+
 # --- frozen_sign begin (test-vm-checks.sh sources these lines)
 # frozen_sign_out (`frozen-kill`, `frozen-adopt`): the apps of a profile that is not signed in are frozen as they
 # start (RUY-568). Sets $active; when $pid is the signed-in profile the console is locked and $locked_console is yes
@@ -1176,6 +1202,9 @@ restart)
         stop_app "$inst4" >/dev/null
         wait_unit_gone "$user" "$inst4" 30
     fi
+
+    echo "--- 20 quick stops at growing delays (RUY-2097)"
+    quick_stops "$sleeper" "$pid"
 
     echo "--- an adopted app killed from outside (real exit status, T-340)"
     out="$(launch "$sleeper" "$pid")"; inst3="$(echo "$out" | unit_of)"

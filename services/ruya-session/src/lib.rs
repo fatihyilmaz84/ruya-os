@@ -29,6 +29,7 @@ pub mod shutdown;
 pub mod spawner;
 pub mod steam_probe;
 pub mod steam_tool;
+pub mod stop_setup;
 #[cfg(target_os = "linux")]
 pub mod systemd;
 pub mod usage;

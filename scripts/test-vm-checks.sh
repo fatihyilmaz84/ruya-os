@@ -948,6 +948,27 @@ expect_lacks "frozen_sign_in: an unlocked console signs nobody in" "$out" "sign_
 out="$(FAKE_SIGN_REPLY='s "wrong-pin"' runfs 'locked_console=yes; frozen_sign_in; echo "locked=$locked_console"')"
 expect_contains "frozen_sign_in: a refused sign-in is a FAIL" "$out" "FAIL: SwitchTo p1 at the end"
 expect_contains "frozen_sign_in: a refused sign-in keeps the lock for the trap" "$out" "locked=yes"
+# quick_stops (`restart`, RUY-2097), with a console in files: a Stop ends the app, but for the launch numbers in $STUCK.
+qsrc="$tmp/quick-stops.sh"
+sed -n '/^# --- quick_stops begin/,/^# --- quick_stops end/p' "$here/vm-session-check.sh" > "$qsrc"
+[ -s "$qsrc" ] && pass "vm-session-check.sh has the quick_stops block" || fail "no quick_stops block in vm-session-check.sh"
+runqs() { # <launch numbers whose Stop is lost>
+    rm -rf "$tmp/qs"; mkdir "$tmp/qs"
+    STUCK=" $1 " QS="$tmp/qs" bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; user=u
+        launch() { echo x >> \"\$QS/launches\"; echo unit > \"\$QS/running\"; echo unit; }; unit_of() { cat; }
+        stop_app() { case \"\$STUCK\" in *\" \$(wc -l < \"\$QS/launches\" | tr -d ' ') \"*) ;; *) rm -f \"\$QS/running\" ;; esac; }
+        kill_app() { echo x >> \"\$QS/kills\"; rm -f \"\$QS/running\"; }; wait_unit_gone() { :; }
+        running() { [ -f \"\$QS/running\" ] && echo '\"unit\"'; }; . '$qsrc'; quick_stops app p1 0.001 1" 2>&1
+    echo "launches $(wc -l < "$tmp/qs/launches" | tr -d ' ') kills $(cat "$tmp/qs/kills" 2>/dev/null | wc -l | tr -d ' ')"
+}
+out="$(runqs "")"
+expect_contains "quick_stops: 20 apps that end pass" "$out" "PASS: 20 stops, 0 to 0.019 s"
+expect_contains "quick_stops: 20 launches, nothing killed" "$out" "launches 20 kills 0"
+out="$(runqs "3 20")"
+expect_contains "quick_stops: apps that live on are a FAIL with their delays" "$out" "FAIL: still listed 1 s after a Stop, by seconds from the launch to the Stop: 0.002 0.019"
+expect_contains "quick_stops: they are killed and the rest still runs" "$out" "launches 20 kills 2"
+sed -n '/^restart)$/,/^[a-z-]*)$/p' "$here/vm-session-check.sh" | grep -q '^ *quick_stops "$sleeper" "$pid"$' \
+    && pass "vm-session-check.sh restart runs the quick stops" || fail "vm-session-check.sh restart does not run quick_stops"
 # ensure_signed_in (`restart`, `check`; RUY-1852): the app of a profile that is not signed in is frozen before its process
 # exists, so the profile is signed in first (the same fake busctl and sign_in as above).
 out="$(FAKE_ACTIVE=p1 runfs 'ensure_signed_in; echo "rc=$?"')"
