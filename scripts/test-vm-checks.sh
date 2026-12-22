@@ -8357,6 +8357,161 @@ else
     echo "    --   rom-tile: samples/chip8 is not built here (no cc, sdl3 or libsystemd): only the fake one was judged"
 fi
 
+#@@ section play-rom-build uses rom-door-fake
+# RUY-2146 (ADR-064): vm-play-check.sh rom-build. Its own code (rom_build_checks, rom_build_start, rom_stored and what they
+# call, as the file has them) runs over a fake console that keeps what the real one does: the installed build with its
+# signer, and the stored Always with the build and signer it was given to. The fake door goes through it at an install and
+# at its start, never while it is stopped. A bug variant breaks one rule; the check must name it.
+echo "== vm-play-check.sh rom-build: an Always is for one build or one maker (RUY-2146) =="
+bu="$tmp/rombuild"; mkdir -p "$bu/guest" "$bu/bin"
+(cd "$here/../samples/hello-recomp/package" && python3 -c 'import os, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for top, _, files in os.walk("."):
+        for f in files:
+            z.write(os.path.join(top, f))' "$bu/package.zip")
+bu_id=c0ffee00000000000000000000000008
+printf '#!/bin/sh\ncase "$1" in seedids) echo %s ;; seed) echo "ALL CHECKS PASSED" ;; esac\n' "$bu_id" > "$bu/guest/vm-roms-check.sh"
+{
+    echo "c8_hex='$here/../samples/chip8/rom/test.ch8.hex' c8_bytes=418"
+    sed -n '/^c8_rom() {$/,/^}$/p' "$here/vm-platform-check.sh"
+    cat <<'PLATEOF'
+answer_once() {
+    [ -e "$work/card" ] || { bad "the app ($2) asked for nothing: "; return 1; }
+    rm "$work/card"
+    [ "${4:-once}" = always ] && cp "$work/installed" "$work/stored"
+    ok "AnswerAccess ${4:-once} $1 ($2): ok"
+    bus_msg signal RomAccessResponse '"req","ok",[]'; port_plays; bus_exit
+}
+PLATEOF
+} > "$bu/guest/vm-platform-check.sh"
+cat > "$bu/fakes.sh" <<'FAKEEOF'
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+ok() { echo "PASS: $*"; }
+bad() { echo "FAIL: $*"; fail=1; }
+# A poll's sleep takes a second off its deadline and no real time.
+sleep() { SECONDS=$((SECONDS + $1)); }
+bus_msg() { printf '{"type":"%s","member":"%s","payload":{"data":[%s]}}\n' "$1" "$2" "$3" >> "$work/signals.log"; }
+bus_exit() { bus_msg signal AppExited "\"i\",\"play.$appid\",0,\"quit\""; }
+port_plays() {
+    mkdir -p "${log%/*}"
+    XDG_DATA_HOME="${log%/*}" sh "$work/romdoor-1/payload/run" --rom /proc/self/fd/9 9< "$rom"
+}
+# "<build> <signer>" of the installed app and of the build the Always was given to; no file: none.
+counts() { # the stored Always is for the installed app
+    [ -f "$work/stored" ] && [ -f "$work/installed" ] || return 1
+    cmp -s "$work/stored" "$work/installed" && return 0
+    has any_build && return 0
+    local signer; signer="$(cut -d' ' -f2 "$work/installed")"
+    [ "$signer" != - ] && [ "$signer" = "$(cut -d' ' -f2 "$work/stored")" ] && ! has same_key_asks
+}
+follow() { # the door with a whole list of the installed apps
+    [ -e "$work/down" ] && return 0
+    if counts; then cp "$work/installed" "$work/stored"; return 0; fi
+    has keeps_all && return 0
+    [ ! -f "$work/installed" ] && has keeps_removed && return 0
+    rm -f "$work/stored"
+}
+busctl() {
+    case "$*" in
+        *" monitor "*) return 0 ;;
+        *" ListPermissions s p1")
+            [ -e "$work/down" ] && { echo "Call failed: no such name"; return 1; }
+            if [ -f "$work/stored" ]; then
+                echo "sa(ssb) \"ok\" 2 \"org.example.Other\" \"roms.all\" true \"play.$appid\" \"rom.$sha\" true"
+            else
+                echo 'sa(ssb) "ok" 1 "org.example.Other" "roms.all" true'
+            fi ;;
+        *" Launch "*)
+            echo "$(cat "$work/installed")" >> "$work/launches"
+            bus_msg signal AppStarted "\"i\",\"play.$appid\""
+            bus_msg method_call RequestRomAccess '"hash",{}'
+            if counts && ! has always_asks; then
+                bus_msg signal RomAccessResponse '"req","ok",[]'; port_plays; bus_exit
+            else
+                bus_msg signal AccessRequested "\"req\",\"p1\",\"play.$appid\",\"hash\",{}"
+                : > "$work/card"
+            fi
+            echo 'ss "ok" "i"' ;;
+    esac
+}
+systemctl() {
+    case "$1" in
+        stop) has starts_itself || : > "$work/down"; echo "stop ${*:2}" >> "$work/units" ;;
+        start) rm -f "$work/down"; echo "start ${*:2}" >> "$work/units"; follow ;;
+        is-active) [ ! -e "$work/down" ] ;;
+    esac
+}
+install_wait() { cp "$1" "$work/installed"; follow; echo ok; }
+remove_app() { rm -f "$work/installed"; follow; }
+as_shell() { "$@"; }
+dev_mode() { :; }
+launch_profile() { lprof=p1; }
+sign_in() { :; }
+pkg_id() { echo "$1_$2"; }
+FAKEEOF
+# A package is one line, "<build> <signer>"; `sign` answers only for a key that keygen made.
+cat > "$bu/bin/ruya-pack" <<'PACKEOF'
+#!/bin/sh
+case "$1" in
+    keygen) echo "$2" > "$2.key" ;;
+    build) echo "$(sed -n 's/^  "build": \([0-9]*\).*/\1/p' "$2/play.json") -" > "$4" ;;
+    sign) echo "$(cut -d' ' -f1 "$2") $(cat "$4")" > "$2.new" && [ -s "$4" ] && mv "$2.new" "$2" ;;
+esac
+PACKEOF
+chmod +x "$bu/bin/ruya-pack"
+{
+    cat "$bu/fakes.sh"
+    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal start_app expect_exit start_monitor rom_door_install rom_door_ready rom_stored rom_build_start rom_build_checks; do
+        sed -n "/^$f() {\$/,/^}\$/p" "$here/vm-play-check.sh"
+    done
+    sed -n '/^rom_end() /p; /^platform() /p; /^door_manage() /p' "$here/vm-play-check.sh"
+    echo 'set -u'
+    echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_always=""'
+    echo 'appid=org.example.hello'
+    echo 'rom_build_checks; echo "always=$rd_always"; echo "fail=$fail"'
+} | sed "s|/var/home|$bu/home|g" > "$bu/run.sh"
+for f in rom_build_checks rom_build_start rom_stored rom_door_ready rom_door_install rom_wait_judge rom_end platform door_manage; do
+    grep -q "^$f() " "$bu/run.sh" || fail "rom-build fixture: $f is not taken from vm-play-check.sh"
+done
+rombuild() { # FAKE_BUG in the environment
+    rm -rf "${bu:?}/work" "${bu:?}/home" "${bu:?}/state"; mkdir -p "$bu/work"
+    rd_bin="$rd/chip8" rd_hex="$here/../samples/chip8/rom/test.ch8.hex" rd_pkg="$bu/package.zip" work="$bu/work" state="$bu/state" \
+        pack="$bu/bin/ruya-pack" PATH="$rd/bin:$PATH" bash -c '. "$1"' "$bu/guest/vm-play-check.sh" "$bu/run.sh" 2>&1
+}
+out="$(rombuild)"
+for want in "build 1 installs unsigned" "AnswerAccess always $bu_id (build 1): ok" "build 1: the port read the ROM" "build 1: the Always is stored" \
+    "build 1 again: 1 request(s), each ended, no card" "the Always of build 1 is gone" "AnswerAccess always $bu_id (build 2): ok" \
+    "the Always went with the app, seen at the next start" "build 3 installs signed" "AnswerAccess always $bu_id (build 3): ok" \
+    "build 4, signed with the same key, installs over it" "build 4: 1 request(s), each ended, no card" "build 4: the Always is stored" "fail=0"; do
+    expect_contains "rom-build: $want" "$out" "$want"
+done
+expect_lacks "rom-build: no FAIL when all is well" "$out" "FAIL"
+expect_contains "rom-build: the cleanup clears the ROM's key" "$out" "always=rom.$(sha1sum < "$bu/work/test.ch8" | cut -d' ' -f1)"
+[ "$(cat "$bu/work/launches")" = "$(printf '%s\n' '1 -' '1 -' '2 -' '3 a' '4 a')" ] \
+    && pass "rom-build: build 1 twice, build 2, then the signed 3 and 4" || fail "rom-build started: $(tr '\n' '|' < "$bu/work/launches")"
+[ "$(head -1 "$bu/work/units")" = "stop ruya-platform.service ruya-library.service" ] && [ "$(sed -n 2p "$bu/work/units")" = "start ruya-library.service ruya-platform.service" ] \
+    && pass "rom-build: both services are down for the removal and started after it" || fail "rom-build's units: $(tr '\n' '|' < "$bu/work/units")"
+for case in "any_build:FAIL: after build 2 the Always of build 1 is still stored: sa(ssb)" \
+    "keeps_all:FAIL: after build 2 the Always of build 1 is still stored: sa(ssb)" \
+    "keeps_removed:FAIL: the app was removed and its Always is still stored: sa(ssb)" \
+    "starts_itself:FAIL: ruya-platform came back during the removal" \
+    "same_key_asks:FAIL: build 4 ends by itself: no AppExited" \
+    "always_asks:FAIL: build 1 again ends by itself: no AppExited"; do
+    out="$(FAKE_BUG="${case%%:*}" rombuild)"
+    expect_contains "rom-build: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "rom-build: ${case%%:*} ends failed" "$out" "fail=1"
+done
+out="$(PLAY_CHIP8="$bu/none" bash "$here/vm-play-check.sh" rom-build 2>&1; echo "exit $?")"
+expect_contains "rom-build: without the built sample it is SKIPPED" "$out" "SKIPPED: no chip8 at $bu/none"
+expect_contains "rom-build: without the built sample it exits 2" "$out" "exit 2"
+# The shell's answer is what the check asks for (vm-platform-check.sh answer_once, over a fake Manage).
+got="$(req=r1; c8_wait=1; ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; wait_for() { :; }; manage_as_shell() { echo "$*" >&2; echo 's "ok"'; }
+    eval "$(sed -n '/^answer_once() {$/,/^}$/p' "$here/vm-platform-check.sh" | sed 's/local out req=""/local out/')"
+    answer_once e1 x /dev/null 2>&1; answer_once e1 x /dev/null always 2>&1; answer_once e1 x /dev/null deny 2>&1)"
+expect_contains "answer_once: once is the default" "$got" "AnswerAccess ssas r1 once 1 e1"
+expect_contains "answer_once: always" "$got" "AnswerAccess ssas r1 always 1 e1"
+expect_contains "answer_once: deny names no entry" "$got" "AnswerAccess ssas r1 deny 0"
+
 #@@ shared sandbox-fake
 # RUY-1456: vm-platform-check.sh sandbox (ADR-048 A15.2, amendment (a), (c), (f)): the global override's link, the
 # empty user folder, the user managers' FLATPAK_USER_DIR, the fixture app's probe (as the probe prints it on the Dell

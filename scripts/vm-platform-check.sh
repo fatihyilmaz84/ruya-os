@@ -1500,7 +1500,7 @@ access_request() {
     req="$(manage_as_shell ListAccessRequests | grep -o '"request" s "[0-9a-f]\{32\}"' | head -1 | grep -o '[0-9a-f]\{32\}')"
     [ -n "$req" ]
 }
-# answer_once <entry> <what> <log> [once|deny]: waits up to $c8_wait s for the first open ROM request the shell lists (the
+# answer_once <entry> <what> <log> [once|always|deny]: waits up to $c8_wait s for the first open ROM request the shell lists (the
 # sample prints nothing before it has a ROM, so the request is what the shell sees) and answers it with <entry> once, as the
 # shell does (AnswerAccess, as ruya-shell, never root); with `deny` the player says no (no entry: <entry> is then ignored).
 # <what> names the run in the messages; <log> is the app's output, shown when nothing was asked. vm-play-check.sh rom-door
@@ -1514,8 +1514,8 @@ answer_once() {
         [ "$out" = 's "ok"' ] && ok "AnswerAccess deny ($2): ok" || { bad "AnswerAccess deny ($2): $out"; return 1; }
         return 0
     fi
-    out="$(manage_as_shell AnswerAccess ssas "$req" once 1 "$1")"
-    [ "$out" = 's "ok"' ] && ok "AnswerAccess once $1 ($2): ok" || { bad "AnswerAccess once $1 ($2): $out"; return 1; }
+    out="$(manage_as_shell AnswerAccess ssas "$req" "$decision" 1 "$1")"
+    [ "$out" = 's "ok"' ] && ok "AnswerAccess $decision $1 ($2): ok" || { bad "AnswerAccess $decision $1 ($2): $out"; return 1; }
 }
 # c8_run <what>: starts the app, waits for its request, has the shell answer it once with entry $2, and waits for it to
 # finish; sets c8_inst and leaves the log in place. $1 names the run in the messages.
