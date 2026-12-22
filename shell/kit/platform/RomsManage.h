@@ -90,7 +90,8 @@ public:
     // An entry with an `art` token (mockPut) has a cover: a small picture in a colour made of its id and token.
     // mockArt(id, kind): what OpenArt gives for it instead: "left-out", "newer" (the token "newer"), "broken" (no
     // picture), "huge" (over the kit's 1024 px), "300x200" (a cover of that size); "" the cover again. mockArtState(): {calls: the ids of each OpenArt
-    // call since mockReset(), files: how many of the files it gave are open}.
+    // call since mockReset(), files: how many of the files it gave are open,
+    // waiting: how many pictures wait for a call or its answer}.
     Q_INVOKABLE bool mockFire(const QString &event, const QVariant &value = QVariant());
     Q_INVOKABLE bool mockRole(const QString &role);
     Q_INVOKABLE void mockAdmit(bool admitted);
