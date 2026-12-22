@@ -93,7 +93,7 @@ Replace the licence, the developer, the URLs and the `org.ruyaos` id with yours.
 | Field | Used for | Status |
 |---|---|---|
 | `<name>`, `<summary>`, `<description>` (`<p>` and `<li>`), `<developer>` | The Store's cards and the app page. The developer is `<developer><name>`, else the older `<developer_name>` | built (`ruya-store`) |
-| `<icon>` | A remote icon (`type="remote"`) or the cached icon Flatpak's appstream data holds | built |
+| `<icon>` | A remote icon (`type="remote"`) or the cached icon Flatpak's appstream data holds. This is the Store's icon; the Library's is under [Art](#the-icon-in-the-library) | built |
 | `<content_rating>` | The age on the app page ("All ages", "Ages 12+") | built; **limits by age: planned** (T-211) |
 | `<supports>` / `<recommends>` with `<control>gamepad</control>` | Controller support, together with `x-ruya-controller` | built |
 | `x-ruya-controller` | Overrides the guess from `<control>` | built |
@@ -157,11 +157,20 @@ The label is shown on the app page ("Ages 12+"). **A game without a `<content_ra
 
 | Key or file | What | Size |
 |---|---|---|
-| Icon | `share/icons/hicolor/scalable/apps/<app-id>.svg` (or 256 px PNG) | square, SVG preferred |
+| Icon | `share/icons/hicolor/<size>x<size>/apps/<app-id>.png`, and `share/icons/hicolor/scalable/apps/<app-id>.svg` if you have one | square; a PNG of 512x512 (128x128 at least), see below |
 | `x-ruya-hero` | Key art behind the app page, 16:9 | at least 1920x1080 |
 | `x-ruya-logo` | The card picture in the Store. Today it is drawn as a 16:9 picture that is cropped to fill the card, so give it a 16:9 image; the spec's separate transparent logo and tile come with the art pipeline (**planned**, spec 02 section 6) | 640x360 or more |
 
-Both keys take a URL (`https:` or `file:`). If a picture is missing the shell draws a generated tile from the app's id and name, so nothing breaks. The Store uses the keys above today; the Games row and Home draw art for **installed** games from the library service, which carries no artwork yet (spec 03 section 5), so an installed game shows the generated tile until the art pipeline (**planned**) fills it in. All of the sample's art is in `samples/hello-game/art/`, and `art/make-art.py` shows how it was made.
+Both keys take a URL (`https:` or `file:`). If a picture is missing the shell draws a generated tile from the app's id and name, so nothing breaks. The Store uses the keys above today; the Games row and Home draw art for **installed** games from the library service, which carries only the icon of an installed app so far ([below](#the-icon-in-the-library)), no hero or card art (spec 03 section 5): an installed game shows the generated tile there until the art pipeline (**planned**) fills it in. All of the sample's art is in `samples/hello-game/art/`, and `art/make-art.py` shows how it was made.
+
+### The icon in the Library
+
+For an installed app the Library shows a **PNG**, never an SVG. It takes the first of these that is good:
+
+1. the largest PNG your app exports, `share/icons/hicolor/<size>x<size>/apps/<app-id>.png`, then the next largest;
+2. the largest PNG icon for your app in the AppStream data of the remote it was installed from.
+
+Good means square, 128 to 1024 px a side and at most 2 MiB. The name of the size folder counts first: a 512 px file in `64x64` is never looked at, so put each PNG in the folder of its real size. The console shows a copy of at most 512 px and never scales a small one up. An app that exports only an SVG has an icon only when its remote made a PNG from it; a bundle (`.flatpak`) or a local install has no such remote, so there an SVG alone gives no icon. With no good icon at all, nothing breaks: the Library shows the app without one. So export a 512x512 PNG, also when you have an SVG, as `samples/hello-game` does (`data/org.example.HelloGame.png`).
 
 ## Checklist
 
@@ -169,10 +178,10 @@ Both keys take a URL (`https:` or `file:`). If a picture is missing the shell dr
 - [ ] Id, desktop-entry and metainfo file names agree; the desktop entry has `Categories=Game;`.
 - [ ] `<content_rating>` is present and honest.
 - [ ] `<supports><control>gamepad</control></supports>` and `x-ruya-controller` say what is true.
-- [ ] `x-ruya-hero` (16:9, 1920 px or more) and `x-ruya-logo` (16:9) exist; the icon is SVG.
+- [ ] `x-ruya-hero` (16:9, 1920 px or more) and `x-ruya-logo` (16:9) exist; the app exports a square PNG icon, best 512x512.
 - [ ] The default-language text is English, complete, and the summary is one short line.
 - [ ] Every screenshot `<image>` has a `width`, and one is 1920 px or less (see the size rule above).
 
 ## Sources
 
-Checked on 2026-11-06 (screenshots, releases, licence and categories: 2026-11-25) against: `services/ruya-store/src/appstream.rs` (which fields are read, `severity` and the age label, `x-ruya-*`, `is_app`, only untranslated text; `MAX_SCREENSHOTS`, `MAX_IMAGE_WIDTH`, `MIN_THUMB_WIDTH`, the release choice, `project_license`, `categories`); `api/dbus/org.ruyaos.Store1.xml` (the record keys); `services/ruya-library/src/flatpak.rs` (`metainfo_value`, `MAX_EXPORT_BYTES`, `declared_systems`), `services/ruya-systems/src/lib.rs` (`declared`, `MAX_DECLARED_SYSTEMS`) and `services/ruya-ids/src/lib.rs` (`valid_system_id`) for `x-ruya-systems` (2026-12-01); `shell/qml/AppDetailPage.qml` (`controllerText`, `ageText`, `categoryText`, the Information rows), `GameAbout.qml` (notes only with an update) and `ScreenshotRow.qml`/`ScreenshotViewer.qml` (`thumb` and `image`) and `StorePage.qml` (`tile` and `hero` use); `docs/specs/03-services-and-apps.md` sections 4.1, 4.2, 4.5a; `docs/specs/02-shell.md` section 6; `docs/tasks/T-211-parental-controls-service.md` (planned age limit, unrated counts as 18+); `samples/hello-game/data/org.example.HelloGame.metainfo.xml` validated with `appstreamcli` 1.1.3 (`--no-net`, passes; pedantic: capital letters in the id).
+Checked on 2026-11-06 (screenshots, releases, licence and categories: 2026-11-25) against: `services/ruya-store/src/appstream.rs` (which fields are read, `severity` and the age label, `x-ruya-*`, `is_app`, only untranslated text; `MAX_SCREENSHOTS`, `MAX_IMAGE_WIDTH`, `MIN_THUMB_WIDTH`, the release choice, `project_license`, `categories`); `api/dbus/org.ruyaos.Store1.xml` (the record keys); `services/ruya-library/src/flatpak.rs` (`metainfo_value`, `MAX_EXPORT_BYTES`, `declared_systems`), `services/ruya-systems/src/lib.rs` (`declared`, `MAX_DECLARED_SYSTEMS`) and `services/ruya-ids/src/lib.rs` (`valid_system_id`) for `x-ruya-systems` (2026-12-01); `services/ruya-library/src/icons.rs` (which files, in which order) and `services/ruya-play-art` (the `flatpak-icon` limits) for the icon in the Library (2026-12-22); `shell/qml/AppDetailPage.qml` (`controllerText`, `ageText`, `categoryText`, the Information rows), `GameAbout.qml` (notes only with an update) and `ScreenshotRow.qml`/`ScreenshotViewer.qml` (`thumb` and `image`) and `StorePage.qml` (`tile` and `hero` use); `docs/specs/03-services-and-apps.md` sections 4.1, 4.2, 4.5a; `docs/specs/02-shell.md` section 6; `docs/tasks/T-211-parental-controls-service.md` (planned age limit, unrated counts as 18+); `samples/hello-game/data/org.example.HelloGame.metainfo.xml` validated with `appstreamcli` 1.1.3 (`--no-net`, passes; pedantic: capital letters in the id).

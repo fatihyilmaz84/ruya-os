@@ -362,7 +362,7 @@ unplant() {
     done
     rm -rf "${coll:?}/$sys/$seed_cover_ids"* "${art_dir:?}/$seed_cover_ids"*
     # art: the planted file and its temp name (ruya_ids::art_temp_name), when DeleteArtwork did not remove them.
-    rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/.$art_one-"* "${art_dir:?}/$seed_one-"*
+    rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/$seed_one-"*
     rm -rf "${coll:?}/$seed_sys/$seed_c8" "${coll:?}/$seed_sys/$seed_c8b"
     rmdir "$coll/$sys" "$coll/$needs" "$coll/$seed_sys" 2>/dev/null
     if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"

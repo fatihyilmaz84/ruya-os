@@ -385,16 +385,24 @@ pub fn parse_art_file_name(name: &str) -> Option<(&str, &str)> {
     (valid_entry_id(entry) && valid_art_token(token)).then_some((entry, token))
 }
 
-/// The hidden name an art file is written under before its rename into place: `.` and its
-/// [`art_file_name`]. Hidden, so it is never an art file name; [`is_art_temp_name`] knows it.
+/// After an [`art_file_name`] in its [`art_temp_name`]: the suffix `ruya_fs::temp_name` adds
+/// (ruya-gamedata's tests hold the two together).
+const ART_TEMP_SUFFIX: &str = ".tmp";
+
+/// The name an art file is written under before its rename into place: its [`art_file_name`] and
+/// `.tmp`. Never an art file name itself; [`is_art_temp_name`] knows it.
 pub fn art_temp_name(entry: &str, token: &str) -> Option<String> {
-    art_file_name(entry, token).map(|name| format!(".{name}"))
+    art_file_name(entry, token).map(|name| format!("{name}{ART_TEMP_SUFFIX}"))
+}
+
+/// The entry id and the token of an [`art_temp_name`]; `None` for any other name.
+pub fn parse_art_temp_name(name: &str) -> Option<(&str, &str)> {
+    parse_art_file_name(name.strip_suffix(ART_TEMP_SUFFIX)?)
 }
 
 /// Whether `name` is an [`art_temp_name`] (a write that was cut short leaves one).
 pub fn is_art_temp_name(name: &str) -> bool {
-    name.strip_prefix('.')
-        .is_some_and(|rest| parse_art_file_name(rest).is_some())
+    parse_art_temp_name(name).is_some()
 }
 
 /// Plain text as the services keep and show it (a title, a name, a region; RUY-1153, the rule of
@@ -776,8 +784,9 @@ mod tests {
             assert_eq!(name, format!("{entry}-{token}.webp"));
             assert_eq!(parse_art_file_name(&name), Some((entry.as_str(), token)));
             let temp = art_temp_name(&entry, token).unwrap();
-            assert_eq!(temp, format!(".{name}"));
+            assert_eq!(temp, format!("{name}.tmp"));
             assert!(is_art_temp_name(&temp));
+            assert_eq!(parse_art_temp_name(&temp), Some((entry.as_str(), token)));
             assert!(!is_art_temp_name(&name));
             assert_eq!(parse_art_file_name(&temp), None, "a temp name is never art");
         }
@@ -799,7 +808,8 @@ mod tests {
             format!("{entry}-A.webp"),
             format!("{entry}a.webp"),
             format!("{entry}-.webp"),
-            format!("{entry}-a.webp.tmp"),
+            format!(".{entry}-a.webp"),
+            format!("{entry}-a.webp.tmp.tmp"),
             format!("{entry}-a-b.webp"),
             format!("{entry}-awebp"),
             format!("x{entry}-a.webp"),

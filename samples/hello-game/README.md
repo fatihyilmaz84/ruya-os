@@ -82,12 +82,14 @@ cp ~/.var/app/org.example.HelloGame/data/screenshot.png art/screenshot.png
 
 `art/make-art.py` draws `hero.png` and `logo.png` (the `x-ruya-hero` and `x-ruya-logo` pictures; 1920x1080 and 640x360, 16:9). Replace all three with your own art.
 
+`data/org.example.HelloGame.png` is the icon in the console's Library, 512x512, drawn from the SVG next to it. When you change the SVG, make the PNG again: `rsvg-convert -w 512 -h 512 -o data/org.example.HelloGame.png data/org.example.HelloGame.svg`.
+
 ## Files
 
 ```
 org.example.HelloGame.json           Flatpak manifest
 Makefile                             build, test, install (no tabs: recipes start with '>')
-data/                                desktop entry, AppStream metainfo, icon
+data/                                desktop entry, AppStream metainfo, icon (SVG, and the 512x512 PNG the Library shows)
 src/main.c                           window, input, loop, SIGTERM
 src/game.c, game.h                   rules, save format (text with a CRC-32), load with fallback
 src/save.c, save.h                   the atomic write

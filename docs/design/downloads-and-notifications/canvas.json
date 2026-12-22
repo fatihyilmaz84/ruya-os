@@ -1,0 +1,1449 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T14:00:00Z"
+ },
+ "title": "RuyaOS Downloads and Notifications",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Page.dc.html": {
+   "x": 0,
+   "y": 400,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 The page: one running, one waiting, one failed, an update, two finished"
+  },
+  "Page-tr.dc.html": {
+   "x": 2000,
+   "y": 400,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 The page: one running, one waiting, one failed, an update, two finished · Türkçe"
+  },
+  "Page-720.dc.html": {
+   "x": 4000,
+   "y": 400,
+   "w": 1280,
+   "h": 720,
+   "title": "1 The page: one running, one waiting, one failed, an update, two finished · 720p"
+  },
+  "Page-tr-720.dc.html": {
+   "x": 5360,
+   "y": 400,
+   "w": 1280,
+   "h": 720,
+   "title": "1 The page: one running, one waiting, one failed, an update, two finished · Türkçe · 720p"
+  },
+  "Page-waiting.dc.html": {
+   "x": 0,
+   "y": 1600,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 A waiting download"
+  },
+  "Page-waiting-tr.dc.html": {
+   "x": 2000,
+   "y": 1600,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 A waiting download · Türkçe"
+  },
+  "Page-paused.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 Paused"
+  },
+  "Page-paused-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 Paused · Türkçe"
+  },
+  "Page-paused-720.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1280,
+   "h": 720,
+   "title": "3 Paused · 720p"
+  },
+  "Page-paused-tr-720.dc.html": {
+   "x": 5360,
+   "y": 2800,
+   "w": 1280,
+   "h": 720,
+   "title": "3 Paused · Türkçe · 720p"
+  },
+  "Page-failed.dc.html": {
+   "x": 0,
+   "y": 4000,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 Failed: what is wrong, what to do"
+  },
+  "Page-failed-tr.dc.html": {
+   "x": 2000,
+   "y": 4000,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 Failed: what is wrong, what to do · Türkçe"
+  },
+  "Page-failed-720.dc.html": {
+   "x": 4000,
+   "y": 4000,
+   "w": 1280,
+   "h": 720,
+   "title": "4 Failed: what is wrong, what to do · 720p"
+  },
+  "Page-failed-tr-720.dc.html": {
+   "x": 5360,
+   "y": 4000,
+   "w": 1280,
+   "h": 720,
+   "title": "4 Failed: what is wrong, what to do · Türkçe · 720p"
+  },
+  "Page-finished.dc.html": {
+   "x": 0,
+   "y": 5200,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Finished: A plays it"
+  },
+  "Page-finished-tr.dc.html": {
+   "x": 2000,
+   "y": 5200,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Finished: A plays it · Türkçe"
+  },
+  "Page-finished-720.dc.html": {
+   "x": 4000,
+   "y": 5200,
+   "w": 1280,
+   "h": 720,
+   "title": "5 Finished: A plays it · 720p"
+  },
+  "Page-finished-tr-720.dc.html": {
+   "x": 5360,
+   "y": 5200,
+   "w": 1280,
+   "h": 720,
+   "title": "5 Finished: A plays it · Türkçe · 720p"
+  },
+  "Page-update.dc.html": {
+   "x": 0,
+   "y": 6400,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 An update that waits for you"
+  },
+  "Page-update-tr.dc.html": {
+   "x": 2000,
+   "y": 6400,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 An update that waits for you · Türkçe"
+  },
+  "Page-system.dc.html": {
+   "x": 0,
+   "y": 7600,
+   "w": 1920,
+   "h": 1080,
+   "title": "7 System update ready: always first"
+  },
+  "Page-system-tr.dc.html": {
+   "x": 2000,
+   "y": 7600,
+   "w": 1920,
+   "h": 1080,
+   "title": "7 System update ready: always first · Türkçe"
+  },
+  "Page-sources.dc.html": {
+   "x": 0,
+   "y": 8800,
+   "w": 1920,
+   "h": 1080,
+   "title": "8 Every source in one list"
+  },
+  "Page-sources-tr.dc.html": {
+   "x": 2000,
+   "y": 8800,
+   "w": 1920,
+   "h": 1080,
+   "title": "8 Every source in one list · Türkçe"
+  },
+  "Page-steam.dc.html": {
+   "x": 0,
+   "y": 10000,
+   "w": 1920,
+   "h": 1080,
+   "title": "9 A Steam download: Steam controls it"
+  },
+  "Page-steam-tr.dc.html": {
+   "x": 2000,
+   "y": 10000,
+   "w": 1920,
+   "h": 1080,
+   "title": "9 A Steam download: Steam controls it · Türkçe"
+  },
+  "Page-checking.dc.html": {
+   "x": 0,
+   "y": 11200,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 Checking for updates: the list does not move"
+  },
+  "Page-scrolled.dc.html": {
+   "x": 0,
+   "y": 12400,
+   "w": 1920,
+   "h": 1080,
+   "title": "11 A long list, scrolled"
+  },
+  "Page-empty.dc.html": {
+   "x": 0,
+   "y": 13600,
+   "w": 1920,
+   "h": 1080,
+   "title": "12 Empty"
+  },
+  "Page-empty-tr.dc.html": {
+   "x": 2000,
+   "y": 13600,
+   "w": 1920,
+   "h": 1080,
+   "title": "12 Empty · Türkçe"
+  },
+  "Page-empty-720.dc.html": {
+   "x": 4000,
+   "y": 13600,
+   "w": 1280,
+   "h": 720,
+   "title": "12 Empty · 720p"
+  },
+  "Page-empty-tr-720.dc.html": {
+   "x": 5360,
+   "y": 13600,
+   "w": 1280,
+   "h": 720,
+   "title": "12 Empty · Türkçe · 720p"
+  },
+  "Page-menu-running.dc.html": {
+   "x": 0,
+   "y": 15200,
+   "w": 1920,
+   "h": 1080,
+   "title": "13 Options: running"
+  },
+  "Page-menu-running-tr.dc.html": {
+   "x": 2000,
+   "y": 15200,
+   "w": 1920,
+   "h": 1080,
+   "title": "13 Options: running · Türkçe"
+  },
+  "Page-menu-running-720.dc.html": {
+   "x": 4000,
+   "y": 15200,
+   "w": 1280,
+   "h": 720,
+   "title": "13 Options: running · 720p"
+  },
+  "Page-menu-running-tr-720.dc.html": {
+   "x": 5360,
+   "y": 15200,
+   "w": 1280,
+   "h": 720,
+   "title": "13 Options: running · Türkçe · 720p"
+  },
+  "Page-menu-waiting.dc.html": {
+   "x": 0,
+   "y": 16400,
+   "w": 1920,
+   "h": 1080,
+   "title": "14 Options: waiting"
+  },
+  "Page-menu-waiting-tr.dc.html": {
+   "x": 2000,
+   "y": 16400,
+   "w": 1920,
+   "h": 1080,
+   "title": "14 Options: waiting · Türkçe"
+  },
+  "Page-menu-paused.dc.html": {
+   "x": 0,
+   "y": 17600,
+   "w": 1920,
+   "h": 1080,
+   "title": "15 Options: paused"
+  },
+  "Page-menu-paused-tr.dc.html": {
+   "x": 2000,
+   "y": 17600,
+   "w": 1920,
+   "h": 1080,
+   "title": "15 Options: paused · Türkçe"
+  },
+  "Page-menu-failed.dc.html": {
+   "x": 0,
+   "y": 18800,
+   "w": 1920,
+   "h": 1080,
+   "title": "16 Options: failed"
+  },
+  "Page-menu-failed-tr.dc.html": {
+   "x": 2000,
+   "y": 18800,
+   "w": 1920,
+   "h": 1080,
+   "title": "16 Options: failed · Türkçe"
+  },
+  "Page-menu-finished.dc.html": {
+   "x": 0,
+   "y": 20000,
+   "w": 1920,
+   "h": 1080,
+   "title": "17 Options: finished"
+  },
+  "Page-menu-finished-tr.dc.html": {
+   "x": 2000,
+   "y": 20000,
+   "w": 1920,
+   "h": 1080,
+   "title": "17 Options: finished · Türkçe"
+  },
+  "Page-cancelled.dc.html": {
+   "x": 0,
+   "y": 21200,
+   "w": 1920,
+   "h": 1080,
+   "title": "18 After Cancel: the next row has the focus"
+  },
+  "Page-cancelled-tr.dc.html": {
+   "x": 2000,
+   "y": 21200,
+   "w": 1920,
+   "h": 1080,
+   "title": "18 After Cancel: the next row has the focus · Türkçe"
+  },
+  "Hub.dc.html": {
+   "x": 0,
+   "y": 22800,
+   "w": 1920,
+   "h": 1080,
+   "title": "19 The tab"
+  },
+  "Hub-tr.dc.html": {
+   "x": 2000,
+   "y": 22800,
+   "w": 1920,
+   "h": 1080,
+   "title": "19 The tab · Türkçe"
+  },
+  "Hub-720.dc.html": {
+   "x": 4000,
+   "y": 22800,
+   "w": 1280,
+   "h": 720,
+   "title": "19 The tab · 720p"
+  },
+  "Hub-tr-720.dc.html": {
+   "x": 5360,
+   "y": 22800,
+   "w": 1280,
+   "h": 720,
+   "title": "19 The tab · Türkçe · 720p"
+  },
+  "Hub-paused.dc.html": {
+   "x": 0,
+   "y": 24000,
+   "w": 1920,
+   "h": 1080,
+   "title": "20 Paused"
+  },
+  "Hub-paused-tr.dc.html": {
+   "x": 2000,
+   "y": 24000,
+   "w": 1920,
+   "h": 1080,
+   "title": "20 Paused · Türkçe"
+  },
+  "Hub-failed.dc.html": {
+   "x": 0,
+   "y": 25200,
+   "w": 1920,
+   "h": 1080,
+   "title": "21 Failed"
+  },
+  "Hub-failed-tr.dc.html": {
+   "x": 2000,
+   "y": 25200,
+   "w": 1920,
+   "h": 1080,
+   "title": "21 Failed · Türkçe"
+  },
+  "Hub-finished.dc.html": {
+   "x": 0,
+   "y": 26400,
+   "w": 1920,
+   "h": 1080,
+   "title": "22 Finished"
+  },
+  "Hub-finished-tr.dc.html": {
+   "x": 2000,
+   "y": 26400,
+   "w": 1920,
+   "h": 1080,
+   "title": "22 Finished · Türkçe"
+  },
+  "Hub-sources.dc.html": {
+   "x": 0,
+   "y": 27600,
+   "w": 1920,
+   "h": 1080,
+   "title": "23 Every source"
+  },
+  "Hub-sources-tr.dc.html": {
+   "x": 2000,
+   "y": 27600,
+   "w": 1920,
+   "h": 1080,
+   "title": "23 Every source · Türkçe"
+  },
+  "Hub-menu-running.dc.html": {
+   "x": 0,
+   "y": 28800,
+   "w": 1920,
+   "h": 1080,
+   "title": "24 Options: running"
+  },
+  "Hub-menu-running-tr.dc.html": {
+   "x": 2000,
+   "y": 28800,
+   "w": 1920,
+   "h": 1080,
+   "title": "24 Options: running · Türkçe"
+  },
+  "Hub-menu-running-720.dc.html": {
+   "x": 4000,
+   "y": 28800,
+   "w": 1280,
+   "h": 720,
+   "title": "24 Options: running · 720p"
+  },
+  "Hub-menu-running-tr-720.dc.html": {
+   "x": 5360,
+   "y": 28800,
+   "w": 1280,
+   "h": 720,
+   "title": "24 Options: running · Türkçe · 720p"
+  },
+  "Hub-menu-failed.dc.html": {
+   "x": 0,
+   "y": 30000,
+   "w": 1920,
+   "h": 1080,
+   "title": "25 Options: failed"
+  },
+  "Hub-menu-failed-tr.dc.html": {
+   "x": 2000,
+   "y": 30000,
+   "w": 1920,
+   "h": 1080,
+   "title": "25 Options: failed · Türkçe"
+  },
+  "Hub-menu-finished.dc.html": {
+   "x": 0,
+   "y": 31200,
+   "w": 1920,
+   "h": 1080,
+   "title": "26 Options: finished"
+  },
+  "Hub-menu-finished-tr.dc.html": {
+   "x": 2000,
+   "y": 31200,
+   "w": 1920,
+   "h": 1080,
+   "title": "26 Options: finished · Türkçe"
+  },
+  "Hub-empty.dc.html": {
+   "x": 0,
+   "y": 32400,
+   "w": 1920,
+   "h": 1080,
+   "title": "27 Empty"
+  },
+  "Hub-empty-tr.dc.html": {
+   "x": 2000,
+   "y": 32400,
+   "w": 1920,
+   "h": 1080,
+   "title": "27 Empty · Türkçe"
+  },
+  "Hub-empty-720.dc.html": {
+   "x": 4000,
+   "y": 32400,
+   "w": 1280,
+   "h": 720,
+   "title": "27 Empty · 720p"
+  },
+  "Hub-empty-tr-720.dc.html": {
+   "x": 5360,
+   "y": 32400,
+   "w": 1280,
+   "h": 720,
+   "title": "27 Empty · Türkçe · 720p"
+  },
+  "Tray.dc.html": {
+   "x": 0,
+   "y": 34000,
+   "w": 1920,
+   "h": 1080,
+   "title": "The download pill: when it shows, when it goes"
+  },
+  "Tray-tr.dc.html": {
+   "x": 2000,
+   "y": 34000,
+   "w": 1920,
+   "h": 1080,
+   "title": "The download pill: when it shows, when it goes · Türkçe"
+  },
+  "Tray-720.dc.html": {
+   "x": 4000,
+   "y": 34000,
+   "w": 1280,
+   "h": 720,
+   "title": "The download pill: when it shows, when it goes · 720p"
+  },
+  "Tray-tr-720.dc.html": {
+   "x": 5360,
+   "y": 34000,
+   "w": 1280,
+   "h": 720,
+   "title": "The download pill: when it shows, when it goes · Türkçe · 720p"
+  },
+  "Page-light.dc.html": {
+   "x": 0,
+   "y": 35600,
+   "w": 1920,
+   "h": 1080,
+   "title": "28 Daylight"
+  },
+  "Page-light-tr.dc.html": {
+   "x": 2000,
+   "y": 35600,
+   "w": 1920,
+   "h": 1080,
+   "title": "28 Daylight · Türkçe"
+  },
+  "Hub-light.dc.html": {
+   "x": 0,
+   "y": 36800,
+   "w": 1920,
+   "h": 1080,
+   "title": "29 Daylight, the tab"
+  },
+  "Hub-light-tr.dc.html": {
+   "x": 2000,
+   "y": 36800,
+   "w": 1920,
+   "h": 1080,
+   "title": "29 Daylight, the tab · Türkçe"
+  },
+  "Page-125.dc.html": {
+   "x": 0,
+   "y": 38000,
+   "w": 1920,
+   "h": 1080,
+   "title": "30 UI size 125 %"
+  },
+  "Page-125-tr.dc.html": {
+   "x": 2000,
+   "y": 38000,
+   "w": 1920,
+   "h": 1080,
+   "title": "30 UI size 125 % · Türkçe"
+  },
+  "Page-150.dc.html": {
+   "x": 0,
+   "y": 39200,
+   "w": 1920,
+   "h": 1080,
+   "title": "31 UI size 150 %"
+  },
+  "Page-150-tr.dc.html": {
+   "x": 2000,
+   "y": 39200,
+   "w": 1920,
+   "h": 1080,
+   "title": "31 UI size 150 % · Türkçe"
+  },
+  "Page-200.dc.html": {
+   "x": 0,
+   "y": 40400,
+   "w": 1920,
+   "h": 1080,
+   "title": "32 UI size 200 %"
+  },
+  "Page-200-tr.dc.html": {
+   "x": 2000,
+   "y": 40400,
+   "w": 1920,
+   "h": 1080,
+   "title": "32 UI size 200 % · Türkçe"
+  },
+  "Hub-125.dc.html": {
+   "x": 0,
+   "y": 41600,
+   "w": 1920,
+   "h": 1080,
+   "title": "33 UI size 125 %, the tab"
+  },
+  "Hub-125-tr.dc.html": {
+   "x": 2000,
+   "y": 41600,
+   "w": 1920,
+   "h": 1080,
+   "title": "33 UI size 125 %, the tab · Türkçe"
+  },
+  "Hub-150.dc.html": {
+   "x": 0,
+   "y": 42800,
+   "w": 1920,
+   "h": 1080,
+   "title": "34 UI size 150 %, the tab"
+  },
+  "Hub-150-tr.dc.html": {
+   "x": 2000,
+   "y": 42800,
+   "w": 1920,
+   "h": 1080,
+   "title": "34 UI size 150 %, the tab · Türkçe"
+  },
+  "Hub-200.dc.html": {
+   "x": 0,
+   "y": 44000,
+   "w": 1920,
+   "h": 1080,
+   "title": "35 UI size 200 %, the tab"
+  },
+  "Hub-200-tr.dc.html": {
+   "x": 2000,
+   "y": 44000,
+   "w": 1920,
+   "h": 1080,
+   "title": "35 UI size 200 %, the tab · Türkçe"
+  },
+  "Side-cover.dc.html": {
+   "x": 0,
+   "y": 45600,
+   "w": 1920,
+   "h": 1080,
+   "title": "A The cover of the focused download (recommended)"
+  },
+  "Side-wide.dc.html": {
+   "x": 0,
+   "y": 46800,
+   "w": 1920,
+   "h": 1080,
+   "title": "B Nothing: the rows fill the screen"
+  },
+  "Side-speed.dc.html": {
+   "x": 0,
+   "y": 48000,
+   "w": 1920,
+   "h": 1080,
+   "title": "C The speed panel of the old design"
+  },
+  "Notes.dc.html": {
+   "x": 0,
+   "y": 49600,
+   "w": 1920,
+   "h": 1080,
+   "title": "36 The page: three new, four read"
+  },
+  "Notes-tr.dc.html": {
+   "x": 2000,
+   "y": 49600,
+   "w": 1920,
+   "h": 1080,
+   "title": "36 The page: three new, four read · Türkçe"
+  },
+  "Notes-720.dc.html": {
+   "x": 4000,
+   "y": 49600,
+   "w": 1280,
+   "h": 720,
+   "title": "36 The page: three new, four read · 720p"
+  },
+  "Notes-tr-720.dc.html": {
+   "x": 5360,
+   "y": 49600,
+   "w": 1280,
+   "h": 720,
+   "title": "36 The page: three new, four read · Türkçe · 720p"
+  },
+  "Notes-pinned.dc.html": {
+   "x": 0,
+   "y": 50800,
+   "w": 1920,
+   "h": 1080,
+   "title": "37 Pinned: it stays until it is done"
+  },
+  "Notes-pinned-tr.dc.html": {
+   "x": 2000,
+   "y": 50800,
+   "w": 1920,
+   "h": 1080,
+   "title": "37 Pinned: it stays until it is done · Türkçe"
+  },
+  "Notes-failed.dc.html": {
+   "x": 0,
+   "y": 52000,
+   "w": 1920,
+   "h": 1080,
+   "title": "38 A failed download: A opens Downloads"
+  },
+  "Notes-failed-tr.dc.html": {
+   "x": 2000,
+   "y": 52000,
+   "w": 1920,
+   "h": 1080,
+   "title": "38 A failed download: A opens Downloads · Türkçe"
+  },
+  "Notes-failed-720.dc.html": {
+   "x": 4000,
+   "y": 52000,
+   "w": 1280,
+   "h": 720,
+   "title": "38 A failed download: A opens Downloads · 720p"
+  },
+  "Notes-failed-tr-720.dc.html": {
+   "x": 5360,
+   "y": 52000,
+   "w": 1280,
+   "h": 720,
+   "title": "38 A failed download: A opens Downloads · Türkçe · 720p"
+  },
+  "Notes-plain.dc.html": {
+   "x": 0,
+   "y": 53200,
+   "w": 1920,
+   "h": 1080,
+   "title": "39 A notification without an action"
+  },
+  "Notes-plain-tr.dc.html": {
+   "x": 2000,
+   "y": 53200,
+   "w": 1920,
+   "h": 1080,
+   "title": "39 A notification without an action · Türkçe"
+  },
+  "Notes-many.dc.html": {
+   "x": 0,
+   "y": 54400,
+   "w": 1920,
+   "h": 1080,
+   "title": "40 All read; several downloads are one line"
+  },
+  "Notes-many-tr.dc.html": {
+   "x": 2000,
+   "y": 54400,
+   "w": 1920,
+   "h": 1080,
+   "title": "40 All read; several downloads are one line · Türkçe"
+  },
+  "Notes-long.dc.html": {
+   "x": 0,
+   "y": 55600,
+   "w": 1920,
+   "h": 1080,
+   "title": "41 A long text"
+  },
+  "Notes-long-tr.dc.html": {
+   "x": 2000,
+   "y": 55600,
+   "w": 1920,
+   "h": 1080,
+   "title": "41 A long text · Türkçe"
+  },
+  "Notes-long-720.dc.html": {
+   "x": 4000,
+   "y": 55600,
+   "w": 1280,
+   "h": 720,
+   "title": "41 A long text · 720p"
+  },
+  "Notes-long-tr-720.dc.html": {
+   "x": 5360,
+   "y": 55600,
+   "w": 1280,
+   "h": 720,
+   "title": "41 A long text · Türkçe · 720p"
+  },
+  "Notes-scrolled.dc.html": {
+   "x": 0,
+   "y": 56800,
+   "w": 1920,
+   "h": 1080,
+   "title": "42 Scrolled"
+  },
+  "Notes-quiet.dc.html": {
+   "x": 0,
+   "y": 58000,
+   "w": 1920,
+   "h": 1080,
+   "title": "43 Quiet mode on"
+  },
+  "Notes-quiet-tr.dc.html": {
+   "x": 2000,
+   "y": 58000,
+   "w": 1920,
+   "h": 1080,
+   "title": "43 Quiet mode on · Türkçe"
+  },
+  "Notes-menu-ready.dc.html": {
+   "x": 0,
+   "y": 59200,
+   "w": 1920,
+   "h": 1080,
+   "title": "44 Options: play, clear, clear all"
+  },
+  "Notes-menu-ready-tr.dc.html": {
+   "x": 2000,
+   "y": 59200,
+   "w": 1920,
+   "h": 1080,
+   "title": "44 Options: play, clear, clear all · Türkçe"
+  },
+  "Notes-menu-ready-720.dc.html": {
+   "x": 4000,
+   "y": 59200,
+   "w": 1280,
+   "h": 720,
+   "title": "44 Options: play, clear, clear all · 720p"
+  },
+  "Notes-menu-ready-tr-720.dc.html": {
+   "x": 5360,
+   "y": 59200,
+   "w": 1280,
+   "h": 720,
+   "title": "44 Options: play, clear, clear all · Türkçe · 720p"
+  },
+  "Notes-menu-plain.dc.html": {
+   "x": 0,
+   "y": 60400,
+   "w": 1920,
+   "h": 1080,
+   "title": "45 Options without an action"
+  },
+  "Notes-menu-plain-tr.dc.html": {
+   "x": 2000,
+   "y": 60400,
+   "w": 1920,
+   "h": 1080,
+   "title": "45 Options without an action · Türkçe"
+  },
+  "Notes-cleared.dc.html": {
+   "x": 0,
+   "y": 61600,
+   "w": 1920,
+   "h": 1080,
+   "title": "46 After Clear: the next one has the focus"
+  },
+  "Notes-cleared-tr.dc.html": {
+   "x": 2000,
+   "y": 61600,
+   "w": 1920,
+   "h": 1080,
+   "title": "46 After Clear: the next one has the focus · Türkçe"
+  },
+  "Notes-empty.dc.html": {
+   "x": 0,
+   "y": 62800,
+   "w": 1920,
+   "h": 1080,
+   "title": "47 Empty"
+  },
+  "Notes-empty-tr.dc.html": {
+   "x": 2000,
+   "y": 62800,
+   "w": 1920,
+   "h": 1080,
+   "title": "47 Empty · Türkçe"
+  },
+  "Notes-empty-720.dc.html": {
+   "x": 4000,
+   "y": 62800,
+   "w": 1280,
+   "h": 720,
+   "title": "47 Empty · 720p"
+  },
+  "Notes-empty-tr-720.dc.html": {
+   "x": 5360,
+   "y": 62800,
+   "w": 1280,
+   "h": 720,
+   "title": "47 Empty · Türkçe · 720p"
+  },
+  "NotesHub.dc.html": {
+   "x": 0,
+   "y": 64400,
+   "w": 1920,
+   "h": 1080,
+   "title": "48 The tab"
+  },
+  "NotesHub-tr.dc.html": {
+   "x": 2000,
+   "y": 64400,
+   "w": 1920,
+   "h": 1080,
+   "title": "48 The tab · Türkçe"
+  },
+  "NotesHub-720.dc.html": {
+   "x": 4000,
+   "y": 64400,
+   "w": 1280,
+   "h": 720,
+   "title": "48 The tab · 720p"
+  },
+  "NotesHub-tr-720.dc.html": {
+   "x": 5360,
+   "y": 64400,
+   "w": 1280,
+   "h": 720,
+   "title": "48 The tab · Türkçe · 720p"
+  },
+  "NotesHub-pinned.dc.html": {
+   "x": 0,
+   "y": 65600,
+   "w": 1920,
+   "h": 1080,
+   "title": "49 Pinned"
+  },
+  "NotesHub-pinned-tr.dc.html": {
+   "x": 2000,
+   "y": 65600,
+   "w": 1920,
+   "h": 1080,
+   "title": "49 Pinned · Türkçe"
+  },
+  "NotesHub-failed.dc.html": {
+   "x": 0,
+   "y": 66800,
+   "w": 1920,
+   "h": 1080,
+   "title": "50 A failed download"
+  },
+  "NotesHub-failed-tr.dc.html": {
+   "x": 2000,
+   "y": 66800,
+   "w": 1920,
+   "h": 1080,
+   "title": "50 A failed download · Türkçe"
+  },
+  "NotesHub-long.dc.html": {
+   "x": 0,
+   "y": 68000,
+   "w": 1920,
+   "h": 1080,
+   "title": "51 A long text: whole while it has the focus"
+  },
+  "NotesHub-long-tr.dc.html": {
+   "x": 2000,
+   "y": 68000,
+   "w": 1920,
+   "h": 1080,
+   "title": "51 A long text: whole while it has the focus · Türkçe"
+  },
+  "NotesHub-long-720.dc.html": {
+   "x": 4000,
+   "y": 68000,
+   "w": 1280,
+   "h": 720,
+   "title": "51 A long text: whole while it has the focus · 720p"
+  },
+  "NotesHub-long-tr-720.dc.html": {
+   "x": 5360,
+   "y": 68000,
+   "w": 1280,
+   "h": 720,
+   "title": "51 A long text: whole while it has the focus · Türkçe · 720p"
+  },
+  "NotesHub-many.dc.html": {
+   "x": 0,
+   "y": 69200,
+   "w": 1920,
+   "h": 1080,
+   "title": "52 All read"
+  },
+  "NotesHub-many-tr.dc.html": {
+   "x": 2000,
+   "y": 69200,
+   "w": 1920,
+   "h": 1080,
+   "title": "52 All read · Türkçe"
+  },
+  "NotesHub-quiet.dc.html": {
+   "x": 0,
+   "y": 70400,
+   "w": 1920,
+   "h": 1080,
+   "title": "53 Quiet mode on"
+  },
+  "NotesHub-quiet-tr.dc.html": {
+   "x": 2000,
+   "y": 70400,
+   "w": 1920,
+   "h": 1080,
+   "title": "53 Quiet mode on · Türkçe"
+  },
+  "NotesHub-menu-ready.dc.html": {
+   "x": 0,
+   "y": 71600,
+   "w": 1920,
+   "h": 1080,
+   "title": "54 Options"
+  },
+  "NotesHub-menu-ready-tr.dc.html": {
+   "x": 2000,
+   "y": 71600,
+   "w": 1920,
+   "h": 1080,
+   "title": "54 Options · Türkçe"
+  },
+  "NotesHub-menu-ready-720.dc.html": {
+   "x": 4000,
+   "y": 71600,
+   "w": 1280,
+   "h": 720,
+   "title": "54 Options · 720p"
+  },
+  "NotesHub-menu-ready-tr-720.dc.html": {
+   "x": 5360,
+   "y": 71600,
+   "w": 1280,
+   "h": 720,
+   "title": "54 Options · Türkçe · 720p"
+  },
+  "NotesHub-empty.dc.html": {
+   "x": 0,
+   "y": 72800,
+   "w": 1920,
+   "h": 1080,
+   "title": "55 Empty"
+  },
+  "NotesHub-empty-tr.dc.html": {
+   "x": 2000,
+   "y": 72800,
+   "w": 1920,
+   "h": 1080,
+   "title": "55 Empty · Türkçe"
+  },
+  "NotesHub-empty-720.dc.html": {
+   "x": 4000,
+   "y": 72800,
+   "w": 1280,
+   "h": 720,
+   "title": "55 Empty · 720p"
+  },
+  "NotesHub-empty-tr-720.dc.html": {
+   "x": 5360,
+   "y": 72800,
+   "w": 1280,
+   "h": 720,
+   "title": "55 Empty · Türkçe · 720p"
+  },
+  "Notes-light.dc.html": {
+   "x": 0,
+   "y": 74400,
+   "w": 1920,
+   "h": 1080,
+   "title": "56 Daylight"
+  },
+  "Notes-light-tr.dc.html": {
+   "x": 2000,
+   "y": 74400,
+   "w": 1920,
+   "h": 1080,
+   "title": "56 Daylight · Türkçe"
+  },
+  "NotesHub-light.dc.html": {
+   "x": 0,
+   "y": 75600,
+   "w": 1920,
+   "h": 1080,
+   "title": "57 Daylight, the tab"
+  },
+  "NotesHub-light-tr.dc.html": {
+   "x": 2000,
+   "y": 75600,
+   "w": 1920,
+   "h": 1080,
+   "title": "57 Daylight, the tab · Türkçe"
+  },
+  "Notes-125.dc.html": {
+   "x": 0,
+   "y": 76800,
+   "w": 1920,
+   "h": 1080,
+   "title": "58 UI size 125 %"
+  },
+  "Notes-125-tr.dc.html": {
+   "x": 2000,
+   "y": 76800,
+   "w": 1920,
+   "h": 1080,
+   "title": "58 UI size 125 % · Türkçe"
+  },
+  "Notes-150.dc.html": {
+   "x": 0,
+   "y": 78000,
+   "w": 1920,
+   "h": 1080,
+   "title": "59 UI size 150 %"
+  },
+  "Notes-150-tr.dc.html": {
+   "x": 2000,
+   "y": 78000,
+   "w": 1920,
+   "h": 1080,
+   "title": "59 UI size 150 % · Türkçe"
+  },
+  "Notes-200.dc.html": {
+   "x": 0,
+   "y": 79200,
+   "w": 1920,
+   "h": 1080,
+   "title": "60 UI size 200 %"
+  },
+  "Notes-200-tr.dc.html": {
+   "x": 2000,
+   "y": 79200,
+   "w": 1920,
+   "h": 1080,
+   "title": "60 UI size 200 % · Türkçe"
+  },
+  "NotesHub-125.dc.html": {
+   "x": 0,
+   "y": 80400,
+   "w": 1920,
+   "h": 1080,
+   "title": "61 UI size 125 %, the tab"
+  },
+  "NotesHub-125-tr.dc.html": {
+   "x": 2000,
+   "y": 80400,
+   "w": 1920,
+   "h": 1080,
+   "title": "61 UI size 125 %, the tab · Türkçe"
+  },
+  "NotesHub-150.dc.html": {
+   "x": 0,
+   "y": 81600,
+   "w": 1920,
+   "h": 1080,
+   "title": "62 UI size 150 %, the tab"
+  },
+  "NotesHub-150-tr.dc.html": {
+   "x": 2000,
+   "y": 81600,
+   "w": 1920,
+   "h": 1080,
+   "title": "62 UI size 150 %, the tab · Türkçe"
+  },
+  "NotesHub-200.dc.html": {
+   "x": 0,
+   "y": 82800,
+   "w": 1920,
+   "h": 1080,
+   "title": "63 UI size 200 %, the tab"
+  },
+  "NotesHub-200-tr.dc.html": {
+   "x": 2000,
+   "y": 82800,
+   "w": 1920,
+   "h": 1080,
+   "title": "63 UI size 200 %, the tab · Türkçe"
+  },
+  "Order-time.dc.html": {
+   "x": 0,
+   "y": 84400,
+   "w": 1920,
+   "h": 1080,
+   "title": "A Newest first (recommended)"
+  },
+  "Order-app.dc.html": {
+   "x": 0,
+   "y": 85600,
+   "w": 1920,
+   "h": 1080,
+   "title": "B Grouped by app"
+  },
+  "Main.dc.html": {
+   "x": -2400,
+   "y": 400,
+   "w": 1920,
+   "h": 1080,
+   "title": "The component every board uses"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Page.dc.html",
+  "Page-tr.dc.html",
+  "Page-720.dc.html",
+  "Page-tr-720.dc.html",
+  "Page-waiting.dc.html",
+  "Page-waiting-tr.dc.html",
+  "Page-paused.dc.html",
+  "Page-paused-tr.dc.html",
+  "Page-paused-720.dc.html",
+  "Page-paused-tr-720.dc.html",
+  "Page-failed.dc.html",
+  "Page-failed-tr.dc.html",
+  "Page-failed-720.dc.html",
+  "Page-failed-tr-720.dc.html",
+  "Page-finished.dc.html",
+  "Page-finished-tr.dc.html",
+  "Page-finished-720.dc.html",
+  "Page-finished-tr-720.dc.html",
+  "Page-update.dc.html",
+  "Page-update-tr.dc.html",
+  "Page-system.dc.html",
+  "Page-system-tr.dc.html",
+  "Page-sources.dc.html",
+  "Page-sources-tr.dc.html",
+  "Page-steam.dc.html",
+  "Page-steam-tr.dc.html",
+  "Page-checking.dc.html",
+  "Page-scrolled.dc.html",
+  "Page-empty.dc.html",
+  "Page-empty-tr.dc.html",
+  "Page-empty-720.dc.html",
+  "Page-empty-tr-720.dc.html",
+  "Page-menu-running.dc.html",
+  "Page-menu-running-tr.dc.html",
+  "Page-menu-running-720.dc.html",
+  "Page-menu-running-tr-720.dc.html",
+  "Page-menu-waiting.dc.html",
+  "Page-menu-waiting-tr.dc.html",
+  "Page-menu-paused.dc.html",
+  "Page-menu-paused-tr.dc.html",
+  "Page-menu-failed.dc.html",
+  "Page-menu-failed-tr.dc.html",
+  "Page-menu-finished.dc.html",
+  "Page-menu-finished-tr.dc.html",
+  "Page-cancelled.dc.html",
+  "Page-cancelled-tr.dc.html",
+  "Hub.dc.html",
+  "Hub-tr.dc.html",
+  "Hub-720.dc.html",
+  "Hub-tr-720.dc.html",
+  "Hub-paused.dc.html",
+  "Hub-paused-tr.dc.html",
+  "Hub-failed.dc.html",
+  "Hub-failed-tr.dc.html",
+  "Hub-finished.dc.html",
+  "Hub-finished-tr.dc.html",
+  "Hub-sources.dc.html",
+  "Hub-sources-tr.dc.html",
+  "Hub-menu-running.dc.html",
+  "Hub-menu-running-tr.dc.html",
+  "Hub-menu-running-720.dc.html",
+  "Hub-menu-running-tr-720.dc.html",
+  "Hub-menu-failed.dc.html",
+  "Hub-menu-failed-tr.dc.html",
+  "Hub-menu-finished.dc.html",
+  "Hub-menu-finished-tr.dc.html",
+  "Hub-empty.dc.html",
+  "Hub-empty-tr.dc.html",
+  "Hub-empty-720.dc.html",
+  "Hub-empty-tr-720.dc.html",
+  "Tray.dc.html",
+  "Tray-tr.dc.html",
+  "Tray-720.dc.html",
+  "Tray-tr-720.dc.html",
+  "Page-light.dc.html",
+  "Page-light-tr.dc.html",
+  "Hub-light.dc.html",
+  "Hub-light-tr.dc.html",
+  "Page-125.dc.html",
+  "Page-125-tr.dc.html",
+  "Page-150.dc.html",
+  "Page-150-tr.dc.html",
+  "Page-200.dc.html",
+  "Page-200-tr.dc.html",
+  "Hub-125.dc.html",
+  "Hub-125-tr.dc.html",
+  "Hub-150.dc.html",
+  "Hub-150-tr.dc.html",
+  "Hub-200.dc.html",
+  "Hub-200-tr.dc.html",
+  "Side-cover.dc.html",
+  "Side-wide.dc.html",
+  "Side-speed.dc.html",
+  "Notes.dc.html",
+  "Notes-tr.dc.html",
+  "Notes-720.dc.html",
+  "Notes-tr-720.dc.html",
+  "Notes-pinned.dc.html",
+  "Notes-pinned-tr.dc.html",
+  "Notes-failed.dc.html",
+  "Notes-failed-tr.dc.html",
+  "Notes-failed-720.dc.html",
+  "Notes-failed-tr-720.dc.html",
+  "Notes-plain.dc.html",
+  "Notes-plain-tr.dc.html",
+  "Notes-many.dc.html",
+  "Notes-many-tr.dc.html",
+  "Notes-long.dc.html",
+  "Notes-long-tr.dc.html",
+  "Notes-long-720.dc.html",
+  "Notes-long-tr-720.dc.html",
+  "Notes-scrolled.dc.html",
+  "Notes-quiet.dc.html",
+  "Notes-quiet-tr.dc.html",
+  "Notes-menu-ready.dc.html",
+  "Notes-menu-ready-tr.dc.html",
+  "Notes-menu-ready-720.dc.html",
+  "Notes-menu-ready-tr-720.dc.html",
+  "Notes-menu-plain.dc.html",
+  "Notes-menu-plain-tr.dc.html",
+  "Notes-cleared.dc.html",
+  "Notes-cleared-tr.dc.html",
+  "Notes-empty.dc.html",
+  "Notes-empty-tr.dc.html",
+  "Notes-empty-720.dc.html",
+  "Notes-empty-tr-720.dc.html",
+  "NotesHub.dc.html",
+  "NotesHub-tr.dc.html",
+  "NotesHub-720.dc.html",
+  "NotesHub-tr-720.dc.html",
+  "NotesHub-pinned.dc.html",
+  "NotesHub-pinned-tr.dc.html",
+  "NotesHub-failed.dc.html",
+  "NotesHub-failed-tr.dc.html",
+  "NotesHub-long.dc.html",
+  "NotesHub-long-tr.dc.html",
+  "NotesHub-long-720.dc.html",
+  "NotesHub-long-tr-720.dc.html",
+  "NotesHub-many.dc.html",
+  "NotesHub-many-tr.dc.html",
+  "NotesHub-quiet.dc.html",
+  "NotesHub-quiet-tr.dc.html",
+  "NotesHub-menu-ready.dc.html",
+  "NotesHub-menu-ready-tr.dc.html",
+  "NotesHub-menu-ready-720.dc.html",
+  "NotesHub-menu-ready-tr-720.dc.html",
+  "NotesHub-empty.dc.html",
+  "NotesHub-empty-tr.dc.html",
+  "NotesHub-empty-720.dc.html",
+  "NotesHub-empty-tr-720.dc.html",
+  "Notes-light.dc.html",
+  "Notes-light-tr.dc.html",
+  "NotesHub-light.dc.html",
+  "NotesHub-light-tr.dc.html",
+  "Notes-125.dc.html",
+  "Notes-125-tr.dc.html",
+  "Notes-150.dc.html",
+  "Notes-150-tr.dc.html",
+  "Notes-200.dc.html",
+  "Notes-200-tr.dc.html",
+  "NotesHub-125.dc.html",
+  "NotesHub-125-tr.dc.html",
+  "NotesHub-150.dc.html",
+  "NotesHub-150-tr.dc.html",
+  "NotesHub-200.dc.html",
+  "NotesHub-200-tr.dc.html",
+  "Order-time.dc.html",
+  "Order-app.dc.html"
+ ],
+ "notes": {
+  "s0": {
+   "x": 0,
+   "y": 100,
+   "text": "1. Downloads: the page",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "s1": {
+   "x": 0,
+   "y": 14900,
+   "text": "2. Options on a download",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "s2": {
+   "x": 0,
+   "y": 22500,
+   "text": "3. Downloads: the Ruya Hub tab, the same rows",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "s3": {
+   "x": 0,
+   "y": 33700,
+   "text": "The download pill",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "s4": {
+   "x": 0,
+   "y": 35300,
+   "text": "4. Daylight, and larger UI sizes",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "s5": {
+   "x": 0,
+   "y": 45300,
+   "text": "5. What stands beside the list: three ways",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "s6": {
+   "x": 0,
+   "y": 49300,
+   "text": "6. Notifications: the page",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "s7": {
+   "x": 0,
+   "y": 64100,
+   "text": "7. Notifications: the Ruya Hub tab, the same rows",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "s8": {
+   "x": 0,
+   "y": 74100,
+   "text": "8. Notifications: Daylight, and larger UI sizes",
+   "kind": "title1",
+   "maxW": 6000
+  },
+  "s9": {
+   "x": 0,
+   "y": 84100,
+   "text": "9. Notifications in order of time, or by app",
+   "kind": "title1",
+   "maxW": 6000
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-22T14:00:00Z"
+  }
+ ]
+}
