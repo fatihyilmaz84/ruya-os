@@ -8,7 +8,7 @@ use std::path::Path;
 
 use ruya_contract_test::{
     assert_interfaces_are, assert_record_served, assert_serves, member_annotations, parse_records,
-    read_contract, record_signatures,
+    quoted_values, read_contract, record_signatures,
 };
 use ruya_gamedata::collection::{Candidate, Collection, Location, LocationKind};
 use ruya_gamedata::dbus::{
@@ -1258,14 +1258,9 @@ fn the_scan_records_have_the_documented_keys() {
         .map(|r| r.map(str::to_owned))
     );
     assert_eq!(u32::try_from(&*scan["problems"]).unwrap(), 2);
-    // The XML names every reason the service can serve.
-    let contract = read_contract(FILE);
-    for reason in REASONS {
-        assert!(
-            contract.contains(&format!("\"{reason}\"")),
-            "GameData1.xml does not name the reason {reason}"
-        );
-    }
+    // The XML's list of the key's words is the one word list (ADR-048 A21.7 point 5).
+    let words = quoted_values(&read_contract(FILE), "ScanProblem", "reason").unwrap();
+    assert_eq!(words.expect("the key is documented"), REASONS);
     for record in std::iter::once(&scan)
         .chain(&systems)
         .chain(&incomplete)

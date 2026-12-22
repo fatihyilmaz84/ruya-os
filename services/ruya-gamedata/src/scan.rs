@@ -47,6 +47,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
+use ruya_romimport_wire::names::shown;
 use ruya_romimport_wire::wire::{self, Message, ScanDone, ScanEntry, ScanIncomplete, ScanMember};
 use ruya_romimport_wire::{Failure, Problem};
 use ruya_systems::Systems;
@@ -96,7 +97,7 @@ pub struct SystemRow {
 }
 
 /// One problem a result names (GameData1's ScanProblem record, A16 point 12): the helper's code
-/// and where, as the helper shows them (`names::shown`), each cut to its last
+/// and where, in the one shown form (`names::shown`), each cut to its last
 /// [`MAX_PROBLEM_NAME`] bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanProblem {
@@ -108,11 +109,12 @@ pub struct ScanProblem {
 }
 
 impl ScanProblem {
+    /// The names pass [`shown`] here: the wire checks only their length.
     pub fn new(problem: Problem, file: &str, member: &str) -> ScanProblem {
         ScanProblem {
             problem,
-            file: tail(file, MAX_PROBLEM_NAME).to_owned(),
-            member: tail(member, MAX_PROBLEM_NAME).to_owned(),
+            file: tail(&shown(file), MAX_PROBLEM_NAME).to_owned(),
+            member: tail(&shown(member), MAX_PROBLEM_NAME).to_owned(),
         }
     }
 }
@@ -1053,6 +1055,35 @@ mod tests {
             }]
         );
         assert_eq!(io.opened, 1);
+    }
+
+    /// The wire checks only a path's length, so gamedata makes a problem's names plain itself: a
+    /// control character and a direction override are `?` in the record.
+    #[test]
+    fn a_heard_problems_names_are_made_plain() {
+        let msgs = vec![
+            Message::Problem {
+                problem: Problem::BadArchive,
+                path: "zi\u{1b}p/\u{202e}Set.zip".into(),
+                inner: "in\u{7}ner/\u{2066}Game.nes".into(),
+            },
+            done(ScanDone {
+                problems: 1,
+                ..ScanDone::default()
+            }),
+        ];
+        let (view, _) = run_scan(&mut FakeIo::new(msgs));
+        let View::Finished(s) = view else {
+            panic!("the scan ended")
+        };
+        assert_eq!(
+            s.problems,
+            [ScanProblem {
+                problem: Problem::BadArchive,
+                file: "zi?p/?Set.zip".into(),
+                member: "in?ner/?Game.nes".into(),
+            }]
+        );
     }
 
     /// RUY-1885 (A16 point 12): the first 16 problems are kept in the walk's order with their

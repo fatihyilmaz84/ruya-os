@@ -1087,6 +1087,8 @@ Consequences: one contract commit (XML, service, mock, client and contract test)
 
 Consequences: the contract commit of A21 (RUY-1960) also carries the Done wire change (encode, decode and tests in wire.rs, and the helper's Done). RUY-1898 owns the "duplicate" sentence. RUY-1918 builds points 2, 4 and 5; RUY-1960 points 1 and 3.
 
+*As built (RUY-1918: A21 points 1, 2 and 6, A21.7 points 2, 4 and 5; host-tested):* in the mover `check_form`, `decide` and `copy_set` fail with an `Outcome`. Its problems are one table (value, code, reason), so a value without a reason does not build. The contract test reads the words of ScanProblem's `reason` in GameData1.xml and compares them with REASONS as a list. `names::shown` moved to ruya-romimport-wire; gamedata applies it to the names of every problem and entry it keeps, because the wire checks only their length. `StagedEntry` keeps `path` and `inner` for JobProblems.
+
 **A22. Whether a ROM can be played: one read and one named answer** (answers RUY-1873; amends A17.4, A17.6, A17.7 and the Play doc of A12.1.2; wins where they differ). *Accepted (architect, 2026-12-19)*
 
 Context: the game page dims Play when Library1's candidate set for the ROM's system is empty. The ROM Manager cannot see that set, so it offers Play and then gets `failed`. The candidate set depends only on the system (`play_with::candidates(view.flatpak(), system)`, the same for `rom:<id>` and `system:<id>`), not on the profile.

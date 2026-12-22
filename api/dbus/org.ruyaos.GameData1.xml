@@ -519,13 +519,16 @@
            member      s  the entry in the archive `file` the problem is about, in the same form; ""
                           for the file itself
            reason      s  "unreadable", "damaged", "unsupported", "too-large", "bad-name",
-                          "not-a-file", "bad-set", "too-many-files" or "duplicate"
+                          "not-a-file", "bad-set", "too-many-files", "duplicate", "no-space" or
+                          "failed"
            code        s  the helper's exact problem name ("unsupported-archive", "set-bad", ...), for
                           a Details line
          The first 16 the import would refuse, in the walk's order; `problems` in the Scan record counts
          them all (an entry of a group systems.toml does not name is counted only, it has no file). A
          scan sees what names, sizes, set descriptors and archive headers show: a damaged member or a
-         ratio bomb shows at import only. A scan that did not end "ok": none.
+         ratio bomb shows at import only. A scan never gives the reasons "no-space" and "failed":
+         they are for a game an import read from the drive and did not add to the collection. A scan
+         that did not end "ok": none.
          While running: the Scan record only, its counts 0.
          Statuses: "ok", "not-found" (no scan held has that id). -->
     <method name="ScanResult">

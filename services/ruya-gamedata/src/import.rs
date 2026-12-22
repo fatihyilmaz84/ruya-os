@@ -37,6 +37,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
+use ruya_romimport_wire::names::shown;
 use ruya_romimport_wire::wire::{self, Message, Wanted, MAX_MESSAGE};
 use ruya_romimport_wire::{Failure, Refusal};
 
@@ -117,10 +118,12 @@ impl ImportArgs {
     }
 }
 
-/// A set as the mover takes it, from the helper's entry.
+/// A set as the mover takes it, from the helper's entry; its `path` and `inner` in the one shown
+/// form (the wire checks only their length).
 pub fn staged(entry: wire::Entry) -> StagedEntry {
     StagedEntry {
-        from_archive: !entry.inner.is_empty(),
+        path: shown(&entry.path),
+        inner: shown(&entry.inner),
         primary: usize::from(entry.primary),
         discs: usize::from(entry.discs),
         members: entry
@@ -546,6 +549,36 @@ pub(crate) mod tests {
             problems: 1,
             bytes: 99,
         }))
+    }
+
+    /// The wire checks only a path's length (the helper is an unprivileged process), so gamedata
+    /// makes the names of an entry plain itself: a control character and a direction override are
+    /// `?` in the entry the mover gets, which is an archive's when `inner` is not empty.
+    #[test]
+    fn the_names_of_a_heard_entry_are_made_plain() {
+        let mut packed = entry(EntryKind::File, &["Game.nes"], 0, 1);
+        packed.path = "ro\u{1b}ms/\u{202e}Pack.zip".into();
+        packed.inner = "in\u{7}ner/\u{2066}Game.nes".into();
+        let loose = entry(EntryKind::File, &["Game.nes"], 0, 1);
+        let mut conn = FakeConn(VecDeque::from([
+            msg(&Message::Entry(packed)),
+            msg(&Message::Entry(loose)),
+            done(2),
+        ]));
+        let heard = hear(&mut conn, &mut |_| {});
+        assert_eq!(heard.ending, Ending::Done);
+        let names: Vec<_> = heard
+            .entries
+            .iter()
+            .map(|e| (e.path.as_str(), e.inner.as_str(), e.from_archive()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("ro?ms/?Pack.zip", "in?ner/?Game.nes", true),
+                ("roms/x", "", false)
+            ]
+        );
     }
 
     /// The helper's messages: a problem counted, progress told, each entry a set (the three
