@@ -350,6 +350,14 @@ void Usage::mockHoldLastPlayed(bool hold)
         mock->holdLastPlayed(hold);
 }
 
+void Usage::mockLastPlayedDelayed(int ms)
+{
+    if (auto *mock = qobject_cast<MockUsageBackend *>(m_backend.get())) {
+        mock->delayNextLastPlayed(ms);
+        readLastPlayed(Show::AtOnce);
+    }
+}
+
 void Usage::mockFailLastPlayed(bool fail)
 {
     if (auto *mock = qobject_cast<MockUsageBackend *>(m_backend.get()))
