@@ -54,6 +54,9 @@ pub struct Item {
     pub art: Vec<(String, String)>,
     /// Unix seconds, 0 if unknown.
     pub last_played: i64,
+    /// Unix seconds the library first saw the item, 0 if unknown (`added.rs`, RUY-1880). Set when
+    /// the source is read, never by the source itself.
+    pub added: i64,
     /// Set for a `.play` app with a readable `play.json` (`play.rs`).
     pub play: Option<PlayInfo>,
     /// Identification keys its source declares beside the one its own id is (`games::keys`): none
@@ -108,6 +111,38 @@ pub fn scan(
     runners_dir: &Path,
     systems: Option<&Systems>,
 ) -> Vec<Item> {
+    scan_read(lister, play_root, runners_dir, systems).items
+}
+
+/// One read of a source: a Flatpak scan (`scan_read`), a profile's Steam document
+/// (`profile_items::decode`) or a read of the ROM collection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scan {
+    pub items: Vec<Item>,
+    /// Ids of items the source holds but does not list now (a Steam game being updated).
+    pub not_ready: Vec<String>,
+    /// True when the whole source was read: only then does a missing item mean it is gone.
+    pub complete: bool,
+}
+
+impl Scan {
+    /// A complete read that lists `items`.
+    pub fn whole(items: Vec<Item>) -> Scan {
+        Scan {
+            items,
+            not_ready: Vec::new(),
+            complete: true,
+        }
+    }
+}
+
+/// `scan`, and whether the scan was a complete one.
+pub fn scan_read(
+    lister: &dyn AppLister,
+    play_root: &Path,
+    runners_dir: &Path,
+    systems: Option<&Systems>,
+) -> Scan {
     let listed = flatpak::list_apps(lister, systems);
     let mut items = listed.items;
     for item in &mut items {
@@ -123,7 +158,11 @@ pub fn scan(
             }
         }
     }
-    merge(Vec::new(), items)
+    Scan {
+        items: merge(Vec::new(), items),
+        not_ready: Vec::new(),
+        complete: listed.complete,
+    }
 }
 
 #[cfg(test)]
@@ -144,6 +183,7 @@ mod tests {
             launch: String::new(),
             art: Vec::new(),
             last_played,
+            added: 0,
             play: None,
             declared: Vec::new(),
             rom: None,
@@ -182,7 +222,7 @@ mod tests {
     fn scan_lists_the_flatpak_apps_and_survives_a_failing_lister() {
         struct Broken;
         impl AppLister for Broken {
-            fn list(&self, _: ruya_flatpak::Installation) -> Result<String, String> {
+            fn list(&self, _: ruya_flatpak::Installation) -> Result<Option<String>, String> {
                 Err("no flatpak".into())
             }
         }

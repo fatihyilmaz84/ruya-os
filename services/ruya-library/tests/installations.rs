@@ -10,7 +10,7 @@ use ruya_library::flatpak::FixtureLister;
 use zbus::zvariant::OwnedValue;
 
 mod common;
-use common::{full_deployment, FULL_ROW};
+use common::{choice_files, full_deployment, FULL_ROW};
 
 const PLAY: &str = "flatpak:play.com.example.starhopper";
 const FLAT: &str = "flatpak:org.example.Hopper";
@@ -111,10 +111,7 @@ fn two_installations_with_one_title_are_two_games_until_the_player_links_them() 
         Err(Status::Invalid),
         "nothing to separate"
     );
-    assert!(
-        std::fs::read_dir(state.path()).unwrap().next().is_none(),
-        "nothing left to store"
-    );
+    assert_eq!(choice_files(state.path()), 0, "nothing left to store");
 }
 
 #[test]
@@ -192,5 +189,5 @@ fn the_installation_calls_answer_the_contracts_statuses() {
     );
     assert_eq!(lib.unlink("p1", "steam:1"), Err(Status::Unknown));
     assert_eq!(lib.activate("../x"), Err(Status::Invalid));
-    assert!(std::fs::read_dir(state.path()).unwrap().next().is_none());
+    assert_eq!(choice_files(state.path()), 0);
 }

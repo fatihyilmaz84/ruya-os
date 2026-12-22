@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include <QDateTime>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
@@ -288,6 +289,15 @@ void MockLibraryBackend::reset(const QString &scenario)
             item("flatpak:org.example.Player", "app", "Open Player", 1760000000),
             item("flatpak:org.example.Browser", "app", "Web Browser", 0),
         };
+        // When each arrived (RUY-1880): three within the last 14 days, five older, the apps unknown (0), as the
+        // service serves an image's own items.
+        {
+            const qlonglong now = QDateTime::currentSecsSinceEpoch();
+            const qlonglong day = 24 * 60 * 60;
+            const qlonglong ages[] = {2, 5, 60, 90, 12, 120, 200, 365, 0, 0};
+            for (int n = 0; n < m_items.size(); ++n)
+                m_items[n].added = ages[n] > 0 ? now - ages[n] * day : 0;
+        }
         // "unlisted": one more Flatpak app that the Store's catalogue does not know (RUY-16: no Details row).
         if (scenario == QLatin1String("unlisted"))
             m_items.append(item("flatpak:org.example.Unlisted", "app", "Unlisted App", 1762000000));
@@ -627,6 +637,7 @@ QList<LibraryItem> MockLibraryBackend::gamesOf(const QString &profile) const
         for (int n = 0; n < members.size(); ++n) {
             const LibraryItem &m = members.at(n);
             game.lastPlayed = std::max(game.lastPlayed, m.lastPlayed);
+            game.added = std::max(game.added, m.added);
             LibraryInstallation i;
             i.id = m.id;
             i.source = m.source;

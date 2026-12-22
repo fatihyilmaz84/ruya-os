@@ -13,7 +13,7 @@ use ruya_library::runners::{resolve, Resolution};
 use ruya_play_format::resolve::Override;
 
 mod common;
-use common::{full_deployment, FULL_ROW};
+use common::{choice_files, full_deployment, FULL_ROW};
 
 #[path = "../../ruya-play-launch/tests/common/mod.rs"]
 mod launch;
@@ -59,7 +59,7 @@ fn package_clears_the_choice() {
     lib.store_runner_choice("p1", PLAY, "system").unwrap();
     assert_eq!(lib.store_runner_choice("p1", PLAY, "package"), Ok(true));
     assert_eq!(lib.runner_choice("p1", PLAY).as_deref(), Ok("package"));
-    assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 0);
+    assert_eq!(choice_files(state.path()), 0);
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn an_unknown_id_a_plain_app_and_an_unknown_choice_are_refused() {
         lib.store_runner_choice("../x", PLAY, "system"),
         Err(Status::Invalid)
     );
-    assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 0);
+    assert_eq!(choice_files(state.path()), 0);
 }
 
 /// The item's runner keys and ResolveRunner(package) are one code path: the same record for the
