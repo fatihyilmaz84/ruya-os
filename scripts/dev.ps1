@@ -819,7 +819,8 @@ function Test-RevertCheckRestore {
     $original = "value=good`n"
     $script = Join-Path $PSScriptRoot "revert-check.ps1"
     $ok = $true
-    $writeRecord = { [IO.File]::WriteAllText($record, (@{ path = $target; bytes = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($original)) } | ConvertTo-Json -Compress)) }.GetNewClosure()
+    $mutated = Get-RevertHash ([Text.Encoding]::UTF8.GetBytes("value=bad`n"))
+    $writeRecord = { [IO.File]::WriteAllText($record, (@{ path = $target; bytes = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($original)); mutated = $mutated } | ConvertTo-Json -Compress)) }.GetNewClosure()
     $plain = { "Totals: 1 passed, 0 failed" }
     # A normal run leaves no record behind, whatever the verdict; the record is there while the file is mutated
     # (the stand-in "fails" a test named after what it saw, which the verdict lists).
@@ -852,6 +853,39 @@ function Test-RevertCheckRestore {
         $ok = $false; Write-Host "    stale record: not just removed (output:`n$($lines -join "`n"))" -ForegroundColor Yellow
     }
     Record "revert-check stale record self-check (a record whose file is already original is only removed, RUY-752)" $ok
+    # What may not be undone or forgotten (RUY-2049): each ends exit 2, leaves the file as it is and keeps the record. In the
+    # last two the check itself runs, and its file is held open, or edited, before it restores.
+    $problems = @()
+    $held = @{}
+    $hold = { $held.Lock = [IO.File]::Open($target, "Open", "Read", "Read"); "FAIL!  : tst_fixture::test_value()" }.GetNewClosure()
+    $edit = { [IO.File]::AppendAllText($target, "my work`n"); "FAIL!  : tst_fixture::test_value()" }.GetNewClosure()
+    $changed = "has changed since the mutation.*$([regex]::Escape("$record.original")).*delete the record by hand: $([regex]::Escape($record))"
+    foreach ($case in @(
+        @{ Name = "edited after the kill"; File = "value=bad`nmy work`n"; Said = $changed },
+        @{ Name = "held open after the kill"; File = "value=bad`n"; Before = $hold; Said = "could not restore .* -Restore" },
+        @{ Name = "gone after the kill"; File = ""; Said = "is not there any more.*delete the record by hand: $([regex]::Escape($record))" },
+        @{ Name = "a damaged record"; File = "value=bad`n"; Broken = $true; Said = "cannot be read.*a mutation may be left.*delete the record by hand: $([regex]::Escape($record))" },
+        @{ Name = "held open during the check"; File = "value=bad`n"; Runner = $hold; Said = "NOT restored == could not restore .* -Restore" },
+        @{ Name = "edited during the check"; File = "value=bad`nmy work`n"; Runner = $edit; Said = "NOT restored == .*$changed" })) {
+        Remove-Item -LiteralPath $record, "$record.original" -Force -ErrorAction SilentlyContinue
+        $runner = $plain
+        if ($case.Runner) { [IO.File]::WriteAllText($target, $original); $runner = $case.Runner }
+        else {
+            if ($case.File) { [IO.File]::WriteAllText($target, $case.File) } else { Remove-Item -LiteralPath $target }
+            if ($case.Broken) { [IO.File]::WriteAllText($record, '{"path":') } else { & $writeRecord }
+            if ($case.Before) { $null = & $case.Before }
+        }
+        try { $said = & $script -File $target -Old "value=good" -New "value=bad" -Runner $runner *>&1 | Out-String -Width 4096; $code = $LASTEXITCODE }
+        finally { if ($held.Lock) { $held.Lock.Dispose(); $held.Lock = $null } }
+        $here = if (Test-Path -LiteralPath $target) { [IO.File]::ReadAllText($target) } else { "" }
+        $copy = if (Test-Path -LiteralPath "$record.original") { [IO.File]::ReadAllText("$record.original") } else { "" }
+        if ($code -ne 2 -or $here -ne $case.File -or -not (Test-Path -LiteralPath $record) -or $said -notmatch $case.Said -or $said -match "restored a mutation|== restored" -or
+            ($case.Said -match "original" -and $copy -ne $original)) {
+            $problems += "$($case.Name): exit $code, file '$here', record $(Test-Path -LiteralPath $record), original '$copy', said: $said"
+        }
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "revert-check refused restore self-check (a file edited, held open or gone since the mutation, or a damaged record: exit 2, nothing overwritten, the record stays, RUY-2049)" (-not $problems)
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
 }
 
@@ -897,6 +931,11 @@ function Test-RevertCheckKilled {
         Stop-Process -Id $holder.Id -Force; $holder.WaitForExit()
         $problems += & $want "a commit after a killed check" (& $commit) "^1 .*pre-commit: a revert check .*$name\..* \.\\scripts\\revert-check\.ps1 -Restore"
         $problems += & $want "dev.ps1 after a killed check" (& $docs) "^3 NOT RUN: a killed revert check .*$name.* \.\\scripts\\revert-check\.ps1 -Restore"
+        [IO.File]::WriteAllText($target, "value=bad`nmy work`n")
+        $said = @(& powershell.exe -NoProfile -File $check -Restore 2>&1); $problems += & $want "-Restore after an edit" "$LASTEXITCODE $said" "^2 $name has changed since the mutation"
+        if ([IO.File]::ReadAllText($target) -ne "value=bad`nmy work`n") { $problems += "-Restore overwrote work done after the kill" }
+        $problems += & $want "a commit after a refused -Restore" (& $commit) "^1 .*pre-commit: a revert check .*$name"
+        [IO.File]::WriteAllText($target, "value=bad`n")
         $said = @(& powershell.exe -NoProfile -File $check -Restore 2>&1); $problems += & $want "-Restore" "$LASTEXITCODE $said" "^0 restored a mutation .*$name"
         if ([IO.File]::ReadAllText($target) -ne "value=good`n") { $problems += "-Restore did not put the file back" }
         $said = @(& powershell.exe -NoProfile -File $check -Restore 2>&1); $problems += & $want "a second -Restore" "$LASTEXITCODE $said" "^0 nothing to restore"

@@ -6,8 +6,9 @@
 #   3. prints the tests that failed, and ALWAYS restores the file (and touches it so the next build recompiles),
 #   4. runs `dev.ps1 build` again so the build directory matches the restored source.
 # A run that is killed (an outer `timeout`) cannot restore: step 1 first writes output\revert-check-pending.json
-# (the file, its original bytes and this process) and the next run of this script applies it before doing anything else
-# (RUY-752). Until then dev.ps1 and the pre-commit hook refuse (RUY-2049); `-Restore` puts the file back and does no more:
+# (the file, its original bytes, the mutated content's hash and this process) and the next run applies it before anything else
+# (RUY-752). Until then dev.ps1 and the pre-commit hook refuse (RUY-2049); `-Restore` puts the file back and does no more.
+# A file that is no longer the mutated one is left alone, and the record stays until the file is right (exit 2):
 #   .\scripts\revert-check.ps1 -Restore
 # One run at a time per checkout: while the process of the record is alive, a second run is refused (exit 2).
 # Exit code 0 = the mutation was caught (at least one test failed, or the child exited non-zero or died on a terminating
@@ -87,8 +88,8 @@ if (-not $Restore) {
 
 # RUY-752: the restore in the `finally` below cannot run when this process is killed (an outer `timeout`, a closed
 # terminal), which left a mutation in the file. So the mutation is announced in a pending record first and the record is
-# deleted after the restore (lib-revert-check.ps1). The next run starts by applying a record whose process is gone: a file
-# that still differs from the saved bytes is restored, one that already equals them just loses the record. A record whose
+# deleted after the restore (Restore-RevertRecord). The next run starts by applying a record whose process is gone: a file
+# that still is the mutated one is restored, one that is the original just loses the record, any other is refused. A record whose
 # process runs is another run's in this checkout, and its mutation is not ours to restore (RUY-2049): refused. The record
 # lives in the checkout's git-ignored output\ (every worktree has its own), whatever the runner; a self-check's fixture
 # file that is in no checkout has it beside it.
@@ -98,21 +99,9 @@ if ($left -and $left.Alive) {
     Write-Host "another revert check (pid $($left.Owner)) is running in this checkout, on $($left.File): one at a time, run this again when it has ended"; exit 2
 }
 if ($left) {
-    if ($left.Problem) {
-        Write-Host "dropping an unreadable $($left.Path) ($($left.Problem)): look at git diff, a mutation may be left"
-    } else {
-        try {
-            if (-not (Test-Path -LiteralPath $left.File -PathType Leaf) -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($left.File)) -ne [Convert]::ToBase64String($left.Bytes)) {
-                [IO.File]::WriteAllBytes($left.File, $left.Bytes)
-                (Get-Item -LiteralPath $left.File).LastWriteTime = Get-Date
-                Write-Host "restored a mutation left by a killed revert-check run: $($left.File)"
-            }
-        } catch {
-            # The record stays, so the next start retries.
-            Write-Host "could not restore $($left.File): $($_.Exception.Message)"; exit 2
-        }
-    }
-    Remove-Item -LiteralPath $left.Path -Force
+    $back = Restore-RevertRecord $left
+    if (-not $back.Done) { Write-Host $back.Text; exit 2 }
+    if ($back.Restored) { Write-Host "restored a mutation left by a killed revert-check run: $($left.File)" }
 }
 if ($Restore) {
     if (-not $left) { Write-Host "nothing to restore: no killed revert check left a record in this checkout" }
@@ -190,12 +179,13 @@ function Get-ChildFindings([string]$Out, [int]$Cap = 10) {
     return $found
 }
 # The record goes down before the first byte of the file changes.
-if (-not (New-RevertRecord $recordDir $Path $bytes)) { Write-Host "another revert check has just started in this checkout: one at a time, run this again when it has ended"; exit 2 }
+$mutated = [Text.Encoding]::UTF8.GetBytes($text.Substring(0, $at) + $New + $text.Substring($at + $Old.Length))
+$record = New-RevertRecord $recordDir $Path $bytes $mutated
+if (-not $record) { Write-Host "another revert check has just started in this checkout: one at a time, run this again when it has ended"; exit 2 }
 # What this run starts may use the checkout while the record is there (Get-RevertRefusal).
 $outerCheck = $env:RUYA_REVERT_CHECK_PID; $env:RUYA_REVERT_CHECK_PID = "$PID"
 try {
-    $mutated = $text.Substring(0, $at) + $New + $text.Substring($at + $Old.Length)
-    [IO.File]::WriteAllText($Path, $mutated, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllBytes($Path, $mutated)
     $childExit = $null
     # Only the logs of the -Test names, and only ones this run wrote: the old ones are deleted first (a stale
     # failing log from an earlier run made a test that cannot fail look caught).
@@ -332,10 +322,10 @@ try {
     }
 } finally {
     $env:RUYA_REVERT_CHECK_PID = $outerCheck
-    [IO.File]::WriteAllBytes($Path, $bytes)
-    (Get-Item -LiteralPath $Path).LastWriteTime = Get-Date
-    Remove-Item -LiteralPath (Join-Path $recordDir $RevertRecordName) -Force -ErrorAction SilentlyContinue
-    if ($Runner) {
+    $back = Restore-RevertRecord $record
+    if (-not $back.Done) {
+        Write-Host "== NOT restored == $($back.Text)"
+    } elseif ($Runner) {
         Write-Host "== restored ${File} =="
     } elseif ($cmdMode) {
         Write-Host "== restored ${File} =="
@@ -350,5 +340,5 @@ try {
         & (Join-Path $PSScriptRoot "dev.ps1") build 2>&1 | Out-Null
     }
 }
-if ($badName) { exit 2 }
+if ($badName -or -not $back.Done) { exit 2 }
 if ($caught) { exit 0 } else { exit 1 }
