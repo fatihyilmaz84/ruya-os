@@ -212,6 +212,8 @@ Owner, 2026-11-09: "in the games section we can only start games; there is no co
 
 **Anchor.** On a card (Home's rows, the Games grid, the Store) the menu sits beside the card. On a pill (the Home hero's Play and Details, or any Hub-style button) the menu is the hero item's, anchored to the focused pill: placed **above** the pill row, its left edge on the focused pill's left edge (clamped to the safe area), so the other pill stays visible; **below** the pill when there is no room above (Home's hero at a large UI size), and beside it (as for a card; a pill does not scale) when neither fits (RUY-694); on Home's hero it then stands beside all the hero draws, so the title and both pills stay visible (RUY-1882, `04` §5). Over Home and Games art the sheet is opaque (`panel`, `04` §5). While it is open the pill keeps its focused fill (`focusFill`; a primary button its `primaryFill`) and loses only the ring.
 
+**Close game and Close app.** **Close game** / **Close app** is never a menu's first row and never has its first focus: it follows **Resume**, or **Details** where there is no Resume, so it is the second row either way. It asks no question, as in the Hub (§1.5; RUY-1882).
+
 **Job state.** While the card shows a Store job (installing, uninstalling, updating), Uninstall… and every other row that would start a Store job (Install, Update) are hidden. Built (RUY-499): the Uninstall… row is hidden while `Store.jobs` holds a job of the app (the cards themselves do not draw a Store job's state yet).
 
 **Contents per surface** (rows in this order; a row whose condition is false is not shown, never dimmed; at most 8 rows; a divider before the destructive row; **who** is checked when the row runs, not by hiding it, except where it says "not shown"):

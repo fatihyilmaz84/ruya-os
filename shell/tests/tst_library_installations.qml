@@ -441,7 +441,7 @@ Item {
             verify(tc.shell.heroRunning, "the hero")
             compare(find("homePlay").text, "Resume")
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["close", "details", "gameOptions", "activity", "pin", "hide"], "no Play, and the game cannot change while it runs")
+            compare(rowIds(), ["details", "close", "gameOptions", "activity", "pin", "hide"], "no Play, and the game cannot change while it runs")
             keyClick(Qt.Key_Escape)
             focusOnTheCard()
             keyClick(Qt.Key_Up)
@@ -455,7 +455,7 @@ Item {
             wait(50)                                    // the Return that opened it is released
             keyClick(Qt.Key_Menu)
             compare(menu().title, "Turbo Racer")
-            compare(rowIds(), ["close", "details", "gameOptions", "activity", "pin", "hide"], "the Games card too")
+            compare(rowIds(), ["details", "close", "gameOptions", "activity", "pin", "hide"], "the Games card too")
             keyClick(Qt.Key_Escape)
         }
 

@@ -2500,11 +2500,15 @@ FocusScope {
         const rows = []
         if (appId !== "" && !running && !closing && !PortCopy.needsCopy(id))
             rows.push({ id: "play", label: item.kind === "app" ? qsTr("Open", "Button: start an app (a game says Play)") : qsTr("Play"), icon: "play_arrow" })
-        if (running && windowOf(runApp) !== undefined)
-            rows.push({ id: "resume", label: qsTr("Resume"), icon: "play_arrow" })
+        // Close is never the first row (04 §5.7): it asks nothing, so a second Accept must not reach it. It follows Resume, or
+        // Details when no window is there to resume.
+        const details = { id: "details", label: qsTr("Details"), icon: "info" }
+        const resumes = running && windowOf(runApp) !== undefined
+        rows.push(resumes ? { id: "resume", label: qsTr("Resume"), icon: "play_arrow" } : details)
         if (running)
             rows.push({ id: "close", label: item.kind === "game" ? qsTr("Close game") : qsTr("Close app"), icon: "close" })
-        rows.push({ id: "details", label: qsTr("Details"), icon: "info" })
+        if (resumes)
+            rows.push(details)
         // The game's options page (RUY-1415, RUY-1684, 04 §5.6): the same page as the game page's gear, for an item
         // whose page has a row (a ROM, two or more installations, a .play game with a runner).
         if (GameOptions.has(item))

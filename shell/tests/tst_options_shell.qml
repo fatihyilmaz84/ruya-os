@@ -456,13 +456,14 @@ Item {
             compare(launchedSpy.count, 1, "no second launch")
         }
 
-        function test_a_running_game_without_a_window_has_only_close() {
+        function test_a_running_game_without_a_window_has_details_first() {
             start()
             launchBare("org.example.Racer")
             toRecent()
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
-            compare(rowIds(), ["close", "details", "activity", "pin", "hide"])
+            compare(rowIds(), ["details", "close", "activity", "pin", "hide"], "Close is never first")
+            compare(menu().rows[menu().current].id, "details", "a second Accept does not close the game")
         }
 
         function test_close_game_runs_the_hubs_closing_screen() {
@@ -516,7 +517,7 @@ Item {
                 keyClick(Qt.Key_Left)
             compare(row.currentItem.itemId, "flatpak:org.example.Player")
             keyClick(Qt.Key_Menu)
-            compare(menu().rows[0].label, "Close app")
+            compare(menu().rows.slice(0, 2).map(r => r.label), ["Details", "Close app"])
         }
 
         // RUY-524: Details is on every card, so a Guest's Steam game has a menu (no empty one on a card).
@@ -640,7 +641,7 @@ Item {
             compare(menu().rows[menu().current].id, "details")
             launchBare("org.example.Racer")              // no window yet: one would come to the front and close the menu
             tryVerify(() => rowIds().indexOf("close") >= 0, 2000, "the rows are rebuilt in place")
-            compare(rowIds(), ["close", "details", "activity", "pin", "hide"])
+            compare(rowIds(), ["details", "close", "activity", "pin", "hide"])
             compare(menu().rows[menu().current].id, "details", "the focus stays on the same action")
         }
 

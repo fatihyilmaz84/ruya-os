@@ -474,7 +474,7 @@ Item {
             keyClick(Qt.Key_Down)
             run(Library.sessionAppId(column().currentId))
             choose("pin")
-            compare(menuNow(), ["close", "details", "activity", "unpin", "hide"])
+            compare(menuNow(), ["details", "close", "activity", "unpin", "hide"])
         }
 
         // Unpinned under the player: the next pin, and with the last one the row below.
