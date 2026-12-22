@@ -22,8 +22,9 @@ Environment=HOME=/tmp
 StateDirectory=ruyaos/library
 StateDirectoryMode=0700
 # The checked icons of the installed apps, which the shell reads (ADR-063 point 5; tmpfiles.d/ruyaos.conf
-# makes the folder 2750 ruya-library:ruya-shell). With the folder above the only places it writes.
-ReadWritePaths=/var/cache/ruyaos/library-art
+# makes the folder 2750 ruya-library:ruya-shell). With the folder above the only places it writes. "-": a
+# missing folder never stops the library; it starts without these pictures and its journal says so (RUY-2119).
+ReadWritePaths=-/var/cache/ruyaos/library-art
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

@@ -3552,6 +3552,44 @@ for c in "file_open|FAIL: the icon is '644" "folder_group|FAIL: $ic/art is '2750
 done
 printf 'PNG' > "$ic_file"
 expect_contains "vm-library-check.sh iconjudge: a file that is no WebP fails" "$(icj "$ic_file")" "FAIL: ruya-shell reads no WebP"
+# RUY-2119: iconfolder: without the picture folder the library runs, lists the app without an icon and says so; then the
+# folder is made again, also when a step failed.
+cat > "$ic/bin/systemctl" <<'FAKEEOF'
+#!/usr/bin/env bash
+echo "$*" >> "$IC/log"
+[ "$FAKE_BUG" = refused ] && [ ! -d "$LIBRARY_ART_DIR" ] && exit 1
+exit 0
+FAKEEOF
+cat > "$ic/bin/systemd-tmpfiles" <<'FAKEEOF'
+#!/usr/bin/env bash
+[ "$*" = "--create --prefix=$LIBRARY_ART_DIR" ] && mkdir "$LIBRARY_ART_DIR"
+FAKEEOF
+cat > "$ic/bin/journalctl" <<'FAKEEOF'
+#!/usr/bin/env bash
+[ "$FAKE_BUG" = silent ] || echo "ruya-library: no icons, $LIBRARY_ART_DIR does not open: No such file or directory (os error 2)"
+FAKEEOF
+cat > "$ic/bin/busctl" <<'FAKEEOF'
+#!/usr/bin/env bash
+icon="\"icon\":\"$LIBRARY_ART_DIR/x.webp\""; id="flatpak:$IC_APP"
+[ -d "$LIBRARY_ART_DIR" ] || [ "$FAKE_BUG" = stale ] || icon=""
+[ -d "$LIBRARY_ART_DIR" ] && [ "$FAKE_BUG" = lost ] && icon=""
+[ "$FAKE_BUG" = unlisted ] && id="flatpak:x"
+printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"%s"},"art":{"type":"a{ss}","data":{%s}}}]]}\n' "$id" "$icon"
+FAKEEOF
+chmod +x "$ic/bin/"*
+icf() { # [bug]
+    mkdir -p "$ic/art"
+    IC="$ic" IC_APP="${fixture_ns}.TestNotes" LIBRARY_ART_DIR="$ic/art" LIBRARY_ICON_WAIT=0 FAKE_BUG="${1:-}" PATH="$ic/bin:$PATH" \
+        bash "$here/vm-library-check.sh" iconfolder "${fixture_ns}.TestNotes" 2>&1
+}
+out="$(icf)"
+expect_lacks "vm-library-check.sh iconfolder: a good library: no FAIL" "$out" "FAIL"
+expect_contains "vm-library-check.sh iconfolder: a good library: the icon is back" "$out" "PASS: with the folder the icon is back"
+for c in "refused|FAIL: ruya-library does not start without" "silent|FAIL: no line about the missing" "unlisted|TestNotes is not listed without" \
+    "stale|TestNotes has the icon" "lost|FAIL: no icon after"; do
+    expect_contains "vm-library-check.sh iconfolder, ${c%%|*}: caught" "$(icf "${c%%|*}")" "${c#*|}"
+    [ -d "$ic/art" ] && pass "vm-library-check.sh iconfolder, ${c%%|*}: the folder is there again" || fail "vm-library-check.sh iconfolder, ${c%%|*}: the folder is gone"
+done
 # RUY-1855: `<id>=<title>` also judges the title the shell's Apps section shows (the real image's first-party app).
 im_titled() { # <flatpak id> <title>
     local id="flatpak:$1"

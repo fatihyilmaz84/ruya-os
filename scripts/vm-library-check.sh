@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps iconjudge image imagejudge installations installjudge madeprofile play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps iconfolder iconjudge image imagejudge installations installjudge madeprofile play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile home installations playwith runners steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; home and runners make one of their own, whose data ruya-library keeps across a restart, ADR-062; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -15,6 +15,8 @@
 #             /var/cache/ruyaos/library-art (2750 ruya-library:ruya-shell, the file 640) that ruya-shell reads and
 #             nobody and a profile user do not; the update gives another path and the old file goes; a restart of
 #             ruya-library has the icon again and starts no picture helper; the uninstall removes the file.
+#             `iconfolder <app id>` (part of check, RUY-2119): without the picture folder ruya-library starts, lists
+#             that app without an icon and says so in the journal; the folder is made again and the icon is back.
 #             `iconjudge <app id>` judges the icon of that app in ListItems (busctl --json=short) on stdin
 #   seed      leaves the test game and app installed, for a screenshot of the shell (clean removes;
 #             a seed that failed cleans up itself)
@@ -219,6 +221,26 @@ icon_judge() {
     for user in nobody $(getent passwd | cut -d: -f1 | grep -E '^ruya-p[0-9]+$' | head -1); do
         runuser -u "$user" -- head -c 1 "$2" >/dev/null 2>&1 && bad "$user can read the icon" || ok "$user cannot read the icon"
     done
+}
+
+icon_wait="${LIBRARY_ICON_WAIT:-60}"
+# icon_folder_check <app id>: a missing picture folder costs the pictures, never the library (RUY-2119)
+icon_folder_check() {
+    local since
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    icon_folder_gone=1
+    rm -rf "${icon_dir:?}"
+    systemctl restart ruya-library && systemctl is-active --quiet ruya-library && ok "ruya-library starts without $icon_dir" || bad "ruya-library does not start without $icon_dir"
+    wait_for "$icon_wait" no_icons_said "$since" && ok "and says so in the journal" || bad "no line about the missing $icon_dir in the journal"
+    list_items_json | grep -q "\"flatpak:$1\"" && ok "it lists $1" || bad "$1 is not listed without $icon_dir"
+    icon_other "$1" "" && bad "$1 has the icon '$icon_now' without $icon_dir" || ok "$1 has no icon"
+    icon_folder_back
+    wait_for "$icon_wait" icon_other "$1" "" && ok "with the folder the icon is back" || bad "no icon after $icon_dir was made again"
+}
+no_icons_said() { journalctl -u ruya-library --since "$1" -o cat --no-pager 2>/dev/null | grep -qF "ruya-library: no icons, $icon_dir does not open"; }
+icon_folder_back() {
+    [ -n "${icon_folder_gone:-}" ] || return 0
+    systemd-tmpfiles --create --prefix="$icon_dir" && systemctl restart ruya-library && icon_folder_gone="" || bad "$icon_dir was not made again"
 }
 
 signals() { local n; n="$(grep -c '"member":"ItemsChanged"' "$work/signals.log" 2>/dev/null)"; echo "${n:-0}"; }
@@ -1608,6 +1630,7 @@ play_clean() {
 on_exit() {
     [ -n "$mon" ] && kill "$mon" 2>/dev/null
     firstparty_restore
+    icon_folder_back
     # installations stopped between its link and its unlink: the profile keeps no link to the test apps.
     [ -n "${installs_linked:-}" ] && install_call UnlinkInstallation ss ${installs_linked} >/dev/null
     [ -n "${pw_profile:-}" ] && pw_clean
@@ -1705,6 +1728,10 @@ firstparty)
     wait_lib
     firstparty_check
     firstparty_restore
+    ;;
+iconfolder)
+    wait_lib
+    icon_folder_check "${2:?app id}"
     ;;
 iconjudge)
     icon_judge "${2:?app id}" "$(icon_path "$2")"
@@ -1870,6 +1897,7 @@ check)
     [ -n "$icon_now" ] && [ "$icon_now" = "$notes_icon" ] && ok "after a restart of ruya-library the icon is there again" || bad "after a restart the icon is '$icon_now', want '$notes_icon'"
     n="$(journalctl -u 'ruya-artvet@*' --since "$since" -o cat --no-pager 2>/dev/null | grep -c '^ruya-artvet: flatpak-icon')"
     [ "$n" = 0 ] && ok "and no picture helper was asked" || bad "the restart asked the picture helper $n times"
+    icon_folder_check "$notes"
     journalctl -u ruya-library -b --no-pager | tail -8
 
     echo "--- clean up"
