@@ -276,6 +276,7 @@ Page {
                                : GridView.isCurrentItem && GridView.view.activeFocus
         artContent: Badge {
             objectName: "storeSource"
+            solid: true         // its own ground: readable on any picture (04 §5.9 "Pills")
             anchors { left: parent.left; bottom: parent.bottom; margins: Theme.spaceXs * card.u }
             u: card.u
             text: page ? page.sourceText(card.app.source ?? "") : ""
