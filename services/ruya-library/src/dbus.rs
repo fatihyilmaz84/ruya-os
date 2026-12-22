@@ -238,12 +238,22 @@ impl LibraryIface {
     /// caller then sends `InstalledAppsChanged` and what `Forgot` says. `None`: nothing to tell. A list
     /// that cannot be read whole is none and changes nothing.
     pub fn follow_apps(&self, announcer: &mut Announcer, changed: bool) -> Option<Forgot> {
+        self.follow_list(announcer, changed, || self.installed.read())
+    }
+
+    /// `follow_apps` with `read` for the read of the installed apps (a test acts while it runs).
+    pub fn follow_list(
+        &self,
+        announcer: &mut Announcer,
+        changed: bool,
+        read: impl FnOnce() -> Option<Vec<InstalledApp>>,
+    ) -> Option<Forgot> {
         if !announcer.due(changed) {
             return None;
         }
         // Before the list: only what was chosen before it is judged by it.
         let kept = self.choices.kept();
-        let apps = self.installed.read();
+        let apps = read();
         let news = announcer.heard(apps.as_deref());
         let apps = apps.filter(|_| news)?;
         Some(self.forget_apps(&kept, &apps))
@@ -252,7 +262,7 @@ impl LibraryIface {
     /// Brings what the library keeps in line with `apps`, the whole list of the installed apps
     /// (ADR-064 point 6): `kept` is what it kept before the list was read. A store that cannot be
     /// written is logged and stays as it was until the next change or start.
-    pub fn forget_apps(&self, kept: &Kept, apps: &[InstalledApp]) -> Forgot {
+    fn forget_apps(&self, kept: &Kept, apps: &[InstalledApp]) -> Forgot {
         let installed = choices::by_id(apps);
         let mut forgot = Forgot::default();
         for (profile, held) in &kept.profiles {

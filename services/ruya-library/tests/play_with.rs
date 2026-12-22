@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use ruya_library::catalog::{Item, Kind, Source};
-use ruya_library::choices::{Choices, Status, CONSOLE_FILE};
+use ruya_library::choices::{Status, CONSOLE_FILE};
 use ruya_library::dbus::{CandidateChoice, LibraryIface, Sources};
 use ruya_library::flatpak::AppLister;
 use ruya_library::installed::{Announcer, Installed};
@@ -497,29 +497,35 @@ fn a_choice_stored_while_the_list_is_read_stays() {
     let Some(fp) = installation() else { return };
     let state = tempfile::tempdir().unwrap();
     let lib = library(&fp, state.path());
-    let read = |fp: &Installation| {
-        let installed = Installed::new(&fp.console.system(), &fp.console.image());
-        installed.read().unwrap()
-    };
-    let kept = || Choices::new(state.path()).kept();
     let set = |all_profiles| {
         lib.store_play_with("p1", "system:psx", DUCK, all_profiles, false)
             .unwrap();
     };
+    // A look whose list was read just before `meanwhile` happened.
+    let look = |meanwhile: &dyn Fn()| {
+        let installed = Installed::new(&fp.console.system(), &fp.console.image());
+        let read = || {
+            let apps = installed.read();
+            meanwhile();
+            apps
+        };
+        let told = lib.follow_list(&mut Announcer::default(), true, read);
+        assert!(told.is_some());
+    };
     fp.console.remove(DUCK);
     // The first choice of p1 and of the console: neither had a file when the list was asked for.
-    let (before, without) = (kept(), read(&fp));
-    fp.console.deploy(DUCK, "flathub", &commit('a'));
-    set(false);
-    set(true);
-    lib.forget_apps(&before, &without);
+    look(&|| {
+        fp.console.deploy(DUCK, "flathub", &commit('a'));
+        set(false);
+        set(true);
+    });
     assert_eq!(play(&lib, "p1", "system:psx"), ok(DUCK, "system_all"));
-    // A choice for the build that another maker's app replaced while the list was read.
-    let (before, old) = (kept(), read(&fp));
-    fp.console.deploy(DUCK, "racer-origin", &commit('b'));
-    set(false);
-    set(true);
-    lib.forget_apps(&before, &old);
+    // A choice for another maker's app that replaced this one while the list was read.
+    look(&|| {
+        fp.console.deploy(DUCK, "racer-origin", &commit('b'));
+        set(false);
+        set(true);
+    });
     for layer in stored(state.path()) {
         assert!(layer.contains(&commit('b')), "{layer}");
     }

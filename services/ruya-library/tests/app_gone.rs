@@ -184,10 +184,13 @@ fn what_is_chosen_while_the_list_is_read_stays() {
     };
     unpin(NOTES_ITEM);
     library.choices().set("p1", NOTES, "package").unwrap();
-    let before = library.choices().kept();
-    lib.change_home("p1", |home, seen| home.pin(NOTES_ITEM, seen))
-        .unwrap();
-    lib.forget_apps(&before, &[]);
+    // Neither app was installed when the list was read.
+    let read = || {
+        lib.change_home("p1", |home, seen| home.pin(NOTES_ITEM, seen))
+            .unwrap();
+        Some(Vec::new())
+    };
+    lib.follow_list(&mut Announcer::default(), true, read);
     assert_eq!(
         library.kept_pins("p1"),
         ["steam:70", "steam:220", NOTES_ITEM]
