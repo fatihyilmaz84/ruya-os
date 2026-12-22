@@ -540,6 +540,18 @@ mod tests {
         assert_eq!(t.door().builds().of_commit(APP, &c(1)), None);
     }
 
+    /// Two builds of one id run beside each other: the answer given to one is not the other's.
+    #[test]
+    fn an_answer_to_another_makers_build_is_not_for_one_that_still_runs() {
+        let t = setup(&[1, 2]);
+        t.installs(&[(APP, &c(1), FLATHUB)]);
+        t.installs(&[(APP, &c(2), None)]);
+        t.answer(1, "roms.all", true);
+        assert_eq!(t.state(1, "roms.all"), State::Allow);
+        assert_eq!(t.state(0, "roms.all"), State::Ask);
+        assert_eq!(t.library.reads(), 0, "both builds are known");
+    }
+
     /// ADR-064 point 6, each case.
     #[test]
     fn a_whole_list_brings_the_stored_choices_up_to_date() {
