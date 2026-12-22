@@ -231,6 +231,14 @@ void Library::mockHoldList(bool hold)
         mock->holdList(hold);
 }
 
+void Library::mockHoldActiveProfile(bool hold)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get())) {
+        mock->holdActiveProfile(hold);
+        mock->profileSelected(m_profile);
+    }
+}
+
 void Library::mockFailList(bool fail)
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))

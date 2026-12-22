@@ -93,6 +93,7 @@ public:
     void holdHome(bool hold) { m_holdHome = hold; }
     void holdList(bool hold) { m_holdList = hold; }
     void setFailingList(bool fail) { m_failList = fail; }
+    void holdActiveProfile(bool hold) { m_holdActive = hold; }
     // Tests only: SetPlayWith answers after ms (a Back before the answer, RUY-1702) until reset().
     void setPlayWithSetDelayMs(int ms) { m_playWithSetDelayMs = ms; }
 
@@ -157,6 +158,7 @@ private:
     bool m_holdHome = false;                         // GetHome gets no answer
     bool m_holdList = false;                         // ListItems gets no answer
     bool m_failList = false;                         // ListItems fails
+    bool m_holdActive = false;                       // SetActiveProfile does not arrive
     int m_playWithSetDelayMs = 0;                    // how late SetPlayWith answers
     QMap<QString, QMap<QString, QStringList>> m_links;  // profile -> anchor -> the installations linked to it
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation

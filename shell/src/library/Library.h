@@ -54,7 +54,7 @@ class Library : public QObject
     Q_PROPERTY(QStringList hiddenItemIds READ hiddenItemIds NOTIFY homeChanged)
     Q_PROPERTY(bool homeLoaded READ isHomeLoaded NOTIFY homeChanged)
     // The signed-in profile's own list was read: false from a profile change until ListItems answered with Library1's
-    // ActiveProfile on this profile. A list that cannot be read counts as read, so nothing waits for ever.
+    // ActiveProfile on this profile. A list that cannot be read counts as read; it stays false while Library1 is not told of the profile.
     Q_PROPERTY(bool itemsLoaded READ isItemsLoaded NOTIFY itemsLoadedChanged)
     // Library1 ActiveProfile (ADR-045): whose Steam items the service lists, "" for nobody. While it is
     // not `profile` (and `profile` is not ""), items, games, apps and recent hold no Steam item, so no profile
@@ -193,6 +193,9 @@ public:
     // fails; resetMockForTests ends both.
     Q_INVOKABLE void mockHoldList(bool hold);
     Q_INVOKABLE void mockFailList(bool fail);
+    // From now on a sign-in does not reach Library1 (ruya-session's SetActiveProfile is late or fails), so activeProfile stays
+    // what it is; ended, the signed-in profile is told. resetMockForTests ends it.
+    Q_INVOKABLE void mockHoldActiveProfile(bool hold);
     // From now on GetHome gets no answer, until a mockHomeDelayed or this is ended (then the next one answers);
     // resetMockForTests ends it.
     Q_INVOKABLE void mockHoldHome(bool hold);

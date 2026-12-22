@@ -413,6 +413,56 @@ Item {
             verify(find("homeDetails").activeFocus, "a Steam game of nobody's: no Play")
             compare(find("homeRow_continue").count, 5)
         }
+        // Library1 is not told who signed in (SetActiveProfile is late or fails): the items that are nobody's in particular are
+        // on Home and play. The Steam games that join them later leave the focus and the hero's game where they are.
+        function test_a_sign_in_the_library_never_hears_of_data() {
+            return [{ tag: "on Play", card: false }, { tag: "on a card", card: true }]
+        }
+        function test_a_sign_in_the_library_never_hears_of(data) {
+            start("home:" + artFixtures)
+            Profiles.lock()
+            tryCompare(Library, "activeProfile", "")
+            tryVerify(() => find("profileList").activeFocus)
+            Library.mockHoldActiveProfile(true)
+            keyClick(Qt.Key_Return)                                 // the picker stands on Ada
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryCompare(Library, "homeLoaded", true)
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            compare([Library.activeProfile, Library.itemsLoaded], ["", false])
+            compare(rowsNow(), "continue,added")
+            compare(continueIds().filter(id => Library.item(id).source === "steam"), [], "no Steam game yet")
+            tryVerify(() => find("homePlay").activeFocus)
+            compare(find("homePlay").text, "Play")
+            if (data.card) {
+                keyClick(Qt.Key_Down)
+                keyClick(Qt.Key_Right)
+                tryVerify(() => column().activeFocus)
+            }
+            const id = column().currentId
+            const title = find("heroTitle").text
+            verify(title !== "")
+            Library.mockHoldActiveProfile(false)
+            tryCompare(tc.shell, "homeRead", true)
+            verify(continueIds().some(i => Library.item(i).source === "steam"), "the Steam games are in")
+            compare([column().currentId, find("heroTitle").text], [id, title])
+            verify(data.card ? column().activeFocus : find("homePlay").activeFocus, "the focus stays")
+        }
+        // Nothing but Steam games, or nothing at all: which of the two is not known, so Home says neither.
+        function test_a_sign_in_the_library_never_hears_of_with_steam_only() {
+            start("steamonly")
+            Profiles.lock()
+            tryCompare(Library, "activeProfile", "")
+            tryVerify(() => find("profileList").activeFocus)
+            Library.mockHoldActiveProfile(true)
+            keyClick(Qt.Key_Return)
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryCompare(Library, "homeLoaded", true)
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            blankHome()
+            Library.mockHoldActiveProfile(false)
+            tryCompare(tc.shell, "homeRead", true)
+            compare(find("heroTitle").text, "Counter Strike")
+        }
         // Ada's sign-in is cut short: what was read for her is not Sam's.
         function test_a_late_list_and_a_switch() {
             start("steamonly")

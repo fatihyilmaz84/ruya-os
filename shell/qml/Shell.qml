@@ -2199,13 +2199,14 @@ FocusScope {
 
     // The signed-in profile's Home and its own list are both read (a read that fails counts: the default Home, no items).
     readonly property bool homeRead: Library.homeLoaded && Library.itemsLoaded
-    // The rows of Home (02 §1.10). None until then, so nothing shows that the player has hidden or moved, and the Steam games
-    // do not come after the others.
+    // The rows of Home (02 §1.10). None until the Home is read, so nothing shows that the player has hidden or moved. They do
+    // not wait for the profile's own list, which may never come (Library1 was not told who signed in): the items that are
+    // nobody's in particular show at once, and the Steam games join them.
     HomeRowModel {
         id: homeModel
         items: Library.items
         runningIds: root.runningItemKey === "" ? [] : root.runningItemKey.split("|")
-        layout: root.homeRead ? Library.homeRows : []
+        layout: Library.homeRows
         pinnedIds: Library.pinnedIds
         hiddenIds: Library.hiddenItemIds
         nowMs: TimeZone.nowMs       // ticks with the clock on the screen: an item leaves Recently added in the minute its time is up
@@ -2241,15 +2242,15 @@ FocusScope {
     }
     readonly property bool heroClosing: !homeBlank && gameAppIn(heroItem.id ?? "", closingAppIds) !== ""
     readonly property bool heroRunning: !homeBlank && !heroClosing && gameAppIn(heroItem.id ?? "", runningAppIds) !== ""
-    // No row has a card. Either there is nothing to show, or `homeRead` is still to come: then the hero is blank
-    // and keeps the focus for its first button, and no key acts on it.
+    // No row has a card. Either there is nothing to show, or `homeRead` is still to come and "empty" may be wrong: then the
+    // hero is blank and keeps the focus for its first button, and no key acts on it.
     readonly property bool homeBlank: homeColumn.empty
     readonly property bool libraryEmpty: homeBlank && homeRead
     readonly property var heroItem: homeBlank ? ({}) : (Library.items.length > 0 ? Library.item(homeColumn.currentId) : ({}))
     onHeroItemChanged: showHeroArt()
     onLibraryEmptyChanged: if (libraryEmpty) showHeroArt()      // the Home is read and has nothing: heroItem stays as it was
     function showHeroArt() {
-        if (libraryEmpty || heroItem.id !== undefined)      // not before `homeRead`, nor in the moment its item left and the column has yet to follow
+        if (libraryEmpty || heroItem.id !== undefined)      // not while Home is blank, nor in the moment its item left and the column has yet to follow
             heroArt.show(libraryEmpty ? null : heroItem)
     }
 

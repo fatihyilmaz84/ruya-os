@@ -266,6 +266,7 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_holdHome = false;
     m_holdList = false;
     m_failList = false;
+    m_holdActive = false;
     m_links.clear();
     m_preferred.clear();
     m_versions.clear();
@@ -977,7 +978,7 @@ void MockLibraryBackend::profileSelected(const QString &profile)
 {
     // As ruya-session: SetActiveProfile after the switch, then ItemsChanged when the list differs.
     QTimer::singleShot(0, this, [this, profile] {
-        if (profile == m_active)
+        if (m_holdActive || profile == m_active)
             return;
         // The list differs when one has Steam games and the other not, or either grouped its games.
         auto grouped = [this](const QString &p) { return !m_links.value(p).isEmpty() || !m_preferred.value(p).isEmpty(); };
