@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps image imagejudge installations installjudge madeprofile play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps iconjudge image imagejudge installations installjudge madeprofile play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile home installations playwith runners steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; home and runners make one of their own, whose data ruya-library keeps across a restart, ADR-062; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -7,10 +7,15 @@
 # vm-store-check.sh), adds it through Store1, installs and uninstalls through Store1 and watches
 # Library1 over the system bus. Copy and run:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-library-check.sh root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (home)
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (check, firstparty, home)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-library-check.sh [check|seed|security|clean]
 #   check     the whole cycle (install, title, update without Rescan, ItemsChanged, uninstall,
-#             refused callers), cleans up after (also when it stops early: an exit trap, T-193)
+#             refused callers), cleans up after (also when it stops early: an exit trap, T-193).
+#             RUY-458 (ADR-063): the installed game and app get an art.icon by themselves, a WebP in
+#             /var/cache/ruyaos/library-art (2750 ruya-library:ruya-shell, the file 640) that ruya-shell reads and
+#             nobody and a profile user do not; the update gives another path and the old file goes; a restart of
+#             ruya-library has the icon again and starts no picture helper; the uninstall removes the file.
+#             `iconjudge <app id>` judges the icon of that app in ListItems (busctl --json=short) on stdin
 #   seed      leaves the test game and app installed, for a screenshot of the shell (clean removes;
 #             a seed that failed cleans up itself)
 #   clean     removes the test remote, apps and repository
@@ -126,7 +131,7 @@
 #             /etc/flatpak/installations.d/ruyaos.conf is tmpfiles' link to /usr/share/ruyaos/flatpak/ruyaos.conf,
 #             `flatpak list --installation=ruyaos` has org.ruyaos.RomManager and Library1 ListItems (as
 #             ruya-shell) holds flatpak:org.ruyaos.RomManager once with the title "ROM Manager" (what the
-#             shell's Apps section shows). Then the Dell's case: the link (and its folder, when it is then empty) is
+#             shell's Apps section shows) and an art.icon as in check. Then the Dell's case: the link (and its folder, when it is then empty) is
 #             removed, flatpak no longer finds the installation, a Rescan lists no first-party app and the
 #             journal has ruya-library's warning (it found no installation); `systemd-tmpfiles --create
 #             /usr/lib/tmpfiles.d/ruyaos.conf` (what the boot unit does for this file, without its --remove
@@ -178,6 +183,44 @@ for rec in (json.load(sys.stdin).get("data") or [[]])[0]:
                 print("\"%s\" s \"%s\"" % (k, v["data"]))
 ' "flatpak:$1"
 }
+# --- RUY-458: an installed Flatpak's icon ----------------------------------------------------------
+icon_dir="${LIBRARY_ART_DIR:-/var/cache/ruyaos/library-art}"
+# icon_path <app id>: ListItems (busctl --json=short) on stdin -> the art.icon of flatpak:<app id>, "" without one
+icon_path() {
+    python3 -c '
+import json, sys
+def val(v):
+    return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
+try:
+    recs = (json.load(sys.stdin).get("data") or [[]])[0]
+except ValueError:
+    recs = []
+for rec in recs:
+    if val(rec.get("id")) == "flatpak:" + sys.argv[1]:
+        print((val(rec.get("art")) or {}).get("icon", ""))
+' "$1"
+}
+# icon_other <app id> <path>: the app has an icon now, and another one than <path>; it is in $icon_now
+icon_other() {
+    icon_now="$(list_items_json 2>/dev/null | icon_path "$1")"
+    [ -n "$icon_now" ] && [ "$icon_now" != "$2" ]
+}
+no_file() { [ ! -e "$1" ]; }
+# icon_judge <app id> <path>: the path is a checked picture's, a WebP the shell can read and no player can
+icon_judge() {
+    local name="${2#"$icon_dir"/}" got user
+    if [ "$name" != "$2" ] && echo "$name" | grep -Eq '^flatpak-[0-9a-f]{64}\.webp$'; then ok "art.icon of $1 is a checked picture's path"
+    else bad "art.icon of $1 is '$2'"; return; fi
+    got="$(stat -c '%a %U %G' "$icon_dir" 2>&1)"
+    [ "$got" = "2750 ruya-library ruya-shell" ] && ok "$icon_dir is $got" || bad "$icon_dir is '$got', want 2750 ruya-library ruya-shell"
+    got="$(stat -c '%a %U %G' "$2" 2>&1)"
+    [ "$got" = "640 ruya-library ruya-shell" ] && ok "the icon is $got" || bad "the icon is '$got', want 640 ruya-library ruya-shell"
+    [ "$(as_shell head -c 12 "$2" 2>/dev/null | tr -d '\0' | grep -ac '^RIFF.*WEBP$')" = 1 ] && ok "ruya-shell reads it, a WebP" || bad "ruya-shell reads no WebP from $2"
+    for user in nobody $(getent passwd | cut -d: -f1 | grep -E '^ruya-p[0-9]+$' | head -1); do
+        runuser -u "$user" -- head -c 1 "$2" >/dev/null 2>&1 && bad "$user can read the icon" || ok "$user cannot read the icon"
+    done
+}
+
 signals() { local n; n="$(grep -c '"member":"ItemsChanged"' "$work/signals.log" 2>/dev/null)"; echo "${n:-0}"; }
 
 # make_app <id> <name> <categories> [systems]: an app with a desktop entry in the repository. Every call
@@ -190,6 +233,17 @@ make_app() {
     printf '[Application]\nname=%s\nruntime=%s/x86_64/stable\nsdk=%s/x86_64/stable\ncommand=hello\n' "$id" "$rt" "$rt" > "$dir/metadata"
     printf '#!/bin/sh\necho hello\n' > "$dir/files/bin/hello"; chmod 755 "$dir/files/bin/hello"
     printf '[Desktop Entry]\nType=Application\nName=%s\nExec=hello\nCategories=%s\n' "$name" "$cats" > "$dir/files/share/applications/$id.desktop"
+    # Its icon, a square of one colour that comes from the name: a renamed version has another one (RUY-458).
+    local icons="$dir/files/share/icons/hicolor/256x256/apps"
+    mkdir -p "$icons"
+    python3 -c '
+import hashlib, struct, sys, zlib
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+row = b"\0" + hashlib.sha256(sys.argv[1].encode()).digest()[:3] * 256
+sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0))
+                        + chunk(b"IDAT", zlib.compress(row * 256)) + chunk(b"IEND", b""))
+' "$name" > "$icons/$id.png" || return 1
     # make_app's optional 4th argument: the x-ruya-systems value of an emulator (RUY-1413).
     local custom=""
     [ -n "${4:-}" ] && custom="<custom><value key=\"x-ruya-systems\">$4</value></custom>"
@@ -809,7 +863,7 @@ home_call() { as_shell busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
 home_of() { as_shell busctl --system --json=short call "$svc" "$path" "$ifc" GetHome s "$1" 2>/dev/null; }
 
 # wait_for (ADR-058): lib/vm-wait.sh, next to this script (vm-queue.ps1 copies it to /root/lib/).
-home_wait_lib() {
+wait_lib() {
     local here; here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     . "$here/lib/vm-wait.sh" || { bad "lib/vm-wait.sh must be next to this script"; exit 1; }
 }
@@ -1504,6 +1558,8 @@ firstparty_check() {
         && ok "flatpak lists $first_party_app in the installation ruyaos" || { bad "flatpak does not list $first_party_app in the installation ruyaos"; return 1; }
     out="$(image_listed 30 "$first_party_app=$first_party_title")"
     [ "$out" = PASS ] && ok "Library1 ListItems holds flatpak:$first_party_app once, titled \"$first_party_title\"" || bad "ListItems: ${out#FAIL: }"
+    wait_for 60 icon_other "$first_party_app" "" || true
+    icon_judge "$first_party_app" "$icon_now"   # RUY-458: the image's own installation has its icon too
     image_no_errors "$since"
 
     echo "--- the installation's folder is deleted (the Dell's case): the repair at boot makes it again"
@@ -1595,7 +1651,7 @@ installjudge)
     install_verdict "${2:-}" "${3:-}" "${4:-}" "${5:-}"
     ;;
 home)
-    home_wait_lib
+    wait_lib
     home_check
     profile_unmake
     clean_all
@@ -1605,7 +1661,7 @@ madeprofile)
     profile_unmake
     ;;
 homesteps)
-    home_wait_lib
+    wait_lib
     home_a="${2:?item}"; home_b="${3:?item}"; home_log="${4:?log}"
     home_steps
     home_clean
@@ -1646,8 +1702,12 @@ image)
     clean_all
     ;;
 firstparty)
+    wait_lib
     firstparty_check
     firstparty_restore
+    ;;
+iconjudge)
+    icon_judge "${2:?app id}" "$(icon_path "$2")"
     ;;
 imagejudge)
     image_verdict "${2:-}" "${3:-}" "${4:-}" "${5:-}"
@@ -1687,6 +1747,7 @@ seed)
     wait_listed "$game" yes 180 >/dev/null && wait_listed "$notes" yes 60 >/dev/null && ok "both are in the library" || bad "not listed"
     ;;
 check)
+    wait_lib
     echo "--- unit"
     systemctl is-active ruya-library && ok "ruya-library is active" || bad "ruya-library not active"
     systemctl status ruya-library --no-pager | head -8
@@ -1741,6 +1802,14 @@ check)
     rec="$(record_of "$notes")"
     echo "$rec" | grep -q '"kind" s "app"' && ok "kind is app (no Game category)" || bad "kind of the test app: $rec"
 
+    echo "--- Icons: checked by the picture helper, the shell's to read (RUY-458, ADR-063)"
+    wait_for 60 icon_other "$notes" "" || true
+    notes_icon="$icon_now"
+    icon_judge "$notes" "$notes_icon"
+    wait_for 60 icon_other "$game" "" || true
+    game_icon="$icon_now"
+    icon_judge "$game" "$game_icon"
+
     echo "--- Update: a renamed and recategorised app is seen without Rescan (T-183)"
     before="$(signals)"
     commit_before="$(flatpak info --system --show-commit "$game")"
@@ -1760,6 +1829,10 @@ check)
     sleep 1
     after="$(signals)"
     [ "$after" -gt "$before" ] && ok "ItemsChanged fired for the update ($before -> $after)" || bad "no ItemsChanged after the update"
+    wait_for 60 icon_other "$game" "$game_icon" && ok "the update has another icon path" || bad "the icon after the update: '$icon_now'"
+    icon_judge "$game" "$icon_now"
+    [ -n "$game_icon" ] && wait_for 30 no_file "$game_icon" && ok "the old icon's file is gone" || bad "the old icon's file '$game_icon' is still there"
+    game_icon="$icon_now"
 
     echo "--- Uninstall: the app disappears, ItemsChanged fires"
     before="$(signals)"
@@ -1770,6 +1843,7 @@ check)
     after="$(signals)"
     [ "$after" -gt "$before" ] && ok "ItemsChanged fired ($before -> $after)" || bad "no ItemsChanged after the uninstall"
     list_items | grep -q "\"flatpak:$notes\"" && ok "the other app is still listed" || bad "the other app vanished"
+    [ -n "$game_icon" ] && wait_for 30 no_file "$game_icon" && ok "the game's icon file is gone" || bad "the game's icon file '$game_icon' is still there"
 
     echo "--- Rescan and other users"
     before="$(signals)"
@@ -1788,6 +1862,14 @@ check)
     fi
     out="$(busctl --system call "$svc" "$path" "$ifc" ListItems 2>&1)" && ok "root may call ListItems" || bad "root refused: $out"
     kill "$mon" 2>/dev/null; mon=""
+
+    echo "--- a restart of ruya-library knows its pictures"
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    systemctl restart ruya-library
+    wait_for 60 icon_other "$notes" "" || true
+    [ -n "$icon_now" ] && [ "$icon_now" = "$notes_icon" ] && ok "after a restart of ruya-library the icon is there again" || bad "after a restart the icon is '$icon_now', want '$notes_icon'"
+    n="$(journalctl -u 'ruya-artvet@*' --since "$since" -o cat --no-pager 2>/dev/null | grep -c '^ruya-artvet: flatpak-icon')"
+    [ "$n" = 0 ] && ok "and no picture helper was asked" || bad "the restart asked the picture helper $n times"
     journalctl -u ruya-library -b --no-pager | tail -8
 
     echo "--- clean up"

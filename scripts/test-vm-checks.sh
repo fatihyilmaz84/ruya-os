@@ -3515,6 +3515,43 @@ expect_contains "vm-library-check.sh imagejudge: a missing id fails" "$(imj "$(i
 expect_contains "vm-library-check.sh imagejudge: another source fails" "$(imj "$(ij_list "$(im_rec ${fixture_ns}.TestGame steam 1)")" ${fixture_ns}.TestGame)" "has the source steam"
 expect_contains "vm-library-check.sh imagejudge: no reply fails" "$(imj "" ${fixture_ns}.TestGame)" "no ListItems reply"
 expect_contains "vm-library-check.sh imagejudge: no id to judge fails (nothing vacuous)" "$(imj "$imok")" "no app id to judge"
+# RUY-458: iconjudge reads ListItems too: the icon's path is a checked picture's, folder and file have the modes the shell
+# reads them by, it is a WebP, and neither nobody nor the profile user reads it.
+ic="$tmp/libicon"; mkdir -p "$ic/bin" "$ic/art"
+ic_file="$ic/art/flatpak-$(printf 'a%.0s' $(seq 64)).webp"
+printf 'RIFF\x04\0\0\0WEBP' > "$ic_file"
+printf '#!/usr/bin/env bash\necho "ruya-p1:x:1001:1001::/home/p1:/bin/sh"\n' > "$ic/bin/getent"
+cat > "$ic/bin/stat" <<'FAKEEOF'
+#!/usr/bin/env bash
+case "${*: -1}" in
+*.webp) [ "$FAKE_BUG" = file_open ] && echo "644 ruya-library ruya-shell" || echo "640 ruya-library ruya-shell";;
+*) [ "$FAKE_BUG" = folder_group ] && echo "2750 ruya-library ruya-library" || echo "2750 ruya-library ruya-shell";;
+esac
+FAKEEOF
+cat > "$ic/bin/runuser" <<'FAKEEOF'
+#!/usr/bin/env bash
+user="$2"; shift 3
+case "$user:$FAKE_BUG" in ruya-shell:shell_blind) exit 1;; ruya-shell:*|nobody:nobody_reads|ruya-p1:player_reads) exec "$@";; *) exit 1;; esac
+FAKEEOF
+chmod +x "$ic/bin/"*
+icj() { # <path> [bug]
+    printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"flatpak:%s.TestGame"},"art":{"type":"a{ss}","data":{%s}}}]]}' \
+        "$fixture_ns" "${1:+\"icon\":\"$1\"}" \
+        | LIBRARY_ART_DIR="$ic/art" FAKE_BUG="${2:-}" PATH="$ic/bin:$PATH" bash "$here/vm-library-check.sh" iconjudge "${fixture_ns}.TestGame" 2>&1
+}
+out="$(icj "$ic_file")"
+expect_lacks "vm-library-check.sh iconjudge: a good icon: no FAIL" "$out" "FAIL"
+for want in "is a checked picture's path" "the icon is 640 ruya-library ruya-shell" "ruya-shell reads it, a WebP" "nobody cannot read the icon" "ruya-p1 cannot read the icon"; do
+    expect_contains "vm-library-check.sh iconjudge: a good icon: $want" "$out" "$want"
+done
+expect_contains "vm-library-check.sh iconjudge: no icon fails" "$(icj "")" "FAIL: art.icon of ${fixture_ns}.TestGame is ''"
+expect_contains "vm-library-check.sh iconjudge: the raw export fails" "$(icj /var/lib/flatpak/exports/x.png)" "FAIL: art.icon of"
+for c in "file_open|FAIL: the icon is '644" "folder_group|FAIL: $ic/art is '2750 ruya-library ruya-library'" "shell_blind|FAIL: ruya-shell reads no WebP" \
+    "nobody_reads|FAIL: nobody can read" "player_reads|FAIL: ruya-p1 can read"; do
+    expect_contains "vm-library-check.sh iconjudge, ${c%%|*}: caught" "$(icj "$ic_file" "${c%%|*}")" "${c#*|}"
+done
+printf 'PNG' > "$ic_file"
+expect_contains "vm-library-check.sh iconjudge: a file that is no WebP fails" "$(icj "$ic_file")" "FAIL: ruya-shell reads no WebP"
 # RUY-1855: `<id>=<title>` also judges the title the shell's Apps section shows (the real image's first-party app).
 im_titled() { # <flatpak id> <title>
     local id="flatpak:$1"

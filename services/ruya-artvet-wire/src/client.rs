@@ -21,8 +21,8 @@ use crate::{Answer, Refusal, Request, SOCKET};
 /// How long one send or one receive may take. The longest is the wait for the WebP while the
 /// helper decodes, well under a second for a picture within any role's limits.
 pub const WAIT: Duration = Duration::from_secs(10);
-/// How long the whole exchange may take, looked at before each send and receive: longer than the
-/// helper's own end (`RuntimeMaxSec=30s`), so this only ends one that drips.
+/// How long the whole exchange may take, the connecting included, looked at before each send and
+/// receive: longer than the helper's own end (`RuntimeMaxSec=30s`), so this only ends one that drips.
 pub const TOTAL: Duration = Duration::from_secs(35);
 
 /// Why there is no WebP, in the two kinds that differ in what the caller does next (ADR-063 point
@@ -116,9 +116,11 @@ pub fn ask<E: Exchange>(
     if source.is_empty() || source.len() > role.limits().max_bytes {
         return Err(NoPicture::Refused(Why::Size(source.len())));
     }
+    // Taken before the connection is made: waiting for that counts too.
+    let end = Instant::now() + total;
     let mut conn = Bounded {
         conn: connect().map_err(|e| NoPicture::Unreachable(e.into()))?,
-        end: Instant::now() + total,
+        end,
     };
     // Everything up to the source's last byte is the helper's availability, everything after it
     // is the picture's.
@@ -336,6 +338,27 @@ mod tests {
             let got = run(&mut fake(all), &[1, 2, 3]);
             assert!(matches!(got, Err(NoPicture::Refused(_))), "{what}: {got:?}");
         }
+    }
+
+    /// The wait for the connection is part of the total: a slow one leaves no time to ask in.
+    #[test]
+    fn a_slow_connection_counts_in_the_total() {
+        let mut f = fake(vec![line("ready\n")]);
+        let total = Duration::from_millis(20);
+        let got = ask(
+            || {
+                std::thread::sleep(total * 2);
+                Ok(&mut f)
+            },
+            ICON,
+            &[1],
+            total,
+        );
+        assert!(
+            matches!(got, Err(NoPicture::Unreachable(Why::TooLong))),
+            "{got:?}"
+        );
+        assert!(f.sent.is_empty());
     }
 
     /// A helper that drips one byte at a time never runs into [`WAIT`]; the total ends it.

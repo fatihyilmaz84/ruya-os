@@ -127,6 +127,13 @@
     launch       s    opaque launch spec for the session service: "steam://rungameid/<appid>"
                       for Steam, "flatpak:<application id>" for Flatpak, "" for a ROM (no Play yet)
     art          a{ss} artwork by role ("tile", "hero", "icon") -> file path or URL; may be empty.
+                      A Flatpak app has "icon" only (RUY-458): a square WebP of 128 to 512 px,
+                      /var/cache/ruyaos/library-art/flatpak-<hash>.webp, which the shell reads through
+                      the folder's group (0640 ruya-library:ruya-shell). It comes from the app's own
+                      exported PNG icon, else from the AppStream data of its remote, checked and written
+                      anew by a helper (ADR-063). It is absent until that is done, which ItemsChanged
+                      says, and for an app without a usable one (an SVG alone); another icon is another
+                      path, and the old file goes after the new list was announced
                       A .play app (below) adds the roles "logo", "card", "cover", "preview" (a short
                       video) and "trailer" (a video); each is present only when the package has it.
                       A ROM has "cover" only (its box art), present only when it has one

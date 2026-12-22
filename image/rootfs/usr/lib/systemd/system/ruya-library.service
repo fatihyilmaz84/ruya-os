@@ -18,10 +18,12 @@ Group=ruya-library
 # flatpak fails with "Read-only file system" when HOME is missing (found in the first VM run);
 # /tmp is the service's own PrivateTmp.
 Environment=HOME=/tmp
-# Each profile's runner choice per .play game (RUY-959): one file per profile, the only place it
-# writes.
+# Each profile's runner choice per .play game (RUY-959): one file per profile.
 StateDirectory=ruyaos/library
 StateDirectoryMode=0700
+# The checked icons of the installed apps, which the shell reads (ADR-063 point 5; tmpfiles.d/ruyaos.conf
+# makes the folder 2750 ruya-library:ruya-shell). With the folder above the only places it writes.
+ReadWritePaths=/var/cache/ruyaos/library-art
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
