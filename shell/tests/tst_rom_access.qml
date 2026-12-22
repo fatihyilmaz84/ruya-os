@@ -155,6 +155,8 @@ Item {
             tryVerify(() => door().shown && door().current === card(), 2000, "the access card shows")
             const name = "accessCard_" + (first ?? "once")
             tryVerify(() => find(name) !== null && find(name).activeFocus, 2000, name + " has the focus")
+            // The door gives the focus while the card still fades in from opacity 0, where nothing in it is `visible`.
+            tryVerify(() => card().visible, 2000, "the card is drawn")
         }
 
         function answers() { return Platform.mockAccessAnswers() }
@@ -263,16 +265,18 @@ Item {
             }
         }
 
-        // Nothing matches: "You don't have this game" with Cancel only, no near match, and Cancel is a `cancel`.
         // ADR-039 amendment 3: a dump's label is the port package's own text, so it never stands on the card the player gives
-        // the permission on, although the shell holds the port's labels (the mock's Lanternfall DX has two).
+        // the permission on, although the shell holds the port's label of the very entry the card asks about.
         function test_the_card_of_a_port_never_shows_its_packages_labels() {
             const dx = "flatpak:play.com.example.lanternfalldx"
             start()
             Library.resetMockForTests("romports")
             tryVerify(() => Library.item(dx).id === dx, 2000, "the port is listed")
-            const labels = Object.values(Library.item(dx).playRomMatchLabels)
-            compare(labels.length, 2, "the planted labels")
+            const label = "USA, Rev 9"
+            const quest = "rom:" + tc.e1
+            Library.mockSetRomMatches(dx, [quest], { [quest]: label })
+            tryVerify(() => Library.item(dx).playRomMatchLabels[quest] === label, 2000, "the planted label")
+            compare(Object.keys(Library.item(dx).playRomMatchLabels).length, 1, "a label only for a match")
             openApp("play.com.example.lanternfalldx")
             const id = Platform.mockAccessRequest(tc.profile, "play.com.example.lanternfalldx", "hash",
                                                   { system: "snes", sha1s: [questSha1] })
@@ -280,10 +284,10 @@ Item {
             waitCard()
             const texts = ItemTexts.textsIn(card())
             verify(texts.some(t => t.includes("Mock Quest")), "the card names the entry: " + texts.join("|"))
-            for (const label of labels)
-                verify(!texts.some(t => t.includes(label)), label + " in " + texts.join("|"))
+            verify(!texts.some(t => t.includes(label)), label + " in " + texts.join("|"))
         }
 
+        // Nothing matches: "You don't have this game" with Cancel only, no near match, and Cancel is a `cancel`.
         function test_a_hash_with_no_match_has_cancel_only() {
             start()
             const run = openApp(retro)

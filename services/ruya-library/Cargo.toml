@@ -28,3 +28,4 @@ libc = "0.2"  # O_NONBLOCK for the capped read of an app's files (RUY-1413); alr
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus (RUY-403)
 ruya-gamedata = { path = "../ruya-gamedata" }  # its served Entry record, decoded by roms.rs in a test (RUY-144): both ends of ListEntries agree
 tempfile = "3"
+zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }  # p2p: the interface over a connected pair, no bus (RUY-1879)

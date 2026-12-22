@@ -88,7 +88,7 @@ inline constexpr Record Records[] = {
     {"Candidate", "match:s title:s system:s region:s"},
     {"Location", "id:s name:s kind:s present:b entries:u needs_system:u bytes:t free:t"},
     {"Settings", "artwork:b"},
-    {"ManageJob", "id:s kind:s title:s state:s status:s reason:s phase:s percent:u bytes_done:t bytes_total:t rate_bps:t eta_s:u started:x finished:x mine:b"},
+    {"ManageJob", "id:s kind:s title:s state:s status:s reason:s phase:s percent:u bytes_done:t bytes_total:t rate_bps:t eta_s:u started:x finished:x added:u duplicates:u not_games:u problems:u mine:b"},
 };
 
 // A struct the XML names its fields of in prose: the binding hands it to QML as a map with these keys,

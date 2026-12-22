@@ -11,7 +11,8 @@
 //!    and `ruya_ids::plain_text`, written once, every sha1 40 lowercase hex, no staged number twice
 //!    (`bad-entry`, `member-name-twice`); its system is its group as [`decide`] reads it before
 //!    anything is planned (`Systems::group_signed`, the one rule of ADR-048 A16 point 3 refined by
-//!    A18 point 6: the system the primary member's extension names; for a disc image that needs a
+//!    A18 point 6 and A26: the system a set's descriptor names (a gdi's), else the one the primary
+//!    member's extension names; for a disc image that needs a
 //!    system, the one system whose signature the staged primary holds, read from that file opened
 //!    with step 5's checks (`ruya_systems::OpenOnRead`: no other file is opened, and a failed check
 //!    is that check's problem, a failed read `staged-unreadable`); `""`, an entry that needs a
@@ -291,10 +292,19 @@ struct Decision<'s> {
     conflict: Vec<&'s str>,
 }
 
+/// The names an entry's group is decided by, the helper's rule (ADR-048 A26 point 2): the
+/// descriptor that names its primary member, and that member's.
+fn names(e: &StagedEntry) -> (&str, &str) {
+    let all = e.members.iter().map(|m| m.name.as_str());
+    let primary = &e.members[e.primary].name;
+    (ruya_ids::disc_descriptor(all), primary)
+}
+
 /// The entry's group by its primary member's signature: `Systems::group_signed` over `src`, the
 /// one call the decision and the confirm share.
 fn sign<'s>(systems: &'s Systems, e: &StagedEntry, src: &mut dyn ReadAt) -> io::Result<Signed<'s>> {
-    systems.group_signed(&e.members[0].name, &e.members[e.primary].name, src)
+    let (descriptor, primary) = names(e);
+    systems.group_signed(descriptor, primary, src)
 }
 
 /// Step 1's group (ADR-048 A16 point 3, A18 point 6 and A20 point 6): the staged primary, opened
@@ -321,7 +331,8 @@ fn decide<'s, S: Staging>(
     let signed = sign(systems, e, &mut src);
     drop(src);
     // The group the helper gave an archive member, which it never reads.
-    let by_name = systems.group(&e.members[0].name, &primary.name);
+    let (descriptor, primary_name) = names(e);
+    let by_name = systems.group(descriptor, primary_name);
     let signed = signed.map_err(|err| {
         journal(&format!(
             "ruya-gamedata: import: staged file {} not read for its signature: {err}",
@@ -845,7 +856,8 @@ mod tests {
     }
 
     /// ADR-048 A21 point 4: where an entry was on the drive is for the list of a job's problems
-    /// only. Filed, refused or dropped, no journal line and not the index name it.
+    /// only. Filed, refused or dropped, no journal line, not the index and not `pending.json`
+    /// name it.
     #[test]
     fn an_entrys_place_on_the_drive_is_never_journalled_or_written() {
         let mut w = World::with_systems(image_systems());
@@ -866,6 +878,12 @@ mod tests {
         let index = std::fs::read_to_string(w.state.path().join(INDEX_FILE)).unwrap();
         assert!(index.contains("Game.nes"), "{index}");
         assert!(!index.contains("secret-folder"), "{index}");
+        let plans = w.store.pending_writes.join("\n");
+        assert!(
+            plans.contains(&moved.added[0]),
+            "the plan was written: {plans}"
+        );
+        assert!(!plans.contains("secret-folder"), "{plans}");
     }
 
     /// The owner's criterion (2026-11-29) and the ticket's: an m3u of two discs (each a cue and

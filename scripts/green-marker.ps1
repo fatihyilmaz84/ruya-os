@@ -1,25 +1,39 @@
 # What a green marker (output\last-green-test.txt, written by `dev.ps1 test` only when it ended
 # ALL GREEN on a clean tree whose HEAD did not move during the run) proves about a commit.
-# The one place for the marker's text, its reading and the "same tree / docs only / full test" decision;
-# dev.ps1 (writes), push-main.ps1 and merge-gate.ps1 (read) all use it. Dot-source it:
+# The one place for the marker's text, its reading and the "same tree / run the test" decision;
+# dev.ps1 (writes), push-main.ps1 and merge-gate.ps1 (read) all use it, through lib-test-parts.ps1, which decides
+# what a test that does run may leave out. Dot-source it:
 #   . (Join-Path $PSScriptRoot "green-marker.ps1")
 #   $proof = Read-GreenMarker -Marker <file> -Head <sha> -Git <git.exe>
 #   $proof = Select-GreenProof -Marker <file>, <file> -Head <sha> -Git <git.exe>   # a merge train
 #   $gaps = @(Get-RunGaps -Run <Invoke-DevTest's result> -Marker <file> -Head <sha> -Git <git.exe>)   # a run a gate made
-# The marker holds `commit`, `tree` (the tested commit's tree id, RUY-1981) and `time`. $proof.Mode:
-# "same" (HEAD's tree equals the tested tree: the tested content, whatever commits carry it), "docs" (only
-# docs\*.md differ and none of them is an input of a part in scripts\test-parts.json: `dev.ps1 docs` must
-# still run) or $null (run the full `dev.ps1 test`); $proof.Why says
-# why; $proof.Marker names the marker file that proves it. A marker older than 24 hours, or naming no tree or a tree
-# this repository lacks, proves nothing.
+# The marker holds `commit`, `tree` (the tested commit's tree id, RUY-1981), one `reused <part> <tree> <time>` line per
+# part that run did not test itself (ADR-061, RUY-1998: the tree and the time of the run that did) and, last, `time`.
+# $proof.Mode: "same" (HEAD's tree equals the tested tree: the tested content, whatever commits carry it; a gate also asks
+# the records, Get-TreeProof in lib-test-parts.ps1) or $null (run
+# `dev.ps1 test`); $proof.Why says why; $proof.Marker names the marker file that proves it. A marker proves nothing when
+# it or a part it reused is older than 24 hours, when it names no tree or one this repository lacks, or when it
+# holds a line of another form.
 
-# The marker file's text for one green run.
-function Format-GreenMarker([string]$Commit, [string]$Tree, [string]$Stamp) {
-    return "commit $Commit`ntree $Tree`ntime $Stamp`n"
+$GreenMaxAgeHours = 24
+
+# The one form of a time in the marker and in the records of parts: UTC, whole seconds.
+function Format-Stamp([DateTime]$Time) { return $Time.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", [Globalization.CultureInfo]::InvariantCulture) }
+function Read-Stamp([string]$Text) {
+    $when = [DateTime]::MinValue
+    $styles = [Globalization.DateTimeStyles]"AssumeUniversal, AdjustToUniversal"
+    if ([DateTime]::TryParseExact($Text, "yyyy-MM-ddTHH:mm:ssZ", [Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$when)) { return $when }
+    return $null
+}
+
+# The marker file's text for one green run. $Reused: the records ({ Part; Tree; Time }) of the parts it reused.
+function Format-GreenMarker([string]$Commit, [string]$Tree, [string]$Stamp, $Reused = @()) {
+    $lines = @("commit $Commit", "tree $Tree") + @($Reused | Where-Object { $_ } | ForEach-Object { "reused $($_.Part) $($_.Tree) $(Format-Stamp $_.Time)" }) + "time $Stamp"
+    return ($lines -join "`n") + "`n"
 }
 
 # The map of what the parts of `dev.ps1 test` read (ADR-061, RUY-1997). This is its one reader and its one
-# matcher: Read-GreenMarker below and lint-test-parts.ps1 (which keeps the map true) both use them.
+# matcher: lib-test-parts.ps1 (what a test runs) and lint-test-parts.ps1 (which keeps the map true) both use them.
 $TestPartsFile = "scripts/test-parts.json"
 
 # One anchored, case-sensitive regex for a list of globs: `**` crosses `/`, `*` does not (unlike -like).
@@ -104,76 +118,75 @@ function Get-TouchedParts($Map, [string[]]$Paths) {
     return @($Map.Parts.Keys | Where-Object { $touched[$_] })
 }
 
-function Read-GreenMarker([string]$Marker, [string]$Head, [string]$Git, [int]$MaxAgeHours = 24) {
+# The paths that differ between two trees: { Known; Paths }. Known is $false when git could not say (a tree that is not
+# in this repository). diff-tree: no setting of the user's git changes what it lists.
+function Get-ChangedPaths([string]$Git, [string]$From, [string]$To) {
+    $paths = @(& $Git diff-tree -r --name-only --no-renames "$From^{tree}" "$To^{tree}" 2>$null)
+    $known = ($LASTEXITCODE -eq 0)
+    return [pscustomobject]@{ Known = $known; Paths = $(if ($known) { , $paths } else { , @() }) }
+}
+
+# -ReusedAsOf: the moment the reused parts must have been under 24 hours old (Get-RunGaps: when the run began).
+function Read-GreenMarker([string]$Marker, [string]$Head, [string]$Git, [int]$MaxAgeHours = $GreenMaxAgeHours, [DateTime]$ReusedAsOf = (Get-Date).ToUniversalTime()) {
     $when = [DateTime]::MinValue
+    $reused = @()          # what that run did not test itself: { Part; Tree; Time }
     function Proof($Mode, [string]$Why, [string]$Commit = "") {
-        return [pscustomobject]@{ Mode = $Mode; Why = $Why; Commit = $Commit; Marker = $Marker; Time = $when }
+        return [pscustomobject]@{ Mode = $Mode; Why = $Why; Commit = $Commit; Marker = $Marker; Time = $when; Reused = $reused }
     }
     if (-not (Test-Path -LiteralPath $Marker)) { return (Proof $null "no green marker ($Marker)") }
+    $now = (Get-Date).ToUniversalTime()
     $fields = @{}
     foreach ($line in [IO.File]::ReadAllLines($Marker)) {
-        if ($line -match '^(\w+) (\S+)$') { $fields[$Matches[1]] = $Matches[2] }
+        if ($line -cmatch '^(commit|tree|time) (\S+)$' -and -not $fields.ContainsKey($Matches[1])) { $fields[$Matches[1]] = $Matches[2]; continue }
+        if ($line -cnotmatch '^reused (\S+) ([0-9a-f]{40,64}) (\S+)$') { return (Proof $null "the green marker holds a line of another form: '$line'") }
+        $part = $Matches[1]; $tested = Read-Stamp $Matches[3]
+        if ($null -eq $tested -or $tested -gt $now -or ($ReusedAsOf - $tested).TotalHours -gt $MaxAgeHours) {
+            return (Proof $null "the green marker reuses $part from a run more than $MaxAgeHours hours old ($($Matches[3]))")
+        }
+        $reused += [pscustomobject]@{ Part = $part; Tree = $Matches[2]; Time = $tested }
     }
     $sha = $fields["commit"]
     if (-not ($sha -match '^[0-9a-f]{40}$')) { return (Proof $null "the green marker names no commit") }
-    $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
-    if (-not [DateTime]::TryParse($fields["time"], [Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$when)) {
-        return (Proof $null "the green marker has no valid time")
-    }
-    $age = ((Get-Date).ToUniversalTime() - $when).TotalHours
+    $stamp = Read-Stamp $fields["time"]
+    if ($null -eq $stamp) { return (Proof $null "the green marker has no valid time") }
+    $when = $stamp
+    $age = ($now - $when).TotalHours
     if ($age -lt 0 -or $age -gt $MaxAgeHours) { return (Proof $null "the green marker is older than $MaxAgeHours hours ($($fields['time']))") }
     # The tree is the proof (RUY-1981): a merge or rebase makes new commits that carry the tested content.
     $tree = $fields["tree"]
     if ($tree -notmatch '^[0-9a-f]{40,64}$') { return (Proof $null "the green marker names no tree") }
-    $basis = $tree
-    & $Git cat-file -e "$basis^{tree}" 2>$null
-    if ($LASTEXITCODE -ne 0) { return (Proof $null "the green marker's tree $basis is not in this repository") }
-    $headTree = "$(& $Git rev-parse "$Head^{tree}" 2>$null)".Trim()
-    if ($LASTEXITCODE -ne 0) { return (Proof $null "git could not read the tree of $Head") }
-    $changed = @(& $Git diff --name-only --no-renames $basis $headTree)
-    if ($LASTEXITCODE -ne 0) { return (Proof $null "git diff from the marker's tree failed") }
-    $short = $basis.Substring(0, 10)
-    if ($changed.Count -eq 0) { return (Proof "same" "tree $short passed dev.ps1 test at $($fields['time']) and HEAD has the same tree" $sha) }
-    $other = @($changed | Where-Object { $_ -notmatch '^docs/.+\.md$' })
-    # A doc that a part of the test reads is code for this purpose (RUY-1996): the map at HEAD says which (RUY-1997).
-    if ($other.Count -eq 0) {
-        $map = Read-TestParts -Git $Git -Tree $headTree
-        if (-not $map) { return (Proof $null "only docs\*.md changed, but HEAD has no valid $TestPartsFile to say whether a test reads them") }
-        foreach ($doc in $changed) {
-            $parts = @(Get-TouchedParts $map $doc)
-            if ($parts.Count -gt 0) {
-                return (Proof $null "since the green tree $short, $doc changed and $TestPartsFile makes it an input of $($parts -join ', '): a doc a test reads needs the full test")
-            }
-        }
-    }
-    if ($other.Count -eq 0) {
-        return (Proof "docs" "tree $short passed dev.ps1 test at $($fields['time']); since then only docs\*.md changed ($($changed.Count) files)" $sha)
-    }
-    return (Proof $null "since the green tree $short, $($other.Count) files outside docs\*.md changed (first: $($other[0]))")
+    $diff = Get-ChangedPaths -Git $Git -From $tree -To $Head
+    if (-not $diff.Known) { return (Proof $null "git cannot compare HEAD with the green marker's tree $tree (is it in this repository?)") }
+    $short = $tree.Substring(0, 10)
+    if ($diff.Paths.Count -eq 0) { return (Proof "same" "tree $short passed dev.ps1 test at $($fields['time']) and HEAD has the same tree" $sha) }
+    return (Proof $null "since the green tree $short, $($diff.Paths.Count) files changed (first: $($diff.Paths[0]))")
 }
 
-# Several tested worktrees (a merge train, RUY-1981): the run is reused only when HEAD's tree equals one
-# tested tree ("same"), or differs from one only in docs\*.md ("docs"); else the full test. Missing marker
-# files are skipped. Returns one proof (Mode, Why, Marker) like Read-GreenMarker.
-function Select-GreenProof([string[]]$Marker, [string]$Head, [string]$Git, [int]$MaxAgeHours = 24) {
+# Several tested worktrees (a merge train, RUY-1981): the run is reused only when HEAD's tree equals one tested tree
+# ("same"). Missing marker files are skipped. Returns one proof (Mode, Why, Marker) like Read-GreenMarker.
+function Select-GreenProof([string[]]$Marker, [string]$Head, [string]$Git, [int]$MaxAgeHours = $GreenMaxAgeHours) {
     $proofs = @($Marker | ForEach-Object { Read-GreenMarker -Marker $_ -Head $Head -Git $Git -MaxAgeHours $MaxAgeHours })
-    foreach ($mode in "same", "docs") {
-        $hit = $proofs | Where-Object { $_.Mode -eq $mode } | Select-Object -First 1
-        if ($hit) { return $hit }
-    }
+    $hit = $proofs | Where-Object { $_.Mode -eq "same" } | Select-Object -First 1
+    if ($hit) { return $hit }
     $why = if ($proofs.Count -eq 0) { "no marker given" } else { (@($proofs | ForEach-Object { $_.Why }) -join "; ") }
-    return [pscustomobject]@{ Mode = $null; Why = $why; Commit = ""; Marker = "" }
+    return [pscustomobject]@{ Mode = $null; Why = $why; Commit = ""; Marker = ""; Reused = @() }
 }
 
-# What a `dev.ps1 test` or `dev.ps1 docs` run that a gate has just made lacks to count as green; no output = accepted.
+# Why a run that went green left no marker, when somebody moved HEAD or the tree under it (RUY-2055); "" for every
+# other run: a red one, or one whose marker is there.
+function Get-RunMove($Run) {
+    if ($Run.Code -eq 0 -and $Run.Text -match "(?m)^ALL GREEN \(test\)\s*$" -and $Run.Text -match "(?m)^\s*no green marker: ([^(]+?)\s*(?:\(|$)") { return $Matches[1] }
+    return ""
+}
+
+# What a `dev.ps1 test` run that a gate has just made lacks to count as green; no output = accepted.
 # The one decision for merge-gate.ps1 and push-main.ps1 (RUY-2051: a run that an exception had cut short printed
-# ALL GREEN, and the gates read only that line). `docs` needs exit code 0 and its ALL GREEN line; `test` also the
-# green marker, written by this run (its time is not before the run's start) for exactly this HEAD and its tree.
+# ALL GREEN, and the gates read only that line): exit code 0, the ALL GREEN line and the green marker, written by this
+# run (its time is not before the run's start) for exactly this HEAD and its tree.
 function Get-RunGaps($Run, [string]$Marker, [string]$Head, [string]$Git) {
     if ($Run.Code -ne 0) { "exit code 0 (it was $($Run.Code))" }
-    if ($Run.Text -notmatch "(?m)^ALL GREEN \($($Run.Mode)\)\s*$") { "the line 'ALL GREEN ($($Run.Mode))'" }
-    if ($Run.Mode -ne "test") { return }
-    $proof = Read-GreenMarker -Marker $Marker -Head $Head -Git $Git
+    if ($Run.Text -notmatch "(?m)^ALL GREEN \(test\)\s*$") { "the line 'ALL GREEN (test)'" }
+    $proof = Read-GreenMarker -Marker $Marker -Head $Head -Git $Git -ReusedAsOf $Run.Started
     if ($proof.Mode -ne "same" -or $proof.Commit -ne $Head) {
         $said = if ($Run.Text -match "(?m)^\s*(no green marker: .+?)\s*$") { $Matches[1] } else { $proof.Why }
         "a green marker for HEAD $($Head.Substring(0, 10)) and its tree ($said)"

@@ -2,13 +2,15 @@
 //! 6.2: `package`, the default, `bundled` or `system`, the values `ruya-play-launch` takes as
 //! `--runner`, `ruya_play_launch::parse_choice`, ADR-037), its say over its games (RUY-137,
 //! `games::GameChoices`): the installations it linked and the one Play uses per game, and its Play
-//! with choices (ADR-048 A13, `play_with.rs`); plus the console's all-profiles Play with layer.
+//! with choices (ADR-048 A13, `play_with.rs`) and its Home (RUY-1879, `home.rs`); plus the
+//! console's all-profiles Play with layer.
 //!
 //! One file per profile, `<dir>/<profile>.json` (`/var/lib/ruyaos/library`, the unit's
-//! StateDirectory), format 3: `{"format":3,"choices":{"play.<id>":"bundled"},
+//! StateDirectory), format 4: `{"format":4,"choices":{"play.<id>":"bundled"},
 //! "links":{"<anchor id>":["<item id>"]},"preferred":{"<game id>":"<item id>"},
-//! "play_with":{"system:psx":"<app id>","item:rom:<entry-id>":"<app id>"}}`. The all-profiles layer
-//! is its own file, `<dir>/all-profiles.console.json` (`CONSOLE_FILE`: a name with a dot is no
+//! "play_with":{"system:psx":"<app id>","item:rom:<entry-id>":"<app id>"},
+//! "home":{"rows":[{"id":"continue","hidden":false}],"pinned":["<item id>"],"hidden":["<item id>"]}}`
+//! (no rows: the default ones). The all-profiles layer is its own file, `<dir>/all-profiles.console.json` (`CONSOLE_FILE`: a name with a dot is no
 //! profile id), format 1: `{"format":1,"play_with":{...}}`. No setter is stored. Any other format is
 //! garbled (no migration: RuyaOS is not in production). Every file is written atomically (tmp,
 //! sync, rename) like the other services' stores; a file with nothing left goes. A file that does
@@ -21,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 use crate::catalog::Item;
 use crate::games::GameChoices;
+use crate::home::HomeLayout;
 use crate::play_with::{self, Layer};
 use crate::store::{document, object, Store, Stored};
 use ruya_ids::valid_profile_id;
@@ -30,7 +33,7 @@ pub const DEFAULT_CHOICE: &str = "package";
 /// The file of the all-profiles Play with layer, in the choices folder.
 pub const CONSOLE_FILE: &str = "all-profiles.console.json";
 /// The format of a profile's file.
-const PROFILE_FORMAT: u64 = 3;
+const PROFILE_FORMAT: u64 = 4;
 /// The format of the console's file.
 const CONSOLE_FORMAT: u64 = 1;
 
@@ -39,7 +42,8 @@ const CONSOLE_FORMAT: u64 = 1;
 pub enum Status {
     Ok,
     /// No item (an installation, or a game for SetPreferredInstallation; a ROM item for the Play
-    /// with calls) with that id is installed.
+    /// with calls) with that id is installed; for the Home calls also a row or a pin the layout
+    /// does not hold.
     Unknown,
     /// The item is not a `.play` app.
     NotPlay,
@@ -89,12 +93,13 @@ pub fn valid_choice(choice: &str) -> bool {
 }
 
 /// What one profile chose: the runner per `.play` game (Flatpak id to choice, never "package"),
-/// its games' links and preferences, and its Play with layer.
+/// its games' links and preferences, its Play with layer and its Home.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProfileState {
     pub runners: BTreeMap<String, String>,
     pub games: GameChoices,
     pub play_with: Layer,
+    pub home: HomeLayout,
 }
 
 /// What the console's file holds: the all-profiles Play with layer.
@@ -115,13 +120,17 @@ impl Stored for ProfileState {
             "links": self.games.links,
             "preferred": self.games.preferred,
             "play_with": self.play_with,
+            "home": self.home.to_json(),
         })
         .to_string()
         .into_bytes()
     }
 
     fn is_empty(&self) -> bool {
-        self.runners.is_empty() && self.games.is_empty() && self.play_with.is_empty()
+        self.runners.is_empty()
+            && self.games.is_empty()
+            && self.play_with.is_empty()
+            && self.home.is_empty()
     }
 }
 
@@ -304,6 +313,7 @@ fn parse_profile(bytes: &[u8]) -> Result<ProfileState, String> {
         runners,
         games: GameChoices { links, preferred },
         play_with: play_with_layer(&v)?,
+        home: HomeLayout::from_json(v.get("home"))?,
     })
 }
 
@@ -470,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn links_and_preferences_are_stored_with_the_runner_choices_as_format_3() {
+    fn links_and_preferences_are_stored_with_the_runner_choices_as_format_4() {
         let dir = tempfile::tempdir().unwrap();
         let c = Choices::new(dir.path());
         c.set("p1", "play.a", "system").unwrap();
@@ -488,7 +498,7 @@ mod tests {
         let again = Choices::new(dir.path()).state("p1").unwrap();
         assert_eq!(again, after, "back after a restart");
         let text = fs::read_to_string(dir.path().join("p1.json")).unwrap();
-        assert!(text.contains("\"format\":3"), "{text}");
+        assert!(text.contains("\"format\":4"), "{text}");
         assert_eq!(
             c.state("p2").unwrap(),
             ProfileState::default(),
@@ -512,13 +522,13 @@ mod tests {
     fn an_older_format_is_garbled_and_moved_aside() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("p1.json");
-        fs::write(&file, br#"{"format":2,"choices":{"play.a":"bundled"}}"#).unwrap();
+        fs::write(&file, br#"{"format":3,"choices":{"play.a":"bundled"}}"#).unwrap();
         let c = Choices::new(dir.path());
         assert_eq!(c.state("p1").unwrap(), ProfileState::default());
         c.set("p1", "play.b", "system").unwrap();
         assert_eq!(c.get("p1", "play.a").as_deref(), Ok("package"));
         let text = fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"format\":3"), "{text}");
+        assert!(text.contains("\"format\":4"), "{text}");
         assert_eq!(
             fs::read_dir(dir.path()).unwrap().count(),
             2,
@@ -526,26 +536,48 @@ mod tests {
         );
     }
 
+    /// A state too big to be read back is refused, and what the file holds stays.
+    #[test]
+    fn a_state_over_the_file_cap_is_not_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Choices::new(dir.path());
+        c.set("p1", "play.a", "system").unwrap();
+        let grown = c.update("p1", |s| {
+            for n in 0..MAX_FILE_BYTES / 200 {
+                let app = format!("play.{n}.{}", "x".repeat(200));
+                s.runners.insert(app, "bundled".into());
+            }
+            Ok(true)
+        });
+        assert_eq!(grown, Err(Status::Failed));
+        assert_eq!(c.state("p1").unwrap().runners.len(), 1);
+        assert_eq!(c.get("p1", "play.a").as_deref(), Ok("system"));
+    }
+
     #[test]
     fn a_link_or_preference_that_is_no_item_id_garbles_the_file() {
         for body in [
-            r#"{"format":3,"choices":{},"links":{"flatpak:a":[]},"preferred":{}}"#,
-            r#"{"format":3,"choices":{},"links":{"flatpak:a":["nope:1"]},"preferred":{}}"#,
-            r#"{"format":3,"choices":{},"links":{"steam:x":["flatpak:a"]},"preferred":{}}"#,
-            r#"{"format":3,"choices":{},"links":{},"preferred":{"flatpak:a":7}}"#,
-            r#"{"format":3,"choices":{},"links":[],"preferred":{}}"#,
-            r#"{"format":3,"play_with":{"system:PSX":"org.example.Emu"}}"#,
-            r#"{"format":3,"play_with":{"system:psx":"../../bin/sh"}}"#,
-            r#"{"format":3,"play_with":{"item:steam:220":"org.example.Emu"}}"#,
-            r#"{"format":3,"play_with":{"system:psx":7}}"#,
-            r#"{"format":3,"play_with":[]}"#,
-            r#"{"format":2,"choices":{}}"#,
-            r#"{"format":4}"#,
+            r#"{"format":4,"choices":{},"links":{"flatpak:a":[]},"preferred":{}}"#,
+            r#"{"format":4,"choices":{},"links":{"flatpak:a":["nope:1"]},"preferred":{}}"#,
+            r#"{"format":4,"choices":{},"links":{"steam:x":["flatpak:a"]},"preferred":{}}"#,
+            r#"{"format":4,"choices":{},"links":{},"preferred":{"flatpak:a":7}}"#,
+            r#"{"format":4,"choices":{},"links":[],"preferred":{}}"#,
+            r#"{"format":4,"play_with":{"system:PSX":"org.example.Emu"}}"#,
+            r#"{"format":4,"play_with":{"system:psx":"../../bin/sh"}}"#,
+            r#"{"format":4,"play_with":{"item:steam:220":"org.example.Emu"}}"#,
+            r#"{"format":4,"play_with":{"system:psx":7}}"#,
+            r#"{"format":4,"play_with":[]}"#,
+            r#"{"format":4,"home":[]}"#,
+            r#"{"format":4,"home":{"rows":[],"pinned":["nope:1"],"hidden":[]}}"#,
+            r#"{"format":4,"home":{"rows":[{"id":"a b","hidden":false}],"pinned":[],"hidden":[]}}"#,
+            r#"{"format":4,"home":{"rows":[{"id":"added"}],"pinned":[],"hidden":[]}}"#,
+            r#"{"format":3,"choices":{}}"#,
+            r#"{"format":5}"#,
             r#"{"choices":{}}"#,
         ] {
             assert!(parse_profile(body.as_bytes()).is_err(), "{body}");
         }
-        assert!(parse_profile(br#"{"format":3}"#).unwrap().is_empty());
+        assert!(parse_profile(br#"{"format":4}"#).unwrap().is_empty());
     }
 
     #[test]

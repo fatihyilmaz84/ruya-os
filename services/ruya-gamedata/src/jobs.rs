@@ -8,8 +8,12 @@
 //! never in a record; `ListJobs` and `JobChanged` hand it beside the record, and the door computes
 //! `mine` from it. A job that was running when the service stopped is finished at the next start,
 //! `failed` with the reason [`REASON_INTERRUPTED`]. What the helper and the mover refused is kept per
-//! job as counts by problem code ([`RomJob::problems`]): served by no record yet (the import sheet's
-//! preview and the problems' key are RUY-1386's).
+//! job ([`RomJob::refusals`]): counted by problem code, and the first
+//! [`MAX_NAMED`](crate::refusals::MAX_NAMED) named, for as long as the job is, across a restart too.
+//!
+//! **What an import did** (ADR-048 A21 points 3 and 4) is told in two places: the record carries four
+//! counts and no name ([`ImportCounts`]), and `JobProblems` ([`JobTable::problems`]) names the files,
+//! to the shell alone. Both are empty while the job runs.
 //!
 //! **Who may cancel** is this module's rule ([`JobTable::may_cancel`], A12.1 point 5 applied to the
 //! actor the caller names, A12.2 point 1): an admin any job, any other profile only the jobs it
@@ -43,11 +47,12 @@ use serde::{Deserialize, Serialize};
 
 use ruya_jobs::pace::Pacer;
 use ruya_jobs::record::{
-    Dict, JobRecord, State, REASON_INTERRUPTED, ROM_IMPORT, STATUS_CANCELLED, STATUS_FAILED,
-    STATUS_OK,
+    Dict, ImportCounts, JobRecord, State, REASON_INTERRUPTED, ROM_IMPORT, STATUS_CANCELLED,
+    STATUS_FAILED, STATUS_OK,
 };
 use ruya_jobs::table::{job_number, Line, Loaded, TableFile};
 
+use crate::refusals::{NamedProblem, Refusals};
 use crate::status::Status;
 
 /// The job table in the service's state folder (`/var/lib/ruyaos/gamedata/jobs`).
@@ -73,8 +78,6 @@ pub const REASON_COLLECTION: &str = "collection-failed";
 /// The longest title (a drive's label) and reason kept.
 pub const MAX_TITLE: usize = 64;
 const MAX_WORD: usize = 32;
-/// The most problem codes one job keeps counts of (the helper's and the mover's codes are fewer).
-pub const MAX_PROBLEM_CODES: usize = 64;
 
 /// One import job.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,8 +104,10 @@ pub struct RomJob {
     pub finished: i64,
     /// The entries it added.
     pub added: u32,
-    /// What was refused, counted by problem code (the helper's and the mover's).
-    pub problems: BTreeMap<String, u32>,
+    /// The files that are not games: the helper's count, and what the mover dropped.
+    pub not_games: u32,
+    /// What the helper and the mover refused.
+    pub refusals: Refusals,
 }
 
 /// The job's line in the table (unknown keys ignored, RUY-900).
@@ -120,7 +125,18 @@ struct Raw {
     started: i64,
     finished: i64,
     added: u32,
-    problems: BTreeMap<String, u32>,
+    not_games: u32,
+    /// How many of each problem code.
+    refused: BTreeMap<String, u32>,
+    problems: Vec<RawProblem>,
+}
+
+/// A named problem in the job's line; its reason follows from the code.
+#[derive(Serialize, Deserialize)]
+struct RawProblem {
+    code: String,
+    file: String,
+    member: String,
 }
 
 /// A word of a job line: plain text of at most `max` bytes.
@@ -148,7 +164,8 @@ impl RomJob {
             started: now,
             finished: 0,
             added: 0,
-            problems: BTreeMap::new(),
+            not_games: 0,
+            refusals: Refusals::default(),
         }
     }
 
@@ -156,12 +173,25 @@ impl RomJob {
         self.state == State::Running
     }
 
-    /// Count one refusal of `code` (a new code past [`MAX_PROBLEM_CODES`] is not kept).
-    pub fn count_problem(&mut self, code: &str) {
-        if let Some(n) = self.problems.get_mut(code) {
-            *n = n.saturating_add(1);
-        } else if self.problems.len() < MAX_PROBLEM_CODES {
-            self.problems.insert(code.to_owned(), 1);
+    /// What the record counts: nothing while the job runs.
+    fn counts(&self) -> ImportCounts {
+        if self.running() {
+            return ImportCounts::default();
+        }
+        ImportCounts {
+            added: self.added,
+            duplicates: self.refusals.duplicates(),
+            not_games: self.not_games,
+            problems: self.refusals.problems(),
+        }
+    }
+
+    /// The problems it names: none while the job runs.
+    pub fn problems(&self) -> &[NamedProblem] {
+        if self.running() {
+            &[]
+        } else {
+            self.refusals.named()
         }
     }
 
@@ -197,6 +227,7 @@ impl RomJob {
             finished: self.finished,
             detail: None,
             path: None,
+            import: Some(self.counts()),
         }
         .gamedata_dict()
     }
@@ -215,7 +246,23 @@ impl RomJob {
             started: self.started,
             finished: self.finished,
             added: self.added,
-            problems: self.problems.clone(),
+            not_games: self.not_games,
+            refused: self
+                .refusals
+                .counts()
+                .iter()
+                .map(|(code, n)| ((*code).to_owned(), *n))
+                .collect(),
+            problems: self
+                .refusals
+                .named()
+                .iter()
+                .map(|p| RawProblem {
+                    code: p.code.name().to_owned(),
+                    file: p.file.clone(),
+                    member: p.member.clone(),
+                })
+                .collect(),
         }
     }
 
@@ -230,15 +277,16 @@ impl RomJob {
         let fields_ok = job_number(&raw.id).is_some()
             && ruya_ids::valid_profile_id(&raw.owner)
             && word_ok(&raw.title, MAX_TITLE)
-            && word_ok(&raw.reason, MAX_WORD)
-            && raw.problems.len() <= MAX_PROBLEM_CODES
-            && raw
-                .problems
-                .keys()
-                .all(|k| !k.is_empty() && word_ok(k, MAX_WORD));
+            && word_ok(&raw.reason, MAX_WORD);
         if !status_ok || !fields_ok {
             return None;
         }
+        let named = raw
+            .problems
+            .iter()
+            .map(|p| NamedProblem::read(&p.code, &p.file, &p.member))
+            .collect::<Option<Vec<_>>>()?;
+        let refusals = Refusals::read(&raw.refused, named)?;
         Some(RomJob {
             id: raw.id,
             owner: raw.owner,
@@ -252,7 +300,8 @@ impl RomJob {
             started: raw.started,
             finished: raw.finished,
             added: raw.added,
-            problems: raw.problems,
+            not_games: raw.not_games,
+            refusals,
         })
     }
 }
@@ -344,6 +393,11 @@ impl JobTable {
             return Err(Status::NotAllowed);
         }
         Ok(job.running())
+    }
+
+    /// The problems the job `id` names (`JobProblems`): `NotFound` when no job has that id.
+    pub fn problems(&self, id: &str) -> Result<&[NamedProblem], Status> {
+        self.get(id).map(RomJob::problems).ok_or(Status::NotFound)
     }
 
     /// Every job with its owner, oldest first.
@@ -568,6 +622,11 @@ impl Jobs {
         Ok(self.table()?.list())
     }
 
+    /// `JobProblems`: the problems the job `id` names.
+    pub fn problems(&self, id: &str) -> Result<Vec<NamedProblem>, Status> {
+        self.table()?.problems(id).map(<[_]>::to_vec)
+    }
+
     /// Whether a job runs now.
     pub fn busy(&self) -> Result<bool, Status> {
         Ok(self.table()?.running().is_some())
@@ -604,6 +663,8 @@ pub fn announcer(changes: Receiver<Change>, send: &dyn Fn(Change)) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::mover::Problem as MoverProblem;
+    use ruya_romimport_wire::Problem as HelperProblem;
     use std::sync::atomic::AtomicUsize;
     use zbus::zvariant::Value;
 
@@ -626,12 +687,104 @@ pub(crate) mod tests {
         <&str>::try_from(&*d[key]).unwrap().to_owned()
     }
 
+    /// A finished job that added 3, found 5 not games and refused two problems and a duplicate.
+    fn told(id: &str) -> RomJob {
+        let mut job = RomJob::new(id.to_owned(), "p1", "STICK", NOW);
+        job.added = 3;
+        job.not_games = 5;
+        job.refusals.add(HelperProblem::Duplicate, "Dup.nes", "");
+        job.refusals
+            .add(HelperProblem::BadArchive, "zips/Broken.zip", "");
+        job.refusals
+            .add(MoverProblem::HashMismatch, "zips/Two.zip", "in/Two.nes");
+        job.finish(STATUS_OK, "", NOW);
+        job
+    }
+
+    /// ADR-048 A21 points 3 and 4: the counts are 0 and no problem is named while the job runs;
+    /// once it is finished, however it ended, both are whole, and no value of the record holds a
+    /// name of the drive.
+    #[test]
+    fn what_an_import_did_is_told_once_it_is_finished() {
+        let counts = |d: &Dict| {
+            ["added", "duplicates", "not_games", "problems"]
+                .map(|k| u32::try_from(&*d[k]).expect("a count"))
+        };
+        for status in [STATUS_OK, STATUS_FAILED, STATUS_CANCELLED] {
+            let mut job = told("job-1");
+            job.state = State::Running;
+            assert_eq!(counts(&job.to_record()), [0; 4]);
+            assert!(job.problems().is_empty());
+            job.finish(status, "", NOW);
+            let record = job.to_record();
+            assert_eq!(counts(&record), [3, 1, 5, 2], "{status}");
+            let files: Vec<&str> = job.problems().iter().map(|p| p.file.as_str()).collect();
+            assert_eq!(files, ["zips/Broken.zip", "zips/Two.zip", "Dup.nes"]);
+            let served = format!("{record:?}");
+            for name in ["Broken", "Two", "Dup", "zips"] {
+                assert!(!served.contains(name), "{name} is in the record");
+            }
+        }
+        let mut t = JobTable::default();
+        t.start("p1", "", NOW).unwrap();
+        assert_eq!(t.problems("job-1"), Ok(&[][..]));
+        assert_eq!(t.problems("job-2"), Err(Status::NotFound));
+    }
+
+    /// A21 point 4: the counts and the named problems are kept across a restart, reasons included;
+    /// a line whose problems are off their rules is left out alone.
+    #[test]
+    fn a_restart_keeps_the_counts_and_the_named_problems() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = told("job-1").encode().expect("a line");
+        assert_eq!(RomJob::decode(&line), Some(told("job-1")));
+        let damaged = [
+            (
+                "an unknown code",
+                "\"code\":\"bad-archive\"",
+                "\"code\":\"bad\"",
+            ),
+            ("a counted unknown code", "{\"bad-archive\":1", "{\"bad\":1"),
+            ("a name that is not plain", "Broken", "Bro\u{202e}ken"),
+            ("a name that is too long", "Broken", &"b".repeat(256)),
+            ("no list", "\"problems\"", "\"other\""),
+            ("no count", "\"not_games\"", "\"other\""),
+            (
+                "a problem that is not counted",
+                "\"hash-mismatch\":1",
+                "\"copy-failed\":1",
+            ),
+        ];
+        {
+            let jobs = Jobs::load(table_in(dir.path()), NOW);
+            let (id, _) = jobs.start("p1", "STICK", NOW).unwrap();
+            jobs.update(&id, true, |j| *j = told("job-1"));
+        }
+        let mut text = std::fs::read_to_string(dir.path().join(JOBS_FILE)).unwrap();
+        for (n, (why, old, new)) in damaged.iter().enumerate() {
+            let bad = line
+                .replace("job-1", &format!("job-{}", n + 2))
+                .replace(old, new);
+            assert_eq!(bad.matches(new).count(), 1, "{why}: {bad}");
+            assert_eq!(RomJob::decode(&bad), None, "{why}");
+            text.push_str(&bad);
+            text.push('\n');
+        }
+        std::fs::write(dir.path().join(JOBS_FILE), text).unwrap();
+        let jobs = Jobs::load(table_in(dir.path()), NOW + 9);
+        assert_eq!(jobs.table().unwrap().jobs(), [told("job-1")]);
+        assert_eq!(
+            jobs.problems("job-1").unwrap(),
+            told("job-1").refusals.named()
+        );
+    }
+
     /// Criterion 2: the record is GameData1's keys (the ROM Manager's without `mine`), no owner,
     /// no profile, no path.
     #[test]
     fn the_record_has_the_gamedata_keys_and_no_owner() {
         let mut job = RomJob::new("job-3".into(), "p1", "STICK", NOW);
-        job.count_problem("link-or-device");
+        job.refusals.add(HelperProblem::LinkOrDevice, "l", "");
         let d = job.to_record();
         let keys: Vec<&str> = d.keys().map(String::as_str).collect();
         let mut want: Vec<&str> = ruya_jobs::record::gamedata_job_keys()
@@ -694,7 +847,9 @@ pub(crate) mod tests {
             let jobs = Jobs::load(table_in(dir.path()), NOW);
             let (id, _) = jobs.start("p7", "STICK", NOW).unwrap();
             assert_eq!(id, "job-1");
-            jobs.update(&id, true, |j| j.count_problem("duplicate"));
+            jobs.update(&id, true, |j| {
+                j.refusals.add(MoverProblem::Duplicate, "Dup.nes", "");
+            });
         }
         let text = std::fs::read_to_string(dir.path().join(JOBS_FILE)).unwrap();
         assert!(text.contains("\"owner\":\"p7\""), "{text}");

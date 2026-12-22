@@ -35,6 +35,8 @@ Rectangle {
     property real fitMarginTop: 0
     property real fitMarginBottom: 0
     property real fitZoom: 1
+    // How much of the fitted picture shows (Home fades it out with the hero block); its ground and a cropped picture stay.
+    property real fitOpacity: 1
     property bool bare: false    // no fallback fill: the Home hero over a wallpaper shows the wallpaper until the picture is there (T-208)
 
     // The picture's load state. While it loads (not when it failed or is absent) a gleam crosses
@@ -248,6 +250,7 @@ Rectangle {
         id: fitImage
         objectName: "artFitImage"
         visible: art.fitted && status === Image.Ready
+        opacity: art.fitOpacity
         x: art.fitRect.x
         y: art.fitRect.y
         width: art.fitRect.width

@@ -1,11 +1,15 @@
-//! Fixture `.play` deployments shared by the test files of ruya-library (RUY-852, RUY-885).
+//! Fixtures shared by the test files of ruya-library: `.play` deployments (RUY-852, RUY-885), a
+//! Flatpak list that changes, a ROM entry and a Steam read (RUY-1880, RUY-1879).
 #![allow(dead_code)] // each test crate uses some of these
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use ruya_library::catalog::{scan, Item};
-use ruya_library::flatpak::FixtureLister;
+use ruya_library::catalog::{scan, Item, Kind, Scan, Source};
+use ruya_library::flatpak::{AppLister, FixtureLister};
+use ruya_library::profile_items::{self, Game, SteamRead};
+use ruya_library::roms::RomInfo;
 
 pub const PLAY_JSON: &str = r#"{
   "format": 1, "id": "com.example.starhopper", "version": "1.4.2", "build": 3,
@@ -83,4 +87,87 @@ pub fn full_deployment(root: &Path) {
     ] {
         put(&art.join(name), b"x");
     }
+}
+
+/// The `flatpak list` rows, changed by the test between scans; a failing list when `broken`, no
+/// image installation when `no_image`.
+#[derive(Clone, Default)]
+pub struct Lister {
+    pub rows: Arc<Mutex<String>>,
+    pub broken: Arc<Mutex<bool>>,
+    pub image: Arc<Mutex<String>>,
+    pub no_image: Arc<Mutex<bool>>,
+}
+
+impl Lister {
+    pub fn set(&self, rows: &str) {
+        *self.rows.lock().unwrap() = rows.to_owned();
+    }
+}
+
+impl AppLister for Lister {
+    fn list(&self, installation: ruya_flatpak::Installation) -> Result<Option<String>, String> {
+        if *self.broken.lock().unwrap() {
+            return Err("no flatpak".into());
+        }
+        Ok(match installation {
+            ruya_flatpak::Installation::System => Some(self.rows.lock().unwrap().clone()),
+            ruya_flatpak::Installation::Image => {
+                (!*self.no_image.lock().unwrap()).then(|| self.image.lock().unwrap().clone())
+            }
+        })
+    }
+    fn desktop_entry(&self, _: ruya_flatpak::Installation, _: &str) -> Option<String> {
+        None
+    }
+    fn metainfo(&self, _: ruya_flatpak::Installation, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// A ROM entry of the collection.
+pub fn rom(n: u8) -> Item {
+    Item {
+        id: ruya_ids::rom_item(&ruya_ids::entry_id_from([n; ruya_ids::ENTRY_ID_BYTES])),
+        kind: Kind::Game,
+        title: format!("Set {n}"),
+        source: Source::Rom,
+        launch: String::new(),
+        art: Vec::new(),
+        last_played: 0,
+        added: 0,
+        play: None,
+        declared: Vec::new(),
+        rom: Some(RomInfo {
+            system: "psx".into(),
+            system_name: "PlayStation".into(),
+            region: None,
+            members: 1,
+            discs: 1,
+            available: true,
+            sha1: None,
+            size: 0,
+            ports: Vec::new(),
+        }),
+        systems: Vec::new(),
+        image: false,
+    }
+}
+
+/// A profile's Steam read, as PutProfileItems takes the reader's document.
+pub fn steam_read(appids: &[&str], not_ready: &[&str], complete: bool) -> Scan {
+    let games: Vec<Game> = appids
+        .iter()
+        .map(|id| Game {
+            appid: (*id).into(),
+            name: format!("Game {id}"),
+            last_played: 0,
+        })
+        .collect();
+    profile_items::decode(&profile_items::encode(&SteamRead {
+        games,
+        not_ready: not_ready.iter().map(|id| (*id).to_owned()).collect(),
+        complete,
+    }))
+    .unwrap()
 }

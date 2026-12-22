@@ -606,28 +606,41 @@ impl Systems {
             .filter(move |s| s.extensions.iter().any(|e| e == ext))
     }
 
-    /// The one rule for an entry's group by its names (ADR-048 A16 point 3 and A20, amending A11
-    /// point 6), given its first member's name and its primary member's (a loose file is both),
-    /// and A20 point 1's allowlist. An entry that is not a set and whose primary's extension (any
-    /// case, `ruya_ids::extension`) is in `disc_images` or `signed_extensions` is Unchecked: only
-    /// its bytes tell ([`Systems::group_signed`]). Otherwise the system is the one the primary's
-    /// extension names; a set (its first member a cue, gdi or m3u: `ruya_ids::set_kind`) is always
-    /// a game, and so is a file whose extension several systems list: they need a system.
-    /// Anything else (another extension, `rom`, none at all) is not a game. Its one allocation is
-    /// the lowercased extension (`ruya_ids::extension`); the import helper asks it for every file
-    /// of a drive.
-    pub fn group(&self, first: &str, primary: &str) -> Group<'_> {
-        let ext = ruya_ids::extension(primary);
-        let ext = ext.as_deref().unwrap_or("");
-        let set = ruya_ids::set_kind(first).is_some();
-        if !set && self.needs_signature(ext) {
+    /// The one rule for an entry's group by its names (ADR-048 A16 point 3, A20 and A26, amending A11
+    /// point 6), given the name of the descriptor that names its primary member
+    /// (`ruya_ids::disc_descriptor`) and the primary's (a loose file is both), and A20 point 1's
+    /// allowlist. A set whose descriptor's extension exactly one system lists (`gdi`: the Dreamcast)
+    /// is that system's, whatever its tracks are (A26 point 1). An entry that is not a set and
+    /// whose primary's extension (any case, `ruya_ids::extension`) is in `disc_images` or
+    /// `signed_extensions` is Unchecked: only its bytes tell ([`Systems::group_signed`]). Otherwise
+    /// the system is the one the primary's extension names; a set (`descriptor` a cue, gdi or m3u:
+    /// `ruya_ids::set_kind`) is always a game, and so is a file whose extension several systems
+    /// list: they need a system. Anything else (another extension, `rom`, none at all) is not a
+    /// game. It allocates two lowercased extensions at most and reads nothing; the import helper
+    /// asks it for every file of a drive.
+    pub fn group(&self, descriptor: &str, primary: &str) -> Group<'_> {
+        let set = ruya_ids::set_kind(descriptor).is_some();
+        if set {
+            if let decided @ Group::System(_) = self.listed(descriptor) {
+                return decided;
+            }
+        } else if self.needs_signature(&ruya_ids::extension(primary).unwrap_or_default()) {
             return Group::Unchecked;
         }
-        let mut listing = self.listing(ext);
+        match self.listed(primary) {
+            Group::NotAGame if set => Group::NeedsSystem,
+            group => group,
+        }
+    }
+
+    /// What the systems' `extensions` alone say of a file `name`: the one system that lists its
+    /// extension, a system to choose when several do, not a game when none does.
+    fn listed(&self, name: &str) -> Group<'_> {
+        let ext = ruya_ids::extension(name).unwrap_or_default();
+        let mut listing = self.listing(&ext);
         match (listing.next(), listing.next()) {
             (Some(only), None) => Group::System(&only.id),
             (Some(_), Some(_)) => Group::NeedsSystem,
-            (None, _) if set => Group::NeedsSystem,
             (None, _) => Group::NotAGame,
         }
     }
@@ -668,11 +681,11 @@ impl Systems {
     /// I/O error.
     pub fn group_signed(
         &self,
-        first: &str,
+        descriptor: &str,
         primary: &str,
         src: &mut dyn ReadAt,
     ) -> io::Result<Signed<'_>> {
-        let group = self.group(first, primary);
+        let group = self.group(descriptor, primary);
         let decided = |group| Signed {
             group,
             by: Decided::Extension,
@@ -680,7 +693,7 @@ impl Systems {
         };
         let ext = ruya_ids::extension(primary).unwrap_or_default();
         let set_to_sign = group == Group::NeedsSystem
-            && ruya_ids::set_kind(first).is_some()
+            && ruya_ids::set_kind(descriptor).is_some()
             && self.needs_signature(&ext);
         if group != Group::Unchecked && !set_to_sign {
             return Ok(decided(group));
@@ -1302,16 +1315,28 @@ extensions = {ext}
         assert_eq!(Group::NotAGame.id(), None);
     }
 
-    /// A16 point 3: a set (its first member a cue, gdi or m3u) is always a game, of the system its
-    /// primary member's extension names, else one that needs a system.
+    /// A16 point 3 and A26 point 1: a set (its descriptor a cue, gdi or m3u) is always a game: of
+    /// the one system that lists its descriptor's extension, else of the one its primary member's
+    /// extension names, else one that needs a system.
     #[test]
-    fn a_set_is_always_a_game_of_its_primary_members_system() {
+    fn a_set_is_always_a_game_of_its_descriptors_or_its_primary_members_system() {
         let s = with_extensions(&[("dreamcast", r#"["gdi", "cdi"]"#), ("nes", r#"["nes"]"#)]);
         assert_eq!(
             s.group("Game.cue", "Game (Track 1).bin"),
             Group::NeedsSystem
         );
-        assert_eq!(s.group("Game.GDI", "track03.bin"), Group::NeedsSystem);
+        for track in ["track03.bin", "track03.raw", "track03.nes"] {
+            assert_eq!(s.group("Game.GDI", track), Group::System("dreamcast"));
+        }
+        // A descriptor two systems list names none: the primary decides.
+        let text = format!(
+            "shared_extensions = [\"gdi\"]\n{}extensions = [\"gdi\"]\n{}extensions = [\"gdi\", \"raw\"]\n",
+            one("dreamcast"),
+            one("naomi")
+        );
+        let two = Systems::parse(&text).unwrap();
+        assert_eq!(two.group("Game.gdi", "track03.bin"), Group::NeedsSystem);
+        assert_eq!(two.group("Game.gdi", "track03.raw"), Group::System("naomi"));
         assert_eq!(s.group("Game.m3u", "Game (Disc 1).iso"), Group::NeedsSystem);
         // A primary of no known kind does not make the set no game.
         assert_eq!(s.group("Game.cue", "Game.txt"), Group::NeedsSystem);
@@ -1380,7 +1405,10 @@ extensions = {ext}
             s.group("Game.cue", "Game (Track 1).bin"),
             Group::NeedsSystem
         );
-        assert_eq!(s.group("Game.gdi", "track03.raw"), Group::NeedsSystem);
+        assert_eq!(
+            s.group("Game.gdi", "track03.raw"),
+            Group::System("dreamcast")
+        );
         assert_eq!(s.group("Game.m3u", "Game (Disc 1).chd"), Group::NeedsSystem);
         assert_eq!(
             s.group("Game.m3u", "Game (Disc 1).cdi"),

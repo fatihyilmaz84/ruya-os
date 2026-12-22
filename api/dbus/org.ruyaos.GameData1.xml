@@ -21,7 +21,7 @@
   the collection or ask where an entry is; and the shell's executions Delete, Move, AddLocation and
   RemoveLocation (A12 point 4: the shell confirms, then calls them itself), and Import (A12 point 6: the
   import sheet is the shell's) with its preview Scan, ScanResult and CancelScan (A16 point 1; no
-  service receives ScanFinished). The manager's calls
+  service receives ScanFinished) and the files it refused, JobProblems (A21 point 4). The manager's calls
   trust their caller for who may (A12.2 point 1: the admin gate of SetSetting and FixMatch is the
   door's and the shell's). There is no profile argument and no per-profile state: the collection and its
   settings are shared by every profile (ADR-048 point 2); a profile's grants are Platform1's.
@@ -43,7 +43,8 @@
   the ROM fetch helper ruya-romfetch downloads whole and sends as a bounded table (its socket
   /run/ruya-romfetch.sock; the request names the system only, nothing about the collection is
   sent). The match is by the entry's primary member's sha1 alone (the file itself; for a cue its
-  first data track, for a gdi its first data track (type 4), for an m3u its first disc's primary;
+  first data track, for a gdi its largest data track (type 4; ADR-048 A26), for an m3u its first
+  disc's primary;
   the index keeps no crc32): the table's row of that sha1 is the entry's `match` (the row's sha1),
   and its title and region become the row's, unless the title is the player's (a FixMatch title,
   which every later match keeps). An m3u set is the whole game but matches through its first
@@ -142,8 +143,8 @@
                         the service's next start completes or takes back the change); Import: the job
                         table could not be written, the import helper's user does not exist, or the
                         job's thread did not start (no job); Scan: the import helper's user does not
-                        exist, or the scan's thread did not start (no scan); ListJobs, CancelJob: the job table cannot
-                        be read (its lock is poisoned by a panic)
+                        exist, or the scan's thread did not start (no scan); ListJobs, JobProblems, CancelJob: the
+                        job table cannot be read (its lock is poisoned by a panic)
 -->
 <node>
   <interface name="org.ruyaos.GameData1">
@@ -175,8 +176,9 @@
                                 unknown
            hashes     a{ss}     the primary member's hashes by algorithm: "sha1" always, "crc32"
                                 and "md5" when known, lowercase hex (ADR-048 A10 point 6: the file
-                                itself; for cue/gdi the first data track; for m3u the first disc's
-                                primary), of the dump: for a system with a copier header (a
+                                itself; for a cue the first data track; for a gdi the largest data
+                                track, the first on a tie (A26 point 3); for an m3u the first
+                                disc's primary), of the dump: for a system with a copier header (a
                                 SNES .smc of 512 bytes over a multiple of 1024) the bytes after
                                 the header, as No-Intro lists them (ADR-048 A23)
            header     u         the bytes before the dump in the primary member's file (a copier
@@ -508,6 +510,11 @@
            games       u  its entries, each set once
            multi_disc  u  of them, those with more than one disc
            bytes       t  the bytes of their members
+           unchecked   u  of its games, those the scan could not check: only their bytes tell which
+                          system's they are or that they are not games, and the scan does not read
+                          them (a disc image in an archive, ADR-048 A25). The import files each under
+                          its system, leaves it needing one, or drops it (its Job record's
+                          not_games). Only in the "" row; 0 in a system's
          One per group with a game, systems.toml's order, "" last.
          ScanIncomplete record (a{sv}), keys:
            title       s  the set descriptor's file stem
@@ -522,8 +529,9 @@
            reason      s  "unreadable", "damaged", "unsupported", "too-large", "bad-name",
                           "not-a-file", "bad-set", "too-many-files", "duplicate", "no-space" or
                           "failed"
-           code        s  the helper's exact problem name ("unsupported-archive", "set-bad", ...), for
-                          a Details line
+           code        s  the exact name of the problem ("unsupported-archive", "set-bad", ...), the
+                          helper's or, for a job (JobProblems), the import's own ("hash-mismatch",
+                          "copy-failed", ...), for a Details line
          The first 16 the import would refuse, in the walk's order; `problems` in the Scan record counts
          them all (an entry of a group systems.toml does not name is counted only, it has no file). A
          scan sees what names, sizes, set descriptors and archive headers show: a damaged member or a
@@ -627,13 +635,38 @@
            eta_s        u  0 (unknown)
            started      x  when it started, seconds since the epoch
            finished     x  when it ended; 0 before
+           added        u  the games it added to the collection, each set once; the ones that still
+                           need a system too
+           duplicates   u  the games it found there already, or a second time on the drive
+           not_games    u  the files that are not games, on the drive or in an archive; 0 when the
+                           helper did not finish
+           problems     u  everything else it refused (what JobProblems names, without the
+                           duplicates)
 
-         The record carries no path, mount, volume, profile id or owner, and never `mine`. What
-         was refused (each named problem) is kept with the job but served by no record yet (the
-         import sheet's preview, RUY-1386). Statuses: "ok", "failed". -->
+         The last four are what the import did (ADR-048 A21 point 3): 0 while it runs, final once it
+         is finished, however it ended. After a job that did not end "ok" they cover only what it
+         reached and are a lower bound (a restart can leave games `added` does not count): list the
+         entries again. A job that ended "ok" but whose index write could not be confirmed counts
+         those games in `problems`, not in `added`; they may appear after the next restart. The
+         record carries counts only: no file name, path, mount, volume, profile id or owner, and
+         never `mine`; the names are JobProblems'. Statuses: "ok", "failed". -->
     <method name="ListJobs">
       <arg name="status" type="s" direction="out"/>
       <arg name="jobs" type="a(sa{sv})" direction="out"/>
+    </method>
+
+    <!-- The files the job `job` refused (ADR-048 A21 point 4), each a ScanProblem record (ScanResult's
+         block; here every reason can occur): the problems first, then the games that were there
+         already (reason "duplicate"), each in the job's order, the first 16 in all; the Job
+         record's `problems` and `duplicates` count them all. Kept as long as the job, across a
+         restart too; empty while it runs. The names are what is on the player's drive, so they are
+         the shell's: no other record or signal carries them, and Platform1 does not forward this
+         call. Statuses: "ok", "not-found" (no job has that id), "failed". -->
+    <method name="JobProblems">
+      <annotation name="org.ruyaos.Caller" value="shell"/>
+      <arg name="job" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="problems" type="aa{sv}" direction="out"/>
     </method>
 
     <!-- Cancels the job `job` for `profile`, an admin when `admin` (A12.1 point 5 on the actor its

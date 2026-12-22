@@ -17,8 +17,8 @@ use ruya_romimport::problem::Problem;
 use ruya_romimport::stage::MemoryStage;
 use ruya_romimport::wire::Request;
 use ruya_systems::fixture::{
-    efi_boot_img, gamecube_disc, gba_rom, isolinux_bin, kernel_img, linux_iso, nes_rom,
-    pxeboot_img, saturn_disc,
+    chd_container, efi_boot_img, gamecube_disc, gba_rom, isolinux_bin, kernel_img, linux_iso,
+    nes_rom, pxeboot_img, saturn_disc, xiso,
 };
 use ruya_systems::Systems;
 
@@ -168,6 +168,7 @@ fn the_import_stages_only_the_games() {
     );
     let members: usize = run.entries().iter().map(|e| e.members.len()).sum();
     assert_eq!(members, 5);
+    assert_eq!(run.done().not_games, NOT_GAMES, "as the scan counts them");
     assert_eq!(
         run.stage.memory().creates as usize,
         members,
@@ -178,7 +179,7 @@ fn the_import_stages_only_the_games() {
 
 /// A20 point 6: an archive whose members are all not games by name is never unpacked, in a scan
 /// and in an import: no member is read (their damaged data would refuse the archive), and each
-/// member counts once in a scan. The same damage in a member that is a game is found, so the
+/// member counts once in either. The same damage in a member that is a game is found, so the
 /// members are only left alone because of their names.
 #[test]
 fn an_archive_of_documents_is_never_unpacked() {
@@ -190,6 +191,7 @@ fn an_archive_of_documents_is_never_unpacked() {
     let imported = run(&d);
     assert_eq!(imported.codes(), Vec::<Problem>::new());
     assert_eq!(imported.stage.memory().creates, 0);
+    assert_eq!(imported.done().not_games, 3);
     let mut d = FakeDrive::new();
     d.file("Games.zip", zip(&[damaged("Zelda.nes", "zelda")]));
     assert_eq!(run(&d).codes(), [Problem::BadArchive]);
@@ -220,6 +222,7 @@ fn an_archives_disc_image_is_the_empty_row_and_its_junk_a_count() {
     assert_eq!(scanned.scan_done().not_games, 2, "notes.txt and Empty.m3u");
     let imported = request(&d, &only(&[""]), MemoryStage::new());
     assert_eq!(imported.codes(), Vec::<Problem>::new());
+    assert_eq!(imported.done().not_games, 2);
     assert_eq!(
         firsts(&imported),
         pairs(&[("file", "Cube.iso"), ("file", "isolinux.bin")])
@@ -230,6 +233,110 @@ fn an_archives_disc_image_is_the_empty_row_and_its_junk_a_count() {
         .map(|e| (e.path.clone(), e.inner.clone()))
         .collect();
     assert!(kept.iter().all(|(path, _)| path == "Boot.zip"), "{kept:?}");
+}
+
+/// ADR-048 A21.7 point 1: `done` counts the files that are not games as `scan-done` does, whatever
+/// the import chose: an archive's members it never reads (beside a wanted game, in an archive of
+/// another group, in a 7z) and those of a folder with a set count too; an archive whose header does not read
+/// counts in neither.
+#[test]
+fn an_import_counts_the_files_that_are_not_games_as_the_scan_does() {
+    let mut d = FakeDrive::new();
+    d.file("readme.txt", "loose")
+        .file(
+            "Mixed.zip",
+            zip(&[
+                Z::file("Zelda.nes", nes_rom("zelda")),
+                Z::file("readme.txt", "zipped"),
+                Z::file("docs/box.jpg", "zipped too"),
+            ]),
+        )
+        .file(
+            "Mixed.7z",
+            seven_z(&[("Advance.gba", &gba_rom("A")), ("a.txt", b"7z")], true),
+        )
+        .file(
+            "Set.zip",
+            zip(&[
+                Z::file("Set.cue", cue(&[("Set.bin", "MODE1/2352")])),
+                Z::file("Set.bin", saturn_disc("set")),
+                Z::file("cover.png", "beside a set"),
+            ]),
+        )
+        .file(
+            "Broken.zip",
+            zip(&[
+                damaged("Pokemon.gb", "no crc"),
+                Z::file("inner.txt", "of a zip whose other member is damaged"),
+            ]),
+        );
+    // A zip member's damage is its own, so Broken.zip's text counts; a truncated 7z is refused.
+    let mut cut = seven_z(&[("B.gba", &gba_rom("B")), ("b.txt", b"cut")], true);
+    cut.truncate(cut.len() - 8);
+    d.file("Cut.7z", cut);
+    let scanned = scan(&d);
+    assert_eq!(scanned.codes(), [Problem::BadArchive], "Cut.7z");
+    assert_eq!(scanned.scan_done().not_games, 6);
+    for wanted in [every(), only(&["nes"]), only(&[""])] {
+        let imported = request(&d, &wanted, MemoryStage::new());
+        assert_eq!(imported.done().not_games, 6, "{wanted:?}");
+    }
+}
+
+/// A refused archive is one problem and counts no member: the header of this 7z reads, its data is
+/// damaged, so the import refuses it whole (a scan, which reads no data, does count the text).
+#[test]
+fn an_archive_the_import_refuses_counts_none_of_its_members() {
+    let mut damaged = seven_z(&[("B.gba", &bytes("B", 4000)), ("b.txt", b"text")], false);
+    damaged[40] ^= 0xff;
+    let mut d = FakeDrive::new();
+    d.file("Damaged.7z", damaged);
+    let imported = request(&d, &every(), MemoryStage::new());
+    assert_eq!(imported.codes(), [Problem::BadArchive]);
+    assert_eq!(imported.done().not_games, 0);
+}
+
+/// ADR-048 A25 points 1 and 2: the scan marks the entries whose bytes decide and which it did not
+/// read, the disc images of an archive (a CHD container too). A loose one it has read (a container
+/// and a conflict included), a set and a cartridge are not marked.
+#[test]
+fn a_scan_marks_what_only_the_import_can_check() {
+    let both = xiso(&["default.xbe", "default.xex"]);
+    let mut d = FakeDrive::new();
+    d.file("Both.iso", both)
+        .file("Loose.chd", chd_container("loose"))
+        .file("set/Set.cue", cue(&[("Set.bin", "MODE1/2048")]))
+        .file("set/Set.bin", "an unsigned track")
+        .file("Iso.zip", zip(&[Z::file("Cube.iso", gamecube_disc("c"))]))
+        .file("Chd.zip", zip(&[Z::file("Zip.chd", chd_container("z"))]))
+        .file("Cart.zip", zip(&[Z::file("Zelda.nes", nes_rom("z"))]))
+        .file(
+            "Set.zip",
+            zip(&[
+                Z::file("Zip.cue", cue(&[("Zip.bin", "MODE1/2048")])),
+                Z::file("Zip.bin", "another track"),
+            ]),
+        );
+    let run = scan(&d);
+    assert_eq!(run.codes(), Vec::<Problem>::new());
+    let mut got: Vec<(&str, &str, bool)> = run
+        .scanned()
+        .iter()
+        .map(|e| (e.members[0].name.as_str(), e.group.as_str(), e.unchecked))
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            ("Both.iso", "", false),
+            ("Cube.iso", "", true),
+            ("Loose.chd", "", false),
+            ("Set.cue", "", false),
+            ("Zelda.nes", "nes", false),
+            ("Zip.chd", "", true),
+            ("Zip.cue", "", false),
+        ]
+    );
 }
 
 /// A20 points 2 and 3 with RUY-1903's row (`md` in `signed_extensions`, the Mega Drive's `SEGA` at

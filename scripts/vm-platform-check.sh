@@ -147,7 +147,8 @@
 # DBUS_SYSTEM_BUS_ADDRESS socket, its xdg-dbus-proxy's, reached through /proc/<pid>/root as the instance's user, so the
 # door identifies exactly that instance. org.ruyaos.RomManager launched through Session1: the door's journal has its
 # launch record and binds it, ListSystems is ok, and every served member answers the probe's arguments that are not of
-# their form on their merits (invalid-argument, or ok for those that take none). (l).7, each refused (ListSystems and a
+# their form on their merits (invalid-argument, or ok for those that take none); each import job ListJobs has carries the
+# four counts and a boolean mine (RUY-1960; none kept: an info line). (l).7, each refused (ListSystems and a
 # Delete not-allowed) with no launch record of its scope at the door: (i) a plain `flatpak run --installation=ruyaos
 # --device=input` as the profile user; (ii) the same with --command, --env, --runtime (the fixture runtime in /var),
 # --app-path= (an empty /app), --usr-path, --devel, --sandbox (no system bus at all also counts, with [Instance] sandbox=true; a process gone before the call fails) and an extra context
@@ -1974,6 +1975,16 @@ check_manage_launch() {
     out="$(mg_ask "$user" "$mg_dir" invalid | sed -n 's/^manage //p')"
     [ "$out" = "$mg_invalid_want" ] && ok "admitted, every served member judges the arguments (the ones that take them: invalid-argument; the others: ok)" \
         || bad "the launched instance's calls with arguments not of their form: '$(echo $out)', want '$(echo $mg_invalid_want)'"
+    # The jobs the console keeps (an import of vm-roms-check.sh import or the player's), as an app reads them (RUY-1960).
+    out="$(mg_ask "$user" "$mg_dir" jobs | grep '^jobs ')"
+    case "$out" in
+        "jobs ok 0 0") echo "info: ListJobs is empty: no import job is kept (vm-roms-check.sh import leaves some), so their counts are not read" ;;
+        "jobs ok "*) # shellcheck disable=SC2086 # the two numbers, split on purpose
+            set -- ${out#jobs ok }
+            [ "$1" = "$2" ] && ok "each of the $1 jobs of ListJobs has the four counts and a boolean mine" \
+                || bad "ListJobs: $2 of $1 jobs have the four counts and a boolean mine" ;;
+        *) bad "ListJobs from the launched instance: '$out'" ;;
+    esac
 }
 
 # A15 (l).7: runs of the manager's id the console did not launch, each refused and bound to no record.

@@ -1,0 +1,504 @@
+import QtQuick
+import QtTest
+import RuyaShell
+import "LiveRows.js" as LiveRows
+
+// Home's column of rows (RUY-1881, 04 §5.7, 02 §1.10) with made-up rows: the places of the rows and the cards at 1080p, the
+// focus path, and where the player lands when a card or a row leaves. Home itself is in tst_home.
+Item {
+    id: host
+    width: 1920
+    height: 1080
+
+    readonly property var a: ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"]
+    readonly property var b: ["b0", "b1", "b2"]
+    readonly property var c: ["c0", "c1", "c2", "c3", "c4", "a3", "c6", "c7", "c8", "c9", "c10", "c11"]
+
+    Component { id: idModelComponent; IdModel {} }
+    Component {
+        id: columnComponent
+        HomeColumn {
+            anchors.fill: parent
+            marginX: 96
+            slotTop: 456
+            topLimit: 170
+            clearBottom: 898
+            onTopReached: above.forceActiveFocus()
+            onLastRowGone: above.forceActiveFocus()
+        }
+    }
+
+    // What stands for the hero: it takes the focus above the rows, as the Shell's does.
+    Item {
+        id: above
+        property HomeColumn column: null
+        onActiveFocusChanged: if (activeFocus && column) column.toTop()
+    }
+    Item { id: elsewhere }                       // a page or a menu over Home
+
+    SignalSpy { id: acceptedSpy; signalName: "accepted" }
+    SignalSpy { id: optionsSpy; signalName: "optionsRequested" }
+    SignalSpy { id: leftSpy; signalName: "lastRowGone" }
+
+    TestCase {
+        id: tc
+        name: "HomeColumn"
+        when: windowShown
+
+        property HomeColumn column: null
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+        }
+        function cleanup() {
+            DeviceSettings.reducedMotion = false
+            host.width = 1920
+            above.column = null
+        }
+
+        function threeRows() {
+            return [{ id: "one", title: "One", ids: host.a }, { id: "two", title: "Two", ids: host.b },
+                    { id: "three", title: "Three", ids: host.c }]
+        }
+        function make(rows, props) {
+            tc.column = createTemporaryObject(columnComponent, host, Object.assign({ rows: rows ?? threeRows() }, props ?? {}))
+            verify(tc.column)
+            above.column = tc.column
+            for (const spy of [acceptedSpy, optionsSpy, leftSpy]) {
+                spy.target = tc.column
+                spy.clear()
+            }
+            tc.column.enter()
+            verify(tc.column.activeFocus)
+        }
+        function row(id) { return findChild(tc.column, "homeRow_" + id) }
+        function list(id) { return findChild(tc.column, "homeCards_" + id) }
+        function card(rowId, id) {
+            list(rowId).forceLayout()                  // its cards come with the next frame
+            return findChild(tc.column, "homeCard_" + rowId + "_" + id)
+        }
+        function topOf(id) { return row(id).mapToItem(host, 0, 0).y }
+        function rest(id, y) { tryVerify(() => Math.abs(topOf(id) - y) < 0.01, 2000, id + " rests at " + y + ", is at " + topOf(id)) }
+        // The place of card `index` of a row when it rests: the scroll offset of 04 §5.7.
+        function restOffset(rowId, offset, message) {
+            tryVerify(() => Math.abs(scrolled(rowId) - offset) < 0.5, 2000,
+                      message + ": offset " + scrolled(rowId) + ", expected " + offset)
+        }
+        // How far the row's first card is left of its place, from where the cards are drawn.
+        function scrolled(rowId) {
+            const l = list(rowId)
+            l.forceLayout()
+            return 96 + l.currentIndex * 248 - (l.currentItem.x - l.contentX)
+        }
+        function at() { return tc.column.currentRowId + ":" + tc.column.currentId }
+        function press(key, times) {
+            for (let i = 0; i < (times ?? 1); ++i)
+                keyClick(key)
+        }
+
+        // ---- the places ----
+
+        function test_a_row_is_442_high_and_its_parts_lie_as_designed() {
+            make()
+            compare(row("one").implicitHeight, 442)
+            compare(tc.column.pitch, 458)
+            const title = findChild(tc.column, "homeRowTitle_one")
+            compare(title.mapToItem(host, 0, 0), Qt.point(120, 456))
+            compare(title.height, 60)
+            const first = card("one", "a0")
+            compare(list("one").mapToItem(host, 0, 0).y, 524)
+            compare(first.width, 224)
+            compare(first.artHeight, 336)
+            compare(first.height, 374)
+            compare(first.x - list("one").contentX, 96)
+            compare(card("one", "a1").x - first.x, 248)
+        }
+
+        function test_the_focused_row_lies_at_the_slot_and_the_others_a_pitch_apart() {
+            make()
+            rest("one", 456)
+            rest("two", 914)
+            rest("three", 1372)
+            keyClick(Qt.Key_Down)
+            rest("two", 456)
+            rest("one", -2)
+            rest("three", 914)
+            keyClick(Qt.Key_Down)
+            rest("three", 456)
+            rest("two", -2)
+            keyClick(Qt.Key_Up)
+            rest("two", 456)
+        }
+
+        function test_only_the_focused_row_and_the_next_title_are_drawn_at_rest() {
+            make()
+            verify(row("one").cardsShown && list("one").visible)
+            verify(row("two").visible, "its title peeks")
+            verify(!list("two").visible, "its cards are not drawn")
+            verify(!row("three").visible)
+            keyClick(Qt.Key_Down)
+            verify(list("two").visible, "drawn from the first step of the move")
+            tryVerify(() => !row("one").visible, 2000, "the row above has faded out")
+            rest("two", 456)
+            verify(row("three").visible)
+            verify(!list("three").visible)
+            keyClick(Qt.Key_Up)
+            verify(row("one").opacity < 1 || Theme.glideMs === 0)
+            tryCompare(row("one"), "opacity", 1)
+            rest("one", 456)
+            tryVerify(() => !list("two").visible, 2000)
+        }
+
+        function test_reduced_motion_moves_at_once() {
+            DeviceSettings.reducedMotion = true
+            make()
+            keyClick(Qt.Key_Down)
+            compare(topOf("two"), 456)
+            compare(row("one").visible, false)
+        }
+
+        function test_the_row_scrolls_by_the_least_that_keeps_the_card_inside() {
+            make()
+            press(Qt.Key_Down, 2)
+            press(Qt.Key_Left, 11)
+            for (let i = 0; i < host.c.length; ++i) {
+                restOffset("three", Math.max(0, 248 * i - 1504), "right to card " + i)
+                keyClick(Qt.Key_Right)
+            }
+            const far = 248 * 11 - 1504
+            for (let i = host.c.length - 1; i >= 0; --i) {
+                restOffset("three", Math.min(far, 248 * i), "left to card " + i)
+                keyClick(Qt.Key_Left)
+            }
+        }
+
+        function test_a_card_the_safe_area_cuts_is_dimmed_but_never_the_focused_one() {
+            make()
+            tryCompare(card("one", "a7"), "opacity", Theme.peekOpacity)
+            for (const id of host.a.slice(0, 7))
+                compare(card("one", id).opacity, 1, id + " is whole")
+            press(Qt.Key_Right, 7)
+            tryCompare(card("one", "a7"), "opacity", 1)
+            tryCompare(card("one", "a0"), "opacity", Theme.peekOpacity)
+            restOffset("one", 232, "the last card")
+        }
+
+        function test_a_row_keeps_its_place_while_the_player_is_elsewhere() {
+            make()
+            press(Qt.Key_Right, 7)
+            restOffset("one", 232, "the last card")
+            keyClick(Qt.Key_Down)
+            rest("two", 456)
+            restOffset("one", 232, "from another row")
+            keyClick(Qt.Key_Up)
+            compare(at(), "one:a7")
+            restOffset("one", 232, "and back")
+        }
+
+        // Every step of a held key lands, and the view keeps up with it: a step is a card, the view is never two behind.
+        function test_the_view_keeps_up_with_a_held_right() {
+            Theme.motionFactor = 1.0                   // the subject is the list's motion against the key's repeat
+            make()
+            press(Qt.Key_Down, 2)
+            press(Qt.Key_Left, 11)
+            wait(Theme.glideMs * 2)
+            let worst = 0
+            for (let i = 1; i < host.c.length; ++i) {
+                keyClick(Qt.Key_Right)
+                wait(33)
+                const c = list("three").currentItem
+                worst = Math.max(worst, c.x + c.width - list("three").contentX)
+            }
+            compare(at(), "three:c11")
+            verify(worst <= 1824 + 2 * 248, "the card's right edge got to " + worst)
+        }
+
+        function test_a_held_down_and_quick_turns_end_in_the_right_place() {
+            Theme.motionFactor = 1.0                   // the subject is a move that is still running
+            make()
+            press(Qt.Key_Down, 6)
+            compare(at(), "three:c0", "a held Down stops at the last row")
+            wait(40)
+            keyClick(Qt.Key_Up)
+            wait(40)
+            keyClick(Qt.Key_Down)
+            wait(40)
+            keyClick(Qt.Key_Up)
+            compare(at(), "two:b0")
+            rest("two", 456)
+            tryCompare(row("two"), "opacity", 1)
+            tryVerify(() => !row("one").visible && !list("three").visible)
+            verify(tc.column.activeFocus)
+        }
+
+        // ---- the size rule (lead, 2026-12-22) ----
+
+        function test_the_slot_moves_up_only_where_a_row_does_not_fit() {
+            make()
+            verify(tc.column.fits)
+            compare(tc.column.raised, false)
+            tc.column.clearBottom = 897                // one pixel short: measured, not a list of sizes
+            verify(tc.column.raised)
+            rest("one", 455)
+            compare(row("one").mapToItem(host, 0, row("one").implicitHeight).y, 897)
+            tc.column.clearBottom = 500                // not above the top bar's gap
+            rest("one", 170)
+            tc.column.clearBottom = 844
+            rest("one", 402)
+            keyClick(Qt.Key_Up)
+            verify(above.activeFocus)
+            compare(tc.column.raised, false, "with the focus on the hero nothing has moved")
+            rest("one", 456)
+        }
+
+        function test_it_stays_up_while_a_menu_has_the_focus() {
+            make(undefined, { clearBottom: 844 })
+            press(Qt.Key_Down)
+            elsewhere.forceActiveFocus()
+            verify(tc.column.raised)
+            rest("two", 402)
+            compare(at(), "two:b0")
+        }
+
+        // ---- the focus path ----
+
+        function test_the_focus_path() {
+            make()
+            compare(at(), "one:a0")
+            verify(card("one", "a0").focused)
+            press(Qt.Key_Right, 5)
+            compare(at(), "one:a5")
+            keyClick(Qt.Key_Down)
+            compare(at(), "two:b2", "the same place, kept to the row's length")
+            verify(!card("one", "a5").focused)
+            verify(card("two", "b2").focused)
+            keyClick(Qt.Key_Right)
+            compare(at(), "two:b2", "clamped at the last card")
+            keyClick(Qt.Key_Down)
+            compare(at(), "three:c2")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Down)
+            compare(at(), "three:c3", "nothing below")
+            keyClick(Qt.Key_Up)
+            compare(at(), "two:b2", "Up: the card the row last had")
+            keyClick(Qt.Key_Up)
+            compare(at(), "one:a5")
+            keyClick(Qt.Key_Up)
+            verify(above.activeFocus, "Up from the first row")
+            verify(!card("one", "a5").focused)
+            tc.column.enter()
+            compare(at(), "one:a5", "Down again: the card it last had")
+        }
+
+        function test_accept_and_options_act_on_the_current_card() {
+            make()
+            keyClick(Qt.Key_Return)
+            compare(acceptedSpy.count, 1)
+            keyClick(Qt.Key_Menu)
+            compare(optionsSpy.count, 1)
+            keyPress(Qt.Key_Return)
+            tryCompare(optionsSpy, "count", 2, 2000)
+            keyRelease(Qt.Key_Return)
+            compare(acceptedSpy.count, 1, "the release of a long press is no tap")
+        }
+
+        // Two rows may hold the same item: only the one the player is in lights up.
+        function test_an_item_in_two_rows_is_lit_in_one() {
+            make()
+            press(Qt.Key_Right, 3)
+            verify(card("one", "a3").focused)
+            tc.column.optionsOpenFor = "a3"
+            verify(card("one", "a3").anchored)
+            tc.column.optionsOpenFor = ""
+            press(Qt.Key_Down, 2)
+            press(Qt.Key_Right, 3)
+            compare(at(), "three:a3")
+            tc.column.optionsOpenFor = "a3"
+            verify(card("three", "a3").focused && card("three", "a3").anchored)
+            verify(!card("one", "a3").focused && !card("one", "a3").anchored)
+        }
+
+        function test_select_takes_the_first_row_that_has_the_item() {
+            make()
+            verify(!tc.column.select("none"))
+            verify(tc.column.select("c4"))
+            compare(at(), "three:c4")
+            verify(tc.column.select("a3"))
+            compare(at(), "one:a3")
+        }
+
+        function test_with_the_focus_above_the_column_is_at_its_first_row() {
+            make()
+            press(Qt.Key_Down, 2)
+            above.forceActiveFocus()                   // Home by the nav or LB, from row 3
+            compare(tc.column.currentRowId, "one")
+            rest("one", 456)
+        }
+
+        // ---- cards and rows that leave ----
+
+        function without(rowId, id) {
+            tc.column.rows = tc.column.rows.map(r => r.id === rowId ? { id: r.id, title: r.title, ids: r.ids.filter(i => i !== id) } : r)
+        }
+
+        function test_the_next_card_takes_over_else_the_previous() {
+            make()
+            press(Qt.Key_Right, 2)
+            without("one", "a2")
+            compare(at(), "one:a3")
+            verify(card("one", "a3").focused)
+            press(Qt.Key_Right, 5)
+            compare(at(), "one:a7")
+            without("one", "a7")
+            compare(at(), "one:a6")
+            verify(tc.column.activeFocus)
+            restOffset("one", 0, "six cards fit")
+        }
+
+        // Only the row's end moved here: the current card keeps its number.
+        function test_the_row_closes_up_when_cards_behind_the_current_one_leave() {
+            make([{ id: "one", title: "One", ids: host.a.concat(["b1", "b2", "b3"]) }])
+            tc.column.enter()
+            press(Qt.Key_Right, 10)
+            restOffset("one", 976, "the last card")
+            press(Qt.Key_Left, 3)
+            compare(at(), "one:a7")
+            restOffset("one", 976, "a card inside scrolls nothing")
+            tc.column.rows = [{ id: "one", title: "One", ids: host.a }]
+            compare(at(), "one:a7")
+            // The list pulls itself back too; the row's own number is where its next move starts.
+            compare(findChild(tc.column, "homeRow_one").offset, 232)
+            restOffset("one", 232, "no empty place behind the last card")
+        }
+
+        // The Shell makes the column before it has a size, and the cards come in two lists (Steam's after the sign-in).
+        function test_the_first_card_lies_at_the_edge_however_the_row_came_to_be() {
+            host.width = 0
+            make([{ id: "one", title: "One", ids: host.a }])
+            above.forceActiveFocus()
+            host.width = 1920
+            restOffset("one", 0, "sized after it was made")
+            tc.column.rows = [{ id: "one", title: "One", ids: ["n0", "n1", "n2"].concat(host.a) }]
+            compare(at(), "one:n0")
+            restOffset("one", 0, "cards came in front")
+            tc.column.enter()
+            press(Qt.Key_Right, 10)
+            restOffset("one", 976, "the last card")
+            host.width = 1280
+            restOffset("one", 10 * 248 - (1280 - 192 - 224), "a narrower screen keeps the card inside")
+        }
+
+        function test_the_focus_stays_on_its_item_when_the_row_changes() {
+            make()
+            press(Qt.Key_Right, 4)
+            const held = LiveRows.track(card("one", "a4"))
+            const other = LiveRows.track(card("two", "b1"))
+            tc.column.rows = [{ id: "one", title: "One", ids: ["a4", "n0", "a0", "a1", "a2", "a3", "a5", "a6"] }, threeRows()[1], threeRows()[2]]
+            compare(at(), "one:a4")
+            compare(row("one").currentIndex, 0)
+            LiveRows.verifySame(tc, held, "a card that moved")
+            LiveRows.verifySame(tc, other, "a card of another row")
+        }
+
+        // What arrives in front of the first card while the player is on the hero is what the hero shows.
+        function test_a_row_at_its_first_card_stays_there_while_the_player_is_not_in_it() {
+            make()
+            const grown = [{ id: "one", title: "One", ids: ["n0"].concat(host.a) }, threeRows()[1], threeRows()[2]]
+            above.forceActiveFocus()
+            tc.column.rows = grown
+            compare(at(), "one:n0")
+            tc.column.rows = threeRows()
+            tc.column.enter()
+            tc.column.rows = grown
+            compare(at(), "one:a0", "the player is on that card: it stays the current one")
+            keyClick(Qt.Key_Right)
+            above.forceActiveFocus()
+            tc.column.rows = threeRows()
+            compare(at(), "one:a1", "not at the first card: its item")
+        }
+
+        function test_the_row_below_takes_over_when_a_row_leaves() {
+            make()
+            press(Qt.Key_Down)
+            rest("two", 456)
+            const third = LiveRows.track(row("three"))
+            tc.column.rows = threeRows().map(r => r.id === "two" ? { id: "two", title: "Two", ids: [] } : r)
+            compare(at(), "three:c0")
+            verify(tc.column.activeFocus)
+            verify(card("three", "c0").focused)
+            fuzzyCompare(topOf("three"), 456, 0.05, "in its place at once")
+            compare(leftSpy.count, 0)
+            LiveRows.verifySame(tc, third, "the row that stays")
+        }
+
+        // With the focus on the hero or the nav the column is at its first row (04 §5.7), whichever row that is now.
+        function test_above_the_rows_the_column_stays_at_the_first_row_data() {
+            return [{ tag: "a row arrives above", order: ["new", "one", "two", "three"] },
+                    { tag: "two rows swap", order: ["two", "one", "three"] }]
+        }
+        function test_above_the_rows_the_column_stays_at_the_first_row(data) {
+            make()
+            above.forceActiveFocus()
+            tc.column.toTop()
+            const all = threeRows().concat([{ id: "new", title: "New", ids: ["n0", "n1"] }])
+            tc.column.rows = data.order.map(id => all.find(r => r.id === id))
+            compare(tc.column.currentRowId, data.order[0])
+            rest(data.order[0], 456)
+            verify(list(data.order[0]).visible, "its cards are drawn")
+            tc.column.enter()
+            compare(tc.column.currentRowId, data.order[0], "Down enters the first row")
+        }
+
+        function test_an_id_that_stood_twice_is_cut_to_the_list() {
+            const model = createTemporaryObject(idModelComponent, host)
+            const ids = () => Array.from({ length: model.count }, (_, i) => model.get(i).itemId)
+            model.sync(["d", "b", "a", "a", "d", "a"])
+            compare(ids(), ["d", "b", "a", "a", "d", "a"])
+            model.sync(["d"])
+            compare(ids(), ["d"])
+        }
+
+        function test_a_row_that_leaves_above_moves_nothing() {
+            make()
+            press(Qt.Key_Down, 2)
+            keyClick(Qt.Key_Right)
+            rest("three", 456)
+            tc.column.rows = threeRows().slice(1)
+            compare(topOf("three"), 456)
+            compare(at(), "three:c1")
+        }
+
+        function test_the_last_row_leaving_sends_the_player_to_the_hero() {
+            make()
+            press(Qt.Key_Down, 2)
+            tc.column.rows = threeRows().slice(0, 2)
+            compare(leftSpy.count, 1)
+            verify(above.activeFocus)
+            compare(tc.column.currentRowId, "one")
+            rest("one", 456)
+        }
+
+        function test_all_rows_leaving_sends_the_player_to_the_hero() {
+            make()
+            tc.column.rows = []
+            verify(tc.column.empty)
+            compare(tc.column.currentId, "")
+            verify(above.activeFocus)
+            tc.column.rows = threeRows()
+            compare(at(), "one:a0")
+        }
+
+        // The game that was played out of the last row: Home learns it while the game or a page has the focus.
+        function test_a_row_that_left_meanwhile_is_told_when_the_focus_comes_back() {
+            make()
+            press(Qt.Key_Down, 2)
+            elsewhere.forceActiveFocus()
+            tc.column.rows = threeRows().slice(0, 2)
+            compare(leftSpy.count, 0)
+            verify(elsewhere.activeFocus)
+            tc.column.forceActiveFocus()
+            compare(leftSpy.count, 1)
+            verify(above.activeFocus)
+        }
+    }
+}

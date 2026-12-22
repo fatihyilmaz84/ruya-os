@@ -46,7 +46,7 @@ function Enter-HostLock([string]$Name, [string]$InfoName, [string]$Worktree, [do
     $now = Get-Date
     $me = @{ pid = $PID; processStart = (Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks; arrival = $now.ToUniversalTime().Ticks
              worktree = $Worktree; resource = $Resource; started = $now.ToString("o"); last = $now.ToString("o"); waitedMin = 0; holder = "" }
-    $queued = Write-HostLockWaitRecord $waitRecord $me          # no record, no queue: the plain mutex
+    $queued = Write-JsonFile $waitRecord $me          # no record, no queue: the plain mutex
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $got = $false; $abandoned = $false; $blocked = $false; $nextNote = 0.0; $nextBeat = $BeatSec
     try {
@@ -71,7 +71,7 @@ function Enter-HostLock([string]$Name, [string]$InfoName, [string]$Worktree, [do
             }
             if ($queued -and $clock.Elapsed.TotalSeconds -ge $nextBeat) {
                 $me.last = (Get-Date).ToString("o"); $me.waitedMin = [int]$waited; $me.holder = Get-HostLockWho $ahead $info
-                $null = Write-HostLockWaitRecord $waitRecord $me
+                $null = Write-JsonFile $waitRecord $me
                 $nextBeat = $clock.Elapsed.TotalSeconds + $BeatSec
             }
             if ($clock.Elapsed.TotalSeconds -ge $nextNote) {
@@ -130,8 +130,9 @@ function Get-HostLockWaitRecord([string]$InfoName, [string]$Worktree) {
     return (Join-Path (Get-HostLockDir) ("{0}.wait-{1}.{2}.json" -f [IO.Path]::GetFileNameWithoutExtension($InfoName), $leaf, $PID))
 }
 
-# Written beside and renamed over, so a reader never sees half a record. False = not written.
-function Write-HostLockWaitRecord([string]$Path, [hashtable]$Record) {
+# A small JSON file, written beside and renamed over, so a reader never sees half of it (the wait records here, the
+# records of green parts in lib-test-parts.ps1). False = not written.
+function Write-JsonFile([string]$Path, [hashtable]$Record) {
     try {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) -ErrorAction Stop | Out-Null
         $temp = [IO.Path]::ChangeExtension($Path, ".tmp")
@@ -181,17 +182,17 @@ function Show-HostLockWaitRecords([string]$Worktree) {
     return $said
 }
 
-# Runs `dev.ps1 test` (or -Mode docs) for a gate (merge-gate.ps1, push-main.ps1): the lock wait lines show live (a
-# gate queued behind other runs must say so, RUY-1978), everything else is kept in Text. Code is dev.ps1's exit code:
-# $HostLockNotRunExit = nothing was tested (not a red run; the NOT RUN line says why). Whether the run counts as
-# green is Get-RunGaps' decision (green-marker.ps1), which also needs Mode and Started (UTC).
-function Invoke-DevTest([string]$Dev, [string]$Mode = "test") {
+# Runs `dev.ps1 test` for a gate (merge-gate.ps1, push-main.ps1): the lock wait lines show live (a gate queued behind
+# other runs must say so, RUY-1978), and so does which parts it runs or reuses and why (RUY-1998); everything else is
+# kept in Text. Code is dev.ps1's exit code: $HostLockNotRunExit = nothing was tested (not a red run; the NOT RUN line
+# says why). Whether the run counts as green is Get-RunGaps' decision (green-marker.ps1), which also needs Started (UTC).
+function Invoke-DevTest([string]$Dev) {
     $started = (Get-Date).ToUniversalTime()
-    $lines = @(& $Dev $Mode *>&1 | ForEach-Object {
+    $lines = @(& $Dev test *>&1 | ForEach-Object {
         $t = "$_"
-        if ($t -match '^\s*(waiting for |taking over |gave up waiting|NOT RUN)') { Write-Host $t }
+        if ($t -cmatch '^\s*(waiting for |taking over |gave up waiting|NOT RUN)|^    (RUN|REUSED) ') { Write-Host $t }
         $t
     })
     $code = $LASTEXITCODE
-    return [pscustomobject]@{ Mode = $Mode; Started = $started; Text = ($lines -join "`n"); Code = $code; NotRun = ($code -eq $HostLockNotRunExit -or ($lines -match '^NOT RUN:').Count -gt 0) }
+    return [pscustomobject]@{ Started = $started; Text = ($lines -join "`n"); Code = $code; NotRun = ($code -eq $HostLockNotRunExit -or ($lines -match '^NOT RUN:').Count -gt 0) }
 }

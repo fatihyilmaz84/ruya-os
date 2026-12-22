@@ -20,6 +20,7 @@ Item {
     SignalSpy { id: finishedSpy; target: ImportSession; signalName: "finished" }
     SignalSpy { id: locationsSpy; target: GameData; signalName: "locationsFinished" }
     SignalSpy { id: cancelSpy; target: GameData; signalName: "cancelJobFinished" }
+    SignalSpy { id: problemsSpy; target: GameData; signalName: "jobProblemsFinished" }
     SignalSpy { id: importSpy; target: GameData; signalName: "importFinished" }
 
     // The order in which ScanFinished and the Scan reply reached the shell.
@@ -60,6 +61,7 @@ Item {
             finishedSpy.clear()
             locationsSpy.clear()
             cancelSpy.clear()
+            problemsSpy.clear()
             importSpy.clear()
         }
 
@@ -89,6 +91,7 @@ Item {
             compare(ImportSession.result.not_games, 2)
             compare(ImportSession.systems.map(s => s.system), ["snes", "psx", ""])
             compare(ImportSession.systems[1].multi_disc, 1)
+            compare(ImportSession.systems.map(s => s.unchecked), [0, 0, 1])
             compare(ImportSession.incomplete.length, 1)
             compare(ImportSession.incomplete[0].title, "Mock Chronicle")
             compare(ImportSession.incomplete[0].missing, ["Mock Chronicle (Disc 2).chd"])
@@ -442,6 +445,62 @@ Item {
             verify(GameData.jobs[0].owner === undefined, "the owner stays beside the record")
             signIn("p2", "")
             tryVerify(() => !GameData.jobs[0].mine)
+        }
+
+        // The Job record's counts in the shell's names, [added, duplicates, notGames, problems].
+        function counts(job) {
+            return [job.added, job.duplicates, job.notGames, job.problems]
+        }
+
+        // JobProblems of `job`: [status, records].
+        function askProblems(job) {
+            const before = problemsSpy.count
+            const call = GameData.jobProblems(job)
+            tryCompare(problemsSpy, "count", before + 1)
+            const args = problemsSpy.signalArguments[before]
+            compare(args[0], call)
+            return [args[1], args[2]]
+        }
+
+        // RUY-1960 (ADR-048 A21 points 3 and 4): what the import did is counted on the job and named by
+        // JobProblems once it finished, the problems before the duplicates; while it runs both are empty.
+        function test_a_finished_job_tells_what_it_did() {
+            GameData.mockHoldJob(true)
+            scanTo("ready")
+            ImportSession.toggle("psx")
+            verify(ImportSession.importNow("p1"))
+            tryVerify(() => GameData.jobs.length === 1)
+            const id = GameData.jobs[0].id
+            compare(counts(GameData.jobs[0]), [0, 0, 0, 0])
+            let answer = askProblems(id)
+            compare(answer[0], "ok")
+            compare(answer[1].length, 0)
+            GameData.mockStepJob()
+            compare(GameData.job(id).phase, "copy")
+            compare(counts(GameData.job(id)), [0, 0, 0, 0])
+            GameData.mockStepJob()
+            compare(GameData.job(id).state, "finished")
+            compare(counts(GameData.job(id)), [3 + 1, 1, 2, 2], "the chosen groups' games")
+            answer = askProblems(id)
+            compare(answer[0], "ok")
+            compare(answer[1].map(p => p.reason), ["unsupported", "too-large", "duplicate"])
+            compare(answer[1][1], { file: "snes/Pack.7z", member: "Mock Quest (USA).sfc", reason: "too-large",
+                                    code: "member-too-large" })
+            compare(calls("jobProblems").map(c => c.job), [id, id])
+            compare(askProblems("job-99")[0], "not-found")
+            GameData.mockFault("failed")
+            compare(askProblems(id), ["failed", []])
+        }
+
+        function test_an_archive_that_ended_the_helper_is_named() {
+            GameData.mockJobFailure("bad-archive")
+            scanTo("ready")
+            verify(ImportSession.importNow("p1"))
+            tryVerify(() => ImportSession.job.state === "finished")
+            compare(counts(ImportSession.job), [0, 0, 0, 1])
+            const problems = askProblems(ImportSession.job.id)[1]
+            compare(problems.length, 1)
+            compare([problems[0].reason, problems[0].code], ["damaged", "bad-archive"])
         }
 
         function test_a_failed_job_ends_with_its_reason() {

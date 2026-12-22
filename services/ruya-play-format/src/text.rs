@@ -23,6 +23,17 @@ fn is_line_separator(c: char) -> bool {
     matches!(c, '\u{2028}' | '\u{2029}')
 }
 
+/// Check that `s` shows something: a text of nothing but white space is drawn as nothing.
+pub fn check_visible(s: &str) -> Result<(), TextFault> {
+    if s.chars().all(char::is_whitespace) {
+        return Err((
+            codes::TEXT_EMPTY,
+            "The text has only white space; write something or leave the field out.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Check that `s` is plain text: no control characters and no Unicode line separators (a line break,
 /// `\n`, only when `multiline`), no bidi overrides, no zero-width characters, no markup, no inline
 /// links.

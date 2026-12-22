@@ -148,6 +148,7 @@ fn requires_rom_is_strict_in_the_schema_too() {
         ("sha1", json!("abc")),
         ("sha1", json!(ROM_SHA1.to_uppercase())),
         ("label", json!("")),
+        ("label", json!(" \u{a0}\u{3000}")),
         ("label", json!("x".repeat(33))),
         ("label", json!("USA\nAllow")),
         ("label", json!("USA\u{2028}Allow")),

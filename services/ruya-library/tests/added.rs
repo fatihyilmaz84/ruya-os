@@ -5,49 +5,13 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use ruya_library::catalog::{Item, Kind, Scan, Source};
+use ruya_library::catalog::Scan;
 use ruya_library::dbus::{Dict, LibraryIface, Sources};
-use ruya_library::flatpak::AppLister;
-use ruya_library::profile_items::{self, Game, SteamRead};
-use ruya_library::roms::RomInfo;
 
-/// The `flatpak list` rows, changed by the test between scans; a failing list when `broken`, no
-/// image installation when `no_image`.
-#[derive(Clone, Default)]
-struct Lister {
-    rows: Arc<Mutex<String>>,
-    broken: Arc<Mutex<bool>>,
-    image: Arc<Mutex<String>>,
-    no_image: Arc<Mutex<bool>>,
-}
-
-impl Lister {
-    fn set(&self, rows: &str) {
-        *self.rows.lock().unwrap() = rows.to_owned();
-    }
-}
-
-impl AppLister for Lister {
-    fn list(&self, installation: ruya_flatpak::Installation) -> Result<Option<String>, String> {
-        if *self.broken.lock().unwrap() {
-            return Err("no flatpak".into());
-        }
-        Ok(match installation {
-            ruya_flatpak::Installation::System => Some(self.rows.lock().unwrap().clone()),
-            ruya_flatpak::Installation::Image => {
-                (!*self.no_image.lock().unwrap()).then(|| self.image.lock().unwrap().clone())
-            }
-        })
-    }
-    fn desktop_entry(&self, _: ruya_flatpak::Installation, _: &str) -> Option<String> {
-        None
-    }
-    fn metainfo(&self, _: ruya_flatpak::Installation, _: &str) -> Option<String> {
-        None
-    }
-}
+mod common;
+use common::{rom, steam_read, Lister};
 
 struct Run {
     lister: Lister,
@@ -86,54 +50,9 @@ impl Run {
     }
 }
 
-fn rom(n: u8) -> Item {
-    Item {
-        id: ruya_ids::rom_item(&ruya_ids::entry_id_from([n; ruya_ids::ENTRY_ID_BYTES])),
-        kind: Kind::Game,
-        title: format!("Set {n}"),
-        source: Source::Rom,
-        launch: String::new(),
-        art: Vec::new(),
-        last_played: 0,
-        added: 0,
-        play: None,
-        declared: Vec::new(),
-        rom: Some(RomInfo {
-            system: "psx".into(),
-            system_name: "PlayStation".into(),
-            region: None,
-            members: 1,
-            discs: 1,
-            available: true,
-            sha1: None,
-            size: 0,
-            ports: Vec::new(),
-        }),
-        systems: Vec::new(),
-        image: false,
-    }
-}
-
 /// A profile's read, as PutProfileItems takes the reader's document.
 fn steam(appids: &[&str]) -> Scan {
     steam_read(appids, &[], true)
-}
-
-fn steam_read(appids: &[&str], not_ready: &[&str], complete: bool) -> Scan {
-    let games: Vec<Game> = appids
-        .iter()
-        .map(|id| Game {
-            appid: (*id).into(),
-            name: format!("Game {id}"),
-            last_played: 0,
-        })
-        .collect();
-    profile_items::decode(&profile_items::encode(&SteamRead {
-        games,
-        not_ready: not_ready.iter().map(|id| (*id).to_owned()).collect(),
-        complete,
-    }))
-    .unwrap()
 }
 
 /// What ListItems serves as `added`, by item id.

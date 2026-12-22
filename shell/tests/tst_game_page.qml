@@ -141,7 +141,7 @@ Item {
             compare(panel.currentKey, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
-            tryVerify(() => find("recentRow").activeFocus || find("homePlay").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused || find("homePlay").activeFocus, 2000)
         }
 
         // ---- the header by state ----
@@ -529,9 +529,9 @@ Item {
         function test_the_options_menus_details_opens_the_page_for_a_steam_card() {
             start()
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").focused, 2000)
             keyClick(Qt.Key_Right)                       // Counter Strike
-            compare(find("recentRow").currentItem.itemId, "steam:730")
+            compare(find("homeRow_continue").currentItem.itemId, "steam:730")
             keyClick(Qt.Key_Menu)
             tryVerify(() => find("optionsMenu").shown)
             compare(find("optionsMenu").rows[0].id, "details")
@@ -540,7 +540,7 @@ Item {
             compare(tc.shell.currentParams.id, "steam:730")
             keyClick(Qt.Key_Escape)
             tryCompare(tc.shell, "currentPage", "")
-            tryVerify(() => find("recentRow").activeFocus, 2000, "the card has the focus again")
+            tryVerify(() => find("homeRow_continue").focused, 2000, "the card has the focus again")
         }
 
         function test_uninstall_asks_the_shared_dialog() {

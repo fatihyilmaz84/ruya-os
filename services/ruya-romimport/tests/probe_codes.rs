@@ -47,7 +47,7 @@ fn the_probes_tables_are_the_wires() {
         table(&probe, "REFUSALS"),
         ours(Refusal::ALL, Refusal::code, Refusal::as_str)
     );
-    // The probe speaks the wire's version (2 since ADR-048 A16's scan).
+    // The probe speaks the wire's version (3 since ADR-048 A21.7 and A25).
     let version = format!("ROMIMPORT_VERSION = {}\n", ruya_romimport::wire::VERSION);
     assert!(
         probe.contains(&version),

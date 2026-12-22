@@ -3,7 +3,9 @@
 #
 #   .\scripts\dev.ps1 check     # prerequisites present?
 #   .\scripts\dev.ps1 build     # configure (first time) + build the shell
-#   .\scripts\dev.ps1 test      # EVERYTHING that must pass before a commit (text lint, rust, shell)
+#   .\scripts\dev.ps1 test      # EVERYTHING that must pass before a commit (text lint, rust, shell); a part (rust, qt, vmlint)
+#                                # whose inputs are those of a green run under 24 h old is REUSED (ADR-061)
+#   .\scripts\dev.ps1 test -Full      # the same, and nothing is reused (before a release or an image)
 #   .\scripts\dev.ps1 run       # start the shell in a window with mock services
 #   .\scripts\dev.ps1 shots     # run the screenshot tests on real windows, save to output\shell-shots
 #   .\scripts\dev.ps1 rust      # Rust checks only (fmt, clippy for Windows + Linux, tests)
@@ -36,15 +38,18 @@ param(
     [int]$Repeat = 1,
     # qml and shots only (RUY-1649): an app's folder name under apps\ (rom-manager). The test names are then that
     # app's apps\<App>\tests files and only its runner runs; `shots -App x` with no name takes all of its screenshots.
-    [Alias("App")][string]$AppFolder = ""
+    [Alias("App")][string]$AppFolder = "",
+    # test only (RUY-1998): run every part, also one that a green run under 24 hours old proves (lib-test-parts.ps1).
+    [switch]$Full
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 
 # Native tools write progress to stderr; never let PowerShell turn that into errors.
 $ErrorActionPreference = "Continue"
 $Repo = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot "green-marker.ps1")         # Format-GreenMarker / Read-GreenMarker / Select-GreenProof (RUY-1981)
-. (Join-Path $PSScriptRoot "lib-host-lock.ps1")      # Enter-HostLock / Exit-HostLock: the shots and full-test locks (RUY-1969)
+# What `test` may reuse (ADR-061, RUY-1998). It brings green-marker.ps1 (the green marker and the map, RUY-1981) and
+# lib-host-lock.ps1 (Enter-HostLock / Exit-HostLock: the shots and full-test locks, RUY-1969), $QtDir and Find-CMake.
+. (Join-Path $PSScriptRoot "lib-test-parts.ps1")
 # The most a full `test` waits for the full-test lock (RUY-1969/1989). The mutex proves its holder is alive (a dead
 # holder's lock is taken over at once), so a wait only ends by the cap. A full run takes 25-60 min, so a queue of
 # three ahead is 75-180 min; 240 covers that with room and still ends a wait that hangs behind a stuck run.
@@ -56,7 +61,6 @@ $FullTestMutex = if ($env:RUYA_FULLTEST_MUTEX) { $env:RUYA_FULLTEST_MUTEX } else
 $script:LockNotRun = $null
 $script:TreeMove = $null
 $null = Show-HostLockWaitRecords $Repo         # a run of this worktree that was killed while it waited says so now
-$QtDir = if ($env:RUYA_QT_DIR) { $env:RUYA_QT_DIR } else { "D:\dev\Qt\6.10.3\msvc2022_64" }
 $ShellBuild = Join-Path $Repo "shell\build-win"
 # RuyaKit and RuyaPlatform alone, SHARED (Test-RuyaKitModule): the import folder the apps build against.
 $KitBuild = Join-Path $Repo "shell\build-kit-win"
@@ -212,31 +216,25 @@ function Invoke-CargoDeny([string[]]$DenyArgs) {
     return $r.ExitCode
 }
 
-# The real CMake. devkitPro (MSYS2) puts its own cmake first on PATH, and that one can't drive the
-# Visual Studio generator, so never trust PATH: %ProgramFiles%\CMake, then the copy Visual Studio
-# ships, then whatever PATH has.
-function Find-CMake {
-    $candidates = @(Join-Path $env:ProgramFiles "CMake\bin\cmake.exe")
-    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
-        if (-not $root) { continue }
-        $candidates += @(Get-ChildItem (Join-Path $root "Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe") -ErrorAction SilentlyContinue |
-            ForEach-Object { $_.FullName })
-    }
-    foreach ($c in $candidates) { if (Test-Path $c) { return $c } }
-    $onPath = Get-Command cmake -ErrorAction SilentlyContinue
-    if ($onPath) { return $onPath.Source }
-    Write-Host "cmake not found (install CMake or Visual Studio's C++ workload). See docs/dev-setup.md." -ForegroundColor Red
-    exit 2
+# The one way for a step or a mode to end dev.ps1 at once, for a run that could not test: an exit code that is never 0. A
+# plain `exit` below the switch is taken for a run that was cut short (RUY-2055; lint-exception-traps.ps1 finds it in a function).
+function Stop-Run([ValidateRange(1, 255)][int]$Code) {
+    $script:Ended = "stopped"
+    exit $Code
 }
 
 function Use-Qt {
     if (-not (Test-Path (Join-Path $QtDir "bin\Qt6Core.dll"))) {
         Write-Host "Qt not found at $QtDir (set RUYA_QT_DIR). See docs/dev-setup.md." -ForegroundColor Red
-        exit 2
+        Stop-Run 2
     }
     if (-not ($env:PATH -like "*$QtDir\bin*")) { $env:PATH = "$QtDir\bin;$env:PATH" }
     # MSBuild and CMake's own sub-calls look cmake up on PATH too: put the real one first.
     $script:CMake = Find-CMake
+    if (-not $script:CMake) {
+        Write-Host "cmake not found (install CMake or Visual Studio's C++ workload). See docs/dev-setup.md." -ForegroundColor Red
+        Stop-Run 2
+    }
     $cmakeBin = Split-Path -Parent $script:CMake
     if (-not ($env:PATH -like "$cmakeBin;*")) { $env:PATH = "$cmakeBin;$env:PATH" }
 }
@@ -246,7 +244,11 @@ function Do-Check {
     $ok = $true
     foreach ($tool in "git", "cmake", "cargo", "rustup") {
         $found = Get-Command $tool -ErrorAction SilentlyContinue
-        if ($tool -eq "cmake") { Write-Host "    cmake : $(Find-CMake) (used by dev.ps1)"; continue }
+        if ($tool -eq "cmake") {
+            $cmake = Find-CMake
+            if ($cmake) { Write-Host "    cmake : $cmake (used by dev.ps1)" } else { Write-Host "    cmake : MISSING" -ForegroundColor Red; $ok = $false }
+            continue
+        }
         if ($found) { Write-Host "    $tool : $($found.Source)" } else { Write-Host "    $tool : MISSING" -ForegroundColor Red; $ok = $false }
     }
     if (Test-Path (Join-Path $QtDir "bin\Qt6Core.dll")) { Write-Host "    Qt   : $QtDir" } else { Write-Host "    Qt   : MISSING at $QtDir" -ForegroundColor Red; $ok = $false }
@@ -312,6 +314,12 @@ function Do-Rust {
     $test = Invoke-NativeCaptured (Get-Command cargo).Source @("test", "--features", "ruya-platform/dev-mock", "--locked", "-q") "cargo-test"
     if ($test.Text) { Write-Host $test.Text }
     Record "cargo test" ($test.ExitCode -eq 0)
+    Pop-Location
+}
+
+# A core step of `test`, not of the rust part: a new advisory must turn a run red the same day, whatever changed (RUY-1998).
+function Test-CargoDeny {
+    Push-Location $Services
     # The supply-chain workflow's own command (RUY-1395: a new advisory reached main first on GitHub).
     # It fetches the advisory database, so it runs only where cargo-deny is installed (RUY-19).
     if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
@@ -1092,6 +1100,20 @@ function Test-LinuxBash {
             while (-not (Test-Path -LiteralPath $flag) -and $clock.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 200 }
             if (-not (Test-Path -LiteralPath $flag)) { $problems += "the compaction lock holder never took its lock" }
             else { $problems += & $one "WSL compacting" "free-space\.ps1 is compacting WSL's disk; run again when it has ended$" @{ CompactLock = $lockName } }
+            # RUY-1998: the state line is the same twice, another one after one package changed its version, and
+            # an exception when rpm, the distribution, the user or the compaction makes it unreadable (then vmlint runs).
+            $changed = Join-Path $fx "changed\scripts\linux-bash.sh"; $broken = Join-Path $fx "broken\scripts\linux-bash.sh"
+            foreach ($copy in @($changed, "rpm -qa | sed '1s/`$/.upgraded/'"), @($broken, "false")) {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $copy[0]) | Out-Null
+                [IO.File]::WriteAllText($copy[0], $real.Replace('$(rpm -qa)', "`$($($copy[1]))"), $enc)
+            }
+            $line = Get-LinuxBashState
+            if ($line -cne (Get-LinuxBashState) -or $line -notmatch "user $LinuxBashUser, ") { $problems += "the state of Linux is not the same twice, or names another user: $line" }
+            if ($line -ceq (Get-LinuxBashState -Helper $changed)) { $problems += "an upgraded package does not change the state of Linux" }
+            foreach ($splat in @{ Helper = $broken }, @{ Distro = "RuyaOS-no-such-distro" }, @{ User = "ruya-no-such-user" }, @{ CompactLock = $lockName }) {
+                $said = try { Get-LinuxBashState @splat } catch { "" }
+                if ($said) { $problems += "the state of Linux with $($splat.Keys) $($splat.Values): $said (want an exception)" }
+            }
             # The image-build wait is once per run (RUY-1968 review). A copy of linux-bash.sh that always sees a build and
             # gives up after 0 min: the run's wait gives up and records it; a later call (the real helper, which would
             # run) fails at once with the same line; after a finished wait, a call with that copy does not wait again
@@ -1753,8 +1775,10 @@ function Test-FlatpakGlobal {
 function Test-TestParts {
     Step "test parts lint (every step in one part, every file and every read of a part in scripts\test-parts.json)"
     & (Join-Path $PSScriptRoot "lint-test-parts.ps1")
-    Record "test parts lint" ($LASTEXITCODE -eq 0)
+    $script:MapHolds = ($LASTEXITCODE -eq 0)
+    Record "test parts lint" $script:MapHolds
     & (Join-Path $PSScriptRoot "lint-test-parts.ps1") -SelfTest
+    $script:MapHolds = $script:MapHolds -and ($LASTEXITCODE -eq 0)
     Record "test parts lint self-test (each rule on a repository with one mistake; the parts a changed path touches)" ($LASTEXITCODE -eq 0)
 }
 
@@ -1768,12 +1792,14 @@ function Test-HostLock {
     $log = Join-Path $dir "order.log"
     $child = Join-Path $dir "holder.ps1"
     Set-Content -LiteralPath $child -Encoding utf8 -Value @'
-param($Lib, $Name, $Dir, $Log, $Tag, $HoldSec, $BeatSec = 15)
+param($Lib, $Name, $Dir, $Log, $Tag, $HoldSec, $BeatSec = 15, $GoSec = 60)
 $env:RUYA_LOCK_DIR = $Dir
 . $Lib
 $l = Enter-HostLock $Name "check.json" $Tag -Resource "the check lock" -BeatSec $BeatSec
 Add-Content -LiteralPath $Log "$Tag start"
-if ($HoldSec -lt 0) { while (-not (Test-Path -LiteralPath "$Log.go")) { Start-Sleep -Milliseconds 100 } } else { Start-Sleep -Seconds $HoldSec }
+# "go": until the check says go, or $GoSec: a check that was killed says nothing (RUY-2055).
+$held = [Diagnostics.Stopwatch]::StartNew()
+if ($HoldSec -eq "go") { while (-not (Test-Path -LiteralPath "$Log.go") -and $held.Elapsed.TotalSeconds -lt $GoSec) { Start-Sleep -Milliseconds 100 } } else { Start-Sleep -Seconds $HoldSec }
 Add-Content -LiteralPath $Log "$Tag end"
 Exit-HostLock $l
 '@
@@ -1789,7 +1815,7 @@ $null = Enter-HostLock $Name "check.json" "K" -Resource "the check lock" -NoteEv
     $oldDir = $env:RUYA_LOCK_DIR; $env:RUYA_LOCK_DIR = $dir
     $problems = @()
     $procs = @()
-    function Start-Holder([string]$Tag, [int]$Hold) {
+    function Start-Holder([string]$Tag, [string]$Hold) {
         Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-File", $child, $lib, $name, $dir, $log, $Tag, $Hold)
     }
     function Wait-LogLine([string]$Text, [int]$Sec) {
@@ -1803,7 +1829,7 @@ $null = Enter-HostLock $Name "check.json" "K" -Resource "the check lock" -NoteEv
     try {
         # 1. Two concurrent holders run one after the other.
         # A holds until B is in the queue.
-        $a = Start-Holder "A" -1; $procs += $a
+        $a = Start-Holder "A" "go"; $procs += $a
         if (-not (Wait-LogLine "A start" 30)) { $problems += "the first holder never got the lock" }
         $b = Start-Holder "B" 0; $procs += $b
         $t = [Diagnostics.Stopwatch]::StartNew()
@@ -1855,6 +1881,12 @@ $null = Enter-HostLock $Name "check.json" "K" -Resource "the check lock" -NoteEv
         if (@(Show-HostLockWaitRecords "K").Count -ne 0) { $problems += "a killed waiter was reported twice" }
         }
         } else { $problems += "the holder for the give-up case never got the lock" }
+        # 5b. (RUY-2055) A holder whose check was killed never hears "go": it ends by itself.
+        Remove-Item -LiteralPath "$log.go", $log -ErrorAction SilentlyContinue
+        $alone = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-File", $child, $lib, "$name-alone", $dir, $log, "L", "go", 15, 1)
+        $procs += $alone
+        if (-not $alone.WaitForExit(30000)) { $problems += "a holder nobody released is still there" }
+        elseif (@(Get-Content -LiteralPath $log) -notcontains "L end") { $problems += "a holder nobody released did not end by its deadline" }
         # 6. The gates' runner shows the wait lines live, keeps the rest, and reports the exit code.
         $stub = Join-Path $dir "stub-dev.ps1"
         Set-Content -LiteralPath $stub -Encoding utf8 -Value @'
@@ -1914,7 +1946,7 @@ exit 3
         )
         foreach ($c in $cases) {
             if ($c.ContainsKey("Arrival")) {
-                $null = Write-HostLockWaitRecord $fake @{ pid = $sleeper.Id; processStart = $started + $c.Start; arrival = [DateTime]::UtcNow.AddSeconds($c.Arrival).Ticks
+                $null = Write-JsonFile $fake @{ pid = $sleeper.Id; processStart = $started + $c.Start; arrival = [DateTime]::UtcNow.AddSeconds($c.Arrival).Ticks
                                                           worktree = "F"; last = (Get-Date).AddSeconds($c.Last).ToString("o") }
             } else { [IO.File]::WriteAllText($fake, "{ half a rec") }
             $said = (& { $script:lockCase = Enter-HostLock $name "check.json" "Z" -TimeoutSec 0 -Resource "the check lock" } 6>&1 | Out-String)
@@ -2058,112 +2090,193 @@ exit 3
     Record "host lock self-check (two holders run one after the other, a wait over its limit fails, a killed holder's lock is taken over, a waiter can give up, a killed waiter is reported, a lock timeout is NOT RUN with exit 3, waiters are served in arrival order, a dead or stale one is skipped, a queued test whose tree moved or cannot be read is NOT RUN, RUY-1969/1989/2011)" (-not $problems)
 }
 
-# RUY-1981: the green marker records the tested tree, and the gates reuse a run by tree: the same tree on
-# another commit -> same; docs\*.md only -> docs; one code file -> full test; a dirty tree writes no marker; a train
-# reuses a run only for a tree equal to one tested tree. Real git, in a scratch repository.
+# RUY-1981, RUY-1998: what proves a tree. The marker: the same tree on another commit is proved, any other tree is not; a
+# dirty tree writes none; a train reuses a run only for a tree equal to one tested tree. The parts (ADR-061), on the
+# real scripts\test-parts.json: which of them a change makes run again, and which records count. Real git, in a scratch repository.
 function Test-GreenMarker {
-    Step "green marker self-check (tree reuse: same / docs only / code changed / dirty / train)"
+    Step "green marker self-check (the same tree; the parts a change runs again; which records count)"
     $dir = Join-Path $Repo "output\green-marker-check"
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force -Path (Join-Path $dir "docs") | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir "scripts") | Out-Null
     function G { & $Git -C $dir -c user.name=check -c user.email=check@example.org -c core.autocrlf=false @args 2>&1 | Out-Null }
+    function Get-Id([string]$Rev) { return "$(& $Git -C $dir rev-parse $Rev)".Trim() }
     function Expect([string]$Name, $Proof, $Mode) {
         if ($Proof.Mode -ne $Mode) { $script:gmProblems += "$Name : mode '$($Proof.Mode)', wanted '$Mode' ($($Proof.Why))" }
     }
+    # A file of the scratch repository with new content, committed; the case puts HEAD back.
+    function Save-Change([string]$Path) {
+        $file = Join-Path $dir $Path
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+        Add-Content -LiteralPath $file -Value "changed"
+        G add -A; G commit -q -m $Path
+    }
     $script:gmProblems = @()
+    $utf8 = New-Object Text.UTF8Encoding($false)
     Push-Location $dir   # Read-GreenMarker asks the git of the current directory, as the gates do on main
     try {
         G init -q
-        Set-Content -LiteralPath (Join-Path $dir "code.txt") -Value "one"
-        Set-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "doc"
-        # Docs a test reads (RUY-1996), as the map says (RUY-1997): 03-x.md and b.md. a.md is core's only.
-        New-Item -ItemType Directory -Force -Path (Join-Path $dir "scripts"), (Join-Path $dir "docs\specs") | Out-Null
         $mapFile = Join-Path $dir "scripts\test-parts.json"
-        $mapText = '{"version":1,"harness":["scripts/**","docs/harness.md"],"parts":{"rust":{"steps":["R"],"state":["rust"],"inputs":["code.txt","docs/specs/03-x.md"]},' +
-            '"vmlint":{"steps":["V"],"state":["wsl"],"inputs":["docs/b.md"]}},"core":{"steps":["C"],"no_docs":[],"only":["docs/*.md","docs/specs/**"]},"declared":[]}'
-        Set-Content -LiteralPath $mapFile -Value $mapText
-        Set-Content -LiteralPath (Join-Path $dir "docs\specs\03-x.md") -Value "spec"
-        Set-Content -LiteralPath (Join-Path $dir "docs\b.md") -Value "b"
-        G add -A; G commit -q -m base
-        $state = [pscustomobject]@{ Head = "$(& $Git -C $dir rev-parse HEAD)".Trim(); Tree = "$(& $Git -C $dir rev-parse 'HEAD^{tree}')".Trim(); Clean = $true }
-        $mk = Join-Path $dir "marker.txt"
+        $mapText = [IO.File]::ReadAllText((Join-Path $Repo $TestPartsFile))
+        [IO.File]::WriteAllText($mapFile, $mapText, $utf8)
+        Save-Change "services\x.rs"
+        $state = [pscustomobject]@{ Head = (Get-Id HEAD); Tree = (Get-Id "HEAD^{tree}"); Clean = $true; Problem = "" }
+        $mk = Join-Path $dir ".git\marker.txt"
         # A dirty tree, or a moved HEAD, writes no marker.
-        $dirty = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $false }
-        Write-GreenMarker $dirty $dirty $mk 6>$null
-        Write-GreenMarker $dirty $state $mk 6>$null   # dirty before, clean after: the Before guard alone
-        if (Test-Path -LiteralPath $mk) { $script:gmProblems += "a dirty tree wrote a marker" }
+        $dirty = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $false; Problem = "" }
+        $moved = [pscustomobject]@{ Head = "0" * 40; Tree = $state.Tree; Clean = $true; Problem = "" }
+        $unread = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $true; Problem = "cannot open a file" }
+        foreach ($pair in @($dirty, $dirty), @($dirty, $state), @($state, $dirty), @($state, $moved), @($state, $unread), @($unread, $state)) { Write-GreenMarker $pair[0] $pair[1] $mk 6>$null }
+        if (Test-Path -LiteralPath $mk) { $script:gmProblems += "a dirty, moved or unread tree wrote a marker" }
         Write-GreenMarker $state $state $mk 6>$null
         if (-not (Test-Path -LiteralPath $mk) -or ((Get-Content -LiteralPath $mk) -notcontains "tree $($state.Tree)")) { $script:gmProblems += "the marker does not record the tree" }
         Expect "the tested commit itself" (Read-GreenMarker -Marker $mk -Head $state.Head -Git $Git) "same"
         # Another commit with the same tree (a merge or rebase that added nothing).
         G commit -q --allow-empty -m same-tree
-        $h1 = "$(& $Git -C $dir rev-parse HEAD)".Trim()
+        $h1 = Get-Id HEAD
         Expect "same tree, new commit" (Read-GreenMarker -Marker $mk -Head $h1 -Git $Git) "same"
-        # Docs only.
-        Add-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "more"
-        G commit -q -am docs
-        $h2 = "$(& $Git -C $dir rev-parse HEAD)".Trim()
-        Expect "docs only" (Read-GreenMarker -Marker $mk -Head $h2 -Git $Git) "docs"
-        # A doc a test reads needs the full test (alone and in a train); a doc no part reads stays docs.
-        Add-Content -LiteralPath (Join-Path $dir "docs\specs\03-x.md") -Value "more"
-        G commit -q -am spec-read
-        $hs = "$(& $Git -C $dir rev-parse HEAD)".Trim()
-        Expect "a doc that is an input of the rust part" (Read-GreenMarker -Marker $mk -Head $hs -Git $Git) $null
-        Expect "train, a doc a test reads" (Select-GreenProof -Marker @($mk) -Head $hs -Git $Git) $null
-        G reset -q --hard $h2
-        Add-Content -LiteralPath (Join-Path $dir "docs\b.md") -Value "more"
-        G commit -q -am vmlint-read
-        $hb = "$(& $Git -C $dir rev-parse HEAD)".Trim()
-        Expect "a doc that is an input of the vmlint part" (Read-GreenMarker -Marker $mk -Head $hb -Git $Git) $null
-        G reset -q --hard $h2
-        # A doc the map does not know, and a doc in harness, are inputs of everything.
-        foreach ($doc in "docs\new\c.md", "docs\harness.md") {
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $dir $doc)) | Out-Null
-            Set-Content -LiteralPath (Join-Path $dir $doc) -Value "new"
-            G add docs; G commit -q -m new-doc
-            Expect "$doc, unmapped or harness" (Read-GreenMarker -Marker $mk -Head "$(& $Git -C $dir rev-parse HEAD)".Trim() -Git $Git) $null
-            G reset -q --hard $h2
+        # What a marker holds decides whether it proves anything: a line of its text, or none.
+        $now = (Get-Date).ToUniversalTime()
+        $good = Format-GreenMarker $state.Head $state.Tree (Format-Stamp $now)
+        $part = { param($hours) [pscustomobject]@{ Part = "rust"; Tree = $state.Tree; Time = $now.AddHours($hours) } }
+        $texts = [ordered]@{
+            "as written" = @($good, "same")
+            "without a tree line" = @(($good -replace 'tree .*\n', ''), $null)
+            "without a time line (cut off)" = @(($good -replace 'time .*\n', ''), $null)
+            "over 24 hours old" = @((Format-GreenMarker $state.Head $state.Tree (Format-Stamp $now.AddHours(-24.1))), $null)
+            "a line of another form" = @("${good}reused rust`n", $null)
+            "with a part reused from 23 hours ago" = @((Format-GreenMarker $state.Head $state.Tree (Format-Stamp $now) @(& $part -23)), "same")
+            "with a part reused from 25 hours ago" = @((Format-GreenMarker $state.Head $state.Tree (Format-Stamp $now) @((& $part -1), (& $part -25))), $null)
+            "with a part reused from the future" = @((Format-GreenMarker $state.Head $state.Tree (Format-Stamp $now) @(& $part 1)), $null)
         }
-        # No map, or a malformed one, at HEAD: a docs-only change after a green run of that tree proves nothing.
-        foreach ($broken in @($null, "{ not json", $mapText.Replace('"version":1', '"version":2'), $mapText.Replace('"inputs":["docs/b.md"]', '"input":["docs/b.md"]'))) {
-            if ($null -eq $broken) { Remove-Item -LiteralPath $mapFile } else { Set-Content -LiteralPath $mapFile -Value $broken }
-            G commit -q -am broken-map
-            $at = "$(& $Git -C $dir rev-parse HEAD)".Trim()
-            $mb = Join-Path $dir "broken.txt"
-            [IO.File]::WriteAllText($mb, (Format-GreenMarker $at "$(& $Git -C $dir rev-parse 'HEAD^{tree}')".Trim() ((Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))))
-            Add-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "more"
-            G commit -q -am docs-after-broken-map
-            Expect "docs only, but the map is '$broken'" (Read-GreenMarker -Marker $mb -Head "$(& $Git -C $dir rev-parse HEAD)".Trim() -Git $Git) $null
-            G reset -q --hard $h2
+        $mt = Join-Path $dir ".git\text.txt"
+        foreach ($k in $texts.Keys) {
+            [IO.File]::WriteAllText($mt, $texts[$k][0], $utf8)
+            Expect "a marker $k" (Read-GreenMarker -Marker $mt -Head $h1 -Git $Git) $texts[$k][1]
         }
-        # One code file.
-        Add-Content -LiteralPath (Join-Path $dir "code.txt") -Value "two"
-        G commit -q -am code
-        $h3 = "$(& $Git -C $dir rev-parse HEAD)".Trim()
-        Expect "one code file" (Read-GreenMarker -Marker $mk -Head $h3 -Git $Git) $null
-        # A marker without a tree line proves nothing.
-        $old = Join-Path $dir "old.txt"
-        Set-Content -LiteralPath $old -Value @("commit $($state.Head)", "time $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))")
-        Expect "marker without a tree line" (Read-GreenMarker -Marker $old -Head $h1 -Git $Git) $null
-        # A stale marker proves nothing.
-        $stale = Join-Path $dir "stale.txt"
-        Set-Content -LiteralPath $stale -Value @("commit $($state.Head)", "tree $($state.Tree)", "time 2020-01-01T00:00:00Z")
-        Expect "a marker over 24 hours old" (Read-GreenMarker -Marker $stale -Head $h1 -Git $Git) $null
+        # A part that was 23.9 hours old when a gate's run began is fine for that run, however long it took.
+        [IO.File]::WriteAllText($mt, (Format-GreenMarker $h1 $state.Tree (Format-Stamp $now) @(& $part -24.2)), $utf8)
+        $run = [pscustomobject]@{ Started = $now.AddHours(-0.5); Code = 0; Text = "ALL GREEN (test)" }
+        $gaps = @(Get-RunGaps -Run $run -Marker $mt -Head $h1 -Git $Git)
+        if ($gaps) { $script:gmProblems += "a run that outlived a reused part's 24 hours: $gaps" }
+        # Another tree is never proved by a marker, not even when only a doc changed.
+        Save-Change "docs\LEAD.md"
+        $h2 = Get-Id HEAD
+        Expect "docs only" (Read-GreenMarker -Marker $mk -Head $h2 -Git $Git) $null
         # A train: the merged tree must equal one tested tree.
-        $other = Join-Path $dir "other.txt"
-        Set-Content -LiteralPath $other -Value @("commit $h3", "tree $("$(& $Git -C $dir rev-parse "$h3^{tree}")".Trim())", "time $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))")
-        Expect "train, head equals the second tested tree" (Select-GreenProof -Marker @($mk, $other) -Head $h3 -Git $Git) "same"
-        Expect "train, head equals neither tested tree" (Select-GreenProof -Marker @($mk, $other, (Join-Path $dir "missing.txt")) -Head $h2 -Git $Git) "docs"
-        Add-Content -LiteralPath (Join-Path $dir "code.txt") -Value "three"
-        G commit -q -am code2
-        $h4 = "$(& $Git -C $dir rev-parse HEAD)".Trim()
-        Expect "train, a code file differs from every tested tree" (Select-GreenProof -Marker @($mk, $other) -Head $h4 -Git $Git) $null
+        $other = Join-Path $dir ".git\other.txt"
+        [IO.File]::WriteAllText($other, (Format-GreenMarker $h2 (Get-Id "$h2^{tree}") (Format-Stamp $now)), $utf8)
+        Expect "train, head equals the second tested tree" (Select-GreenProof -Marker @($mk, $other) -Head $h2 -Git $Git) "same"
+        Save-Change "code.txt"
+        Expect "train, head equals neither tested tree" (Select-GreenProof -Marker @($mk, $other, (Join-Path $dir "missing.txt")) -Head (Get-Id HEAD) -Git $Git) $null
+
+        # ---- the parts: a green run of everything on $state, then one change.
+        G reset -q --hard $h1
+        $file = Join-Path $dir ".git\green-parts.json"
+        $hash = "a" * 64
+        $script:gmStates = @{}          # state name -> hash, for the cases where a tool changed or cannot be read
+        $stateOf = { param($names) if ($script:gmStates.ContainsKey("$names")) { $script:gmStates["$names"] } else { "a" * 64 } }
+        function Rec([string]$Part, $Hours = -1, [bool]$Green = $true, [string]$Tree = $state.Tree, [string]$State = ("a" * 64)) {
+            return @{ part = $Part; tree = $Tree; time = (Format-Stamp $now.AddHours($Hours)); state = $State; green = $Green }
+        }
+        function Get-Text($Records) { return (@{ version = 1; records = @($Records) } | ConvertTo-Json -Depth 4) }
+        # The parts that run, for HEAD and the text of a records file ("" = no file): "rust,vmlint", or "no plan".
+        function Get-Runs([string]$Text, [switch]$Full) {
+            if ($Text) { [IO.File]::WriteAllText($file, $Text, $utf8) } else { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
+            $plan = Get-PartPlan -Root $dir -Git $Git -Tree (Get-Id "HEAD^{tree}") -Reads (Read-PartRecords $file) -Full:$Full -StateOf $stateOf
+            if (-not $plan) { return "no plan" }
+            return (@($plan.Values | Where-Object { $_.Run } | ForEach-Object { $_.Part }) -join ",")
+        }
+        function Want([string]$Name, [string]$Runs, [string]$Got) { if ($Got -cne $Runs) { $script:gmProblems += "$Name : runs '$Got', wanted '$Runs'" } }
+        $all = "rust,qt,vmlint"
+        $three = @((Rec rust), (Rec qt), (Rec vmlint))
+        $green = Get-Text $three
+        foreach ($change in @(@("services\y.rs", "rust,vmlint"), @("shell\x.cpp", "qt"), @("shell\kit\x.cpp", "qt"), @("shell\art\pads\x.svg", "rust,qt"), @("api\x.xml", $all),
+            @("scripts\dev.ps1", $all), @("scripts\lib-test-parts.ps1", $all), @("scripts\test-parts.json.x", $all), @("scripts\vm-x-check.sh", "vmlint"), @("docs\LEAD.md", ""),
+            @("docs\specs\03-services-and-apps.md", "rust"), @("docs\specs\04-design-system.md", "qt"), @("docs\image-packages.md", "vmlint"), @("nobody\knows.txt", $all))) {
+            if ($change[0] -eq "scripts\test-parts.json.x") { [IO.File]::WriteAllText($mapFile, $mapText + "`n", $utf8); G commit -q -am map } else { Save-Change $change[0] }
+            Want "a change of $($change[0])" $change[1] (Get-Runs $green)
+            G reset -q --hard $h1
+        }
+        # HEAD has no map, or no valid one: no plan, so every part runs and nothing is recorded.
+        foreach ($broken in @("", "{ not json", $mapText.Replace('"version": 1', '"version": 2'))) {
+            if ($broken) { [IO.File]::WriteAllText($mapFile, $broken, $utf8) } else { Remove-Item -LiteralPath $mapFile }
+            G commit -q -am broken-map
+            Want "the map is '$($broken.Substring(0, [Math]::Min(20, $broken.Length)))'" "no plan" (Get-Runs (Get-Text @((Rec rust -1 $true (Get-Id "HEAD^{tree}")))))
+            G reset -q --hard $h1
+        }
+        # ---- which records count, for HEAD's own tree. Two parts stay green: rust is the one the case is about.
+        $rest = @((Rec qt), (Rec vmlint))
+        $far = "b" * 40          # a tree this repository does not have
+        Save-Change "services\z.rs"; $rustTree = Get-Id "HEAD^{tree}"; G reset -q --hard $h1
+        Save-Change "shell\z.cpp"; $qtTree = Get-Id "HEAD^{tree}"; G reset -q --hard $h1
+        $cases = [ordered]@{
+            "all green" = @("", @(Rec rust))
+            "no record" = @("rust", @())
+            "a 25 h record" = @("rust", @(Rec rust -25))
+            "a 23 h record" = @("", @(Rec rust -23))
+            "a record from the future" = @("rust", @(Rec rust 1))
+            "a green tree git does not have" = @("rust", @(Rec rust -1 $true $far))
+            "the record of other tools" = @("rust", @(Rec rust -1 $true $state.Tree ("c" * 64)))
+            "green on another tree with the same inputs" = @("", @(Rec rust -1 $true $qtTree))
+            "green on another tree with other inputs" = @("rust", @(Rec rust -1 $true $rustTree))
+            "green, later red on this tree" = @("rust", @((Rec rust -2 $true $qtTree), (Rec rust -1 $false)))
+            "green, later red on another tree with the same inputs" = @("rust", @((Rec rust -2), (Rec rust -1 $false $qtTree)))
+            "green, later red on a tree git does not have" = @("rust", @((Rec rust -2), (Rec rust -1 $false $far)))
+            "green, later red with other tools" = @("rust", @((Rec rust -2 $true $qtTree), (Rec rust -1 $false $state.Tree "")))
+            "green and red in the same second" = @("rust", @((Rec rust -1), (Rec rust -1 $false $qtTree)))
+            "green, later red on other inputs" = @("", @((Rec rust -2), (Rec rust -1 $false $rustTree)))
+            "red, later green" = @("", @((Rec rust -2 $false $qtTree), (Rec rust -1)))
+            "a newer green on other inputs, an older one on these" = @("", @((Rec rust -1 $true $rustTree), (Rec rust -2)))
+            "another part's name in other letters" = @("rust", @(Rec Rust))
+        }
+        foreach ($k in $cases.Keys) { Want $k $cases[$k][0] (Get-Runs (Get-Text (@($cases[$k][1]) + $rest))) }
+        Want "-Full" $all (Get-Runs $green -Full)
+        Want "no records file" $all (Get-Runs "")
+        $script:gmStates = @{ "wsl" = ""; "rust" = "d" * 64 }
+        Want "WSL's state cannot be read, rust's tools changed" "rust,vmlint" (Get-Runs $green)
+        $script:gmStates = @{}
+        # A file that is not whole, or of another form, proves nothing at all: the bad entry could have been a red one.
+        $bad = [ordered]@{ "cut off" = $green.Substring(0, $green.Length - 20); "not JSON" = "green"; "a bare list" = "[]"; "no records" = '{"version":1}'
+            "version 2" = $green -replace '"version":\s*1', '"version":2'; "version '1'" = $green -replace '"version":\s*1', '"version":"1"'; "no version" = $green -replace '"version":\s*1,?', '' }
+        foreach ($edit in @(@("no green field", { param($r) $r.Remove("green") }), @("green as text", { param($r) $r.green = "true" }), @("a short tree", { param($r) $r.tree = $r.tree.Substring(0, 10) }),
+            @("no state", { param($r) $r.state = "" }), @("no part", { param($r) $r.part = "" }), @("a time of another form", { param($r) $r.time = "2026-12-22" }))) {
+            $spoiled = Rec qt; & $edit[1] $spoiled
+            $bad["one record with $($edit[0])"] = Get-Text ($three + $spoiled)
+        }
+        foreach ($k in $bad.Keys) { Want "a records file: $k" $all (Get-Runs $bad[$k]) }
+        # ---- a train: any worktree's record that matches; one file that cannot be read spoils it all.
+        $trees = @(foreach ($n in "a", "b", "c") { $t = Join-Path $dir ".git\$n"; New-Item -ItemType Directory -Force -Path (Join-Path $t "output") | Out-Null; $t })
+        [IO.File]::WriteAllText((Get-PartRecordsPath $trees[0]), (Get-Text @((Rec rust -2), (Rec vmlint -3 $true $rustTree))), $utf8)
+        [IO.File]::WriteAllText((Get-PartRecordsPath $trees[1]), (Get-Text @((Rec rust -1 $true $rustTree), (Rec qt -2 $true $rustTree))), $utf8)
+        $train = Merge-PartRecords -Root $trees[2] -Worktrees $trees[0], $trees[1], (Join-Path $dir "gone")
+        if (Test-Path -LiteralPath (Get-PartRecordsPath $trees[2])) { $script:gmProblems += "a merge without -Write wrote the records" }
+        $null = Merge-PartRecords -Root $trees[2] -Worktrees $trees[0], $trees[1] -Write
+        foreach ($reads in @($train, (Read-PartRecords (Get-PartRecordsPath $trees[2])))) {
+            $plan = Get-PartPlan -Root $dir -Git $Git -Tree $state.Tree -Reads $reads -StateOf $stateOf
+            Want "a train" "vmlint" (@($plan.Values | Where-Object { $_.Run } | ForEach-Object { $_.Part }) -join ",")
+            if ($plan["rust"].Record.Tree -ne $state.Tree -or $plan["qt"].Record.Tree -ne $rustTree) { $script:gmProblems += "a train reuses the wrong records" }
+        }
+        # Two worktrees with the same tree and the same second: the red one counts, in whatever order they come.
+        [IO.File]::WriteAllText((Get-PartRecordsPath $trees[1]), (Get-Text @(Rec rust -2 $false)), $utf8)
+        foreach ($order in @($trees[0], $trees[1]), @($trees[1], $trees[0])) {
+            $plan = Get-PartPlan -Root $dir -Git $Git -Tree $state.Tree -Reads (Join-PartRecords @($order | ForEach-Object { Read-PartRecords (Get-PartRecordsPath $_) })) -StateOf $stateOf
+            if (-not $plan["rust"].Run) { $script:gmProblems += "green and red on one tree in the same second, from two worktrees: reused" }
+        }
+        [IO.File]::WriteAllText((Get-PartRecordsPath $trees[1]), "{ half", $utf8)
+        $train = Merge-PartRecords -Root $trees[2] -Worktrees $trees[0], $trees[1] -Write
+        if (-not $train.Problem -or $train.Records -or (Read-PartRecords (Get-PartRecordsPath $trees[2])).Records) { $script:gmProblems += "a train with a records file that cannot be read keeps records" }
+        # ---- a verdict replaces the one on the same tree, whatever their times, and leaves the others under 24 h.
+        [IO.File]::WriteAllText($file, (Get-Text @((Rec rust 2), (Rec qt -2), (Rec rust -3 $true $qtTree), (Rec vmlint -30))), $utf8)
+        Set-PartVerdicts $file @([pscustomobject]@{ Part = "rust"; Tree = $state.Tree; State = $hash; Green = $false })
+        $left = (@((Read-PartRecords $file).Records | ForEach-Object { "$($_.Part) $($_.Tree.Substring(0, 6)) $($_.Green)" }) | Sort-Object) -join ","
+        $wantLeft = (@("rust $($state.Tree.Substring(0, 6)) False", "qt $($state.Tree.Substring(0, 6)) True", "rust $($qtTree.Substring(0, 6)) True") | Sort-Object) -join ","
+        if ($left -ne $wantLeft) { $script:gmProblems += "the records after a verdict: $left, wanted $wantLeft" }
     } finally {
         Pop-Location
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     }
     if ($script:gmProblems) { Write-Host "    $($script:gmProblems -join "`n    ")" -ForegroundColor Yellow }
-    Record "green marker self-check (same tree, docs only, a doc a part reads, an unmapped doc, no valid map, code changed, stale, dirty writes none, train, RUY-1981/1997)" (-not $script:gmProblems)
+    Record "green marker self-check (the marker: same tree only, stale, cut off, dirty writes none, train; the parts: each change runs its readers, a red, old, foreign or unreadable record reuses nothing, RUY-1981/1997/1998)" (-not $script:gmProblems)
 }
 
 # A scratch repository on main at output\<Name> with this checkout's $Scripts, for the checks that run a gate or
@@ -2177,6 +2290,8 @@ function New-ScriptFixture([string]$Name, [string[]]$Scripts) {
     & $Git -C $dir init -q -b main
     return $dir
 }
+# What dev.ps1 test and the gates decide with: every fixture below needs them.
+$ProofFiles = @("lib-test-parts.ps1", "green-marker.ps1", "lib-host-lock.ps1", "test-parts.json")
 # Everything in the fixture as one commit; returns its sha.
 function Save-ScriptFixture([string]$Dir) {
     & $Git -C $Dir -c core.autocrlf=false -c core.safecrlf=false add -A
@@ -2189,7 +2304,7 @@ function Save-ScriptFixture([string]$Dir) {
 # commit). Only a run with all three proofs is accepted, and push-main pushes nothing else.
 function Test-GateProof {
     Step "gate proof self-check (merge-gate and push-main want the exit code, the text and the marker, RUY-2051)"
-    $dir = New-ScriptFixture "gate-proof-check" @("merge-gate.ps1", "push-main.ps1", "green-marker.ps1", "lib-host-lock.ps1", "test-parts.json")
+    $dir = New-ScriptFixture "gate-proof-check" (@("merge-gate.ps1", "push-main.ps1") + $ProofFiles)
     $origin = Join-Path $dir "output\origin.git"
     $problems = @()
     try {
@@ -2198,6 +2313,7 @@ param($Mode)
 . (Join-Path $PSScriptRoot "green-marker.ps1")
 Set-Content -LiteralPath (Join-Path $PSScriptRoot "..\output\ran.txt") -Value $Mode
 if ($global:Case -match "text") { Write-Host "ALL GREEN ($Mode)" }
+if ($global:Case -match "moved") { Write-Host "    no green marker: HEAD moved during the run (push-main.ps1 will run test itself)" }
 if ($global:Case -match "marker") {
     $commit = & $global:GitExe rev-parse $(if ($global:Case -match "other") { "HEAD~1" } else { "HEAD" })
     $time = (Get-Date).ToUniversalTime().AddMinutes($(if ($global:Case -match "old") { -5 } else { 0 }))
@@ -2237,9 +2353,9 @@ foreach ($c in ($Cases -split ",")) {
         # case -> what the gate must name as missing ("" = accepted)
         $exit = "exit code 0"; $line = "the line 'ALL GREEN"; $mark = "a green marker for HEAD"; $own = "a green marker written by this run"
         $wantTest = [ordered]@{ "text marker" = ""; "text" = $mark; "text marker other" = $mark; "text marker old" = $own; "marker" = $line; "text marker red" = $exit }
-        $wantDocs = [ordered]@{ "docs text" = ""; "docs text red" = $exit; "docs" = $line }
+        $wantDocs = [ordered]@{ "docs text marker" = ""; "docs text" = $mark }
         $all = @($exit, $line, $mark, $own)
-        function Test-Gates($Want, [string]$Mode) {
+        function Test-Gates($Want) {
             $cases = @(foreach ($gate in "merge-gate", "push-main") { foreach ($k in $Want.Keys) { "${gate}:$k" } })
             $rows = @(& powershell.exe -NoProfile -File $driver ($cases -join ",") $Git)
             foreach ($c in $cases) {
@@ -2249,23 +2365,107 @@ foreach ($c in ($Cases -split ",")) {
                 $null, $code, $pushed, $ran, $text = $row[0] -split "\|", 5
                 $accept = ($Want[$name] -eq "")
                 $named = @($all | Where-Object { $text.Contains($_) })
-                if ($ran -ne $Mode -or ($code -eq "0") -ne $accept -or $pushed -ne "$($accept -and $gate -eq 'push-main')" -or ($named -join "|") -ne $Want[$name]) {
+                if ($ran -ne "test" -or ($code -eq "0") -ne $accept -or $pushed -ne "$($accept -and $gate -eq 'push-main')" -or ($named -join "|") -ne $Want[$name]) {
                     "$c : exit $code, pushed $pushed, ran '$ran', named '$($named -join ' + ')', wanted '$($Want[$name])': $text"
                 }
             }
         }
-        $problems += @(Test-Gates $wantTest "test")
+        $problems += @(Test-Gates $wantTest)
         # An exception in the secret scan never ends in a push (the scan stopped, and the exit code before it was 0).
         $scan = "$(& powershell.exe -NoProfile -File $driver "push-main:text marker scan" $Git)"
         if ($scan -notmatch "^push-main:text marker scan\|1\|False\|test\|.*stopped by an exception") { $problems += "an exception in scan-secrets.ps1: $scan" }
-        # A docs change after a green run: the gates run `docs`, and its exit code counts too.
-        [IO.File]::WriteAllText((Join-Path $dir "output\earlier.txt"), (Format-GreenMarker $code "$(& $Git -C $dir rev-parse 'HEAD^{tree}')".Trim() ((Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))))
-        Set-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "doc"
+        # RUY-2055: a green run whose HEAD moved is no red one: the merge gate says so and does not ask for a revert.
+        $said = "$(& powershell.exe -NoProfile -File $driver "merge-gate:text moved" $Git)"
+        if ($said -notmatch "^merge-gate:text moved\|1\|.*NOT PROVEN: dev\.ps1 test was green, but HEAD moved during the run" -or $said -cmatch "RED:|revert") { $problems += "a green run whose HEAD moved: $said" }
+        $said = "$(& powershell.exe -NoProfile -File $driver "merge-gate:text moved red" $Git)"
+        if ($said -notmatch "RED: dev\.ps1 test") { $problems += "a red run whose HEAD moved: $said" }
+        # A docs change after a green run: no tree is proved, so the gates run `test` (which reuses the parts, RUY-1998).
+        $earlier = Join-Path $dir "output\earlier.txt"
+        $stamp = { param($minutes) Format-Stamp (Get-Date).AddMinutes($minutes) }
+        $headTree = { "$(& $Git -C $dir rev-parse 'HEAD^{tree}')".Trim() }
+        [IO.File]::WriteAllText($earlier, (Format-GreenMarker $code (& $headTree) (& $stamp 0)))
+        $testedTree = & $headTree
+        Set-Content -LiteralPath (Join-Path $dir "docs\LEAD.md") -Value "doc"
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir "services") | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir "services\a.rs") -Value "code"
         $null = Save-ScriptFixture $dir
-        $problems += @(Test-Gates $wantDocs "docs")
+        $problems += @(Test-Gates $wantDocs)
+
+        # The parts (RUY-1998): a worktree with a green rust and qt on the tree before that change. The fixture's
+        # library gets a stand-in for the tools' state.
+        $lib = Join-Path $dir "scripts\lib-test-parts.ps1"
+        Add-Content -LiteralPath $lib -Encoding utf8 -Value "function Get-PartState([string[]]`$Names, [string]`$Root) { 'a' * 64 }"
+        $null = Save-ScriptFixture $dir
+        $testedTree = & $headTree
+        Set-Content -LiteralPath (Join-Path $dir "services\a.rs") -Value "code 2"
+        $head = Save-ScriptFixture $dir
+        $tree = Join-Path $dir "output\worktree"
+        New-Item -ItemType Directory -Force -Path (Join-Path $tree "output") | Out-Null
+        $own = Get-PartRecordsPath $dir; $theirs = Get-PartRecordsPath $tree; $ran = Join-Path $dir "output\ran.txt"
+        $record = { param($part, $id, $green, $minutes) [pscustomobject]@{ Part = $part; Tree = $id; Time = (Get-Date).ToUniversalTime().AddMinutes($minutes); State = "a" * 64; Green = $green } }
+        # Runs a gate in a child; returns its output as one line, "ran" in front when it ran dev.ps1.
+        # $Marker: the text of main's own marker, "" for none.
+        function Invoke-Gate([string]$Gate, [string]$With, [string]$Marker = "") {
+            Remove-Item -LiteralPath $ran, (Join-Path $dir "output\last-green-test.txt") -ErrorAction SilentlyContinue
+            if ($Marker) { [IO.File]::WriteAllText((Join-Path $dir "output\last-green-test.txt"), $Marker) }
+            $said = "$(& powershell.exe -NoProfile -Command "`$global:GitExe = '$Git'; & '$(Join-Path $dir "scripts\$Gate.ps1")' $With *>&1 | Out-String -Width 500; exit `$LASTEXITCODE" 2>&1)" -replace "\s+", " "
+            return "$(if (Test-Path -LiteralPath $ran) { "ran " })exit $LASTEXITCODE $said"
+        }
+        Write-PartRecords $theirs @((& $record rust $testedTree $true -60), (& $record qt $testedTree $true -120))
+        $short = $testedTree.Substring(0, 10)
+        $plan = "RUN rust: services/a\.rs changed since the green tree $short.*REUSED qt from tree $short, 2\.0 h ago.*RUN vmlint: no green record"
+        Remove-Item -LiteralPath $own -ErrorAction SilentlyContinue
+        $said = Invoke-Gate "merge-gate" "-Worktree '$tree' -DryRun"
+        if ($said -notmatch "^exit 0 .*$plan" -or (Test-Path -LiteralPath $own)) { $problems += "merge-gate -DryRun does not name the parts, or wrote records: $said" }
+        $said = Invoke-Gate "merge-gate" "-Worktree '$tree'"
+        if ($said -notmatch "^ran " -or @((Read-PartRecords $own).Records).Count -ne 2) { $problems += "merge-gate did not merge the worktree's records before its run: $said" }
+        $said = Invoke-Gate "push-main" "-DryRun"
+        if ($said -notmatch "^exit 0 .*$plan") { $problems += "push-main -DryRun does not name the parts: $said" }
+        # A marker of HEAD's tree T, 30 min old, made by a run that reused qt: both gates skip the test and name that
+        # part, as long as the records prove every part on T. $far differs from T in shell\src\main.cpp only, which is no
+        # input of vmlint: a red vmlint there is the newest verdict on T's inputs too (a gate went red, the merge was reverted).
+        $now = & $headTree
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir "shell\src") | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir "shell\src\main.cpp") -Value "code"
+        $null = Save-ScriptFixture $dir
+        $far = & $headTree
+        & $Git -C $dir reset -q --hard $head
+        $text = Format-GreenMarker $head $now (& $stamp -30) @(& $record qt $testedTree $true -90)
+        [IO.File]::WriteAllText((Join-Path $tree "output\last-green-test.txt"), $text)
+        $green = { @((& $record rust $now $true -35), (& $record vmlint $now $true -35), (& $record qt $testedTree $true -90)) }
+        $other = & $record rust $now $true -35; $other.State = "b" * 64
+        $sets = [ordered]@{
+            "every part green" = @((& $green), "")
+            "an older red on another tree" = @(((& $green) + (& $record vmlint $far $false -100)), "")
+            "a later red qt on another tree with other inputs" = @(((& $green) + (& $record qt $far $false -20)), "")
+            "a later red vmlint on another tree with the same inputs" = @(((& $green) + (& $record vmlint $far $false -20)), "vmlint: it did not end green on tree $($far.Substring(0, 10))")
+            "a later red vmlint on this tree" = @(((& $green) + (& $record vmlint $now $false -20)), "vmlint: it did not end green on tree $($now.Substring(0, 10))")
+            "rust tested with other tools" = @((@($other) + @(& $green)[1, 2]), "rust: its tools")
+            "no record of qt" = @(@(& $green)[0, 1], "qt: no green record")
+            "no records" = @($null, "rust: no green record")
+            "records that cannot be read" = @("{ half", "RUN rust: ")
+        }
+        foreach ($k in $sets.Keys) {
+            $why = $sets[$k][1]
+            # The decision is one function (Get-TreeProof): push-main gets the cases that show it asks that function.
+            foreach ($gate in @("merge-gate") + @(if ($k -match "every part|later red vmlint on another|other tools") { "push-main" })) {
+                # The builder's marker and records for merge-gate, main's own for push-main; the red is main's in both.
+                Remove-Item -LiteralPath $own, $theirs -ErrorAction SilentlyContinue
+                $set = $sets[$k][0]
+                if ($set -is [string]) { [IO.File]::WriteAllText($(if ($gate -eq "push-main") { $own } else { $theirs }), $set) }
+                elseif ($set -and $gate -eq "push-main") { Write-PartRecords $own $set }
+                elseif ($set) { Write-PartRecords $theirs @($set | Where-Object { $_.Green }); Write-PartRecords $own @($set | Where-Object { -not $_.Green }) }
+                $said = if ($gate -eq "push-main") { Invoke-Gate $gate "-DryRun" $text } else { Invoke-Gate $gate "-Worktree '$tree'" }
+                $skips = "run itself REUSED qt from tree $short, (9\d min|1\.5 h) ago"
+                $ok = if (-not $why) { $said -match "^exit 0 " -and $said -match $skips -and $said -match "the test was skipped|SKIPPED dev\.ps1 test" }
+                    elseif ($gate -eq "push-main") { $said.Contains("would run dev.ps1 test") -and $said.Contains($why) -and -not $said.Contains("SKIPPED dev.ps1 test") }
+                    else { $said.StartsWith("ran ") -and $said.Contains($why) -and -not $said.Contains("the test was skipped") }
+                if (-not $ok) { $problems += "$gate, a marker of this tree and $k : $said" }
+            }
+        }
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "gate proof self-check (a run without exit code 0, without ALL GREEN, or without its own marker for HEAD is refused by name; nothing is pushed)" (-not $problems)
+    Record "gate proof self-check (a run without exit code 0, without ALL GREEN, or without its own marker for HEAD is refused by name; nothing is pushed; the gates merge the worktrees' records, name the parts and skip the test only when the records prove every part)" (-not $problems)
 }
 
 # The rules live in scripts\lint-exception-traps.ps1 (shared with CI, which runs it with pwsh): RUY-2051.
@@ -2277,50 +2477,62 @@ function Test-ExceptionTraps {
     Record "exception trap lint self-test" ($LASTEXITCODE -eq 0)
 }
 
-# RUY-2051: this file, copied, with every step replaced by one that only records ok, and one mistake planted in a step
-# or in a lint that step runs. `test` (a full run: lock, tree state, marker) and `docs` must both end red. The copy
-# has its own mutex and lock folder and a stand-in lib-bash.ps1 (no wait for WSL).
+# A script fixture whose dev.ps1 is this file with every step replaced by `Invoke-Stub '<its name>'`; $Stubs defines
+# Invoke-Stub and what else the check replaces. The copy has its own mutex and a stand-in lib-bash.ps1 (no wait for WSL);
+# the caller sets RUYA_LOCK_DIR and commits.
+function New-DevFixture([string]$Name, [string]$Stubs, [string[]]$Scripts = @()) {
+    $dir = New-ScriptFixture $Name ($ProofFiles + $Scripts)
+    Set-Content -LiteralPath (Join-Path $dir "scripts\lib-bash.ps1") -Value 'function Wait-LinuxBashBuilds { }'
+    $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "dev.ps1"))
+    $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
+    $steps = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and
+        $_.Name -match '^(Test|Do)-' -and $_.Name -notin "Do-Docs", "Test-SessionLocked" } | ForEach-Object { $_.Name })
+    $Stubs += (@($steps | ForEach-Object { "function $_ { Invoke-Stub '$_' }`r`n" }) -join "")
+    $switch = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Command' }, $true))[0]
+    $at = $switch
+    while ($at.Parent -ne $ast.EndBlock) { $at = $at.Parent }
+    $mutex = '"Local\RuyaOS-fulltest"'
+    $copy = $source.Insert($at.Extent.StartOffset, $Stubs).Replace($mutex, "`"Local\RuyaOS-devfixture-$([guid]::NewGuid().ToString('N'))`"")
+    if ($copy -notmatch '(?m)^\$FullTestMutex = .*RuyaOS-devfixture-') { throw "the copy of dev.ps1 would take the real full-test lock" }
+    [IO.File]::WriteAllText((Join-Path $dir "scripts\dev.ps1"), $copy, (New-Object Text.UTF8Encoding($false)))
+    return $dir
+}
+
+# RUY-2051, RUY-2055: dev.ps1 with one mistake planted in a step
+# or in a lint that step runs. `test` (a full run: lock, tree state, marker) and `docs` must both end red.
 function Test-ExceptionStops {
     Step "exception self-check (a mistake planted in a step or a lint fails dev.ps1 test and docs)"
-    $dir = New-ScriptFixture "exception-check" @("green-marker.ps1", "lib-host-lock.ps1", "lint-exception-traps.ps1")
     $problems = @()
     $oldLockDir = $env:RUYA_LOCK_DIR
+    $dir = ""
     try {
-        $env:RUYA_LOCK_DIR = Join-Path $dir "output\locks"
-        Set-Content -LiteralPath (Join-Path $dir "scripts\lib-bash.ps1") -Value 'function Wait-LinuxBashBuilds { }'
-        $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "dev.ps1"))
-        $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
-        $steps = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and
-            $_.Name -match '^(Test|Do)-' -and $_.Name -notin "Do-Docs", "Test-SessionLocked" } | ForEach-Object { $_.Name })
-        $stubs = @'
+        $dir = New-DevFixture "exception-check" @'
 function Invoke-Stub([string]$Name) {
     Step $Name
     if ($Name -eq "Test-DevDocs") {
-        switch ($global:Case) {
-            "step type" { [Ruya.NoSuchType]::Check() }
-            "step throw" { throw "planted" }
-            "step exit" { exit 1 }
-            { $_ -match "lint" } { & (Join-Path $PSScriptRoot "lint-planted.ps1") ($_ -split " ")[1]; Record "planted lint" ($LASTEXITCODE -eq 0) }
-            { $_ -match "bare" } { & (Join-Path $PSScriptRoot "bare-planted.ps1") ($_ -split " ")[1]; Record "planted script" ($LASTEXITCODE -eq 0) }
-        }
+        # No switch or loop here: a planted break must leave this step, as one in a real step would.
+        if ($global:Case -eq "step type") { [Ruya.NoSuchType]::Check() }
+        if ($global:Case -eq "step throw") { throw "planted" }
+        if ($global:Case -eq "step exit") { exit 1 }
+        if ($global:Case -eq "step exit 0") { exit 0 }
+        if ($global:Case -eq "step stop") { Stop-Run 2 }
+        if ($global:Case -eq "step break") { break }
+        if ($global:Case -eq "step continue") { continue }
+        if ($global:Case -match "lint") { & (Join-Path $PSScriptRoot "lint-planted.ps1") ($global:Case -split " ")[1]; Record "planted lint" ($LASTEXITCODE -eq 0) }
+        if ($global:Case -match "bare") { & (Join-Path $PSScriptRoot "bare-planted.ps1") ($global:Case -split " ")[1]; Record "planted script" ($LASTEXITCODE -eq 0) }
         if ($global:Case -eq "native") { cmd.exe /c "echo a warning 1>&2"; $null = cmd.exe /c "echo a warning 1>&2" 2>&1; Get-Item "Q:\planted" }
     }
+    if ($Name -eq "Do-Rust" -and $global:Case -eq "part exit 0") { exit 0 }
     Record $Name $true
 }
 if ($global:Case -eq "release") { function Exit-HostLock($Lock) { $Lock.Mutex.ReleaseMutex(); throw "planted" } }
 
-'@ + (@($steps | ForEach-Object { "function $_ { Invoke-Stub '$_' }`r`n" }) -join "")
-        $switch = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Command' }, $true))[0]
-        $at = $switch
-        while ($at.Parent -ne $ast.EndBlock) { $at = $at.Parent }
-        $mutex = '"Local\RuyaOS-fulltest"'
-        $copy = $source.Insert($at.Extent.StartOffset, $stubs).Replace($mutex, "`"Local\RuyaOS-exceptioncheck-$([guid]::NewGuid().ToString('N'))`"")
-        if ($copy -notmatch '(?m)^\$FullTestMutex = .*RuyaOS-exceptioncheck-') { throw "the copy of dev.ps1 would take the real full-test lock" }
+'@
+        $env:RUYA_LOCK_DIR = Join-Path $dir "output\locks"
         $utf8 = New-Object Text.UTF8Encoding($false)
-        [IO.File]::WriteAllText((Join-Path $dir "scripts\dev.ps1"), $copy, $utf8)
         # The planted lint as the trap lint's rule makes it, and the same script without the trap.
         $trap = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "lint-text.ps1") | Where-Object { $_ -match '^trap \{' })[0]
-        $body = 'switch ($Kind) { "type" { [Ruya.NoSuchType]::Check() } "throw" { throw "planted" } "exit" { exit 1 } }' + "`r`nexit 0`r`n"
+        $body = 'if ($Kind -eq "break") { 1 | ForEach-Object { break } }; switch ($Kind) { "type" { [Ruya.NoSuchType]::Check() } "throw" { throw "planted" } "exit" { exit 1 } }' + "`r`nexit 0`r`n"
         [IO.File]::WriteAllText((Join-Path $dir "scripts\lint-planted.ps1"), "param([string]`$Kind)`r`n$trap`r`n$body", $utf8)
         [IO.File]::WriteAllText((Join-Path $dir "scripts\bare-planted.ps1"), "param([string]`$Kind)`r`n$body", $utf8)
         $null = Save-ScriptFixture $dir
@@ -2337,20 +2549,23 @@ foreach ($c in ($Cases -split ",")) {
 '@
         $devCopy = Join-Path $dir "scripts\dev.ps1"; $markerCopy = Join-Path $dir "output\last-green-test.txt"
         # case -> what the run must say; "" = it is green (harmless stderr and a cmdlet error stay green).
+        $left = "left before its last step, after 'Test-DevDocs': a break or continue outside a loop"
+        $out = "FAILED: dev.ps1 {0} ended before its last step, in 'Test-DevDocs': an exit in a step"
         $want = [ordered]@{ "none" = ""; "native" = ""; "step type" = "stopped by an exception: Unable to find type"; "step throw" = "stopped by an exception: planted"
-            "step exit" = "==> Test-DevDocs"; "lint type" = "FAILED: planted lint"; "lint throw" = "FAILED: planted lint"; "lint exit" = "FAILED: planted lint"
+            "step exit" = $out; "step exit 0" = $out; "part exit 0" = "in 'Do-Rust': an exit in a step"; "step stop" = "==> Test-DevDocs"; "step break" = $left; "step continue" = $left; "lint break" = $left; "lint type" = "FAILED: planted lint"; "lint throw" = "FAILED: planted lint"; "lint exit" = "FAILED: planted lint"
             "bare type" = "stopped by an exception: Unable to find type"; "bare throw" = "stopped by an exception: planted" }
-        $cases = @(foreach ($mode in "test", "docs") { foreach ($k in $want.Keys) { "${mode}:$k" } }) + "test:release"
+        $cases = @(foreach ($mode in "test", "docs") { foreach ($k in $want.Keys) { if ("${mode}:$k" -ne "docs:part exit 0") { "${mode}:$k" } } }) + "test:release"
         $rows = @(& powershell.exe -NoProfile -File $driver ($cases -join ",") $devCopy $markerCopy 2>&1 | ForEach-Object { "$_" })
         foreach ($c in $cases) {
             $mode, $name = $c -split ":"
-            $says = if ($name -eq "release") { "stopped by an exception: planted" } else { $want[$name] }
+            $says = if ($name -eq "release") { "stopped by an exception: planted" } else { $want[$name].Replace("{0}", $mode) }
             $row = @($rows | Where-Object { $_.StartsWith("$c|") })
             if ($row.Count -ne 1) { $problems += "$c : no result"; continue }
             $null, $code, $marked, $text = $row[0] -split "\|", 4
             $green = ($says -eq "")
             $wantMarker = "$($green -and $mode -eq 'test')"
-            if (($code -eq "0") -ne $green -or $text.Contains("ALL GREEN ($mode)") -ne $green -or -not $text.Contains($says) -or ($mode -eq "test" -and $marked -ne $wantMarker)) {
+            $wantCode = if ($green) { "0" } elseif ($name -eq "step stop") { "2" } else { "1" }
+            if ($code -ne $wantCode -or $text.Contains("ALL GREEN ($mode)") -ne $green -or -not $text.Contains($says) -or ($mode -eq "test" -and $marked -ne $wantMarker)) {
                 $problems += "$c : exit $code, marker $marked, wanted '$says': $text"
             }
         }
@@ -2359,10 +2574,129 @@ foreach ($c in ($Cases -split ",")) {
         if ($LASTEXITCODE -ne 1 -or $direct.Contains("ALL GREEN")) { $problems += "a direct run: exit $LASTEXITCODE, $direct" }
     } finally {
         $env:RUYA_LOCK_DIR = $oldLockDir
-        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+        if ($dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "exception self-check (an unknown type, a throw and an exit 1 in a step, a lint and a script without the trap each fail test and docs; native stderr does not)" (-not $problems)
+    Record "exception self-check (an unknown type, a throw, an exit and a break outside a loop in a step, a lint and a script without the trap each fail test and docs; native stderr does not)" (-not $problems)
+}
+
+# ADR-061 points 2-3 (RUY-1998): dev.ps1 test itself, with every step a stand-in, on the real scripts\test-parts.json. Which
+# parts run, what the marker says it reused, and whether the records changed, over a line of runs in one checkout. A case:
+# Do (before the run: save <file> commits a change; dirty, clean, spoil: an untracked file, none, a records file that is cut
+# off; tools <letter>: another state of WSL), Case (what the steps do: "red|throw|break|move|tools <step>", "map" = the test parts lint is red), Full; and what
+# must come out: Ran (the parts), Code, Reused (part and the tag of the run whose tree the marker names; $null = no
+# marker), Kept (the records are byte for byte what they were).
+function Test-PartReuse {
+    Step "part reuse self-check (dev.ps1 test on stand-in steps: what runs, what is reused, what is recorded, RUY-1998)"
+    $problems = @()
+    $oldLockDir = $env:RUYA_LOCK_DIR
+    $dir = ""
+    try {
+        $dir = New-DevFixture "part-reuse-check" @'
+function Invoke-Stub([string]$Name) {
+    Step $Name
+    $what = if ($global:Case -match "\b(\w+) $Name\b") { $Matches[1] }
+    if ($Name -eq "Test-TestParts") { $script:MapHolds = ($global:Case -notmatch "map") }
+    if ($what -eq "throw") { throw "planted" }
+    if ($what -eq "break") { break }
+    if ($what -eq "kill") { Stop-Process -Id $PID -Force }
+    if ($what -eq "move") { & $Git -C $Repo -c user.name=check -c user.email=check@example.org commit -q --allow-empty -m moved }
+    if ($what -eq "tools") { $global:Tools = "b" * 64 }
+    Record $Name ($what -ne "red")
+}
+function Get-PartState([string[]]$Names, [string]$Root) { if ("$Names" -eq "wsl") { $global:Tools } else { "a" * 64 } }
+
+'@
+        $env:RUYA_LOCK_DIR = Join-Path $dir "output\locks"
+        foreach ($d in "services", "shell") { New-Item -ItemType Directory -Force -Path (Join-Path $dir $d) | Out-Null }
+        $null = Save-ScriptFixture $dir
+        $driver = Join-Path $dir "output\driver.ps1"
+        Set-Content -LiteralPath $driver -Encoding utf8 -Value @'
+param([string]$Cases, [string]$GitExe)
+$out = Split-Path -Parent $PSCommandPath; $root = Split-Path -Parent $out
+$global:Tools = "a" * 64
+foreach ($c in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json)) {
+    $verb, $file = "$($c.Do)" -split " "
+    if ($verb -eq "save") {
+        Add-Content -LiteralPath "$root\$file" -Value "# changed"
+        & $GitExe -C $root -c core.safecrlf=false add -A; & $GitExe -C $root -c user.name=check -c user.email=check@example.org commit -q -m $file
+    }
+    if ($verb -eq "tools") { $global:Tools = $file * 64 }
+    if ($verb -eq "dirty") { Set-Content -LiteralPath "$root\new.txt" -Value "x" }
+    if ($verb -eq "clean") { Remove-Item -LiteralPath "$root\new.txt" }
+    if ($verb -eq "spoil") { Set-Content -LiteralPath "$out\green-parts.json" -Value '{"version":1,"records":[' }
+    $global:Case = "$($c.Case)"; $full = @{}; if ($c.Full) { $full = @{ Full = $true } }
+    $before = "$(Get-Content -Raw -LiteralPath "$out\green-parts.json" -ErrorAction SilentlyContinue)"
+    $text = (& "$root\scripts\dev.ps1" test @full *>&1 | Out-String) -replace "\s+", " "
+    $code = $LASTEXITCODE
+    $marker = if (Test-Path -LiteralPath "$out\last-green-test.txt") { "marker " + (@(Get-Content -LiteralPath "$out\last-green-test.txt") -match "^reused" -replace "^reused (\S+) (\S+) .*", '$1=$2' -join " ") }
+    "$($c.Tag)|$code|$(& $GitExe -C $root rev-parse 'HEAD^{tree}')|$marker|$($before -ceq "$(Get-Content -Raw -LiteralPath "$out\green-parts.json" -ErrorAction SilentlyContinue)")|$text"
+}
+'@
+        $all = "vmlint rust qt"
+        $cases = @(
+            @{ Tag = "first"; Ran = $all; Reused = "" }
+            @{ Tag = "again"; Ran = ""; Reused = "rust=first qt=first vmlint=first"; Kept = $true }
+            @{ Tag = "services"; Do = "save services\a.rs"; Ran = "vmlint rust"; Reused = "qt=first" }
+            # qt's record is from `first`, rust's and vmlint's from `services`: a reuse never names the run that reused.
+            @{ Tag = "shell"; Do = "save shell\a.cpp"; Ran = "qt"; Reused = "rust=services vmlint=services" }
+            @{ Tag = "doc"; Do = "save docs\LEAD.md"; Ran = ""; Reused = "rust=services qt=shell vmlint=services"; Kept = $true }
+            @{ Tag = "harness"; Do = "save scripts\dev.ps1"; Ran = $all; Reused = "" }
+            @{ Tag = "dirty"; Do = "dirty"; Ran = $all; Reused = $null; Kept = $true }
+            @{ Tag = "full"; Do = "clean"; Full = $true; Ran = $all; Reused = "" }
+            # A part that goes red is not covered by its older green record; the other parts of a red run are recorded.
+            @{ Tag = "part red"; Full = $true; Case = "red Do-Rust"; Code = 1; Ran = $all; Reused = $null }
+            @{ Tag = "after part red"; Ran = "rust"; Reused = "qt=full vmlint=full" }
+            @{ Tag = "core red"; Full = $true; Case = "red Test-Conformance"; Code = 1; Ran = $all; Reused = $null }
+            @{ Tag = "after core red"; Ran = ""; Reused = "rust=full qt=full vmlint=full"; Kept = $true }
+            @{ Tag = "core red, all reused"; Case = "red Test-CargoDeny"; Code = 1; Ran = ""; Reused = $null; Kept = $true }
+            # A run that did not get to its end leaves every part it started red.
+            @{ Tag = "left"; Full = $true; Case = "break Do-Shell"; Code = 1; Ran = $all; Reused = $null }
+            @{ Tag = "after left"; Ran = $all; Reused = "" }
+            @{ Tag = "thrown"; Full = $true; Case = "throw Do-Rust"; Code = 1; Ran = "vmlint rust"; Reused = $null }
+            @{ Tag = "after thrown"; Ran = "vmlint rust"; Reused = "qt=full" }
+            @{ Tag = "moved"; Full = $true; Case = "move Do-Shell"; Ran = $all; Reused = $null }
+            @{ Tag = "after moved"; Ran = $all; Reused = "" }
+            @{ Tag = "tools"; Full = $true; Case = "tools Do-Shell"; Ran = $all; Reused = "" }
+            # Its tools changed under it and are back: nobody knows which it was tested with, so it is not recorded.
+            @{ Tag = "after tools"; Do = "tools a"; Ran = "vmlint"; Reused = "rust=full qt=full" }
+            @{ Tag = "map"; Case = "map red Test-TestParts"; Code = 1; Ran = $all; Reused = $null; Kept = $true }
+            @{ Tag = "spoiled"; Do = "spoil"; Ran = $all; Reused = "" }
+            @{ Tag = "other tools"; Do = "tools b"; Ran = "vmlint"; Reused = "rust=full qt=full" }
+        )
+        $caseFile = Join-Path $dir "output\cases.json"
+        function Invoke-Cases($List) {
+            [IO.File]::WriteAllText($caseFile, (ConvertTo-Json @($List | ForEach-Object { @{ Tag = $_.Tag; Do = $_.Do; Case = $_.Case; Full = [bool]$_.Full } })))
+            return @(& powershell.exe -NoProfile -File $driver $caseFile $Git 2>&1 | ForEach-Object { "$_" })
+        }
+        $rows = Invoke-Cases $cases
+        # A run killed in a part, in a process of its own, and the next one.
+        $killed = Invoke-Cases @{ Tag = "killed"; Full = $true; Case = "kill Do-Rust" }
+        if ($killed) { $problems += "the killed run ended: $killed" }
+        $cases += @{ Tag = "after killed"; Ran = "vmlint rust"; Reused = "qt=full" }
+        $rows += Invoke-Cases $cases[-1]
+        $trees = @{}
+        foreach ($c in $cases) {
+            $row = @($rows | Where-Object { $_.StartsWith("$($c.Tag)|") })
+            if ($row.Count -ne 1) { $problems += "$($c.Tag): no result ($(@($rows | Select-Object -Last 2) -join ' '))"; continue }
+            $null, $code, $tree, $marker, $kept, $text = $row[0] -split "\|", 6
+            $trees[$c.Tag] = $tree
+            $ran = @(foreach ($p in @("vmlint", "Test-VmChecks"), @("rust", "Do-Rust"), @("qt", "Do-Shell")) { if ($text.Contains("==> $($p[1]) ")) { $p[0] } }) -join " "
+            $want = "exit $([int]$c.Code), ran '$($c.Ran)', marker '$(if ($null -ne $c.Reused) { "marker " + ((@($c.Reused -split " " | Where-Object { $_ }) | ForEach-Object { $p, $t = $_ -split "="; "$p=$($trees[$t])" }) -join " ") })'"
+            $got = "exit $code, ran '$ran', marker '$marker'"
+            if ($got -cne $want) { $problems += "$($c.Tag): $got, wanted $want : $text" }
+            if ($c.Kept -and $kept -ne "True") { $problems += "$($c.Tag): the records changed" }
+            if ($text.Contains("ALL GREEN") -ne (-not $c.Code)) { $problems += "$($c.Tag): ALL GREEN is there, or is not: $text" }
+            $said = @([regex]::Matches($text.Substring([Math]::Max(0, $text.LastIndexOf(" time: "))), "REUSED (\w+) from tree [0-9a-f]{10}, \S+ (?:min|h) ago") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique).Count
+            # After a throw a part may have neither run nor been reused.
+            if ($c.Case -notmatch "throw" -and $said -ne 3 - @($ran -split " " | Where-Object { $_ }).Count) { $problems += "$($c.Tag): $said REUSED lines at the end: $text" }
+        }
+    } finally {
+        $env:RUYA_LOCK_DIR = $oldLockDir
+        if ($dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "part reuse self-check (a change runs the parts it touches; a red, killed, left or moved run, changed tools, a dirty tree, a refused map or a spoiled file reuse nothing; a reuse keeps the first run's tree)" (-not $problems)
 }
 
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
@@ -2900,6 +3234,7 @@ function Test-ScriptSelfChecks {
     Test-GateProof
     Test-ExceptionTraps
     Test-ExceptionStops
+    Test-PartReuse
     Step "Shard runner self-check (T-463)"
     Test-QmlShardRunner
     Step "Revert check self-check (RUY-654)"
@@ -3224,8 +3559,8 @@ function Test-Apps {
 
 # Every check that reads docs\ (text lint: all tracked files;
 # developer guide lint: docs\developers; the game settings chapter; spec lint: 04-design-system.md). A check that starts
-# reading docs\ belongs here too: push-main.ps1 and the reviewer's round 2 run only this group
-# when nothing but docs\*.md changed since a green `test`.
+# reading docs\ belongs here too: the reviewer's round 2 runs only this group when nothing but docs\*.md changed. The
+# gates run `test`, which leaves out the parts such a change does not touch (RUY-1998).
 function Do-Docs { Test-Text; Test-DevDocs; Test-ApiChangelog; Test-TestParts; Test-GameSettingsSchema; Test-SpecComponents; Test-ScriptSelfChecks }
 
 # HEAD and whether the working tree is clean (no tracked change, no untracked file that is not ignored). Changes
@@ -3254,8 +3589,8 @@ function Get-TreeState([string]$Root = $Repo) {
     # The tree of the commit already read, so a commit between two reads cannot pair this HEAD with another tree.
     $tree = ""
     if ($okHead) { $tree = "$(& $Git -C $Root rev-parse "$head^{tree}" 2>$null)".Trim(); if ($LASTEXITCODE -ne 0) { $tree = "" } }
-    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and (-not $dirty); Changes = $changes
-        Problem = $(if (-not ($okHead -and $okStatus)) { "git could not read the tree ($Root)" } elseif ($unopened) { "cannot open $unopened to compare it" }) }
+    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and [bool]$tree -and (-not $dirty); Changes = $changes
+        Problem = $(if (-not ($okHead -and $okStatus -and $tree)) { "git could not read the tree ($Root)" } elseif ($unopened) { "cannot open $unopened to compare it" }) }
 }
 
 # RUY-2011: the tree a `test` is asked to test. A run that cannot read it could not tell whether it moved: it stops.
@@ -3263,7 +3598,7 @@ function Get-AskedTree([string]$Root = $Repo) {
     $asked = Get-TreeState $Root
     if ($asked.Problem) {
         Write-Host "NOT RUN: $($asked.Problem); nothing was queued or tested (exit $HostLockNotRunExit); run it again." -ForegroundColor Yellow
-        exit $HostLockNotRunExit
+        Stop-Run $HostLockNotRunExit
     }
     return $asked
 }
@@ -3281,16 +3616,79 @@ function Get-TreeMove($Asked, [string]$Root = $Repo, [switch]$Last) {
     return "the tree changed while it waited for the full-test lock ($moved)"
 }
 
-function Write-GreenMarker($Before, $After, [string]$Path = $GreenMarker) {
-    $why = $null
-    if (-not $Before.Clean) { $why = "the tree was not clean when the run started" }
-    elseif (-not $After.Clean) { $why = "the tree changed during the run" }
-    elseif ($Before.Head -ne $After.Head) { $why = "HEAD moved during the run" }
+# Why a run between these two states of the tree proves nothing about its commit; "" when it does.
+function Get-RunDoubt($Before, $After) {
+    if (-not $Before.Clean -or $Before.Problem) { return "the tree was not clean when the run started" }
+    if (-not $After.Clean -or $After.Problem) { return "the tree changed during the run" }
+    if ($Before.Head -ne $After.Head) { return "HEAD moved during the run" }
+    return ""
+}
+
+# -Reused: the records of the parts this run did not test itself.
+function Write-GreenMarker($Before, $After, [string]$Path = $GreenMarker, $Reused = @()) {
+    $why = Get-RunDoubt $Before $After
     if ($why) { Write-Host "    no green marker: $why (push-main.ps1 will run test itself)"; return }
     New-Item -ItemType Directory -Force (Split-Path -Parent $Path) | Out-Null
-    $stamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-    [IO.File]::WriteAllText($Path, (Format-GreenMarker $After.Head $After.Tree $stamp), (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText($Path, (Format-GreenMarker $After.Head $After.Tree (Format-Stamp (Get-Date)) $Reused), (New-Object Text.UTF8Encoding($false)))
     Write-Host "    green marker: $($After.Head) tree $($After.Tree) ($Path)"
+}
+
+# ---- the parts of `test` (ADR-061, RUY-1998) ---------------------------------------------------------------
+# Start-Parts decides for the tree the run began with, Invoke-Part runs a part or leaves it out, Complete-Parts records
+# the green ones and writes the marker. Only for a clean tree and a map the lint has just passed: else every part runs
+# and no record is written. The rules of reuse are lib-test-parts.ps1's.
+$script:MapHolds = $false       # Test-TestParts: scripts\test-parts.json is true for this tree
+$script:PartPlan = $null        # Get-PartPlan's, $null = run everything and record nothing
+$script:PartsDone = @{}         # part -> "green" (ran) or "reused"
+$PartRecords = Get-PartRecordsPath $Repo
+function Start-Parts($Tree, [switch]$Full) {
+    Step "parts to run or to reuse (scripts\test-parts.json, ADR-061)"
+    $script:PartPlan = $null
+    if (-not $Tree.Clean -or $Tree.Problem) { Write-Host "    every part runs and none is recorded: the tree is not clean"; return }
+    if (-not $script:MapHolds) { Write-Host "    every part runs and none is recorded: the test parts lint is red"; return }
+    $reads = Use-PartRecords { Read-PartRecords $PartRecords }
+    $script:PartPlan = Get-PartPlan -Root $Repo -Git $Git -Tree $Tree.Tree -Reads $reads -Full:$Full
+    Format-PartPlan $script:PartPlan | ForEach-Object { Write-Host "    $_" }
+    $script:PartTree = $Tree.Tree
+}
+# The verdict on a part that runs now: red until the run has ended well, so a run that is killed here leaves red.
+function Invoke-Part([string]$Name, [scriptblock]$Steps) {
+    $plan = if ($script:PartPlan) { $script:PartPlan[$Name] }
+    if ($plan -and -not $plan.Run) { $script:PartsDone[$Name] = "reused"; return }
+    if ($plan) { Set-PartVerdicts $PartRecords @([pscustomobject]@{ Part = $Name; Tree = $script:PartTree; State = $plan.State; Green = $false }) }
+    $before = $script:Failures.Count
+    & $Steps
+    if ($script:Failures.Count -eq $before) { $script:PartsDone[$Name] = "green" }
+}
+function Complete-Parts($Before) {
+    Step "green marker and records of the parts"
+    $map = ConvertFrom-TestParts ([IO.File]::ReadAllText((Join-Path $Repo $TestPartsFile)))
+    $after = Get-TreeState
+    $reused = @()
+    if ($script:PartPlan) {
+        $green = @($script:PartPlan.Values | Where-Object { $script:PartsDone[$_.Part] -eq "green" })
+        $reused = @($script:PartPlan.Values | Where-Object { $script:PartsDone[$_.Part] -eq "reused" } | ForEach-Object { $_.Record })
+        $doubt = Get-RunDoubt $Before $after
+        if ($doubt) { if ($green) { Write-Host "    no part is recorded green: $doubt" } }
+        else {
+            # The part counts for the tools it ran with: they must be the same at both ends of the run.
+            $verdicts = @(foreach ($p in $green) {
+                if ($p.State -and (Get-PartState $map.Parts[$p.Part].State $Repo) -ceq $p.State) { [pscustomobject]@{ Part = $p.Part; Tree = $script:PartTree; State = $p.State; Green = $true } }
+                else { Write-Host "    $($p.Part) is not recorded: its tools changed during the run or cannot be read" }
+            })
+            if ($verdicts) {
+                try {
+                    Set-PartVerdicts $PartRecords $verdicts
+                    Write-Host "    recorded green: $(@($verdicts | ForEach-Object { $_.Part }) -join ', ') ($PartRecords)"
+                } catch { Write-Host "    no part is recorded green: $_" -ForegroundColor Yellow }      # they stay red there: they run again
+            }
+        }
+    }
+    if ($script:Failures.Count -gt 0) { return }
+    # Every part, by this run or by a record; also when there was no plan and all of them ran.
+    $missing = @($map.Parts.Keys | Where-Object { -not $script:PartsDone[$_] })
+    if ($missing) { Record "every part of test ran or was reused (missing: $($missing -join ', '))" $false; return }
+    Write-GreenMarker $Before $after -Reused $reused
 }
 
 # RUY-725: the one place that turns the test names of `qml` and `shots` into a flat list. PowerShell passes
@@ -3356,6 +3754,10 @@ if ($PSBoundParameters.ContainsKey("Repeat") -and $Command -ne "qml") {
     Write-Host "-Repeat only applies to 'qml': .\scripts\dev.ps1 qml tst_themes -Repeat 20" -ForegroundColor Red
     exit 2
 }
+if ($Full -and $Command -ne "test") {
+    Write-Host "-Full only applies to 'test': the other modes reuse nothing" -ForegroundColor Red
+    exit 2
+}
 if ($TestNames.Count -gt 0 -and $Command -ne "qml" -and $Command -ne "shots" -and $Command -ne "kit") {
     Write-Host "Only 'qml', 'shots' and 'kit' take test names: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red
     exit 2
@@ -3409,13 +3811,17 @@ if ($Command -eq "shots" -and $TestNames.Count -gt 0) {
 # next statement, or, inside a try without a catch, leaves that try and goes on after it: a `test` cut short like
 # that printed ALL GREEN. Under a catch every such error, and every `throw`, in any function or script a step calls
 # ends here. Cmdlet errors and the stderr of native tools are not exceptions and do not (ErrorActionPreference above).
+# A `break` or `continue` outside a loop, in a step or in a script it calls, leaves the switch instead (RUY-2055): every
+# mode says at its end that it got there, and one that does not is red.
+# An `exit` in a step ends dev.ps1 at once, with that code, 0 included: the `finally` makes it red. Stop-Run is the way out.
+$script:Ended = ""          # "done", "left", "exception", "stopped" (Stop-Run), or "" while the mode runs
 try {
 switch ($Command) {
-    "check" { Do-Check }
-    "build" { Do-Build }
-    "rust" { Do-Rust }
-    "shell" { Do-Shell }
-    "docs" { Do-Docs }
+    "check" { Do-Check; $script:Ended = "done" }
+    "build" { Do-Build; $script:Ended = "done" }
+    "rust" { Do-Rust; Test-CargoDeny; $script:Ended = "done" }
+    "shell" { Do-Shell; $script:Ended = "done" }
+    "docs" { Do-Docs; $script:Ended = "done" }
     "kit" {
         Write-Host $KitPartialBanner -ForegroundColor Yellow
         Use-Qt     # the runners load the Qt DLLs from PATH (without it they die with exit -1073741515)
@@ -3425,10 +3831,11 @@ switch ($Command) {
             Step "Kit runners (offscreen): $($KitNames -join ', ') only"
             Invoke-KitRunners $KitNames
         }
+        $script:Ended = "done"
     }
     "qml" {
         Write-Host $PartialBanner -ForegroundColor Yellow
-        if ($TestNames.Count -eq 0) { Write-Host "Name at least one test file: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red; exit 2 }
+        if ($TestNames.Count -eq 0) { Write-Host "Name at least one test file: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red; Stop-Run 2 }
         $files = @(Resolve-QmlTestFiles $TestNames $NamedTestsDir)
         if ($script:Failures.Count -eq 0) {
             if ($AppRow) {
@@ -3465,6 +3872,7 @@ switch ($Command) {
                 }
             }
         }
+        $script:Ended = "done"
     }
     "test" {
         # A stale marker must never outlive a run that did not finish green.
@@ -3499,17 +3907,22 @@ switch ($Command) {
             # The host-lock self-check's child must never get the lock (it would run a whole full test beside its parent).
             Exit-HostLock $fullLock
             Write-Host "ERROR: RUYA_FULLTEST_MUTEX is set (self-check hook) and the lock was free: not running a full test" -ForegroundColor Red
-            exit 4
+            Stop-Run 4
         }
         if ($script:TreeMove) { }
         elseif ($fullLock.State -ne "held") { $script:LockNotRun = $fullLock } else {
             try {
                 $treeBefore = Get-TreeState
                 Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-TestParts; Test-GameSettingsSchema
-                Test-VmChecks; Do-Rust; Test-Conformance; Test-ScriptSelfChecks; Do-Shell
-                if ($script:Failures.Count -eq 0) { Write-GreenMarker $treeBefore (Get-TreeState) }
+                Start-Parts $treeBefore -Full:$Full
+                Invoke-Part "vmlint" { Test-VmChecks }
+                Invoke-Part "rust" { Do-Rust }
+                Test-CargoDeny; Test-Conformance; Test-ScriptSelfChecks
+                Invoke-Part "qt" { Do-Shell }
+                Complete-Parts $treeBefore
             } finally { Exit-HostLock $fullLock }
         }
+        $script:Ended = "done"
     }
     "shots" {
         if (Test-SessionLocked) { Stop-SessionLocked } else {
@@ -3565,20 +3978,33 @@ switch ($Command) {
                 }
             }
         }
+        $script:Ended = "done"
     }
     "run" {
         Do-Build
         Step "Run shell (windowed, mock services; Alt+F4 quits)"
         $env:RUYA_SERVICES = "mock"
         & (Join-Path $ShellBuild "Release\ruya-shell.exe") --windowed
+        $script:Ended = "done"
     }
 }
+if (-not $script:Ended) {
+    $script:Ended = "left"
+    Record "dev.ps1 $Command left before its last step, after '$($script:StepName)': a break or continue outside a loop" $false
+}
 } catch {
-    # A red run leaves no marker, also when the exception came after it was written (the release of the lock).
-    if ($Command -eq "test") { Remove-Item $GreenMarker -ErrorAction SilentlyContinue }
+    $script:Ended = "exception"
     Record "dev.ps1 $Command stopped by an exception: $_" $false
     Write-Host "    $($_.InvocationInfo.PositionMessage)`n$($_.ScriptStackTrace)" -ForegroundColor Red
+} finally {
+    if (-not $script:Ended) {
+        if ($Command -eq "test") { Remove-Item $GreenMarker -ErrorAction SilentlyContinue }
+        Write-Host "FAILED: dev.ps1 $Command ended before its last step, in '$($script:StepName)': an exit in a step, or the run was stopped" -ForegroundColor Red
+        exit 1
+    }
 }
+# A red run leaves no marker, also when it went red after it was written (the release of the lock).
+if ($Command -eq "test" -and $script:Failures.Count -gt 0) { Remove-Item $GreenMarker -ErrorAction SilentlyContinue }
 
 Close-Step
 Write-Host ""
@@ -3596,6 +4022,7 @@ if ($Command -ne "run" -and $script:StepTimes.Count -gt 0) {
     # RUY-1586: the whole run, step by step, in run order (the audit in docs\test-audit.md reads it).
     if ($Command -eq "test" -or $Command -eq "shots") { Write-StageTimes $script:StepTimes $script:Clock.Elapsed.TotalSeconds }
 }
+foreach ($p in @(if ($script:PartPlan) { Format-PartPlan $script:PartPlan })) { if ($p -like "REUSED *") { Write-Host $p -ForegroundColor Yellow } }
 if ($script:Failures.Count -gt 0) {
     Write-Host "FAILED: $($script:Failures -join ', ')" -ForegroundColor Red
     if ($Command -eq "qml") { Write-Host $PartialBanner -ForegroundColor Yellow }

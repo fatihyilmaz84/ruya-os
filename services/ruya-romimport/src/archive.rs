@@ -43,6 +43,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 
 use ruya_play_format::{EntryKind as ZipKind, Source, ZipRules, ZipSource};
+use ruya_systems::Group;
 use sevenz_rust2::{Archive, ArchiveEntry, BlockDecoder, Password};
 
 use crate::import::{fatal, member_fits, reads_member, Drive, Found, Job, Place, Stop};
@@ -165,6 +166,10 @@ struct Unpacker<'p> {
     /// The current segment (a zip member, a 7z block): bytes read before it, unpacked in it.
     segment_read: u64,
     segment_unpacked: u64,
+    /// An import's members left unread because they are not games by name (a scan's and every read
+    /// one are counted where their folder is recognised). Counted on the job only when the archive
+    /// is not refused, as those are.
+    not_games: u32,
 }
 
 impl Unpacker<'_> {
@@ -267,6 +272,8 @@ impl Unpacker<'_> {
                     let list = self.found.entry(folder.clone()).or_default();
                     *at = Some(list.len());
                     list.push(Found::new(name, ItemKind::File, h.declared));
+                } else if !*read && job.systems.group(name, name) == Group::NotAGame {
+                    self.not_games += 1;
                 }
             }
         }
@@ -384,6 +391,7 @@ pub(crate) fn open<D: Drive>(
         unpacked: 0,
         segment_read: 0,
         segment_unpacked: 0,
+        not_games: 0,
     };
     // A parser's panic (a malformed archive it did not expect) refuses the archive, not the job.
     let outcome = catch_unwind(AssertUnwindSafe(|| match kind {
@@ -398,6 +406,7 @@ pub(crate) fn open<D: Drive>(
     let found = std::mem::take(&mut u.found);
     match outcome {
         Ok(()) => {
+            job.not_games += u.not_games;
             for (folder, found) in found {
                 job.settle(
                     &Place {

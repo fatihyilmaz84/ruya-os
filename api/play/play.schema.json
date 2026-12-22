@@ -329,7 +329,7 @@
       "required": ["sha1"],
       "properties": {
         "sha1": { "description": "The dump's SHA-1; of a set, its primary member's.", "type": "string", "pattern": "^[0-9a-f]{40}$" },
-        "label": { "description": "The dump's catalogue notation (USA; Europe, Rev 1), in one spelling for every language. Shown on the game's own page only.", "$ref": "#/$defs/line", "maxLength": 32 },
+        "label": { "description": "The dump's catalogue notation (USA; Europe, Rev 1), in one spelling for every language. Shown on the game's own page only.", "$ref": "#/$defs/line", "maxLength": 32, "pattern": "\\S" },
         "size": { "description": "The dump's primary file in bytes, shown to the player, never checked.", "type": "integer", "minimum": 1, "maximum": 9007199254740992 }
       }
     }

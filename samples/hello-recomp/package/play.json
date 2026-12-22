@@ -20,7 +20,7 @@
       {
         "system": "chip8",
         "name": { "en": "CHIP-8 test program" },
-        "dumps": [{ "sha1": "8934c031e251c4b3089ded14842e59a816a1a843", "label": "Test ROM", "size": 418 }]
+        "dumps": [{ "sha1": "8934c031e251c4b3089ded14842e59a816a1a843", "label": "World", "size": 418 }]
       }
     ]
   },
