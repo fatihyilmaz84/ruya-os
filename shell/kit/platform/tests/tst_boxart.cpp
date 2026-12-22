@@ -168,6 +168,13 @@ private:
         std::unique_ptr<Loader> loader;
     };
 
+    // A worker answers the card first and then queues its word to the loader (readingDone): wait for both.
+    static void workersWordsArrive()
+    {
+        QThreadPool::globalInstance()->waitForDone();
+        QCoreApplication::processEvents();
+    }
+
     static bool all(const QList<Card *> &cards, bool picture)
     {
         return std::all_of(cards.cbegin(), cards.cend(), [picture](const Card *c) { return c->answers == 1 && c->picture == picture; });
@@ -486,6 +493,7 @@ private slots:
         door.loader->answered("ok", records({idOf(2)}));
         QTRY_VERIFY(card->picture);
         QTRY_COMPARE(openFiles.load(), 0);
+        workersWordsArrive();
     }
 
     // The part of its URL that makes a card ask again (RomsManage.artUrl): only for a cover that ended without a picture,
@@ -503,8 +511,7 @@ private slots:
         door.loader->answered("ok", records({idOf(1)}) << record(idOf(3), "t1", "text"));
         QTRY_VERIFY(cards[0]->answers && cards[1]->answers && cards[2]->answers);
         QTRY_COMPARE(openFiles.load(), 0);
-        QThreadPool::globalInstance()->waitForDone();
-        QTest::qWait(0);   // the workers' words to the loader
+        workersWordsArrive();
         QCOMPARE(turns(), QList<int>({0, 0, 0}));
 
         door.loader->listed({idOf(1), idOf(2)});
@@ -532,8 +539,7 @@ private slots:
         door.loader->answered("ok", records({idOf(2)}));
         QTRY_VERIFY(there->picture);
         QTRY_COMPARE(openFiles.load(), 0);
-        QThreadPool::globalInstance()->waitForDone();
-        QTest::qWait(0);
+        workersWordsArrive();
         door.loader->listed({});
         QCOMPARE(turns(), QList<int>({0, 2, 1}));
     }
