@@ -42,25 +42,11 @@ Page {
             filterRow.forceActiveFocus()
     }
 
-    function indexOfItem(itemId) {
-        return grid.indexOfItem(itemId)
-    }
-
-    // A game was uninstalled from its menu and has left the list (RUY-499): the focus goes to the card now at
-    // its place (the next one), else the last (the previous one), else the page's default (the Store button).
-    function focusAfterRemoval(index) {
-        if (Library.games.length === 0)
-            storeButton.forceActiveFocus()
-        else if (grid.count > 0)
-            grid.focusNear(index)
-        else
-            filterRow.forceActiveFocus()
-    }
-
-    // The library answers after the page opens: take focus once something can hold it.
+    // The library answers after the page opens: take focus once something can hold it. And the grid that lost its last card
+    // hands the focus on (to the Store button, else the filter); as long as it has cards, its cursor finds its own place.
     function settleFocus() {
         const holder = Window.activeFocusItem
-        if (!holder || holder === root || holder === page)
+        if (!holder || holder === root || holder === page || (grid.activeFocus && grid.count === 0))
             page.focusContent()
     }
 
@@ -88,7 +74,10 @@ Page {
                 { value: "rom", label: InstallationText.sourceName("rom") }
             ]
             value: page.sourceFilter
-            onEdited: v => page.sourceFilter = v
+            onEdited: v => {
+                grid.startOver()
+                page.sourceFilter = v
+            }
             Keys.onDownPressed: { if (grid.count > 0) { Sfx.navigate(); grid.forceActiveFocus() } }
         }
 

@@ -53,9 +53,6 @@ FocusScope {
     // `rows`, `note` and `exists` are read in bindings: they follow what they read. null: the Library's items.
     property var surfaceOptions: null
 
-    // Where an item with an Options menu sits in this page's list (-1: not a list); GamesPage and AppsPage answer.
-    function indexOfItem(itemId) { return -1 }
-
     // Whether a Library item runs for the signed-in profile, set by the Shell: function (itemId) -> "running" |
     // "closing" | "". A grid of cards shows the state as the card's pill and the Apps page lists running ones first.
     property var itemRunState: null

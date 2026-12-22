@@ -39,23 +39,11 @@ Page {
             grid.forceActiveFocus()
     }
 
-    function indexOfItem(itemId) {
-        return grid.indexOfItem(itemId)
-    }
-
-    // An app was uninstalled from its menu and has left the list (RUY-499): the focus goes to the card now at its
-    // place (the next one), else the last (the previous one), else the Store button.
-    function focusAfterRemoval(index) {
-        if (grid.count > 0)
-            grid.focusNear(index)
-        else
-            storeButton.forceActiveFocus()
-    }
-
-    // The library answers after the page opens: take focus once something can hold it.
+    // The library answers after the page opens: take focus once something can hold it. And the grid that lost its last card
+    // hands the focus on (to the Store button); as long as it has cards, its cursor finds its own place.
     function settleFocus() {
         const holder = Window.activeFocusItem
-        if (!holder || holder === root || holder === page)
+        if (!holder || holder === root || holder === page || (grid.activeFocus && grid.count === 0))
             page.focusContent()
     }
 

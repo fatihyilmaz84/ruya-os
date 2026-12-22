@@ -34,7 +34,6 @@ RowGrid {
     // Ids of the items to show. The grid follows a change of the list (`sync`): the cards of the items that stay are kept.
     property var ids: []
     property bool entered: false            // the player has been in the grid: the cursor follows its item from then on
-    property bool syncing: false
     // The page's surface name for the Options menu ("games", "apps"), and the prefix of its cards' object names.
     property string surface
     property string cardPrefix: "gameCard_"
@@ -74,10 +73,6 @@ RowGrid {
     // Up from the top row.
     signal topReached()
 
-    function indexOfItem(id) {
-        return ids.indexOf(id)
-    }
-
     function launch(id) {
         Sfx.select()
         if (!PortCopy.canPlay(id))
@@ -106,25 +101,24 @@ RowGrid {
         const itemAt = index => index >= 0 && index < cards.count ? cards.get(index).itemId : ""
         const before = itemAt(currentIndex)
         const first = !entered && currentIndex <= 0
-        syncing = true
-        cards.sync(ids)
-        forceLayout()
-        if (count > 0 && (first || currentIndex < 0))
-            currentIndex = 0
-        syncing = false
+        changeList(() => {
+            cards.sync(ids)
+            forceLayout()
+            if (count > 0 && (first || currentIndex < 0))
+                currentIndex = 0
+        })
         if (itemAt(currentIndex) !== before)
             hold.cancel()
+    }
+    // The player asked for another list (a filter): it starts at its top, on its first item, whatever the cursor was on.
+    function startOver() {
+        currentIndex = count > 0 ? 0 : -1
+        entered = false
     }
     onIdsChanged: sync()
     Component.onCompleted: sync()
 
     IdModel { id: cards }
-
-    // An item left the list (an uninstall, RUY-499): the cursor goes to the card now at its place, else the last.
-    function focusNear(index) {
-        currentIndex = Math.max(0, Math.min(index, count - 1))
-        forceActiveFocus()
-    }
 
     Accessible.role: Accessible.List
     Accessible.name: currentItem ? currentItem.Accessible.name : heading
@@ -134,7 +128,7 @@ RowGrid {
     itemHeight: coversShown ? Theme.cardCoverHeight(coverWidth) + Theme.cardCaptionHeight : Theme.cardArtHeight(wideWidth)
     model: cards
     onCurrentIndexChanged: {
-        if (syncing)
+        if (listChanging)
             return                          // the list moved, not the player
         hold.cancel()
         if (activeFocus)

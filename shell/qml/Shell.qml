@@ -2415,11 +2415,7 @@ FocusScope {
             openPage("activityGame", { appId: appId !== "" ? appId : id })
             break
         case "uninstall":
-            // The card's place in its list, kept for the focus after it has gone.
-            uninstallConfirm.open(appId, item.title, {
-                itemId: id, surface: surface, page: optionsPage, title: item.title,
-                index: isGridSurface(surface) && optionsPage ? optionsPage.indexOfItem(id) : -1     // Home's column follows by itself
-            })
+            uninstallConfirm.open(appId, item.title, { itemId: id, surface: surface, title: item.title })
             break
         default: {
             // RUY-137: "link:<game>", "separate:<installation>". The item keeps its id, so the focus stays on its
@@ -2488,9 +2484,9 @@ FocusScope {
 
     // ---- Uninstall from a card (02 §1.7, RUY-499) ----
     // The dialog (UninstallConfirm, also the app page's) asks the service that owns the app (the Store, or Play
-    // for a .play app); the Shell follows the job of the apps it started: success toasts and moves the focus once the card has left the list (the Library
-    // service sees the removal a little later than the job's end), failure toasts and leaves the focus.
-    property var uninstallRuns: ({})            // appId -> { itemId, surface, page, title, index }
+    // for a .play app); the Shell follows the job of the apps it started: a toast for success and for failure, and
+    // `settleUninstalled` once the card has left the list (the Library service sees the removal a little after the job's end).
+    property var uninstallRuns: ({})            // appId -> { itemId, surface, title }
     property var uninstallGone: []              // the runs that finished well and wait for their card to leave
 
     function uninstallStarted(appId, context) {
@@ -2546,9 +2542,9 @@ FocusScope {
         }
     }
 
-    // The card of a finished uninstall is gone from the Library: the focus goes to the next card, else the
-    // previous one, else the surface's own default. Only where the focus still is on that surface. Home's column does
-    // it by itself; from a pill of its hero, the hero goes back to the first card.
+    // The card of a finished uninstall is gone from the Library. The cards settle by themselves (Home's column, the grids of
+    // Games and Apps: the next card, else the previous one, wherever the player is by then); a pill of Home's hero, if it
+    // still has the focus, goes back to the first card's.
     function settleUninstalled() {
         const waiting = []
         for (const run of uninstallGone) {
@@ -2556,10 +2552,7 @@ FocusScope {
                 waiting.push(run)
                 continue
             }
-            if (isGridSurface(run.surface)) {
-                if (run.page && hasAncestor(activeItem, run.page))
-                    run.page.focusAfterRemoval(run.index)
-            } else if (home.shown && run.surface === "hero" && heroBlock.activeFocus) {
+            if (home.shown && run.surface === "hero" && heroBlock.activeFocus) {
                 homeColumn.reset()
                 heroBlock.forceActiveFocus()
             }

@@ -41,8 +41,8 @@ GridView {
     readonly property real clearBottom: height - glowPadV - shadeReach
     // The rows that lie whole in the clear zone, from the top margin down (at least one).
     readonly property int wholeRows: Math.max(1, Math.floor((clearBottom - topMargin - itemHeight * u) / cellHeight) + 1)
-    // Where the first row rests: `contentY` is always this plus a whole number of rows.
-    readonly property real restY: originY - topMargin
+    // A change of the list is under way (`changeList`): the cursor and the rows move with it, which is no step of the player's.
+    property bool listChanging: false
     // Where the columns start inside the place.
     readonly property real inset: split ? Math.max(0, (placeWidth - (columns * cellWidth - cellGap)) / 2) : 0
 
@@ -51,17 +51,39 @@ GridView {
         return !current && (itemY - contentY < glowPadV - 1 || itemY + itemH - contentY > clearBottom + 1)
     }
 
+    // Where the first row rests: `contentY` is always this plus a whole number of rows. A function, not a property: the view
+    // moves its origin when cards change their place, and says so only after the change, so a binding is a step behind.
+    function restY() {
+        return originY - topMargin
+    }
+    // The whole rows that are scrolled away above.
+    function rowsAbove() {
+        return Math.round((contentY - restY()) / cellHeight)
+    }
+
+    // The one way to change the list while the grid keeps its cards: `change` updates the model (and may set the cursor), then
+    // the grid shows the row it showed, or the nearest that has the current item in the clear zone. Nothing scrolls while
+    // the view takes the change in: moving `contentY` then lays the cards out half way, and they stay in wrong places.
+    function changeList(change) {
+        const above = rowsAbove()
+        listChanging = true
+        change()
+        forceLayout()
+        listChanging = false
+        scrollToCurrent(above)
+    }
+
     // Scrolls by whole rows so the current item lies whole above the shade and below the top: the view moves only when
-    // it must, never to a fraction of a row, and not past the last row.
-    function scrollToCurrent() {
-        if (currentIndex < 0 || count === 0 || height <= 0)
+    // it must, never to a fraction of a row, and not past the last row. `above`: the rows scrolled away to start from.
+    function scrollToCurrent(above) {
+        if (listChanging || currentIndex < 0 || count === 0 || height <= 0)
             return
         const row = Math.floor(currentIndex / columns)
         const lastRow = Math.floor((count - 1) / columns)
-        const shown = Math.round((contentY - restY) / cellHeight)
+        const shown = above ?? rowsAbove()
         const lowest = Math.max(0, lastRow - wholeRows + 1)
         const top = row < shown ? row : Math.max(shown, row - wholeRows + 1)
-        contentY = restY + Math.max(0, Math.min(top, lowest)) * cellHeight
+        contentY = restY() + Math.max(0, Math.min(top, lowest)) * cellHeight
     }
 
     width: columns * cellWidth - cellGap + 2 * glowPad
@@ -76,7 +98,7 @@ GridView {
     highlightMoveDuration: 0
 
     onCurrentIndexChanged: scrollToCurrent()
-    // A change of the list or the room: after the bindings that derive from it (`wholeRows`, `restY`) have settled.
+    // A change of the list or the room: after the bindings that derive from it (`wholeRows`) have settled.
     onCountChanged: Qt.callLater(scrollToCurrent)
     onHeightChanged: Qt.callLater(scrollToCurrent)
     onColumnsChanged: Qt.callLater(scrollToCurrent)
