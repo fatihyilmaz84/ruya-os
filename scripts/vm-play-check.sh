@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-door rompkg runid running signals sysrunner verify winpkg withid
+# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-door rompkg romfailjudge romlogjudge romstatejudge runid running signals sysrunner verify winpkg withid
 # Checks ruya-play (org.ruyaos.Play1, RUY-829, the lead's run under RUY-100) inside a running VM,
 # as root. [RUYA_PIN=<digits>] is the PIN of the profile the launch modes sign in (tried after no PIN,
 # before 1234), as for dell-hub-check.sh; it is never printed. The last line, `vm-play-check <mode>: PASS|FAIL`, is
@@ -71,21 +71,33 @@
 #          start-up re-commit is skipped (the log line "not recommitted: it is running"), Flatpak's commit and the
 #          installed.json entry are unchanged and no "recommitted" line appears; after Stop the next restart commits it.
 #          Its own id (<id>_running)
-#   rom-door RUY-1937 (ADR-039 amendment, 05 section 8): samples/chip8 as a .play (rompkg: the native sample's play.json
-#          and art, the game and the libraries it was built with in payload/, headless, asking for a pick), installed
-#          unsigned (developer mode, from incoming/) under its own id (<id>_romdoor) and started as a profile through
-#          Session1.Launch. Build 1 has no requires.rom: `flatpak info --show-permissions` has no [System Bus Policy]
-#          line, and the game cannot reach Platform1 (its log says "no system bus" or "no Platform service", never
-#          Register or a ROM). Build 2, the update that adds requires.rom (system chip8, the test ROM's SHA-1), installs
-#          without an admin gate, has exactly `[System Bus Policy] org.ruyaos.Platform1=talk`, and the game registers,
-#          asks the door, the shell answers once with the seeded entry (AnswerAccess as ruya-shell, never root:
-#          vm-platform-check.sh answer_once) and the game reads the ROM's 418 bytes from the fd OpenRom gave it. The test
-#          ROM is made from its text (vm-platform-check.sh c8_rom) and seeded as the one chip8 entry (vm-roms-check.sh
-#          seed chip8), removed again at the end. Needs chip8 and test.ch8.hex (env PLAY_CHIP8, PLAY_CHIP8_HEX),
-#          vm-platform-check.sh and vm-roms-check.sh next to this script; without the first two it exits 2, SKIPPED.
-#          chip8 asks with a pick (it has no hash scope yet), so the hash scope a port uses is not what runs here
-#   rompkg host fixtures only: `rompkg <in.zip> <out dir> <id> <chip8> [<requires json>]` writes rom-door's
-#          source folder (ldd names the libraries)
+#   rom-door RUY-1937, RUY-1973 (ADR-039 amendment, 05 section 8): samples/hello-recomp as a .play (rompkg: the sample's
+#          own play.json and art from hello-recomp-package.zip, chip8 and the libraries it was built with in payload/, and
+#          payload/run, a wrapper that passes the command's arguments on and logs the sha1 of --rom), installed unsigned
+#          (developer mode, from incoming/) under its own id (<id>_romdoor) and started as a profile. Build 1 has no
+#          requires.rom (it asks for a pick): `flatpak info --show-permissions` has no [System Bus Policy] line, and the
+#          game cannot reach Platform1 (its log says "no system bus" or "no Platform service", never Register or a ROM).
+#          Build 2, the update with the sample's own requires.rom (system chip8, the test ROM's SHA-1 and size, asserted
+#          equal to what c8_rom makes), installs without an admin gate and has exactly `[System Bus Policy]
+#          org.ruyaos.Platform1=talk`. Three starts of it: (1) Session1.Launch, the launcher asks the door by hash, the
+#          shell answers once with the seeded entry (AnswerAccess as ruya-shell, never root: vm-platform-check.sh
+#          answer_once) and the port gets `--rom /proc/self/fd/N`: its log has the sha1 of that fd and "ROM <crc32 and
+#          24 zeros>: 418 bytes" (chip8 --rom opens no bus and names the ROM by its CRC-32); (2) Session1.LaunchItem of
+#          rom:<id> after SetPlayWith for the port (answer_once is NOT armed: it could pass by answering the card, the
+#          wrong path): the launcher gets the ROM through HeldChanged, and the door's journal shows one launch record
+#          with it, bound to the instance;
+#          (3) Launch with the player saying no (answer_once deny): Session1 LaunchFailed launch.rom_cancelled directly
+#          before AppExited launch-failed (ADR-060), no ROM line, and the launcher's state.json holds launch_failed
+#          {"code": "launch.rom_cancelled"}. Each start ends before the next. The test ROM is made
+#          from its text (vm-platform-check.sh c8_rom) and seeded as the one chip8 entry (vm-roms-check.sh seed chip8),
+#          removed again at the end. Needs chip8, test.ch8.hex and hello-recomp-package.zip (env PLAY_CHIP8,
+#          PLAY_CHIP8_HEX, PLAY_ROMPKG), vm-platform-check.sh and vm-roms-check.sh next to this script; without the
+#          first three it exits 2, SKIPPED
+#   rompkg host fixtures only: `rompkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]` writes rom-door's
+#          source folder (ldd names the libraries); vm-library-check.sh romlink uses it too
+#   romlogjudge, romstatejudge, romfailjudge host fixtures only: `romlogjudge <log> <rom file>`,
+#          `romstatejudge <state.json> <code>` and `romfailjudge <monitor.log> <app id> <instance> <code>` print PASS
+#          or FAIL: <why> for what rom-door asserts of a port's log, the launcher's status file and Session1's signals
 #   lastjob host fixtures only: `lastjob <state/jobs> <kind>` prints "<status> <error>" of the newest finished job
 #          of that kind in the job table ("-" for an empty error, "none" without such a job; running reads it)
 #   launch RUY-902 (ADR-037/038): the native sample installed (developer mode, from incoming/) and started as a
@@ -560,12 +572,19 @@ ROM_DOOR_LINE='[System Bus Policy] org.ruyaos.Platform1=talk'
 # samples/chip8 and the text of its test ROM next to this script, as for vm-platform-check.sh chip8 (RUY-1534).
 rd_bin="${PLAY_CHIP8:-$(dirname "$0")/chip8}"
 rd_hex="${PLAY_CHIP8_HEX:-$(dirname "$0")/test.ch8.hex}"
+# samples/hello-recomp's package/ (play.json and art), zipped by scripts/vm-queue-lib.ps1 (Get-SampleVmFiles).
+rd_pkg="${PLAY_ROMPKG:-$(dirname "$0")/hello-recomp-package.zip}"
 
-# rom_pkg <in.zip> <out dir> <id> <chip8> [<requires json>]: the source folder of a .play that is samples/chip8: the
-# sample package's play.json (its id set, its run.command payload/run) and art, payload/chip8, the libraries it loads
-# (ldd) with their loader in payload/lib, and payload/run, which starts it on those (the guest built it; the runtime's
-# libraries are not the ones it was linked with) headless with a pick, its output in $XDG_DATA_HOME/platform.log. With
-# <requires json> the manifest has it as `requires`, without it has none. ruya-pack build makes the package from it.
+# rom_pkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]: the source folder of a .play that is
+# samples/hello-recomp (RUY-1973, the one ROM-door sample: scripts/vm-queue-lib.ps1 zips its package/ for the guest):
+# the sample's own play.json (its id set) and art, payload/chip8, the libraries it loads (ldd) with their loader in
+# payload/lib, and payload/run. The one deviation from the sample, because the guest built chip8 and the Flatpak runtime's
+# libraries are not the ones it was linked with: the command's first element `${payload}/chip8` is `${payload}/run`,
+# a wrapper that starts chip8 on those libraries headless, passes the command's other arguments on (`--rom ${rom}`
+# reaches chip8 unchanged) and logs sha1sum of its `--rom` argument (the fd path, opened afresh: chip8's offset is
+# untouched) to $XDG_DATA_HOME/platform.log, which chip8's output follows. The sample's `requires` stays; `none` drops it
+# and the `--rom ${rom}` with it (${rom} needs requires.rom; the wrapper then asks for a pick), a JSON object replaces it.
+# ruya-pack build makes the package from the folder.
 rom_pkg() {
     local out="$2" name path
     rm -rf "$out" && mkdir -p "$out/payload/lib" || return 1
@@ -577,9 +596,14 @@ top = next(n for n in z.namelist() if n.endswith("play.json") and n.count("/") <
 root = top[: -len("play.json")]
 m = json.loads(z.read(top))
 m["id"] = pid
-m["run"] = {"runner": "native", "command": ["${payload}/run"], "cwd": "${payload}", "launch_mode": "fullscreen"}
-m.pop("requires", None)
-if req:
+cmd = m["run"]["command"]
+if cmd[0] != "${payload}/chip8":
+    sys.exit("the sample's command starts with " + cmd[0] + ", not ${payload}/chip8")
+cmd[0] = "${payload}/run"
+if req == "none":
+    m.pop("requires", None)
+    m["run"]["command"] = cmd[:1]
+elif req:
     m["requires"] = json.loads(req)
 with open(os.path.join(out, "play.json"), "w", encoding="utf-8") as f:
     json.dump(m, f, indent=2)
@@ -600,11 +624,70 @@ PY
     rm -f "$out/libs"
     cat > "$out/payload/run" <<'RUN'
 #!/bin/sh
-# vm-play-check.sh rom-door: samples/chip8 on the libraries it was built with, headless, asking for a pick.
+# vm-play-check.sh rom-door: samples/chip8 on the libraries it was built with, headless, with the command's arguments.
 d="${0%/*}"
-exec "$d/lib/ld-linux-x86-64.so.2" --library-path "$d/lib" "$d/chip8" --pick --headless 60 > "$XDG_DATA_HOME/platform.log" 2>&1
+log="$XDG_DATA_HOME/platform.log"
+: > "$log"
+[ "$#" = 0 ] && set -- --pick
+prev=""
+for a in "$@"; do
+    [ "$prev" = --rom ] && sha1sum "$a" >> "$log" 2>&1
+    prev="$a"
+done
+exec "$d/lib/ld-linux-x86-64.so.2" --library-path "$d/lib" "$d/chip8" "$@" --headless 60 >> "$log" 2>&1
 RUN
     chmod 0755 "$out/payload/run" "$out/payload/lib/ld-linux-x86-64.so.2"
+}
+
+# rom_log_judge <log> <rom file>: what the port's log must say after a start with ${rom} and the ROM in <rom file>: the
+# sha1 of its --rom argument as an fd path (the console opened the ROM and passed it), and the line `chip8 --rom` prints
+# for the bytes it read. That branch opens no bus (no Register line) and names the ROM by its CRC-32 (%08x and 24
+# zeros), not by the collection's entry id. Prints nothing and returns 0, else the reason.
+rom_log_judge() {
+    local line sha want
+    [ -f "$1" ] || { echo "no log at $1"; return 1; }
+    sha="$(sha1sum "$2" | cut -d' ' -f1)"
+    line="$(grep -E '^[0-9a-f]{40}  ' "$1" | head -1)"
+    [ -n "$line" ] || { echo "the wrapper logged no sha1 of --rom (the port got no --rom argument, or no ROM): $(tr '\n' ' ' < "$1" | cut -c1-300)"; return 1; }
+    case "$line" in *"  /proc/self/fd/"[0-9]*) ;; *) echo "the --rom argument is not an inherited fd: '$line'"; return 1 ;; esac
+    [ "${line%% *}" = "$sha" ] || { echo "the port's ROM has sha1 ${line%% *}, want $sha"; return 1; }
+    want="$(python3 -I -c 'import sys, zlib; rom = open(sys.argv[1], "rb").read(); print("ROM %08x%s: %d bytes" % (zlib.crc32(rom), "0" * 24, len(rom)))' "$2")"
+    grep -qxF "$want" "$1" || { echo "the port's log has no '$want': $(tr '\n' ' ' < "$1" | cut -c1-300)"; return 1; }
+}
+
+# rom_failed_judge <monitor.log> <app id> <instance> <code>: Session1 told why before it told the end (RUY-1972, ADR-060):
+# the instance's LaunchFailed <code> is directly followed by its AppExited with the reason launch-failed.
+rom_failed_judge() {
+    python3 -I - "$1" "$2" "$3" "$4" <<'PY'
+import json, sys
+log, app, inst, code = sys.argv[1:5]
+got = []
+for line in open(log, encoding="utf-8", errors="replace"):
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    data = (msg.get("payload") or {}).get("data") or []
+    if msg.get("member") and data[:2] == [inst, app]:
+        got.append([msg.get("member")] + data[2:])
+want = ["LaunchFailed", code]
+i = got.index(want) if want in got else -1
+if i < 0 or i + 1 >= len(got) or got[i + 1][0] != "AppExited" or got[i + 1][-1] != "launch-failed":
+    sys.exit("want LaunchFailed " + code + " then AppExited launch-failed, got " + json.dumps(got))
+PY
+}
+
+# rom_state_judge <state.json> <code>: the launcher's status file says the launch failed with <code> (state.rs).
+rom_state_judge() {
+    python3 -I - "$1" "$2" <<'PY'
+import json, sys
+try:
+    got = json.load(open(sys.argv[1], encoding="utf-8")).get("launch_failed")
+except (OSError, ValueError) as e:
+    sys.exit("no readable " + sys.argv[1] + ": " + str(e))
+if got != {"code": sys.argv[2]}:
+    sys.exit("launch_failed is " + json.dumps(got) + ", want " + json.dumps({"code": sys.argv[2]}))
+PY
 }
 
 # The format's longest id (MAX_ID_BYTES in services/ruya-play-format/src/limits.rs; the host fixtures
@@ -915,8 +998,20 @@ if [ "$mode" = asknet ]; then
     exit $?
 fi
 if [ "$mode" = rompkg ]; then
-    rom_pkg "${2:?in.zip}" "${3:?out dir}" "${4:?id}" "${5:?chip8}" "${6:-}"
+    rom_pkg "${2:?package.zip}" "${3:?out dir}" "${4:?id}" "${5:?chip8}" "${6:-}"
     exit $?
+fi
+if [ "$mode" = romlogjudge ]; then
+    out="$(rom_log_judge "${2:?log}" "${3:?rom file}")" && echo "PASS: rom_log_judge" || echo "FAIL: $out"
+    exit 0
+fi
+if [ "$mode" = romfailjudge ]; then
+    out="$(rom_failed_judge "${2:?monitor.log}" "${3:?app id}" "${4:?instance}" "${5:?code}" 2>&1)" && echo "PASS: rom_failed_judge" || echo "FAIL: $out"
+    exit 0
+fi
+if [ "$mode" = romstatejudge ]; then
+    out="$(rom_state_judge "${2:?state.json}" "${3:?code}" 2>&1)" && echo "PASS: rom_state_judge" || echo "FAIL: $out"
+    exit 0
 fi
 if [ "$mode" = withid ]; then
     with_id "${2:?in.zip}" "${3:?out.zip}" "${4:?id}"
@@ -989,6 +1084,7 @@ fi
 if [ "$mode" = rom-door ]; then
     [ -x "$rd_bin" ] || { echo "SKIPPED: no chip8 at $rd_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
     [ -f "$rd_hex" ] || { echo "SKIPPED: no test ROM text at $rd_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; exit 2; }
+    [ -f "$rd_pkg" ] || { echo "SKIPPED: no sample package at $rd_pkg: zip samples/hello-recomp/package (scripts/vm-queue.ps1 does) and copy it next to this script"; exit 2; }
 fi
 [ "$(id -u)" = 0 ] || { echo "FAIL: run as root"; exit 1; }
 as_shell() { runuser -u ruya-shell -- "$@"; }
@@ -1358,13 +1454,17 @@ wait_signal() {
     return 1
 }
 
-# start_app <app id> <n>: Session1.Launch as lprof; linst is the instance once it answered ok and the
+# start_app <app id> <n> [<item>]: Session1.Launch as lprof (with <item>, e.g. rom:<id>: Session1.LaunchItem of it); linst is the instance once it answered ok and the
 # n-th AppStarted of the app came.
 start_app() {
     local out
-    out="$(as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" Launch ss "$1" "$lprof")"
+    if [ -n "${3:-}" ]; then
+        out="$(as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" LaunchItem ss "$3" "$lprof")"
+    else
+        out="$(as_shell busctl --system call "$sesvc" "$sepath" "$sesvc" Launch ss "$1" "$lprof")"
+    fi
     linst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
-    [ -n "$linst" ] && ok "Session1.Launch of $1 answered ok ($linst)" || { bad "Launch of $1: $out"; return 1; }
+    [ -n "$linst" ] && ok "Session1.${3:+LaunchItem $3 / }Launch of $1 answered ok ($linst)" || { bad "Launch of ${3:-$1}: $out"; return 1; }
     wait_signal AppStarted "$1" "$2" 60 >/dev/null && ok "AppStarted arrived (launch $2)" || { bad "no AppStarted within 60 s (launch $2)"; return 1; }
 }
 
@@ -1863,6 +1963,7 @@ drop_media_dirs() {
 
 cleanup() {
     launch_cleanup
+    [ -n "${rd_choice:-}" ] && platform play_with_as_shell SetPlayWith sssb "$lprof" system:chip8 "" false >/dev/null 2>&1
     [ -n "${listener:-}" ] && kill "$listener" 2>/dev/null
     [ -n "${appid:-}" ] && flatpak override --system --reset "play.$appid" >/dev/null 2>&1
     [ -n "${appid:-}" ] && remove_app "play.$appid"
@@ -1884,11 +1985,11 @@ fi
 # its own: rom-door makes the test ROM (c8_rom) and answers the request as the shell (answer_once) as chip8 does there.
 platform() { ( . "$(dirname "$0")/vm-platform-check.sh" && "$@" ); }
 
-# rom_door_install <build> <requires json>: the chip8 package as build <build> under appid, through incoming/; prints the
-# job's status.
+# rom_door_install <build> <requires>: the sample's package (rom_pkg) as build <build> under appid, through incoming/;
+# <requires> is rom_pkg's last argument ("none": the build without requires.rom, "": the sample's own). Prints the job's status.
 rom_door_install() {
     local dir="$work/romdoor-$1" pkg="$work/romdoor-$1.play.zip"
-    rom_pkg "$zip" "$dir" "$appid" "$rd_bin" "$2" || { echo "no-folder"; return; }
+    rom_pkg "$rd_pkg" "$dir" "$appid" "$rd_bin" "$2" || { echo "no-folder"; return; }
     python3 -I -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p, encoding="utf-8")); m["build"] = int(sys.argv[2]); json.dump(m, open(p, "w", encoding="utf-8"), indent=2)' "$dir/play.json" "$1" \
         || { echo "no-build"; return; }
     "$pack" build "$dir" -o "$pkg" >"$work/romdoor-build.log" 2>&1 || { echo "ruya-pack build: $(tail -n 3 "$work/romdoor-build.log" | tr '\n' ' ')"; return; }
@@ -1896,11 +1997,15 @@ rom_door_install() {
     install_wait "$state/incoming/vm-play-check.play.zip"
 }
 
-# rom-door (RUY-1937): build 1 without requires.rom has no system-bus line and cannot reach the door; build 2, the update
-# that adds requires.rom, has exactly the door's line, and the game asks the door, the shell answers (as ruya-shell) and
-# the game reads the ROM it was given.
+# rom_end <n> <what>: the n-th start of play.$appid ends (AppExited, 60 s) and its instance is gone, so that the next case's
+# answer_once (which answers the first request of any app) cannot meet this one's card.
+rom_end() { expect_exit "play.$appid" "$1" 60 '*' "$2"; }
+
+# rom-door (RUY-1937, RUY-1973): build 1 without requires.rom has no system-bus line and cannot reach the door; build 2,
+# the update that brings the sample's own requires.rom, has exactly the door's line, and its three starts (hash answered
+# once, rom:<id> from the player's choice, the player saying no) end as the header of this file says.
 rom_door_checks() {
-    local rom id sha out have bus log
+    local rom id sha out have bus log state need inst t0
     [ -f "$(dirname "$0")/vm-platform-check.sh" ] && [ -f "$(dirname "$0")/vm-roms-check.sh" ] \
         || { bad "vm-platform-check.sh and vm-roms-check.sh must be next to this script"; return; }
     dev_mode true >/dev/null
@@ -1909,6 +2014,12 @@ rom_door_checks() {
     PLAT_CHIP8_HEX="$rd_hex" platform c8_rom "$rom" && ok "the test ROM is $(stat -c %s "$rom") bytes, made from its text" \
         || { bad "the test ROM made from $rd_hex is '$(stat -c %s "$rom" 2>&1)' bytes"; return; }
     sha="$(sha1sum "$rom" | cut -d' ' -f1)"
+    need="$(python3 -I -c 'import json, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+r = json.loads(z.read(next(n for n in z.namelist() if n.endswith("play.json") and n.count("/") <= 1)))["requires"]["rom"]
+print(len(r), r[0]["system"], " ".join(r[0]["sha1"]), r[0].get("size"))' "$rd_pkg" 2>&1)"
+    [ "$need" = "1 chip8 $sha $(stat -c %s "$rom")" ] && ok "the sample's requires.rom is the test ROM: chip8, $sha, $(stat -c %s "$rom") bytes" \
+        || { bad "the sample's requires.rom is '$need', the test ROM is chip8 $sha $(stat -c %s "$rom") (samples/hello-recomp/package/play.json and samples/chip8/rom drifted apart)"; return; }
     id="$(bash "$(dirname "$0")/vm-roms-check.sh" seedids chip8)"
     out="$(bash "$(dirname "$0")/vm-roms-check.sh" seed chip8 "$rom" 2>&1)"
     echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the chip8 entry $id" \
@@ -1917,16 +2028,17 @@ rom_door_checks() {
     launch_profile || return
     sign_in "$lprof" && ok "$lprof signed in" || { bad "cannot sign in $lprof"; return; }
     log="/var/home/ruya-$lprof/.var/app/play.$appid/data/platform.log"
+    state="/var/home/ruya-$lprof/.var/app/play.$appid/data/.ruya-play/state.json"
     rm -rf "/var/home/ruya-$lprof/.var/app/play.$appid"
     start_monitor
 
     echo "--- build 1, without requires.rom: no system bus, the door out of reach"
-    out="$(rom_door_install 1 "")"
-    [ "$out" = ok ] && ok "the chip8 package without requires.rom installs (developer mode)" || { bad "the chip8 package without requires.rom: $out"; return; }
+    out="$(rom_door_install 1 none)"
+    [ "$out" = ok ] && ok "the sample without requires.rom installs (developer mode)" || { bad "the sample without requires.rom: $out"; return; }
     bus="$(flatpak info --system --show-permissions "play.$appid" 2>&1 | perm_lines | grep '^\[System Bus Policy\]')"
     [ -z "$bus" ] && ok "play.$appid has no system-bus line" || bad "play.$appid without requires.rom has: $bus"
     start_app "play.$appid" 1 || return
-    expect_exit "play.$appid" 1 60 '*' "chip8 without the door ends by itself" || return
+    rom_end 1 "chip8 without the door ends by itself" || return
     if grep -qE '^(no system bus|no Platform service): ' "$log"; then
         ok "chip8 cannot reach Platform1: $(grep -m1 -E '^(no system bus|no Platform service): ' "$log")"
     else
@@ -1935,18 +2047,53 @@ rom_door_checks() {
     grep -qE '^(Register: |ROM )' "$log" && bad "chip8 without requires.rom reached the door: $(grep -E '^(Register: |ROM )' "$log" | tr '\n' ' ')" \
         || ok "no Register and no ROM without requires.rom"
 
-    echo "--- build 2, the update that adds requires.rom: the door's one line, the request, the ROM"
-    out="$(rom_door_install 2 "{\"rom\": [{\"system\": \"chip8\", \"sha1\": [\"$sha\"], \"name\": {\"en\": \"CHIP-8 test ROM\"}, \"size\": $(stat -c %s "$rom")}]}")"
+    echo "--- build 2, the update with the sample's requires.rom: the door's one line"
+    out="$(rom_door_install 2 "")"
     [ "$out" = ok ] && ok "the update with requires.rom installs (developer mode, low risk: no admin gate)" || { bad "the update with requires.rom: $out"; return; }
     bus="$(flatpak info --system --show-permissions "play.$appid" 2>&1 | perm_lines | grep '^\[System Bus Policy\]')"
     [ "$bus" = "$ROM_DOOR_LINE" ] && ok "play.$appid has exactly $ROM_DOOR_LINE" || bad "play.$appid's system-bus lines: '$bus', want '$ROM_DOOR_LINE'"
+
+    echo "--- start 1, a hash request the shell answers once: the port reads the ROM through the fd"
     rm -f "$log"
     start_app "play.$appid" 2 || return
-    platform answer_once "$id" "rom-door" "$log" || { fail=1; return; }
-    expect_exit "play.$appid" 2 60 '*' "chip8 with the door plays and ends by itself" || return
-    for line in "Register: ok" "ROM $id: $(stat -c %s "$rom") bytes"; do
-        grep -qxF "$line" "$log" && ok "$line" || bad "chip8 with requires.rom has no '$line': $(tr '\n' ' ' < "$log" 2>&1 | cut -c1-300)"
+    platform answer_once "$id" "rom-door hash" "$log" || { fail=1; return; }
+    rom_end 2 "chip8 with the door plays and ends by itself" || return
+    out="$(rom_log_judge "$log" "$rom")" && ok "the port read the ROM through its fd: sha1 $sha, $(grep -m1 '^ROM ' "$log")" \
+        || bad "the hash start: $out"
+
+    echo "--- start 2, rom:$id from the player's choice (answer_once is not armed): the launch record carries the ROM"
+    # LaunchItem answers no-app for the single candidate (A13.3): the player's choice first, as the shell stores it.
+    rd_choice=1
+    have=$((SECONDS + 60))
+    until platform play_with_as_shell PlayWithCandidates ss "$lprof" "rom:$id" | grep -qF "\"play.$appid\""; do
+        [ "$SECONDS" -gt "$have" ] && { bad "Library1 lists no play.$appid as a candidate for rom:$id within 60 s"; return; }
+        sleep 1
     done
+    out="$(platform play_with_as_shell SetPlayWith sssb "$lprof" system:chip8 "play.$appid" false)"
+    [ "$out" = 's "ok"' ] && ok "SetPlayWith system:chip8 play.$appid: ok" || { bad "SetPlayWith system:chip8 play.$appid: $out"; return; }
+    rm -f "$log"
+    t0="$(date +%s)"
+    start_app "play.$appid" 3 "rom:$id" || return
+    rom_end 3 "chip8 from rom:$id ends by itself" || return
+    # The launcher got the ROM through HeldChanged: ruya-session sent the door one launch record with it, and the door
+    # bound it to the instance (nobody answered a card).
+    [ "$(platform grants_since "$t0" "$id")" = 1 ] && ok "ruya-session sent the door one launch record with $id" \
+        || bad "launch records with $id: $(platform grants_since "$t0" "$id"), want 1"
+    [ "$(platform binds_since "$t0" "$id")" = 1 ] && ok "the door bound the record to the port's instance" \
+        || bad "binds of the record with $id: $(platform binds_since "$t0" "$id"), want 1"
+    out="$(rom_log_judge "$log" "$rom")" && ok "the port read the ROM through its fd with no answer given: sha1 $sha" \
+        || bad "the rom:$id start: $out"
+
+    echo "--- start 3, the player says no: launch.rom_cancelled"
+    rm -f "$log" "$state"
+    start_app "play.$appid" 4 || return
+    inst="$linst"
+    platform answer_once "$id" "rom-door declined" "$log" deny || { fail=1; return; }
+    rom_end 4 "chip8 whose ROM was declined ends" || return
+    grep -q '^ROM ' "$log" 2>/dev/null && bad "chip8 got a ROM although the player said no: $(grep '^ROM ' "$log" | tr '\n' ' ')" || ok "the port got no ROM"
+    out="$(rom_failed_judge "$work/signals.log" "play.$appid" "$inst" launch.rom_cancelled 2>&1)" \
+        && ok "Session1 said LaunchFailed launch.rom_cancelled directly before AppExited launch-failed" || bad "after the no: $out"
+    out="$(rom_state_judge "$state" launch.rom_cancelled 2>&1)" && ok "state.json has launch_failed launch.rom_cancelled" || bad "after the no: $out"
 }
 
 [ -f "$zip" ] || { echo "FAIL: no package at $zip (build it as scripts/ci-samples-linux.sh does)"; exit 1; }
