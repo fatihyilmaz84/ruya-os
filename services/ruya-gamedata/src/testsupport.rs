@@ -288,6 +288,8 @@ pub(crate) fn signed_systems() -> Systems {
 
 /// A collection folder, a state folder and the service's collection over them.
 pub(crate) struct World {
+    /// The collection's systems: a reread and a restart read with them too.
+    systems: Systems,
     pub(crate) coll: tempfile::TempDir,
     pub(crate) state: tempfile::TempDir,
     pub(crate) collection: std::sync::Arc<Shared>,
@@ -311,7 +313,7 @@ impl World {
         World::with_systems(systems())
     }
 
-    /// A world whose collection has `systems` (`reread` reads with this module's).
+    /// A world whose collection has `systems`.
     pub(crate) fn with_systems(systems: Systems) -> World {
         let coll = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
@@ -329,9 +331,10 @@ impl World {
         };
         World {
             collection: std::sync::Arc::new(Shared::new(Collection::new(
-                systems,
+                systems.clone(),
                 Ok(Index::default()),
             ))),
+            systems,
             coll,
             state,
             stage: FakeStage::default(),
@@ -399,7 +402,7 @@ impl World {
 
     /// The index file as a restarted service reads it.
     pub(crate) fn reread(&self) -> Index {
-        Index::read(self.state.path(), &systems()).unwrap().0
+        Index::read(self.state.path(), &self.systems).unwrap().0
     }
 
     pub(crate) fn pending(&self) -> Vec<PendingSet> {
@@ -412,12 +415,15 @@ impl World {
 
     /// A restart: the index read again, then the sweep.
     pub(crate) fn restart(&mut self) -> Swept {
-        let (index, left_out) = Index::read(self.state.path(), &systems()).unwrap();
+        let (index, left_out) = Index::read(self.state.path(), &self.systems).unwrap();
         assert!(left_out.is_empty(), "{left_out:?}");
         let mut fs = CollectionDir::open(self.coll.path()).unwrap();
         let swept = sweep(&mut fs, &mut self.store, Some(&index));
         // A new process: a lock the crash poisoned is a new one, and so are the fakes.
-        self.collection = std::sync::Arc::new(Shared::new(Collection::new(systems(), Ok(index))));
+        self.collection = std::sync::Arc::new(Shared::new(Collection::new(
+            self.systems.clone(),
+            Ok(index),
+        )));
         self.fs = Faulty::new(self.coll.path());
         self.store.pending_dies_at = None;
         self.store.index_dies = false;
