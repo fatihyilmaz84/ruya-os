@@ -12,7 +12,8 @@
 #       It takes a mention for a read: a longer map costs a rerun, a missed read costs a skipped test.
 #       A folder, or a path cut short by a placeholder, needs a glob for the whole folder.
 #   - Core: a core step is run by `dev.ps1 docs` or stands on `core.no_docs` with a reason, and then it names no path
-#       under docs\ (`on_fixture`: scripts it runs on files of its own, and the names of files it writes).
+#       under docs\. `on_fixture` names a script it runs on files of its own and the text each `call` of it must hold
+#       (without it the script is read as usual); `writes` names the files it writes itself.
 #   - Declared: a read the lint sees but cannot follow (a path in a variable, an include of a build output) needs a
 #     `declared` entry: file, part, `anchor` (text of that one line), reads, why. An entry that matches no such
 #     line, or more than its `times` (left out: 1), is a finding, and so is a read outside the part's inputs.
@@ -141,7 +142,8 @@ function Get-Code($S, [string]$File) {
 
 # The base rule: the repository paths a text names, whatever stands around them (RUY-1996's grep, for every part).
 # Returns the scripts among them. In $Text `\` is `/`.
-#   1. a tracked path, or a tracked folder with a rest that is a placeholder or a glob, after any prefix;
+#   1. a tracked path, or a tracked folder with a rest that is a placeholder or a glob, after any prefix; the bare
+#      name of a top-level folder only behind a prefix that can end at the root ($PathPrefix): "shell" is also a word;
 #   2. a file name with or without some of its folders ("x.md", "specs/x.md"): every tracked file that ends so;
 #   3. a path in pieces ("docs", "specs", "x.md") joined by /, +, join, push, Join-Path or Combine.
 function Add-TokenReads($S, [string]$Part, [string]$File, [string]$Text) {
@@ -152,8 +154,11 @@ function Add-TokenReads($S, [string]$Part, [string]$File, [string]$Text) {
         $next = $m.Groups[2].Value
         $bare = $p.TrimEnd('/', '.')
         if ($S.Known.ContainsKey($bare)) { $null = $files_.Add($S.Known[$bare]); continue }
-        if (-not $p.Contains('/')) { continue }                       # "shell" alone is a word; rule 3 reads it
-        if ($next -and '$%{*?[<'.Contains($next)) { $bare = $p.Substring(0, $p.LastIndexOf('/')) }
+        if (-not $p.Contains('/')) {
+            $from = [Math]::Max(0, $m.Index - 200)
+            if (-not $PathPrefix.IsMatch($Text.Substring($from, $m.Index - $from))) { continue }   # a word; rule 3 reads the pieces
+            if ($FileExtension.IsMatch($Text, $m.Index + $m.Length)) { continue }                  # "$out/shell.log"
+        } elseif ($next -and '$%{*?[<'.Contains($next)) { $bare = $p.Substring(0, $p.LastIndexOf('/')) }
         if ($S.Folders.ContainsKey($bare)) { $null = $folders_.Add($S.Folders[$bare]) }
     }
     $names = New-Object System.Collections.Generic.HashSet[string]
@@ -181,6 +186,9 @@ function Add-TokenReads($S, [string]$Part, [string]$File, [string]$Text) {
     }
     foreach ($f in $folders_) { Add-Read $S $Part $File $f $true }
 }
+# What makes a bare top-level name a folder: "../docs", "$root/docs", "${root}/docs", "$(...)/docs", "{}/docs", "%1/docs", "$root"/docs.
+$PathPrefix = [regex]'(?:\.|\}|\)|[$%]\w+(?::\w+)?)["'']?/+\z'
+$FileExtension = [regex]'\G\.\w'
 # What stands between two pieces of a path, and the next piece ($BeforePiece's `join` is also Join-Path, os.path.join and .join).
 $NextPiece = [regex]'\G[\s)]*(?:/|,|\+|\.join\(|\.push\(|(?<=[\s)]))\s*&?["'']/?([\w.@+-][\w.@+/-]*)["'']'
 $BeforePiece = '(?<=(?:/=?|\+=?|\.(?:push|joinpath|filePath|cd)\(|\b(?:join|Combine)\b[^;\n]*[\s,(])\s*&?)["'']/?'
@@ -351,15 +359,30 @@ function Get-ReachedFunctions($S, [string[]]$From, [string[]]$Stop = @()) {
     return @($seen.Keys)
 }
 
-# The reads of a part's steps: the functions of dev.ps1 they reach, and the scripts those run ($Skip: not these).
-function Add-StepReads($S, [string]$Part, [string[]]$Steps, [string[]]$OtherSteps, [string[]]$Skip = @()) {
+# Whether a piece of PowerShell names the script only as the command of calls whose arguments hold $Call.
+function Test-OnFixture($S, [string]$File, $Node, [string]$Script, [string]$Call) {
+    $name = [regex]::Escape((Split-Path -Leaf $Script))
+    $code = (Get-Code $S $File).Substring($Node.Extent.StartOffset, $Node.Extent.EndOffset - $Node.Extent.StartOffset)
+    $held = 0
+    foreach ($c in (Find-Ast $Node "CommandAst")) {
+        $command, $arguments = @($c.CommandElements | ForEach-Object { $_.Extent.Text })
+        if (" $($arguments -join ' ') ".Contains(" $Call ")) { $held += [regex]::Matches($command, $name, "IgnoreCase").Count }
+    }
+    return ($held -gt 0 -and $held -eq [regex]::Matches($code, $name, "IgnoreCase").Count)
+}
+
+# The reads of a part's steps: the functions of dev.ps1 they reach, and the scripts those run. $OnFixture: script ->
+# the text of a call that keeps it off the repository; only a script always called so is not read.
+function Add-StepReads($S, [string]$Part, [string[]]$Steps, [string[]]$OtherSteps, $OnFixture = @{}) {
     $queue = New-Object System.Collections.Generic.Queue[string]
     $nodes = New-Object System.Collections.Generic.Queue[object]   # function bodies, and the script variables they use
     foreach ($f in (Get-ReachedFunctions $S $Steps $OtherSteps)) { $nodes.Enqueue(@($S.Functions[$f].File, $S.Functions[$f].Ast.Body)) }
-    $used = @{}
+    $used = @{}; $held = @{}
     while ($nodes.Count -gt 0) {
         $file, $node = $nodes.Dequeue()
-        foreach ($n in @(Add-PowerShellReads $S $Part $file $node)) { $queue.Enqueue($n) }
+        foreach ($n in @(Add-PowerShellReads $S $Part $file $node)) {
+            if ($OnFixture.Contains($n) -and (Test-OnFixture $S $file $node $n $OnFixture[$n])) { $held[$n] = $true } else { $queue.Enqueue($n) }
+        }
         foreach ($v in (Find-Ast $node "VariableExpressionAst")) {
             $name = $v.VariablePath.UserPath -replace '^(?:script|global):', ''
             if ($used[$name] -or -not $S.Variables.ContainsKey($name)) { continue }
@@ -368,7 +391,7 @@ function Add-StepReads($S, [string]$Part, [string[]]$Steps, [string[]]$OtherStep
         }
     }
     $seen = @{ "scripts/dev.ps1" = $true }   # its functions are read one by one, above
-    foreach ($f in $Skip) { if ($queue.Contains($f)) { $seen[$f] = $true } else { $S.Problems.Add("$Part`: $($Steps -join ', ') does not run $f, which its entry on core.no_docs names") } }
+    foreach ($f in $OnFixture.Keys) { if (-not $held[$f]) { $S.Problems.Add("$Part`: $($Steps -join ', ') does not run $f with '$($OnFixture[$f])', as its entry on core.no_docs says") } }
     while ($queue.Count -gt 0) {
         $file = $queue.Dequeue()
         if ($seen[$file]) { continue }
@@ -506,9 +529,8 @@ function Get-TestPartsProblems([string]$Repo) {
     foreach ($c in $Map.NoDocs.Keys) {
         if ($c -notin $Map.CoreSteps -or $c -in $inDocs) { $S.Problems.Add("core.no_docs names ${c}, which is no core step or runs in ``dev.ps1 docs``") }
         else {
-            # What the entry says the step writes itself (README.md): the bare name only, a path with a folder still counts.
-            $S.OwnNames = @($Map.NoDocs[$c] | Where-Object { -not $_.Contains('/') })
-            Add-StepReads $S "core" @($c) $steps @($Map.NoDocs[$c] | Where-Object { $_.Contains('/') })
+            $S.OwnNames = $Map.NoDocs[$c].Writes   # the bare name only, a path with a folder still counts
+            Add-StepReads $S "core" @($c) $steps $Map.NoDocs[$c].OnFixture
             $S.OwnNames = @()
         }
     }
@@ -538,7 +560,7 @@ function Invoke-SelfTest {
     "rust": { "steps": ["Do-Rust"], "state": ["rust"], "inputs": ["services/**", "docs/read.md", "image/units/**"] },
     "qt": { "steps": ["Do-Shell"], "state": ["qt"], "inputs": ["shell/**", "api/a.xml", "scripts/lint-qt.ps1"] },
     "vmlint": { "steps": ["Test-VmChecks"], "state": ["wsl"], "inputs": ["scripts/**", "image/**"] } },
-  "core": { "steps": ["Test-Text", "Test-Selfs"], "no_docs": [{ "step": "Test-Selfs", "on_fixture": ["scripts/lint-fixture.ps1", "own.md"], "why": "reads none" }], "only": ["docs/**", "api/**"] },
+  "core": { "steps": ["Test-Text", "Test-Selfs"], "no_docs": [{ "step": "Test-Selfs", "on_fixture": [{ "script": "scripts/lint-fixture.ps1", "call": "-Dir $fx" }], "writes": ["own.md"], "why": "reads none" }], "only": ["docs/**", "api/**"] },
   "declared": [{ "file": "services/a/src/lib.rs", "part": "rust", "anchor": "join(NAME)", "reads": ["image/units/**"], "why": "a constant" }] }
 '@
     $dev = @'
@@ -578,7 +600,7 @@ const HOSTILE: &str = "../../etc/passwd";
         "scripts/lib-two.ps1" = "function Use-Two { 2 }`n"; "scripts/lib-three.ps1" = "function Use-Three { 3 }`n"
         "scripts/lint-test-parts.ps1" = "1`n"; "scripts/lint-qt.ps1" = "Join-Path `$Repo `"shell`"`n"
         "scripts/lint-vm-checks.ps1" = "bash (Join-Path `$PSScriptRoot `"test-vm-checks.sh`")`npython (Join-Path `$PSScriptRoot `"run.py`")`n"
-        "scripts/test-vm-checks.sh" = "here=`$(pwd)`ncat `"`$here/../image/units/u`"`nbash `"`$here/run.sh`"`n"
+        "scripts/test-vm-checks.sh" = "here=`$(pwd)`ncat `"`$here/../image/units/u`"`nbash `"`$here/run.sh`"`nls /run/docs `"`$out/docs.log`"`n"
         "shell/tests/tst_a.qml" = "Item { property url u: Qt.resolvedUrl(`"../../api/a.xml`") }`n"
         "shell/CMakeLists.txt" = "set(X `${CMAKE_CURRENT_SOURCE_DIR}/../api/a.xml)`n"
         "api/a.xml" = "<a/>"; "api/b.xml" = "<b/>"; "image/units/u" = "u"
@@ -628,6 +650,21 @@ const HOSTILE: &str = "../../etc/passwd";
         @("PowerShell, Combine of the root and a variable", $ps, "", "[IO.Path]::Combine(`$Repo, `$n)`n", "^qt: scripts/lint-qt\.ps1: a path on the repository root that goes on"),
         @("PowerShell, nested Join-Path on `$root", $ps, "", "Get-Content (Join-Path (Join-Path `$root ${q}docs$q) ${q}m\x.md$q)`n", "^qt: scripts/lint-qt\.ps1 $x"),
         @("PowerShell, nested Join-Path that ends in a variable", $ps, "", "Get-Content (Join-Path (Join-Path `$root ${q}docs$q) `$n)`n", "^qt: scripts/lint-qt\.ps1 $d"),
+        # A whole top-level folder: a bare name, but behind a path prefix.
+        @("Rust, ../../ and a top-level folder", "services/a/src/b.rs", "", "read_dir(${q}../../docs$q);`n", "^rust: services/a/src/b\.rs $d"),
+        @("Rust, {}/../../ and a top-level folder", "services/a/src/b.rs", "", "read_dir(format!(${q}{}/../../docs$q, env!(${q}CARGO_MANIFEST_DIR$q)));`n", "^rust: services/a/src/b\.rs $d"),
+        @("Rust, {r}/ and a top-level folder", "services/a/src/b.rs", "", "read_dir(format!(${q}{r}/docs$q));`n", "^rust: services/a/src/b\.rs $d"),
+        @("PowerShell, `$Repo\ and a top-level folder", $ps, "", "Get-ChildItem $q`$Repo\docs$q -Recurse -Filter *.md`n", "^qt: scripts/lint-qt\.ps1 $d"),
+        @("PowerShell, `$PSScriptRoot\..\ and a top-level folder", $ps, "", "Get-ChildItem $q`$PSScriptRoot\..\docs$q`n", "^qt: scripts/lint-qt\.ps1 $d"),
+        @("PowerShell, `$(...)\ and a top-level folder", $ps, "", "Get-ChildItem $q`$(Get-Root)\docs$q`n", "^qt: scripts/lint-qt\.ps1 $d"),
+        @("shell, `$root/ and a top-level folder", $sh, "", "find $q`$root/docs$q -name '*.md'`n", "^vmlint: scripts/run\.sh $d"),
+        @("shell, a quoted root and a top-level folder", $sh, "", "find $q`$root$q/docs -name '*.md'`n", "^vmlint: scripts/run\.sh $d"),
+        @("shell, `${here%/*}/ and a top-level folder", $sh, "", "ls $q`${here%/*}/docs$q`n", "^vmlint: scripts/run\.sh $d"),
+        @("Python, {root}/ and a top-level folder", $py, "", "os.walk(f$q{root}/docs$q)`n", "^vmlint: scripts/run\.py $d"),
+        @("Python, %s/ and a top-level folder", $py, "", "os.walk($q%s/docs$q % root)`n", "^vmlint: scripts/run\.py $d"),
+        @("QML, ../../ and a top-level folder", "shell/tests/tst_a.qml", "", "Item { property url v: Qt.resolvedUrl(${q}../../docs$q) }`n", "^qt: shell/tests/tst_a\.qml $d"),
+        @("C++, ../ and a top-level folder", "shell/a.cpp", "", "QDir(${q}../docs$q).entryList();`n", "^qt: shell/a\.cpp $d"),
+        @("CMake, `${R}/ and a top-level folder", "shell/CMakeLists.txt", "", "file(COPY `${R}/docs DESTINATION x)`n", "^qt: shell/CMakeLists\.txt $d"),
         @("C++, cdUp and a path", "shell/a.cpp", "", "d.cdUp(); d.filePath(${q}docs/m/x.md$q);`n", "^qt: shell/a\.cpp $x"),
         @("C++, cd to a folder", "shell/a.cpp", "", "d.cd(${q}docs$q); d.entryList();`n", "^qt: shell/a\.cpp $d"),
         @("C++, filePath of a folder", "shell/a.cpp", "", "QDir(d.filePath(${q}docs$q)).entryList();`n", "^qt: shell/a\.cpp $d"),
@@ -644,7 +681,12 @@ const HOSTILE: &str = "../../etc/passwd";
         @("a doc read by a core step that docs does not run", "scripts/dev.ps1", "; ${q}own.md$q }", "; Get-Content docs\m\x.md }", "^core: scripts/dev\.ps1 reads docs/m/x\.md, a doc, in a step"),
         @("a core step that is neither in docs nor on no_docs", "scripts/dev.ps1", "function Do-Docs { Test-Text }", "function Do-Docs { 1 }", "^core step Test-Text is not run by"),
         @("a no_docs step that docs does run", "scripts/dev.ps1", "function Do-Docs { Test-Text }", "function Do-Docs { Test-Text; Test-Selfs }", "^core\.no_docs names Test-Selfs"),
-        @("a no_docs script the step does not run", "scripts/dev.ps1", "lint-fixture.ps1", "lint-other.ps1", "does not run scripts/lint-fixture\.ps1"),
+        @("a no_docs script the step does not run", "scripts/dev.ps1", "lint-fixture.ps1", "lint-other.ps1", "does not run scripts/lint-fixture\.ps1 with"),
+        @("a no_docs script called without its text", "scripts/dev.ps1", " -Dir `$fx;", ";", "^core: scripts/lint-fixture\.ps1 reads docs/m/x\.md, a doc, in a step"),
+        @("a no_docs script called with other text", "scripts/dev.ps1", " -Dir `$fx;", " -Dir `$fx\..;", "^core: scripts/lint-fixture\.ps1 reads docs/m/x\.md, a doc, in a step"),
+        @("a no_docs script called a second time without its text", "scripts/dev.ps1", "; ${q}own.md$q }", "; & (Join-Path `$PSScriptRoot ${q}lint-fixture.ps1$q) }", "^core: scripts/lint-fixture\.ps1 reads docs/m/x\.md, a doc, in a step"),
+        @("a no_docs script called through a variable too", "scripts/dev.ps1", "; ${q}own.md$q }", "; `$l = ${q}lint-fixture.ps1$q; & `$l }", "^core: scripts/lint-fixture\.ps1 reads docs/m/x\.md, a doc, in a step"),
+        @("a no_docs script without the text of its call", "scripts/test-parts.json", ", ${q}call$q`: $q-Dir `$fx$q", "", "on_fixture of core\.no_docs for Test-Selfs has an entry without call"),
         @("a script variable of dev.ps1 a step uses", "scripts/dev.ps1", "image\units", "api\b.xml", "^rust: scripts/dev\.ps1 reads api/b\.xml, "),
         @("a script a step runs that is no input", "scripts/test-parts.json", ", ${q}scripts/lint-qt.ps1$q", "", "^qt: scripts/dev\.ps1 reads scripts/lint-qt\.ps1, "),
         @("a script that a script names", "scripts/lint-qt.ps1", "", "Start-It ${q}lib-three.ps1$q`n", "^qt: scripts/lint-qt\.ps1 reads scripts/lib-three\.ps1, "),

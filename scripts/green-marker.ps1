@@ -46,10 +46,19 @@ function ConvertFrom-TestParts([string]$Json) {
     $steps = Strings $raw.core.steps "core.steps"
     if ($raw.parts -isnot [pscustomobject]) { throw "parts is no object" }
     if ($raw.core.no_docs -isnot [array]) { throw "core.no_docs is not a list" }
-    $noDocs = [ordered]@{}   # step -> the scripts it runs on a fixture only, and the names of files it writes there
+    $noDocs = [ordered]@{}   # step -> { OnFixture: script -> the text each call of it must hold; Writes: names of files }
     foreach ($d in $raw.core.no_docs) {
         foreach ($key in "step", "why") { if ($d.$key -isnot [string] -or -not $d.$key) { throw "a core.no_docs entry has no $key" } }
-        $noDocs[$d.step] = Strings $d.on_fixture "on_fixture of core.no_docs for $($d.step)" -Globs -MayBeEmpty
+        $what = "of core.no_docs for $($d.step)"
+        if ($d.on_fixture -isnot [array]) { throw "on_fixture $what is not a list" }
+        $onFixture = [ordered]@{}
+        foreach ($o in $d.on_fixture) {
+            foreach ($key in "script", "call") { if ($o.$key -isnot [string] -or -not $o.$key.Trim()) { throw "on_fixture $what has an entry without $key" } }
+            $onFixture[$o.script] = $o.call
+        }
+        $writes = Strings $d.writes "writes $what" -MayBeEmpty
+        foreach ($w in $writes) { if ($w -notmatch '^[\w-][\w.-]*$') { throw "writes $what holds '$w', which is no bare file name" } }
+        $noDocs[$d.step] = [pscustomobject]@{ OnFixture = $onFixture; Writes = $writes }
     }
     $parts = [ordered]@{}
     foreach ($p in $raw.parts.PSObject.Properties) {

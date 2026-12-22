@@ -108,9 +108,9 @@
       "Test-Conformance"
     ],
     "no_docs": [
-      { "step": "Test-HostLock", "on_fixture": [], "why": "two processes and a lock file under output" },
-      { "step": "Test-Boot", "on_fixture": [], "why": "reads image/ only" },
-      { "step": "Test-Conformance", "on_fixture": ["scripts/lint-dev-docs.ps1", "README.md"], "why": "runs the crate against api/; its developer guide lint reads a guide the step writes itself" }
+      { "step": "Test-HostLock", "on_fixture": [], "writes": [], "why": "two processes and a lock file under output" },
+      { "step": "Test-Boot", "on_fixture": [], "writes": [], "why": "reads image/ only" },
+      { "step": "Test-Conformance", "on_fixture": [{ "script": "scripts/lint-dev-docs.ps1", "call": "-Dir $fx -Repo $fx" }], "writes": ["README.md"], "why": "runs the crate against api/; its developer guide lint reads a guide the step writes itself" }
     ],
     "only": [
       "docs/**",
