@@ -77,7 +77,6 @@ RomPage {
         id: grid
         objectName: "entriesGrid"
         u: page.u
-        split: true
         onTopReached: page.leaveRequested()
         onEndNear: entries.loadMore()
         onActivated: index => {

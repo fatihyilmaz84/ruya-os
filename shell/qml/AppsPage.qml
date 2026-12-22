@@ -74,7 +74,6 @@ Page {
             objectName: "appsGrid"
             visible: Library.apps.length > 0
             anchors {
-                horizontalCenter: parent.horizontalCenter
                 top: parent.top; topMargin: -grid.glowPadV
                 bottom: parent.bottom; bottomMargin: -grid.glowPadV
             }
