@@ -14,7 +14,7 @@ Page {
 
     property string sourceFilter: "all"
 
-    // Ids of the games to show; a list of ids keeps the grid from rebuilding on unrelated changes.
+    // Ids of the games to show; the grid keeps the cards of the ids that stay.
     readonly property var shownIds: Library.games
         .filter(g => page.sourceFilter === "all" || g.source === page.sourceFilter)
         .map(g => g.id)

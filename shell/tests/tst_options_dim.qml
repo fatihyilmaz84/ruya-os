@@ -16,6 +16,8 @@ Item {
         id: shellComponent
         Shell { anchors.fill: parent; version: "test"; focus: true }
     }
+    // A window of an app.
+    Component { id: windowComponent; Item { property string appId: "org.example.Racer" } }
 
     TestCase {
         id: tc
@@ -143,13 +145,15 @@ Item {
             layer.visible = true
             const after = grabImage(tc.shell)
 
-            // The item as it is drawn, worked out from its centre.
-            const drawn = (item as CardBase) ? Theme.focusScale : 1
+            // The item as it is drawn, worked out from its centre: of a card its art alone, a caption under it is dimmed.
+            const card = item as CardBase
+            const drawn = card ? Theme.focusScale : 1
             const c = item.mapToItem(tc.shell, item.width / 2, item.height / 2)
             const left = c.x - item.width * drawn / 2
             const right = c.x + item.width * drawn / 2
             const top = c.y - item.height * drawn / 2
-            const bottom = c.y + item.height * drawn / 2
+            const bottom = top + (card ? card.artHeight : item.height) * drawn
+            const middle = (top + bottom) / 2
             const sheet = findChild(menu(), "optionsSheet")
             const floor = find("hintShade").y
             const seen = { dim: 0, bright: 0 }
@@ -159,7 +163,7 @@ Item {
                         continue
                     const out = x < left - 2 || x > right + 2 || y < top - 2 || y > bottom + 2
                     // Inside, clear of the round corners: the middle of the item's height.
-                    const inside = x > left + 2 && x < right - 2 && Math.abs(y - c.y) < item.height / 8
+                    const inside = x > left + 2 && x < right - 2 && Math.abs(y - middle) < (bottom - top) / 8
                     if (!out && !inside)
                         continue
                     const is = change(before, after, x, y)
@@ -172,7 +176,8 @@ Item {
             verify(seen.dim > 200, "the page was measured: " + seen.dim)
             verify(seen.bright > 10, "the item was measured: " + seen.bright)
             // To the item's very edge: bright one pixel inside, dim one outside.
-            for (const at of [[left + 2, c.y, "bright"], [left - 2, c.y, "dim"], [c.x, top + 2, "bright"], [c.x, top - 2, "dim"]]) {
+            for (const at of [[left + 2, middle, "bright"], [left - 2, middle, "dim"], [c.x, top + 2, "bright"], [c.x, top - 2, "dim"],
+                              [c.x, bottom - 2, "bright"], [c.x, bottom + 2, "dim"]]) {
                 const x = Math.round(at[0])
                 const y = Math.round(at[1])
                 if (x < 0 || y < 0 || onSheet(sheet, x, y))
@@ -242,6 +247,78 @@ Item {
             verifyDimmed(row.currentItem)
         }
 
+        // ---- the grid's list changes under the open menu ----
+
+        // The menu stays on its item at the item's new place, and the keys work after it.
+        function verifyFollowed(grid, id, place) {
+            tryCompare(grid, "currentIndex", place, 2000, "the cursor followed the item")
+            compare(grid.currentItem.itemId, id)
+            verify(menu().shown)
+            compare(menu().anchor, grid.currentItem)
+            wait(50)                                    // the sheet and the hole follow within a frame
+            verifyDimmed(grid.currentItem)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !menu().visible, 2000)
+            verify(grid.activeFocus)
+            compare(grid.currentItem.itemId, id)
+            keyClick(Qt.Key_Left)
+            compare(grid.currentIndex, place - 1, "a key works again")
+        }
+
+        // Apps lists what runs first: an app that ends goes back behind the item whose menu is open.
+        function test_an_app_that_ends_leaves_the_menu_on_its_item() {
+            start()
+            Library.resetMockForTests("apps")
+            Session.launch("org.example.Terminal", "p2")
+            tryVerify(() => Session.running.length === 1 && Session.running[0].state === "running")
+            toItem("apps")
+            const grid = find("appsGrid")
+            const last = "flatpak:org.example.Terminal"
+            tryVerify(() => grid.count === 11 && grid.ids[0] === last, 2000, "what runs comes first")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            compare(grid.currentIndex, 2)
+            const id = grid.ids[2]
+            openMenu()
+            const before = grid.ids.join()
+            Session.mockEndFromOutside(Session.running[0].instance)
+            tryVerify(() => grid.ids.join() !== before, 2000, "the order changed")
+            verify(grid.ids.indexOf(last) > 0)
+            verifyFollowed(grid, id, grid.ids.indexOf(id))
+        }
+
+        function test_a_game_that_leaves_keeps_the_menu_on_its_item() {
+            start()
+            toItem("games")
+            const grid = find("gamesGrid")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            const id = grid.ids[2]
+            openMenu()
+            Library.mockRemoveItem(grid.ids[0])
+            tryVerify(() => grid.ids.indexOf(id) === 1, 2000, "the list is one shorter")
+            verifyFollowed(grid, id, 1)
+        }
+
+        function test_the_menus_own_item_leaves_the_grid_data() { return [{ tag: "games" }, { tag: "apps" }] }
+        function test_the_menus_own_item_leaves_the_grid(data) {
+            start()
+            if (data.tag === "apps")
+                Library.resetMockForTests("apps")
+            toItem(data.tag)
+            const grid = find(data.tag + "Grid")
+            tryVerify(() => grid.count > 2, 2000)
+            keyClick(Qt.Key_Right)
+            const next = grid.ids[2]
+            openMenu()
+            Library.mockRemoveItem(grid.ids[1])
+            tryVerify(() => !menu().visible, 2000, "the menu closed with its item")
+            tryVerify(() => grid.activeFocus, 2000)
+            compare(grid.currentItem.itemId, next, "the next item took its place")
+            keyClick(Qt.Key_Left)
+            compare(grid.currentIndex, 0, "a key works")
+        }
+
         // ---- never dark without a menu ----
 
         function test_the_dim_goes_when_the_item_goes_data() { return surfaces() }
@@ -260,11 +337,20 @@ Item {
             verify(!findChild(menu(), "optionsFollow").running, "nothing polls once it is gone")
         }
 
+        function windowComesAndGoes() {
+            const app = createTemporaryObject(windowComponent, host)
+            tc.shell.addApp(app, "p2")
+            verify(!menu().shown, "it closes as the window comes")
+            verify(!menu().activeFocus)
+            app.destroy()
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Home has its keys back")
+        }
         function test_no_other_way_out_leaves_the_dim_data() {
             return [
                 { tag: "guide", leave: () => keyClick(Qt.Key_HomePage) },
                 { tag: "sign-out", leave: () => Profiles.lock() },
-                { tag: "a row that opens a page", leave: () => { keyClick(Qt.Key_Down); keyClick(Qt.Key_Return) } }
+                { tag: "a row that opens a page", leave: () => { keyClick(Qt.Key_Down); keyClick(Qt.Key_Return) } },
+                { tag: "a window in front", leave: () => windowComesAndGoes() }
             ]
         }
         function test_no_other_way_out_leaves_the_dim(data) {

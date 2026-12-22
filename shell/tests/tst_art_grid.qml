@@ -17,6 +17,11 @@ Item {
         id: shellComponent
         Shell { anchors.fill: parent; version: "test"; focus: true }
     }
+    Component {
+        id: gridComponent
+        ArtGrid { objectName: "aloneGrid"; placeWidth: 1200; height: 600; ids: ["a", "b", "c"]; focus: false }
+    }
+    SignalSpy { id: tappedSpy; signalName: "tapped" }
 
     TestCase {
         id: tc
@@ -325,6 +330,39 @@ Item {
             compare(grid.currentIndex, 0)
             tryCompare(findChild(grid, grid.cardPrefix + grid.ids[grid.columns]), "opacity", 1, 2000)
             checkFocusedClear(grid, "the first row")
+        }
+
+        // ---- a change of the list ----
+
+        // Before the player has been in the grid the cursor stays at the first place; then it follows its item.
+        function test_the_cursor_follows_its_item_once_entered() {
+            const grid = createTemporaryObject(gridComponent, host)
+            compare(grid.currentItem.itemId, "a")
+            grid.ids = ["new", "a", "b", "c"]
+            compare(grid.currentIndex, 0)
+            compare(grid.currentItem.itemId, "new", "what arrives in front is shown first")
+            grid.forceActiveFocus()
+            const card = grid.currentItem
+            grid.ids = ["newer", "a", "new", "b", "c"]
+            compare(grid.currentIndex, 2)
+            compare(grid.currentItem, card, "the same card, at its new place")
+            grid.ids = ["newer", "a", "b", "c"]
+            compare(grid.currentItem.itemId, "b", "the next one when its item left")
+            grid.ids = ["newer", "a"]
+            compare(grid.currentItem.itemId, "a", "else the last one")
+        }
+
+        // A held A belongs to the item it was pressed on.
+        function test_a_held_accept_ends_when_its_item_leaves() {
+            const grid = createTemporaryObject(gridComponent, host)
+            tappedSpy.target = findChild(grid, "aloneHold")
+            tappedSpy.clear()
+            grid.forceActiveFocus()
+            keyPress(Qt.Key_Return)
+            grid.ids = ["b", "c"]
+            keyRelease(Qt.Key_Return)
+            compare(tappedSpy.count, 0, "it does not start the next one")
+            tappedSpy.target = null
         }
 
         // ---- screenshots (dev.ps1 shots): the focused card on the last row, the caption clear of the shade ----

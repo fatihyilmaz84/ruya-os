@@ -363,6 +363,7 @@ FocusScope {
         const record = recordOf(item)
         if (!record || !appShownTo(record.profile))
             return
+        optionsMenu.dismiss()           // a menu belongs to the page the window now covers
         appsBehindHome = false
         item.z = ++appRaise             // the newest on top: "Switch to" and Resume bring one to the front
         focusedApp = item
@@ -2361,16 +2362,8 @@ FocusScope {
     // does not read `optionsOn`, which closing the menu changes.
     readonly property bool optionsItemPresent: optionsPage?.surfaceOptions ? optionsPage.surfaceOptions.exists(optionsItemId)
                                                                            : Library.items.some(i => i.id === optionsItemId)
-    // It went while the menu is open: close it; the surface moves its own focus. `dismiss()` returns the focus to
-    // the item only while it can take it; the menu still holding it means the item (or its row) is gone too, and
-    // the page it came from takes the focus back by its own rule (a Settings pane settles on the row now at that place).
-    onOptionsItemPresentChanged: {
-        if (optionsItemPresent || !optionsOn)
-            return
-        optionsMenu.dismiss()
-        if (optionsMenu.activeFocus && optionsPage)
-            optionsPage.forceActiveFocus()
-    }
+    // It went while the menu is open: close it; the surface moves its own focus.
+    onOptionsItemPresentChanged: if (!optionsItemPresent && optionsOn) optionsMenu.dismiss()
 
     // Opens the menu of item `id` on `surface`, anchored to `anchor` (a card or a pill). False when it
     // could not open (nobody signed in, no anchor, one is open already).
@@ -2907,6 +2900,11 @@ FocusScope {
         onClosed: {
             root.optionsOn = false
             heroBlock.anchoredItem = null
+            // The menu returns the focus to the item only while that can take it; still holding it means the item (or its
+            // row) is gone, and the page it came from takes the focus back by its own rule (a Settings pane settles on
+            // the row now at that place).
+            if (optionsMenu.activeFocus && root.optionsPage)
+                root.optionsPage.forceActiveFocus()
         }
     }
     // Uninstall… (the Options menu's row and the app page's button): the one dialog, in the modal layer.

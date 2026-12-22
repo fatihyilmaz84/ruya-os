@@ -206,7 +206,7 @@ Item {
                 verify(!findChild(m, "optionsMarkDisc").visible, "the glyph alone")
                 compare(findChild(m, "optionsMarkGlyph").size, Theme.iconM)
                 const end = row === inUse ? findChild(row, "currentMark") : valueOf(row)
-                verify(end.x + end.width <= m.mapToItem(row, 0, 0).x, "what the row shows ends before it")
+                fuzzyCompare(m.mapToItem(row, 0, 0).x - end.x - end.width, Theme.spaceS, 0.01, "what the row shows ends `spaceS` before it")
                 verify(findChild(row, "label").x + findChild(row, "label").width <= valueOf(row).x, "and the label before that")
             }
         }

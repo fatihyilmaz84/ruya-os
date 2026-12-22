@@ -31,8 +31,10 @@ RowGrid {
     readonly property real wideWidth: cover || cardSize === "medium" ? Theme.cardWidthHero
                                     : cardSize === "large" ? Theme.cardWidthLarge : Theme.cardWidthShelf
 
-    // Ids of the items to show; a list of ids keeps the grid from rebuilding on unrelated changes.
+    // Ids of the items to show. The grid follows a change of the list (`sync`): the cards of the items that stay are kept.
     property var ids: []
+    property bool entered: false            // the player has been in the grid: the cursor follows its item from then on
+    property bool syncing: false
     // The page's surface name for the Options menu ("games", "apps"), and the prefix of its cards' object names.
     property string surface
     property string cardPrefix: "gameCard_"
@@ -97,6 +99,27 @@ RowGrid {
         launch(ids[currentIndex])
     }
 
+    // The cursor follows its item to a new place, and with it the open Options menu; when its item left, the next card takes
+    // over, else the last one. Before the player has been in the grid it stays at the first place: what arrives in front
+    // (the Steam games just after the sign-in) is what the page shows first.
+    function sync() {
+        const itemAt = index => index >= 0 && index < cards.count ? cards.get(index).itemId : ""
+        const before = itemAt(currentIndex)
+        const first = !entered && currentIndex <= 0
+        syncing = true
+        cards.sync(ids)
+        forceLayout()
+        if (count > 0 && (first || currentIndex < 0))
+            currentIndex = 0
+        syncing = false
+        if (itemAt(currentIndex) !== before)
+            hold.cancel()
+    }
+    onIdsChanged: sync()
+    Component.onCompleted: sync()
+
+    IdModel { id: cards }
+
     // An item left the list (an uninstall, RUY-499): the cursor goes to the card now at its place, else the last.
     function focusNear(index) {
         currentIndex = Math.max(0, Math.min(index, count - 1))
@@ -109,8 +132,10 @@ RowGrid {
     topPad: Theme.spaceS
     itemWidth: coversShown ? coverWidth : wideWidth
     itemHeight: coversShown ? Theme.cardCoverHeight(coverWidth) + Theme.cardCaptionHeight : Theme.cardArtHeight(wideWidth)
-    model: ids
+    model: cards
     onCurrentIndexChanged: {
+        if (syncing)
+            return                          // the list moved, not the player
         hold.cancel()
         if (activeFocus)
             Sfx.navigate()
@@ -128,16 +153,16 @@ RowGrid {
         CoverCard {
             id: card
 
-            required property string modelData
-            readonly property LibraryCardState item: LibraryCardState { itemId: card.modelData; runState: grid.runState }
+            required itemId
+            readonly property LibraryCardState item: LibraryCardState { itemId: card.itemId; runState: grid.runState }
 
-            objectName: grid.cardPrefix + modelData
+            objectName: grid.cardPrefix + itemId
             u: grid.u
             width: grid.cardWidth
             facts: item
             picture: ArtRoles.cover(item.entry.art)
             focused: GridView.isCurrentItem && GridView.view.activeFocus
-            anchored: GridView.isCurrentItem && grid.optionsOpenFor === modelData
+            anchored: GridView.isCurrentItem && grid.optionsOpenFor === itemId
             optionsOffered: grid.optionsOffered
             holdShown: GridView.isCurrentItem && hold.ringShown
             holdProgress: hold.ringProgress
@@ -152,17 +177,17 @@ RowGrid {
         ArtCard {
             id: card
 
-            required property string modelData
-            readonly property LibraryCardState item: LibraryCardState { itemId: card.modelData; runState: grid.runState }
+            required itemId
+            readonly property LibraryCardState item: LibraryCardState { itemId: card.itemId; runState: grid.runState }
 
-            objectName: grid.cardPrefix + modelData
+            objectName: grid.cardPrefix + itemId
             u: grid.u
             width: grid.cardWidth
             facts: item
             picture: ArtRoles.tile(item.entry.art)
             icon: grid.iconFallback ? (item.entry.art?.icon ?? "") : ""
             focused: GridView.isCurrentItem && GridView.view.activeFocus
-            anchored: GridView.isCurrentItem && grid.optionsOpenFor === modelData
+            anchored: GridView.isCurrentItem && grid.optionsOpenFor === itemId
             optionsPlace: grid.optionRows !== null
             optionsOffered: grid.optionsOffered
             holdShown: GridView.isCurrentItem && hold.ringShown
@@ -172,7 +197,12 @@ RowGrid {
         }
     }
 
-    onActiveFocusChanged: if (!activeFocus) hold.cancel()
+    onActiveFocusChanged: {
+        if (activeFocus)
+            entered = true
+        else
+            hold.cancel()
+    }
     // Accept acts on release and a long press opens the Options menu (02 §1.7); Menu opens it at once.
     Keys.onPressed: event => {
         if (hold.press(event)) {

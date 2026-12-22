@@ -35,13 +35,13 @@ SettingControl {
     readonly property bool isAction: kind === "action" && !isFact
     readonly property bool isPage: kind === "page" && !isFact
     readonly property bool isCurrent: current && kind === "item" && !isFact
-    // The room the mark at the right end takes: its box plus the gap to the value.
+    // The room the chevron or the current mark at the right end takes: its box plus the gap to the value.
     readonly property real markWidth: Theme.iconM + Theme.spaceXxs
     // The options mark lies `optionsMarkInset` from the right edge; what the row shows at its right end stops `endInset` from
-    // that edge: before the mark's place, or `spaceS` (a chevron, the current mark) or `spaceL` (the value) from the edge.
+    // that edge: `spaceS` before the mark's box, so its dots never read as an ellipsis of the value, or `spaceS` (a chevron, the current mark) or `spaceL` (the value) from the edge.
     readonly property real optionsMarkInset: 26 // token-ok: component-local, 04 §5
     readonly property bool hasEndMark: isPage || isCurrent
-    readonly property real endInset: hasOptions && !isFact ? optionsMarkInset + markWidth : hasEndMark ? Theme.spaceS : Theme.spaceL
+    readonly property real endInset: hasOptions && !isFact ? optionsMarkInset + Theme.iconM + Theme.spaceS : hasEndMark ? Theme.spaceS : Theme.spaceL
 
     // The row has an Options menu; see above. `acceptOpensOptions` makes A open it.
     property bool hasOptions: false
@@ -80,7 +80,7 @@ SettingControl {
         id: valueText
         objectName: "value"
         visible: !row.isAction
-        // The value ends `spaceXxs` before the mark's box, or `endInset` from the edge with no mark.
+        // The value ends `spaceXxs` before the chevron or the current mark, or `endInset` from the edge with neither.
         anchors {
             right: row.isPage ? chevron.left : row.isCurrent ? currentMark.left : parent.right
             rightMargin: (row.hasEndMark ? Theme.spaceXxs : row.endInset) * row.u

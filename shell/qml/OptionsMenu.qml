@@ -119,8 +119,8 @@ FocusScope {
         currentId = rows.length > 0 ? rows[0].id : ""
         returnTo = Window.activeFocusItem
         place()
-        trackAnchor()
         shown = true
+        trackAnchor()
         const side = placedSide === "edge" ? Theme.pageSlide * u : (placedSide === "right" || placedSide === "above" ? -1 : 1) * Theme.spaceM * u
         slideVertical = placedSide === "above" || placedSide === "below"
         // Above: rises into place (starts lower); below: sinks into place (starts higher).
@@ -239,11 +239,10 @@ FocusScope {
     }
 
     // The dim's hole: the anchor's outline as it is drawn now (its scale and its page's slide included), in this item. A card's
-    // is its art's outline carried on around the caption under it, a row's its bar, a pill's its own. An anchor that is
-    // gone leaves no hole while the menu is open; the sheet's fade-out ends over the last one.
+    // is the outline of its art alone (a caption under it is dimmed with the page), a row's its bar, a pill's its own. An
+    // anchor that is not on the screen has no hole; the sheet's fade-out ends over the last one.
     property rect hole
     property real holeRadius: 0
-    property real holeFootRadius: 0
 
     function trackAnchor() {
         if (!anchor || !anchor.visible) {
@@ -252,14 +251,13 @@ FocusScope {
             return
         }
         const card = anchor as CardBase
-        const drawn = anchor.mapToItem(menu, Qt.rect(0, 0, anchor.width, anchor.height))
-        const radius = (card ? card.artRadius : (anchor as SettingControl)?.cornerRadius ?? anchor.height / 2)
-                       * drawn.height / Math.max(1, anchor.height)
-        hole = drawn
-        holeRadius = radius
-        holeFootRadius = card && card.artHeight < card.height ? 0 : radius     // a caption fills its corners
+        const outlineHeight = card ? card.artHeight : anchor.height
+        hole = anchor.mapToItem(menu, Qt.rect(0, 0, anchor.width, outlineHeight))
+        holeRadius = (card ? card.artRadius : (anchor as SettingControl)?.cornerRadius ?? outlineHeight / 2)
+                     * hole.height / Math.max(1, outlineHeight)
     }
-    onAnchorChanged: if (!anchor) trackAnchor()
+    // The item's view is gone, so the item left its list: no menu without its item.
+    onAnchorChanged: if (!anchor) dismiss()
 
     // The sheet follows its anchor while it is open: a list that is still scrolling to the card when the
     // menu opens (Home's Continue playing) would otherwise leave it where the card was. The hole follows it until the
@@ -318,8 +316,6 @@ FocusScope {
                 width: menu.hole.width
                 height: menu.hole.height
                 radius: menu.holeRadius
-                bottomLeftRadius: menu.holeFootRadius
-                bottomRightRadius: menu.holeFootRadius
             }
         }
     }

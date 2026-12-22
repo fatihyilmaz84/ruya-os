@@ -12,7 +12,7 @@ Page {
     title: qsTr("Apps")
 
     // Ids of the apps in order. Running (or closing) ones come first; the rest keep the library's order (last used,
-    // then title). A string key: the grid is rebuilt only when the order changes, not at every Session1 update.
+    // then title). A string key: the grid is given a new list only when the order changes, not at every Session1 update.
     readonly property string orderKey: {
         const busy = []
         const rest = []

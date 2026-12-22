@@ -648,9 +648,10 @@ Item {
             compare(at(600, 0), 178)
         }
 
-        // A cover card: the art's round corners above, the caption's full width below, both at the focus scale.
-        function test_the_hole_is_the_cards_outline() {
+        // A cover card: its art alone, round at all four corners, at the focus scale; the caption under it is dimmed.
+        function test_the_hole_is_the_arts_outline() {
             const it = dimmedPage(coverComponent, { x: 60, y: 60, focused: true, anchored: true, title: "" }, "card")
+            verify(it.anchor.artHeight < it.anchor.height, "it has a caption")
             tryCompare(it.anchor, "scale", Theme.focusScale)
             it.menu.trackAnchor()
             const w = it.anchor.width
@@ -659,14 +660,15 @@ Item {
             fuzzyCompare(hole.x, 60 - w * 0.04, 0.01)
             fuzzyCompare(hole.y, 60 - h * 0.04, 0.01)
             fuzzyCompare(hole.width, w * 1.08, 0.01)
-            fuzzyCompare(hole.height, h * 1.08, 0.01)
+            fuzzyCompare(hole.height, it.anchor.artHeight * 1.08, 0.01)
             fuzzyCompare(it.menu.holeRadius, it.anchor.artRadius * 1.08, 0.01)
             const at = shades()
             const foot = Math.floor(hole.y + hole.height) - 2
-            compare(at(Math.ceil(hole.x) + 2, foot), 255, "the caption's corner is not cut")
-            compare(at(Math.floor(hole.x + hole.width) - 3, foot), 255)
-            compare(at(Math.floor(hole.x) - 3, foot), 178)
-            verify(at(Math.ceil(hole.x) + 1, Math.ceil(hole.y) + 1) < 200, "the art's corner is round")
+            const dimmed = (x, y, what) => verify(at(x, y) < 200, what + ": " + at(x, y))
+            dimmed(Math.ceil(hole.x) + 1, Math.ceil(hole.y) + 1, "the art's corner above is round")
+            dimmed(Math.ceil(hole.x) + 1, foot, "and below")
+            dimmed(Math.floor(hole.x + hole.width) - 2, foot, "on both sides")
+            compare(at(Math.ceil(hole.x) + 2, Math.round(60 + h * 1.04) - 4), 178, "the caption")
         }
 
         function test_the_hole_follows_a_moving_anchor() {
@@ -676,13 +678,34 @@ Item {
             tryCompare(it.menu, "hole", Qt.rect(60, 200, 300, 80))
         }
 
-        // The anchor is gone (its list was made again) and the menu is still open: nothing else is lit in its place.
-        function test_no_hole_without_an_anchor() {
+        // Until the sheet has faded out: a row that opens a page slides away under it.
+        function test_the_hole_follows_while_the_sheet_fades() {
+            const it = dimmedPage(anchorComponent, { x: 60, y: 60, width: 300, height: 80, color: "white" }, "row")
+            DeviceSettings.reducedMotion = false
+            it.menu.close()
+            const follow = findChild(it.menu, "optionsFollow")
+            verify(it.menu.visible && follow.running, "still on the screen, still following")
+            it.anchor.y = 200
+            follow.triggered()
+            compare(it.menu.hole, Qt.rect(60, 200, 300, 80))
+        }
+
+        // The menu of an item that is not on the screen does not start with the last menu's hole.
+        function test_a_hidden_anchor_has_no_hole() {
+            const it = dimmedPage(anchorComponent, { x: 60, y: 60, width: 300, height: 80, color: "white" }, "row")
+            it.menu.close()
+            it.anchor.visible = false
+            it.menu.open(it.anchor, "row", "T", rowsOf(1, false), "")
+            compare(it.menu.hole, Qt.rect(0, 0, 0, 0))
+        }
+
+        // The item's view is gone: the menu and its dim go with it.
+        function test_the_menu_closes_when_its_anchor_is_gone() {
             const it = dimmedPage(anchorComponent, { x: 60, y: 60, width: 300, height: 80, color: "white" }, "row")
             it.anchor.destroy()
             tryCompare(it.menu, "anchor", null)
-            verify(it.menu.shown)
-            compare(shades()(200, 100), 178)
+            verify(!it.menu.shown)
+            tryVerify(() => !findChild(it.menu, "optionsDim").visible, 2000)
             compare(findChild(it.menu, "optionsFollow").running, false, "and there is nothing to follow")
         }
 
