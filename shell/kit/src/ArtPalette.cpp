@@ -9,6 +9,8 @@
 #include <QImageReader>
 #include <QMetaObject>
 #include <QPointer>
+#include <QQuickAsyncImageProvider>
+#include <QQuickTextureFactory>
 #include <QThreadPool>
 #include <QUrl>
 
@@ -354,9 +356,35 @@ void ArtPalette::startFile(const QString &source)
     analyseInBackground(QPointer<ArtPalette>(this), source, [path = localPath(source)] { return decodeFile(path); });
 }
 
+void ArtPalette::startImage(const QString &source, const QUrl &url)
+{
+    auto *provider = m_engine ? dynamic_cast<QQuickAsyncImageProvider *>(m_engine->imageProvider(url.host())) : nullptr;
+    if (!provider) {
+        finish(source, ArtColors(), 0);
+        return;
+    }
+    const int side = 4 * SampleSize;   // as decode()
+    QQuickImageResponse *response = provider->requestImageResponse(
+        url.toString(QUrl::RemoveScheme | QUrl::RemoveAuthority).mid(1), QSize(side, side));
+    // The response outlives this palette until it is finished, as it does Qt Quick's own images.
+    connect(response, &QQuickImageResponse::finished, response, [self = QPointer<ArtPalette>(this), source, response] {
+        const std::unique_ptr<QQuickTextureFactory> texture(response->errorString().isEmpty() ? response->textureFactory() : nullptr);
+        const QImage image = texture ? texture->image() : QImage();
+        response->deleteLater();
+        if (self && image.isNull())
+            self->finish(source, ArtColors(), 0);
+        else if (self)
+            analyseInBackground(self, source, [image] { return image; });
+    });
+}
+
 void ArtPalette::startFetch(const QString &source)
 {
     const QUrl url(source);
+    if (url.scheme().compare(QLatin1String("image"), Qt::CaseInsensitive) == 0) {
+        startImage(source, url);
+        return;
+    }
     const RuyaKit::ArtFetcher fetcher = RuyaKit::Hooks::artFetchers().value(url.scheme().toLower());
     if (!fetcher) {
         finish(source, ArtColors(), 0);   // no host reads this scheme: empty art, and nothing to warn about

@@ -15,7 +15,7 @@ Item {
     property string itemId: facts ? facts.itemId : ""
     property string title: facts ? facts.title : ""
     property string picture      // path or URL, may be empty
-    property string icon         // the item's own icon, drawn on the tint when there is no picture (an app, 04 §5.6)
+    property string icon         // the item's own icon, drawn when there is no picture (04 §5.6, §5.13; `iconShare`: how large)
     property bool focused: false
     // Its Options menu is open (04 §5, 02 §1.7): the card keeps its lift (scale, shadow, sheen, glow) but
     // not the ring, so the menu's ring is the only one on screen. The owner sets it before the menu takes
@@ -51,6 +51,7 @@ Item {
     property alias artContent: onArt.data
     property alias monogramTop: art.monogramTop
     property alias cropKeep: art.cropKeep
+    property alias iconShare: art.iconShare
     property alias decodeSize: art.decodeSize
 
     readonly property string stateText: closing ? qsTr("Closing")

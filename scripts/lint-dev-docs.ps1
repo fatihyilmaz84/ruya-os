@@ -5,8 +5,8 @@
 #     `json` parses, and a `json` block that is a whole play.json (it has format, id and run) must
 #     satisfy api/play/play.schema.json (RUY-105; a small validator for the keywords it uses), a
 #     whole runner.json (format, family and kind) api/play/runner.schema.json (RUY-898);
-#   - a fenced `c` block whose first line is `/* sample: <repo path> */` (a `python`, `sh` or `bash`
-#     block: `# sample: <repo path>`) is the sample's code: each of its lines must be in that file,
+#   - a fenced `c` block whose first line is `/* sample: <repo path> */` (a `qml` block:
+#     `// sample: <repo path>`; a `python`, `sh` or `bash` block: `# sample: <repo path>`) is the sample's code: each of its lines must be in that file,
 #     in order (a line that is only `...` or `/* ... */` is a gap);
 #   - a sample Flatpak manifest (samples/<name>/*.json) with an org.ruyaos.* add-extensions entry must match
 #     the image (RUY-36): the runner point and branch of services/ruya-play/src/service/commit.rs
@@ -307,12 +307,12 @@ foreach ($f in $files) {
     }
 }
 
-# A fenced c, python, sh or bash block whose first line is `/* sample: <repo path> */` (c) or
-# `# sample: <repo path>` (the others) is the sample's code: each of its lines must be in that file,
+# A fenced c, qml, python, sh or bash block whose first line is `/* sample: <repo path> */` (c),
+# `// sample: <repo path>` (qml) or `# sample: <repo path>` (the others) is the sample's code: each of its lines must be in that file,
 # in order (a line that is only `...` or `/* ... */` is a gap). Returns the finding, or $null.
 function Test-SampleBlock($b) {
     $first = ($b.body | Where-Object { $_.Trim() } | Select-Object -First 1)
-    $re = if ($b.lang -eq 'c') { '^\s*/\*\s*sample:\s*(\S+)\s*\*/\s*$' } else { '^\s*#\s*sample:\s*(\S+)\s*$' }
+    $re = if ($b.lang -eq 'c') { '^\s*/\*\s*sample:\s*(\S+)\s*\*/\s*$' } elseif ($b.lang -eq 'qml') { '^\s*//\s*sample:\s*(\S+)\s*$' } else { '^\s*#\s*sample:\s*(\S+)\s*$' }
     if ($first -notmatch $re) { return $null }
     $rel = $Matches[1]
     $src = Join-Path $Repo $rel
@@ -399,7 +399,7 @@ foreach ($f in $files) {
                 Get-SchemaErrors $schemaDoc $schemaDoc $obj "" $errs
                 foreach ($e in $errs) { Fail $where "$schemaName.json block does not satisfy $schemaName.schema.json: $e" }
             }
-            '^(c|python|sh|bash)$' {
+            '^(c|qml|python|sh|bash)$' {
                 $msg = Test-SampleBlock $b
                 if ($msg) { Fail $where $msg }
             }

@@ -1,6 +1,7 @@
 #include "RomsManage.h"
 #include "ServicesChoice.h"
 
+#include "BoxArtProvider.h"
 #include "DBusDoorBackend.h"
 #include "MockDoorConnection.h"
 #include "MockRomsManageBackend.h"
@@ -10,6 +11,8 @@ using namespace ruya::platform1;
 RomsManage::RomsManage(std::unique_ptr<DoorBackend> backend, QObject *parent)
     : QObject(parent)
     , m_door(std::move(backend), RomsManageInterface)
+    , m_art(new ruya::boxart::Loader(std::make_shared<ruya::boxart::Cache>(),
+                                     [this](const QStringList &ids) { m_door.send("OpenArt", {ids}); }, {}, this))
 {
     connect(m_door.backend(), &DoorBackend::replied, this,
             [this](int call, const QString &member, const QString &status, const QVariantList &v) {
@@ -39,15 +42,22 @@ RomsManage::RomsManage(std::unique_ptr<DoorBackend> backend, QObject *parent)
                     emit cancelJobFinished(call, status);
                 else if (member == QLatin1String("ImportAvailable"))
                     emit importAvailableFinished(call, status, v.value(0).toBool());
-                else if (member == QLatin1String("DeleteArtwork"))
+                else if (member == QLatin1String("OpenArt"))
+                    m_art->answered(status, v.value(0).toList());
+                else if (member == QLatin1String("DeleteArtwork")) {
+                    if (status == QLatin1String("ok"))
+                        m_art->entriesChanged({});   // an app that is not registered hears no EntriesChanged
                     emit deleteArtworkFinished(call, status);
+                }
             });
     connect(m_door.backend(), &DoorBackend::signalled, this, [this](const QString &member, const QVariantList &a) {
         if (member == QLatin1String("ManageResponse"))
             emit manageResponse(a.value(0).toString(), a.value(1).toString(), a.value(2).toString());
-        else if (member == QLatin1String("EntriesChanged"))
+        else if (member == QLatin1String("EntriesChanged")) {
+            // Before the app hears it: the cards it changes then ask anew.
+            m_art->entriesChanged(a.value(0).toStringList() + a.value(1).toStringList() + a.value(2).toStringList());
             emit entriesChanged(a.value(0).toStringList(), a.value(1).toStringList(), a.value(2).toStringList());
-        else if (member == QLatin1String("JobChanged"))
+        } else if (member == QLatin1String("JobChanged"))
             emit jobChanged(a.value(0).toMap());
         else if (member == QLatin1String("LocationsChanged"))
             emit locationsChanged();
@@ -65,77 +75,93 @@ RomsManage *RomsManage::create(QQmlEngine *qmlEngine, QJSEngine *)
         backend = std::make_unique<MockRomsManageBackend>(MockDoorConnection::of(qmlEngine));
     else
         backend = std::make_unique<DBusDoorBackend>(RomsManageInterface);
-    return new RomsManage(std::move(backend));
+    auto *self = new RomsManage(std::move(backend));
+    if (qmlEngine)
+        qmlEngine->addImageProvider(QLatin1String(ruya::boxart::ProviderName), new ruya::boxart::Provider(self->m_art));
+    return self;
+}
+
+int RomsManage::send(const char *name, const QVariantList &args)
+{
+    m_art->spent();
+    return m_door.send(name, args);
 }
 
 int RomsManage::listEntries(const QVariantMap &filter, uint offset, uint limit)
 {
-    return m_door.send("ListEntries", {filter, offset, limit});
+    // A page that opens lists its entries: a cover that could not be had before may be asked for again.
+    m_art->listed(contractValue(filter.value(QStringLiteral("ids"))).toStringList());
+    return send("ListEntries", {filter, offset, limit});
 }
 
 int RomsManage::listSystems()
 {
-    return m_door.send("ListSystems", {});
+    return send("ListSystems", {});
 }
 
 int RomsManage::candidates(const QString &id, const QString &query)
 {
-    return m_door.send("Candidates", {id, query});
+    return send("Candidates", {id, query});
 }
 
 int RomsManage::fixMatch(const QString &id, const QVariantMap &fix)
 {
-    return m_door.send("FixMatch", {id, fix});
+    return send("FixMatch", {id, fix});
 }
 
 int RomsManage::deleteEntries(const QStringList &ids)
 {
-    return m_door.send("Delete", {ids});
+    return send("Delete", {ids});
 }
 
 int RomsManage::startImport(const QVariantMap &args)
 {
-    return m_door.send("StartImport", {args});
+    return send("StartImport", {args});
 }
 
 int RomsManage::play(const QString &id)
 {
-    return m_door.send("Play", {id});
+    return send("Play", {id});
 }
 
 int RomsManage::listLocations()
 {
-    return m_door.send("ListLocations", {});
+    return send("ListLocations", {});
 }
 
 int RomsManage::getSettings()
 {
-    return m_door.send("GetSettings", {});
+    return send("GetSettings", {});
 }
 
 int RomsManage::setSetting(const QString &key, const QVariant &value)
 {
-    return m_door.send("SetSetting", {key, value});
+    return send("SetSetting", {key, value});
 }
 
 int RomsManage::listJobs()
 {
-    return m_door.send("ListJobs", {});
+    return send("ListJobs", {});
 }
 
 int RomsManage::cancelJob(const QString &job)
 {
-    return m_door.send("CancelJob", {job});
+    return send("CancelJob", {job});
 }
 
 int RomsManage::importAvailable()
 {
-    return m_door.send("ImportAvailable", {});
+    return send("ImportAvailable", {});
 }
 
 int RomsManage::deleteArtwork()
 {
-    return m_door.send("DeleteArtwork", {});
+    return send("DeleteArtwork", {});
+}
+
+QString RomsManage::artUrl(const QString &id, const QString &token) const
+{
+    return ruya::boxart::urlOf(id, token);
 }
 
 template<typename Mock>
@@ -220,4 +246,16 @@ void RomsManage::mockRemove(const QStringList &ids)
 {
     if (auto *mock = mockBackend<MockRomsManageBackend>())
         mock->remove(ids);
+}
+
+void RomsManage::mockArt(const QString &id, const QString &kind)
+{
+    if (auto *mock = mockBackend<MockRomsManageBackend>())
+        mock->setArt(id, kind);
+}
+
+QVariantMap RomsManage::mockArtState() const
+{
+    auto *mock = mockBackend<MockRomsManageBackend>();
+    return mock ? mock->artState() : QVariantMap();
 }

@@ -10,6 +10,8 @@
 #include <memory>
 #include <optional>
 
+class Usage;
+
 // QML face of org.ruyaos.Library1: everything installed that can be started.
 // Backend: RUYA_SERVICES picks it (ServicesChoice.h).
 //
@@ -25,7 +27,8 @@ class Library : public QObject
     QML_ELEMENT
     QML_SINGLETON
 
-    // Every item, last played first.
+    // Every item, last played first. `lastPlayed` is the later of Library1's (known for Steam games only) and the signed-in
+    // profile's own play record (Usage, RUY-2120), over the item's installations: the one last played time of the shell.
     Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
     // The items with kind "game".
     Q_PROPERTY(QVariantList games READ games NOTIFY itemsChanged)
@@ -47,8 +50,9 @@ class Library : public QObject
     // { id, hidden }, id "continue" | "pinned" | "added" | "app:<flatpak id>" (an id the shell does not know may be
     // listed). pinnedIds: the pinned games' ids in order. hiddenItemIds: the ids of the games hidden from Home. The ids are
     // those of `items`, once both were read after a change. All three are empty and homeLoaded false from a profile
-    // change until its own answer is here; when that first read fails, it is the default Home, so Home is never left
-    // without its rows.
+    // change until its own answer is here and the order of `items` is known (the profile's play record is in them, or the
+    // wait for it is over: Usage.awaitsLastPlayed, RUY-2120), so rows are not shown in an order that then changes. When that
+    // first read fails, it is the default Home, so Home is never left without its rows.
     Q_PROPERTY(QVariantList homeRows READ homeRows NOTIFY homeChanged)
     Q_PROPERTY(QStringList pinnedIds READ pinnedIds NOTIFY homeChanged)
     Q_PROPERTY(QStringList hiddenItemIds READ hiddenItemIds NOTIFY homeChanged)
@@ -80,6 +84,8 @@ public:
     QStringList hiddenItemIds() const { return m_home.hidden; }
     bool isHomeLoaded() const { return m_homeLoaded; }
     bool isItemsLoaded() const { return m_itemsLoaded; }
+    // Whose play record the items' times come from; without one they are Library1's.
+    void setUsage(Usage *usage);
     void setProfile(const QString &profile);
     QString activeProfile() const { return m_backend->activeProfile(); }
 
@@ -235,6 +241,8 @@ private:
     void readHome();
     void setHome(const LibraryHome &home, bool loaded);
     void setItemsLoaded(bool loaded);
+    // The play record changed, or the wait for it ended: the items' times and order, then the Home that waited for it.
+    void followUsage();
 
     // items, games, apps and recent from the last list, its Steam items left out while the service's active
     // profile is not the signed-in one. itemsChanged after every list, otherwise only when they differ.
@@ -246,7 +254,8 @@ private:
     QString gameOf(const QString &installation) const;
 
     std::unique_ptr<LibraryBackend> m_backend;
-    QList<LibraryItem> m_listed; // the last list, sorted
+    Usage *m_usage = nullptr;
+    QList<LibraryItem> m_listed; // the last list, as Library1 sent it
     QVariantList m_items;
     QVariantList m_games;
     QVariantList m_apps;
@@ -259,5 +268,6 @@ private:
     enum class List { Asked, Read, Failed };
     List m_list = List::Asked; // the last outcome of a list for the active profile
     bool m_itemsLoaded = false;
+    std::optional<LibraryHome> m_waitingHome; // the profile's Home, read before its play record
     bool m_available = false;
 };

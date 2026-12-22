@@ -1,0 +1,18 @@
+pragma Singleton
+import QtQuick
+
+// Which picture a cover card draws (04 §5.13 "Picture", RUY-2082): the one rule, for the shell and for apps. `art` is an item's
+// art map (its roles to paths or URLs) and may be null or undefined; an empty string counts as absent.
+//
+//   1  `cover`, the 2:3 picture
+//   2  a game only: `tile`, `card`, `hero`, filling the card and cropped at the sides. An app's wide picture is never cropped
+//      into a card: a third of a window says nothing
+//
+// "" when neither has one: the card then draws the item's `icon` large, else the id's tint and the first letter (CoverCard).
+QtObject {
+    function pictureOf(art, game) {
+        if (!art)
+            return ""
+        return art.cover || (game ? art.tile || art.card || art.hero : "") || ""
+    }
+}

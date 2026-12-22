@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import RuyaKit
 
 // Which of a Library item's art roles a surface draws (RUY-873, 04 art): one rule, so a .play app that ships
 // only a card or a cover shows that picture everywhere and not its icon. `art` is the item's art map (hero,
@@ -11,7 +12,8 @@ import QtQuick
 //              also keeps only the apps for which this is not "").
 //   tile(art)  tile, card, cover, hero: the 16:9 cards. The Apps grid and the Hub's
 //              running strip.
-//   cover(art) cover, tile, card, hero: the 2:3 cover cards of Home's rows (04 §5.7) and the Games grid (04 §5.9).
+//   cover(art) the kit's rule for a cover card (`CoverArt`, 04 §5.13), asked as for a game (cover, tile, card, hero): the
+//              cards of Home's rows (04 §5.7) and the Games grid (04 §5.9). An app's own order comes with RUY-2083.
 //
 // The install sheets read the Inspect record of a package that is not installed yet (its `icon` is the
 // designed last fallback) and do not use this.
@@ -25,6 +27,6 @@ QtObject {
     }
 
     function cover(art) {
-        return art ? (art.cover || art.tile || art.card || art.hero || "") : ""
+        return CoverArt.pictureOf(art, true)
     }
 }

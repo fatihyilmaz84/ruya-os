@@ -56,7 +56,7 @@ SettingsPane {
     function restoreFocus() {
         const target = returnTo
         if (target && target.visible && target.enabled)
-            target.forceActiveFocus()
+            takeFocus(target)
         Qt.callLater(keepFocus)
     }
     // Focus is never lost: if the row that had it is gone, go to the fallback row, else the
@@ -95,6 +95,7 @@ SettingsPane {
             PinPad {
                 objectName: pane.namePrefix + "PinPad"
                 u: pane.u
+                owner: pane
                 onClosed: pane.restoreFocus()
             }
         }

@@ -137,7 +137,10 @@
                       A .play app (below) adds the roles "logo", "card", "cover", "preview" (a short
                       video) and "trailer" (a video); each is present only when the package has it.
                       A ROM has "cover" only (its box art), present only when it has one
-    last_played  x    unix seconds, 0 if unknown; the latest of its installations
+    last_played  x    unix seconds, 0 if unknown; the latest of its installations. Known for Steam games
+                      only (Steam's own time): this service does not see what is played. For a
+                      Flatpak app, a .play app and a ROM it is always 0; when a profile last played
+                      them is in Session1's GetLastPlayed, by the ids of the installations
     added        x    unix seconds the library first saw it (Recently added, RUY-1880), 0 if unknown;
                       the latest of its installations. See "When an item arrived" above
     installations aa{sv} its installations (Installation records, below), at least one, in the fixed
@@ -256,7 +259,7 @@
   collection (GameData1's EntriesChanged, a new owner, Rescan), and ItemsChanged follows when the
   list changed.
 
-  Order (of the games): last_played descending, then title (case-insensitive), then id.
+  Order (of the games): last_played (Steam's, above) descending, then title (case-insensitive), then id.
 
   Runners (RUY-959). The image's runners are the folders of /usr/lib/ruyaos/play/runners that the
   launcher itself would accept (ruya_play_launch::runners::scan_in, ADR-038): a folder whose

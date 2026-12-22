@@ -8,6 +8,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <utility>
 
 MockUsageBackend::MockUsageBackend(QObject *parent)
     : UsageBackend(parent)
@@ -22,6 +23,11 @@ void MockUsageBackend::reset()
     m_delayMs = 0;
     m_failClear.clear();
     m_failRefresh.clear();
+    m_ownRecords.clear();
+    m_holdLastPlayed = false;
+    m_failLastPlayed = false;
+    m_heldFor.clear();
+    m_lastPlayedReads = 0;
     m_presence.clear();
     m_presenceCount = 0;
     m_reads = 0;
@@ -99,6 +105,42 @@ void MockUsageBackend::refresh(const QString &profile, int limit)
     });
 }
 
+QHash<QString, qint64> MockUsageBackend::lastPlayedOf(const QString &profile) const
+{
+    QHash<QString, qint64> times = m_ownRecords.value(profile, m_playRecord);
+    const QVariantList data = m_data.value(profile);
+    for (const QVariant &v : data) {
+        const QVariantMap s = v.toMap();
+        qint64 &last = times[QStringLiteral("flatpak:") + s.value(QStringLiteral("appId")).toString()];
+        last = qMax(last, s.value(QStringLiteral("start")).toLongLong() + s.value(QStringLiteral("seconds")).toLongLong());
+    }
+    return times;
+}
+
+void MockUsageBackend::readLastPlayed(const QString &profile)
+{
+    ++m_lastPlayedReads;
+    const quint64 request = beginLastPlayed();
+    if (m_holdLastPlayed) {
+        m_heldFor = profile;
+        return;
+    }
+    const QString status = m_failLastPlayed ? QStringLiteral("failed") : QStringLiteral("ok");
+    const QHash<QString, qint64> times = m_failLastPlayed ? QHash<QString, qint64>() : lastPlayedOf(profile);
+    ++m_pending;
+    QTimer::singleShot(0, this, [this, request, profile, status, times] {
+        --m_pending;
+        deliverLastPlayed(request, profile, status, times);
+    });
+}
+
+void MockUsageBackend::holdLastPlayed(bool hold)
+{
+    m_holdLastPlayed = hold;
+    if (!hold && !m_heldFor.isEmpty())
+        readLastPlayed(std::exchange(m_heldFor, QString()));
+}
+
 void MockUsageBackend::clearHistory(const QString &profile)
 {
     QString status = QStringLiteral("ok");
@@ -107,6 +149,7 @@ void MockUsageBackend::clearHistory(const QString &profile)
         m_failClear.clear();
     } else {
         m_data.remove(profile);
+        m_ownRecords.insert(profile, {});
     }
     QTimer::singleShot(0, this, [this, profile, status] {
         emit clearFinished(profile, status);

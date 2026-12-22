@@ -28,7 +28,8 @@ enum class Kind { Method, Signal };
 // method's in-arguments or a signal's arguments, `out` a method's out-arguments (status first). `qml` is
 // the facade's name for it: a method is a Q_INVOKABLE that returns its call id and answers with the
 // signal `<qml>Finished(call, status, <out-arguments after status>)`; a D-Bus signal is the QML signal
-// `<qml>(<arguments>)`. Argument names become lowerCamel (frozen_ms: frozenMs). `record` names the
+// `<qml>(<arguments>)`. "" when the facade has no member of the name: the binding calls it itself (OpenArt, whose
+// answer RomsManage.artUrl()'s pictures are made of). Argument names become lowerCamel (frozen_ms: frozenMs). `record` names the
 // Records entry each a{sv} value of the member is rebuilt from ("" when it carries none).
 struct Member
 {
@@ -51,8 +52,8 @@ inline constexpr Member Members[] = {
     {LifecycleInterface, "Stopping", Kind::Signal, "deadline_ms:u", "", "stopping", ""},
 
     // org.ruyaos.Platform1.RomsManage (public, first-party only, experimental: RUY-1390). `delete` is reserved too.
-    // Declared in the XML, not served, so not bound: Move, AddLocation, RemoveLocation; OpenArt is served
-    // but not bound, an fd needs a kit image path (tst_platform_contract's NotBuilt list).
+    // Declared in the XML, not served, so not bound: Move, AddLocation, RemoveLocation (tst_platform_contract's
+    // NotBuilt list).
     {RomsManageInterface, "ListEntries", Kind::Method, "filter:a{sv} offset:u limit:u", "status:s entries:aa{sv}", "listEntries", "ManageEntry"},
     {RomsManageInterface, "ListSystems", Kind::Method, "", "status:s systems:a(ssut)", "listSystems", ""},
     {RomsManageInterface, "Candidates", Kind::Method, "id:s query:s", "status:s candidates:aa{sv}", "candidates", "Candidate"},
@@ -66,6 +67,7 @@ inline constexpr Member Members[] = {
     {RomsManageInterface, "ListJobs", Kind::Method, "", "status:s jobs:aa{sv}", "listJobs", "ManageJob"},
     {RomsManageInterface, "CancelJob", Kind::Method, "job:s", "status:s", "cancelJob", ""},
     {RomsManageInterface, "ImportAvailable", Kind::Method, "", "status:s available:b", "importAvailable", ""},
+    {RomsManageInterface, "OpenArt", Kind::Method, "ids:as", "status:s art:a(ssh)", "", ""},
     {RomsManageInterface, "DeleteArtwork", Kind::Method, "", "status:s", "deleteArtwork", ""},
     {RomsManageInterface, "ManageResponse", Kind::Signal, "request:s status:s job:s", "", "manageResponse", ""},
     {RomsManageInterface, "EntriesChanged", Kind::Signal, "added:as removed:as changed:as", "", "entriesChanged", ""},
@@ -93,7 +95,7 @@ inline constexpr Record Records[] = {
 
 // A struct the XML names its fields of in prose: the binding hands it to QML as a map with these keys,
 // in the struct's order (ListSystems' "(id, name, entries, bytes)", a ManageEntry member's "(its file
-// name, its size, its hashes)").
+// name, its size, its hashes)", OpenArt's "(the entry's id, its art token, one fd of a WebP image)").
 struct Struct
 {
     const char *signature;
@@ -103,6 +105,7 @@ struct Struct
 inline constexpr Struct Structs[] = {
     {"(ssut)", "id name entries bytes"},
     {"(sta{ss})", "name size hashes"},
+    {"(ssh)", "id token file"},   // file: a DoorFilePtr (DoorFile.h)
 };
 
 struct Arg

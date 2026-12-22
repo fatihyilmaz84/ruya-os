@@ -510,7 +510,9 @@ Item {
             compare([find("heroArtA").picture, find("heroArtB").picture], ["", ""])
             compare(find("heroArt").covers, false, "the backdrop")
             verify(find("heroBlock").activeFocus)
+            compare(hintWords(), "Sections")
         }
+        function hintWords() { return tc.shell.hintList.map(h => h.text).join(",") }
         function test_a_late_home() {
             start("home:" + artFixtures)
             change(() => Library.setItemHidden("flatpak:org.example.Racer", true))
@@ -532,6 +534,7 @@ Item {
             tc.shell.libraryEmptyChanged.disconnect(count)
             compare(empty, 0, "never the empty Home on the way")
             verify(find("homeDetails").activeFocus, "a Steam game of nobody's: no Play")
+            compare(hintWords(), "Select,Options,Sections")
             compare(rowsNow(), "continue,added")
         }
         function test_a_home_that_cannot_be_read_is_the_default_one() {
@@ -551,6 +554,7 @@ Item {
             homeArrives()
             tryCompare(find("heroTitle"), "text", "Your library is empty")
             verify(find("homePlay").activeFocus)
+            compare(hintWords(), "Select,Sections")
             tryVerify(() => find("heroArt").covers, 2000, "the empty Home's own look")
         }
         // Steam games only: before the profile's own list there is nothing to show, and "empty" would be wrong. Both orders.
@@ -764,6 +768,59 @@ Item {
             compare(find("heroTitle").text, Library.item(next).title)
         }
 
+        // ---- a new console (RUY-2089) ----
+
+        // Nothing played, ten installed: Turbo Racer is the ninth by title and new.
+        function onTheNinth() {
+            start("unplayed")
+            tryVerify(() => rowsNow() === "continue,added")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            compare([column().currentRowId, column().currentId], ["added", "flatpak:org.example.Racer"])
+        }
+        function oneNewGame() {
+            start("unplayed")
+            for (const i of Library.items.filter(i => i.id !== "flatpak:org.example.Puzzle"))
+                Library.mockRemoveItem(i.id)
+            tryVerify(() => Library.items.length === 1)
+        }
+        function test_one_new_game_is_on_home_once() {
+            oneNewGame()
+            verify(Library.items[0].added > 0)
+            compare(rowsNow(), "continue")
+            compare(find("homeRowTitle_continue").text, "Installed")
+            DeviceSettings.language = "tr"
+            tryCompare(find("homeRowTitle_continue"), "text", "Kurulu olanlar")
+        }
+        // The first game the console ever plays: the rows change around it, and the player is on its card.
+        function test_the_first_game_played_from_the_lower_row() {
+            const racer = "flatpak:org.example.Racer"
+            onTheNinth()
+            keyClick(Qt.Key_Return)
+            tryCompare(launchedSpy, "count", 1)
+            tryVerify(() => Session.running.length === 1)
+            const app = createTemporaryObject(windowComponent, host, { appId: Library.sessionAppId(racer) })
+            tc.shell.addApp(app, "p2")
+            Usage.mockSetLastPlayed("p2", { "flatpak:org.example.Racer": Math.floor(Date.now() / 1000) })
+            Session.mockEndFromOutside(Session.running[0].instance)
+            tc.shell.removeApp(app)
+            tryVerify(() => Session.running.length === 0)
+            tryVerify(() => find("homeRowTitle_continue").text === "Continue playing")
+            compare(continueIds(), [racer])
+            compare(column().rows.find(r => r.id === "added").ids, ["steam:730", "flatpak:org.example.Puzzle"])
+            tryVerify(() => column().activeFocus)
+            compare([column().currentRowId, column().currentId], ["continue", racer])
+        }
+        // One game fewer: the ninth moves up and its row goes with the focus in it.
+        function test_the_lower_row_goes_under_the_player() {
+            onTheNinth()
+            Library.mockRemoveItem("steam:367520")
+            tryVerify(() => rowsNow() === "continue")
+            verify(continueIds().includes("flatpak:org.example.Racer"))
+            tryVerify(() => find("homePlay").activeFocus)
+            compare(find("heroTitle").text, "Block Puzzle")
+        }
+
         // ---- screenshots (dev.ps1 shots), read against docs/design/home/png; 1.7 s: the pictures decode, the cross-fade ends ----
 
         function test_zz_shot_home_data() {
@@ -864,6 +921,26 @@ Item {
             tryVerify(() => find("heroBlock").logoShown)
             wait(1700)
             grabImage(tc.shell).save(shotsDir + "/home-rows-logo.png")
+        }
+
+        // A new console with one game, never played; and Home while it is being read.
+        function test_zz_shot_new_console_data() { return [{ tag: "en" }, { tag: "tr" }] }
+        function test_zz_shot_new_console(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.language = data.tag
+            oneNewGame()
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/" + "home-rows-new-console-" + data.tag + ".png")
+        }
+        function test_zz_shot_being_read() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            start("covers:" + artFixtures)
+            signInHeld()
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-being-read.png")
+            homeArrives()
         }
 
         function test_zz_shot_empty() {

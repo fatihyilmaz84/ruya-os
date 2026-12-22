@@ -72,7 +72,7 @@ RomPage {
             focused: GridView.isCurrentItem && GridView.view.activeFocus
             // A system with no game is dimmed at rest; the peek cue dims a row further only when it is the lesser of the two.
             readonly property real restOpacity: tile.count === 0 && !tile.focused ? Theme.disabledOpacity : 1
-            opacity: Math.min(tile.restOpacity, grid.peeks(tile.y, tile.height, GridView.isCurrentItem) ? Theme.peekOpacity : 1)
+            opacity: Math.min(tile.restOpacity, grid.opacityOf(tile.y, tile.height, GridView.isCurrentItem))
             Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
         }
     }

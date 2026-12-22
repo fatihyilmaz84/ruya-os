@@ -110,7 +110,8 @@ public:
     // The colours of the picture at `source` (as AppArt's `picture`): { color, secondary, strength,
     // neutral } once known, else an empty map, and the picture is loaded and analysed in the background;
     // `sampled(source)` follows. A local source (a path starting with "/" or ":", a drive path "C:/...",
-    // file: or qrc:) is read here; any other comes from the host's fetcher for its scheme
+    // file: or qrc:) is read here; an image: one comes from the engine's asynchronous image provider of its name
+    // (RuyaPlatform's box art, RUY-1800); any other comes from the host's fetcher for its scheme
     // (RuyaKit::setArtFetcher: the shell's for http and https). A picture that cannot be read, or whose
     // scheme has no fetcher, stays empty for good (the card keeps its placeholder colour) and emits nothing.
     Q_INVOKABLE QVariantMap colorsOf(const QString &source);
@@ -137,6 +138,7 @@ private:
     const ArtColors *lookup(const QString &source);
     void finish(const QString &source, const ArtColors &colors, qint64 us);
     void startFile(const QString &source);
+    void startImage(const QString &source, const QUrl &url);
     void startFetch(const QString &source);
     // A fetcher's answer, on the GUI thread.
     void fetched(const QString &source, const QByteArray &bytes);

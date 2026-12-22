@@ -57,6 +57,11 @@ FocusScope {
     property real bleedSide: 0
     property real bleedBottom: 0
 
+    // The height (px) between the tab bar and the content area, set by the frame: the title stands in it. A page whose grid
+    // needs that room says with `headOpacity` how much of the title still shows (CoverGrid, 04 §5.13 "Room").
+    property real headRoom: 0
+    property real headOpacity: 1
+
     readonly property var hints: {
         switch (condition) {
         case "ready": return readyHints

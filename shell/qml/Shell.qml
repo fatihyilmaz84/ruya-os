@@ -149,8 +149,7 @@ FocusScope {
             appsBehindHome = true               // only frozen apps left: Home, their Running cards bring them back (T-464)
         if (next !== focusedApp) {
             focusedApp = next
-            if (!systemPanel.open)
-                focusCurrent()
+            focusCurrent()
         }
     }
     // The update service restarts the console only when no app runs, also one left behind Home
@@ -370,8 +369,7 @@ FocusScope {
         const appId = appIdOf(record)
         if (appId !== "")
             lastFrontOf[appId] = record.id
-        if (!systemPanel.open && !whosPlaying.pausing)   // the overlay (or "Who's playing?") keeps the focus until it closes
-            focusCurrent()
+        focusCurrent()
     }
 
     function removeApp(item) {
@@ -402,7 +400,7 @@ FocusScope {
             windowGapTimer.restart()
         }
         // An app that was behind Home going away leaves the focus where the user put it.
-        if (!systemPanel.open && !whosPlaying.pausing && (wasFront || focusedApp !== null))
+        if (wasFront || focusedApp !== null)
             focusCurrent()              // the next app, else the page or Home
     }
 
@@ -431,11 +429,43 @@ FocusScope {
         }
     }
 
-    // Gives focus to whatever is on top: the focused app, else the open page, else Home.
-    function focusCurrent() {
-        if (!signedIn)
+    // An overlay that pauses the game is up: the Hub or "Who's playing?" (its hand-over between two pads included). A
+    // function, not a property: the overlays' own signal handlers ask it before a binding would have followed.
+    function overlayUp() {
+        return systemPanel.open || whosPlaying.pausing
+    }
+
+    // The dialog that keeps the focus over the player's place and gives it back there (its `returnTo`): "Who's playing?",
+    // "Keep this resolution?" or the heat notice; null when none is up. With two up it is the one that opened first: the other
+    // one gives the focus back to that dialog.
+    function focusKeeper() {
+        if (whosPlaying.pausing)
+            return whosPlaying
+        const up = [thermalPolicy.notice, modeConfirm].filter(d => d.shown)
+        return up.find(d => !up.some(o => o !== d && hasAncestor(d.returnTo, o))) ?? null
+    }
+
+    // The item the player is on: what has the focus, or what the dialog over it gives it back to.
+    function playersItem() {
+        const keeper = focusKeeper()
+        return keeper ? keeper.returnTo : Window.activeFocusItem
+    }
+
+    // Gives focus to `target` if it can take it, else to whatever is on top: the focused app, else the open page, else
+    // Home. The one rule for who may take it (RUY-2096): under an overlay nothing does, whatever opens, closes or comes to
+    // the front there. The Hub asks again when it closes; a dialog that keeps the focus (`focusKeeper`) then goes to
+    // `target`, or to what is on top by then, and no longer to the item it opened over.
+    function focusCurrent(target) {
+        if (!signedIn || systemPanel.open)
             return
-        if (closeOffersForceQuit)
+        const keeper = focusKeeper()
+        if (keeper) {
+            keeper.returnTo = target ?? null
+            return
+        }
+        if (target && target.visible && target.enabled)
+            target.forceActiveFocus()
+        else if (closeOffersForceQuit)
             launchSplash.focusForceQuit()           // back from the Hub to a stuck close (RUY-736)
         else if (romDoor.shown)
             romDoor.focusCard()                     // a ROM door card over the app in front, or over its launch splash, has the keys (RUY-1736, RUY-1940)
@@ -447,6 +477,39 @@ FocusScope {
             slots[slots.length - 1].restoreFocus()
         else
             focusHome()
+    }
+
+    // A dialog that kept the focus closed: back to `target` if that can still take it; with the Hub open it stays in the Hub
+    // or in what lies over it (the power dialog, the notifications); else to what is on top (an app that came to the front
+    // meanwhile). A dialog that closed under another one leaves the keys there and hands its `target` on.
+    function giveBack(target) {
+        const usable = target && target.visible && target.enabled
+        if (!signedIn) {
+            if (usable)
+                target.forceActiveFocus()       // the profile picker or the setup
+            return
+        }
+        const under = [whosPlaying, modeConfirm, thermalPolicy.notice].find(d => d.shown && hasAncestor(target, d))
+        if (under) {                                        // it lay over that dialog
+            const back = usable ? target : under
+            const above = [thermalPolicy.notice, modeConfirm].find(d => d.shown && hasAncestor(Window.activeFocusItem, d))
+            if (above)
+                above.returnTo = back
+            else
+                back.forceActiveFocus()
+            return
+        }
+        if (!systemPanel.open) {
+            focusCurrent(target)
+            return
+        }
+        const inHub = [systemPanel, powerConfirm, notificationSheet].some(o => hasAncestor(target, o))
+        const to = usable && inHub ? target : [powerConfirm, notificationSheet].find(o => o.shown) ?? systemPanel.actions
+        const keeper = focusKeeper()
+        if (keeper)
+            keeper.returnTo = to
+        else
+            to.forceActiveFocus()
     }
 
     // Home: the place the game that was in front was started from, else the item that had focus before a page or the
@@ -505,6 +568,7 @@ FocusScope {
         routeFocus()
     }
     onSignedInChanged: {
+        actedSinceSignIn = false
         if (!signedIn) {
             optionsMenu.dismiss()
             uninstallConfirm.dismiss()
@@ -552,6 +616,8 @@ FocusScope {
     }
 
     function guideDown(autoRepeat) {
+        if (thermalPolicy.noticeShown)
+            return                              // the heat notice keeps the keys (RUY-2096)
         if (!autoRepeat) {
             if (!systemPanel.open) {
                 pageProbe.begin("hub")          // the Hub's open time goes to the journal like a page's (T-455)
@@ -581,7 +647,10 @@ FocusScope {
         // (IdleClock.covered): KeyRouter eats it, so no page and no app sees it (T-202). Input in
         // the second after the screen came back is eaten too (IdleClock.wakeGapMs, T-293).
         swallowInput: IdleClock.swallowInput
-        onActivity: IdleClock.noteInput()
+        onActivity: {
+            IdleClock.noteInput()
+            root.actedSinceSignIn = root.signedIn
+        }
     }
 
     // Ruya Input is gone for 3 s: the shell reads the physical pads itself and navigates with the same
@@ -649,7 +718,8 @@ FocusScope {
         appId: root.quickMenuApp ? root.quickMenuApp.appId : ""
         frozen: root.quickMenuApp ? root.quickMenuApp.frozen : false
         // A ROM door card over the app (RUY-1736) holds its pads too: the app is not frozen, but the card has the input.
-        overlay: systemPanel.open || whosPlaying.pausing || modeConfirm.shown || IdleClock.covered || romDoor.shown
+        // The heat notice has the input too: when the Stop is refused the game stays in front and only a pad can answer it.
+        overlay: root.overlayUp() || modeConfirm.shown || thermalPolicy.noticeShown || IdleClock.covered || romDoor.shown
         heldInstance: root.heldGame ? root.heldGame.instance : ""
         heldAppId: root.heldGame ? root.heldGame.appId : ""
         heldInFront: root.stopHeldInFront
@@ -1002,7 +1072,7 @@ FocusScope {
             return
         }
         launchState = { appId: appId, item: rom, title: title, picture: picture ?? "", profile: Profiles.activeProfile,
-                        ok: false, instance: "", slow: false, restore: Window.activeFocusItem, started: false,
+                        ok: false, instance: "", slow: false, restore: playersItem(), started: false,
                         fromHome: fromHome }
         launchStillTimer.restart()
         // The player's pads first (RUY-837): a game that opens its pad once at start-up must find it,
@@ -1012,8 +1082,7 @@ FocusScope {
             Library.playWith(rom)
         else
             Input.preparePads(appId, Profiles.activeProfile)
-        if (!systemPanel.open)
-            focusCurrent()
+        focusCurrent()
     }
 
     Connections {
@@ -1088,11 +1157,7 @@ FocusScope {
         launchState = null
         if (!st || systemPanel.open)
             return
-        const target = restoreFocus ? st.restore : null
-        if (target && target.visible && target.enabled)
-            target.forceActiveFocus()
-        else if (restoreFocus || !whosPlaying.pausing)  // "Who's playing?" keeps the focus until it closes (focusApp)
-            focusCurrent()
+        focusCurrent(restoreFocus ? st.restore : null)
         if (restoreFocus && st.fromHome)
             gameReturn = null           // no game to come back from
     }
@@ -1104,7 +1169,7 @@ FocusScope {
             if (!root.launchState)
                 return
             root.launchState = Object.assign({}, root.launchState, { slow: true })
-            if (!systemPanel.open)
+            if (!root.overlayUp())
                 launchSplash.focusClose()
         }
     }
@@ -1382,8 +1447,7 @@ FocusScope {
             if (!root.closeState)
                 return
             root.closeState = Object.assign({}, root.closeState, { stuck: true, killing: false })
-            if (!systemPanel.open)
-                launchSplash.focusForceQuit()       // the Hub keeps the focus; Back from it lands here
+            root.focusCurrent()                     // Force quit; under the Hub, Back from it lands there
         }
     }
 
@@ -1441,8 +1505,7 @@ FocusScope {
         if (!closeState)
             return
         dropCloseScreen()
-        if (!systemPanel.open)
-            focusCurrent()
+        focusCurrent()
     }
 
     // The service refused or could not Stop `instance`: it is not closing.
@@ -1495,6 +1558,8 @@ FocusScope {
     property bool player1Held: false
     property bool lostPadHubPending: false
     function openLostPadHub() {
+        if (thermalPolicy.noticeShown)
+            return                              // its game is being closed, and the notice keeps the keys
         console.info("ruya-shell: player 1's controller is gone: the Hub opens over the game")
         systemPanel.open = true
     }
@@ -1523,7 +1588,7 @@ FocusScope {
     HubPause {
         id: hubPause
         objectName: "hubPause"
-        overlayOpen: systemPanel.open || whosPlaying.pausing
+        overlayOpen: root.overlayUp()
         front: root.appOpen && root.quickMenuApp ? root.quickMenuApp.instance : ""
         pauseOn: DeviceSettings.pauseGamesInHub
         profile: root.signedIn ? Profiles.activeProfile : ""
@@ -1534,6 +1599,8 @@ FocusScope {
         }
         // The game in front was frozen by the sleep (ADR-051): the player wakes to the Hub over it.
         onSleptInFront: {
+            if (thermalPolicy.noticeShown)
+                return                          // its game is being closed, and the notice keeps the keys
             console.info("ruya-shell: the game in front slept frozen: the Hub opens over it")
             systemPanel.open = true
         }
@@ -1543,8 +1610,8 @@ FocusScope {
     // is forgotten once the close has been handled, so a later Resume (Home's Running card) is not timed.
     property string lastPausingOverlay: ""
     function forgetPausingOverlay() {
-        if (!systemPanel.open && !whosPlaying.pausing)
-            Qt.callLater(() => { if (!systemPanel.open && !whosPlaying.pausing) root.lastPausingOverlay = "" })
+        if (!overlayUp())
+            Qt.callLater(() => { if (!overlayUp()) root.lastPausingOverlay = "" })
     }
     Connections {
         target: systemPanel
@@ -1600,7 +1667,7 @@ FocusScope {
     Binding {
         target: Notifications
         property: "overlayOpen"
-        value: systemPanel.open || whosPlaying.pausing
+        value: root.overlayUp()
     }
     // The notification centre is the signed-in profile's (RUY-413).
     Binding {
@@ -2234,9 +2301,22 @@ FocusScope {
     // The top of Home's content: `spaceM` under the top bar.
     readonly property real homeTop: Math.max(statusTray.y + statusTray.height, sectionNav.y + sectionNav.height) + Theme.spaceM * u
 
-    // The signed-in profile's Home and its own list are both read (a read that fails counts: the default Home, no items).
+    // The signed-in profile's Home (with its play record) and its own list are both read (a read that fails counts: the
+    // default Home, nothing played, no items).
     readonly property bool homeRead: Library.homeLoaded && Library.itemsLoaded
-    // The rows of Home (02 §1.10). None until the Home is read, so nothing shows that the player has hidden or moved. They do
+    // There was input since the sign-in. A play record that comes after the wait for it (Usage.lastPlayedHeld) puts the
+    // rows in its order only before that; later they would change under the player, and it waits for the next moment that
+    // the app in front changes (RUY-2120).
+    property bool actedSinceSignIn: false
+    Connections {
+        target: Usage
+        function onLastPlayedHeldChanged() {
+            if (Usage.lastPlayedHeld && !root.actedSinceSignIn)
+                Usage.takeLastPlayed()
+        }
+    }
+    // The rows of Home (02 §1.10). None until the Home is read (Library.homeLoaded), so nothing shows that the player has
+    // hidden or moved, and the games do not change places once they are on the screen. They do
     // not wait for the profile's own list, which may never come (Library1 was not told who signed in): the items that are
     // nobody's in particular show at once, and the Steam games join them.
     HomeRowModel {
@@ -2324,7 +2404,7 @@ FocusScope {
         const onHome = home.shown
         if (item === undefined || item !== heroItem.id || (!onHome && (!pageOpen || pageStack[0].key !== "appDetail")))
             return null
-        const f = onHome ? Window.activeFocusItem : homeSavedFocus
+        const f = onHome ? playersItem() : homeSavedFocus
         if (f === homeColumn)
             return { item: item, row: homeColumn.currentRowId, button: null, used: false, instance: "" }
         if (f === heroBlock.playButton || f === heroBlock.detailsButton)
@@ -2352,7 +2432,7 @@ FocusScope {
     property Item homeSavedFocus: null
 
     function rememberHomeFocus() {
-        const f = Window.activeFocusItem
+        const f = playersItem()
         let p = f
         while (p && p !== home && p !== sectionNav)
             p = p.parent
@@ -2972,7 +3052,7 @@ FocusScope {
             // Disabling a slot drops its focus, so the focused item is noted when a page
             // is pushed over it and given focus again when it is on top once more.
             function rememberFocus() {
-                const f = Window.activeFocusItem
+                const f = root.playersItem()
                 let p = f
                 while (p && p !== page)
                     p = p.parent
@@ -2997,7 +3077,7 @@ FocusScope {
         // Raised above the Hub (z 20) while the notification sheet or "Who's playing?" shows over it.
         z: whosPlaying.visible && systemPanel.open ? 21 : 15
         glassSource: l0          // the layer the glass sheets of the picker modals blur
-        covered: systemPanel.open || whosPlaying.pausing
+        covered: root.overlayUp()
     }
 
     // The Options menu (02 §1.7): one for every surface, in the modal layer.
@@ -3110,7 +3190,7 @@ FocusScope {
         const run = romDoorRun
         return appId !== "" && run !== null && appId === run.appId
             && !Session.running.some(r => r.instance === run.instance && r.frozen === true)
-            && !systemPanel.open && !whosPlaying.pausing && !IdleClock.covered && !modeConfirm.shown
+            && !overlayUp() && !IdleClock.covered && !modeConfirm.shown
             && !powerConfirm.shown && !closingScreen && !modalShown(romDoor)
     }
     // A manager app's RomsManage.Play (RUY-1416): no card; the one Play decision (playGame) starts the game, and with
@@ -3197,7 +3277,7 @@ FocusScope {
         marginX: root.marginX
         marginY: root.marginY
         allowed: root.signedIn && !root.setupActive
-        blocked: IdleClock.covered || modeConfirm.shown || powerConfirm.shown || root.launching || root.closingScreen
+        blocked: IdleClock.covered || modeConfirm.shown || thermalPolicy.noticeShown || powerConfirm.shown || root.launching || root.closingScreen
                  || root.modalShown(whosPlaying)
         overGame: root.appOpen && root.focusedApp !== null
         gameName: root.quickMenuApp ? root.quickMenuApp.title : ""
@@ -3212,23 +3292,7 @@ FocusScope {
                     && !systemPanel.open)
                 root.openLostPadHub()
         }
-        // The focus goes back where it was (a Hub row, a page's row, Home's tile) if that can still take it;
-        // with the Hub open it stays in the Hub; with an app in front and the Hub closed it is the app's.
-        onClosed: target => {
-            const usable = target && target.visible && target.enabled
-            if (systemPanel.open) {
-                if (usable && root.hasAncestor(target, systemPanel))
-                    target.forceActiveFocus()
-                else
-                    systemPanel.actions.forceActiveFocus()
-            } else if (root.focusedApp) {
-                root.focusCurrent()
-            } else if (usable) {
-                target.forceActiveFocus()
-            } else {
-                root.focusCurrent()
-            }
-        }
+        onClosed: target => root.giveBack(target)
     }
 
     // "Keep this resolution?" (T-198): above the hint bar and every other modal.
@@ -3238,6 +3302,7 @@ FocusScope {
         anchors.fill: parent
         z: 40
         u: root.u
+        onClosed: target => root.giveBack(target)
     }
 
     // The screen saver and the dark screen (T-202): above everything, the OSD and the dialogs too.
@@ -3324,15 +3389,17 @@ FocusScope {
                 : own.map(h => Object.assign({ family: top.glyphFamily, confirmMode: top.glyphConfirmMode }, h))
         }
         // Accept on a card of Home's rows starts the item (resumes it while it runs), like a card grid (RUY-1337); on the
-        // hero's pills it chooses between Play and Details.
+        // hero's pills it chooses between Play and Details. While Home is being read the hero has neither.
+        const sections = { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }
+        if (homeBlank && !libraryEmpty && heroBlock.activeFocus)
+            return [sections]
         const accept = { action: "accept", text: !homeColumn.activeFocus ? qsTr("Select") : heroRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app") }
         if (homeOptionsAvailable) {
             return [accept,
                     { action: "options", text: qsTr("Options") },
-                    { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }]
+                    sections]
         }
-        return [accept,
-                { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }]
+        return [accept, sections]
     }
     readonly property PinPad pinPadInPicker: picker.pinPadItem
 
@@ -3499,6 +3566,7 @@ FocusScope {
         anchors.fill: parent
         z: 26
         u: root.u
+        onNoticeClosed: target => root.giveBack(target)
     }
 
     // Always-on version tag: the update/rollback checks read it off the screen.

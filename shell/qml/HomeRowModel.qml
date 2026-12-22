@@ -63,10 +63,13 @@ QtObject {
         return keyOf([...new Set(pinnedIds.map(id => holders.get(id)))].filter(id => shown.has(id)))
     }
     // `added` is 0 for an item the library cannot date. One that runs is being played, whenever its `lastPlayed` arrives.
-    readonly property string addedKey:
-        keyOf(shownItems.filter(i => i.added > 0 && !(i.lastPlayed > 0) && !runningIds.includes(i.id)
-                                     && nowMs - i.added * 1000 < newForMs)
-                        .sort((a, b) => b.added - a.added).slice(0, limit).map(i => i.id))
+    // What the first row shows as "Installed" is not here a second time (owner, RUY-2089); hidden, that row shows nothing.
+    readonly property string addedKey: {
+        const above = new Set(listOf(layoutKey).includes("continue") ? listOf(continueKey) : [])
+        return keyOf(shownItems.filter(i => i.added > 0 && !(i.lastPlayed > 0) && !runningIds.includes(i.id)
+                                            && !above.has(i.id) && nowMs - i.added * 1000 < newForMs)
+                               .sort((a, b) => b.added - a.added).slice(0, limit).map(i => i.id))
+    }
 
     function keyOf(ids) {
         return ids.join("|")

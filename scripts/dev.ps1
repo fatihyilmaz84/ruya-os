@@ -13,7 +13,7 @@
 #   .\scripts\dev.ps1 test -Shards 4    # the offscreen Qt Quick tests in 4 processes at a time (default 3)
 #   .\scripts\dev.ps1 qml tst_themes tst_glass   # PARTIAL: builds the test runner, runs only these files
 #   .\scripts\dev.ps1 qml -App rom-manager tst_rommanager_game   # the same for a file of apps\rom-manager\tests (shots takes -App too)
-#   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all six; RUY-1849)
+#   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all seven; RUY-1849)
 #   .\scripts\dev.ps1 step Test-HostLock   # PARTIAL: runs only these core steps or script self-checks of `test` (RUY-2049)
 #   .\scripts\dev.ps1 docs      # the checks that read docs\ (text, board, developer guide, spec lint)
 #
@@ -3003,6 +3003,8 @@ Checked 2026-11-06.
            files = @{ "s/game.c" = "#include <stdio.h>`nint main(void) {`n    puts(`"hi`");`n    return 0;`n}`n" }; expect = 0; text = "" },
         @{ name = "a C block whose code differs from the sample file"; a = $chapter + "`n${fence}c`n/* sample: s/game.c */`nint main(void) {`n    return 1;`n}`n${fence}`n"; other = $other;
            files = @{ "s/game.c" = "#include <stdio.h>`nint main(void) {`n    puts(`"hi`");`n    return 0;`n}`n" }; expect = 1; text = "line is not in s/game.c" },
+        @{ name = "a QML block whose code differs from the sample file"; a = $chapter + "`n${fence}qml`n// sample: s/Page.qml`nItem { width: 2 }`n${fence}`n"; other = $other;
+           files = @{ "s/Page.qml" = "import QtQuick`nItem { width: 1 }`n" }; expect = 1; text = "line is not in s/Page.qml" },
         # T-297: an AppStream example is compared with the sample's real metainfo (names and attributes, not text).
         @{ name = "an AppStream example with the sample's elements and other text"; a = $chapter + "`nThe file (``samples/s/data/x.metainfo.xml``):`n`n${fence}xml`n<component type=`"desktop-application`"><id>a</id><name>Other name</name><releases><release version=`"2`" date=`"2030-01-01`"/></releases></component>`n${fence}`n"; other = $other;
            files = @{ "samples/s/data/x.metainfo.xml" = "<component type=`"desktop-application`"><id>b</id><name>Name</name><releases><release version=`"1`" date=`"2026-11-06`"/></releases></component>`n" }; expect = 0; text = "" },
@@ -3745,7 +3747,7 @@ function Do-Shell {
 # RUY-1784 (A3.3): tst_kitpads tests the kit's private pad library (RuyaKitPads: PadMapper, PadDevices).
 # RUY-1407 (ADR-015 A3.1): the same build makes RuyaPlatform (shell\kit\platform), the Platform1 bindings;
 # tst_ruyaplatform runs its QML tests on the mock backends, tst_platform_contract checks its member table
-# against api\dbus\org.ruyaos.Platform1.xml and the facades against the table. RUY-1783 (ADR-015 A4): the same
+# against api\dbus\org.ruyaos.Platform1.xml and the facades against the table; tst_boxart (RUY-1800) plays the door for the box art's loader. RUY-1783 (ADR-015 A4): the same
 # build makes RuyaAppHost (shell\kit\apphost), the app's host library; tst_ruyaapphost is its conformance test.
 function Test-RuyaKitModule {
     Step "RuyaKit, RuyaPlatform and RuyaAppHost (shell\kit alone, SHARED; their tests offscreen)"
@@ -3762,6 +3764,7 @@ $KitRunners = [ordered]@{
     "tst_kitpads" = "RuyaKit pad library (tst_kitpads: the navigation table, the device source's teardown, the app's pad1 mode)"
     "tst_ruyaplatform" = "RuyaPlatform bindings on their mocks (tst_ruyaplatform: Lifecycle, RomsManage)"
     "tst_platform_contract" = "RuyaPlatform contract (tst_platform_contract: member table = Platform1.xml, facades = table)"
+    "tst_boxart" = "RuyaPlatform box art (tst_boxart: the loader's batches, rate and refusals, the cache, the picture checks)"
     "tst_ruyaapphost" = "RuyaAppHost conformance (tst_ruyaapphost: the ui.json ThemeSource and InputSource providers, the app's pad, the AppSfx cues, install())"
 }
 

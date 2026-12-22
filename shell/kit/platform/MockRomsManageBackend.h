@@ -10,6 +10,9 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include <atomic>
+#include <memory>
+
 class MockDoorConnection;
 
 // org.ruyaos.Platform1.RomsManage as ruya-platform serves it (services/ruya-platform/src/roms_manage.rs),
@@ -20,6 +23,7 @@ class MockDoorConnection;
 //   "not-allowed";
 // - DeleteArtwork empties every entry's `art` (mockPut gives one a token) and names those entries in
 //   EntriesChanged's `changed`;
+// - OpenArt gives 1 to 32 ids' covers, each id once, with the entry's token and a file, and leaves out those without;
 // - the arguments' forms ("invalid-argument"), "not-found" for an unknown entry or job;
 // - requests (StartImport, Delete, Play) answer (status, request) at once, one open per instance ("busy");
 //   the shell's answer is the test's (answer()), and ManageResponse goes out only after the call
@@ -80,6 +84,10 @@ public:
     // Replaces the systems (`{id, name}` records, the systems file's order; a record with an id outside
     // `[a-z0-9_]{1,32}` or no name is ignored). Entries are kept. Tests only: the image's table has more than a hundred.
     void setSystems(const QVariantList &records);
+    // What OpenArt gives for `id` instead of its cover: "left-out", "newer", "broken", "huge" ("": its cover).
+    void setArt(const QString &id, const QString &kind);
+    // {calls: a list of id lists, files: the files given that are still open}.
+    QVariantMap artState() const;
 
 private:
     struct Request
@@ -125,4 +133,7 @@ private:
     QSet<QString> m_replied;                    // requests whose call replied its id
     QList<Response> m_outbox;                   // responses waiting for that reply
     quint64 m_nextId = 0;
+    QHash<QString, QString> m_art;              // id: setArt's kind
+    QVariantList m_artCalls;
+    std::shared_ptr<std::atomic_int> m_openFiles = std::make_shared<std::atomic_int>(0);
 };
