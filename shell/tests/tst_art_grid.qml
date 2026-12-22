@@ -367,16 +367,15 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/artgrid-apps-last-row-720.png")
         }
 
-        // The cover grid (04 §5.9) on every art shape, a two-line title and a running game.
-        function coverShot(w, h, lang, cardSize, name, scenario, items, running) {
+        // The cover grid (04 §5.9) on every art shape, a two-line title and a running game; the test function saves the picture.
+        function prepareCoverShot(w, h, lang, cardSize, scenario, items) {
             size(w, h)
             DeviceSettings.language = lang
             const grid = start(scenario ?? "covers:" + artFixtures, items ?? 18, "games")
             grid.cardSize = cardSize
-            Session.launch(running ?? "org.example.Racer", "p2")
+            Session.launch("org.example.Racer", "p2")
             keyClick(Qt.Key_Right)
             wait(2400)
-            grabImage(tc.shell).save(shotsDir + "/" + name + ".png")
         }
 
         function test_zz_screenshots_cover_grid_data() {
@@ -391,28 +390,32 @@ Item {
         function test_zz_screenshots_cover_grid(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            coverShot(data.w, data.h, data.lang, data.cardSize, "covergrid-" + data.tag)
+            prepareCoverShot(data.w, data.h, data.lang, data.cardSize)
+            grabImage(tc.shell).save(shotsDir + "/" + "covergrid-" + data.tag + ".png")
         }
 
         // Cards with no art, one Running and one Unavailable, on the small card with the longest (Turkish) words.
         function test_zz_screenshots_cover_grid_pills() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            coverShot(1920, 1080, "tr", "small", "covergrid-pills-tr-1080", "roms", 12)
+            prepareCoverShot(1920, 1080, "tr", "small", "roms", 12)
+            grabImage(tc.shell).save(shotsDir + "/" + "covergrid-pills-tr-1080" + ".png")
         }
 
         function test_zz_screenshots_cover_grid_daylight() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             DeviceSettings.theme = "daylight"
-            coverShot(1920, 1080, "en", "medium", "covergrid-medium-daylight-1080")
+            prepareCoverShot(1920, 1080, "en", "medium")
+            grabImage(tc.shell).save(shotsDir + "/" + "covergrid-medium-daylight-1080" + ".png")
         }
 
         function test_zz_screenshots_cover_grid_ui_125() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             Display.setUiScale(125)
-            coverShot(1920, 1080, "en", "medium", "covergrid-ui125-1080")
+            prepareCoverShot(1920, 1080, "en", "medium")
+            grabImage(tc.shell).save(shotsDir + "/" + "covergrid-ui125-1080" + ".png")
         }
 
         function test_zz_screenshots_games_daylight_720() {
