@@ -58,11 +58,12 @@
 #            ListJobs shows it finished ok, its owner and no `mine`; busctl monitor saw
 #            EntriesChanged with the five ids and JobChanged with the owner and the final state; ManageList as
 #            ruya-platform lists the nes and the snes file and the three sets (one entry each, needing a system),
-#            ListEntries the two files, and the headered .smc by its dump's sha1 with `header` 512; the job counts five added and
-#            three problems, which JobProblems names to ruya-shell (ruya-platform is AccessDenied) and ListJobs does not; a second
-#            import of the stick counts five duplicates and none added (RUY-1960); CancelJob by another profile is not-allowed, by the owner ok; the entries are deleted. Then (ADR-048 A25
-#            point 3, RUY-2060) a zipped .nes beside a loose .gb on the stick, scanned and imported with `systems`
-#            ["nes"]: the index gains the zipped cartridge alone; it is deleted and the fixture removed again
+#            ListEntries the two files, and the headered .smc by its dump's sha1 with `header` 512; the job
+#            counts five added and three problems, which JobProblems names to ruya-shell (ruya-platform is
+#            AccessDenied) and ListJobs does not; a second import of the stick counts five duplicates and none
+#            added (RUY-1960); CancelJob by another profile is not-allowed, by the owner ok; the entries are
+#            deleted. Then (ADR-048 A25 point 3, RUY-2060) a zipped .nes beside a loose .gb on the stick,
+#            scanned and imported with `systems` ["nes"]: the index gains the zipped cartridge alone; it is deleted and the fixture removed again
 #   scan     the helper's scan (ADR-048 A16 point 2, RUY-1744): the import's fixture drive plus a README.txt
 #            and a cover.jpg, scanned as ruya-gamedata (the request with the drive's folder alone): one
 #            SCANENTRY per entry with its group (nes for the loose file, "-" for the sets that need a system),
@@ -1588,10 +1589,6 @@ rows = sorted("%s %d" % (e.get("system", {}).get("data") or "-", len(e.get("memb
 print("\n".join(rows))
 '
 
-# import over the bus (RUY-1384, ADR-048 A11 point 5): GameData1.Import of a USB stick Devices1 lists. Needs a
-# mounted, BLANK removable volume (every file on it is imported): in QEMU
-# `-drive if=none,id=u,file=stick.img,format=raw -device usb-storage,drive=u` (a vfat or exFAT image) or the
-# monitor's drive_add + device_add, on the Dell a stick plugged in. Without one it says SKIP.
 # import_zipped <volume> <dir>: the sheet's import of one row (ADR-048 A25 point 3, RUY-2060): a zipped cartridge is
 # chosen by its system, as the scan showed it, and the loose cartridge of another system is not.
 import_zipped() {
@@ -1612,9 +1609,14 @@ import_zipped() {
     echo "$added" | sed 's/^/    added: /'
     expect "the zipped cartridge is filed under the chosen nes, and nothing else" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^nes Zipped\.nes;$'
     # shellcheck disable=SC2046 # the added ids, split on purpose
-    [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
+    [ -z "$added" ] || expect "the zipped cartridge is deleted again" \
+        "$(call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1))" '^sas "ok" 1 '
 }
 
+# import over the bus (RUY-1384, ADR-048 A11 point 5): GameData1.Import of a USB stick Devices1 lists. Needs a
+# mounted, BLANK removable volume (every file on it is imported): in QEMU
+# `-drive if=none,id=u,file=stick.img,format=raw -device usb-storage,drive=u` (a vfat or exFAT image) or the
+# monitor's drive_add + device_add, on the Dell a stick plugged in. Without one it says SKIP.
 check_import_bus() {
     local stick vid mp dir out job again i state mon signals ids n dump
     echo "--- import over the bus: GameData1.Import of a USB stick (RUY-1384)"

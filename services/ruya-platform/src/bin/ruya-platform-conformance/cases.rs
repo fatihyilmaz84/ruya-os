@@ -1702,6 +1702,25 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "a-library-request-never-waits-for-the-launch-record",
+        covers: &[REQUEST, RESPONSE],
+        run: |ctx| {
+            // ADR-048 A24 point 6: no launch record came, and `system` and `all` are the player's to
+            // answer at once: a launch ROM never stands in for a library key.
+            for (scope, args) in [("system", r#"{"system":"nes"}"#), ("all", "{}")] {
+                let mut app = ctx.app()?;
+                app.peer.open()?;
+                let request = ctx.request(&mut app, scope, args)?;
+                if !ctx.waiting()?.iter().any(|w| w.0 == request) {
+                    return Err(format!("the {scope} request is not shown to the player"));
+                }
+                ctx.answer(&request, "once", &[], Status::Ok)?;
+                ctx.response(&mut app, &request, Status::Ok, &[])?;
+            }
+            Ok(())
+        },
+    },
+    Case {
         name: "a-launch-rom-that-does-not-match-shows-the-card",
         covers: &[REQUEST, RESPONSE, HELD],
         run: |ctx| {

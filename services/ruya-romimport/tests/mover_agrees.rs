@@ -1,6 +1,7 @@
 //! The helper's staging filter and the mover's choice agree (ADR-048 A16 point 6 and A25 point 3,
-//! RUY-2060): the real helper job over one drive with loose, zipped and set entries, and the real
-//! mover over what it staged, for each single-row `systems` choice of that drive's scan.
+//! RUY-2060): the real helper job over one drive with loose, archived (zip and 7z) and set entries, a
+//! signature conflict and CHD containers, and the real mover over what it staged, for every choice of
+//! rows (`systems`) of that drive's scan, one row or several.
 
 mod common;
 
@@ -15,7 +16,7 @@ use ruya_gamedata::index::{Index, MAX_INDEX};
 use ruya_gamedata::mover::{self, Job, Outcome, Problem, StagedEntry};
 use ruya_romimport::stage::{MemoryStage, Stage};
 use ruya_romimport::wire::Wanted;
-use ruya_systems::fixture::xiso;
+use ruya_systems::fixture::{chd_container, xiso};
 
 const HELPER: u32 = 977;
 /// The one entry only its bytes tell is no game: staged for the `""` row, then dropped (A20.6).
@@ -53,6 +54,22 @@ fn drive() -> FakeDrive {
         .file("Loose.nes", *b"loose nes")
         .file("Loose.sfc", *b"loose snes")
         .file("Loose.iso", xiso(&["default.xbe", "loose"]))
+        .file("Both.iso", xiso(&["default.xbe", "default.xex"]))
+        .file("Loose.chd", chd_container("loose"))
+        .file(
+            "chd.zip",
+            zip(&[Z::file("Zip.chd", chd_container("zipped"))]),
+        )
+        .file(
+            "pack.7z",
+            seven_z(
+                &[
+                    ("Packed.sfc", b"7z snes"),
+                    ("Packed.chd", &chd_container("7z")),
+                ],
+                true,
+            ),
+        )
         .file("discs/Loose.cue", cue("Loose.bin"))
         .file("discs/Loose.bin", *b"loose track")
         .file("cart.zip", zip(&[Z::file("Zelda.nes", *b"zipped nes")]))
@@ -136,34 +153,44 @@ fn rows() -> BTreeSet<String> {
 }
 
 #[test]
-fn the_helper_and_the_mover_choose_the_same_entries_for_every_row() {
+fn the_helper_and_the_mover_choose_the_same_entries_for_every_choice_of_rows() {
     let rows = rows();
     assert_eq!(
         rows.iter().map(String::as_str).collect::<Vec<_>>(),
         ["", "nes", "snes", "xbox"],
         "the drive covers these rows"
     );
-    for row in rows {
-        let wanted = Wanted::Only(vec![row.clone()]);
+    let rows: Vec<String> = rows.into_iter().collect();
+    // Every choice of the sheet: each set of one row or more.
+    for choice in 1..1usize << rows.len() {
+        let chosen_rows: Vec<String> = rows
+            .iter()
+            .enumerate()
+            .filter(|(n, _)| choice >> n & 1 == 1)
+            .map(|(_, r)| r.clone())
+            .collect();
+        let wanted = Wanted::Only(chosen_rows.clone());
         // What the helper staged for the row, the mover takes: nothing is `not-chosen`.
         let (chosen, stage) = helper(&wanted);
-        assert!(!chosen.is_empty(), "{row:?}");
+        assert!(!chosen.is_empty(), "{chosen_rows:?}");
         for (place, outcome) in mover(&chosen, stage, &wanted) {
             match outcome {
                 Outcome::Filed(_) => {}
-                Outcome::Dropped => assert_eq!(place, NOT_A_GAME, "{row:?}"),
-                Outcome::Refused(p) => panic!("{row:?}: {place} refused: {}", p.code()),
+                Outcome::Dropped => assert_eq!(place, NOT_A_GAME, "{chosen_rows:?}"),
+                Outcome::Refused(p) => panic!("{chosen_rows:?}: {place} refused: {}", p.code()),
             }
         }
         // And of everything on the drive the mover takes no more than that.
         let (all, stage) = helper(&Wanted::Every);
         for (place, outcome) in mover(&all, stage, &wanted) {
             match outcome {
-                Outcome::Filed(_) => assert!(chosen.contains_key(&place), "{row:?}: {place}"),
-                Outcome::Dropped => assert_eq!(place, NOT_A_GAME, "{row:?}"),
+                Outcome::Filed(_) => {
+                    assert!(chosen.contains_key(&place), "{chosen_rows:?}: {place}")
+                }
+                Outcome::Dropped => assert_eq!(place, NOT_A_GAME, "{chosen_rows:?}"),
                 Outcome::Refused(p) => {
-                    assert_eq!(p, Problem::NotChosen, "{row:?}: {place}");
-                    assert!(!chosen.contains_key(&place), "{row:?}: {place}");
+                    assert_eq!(p, Problem::NotChosen, "{chosen_rows:?}: {place}");
+                    assert!(!chosen.contains_key(&place), "{chosen_rows:?}: {place}");
                 }
             }
         }
