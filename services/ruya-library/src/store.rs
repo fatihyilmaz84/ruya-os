@@ -130,6 +130,48 @@ impl Store {
         }
         Ok((true, state))
     }
+
+    /// Removes the folder's files whose name `unwanted` picks, on disk when this returns; answers
+    /// which went. One that cannot be removed is logged and stays.
+    pub fn remove(&self, unwanted: impl Fn(&str) -> bool) -> io::Result<Vec<String>> {
+        let _one = self
+            .writing
+            .lock()
+            .map_err(|_| io::Error::other("the store's lock is poisoned"))?;
+        let entries = match fs::read_dir(&self.dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            entries => entries?,
+        };
+        let mut removed = Vec::new();
+        for entry in entries {
+            let Ok(name) = entry?.file_name().into_string() else {
+                continue; // no name this service writes
+            };
+            if !unwanted(&name) {
+                continue;
+            }
+            let path = self.dir.join(&name);
+            match fs::remove_file(&path) {
+                Ok(()) => removed.push(name),
+                Err(err) => {
+                    eprintln!("ruya-library: {} cannot be removed: {err}", path.display())
+                }
+            }
+        }
+        if !removed.is_empty() {
+            ruya_fs::Dir::open(&self.dir)?.sync()?;
+        }
+        Ok(removed)
+    }
+}
+
+/// Between a file's name and the time it was moved aside.
+const ASIDE: &str = ".corrupt-";
+
+/// The name of the file that `name` is, or is a copy moved aside of (`move_aside`).
+pub fn original_name(name: &str) -> &str {
+    name.split_once(ASIDE)
+        .map_or(name, |(original, _)| original)
 }
 
 /// The JSON object of a file of `format`.
@@ -173,7 +215,7 @@ fn move_aside(path: &Path) -> io::Result<PathBuf> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let mut name = path.as_os_str().to_os_string();
-    name.push(format!(".corrupt-{secs}"));
+    name.push(format!("{ASIDE}{secs}"));
     let aside = PathBuf::from(name);
     fs::rename(path, &aside)?;
     Ok(aside)

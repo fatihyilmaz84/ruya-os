@@ -208,53 +208,89 @@ fn the_installation_and_home_calls_are_for_the_shell_and_root() {
     assert!(shell.contains("<allow send_destination=\"org.ruyaos.Library1\"/>"));
 }
 
+const PROFILES1: &str = "org.ruyaos.Profiles1";
+
+fn baseline() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap()
+}
+
 /// RUY-144: ruya-library calls GameData1's ListEntries and nothing else of an internal service
 /// (its per-method allow-list): never CountEntries or EntriesOn (the shell's, ADR-048 A11 point 3)
-/// and never OpenEntry (no ROM fd reaches the library). RUY-1413 adds Profiles1's ListGuests (the
-/// guest rule of the all-profiles Play with layer), nothing else of Profiles1. The lint holds the
-/// bus policy to this table; this holds the table to these two methods, and the source to the
-/// table.
+/// and never OpenEntry (no ROM fd reaches the library). Of Profiles1 it calls ListGuests (the
+/// guest rule of the all-profiles Play with layer, RUY-1413) and, with it, ListProfiles (who
+/// exists, ADR-062), and reads no property. The lint holds the bus policy to this table; this holds
+/// the table to these three methods, and the source to the table.
 #[test]
-fn the_library_may_call_list_entries_and_list_guests_only() {
-    let baseline: serde_json::Value =
-        serde_json::from_str(include_str!("../../../image/security-baseline.json")).unwrap();
+fn the_library_may_call_list_entries_and_the_two_profile_lists_only() {
+    let baseline = baseline();
     let methods = baseline["method_callers"]["ruya-library"]["methods"]
         .as_array()
         .expect("ruya-library has a method_callers entry");
-    let calls: Vec<(String, String)> = methods
+    let calls: Vec<[&str; 3]> = methods
         .iter()
-        .map(|m| {
-            (
-                m["destination"].as_str().unwrap().to_owned(),
-                m["member"].as_str().unwrap().to_owned(),
-            )
-        })
+        .map(|m| ["destination", "interface", "member"].map(|key| m[key].as_str().unwrap()))
         .collect();
+    let gamedata1 = "org.ruyaos.GameData1";
     assert_eq!(
         calls,
         [
-            ("org.ruyaos.GameData1".to_owned(), "ListEntries".to_owned()),
-            ("org.ruyaos.Profiles1".to_owned(), "ListGuests".to_owned())
+            [gamedata1, gamedata1, "ListEntries"],
+            [PROFILES1, PROFILES1, "ListGuests"],
+            [PROFILES1, PROFILES1, "ListProfiles"],
         ]
     );
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in std::fs::read_dir(src).unwrap() {
         let path = entry.unwrap().path();
         let text = std::fs::read_to_string(&path).unwrap();
-        for member in [
-            "CountEntries",
-            "EntriesOn",
-            "OpenEntry",
-            "ListSystems",
-            "ListProfiles",
-        ] {
+        for member in ["CountEntries", "EntriesOn", "OpenEntry", "ListSystems"] {
             assert!(
                 !text.contains(member),
                 "{} names GameData1.{member}",
                 path.display()
             );
         }
+        // Profiles1 only through its client, and there only what reads no property
+        // (`ruya-profiles-client/tests/follow.rs` holds those two to the two lists).
+        assert!(!text.contains(PROFILES1), "{}", path.display());
+        for used in text.split("ruya_profiles_client::").skip(1) {
+            assert!(
+                ["temporary_guests(", "follow_directory("]
+                    .iter()
+                    .any(|may| used.starts_with(may)),
+                "{} uses {} of the Profiles1 client",
+                path.display(),
+                used.lines().next().unwrap_or_default()
+            );
+        }
     }
+}
+
+/// ADR-062 point 5: the one signal of Profiles1 that reaches the library is ProfilesChanged, in
+/// both tables (the lint holds the two policies to them).
+#[test]
+fn the_library_hears_profiles_changed_only() {
+    let baseline = baseline();
+    let signals = |list: &serde_json::Value, from: [&str; 2], to: [&str; 2]| -> Vec<[String; 2]> {
+        let own = |v: &serde_json::Value| v.as_str().unwrap().to_owned();
+        let list = list.as_array().unwrap().iter();
+        list.filter(|s| s[from[0]] == from[1] && s[to[0]] == to[1])
+            .map(|s| [own(&s["interface"]), own(&s["member"])])
+            .collect()
+    };
+    let only = [[PROFILES1.to_owned(), "ProfilesChanged".to_owned()]];
+    let sent = signals(
+        &baseline["service_signals"],
+        ["user", "ruya-profiles"],
+        ["destination", "org.ruyaos.Library1"],
+    );
+    assert_eq!(sent, only, "service_signals");
+    let followed = signals(
+        &baseline["signal_followers"]["followers"],
+        ["name", PROFILES1],
+        ["follower", "ruya-library"],
+    );
+    assert_eq!(followed, only, "signal_followers");
 }
 
 /// RUY-959: the Runner record of ListRunners and the Resolution record of ResolveRunner, through

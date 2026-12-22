@@ -446,6 +446,7 @@ cat > "$sec/baseline.json" <<'JSONEOF'
  "signal_followers": {"followers": [
    {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ProfilesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.freedesktop.DBus.Properties", "member": "PropertiesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
+   {"sender": "ruya-profiles.service", "name": "org.ruyaos.Profiles1", "path": "/org/ruyaos/Profiles1", "interface": "org.ruyaos.Profiles1", "member": "ProfilesChanged", "follower": "ruya-library", "follower_name": "org.ruyaos.Library1", "reason": "t"},
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-library", "follower_name": "org.ruyaos.Library1", "reason": "t"},
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "EntriesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-gamedata.service", "name": "org.ruyaos.GameData1", "path": "/org/ruyaos/GameData1", "interface": "org.ruyaos.GameData1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
@@ -588,9 +589,10 @@ done
 # RUY-1384: ruya-gamedata, a follower that is not root, hears exactly Devices1's VolumesChanged.
 expect_contains "the shipped Devices1 policy: root, ruya-shell and the one signal ruya-gamedata follows" "$out" \
     "PASS: busrecv: org.ruyaos.Devices1 signals go to root and ruya-shell; followers hear only ruya-gamedata org.ruyaos.Devices1.Storage.VolumesChanged"
-# RUY-1137 (ADR-047): ruya-platform, a follower that is not root, hears exactly the two Profiles1 signals it follows.
-expect_contains "the shipped Profiles1 policy: root, ruya-shell and the two signals ruya-platform follows" "$out" \
-    "PASS: busrecv: org.ruyaos.Profiles1 signals go to root and ruya-shell; followers hear only ruya-platform org.freedesktop.DBus.Properties.PropertiesChanged, ruya-platform org.ruyaos.Profiles1.ProfilesChanged"
+# RUY-1137 (ADR-047): ruya-platform, a follower that is not root, hears exactly the two Profiles1 signals it follows;
+# ruya-library the one it follows (ADR-062).
+expect_contains "the shipped Profiles1 policy: root, ruya-shell and the signals ruya-library and ruya-platform follow" "$out" \
+    "PASS: busrecv: org.ruyaos.Profiles1 signals go to root and ruya-shell; followers hear only ruya-library org.ruyaos.Profiles1.ProfilesChanged, ruya-platform org.freedesktop.DBus.Properties.PropertiesChanged, ruya-platform org.ruyaos.Profiles1.ProfilesChanged"
 expect_contains "the door's unit runs as its baseline user" "$out" "PASS: unit ruya-platform.service runs as ruya-platform"
 # RUY-1310, RUY-1677: ruya-library hears exactly GameData1's EntriesChanged, ruya-platform exactly the three it follows.
 expect_contains "the shipped GameData1 policy: root, ruya-shell and the signals ruya-library and ruya-platform follow" "$out" \
@@ -2023,7 +2025,8 @@ done
 # follow (RUY-1275, ADR-045 amendment 2026-11-28): a fake Profiles1 whose broadcasts reach a fake
 # Notifications1 and a fake Platform1 (each re-reads both values on any signal it gets, as
 # ruya_profiles_client::follow does), and a fake journal of ruya-platform. FAKE_BUG drops one signal at
-# one follower (n_props, n_profiles, p_props, p_profiles).
+# one follower (n_props, n_profiles, p_props, p_profiles, l_profiles). ruya-library's folder is
+# $RUYA_LIBRARY_STATE; library_no_file makes it answer ok and keep nothing.
 echo "vm-profiles-check.sh follow: each follower's missed signal fails"
 cat > "$tmp/fake-follow.py" <<'PYEOF'
 import json, os, sys
@@ -2052,7 +2055,14 @@ def ids():
 def is_guest(pid):
     return pid in st["guests"]
 
+def library_file(pid):
+    return os.path.join(os.environ["RUYA_LIBRARY_STATE"], pid + ".json")
+
 def emit(kind):  # kind: props | profiles; a follower that gets it reads both values again
+    if kind == "profiles" and bug != "l_profiles":  # ruya-library follows ProfilesChanged alone
+        for name in os.listdir(os.environ["RUYA_LIBRARY_STATE"]):
+            if name[:-len(".json")] not in ids():
+                os.remove(os.path.join(os.environ["RUYA_LIBRARY_STATE"], name))
     for who in ("n", "p"):
         if bug == "%s_%s" % (who, kind):
             continue
@@ -2143,6 +2153,11 @@ elif a[0] == "call" and a[1] == "org.ruyaos.Notifications1":
             reply("su", "invalid", 0)
     elif method == "List":
         reply("a(ussssssa(ss)sbbx)", n["items"].get(rest[0], []))
+elif a[0] == "call" and a[1] == "org.ruyaos.Library1" and a[4] == "SetHomeRowHidden":
+    if bug != "library_no_file":
+        with open(library_file(a[6]), "w") as f:
+            f.write("{}")
+    reply("s", "ok")
 elif a[0] == "call" and a[1] == "org.ruyaos.Platform1":
     method, rest, p = a[4], a[6:], st["p"]
     if method == "ListPermissions":
@@ -2166,8 +2181,8 @@ for t in busctl journalctl systemctl; do
     chmod +x "$tmp/follow-bin/$t"
 done
 runfollow() { # FAKE_BUG comes from the caller's prefix
-    rm -rf "$tmp/follow"; mkdir -p "$tmp/follow"
-    FOLLOW_PY="$tmp/fake-follow.py" FOLLOW_STATE="$tmp/follow/state.json" FOLLOW_TRIES=1 \
+    rm -rf "$tmp/follow"; mkdir -p "$tmp/follow/library"
+    FOLLOW_PY="$tmp/fake-follow.py" FOLLOW_STATE="$tmp/follow/state.json" FOLLOW_TRIES=1 RUYA_LIBRARY_STATE="$tmp/follow/library" \
         PATH="$tmp/follow-bin:$PATH" bash "$here/vm-profiles-check.sh" follow 2>&1
 }
 out="$(runfollow)"; rc=$?
@@ -2180,7 +2195,9 @@ for case in \
     "p_props|FAIL: ruya-platform saw the switch to p2" \
     "p_profiles|FAIL: ruya-platform saw the new guest p11" \
     "guest_perm_ok|FAIL: SetPermission for the temporary guest p11: " \
-    "p_sweep|FAIL: ruya-platform dropped p12's permissions"; do
+    "p_sweep|FAIL: ruya-platform dropped p12's permissions" \
+    "library_no_file|FAIL: ruya-library keeps no " \
+    "l_profiles|FAIL: ruya-library removed p12's data"; do
     bug="${case%%|*}"; needle="${case#*|}"
     out="$(FAKE_BUG="$bug" runfollow)"; rc=$?
     expect_contains "follow, bug $bug: caught" "$out" "$needle"

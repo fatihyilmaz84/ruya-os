@@ -4,7 +4,7 @@
 //! are kept (a put for a profile that is not active changes nothing visible); a switch of the
 //! active profile shows its list. Pure.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::catalog::{self, Item, Scan};
 use crate::games::{self, Game, GameChoices};
@@ -130,6 +130,17 @@ impl View {
     /// True when the served list changed.
     pub fn put(&mut self, profile: &str, read: Scan) -> bool {
         self.steam.insert(profile.to_owned(), read);
+        self.remerge()
+    }
+
+    /// Drops the Steam read of every profile that is not in `profiles`, and the choices of the
+    /// active one when it is not (who is active is ruya-session's to say). True when the served
+    /// list changed.
+    pub fn keep_profiles(&mut self, profiles: &BTreeSet<String>) -> bool {
+        self.steam.retain(|profile, _| profiles.contains(profile));
+        if !profiles.contains(&self.active) {
+            self.choices = GameChoices::default();
+        }
         self.remerge()
     }
 

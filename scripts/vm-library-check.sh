@@ -97,8 +97,8 @@
 #             all-profiles.console.json (ruya-library's, 0600); a temporary guest (CreateGuest, with the profile
 #             signed in) gets "not_allowed" for an all-profiles SetPlayWith and the console file is unchanged;
 #             both choices survive `systemctl restart ruya-library`;
-#             a non-candidate app and a malformed key are "invalid". As ruya-library, Profiles1 ListGuests is
-#             allowed and ListProfiles AccessDenied (its allow-list). Clears its choices, removes the apps and the
+#             a non-candidate app and a malformed key are "invalid". As ruya-library, Profiles1 ListGuests and
+#             ListProfiles are allowed and its ActiveProfile AccessDenied (its allow-list). Clears its choices, removes the apps and the
 #             entries after (also on a failure). Needs a profile (vm-goto.ps1 home) and vm-roms-check.sh next to it.
 #             `pwjudge <status> <app> <origin>` judges a PlayWith reply (busctl's text, `sss ...`) on stdin,
 #             `guestid` prints the id of an "ok" CreateGuest reply (`ssu "ok" "<id>" <n>`) on stdin (host fixtures)
@@ -1289,7 +1289,9 @@ playwith_check() {
     out="$(setpriv --reuid=ruya-library --regid=ruya-library --clear-groups -- busctl --system call "$psvc" "$ppath" "$psvc" ListGuests 2>&1)"
     echo "$out" | grep -q '^a(ssu) ' && ok "ruya-library may call Profiles1 ListGuests" || bad "ListGuests as ruya-library: $out"
     out="$(setpriv --reuid=ruya-library --regid=ruya-library --clear-groups -- busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>&1)"
-    echo "$out" | grep -qE 'Access denied|AccessDenied' && ok "ruya-library may not call Profiles1 ListProfiles" || bad "ListProfiles as ruya-library: $out"
+    echo "$out" | grep -q '^a(ssssb) ' && ok "ruya-library may call Profiles1 ListProfiles (ADR-062)" || bad "ListProfiles as ruya-library: $out"
+    out="$(setpriv --reuid=ruya-library --regid=ruya-library --clear-groups -- busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile 2>&1)"
+    echo "$out" | grep -qE 'Access denied|AccessDenied' && ok "ruya-library may not read Profiles1 ActiveProfile" || bad "ActiveProfile as ruya-library: $out"
 
     echo "--- clean"
     out="$(pw_call SetPlayWith sssb "$me" "system:nes" "" false)"; [ "$out" = 's "ok"' ] || bad "clearing the system choice: $out"

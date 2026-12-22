@@ -18,20 +18,22 @@
 //! overwritten silently; until then it reads as empty (all of that is `store.rs`, shared with
 //! `added.rs`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::catalog::Item;
 use crate::games::GameChoices;
 use crate::home::HomeLayout;
 use crate::play_with::{self, Layer};
-use crate::store::{document, object, Store, Stored};
+use crate::store::{document, object, original_name, Store, Stored};
 use ruya_ids::valid_profile_id;
 
 /// The choice a game has when its profile stored none.
 pub const DEFAULT_CHOICE: &str = "package";
 /// The file of the all-profiles Play with layer, in the choices folder.
 pub const CONSOLE_FILE: &str = "all-profiles.console.json";
+/// After the profile's id in the name of its file.
+const PROFILE_SUFFIX: &str = ".json";
 /// The format of a profile's file.
 const PROFILE_FORMAT: u64 = 4;
 /// The format of the console's file.
@@ -90,6 +92,15 @@ pub fn play_app(items: &[Item], id: &str) -> Result<String, Status> {
 /// A known choice name (`ruya_play_launch::parse_choice`, the launcher's own list).
 pub fn valid_choice(choice: &str) -> bool {
     ruya_play_launch::parse_choice(choice).is_some()
+}
+
+/// The profile whose file (`<id>.json`), or a copy of it moved aside, `name` is. The console's files
+/// have a dot before their `.json`, so they are nobody's; `all-profiles.json` is the profile
+/// `all-profiles`' file.
+fn profile_of(name: &str) -> Option<&str> {
+    original_name(name)
+        .strip_suffix(PROFILE_SUFFIX)
+        .filter(|id| valid_profile_id(id))
 }
 
 /// What one profile chose: the runner per `.play` game (Flatpak id to choice, never "package"),
@@ -176,7 +187,7 @@ impl Choices {
     }
 
     fn path(&self, profile: &str) -> PathBuf {
-        self.store.dir().join(format!("{profile}.json"))
+        self.store.dir().join(format!("{profile}{PROFILE_SUFFIX}"))
     }
 
     fn console_path(&self) -> PathBuf {
@@ -244,6 +255,27 @@ impl Choices {
             return Err(Status::Invalid);
         }
         self.store.change(&self.path(profile), change)
+    }
+
+    /// Removes the file, and its copies moved aside, of every profile that is not in `profiles`
+    /// (ADR-062): who they were. What cannot be removed is logged and stays until the next answer
+    /// of Profiles1.
+    pub fn keep_profiles(&self, profiles: &BTreeSet<String>) -> BTreeSet<String> {
+        let removed = self
+            .store
+            .remove(|name| profile_of(name).is_some_and(|id| !profiles.contains(id)))
+            .unwrap_or_else(|err| {
+                eprintln!(
+                    "ruya-library: {} cannot be cleaned up: {err}",
+                    self.dir().display()
+                );
+                Vec::new()
+            });
+        removed
+            .iter()
+            .filter_map(|name| profile_of(name))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Changes the console's all-profiles layer with `change`, as `update` a profile's.

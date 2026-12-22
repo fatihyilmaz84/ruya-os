@@ -12,7 +12,8 @@
 # active profile's (kid false, admin true; both put back afterwards), a removed guest's items are gone;
 # Platform1's ListPermissions answers ok for the new guest (SetPermission for it is not-allowed: a temporary
 # guest keeps nothing) and invalid-argument once it is removed; a kept profile made, given a permission and
-# deleted shows the permission file sweep (ruya-platform's 'permissions of X removed with the profile' line);
+# deleted shows the permission file sweep (ruya-platform's 'permissions of X removed with the profile' line)
+# and the end of its library data (/var/lib/ruyaos/library/X.json, made by SetHomeRowHidden, ADR-062);
 # ruya-platform logs each active profile. Ends locked.
 # security: the unit is active, and systemd-analyze security of ruya-profiles and of the accounts
 # helper (ADR-049), recorded for image/security-baseline.json.
@@ -449,7 +450,8 @@ follow)
     # ProfilesChanged alone. Notifications1 shows what it followed on the bus (a settings write is
     # refused while it sees nobody; Quiet is the active profile's; a removed guest's items are gone);
     # Platform1 shows the guests it knows (ListPermissions answers invalid-argument for one it does not
-    # know) and logs each active profile it takes over (nothing on the bus shows that).
+    # know) and logs each active profile it takes over (nothing on the bus shows that). ruya-library
+    # follows ProfilesChanged alone (ADR-062): the file it keeps for a profile goes with it.
     admin="${ADMIN_ID:-p1}"
     admin_pin="${ADMIN_PIN:-1234}"
     nsvc=org.ruyaos.Notifications1
@@ -457,6 +459,9 @@ follow)
     psvc=org.ruyaos.Platform1
     ppath=/org/ruyaos/Platform1
     pman=org.ruyaos.Platform1.Manage
+    lsvc=org.ruyaos.Library1
+    lpath=/org/ruyaos/Library1
+    library_dir="${RUYA_LIBRARY_STATE:-/var/lib/ruyaos/library}"
     tries="${FOLLOW_TRIES:-25}"   # 0.2 s apart: 5 s (the host fixtures set 1)
     cursor=""
     # until_ok <what> <cmd...>: runs cmd every 0.2 s until it succeeds, at most `tries` times; PASS or FAIL <what>
@@ -510,7 +515,7 @@ except Exception: print("?")' | tr -d '\r')"
     }
     is_bool() { [ "$1" = true ] || [ "$1" = false ]; }
 
-    for u in ruya-notifications ruya-platform; do
+    for u in ruya-notifications ruya-platform ruya-library; do
         if [ "$(systemctl is-active "$u" 2>/dev/null | tr -d '\r')" = active ]; then pass "$u is active"; else fail "$u is not active"; fi
     done
     # The second kept profile without a PIN (after `create`: Check Kid); KID_ID overrides it.
@@ -571,11 +576,18 @@ except Exception: pass' "$admin" | tr -d '\r')}"
     until_ok "ruya-platform saw the new profile $kept (ListPermissions ok)" perms_say "$kept" ok
     out="$(busctl --system --json=short call "$psvc" "$ppath" "$pman" SetPermission sssb "$kept" ${fixture_ns}.FollowCheck lifecycle false 2>&1)"
     if [ "$(echo "$out" | field 0)" = ok ]; then pass "SetPermission for the kept profile $kept"; else fail "SetPermission for the kept profile $kept: $out"; fi
+    # ruya-library keeps the profile's Home in a file of its own (ADR-062). ProfilesChanged is all that
+    # tells it of the delete, so a broadcast its policies drop leaves the file.
+    kept_library="$library_dir/$kept.json"
+    out="$(busctl --system --json=short call "$lsvc" "$lpath" "$lsvc" SetHomeRowHidden ssb "$kept" continue true 2>&1)"
+    if [ "$(echo "$out" | field 0)" = ok ]; then pass "SetHomeRowHidden for $kept"; else fail "SetHomeRowHidden for $kept: $out"; fi
+    if [ -e "$kept_library" ]; then pass "ruya-library keeps $kept_library"; else fail "ruya-library keeps no $kept_library"; fi
     mark
     out="$(call DeleteProfile sss "$admin" "$admin_pin" "$kept")"
     if [ "$(echo "$out" | field 0)" = ok ]; then pass "DeleteProfile $kept"; else fail "DeleteProfile $kept: $out"; fi
     until_ok "ruya-platform saw $kept deleted (ListPermissions invalid-argument)" perms_say "$kept" invalid-argument
     until_ok "ruya-platform dropped $kept's permissions" logged "ruya-platform: permissions of $kept removed with the profile"
+    until_ok "ruya-library removed $kept's data" [ ! -e "$kept_library" ]
 
     # The kid's Quiet as it was, then the picker again.
     switch "$kid" ""

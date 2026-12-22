@@ -1,13 +1,18 @@
 //! A service's view of Profiles1 (`org.ruyaos.Profiles1`): which profiles and guests exist and
 //! which one is active, read once ([`fetch`]) or followed for as long as the bus is up
-//! ([`follow`]). The one copy of this client (RUY-1098): `ruya-notifications` and `ruya-platform`
-//! use it; what a service does with the answer stays its own.
+//! ([`follow`]); or only who exists, for a service that may not read the active profile
+//! ([`follow_directory`], [`temporary_guests`]: ADR-062). The one copy of this client (RUY-1098):
+//! `ruya-notifications` and `ruya-platform` use the first two, `ruya-library` the others; what a
+//! service does with the answer stays its own.
 
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::Duration;
 
-use zbus::{Connection, MatchRule, MessageStream};
+use futures_lite::{Stream, StreamExt};
+use zbus::export::serde::de::DeserializeOwned;
+use zbus::zvariant::Type;
+use zbus::{Connection, MatchRule, Message, MessageStream};
 
 pub const NAME: &str = "org.ruyaos.Profiles1";
 pub const PATH: &str = "/org/ruyaos/Profiles1";
@@ -52,18 +57,74 @@ impl Directory {
     }
 }
 
+/// One call without arguments. A plain method call, no proxy: a proxy's property cache could ask
+/// `GetAll`, which not every caller's allow-list holds.
+async fn call<R: DeserializeOwned + Type>(
+    connection: &Connection,
+    method: &'static str,
+) -> zbus::Result<R> {
+    connection
+        .call_method(Some(NAME), PATH, Some(NAME), method, &())
+        .await?
+        .body()
+        .deserialize()
+}
+
+/// The ids of the live temporary guests (ListGuests).
+pub async fn temporary_guests(connection: &Connection) -> zbus::Result<Vec<String>> {
+    let guests: Vec<(String, String, u32)> = call(connection, "ListGuests").await?;
+    Ok(guests.into_iter().map(|(id, _, _)| id).collect())
+}
+
+/// Who exists: ListProfiles with ListGuests. An error when either does not answer: half a
+/// directory would name a live guest (or every profile) as gone.
+async fn directory(connection: &Connection) -> zbus::Result<Directory> {
+    let profiles: Vec<(String, String, String, String, bool)> =
+        call(connection, "ListProfiles").await?;
+    let guests = temporary_guests(connection).await?;
+    Ok(Directory::of(
+        profiles.iter().map(|p| (p.0.as_str(), p.3.as_str())),
+        guests.iter().map(String::as_str),
+    ))
+}
+
 /// Profiles1's active profile (`""` for nobody) and its directory (ListProfiles with ListGuests).
 pub async fn fetch(connection: &Connection) -> zbus::Result<(String, Directory)> {
     let proxy = zbus::Proxy::new(connection, NAME, PATH, NAME).await?;
     let active: String = proxy.get_property("ActiveProfile").await?;
-    let profiles: Vec<(String, String, String, String, bool)> =
-        proxy.call("ListProfiles", &()).await?;
-    let guests: Vec<(String, String, u32)> = proxy.call("ListGuests", &()).await?;
-    let dir = Directory::of(
-        profiles.iter().map(|p| (p.0.as_str(), p.3.as_str())),
-        guests.iter().map(|g| g.0.as_str()),
-    );
-    Ok((active, dir))
+    Ok((active, directory(connection).await?))
+}
+
+/// Profiles1's signal `member` of `interface`.
+async fn signal(
+    connection: &Connection,
+    interface: &'static str,
+    member: &'static str,
+) -> zbus::Result<MessageStream> {
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(NAME)?
+        .path(PATH)?
+        .interface(interface)?
+        .member(member)?
+        .build();
+    MessageStream::for_match_rule(rule, connection, None).await
+}
+
+/// What says that the directory may have changed: ProfilesChanged (profiles and guests made or
+/// removed), and Profiles1's name changing its owner.
+async fn directory_changes(
+    connection: &Connection,
+) -> zbus::Result<impl Stream<Item = zbus::Result<Message>> + Unpin> {
+    let owner = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")?
+        .member("NameOwnerChanged")?
+        .arg(0, NAME)?
+        .build();
+    let changed = signal(connection, NAME, "ProfilesChanged").await?;
+    let owner = MessageStream::for_match_rule(owner, connection, None).await?;
+    Ok(changed.or(owner))
 }
 
 /// Follows Profiles1 for as long as the bus is up: reads it now and again on its ActiveProfile
@@ -75,52 +136,75 @@ pub async fn follow<F, Fut>(
     connection: &Connection,
     who: &str,
     retry: Duration,
-    mut answering: bool,
+    answering: bool,
     mut apply: F,
 ) where
     F: FnMut(String, Directory) -> Fut,
     Fut: Future<Output = ()>,
 {
-    let rule = |interface: &'static str, member: &'static str| {
-        MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .sender(NAME)
-            .and_then(|b| b.path(PATH))
-            .and_then(|b| b.interface(interface))
-            .and_then(|b| b.member(member))
-            .map(|b| b.build())
+    let changes = async {
+        let active = signal(
+            connection,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+        )
+        .await?;
+        Ok(active.or(directory_changes(connection).await?))
+    }
+    .await;
+    let read = || fetch(connection);
+    let apply = |(active, dir)| apply(active, dir);
+    follow_answers(who, retry, answering, changes, read, apply).await;
+}
+
+/// [`follow`] without the active profile, for a service that keeps something per profile and drops
+/// what belongs to nobody (ADR-062): ListProfiles and ListGuests now and again on ProfilesChanged
+/// and on the name coming back. It reads no property and follows no PropertiesChanged. `apply` gets
+/// whole answers only: no answer, an error or one list of the two never reaches it.
+pub async fn follow_directory<F, Fut>(
+    connection: &Connection,
+    who: &str,
+    retry: Duration,
+    answering: bool,
+    apply: F,
+) where
+    F: FnMut(Directory) -> Fut,
+    Fut: Future<Output = ()>,
+{
+    let changes = directory_changes(connection).await;
+    let read = || directory(connection);
+    follow_answers(who, retry, answering, changes, read, apply).await;
+}
+
+/// The loop of [`follow`] and [`follow_directory`]: `read` now and again on each of `changes`, each
+/// good answer to `apply`; every `retry` while there is none.
+async fn follow_answers<S, T, R, RFut, F, Fut>(
+    who: &str,
+    retry: Duration,
+    mut answering: bool,
+    changes: zbus::Result<S>,
+    read: R,
+    mut apply: F,
+) where
+    S: Stream<Item = zbus::Result<Message>> + Unpin,
+    R: Fn() -> RFut,
+    RFut: Future<Output = zbus::Result<T>>,
+    F: FnMut(T) -> Fut,
+    Fut: Future<Output = ()>,
+{
+    let mut changes = match changes {
+        Ok(changes) => changes,
+        Err(err) => return eprintln!("{who}: cannot follow Profiles1: {err}"),
     };
-    let owner = MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .and_then(|b| b.member("NameOwnerChanged"))
-        .and_then(|b| b.arg(0, NAME))
-        .map(|b| b.build());
-    let (Ok(props), Ok(changed), Ok(owner)) = (
-        rule("org.freedesktop.DBus.Properties", "PropertiesChanged"),
-        rule(NAME, "ProfilesChanged"),
-        owner,
-    ) else {
-        return eprintln!("{who}: cannot follow Profiles1");
-    };
-    let streams = (
-        MessageStream::for_match_rule(props, connection, None).await,
-        MessageStream::for_match_rule(changed, connection, None).await,
-        MessageStream::for_match_rule(owner, connection, None).await,
-    );
-    let (Ok(a), Ok(b), Ok(c)) = streams else {
-        return eprintln!("{who}: cannot follow Profiles1");
-    };
-    let mut stream = futures_lite::stream::or(futures_lite::stream::or(a, b), c);
     loop {
         // Read after the streams are set up, so no change is missed in between.
-        match fetch(connection).await {
-            Ok((active, dir)) => {
+        match read().await {
+            Ok(answer) => {
                 if !answering {
                     eprintln!("{who}: Profiles1 answers again");
                 }
                 answering = true;
-                apply(active, dir).await;
+                apply(answer).await;
             }
             Err(err) => {
                 if answering {
@@ -132,7 +216,7 @@ pub async fn follow<F, Fut>(
                 answering = false;
             }
         }
-        let next = async { futures_lite::StreamExt::next(&mut stream).await.is_some() };
+        let next = async { changes.next().await.is_some() };
         let up = if answering {
             next.await
         } else {

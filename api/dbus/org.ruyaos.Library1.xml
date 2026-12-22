@@ -17,8 +17,9 @@
   one Steam list per profile and serves the view of ActiveProfile: ListItems is the Flatpak items
   plus the Steam items of ActiveProfile ("" = nobody signed in: Flatpak items only). ruya-session
   sets ActiveProfile with SetActiveProfile on every change of Profiles1.ActiveProfile, before any
-  scan, and again when Library1's bus name gets a new owner (ruya-library does not follow
-  Profiles1; it reads it only for SetPlayWith's guest rule, below). A put for a profile that is not active is kept and changes nothing visible; a change
+  scan, and again when Library1's bus name gets a new owner (ruya-library may not read
+  Profiles1.ActiveProfile; of Profiles1 it reads who exists, to drop what it keeps of a profile or
+  guest that is gone, ADR-062, and the guests for SetPlayWith's guest rule, below). A put for a profile that is not active is kept and changes nothing visible; a change
   of the active profile that changes the merged list sends ItemsChanged.
   PutProfileItems and SetActiveProfile are root only (org.ruyaos.Caller "root"): the service
   answers "not_allowed" to any caller whose Unix uid is not 0, and the bus policy denies them to
@@ -259,7 +260,7 @@
     "system"     the image's runner
   exactly the values ruya-play-launch takes as its runner argument (ADR-037). The choices are stored per profile
   under /var/lib/ruyaos/library (one file per profile, with the profile's links, preferred
-  installations, Play with choices and Home, below); `profile` is a Profiles1 id, which the caller (the shell for the signed-in
+  installations, Play with choices and Home, below) and go when the profile does (ADR-062); `profile` is a Profiles1 id, which the caller (the shell for the signed-in
   profile, ruya-session for the profile it launches for) passes. `id` is a .play installation's id
   ("flatpak:play.<id>"), also when it is not its game's id.
 
