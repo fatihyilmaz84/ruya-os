@@ -16,10 +16,10 @@
 //! their discs), then the cues and gdis, each in name order; a file a set already has cannot join
 //! another one ([`Problem::MemberShared`]).
 //!
-//! The primary member (A10 point 6, whose SHA-1 is the entry's): for a cue or a gdi its first
-//! data track (a cue's first `TRACK` of a `FILE` that is not `AUDIO`, a gdi's track of type 4;
-//! the first track when all are audio), for an m3u its first disc's primary (a plain image is its
-//! own).
+//! The primary member (A10 point 6, whose SHA-1 is the entry's): for a cue its first data track (the
+//! first `TRACK` of a `FILE` that is not `AUDIO`; its signature is read there), for a gdi its largest
+//! data track (type 4; the first on a tie: A26 point 3, the one track the dats list), for either its
+//! first track when all are audio, for an m3u its first disc's primary (a plain image is its own).
 //!
 //! The disc count (RUY-1591, [`Set::discs`]): a cue or a gdi is one disc, an m3u as many as it
 //! names, each disc once whether it is a cue or gdi with tracks or a plain image (a mixed m3u of
@@ -52,6 +52,8 @@ pub enum ItemKind {
 pub struct Item<'a> {
     pub name: &'a str,
     pub kind: ItemKind,
+    /// Its bytes: the walk's, an archive header's in a scan, the unpacked member's in an import.
+    pub size: u64,
     pub text: Result<&'a [u8], Problem>,
 }
 
@@ -192,7 +194,7 @@ impl Build<'_, '_> {
             }
         };
         match kind {
-            SetKind::Cue | SetKind::Gdi => self.tracks(&refs).map(|primary| (primary, 1)),
+            SetKind::Cue | SetKind::Gdi => self.tracks(kind, &refs).map(|primary| (primary, 1)),
             SetKind::M3u => {
                 let mut primary = None;
                 // Each disc added once, whatever it holds (a cue or gdi with its tracks, or a
@@ -212,7 +214,7 @@ impl Build<'_, '_> {
                     discs += 1;
                     let disc_primary = match set_kind(self.items[disc].name) {
                         Some(k @ (SetKind::Cue | SetKind::Gdi)) => match self.refs(disc, k) {
-                            Ok(tracks) => self.tracks(&tracks),
+                            Ok(tracks) => self.tracks(k, &tracks),
                             Err(p) => {
                                 self.note(p);
                                 None
@@ -236,10 +238,11 @@ impl Build<'_, '_> {
         Ok(refs)
     }
 
-    /// A cue's or gdi's tracks added; the first data track, else the first track.
-    fn tracks(&mut self, refs: &[Ref]) -> Option<usize> {
+    /// The tracks of a `kind` (cue or gdi) added; its primary: the first data track of a cue, the
+    /// largest of a gdi, else the first track.
+    fn tracks(&mut self, kind: SetKind, refs: &[Ref]) -> Option<usize> {
         let mut first = None;
-        let mut data = None;
+        let mut data = Vec::new();
         for r in refs {
             let Some(t) = self.resolve(&r.name) else {
                 continue;
@@ -249,10 +252,25 @@ impl Build<'_, '_> {
             }
             first = first.or(Some(t));
             if r.data {
-                data = data.or(Some(t));
+                data.push(t);
             }
         }
-        data.or(first)
+        match kind {
+            SetKind::Gdi => self.largest(&data),
+            SetKind::Cue | SetKind::M3u => data.first().copied(),
+        }
+        .or(first)
+    }
+
+    /// The largest of `tracks` by size, the first on a tie (A26 point 3).
+    fn largest(&self, tracks: &[usize]) -> Option<usize> {
+        tracks
+            .iter()
+            .copied()
+            .reduce(|best, t| match self.items[t].size > self.items[best].size {
+                true => t,
+                false => best,
+            })
     }
 
     /// The item a name gives, or the problem noted.

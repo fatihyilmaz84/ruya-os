@@ -4,7 +4,8 @@
 //! document is `profile_items.rs` and the per-profile view `view.rs`; the games its installations
 //! make, with the player's links (RUY-137), are `games.rs`. The ROM collection's entries (GameData1,
 //! ADR-048) become items in `roms.rs`; which app plays one (Play with, ADR-048 A13) is
-//! `play_with.rs`, its choices stored by `choices.rs`; the link of a `.play` port that needs the
+//! `play_with.rs`, its choices stored by `choices.rs`; a profile's Home (row order, pins, hidden
+//! items, RUY-1879) is `home.rs`, stored there too; the link of a `.play` port that needs the
 //! player's ROM to the collection's entries is `romlink.rs`.
 
 pub mod added;
@@ -13,6 +14,7 @@ pub mod choices;
 pub mod dbus;
 pub mod flatpak;
 pub mod games;
+pub mod home;
 pub mod play;
 pub mod play_with;
 pub mod profile_items;

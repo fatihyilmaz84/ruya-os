@@ -1215,6 +1215,16 @@ mod tests {
             );
             assert!(src.reads.is_empty(), "{name}: {:?}", src.reads);
         }
+        // A gdi names the Dreamcast itself (A26 point 1): even a signed track is not read.
+        let mut src = Sparse::new(0x440).put(0x18, WII.1);
+        for track in ["track03.bin", "track03.raw"] {
+            let got = s.group_signed("Game.gdi", track, &mut src).unwrap();
+            assert_eq!(
+                (got.group, got.by),
+                (Group::System("dreamcast"), Decided::Extension)
+            );
+        }
+        assert!(src.reads.is_empty(), "{:?}", src.reads);
         // A cue set whose primary is a bin is a disc image: its signature decides.
         let mut src = file(4096, &[(0, SATURN)]);
         let got = s

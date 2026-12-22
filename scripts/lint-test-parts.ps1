@@ -2,7 +2,9 @@
 # map's word (green-marker.ps1), so what this lint cannot decide is a finding, never a warning.
 #   - Steps: every command in the `test` clause of dev.ps1 is a step in exactly one list (a part's `steps` or
 #     `core.steps`) or named in $Plumbing; every listed step is called there; every Test-*/Do-* function of
-#     dev.ps1 is reached from that clause ($OtherModes names the ones other modes own).
+#     dev.ps1 is reached from that clause ($OtherModes names the ones other modes own). A part's steps are all that
+#     its one `Invoke-Part "<part>" { ... }` runs: that call leaves them out when the part is reused (RUY-1998).
+#   - State: a part that runs something in WSL names the state `wsl`.
 #   - Harness: dev.ps1, the map, this lint and everything they dot-source, transitively.
 #   - Mapped: every file git knows matches harness, a part's inputs or core.only.
 #   - Inputs: a part's inputs (or harness) cover every repository path named in the files it reaches: for rust the .rs
@@ -13,13 +15,14 @@
 #       A folder, or a path cut short by a placeholder, needs a glob for the whole folder.
 #   - Core: a core step is run by `dev.ps1 docs` or stands on `core.no_docs` with a reason, and then it names no path
 #       under docs\. `on_fixture` names a script it runs on files of its own and the text each `call` of it must hold
-#       (without it the script is read as usual); `writes` names the files it writes itself.
+#       (without it the script is read as usual); `writes` names the files it writes itself (a name nothing names is stale).
 #   - Declared: a read the lint sees but cannot follow (a path in a variable, an include of a build output) needs a
 #     `declared` entry: file, part, `anchor` (text of that one line), reads, why. An entry that matches no such
 #     line, or more than its `times` (left out: 1), is a finding, and so is a read outside the part's inputs.
 # Comments are left out where the language makes them certain (Get-Code).
 # Not seen: a path with no literal file name, tracked folder or root in it (a name read from a file, a glob over a
-# variable), and what a program does with a folder it is given. CI runs every part on every push (ADR-061 point 5).
+# variable), and what a program does with a folder it is given. CI runs every part on every push (ADR-061 point 5),
+# and this lint too: a change that never met the local gates must not leave the map stale.
 #
 #   .\scripts\lint-test-parts.ps1 [-Root <repo>] [-SelfTest]
 # Exit code 0 = fine, 1 = findings.
@@ -28,32 +31,66 @@ trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exce
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "green-marker.ps1")
 
-$Git = Join-Path $env:ProgramFiles "Git\cmd\git.exe"
-if (-not (Test-Path $Git)) { $Git = "git" }
+$Git = "$env:ProgramFiles\Git\cmd\git.exe"
+if (-not (Test-Path -LiteralPath $Git)) { $Git = "git" }   # CI's Linux has no ProgramFiles
 
-# The tool fingerprints a part may name in `state` (RUY-1998 implements them).
+# The tool states a part may name in `state`: the cases of Get-StateText in lib-test-parts.ps1 (RUY-1998).
 $PartStates = @("rust", "qt", "python", "wsl")
 # What the `test` clause calls besides steps: it tests nothing.
-$Plumbing = @("Remove-Item", "ForEach-Object", "Write-Host", "Wait-LinuxBashBuilds", "Enter-HostLock", "Exit-HostLock", "Get-TreeState", "Get-AskedTree", "Get-TreeMove", "Write-GreenMarker")
+$Plumbing = @("Remove-Item", "ForEach-Object", "Write-Host", "Wait-LinuxBashBuilds", "Enter-HostLock", "Exit-HostLock", "Get-TreeState", "Get-AskedTree", "Get-TreeMove", "Start-Parts", "Invoke-Part", "Complete-Parts", "Stop-Run")
+# A command that runs something in the Linux distribution: a part that reaches one needs the state `wsl`.
+$LinuxCommands = '^(?:Invoke-LinuxBash|wsl(?:\.exe)?)$'
+
 # Test-*/Do-* functions that are no check of `test`: the modes `check` and `docs`.
 $OtherModes = @("Do-Check", "Do-Docs")
 # Rust helpers that take a path from the repository root: their callers are read, not their bodies.
 $RustHelpers = "repo_file|load_schema|repo"
 
-$Ast = "System.Management.Automation.Language"
+# The nodes of one type in a piece of PowerShell, itself included, in the order of the text. The tree of a file is
+# walked once (a walk costs a script block call per node); a piece of it is the stretch of that walk inside its extent.
+$AstTypes = @("CommandAst", "StringConstantExpressionAst", "VariableExpressionAst", "FunctionDefinitionAst", "SwitchStatementAst")
+$AstNodes = New-Object 'System.Runtime.CompilerServices.ConditionalWeakTable[object,object]'
 function Find-Ast($Node, [string]$Type) {
-    $t = "$Ast.$Type" -as [type]
-    return @($Node.FindAll({ param($n) $n -is $t }.GetNewClosure(), $true))
+    $file = $Node
+    while ($file.Parent) { $file = $file.Parent }
+    $byType = $null
+    if (-not $AstNodes.TryGetValue($file, [ref]$byType)) {
+        $byType = @{}
+        foreach ($t in $AstTypes) { $byType[$t] = New-Object System.Collections.Generic.List[object] }
+        foreach ($n in $file.FindAll({ param($n) $byType.ContainsKey($n.GetType().Name) }, $true)) { $byType[$n.GetType().Name].Add($n) }
+        foreach ($t in $AstTypes) {
+            $nodes = $byType[$t].ToArray()
+            [Array]::Sort([long[]]@($nodes | ForEach-Object { ([long]$_.Extent.StartOffset -shl 32) - $_.Extent.EndOffset }), $nodes)
+            $byType[$t] = $nodes
+        }
+        $AstNodes.Add($file, $byType)
+    }
+    if (-not $byType.ContainsKey($Type)) { throw "Find-Ast does not collect $Type" }
+    $all = $byType[$Type]
+    if ($Node -eq $file) { return $all }
+    $from = $Node.Extent.StartOffset; $to = $Node.Extent.EndOffset
+    $low = 0; $high = $all.Count
+    while ($low -lt $high) {
+        $mid = [int][Math]::Floor(($low + $high) / 2)
+        if ($all[$mid].Extent.StartOffset -lt $from) { $low = $mid + 1 } else { $high = $mid }
+    }
+    return @(for (; $low -lt $all.Count -and $all[$low].Extent.StartOffset -lt $to; $low++) { if ($all[$low].Extent.EndOffset -le $to) { $all[$low] } })
 }
 
-# The state of one run over one repository.
-function New-LintState([string]$Repo) {
+# The files git knows and the new ones it does not ignore.
+function Get-RepoFiles([string]$Repo) {
     $files = @(& $Git -C $Repo -c core.quotepath=false ls-files --cached --others --exclude-standard)
     if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw "git ls-files failed in $Repo" }
     $gone = @(& $Git -C $Repo -c core.quotepath=false ls-files --deleted)   # deleted, but not yet committed
     if ($gone.Count -gt 0) { $files = @($files | Where-Object { $_ -cnotin $gone }) }
+    return $files
+}
+
+# The state of one run over one repository.
+function New-LintState([string]$Repo, [string[]]$Files) {
+    if (-not $Files) { $Files = Get-RepoFiles $Repo }
     $s = [pscustomobject]@{
-        Repo = $Repo; Files = $files; Known = @{}; Folders = @{}; Tops = @{}; TopRegex = ""; Tails = @{}; PathMatcher = $null; NameMatcher = $null; PieceMatcher = $null; OwnNames = @(); Tokens = @{}
+        Repo = $Repo; Files = $files; Known = @{}; Folders = @{}; Tops = @{}; TopRegex = ""; Leaves = @{}; PathMatcher = $null; NameMatcher = $null; PieceMatcher = $null; OwnNames = @{}; Linux = @{}; Tokens = @{}
         Problems = New-Object System.Collections.Generic.List[string]
         Reads = @{}                                                  # "part|path|folder?" -> the first reader
         Sites = New-Object System.Collections.Generic.List[object]   # what the lint could not decide
@@ -62,13 +99,10 @@ function New-LintState([string]$Repo) {
     $ends = @{}
     foreach ($f in $files) {
         $s.Known[$f] = $f
-        # Every tail of the path that ends in its file name: "x.md", "specs/x.md", "docs/specs/x.md".
         if ($f -match '\.[A-Za-z]\w*$') { $ends[$Matches[0].Substring(1)] = $true }
-        for ($t = $f; ; $t = $t.Substring($i + 1)) {
-            if (-not $s.Tails.ContainsKey($t)) { $s.Tails[$t] = New-Object System.Collections.Generic.List[string] }
-            $s.Tails[$t].Add($f)
-            if (($i = $t.IndexOf('/')) -lt 0) { break }
-        }
+        $leaf = $f.Substring($f.LastIndexOf('/') + 1)
+        if (-not $s.Leaves.ContainsKey($leaf)) { $s.Leaves[$leaf] = New-Object System.Collections.Generic.List[string] }
+        $s.Leaves[$leaf].Add($f)
         $s.Tops[($f -split '/')[0]] = $true
         for ($d = $f; ($i = $d.LastIndexOf('/')) -gt 0;) {
             $d = $d.Substring(0, $i)
@@ -77,10 +111,11 @@ function New-LintState([string]$Repo) {
         }
     }
     $s.TopRegex = "(?:" + ((@($s.Tops.Keys) | Sort-Object Length -Descending | ForEach-Object { [regex]::Escape($_) }) -join '|') + ")"
-    $fast = [System.Text.RegularExpressions.RegexOptions]"IgnoreCase, CultureInvariant, Compiled"
+    $fast = [System.Text.RegularExpressions.RegexOptions]"IgnoreCase, CultureInvariant"
+    if ($files.Count -gt 200) { $fast = $fast -bor [System.Text.RegularExpressions.RegexOptions]::Compiled }   # compiling costs more than reading a few files
     $s.PathMatcher = New-Object regex "(?<![\w.@+-])$($s.TopRegex)(?![\w@+-])(?=((?:/+[\w.@+-]+)*/?)([\s\S]?))", $fast
-    $s.NameMatcher = New-Object regex ("(?<=([\w.@+/-]+))\.(?:" + (@($ends.Keys | ForEach-Object { [regex]::Escape($_) }) -join '|') + ")(?![\w/])"), $fast
-    $s.PieceMatcher = New-Object regex "$BeforePiece($($s.TopRegex)(?:/[\w.@+-]+)*/?)[`"']", $fast
+    $s.NameMatcher = New-Object regex ("\.(?<=([\w.@+/-]+)\.)(?:" + (@($ends.Keys | ForEach-Object { [regex]::Escape($_) }) -join '|') + ")(?![\w/])"), $fast
+    $s.PieceMatcher = New-Object regex "[`"'](?=/?$($s.TopRegex))$BeforePiece/?($($s.TopRegex)(?:/[\w.@+-]+)*/?)[`"']", $fast
     return $s
 }
 
@@ -164,9 +199,16 @@ function Add-TokenReads($S, [string]$Part, [string]$File, [string]$Text) {
     $names = New-Object System.Collections.Generic.HashSet[string]
     foreach ($m in $S.NameMatcher.Matches($Text)) { $null = $names.Add($m.Groups[1].Value + $m.Value) }
     foreach ($n in $names) {
-        if ($n -in $S.OwnNames) { continue }
-        while (-not $S.Tails.ContainsKey($n) -and $n.Contains('/')) { $n = $n.Substring($n.IndexOf('/') + 1) }
-        if ($S.Tails.ContainsKey($n)) { foreach ($f in $S.Tails[$n]) { $null = $files_.Add($f) } }
+        if ($S.OwnNames.ContainsKey($n)) { $S.OwnNames[$n] = $true; continue }
+        $same = $S.Leaves[$n.Substring($n.LastIndexOf('/') + 1)]
+        if (-not $same) { continue }
+        # The files whose path ends in the longest tail of $n that any has: "docs/specs/x.md", "specs/x.md", "x.md".
+        while ($true) {
+            $hits = @(foreach ($f in $same) { if ("/$f".EndsWith("/$n", "OrdinalIgnoreCase")) { $f } })
+            if ($hits.Count -gt 0) { break }
+            $n = $n.Substring($n.IndexOf('/') + 1)
+        }
+        foreach ($f in $hits) { $null = $files_.Add($f) }
     }
     foreach ($m in $S.PieceMatcher.Matches($Text)) {
         $p = $m.Groups[1].Value.TrimEnd('/')
@@ -186,12 +228,14 @@ function Add-TokenReads($S, [string]$Part, [string]$File, [string]$Text) {
     }
     foreach ($f in $folders_) { Add-Read $S $Part $File $f $true }
 }
-# What makes a bare top-level name a folder: "../docs", "$root/docs", "${root}/docs", "$(...)/docs", "{}/docs", "%1/docs", "$root"/docs.
-$PathPrefix = [regex]'(?:\.|\}|\)|[$%]\w+(?::\w+)?)["'']?/+\z'
+# What makes a bare top-level name a folder: "../docs", "$root/docs", "${root}/docs", "$(...)/docs", "{}/docs", "%1/docs", "$root"/docs;
+# and a macro the C++ compiler joins to the string after it: SRC "/docs".
+$PathPrefix = [regex]'(?:(?:\.|\}|\)|[$%]\w+(?::\w+)?)["'']?|\b[A-Z][A-Z0-9_]+\s*")/+\z'
 $FileExtension = [regex]'\G\.\w'
 # What stands between two pieces of a path, and the next piece ($BeforePiece's `join` is also Join-Path, os.path.join and .join).
 $NextPiece = [regex]'\G[\s)]*(?:/|,|\+|\.join\(|\.push\(|(?<=[\s)]))\s*&?["'']/?([\w.@+-][\w.@+/-]*)["'']'
-$BeforePiece = '(?<=(?:/=?|\+=?|\.(?:push|joinpath|filePath|cd)\(|\b(?:join|Combine)\b[^;\n]*[\s,(])\s*&?)["'']/?'
+# A look back from behind the quote: PieceMatcher looks back only from a quote with a top-level name after it.
+$BeforePiece = '(?<=(?:/=?|\+=?|\.(?:push|joinpath|filePath|cd)\(|\b(?:join|Combine)\b[^;\n]*[\s,(])\s*&?["''])'
 
 # A path that starts at the repository root and goes on in a variable: nothing names what is read.
 $RootSite = '(?i)\$(?:\{(?:repo|root|repo_root)\}|(?:repo|root|repo_root)\b)/+(?:\.\./)*[$%{*]' +   # "$Repo\$name"
@@ -311,12 +355,28 @@ function Get-DotSources($S, [string]$File) {
 # The repository root as the scripts write it ($root in lower case is some folder of a loop).
 $RootText = '^\(?\s*(?:\$(?:script:|global:)?(?:(?i:repo)|Root)|Split-Path -Parent \$PSScriptRoot)\s*\)?$'
 
+# The commands whose bare argument is a path (elsewhere "docs" is also a word: dev.ps1 docs).
+$PathCommands = @("Join-Path", "Set-Location", "Push-Location", "Get-ChildItem", "Get-Item", "Get-Content", "Select-String", "Copy-Item", "Resolve-Path", "Test-Path",
+    "cd", "chdir", "sl", "pushd", "ls", "dir", "gci", "gi", "gc", "cat", "type", "sls", "copy", "cp", "cpi", "rvpa")
+
 # Reads a piece of PowerShell; returns the scripts it names.
 function Add-PowerShellReads($S, [string]$Part, [string]$File, $Node) {
     $code = (Get-Code $S $File).Substring($Node.Extent.StartOffset, $Node.Extent.EndOffset - $Node.Extent.StartOffset)
     Add-TokenReads $S $Part $File $code
     Add-RootSites $S $Part $File $code
     foreach ($c in (Find-Ast $Node "CommandAst")) {
+        if ($c.GetCommandName() -match $LinuxCommands) { $S.Linux[$Part] = $File }
+        # A top-level folder without quotes or a prefix: Join-Path $Repo docs, Set-Location docs.
+        if ($c.GetCommandName() -in $PathCommands) {
+            foreach ($a in ($c.CommandElements | Select-Object -Skip 1)) {
+                if ($a -is [System.Management.Automation.Language.CommandParameterAst]) { $a = $a.Argument }   # -Path:docs
+                foreach ($word in @(if ($a -is [System.Management.Automation.Language.ArrayLiteralAst]) { $a.Elements } else { $a })) {
+                    if ($word -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { continue }
+                    $folder = $S.Folders[($word.Value -replace '^\.[\\/]', '').TrimEnd('\', '/')]
+                    if ($folder) { Add-Read $S $Part $File $folder $true }
+                }
+            }
+        }
         if ($c.GetCommandName() -ne "Join-Path") { Add-RootArguments $S $Part $File $c; continue }
         $args_ = @($c.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })
         if ($args_.Count -ne 2) { Add-Site $S $Part $File $c.Extent.Text "a Join-Path the lint cannot read"; continue }
@@ -432,6 +492,24 @@ function Add-StepProblems($S, $Map, $Clause) {
         $called += $name
         if ($name -notin $listed -and $name -notin $Plumbing) { $S.Problems.Add("step $name of the test clause is in no part and not in core.steps") }
     }
+    $runs = @{}
+    foreach ($c in (Find-Ast $Clause "CommandAst")) {
+        if ($c.GetCommandName() -ne "Invoke-Part") { continue }
+        $name, $block = @($c.CommandElements | Select-Object -Skip 1)
+        if ($c.CommandElements.Count -ne 3 -or $name -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $block -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) {
+            $S.Problems.Add("the lint cannot tell which part '$($c.Extent.Text)' runs"); continue
+        }
+        $part = $name.Value
+        $runs[$part] = 1 + $runs[$part]
+        if ($Map.Parts.Keys -cnotcontains $part) { $S.Problems.Add("Invoke-Part ${part}: no such part"); continue }
+        # The steps and nothing else, not even a condition around one of them.
+        $text = ($block.Extent.Text.Trim('{', '}', ' ', "`t", "`r", "`n") -split '\s*[;\n]\s*') -join '; '
+        if ($text -cne ($Map.Parts[$part].Steps -join '; ')) { $S.Problems.Add("Invoke-Part $part runs '$text', and the part's steps are '$($Map.Parts[$part].Steps -join '; ')'") }
+    }
+    foreach ($part in $Map.Parts.Keys) {
+        if ($runs[$part] -ne 1) { $S.Problems.Add("part $part has $([int]$runs[$part]) Invoke-Part calls in the test clause, wanted one") }
+        foreach ($s_ in $Map.Parts[$part].Steps) { if (@($called -eq $s_).Count -gt 1) { $S.Problems.Add("step $s_ of part $part runs $(@($called -eq $s_).Count) times in the test clause, wanted once") } }
+    }
     foreach ($s_ in ($listed | Select-Object -Unique)) { if ($s_ -notin $called) { $S.Problems.Add("step $s_ is listed, but the test clause does not call it") } }
     $reached = Get-ReachedFunctions $S $called
     foreach ($f in $S.Functions.Values) {
@@ -498,8 +576,9 @@ function Add-DeclaredProblems($S, $Map) {
     }
 }
 
-function Get-TestPartsProblems([string]$Repo) {
-    $S = New-LintState $Repo
+# $Files: the repository's files, for the self-test, which knows them; left out, git says.
+function Get-TestPartsProblems([string]$Repo, [string[]]$Files) {
+    $S = New-LintState $Repo $Files
     $file = Join-Path $Repo $TestPartsFile
     if (-not (Test-Path -LiteralPath $file)) { return @("$TestPartsFile does not exist") }
     try { $Map = ConvertFrom-TestParts ([IO.File]::ReadAllText($file)) } catch { return @("${TestPartsFile}: $($_.Exception.Message)") }
@@ -507,11 +586,9 @@ function Get-TestPartsProblems([string]$Repo) {
     foreach ($p in $Map.Parts.Keys) {
         foreach ($t in $Map.Parts[$p].State) { if ($t -cnotin $PartStates) { $S.Problems.Add("part ${p}: unknown state '$t' (known: $($PartStates -join ', '))") } }
     }
-    $all = @($Map.Harness, $Map.Core) + @($Map.Parts.Values | ForEach-Object { $_.Match })
+    $all = ConvertTo-GlobRegex (@($Map.HarnessGlobs) + @($Map.CoreOnly) + @($Map.Parts.Values | ForEach-Object { $_.Inputs }))
     foreach ($f in $S.Files) {
-        $known = $false
-        foreach ($m in $all) { if ($m.IsMatch($f)) { $known = $true; break } }
-        if (-not $known) { $S.Problems.Add("$f is in no part, not in harness and not in core.only") }
+        if (-not $all.IsMatch($f)) { $S.Problems.Add("$f is in no part, not in harness and not in core.only") }
     }
     Add-HarnessProblems $S $Map
     $clause = Get-TestClause $S
@@ -521,7 +598,8 @@ function Get-TestPartsProblems([string]$Repo) {
     if ($Map.Parts.Contains("qt")) { Add-QtReads $S }
     $steps = @($Map.CoreSteps) + @($Map.Parts.Values | ForEach-Object { $_.Steps })
     foreach ($p in $Map.Parts.Keys) { Add-StepReads $S $p $Map.Parts[$p].Steps $steps }
-    # A docs-only change runs `dev.ps1 docs` alone: a core step is in it, or on core.no_docs and reads no doc.
+    foreach ($p in $Map.Parts.Keys) { if ($S.Linux[$p] -and "wsl" -cnotin $Map.Parts[$p].State) { $S.Problems.Add("part ${p}: $($S.Linux[$p]) runs something in WSL, and its state does not name wsl") } }
+    # `dev.ps1 docs` is every check that reads a doc (the round 2 of a docs-only change): a core step is in it, or on core.no_docs and reads no doc.
     $inDocs = Get-ReachedFunctions $S @("Do-Docs")
     foreach ($c in $Map.CoreSteps) {
         if ($c -notin $inDocs -and $c -notin $Map.NoDocs.Keys) { $S.Problems.Add("core step $c is not run by ``dev.ps1 docs`` and not on core.no_docs") }
@@ -529,9 +607,10 @@ function Get-TestPartsProblems([string]$Repo) {
     foreach ($c in $Map.NoDocs.Keys) {
         if ($c -notin $Map.CoreSteps -or $c -in $inDocs) { $S.Problems.Add("core.no_docs names ${c}, which is no core step or runs in ``dev.ps1 docs``") }
         else {
-            $S.OwnNames = $Map.NoDocs[$c].Writes   # the bare name only, a path with a folder still counts
+            foreach ($w in $Map.NoDocs[$c].Writes) { $S.OwnNames[$w] = $false }   # the bare name only, a path with a folder still counts
             Add-StepReads $S "core" @($c) $steps $Map.NoDocs[$c].OnFixture
-            $S.OwnNames = @()
+            foreach ($w in $Map.NoDocs[$c].Writes) { if (-not $S.OwnNames[$w]) { $S.Problems.Add("core.no_docs for $c writes ${w}, which nothing it runs names: a stale entry") } }
+            $S.OwnNames = @{}
         }
     }
     $gaps = @($S.Reads.Values | Where-Object { -not (Test-Covered $Map $_.Part $_.Path $_.Folder) })
@@ -577,7 +656,7 @@ function Test-VmChecks { & (Join-Path $PSScriptRoot "lint-vm-checks.ps1") }
 function Do-Docs { Test-Text }
 switch ($Command) {
     "docs" { Do-Docs }
-    "test" { Test-Text; Test-VmChecks; Do-Rust; Test-Selfs; Do-Shell; Write-GreenMarker $x }
+    "test" { Test-Text; Start-Parts $x; Invoke-Part "vmlint" { Test-VmChecks }; Invoke-Part "rust" { Do-Rust }; Test-Selfs; Invoke-Part "qt" { Do-Shell }; Complete-Parts $x }
 }
 '@
     $rust = @'
@@ -664,6 +743,10 @@ const HOSTILE: &str = "../../etc/passwd";
         @("Python, %s/ and a top-level folder", $py, "", "os.walk($q%s/docs$q % root)`n", "^vmlint: scripts/run\.py $d"),
         @("QML, ../../ and a top-level folder", "shell/tests/tst_a.qml", "", "Item { property url v: Qt.resolvedUrl(${q}../../docs$q) }`n", "^qt: shell/tests/tst_a\.qml $d"),
         @("C++, ../ and a top-level folder", "shell/a.cpp", "", "QDir(${q}../docs$q).entryList();`n", "^qt: shell/a\.cpp $d"),
+        @("C++, a macro and a top-level folder", "shell/a.cpp", "", "QDir(RUYA_SRC $q/docs$q).entryList();`n", "^qt: shell/a\.cpp $d"),
+        @("PowerShell, Join-Path and a folder without quotes", $ps, "", "Get-ChildItem (Join-Path `$Repo docs)`n", "^qt: scripts/lint-qt\.ps1 $d"),
+        @("PowerShell, Set-Location and a folder without quotes", $ps, "", "Set-Location docs`n", "^qt: scripts/lint-qt\.ps1 $d"),
+        @("PowerShell, a list of folders with a parameter", $ps, "", "gci -Path:docs, image -Recurse`n", "^qt: scripts/lint-qt\.ps1 $d"),
         @("CMake, `${R}/ and a top-level folder", "shell/CMakeLists.txt", "", "file(COPY `${R}/docs DESTINATION x)`n", "^qt: shell/CMakeLists\.txt $d"),
         @("C++, cdUp and a path", "shell/a.cpp", "", "d.cdUp(); d.filePath(${q}docs/m/x.md$q);`n", "^qt: shell/a\.cpp $x"),
         @("C++, cd to a folder", "shell/a.cpp", "", "d.cd(${q}docs$q); d.entryList();`n", "^qt: shell/a\.cpp $d"),
@@ -687,16 +770,26 @@ const HOSTILE: &str = "../../etc/passwd";
         @("a no_docs script called a second time without its text", "scripts/dev.ps1", "; ${q}own.md$q }", "; & (Join-Path `$PSScriptRoot ${q}lint-fixture.ps1$q) }", "^core: scripts/lint-fixture\.ps1 reads docs/m/x\.md, a doc, in a step"),
         @("a no_docs script called through a variable too", "scripts/dev.ps1", "; ${q}own.md$q }", "; `$l = ${q}lint-fixture.ps1$q; & `$l }", "^core: scripts/lint-fixture\.ps1 reads docs/m/x\.md, a doc, in a step"),
         @("a no_docs script without the text of its call", "scripts/test-parts.json", ", ${q}call$q`: $q-Dir `$fx$q", "", "on_fixture of core\.no_docs for Test-Selfs has an entry without call"),
+        @("a no_docs name the step no longer writes", "scripts/dev.ps1", "; ${q}own.md$q }", " }", "^core\.no_docs for Test-Selfs writes own\.md, which nothing it runs names"),
         @("a script variable of dev.ps1 a step uses", "scripts/dev.ps1", "image\units", "api\b.xml", "^rust: scripts/dev\.ps1 reads api/b\.xml, "),
         @("a script a step runs that is no input", "scripts/test-parts.json", ", ${q}scripts/lint-qt.ps1$q", "", "^qt: scripts/dev\.ps1 reads scripts/lint-qt\.ps1, "),
         @("a script that a script names", "scripts/lint-qt.ps1", "", "Start-It ${q}lib-three.ps1$q`n", "^qt: scripts/lint-qt\.ps1 reads scripts/lib-three\.ps1, "),
         @("a new dot-source in dev.ps1", "scripts/dev.ps1", "`$Units =", ". (Join-Path `$PSScriptRoot ${q}lib-three.ps1$q)`n`$Units =", "^scripts/lib-three\.ps1 is not in harness"),
         @("a new dot-source in a library of dev.ps1", "scripts/lib-two.ps1", "", ". (Join-Path `$PSScriptRoot ${q}lib-three.ps1$q)`n", "^scripts/lib-three\.ps1 is not in harness"),
         @("a dot-source of a variable", "scripts/dev.ps1", "`$Units =", ". `$Lib`n`$Units =", "cannot tell what '\. \`$Lib' dot-sources"),
-        @("a step in no list", "scripts/dev.ps1", "; Do-Rust;", "; Do-Rust; Test-Icons;", "^step Test-Icons of the test clause is in no part"),
-        @("a test clause that runs a script itself", "scripts/dev.ps1", "; Do-Rust;", "; Do-Rust; & (Join-Path `$PSScriptRoot ${q}lint-qt.ps1$q);", "^the test clause runs '.*lint-qt\.ps1"),
+        @("a step in no list", "scripts/dev.ps1", "; Test-Selfs; I", "; Test-Selfs; Test-Icons; I", "^step Test-Icons of the test clause is in no part"),
+        @("a test clause that runs a script itself", "scripts/dev.ps1", "; Test-Selfs; I", "; Test-Selfs; & (Join-Path `$PSScriptRoot ${q}lint-qt.ps1$q); I", "^the test clause runs '.*lint-qt\.ps1"),
         @("a step in two lists", "scripts/test-parts.json", "[${q}Test-Text$q,", "[${q}Do-Rust$q, ${q}Test-Text$q,", "^step Do-Rust is listed 2 times"),
-        @("a listed step the test clause does not call", "scripts/dev.ps1", "; Do-Rust;", ";", "^step Do-Rust is listed, but the test clause does not call it"),
+        @("a listed step the test clause does not call", "scripts/dev.ps1", "{ Do-Rust }", "{ }", "^step Do-Rust is listed, but the test clause does not call it"),
+        @("a part that runs another part's step", "scripts/dev.ps1", "${q}rust$q { Do-Rust }", "${q}rust$q { Do-Rust; Do-Shell }", "^Invoke-Part rust runs 'Do-Rust; Do-Shell', and the part's steps are 'Do-Rust'"),
+        @("a part with a core step in it", "scripts/dev.ps1", "${q}rust$q { Do-Rust }; Test-Selfs", "${q}rust$q { Do-Rust; Test-Selfs }", "^Invoke-Part rust runs 'Do-Rust; Test-Selfs'"),
+        @("a part whose step runs under a condition", "scripts/dev.ps1", "{ Do-Rust }", "{ if (`$x) { Do-Rust } }", "^Invoke-Part rust runs 'if "),
+        @("a part under another part's name", "scripts/dev.ps1", "${q}rust$q { Do-Rust }", "${q}qt$q { Do-Rust }", "^part qt has 2 Invoke-Part calls"),
+        @("a part's step outside Invoke-Part", "scripts/dev.ps1", "Invoke-Part ${q}rust$q { Do-Rust }", "Do-Rust", "^part rust has 0 Invoke-Part calls"),
+        @("a part's step a second time, outside", "scripts/dev.ps1", "; Test-Selfs; I", "; Test-Selfs; Do-Rust; I", "^step Do-Rust of part rust runs 2 times"),
+        @("a part named by a variable", "scripts/dev.ps1", "Invoke-Part ${q}rust$q", "Invoke-Part `$p", "^the lint cannot tell which part"),
+        @("a part nobody listed", "scripts/dev.ps1", "; Test-Selfs; I", "; Test-Selfs; Invoke-Part ${q}more$q { Test-Selfs }; I", "^Invoke-Part more: no such part"),
+        @("a part that runs in WSL without its state", $ps, "", "wsl -d X`n", "^part qt: scripts/lint-qt\.ps1 runs something in WSL"),
         @("an uncalled Test-* function", "scripts/dev.ps1", "function Do-Docs", "function Test-Lost { 1 }`nfunction Do-Docs", "^function Test-Lost of dev\.ps1 is never called"),
         @("an unmapped file", "new/file.txt", "", "x", "^new/file\.txt is in no part, not in harness and not in core\.only"),
         @("an unknown state", "scripts/test-parts.json", "[${q}wsl$q]", "[${q}wls$q]", "^part vmlint: unknown state 'wls'"),
@@ -716,7 +809,7 @@ const HOSTILE: &str = "../../etc/passwd";
             $text = "$($files[$file])"
             if ($old -and -not $text.Contains($old)) { $failed += "${name}: the fixture $file does not hold '$old'"; continue }
             & $write $file $(if ($old) { $text.Replace($old, $new) } else { "$text`n$new" })
-            $found = @(Get-TestPartsProblems $dir)
+            $found = @(Get-TestPartsProblems $dir (@($files.Keys) + @($file) | Select-Object -Unique))
             if (@($found | Where-Object { $_ -cmatch $want }).Count -eq 0) { $failed += "$name was not found (findings: $($found -join ' | '))" }
             if ($files.Contains($file)) { & $write $file $text } else { Remove-Item -LiteralPath (Join-Path $dir $file) }
         }
@@ -725,7 +818,7 @@ const HOSTILE: &str = "../../etc/passwd";
     # The parts a changed path touches, by the map of this repository.
     $real = ConvertFrom-TestParts ([IO.File]::ReadAllText((Join-Path $Root $TestPartsFile)))
     $touch = @(
-        @("rust,vmlint", @("services/x.rs")), @("qt", @("shell/qml/x.qml")), @("rust,qt", @("shell/art/pads/x.svg")),
+        @("rust,vmlint", @("services/x.rs")), @("qt", @("shell/qml/x.qml", "shell/kit/qml/x.qml", "shell/cmake/x.cmake", "shell/qml/Shell.qml")), @("rust,qt", @("apps/x/x.qml")), @("qt,vmlint", @("shell/sounds/dreamglass/theme.json")), @("rust,qt", @("shell/art/pads/x.svg")),
         @("rust,qt,vmlint", @("scripts/dev.ps1")), @("rust,qt,vmlint", @("nobody/knows.txt")), @("rust,qt,vmlint", @("Shell/qml/x.qml")),
         @("", @("docs/LEAD.md", "AGENTS.md")), @("qt,vmlint", @("docs/dev-setup.md", "shell/x.cpp")), @("vmlint", @("scripts/lint-a/b.txt")), @("vmlint", @("docs/image-packages.md")), @("qt,vmlint", @("scripts/lint-a.txt"))
     )

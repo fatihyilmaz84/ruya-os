@@ -369,6 +369,27 @@ pub fn game_of<'a>(games: &'a [Game], id: &str) -> Option<&'a Game> {
     games.iter().find(|g| g.holds(id))
 }
 
+/// The games by installation id: each installation of `games`, and each one a link of `choices` names
+/// that is not among them, under the game the rest of that link is in. So what a profile keeps
+/// under an installation's id (`home.rs`) still finds its game while that installation is missing.
+pub fn holders<'a>(games: &'a [Game], choices: &'a GameChoices) -> HashMap<&'a str, &'a Game> {
+    let mut by_id: HashMap<&str, &Game> = games
+        .iter()
+        .flat_map(|g| g.installations.iter().map(move |i| (i.id.as_str(), g)))
+        .collect();
+    let mut missing: Vec<(&str, &Game)> = Vec::new();
+    for (anchor, members) in &choices.links {
+        let ids = || std::iter::once(anchor).chain(members).map(String::as_str);
+        if let Some(game) = ids().find_map(|id| by_id.get(id).copied()) {
+            missing.extend(ids().map(|id| (id, game)));
+        }
+    }
+    for (id, game) in missing {
+        by_id.entry(id).or_insert(game);
+    }
+    by_id
+}
+
 /// Takes every link set that names an installation of `game` out of `links`: its ids, anchors first,
 /// in order.
 fn take_sets(links: &mut BTreeMap<String, Vec<String>>, game: &Game) -> Vec<String> {
