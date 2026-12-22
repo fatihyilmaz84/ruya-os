@@ -270,6 +270,34 @@ struct PlayWithAnswer
     QString origin;
 };
 
+// One row of Home (Library1 "Home record", RUY-1879): "continue", "pinned", "added" or "app:<flatpak id>".
+struct LibraryHomeRow
+{
+    QString id;
+    bool hidden = false;
+
+    bool operator==(const LibraryHomeRow &o) const { return id == o.id && hidden == o.hidden; }
+};
+
+// A profile's Home (Library1 GetHome): every row in order, the pinned games' ids in order and the ids of the
+// games hidden from Home.
+struct LibraryHome
+{
+    QList<LibraryHomeRow> rows;
+    QStringList pinned;
+    QStringList hidden;
+
+    bool operator==(const LibraryHome &o) const { return rows == o.rows && pinned == o.pinned && hidden == o.hidden; }
+
+    // The Home of a profile that changed nothing.
+    static LibraryHome defaults()
+    {
+        LibraryHome h;
+        h.rows = {{QStringLiteral("continue")}, {QStringLiteral("pinned")}, {QStringLiteral("added")}};
+        return h;
+    }
+};
+
 // Transport behind the Library QML singleton: org.ruyaos.Library1 over D-Bus, or a mock.
 // Results arrive asynchronously through signals.
 class LibraryBackend : public QObject
@@ -308,10 +336,22 @@ public:
     virtual void playWith(const QString &profile, const QString &item) = 0;
     virtual void playWithCandidates(const QString &profile, const QString &item) = 0;
     virtual void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) = 0;
+    // RUY-1879, the profile's Home. getHome answers with homeAnswered; each setter with homeCallFinished (call: the
+    // Library1 method name, target: its row or item, status: a Library1 status string,
+    // hidden: whether the call asked to hide, false for one that hides and shows nothing), and homeChanged follows
+    // when the Home changed. An index past the end is the last place.
+    virtual void getHome(const QString &profile) = 0;
+    virtual void setHomeRowHidden(const QString &profile, const QString &row, bool hidden) = 0;
+    virtual void moveHomeRow(const QString &profile, const QString &row, uint index) = 0;
+    virtual void pinItem(const QString &profile, const QString &item) = 0;
+    virtual void unpinItem(const QString &profile, const QString &item) = 0;
+    virtual void movePin(const QString &profile, const QString &item, uint index) = 0;
+    virtual void setItemHidden(const QString &profile, const QString &item, bool hidden) = 0;
 
 signals:
     void itemsListed(const QList<LibraryItem> &items);
-    // The list changed in the service: the facade lists again.
+    // The list changed in the service, or a service that appeared has its own: the facade lists again, and reads the
+    // Home again, which depends on the list.
     void itemsChanged();
     void rescanFinished();
     void runnersListed(const QList<LibraryRunner> &runners);
@@ -330,6 +370,12 @@ signals:
                                   const QList<LibraryCandidate> &candidates);
     void playWithSet(const QString &profile, const QString &key, const QString &app, bool allProfiles,
                      const QString &status);
+    // home: empty unless status is "ok".
+    void homeAnswered(const QString &profile, const QString &status, const LibraryHome &home);
+    void homeCallFinished(const QString &profile, const QString &call, const QString &target, const QString &status,
+                          bool hidden);
+    // Library1 HomeChanged.
+    void homeChanged(const QString &profile);
 
 protected:
     // Replies can arrive out of order: number each ListItems request when it is sent and report a
@@ -349,8 +395,16 @@ protected:
         if (acceptRunners(request))
             emit runnersListed(runners);
     }
+    // GetHome replies, the same way; a failure is reported too (and an older reply after it is stale).
+    quint64 beginHomeRequest() { return m_homeSeq.begin(); }
+    void deliverHome(quint64 request, const QString &profile, const QString &status, const LibraryHome &home)
+    {
+        if (m_homeSeq.accept(request))
+            emit homeAnswered(profile, status, home);
+    }
 
 private:
     RequestSequence m_listSeq;
     RequestSequence m_runnersSeq;
+    RequestSequence m_homeSeq;
 };

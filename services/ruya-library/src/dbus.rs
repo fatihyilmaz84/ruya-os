@@ -1,5 +1,5 @@
 //! org.ruyaos.Library1 on D-Bus. Thin adapter: the rules live in `catalog.rs`, `view.rs`,
-//! `games.rs`, `profile_items.rs`, `runners.rs`, `play_with.rs` and `choices.rs`.
+//! `games.rs`, `home.rs`, `profile_items.rs`, `runners.rs`, `play_with.rs` and `choices.rs`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,6 +21,7 @@ use crate::catalog::{self, Item, Scan};
 use crate::choices::{self, Choices, Status};
 use crate::flatpak::AppLister;
 use crate::games::{self, Game, GameChoices};
+use crate::home::{Holders, Home, HomeLayout};
 use crate::play;
 use crate::play_with::{self, Candidate, Key, Layers, Origin};
 use crate::profile_items;
@@ -285,19 +286,21 @@ impl LibraryIface {
     }
 
     /// Changes `profile`'s links and preferences with `change`, given the games it sees now, and
-    /// stores them. True when the served list changed (`ItemsChanged`).
+    /// stores them. True when the served list changed (`ItemsChanged`). Its Home is settled first,
+    /// while the links still say which game a missing installation was in.
     fn change_games(
         &self,
         profile: &str,
         change: impl FnOnce(&mut GameChoices, &[Game]) -> Result<bool, Status>,
     ) -> Result<bool, Status> {
         let (changed, state) = self.choices.update(profile, |state| {
-            let seen = self
-                .view
-                .lock()
-                .map_err(|_| Status::Failed)?
-                .games_of(profile, &state.games);
-            change(&mut state.games, &seen)
+            let view = self.view.lock().map_err(|_| Status::Failed)?;
+            let seen = view.games_of(profile, &state.games);
+            let before = state.home.clone();
+            let holders = games::holders(&seen, &state.games);
+            state.home.settle(&holders, |id| view.is_gone(profile, id));
+            let changed = change(&mut state.games, &seen)?;
+            Ok(changed || state.home != before)
         })?;
         Ok(changed && self.store(|view| view.set_choices(profile, state.games)))
     }
@@ -317,6 +320,38 @@ impl LibraryIface {
         self.change_games(profile, |c, seen| {
             games::prefer(c, seen, game, installation)
         })
+    }
+
+    /// `GetHome`'s rule: `profile`'s Home over the games it sees now.
+    pub fn home(&self, profile: &str) -> Result<Home, Status> {
+        let state = self.choices.state(profile)?;
+        let seen = self
+            .view
+            .lock()
+            .map_err(|_| Status::Failed)?
+            .games_of(profile, &state.games);
+        Ok(state.home.home(&games::holders(&seen, &state.games)))
+    }
+
+    /// The rule of every Home setter: `profile`'s layout is settled (`HomeLayout::settle`), changed
+    /// with `change` and stored. True when what `GetHome` answers changed (`HomeChanged`).
+    pub fn change_home(
+        &self,
+        profile: &str,
+        change: impl FnOnce(&mut HomeLayout, &Holders) -> Result<(), Status>,
+    ) -> Result<bool, Status> {
+        let mut served = false;
+        self.choices.update(profile, |state| {
+            let view = self.view.lock().map_err(|_| Status::Failed)?;
+            let seen = view.games_of(profile, &state.games);
+            let holders = games::holders(&seen, &state.games);
+            let (before, shown) = (state.home.clone(), state.home.home(&holders));
+            state.home.settle(&holders, |id| view.is_gone(profile, id));
+            change(&mut state.home, &holders)?;
+            served = state.home.home(&holders) != shown;
+            Ok(state.home != before)
+        })?;
+        Ok(served)
     }
 
     /// Whether `systems.toml` names `system`.
@@ -529,6 +564,32 @@ impl LibraryIface {
             }
             Err(status) => {
                 eprintln!("ruya-library: {call} answered {}", status.as_str());
+                status.as_str().to_owned()
+            }
+        }
+    }
+
+    /// The answer of a Home setter: its status, after `HomeChanged` when `profile`'s Home changed.
+    async fn answer_home(
+        result: Result<bool, Status>,
+        call: &str,
+        profile: &str,
+        emitter: &SignalEmitter<'_>,
+    ) -> String {
+        match result {
+            Ok(changed) => {
+                if changed {
+                    if let Err(err) = Self::home_changed(emitter, profile).await {
+                        eprintln!("ruya-library: emitting HomeChanged failed: {err}");
+                    }
+                }
+                Status::Ok.as_str().to_owned()
+            }
+            Err(status) => {
+                eprintln!(
+                    "ruya-library: {call} for {profile:?} answered {}",
+                    status.as_str()
+                );
                 status.as_str().to_owned()
             }
         }
@@ -778,6 +839,16 @@ pub fn candidate_record(c: &CandidateChoice) -> Dict {
         entries.push(("origin", Value::from(origin.as_str())));
     }
     dict(entries)
+}
+
+/// The `a{sv}` record `GetHome` serves (public for the contract test).
+pub fn home_record(home: &Home) -> Dict {
+    let rows: Vec<(String, bool)> = home.rows.iter().map(|r| (r.id.clone(), r.hidden)).collect();
+    dict(vec![
+        ("rows", Value::from(rows)),
+        ("pinned", Value::from(home.pinned.clone())),
+        ("hidden", Value::from(home.hidden.clone())),
+    ])
 }
 
 /// The `a{sv}` record `ListRunners` serves for one runner (public for the contract test).
@@ -1042,6 +1113,84 @@ impl LibraryIface {
             }
         }
     }
+
+    fn get_home(&self, profile: &str) -> (String, Dict) {
+        match self.home(profile) {
+            Ok(home) => (Status::Ok.as_str().to_owned(), home_record(&home)),
+            Err(status) => (status.as_str().to_owned(), Dict::new()),
+        }
+    }
+
+    async fn set_home_row_hidden(
+        &self,
+        profile: &str,
+        row: &str,
+        hidden: bool,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> String {
+        let result = self.change_home(profile, |home, _| home.set_row_hidden(row, hidden));
+        Self::answer_home(result, "SetHomeRowHidden", profile, &emitter).await
+    }
+
+    async fn move_home_row(
+        &self,
+        profile: &str,
+        row: &str,
+        index: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> String {
+        let result = self.change_home(profile, |home, _| home.move_row(row, index as usize));
+        Self::answer_home(result, "MoveHomeRow", profile, &emitter).await
+    }
+
+    async fn pin_item(
+        &self,
+        profile: &str,
+        item: &str,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> String {
+        let result = self.change_home(profile, |home, seen| home.pin(item, seen));
+        Self::answer_home(result, "PinItem", profile, &emitter).await
+    }
+
+    async fn unpin_item(
+        &self,
+        profile: &str,
+        item: &str,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> String {
+        let result = self.change_home(profile, |home, seen| home.unpin(item, seen));
+        Self::answer_home(result, "UnpinItem", profile, &emitter).await
+    }
+
+    async fn move_pin(
+        &self,
+        profile: &str,
+        item: &str,
+        index: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> String {
+        let result = self.change_home(profile, |home, seen| {
+            home.move_pin(item, index as usize, seen)
+        });
+        Self::answer_home(result, "MovePin", profile, &emitter).await
+    }
+
+    async fn set_item_hidden(
+        &self,
+        profile: &str,
+        item: &str,
+        hidden: bool,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> String {
+        let result = self.change_home(profile, |home, seen| {
+            home.set_item_hidden(item, hidden, seen)
+        });
+        Self::answer_home(result, "SetItemHidden", profile, &emitter).await
+    }
+
+    #[zbus(signal)]
+    async fn home_changed(emitter: &SignalEmitter<'_>, profile: &str) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn runner_choice_changed(

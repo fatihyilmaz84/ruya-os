@@ -114,8 +114,8 @@ Item {
         // launch remains.
         function test_recent_card_accept_pulses() {
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("recentRow").activeFocus, 2000, "Down goes to the Recent row")
-            const card = find("recentRow").currentItem
+            tryVerify(() => find("homeRow_continue").focused, 2000, "Down goes to the Recent row")
+            const card = find("homeRow_continue").currentItem
             verify(card)
             const pulse = findChild(card, "pulseAnimation")
             verify(pulse, "the card has a pulse animation")
@@ -131,7 +131,7 @@ Item {
 
             // The launch splash holds the keys while the app starts: end it, so the card gets Accept again.
             tc.shell.endLaunch(true)
-            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is back on the card")
+            tryVerify(() => find("homeRow_continue").focused, 2000, "the focus is back on the card")
             DeviceSettings.reducedMotion = false
             keyClick(Qt.Key_Return)
             tryCompare(launchSpy, "count", 2)

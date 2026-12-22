@@ -1162,6 +1162,14 @@ Context: the helper files a zipped `Zelda.nes` under `nes` by its name and the s
 
 *As built (RUY-2062; host-tested, VM check pending: `vm-roms-check.sh import`):* the wire is version 4. `Systems::group_signed(descriptor, primary, boot, src)` takes the boot track's name and offset and reads `src` from there. Whether a set needs a signature is asked of the boot track's extension. `sets.rs` works the offset out from the cue, also when one file holds several tracks. A `CDG` track (audio with graphics) is no data track. The `dreamcast` row landed. The mover refuses a boot member that is the set's descriptor as `bad-entry`, as it does for the primary.
 
+**A30. The mover alone decides what is a duplicate** (answers the RUY-1960 review; amends A21.7 point 3 and A11.5; wins where they differ). *Accepted (architect, 2026-12-22); not built*
+1. The import helper no longer compares entries by hash. It sends every entry it staged, the sets first and then the loose files, each in the walk's order. Its problem 28 `duplicate` goes, and the wire's version is raised.
+2. The mover judges the entries in that order with its one rule (`Twins`: A18.7 and A28.3). An entry that is dropped or refused while planning is not remembered, so its second copy is judged on its own and gets its own true outcome.
+3. `duplicate` then means one thing: the same game is in the collection when the job ends, from before or from this job. If an entry's twin in this job fails after planning (no space, a failed copy, an index that cannot be written), the entry takes that twin's refusal, never `duplicate`.
+4. The staged files of an entry refused as `duplicate` are removed at once, before anything is copied, as the helper did: staging and collection share the disk's space.
+5. The counts and JobProblems follow from the mover's outcomes with no rule of their own.
+6. Reason: the helper compared hashes without the group and before anyone had judged the first copy. An archive's `.bin` with no signature could hide the same bytes as an `.a26`: the `.bin` was dropped as no game and the game never came in, on every import again. The helper removes its copies only after staging everything, so the move costs no extra staging space.
+
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
 **Context.** A root service with `dumpable=0` still has root children: after `execve` they are dumpable, live in its mount namespace and are readable through `/proc/<pid>/root` by any root peer whose capability set is a superset (ruya-play, ruya-store). `ruya-profiles` runs `useradd`, `userdel`, `loginctl` and `getent` as children (`accounts.rs`, `process.rs`), so hiding the store directory with `InaccessiblePaths` in other units is one layer, not the boundary (RUY-1130, security invariant: PIN hashes never leave `ruya-profiles`).
@@ -1323,4 +1331,26 @@ RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only pa
 4. lint-test-parts.ps1 runs in core and fails closed. Every step called in the test mode is in exactly one part or core. Harness covers dev.ps1's dot-sources. rust inputs cover every repo path in include_str!/include_bytes!/repo_file()/build.rs under services/. qt inputs cover every path outside shell/ and apps/ that a CMakeLists or a test names. vmlint inputs cover every literal repo path in test-vm-checks.sh, lint-vm-checks.ps1 and the vm-*.sh they run. Its self-test covers: an input change reruns that part, a harness change reruns all, an undeclared include fails.
 5. CI never reuses and runs the whole suite on every push and PR. No check, assertion or criterion is removed: each still runs whenever anything it reads changes. Splitting vmlint into sections is a later amendment after RUY-1975.
 
+   As built (RUY-1998, `scripts/lib-test-parts.ps1`; each only makes reuse stricter): a record also carries a hash of the part's tool `state`, for `vmlint` the sorted `rpm -qa` of the WSL distribution read as `vmtest`, and one that differs or cannot be read runs the part.
+   `cargo deny` is a core step, so a new advisory turns a run red the same day.
+   A record is a verdict, green or red: a part is red from its start until its run ends with HEAD, tree and tools unchanged, the newest verdict on the same inputs decides, and a file that cannot be read whole reuses nothing. A dirty tree or a map the lint refuses runs every part and records none.
+   A reuse writes no record, and the marker names each reused part with the tree and time of the run that tested it; the marker proves nothing once one of those is over 24 h old. A gate takes a marker of the same tree only while the records reuse every part on it, so not after a later red on the same inputs or with other tools.
+   The lint also holds that a part's one `Invoke-Part` call runs that part's steps and nothing else; it runs in CI (point 5 stands: CI reuses nothing).
+
 **Consequences.** One JSON file, a lint, about 150 lines in dev.ps1/green-marker.ps1; harness edits still cost a full run.
+
+### ADR-062 — Per-profile state ends with its profile: each owner reconciles against who exists — *Accepted (architect, 2026-12-22), answers RUY-971; not built*
+
+**Context.** Deleting a profile removes its Unix user and home, but services keep per-profile files of their own. ruya-notifications and ruya-platform already reconcile through `ruya_profiles_client::follow`, ruya-session does it once a minute, and the shell does it for ruya-inputd. ruya-library keeps `<profile>.json` and the `steam` part of `added.console.json` for ever.
+
+**Decision.**
+1. The service that owns per-profile state removes it. ruya-profiles never calls other services on a delete: a service that is down would miss the call, and a delete must not depend on every other service.
+2. The rule is a reconcile, not an event. On every good answer of Profiles1 (at start, on `ProfilesChanged`, when its name comes back), the owner removes the state of every profile id that is not in ListProfiles or ListGuests. A service that was down at the delete does it at its next start. The signal is only a hint to read again.
+3. No answer, an error or half an answer (one of the two lists) removes nothing. A good empty answer does remove everything: ruya-profiles serves an empty list only for a missing store, whose ids start again from the first one. An unreadable store is an error, never an empty list.
+4. `ruya-profiles-client` gains `follow_directory`: `follow` without the active profile (ListProfiles, ListGuests, `ProfilesChanged` and the name's owner; no property read, no `PropertiesChanged`). Both share one loop. ruya-library uses it. Its active profile still comes from ruya-session (`SetActiveProfile`, ADR-045).
+5. ruya-library's new rights are exactly: the method call `Profiles1.ListProfiles` (`method_callers`, beside its `ListGuests`), and the signal `Profiles1.ProfilesChanged` (`service_signals` ruya-profiles to `org.ruyaos.Library1`, `signal_followers`, the send allow in Library1.conf and the receive allow in Profiles1.conf). No Get, GetAll or other member. This replaces ADR-045's "may not call or receive Profiles1" for these members only.
+6. A service that starts to keep per-profile state follows this rule in the same change. ruya-session's one-minute reconcile and the shell-driven one of ruya-inputd (`ForgetConsoleProfile` with its start sweep) meet points 2 and 3 and stay.
+
+**Rejected.** ruya-profiles telling each service (point 1). ruya-session relaying the list through a new root-only Library1 method: it does not follow `ProfilesChanged` either, and a relay is one more link that can be down. Leaving the files: ids are not reused, but a deleted person's games, pins and hidden items should not stay.
+
+**Consequences.** Nothing waits for the cleanup: DeleteProfile answers as before. A late write for a profile just deleted may leave a file until the next reconcile.

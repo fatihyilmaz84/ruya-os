@@ -10,6 +10,8 @@
 #                                waited once) it says that a build runs and that the run goes on beside it
 #   linux-bash.sh builds         prints the image and disk builds that run in WSL, exit 0 when there is one
 #                                (free-space-wsl.sh asks the same)
+#   linux-bash.sh state          one line that changes when what the fixtures run on does: the user, and the number and
+#                                a hash of the installed packages (Get-LinuxBashState, RUY-1998)
 #   linux-bash.sh matches <line> exit 0 when <line>, a process's command line, is such a build (test-vm-checks.sh's
 #                                linux-bash section proves the pattern on real and fake command lines)
 # The list is what the fixtures need beyond a minimal fedora:44 container, found by running them there as a non-root
@@ -66,6 +68,11 @@ case "${1:-}" in
         done
         ;;
     builds) builds ;;
+    state)
+        packages="$(rpm -qa)" && [ -n "$packages" ] || { echo "rpm -qa failed"; exit 1; }
+        packages="$(LC_ALL=C sort <<< "$packages")"
+        echo "linux state: user $(id -un), $(wc -l <<< "$packages") packages $(sha256sum <<< "$packages" | cut -d' ' -f1)"
+        ;;
     matches) grep -Eq "$build_pattern" <<< "${2:?usage: linux-bash.sh matches <command line>}" ;;
-    *) echo "usage: linux-bash.sh setup <user> | check [wait] | builds | matches <command line>"; exit 2 ;;
+    *) echo "usage: linux-bash.sh setup <user> | check [wait] | builds | state | matches <command line>"; exit 2 ;;
 esac

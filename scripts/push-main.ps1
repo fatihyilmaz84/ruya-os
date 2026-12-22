@@ -6,9 +6,10 @@
 #
 # Re-use of an earlier green run: `dev.ps1 test` writes output\last-green-test.txt (commit, tree, time)
 # only when it ended ALL GREEN on a clean tree whose HEAD did not move during the run. The marker is
-# accepted when it is younger than 24 hours, its tree exists, and `git diff` from that tree to
-# HEAD's tree is empty (same content: the full test is skipped) or touches only docs\*.md that no part in scripts\test-parts.json reads (green-marker.ps1; only
-# `dev.ps1 docs` runs, the group of every check that reads docs\). Anything else runs `dev.ps1 test`.
+# accepted when it and the parts it reused are younger than 24 hours, its tree exists, and `git diff` from that tree to
+# HEAD's tree is empty (same content), and the records in output\green-parts.json still prove every part on it (no later red
+# on the same inputs, the same tools): the test is skipped. Anything else runs `dev.ps1 test`, which leaves out each
+# part that a green run under 24 hours old proves on the same inputs (ADR-061, lib-test-parts.ps1).
 # A run made here counts only with exit code 0, the ALL GREEN line and (`test`) the green marker it wrote for this
 # HEAD (Get-RunGaps in green-marker.ps1, RUY-2051); the NOT PUSHED line names what was missing.
 #
@@ -29,7 +30,6 @@ $git = Join-Path $env:ProgramFiles "Git\cmd\git.exe"
 if (-not (Test-Path $git)) { $git = "git" }
 $dev = Join-Path $PSScriptRoot "dev.ps1"
 $marker = Join-Path $Repo "output\last-green-test.txt"
-$maxAgeHours = 24
 
 function Stop-Push([string]$Why) {
     Write-Host "NOT PUSHED: $Why" -ForegroundColor Red
@@ -44,27 +44,18 @@ if ($branch -ne "main") {
 if (& $git status --porcelain) { Stop-Push "the working tree is not clean" }
 $head = "$(& $git rev-parse HEAD)".Trim()
 
-# What the marker proves, if anything (green-marker.ps1): Mode "same", "docs" or $null, and Why.
-. (Join-Path $PSScriptRoot "green-marker.ps1")
-. (Join-Path $PSScriptRoot "lib-host-lock.ps1")      # Invoke-DevTest, $HostLockNotRunExit (RUY-1989)
-$proof = Read-GreenMarker -Marker $marker -Head $head -Git $git -MaxAgeHours $maxAgeHours
-$mode = $proof.Mode
+# What the marker and the records prove, if anything (Get-TreeProof): Mode "same" or $null, and Why.
+. (Join-Path $PSScriptRoot "lib-test-parts.ps1")      # with green-marker.ps1 and lib-host-lock.ps1 (Invoke-DevTest, RUY-1989)
+$proof = Get-TreeProof -Root $Repo -Git $git -Head $head -Marker $marker -Reads (Merge-PartRecords -Root $Repo)
 Say $proof.Why
-if ($mode -eq "same") {
+if ($proof.Mode -eq "same") {
+    $proof.Reused | ForEach-Object { Say "that run itself $(Format-Reuse $_)" }
     Say "SKIPPED dev.ps1 test (all of it): this content already passed it"
-} elseif ($mode -eq "docs") {
-    Say "SKIPPED the Rust, build, shell lint and Qt Quick steps of dev.ps1 test; running dev.ps1 docs (every check that reads docs\)"
-    $run = Invoke-DevTest $dev "docs"
-    $gaps = @(Get-RunGaps -Run $run -Head $head -Git $git)
-    if ($gaps) {
-        ($run.Text -split "`n") | Select-String -Pattern "FAIL" | Select-Object -First 20 | ForEach-Object { Write-Host "    $_" }
-        Stop-Push "dev.ps1 docs is not green, missing: $($gaps -join '; ')"
-    }
-    Say "dev.ps1 docs: ALL GREEN"
 } elseif ($DryRun) {
-    Say "(dry run) would run the full dev.ps1 test (not run in a dry run)"
+    Say "(dry run) would run dev.ps1 test (not run in a dry run)"
+    Format-PartPlan $proof.Plan | ForEach-Object { Say "(dry run) $_" }
 } else {
-    Say "running the full dev.ps1 test"
+    Say "running dev.ps1 test"
     $run = Invoke-DevTest $dev
     $test = $run.Text
     if ($run.NotRun) {

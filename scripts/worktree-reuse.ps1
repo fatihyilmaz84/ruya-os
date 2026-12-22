@@ -39,7 +39,7 @@ if ($old -and $old -ne "HEAD" -and $old -ne $Branch) { & $git -C $Repo branch -d
 
 $review = Join-Path $wt "output\shell-shots\review"
 if (Test-Path -LiteralPath $review) { Remove-Item -LiteralPath $review -Recurse -Force -ErrorAction SilentlyContinue; Say "cleared output\shell-shots\review" }
-foreach ($m in "output\last-green-test.txt", "output\last-green-shots.txt") {
+foreach ($m in "output\last-green-test.txt", "output\last-green-shots.txt", "output\green-parts.json") {
     $p = Join-Path $wt $m
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force; Say "removed $m" }
 }

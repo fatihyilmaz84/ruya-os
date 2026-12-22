@@ -117,6 +117,31 @@ function Wait-LinuxBashBuilds([string]$Distro = $LinuxBashDistro, [string]$User 
     if ($p.GaveUp) { "    FAIL Linux bash: $($p.Why)" }
 }
 
+# One call of wsl.exe for a file of the checkout, in the current directory; stdout and stderr as lines.
+function Invoke-WslBash([string]$Distro, [string]$User, [string]$Script, [string[]]$Arguments = @(), [string[]]$EnvArgs = @()) {
+    $oldUtf8 = $env:WSL_UTF8
+    $env:WSL_UTF8 = "1"
+    try {
+        & wsl.exe -d $Distro -u $User --cd (Get-Location).ProviderPath -e env @EnvArgs bash (ConvertTo-WslPath $Script) @Arguments 2>&1 | ForEach-Object { "$_" }
+    } finally { $env:WSL_UTF8 = $oldUtf8 }
+}
+
+# What the fixtures' Linux is made of (RUY-1998): the line linux-bash.sh `state` prints, the packages and the user. A
+# green vmlint part is reused only while it stays the same (lib-test-parts.ps1). It waits for no build. Throws when it
+# cannot be read: no distribution or user, WSL being compacted.
+function Get-LinuxBashState([string]$Distro = $LinuxBashDistro, [string]$User = $LinuxBashUser,
+                            [string]$Helper = (Join-Path $PSScriptRoot "linux-bash.sh"), [string]$CompactLock = $LinuxBashCompactLock) {
+    $ErrorActionPreference = "Continue"
+    if ($PSVersionTable.PSEdition -eq "Desktop" -or $IsWindows) {
+        $p = Invoke-LinuxBashPreflight $Distro $User $Helper $CompactLock
+        if ($p.Why) { throw $p.Why }
+        $said = @(Invoke-WslBash $Distro $User $Helper "state")
+    } else { $said = @(& bash $Helper state 2>&1 | ForEach-Object { "$_" }) }
+    $line = @($said -cmatch '^linux state: user \S+, \d+ packages [0-9a-f]{64}$')
+    if ($LASTEXITCODE -ne 0 -or $line.Count -ne 1) { throw "linux-bash.sh state in ${Distro}: $($said -join ' ')" }
+    return $line[0]
+}
+
 # Runs `bash $Script` in Linux with $Environment (name -> value; the Windows environment does not cross into WSL, so it
 # is passed as `env NAME=VALUE`), in the current directory. Its output lines (stdout and stderr) go to the pipeline and
 # $LASTEXITCODE is its exit code, or -1 after one "    FAIL Linux bash: ..." line when it could not run.
@@ -137,10 +162,6 @@ function Invoke-LinuxBash([string]$Script, [hashtable]$Environment = @{}, [strin
     if ($first) { Set-LinuxBashBuildWait $p }
     if ($p.Why) { "    FAIL Linux bash: $($p.Why)"; $global:LASTEXITCODE = -1; return }
     $p.Notes   # the wait's notes, or that a build runs beside this run
-    $oldUtf8 = $env:WSL_UTF8
-    $env:WSL_UTF8 = "1"
-    try {
-        & wsl.exe -d $Distro -u $User --cd (Get-Location).ProviderPath -e env @envArgs bash (ConvertTo-WslPath $Script) 2>&1 | ForEach-Object { "$_" }
-        if ($LASTEXITCODE -eq -1) { "    FAIL Linux bash: wsl.exe ended with its launcher's error (-1) during the run (WSL shut down?); run again"; $global:LASTEXITCODE = -1 }
-    } finally { $env:WSL_UTF8 = $oldUtf8 }
+    Invoke-WslBash $Distro $User $Script -EnvArgs $envArgs
+    if ($LASTEXITCODE -eq -1) { "    FAIL Linux bash: wsl.exe ended with its launcher's error (-1) during the run (WSL shut down?); run again"; $global:LASTEXITCODE = -1 }
 }
