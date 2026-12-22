@@ -2276,14 +2276,14 @@ FocusScope {
             opacity: homeColumn.heroFits ? 1 : 1 - homeColumn.lift
             onActiveFocusChanged: if (activeFocus) homeColumn.toTop()
 
-            title: root.libraryEmpty ? qsTr("Your library is empty") : (root.heroItem.title ?? "")
+            title: root.libraryEmpty ? qsTr("Your library is empty") : root.homeEmpty ? qsTr("Everything is hidden", "Home: the player has hidden every row, or every game and app that a row would show") : (root.heroItem.title ?? "")
             // A .play app's logo replaces the title text (RUY-856); only for an item Library1 says is a .play app.
-            logo: !root.libraryEmpty && root.heroItem.play === true && root.heroItem.art ? (root.heroItem.art.logo ?? "") : ""
-            primaryText: root.libraryEmpty ? qsTr("Open Store") : (root.heroClosing ? qsTr("Closing…") : root.heroRunning ? qsTr("Resume")
+            logo: !root.homeEmpty && root.heroItem.play === true && root.heroItem.art ? (root.heroItem.art.logo ?? "") : ""
+            primaryText: root.libraryEmpty ? qsTr("Open Store") : root.homeEmpty ? qsTr("Open Settings") : (root.heroClosing ? qsTr("Closing…") : root.heroRunning ? qsTr("Resume")
                                                                        : root.heroItem.kind === "app" ? qsTr("Open", "Button: start an app (a game says Play)") : qsTr("Play"))
             // Shown when Play can start the preferred installation, and whenever any installation runs or
             // closes (Resume / Closing…), even one Play would not start (a Steam preferred, a .play running).
-            primaryShown: root.libraryEmpty || root.heroRunning || root.heroClosing
+            primaryShown: root.homeEmpty || root.heroRunning || root.heroClosing
                           || PortCopy.canPlay(root.heroItem.id ?? "")
             primaryDimmed: root.heroClosing
             secondaryText: root.homeBlank ? "" : qsTr("Details")
@@ -2365,13 +2365,16 @@ FocusScope {
     // No row has a card. Either there is nothing to show, or `homeRead` is still to come and "empty" may be wrong: then the
     // hero is blank and keeps the focus for its first button, and no key acts on it.
     readonly property bool homeBlank: homeColumn.empty
-    readonly property bool libraryEmpty: homeBlank && homeRead
+    readonly property bool homeEmpty: homeBlank && homeRead
+    // Which of the two: no game or app at all, or the player has hidden what Home would show (rows or items: with nothing
+    // hidden the first row shows any item there is).
+    readonly property bool libraryEmpty: homeEmpty && Library.items.length === 0
     readonly property var heroItem: homeBlank ? ({}) : (Library.items.length > 0 ? Library.item(homeColumn.currentId) : ({}))
     onHeroItemChanged: showHeroArt()
-    onLibraryEmptyChanged: if (libraryEmpty) showHeroArt()      // the Home is read and has nothing: heroItem stays as it was
+    onHomeEmptyChanged: if (homeEmpty) showHeroArt()      // the Home is read and has nothing: heroItem stays as it was
     function showHeroArt() {
-        if (libraryEmpty || heroItem.id !== undefined)      // not while Home is blank, nor in the moment its item left and the column has yet to follow
-            heroArt.show(libraryEmpty ? null : heroItem)
+        if (homeEmpty || heroItem.id !== undefined)      // not while Home is blank, nor in the moment its item left and the column has yet to follow
+            heroArt.show(homeEmpty ? null : heroItem)
     }
 
     // Where on Home the game now in front was started or resumed: { item, row (its row's id; "" on the hero), button (the
@@ -2447,6 +2450,11 @@ FocusScope {
     function playHero() {
         if (libraryEmpty) {
             openSection("store")
+            return
+        }
+        if (homeEmpty) {                // where the player shows it again
+            Sfx.page()
+            openPage("settings", { category: "home" })
             return
         }
         const id = heroItem.id ?? ""
@@ -2698,12 +2706,12 @@ FocusScope {
         // the toast says where (02 §1.10). A refused one changed nothing, and names the item or the row it was about.
         function onHomeCallFinished(call, target, status, hidden) {
             if (status === "ok") {
-                if (hidden)
+                if (hidden && currentPage !== "settings")       // there the switch shows it, on the page the toast names
                     Notifications.show(qsTr("Hidden from Home", "Toast: a game, an app or a row was taken off Home"), "success", "", "",
                                        qsTr("Show it again in Settings > Home."))
                 return
             }
-            const name = homeModel.rows.find(r => r.id === target)?.title ?? Library.item(target).title ?? ""
+            const name = homeModel.titleOf(target) || (Library.item(target).title ?? "")
             Notifications.showNamed(NamedToasts.notChanged, name, "error", "", "", NamedToasts.tryAgain)
         }
     }
@@ -3453,7 +3461,7 @@ FocusScope {
         // Accept on a card of Home's rows starts the item (resumes it while it runs), like a card grid (RUY-1337); on the
         // hero's pills it chooses between Play and Details. While Home is being read the hero has neither.
         const sections = { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }
-        if (homeBlank && !libraryEmpty && heroBlock.activeFocus)
+        if (homeBlank && !homeEmpty && heroBlock.activeFocus)
             return [sections]
         if (homeColumn.activeFocus && homeColumn.onTitle)       // a row's title has only its menu
             return [{ action: "accept", text: qsTr("Options") }, sections]

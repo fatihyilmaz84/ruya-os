@@ -171,7 +171,7 @@ Item {
                 keyClick(Qt.Key_Escape)
                 tryVerify(() => list.activeFocus, 2000, "pane " + c + " returns to the categories")
             }
-            compare(paneCount, 12, "every category but Accessibility has a pane")   // Privacy since RUY-744
+            compare(paneCount, 13, "every category but Accessibility has a pane")   // Privacy since RUY-744, Home since RUY-1883
         }
 
         function test_games_grid() {

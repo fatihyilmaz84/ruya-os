@@ -738,18 +738,39 @@ Item {
             }
         }
 
-        // Every row hidden is the empty Home.
-        function test_with_every_row_hidden_home_is_empty() {
+        // Nothing to show because the player hid it, all rows or all items: not "Your library is empty", and the button leads
+        // to where it is shown again.
+        function test_with_every_row_hidden_home_says_so() {
             start("")
             keyClick(Qt.Key_Down)
             for (const row of ["continue", "pinned", "added"])
                 change(() => Library.setHomeRowHidden(row, true))
-            compare(find("heroTitle").text, "Your library is empty")
+            compare(find("heroTitle").text, "Everything is hidden")
+            compare(find("homePlay").text, "Open Settings")
+            tryVerify(() => find("homePlay").activeFocus)
+            verify(!find("homeDetails").visible)
+            compare(hintWords(), "Select,Sections")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => find("page_settings").current.key === "home")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "")
             tryVerify(() => find("homePlay").activeFocus)
             change(() => Library.setHomeRowHidden("continue", false))
             compare(find("homePlay").text, "Play")
             verify(find("homePlay").activeFocus)
             compare(tc.shell.currentPage, "")
+        }
+
+        function test_with_every_item_hidden_home_says_so_data() { return [{ tag: "en" }, { tag: "tr" }] }
+        function test_with_every_item_hidden_home_says_so(data) {
+            DeviceSettings.language = data.tag
+            start("home:" + artFixtures)
+            const ids = Library.items.map(i => i.id)
+            change(() => ids.forEach(id => Library.setItemHidden(id, true)), ids.length)
+            compare(find("heroTitle").text, data.tag === "tr" ? "Her şey gizli" : "Everything is hidden")
+            verify(!find("heroTitle").truncated)
+            verify(!tc.shell.libraryEmpty)
         }
 
         // Details goes with the last row: Play has the focus and its ring, at once and under the Hub.
@@ -813,13 +834,13 @@ Item {
             blankHome()
             let empty = 0
             const count = () => ++empty
-            tc.shell.libraryEmptyChanged.connect(count)
+            tc.shell.homeEmptyChanged.connect(count)
             compare(launchedSpy.count, 0)
             compare(tc.shell.currentPage, "")
             homeArrives()
             tryVerify(() => Library.homeLoaded)
             compare(find("heroTitle").text, "Counter Strike", "not the hidden Turbo Racer")
-            tc.shell.libraryEmptyChanged.disconnect(count)
+            tc.shell.homeEmptyChanged.disconnect(count)
             compare(empty, 0, "never the empty Home on the way")
             verify(find("homeDetails").activeFocus, "a Steam game of nobody's: no Play")
             compare(hintWords(), "Select,Options,Sections")
@@ -857,7 +878,7 @@ Item {
             blankHome()
             let empty = 0
             const count = () => ++empty
-            tc.shell.libraryEmptyChanged.connect(count)
+            tc.shell.homeEmptyChanged.connect(count)
             if (data.listFirst) {
                 listArrives()
                 tryCompare(Library, "itemsLoaded", true)
@@ -870,7 +891,7 @@ Item {
                 listArrives()
             }
             tryCompare(tc.shell, "homeRead", true)
-            tc.shell.libraryEmptyChanged.disconnect(count)
+            tc.shell.homeEmptyChanged.disconnect(count)
             compare(empty, 0, "never the empty Home on the way")
             compare(find("heroTitle").text, "Counter Strike")
             verify(find("homeDetails").activeFocus, "a Steam game of nobody's: no Play")

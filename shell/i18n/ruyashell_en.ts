@@ -3537,9 +3537,37 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>HomePane</name>
+    <message>
+        <location filename="../qml/HomePane.qml" line="+46"/>
+        <source>App row</source>
+        <translation>App row</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Hidden items</source>
+        <translation>Hidden items</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Nothing is hidden.</source>
+        <translation>Nothing is hidden.</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Show on Home</source>
+        <translation>Show on Home</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Show</source>
+        <translation>Show</translation>
+    </message>
+</context>
+<context>
     <name>HomeRowModel</name>
     <message>
-        <location filename="../qml/HomeRowModel.qml" line="+24"/>
+        <location filename="../qml/HomeRowModel.qml" line="+40"/>
         <source>Installed</source>
         <translation>Installed</translation>
     </message>
@@ -7291,12 +7319,12 @@ This can&apos;t be undone.</translation>
     <name>SettingsPage</name>
     <message>
         <location filename="../qml/SettingsPage.qml" line="+13"/>
-        <location line="+132"/>
+        <location line="+140"/>
         <source>Settings</source>
         <translation>Settings</translation>
     </message>
     <message>
-        <location line="-96"/>
+        <location line="-98"/>
         <source>My profile</source>
         <translation>My profile</translation>
     </message>
@@ -7324,6 +7352,11 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>Display &amp; motion</source>
         <translation>Display &amp; motion</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Home</source>
+        <translation>Home</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7366,7 +7399,7 @@ This can&apos;t be undone.</translation>
         <translation>About</translation>
     </message>
     <message>
-        <location line="+27"/>
+        <location line="+28"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -7376,7 +7409,7 @@ This can&apos;t be undone.</translation>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+332"/>
+        <location line="+344"/>
         <source>Coming soon</source>
         <translation>Coming soon</translation>
     </message>
@@ -7599,19 +7632,19 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+219"/>
+        <location line="+227"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-220"/>
-        <location line="+222"/>
-        <location line="+952"/>
+        <location line="-228"/>
+        <location line="+233"/>
+        <location line="+953"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2529"/>
+        <location line="-2541"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7636,25 +7669,36 @@ This can&apos;t be undone.</translation>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1079"/>
+        <location line="+1076"/>
+        <source>Everything is hidden</source>
+        <comment>Home: the player has hidden every row, or every game and app that a row would show</comment>
+        <translation>Everything is hidden</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Open Settings</source>
+        <translation>Open Settings</translation>
+    </message>
+    <message>
         <location line="+1"/>
-        <location line="+219"/>
+        <location line="+227"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-213"/>
-        <location line="+218"/>
+        <location line="-221"/>
+        <location line="+224"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
     <message>
-        <location line="-1"/>
+        <location line="+4"/>
         <source>Close game</source>
         <translation>Close game</translation>
     </message>
@@ -7664,7 +7708,7 @@ This can&apos;t be undone.</translation>
         <translation>Close app</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>Game options</source>
         <translation>Game options</translation>
     </message>
@@ -7764,7 +7808,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2449"/>
+        <location line="-2461"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7785,7 +7829,7 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1159"/>
+        <location line="+1171"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>

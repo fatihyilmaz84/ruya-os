@@ -1,8 +1,9 @@
 import QtQuick
+import RuyaShell
 
 // Which rows Home shows and what is in them (02 §1.10, RUY-1881), as `HomeColumn` takes them. Only data in, only data out:
 // the Library's list, what runs, the profile's stored Home (Library1 GetHome) and the time. A row with nothing in it is left
-// to the column, which does not show it.
+// to the column, which does not show it. Settings > Home lists the rows and the hidden items from here too.
 //
 // Each row's ids pass through one string, so `rows` is made again only when a row's content changes and not on every read of
 // the library or every minute of the clock.
@@ -20,14 +21,28 @@ QtObject {
     readonly property real newForMs: 14 * 86400000      // how long an item counts as recently added
 
     readonly property var rows: {
-        const contents = {
-            "continue": { title: nothingPlayed ? qsTr("Installed") : qsTr("Continue playing"), ids: listOf(continueKey) },
-            "pinned": { title: qsTr("Pinned"), ids: listOf(pinnedKey) },
-            "added": { title: qsTr("Recently added"), ids: listOf(addedKey) }
-        }
+        const contents = { "continue": continueKey, "pinned": pinnedKey, "added": addedKey }
         // A row this shell cannot draw (an app's, or one of a later version) is passed over.
         return listOf(layoutKey).filter(id => contents[id] !== undefined)
-                                .map(id => ({ id: id, title: contents[id].title, ids: contents[id].ids }))
+                                .map(id => ({ id: id, title: titleOf(id), ids: listOf(contents[id]) }))
+    }
+
+    // Every row in the player's order, the hidden ones too: [{ id, title, hidden }]. One of a later version has no title here
+    // and is passed over.
+    readonly property var allRows: layout.map(r => ({ id: r.id, title: titleOf(r.id), hidden: r.hidden })).filter(r => r.title !== "")
+    // The items hidden from Home, by title.
+    readonly property var hiddenItems: items.filter(i => hiddenHolders.has(i.id))
+        .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
+
+    // What row `id` is called, hidden or not: an app's row by the app's name; "" for a row this shell does not know.
+    function titleOf(id) {
+        switch (id) {
+        case "continue": return nothingPlayed ? qsTr("Installed") : qsTr("Continue playing")
+        case "pinned": return qsTr("Pinned")
+        case "added": return qsTr("Recently added")
+        }
+        const app = id.startsWith("app:") ? id.slice(4) : ""
+        return app === "" ? "" : AppName.of(app) || app
     }
 
     // Nothing was played yet: Continue playing shows what is installed, under that title. Decided before anything is hidden,
@@ -47,10 +62,8 @@ QtObject {
             out.set(item.id, item.id)
         return out
     }
-    readonly property var shownItems: {
-        const hidden = new Set(hiddenIds.map(id => holders.get(id)))
-        return items.filter(i => !hidden.has(i.id))
-    }
+    readonly property var hiddenHolders: new Set(hiddenIds.map(id => holders.get(id)))
+    readonly property var shownItems: items.filter(i => !hiddenHolders.has(i.id))
 
     readonly property string layoutKey: keyOf(layout.filter(r => !r.hidden).map(r => r.id))
     readonly property string continueKey: {
@@ -76,7 +89,7 @@ QtObject {
         return pinnedIds.some(p => holders.get(p) === id)
     }
     function isHidden(id) {
-        return hiddenIds.some(h => holders.get(h) === id)
+        return hiddenHolders.has(id)
     }
 
     function keyOf(ids) {
