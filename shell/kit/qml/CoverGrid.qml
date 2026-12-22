@@ -47,9 +47,11 @@ RowGrid {
     }
 
     // Asked once the change that moved the focus is over: a page that comes back is visible before it has the focus. A grid
-    // that is not on screen (another page lies over it) keeps what it was.
+    // that is not on screen (another page lies over it) or whose window has lost the activation
+    // (another window lies over it, a window of the app's own too: then no item here has the focus) keeps what it was.
+    readonly property bool windowActive: Window.activeFocusItem !== null
     function settleRaised() {
-        if (visible)
+        if (visible && windowActive)
             head.raised = count > 0 && (activeFocus || (raised && keepRaised))
     }
 
@@ -69,6 +71,7 @@ RowGrid {
 
     onActiveFocusChanged: Qt.callLater(settleRaised)
     onVisibleChanged: Qt.callLater(settleRaised)
+    onWindowActiveChanged: Qt.callLater(settleRaised)
     onKeepRaisedChanged: Qt.callLater(settleRaised)
     onCountChanged: Qt.callLater(settleRaised)
 }
