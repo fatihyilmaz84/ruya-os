@@ -1223,6 +1223,18 @@ Context: `OpenArt` hands out one cover per call. Under the door's rate (10 calls
 
 Consequences: a screen is one call per hop. The worst case per caller rises from 2 to 64 file opens a second, below what OpenRom's sets of 128 allow at the same rate. Third-party apps get the same speed with no more information than before.
 
+**A34. The app says how many fds it can take** (answers RUY-2164; amends A4 and A10.3's `OpenRom`; wins where they differ). *Accepted (architect, 2026-12-22)*
+
+Context: libdbus, and QtDBus on top of it, take at most 16 fds in one message unless the app raises that. A larger reply cuts the app off the bus, and a blocking QtDBus call never returns (measured, RUY-2164). A set has up to 128 files. The door cannot see which library a caller uses.
+
+1. `Roms.OpenRom(id s, max_fds u) -> (status s, members a(sh))`. `max_fds` is the most fds the app's connection takes in one message: 16 for libdbus and QtDBus as they come, 128 once the app raised the limit or with sd-bus, GDBus or zbus. 0 is `invalid-argument`; any higher number is taken as it is.
+2. A set with more members than `max_fds` is answered `too-many-fds` with an empty array. It is never shortened or split (A10.3 stays). The status comes only after the grant check, so without a grant the answer is `not-allowed` as before.
+3. An app can know it beforehand: the record's `members` in ListRoms has the count.
+4. `GameData1.OpenEntry` is internal and does not change. `ruya-play-launch` passes 128. The kit's planned `Roms` type raises the limit on its own connection and passes 128, so a QML author never sees this.
+5. Rule for later calls: a Platform1 call that hands out fds lets the caller bound their number.
+
+Consequences: a port that does nothing about its library gets a status it can show, not a hang. A binding that cannot raise the limit cannot open sets of more than 16 files; if a real port needs that, reading in parts comes as a second method.
+
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
 **Context.** A root service with `dumpable=0` still has root children: after `execve` they are dumpable, live in its mount namespace and are readable through `/proc/<pid>/root` by any root peer whose capability set is a superset (ruya-play, ruya-store). `ruya-profiles` runs `useradd`, `userdel`, `loginctl` and `getent` as children (`accounts.rs`, `process.rs`), so hiding the store directory with `InaccessiblePaths` in other units is one layer, not the boundary (RUY-1130, security invariant: PIN hashes never leave `ruya-profiles`).
