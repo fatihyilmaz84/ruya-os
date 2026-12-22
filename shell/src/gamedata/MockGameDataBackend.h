@@ -2,6 +2,7 @@
 
 #include "GameDataBackend.h"
 
+#include <QHash>
 #include <QMap>
 #include <QVariantList>
 
@@ -35,6 +36,7 @@ public:
     void importVolume(quint64 call, const QString &volume, const QString &owner, const QString &scan,
                       const QStringList &systems) override;
     void listJobs(quint64 call) override;
+    void jobProblems(quint64 call, const QString &job) override;
     void cancelJob(quint64 call, const QString &job, const QString &profile, bool admin) override;
     void importAvailable(quint64 call) override;
     void listLocations(quint64 call) override;
@@ -54,7 +56,7 @@ public:
     // The calls that reached the service, in order: {op: "delete", ids}, {op: "count", filter},
     // {op: "list", filter, offset, limit}, {op: "systems"}, {op: "scan", volume},
     // {op: "scanResult", scan}, {op: "cancelScan", scan}, {op: "import", volume, owner, args},
-    // {op: "listJobs"}, {op: "cancelJob", job, profile, admin}, {op: "importAvailable"} or
+    // {op: "listJobs"}, {op: "jobProblems", job}, {op: "cancelJob", job, profile, admin}, {op: "importAvailable"} or
     // {op: "locations"}.
     QVariantList calls() const { return m_calls; }
     void reset();
@@ -74,7 +76,10 @@ public:
     // The free bytes of "internal" that ListLocations reports.
     void setFree(quint64 bytes) { m_free = bytes; }
     void setImportAvailable(bool available);
-    // The next import jobs end "failed" with `reason` after the scan phase ("" : they end "ok").
+    // The next import jobs end "failed" with `reason` after the scan phase ("" : they end "ok"). An "ok" job
+    // did what its scan said: it added the games of the chosen groups, and counts and names the scan's
+    // duplicates, files that are not games and problems; "bad-archive" names that archive; any other
+    // ending counts nothing.
     void setJobFailure(const QString &reason) { m_jobFailure = reason; }
     // While held, a job stays at its current step until stepJob(); otherwise its steps follow one
     // per event loop turn.
@@ -135,4 +140,5 @@ private:
     QList<QVariantMap> m_steps;    // the running job's records still to come
     QString m_stepJob;             // its id
     int m_jobCount = 0;
+    QHash<QString, QList<QVariantMap>> m_jobProblems; // what each job refused, by its id
 };

@@ -1702,6 +1702,25 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "a-library-request-never-waits-for-the-launch-record",
+        covers: &[REQUEST, RESPONSE],
+        run: |ctx| {
+            // ADR-048 A24 point 6: no launch record came, and `system` and `all` are the player's to
+            // answer at once: a launch ROM never stands in for a library key.
+            for (scope, args) in [("system", r#"{"system":"nes"}"#), ("all", "{}")] {
+                let mut app = ctx.app()?;
+                app.peer.open()?;
+                let request = ctx.request(&mut app, scope, args)?;
+                if !ctx.waiting()?.iter().any(|w| w.0 == request) {
+                    return Err(format!("the {scope} request is not shown to the player"));
+                }
+                ctx.answer(&request, "once", &[], Status::Ok)?;
+                ctx.response(&mut app, &request, Status::Ok, &[])?;
+            }
+            Ok(())
+        },
+    },
+    Case {
         name: "a-launch-rom-that-does-not-match-shows-the-card",
         covers: &[REQUEST, RESPONSE, HELD],
         run: |ctx| {
@@ -2471,11 +2490,14 @@ pub const CASES: &[Case] = &[
                 0,
                 &[
                     format!("ManageResponse {request} ok {job}"),
-                    format!("JobChanged {job}:running:true"),
+                    format!("JobChanged {job}:running:true:0,0,0,0"),
                 ],
             )?;
             let jobs = ctx.roms(&mut m, "jobs 0", LIST_JOBS, Status::Ok)?;
-            if !jobs.split('|').any(|w| w == format!("{job}:running:true")) {
+            if !jobs
+                .split('|')
+                .any(|w| w == format!("{job}:running:true:0,0,0,0"))
+            {
                 return Err(format!("ListJobs: {jobs}, expected {job} running and mine"));
             }
             ctx.roms(
@@ -2491,7 +2513,22 @@ pub const CASES: &[Case] = &[
                 Status::Ok,
             )?;
             // A job's final state is always sent.
-            ctx.signal(&mut m, 0, &format!("JobChanged {job}:finished:true"))
+            ctx.signal(
+                &mut m,
+                0,
+                &format!("JobChanged {job}:finished:true:0,0,0,0"),
+            )?;
+            // What an import did is counted once it has finished, in the signal and in the list.
+            let job = ctx.start_job(PROFILE)?;
+            ctx.signal(&mut m, 0, &format!("JobChanged {job}:running:true:0,0,0,0"))?;
+            ctx.mock_ok("FinishJob", &(job.as_str(), "ok"))?;
+            let ended = format!("{job}:finished:true:3,1,4,2");
+            ctx.signal(&mut m, 0, &format!("JobChanged {ended}"))?;
+            let jobs = ctx.roms(&mut m, "jobs 0", LIST_JOBS, Status::Ok)?;
+            if !jobs.split('|').any(|w| w == ended) {
+                return Err(format!("ListJobs: {jobs}, expected {ended}"));
+            }
+            Ok(())
         },
     },
     Case {
@@ -2741,27 +2778,43 @@ pub const CASES: &[Case] = &[
             let mut m = ctx.registered_manager()?;
             // An import the shell started for the other profile: not this profile's.
             let theirs = ctx.start_job(OTHER_PROFILE)?;
-            ctx.signal(&mut m, 0, &format!("JobChanged {theirs}:running:false"))?;
+            ctx.signal(
+                &mut m,
+                0,
+                &format!("JobChanged {theirs}:running:false:0,0,0,0"),
+            )?;
             let cancel_theirs = format!("cancel-job 0 {theirs}");
             ctx.as_standard(|| {
                 ctx.roms(&mut m, &cancel_theirs, CANCEL_JOB, Status::NotAllowed)?;
                 let jobs = ctx.roms(&mut m, "jobs 0", LIST_JOBS, Status::Ok)?;
                 if !jobs
                     .split('|')
-                    .any(|w| w == format!("{theirs}:running:false"))
+                    .any(|w| w == format!("{theirs}:running:false:0,0,0,0"))
                 {
                     return Err(format!("ListJobs: {jobs}, expected {theirs} still running"));
                 }
                 // Its own job it may cancel.
                 let mine = ctx.start_job(PROFILE)?;
-                ctx.signal(&mut m, 0, &format!("JobChanged {mine}:running:true"))?;
+                ctx.signal(
+                    &mut m,
+                    0,
+                    &format!("JobChanged {mine}:running:true:0,0,0,0"),
+                )?;
                 let cancel = format!("cancel-job 0 {mine}");
                 ctx.roms(&mut m, &cancel, CANCEL_JOB, Status::Ok)?;
-                ctx.signal(&mut m, 0, &format!("JobChanged {mine}:finished:true"))
+                ctx.signal(
+                    &mut m,
+                    0,
+                    &format!("JobChanged {mine}:finished:true:0,0,0,0"),
+                )
             })?;
             // An admin cancels any job.
             ctx.roms(&mut m, &cancel_theirs, CANCEL_JOB, Status::Ok)?;
-            ctx.signal(&mut m, 0, &format!("JobChanged {theirs}:finished:false"))
+            ctx.signal(
+                &mut m,
+                0,
+                &format!("JobChanged {theirs}:finished:false:0,0,0,0"),
+            )
         },
     },
     Case {
@@ -2844,7 +2897,7 @@ pub const CASES: &[Case] = &[
                     0,
                     &[
                         format!("ManageResponse {request} ok {job}"),
-                        format!("JobChanged {job}:running:true"),
+                        format!("JobChanged {job}:running:true:0,0,0,0"),
                     ],
                 )?;
                 ctx.roms(
@@ -2853,7 +2906,11 @@ pub const CASES: &[Case] = &[
                     CANCEL_JOB,
                     Status::Ok,
                 )?;
-                ctx.signal(&mut m, 0, &format!("JobChanged {job}:finished:true"))
+                ctx.signal(
+                    &mut m,
+                    0,
+                    &format!("JobChanged {job}:finished:true:0,0,0,0"),
+                )
             })();
             ctx.set_import_available(false)?;
             heard?;

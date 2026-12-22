@@ -38,6 +38,7 @@ pub mod manage;
 pub mod mover;
 pub mod open;
 pub mod pending;
+pub mod refusals;
 pub mod scan;
 pub mod settings;
 pub mod status;

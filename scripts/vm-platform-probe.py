@@ -20,7 +20,8 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 (the door's rate: a burst of 10, then 2 a second), each printed "manage <member> <status>"
                 ("manage <member> error <error name>"; "manage connect <exception>" when SOCK takes no
                 connection): `register` (Lifecycle.Register), a member without arguments by its name
-                (ListSystems, ListJobs), `Delete=<id>` (also prints the request id after the status),
+                (ListSystems, ListJobs), `jobs` (ListJobs, "jobs <status> <records> <of its form>": a record of the
+                form has the four counts of what an import did as u and a boolean mine, RUY-1960), `Delete=<id>` (also prints the request id after the status),
                 `response=<seconds>` (waits for ManageResponse of the last Delete's request: "response
                 <request> <status>" or "response none"), `invalid` (every served member, INVALID below),
                 `OpenArt=<id>` (RUY-1834: "art <id> <status> <fds>", then each fd's O_ word and sha1, as the
@@ -361,6 +362,15 @@ def manage_line(member, reply):
     return "manage %s %s" % (member, reply if isinstance(reply, str) else reply[0])
 
 
+def jobs_line(reply):
+    if isinstance(reply, str):
+        return "jobs %s" % reply
+    status, records = reply
+    want = {"added": "u", "duplicates": "u", "not_games": "u", "problems": "u", "mine": "b"}
+    formed = [r for r in records if want.items() <= {key: value[0] for key, value in r}.items()]
+    return "jobs %s %d %d" % (status, len(records), len(formed))
+
+
 def manage(sock, words):
     rp = roms_probe()
     try:
@@ -385,6 +395,8 @@ def manage(sock, words):
             else:
                 request = reply[1] if reply[0] == "ok" else ""
                 print("manage %s %s%s" % (member, reply[0], " " + request if request else ""), flush=True)
+        elif word == "jobs":
+            print(jobs_line(manage_call(rp, conn, ROMS_MANAGE, "ListJobs", "", ())), flush=True)
         elif word.startswith("OpenArt="):
             entry = word.split("=", 1)[1]
             time.sleep(PACE)

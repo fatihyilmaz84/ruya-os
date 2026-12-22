@@ -11,6 +11,7 @@
 
 namespace {
 constexpr qsizetype MaxIds = 500; // GameData1: 1 to 500 ids
+constexpr qsizetype MaxProblems = 16; // JobProblems names the first 16
 constexpr quint32 MaxPage = 500;  // ListEntries caps `limit`
 constexpr quint64 MiB = 1024 * 1024;
 
@@ -79,15 +80,25 @@ const QList<QPair<QString, QString>> &systemTable()
     return table;
 }
 
-QVariantMap scanSystem(const QString &system, quint32 games, quint32 multiDisc, quint64 bytes)
+QVariantMap scanSystem(const QString &system, quint32 games, quint32 multiDisc, quint64 bytes, quint32 unchecked = 0)
 {
     return {{QStringLiteral("system"), system},
             {QStringLiteral("games"), games},
             {QStringLiteral("multi_disc"), multiDisc},
-            {QStringLiteral("bytes"), bytes}};
+            {QStringLiteral("bytes"), bytes},
+            {QStringLiteral("unchecked"), unchecked}};
 }
 
-// The default drive of a scan: three groups (one multi-disc set, an entry that needs a system), a
+// A ScanProblem record.
+QVariantMap problemRecord(const QString &file, const QString &member, const QString &reason, const QString &code)
+{
+    return {{QStringLiteral("file"), file},
+            {QStringLiteral("member"), member},
+            {QStringLiteral("reason"), reason},
+            {QStringLiteral("code"), code}};
+}
+
+// The default drive of a scan: three groups (one multi-disc set, an entry only the import can check), a
 // duplicate, two files that are not games, an incomplete set and two files the import would refuse.
 QVariantMap defaultScan()
 {
@@ -99,19 +110,15 @@ QVariantMap defaultScan()
                                                    {QStringLiteral("problems"), 2u}}},
             {QStringLiteral("systems"), QVariantList{scanSystem(QStringLiteral("snes"), 3, 0, 12 * MiB),
                                                      scanSystem(QStringLiteral("psx"), 2, 1, 1950 * MiB),
-                                                     scanSystem(QString(), 1, 0, 700 * MiB)}},
+                                                     scanSystem(QString(), 1, 0, 700 * MiB, 1)}},
             {QStringLiteral("incomplete"),
              QVariantList{QVariantMap{{QStringLiteral("title"), QStringLiteral("Mock Chronicle")},
                                       {QStringLiteral("missing"), QStringList{QStringLiteral("Mock Chronicle (Disc 2).chd")}}}}},
             {QStringLiteral("problems"),
-             QVariantList{QVariantMap{{QStringLiteral("file"), QStringLiteral("zip/Locked.zip")},
-                                      {QStringLiteral("member"), QString()},
-                                      {QStringLiteral("reason"), QStringLiteral("unsupported")},
-                                      {QStringLiteral("code"), QStringLiteral("unsupported-archive")}},
-                          QVariantMap{{QStringLiteral("file"), QStringLiteral("snes/Pack.7z")},
-                                      {QStringLiteral("member"), QStringLiteral("Mock Quest (USA).sfc")},
-                                      {QStringLiteral("reason"), QStringLiteral("too-large")},
-                                      {QStringLiteral("code"), QStringLiteral("member-too-large")}}}}};
+             QVariantList{problemRecord(QStringLiteral("zip/Locked.zip"), QString(), QStringLiteral("unsupported"),
+                                        QStringLiteral("unsupported-archive")),
+                          problemRecord(QStringLiteral("snes/Pack.7z"), QStringLiteral("Mock Quest (USA).sfc"),
+                                        QStringLiteral("too-large"), QStringLiteral("member-too-large"))}}};
 }
 
 // A list of records from a QML array or a C++ list.
@@ -123,9 +130,18 @@ QList<QVariantMap> recordList(const QVariant &value)
     return out;
 }
 
+// What a finished job did (the Job record's counts).
+struct ImportCounts
+{
+    quint32 added = 0;
+    quint32 duplicates = 0;
+    quint32 notGames = 0;
+    quint32 problems = 0;
+};
+
 // A job's Job record (the XML's keys) at one step.
 QVariantMap jobRecord(const QString &id, const QString &state, const QString &status, const QString &reason,
-                      const QString &phase, quint64 bytesDone, quint64 bytesTotal)
+                      const QString &phase, quint64 bytesDone, quint64 bytesTotal, const ImportCounts &counts = {})
 {
     const bool ended = state == QLatin1String("finished");
     return {{QStringLiteral("id"), id},
@@ -141,7 +157,11 @@ QVariantMap jobRecord(const QString &id, const QString &state, const QString &st
             {QStringLiteral("rate_bps"), quint64(0)},
             {QStringLiteral("eta_s"), quint32(0)},
             {QStringLiteral("started"), qint64(1765000000)},
-            {QStringLiteral("finished"), qint64(ended ? 1765000060 : 0)}};
+            {QStringLiteral("finished"), qint64(ended ? 1765000060 : 0)},
+            {QStringLiteral("added"), counts.added},
+            {QStringLiteral("duplicates"), counts.duplicates},
+            {QStringLiteral("not_games"), counts.notGames},
+            {QStringLiteral("problems"), counts.problems}};
 }
 
 // The service's own order: system, then title, then id.
@@ -269,6 +289,7 @@ void MockGameDataBackend::reset()
     m_holdJob = false;
     m_jobOvertakes = false;
     m_jobs.clear();
+    m_jobProblems.clear();
     m_steps.clear();
     m_stepJob.clear();
 }
@@ -659,12 +680,23 @@ void MockGameDataBackend::importVolume(quint64 call, const QString &volume, cons
     const QString status = m_fault.isEmpty() ? importStatus(volume, owner, args) : m_fault;
     QString job;
     if (status == QLatin1String("ok")) {
-        // The bytes of the chosen groups (every group without `systems`); the scan is consumed.
+        // The games and bytes of the chosen groups (every group without `systems`) and what the scan
+        // said of the rest; the scan is consumed.
         quint64 bytes = 0;
+        ImportCounts counts{0, m_scan.result.value(QStringLiteral("duplicates")).toUInt(),
+                            m_scan.result.value(QStringLiteral("not_games")).toUInt(),
+                            m_scan.result.value(QStringLiteral("problems")).toUInt()};
+        QList<QVariantMap> problems = m_scan.problems;
+        for (quint32 n = 1; n <= counts.duplicates && problems.size() < MaxProblems; ++n) {
+            const QString duplicate = QStringLiteral("duplicate");
+            problems.append(problemRecord(QStringLiteral("copies/Mock Copy %1.sfc").arg(n), QString(), duplicate, duplicate));
+        }
         const QStringList wanted = args.value(QStringLiteral("systems")).toStringList();
         for (const QVariantMap &group : std::as_const(m_scan.systems)) {
-            if (!args.contains(QStringLiteral("systems")) || wanted.contains(group.value(QStringLiteral("system")).toString()))
+            if (!args.contains(QStringLiteral("systems")) || wanted.contains(group.value(QStringLiteral("system")).toString())) {
                 bytes += group.value(QStringLiteral("bytes")).toULongLong();
+                counts.added += group.value(QStringLiteral("games")).toUInt();
+            }
         }
         if (args.contains(QStringLiteral("scan"))) {
             m_hasScan = false;
@@ -678,10 +710,17 @@ void MockGameDataBackend::importVolume(quint64 call, const QString &volume, cons
         if (m_jobFailure.isEmpty()) {
             m_steps.append(jobRecord(job, QStringLiteral("running"), QString(), QString(), QStringLiteral("copy"), bytes, bytes));
             m_steps.append(jobRecord(job, QStringLiteral("finished"), QStringLiteral("ok"), QString(), QStringLiteral("copy"),
-                                     bytes, bytes));
+                                     bytes, bytes, counts));
+            m_jobProblems.insert(job, problems);
         } else {
+            counts = {};
+            if (m_jobFailure == QLatin1String("bad-archive")) {
+                counts.problems = 1;
+                m_jobProblems.insert(job, {problemRecord(QStringLiteral("zip/Broken.7z"), QString(),
+                                                         QStringLiteral("damaged"), QStringLiteral("bad-archive"))});
+            }
             m_steps.append(jobRecord(job, QStringLiteral("finished"), QStringLiteral("failed"), m_jobFailure,
-                                     QStringLiteral("scan"), 0, 0));
+                                     QStringLiteral("scan"), 0, 0, counts));
         }
         // The first JobChanged: before the reply when it overtakes it, else after it; the steps
         // after it follow one per turn unless the job is held.
@@ -737,6 +776,21 @@ void MockGameDataBackend::listJobs(quint64 call)
     later([this, call, status, jobs] { emit jobsListed(call, status, jobs); });
 }
 
+void MockGameDataBackend::jobProblems(quint64 call, const QString &job)
+{
+    m_calls.append(QVariantMap{{QStringLiteral("op"), QStringLiteral("jobProblems")}, {QStringLiteral("job"), job}});
+    QString status = m_fault.isEmpty() ? QStringLiteral("ok") : m_fault;
+    QList<QVariantMap> problems;
+    if (status == QLatin1String("ok")) {
+        const auto it = std::find_if(m_jobs.cbegin(), m_jobs.cend(), [&job](const GameDataJob &j) { return j.id() == job; });
+        if (it == m_jobs.cend())
+            status = QStringLiteral("not-found");
+        else if (it->record.value(QStringLiteral("state")).toString() == QLatin1String("finished"))
+            problems = m_jobProblems.value(job); // empty while it runs
+    }
+    later([this, call, status, problems] { emit jobProblemsFinished(call, status, problems); });
+}
+
 void MockGameDataBackend::cancelJob(quint64 call, const QString &job, const QString &profile, bool admin)
 {
     m_calls.append(QVariantMap{{QStringLiteral("op"), QStringLiteral("cancelJob")},
@@ -759,6 +813,7 @@ void MockGameDataBackend::cancelJob(quint64 call, const QString &job, const QStr
                                    QStringLiteral("scan"), 0, 0);
             if (m_stepJob == job)
                 m_steps.clear();
+            m_jobProblems.remove(job);
             const GameDataJob ended = *it;
             QTimer::singleShot(0, this, [this, ended] { emit jobChanged(ended); });
         }
@@ -806,9 +861,11 @@ void MockGameDataBackend::restart()
     m_steps.clear();
     m_stepJob.clear();
     for (GameDataJob &job : m_jobs) {
-        if (job.record.value(QStringLiteral("state")).toString() == QLatin1String("running"))
+        if (job.record.value(QStringLiteral("state")).toString() == QLatin1String("running")) {
             job.record = jobRecord(job.id(), QStringLiteral("finished"), QStringLiteral("failed"),
                                    QStringLiteral("interrupted"), job.record.value(QStringLiteral("phase")).toString(), 0, 0);
+            m_jobProblems.remove(job.id());
+        }
     }
     QTimer::singleShot(0, this, [this] {
         emit serviceLost();

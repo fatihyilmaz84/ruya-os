@@ -3307,7 +3307,7 @@ mod tests {
     /// A full ruya-jobs record, of `p1`'s import, as the fake carries it, with a profile id and a
     /// `mine` of GameData1's planted.
     fn full_job(id: &str, state: ruya_jobs::record::State) -> Record<FakeValue> {
-        use ruya_jobs::record::JobRecord;
+        use ruya_jobs::record::{ImportCounts, JobRecord};
         let full = JobRecord {
             id: id.into(),
             source: "gamedata",
@@ -3329,6 +3329,7 @@ mod tests {
             finished: 0,
             detail: Some("copying /run/media/ruya-p1/USB".into()),
             path: Some("/run/media/ruya-p1/USB/roms".into()),
+            import: Some(ImportCounts::default()),
         };
         let mut job = fake_job(&full);
         job.insert("profile".into(), FakeValue::Text("p1".into()));

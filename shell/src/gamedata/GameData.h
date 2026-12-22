@@ -81,6 +81,9 @@ public:
     // ListJobs again (the book is replaced by the snapshot, brought up to date with the
     // JobChanged that came after it was asked).
     Q_INVOKABLE quint64 refreshJobs();
+    // The files the job refused (JobProblems), at most 16; its `problems` and `duplicates` count them
+    // all. Empty while it runs. Answered by jobProblemsFinished.
+    Q_INVOKABLE quint64 jobProblems(const QString &job);
     // CancelJob for the active profile (an admin may cancel any job). Answered by cancelJobFinished.
     Q_INVOKABLE quint64 cancelJob(const QString &job);
     // ListLocations: the Location records (`free` is already net of the import's reserve).
@@ -104,7 +107,7 @@ public:
     // The calls that reached the service, in order: { op: "delete", ids }, { op: "count", filter },
     // { op: "list", filter, offset, limit }, { op: "systems" }, { op: "scan", volume },
     // { op: "scanResult", scan }, { op: "cancelScan", scan }, { op: "import", volume, owner, args },
-    // { op: "listJobs" }, { op: "cancelJob", job, profile, admin }, { op: "importAvailable" } or
+    // { op: "listJobs" }, { op: "jobProblems", job }, { op: "cancelJob", job, profile, admin }, { op: "importAvailable" } or
     // { op: "locations" }.
     Q_INVOKABLE QVariantList mockCalls() const;
     // What the next scans find: { result, systems, incomplete, problems } (MockGameDataBackend::setScan).
@@ -144,6 +147,8 @@ signals:
     void cancelPreviewFinished(quint64 call, const QString &status);
     void scanFinished(const QString &scan);
     void importFinished(quint64 call, const QString &status, const QString &job);
+    // The ScanProblem records { file, member, reason, code }: the problems, then the duplicates.
+    void jobProblemsFinished(quint64 call, const QString &status, const QVariantList &problems);
     void cancelJobFinished(quint64 call, const QString &status);
     void locationsFinished(quint64 call, const QString &status, const QVariantList &locations);
     void jobsChanged();

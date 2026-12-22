@@ -845,7 +845,8 @@ mod tests {
     }
 
     /// ADR-048 A21 point 4: where an entry was on the drive is for the list of a job's problems
-    /// only. Filed, refused or dropped, no journal line and not the index name it.
+    /// only. Filed, refused or dropped, no journal line, not the index and not `pending.json`
+    /// name it.
     #[test]
     fn an_entrys_place_on_the_drive_is_never_journalled_or_written() {
         let mut w = World::with_systems(image_systems());
@@ -866,6 +867,12 @@ mod tests {
         let index = std::fs::read_to_string(w.state.path().join(INDEX_FILE)).unwrap();
         assert!(index.contains("Game.nes"), "{index}");
         assert!(!index.contains("secret-folder"), "{index}");
+        let plans = w.store.pending_writes.join("\n");
+        assert!(
+            plans.contains(&moved.added[0]),
+            "the plan was written: {plans}"
+        );
+        assert!(!plans.contains("secret-folder"), "{plans}");
     }
 
     /// The owner's criterion (2026-11-29) and the ticket's: an m3u of two discs (each a cue and
