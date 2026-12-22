@@ -82,6 +82,23 @@ Item {
         }
     }
 
+    // RUY-2166: the full name of a focused card, beside its hint bar.
+    Item {
+        id: nameHost
+        width: 1000
+        height: 200
+        HintBar {
+            id: nameHints
+            y: 160
+            hints: [{ action: "accept", text: "Open" }]
+        }
+        FocusedName {
+            id: nameLine
+            marginX: 20
+            hintBar: nameHints
+        }
+    }
+
     TestCase {
         name: "RuyaKit"
         when: windowShown
@@ -366,6 +383,30 @@ Item {
             coverGrid.model = 24
             tryCompare(coverGrid, "headOpacity", 0, 2000, "until its cards are there")
             coverPage.uiScale = 1
+        }
+
+        function test_the_focused_name_keeps_its_brackets_data() {
+            return [
+                { tag: "short", full: "Alpha (USA)", name: "Alpha", tail: " (USA)" },
+                { tag: "long", full: "A name that is far too long for the line (Europe) (Rev 1)", name: "A name that is far too long for the line", tail: " (Europe) (Rev 1)" },
+                { tag: "long brackets", full: "Alpha (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)", name: "Alpha", tail: " (Europe, Australia) (En,Fr,De,Es,It,Nl,Pt,Sv,No,Da,Fi) (Rev 1)" },
+                { tag: "square", full: "Alpha (USA) [b1]", name: "Alpha", tail: " (USA) [b1]" },
+                { tag: "in the middle", full: "Alpha (Beta) Gamma (USA)", name: "Alpha (Beta) Gamma", tail: " (USA)" },
+                { tag: "none", full: "Alpha", name: "Alpha", tail: "" },
+                { tag: "brackets only", full: "(USA)", name: "(USA)", tail: "" }
+            ]
+        }
+        function test_the_focused_name_keeps_its_brackets(data) {
+            nameLine.fullName = data.full
+            compare([nameLine.name, nameLine.tail], [data.name, data.tail])
+            verify(nameLine.visible)
+            verify(nameLine.text.endsWith(data.tail), nameLine.text)
+            verify(nameLine.contentWidth <= 961, "between the margins")
+            compare(nameLine.text === data.full, !data.tag.startsWith("long"))
+            compare(nameLine.truncated, data.tag === "long brackets", "cut in its middle only when the brackets alone are too wide")
+            compare(nameLine.y + nameLine.height, 160 - Theme.spaceS)
+            nameLine.fullName = ""
+            verify(!nameLine.visible)
         }
 
         // The guide's page (docs/developers/cover-cards.md) is this file.

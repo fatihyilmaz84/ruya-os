@@ -536,6 +536,61 @@ Item {
             compare(title.opacity, 1, "a state panel has its title")
         }
 
+        // Two versions of one long name, and a title of the player's that names no region.
+        function seedVersions() {
+            RomsManage.mockPut([
+                { id: idOf(600), title: longName + " (Europe) (Rev 1)", region: "Europe", system: "psx" },
+                { id: idOf(601), title: longName + " (Europe) (Rev 2)", region: "Europe", system: "psx" },
+                { id: idOf(602), title: longName + " and the Lighthouse Keeper's Daughter of the Northern Harbour (Europe) (En,Fr,De,Es,It) (Rev 2)", region: "Europe", system: "psx" },
+                { id: idOf(603), title: "Tin Parade", region: "Japan", system: "psx" }])
+        }
+        readonly property string longName: "Harbour Lights Chronicles - The Long Winter"
+
+        // The focus alone tells two versions of one long name apart (RUY-2166, 04 §5.13): the full name over the hint bar.
+        function test_the_focused_games_full_name_data() {
+            return [{ tag: "1080p", w: 1920, h: 1080, scale: 1 }, { tag: "720p", w: 1280, h: 720, scale: 1 },
+                    { tag: "125 %", w: 1920, h: 1080, scale: 1.25 }, { tag: "150 %", w: 1920, h: 1080, scale: 1.5 },
+                    { tag: "200 %", w: 1920, h: 1080, scale: 2 }, { tag: "200 %, 720p", w: 1280, h: 720, scale: 2 }]
+        }
+        function test_the_focused_games_full_name(data) {
+            hooks.setUiScale(data.scale)
+            seedVersions()
+            const app = systemsApp(data.w, data.h)
+            const line = child(app, "focusedName")
+            verify(!line.visible, "a tile is no game")
+            const grid = openSystem(app, "psx")
+            const u = data.h / 1080 * data.scale
+            const say = (n) => {
+                grid.currentIndex = grid.indexOfKey("entryId", idOf(n))
+                tryVerify(() => line.visible && line.fullText === grid.currentItem.fullName)
+                verify(!line.truncated && line.contentWidth <= line.width + 1, "inside the safe area")
+                return line.text
+            }
+            const first = say(600)
+            verify(first.endsWith(" (Europe) (Rev 1)"), first)
+            compare(say(601), first.replace("Rev 1", "Rev 2"))
+            verify(findChild(grid.currentItem, "artCardTitle").truncated, "the card cuts it")
+            verify(say(602).endsWith(" (Europe) (En,Fr,De,Es,It) (Rev 2)"), line.text)
+            compare(say(603), "Tin Parade (Japan)")
+
+            fuzzyCompare(line.x, data.w * 0.05, 0.5, "from the safe edge")
+            fuzzyCompare(line.height, 30 * u, 1)
+            fuzzyCompare(line.y + line.height, child(app, "hintBar").y - 16 * u, 0.5, "over the hints")
+            const card = grid.currentItem
+            tryCompare(card, "scale", Theme.focusScale)
+            tryVerify(() => card.mapToItem(app, 0, card.height).y <= line.y, 2000, "under the focused card")
+
+            press(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 3)
+            verify(!line.visible, "the game page has its own title")
+            press(Qt.Key_Escape)
+            tryVerify(() => line.visible && line.text === "Tin Parade (Japan)", 2000, "back on the card")
+            grid.currentIndex = 0
+            press(Qt.Key_Up)
+            verify(child(app, "tabBar").activeFocus)
+            verify(!line.visible, "no card has the focus")
+        }
+
         function imageOf(card) {
             return findChild(card, "artImage")
         }
@@ -1144,7 +1199,7 @@ Item {
         }
 
         // The Systems tab (Rm-sys) and with systems that hold no game (Rm-sys-empty), the page of a system with no game
-        // (Rm-grid-empty), a set card in a grid beside an incomplete set (Rm-grid-set), one with box art (Rm-grid-covers), a grid with an incomplete
+        // (Rm-grid-empty), a set card in a grid beside an incomplete set (Rm-grid-set), one with box art (Rm-grid-covers), one with two versions of a long name (grid-versions), a grid with an incomplete
         // set and an unidentified game (Rm-grid-gone) and a system page whose ListEntries failed (Rm-grid-failed), EN and TR
         // at 1080p and 720p. One app per size and setup, the language switched
         // under it.
@@ -1159,10 +1214,13 @@ Item {
                 { name: "grid-gone", prepare: () => seedGone() },
                 { name: "grid-many", prepare: () => seedMany() },
                 { name: "grid-covers", prepare: () => seedCovers() },
+                { name: "grid-versions", prepare: () => { seedCovers(); seedVersions() } },
                 { name: "grid-failed", prepare: () => RomsManage.mockFail("ListEntries", "failed") }
             ]
             for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" },
-                                { w: 1920, h: 1080, tag: "ui125-1080", scale: 1.25, only: ["systems", "grid-set", "grid-many", "grid-covers"] }]) {
+                                { w: 1920, h: 1080, tag: "ui125-1080", scale: 1.25, only: ["systems", "grid-set", "grid-many", "grid-covers", "grid-versions"] },
+                                { w: 1920, h: 1080, tag: "ui150-1080", scale: 1.5, only: ["grid-versions"] },
+                                { w: 1920, h: 1080, tag: "ui200-1080", scale: 2, only: ["grid-versions"] }]) {
                 for (const setup of setups.filter(s => !size.only || size.only.includes(s.name))) {
                     init()
                     hooks.setUiScale(size.scale ?? 1)
@@ -1192,6 +1250,8 @@ Item {
                         tryVerify(() => child(app, "entriesGrid").count >= 2)
                         if (setup.name === "grid-set")
                             child(app, "entriesGrid").currentIndex = child(app, "entriesGrid").indexOfKey("entryId", gamma)
+                        else if (setup.name === "grid-versions")
+                            child(app, "entriesGrid").currentIndex = child(app, "entriesGrid").indexOfKey("entryId", idOf(size.scale === 2 ? 602 : 601))
                         else if (setup.name === "grid-many")
                             child(app, "entriesGrid").currentIndex = 8
                         else if (setup.name === "grid-covers") {
