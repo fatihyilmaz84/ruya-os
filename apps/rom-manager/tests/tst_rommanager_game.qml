@@ -1650,7 +1650,7 @@ Item {
             return [
                 { name: "game", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => {} },
                 { name: "cover", id: gamma, title: "Lanternfall",
-                  prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", art: "gameshot" }]),
+                  prepare: () => { RomsManage.mockPut([{ id: gamma, title: "Lanternfall", art: "gameshot" }]); RomsManage.mockArt(gamma, "600x900") },
                   finish: app => { tryVerify(() => child(app.page, "gameArt").pictureShown && child(app.page, "gameArt").sampled, 5000) } },
                 { name: "playrefused", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockFail("Play", "failed"),
                   finish: app => { keyClick(Qt.Key_Return); tryVerify(() => app.page.playing.problem === "failed", 2000) } },

@@ -645,7 +645,7 @@ Item {
             const made = cards().filter(c => c.picture !== "").length
             const calls = RomsManage.mockArtState().calls
             compare(calls.reduce((n, ids) => n + ids.length, 0), made, "each card once, no card that does not exist")
-            verify(made < 40, made + " cards exist")
+            verify(made >= 12 && made <= 24, made + " cards exist: the row in view, the one that peeks and Qt's spare ones")
             compare(calls.length, Math.ceil(made / 16), "calls for " + made + " cards")
             compare(entriesSpy.count, 1)
         }
@@ -1115,12 +1115,11 @@ Item {
         // A shelf with box art of the shapes the catalogues have (a jewel case, a cartridge box lying and standing, a tall one),
         // a game without any and an incomplete set.
         function seedCovers() {
-            const shapes = ["", "300x300", "300x210", "210x300", "150x300", "-", "280x320", "300x200", "", "300x170"]
+            const shapes = ["600x900", "600x600", "600x420", "420x600", "300x600", "-", "560x640", "600x400", "600x900", "600x340"]
             const titles = ["Night Garden", "Rustbelt", "Hollow Sun", "Quiet Harbour", "Paper Moon", "Glass Orchard", "Stone Ferry", "Last Lamp", "Amber Tide", "Tin Parade"]
             RomsManage.mockPut(titles.map((title, i) => ({ id: idOf(500 + i), title: title, system: "psx", art: shapes[i] === "-" ? "" : "shot" + i }))
                 .concat([{ id: gamma, title: "Lanternfall", discs: 2, art: "shot10", available: false, missing: ["Lanternfall (Disc 2).cue"] }]))
-            for (let i = 0; i < shapes.length; ++i)
-                RomsManage.mockArt(idOf(500 + i), shapes[i] === "-" ? "" : shapes[i])
+            shapes.forEach((shape, i) => RomsManage.mockArt(idOf(500 + i), shape))
         }
 
         // The same with an incomplete set and a game with no match (Rm-grid-gone).
@@ -1199,7 +1198,7 @@ Item {
                             const grid = child(app, "entriesGrid")
                             const cards = () => grid.contentItem.children.filter(c => c.objectName.startsWith("entryCard_"))
                             tryVerify(() => cards().every(c => c.picture === "" || imageOf(c).status === Image.Ready), 5000, "the covers are there")
-                            grid.currentIndex = 1
+                            grid.currentIndex = grid.indexOfKey("entryId", idOf(502))
                             tryVerify(() => artOf(grid.currentItem).sampled, 5000)
                         }
                     }
