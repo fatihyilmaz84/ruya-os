@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use crate::usage::{
-    day_of, format_day, parse_day, DayRow, EndReason, Ledger, SessionRecord, Zone, MIN_SESSION_SECS,
+    day_of, format_day, parse_day, DayRow, EndReason, Ledger, SessionRecord, Zone, MAX_LAST_PLAYED,
+    MIN_SESSION_SECS,
 };
 use crate::usage_store::UsageStore;
 use ruya_ids::valid_profile_id;
@@ -533,6 +534,18 @@ impl<S: UsageStore, Z: Zone> Tracker<S, Z> {
         Ok((format_day(today), rows))
     }
 
+    /// `GetLastPlayed`: item id to unix seconds, running ones included.
+    pub fn last_played(
+        &mut self,
+        profile: &str,
+        unix: i64,
+    ) -> Result<HashMap<String, i64>, String> {
+        let open = self.open_records(profile, unix);
+        Ok(self
+            .ledger(profile, unix)?
+            .last_played(unix, MAX_LAST_PLAYED, &open))
+    }
+
     /// `ClearHistory`: the ledger and the saved heartbeats go; running sessions start again
     /// from zero (what was already counted belongs to the history that was just cleared).
     pub fn clear(&mut self, profile: &str, unix: i64) {
@@ -1017,6 +1030,12 @@ mod tests {
             .list("p1", 0, 10, c.wall)
             .map(|s| s.len() == 1)
             .unwrap_or(false));
+        let item = ruya_ids::flatpak_item(A);
+        assert_eq!(
+            t.last_played("p1", c.wall),
+            Ok(HashMap::from([(item, c.wall)]))
+        );
+        assert_eq!(t.last_played("p2", c.wall), Ok(HashMap::new()));
     }
 
     #[test]
@@ -1167,7 +1186,9 @@ mod tests {
         quit(&mut t, &c, IA);
         start(&mut t, &c, IB, "p1", B);
         run(&mut t, &mut c, 60, "p1", Some(IB), Attention::Active);
+        assert_eq!(t.last_played("p1", c.wall).map(|l| l.len()), Ok(2));
         t.clear("p1", c.wall);
+        assert_eq!(t.last_played("p1", c.wall), Ok(HashMap::new()));
         assert!(t.store().ledgers.is_empty());
         assert!(t.store().opens.is_empty());
         assert!(sessions(&mut t, "p1", &c).is_empty());

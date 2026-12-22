@@ -3,8 +3,10 @@
 
 #include "DBusLibraryBackend.h"
 #include "MockLibraryBackend.h"
+#include "Usage.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 constexpr int RecentCount = 8;
@@ -15,10 +17,7 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
     , m_backend(std::move(backend))
 {
     connect(m_backend.get(), &LibraryBackend::itemsListed, this, [this](const QList<LibraryItem> &items) {
-        // The contract orders by last played; sort again so the facade does not depend on it.
         m_listed = items;
-        std::stable_sort(m_listed.begin(), m_listed.end(),
-                         [](const LibraryItem &a, const LibraryItem &b) { return a.lastPlayed > b.lastPlayed; });
         rebuild(true);
         if (!m_available) {
             m_available = true;
@@ -106,9 +105,10 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
                 if (profile != m_profile)
                     return;
                 if (status == QLatin1String("ok"))
-                    setHome(home, true);
-                else if (!m_homeLoaded)
-                    setHome(LibraryHome::defaults(), true);
+                    m_waitingHome = home;
+                else if (!m_homeLoaded && !m_waitingHome)
+                    m_waitingHome = LibraryHome::defaults();
+                followUsage();
             });
     connect(m_backend.get(), &LibraryBackend::homeChanged, this, [this](const QString &profile) {
         if (profile == m_profile)
@@ -126,7 +126,7 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
 
 Library::~Library() = default;
 
-Library *Library::create(QQmlEngine *, QJSEngine *)
+Library *Library::create(QQmlEngine *qmlEngine, QJSEngine *)
 {
     std::unique_ptr<LibraryBackend> backend;
     const bool mock = ruya::useMockServices();
@@ -134,7 +134,28 @@ Library *Library::create(QQmlEngine *, QJSEngine *)
         backend = std::make_unique<MockLibraryBackend>();
     else
         backend = std::make_unique<DBusLibraryBackend>();
-    return new Library(std::move(backend));
+    auto *library = new Library(std::move(backend));
+    if (qmlEngine)
+        library->setUsage(qmlEngine->singletonInstance<Usage *>("RuyaShell", "Usage"));
+    return library;
+}
+
+void Library::setUsage(Usage *usage)
+{
+    m_usage = usage;
+    if (!usage)
+        return;
+    connect(usage, &Usage::lastPlayedChanged, this, &Library::followUsage);
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        usage->mockSetPlayRecord(mock->playRecord());
+    followUsage();
+}
+
+void Library::followUsage()
+{
+    rebuild(false);
+    if (m_waitingHome && !(m_usage && m_usage->awaitsLastPlayed(m_profile)))
+        setHome(*std::exchange(m_waitingHome, std::nullopt), true);
 }
 
 void Library::rescan()
@@ -149,9 +170,10 @@ void Library::setProfile(const QString &profile)
     m_profile = profile;
     setHome(LibraryHome(), false);
     setItemsLoaded(false);
+    m_waitingHome.reset();
     emit profileChanged();
     m_backend->profileSelected(profile);
-    rebuild(false);
+    followUsage();
     if (!m_profile.isEmpty()) {
         if (m_list == List::Failed) {
             m_list = List::Asked;
@@ -277,7 +299,17 @@ void Library::rebuild(bool listed)
     QVariantList games;
     QVariantList apps;
     QVariantList recent;
-    for (const LibraryItem &i : std::as_const(m_listed)) {
+    QList<LibraryItem> ordered = m_listed;
+    if (m_usage) {
+        for (LibraryItem &i : ordered) {
+            for (const LibraryInstallation &installation : std::as_const(i.installations))
+                i.lastPlayed = std::max(i.lastPlayed, qlonglong(m_usage->lastPlayed(m_profile, installation.id)));
+        }
+    }
+    // Library1 orders by its own last_played, then by title: what has no time keeps that order.
+    std::stable_sort(ordered.begin(), ordered.end(),
+                     [](const LibraryItem &a, const LibraryItem &b) { return a.lastPlayed > b.lastPlayed; });
+    for (const LibraryItem &i : std::as_const(ordered)) {
         if (hideSteam && i.hasSteam())
             continue;
         const QVariantMap v = i.toVariant();
@@ -494,8 +526,11 @@ QVariantMap Library::item(const QString &id) const
 
 void Library::resetMockForTests(const QString &scenario)
 {
-    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get())) {
         mock->reset(scenario);
+        if (m_usage)
+            m_usage->mockSetPlayRecord(mock->playRecord());
+    }
 }
 
 void Library::mockPlayWithSetDelayMs(int ms)

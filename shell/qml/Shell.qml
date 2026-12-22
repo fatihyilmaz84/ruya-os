@@ -505,6 +505,7 @@ FocusScope {
         routeFocus()
     }
     onSignedInChanged: {
+        actedSinceSignIn = false
         if (!signedIn) {
             optionsMenu.dismiss()
             uninstallConfirm.dismiss()
@@ -581,7 +582,10 @@ FocusScope {
         // (IdleClock.covered): KeyRouter eats it, so no page and no app sees it (T-202). Input in
         // the second after the screen came back is eaten too (IdleClock.wakeGapMs, T-293).
         swallowInput: IdleClock.swallowInput
-        onActivity: IdleClock.noteInput()
+        onActivity: {
+            IdleClock.noteInput()
+            root.actedSinceSignIn = root.signedIn
+        }
     }
 
     // Ruya Input is gone for 3 s: the shell reads the physical pads itself and navigates with the same
@@ -2234,9 +2238,22 @@ FocusScope {
     // The top of Home's content: `spaceM` under the top bar.
     readonly property real homeTop: Math.max(statusTray.y + statusTray.height, sectionNav.y + sectionNav.height) + Theme.spaceM * u
 
-    // The signed-in profile's Home and its own list are both read (a read that fails counts: the default Home, no items).
+    // The signed-in profile's Home (with its play record) and its own list are both read (a read that fails counts: the
+    // default Home, nothing played, no items).
     readonly property bool homeRead: Library.homeLoaded && Library.itemsLoaded
-    // The rows of Home (02 §1.10). None until the Home is read, so nothing shows that the player has hidden or moved. They do
+    // There was input since the sign-in. A play record that comes after the wait for it (Usage.lastPlayedHeld) puts the
+    // rows in its order only before that; later they would change under the player, and it waits for the next moment that
+    // the app in front changes (RUY-2120).
+    property bool actedSinceSignIn: false
+    Connections {
+        target: Usage
+        function onLastPlayedHeldChanged() {
+            if (Usage.lastPlayedHeld && !root.actedSinceSignIn)
+                Usage.takeLastPlayed()
+        }
+    }
+    // The rows of Home (02 §1.10). None until the Home is read (Library.homeLoaded), so nothing shows that the player has
+    // hidden or moved, and the games do not change places once they are on the screen. They do
     // not wait for the profile's own list, which may never come (Library1 was not told who signed in): the items that are
     // nobody's in particular show at once, and the Steam games join them.
     HomeRowModel {

@@ -2,6 +2,7 @@
 
 #include "RequestSequence.h"
 
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QVariantList>
@@ -31,6 +32,8 @@ public:
     virtual bool isMock() const = 0;
     // Reads the ledger of `profile` (the active profile only), the newest `limit` sessions of it.
     virtual void refresh(const QString &profile, int limit) = 0;
+    // Asks when `profile` (the active one) last played each item (GetLastPlayed).
+    virtual void readLastPlayed(const QString &profile) = 0;
     // Deletes the profile's history (its own, the active one).
     virtual void clearHistory(const QString &profile) = 0;
     // The shell tells who is in front: attention is "active" | "idle" | "locked" | "suspended".
@@ -38,6 +41,11 @@ public:
 
 signals:
     void loaded(const QString &profile, const UsageSnapshot &snapshot);
+    // The answer of readLastPlayed: Library1 item id to unix seconds, empty unless status is "ok". Only of the last call:
+    // one that was asked before a game ended or the history was cleared does not know of it.
+    void lastPlayedRead(const QString &profile, const QString &status, const QHash<QString, qint64> &times);
+    // The service is there (again): what could not be read can be asked for.
+    void serviceAppeared();
     // status: see api/dbus/org.ruyaos.Session1.xml
     void clearFinished(const QString &profile, const QString &status);
     // UsageChanged: the ledger of `profile` has new data.
@@ -53,6 +61,14 @@ protected:
             emit loaded(profile, snapshot);
     }
 
+    quint64 beginLastPlayed() { return m_lastPlayedSeq.begin(); }
+    void deliverLastPlayed(quint64 request, const QString &profile, const QString &status, const QHash<QString, qint64> &times)
+    {
+        if (m_lastPlayedSeq.acceptLatest(request))
+            emit lastPlayedRead(profile, status, times);
+    }
+
 private:
+    RequestSequence m_lastPlayedSeq;
     RequestSequence m_seq;
 };
