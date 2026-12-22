@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "ItemTexts.js" as ItemTexts
 
 // One game, several installations (RUY-137, Library1 games): with the mock's "installations" scenario a
 // .play "Turbo Racer" sits next to the Flatpak one. Two games with one title until the player links them
@@ -338,6 +339,16 @@ Item {
             compare(installIds(), [racer])
             compare(game().suggestions, [play], "the question again")
             compare(Library.item(play).installations.length, 1)
+        }
+
+        // Home's hero does not (owner, 2026-12-22).
+        function test_home_does_not_say_which_installation_play_uses() {
+            start()
+            Library.linkInstallations(racer, play)
+            Library.setPreferredInstallation(racer, play)
+            tryVerify(() => Library.item(racer).installations.some(i => i.id === play && i.preferred))
+            compare(find("homeColumn").currentId, racer)
+            compare(ItemTexts.wordsIn(find("heroBlock")), ["Turbo Racer", "Play", "Details"])
         }
 
         function test_the_game_page_says_which_installation_play_uses() {

@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "ItemTexts.js" as ItemTexts
 import "LiveRows.js" as LiveRows
 
 // Home's hero and its column of rows together in the Shell (RUY-1881, 04 §5.7): the drawn places at 1080p, the hero's one
@@ -87,7 +88,7 @@ Item {
             start("")
             compare(tc.shell.u, 1)
             const hero = find("heroBlock")
-            compare([topOf(hero), bottomOf(hero)], [170, 432])
+            compare([topOf(hero), bottomOf(hero)], [214, 432])
             compare(topOf(find("homePlay")), 348)
             compare(find("homePlay").height, 84)
             tryCompare(column(), "pitch", 458)
@@ -106,24 +107,54 @@ Item {
             tryVerify(() => find("homeRow_continue").focused)
             wait(Theme.glideMs + 50)
             compare(hero.opacity, 1)
-            compare([topOf(hero), bottomOf(hero)], [170, 432])
+            compare([topOf(hero), bottomOf(hero)], [214, 432])
             compare(topOf(find("homeRow_continue")), 456)
             for (let i = 0; i < 7; ++i) {
                 keyClick(Qt.Key_Right)
-                compare(hero.height, 262)
+                compare(hero.height, 218)
             }
         }
 
-        function test_a_long_title_takes_one_line_and_an_empty_meta_keeps_its_line() {
+        function test_a_long_title_takes_one_line() {
             start("")
             const hero = find("heroBlock")
             hero.title = "The Extraordinarily Long Adventures of the Lighthouse Keeper and the Sea"
             const title = find("heroTitle")
             verify(title.truncated)
             compare(title.lineCount, 1)
-            compare(hero.height, 262)
-            hero.meta = ""
+            compare(hero.height, 218)
             compare(topOf(find("homePlay")), 348, "the buttons stay where they are")
+        }
+
+        // The game's name and the buttons, nothing about where it comes from (owner, 2026-12-22): Flatpak and Steam here, a ROM,
+        // a .play app and a game with two installations in tst_library_roms, tst_playlibrary and tst_library_installations.
+        function test_the_hero_does_not_say_what_type_of_game_it_is() {
+            start("")
+            keyClick(Qt.Key_Down)
+            const seen = new Set()
+            for (let i = 0; i < continueIds().length; ++i) {
+                const item = Library.item(column().currentId)
+                seen.add(item.source)
+                compare(ItemTexts.wordsIn(find("heroBlock")),
+                        [item.title, item.kind === "app" ? "Open" : "Play", "Details"])
+                keyClick(Qt.Key_Right)
+            }
+            compare([...seen].sort(), ["flatpak", "steam"])
+        }
+
+        // The rows lie where they did before the hero lost its type line, at every size.
+        function test_the_rows_keep_their_place_at_every_size_data() {
+            return [{ tag: "1080p", h: 1080, scale: 100, top: 456 }, { tag: "720p", h: 720, scale: 100, top: 304 },
+                    { tag: "125 %", h: 1080, scale: 125, top: 556.5 }]
+        }
+        function test_the_rows_keep_their_place_at_every_size(data) {
+            size(data.h * 16 / 9, data.h)
+            Display.setUiScale(data.scale)
+            start("")
+            const hero = find("heroBlock")
+            tryVerify(() => Math.abs(topOf(find("homeRow_continue")) - data.top) < 0.5, 2000, "the row is at " + topOf(find("homeRow_continue")))
+            fuzzyCompare(bottomOf(hero), data.top - 24 * tc.shell.u, 0.5, "the hero ends above it")
+            verify(topOf(hero) >= bottomOf(find("sectionNav")))
         }
 
         // The way back up always ends on the first button, not on the one the player left by.

@@ -2143,7 +2143,7 @@ FocusScope {
             u: root.u
             marginX: root.marginX
             rows: homeModel.rows
-            slotTop: heroBlock.y + heroBlock.height + Theme.spaceM * root.u
+            slotTop: root.homeTop + (262 + Theme.spaceM) * root.u // token-ok: the hero's room, component-local, 04 §5.7
             topLimit: root.homeTop
             clearBottom: hintShade.y
             optionsOpenFor: root.optionsOn && root.optionsSurface === "home" ? root.optionsItemId : ""
@@ -2161,7 +2161,7 @@ FocusScope {
             u: root.u
             width: Math.min(960 * root.u, root.width * 0.55)
             anchors { left: parent.left; leftMargin: root.marginX }
-            y: root.homeTop
+            y: homeColumn.slotTop - Theme.spaceM * root.u - height      // at the foot of its room: what it leaves free is artwork
             // Only where a whole row does not fit under it (04 §5.7): it makes room while the player is in the rows.
             opacity: homeColumn.raised ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
@@ -2170,8 +2170,6 @@ FocusScope {
             title: root.libraryEmpty ? qsTr("Your library is empty") : (root.heroItem.title ?? "")
             // A .play app's logo replaces the title text (RUY-856); only for an item Library1 says is a .play app.
             logo: !root.libraryEmpty && root.heroItem.play === true && root.heroItem.art ? (root.heroItem.art.logo ?? "") : ""
-            // The installation Play uses, the game page's word (.play, Flatpak, Steam; RUY-137).
-            meta: root.homeBlank ? "" : InstallationText.playName(root.heroItem)
             primaryText: root.libraryEmpty ? qsTr("Open Store") : (root.heroClosing ? qsTr("Closing…") : root.heroRunning ? qsTr("Resume")
                                                                        : root.heroItem.kind === "app" ? qsTr("Open", "Button: start an app (a game says Play)") : qsTr("Play"))
             // Shown when Play can start the preferred installation, and whenever any installation runs or
