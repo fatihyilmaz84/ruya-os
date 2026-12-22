@@ -64,9 +64,15 @@
 # planted bytes (128 fds in one reply), a reopen of a member's /proc/self/fd for writing is refused, an ungranted and
 # a missing id both answer not-allowed, and the door holds as many fds after the replies as before them; after root's
 # ClearPermission of the single file's key the next OpenRom of it is not-allowed while the fds A kept still read the
-# planted bytes. OpenRomArt (RUY-1798, ADR-048 A11.10): the single file's box art (the seeder's art file) is one
-# O_RDONLY fd of the planted bytes, the set of 128 (no art) answers no-art and no fd, an ungranted and a missing id
-# both not-allowed and no fd. The keys, the apps and the seeded entries are removed at the end.
+# planted bytes. OpenRomArt (RUY-1798, a batch since ADR-048 A33): of the single file, the set of 128 (no cover), an
+# ungranted and a missing id and the single file again, one record comes back, the single file's id, token and one
+# O_RDONLY fd of the planted bytes; the three others alone answer ok and nothing. Then the covers (RUY-2140), A and B
+# started again with roms.nes allowed: one OpenRomArt of the seeder's 32 covers gives B 32 records in one reply through
+# xdg-dbus-proxy, each its id, its token and an O_RDONLY fd of its planted bytes; A sends 20 such calls and reads
+# nothing (640 fds, more than the door may have in flight), then 20 more (1280, more than the 1024 one process may
+# hold): each time B's OpenRom of the set of 128 and its OpenRomArt of the 32 answer ok, the door and ruya-gamedata
+# hold as many fds as before and run on; what became of A is an info line (its sends, what it read at last, whether
+# it still runs). The keys, the apps and the seeded entries are removed at the end.
 # Mode `rom-reader` (RUY-1308, ADR-048 A11 point 7): the sample samples/rom-reader, built on a Linux host (the image has
 # no compiler: `make -C samples/rom-reader rom-reader` in FedoraLinux-44) and copied next to this script as rom-reader
 # (without it the mode exits 2, SKIPPED, and says so). vm-roms-check.sh seed plants its nes entries as for `roms`; the
@@ -166,10 +172,11 @@
 # the same match rules hears neither, and ListAccessRequests no longer lists the id. (k).6: ruya-session held (SIGSTOP),
 # ruya-platform restarted: the launched instance is not-allowed and the door holds no record of it; ruya-session goes
 # on (SIGCONT), re-grants, and it is admitted again. The box art (RUY-1834; the manage art criteria): vm-roms-check.sh seed
-# big plants its nes entries (it must be next to this script), the single file with a cover; the launched manager's OpenArt
-# of it is one O_RDONLY fd of the planted bytes, of the set (no cover) no-art and no fd; the admin's DeleteArtwork is ok,
-# the manager (its probe's connection registered) hears EntriesChanged with the single file in `changed`, its OpenArt is
-# then no-art, and /var/lib/ruyaos/romart is empty; the seed is removed. The mode's DeleteArtwork (the `invalid` calls
+# big plants its nes entries (it must be next to this script), 32 of its entries with a cover; the launched manager's OpenArt
+# of all 32 is 32 records in one reply, each an O_RDONLY fd of the planted bytes (ADR-048 A33), of the set (no cover) ok and
+# nothing, and neither the door nor ruya-gamedata holds an fd more after them; the admin's DeleteArtwork is ok,
+# the manager (its probe's connection registered) hears EntriesChanged with the single file in `changed`, its OpenArt of the 32 is
+# then ok and nothing, and /var/lib/ruyaos/romart is empty; the seed is removed. The mode's DeleteArtwork (the `invalid` calls
 # too) EMPTIES /var/lib/ruyaos/romart: the covers ruya-gamedata fetched are gone (with artwork on it fetches them again).
 # (m).5 (RUY-1673): a fake GL extension of the image's ref in /var, a
 # run with a console launch's context and a record root grants: admitted at Priority=10, not-allowed at Priority=-1 (the
@@ -359,9 +366,12 @@ check_identity() {
             v="$(cap_of "$dpid" "$k")"
             [ "$v" = 0000000000000000 ] && ok "the door's $k is 0" || bad "the door's $k is '$v', want 0000000000000000"
         done
-        # RUY-1372: one OpenRom peaks at 2N fds, 512 in flight in all (limits.rs LIMIT_NOFILE), one value.
-        v="$(systemctl show -p LimitNOFILESoft -p LimitNOFILE --value ruya-platform.service 2>/dev/null | tr '\n' ' ')"
-        [ "$v" = "4096 4096 " ] && ok "the door's open-file limit is 4096, soft and hard" || bad "the door's LimitNOFILESoft and LimitNOFILE are '$v', want '4096 4096 '"
+        # RUY-1372: one OpenRom peaks at 2N fds, 512 in flight in all (limits.rs LIMIT_NOFILE), one value; RUY-2140:
+        # GameData1 opens what the door has in flight, so its unit has the same one (open.rs LIMIT_NOFILE).
+        for k in ruya-platform:"the door" ruya-gamedata:ruya-gamedata; do
+            v="$(systemctl show -p LimitNOFILESoft -p LimitNOFILE --value "${k%%:*}.service" 2>/dev/null | tr '\n' ' ')"
+            [ "$v" = "4096 4096 " ] && ok "${k#*:}'s open-file limit is 4096, soft and hard" || bad "${k#*:}'s LimitNOFILESoft and LimitNOFILE are '$v', want '4096 4096 '"
+        done
     else
         bad "ruya-platform.service has no main process"
     fi
@@ -1208,17 +1218,47 @@ planted_of() {
 primary_of() { local m; m="$(echo "$1" | cut -d, -f"${2:-1}")"; echo "${m#*=}"; }
 # How many fds process $1 holds.
 fds_of() { ls "$proc/$1/fd" 2>/dev/null | wc -l | tr -d ' '; }
-ro_data=""; ro_keys=""; ro_inst=""
+# The main process of unit $1.
+main_of() { systemctl show -p MainPID --value "$1.service" 2>/dev/null; }
+# fds_back <pid> <count before> <whose> <after what>: the process closes what it passed on once the reply is sent: it gets
+# 2 s to hold as many fds as before.
+fds_back() {
+    local n=0 after
+    case "$1" in ""|0) bad "$3 has no main process, its fds after $4 are not counted"; return ;; esac
+    after="$(fds_of "$1")"
+    while [ "$after" != "$2" ] && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); after="$(fds_of "$1")"; done
+    [ "$after" = "$2" ] && ok "$3 holds $2 fds after $4, as before" || bad "$3's fds: $2 before, $after after $4"
+}
+# The keys the mode stored for the apps ("<app> <key>" a line), A's data folder and the running instances.
+ro_data=""; ro_keys=""; ro_insts=""
 ro_clean() {
-    local k
-    for k in $ro_keys; do busctl --system call "$dest" "$opath" "$manage" ClearPermission sss "$pid" "$appa" "rom.$k" >/dev/null 2>&1; done
-    [ -n "$ro_inst" ] && stop_app "$ro_inst"
+    local app k
+    while read -r app k; do
+        [ -n "$k" ] && busctl --system call "$dest" "$opath" "$manage" ClearPermission sss "$pid" "$app" "$k" </dev/null >/dev/null 2>&1
+    done <<< "$ro_keys"
+    for k in $ro_insts; do stop_app "$k"; done
     stop_all; drop_apps
-    [ -n "$ro_data" ] && rm -f "$ro_data/roms.json" "$ro_data/go" "$ro_data/withdrawn" "$ro_data/platform.log"
+    for app in "$appa" "$appb"; do
+        k="$(dirname "$(log_of "$app")")"
+        rm -f "$k"/roms.json "$k"/covers.json "$k"/go "$k"/withdrawn "$k"/open-[12] "$k"/stall-[12] "$k"/stall-end "$k"/platform.log
+    done
     bash "$roms_check" clean >/dev/null 2>&1
 }
+# ro_allow <app> <name> <key>: root stores the player's "always" for it.
+ro_allow() {
+    local out
+    out="$(busctl --system call "$dest" "$opath" "$manage" SetPermission sssb "$pid" "$1" "$3" true 2>&1)"
+    ro_keys="$ro_keys$1 $3"$'\n'
+    [ "$out" = 's "ok"' ] && ok "SetPermission $3 for $2 as root: ok" || { bad "SetPermission $3 for $2 as root: $out"; return 1; }
+}
+# ro_launch <app> <name>: started through Session1 (ro_clean stops it); its instance in ro_inst.
+ro_launch() {
+    local out
+    out="$(launch "$1")"; ro_inst="$(echo "$out" | inst_of)"; ro_insts="$ro_insts $ro_inst"
+    [ -n "$ro_inst" ] && ok "Launch $2: ok ($ro_inst)" || { bad "Launch $2: $out"; return 1; }
+}
 check_roms() {
-    local ids set one big missing p_one p_big k out dpid before after n line want log art
+    local ids set one big missing p_one p_big k out dpid gpid before gbefore n line want log art
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
     ids="$(bash "$roms_check" seedids big)"; set="${ids%% *}"; big="${ids##* }"; one="${ids#* }"; one="${one%% *}"
     # vm-roms-check.sh plants c0ffee... ids and no import makes one of all f: an entry that is not there.
@@ -1226,24 +1266,21 @@ check_roms() {
     out="$(bash "$roms_check" seed big 2>&1)"
     echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries, one of 128 members" \
         || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
-    p_one="$(planted_of "$one")"; p_big="$(planted_of "$big")"; art="$(bash "$roms_check" seedart)"
+    p_one="$(planted_of "$one")"; p_big="$(planted_of "$big")"; art="$(bash "$roms_check" seedart | head -1)"
     n="$(echo "$p_big" | tr ',' '\n' | grep -c .)"
     [ "$n" = 128 ] && ok "the plant of $big has 128 members" || { bad "the plant of $big has $n members, want 128"; return; }
 
     echo "--- the player allowed both hashes for good: the keys stored as root"
     for k in "$(primary_of "$p_one")" "$(primary_of "$p_big" 2)"; do
-        out="$(busctl --system call "$dest" "$opath" "$manage" SetPermission sssb "$pid" "$appa" "rom.$k" true 2>&1)"
-        ro_keys="$ro_keys $k"
-        [ "$out" = 's "ok"' ] && ok "SetPermission rom.$k for A as root: ok" || { bad "SetPermission rom.$k as root: $out"; return; }
+        ro_allow "$appa" A "rom.$k" || return
     done
     setup_apps || return
     ro_data="$home/.var/app/$appa/data"; log="$(log_of "$appa")"
     runuser -u "$user" -- mkdir -p "$ro_data"
     printf '{"system": "nes", "sha1s": ["%s", "%s"], "open": ["%s", "%s"], "art": ["%s", "%s"], "ungranted": "%s", "missing": "%s"}\n' \
-        "$(primary_of "$p_one")" "$(primary_of "$p_big" 2)" "$one" "$big" "$one" "$big" "$set" "$missing" \
+        "$(primary_of "$p_one")" "$(primary_of "$p_big" 2)" "$one" "$big" "$big,$one,$set,$missing,$one" "$big,$set,$missing" "$set" "$missing" \
         | runuser -u "$user" -- tee "$ro_data/roms.json" >/dev/null
-    out="$(launch "$appa")"; ro_inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
-    [ -n "$ro_inst" ] && ok "Launch A: ok ($ro_inst)" || { bad "Launch A: $out"; return; }
+    ro_launch "$appa" A || return
     wait_line "$appa" '^(ready|response none)$' 60 || { bad "A's probe did not get to its request: $(tr '\n' ' ' < "$log" 2>&1)"; return; }
     line="$(grep '^request ' "$log")"
     [ "$line" = "request ok" ] && ok "RequestRomAccess(\"hash\") from the sandbox: ok" || bad "RequestRomAccess from the sandbox: '$line'"
@@ -1252,14 +1289,12 @@ check_roms() {
     [ "$line" = "$want" ] && ok "the stored keys answer it with both entries, no card" || { bad "the hash request's answer: '$line', want '$want'"; return; }
 
     echo "--- OpenRom from the sandbox: each member's bytes, 128 fds in one reply, nothing left in the door"
-    dpid="$(systemctl show -p MainPID --value ruya-platform.service 2>/dev/null)"
-    before="$(fds_of "$dpid")"
+    dpid="$(main_of ruya-platform)"; gpid="$(main_of ruya-gamedata)"
+    before="$(fds_of "$dpid")"; gbefore="$(fds_of "$gpid")"
     touch "$ro_data/go"
     wait_line "$appa" '^opened$' 60 || { bad "A's probe did not get through its opens: $(tail -n 5 "$log" 2>&1 | tr '\n' ' ')"; return; }
-    # The door closes what it passed on once the reply is sent: give it 2 s.
-    n=0; after="$(fds_of "$dpid")"
-    while [ "$after" != "$before" ] && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); after="$(fds_of "$dpid")"; done
-    [ "$after" = "$before" ] && ok "the door holds $before fds after the replies, as before them" || bad "the door's fds: $before before the opens, $after after"
+    fds_back "$dpid" "$before" "the door" "the replies"
+    fds_back "$gpid" "$gbefore" ruya-gamedata "the replies"
     line="$(grep "^open $one " "$log")"
     [ "$line" = "open $one ok 1 $p_one" ] && ok "OpenRom $one: its one member, the planted bytes" || bad "OpenRom of $one: '$line', want 'open $one ok 1 $p_one'"
     line="$(grep "^open $big " "$log")"
@@ -1273,15 +1308,15 @@ check_roms() {
     [ "$line" = "ungranted not-allowed missing not-allowed " ] && ok "an ungranted and a missing id answer alike: not-allowed" \
         || bad "the ungranted and the missing id: '$line', want both not-allowed"
 
-    # RUY-1798: the box art through the door, by the same grants.
-    line="$(grep "^art $one " "$log")"
-    [ "$line" = "art $one ok 1 O_RDONLY $art" ] && ok "OpenRomArt $one: one read-only fd, the planted cover" \
-        || bad "OpenRomArt of $one: '$line', want 'art $one ok 1 O_RDONLY $art'"
-    line="$(grep "^art $big " "$log")"
-    [ "$line" = "art $big no-art 0" ] && ok "OpenRomArt $big (no cover): no-art and no fd" || bad "OpenRomArt of $big: '$line', want 'art $big no-art 0'"
-    line="$(grep -E '^art-(ungranted|missing) ' "$log" | tr '\n' ' ')"
-    [ "$line" = "art-ungranted not-allowed 0 art-missing not-allowed 0 " ] && ok "OpenRomArt of an ungranted and a missing id: not-allowed alike, no fd" \
-        || bad "OpenRomArt of the ungranted and the missing id: '$line', want both 'not-allowed 0'"
+    # RUY-1798, ADR-048 A33: the box art through the door, by the same grants; what it does not give is left out alike.
+    k="$big,$one,$set,$missing,$one"
+    line="$(grep "^art $k " "$log")"
+    [ "$line" = "art $k ok 1 1 $art" ] && ok "OpenRomArt of $one among a coverless, an ungranted and a missing id, asked twice: one read-only fd, the planted cover" \
+        || bad "OpenRomArt of the five: '$line', want 'art $k ok 1 1 $art'"
+    k="$big,$set,$missing"
+    line="$(grep "^art $k " "$log")"
+    [ "$line" = "art $k ok 0 0" ] && ok "OpenRomArt of a coverless, an ungranted and a missing id: ok, nothing and no fd" \
+        || bad "OpenRomArt of the coverless, the ungranted and the missing id: '$line', want 'art $k ok 0 0'"
 
     echo "--- the player withdrew $one: no new open, the fds A holds still read"
     k="$(primary_of "$p_one")"
@@ -1293,6 +1328,67 @@ check_roms() {
     [ "$line" = "after not-allowed" ] && ok "OpenRom $one after the withdrawal: not-allowed" || bad "OpenRom of $one after the withdrawal: '$line', want 'after not-allowed'"
     line="$(grep '^heldfd ' "$log")"
     [ "$line" = "heldfd $p_one" ] && ok "the fds of the earlier OpenRom still read the planted bytes" || bad "the held fds after the withdrawal: '$line', want 'heldfd $p_one'"
+}
+
+# RUY-2140 (ADR-048 A33): 32 covers in one reply, and an app that sends art calls and never reads. After check_roms: its
+# seed and its apps, started again with covers.json (vm-platform-probe.py `covers`) and roms.nes allowed.
+check_roms_covers() {
+    local app k n ids big art want dpid gpid before gbefore da db line sa
+    echo "--- 32 covers in one reply, and a reader that stalls (RUY-2140)"
+    for k in $ro_insts; do stop_app "$k" || { bad "$k is still in ListRunning 15 s after Stop"; return; }; done
+    ro_insts=""
+    ids="$(bash "$roms_check" seedids big)"; big="${ids##* }"
+    art="$(bash "$roms_check" seedart)"; ids="$(echo "$art" | cut -d: -f1 | paste -sd, -)"
+    want="ok 32 32 $(echo "$art" | paste -sd' ' -)"
+    da="$(dirname "$(log_of "$appa")")"; db="$(dirname "$(log_of "$appb")")"
+    for app in "$appa" "$appb"; do
+        ro_allow "$app" "$([ "$app" = "$appa" ] && echo A || echo B)" roms.nes || return
+        k="$(dirname "$(log_of "$app")")"
+        runuser -u "$user" -- mkdir -p "$k"
+        rm -f "$k/roms.json" "$k/platform.log"
+        printf '{"ids": "%s", "open": "%s", "stall": %s}\n' "$ids" "$big" "$([ "$app" = "$appa" ] && echo 20 || echo 0)" \
+            | runuser -u "$user" -- tee "$k/covers.json" >/dev/null
+    done
+    dpid="$(main_of ruya-platform)"; gpid="$(main_of ruya-gamedata)"
+    before="$(fds_of "$dpid")"; gbefore="$(fds_of "$gpid")"
+    ro_launch "$appb" B || return
+    wait_line "$appb" '^covers ' 60 || { bad "B's probe did not get to its covers: $(tail -n 3 "$(log_of "$appb")" 2>&1 | tr '\n' ' ')"; return; }
+    line="$(grep '^covers ' "$(log_of "$appb")")"
+    [ "$line" = "covers $want" ] && ok "OpenRomArt of 32 ids: 32 covers in one reply through xdg-dbus-proxy, each its token and a read-only fd of the planted bytes" \
+        || bad "OpenRomArt of the 32: '$(echo "$line" | cut -c1-200)...', want 'covers $(echo "$want" | cut -c1-120)...'"
+    fds_back "$dpid" "$before" "the door" "the 32 covers"
+    fds_back "$gpid" "$gbefore" ruya-gamedata "the 32 covers"
+
+    ro_launch "$appa" A || return
+    wait_line "$appa" '^stall ready$' 60 || { bad "A's probe did not get to its stall: $(tail -n 3 "$(log_of "$appa")" 2>&1 | tr '\n' ' ')"; return; }
+    sa="$(scope_of "$appa")"
+    for n in 1 2; do
+        touch "$da/stall-$n"
+        wait_line "$appa" "^stalled-$n " 120 || { bad "A's probe did not send its calls: $(tail -n 3 "$(log_of "$appa")" 2>&1 | tr '\n' ' ')"; return; }
+        line="$(grep "^stalled-$n " "$(log_of "$appa")")"
+        echo "info: A sent $(echo "$line" | cut -d' ' -f2) art calls of 32 covers and read no reply (its last send: ${line##* })"
+        fds_back "$dpid" "$before" "the door" "A's unread replies ($((n * 640)) fds)"
+        fds_back "$gpid" "$gbefore" ruya-gamedata "A's unread replies ($((n * 640)) fds)"
+        touch "$db/open-$n"
+        wait_line "$appb" "^covers-$n " 60 || { bad "B's calls beside A's stall got no answer: $(tail -n 3 "$(log_of "$appb")" 2>&1 | cut -c1-200 | tr '\n' ' ')"; return; }
+        line="$(grep "^open-$n " "$(log_of "$appb")")"
+        [ "$line" = "open-$n ok 128 $(planted_of "$big")" ] && ok "beside A's $((n * 640)) unread fds B's OpenRom of the set of 128 is ok, each member the planted bytes" \
+            || bad "B's OpenRom beside A's $((n * 640)) unread fds: '$(echo "$line" | cut -c1-160)...', want 'open-$n ok 128 <the plant>'"
+        line="$(grep "^covers-$n " "$(log_of "$appb")")"
+        [ "$line" = "covers-$n $want" ] && ok "and its OpenRomArt of the 32 gives them all" || bad "B's OpenRomArt beside A's $((n * 640)) unread fds: '$(echo "$line" | cut -c1-200)...'"
+    done
+    [ "$(main_of ruya-platform) $(main_of ruya-gamedata)" = "$dpid $gpid" ] && ok "the door and ruya-gamedata ran on" \
+        || bad "a service was restarted: the door $dpid, now $(main_of ruya-platform), ruya-gamedata $gpid, now $(main_of ruya-gamedata)"
+    touch "$da/stall-end"
+    # What became of A is no verdict: its connection, its proxy or itself may end for what it did not read.
+    wait_line "$appa" '^(withheld: )?drained ' 60   # "withheld: " is a host fake's: the line does not come
+    if grep -q '^drained ' "$(log_of "$appa")"; then
+        line="$(grep '^drained ' "$(log_of "$appa")")"
+        echo "info: the stalled A then read $(echo "$line" | cut -d' ' -f2) replies with $(echo "$line" | cut -d' ' -f3) fds (${line##* })"
+    else
+        echo "info: the stalled A wrote no more: $(tail -n 1 "$(log_of "$appa")" 2>&1)"
+    fi
+    [ -n "$sa" ] && [ "$(scope_of "$appa")" = "$sa" ] && echo "info: the stalled A's sandbox still runs ($sa)" || echo "info: the stalled A's sandbox ended"
 }
 
 # The C samples as Flatpaks (rom-reader RUY-1308, chip8 RUY-1534): sample_build <app> <binary> writes the app, whose
@@ -2128,25 +2224,31 @@ check_manage_restart() {
 }
 
 # RUY-1834 (ADR-048 A11.10, A14 point 4): the admin's manager reads any entry's box art and deletes all of it. vm-roms-check.sh
-# seed big plants its nes entries, the single file with a cover; the launched instance (a registered connection of its own)
-# gets one read-only fd of the planted bytes for it and no-art for the set, then its DeleteArtwork is ok, EntriesChanged
-# names the single file in `changed`, its OpenArt is no-art, and the box art folder is empty. `clean` removes the seed.
+# seed big plants its nes entries, 32 with a cover; the launched instance (a registered connection of its own) gets one
+# read-only fd of the planted bytes for each of the 32 in one reply (ADR-048 A33) and nothing for the set, neither service
+# holds an fd more, then its DeleteArtwork is ok, EntriesChanged names the single file in `changed`, its OpenArt gives
+# nothing, and the box art folder is empty. `clean` removes the seed.
 check_manage_art() {
-    local ids set one art out line
+    local ids set one art covers dpid gpid before gbefore out line
     echo "--- the manager's box art (RUY-1834): OpenArt of any entry; the admin's DeleteArtwork empties $romart"
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
     ids="$(bash "$roms_check" seedids big)"; set="${ids%% *}"; one="${ids#* }"; one="${one%% *}"
     mg_seeded=1
     out="$(bash "$roms_check" seed big 2>&1)"
-    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries, $one with a cover" \
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the seeded nes entries, 32 with a cover" \
         || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
-    art="$(bash "$roms_check" seedart)"
-    out="$(mg_ask "$user" "$mg_dir" register "OpenArt=$one" "OpenArt=$set" DeleteArtwork "entries=$mg_wait" "OpenArt=$one")"
-    line="$(echo "$out" | grep "^art $one " | head -1)"
-    [ "$line" = "art $one ok 1 O_RDONLY $art" ] && ok "the manager's OpenArt $one: one read-only fd, the planted cover" \
-        || bad "the manager's OpenArt of $one: '$line', want 'art $one ok 1 O_RDONLY $art'"
+    art="$(bash "$roms_check" seedart)"; covers="$(echo "$art" | cut -d: -f1 | paste -sd, -)"
+    dpid="$(main_of ruya-platform)"; gpid="$(main_of ruya-gamedata)"
+    before="$(fds_of "$dpid")"; gbefore="$(fds_of "$gpid")"
+    out="$(mg_ask "$user" "$mg_dir" register "OpenArt=$covers" "OpenArt=$set")"
+    line="$(echo "$out" | grep "^art $covers ")"
+    [ "$line" = "art $covers ok 32 32 $(echo "$art" | paste -sd' ' -)" ] && ok "the manager's OpenArt of 32 ids: 32 covers in one reply, each its token and a read-only fd of the planted bytes" \
+        || bad "the manager's OpenArt of the 32: '${line#"art $covers "}', want 'ok 32 32 $(echo "$art" | head -1) ...'"
     line="$(echo "$out" | grep "^art $set ")"
-    [ "$line" = "art $set no-art 0" ] && ok "the manager's OpenArt $set (no cover): no-art and no fd" || bad "the manager's OpenArt of $set: '$line', want 'art $set no-art 0'"
+    [ "$line" = "art $set ok 0 0" ] && ok "the manager's OpenArt $set (no cover): ok, nothing and no fd" || bad "the manager's OpenArt of $set: '$line', want 'art $set ok 0 0'"
+    fds_back "$dpid" "$before" "the door" "the manager's covers"
+    fds_back "$gpid" "$gbefore" ruya-gamedata "the manager's covers"
+    out="$(mg_ask "$user" "$mg_dir" register DeleteArtwork "entries=$mg_wait" "OpenArt=$covers")"
     [ "$(echo "$out" | mg_status DeleteArtwork)" = ok ] && ok "the admin's DeleteArtwork: ok" || bad "the admin's DeleteArtwork: '$(echo $out)', want ok"
     line="$(echo "$out" | grep '^entries ')"
     case "$line" in
@@ -2154,8 +2256,8 @@ check_manage_art() {
             && ok "the manager heard EntriesChanged with $one in changed" || bad "EntriesChanged: '$line', want $one in changed" ;;
         *) bad "the manager's EntriesChanged after DeleteArtwork: '$line', want 'entries - - <changed, $one among them>'" ;;
     esac
-    line="$(echo "$out" | grep "^art $one " | tail -1)"
-    [ "$line" = "art $one no-art 0" ] && ok "after it the manager's OpenArt $one: no-art and no fd" || bad "the manager's OpenArt of $one after DeleteArtwork: '$line', want 'art $one no-art 0'"
+    line="$(echo "$out" | grep "^art $covers ")"
+    [ "$line" = "art $covers ok 0 0" ] && ok "after it the manager's OpenArt of the 32: ok, nothing and no fd" || bad "the manager's OpenArt of the 32 after DeleteArtwork: '${line#"art $covers "}', want 'ok 0 0'"
     out="$(ls -A "$romart" 2>&1)"
     [ -z "$out" ] && ok "DeleteArtwork emptied $romart" || bad "DeleteArtwork left in $romart: $(echo "$out" | tr '\n' ' ')"
     bash "$roms_check" clean >/dev/null 2>&1 && mg_seeded=""
@@ -2315,6 +2417,7 @@ roms)
     signed_in || exit 1
     stop_all; drop_apps
     check_roms
+    [ "$fail" = 0 ] && check_roms_covers
     ro_clean
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 rom-reader)

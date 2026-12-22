@@ -26,7 +26,7 @@
 //!   shell hears every end it did not give itself, with who ended it (`ManageClosed`,
 //!   [`EndedBy`]; its own answer it learns from the reply). There is no app-side cancel in v1.
 //! - **Direct calls** forward to GameData1 ([`GameDataManage`]; OpenArt through the ROM door's
-//!   `GameData::open_art`, one fd of the ROM doors' one budget); FixMatch, SetSetting and
+//!   `GameData::open_art`, with its seat and its share of the fds in flight); FixMatch, SetSetting and
 //!   DeleteArtwork are an admin's. Who may cancel which job is GameData1's rule (A12.1 point 5), applied to the actor
 //!   the door passes (the caller's profile and whether it is an admin, A12.2 point 1); the door
 //!   keeps no job map. Sets are one entry: the door checks the entry ids' form, that they are
@@ -50,7 +50,7 @@ use std::time::Instant;
 
 use ruya_flatpak::reserved::{extensions_admissible, ExtensionsKey, ImageExtensions, ReservedRefs};
 use ruya_flatpak::{launch_extra_args, recorded_extra_args, valid_app_id, RUN_CONTEXT_ARGS};
-use ruya_ids::valid_entry_id;
+use ruya_ids::{art_ids, valid_entry_id};
 use ruya_systems::Systems;
 
 use crate::capabilities::{State, ROMS_MANAGE};
@@ -61,12 +61,12 @@ use crate::gamedata::{
 };
 use crate::identity::{parse_flatpak_info, Caller, Identity, InstanceKeys};
 use crate::limits::{
-    MAX_CANDIDATES, MAX_FDS_IN_FLIGHT, MAX_JOB_ID, MAX_MATCH, MAX_PAGE, MAX_QUERY, MAX_REQUEST,
-    MAX_ROM_ID, MAX_SETTING, REQUEST_FOR,
+    MAX_CANDIDATES, MAX_JOB_ID, MAX_MATCH, MAX_PAGE, MAX_QUERY, MAX_REQUEST, MAX_ROM_ID,
+    MAX_SETTING, REQUEST_FOR,
 };
 use crate::registry::Handler;
 use crate::roms::{
-    self, instance, system_id, ArgValue, Args, EndedBy, FdLease, Held, Instance, Outbox, Outgoing,
+    self, instance, system_id, ArgValue, Args, EndedBy, Instance, OpenedArt, Outbox, Outgoing,
     RequestIds,
 };
 use crate::Status;
@@ -990,13 +990,11 @@ fn forwarded(status: GameDataStatus) -> Status {
         GameDataStatus::NotFound => Status::NotFound,
         GameDataStatus::NotAllowed => Status::NotAllowed,
         GameDataStatus::Busy => Status::Busy,
-        // OpenArt's word (RUY-1834): Platform1 has the same `no-art`.
-        GameDataStatus::NoArt => Status::NoArt,
         GameDataStatus::Ok | GameDataStatus::Failed => Status::Failed,
     }
 }
 
-/// The gate, then `check` on the door with who called (the arguments, a lease), under the core's
+/// The gate, then `check` on the door with who called (the arguments, a seat), under the core's
 /// lock; never across the GameData1 call that follows.
 fn begin<T>(
     core: &Mutex<Platform>,
@@ -1143,28 +1141,24 @@ pub async fn delete_artwork<G: GameDataManage>(
     }
 }
 
-/// `OpenArt(id)` (RUY-1834): the read-only fd of the entry's box art, forwarded from GameData1's
-/// OpenArt for any admitted manager. A manager sees the whole collection (entries that need a
-/// system included, as GameData1's OpenArt does), so the id is not looked up first: GameData1's
-/// `not-found` and `no-art` reach it as they are ([`forwarded`]). Its one fd is drawn from the ROM
-/// doors' one budget ([`roms::fd_lease`]) before GameData1 is asked, `rate-limited` past it, and
-/// is given back once the fd is closed after the reply ([`Held`]).
+/// `OpenArt(ids)` (RUY-1834, ADR-048 A33): the box art of the entries `ids`, for any admitted
+/// manager. A manager sees the whole collection (entries that need a system included, as
+/// GameData1's OpenArt does), so the ids are not looked up first and nothing is taken out after.
+/// The seat, the fds and the check of GameData1's answer are the ROM door's ([`roms::art_seat`],
+/// [`roms::fetch_art`]).
 pub async fn open_art<G: GameData>(
     core: &Mutex<Platform>,
     gd: &G,
     caller: &Caller<'_>,
-    id: &str,
+    ids: Vec<String>,
     now: Instant,
-) -> Result<Held<G::Fd, FdLease>, Status> {
-    let (id, mut lease) = begin(core, caller, None, now, |door, _| {
-        Ok((entry_id(id)?, roms::fd_lease(door)?))
+) -> Result<OpenedArt<G::Fd>, Status> {
+    let (ids, seat) = begin(core, caller, None, now, |door, who| {
+        let ids = art_ids(ids).ok_or(Status::InvalidArgument)?;
+        let seat = roms::art_seat(door, who, ids.len())?;
+        Ok((ids, seat))
     })?;
-    if !lease.carry(1) {
-        eprintln!("ruya-platform: RomsManage.OpenArt refused, {MAX_FDS_IN_FLIGHT} fds in flight");
-        return Err(Status::RateLimited);
-    }
-    let fd = gd.open_art(&id).await.map_err(forwarded)?;
-    Ok(Held::leased(fd, lease))
+    roms::fetch_art(core, gd, seat, &ids, |_, _| Ok(())).await
 }
 
 /// `ListJobs()`: the jobs of the served kinds, each rebuilt for the caller ([`served_job`]: `mine`
@@ -1528,6 +1522,7 @@ mod tests {
     use crate::door::tests::{App, World, APP};
     use crate::door::{Directory, Manager};
     use crate::gamedata::fake::{entry, FakeGameData, FakeManage, FakeValue};
+    use crate::limits::MAX_ART_FDS;
     use crate::roms::{closed, ClosedNotice, Roms, INTERFACE as ROMS};
     use futures_lite::future::block_on;
     use std::sync::Arc;
@@ -3705,27 +3700,25 @@ mod tests {
             (GameDataStatus::NotFound, Status::NotFound),
             (GameDataStatus::NotAllowed, Status::NotAllowed),
             (GameDataStatus::Busy, Status::Busy),
-            // OpenArt's word (RUY-1834): Platform1 has the same.
-            (GameDataStatus::NoArt, Status::NoArt),
             (GameDataStatus::Failed, Status::Failed),
         ] {
             assert_eq!(call(gamedata), [door; 11], "{gamedata:?}");
         }
         assert_eq!(
             GameDataStatus::ALL.len(),
-            7,
+            6,
             "every status of GameData1 is above"
         );
     }
 
-    /// RUY-1834: OpenArt is any admitted manager's (a standard profile's too) and sees the whole
-    /// collection, an entry that needs a system included; GameData1's `no-art` and `not-found`
-    /// reach it as they are. An app that is no manager and an id that is none are refused before
-    /// GameData1 is asked. Its one fd is counted in the ROM doors' one budget until it is closed,
-    /// and with that budget full it is `rate-limited` before OpenArt is asked.
+    /// RUY-1834, ADR-048 A33: OpenArt is any admitted manager's (a standard profile's too) and sees
+    /// the whole collection, an entry that needs a system included; an id without art and one no
+    /// entry has are left out. An app that is no manager and a list that is none are refused before
+    /// GameData1 is asked. Its seat and fds are the ROM door's: a second call is `busy`, its covers
+    /// count until the reply is gone, and past the bound it is `rate-limited` and asks nothing.
     #[test]
-    fn open_art_draws_one_fd_of_the_rom_doors_budget_for_any_admitted_manager() {
-        let (t, apps) = setup(&[(2, MANAGER, "1"), (2, APP, "2")]);
+    fn open_art_serves_any_admitted_manager_within_the_rom_doors_bounds() {
+        let (t, apps) = setup(&[(2, MANAGER, "1"), (2, APP, "2"), (2, MANAGER, "3")]);
         t.active("p2");
         let gd = FakeGameData::default();
         gd.add(1, "snes", 1);
@@ -3741,37 +3734,44 @@ mod tests {
                 .expect("registered")
                 .fds_in_flight()
         };
-        let art = |a: &App, id: &str| block_on(open_art(&t.core, &gd, &a.caller(), id, t.now));
-        let held = art(&apps[0], &entry(1)).expect("a standard profile's manager opens it");
-        assert_eq!(held.fd().member, format!("{}-c0ver1.webp", entry(1)));
-        assert_eq!((in_flight(), gd.live_fds()), (1, 1));
-        drop(held);
+        let art =
+            |a: &App, ids: Vec<String>| block_on(open_art(&t.core, &gd, &a.caller(), ids, t.now));
+        let of = |ns: &[u8]| ns.iter().map(|n| entry(*n)).collect::<Vec<_>>();
+        let got = art(&apps[0], of(&[3, 2, 9, 1, 3])).expect("a standard profile's manager");
+        let names: Vec<&str> = got.covers().iter().map(|c| c.fd.member.as_str()).collect();
+        assert_eq!(
+            names,
+            [(3, "c0ver3"), (1, "c0ver1")].map(|(n, t)| format!("{}-{t}.webp", entry(n)))
+        );
+        assert_eq!((in_flight(), gd.live_fds()), (2, 2));
+        assert_eq!(art(&apps[0], of(&[1])).err(), Some(Status::Busy));
+        drop(got.into_records());
         assert_eq!(
             (in_flight(), gd.live_fds()),
             (0, 0),
             "given back once closed"
         );
-        assert!(
-            art(&apps[0], &entry(3)).is_ok(),
-            "an entry that needs a system is the manager's too"
-        );
-        assert_eq!(art(&apps[0], &entry(2)).err(), Some(Status::NoArt));
-        assert_eq!(art(&apps[0], &entry(9)).err(), Some(Status::NotFound));
-        let asked = gd.art_opens.load(std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(art(&apps[0], "x").err(), Some(Status::InvalidArgument));
-        assert_eq!(art(&apps[1], &entry(1)).err(), Some(Status::NotAllowed));
-        let mut full = roms::fd_lease(&mut t.door()).expect("the Roms door's");
-        assert!(full.carry(MAX_FDS_IN_FLIGHT));
-        assert_eq!(art(&apps[0], &entry(1)).err(), Some(Status::RateLimited));
-        assert_eq!(
-            gd.art_opens.load(std::sync::atomic::Ordering::SeqCst),
-            asked,
-            "none of those asked GameData1"
-        );
-        assert_eq!(in_flight(), MAX_FDS_IN_FLIGHT);
+        let none = art(&apps[0], of(&[2, 9])).expect("ok");
+        assert!(none.covers().is_empty());
+        drop(none);
+
+        let asked = || gd.art_opens.load(std::sync::atomic::Ordering::SeqCst);
+        let before = asked();
+        for bad in [of(&[]), vec![entry(1); 33], vec![entry(1), "x".to_owned()]] {
+            assert_eq!(art(&apps[0], bad).err(), Some(Status::InvalidArgument));
+        }
+        assert_eq!(art(&apps[1], of(&[1])).err(), Some(Status::NotAllowed));
+        let full = {
+            let mut door = t.door();
+            let other = admit(&mut door, &apps[2].caller(), None, t.now).expect("a manager");
+            roms::art_seat(&mut door, &other, MAX_ART_FDS).expect("fits")
+        };
+        assert_eq!(art(&apps[0], of(&[1])).err(), Some(Status::RateLimited));
+        assert_eq!(asked(), before, "none of those asked GameData1");
+        assert_eq!(in_flight(), MAX_ART_FDS);
         drop(full);
-        *gd.art_fail.lock().expect("fake") = Some(GameDataStatus::Failed);
-        assert_eq!(art(&apps[0], &entry(1)).err(), Some(Status::Failed));
+        *gd.art_fail.lock().expect("fake") = Some(GameDataStatus::NotFound);
+        assert_eq!(art(&apps[0], of(&[1])).err(), Some(Status::Failed));
         assert_eq!((in_flight(), gd.live_fds()), (0, 0));
     }
 

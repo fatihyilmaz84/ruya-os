@@ -3,7 +3,7 @@
 that is not ruya-platform without reading its request, and closes, so the probe's send, 2 s after it connected,
 gets EPIPE while the refusal is already queued (SOCK_SEQPACKET keeps it). helper() must still read that
 refusal. The sockets, the pidfd and the sleep are fakes, so this runs on a host without AF_UNIX
-SOCK_SEQPACKET. Also (RUY-1307) the probe's `roms` flow over a fake
+SOCK_SEQPACKET. Also (RUY-1307) the probe's `roms` flow and (RUY-2140) its `covers` flow over a fake
 connection, and (RUY-1723) the 64-bit types of vm-roms-probe.py's codec. Run by scripts/test-vm-checks.sh. Prints "    ok   ..." and "    FAIL ..." lines like that
 script; exit 1 on a failure."""
 import hashlib
@@ -15,6 +15,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import types
 
 sys.dont_write_bytecode = True
@@ -111,7 +112,9 @@ rp = types.SimpleNamespace(DBusError=FakeError, err=fake_err, access_of=lambda f
 
 class FakeConn:
     """The door as the probe sees it: the request is allowed by the stored keys, ONE (until the withdrawal)
-    and BIG open, SET and GHOST do not; OpenRomArt (RUY-1798) gives ONE's cover, BIG has none."""
+    and BIG open, SET and GHOST do not; OpenRomArt (RUY-1798, ADR-048 A33) gives each id of `covers` once."""
+
+    covers = (ONE,)
 
     def __init__(self, withdrawn, request_error=None, answer=True):
         self.withdrawn, self.request_error, self.answer = withdrawn, request_error, answer
@@ -124,12 +127,12 @@ class FakeConn:
             if self.request_error:
                 raise FakeError(self.request_error)
             return ("ok", "req1"), []
-        rom = args[0]
         if member == "OpenRomArt":
-            if rom == ONE:
-                self.next_fd += 1
-                return ("ok", [0]), [self.next_fd - 1]
-            return ("no-art" if rom == BIG else "not-allowed", []), []
+            given = [i for i in dict.fromkeys(args[0]) if i in self.covers]
+            fds = list(range(self.next_fd, self.next_fd + len(given)))
+            self.next_fd += len(fds)
+            return ("ok", [(eid, "c0ffee02", n) for n, eid in enumerate(given)]), fds
+        rom = args[0]
         if rom in (ONE, BIG) and not (rom == ONE and os.path.exists(self.withdrawn)):
             count = 1 if rom == ONE else 3
             fds = list(range(self.next_fd, self.next_fd + count))
@@ -143,15 +146,22 @@ class FakeConn:
         return {"type": 4, "f": {2: probe.ROMS, 3: "RomAccessResponse"}, "args": ["req1", "ok", [BIG, ONE]], "fds": []}
 
 
+ART = ",".join((BIG, ONE, SET, GHOST, ONE))
+
+
 def refuse_rdwr(path, flags):
     raise OSError(30, "Read-only file system")
+
+
+# The real clock, and no pause between two calls.
+NO_PACE = types.SimpleNamespace(monotonic=time.monotonic, sleep=lambda seconds: None)
 
 
 def run_roms(**conn_args):
     """probe.roms over a FakeConn in a fresh data folder; returns (log lines, the conn, the fds closed)."""
     work = tempfile.mkdtemp()
     with open(os.path.join(work, "roms.json"), "w") as f:
-        json.dump({"system": "nes", "sha1s": ["ab" * 20, "cd" * 20], "open": [ONE, BIG], "art": [ONE, BIG], "ungranted": SET,
+        json.dump({"system": "nes", "sha1s": ["ab" * 20, "cd" * 20], "open": [ONE, BIG], "art": [ART, "%s,%s" % (BIG, GHOST)], "ungranted": SET,
                    "missing": GHOST}, f)
     open(os.path.join(work, "go"), "w").close()
     closed = []
@@ -166,7 +176,7 @@ def run_roms(**conn_args):
 
     probe.read_all = lambda fd: b"bytes %d" % fd
     probe.os = types.SimpleNamespace(path=os.path, close=closed.append, open=refuse_rdwr, O_RDWR=os.O_RDWR)
-    probe.time = __import__("time")
+    probe.time = NO_PACE
     conn = FakeConn(os.path.join(work, "withdrawn"), **conn_args)
     log = Log()
     try:
@@ -184,8 +194,7 @@ want = [
     "open %s ok 1 m0.bin=%s" % (ONE, sha(100)), "rdwr %s EROFS" % ONE,
     "open %s ok 3 m0.bin=%s,m1.bin=%s,m2.bin=%s" % (BIG, sha(101), sha(102), sha(103)), "rdwr %s EROFS" % BIG,
     "ungranted not-allowed", "missing not-allowed",
-    "art %s ok 1 O_RDONLY %s" % (ONE, sha(104)), "art %s no-art 0" % BIG,
-    "art-ungranted not-allowed 0", "art-missing not-allowed 0",
+    "art %s ok 1 1 %s:c0ffee02:O_RDONLY:%s" % (ART, ONE, sha(104)), "art %s,%s ok 0 0" % (BIG, GHOST),
     "opened", "after not-allowed", "heldfd m0.bin=%s" % sha(100), "done",
 ]
 check("roms: the request, the opens, the two refusals, the covers, the withdrawal and the kept fd, in order", got == want,
@@ -195,6 +204,65 @@ check("roms: the request is a hash of the given sha1s",
                         ("hash", [("system", ("s", "nes")), ("sha1s", ("as", ["ab" * 20, "cd" * 20]))])), conn.calls[0])
 check("roms: every fd is closed, the cover's too, the kept one last", closed == [101, 102, 103, 104, 100], closed)
 check("roms: the wait for the answer has a timeout, lifted after", conn.timeouts == [30, None], conn.timeouts)
+
+# RUY-2140: the covers flow: one call of every id, then on the check's files the opens beside a stalled app; the stalled
+# app sends its calls, reads nothing until `stall-end`, and then what it was sent.
+COVERS = ["%032x" % n for n in range(32)]
+
+
+class CoversConn(FakeConn):
+    covers = tuple(COVERS)
+    sent, cut = 0, 99
+
+    def send_call(self, dest, path, iface, member, sig="", args=(), fds=()):
+        if self.sent == self.cut:
+            raise BrokenPipeError()
+        self.calls.append((member, sig, args))
+        self.sent += 1
+
+    def next(self):
+        if self.sent == 0:
+            raise EOFError("bus closed")
+        self.sent -= 1
+        fds = [self.next_fd, self.next_fd + 1]
+        self.next_fd += 2
+        return {"type": 2, "f": {}, "args": [], "fds": fds}
+
+
+def run_covers(files, cut=99, **config):
+    work = tempfile.mkdtemp()
+    with open(os.path.join(work, "covers.json"), "w") as f:
+        json.dump({"ids": ",".join(COVERS), "open": BIG, **config}, f)
+    for name in files:
+        open(os.path.join(work, name), "w").close()
+    closed = []
+    probe.os = types.SimpleNamespace(path=os.path, close=closed.append)
+    probe.time = NO_PACE
+    conn, log = CoversConn(os.path.join(work, "none")), io.StringIO()
+    conn.cut = cut
+    try:
+        probe.covers(rp, conn, work, log)
+    finally:
+        probe.os = os
+        shutil.rmtree(work)
+    return log.getvalue().splitlines(), conn, closed
+
+
+got, conn, closed = run_covers(["open-1", "open-2"], stall=0)
+arts = lambda first: "ok 32 32 " + " ".join("%s:c0ffee02:O_RDONLY:%s" % (eid, sha(first + n)) for n, eid in enumerate(COVERS))  # noqa: E731
+opened = lambda first: "ok 3 " + ",".join("m%d.bin=%s" % (n, sha(first + n)) for n in range(3))  # noqa: E731
+check("covers: the 32 in one call, then the set and the 32 for each of the check's files",
+      got == ["covers " + arts(100), "open-1 " + opened(132), "covers-1 " + arts(135), "open-2 " + opened(167), "covers-2 " + arts(170)],
+      "\n".join(got))
+check("covers: the call's one argument is the list of ids", conn.calls[0] == ("OpenRomArt", "as", (COVERS,)), conn.calls[0])
+check("covers: every fd is closed", closed == list(range(100, 202)), closed)
+got, conn, closed = run_covers(["stall-1", "stall-2", "stall-end"], stall=2)
+check("covers: the stalled app sends its calls, and reads the replies only at the end",
+      got == ["stall ready", "stalled-1 2 ok", "stalled-2 4 ok", "drained 4 8 ok"] and len(conn.calls) == 4 and closed == list(range(100, 108)),
+      "\n".join(got))
+got, conn, closed = run_covers(["stall-1", "stall-2", "stall-end"], stall=2, cut=1)
+check("covers: a stalled app whose connection is cut says so and sends no more",
+      got[:3] == ["stall ready", "stalled-1 1 BrokenPipeError", "stalled-2 1 BrokenPipeError"], "\n".join(got))
 
 got, conn, closed = run_roms(request_error="org.freedesktop.DBus.Error.AccessDenied")
 check("roms: a refused request is logged and nothing waits for an answer",

@@ -6,10 +6,10 @@ type), also inside a Flatpak sandbox through /run/host. Roles of vm-roms-check.s
                     members, each fd's flags, mode and owner, and whether /proc/self/fd/N reopens
                     read-only and for writing, first as the caller, then (with <user>) after dropping
                     to that user
-  gd-art <id>       OpenArt(id) of org.ruyaos.GameData1 as the caller (root; RUY-1796, `ah` since RUY-1826):
-                    ART status=<s> kind=none count=0 when the reply carries no fd, else ART status=<s>
-                    kind=file|pipe|other flags=<access> mode=<mode> bytes=<what the first fd reads>
-                    count=<fds>, then for `ok` with one fd whether /proc/self/fd/N reopens read-only and for
+  gd-art <id>[,<id>...]   OpenArt(ids) of org.ruyaos.GameData1 as the caller (root; RUY-1796, a batch since
+                    ADR-048 A33; "" for no id): ART status=<s> covers=<records> fds=<fds>, then for each record
+                    COVER id=<id> token=<token> kind=file|pipe|other flags=<access> mode=<mode> bytes=<what its
+                    fd reads>, and for a reply of one record whether /proc/self/fd/N reopens read-only and for
                     writing (the member named `art`)
   gd-call <socket> <member>   one call without arguments to GameData1 over the bus at <socket> ("-" for
                     the system bus): prints CALL ok or CALL <error name>
@@ -281,8 +281,12 @@ class Conn:
             self.sock.sendall(data)
         return self.serial
 
+    def send_call(self, dest, path, iface, member, sig="", args=(), fds=()):
+        """Sends a method call and reads nothing; its serial."""
+        return self._send(1, [(1, ("o", path)), (2, ("s", iface)), (3, ("s", member)), (6, ("s", dest))], sig, args, fds)
+
     def call(self, dest, path, iface, member, sig="", args=(), fds=()):
-        serial = self._send(1, [(1, ("o", path)), (2, ("s", iface)), (3, ("s", member)), (6, ("s", dest))], sig, args, fds)
+        serial = self.send_call(dest, path, iface, member, sig, args, fds)
         while True:
             m = self._read()
             if m["type"] in (2, 3) and m["f"].get(5) == serial:
@@ -544,33 +548,29 @@ def role_gd_open(rid, user=""):
         os.close(fd)
 
 
-def role_gd_art(rid):
+def role_gd_art(ids):
     import stat
 
     conn = Conn()
     try:
-        (status, idxs), fds = conn.call(GD1, GD1_PATH, GD1, "OpenArt", "s", (rid,))
+        (status, covers), fds = conn.call(GD1, GD1_PATH, GD1, "OpenArt", "as", ([i for i in ids.split(",") if i],))
     except DBusError as e:
         print(f"ART error={e.name}")
         return
-    # `ah` (RUY-1826): exactly one fd on ok, none on any other status.
-    if not idxs:
-        print(f"ART status={status} kind=none count=0")
-    else:
-        fd = fds[idxs[0]]
+    print(f"ART status={status} covers={len(covers)} fds={len(fds)}")
+    for eid, token, idx in covers:
+        fd = fds[idx]
         st = os.fstat(fd)
         kind = "file" if stat.S_ISREG(st.st_mode) else "pipe" if stat.S_ISFIFO(st.st_mode) else "other"
-        acc = ACCESS[fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE]
         size = 0
         while True:
             chunk = os.read(fd, 65536)
             if not chunk:
                 break
             size += len(chunk)
-        print(f"ART status={status} kind={kind} flags={acc} mode={st.st_mode & 0o7777:04o} bytes={size} "
-              f"count={len(idxs)}")
-        if status == "ok" and len(idxs) == 1:
-            reopen_lines([("art", idxs[0])], fds, "root" if os.getuid() == 0 else str(os.getuid()))
+        print(f"COVER id={eid} token={token} kind={kind} flags={access_of(fd)} mode={st.st_mode & 0o7777:04o} bytes={size}")
+    if len(covers) == 1:
+        reopen_lines([("art", covers[0][2])], fds, "root" if os.getuid() == 0 else str(os.getuid()))
     for f in fds:
         os.close(f)
 

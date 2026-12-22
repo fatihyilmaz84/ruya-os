@@ -22,20 +22,17 @@ pub enum GameDataStatus {
     NotAllowed,
     /// FixMatch: an import or another change of the collection runs (RUY-1399).
     Busy,
-    /// OpenArt: the entry has no box art (RUY-1796; the doors that ask: RUY-1798, RUY-1834).
-    NoArt,
     Failed,
 }
 
 impl GameDataStatus {
     /// Every status, in the order of GameData1's header.
-    pub const ALL: [GameDataStatus; 7] = [
+    pub const ALL: [GameDataStatus; 6] = [
         GameDataStatus::Ok,
         GameDataStatus::InvalidArgument,
         GameDataStatus::NotFound,
         GameDataStatus::NotAllowed,
         GameDataStatus::Busy,
-        GameDataStatus::NoArt,
         GameDataStatus::Failed,
     ];
 
@@ -46,7 +43,6 @@ impl GameDataStatus {
             GameDataStatus::NotFound => "not-found",
             GameDataStatus::NotAllowed => "not-allowed",
             GameDataStatus::Busy => "busy",
-            GameDataStatus::NoArt => "no-art",
             GameDataStatus::Failed => "failed",
         }
     }
@@ -80,6 +76,15 @@ pub struct Entry<R> {
     pub record: R,
 }
 
+/// One record of `OpenArt`: the entry, the token of its art and a read-only fd of exactly the bytes
+/// that token names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cover<F> {
+    pub id: String,
+    pub token: String,
+    pub fd: F,
+}
+
 /// The calls of GameData1 the door makes. Each answers its entries or members, else the status it
 /// gave (never `Ok`).
 pub trait GameData: Sync {
@@ -105,11 +110,15 @@ pub trait GameData: Sync {
         id: &str,
     ) -> impl Future<Output = Result<Vec<(String, Self::Fd)>, GameDataStatus>> + Send;
 
-    /// The read-only fd of the entry `id`'s box art (`OpenArt`, RUY-1796): `NoArt` when it has
-    /// none, `NotFound` when the index holds no such entry. GameData1 looks the id up in its whole
-    /// index, entries that need a system included: the door asks only after its own lookup in the
-    /// app's view (`roms::open_rom_art`).
-    fn open_art(&self, id: &str) -> impl Future<Output = Result<Self::Fd, GameDataStatus>> + Send;
+    /// The box art of the entries `ids` (`OpenArt`, RUY-1796, ADR-048 A33): an entry the index does
+    /// not have, one without art and one whose file does not open are left out. GameData1 looks in
+    /// its whole index, entries that need a system included: the door asks for an app only after its
+    /// own lookup in the app's view (`roms::open_rom_art`), and checks the answer
+    /// (`roms::fetch_art`).
+    fn open_art(
+        &self,
+        ids: &[String],
+    ) -> impl Future<Output = Result<Vec<Cover<Self::Fd>>, GameDataStatus>> + Send;
 }
 
 /// A record GameData1 serves (`a{sv}`), its values as the client reads them.
@@ -304,8 +313,13 @@ pub(crate) mod fake {
         pub lists: AtomicUsize,
         pub opens: AtomicUsize,
         pub art_opens: AtomicUsize,
-        /// `open_art` answers this status instead, when set (a cover removed meanwhile).
+        /// `open_art` answers this status instead, when set.
         pub art_fail: Mutex<Option<GameDataStatus>>,
+        /// `open_art` answers these (id, token) pairs instead, each with an fd, when set: a
+        /// GameData1 that does not keep to its contract.
+        pub art_answer: Mutex<Option<Vec<(String, String)>>>,
+        /// The ids of each `open_art`.
+        pub art_asked: Mutex<Vec<Vec<String>>>,
         /// The filters `list_entries` was given.
         pub filters: Mutex<Vec<Filter>>,
         pub live: Arc<AtomicUsize>,
@@ -449,8 +463,9 @@ pub(crate) mod fake {
                 .collect())
         }
 
-        async fn open_art(&self, id: &str) -> Result<FakeFd, GameDataStatus> {
+        async fn open_art(&self, ids: &[String]) -> Result<Vec<Cover<FakeFd>>, GameDataStatus> {
             self.art_opens.fetch_add(1, Ordering::SeqCst);
+            self.art_asked.lock().expect("fake").push(ids.to_vec());
             let meanwhile = self.on_open.lock().expect("fake").take();
             if let Some(meanwhile) = meanwhile {
                 meanwhile();
@@ -459,27 +474,30 @@ pub(crate) mod fake {
                 return Err(status);
             }
             // The whole index, entries that need a system included (GameData1's `index.get`).
-            let token = [&self.entries, &self.unlisted]
+            let token = |id: &String| {
+                [&self.entries, &self.unlisted].into_iter().find_map(|l| {
+                    let list = l.lock().expect("fake");
+                    let record = list.iter().find(|e| e.id == *id)?.record();
+                    record.get("art")?.text().map(str::to_owned)
+                })
+            };
+            let answer = self.art_answer.lock().expect("fake").clone();
+            let answer = answer.unwrap_or_else(|| {
+                ids.iter()
+                    .filter_map(|id| Some((id.clone(), token(id).filter(|t| !t.is_empty())?)))
+                    .collect()
+            });
+            Ok(answer
                 .into_iter()
-                .find_map(|list| {
-                    let list = list.lock().expect("fake");
-                    list.iter().find(|e| e.id == id).map(|e| {
-                        e.record()
-                            .get("art")
-                            .and_then(|v| v.text().map(str::to_owned))
-                    })
-                });
-            match token {
-                None => Err(GameDataStatus::NotFound),
-                Some(Some(token)) if !token.is_empty() => {
+                .map(|(id, token)| {
                     self.live.fetch_add(1, Ordering::SeqCst);
-                    Ok(FakeFd {
+                    let fd = FakeFd {
                         member: format!("{id}-{token}.webp"),
                         live: self.live.clone(),
-                    })
-                }
-                Some(_) => Err(GameDataStatus::NoArt),
-            }
+                    };
+                    Cover { id, token, fd }
+                })
+                .collect())
         }
     }
 

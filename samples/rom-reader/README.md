@@ -7,7 +7,7 @@ rom-reader --pick psx    # ask the player to pick one ROM of a system, then read
 rom-reader --held        # read what this instance holds already (the ROM it was started with)
 ```
 
-For each entry it prints the record, then each member's name, size and SHA-1 read from its fd (of a dump behind a copier header, the record's `header`, the SHA-1 of the bytes after it) and whether they are as the record says, then the path an emulator core would open (`open this: ...`), and checks that every member opens by its name next to that path; when the record has box art, its size and SHA-1 read from the fd `OpenRomArt` gives. Exit status 0, also when there is no ROM to read (no bus, no service, the player said no); 1 when a member does not read as its record says or the folder could not be made.
+For each entry it prints the record, then each member's name, size and SHA-1 read from its fd (of a dump behind a copier header, the record's `header`, the SHA-1 of the bytes after it) and whether they are as the record says, then the path an emulator core would open (`open this: ...`), and checks that every member opens by its name next to that path; last, the size and SHA-1 of every cover the records have, read from the fds `OpenRomArt` gives (up to 32 a call). Exit status 0, also when there is no ROM to read (no bus, no service, the player said no); 1 when a member does not read as its record says or the folder could not be made.
 
 | What the guide asks | Where it is here |
 |---|---|
@@ -15,7 +15,7 @@ For each entry it prints the record, then each member's name, size and SHA-1 rea
 | One `ListRoms("held")` for every record | `list_held`, `read_record` |
 | Duplicate each fd (close-on-exec) before the reply goes | `open_rom` |
 | Read members from their fds, compare with the record | `read_entry`, `sha1_fd` |
-| Ask for the box art only when the record's `art` is not `""`; one fd, duplicated | `read_art`, `open_art` |
+| Ask for the box art in one call for up to 32 entries, only those whose `art` is not `""`; match the reply by entry id, cache by the token that came with it | `read_covers`, `read_some_covers` |
 | Open a set by path: the first member, never canonicalised | `ruya_rom_materialise_set` in `src/ruya-rom-set.c`, used in `read_entry` |
 | Run on with no service, no bus or no permission | `call_failed`, `main` |
 

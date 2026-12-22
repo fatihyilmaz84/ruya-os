@@ -4,9 +4,9 @@
  * (org.ruyaos.Platform1.Roms, experimental). It asks the player for one ROM of a system (or takes
  * the one it was started with), lists its record, opens it as read-only fds, prints each member's
  * name, size and SHA-1 read from its fd and checks them against the record, then makes the folder
- * an emulator core would open with ruya_rom_materialise_set() (ruya-rom-set.c, copy it). When the
- * record has box art (its `art` token is not ""), it opens the cover with OpenRomArt and prints its
- * size and SHA-1.
+ * an emulator core would open with ruya_rom_materialise_set() (ruya-rom-set.c, copy it). Then it
+ * opens the box art of every record that has some (its `art` token is not "") with OpenRomArt, up
+ * to 32 covers a call, and prints each cover's size and SHA-1.
  * Without a service, without a bus, or when the player gives nothing, it says so and exits 0.
  *
  * It talks to the system bus, as an app does on a console (through its one permission,
@@ -40,6 +40,9 @@
 
 /* A request ends as cancelled after 600 s on the console; this waits a little longer. */
 #define RESPONSE_WAIT_S 660
+
+/* The most entries one OpenRomArt takes. */
+#define MAX_COVERS 32
 
 /* One member as the record describes it. */
 struct member {
@@ -366,61 +369,71 @@ out:
     return n;
 }
 
-/* OpenRomArt(id): the cover's fd, duplicated (close-on-exec) before the reply goes, as OpenRom's;
- * -1 after saying why. "ok" carries exactly one fd, any other status none ("no-art": the cover
- * went since the record was read). The fd is a WebP image. */
-static int open_art(sd_bus *bus, const char *id)
+/* OpenRomArt(ids) for the entries from `*at` on whose record has art, up to MAX_COVERS of them, and
+ * `*at` moved past them; prints each cover's size and SHA-1, read from its fd. The fds belong to
+ * the reply: this reads them before it goes; duplicate one to keep it. */
+static void read_some_covers(sd_bus *bus, const struct entry *entries, int n, int *at)
 {
-    sd_bus_message *reply = NULL;
+    sd_bus_message *call = NULL, *reply = NULL;
     sd_bus_error error = SD_BUS_ERROR_NULL;
-    const char *status = NULL;
-    int fd = -1, out = -1, r;
+    const char *status = NULL, *id, *token;
+    int asked = 0, got = 0, fd, r;
 
-    r = sd_bus_call_method(bus, PLATFORM, PLATFORM_PATH, ROMS, "OpenRomArt", &error, &reply, "s",
-                           id);
+    r = sd_bus_message_new_method_call(bus, &call, PLATFORM, PLATFORM_PATH, ROMS, "OpenRomArt");
+    if (r >= 0)
+        r = sd_bus_message_open_container(call, 'a', "s");
+    for (; r >= 0 && *at < n && asked < MAX_COVERS; (*at)++) {
+        if (entries[*at].art && entries[*at].art[0] != '\0') {
+            r = sd_bus_message_append(call, "s", entries[*at].id);
+            asked++;
+        }
+    }
+    if (r >= 0 && asked == 0)
+        goto out;
+    if (r >= 0)
+        r = sd_bus_message_close_container(call);
+    if (r >= 0)
+        r = sd_bus_call(bus, call, 0, &error, &reply);
     if (r >= 0)
         r = sd_bus_message_read(reply, "s", &status);
     if (r < 0) {
         call_failed("OpenRomArt", &error, r);
+        *at = n;
         goto out;
     }
-    printf("OpenRomArt %s: %s\n", id, status);
-    if (strcmp(status, "ok") != 0)
-        goto out;
-    r = sd_bus_message_read(reply, "ah", 1, &fd);
-    if (r >= 0)
-        out = fcntl(fd, F_DUPFD_CLOEXEC, 3);
-    if (r < 0 || out < 0)
-        printf("OpenRomArt %s: a reply I cannot read (%s)\n", id, strerror(r < 0 ? -r : errno));
+    r = sd_bus_message_enter_container(reply, 'a', "(ssh)");
+    while (r >= 0 && (r = sd_bus_message_read(reply, "(ssh)", &id, &token, &fd)) > 0) {
+        char hex[41];
+        uint64_t size = 0;
+        int err = sha1_fd(fd, 0, hex, &size);
+        if (err != 0)
+            printf("box art %s: cannot read (%s)\n", id, strerror(err));
+        else
+            printf("box art %s: %llu bytes, sha1 %s (token %s)\n", id, (unsigned long long)size,
+                   hex, token);
+        got++;
+    }
+    if (r < 0)
+        printf("OpenRomArt: a reply I cannot read (%s)\n", strerror(-r));
+    else
+        printf("OpenRomArt: %s, %d of %d covers\n", status, got, asked);
 out:
     sd_bus_error_free(&error);
-    sd_bus_message_unref(reply); /* closes the message's fd; ours stays */
-    return out;
+    sd_bus_message_unref(call);
+    sd_bus_message_unref(reply); /* closes its fds */
 }
 
-/* The entry's box art, when its record has a token: its size and SHA-1, read from the fd. A cover
- * is optional (none fetched yet, artwork off, offline), so no cover is never an error here. A new
- * cover comes with a new token, which an app sees when it reads ListRoms again (Roms sends no
- * signal for it). */
-static void read_art(sd_bus *bus, const struct entry *e)
+/* The entries' box art, in as few calls as it takes: only entries whose record has a token are
+ * asked for, and the reply names each cover's entry, because one that has gone since is left out.
+ * A cover is optional (none fetched yet, artwork off, offline), so no cover is never an error here.
+ * A cache of the pictures is keyed by the token that came with each. A new cover has a new token,
+ * which an app sees when it reads ListRoms again (Roms sends no signal for it). Left out here: after
+ * "busy" or "rate-limited" an app asks for the same entries again after a pause. */
+static void read_covers(sd_bus *bus, const struct entry *entries, int n)
 {
-    char hex[41];
-    uint64_t size = 0;
-    int fd, err;
-
-    if (!e->art || e->art[0] == '\0') {
-        printf("box art: none\n");
-        return;
-    }
-    fd = open_art(bus, e->id);
-    if (fd < 0)
-        return;
-    err = sha1_fd(fd, 0, hex, &size);
-    if (err != 0)
-        printf("box art: cannot read (%s)\n", strerror(err));
-    else
-        printf("box art: %llu bytes, sha1 %s (token %s)\n", (unsigned long long)size, hex, e->art);
-    close(fd);
+    int at = 0;
+    while (at < n)
+        read_some_covers(bus, entries, n, &at);
 }
 
 /* Reads the entry: each member from its fd, against the record; then the folder a core opens, and
@@ -498,8 +511,6 @@ static int read_entry(sd_bus *bus, const struct entry *e)
         }
     }
 
-    read_art(bus, e);
-
     /* The game would keep the fds while it plays; this sample is done with them. */
     for (i = 0; i < n; i++) {
         close(members[i].fd);
@@ -533,8 +544,10 @@ int main(int argc, char **argv)
     for (i = 0; i < n; i++) {
         if (read_entry(bus, &entries[i]) != 0)
             status = 1;
-        entry_free(&entries[i]);
     }
+    read_covers(bus, entries, n);
+    for (i = 0; i < n; i++)
+        entry_free(&entries[i]);
     free(entries);
     if (n > 0 && status == 0)
         printf("done\n");

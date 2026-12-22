@@ -175,7 +175,12 @@ pub const MAX_PAGE: u32 = ruya_ids::MAX_PAGE as u32;
 /// `rate-limited` and every fd of that call is closed. The seat counts each fd once; the process
 /// holds each counted fd up to [`FD_COPIES`] times, which the unit's file limit ([`LIMIT_NOFILE`])
 /// covers.
-pub const MAX_FDS_IN_FLIGHT: usize = 512;
+pub const MAX_FDS_IN_FLIGHT: usize = ruya_ids::MAX_FDS_IN_FLIGHT;
+/// How many of those the art calls (`OpenRomArt`, the manager's `OpenArt`) hold at most, every
+/// instance together (ADR-048 A33 point 5): covers never keep a ROM from opening.
+pub const MAX_ART_FDS: usize = 128;
+const _: () = assert!(ruya_ids::MAX_ART_IDS <= MAX_ART_FDS);
+const _: () = assert!(MAX_ART_FDS + ruya_ids::MAX_ENTRY_MEMBERS <= MAX_FDS_IN_FLIGHT);
 /// How many descriptors one counted fd is in the process at its peak, in two separate windows of an
 /// `OpenRom`: while GameData1's reply is read (zvariant's `OwnedFd::deserialize` dups each fd, so
 /// the reply message and the copies live together until the reply is dropped), and while the

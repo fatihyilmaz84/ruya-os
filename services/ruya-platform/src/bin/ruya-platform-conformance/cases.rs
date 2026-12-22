@@ -81,7 +81,7 @@ const ANSWER_MANAGE: &str = "org.ruyaos.Platform1.Manage.AnswerManage";
 const PROFILE: &str = "p1";
 const OTHER_PROFILE: &str = "p2";
 /// How many apps the scenario has (more than all cases take together).
-const APPS: usize = 192;
+const APPS: usize = 240;
 /// How many instances of the image's manager app the scenario has (`Ctx::manager`; no case takes
 /// more than two).
 const MANAGERS: usize = 64;
@@ -145,6 +145,14 @@ const FADED_NEWER_COVER: &str = "Faded newer cover";
 /// An entry that needs a system (its system ""), with art: GameData1's OpenArt finds it, no app
 /// may learn that it exists (RUY-1798).
 const ADRIFT: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
+/// An art member as [`Ctx::covers`] calls it: the peer's command and the element.
+type ArtDoor = (&'static str, &'static str);
+/// Roms.OpenRomArt.
+const ART: ArtDoor = ("art", OPEN_ART);
+/// Roms.OpenRomArt, its fds kept by the peer as `art:<id>`.
+const ART_KEPT: ArtDoor = ("art-keep", OPEN_ART);
+/// RomsManage.OpenArt.
+const MANAGE_ART: ArtDoor = ("manage-art", MANAGE_OPEN_ART);
 /// The bytes of [`ONE`]'s cover.
 const ONE_COVER: &str = "Mock Cart cover";
 /// The bytes of [`ADRIFT`]'s cover.
@@ -871,48 +879,71 @@ impl Ctx {
         self.mock_ok("DeliverCover", &(id, text))
     }
 
-    /// OpenRomArt of `id` on the app's connection 0 answers `want`: with "ok" exactly one fd, a
-    /// regular file opened read-only whose bytes have the SHA-1 `sha1`; with any other status
-    /// none (never a placeholder, ADR-048).
-    fn art(&self, app: &mut App, id: &str, want: Status, sha1: &str) -> Result<(), String> {
-        self.art_fds(app, &format!("art 0 {id}"), OPEN_ART, want, sha1)
-    }
-
-    /// The manager door's OpenArt of `id` on the app's connection 0 (RUY-1834), checked as
-    /// [`Ctx::art`].
-    fn manage_art(&self, app: &mut App, id: &str, want: Status, sha1: &str) -> Result<(), String> {
-        self.art_fds(
-            app,
-            &format!("manage-art 0 {id}"),
-            MANAGE_OPEN_ART,
-            want,
-            sha1,
-        )
-    }
-
-    /// An art `command` answers `want` from `element`, with exactly one fd of the SHA-1 `sha1` on
-    /// "ok" and none otherwise.
-    fn art_fds(
+    /// An art call of `ids` through `door` on the app's connection 0 answers "ok" with exactly
+    /// `covers`, in that order: each entry's id with a valid token and one fd, a regular file opened
+    /// read-only, of those bytes. Its tokens.
+    fn covers(
         &self,
         app: &mut App,
-        command: &str,
-        element: &str,
-        want: Status,
-        sha1: &str,
-    ) -> Result<(), String> {
-        let got = self.roms(app, command, element, want)?;
-        let expected = if want == Status::Ok {
-            format!("1 {sha1}")
-        } else {
-            "0 -".to_owned()
-        };
-        if got == expected {
-            Ok(())
+        door: ArtDoor,
+        ids: &[&str],
+        covers: &[(&str, &[u8])],
+    ) -> Result<Vec<String>, String> {
+        let got = self.art_words(app, door, ids, Status::Ok)?;
+        let words: Vec<Vec<&str>> = got
+            .split('|')
+            .filter(|w| *w != "-")
+            .map(|w| w.split(':').collect())
+            .collect();
+        let mut tokens = Vec::new();
+        for word in &words {
+            match word.as_slice() {
+                [_, token, _] if ruya_ids::valid_art_token(token) => {
+                    tokens.push((*token).to_owned());
+                }
+                _ => return Err(format!("{} {ids:?}: no valid token in {got}", door.1)),
+            }
+        }
+        let want: Vec<(&str, String)> = covers.iter().map(|(id, b)| (*id, sha1_hex(b))).collect();
+        let have: Vec<(&str, String)> = words.iter().map(|w| (w[0], w[2].to_owned())).collect();
+        if have == want {
+            Ok(tokens)
         } else {
             Err(format!(
-                "{element} ({command}) gave the fds {got:?}, expected {expected:?}"
+                "{} {ids:?} gave {got}, expected the covers {want:?}",
+                door.1
             ))
         }
+    }
+
+    /// An art call answers `want`, which is not "ok", with nothing (never a placeholder, ADR-048).
+    fn no_covers(
+        &self,
+        app: &mut App,
+        door: ArtDoor,
+        ids: &[&str],
+        want: Status,
+    ) -> Result<(), String> {
+        let got = self.art_words(app, door, ids, want)?;
+        if got == "-" {
+            Ok(())
+        } else {
+            Err(format!("{} {ids:?}: {want:?} with {got}", door.1))
+        }
+    }
+
+    fn art_words(
+        &self,
+        app: &mut App,
+        (command, element): ArtDoor,
+        ids: &[&str],
+        want: Status,
+    ) -> Result<String, String> {
+        let ids = match ids {
+            [] => "-".to_owned(),
+            ids => ids.join(","),
+        };
+        self.roms(app, &format!("{command} 0 {ids}"), element, want)
     }
 
     /// The `art` token of the entry `id` in the app's ListRoms `scope` ("-" for "").
@@ -972,7 +1003,7 @@ impl Ctx {
         self.mock_ok("SetAdmin", &(profile, admin))
     }
 
-    /// `f`, with every ListEntries of the mock's collection taking `ms` meanwhile.
+    /// `f`, with every ListEntries and OpenArt of the mock's collection taking `ms` meanwhile.
     fn stalled(&self, ms: u32, f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         self.mock_ok("StallGameData", &(ms,))?;
         let result = f();
@@ -1483,7 +1514,7 @@ pub const CASES: &[Case] = &[
             // RUY-1834: the standard profile's manager is admitted (it reads the art) and may not
             // remove the box art; nothing was removed.
             let mut m = ctx.launched_manager()?;
-            let cover = sha1_hex(ONE_COVER.as_bytes());
+            let cover: &[(&str, &[u8])] = &[(ONE, ONE_COVER.as_bytes())];
             ctx.as_standard(|| {
                 ctx.roms(
                     &mut m,
@@ -1491,9 +1522,9 @@ pub const CASES: &[Case] = &[
                     DELETE_ARTWORK,
                     Status::NotAllowed,
                 )?;
-                ctx.manage_art(&mut m, ONE, Status::Ok, &cover)
+                ctx.covers(&mut m, MANAGE_ART, &[ONE], cover).map(drop)
             })?;
-            ctx.manage_art(&mut m, ONE, Status::Ok, &cover)
+            ctx.covers(&mut m, MANAGE_ART, &[ONE], cover).map(drop)
         },
     },
     Case {
@@ -1823,7 +1854,7 @@ pub const CASES: &[Case] = &[
             }
             let open = format!("open-rom 0 {ONE}");
             ctx.roms(&mut app, &open, OPEN_ROM, Status::NotAllowed)?;
-            ctx.art(&mut app, ONE, Status::NotAllowed, "")?;
+            ctx.no_covers(&mut app, ART, &[ONE], Status::NotAllowed)?;
             ctx.end_launch(&app)?;
             ctx.expect(NOTIFY, &ctx.fire(&app, "background", 0)?, Status::Ok)?;
             // Still registered, and the second end sent nothing: Background is the next signal.
@@ -1990,46 +2021,42 @@ pub const CASES: &[Case] = &[
             ))
         },
     },
-    // ---- the box art door (RUY-1798, ADR-048 A14) ----
+    // ---- the box art door (RUY-1798, ADR-048 A14, A33) ----
     Case {
-        name: "open-rom-art-outside-a-grant-answers-alike-existing-or-not",
+        name: "open-rom-art-leaves-out-what-the-instance-may-not-see",
         covers: &[REQUEST, RESPONSE, OPEN_ART, OPEN_ROM],
         run: |ctx| {
-            // Abuse case: an id the instance holds no grant for is "not-allowed" with no fd,
-            // whether it exists (with art or without) or not, after the same GameData1 calls (none
-            // without any grant; with a grant of another system, the one lookup of the id).
+            // Abuse case: without any grant an existing and a missing id are "not-allowed" and
+            // GameData1 is not asked; with a grant that does not cover it, an entry with art, one
+            // that needs a system, one without art and a missing id are left out alike, after the
+            // same GameData1 calls.
             let mut none = ctx.app()?;
-            let mut nes = ctx.app()?;
             none.peer.open()?;
-            nes.peer.open()?;
-            ctx.granted(&mut nes, "system", r#"{"system":"nes"}"#, "once", &[])?;
-            for (app, existing) in [(&mut none, ONE), (&mut nes, SET3)] {
-                let mut calls = Vec::new();
-                for id in [existing, MISSING] {
-                    calls.push(ctx.calls_of(|| ctx.art(app, id, Status::NotAllowed, ""))?);
+            for id in [ONE, MISSING] {
+                let calls =
+                    ctx.calls_of(|| ctx.no_covers(&mut none, ART, &[id], Status::NotAllowed))?;
+                if calls != 0 {
+                    return Err(format!("{id}: {calls} GameData1 calls without any grant"));
                 }
-                if calls[0] != calls[1] {
+            }
+            let mut psx = ctx.app()?;
+            psx.peer.open()?;
+            ctx.granted(&mut psx, "system", r#"{"system":"psx"}"#, "once", &[])?;
+            let mut all = ctx.app()?;
+            all.peer.open()?;
+            ctx.granted(&mut all, "all", "{}", "once", &[])?;
+            for (app, hidden) in [(&mut psx, [ONE, SET3]), (&mut all, [ADRIFT, SET3])] {
+                let mut calls = Vec::new();
+                for id in [hidden[0], hidden[1], MISSING] {
+                    calls.push(ctx.calls_of(|| ctx.covers(app, ART, &[id], &[]).map(drop))?);
+                }
+                if calls.iter().any(|n| *n != calls[0]) {
                     return Err(format!(
-                        "{}: GameData1 calls per answer {calls:?}: an existing and a missing id \
+                        "{}: GameData1 calls per answer {calls:?}: {hidden:?} and a missing id \
                          must cost the same",
                         app.name
                     ));
                 }
-            }
-            // An entry that needs a system is in no app's view, even under roms.all: its art is
-            // never asked for, so it answers as a missing id (GameData1's OpenArt would find it).
-            let mut all = ctx.app()?;
-            all.peer.open()?;
-            ctx.granted(&mut all, "all", "{}", "once", &[])?;
-            let mut calls = Vec::new();
-            for id in [ADRIFT, MISSING] {
-                calls.push(ctx.calls_of(|| ctx.art(&mut all, id, Status::NotAllowed, ""))?);
-            }
-            if calls[0] != calls[1] {
-                return Err(format!(
-                    "roms.all: GameData1 calls per answer {calls:?}: an entry that needs a \
-                     system and a missing id must cost the same"
-                ));
             }
             // OpenRom alike: GameData1's OpenEntry serves no entry that needs a system.
             for id in [ADRIFT, MISSING] {
@@ -2040,21 +2067,69 @@ pub const CASES: &[Case] = &[
                     Status::NotAllowed,
                 )?;
             }
-            // The granted entry with a cover: one fd, read-only, with the cover's bytes.
-            ctx.art(&mut all, ONE, Status::Ok, &sha1_hex(ONE_COVER.as_bytes()))
+            // Among them the granted entry with a cover: read-only, with the cover's bytes.
+            let ids = [ADRIFT, MISSING, ONE, SET3];
+            ctx.covers(&mut all, ART, &ids, &[(ONE, ONE_COVER.as_bytes())])
+                .map(drop)
+        },
+    },
+    Case {
+        name: "open-rom-art-takes-1-to-32-ids-each-answered-once",
+        covers: &[REQUEST, RESPONSE, OPEN_ART],
+        run: |ctx| {
+            // RUY-2140: no id, 33 (also of one entry) and a malformed one among good ones refuse
+            // the whole call before GameData1 is asked; a repeated id is answered once.
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            ctx.granted(&mut app, "all", "{}", "once", &[])?;
+            for ids in [&[][..], &[ONE; 33], &[ONE, "x", PALE]] {
+                let calls =
+                    ctx.calls_of(|| ctx.no_covers(&mut app, ART, ids, Status::InvalidArgument))?;
+                if calls != 0 {
+                    return Err(format!("{} ids: {calls} GameData1 calls", ids.len()));
+                }
+            }
+            ctx.covers(&mut app, ART, &[ONE; 32], &[(ONE, ONE_COVER.as_bytes())])
+                .map(drop)
+        },
+    },
+    Case {
+        name: "a-second-art-call-is-busy-and-open-rom-is-not",
+        covers: &[REQUEST, RESPONSE, OPEN_ART, OPEN_ROM],
+        run: |ctx| {
+            // RUY-2140: one art call in flight per instance, whichever connection asks; its OpenRom
+            // has a place of its own. Afterwards the place is free again.
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            app.peer.open()?;
+            ctx.granted(&mut app, "all", "{}", "once", &[])?;
+            ctx.stalled(500, || {
+                let both = format!("art-both 0 1 {ONE} {SET3}");
+                let others = ctx.roms(&mut app, &both, OPEN_ART, Status::Ok)?;
+                if others == "busy|ok" {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "beside an art call, a second and an OpenRom answered {others}, \
+                         expected busy|ok"
+                    ))
+                }
+            })?;
+            ctx.covers(&mut app, ART, &[ONE], &[(ONE, ONE_COVER.as_bytes())])
+                .map(drop)
         },
     },
     Case {
         name: "open-rom-art-of-a-held-entry-follows-its-cover",
         covers: &[REQUEST, RESPONSE, LIST_ROMS, OPEN_ART, ENTRIES_CHANGED],
         run: |ctx| {
-            // RUY-1798 with lead-95: a held entry without a cover is "no-art" and lists `art`
+            // RUY-1798 with lead-95: a held entry without a cover is left out and lists `art`
             // ""; the token is stable between reads and changes only after the cover came
             // (GameData1's EntriesChanged `changed`, which a registered manager hears; Roms has no
-            // signal: the app reads ListRoms again). Deleted since, the held id is "not-found".
+            // signal: the app reads ListRoms again). Deleted since, the held id is left out.
             let mut app = ctx.launched()?;
             ctx.granted(&mut app, "pick", r#"{"system":"nes"}"#, "once", &[FADED])?;
-            ctx.art(&mut app, FADED, Status::NoArt, "")?;
+            ctx.covers(&mut app, ART, &[FADED], &[])?;
             let before = ctx.art_token(&mut app, "held", FADED)?;
             if before != "-" {
                 return Err(format!("{FADED} lists the art {before:?} before a cover"));
@@ -2075,19 +2150,15 @@ pub const CASES: &[Case] = &[
             if after == "-" {
                 return Err(format!("{FADED} lists no art after its cover came"));
             }
-            let cover = sha1_hex(ruya_platform::mock::PLACEHOLDER_COVER);
-            ctx.art(&mut app, FADED, Status::Ok, &cover)?;
             // A newer cover with other bytes (RUY-1841): the fd kept on the old one still reads the
             // OLD bytes, a new OpenRomArt reads the NEW.
-            let kept = ctx.roms(
-                &mut app,
-                &format!("art-keep 0 {FADED}"),
-                OPEN_ART,
-                Status::Ok,
-            )?;
-            if kept != format!("1 {cover}") {
-                return Err(format!("OpenRomArt {FADED} (kept) gave {kept:?}"));
+            // The app that still knows the old token gets the new one with the new bytes (RUY-2140).
+            let cover = ruya_platform::mock::PLACEHOLDER_COVER;
+            let kept = ctx.covers(&mut app, ART_KEPT, &[FADED], &[(FADED, cover)])?;
+            if kept != [after.as_str()] {
+                return Err(format!("{FADED} lists {after}, its cover came as {kept:?}"));
             }
+            let cover = sha1_hex(cover);
             ctx.deliver_cover_of(FADED, FADED_NEWER_COVER)?;
             let reread = app.peer.command(&format!("read-kept 0 art:{FADED}"))?;
             if reread != format!("ok {cover}") {
@@ -2095,22 +2166,21 @@ pub const CASES: &[Case] = &[
                     "the kept fd of {FADED}'s cover read {reread:?} after a newer cover, not its old bytes"
                 ));
             }
-            ctx.art(
-                &mut app,
-                FADED,
-                Status::Ok,
-                &sha1_hex(FADED_NEWER_COVER.as_bytes()),
-            )?;
+            let newer = &[(FADED, FADED_NEWER_COVER.as_bytes())];
+            let newer = ctx.covers(&mut app, ART, &[FADED], newer)?;
+            let listed = ctx.art_token(&mut app, "held", FADED)?;
+            if newer == kept || newer != [listed.as_str()] {
+                return Err(format!(
+                    "{FADED}'s newer cover came as {newer:?}, listed as {listed}, the old as {kept:?}"
+                ));
+            }
             if ctx.art_token(&mut all, "all", ONE)? != first {
                 return Err(format!("{ONE}'s token changed without a cover"));
             }
             // ONE's fd, kept, still reads the cover it was opened on after a new one replaced it
             // (its old file removed): an fd stays valid until the app closes it.
             let one = sha1_hex(ONE_COVER.as_bytes());
-            let kept = ctx.roms(&mut all, &format!("art-keep 0 {ONE}"), OPEN_ART, Status::Ok)?;
-            if kept != format!("1 {one}") {
-                return Err(format!("OpenRomArt {ONE} (kept) gave {kept:?}"));
-            }
+            ctx.covers(&mut all, ART_KEPT, &[ONE], &[(ONE, ONE_COVER.as_bytes())])?;
             ctx.deliver_cover(ONE)?;
             let reread = all.peer.command(&format!("read-kept 0 art:{ONE}"))?;
             if reread != format!("ok {one}") {
@@ -2123,29 +2193,26 @@ pub const CASES: &[Case] = &[
             }
             // While its profile is not the active one, the holder gets no art.
             ctx.switch(OTHER_PROFILE)?;
-            ctx.art(&mut app, FADED, Status::NotAllowed, "")?;
+            ctx.no_covers(&mut app, ART, &[FADED], Status::NotAllowed)?;
             ctx.switch(PROFILE)?;
-            // Deleted since: not-found for the instance that holds it, not-allowed for another.
+            // Deleted since: left out for the instance that holds it.
             ctx.remove_entry(FADED)?;
-            ctx.art(&mut app, FADED, Status::NotFound, "")?;
-            let mut other = ctx.app()?;
-            other.peer.open()?;
-            ctx.art(&mut other, FADED, Status::NotAllowed, "")
+            ctx.covers(&mut app, ART, &[FADED], &[]).map(drop)
         },
     },
     Case {
         name: "an-open-rom-art-flood-is-rate-limited",
         covers: &[OPEN_ART],
         run: |ctx| {
-            // OpenRomArt counts in the caller's bucket like every call; the 512 fds in flight it
-            // shares with OpenRom are the core's tests (`roms.rs`).
+            // OpenRomArt counts in the caller's bucket like every call, however many ids it has;
+            // the bounds of the fds in flight are the core's tests (`roms.rs`).
             let mut app = ctx.app()?;
             app.peer.open()?;
             for i in 1..=CALLER_RATE.capacity {
-                ctx.art(&mut app, MISSING, Status::NotAllowed, "")
+                ctx.no_covers(&mut app, ART, &[MISSING], Status::NotAllowed)
                     .map_err(|e| format!("call {i}: {e}"))?;
             }
-            ctx.art(&mut app, MISSING, Status::RateLimited, "")
+            ctx.no_covers(&mut app, ART, &[MISSING], Status::RateLimited)
                 .map_err(|e| format!("call {}: {e}", CALLER_RATE.capacity + 1))
         },
     },
@@ -2634,18 +2701,21 @@ pub const CASES: &[Case] = &[
         covers: &[MANAGE_OPEN_ART],
         run: |ctx| {
             // RUY-1834: the manager sees the whole collection, an entry that needs a system
-            // included; one fd of the cover's bytes, none for an entry without art, an id that is
-            // none, an unknown one and a deleted one.
+            // included. An entry without art, an unknown one and a deleted one are left out; no id,
+            // 33 and one that is none refuse the call (RUY-2140).
             let mut m = ctx.launched_manager()?;
-            ctx.manage_art(&mut m, ONE, Status::Ok, &sha1_hex(ONE_COVER.as_bytes()))?;
-            let adrift = sha1_hex(ADRIFT_COVER.as_bytes());
-            ctx.manage_art(&mut m, ADRIFT, Status::Ok, &adrift)?;
-            ctx.manage_art(&mut m, SET3, Status::NoArt, "")?;
-            ctx.manage_art(&mut m, "x", Status::InvalidArgument, "")?;
-            ctx.manage_art(&mut m, MISSING, Status::NotFound, "")?;
-            ctx.manage_art(&mut m, PALE, Status::Ok, &sha1_hex(PALE_COVER.as_bytes()))?;
+            let covers: [(&str, &[u8]); 3] = [
+                (PALE, PALE_COVER.as_bytes()),
+                (ADRIFT, ADRIFT_COVER.as_bytes()),
+                (ONE, ONE_COVER.as_bytes()),
+            ];
+            let ids = [PALE, SET3, ADRIFT, MISSING, ONE, PALE];
+            ctx.covers(&mut m, MANAGE_ART, &ids, &covers)?;
+            for ids in [&[][..], &[ONE; 33], &[ONE, "x"]] {
+                ctx.no_covers(&mut m, MANAGE_ART, ids, Status::InvalidArgument)?;
+            }
             ctx.remove_entry(PALE)?;
-            ctx.manage_art(&mut m, PALE, Status::NotFound, "")
+            ctx.covers(&mut m, MANAGE_ART, &ids, &covers[1..]).map(drop)
         },
     },
     Case {
@@ -2699,7 +2769,7 @@ pub const CASES: &[Case] = &[
                     "DeleteArtwork's EntriesChanged: {heard:?}, expected `changed` = {had:?}"
                 ));
             }
-            ctx.manage_art(&mut m, ONE, Status::NoArt, "")?;
+            ctx.covers(&mut m, MANAGE_ART, &[ONE, ADRIFT], &[])?;
             // Idempotent: nothing had art, so "ok" and no EntriesChanged (the fence below is
             // the next signal).
             ctx.roms(&mut m, "delete-artwork 0", DELETE_ARTWORK, Status::Ok)?;
@@ -2715,7 +2785,7 @@ pub const CASES: &[Case] = &[
                     format!("EntriesChanged - - {ADRIFT}"),
                 ],
             )?;
-            ctx.manage_art(&mut m, ONE, Status::Ok, &sha1_hex(ONE_COVER.as_bytes()))?;
+            ctx.covers(&mut m, MANAGE_ART, &[ONE], &[(ONE, ONE_COVER.as_bytes())])?;
             ctx.fenced(&mut m)
         },
     },

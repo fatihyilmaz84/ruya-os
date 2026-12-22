@@ -113,9 +113,9 @@
                         plain text, a key in `args` that is not `scan` or `systems` (`location`
                         included), a value of another type, `systems` without `scan` or not 1 to
                         N+1 distinct systems.toml ids or "", a `scan` of another volume; Scan: a
-                        volume id as Import's; OpenArt: an entry id that is not 32 lowercase hex
-                        digits
-    "not-found"         OpenEntry, OpenArt, Candidates, FixMatch: no entry has that id; FixMatch: the match
+                        volume id as Import's; OpenArt: no id, more than 32, or one that is not 32
+                        lowercase hex digits
+    "not-found"         OpenEntry, Candidates, FixMatch: no entry has that id; FixMatch: the match
                         is no row of the entry's system's identification table (none is kept, or the
                         entry needs a system); Import: the volume cannot be imported from, one answer
                         for every reason (Devices1 lists no removable, mounted volume of that id whose
@@ -130,13 +130,11 @@
     "busy"              Delete, FixMatch: an import job or another change of the collection runs;
                         nothing was changed (ask again when it ended); Import: an import job runs (one
                         at a time); Scan: an import job runs
-    "no-art"            OpenArt: the entry has no box art (none stored yet, or removed by
-                        DeleteArtwork); never for an id no entry has ("not-found")
     "failed"            internal error: the index could not be read (a corrupt index is never
                         overwritten); OpenEntry: a member could not be opened, or is not one the
                         service hands out (the fd rule, below), so no fd of the entry leaves;
-                        OpenArt: the art file could not be opened or is not one the service hands
-                        out (the same fd rule: a link, a FIFO, a group- or other-writable file);
+                        OpenArt: the art folder could not be opened (a single cover that does not
+                        open is left out of an "ok" answer);
                         DeleteArtwork: the art folder could not be read or a file not removed;
                         SetSetting: the settings file could not be written (the setting is
                         unchanged); ListLocations: the free space could not be read; Delete,
@@ -273,22 +271,28 @@
       <arg name="members" type="a(sh)" direction="out"/>
     </method>
 
-    <!-- A read-only fd of the entry's box art (BOX ART above), the file the record's `art` token
-         names, for the shell and, through RUY-1798's doors, an app. Opened through the service's
-         read-only view of the art folder (/run/ruya-gamedata/art, a BindReadOnlyPaths of
-         /var/lib/ruyaos/romart in its namespace) by OpenEntry's one opener: the same confined walk
-         (O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, on the view's mount), then the
-         same fd rule on fstat of the fd (a regular file, not group- or other-writable, owned by no
-         uid an app can run as), so a reopen of it for writing is EROFS. Every entry of the index
-         is asked about, those that need a system included. The service keeps no fd after its
-         reply. "ok" carries exactly one fd in `art`; any other status an empty array (as
-         OpenEntry's `members`): no fd leaves the service except one the fd rule passed, never a
-         placeholder pipe or file (ADR-048). Statuses: "ok", "invalid-argument", "not-found",
-         "no-art", "failed". -->
+    <!-- Read-only fds of the box art (BOX ART above) of up to 32 entries (ADR-048 A33), for the ROM
+         doors of ruya-platform. `ids` is 1 to 32 entry ids; none, more or a malformed one is
+         "invalid-argument" and nothing is opened. "ok" carries one record per entry whose art was
+         opened: (its id, its art token, one fd). Token and fd come from one lookup: the fd is of
+         the file `<id>-<token>.webp`, so the token names exactly these bytes, and it may be newer
+         than the one the caller knows. The records are in the order of the ids; an id given twice
+         is answered once, at its first place. An id is left out when no entry has it, when its
+         entry has no art, or when its file could not be opened or is not one the service hands out
+         (the journal says which file and why); with none left "ok" carries an empty array. Every
+         entry of the index is asked about, those that need a system included.
+         Each file is opened through the service's read-only view of the art folder
+         (/run/ruya-gamedata/art, a BindReadOnlyPaths of /var/lib/ruyaos/romart in its namespace)
+         by OpenEntry's one opener: the same confined walk (O_RDONLY | O_NOFOLLOW | O_NONBLOCK |
+         O_NOCTTY | O_CLOEXEC, on the view's mount), then the same fd rule on fstat of the fd (a
+         regular file, not group- or other-writable, owned by no uid an app can run as), so a
+         reopen of it for writing is EROFS. The service keeps no fd after its reply. Any status
+         but "ok" carries an empty array, never a placeholder pipe or file (ADR-048). Statuses:
+         "ok", "invalid-argument", "failed" (the index or the art folder could not be read). -->
     <method name="OpenArt">
-      <arg name="id" type="s" direction="in"/>
+      <arg name="ids" type="as" direction="in"/>
       <arg name="status" type="s" direction="out"/>
-      <arg name="art" type="ah" direction="out"/>
+      <arg name="art" type="a(ssh)" direction="out"/>
     </method>
 
     <!-- Removes every box art file the service holds (the Settings card's "Delete artwork", ADR-048

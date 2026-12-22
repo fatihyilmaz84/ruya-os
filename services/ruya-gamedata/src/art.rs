@@ -27,10 +27,11 @@
 //! and the start's [`sweep`] the temporary files, the older files of an entry and, only when the
 //! index read cleanly, every file that is not the art of an entry of the index.
 //!
-//! **OpenArt** ([`art_path`], then [`reply`]): through the read-only view [`ART_VIEW_DIR`] by the fd
-//! door's one opener (`open.rs`, `fdrule::may_leave`), so a link, a FIFO or a group- or
-//! other-writable file is refused and the fd is read-only on a read-only mount. `ok` carries
-//! exactly that one fd, every other status none (`ah`; never a placeholder, RUY-1826).
+//! **OpenArt** ([`covers`], then [`reply`]; up to `ruya_ids::MAX_ART_IDS` entries, ADR-048 A33):
+//! through the read-only view [`ART_VIEW_DIR`] by the fd door's one opener (`open.rs`,
+//! `fdrule::may_leave`), so a link, a FIFO or a group- or other-writable file is refused and each fd
+//! is read-only on a read-only mount. `ok` carries the entries whose art opened, each with the token
+//! its file was named by, every other status none (never a placeholder, RUY-1826).
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -443,46 +444,82 @@ pub fn room(len: u64, used: u64, quota: u64, free: io::Result<u64>) -> Result<()
     }
 }
 
-/// The path of `id`'s art below the art folder, OpenArt's lookup (no I/O): `InvalidArgument` for
-/// an id that is not an entry id, `Failed` when the index could not be read, `NotFound` when no
-/// entry (one that needs a system included) has it, `NoArt` when it has no art.
-pub fn art_path(collection: &Collection, tokens: &Tokens, id: &str) -> Result<PathBuf, Status> {
-    if !ruya_ids::valid_entry_id(id) {
-        return Err(Status::InvalidArgument);
-    }
-    collection.index()?.get(id).ok_or(Status::NotFound)?;
-    let token = tokens.of(id);
-    if token.is_empty() {
-        return Err(Status::NoArt);
-    }
-    file_name(id, token).map(PathBuf::from).ok_or(Status::NoArt)
+/// One entry's art as OpenArt's lookup found it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cover {
+    pub id: String,
+    pub token: String,
+    /// The file below the art folder, named by the two.
+    pub path: PathBuf,
 }
 
-/// OpenArt's answer for `looked_up` (what [`art_path`] found): the art opened through `opener`
-/// (the read-only view and the fd rule) gives `Ok` and exactly that one fd; every other status
+/// OpenArt's lookup (no I/O): the art of each entry of `ids`, in their order, each once; an id no
+/// entry (one that needs a system included) has and one without art are left out.
+/// `InvalidArgument` when `ids` is not a list `ruya_ids::art_ids` takes, `Failed` when the index
+/// could not be read.
+pub fn covers(
+    collection: &Collection,
+    tokens: &Tokens,
+    ids: Vec<String>,
+) -> Result<Vec<Cover>, Status> {
+    let ids = ruya_ids::art_ids(ids).ok_or(Status::InvalidArgument)?;
+    let index = collection.index()?;
+    Ok(ids
+        .into_iter()
+        .filter(|id| index.get(id).is_some())
+        .filter_map(|id| {
+            let token = tokens.of(&id).to_owned();
+            let path = PathBuf::from(file_name(&id, &token)?);
+            Some(Cover { id, token, path })
+        })
+        .collect())
+}
+
+/// OpenArt's answer for `looked_up` (what [`covers`] found): each art opened through `opener` (the
+/// read-only view and the fd rule), as (entry id, token, fd). One that does not open or may not
+/// leave is logged and left out; `Failed` when the view itself does not open. Any status but `Ok`
 /// gives no fd at all (ADR-048, RUY-1826: no fd leaves the service but one the fd rule passed,
-/// never a placeholder). An art that does not open or may not leave is `Failed` (logged).
+/// never a placeholder).
 pub fn reply<O: Opener>(
     opener: &O,
-    id: &str,
-    looked_up: Result<PathBuf, Status>,
-) -> (Status, Vec<O::Fd>) {
-    let refused = |why: String| {
-        eprintln!("ruya-gamedata: OpenArt {id}: no fd handed out: {why}");
-        (Status::Failed, Vec::new())
-    };
-    let path = match looked_up {
-        Ok(path) => path,
+    looked_up: Result<Vec<Cover>, Status>,
+) -> (Status, Vec<(String, String, O::Fd)>) {
+    let found = match looked_up {
+        Ok(found) => found,
         Err(status) => return (status, Vec::new()),
     };
-    match opener.open_all(std::slice::from_ref(&path)) {
-        Ok(mut fds) => match (fds.pop(), fds.is_empty()) {
-            (Some(fd), true) => (Status::Ok, vec![fd]),
-            (None, _) => refused("the opener gave no fd".to_owned()),
-            (Some(_), false) => refused("the opener gave more than one fd".to_owned()),
-        },
-        Err(why) => refused(why),
+    if found.is_empty() {
+        return (Status::Ok, Vec::new());
     }
+    let paths: Vec<PathBuf> = found.iter().map(|c| c.path.clone()).collect();
+    let opened = match opener.open_each(&paths) {
+        // One answer per path, else no fd could be told from another's.
+        Ok(opened) if opened.len() == paths.len() => opened,
+        Ok(opened) => {
+            eprintln!(
+                "ruya-gamedata: OpenArt: no fd handed out: {} answers for {} files",
+                opened.len(),
+                paths.len()
+            );
+            return (Status::Failed, Vec::new());
+        }
+        Err(why) => {
+            eprintln!("ruya-gamedata: OpenArt: no fd handed out: {why}");
+            return (Status::Failed, Vec::new());
+        }
+    };
+    let art = found
+        .into_iter()
+        .zip(opened)
+        .filter_map(|(cover, fd)| match fd {
+            Ok(fd) => Some((cover.id, cover.token, fd)),
+            Err(why) => {
+                eprintln!("ruya-gamedata: OpenArt {}: left out: {why}", cover.id);
+                None
+            }
+        })
+        .collect();
+    (Status::Ok, art)
 }
 
 /// What the start's sweep removed.
@@ -846,28 +883,39 @@ pub(crate) mod tests {
         );
     }
 
-    /// OpenArt's lookup and reply, with a fake opener: each status, the art file's name below the
-    /// view, and the fds (RUY-1826): `Ok` carries exactly one, every other status none (an
-    /// opener asked for anything else, say a placeholder, would show here as a second fd).
+    /// OpenArt's lookup and reply, with a fake opener (ADR-048 A33): a batch answers the entries
+    /// whose art opened, each once in the order asked, with the token its file was named by; the
+    /// others are left out, and with none left it is `Ok` and empty. Any other status has no fd
+    /// (RUY-1826), and an opener that gives anything but one answer per file is refused.
     #[test]
-    fn open_art_answers_each_status() {
-        /// Opens what it is asked for (`Open`), refuses it (`Refuse`), or gives one fd too many.
+    fn open_art_answers_the_covers_that_open() {
+        /// The fd is the path; a path ending in `refuse` does not open. `View` has no view,
+        /// `Twice` gives one answer too many.
         #[derive(Clone, Copy)]
         enum Fake {
-            Open,
-            Refuse,
+            Open { refuse: &'static str },
+            View,
             Twice,
         }
         impl Opener for Fake {
             type Fd = PathBuf;
-            fn open_all(&self, members: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+            fn open_each(&self, paths: &[PathBuf]) -> Result<Vec<Result<PathBuf, String>>, String> {
+                let all = |refuse: &str| {
+                    let one = |p: &PathBuf| match p.to_string_lossy().ends_with(refuse) {
+                        true => Err("a link; links are not followed".to_owned()),
+                        false => Ok(p.clone()),
+                    };
+                    paths.iter().map(one).collect::<Vec<_>>()
+                };
                 match self {
-                    Fake::Open => Ok(members.to_vec()),
-                    Fake::Refuse => Err("a link; links are not followed".into()),
-                    Fake::Twice => Ok([members, members].concat()),
+                    Fake::Open { refuse } => Ok(all(refuse)),
+                    Fake::View => Err("/run/ruya-gamedata/art: not there".into()),
+                    Fake::Twice => Ok([all("-"), all("-")].concat()),
                 }
             }
         }
+        const OPEN: Fake = Fake::Open { refuse: "-" };
+        let (c, d) = ("c".repeat(32), "d".repeat(32));
         let systems = crate::index::tests::systems();
         let entry = |id: &str| {
             format!(
@@ -877,35 +925,77 @@ pub(crate) mod tests {
             )
         };
         let text = format!(
-            r#"{{"version": 1, "entries": [{}, {}]}}"#,
+            r#"{{"version": 1, "entries": [{}, {}, {}]}}"#,
             entry(A),
-            entry(B)
+            entry(B),
+            entry(&c)
         );
         let (index, _) = Index::parse(&text, &systems).unwrap();
         let collection = Collection::new(systems.clone(), Ok(index));
-        let tokens = classify([OsString::from(art(A, "t1"))], &|_| None).tokens;
-        let opened =
-            |c: &Collection, fake: Fake, id: &str| reply(&fake, id, art_path(c, &tokens, id));
-        let none = |status: Status| (status, Vec::<PathBuf>::new());
+        // A and C have art, B has none, D is no entry (its file is not served either).
+        let files = [art(A, "t1"), art(&c, "t3"), art(&d, "t4")].map(OsString::from);
+        let tokens = classify(files, &|_| None).tokens;
+        let opened = |col: &Collection, fake: Fake, ids: &[&str]| {
+            let ids = ids.iter().map(|id| (*id).to_owned()).collect();
+            reply(&fake, covers(col, &tokens, ids))
+        };
+        let a = (A.to_owned(), "t1".to_owned(), PathBuf::from(art(A, "t1")));
+        let third = (c.clone(), "t3".to_owned(), PathBuf::from(art(&c, "t3")));
+        let none = |status: Status| (status, Vec::new());
         assert_eq!(
-            opened(&collection, Fake::Open, A),
-            (Status::Ok, vec![PathBuf::from(art(A, "t1"))])
+            opened(&collection, OPEN, &[&c, B, &d, A, &c]),
+            (Status::Ok, vec![third, a.clone()]),
+            "in the order asked, the repeated one once"
         );
-        assert_eq!(opened(&collection, Fake::Open, B), none(Status::NoArt));
         assert_eq!(
-            opened(&collection, Fake::Open, &"0".repeat(32)),
-            none(Status::NotFound)
+            opened(&collection, Fake::Open { refuse: "t3.webp" }, &[&c, A]),
+            (Status::Ok, vec![a]),
+            "one that does not open is left out"
         );
-        for bad in ["../x", "", &A.to_uppercase()] {
+        assert_eq!(
+            opened(&collection, Fake::Open { refuse: ".webp" }, &[&c, A]),
+            none(Status::Ok)
+        );
+        assert_eq!(opened(&collection, OPEN, &[B, &d]), none(Status::Ok));
+        let many = vec![A; ruya_ids::MAX_ART_IDS + 1];
+        for bad in [&[][..], &[A, "../x"], &[A, ""], &many] {
             assert_eq!(
-                opened(&collection, Fake::Open, bad),
-                none(Status::InvalidArgument)
+                opened(&collection, OPEN, bad),
+                none(Status::InvalidArgument),
+                "{bad:?}"
             );
         }
-        assert_eq!(opened(&collection, Fake::Refuse, A), none(Status::Failed));
-        assert_eq!(opened(&collection, Fake::Twice, A), none(Status::Failed));
+        assert_eq!(opened(&collection, Fake::View, &[A]), none(Status::Failed));
+        assert_eq!(opened(&collection, Fake::Twice, &[A]), none(Status::Failed));
         let broken = Collection::new(systems, Err("garbled".into()));
-        assert_eq!(opened(&broken, Fake::Open, A), none(Status::Failed));
+        assert_eq!(opened(&broken, OPEN, &[A]), none(Status::Failed));
+    }
+
+    /// The token names the bytes (ADR-048 A33 point 3): art stored after a caller read the old
+    /// token is answered under the new one, by the file of that name.
+    #[test]
+    fn a_replaced_cover_is_answered_with_its_new_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_in(dir.path());
+        let systems = crate::index::tests::systems();
+        let text = format!(
+            r#"{{"version": 1, "entries": [{{"id": "{A}", "system": "nes", "title": "T",
+               "discs": 1, "added": 1, "members": [{{"name": "T.nes", "size": 1,
+               "sha1": "{}"}}]}}]}}"#,
+            "a".repeat(40)
+        );
+        let (index, _) = Index::parse(&text, &systems).unwrap();
+        let collection = Collection::new(systems, Ok(index));
+        for (token, bytes) in [("old", b"old bytes"), ("new", b"new bytes")] {
+            store.store(A, token, bytes, || Ok(())).unwrap();
+            let found = covers(&collection, &store.tokens().unwrap(), vec![A.to_owned()]).unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].token, token);
+            assert_eq!(
+                std::fs::read(dir.path().join(&found[0].path)).unwrap(),
+                bytes
+            );
+        }
     }
 }
 
@@ -935,9 +1025,9 @@ mod linux_tests {
     }
 
     /// A link, a group- or other-writable file and a FIFO in the art folder named as the entry's
-    /// art are each refused by the fd door: `failed`, never an fd.
+    /// art are each refused by the fd door: left out of the answer, never an fd.
     #[test]
-    fn a_link_a_writable_file_or_a_fifo_is_failed() {
+    fn a_link_a_writable_file_or_a_fifo_is_left_out() {
         let index_text = format!(
             r#"{{"version": 1, "entries": [{{"id": "{A}", "system": "nes", "title": "T",
                "discs": 1, "added": 1, "members": [{{"name": "T.nes", "size": 1,
@@ -982,16 +1072,11 @@ mod linux_tests {
             store.load();
             let tokens = store.tokens().unwrap();
             assert_eq!(tokens.of(A), "t", "listed");
-            let path = art_path(&collection, &tokens, A).unwrap();
+            let found = covers(&collection, &tokens, vec![A.to_owned()]);
             let meta = std::fs::symlink_metadata(&file).unwrap();
-            let (status, fds) = reply(store.view(), A, Ok(path));
-            assert_eq!(fds.len(), usize::from(status == Status::Ok), "{status:?}");
-            let got = if status == Status::Ok {
-                Ok(())
-            } else {
-                Err(status)
-            };
-            (got, meta)
+            let (status, art) = reply(store.view(), found);
+            assert_eq!(status, Status::Ok);
+            (art.len(), meta)
         };
         // The positive control (the review of round 1): a good 0640 file opens through the same
         // view, so the refusals below are the rule's and not every open failing. It opens when the
@@ -1009,20 +1094,27 @@ mod linux_tests {
             uid: meta.uid(),
         });
         let mounts = ruya_fs::unique_mount_ids();
-        let want = if mounts && rule.is_ok() {
-            Ok(())
-        } else {
-            Err(Status::Failed)
-        };
         assert_eq!(
-            good, want,
+            good,
+            usize::from(mounts && rule.is_ok()),
             "a good 0640 file (rule {rule:?}, unique mount ids {mounts})"
         );
         if !mounts {
             return;
         }
         for (what, plant) in planters {
-            assert_eq!(opened(&*plant).0, Err(Status::Failed), "{what}");
+            assert_eq!(opened(&*plant).0, 0, "{what}");
         }
+        // A view that is not there is no answer at all (ADR-048 A33 point 2).
+        let store = ArtStore::new(Path::new("/nonexistent"), Path::new("/nonexistent"));
+        let found = vec![Cover {
+            id: A.to_owned(),
+            token: "t".to_owned(),
+            path: art(A, "t").into(),
+        }];
+        assert!(matches!(
+            reply(store.view(), Ok(found)),
+            (Status::Failed, art) if art.is_empty()
+        ));
     }
 }
