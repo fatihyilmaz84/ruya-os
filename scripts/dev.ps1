@@ -2171,7 +2171,7 @@ function Save-ScriptFixture([string]$Dir) {
 # commit). Only a run with all three proofs is accepted, and push-main pushes nothing else.
 function Test-GateProof {
     Step "gate proof self-check (merge-gate and push-main want the exit code, the text and the marker, RUY-2051)"
-    $dir = New-ScriptFixture "gate-proof-check" @("merge-gate.ps1", "push-main.ps1", "green-marker.ps1", "lib-host-lock.ps1")
+    $dir = New-ScriptFixture "gate-proof-check" @("merge-gate.ps1", "push-main.ps1", "green-marker.ps1", "lib-host-lock.ps1", "test-parts.json")
     $origin = Join-Path $dir "output\origin.git"
     $problems = @()
     try {
