@@ -47,6 +47,7 @@ fn single(id: &str, sha1: &str) -> HeldRom {
         id: id.into(),
         system: "chip8".into(),
         sha1: sha1.into(),
+        discs: 1,
         members: vec![RecordMember {
             name: "pong.ch8".into(),
             sha1: Some(sha1.into()),
@@ -60,6 +61,7 @@ fn cue_set(id: &str) -> HeldRom {
         id: id.into(),
         system: "chip8".into(),
         sha1: SHA_A.into(),
+        discs: 1,
         members: vec![
             RecordMember {
                 name: "Pong.cue".into(),
@@ -250,12 +252,17 @@ fn a_launch_rom_bound_while_the_request_waits_ends_the_wait() {
 }
 
 #[test]
-fn several_matches_go_in_the_packages_sha1_order_then_by_id() {
+fn several_matches_go_in_the_packages_sha1_order_then_by_discs_then_by_id() {
     let need = rom_port();
     let m = ruya_play_launch::load(&installed(&need)).unwrap().manifest;
     let need = &m.requires.rom[0];
     let held = vec![single(ID3, SHA_A), single(ID1, SHA_B), single(ID2, SHA_A)];
     assert_eq!(rom::pick(need, held).map(|e| e.id), Some(ID2.to_string()));
+    // Disc 1 alone has the whole set's primary: the set is the one to play (ADR-048 A28 point 4).
+    let mut set = cue_set(ID3);
+    set.discs = 2;
+    let held = vec![single(ID1, SHA_A), set, single(ID2, SHA_B)];
+    assert_eq!(rom::pick(need, held).map(|e| e.id), Some(ID3.to_string()));
     let mut other_system = single(ID1, SHA_A);
     other_system.system = "nes".into();
     assert_eq!(rom::pick(need, vec![other_system]), None);

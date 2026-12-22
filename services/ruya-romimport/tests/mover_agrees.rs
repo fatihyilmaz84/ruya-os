@@ -403,3 +403,28 @@ fn a_set_is_filed_and_the_copies_of_it_are_duplicates() {
         ])
     );
 }
+
+/// ADR-048 A28 point 3 inside one job: the discs of a playlist's set, alone in folders walked
+/// before and after it, are duplicates of the whole set, which is the one entry filed.
+#[test]
+fn a_disc_beside_its_whole_set_is_a_duplicate_whichever_is_walked_first() {
+    let cue = |n: u8| {
+        format!("FILE \"Disc {n}.bin\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n")
+    };
+    let mut d = FakeDrive::new();
+    d.file("m/Game.m3u", "Disc 1.cue\nDisc 2.cue\n");
+    for (folder, n) in [("a", 1), ("m", 1), ("m", 2), ("z", 2)] {
+        d.file(&format!("{folder}/Disc {n}.cue"), cue(n)).file(
+            &format!("{folder}/Disc {n}.bin"),
+            saturn_disc(&format!("disc {n}")),
+        );
+    }
+    assert_eq!(
+        imported(&d),
+        want(&[
+            ("m/Game.m3u", "filed saturn"),
+            ("a/Disc 1.cue", "duplicate"),
+            ("z/Disc 2.cue", "duplicate"),
+        ])
+    );
+}

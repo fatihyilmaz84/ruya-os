@@ -292,6 +292,7 @@ fn held_rom(mut r: HashMap<String, OwnedValue>) -> Result<HeldRom, DoorError> {
     let id: String = field(&mut r, "id")?;
     let system: String = field(&mut r, "system")?;
     let hashes: HashMap<String, String> = field(&mut r, "hashes")?;
+    let discs: u32 = field(&mut r, "discs")?;
     let members: Vec<(String, u64, HashMap<String, String>)> = field(&mut r, "members")?;
     let sha1 = hashes
         .get("sha1")
@@ -301,6 +302,7 @@ fn held_rom(mut r: HashMap<String, OwnedValue>) -> Result<HeldRom, DoorError> {
         id,
         system,
         sha1,
+        discs,
         members: members
             .into_iter()
             .map(|(name, _size, hashes)| RecordMember {
