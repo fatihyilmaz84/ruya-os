@@ -70,21 +70,9 @@ fn drive_letter(name: &str) -> bool {
     b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
 }
 
-/// Somebody else's path as the job record may show it: every character `ruya_ids::plain_text`
-/// refuses becomes `?`, and it is cut to [`MAX_PATH`] bytes. The one form in which a name of the
-/// drive leaves the helper outside an entry, and the one form a problem's journal line names it
-/// in (RUY-1868).
-pub fn shown(path: &str) -> String {
-    let mut out = String::new();
-    for c in path.chars() {
-        let c = if ruya_ids::plain_char(c) { c } else { '?' };
-        if out.len() + c.len_utf8() > MAX_PATH {
-            break;
-        }
-        out.push(c);
-    }
-    out
-}
+/// Somebody else's path as the job record may show it: the one rule, beside the wire that carries
+/// it (`ruya-gamedata` applies it to what it receives too).
+pub use ruya_romimport_wire::names::shown;
 
 /// The last `.`-separated part of a name, lower-cased (`Game.CUE` is `cue`): the one rule, in
 /// ruya-ids beside the set descriptors it names.
@@ -173,12 +161,6 @@ mod tests {
             archive_parts(&"a".repeat(MAX_PATH + 1)),
             Err(Problem::PathTooLong)
         );
-    }
-
-    #[test]
-    fn shown_replaces_what_is_not_plain() {
-        assert_eq!(shown("a\u{1b}[31mb\u{202e}c"), "a?[31mb?c");
-        assert_eq!(shown(&"é".repeat(MAX_PATH)).len(), MAX_PATH);
     }
 
     #[test]

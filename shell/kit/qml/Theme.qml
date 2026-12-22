@@ -191,20 +191,23 @@ QtObject {
     readonly property real tileHeight: 260
     readonly property real avatarSize: 200
     readonly property real statusAvatarSize: 48    // the round avatar in the status cluster (Shell, 04 §5)
-    // The card family (04 §5, T-281): the art cards are 16:9 in three widths, the icon card is square,
+    // The card family (04 §5, T-281): the art cards are 16:9 in three widths, the cover cards 2:3 in two, the icon card is square,
     // the profile card is a portrait with a round avatar. Design px (times `u`); corner radius is
     // `radiusM`, the gap between neighbours `cardGap`, the caption under a card that has one (Store)
-    // `cardCaptionHeight`. A card's height comes from `cardArtHeight(width)`.
+    // `cardCaptionHeight`. An art's height comes from `cardArtHeight(width)`, a cover's from `cardCoverHeight(width)`.
     readonly property real cardWidthLarge: 544      // the large card size of a filtered grid (04 §5.8: 3 columns at 1080p)
-    readonly property real cardWidthHero: 400       // Games grid
+    readonly property real cardWidthHero: 400       // Apps grid
     readonly property real cardWidthShelf: 320      // Home "Recent" row
+    readonly property real cardWidthCover: 264      // cover card, 2:3 (04 §5.9): the Games grid, 6 columns at 1080p
+    readonly property real cardWidthCoverSmall: 224 // ... and its small size, 7 columns
     readonly property real cardWidthCompact: 288    // Store rows and results
     readonly property real cardIconSize: 160        // square app icon card (the art is drawn at this size; no page lists them yet)
     readonly property real cardProfileWidth: 260    // profile picker card ...
     readonly property real cardProfileHeight: 320   // ... avatar (`avatarSize`) over the name
     readonly property real cardGap: spaceM          // between cards, in rows and grids
-    readonly property real cardCaptionHeight: 72    // name + one line under the art (Store card)
+    readonly property real cardCaptionHeight: 72    // name + one line under the art (Store card, cover card)
     function cardArtHeight(width) { return width * 9 / 16 }
+    function cardCoverHeight(width) { return width * 3 / 2 }
     readonly property real glyphSize: 40    // controller button glyph (hint bar)
     readonly property real focusRingWidth: 4
     readonly property real focusRingOffset: 7

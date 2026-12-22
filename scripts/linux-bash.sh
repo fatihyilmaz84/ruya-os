@@ -30,8 +30,9 @@ needs=(
 # count too), or make-disk's bootc-image-builder container. Anchored, because a script named podman (the fixtures'
 # fake in test-vm-checks.sh's lib-flatpak-repo case) runs as `/bin/sh .../bin/podman build`, and a grep that reads
 # build.sh names it in its arguments: neither is a build (the unanchored pattern made another worktree's preflight
-# wait while the fixtures ran, RUY-1968 review).
-build_pattern='^(sudo )?([^ ]*/)?(podman build|bash ([^ ]*/)?(image-chain|build|make-disk)\.sh)( |$)|bootc-image-builder'
+# wait while the fixtures ran, RUY-1968 review). The container is `podman run ... bootc-image-builder:<tag>` outside and
+# bootc-image-builder inside: with that name unanchored, two preflights at once took each other's pgrep for a build.
+build_pattern='^(sudo )?([^ ]*/)?(podman build|podman run .*/bootc-image-builder|bootc-image-builder|bash ([^ ]*/)?(image-chain|build|make-disk)\.sh)([ :]|$)'
 builds() { pgrep -fa "$build_pattern"; }
 cap_min=90
 

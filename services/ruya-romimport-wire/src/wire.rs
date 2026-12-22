@@ -18,7 +18,7 @@
 //!
 //! **Replies**, each one message of at most [`MAX_MESSAGE`] bytes, `version u8 = 2` then
 //! `kind u8`:
-//! - `1` problem: `code u8` ([`Problem`]), `path` (on the drive, as `ruya_romimport::names::shown`
+//! - `1` problem: `code u8` ([`Problem`]), `path` (on the drive, as [`crate::names::shown`]
 //!   makes it), `inner` (in an archive, empty otherwise). Any number, as they happen.
 //! - `2` archive: `path`. Sent before an archive is opened: when the connection then ends
 //!   without `done` or `failed`, that archive ended the helper (its parser ran out of
@@ -53,7 +53,8 @@
 //! The decoder refuses an unknown version, kind or code, a string over its cap or not UTF-8, a
 //! member name that is not a plain file name, a primary out of range, a disc count the members
 //! cannot hold, a staged number twice in one entry, a group that is no system id, more missing
-//! names than [`MAX_MISSING`] and bytes after the end.
+//! names than [`MAX_MISSING`] and bytes after the end. Of a `path` and an `inner` it checks the
+//! length only: who keeps one for a record passes it through [`crate::names::shown`].
 
 use crate::hashes::Hashes;
 use crate::limits::{MAX_MEMBERS, MAX_NAME, MAX_PATH};
@@ -330,7 +331,7 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, WireError> {
 }
 
 fn put_str(out: &mut Vec<u8>, s: &str, cap: usize) {
-    // The encoder's callers keep to the caps (`ruya_romimport::names::shown`, the name
+    // The encoder's callers keep to the caps (`names::shown`, the name
     // rule); a longer string is cut at a character boundary so the message stays decodable.
     let mut end = s.len().min(cap);
     while !s.is_char_boundary(end) {

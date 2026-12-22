@@ -2,8 +2,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// Games (spec 02 §1): the installed games as hero-size art cards (04 §5: 400 design px wide,
-// as many columns as fit, 4 at 1080p; the grid is `ArtGrid`, which the Apps page uses too), with a source filter.
+// Games (spec 02 §1): the installed games as 2:3 cover cards (04 §5.9: 264 design px wide, as many columns as fit,
+// 6 at 1080p; the grid is `ArtGrid`, which the Apps page uses too), with a source filter.
 // Accept asks the library to launch the game (Library.launch; the shell shows the launch splash and starts it,
 // T-147); a game with no launch path through Session1 opens its details. An empty library shows an empty state with a
 // button to the Store.
@@ -103,6 +103,7 @@ Page {
             }
             u: page.u
             placeWidth: root.width
+            cover: true
             ids: page.shownIds
             surface: "games"
             cardPrefix: "gameCard_"

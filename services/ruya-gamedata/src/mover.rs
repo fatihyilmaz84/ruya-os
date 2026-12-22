@@ -88,68 +88,81 @@ use ruya_systems::{after_header, display_text, Group, OpenOnRead, ReadAt, Signed
 /// How many times a new id is drawn when an entry has it already.
 const ID_DRAWS: usize = 4;
 
-/// Why one entry was not copied in (stable codes: the job's problems, RUY-1384).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Problem {
-    /// Not of its form (module docs, step 1).
-    BadEntry,
-    /// Two members have one name.
-    MemberNameTwice,
-    /// A loose or drive-set entry that is not a game (ADR-048 A16 point 3 and A20: outside the
-    /// allowlist, or an extension that needs a signature none holds): the helper never stages
-    /// one, so the helper and the mover disagree (A20 point 6). An archive member only its bytes
-    /// tell is dropped instead ([`Outcome::Dropped`]).
-    NotAGame,
-    /// An entry of a group the import did not choose (ADR-048 A16 point 6: `Import`'s `systems`):
-    /// the helper stages only the chosen groups, so this too is a helper that broke the rule.
-    NotChosen,
-    /// The same system and the same member sha1s as an entry of the collection or of this job.
-    Duplicate,
-    /// The index file would be larger than `MAX_INDEX`.
-    IndexFull,
-    /// /var has not the set's bytes free above the reserve.
-    NoSpace,
-    /// A staged file could not be opened (missing, a link, not a regular file).
-    StagedUnreadable,
-    /// A staged file is not a regular file.
-    StagedNotFile,
-    /// A staged file has more than one link.
-    StagedLinks,
-    /// A staged file is not owned by the helper's user.
-    StagedOwner,
-    /// A staged file has another size than the helper gave.
-    StagedSize,
-    /// gamedata's sha1 of a staged file is not the helper's.
-    HashMismatch,
-    /// The primary member's copy in the collection signs as another group than the staged file
-    /// did when the mover decided (ADR-048 A18 point 6): the file changed between the two reads.
-    SignatureMismatch,
-    /// Writing the collection failed.
-    CopyFailed,
-    /// The set was copied, but the index could not be written: it was removed again.
-    IndexFailed,
+/// The one table of the mover's problems: the enum, its list and both words of each value are made
+/// from it, so a value without a reason does not build and none is missing from `ALL`. (The
+/// helper's `codes!` also gives each value its number on the wire; these never go over it.)
+macro_rules! problems {
+    ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $code:literal, $reason:literal;)+ }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name {
+            $($(#[$vmeta])* $variant,)+
+        }
+
+        impl $name {
+            /// Every value, in the order of the table.
+            pub const ALL: &'static [$name] = &[$($name::$variant),+];
+
+            /// The exact name, in the job's record and the journal.
+            pub fn code(self) -> &'static str {
+                match self {
+                    $($name::$variant => $code,)+
+                }
+            }
+
+            /// The stable word a player-facing list shows for it: one of
+            /// `ruya_romimport_wire::problem::REASONS` (ADR-048 A21 point 2, A21.7 points 4 and 5).
+            /// A code the helper has too has the helper's reason.
+            pub fn reason(self) -> &'static str {
+                match self {
+                    $($name::$variant => $reason,)+
+                }
+            }
+        }
+    };
 }
 
-impl Problem {
-    pub fn code(self) -> &'static str {
-        match self {
-            Problem::BadEntry => "bad-entry",
-            Problem::MemberNameTwice => "member-name-twice",
-            Problem::NotAGame => "not-a-game",
-            Problem::NotChosen => "not-chosen",
-            Problem::Duplicate => "duplicate",
-            Problem::IndexFull => "index-full",
-            Problem::NoSpace => "no-space",
-            Problem::StagedUnreadable => "staged-unreadable",
-            Problem::StagedNotFile => "staged-not-file",
-            Problem::StagedLinks => "staged-links",
-            Problem::StagedOwner => "staged-owner",
-            Problem::StagedSize => "staged-size",
-            Problem::HashMismatch => "hash-mismatch",
-            Problem::SignatureMismatch => "signature-mismatch",
-            Problem::CopyFailed => "copy-failed",
-            Problem::IndexFailed => "index-failed",
-        }
+problems! {
+    /// Why one entry was not copied in: its stable code (the job's problems, RUY-1384), then its
+    /// reason.
+    Problem {
+        /// Not of its form (module docs, step 1).
+        BadEntry = "bad-entry", "failed";
+        /// Two members have one name.
+        MemberNameTwice = "member-name-twice", "failed";
+        /// A loose or drive-set entry that is not a game (ADR-048 A16 point 3 and A20: outside the
+        /// allowlist, or an extension that needs a signature none holds): the helper never stages
+        /// one, so the helper and the mover disagree (A20 point 6). An archive member only its bytes
+        /// tell is dropped instead ([`Outcome::Dropped`]).
+        NotAGame = "not-a-game", "failed";
+        /// An entry of a group the import did not choose (ADR-048 A16 point 6: `Import`'s `systems`):
+        /// the helper stages only the chosen groups, so this too is a helper that broke the rule.
+        NotChosen = "not-chosen", "failed";
+        /// The same system and the same member sha1s as an entry of the collection or of this job.
+        Duplicate = "duplicate", "duplicate";
+        /// The index file would be larger than `MAX_INDEX`.
+        IndexFull = "index-full", "no-space";
+        /// /var has not the set's bytes free above the reserve.
+        NoSpace = "no-space", "no-space";
+        /// A staged file could not be opened (missing, a link, not a regular file).
+        StagedUnreadable = "staged-unreadable", "failed";
+        /// A staged file is not a regular file.
+        StagedNotFile = "staged-not-file", "failed";
+        /// A staged file has more than one link.
+        StagedLinks = "staged-links", "failed";
+        /// A staged file is not owned by the helper's user.
+        StagedOwner = "staged-owner", "failed";
+        /// A staged file has another size than the helper gave.
+        StagedSize = "staged-size", "damaged";
+        /// gamedata's sha1 of a staged file is not the helper's.
+        HashMismatch = "hash-mismatch", "damaged";
+        /// The primary member's copy in the collection signs as another group than the staged file
+        /// did when the mover decided (ADR-048 A18 point 6): the file changed between the two reads.
+        SignatureMismatch = "signature-mismatch", "damaged";
+        /// Writing the collection failed.
+        CopyFailed = "copy-failed", "failed";
+        /// The set was copied, but the index could not be written: it was removed again.
+        IndexFailed = "index-failed", "failed";
     }
 }
 
@@ -168,15 +181,25 @@ pub struct StagedMember {
 /// One entry as the helper described it: a set (the descriptor first) or one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedEntry {
+    /// On the drive: the file or descriptor, or the archive it came from. For the list of a job's
+    /// problems only (ADR-048 A21 point 4): it is never journalled or written to a file. Both names
+    /// are in the one shown form (`ruya_romimport_wire::names::shown`, `import::staged`).
+    pub path: String,
+    /// In the archive: the file or descriptor; empty for a file of the drive.
+    pub inner: String,
     /// The member whose sha1 is the entry's (A10 point 6).
     pub primary: usize,
     /// Its discs, the helper's count (`index.rs`, RUY-1591).
     pub discs: usize,
     pub members: Vec<StagedMember>,
-    /// Unpacked from an archive (the wire's `inner` is not empty): the helper never read its
-    /// signature, so it was chosen by its group by names (ADR-048 A25 point 3) and is filed by the
-    /// mover's (A18 point 6).
-    pub from_archive: bool,
+}
+
+impl StagedEntry {
+    /// Unpacked from an archive: the helper never read its signature, so it was chosen by its group
+    /// by names (ADR-048 A25 point 3) and is filed by the mover's (A18 point 6).
+    pub fn from_archive(&self) -> bool {
+        !self.inner.is_empty()
+    }
 }
 
 /// What one job needs besides its entries.
@@ -215,6 +238,12 @@ pub enum Outcome {
     Dropped,
 }
 
+impl From<Problem> for Outcome {
+    fn from(problem: Problem) -> Outcome {
+        Outcome::Refused(problem)
+    }
+}
+
 /// What a job did: per entry given, its outcome, in order; and the new ids (the `added` of
 /// `EntriesChanged`, each set once).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,8 +252,9 @@ pub struct Moved {
     pub added: Vec<String>,
 }
 
-/// Step 1 of the module docs: the entry's form and its title (its group is [`decide`]'s).
-fn check_form(e: &StagedEntry) -> Result<String, Problem> {
+/// Step 1 of the module docs: the entry's form and its title (its group is [`decide`]'s). It,
+/// [`decide`] and [`copy_set`] fail with what becomes of the entry.
+fn check_form(e: &StagedEntry) -> Result<String, Outcome> {
     // The shape rules the index is read with (`entry_rules.rs`, RUY-1532); the mover adds its
     // own: a staged file is one member.
     let refs: Vec<MemberRef<'_>> = e
@@ -239,11 +269,11 @@ fn check_form(e: &StagedEntry) -> Result<String, Problem> {
     })?;
     let mut staged = HashSet::new();
     if !e.members.iter().all(|m| staged.insert(m.staged)) {
-        return Err(Problem::BadEntry);
+        return Err(Problem::BadEntry.into());
     }
     let title = cut(ruya_systems::title(&e.members[0].name), MAX_TITLE);
     if !display_text(title, MAX_TITLE) {
-        return Err(Problem::BadEntry);
+        return Err(Problem::BadEntry.into());
     }
     Ok(title.to_owned())
 }
@@ -269,8 +299,8 @@ fn sign<'s>(systems: &'s Systems, e: &StagedEntry, src: &mut dyn ReadAt) -> io::
 
 /// Step 1's group (ADR-048 A16 point 3, A18 point 6 and A20 point 6): the staged primary, opened
 /// with the staged-file checks ([`open_staged`]) only when its signature is read, decides the
-/// entry's system. `None`: an archive member whose name is Unchecked and whose bytes hold no
-/// signature, dropped as not a game. Any other entry that is not a game is `not-a-game` (the
+/// entry's system. An archive member whose name is Unchecked and whose bytes hold no signature is
+/// [`Outcome::Dropped`] as not a game. Any other entry that is not a game is `not-a-game` (the
 /// helper should have dropped it); a primary that fails a check is that check's problem, one that
 /// does not read `staged-unreadable`.
 fn decide<'s, S: Staging>(
@@ -279,7 +309,7 @@ fn decide<'s, S: Staging>(
     staging: &mut S,
     helper_uid: u32,
     journal: &dyn Fn(&str),
-) -> Result<Option<Decision<'s>>, Problem> {
+) -> Result<Decision<'s>, Outcome> {
     let primary = &e.members[e.primary];
     let refused = std::cell::Cell::new(None);
     let mut src = OpenOnRead::new(|| {
@@ -304,22 +334,22 @@ fn decide<'s, S: Staging>(
         Group::NeedsSystem => "",
         // `group_signed` never returns Unchecked; were it to, the entry is undecided, so no game.
         Group::NotAGame | Group::Unchecked => {
-            return if e.from_archive && by_name == Group::Unchecked {
-                Ok(None)
+            return Err(if e.from_archive() && by_name == Group::Unchecked {
+                Outcome::Dropped
             } else {
-                Err(Problem::NotAGame)
-            };
+                Problem::NotAGame.into()
+            });
         }
     };
-    Ok(Some(Decision {
+    Ok(Decision {
         system,
-        chosen_by: if e.from_archive {
+        chosen_by: if e.from_archive() {
             by_name.id().unwrap_or_default()
         } else {
             system
         },
         conflict: signed.conflict,
-    }))
+    })
 }
 
 /// An entry dropped as not a game (ADR-048 A20 point 6): its staged files removed and the journal
@@ -505,7 +535,7 @@ fn copy_set<C: CollectionFs, S: Staging>(
     p: &Planned,
     staged: &StagedEntry,
     left: &mut bool,
-) -> Result<(), Problem> {
+) -> Result<(), Outcome> {
     let (dir, id) = (p.dir.as_str(), p.entry.id.as_str());
     let journal = job.journal;
     let set = job
@@ -535,7 +565,7 @@ fn copy_set<C: CollectionFs, S: Staging>(
             *left = true;
         }
     }
-    done
+    Ok(done?)
 }
 
 /// Draw an id no entry has (`ID_DRAWS` tries).
@@ -587,12 +617,9 @@ pub fn import<C: CollectionFs, S: Staging>(
     let mut planned = Vec::new();
     for (at, e) in entries.iter().enumerate() {
         let entry = check_form(e).and_then(|title| {
-            let Some(decision) = decide(&systems, e, job.staging, job.helper_uid, job.journal)?
-            else {
-                return Ok(None);
-            };
+            let decision = decide(&systems, e, job.staging, job.helper_uid, job.journal)?;
             if !job.wanted.takes(decision.chosen_by) {
-                return Err(Problem::NotChosen);
+                return Err(Problem::NotChosen.into());
             }
             let system = decision.system.to_owned();
             let members: Vec<Member> = e
@@ -605,19 +632,17 @@ pub fn import<C: CollectionFs, S: Staging>(
                 })
                 .collect();
             if known.duplicate(&system, &members) {
-                return Err(Problem::Duplicate);
+                return Err(Problem::Duplicate.into());
             }
-            Ok(Some((system, title, members, decision.conflict)))
+            Ok((system, title, members, decision.conflict))
         });
         let (system, title, members, conflict) = match entry {
-            Ok(Some(parts)) => parts,
-            Ok(None) => {
-                drop_not_a_game(job.staging, job.journal, at, e);
-                outcomes[at] = Outcome::Dropped;
-                continue;
-            }
-            Err(problem) => {
-                outcomes[at] = Outcome::Refused(problem);
+            Ok(parts) => parts,
+            Err(outcome) => {
+                if outcome == Outcome::Dropped {
+                    drop_not_a_game(job.staging, job.journal, at, e);
+                }
+                outcomes[at] = outcome;
                 continue;
             }
         };
@@ -683,9 +708,9 @@ pub fn import<C: CollectionFs, S: Staging>(
             }
         };
         let done = if index_len.saturating_add(len) > job.index_cap {
-            Err(Problem::IndexFull)
+            Err(Problem::IndexFull.into())
         } else if !room {
-            Err(Problem::NoSpace)
+            Err(Problem::NoSpace.into())
         } else {
             copy_set(job, &systems, &p, staged, &mut left)
         };
@@ -694,7 +719,7 @@ pub fn import<C: CollectionFs, S: Staging>(
                 index_len += len;
                 placed.push(p);
             }
-            Err(problem) => outcomes[p.at] = Outcome::Refused(problem),
+            Err(outcome) => outcomes[p.at] = outcome,
         }
     }
     let added: Vec<String> = placed.iter().map(|p| p.entry.id.clone()).collect();
@@ -765,6 +790,83 @@ mod tests {
     };
     #[cfg(target_os = "linux")]
     use std::path::PathBuf;
+
+    /// ADR-048 A21 point 2, A21.7 points 2, 4 and 5: every code of the mover has its reason, the
+    /// helper's reasons and the mover's together are the one word list, and a code both have
+    /// (a job's record keeps the code alone) means the same reason from either.
+    #[test]
+    fn the_helpers_and_the_movers_reasons_are_the_one_list() {
+        use ruya_romimport_wire::problem::{Problem as HelperProblem, REASONS};
+        let of = |reason: &str| -> Vec<&str> {
+            Problem::ALL
+                .iter()
+                .filter(|p| p.reason() == reason)
+                .map(|p| p.code())
+                .collect()
+        };
+        assert_eq!(of("duplicate"), ["duplicate"]);
+        assert_eq!(of("no-space"), ["index-full", "no-space"]);
+        assert_eq!(
+            of("damaged"),
+            ["staged-size", "hash-mismatch", "signature-mismatch"]
+        );
+        assert_eq!(
+            of("failed"),
+            [
+                "bad-entry",
+                "member-name-twice",
+                "not-a-game",
+                "not-chosen",
+                "staged-unreadable",
+                "staged-not-file",
+                "staged-links",
+                "staged-owner",
+                "copy-failed",
+                "index-failed"
+            ]
+        );
+        let codes: HashSet<&str> = Problem::ALL.iter().map(|p| p.code()).collect();
+        assert_eq!(codes.len(), Problem::ALL.len(), "a code is written twice");
+
+        let helpers = HelperProblem::ALL.iter().map(|p| p.reason());
+        let given: HashSet<&str> = helpers
+            .chain(Problem::ALL.iter().map(|p| p.reason()))
+            .collect();
+        assert_eq!(given, REASONS.iter().copied().collect());
+
+        let mut both = Vec::new();
+        for p in Problem::ALL {
+            if let Some(h) = HelperProblem::ALL.iter().find(|h| h.as_str() == p.code()) {
+                assert_eq!(h.reason(), p.reason(), "{}", p.code());
+                both.push(p.code());
+            }
+        }
+        assert_eq!(both, ["duplicate"]);
+    }
+
+    /// ADR-048 A21 point 4: where an entry was on the drive is for the list of a job's problems
+    /// only. Filed, refused or dropped, no journal line and not the index name it.
+    #[test]
+    fn an_entrys_place_on_the_drive_is_never_journalled_or_written() {
+        let mut w = World::with_systems(image_systems());
+        let filed = w.stage.packed("Game.nes", b"rom");
+        let dropped = w.stage.packed("boot.bin", b"no signature");
+        let gone = w.stage.packed("Gone.nes", b"gone");
+        w.stage.files.remove(&gone.members[0].staged);
+        let entries = [filed, dropped, gone].map(|e| StagedEntry {
+            path: "secret-folder/Pack.zip".into(),
+            inner: format!("secret-folder/{}", e.inner),
+            ..e
+        });
+        let moved = w.run(&entries).unwrap();
+        assert_eq!(problems(&moved), ["ok", "dropped", "staged-unreadable"]);
+        let journal = w.journal.lock().unwrap().join("\n");
+        assert!(journal.contains("not-a-game"), "{journal}");
+        assert!(!journal.contains("secret-folder"), "{journal}");
+        let index = std::fs::read_to_string(w.state.path().join(INDEX_FILE)).unwrap();
+        assert!(index.contains("Game.nes"), "{index}");
+        assert!(!index.contains("secret-folder"), "{index}");
+    }
 
     /// The owner's criterion (2026-11-29) and the ticket's: an m3u of two discs (each a cue and
     /// its bin) and a cue of three members are ONE entry each, one id each in `added`, with every
@@ -1819,14 +1921,11 @@ mod tests {
     fn an_archive_entry_is_chosen_as_empty_and_filed_by_its_signature() {
         let mut w = World::with_systems(image_systems());
         w.wanted = Wanted::Only(vec!["xbox".into()]);
-        let mut packed = w.stage.entry(0, &[("Packed.iso", &xbox_disc("packed"))]);
-        packed.from_archive = true;
-        assert_eq!(problems(&w.run(&[packed.clone()]).unwrap()), ["not-chosen"]);
+        let packed = w.stage.packed("Packed.iso", &xbox_disc("packed"));
+        assert_eq!(problems(&w.run(&[packed]).unwrap()), ["not-chosen"]);
         w.wanted = Wanted::Only(vec![String::new()]);
-        let mut packed = w.stage.entry(0, &[("Packed.iso", &xbox_disc("packed"))]);
-        packed.from_archive = true;
-        let mut plain = w.stage.entry(0, &[("Plain.chd", &chd(b"no signature"))]);
-        plain.from_archive = true;
+        let packed = w.stage.packed("Packed.iso", &xbox_disc("packed"));
+        let plain = w.stage.packed("Plain.chd", &chd(b"no signature"));
         assert_eq!(problems(&w.run(&[packed, plain]).unwrap()), ["ok", "ok"]);
         assert_eq!(
             filed(&w),
@@ -1840,12 +1939,10 @@ mod tests {
     fn an_archive_cartridge_is_chosen_by_the_system_its_name_gives() {
         let mut w = World::new();
         w.wanted = Wanted::Only(vec![String::new()]);
-        let mut packed = w.stage.entry(0, &[("Zelda.nes", b"rom")]);
-        packed.from_archive = true;
+        let packed = w.stage.packed("Zelda.nes", b"rom");
         assert_eq!(problems(&w.run(&[packed]).unwrap()), ["not-chosen"]);
         w.wanted = Wanted::Only(vec!["nes".into()]);
-        let mut packed = w.stage.entry(0, &[("Zelda.nes", b"rom")]);
-        packed.from_archive = true;
+        let packed = w.stage.packed("Zelda.nes", b"rom");
         assert_eq!(problems(&w.run(&[packed]).unwrap()), ["ok"]);
         assert_eq!(filed(&w), pairs(&[("nes", "Zelda.nes")]));
     }
@@ -1949,9 +2046,7 @@ mod tests {
         cd[..16].copy_from_slice(b"SEGADISCSYSTEM  ");
         let mut entries = Vec::new();
         for (name, bytes) in [("Sonic.bin", &md), ("Sonic.md", &md2), ("Disc.bin", &cd)] {
-            let mut e = w.stage.entry(0, &[(name, bytes)]);
-            e.from_archive = true;
-            entries.push(e);
+            entries.push(w.stage.packed(name, bytes));
         }
         assert_eq!(problems(&w.run(&entries).unwrap()), ["ok", "ok", "ok"]);
         assert_eq!(
@@ -1973,14 +2068,11 @@ mod tests {
     #[test]
     fn an_unsigned_archive_bin_is_dropped_and_a_loose_one_refused() {
         let mut w = World::with_systems(image_systems());
-        let mut packed = w.stage.entry(0, &[("isolinux.bin", b"\xfa boot code")]);
-        packed.from_archive = true;
+        let packed = w.stage.packed("isolinux.bin", b"\xfa boot code");
         let staged = packed.members[0].staged;
         let loose = w.stage.entry(0, &[("kernel.img", b"MZ kernel")]);
-        let mut container = w.stage.entry(0, &[("Disc.chd", &chd(b"disc"))]);
-        container.from_archive = true;
-        let mut notes = w.stage.entry(0, &[("notes.txt", b"notes")]);
-        notes.from_archive = true;
+        let container = w.stage.packed("Disc.chd", &chd(b"disc"));
+        let notes = w.stage.packed("notes.txt", b"notes");
         let moved = w.run(&[packed, loose, container, notes]).unwrap();
         assert_eq!(moved.outcomes[0], Outcome::Dropped, "a drop, not a problem");
         assert_eq!(
