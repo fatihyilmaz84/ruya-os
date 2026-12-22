@@ -2744,6 +2744,15 @@ function Test-ExceptionTraps {
     Record "exception trap lint self-test" ($LASTEXITCODE -eq 0)
 }
 
+# The rules live in scripts\lint-linux-paths.ps1 (shared with CI, which runs it with pwsh): RUY-2186.
+function Test-LinuxPaths {
+    Step "Linux path lint (no script that CI runs on Linux gives .NET a path with a backslash)"
+    & (Join-Path $PSScriptRoot "lint-linux-paths.ps1")
+    Record "Linux path lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-linux-paths.ps1") -SelfTest
+    Record "Linux path lint self-test" ($LASTEXITCODE -eq 0)
+}
+
 # A script fixture whose dev.ps1 is this file with every step replaced by `Invoke-Stub '<its name>'`; $Stubs defines
 # Invoke-Stub and what else the check replaces. The copy has its own mutex; the caller
 # sets RUYA_LOCK_DIR and commits.
@@ -3552,6 +3561,7 @@ function Test-SourceLints {
     Test-FontCoverage
     Test-QmlTests
     Test-ExceptionTraps
+    Test-LinuxPaths
     Test-AppLintCoverage
     Test-LintCSharp
     Test-QmlMembers
