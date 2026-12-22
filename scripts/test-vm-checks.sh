@@ -3333,6 +3333,14 @@ got="$(echo "$insp" | pc artpaths | tr -d '\r' | tr '\n' ' ')"
 [ "$got" = "/run/ruya-play/inspect/inspect-1/icon-512.webp /run/ruya-play/inspect/inspect-1/hero-2160.webp /run/ruya-play/inspect/inspect-1/screenshot-0-1080.webp " ] && pass "play: an Inspect record's art paths (RUY-1038)" || fail "play: art paths read as '$got'"
 got="$(echo '{"type":"sa{sv}","data":["ok",{"verdict":{"type":"s","data":"ok"}}]}' | pc artpaths)"
 [ -z "$got" ] && pass "play: a record without art has no art paths (RUY-1038)" || fail "play: art paths of a bare record read as '$got'"
+# RUY-2009: the ROM a port needs, as Inspect says it before an install.
+got="$(echo '{"type":"sa{sv}","data":["ok",{"verdict":{"type":"s","data":"ok"}}]}' | pc romneed)"
+[ "$got" = none ] && pass "parse romneed: a package that needs no ROM" || fail "parse romneed without the keys: '$got'"
+need='"play_rom_system":{"type":"s","data":"chip8"},"play_rom_system_name":{"type":"s","data":"CHIP-8"},"play_rom_size":{"type":"t","data":246},"play_rom_sha1s":{"type":"as","data":["aa","bb"]}'
+got="$(echo '{"type":"sa{sv}","data":["ok",{'"$need"',"play_rom_name":{"type":"s","data":"Test"}}]}' | pc romneed)"
+[ "$got" = "chip8 246 aa bb" ] && pass "parse romneed: the system, the size and the dumps in order" || fail "parse romneed: '$got'"
+got="$(echo '{"type":"sa{sv}","data":["ok",{'"$need"'}]}' | pc romneed)"
+[ "$got" = "a need without the name of its game or its system" ] && pass "parse romneed: a need without its game's name is told" || fail "parse romneed without the name: '$got'"
 # RUY-866: an Inspect record's problem codes, one per line (inspect_clean looks for staging.*/helper.*).
 insp='{"type":"sa{sv}","data":["ok",{"problems":{"type":"a(sss)","data":[["trust.unsigned","","x"],["staging.io","","Not a directory"]]},"verdict":{"type":"s","data":"needs-developer-mode"}}]}'
 got="$(echo "$insp" | pc codes | tr -d '\r' | tr '\n' ' ')"

@@ -8,7 +8,8 @@ import RuyaShell
 // page knows. It is one place for the decision, never inline in the page.
 //
 //   copyState "" (not a port that needs a ROM: the page is the ordinary one) | "needs" | "nodrive" | "guest" |
-//             "importing" | "nomatch" (the five states of a port with no copy) | "has" | "several" | "absent" | "denied"
+//             "importing" | "nomatch" (the five states of a port with no copy) | "has" | "several" | "absent" | "denied" |
+//             "unknown" (the library cannot tell yet: the line says what it plays, and Play is as any game's)
 //   button    "import" (Import from USB: needs, nodrive, importing, nomatch) | "play" | "" (guest: no button)
 //   dimmed    nodrive and importing (Import), absent (Play): the button keeps its focus, Accept says why
 //
@@ -23,9 +24,15 @@ import RuyaShell
 // shown again (the Privacy page above may have changed a choice) and when the port gains a match (an import); nothing
 // else asks. An answer for another profile never counts (Platform keeps one list, for the last profile asked), as in
 // RomKeyChoices, whose choices these are (`PermissionText.isRomEntryKey` is their one key rule).
+//
+// The package page before an install (InstallPackagePage, RUY-2009) uses it too, with `beforeInstall`: `item` is then made of
+// Inspect's playRom* and Library.matchRom's answer. That page has no Import and the app no permission yet, so its copyState is
+// the match state alone and nothing is read.
 Item {
     id: s
     visible: false
+
+    property bool beforeInstall: false
 
     // The port's Library item, its .play app id (the permissions are the app's) and its name (the denied line names it).
     property var item: ({})
@@ -52,11 +59,11 @@ Item {
 
     // ---- denied ----
     readonly property string profile: Profiles.activeProfile
-    readonly property bool denied: (match === "has" || match === "several") && profile !== "" && appId !== ""
+    readonly property bool denied: !beforeInstall && (match === "has" || match === "several") && profile !== "" && appId !== ""
         && Platform.permissionsProfile === profile
         && Platform.permissions.some(p => p.appId === appId && PermissionText.isRomEntryKey(p.capability) && p.allowed === false)
     function refresh() {
-        if ((match === "has" || match === "several") && profile !== "")
+        if (!beforeInstall && (match === "has" || match === "several") && profile !== "")
             Platform.refreshPermissions(profile)
     }
     onMatchChanged: refresh()
@@ -95,7 +102,7 @@ Item {
     readonly property string copyState: {
         if (!port)
             return ""
-        if (match === "needs") {
+        if (match === "needs" && !beforeInstall) {
             if (!mayImport)
                 return "guest"
             if (running !== null)
@@ -111,7 +118,7 @@ Item {
         : match === "needs" ? "import" : "play"
     readonly property bool dimmed: copyState === "nodrive" || copyState === "importing" || copyState === "absent"
     // The Your copy section lists the entries; a port with no copy has no section.
-    readonly property bool sectionShown: port && match !== "needs"
+    readonly property bool sectionShown: port && match !== "needs" && match !== "unknown"
 
     // ---- the words (bindings: they follow the language) ----
     function sizeText(bytes) {
@@ -139,12 +146,14 @@ Item {
         const ids = matchesOf(game)
         return ids.length > 0 && ids.every(id => PortCopy.installationOf(id)?.available === false)
     }
-    readonly property string needsText: {
-        if (language === undefined)
-            return ""
-        const detail = [item?.playRomSystemName ?? "", sizeText(item?.playRomSize)].filter(t => t !== "").join(" · ")
-        return qsTr("It plays your own copy of %1 (%2). Import it from a USB drive.").arg(romName).arg(detail)
-    }
+    readonly property string romDetail: [item?.playRomSystemName ?? "", sizeText(item?.playRomSize)].filter(t => t !== "").join(" · ")
+    readonly property string needsText: language === undefined ? ""
+        : qsTr("It plays your own copy of %1 (%2). Import it from a USB drive.").arg(romName).arg(romDetail)
+    readonly property string unknownText: language === undefined ? ""
+        : qsTr("It plays your own copy of %1 (%2).").arg(romName).arg(romDetail)
+    // The badge of a port with no copy ("" in every other state).
+    readonly property string badgeText: language === undefined || match !== "needs" ? ""
+        : qsTr("Needs your copy", "A game's state badge: a port that plays the player's own copy of a game, which the player has not added yet")
     readonly property string importingText: {
         if (language === undefined)
             return ""
@@ -163,6 +172,7 @@ Item {
         case "guest":
         case "nomatch": return needsText
         case "importing": return importingText
+        case "unknown": return unknownText
         case "has": return qsTr("Uses your copy of %1.").arg(romName)
         case "several": return qsTr("You have %n versions it accepts. It asks which one the first time it starts.", "", matchIds.length)
         case "absent": return qsTr("Connect the drive with your copy of %1.").arg(romName)

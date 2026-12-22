@@ -129,6 +129,27 @@ Item {
             verify(!visibleBadge("detailUnavailable"))
         }
 
+        // Until the library has read the collection a port does not say that it has no copy (RUY-2009): no badge, and Play as
+        // any game's; the read turns the page to its state.
+        function test_before_the_collection_is_read_nothing_is_called_missing() {
+            start()
+            Library.mockSetCollectionRead(false)
+            tryVerify(() => Library.item(tc.pong).playRomMatches === undefined)
+            verify(!PortCopy.needsCopy(tc.pong))
+            verify(PortCopy.canPlay(tc.pong))
+            openPage(tc.pong)
+            compare(page().portCopy.copyState, "unknown")
+            verify(!visibleBadge("detailNeedsCopy"))
+            compare(primary().text, "Play")
+            verify(!primary().dimmed)
+            compare(line().text, "It plays your own copy of Pong (CHIP-8).")
+            verify(!find("detailCopySection").visible)
+            Library.mockSetCollectionRead(true)
+            tryCompare(page().portCopy, "copyState", "needs")
+            tryVerify(() => primary() !== null && primary().text === "Import from USB" && primary().activeFocus, 2000)
+            verify(visibleBadge("detailNeedsCopy"))
+        }
+
         function test_the_size_is_in_the_line_when_the_package_names_one() {
             start()
             openPage(tc.tanks)

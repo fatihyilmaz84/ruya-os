@@ -107,7 +107,7 @@ qt_add_qml_module(ruyashell
         src/store/Store.h src/store/Store.cpp
         src/play/PlayBackend.h
         src/play/MockPlayBackend.h src/play/MockPlayBackend.cpp
-        src/play/DBusPlayBackend.h src/play/DBusPlayBackend.cpp
+        src/play/DBusPlayBackend.h src/play/DBusPlayBackend.cpp src/play/PlayInfoRecord.h
         src/play/Play.h src/play/Play.cpp
         src/library/LibraryBackend.h
         src/library/MockLibraryBackend.h src/library/MockLibraryBackend.cpp

@@ -30,6 +30,7 @@ public:
     void unlinkInstallation(const QString &profile, const QString &installation) override;
     void playWith(const QString &profile, const QString &item) override;
     void playWithCandidates(const QString &profile, const QString &item) override;
+    void matchRom(const QString &system, const QStringList &sha1s) override;
     void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) override;
     void getHome(const QString &profile) override;
     void setHomeRowHidden(const QString &profile, const QString &row, bool hidden) override;

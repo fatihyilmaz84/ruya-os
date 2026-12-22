@@ -55,6 +55,8 @@ public:
     // the only candidate. A system is known when a mock ROM item or emulator names it.
     void playWith(const QString &profile, const QString &item) override;
     void playWithCandidates(const QString &profile, const QString &item) override;
+    // By the entries addRom gave a SHA-1: the package's list first, then the lowest id (the mock has no disc sets here).
+    void matchRom(const QString &system, const QStringList &sha1s) override;
     void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) override;
     // RUY-1879, Home, by Library1's rules (MockHomeLayout), kept per profile in memory. What the profile's list does not
     // hold is gone: the mock's reads are always complete.
@@ -117,6 +119,8 @@ public:
     // was removed: what the profiles chose about it goes too, as in Library1 (ADR-064, "Removed apps").
     void removeItem(const QString &id);
     void setRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels);
+    void addRom(const QString &id, const QString &title, const QString &system, const QString &sha1, bool available);
+    void setCollectionRead(bool read);
     // The mock Store removed this Flatpak app: the mock Library drops its item, as the real one does once it rescans (RUY-524).
     static void flatpakUninstalled(const QString &appId);
 
@@ -175,6 +179,8 @@ private:
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation
     QMap<QString, QString> m_versions;                  // installation id -> its display version
     QSet<QString> m_unavailable;                        // installations whose files are absent (a ROM on a drive)
+    QMap<QString, QString> m_romSha1;                   // ROM item id -> its primary SHA-1 (addRom)
+    bool m_collectionRead = true;                       // Library1 has read the collection since it started
     QMap<QString, QStringList> m_emulates;              // emulator app id -> the systems it declares
     QMap<QString, QMap<QString, QString>> m_playWith;   // profile -> Play with key -> app
     QMap<QString, QString> m_playWithAll;               // the all-profiles layer: key -> app

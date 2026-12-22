@@ -128,6 +128,7 @@ struct LibraryItem
     QString playRomName;
     qint64 playRomSize = 0;
     QStringList playRomMatches;
+    bool playRomMatchesKnown = true; // false: the service has not read the collection yet, QML has neither key below
     QMap<QString, QString> playRomMatchLabels;
 
     // A ROM entry of the console's collection (RUY-144, Library1 "extra keys of a ROM"): one item per
@@ -201,8 +202,10 @@ struct LibraryItem
                 out.insert(QStringLiteral("playRomSystemName"), playRomSystemName);
                 out.insert(QStringLiteral("playRomName"), playRomName);
                 out.insert(QStringLiteral("playRomSize"), playRomSize);
-                out.insert(QStringLiteral("playRomMatches"), playRomMatches);
-                out.insert(QStringLiteral("playRomMatchLabels"), stringMapToVariant(playRomMatchLabels));
+                if (playRomMatchesKnown) {
+                    out.insert(QStringLiteral("playRomMatches"), playRomMatches);
+                    out.insert(QStringLiteral("playRomMatchLabels"), stringMapToVariant(playRomMatchLabels));
+                }
             }
         }
         if (source == QLatin1String("rom")) { // the keys of a ROM exist only for one
@@ -345,6 +348,9 @@ public:
     virtual void playWith(const QString &profile, const QString &item) = 0;
     virtual void playWithCandidates(const QString &profile, const QString &item) = 0;
     virtual void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) = 0;
+    // RUY-2009: which entries of the collection a package that is not installed can use (Library1 MatchRom): its system and
+    // its dumps' SHA-1s, as Play1 Inspect names them. Answers with romMatched; the same for every profile.
+    virtual void matchRom(const QString &system, const QStringList &sha1s) = 0;
     // RUY-1879, the profile's Home. getHome answers with homeAnswered; each setter with homeCallFinished (call: the
     // Library1 method name, target: its row or item, status: a Library1 status string,
     // hidden: whether the call asked to hide, false for one that hides and shows nothing), and homeChanged follows
@@ -379,6 +385,8 @@ signals:
                           const QString &origin);
     void playWithCandidatesListed(const QString &profile, const QString &item, const QString &status,
                                   const QList<LibraryCandidate> &candidates);
+    // entries: ROM item ids in the launcher's pick order, empty unless status is "ok" ("failed": it cannot be told now).
+    void romMatched(const QString &system, const QStringList &sha1s, const QString &status, const QStringList &entries);
     void playWithSet(const QString &profile, const QString &key, const QString &app, bool allProfiles,
                      const QString &status);
     // home: empty unless status is "ok".

@@ -49,7 +49,7 @@ Item {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             Play.mockReset()
             tryCompare(Play, "available", true)
-            tryVerify(() => Play.sources.length === 14)
+            tryVerify(() => Play.sources.length === 15)
             host.answers = []
             host.finished = []
             host.progress = []
@@ -111,7 +111,7 @@ Item {
             tryVerify(() => Play.sources.length === 0, 2000, "unmounted: no candidates")
             compare(runCall("inspect", p("starhopper"), () => Play.inspect(p("starhopper"))), "unknown-source")
             Play.mockSetDriveMounted(true)
-            tryVerify(() => Play.sources.length === 14, 2000, "mounted again")
+            tryVerify(() => Play.sources.length === 15, 2000, "mounted again")
         }
 
         function test_inspect_wine_game_has_every_field() {

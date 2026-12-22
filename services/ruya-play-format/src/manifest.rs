@@ -338,6 +338,11 @@ impl RomRequirement {
         self.dumps.iter().map(|d| d.sha1.clone()).collect()
     }
 
+    /// The size the package names for its preferred dump (the first), for display only.
+    pub fn size(&self) -> Option<u64> {
+        self.dumps.first()?.size
+    }
+
     /// The entries this package can use, in the order the launcher picks: by [`Self::rank`], then
     /// the most discs (a set's primary SHA-1 is its first disc's, so that disc alone matches as
     /// well as the whole set, ADR-048 A28 point 4), then the lowest id. The answer holds the

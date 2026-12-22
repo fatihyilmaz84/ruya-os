@@ -1,6 +1,7 @@
 //! RUY-914: Play1's Inspect record serves `signer_name` (the manifest's developer name, only for a
 //! package with a verified developer key) and `age_label` (the label of the manifest's OARS
-//! answers, `ruya_flatpak::oars::age_label`, the Store's mapping).
+//! answers, `ruya_flatpak::oars::age_label`, the Store's mapping); RUY-2009: `play_rom_*`, the ROM a
+//! port needs.
 
 mod common;
 
@@ -112,4 +113,39 @@ fn a_package_that_declares_no_answer_is_not_rated() {
     assert!(!r.contains_key("age_label"), "{:?}", r.keys());
     let r = record_of(Pkg::signed(&rated(json!({}))));
     assert!(!r.contains_key("age_label"), "an empty answer is not 'all'");
+}
+
+/// RUY-2009: what the package page says before an install of a port that needs the player's copy of
+/// a game: the need as `play.json` declares it, and nothing of it for any other package.
+#[test]
+fn a_port_that_needs_a_rom_names_it() {
+    const KEYS: [&str; 5] = [
+        "play_rom_system",
+        "play_rom_system_name",
+        "play_rom_name",
+        "play_rom_size",
+        "play_rom_sha1s",
+    ];
+    let r = record_of(Pkg::signed(&game()));
+    assert!(KEYS.iter().all(|k| !r.contains_key(*k)), "{:?}", r.keys());
+
+    let mut fx = game();
+    fx.manifest["requires"] = common::fx::rom_requires();
+    let r = record_of(Pkg::signed(&fx));
+    let dumps = &fx.manifest["requires"]["rom"][0]["dumps"];
+    let sha1s: Vec<String> = (0..2)
+        .map(|n| dumps[n]["sha1"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(&*r["play_rom_system"], &Value::from("chip8"));
+    assert_eq!(&*r["play_rom_system_name"], &Value::from("CHIP-8"));
+    assert_eq!(&*r["play_rom_name"], &Value::from("Test Game"));
+    assert_eq!(&*r["play_rom_size"], &Value::from(418u64));
+    assert_eq!(&*r["play_rom_sha1s"], &Value::from(sha1s));
+
+    // The preferred dump names no size: no other dump's stands in for it.
+    let dumps = fx.manifest["requires"]["rom"][0]["dumps"].as_array_mut();
+    dumps.unwrap().reverse();
+    let r = record_of(Pkg::signed(&fx));
+    assert!(!r.contains_key("play_rom_size"));
+    assert!(r.contains_key("play_rom_sha1s"));
 }

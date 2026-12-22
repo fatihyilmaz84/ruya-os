@@ -13,6 +13,10 @@ import RuyaShell
 //  - The job's progress replaces the buttons. Back leaves the page and the job goes on; Cancel is explicit and
 //    goes away from `committing` on. The result is a toast (Installed, Install cancelled) or a dialog (any
 //    other status), and the page then offers Play.
+//  - A port that needs the player's own copy of a game (Inspect's playRom*, RUY-2009) says so under the buttons, with the
+//    installed page's words and rule (PortCopyState): Library.matchRom says which copies the console has, asked once per
+//    record and again when the library changed. It never blocks Install. Play of one that has no copy opens its game page,
+//    where Import is.
 Page {
     id: page
 
@@ -35,6 +39,37 @@ Page {
     readonly property bool revokedInstalled: installed && info.revoked === true
     // The Library item that starts the installed game (Play); absent until the Library has listed it.
     readonly property var libraryItem: info && Library.items.length > 0 && Library.itemForApp(appId).id !== undefined ? Library.itemForApp(appId) : null
+
+    // ---- Your copy (04 §5.4, §5.10) ----
+    // The ROM entries the package can use, in the launcher's order; undefined while the library cannot tell.
+    property var copies: undefined
+    // A refused package says why it is refused, not what it would need.
+    readonly property bool copyShown: info !== null && info.playRomSystem !== undefined && (installed || info.verdict !== "invalid-package")
+    readonly property PortCopyState portCopy: PortCopyState {
+        beforeInstall: true
+        item: page.copyShown ? {
+            play: true,
+            playRomSystem: page.info.playRomSystem,
+            playRomSystemName: page.info.playRomSystemName,
+            playRomName: page.info.playRomName,
+            playRomSize: page.info.playRomSize,
+            playRomMatches: page.copies
+        } : ({})
+    }
+    function askCopies() {
+        if (info?.playRomSystem !== undefined)
+            Library.matchRom(info.playRomSystem, info.playRomSha1s)
+    }
+    Connections {
+        target: Library
+        function onItemsChanged() {
+            page.askCopies()
+        }
+        function onRomMatched(system, sha1s, status, entries) {
+            if (system === page.info?.playRomSystem && sha1s.join() === page.info.playRomSha1s.join())
+                page.copies = status === "ok" ? entries : undefined
+        }
+    }
 
     // The job: a request of this page that is not finished, or a job the service runs for this path (also one
     // started by an earlier visit to this page: closing the page does not cancel).
@@ -117,8 +152,12 @@ Page {
     }
 
     function play() {
-        if (libraryItem)
+        if (!libraryItem)
+            return
+        if (PortCopy.canPlay(libraryItem.id))
             Library.launch(libraryItem.id)
+        else
+            page.openRequested("appDetail", { id: libraryItem.id })
     }
 
     // The Flatpak id of the installed app (the key of its Remove job).
@@ -155,6 +194,7 @@ Page {
                 return
             page.info = record
             page.loading = false
+            page.askCopies()
             // The page starts on its main button (Install, or Play, or Cancel): the screenshot row holds the focus
             // flag by default, so `settleFocus` alone would leave it there.
             if (!page.started) {
@@ -410,6 +450,12 @@ Page {
                         text: page.trust.badge ?? ""
                     }
                     Badge {
+                        objectName: "installNeedsCopy"
+                        visible: text !== ""
+                        u: page.u
+                        text: page.portCopy.badgeText
+                    }
+                    Badge {
                         objectName: "installAgeBadge"
                         u: page.u
                         text: PlayCopy.ageText(page.info ? page.info.ageLabel : "")
@@ -540,6 +586,17 @@ Page {
                             onActiveFocusChanged: if (activeFocus) page.stopFocused(header)
                         }
                     }
+                }
+
+                Text {
+                    objectName: "installPortCopy"
+                    visible: text !== ""
+                    width: parent.width
+                    textFormat: Text.PlainText      // the game's name is the package's own text
+                    wrapMode: Text.Wrap
+                    text: page.portCopy.statusText
+                    color: Theme.text
+                    font.pixelSize: Theme.typeCaption * page.u
                 }
 
                 Text {

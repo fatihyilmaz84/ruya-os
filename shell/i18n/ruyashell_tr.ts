@@ -865,12 +865,6 @@ Bu geri alınamaz.</translation>
         <translation>Oku</translation>
     </message>
     <message>
-        <location line="+53"/>
-        <source>Needs your copy</source>
-        <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
-        <translation>Kopyanız gerekli</translation>
-    </message>
-    <message>
         <location line="+5"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
@@ -6041,6 +6035,15 @@ Bu geri alınamaz.</translation>
 </context>
 <context>
     <name>PortCopyState</name>
+    <message>
+        <source>Needs your copy</source>
+        <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
+        <translation>Kopyanız gerekli</translation>
+    </message>
+    <message>
+        <source>It plays your own copy of %1 (%2).</source>
+        <translation>Kendi %1 kopyanızla oynanır (%2).</translation>
+    </message>
     <message>
         <location filename="../qml/PortCopyState.qml" line="+146"/>
         <source>It plays your own copy of %1 (%2). Import it from a USB drive.</source>
