@@ -8,14 +8,13 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 ## State after lead-112 (Opus 5.6, 2026-12-22)
 
 - **Pushed:** trains 7 to 12 (6d845550), train 13 if `git log origin/main` shows it. **Image 0.0.128** (4054a199, train 9) passed its VM queue and is on the Dell (logs `output/vm-0.0.128`, results on RUY-1638).
-- **Train 13** (`t/train-13`, worktree `ADR-A25`): 2147, 2173, 2166, a fix for CI's `lint` job (red since train 11, a Windows path in `lint-vm-checks.ps1`), these notes. After its push: those tickets to Done, and look that CI is green again.
+- **Train 13** (`t/train-13`, worktree `ADR-A25`): 2147, 2173, 2166, 2164, a fix for CI's `lint` job (red since train 11, a Windows path in `lint-vm-checks.ps1`), these notes. After its push: those tickets to Done, and look that CI is green again.
 - **Weekly plan:** reset by the owner at 23:01 (0 % used); the next reset is Friday 2026-12-25 18:00 UTC. Go on at full pace.
 
 | Lane | Branch (worktree `D:\dev\RuyaOS-worktrees\RUY-n`) | State |
 |---|---|---|
 | RUY-1882 Pin, Hide, the title's stop | t/RUY-1882-home-menus (3abf3309) | code and design approved (round 1); delta review of round 2 running; needs the icon font |
 | RUY-1883 Settings > Home, part 1 | t/RUY-1883-home-settings, on 1882 | building; includes the rule "Close game is never the first row" |
-| RUY-2164 `OpenRom(id, max_fds)`, ADR-048 A34 | t/RUY-2164-max-fds | code and API approved at 3ba826f3; a last commit of texts to read |
 | RUY-2116 power card B1, then 2171 (B2, the look) | t/RUY-2116-guide-hold (dc55ef22); t/RUY-2171-power-card-look on it | B1 approved; B2 building; merge both together |
 | RUY-2009 a port needs your copy, before install | t/RUY-2009-needs-copy-before-install, on train 13 | building |
 | RUY-2183 unsteady cover test | t/RUY-2183-steady-art-test, on train 13 | building |
