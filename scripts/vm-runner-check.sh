@@ -6,7 +6,7 @@
 #   1. links: every L+ line of /usr/lib/tmpfiles.d/ruya-play-platform.conf is a link under
 #      /var/lib/flatpak/extension to its folder on /usr, and that folder is there
 #   2. launcher: /usr/lib/ruyaos/play/launcher/bin/ruya-play-launch is executable and, started
-#      outside a sandbox, refuses with its own sentence (no /app/play.files): the static binary runs
+#      outside a sandbox, refuses with its own sentence and status 125 (no /app/play.files; ADR-060): the static binary runs
 #   3. runners: for each folder of /usr/lib/ruyaos/play/runners, ruya-pack runner-check (the
 #      format's parser and runner hash) accepts its runner.json and computes the hash the image
 #      wrote into .ruya-runner-hash (Library1 ListRunners, which the About pane reads, is
@@ -316,7 +316,7 @@ echo "--- launcher"
 if [ -x "$launcher" ] && [ -f "$launcher" ]; then
     out="$("$launcher" 2>&1 </dev/null)"; rc=$?
     case "$rc:$out" in
-    "1:ruya-play-launch: This game's play.files cannot be read"*) ok "the launcher runs and refuses outside a sandbox: $out" ;;
+    "125:ruya-play-launch: This game's play.files cannot be read"*) ok "the launcher runs and refuses outside a sandbox: $out" ;;
     *) bad "the launcher outside a sandbox: exit $rc, '$out'" ;;
     esac
 else

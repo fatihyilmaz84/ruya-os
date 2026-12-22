@@ -586,10 +586,10 @@ def role_gd_call(sock, member):
         print(f"CALL failed {type(e).__name__}: {e}")
 
 
-# The ROM import helper's wire, version 3 (services/ruya-romimport-wire/src/wire.rs) and its codes
+# The ROM import helper's wire, version 4 (services/ruya-romimport-wire/src/wire.rs) and its codes
 # (services/ruya-romimport-wire/src/problem.rs; services/ruya-romimport/tests/probe_codes.rs holds
 # these tables and the version to the crate's).
-ROMIMPORT_VERSION = 3
+ROMIMPORT_VERSION = 4
 ROMIMPORT_SOCKET = "/run/ruya-romimport.sock"
 PROBLEMS = {
     1: "unreadable",
@@ -674,7 +674,8 @@ def romimport_line(msg):
     if kind == 4:
         ek = ENTRY_KINDS.get(w.u8(), "?")
         path, inner = w.str(), w.str()
-        primary, discs, count = w.num("H", 2), w.num("H", 2), w.num("H", 2)
+        primary, boot, boot_at = w.num("H", 2), w.num("H", 2), w.num("Q", 8)
+        discs, count = w.num("H", 2), w.num("H", 2)
         members = []
         for _ in range(count):
             staged, name, size = w.num("I", 4), w.str(), w.num("Q", 8)
@@ -683,7 +684,7 @@ def romimport_line(msg):
             members.append((staged, name, size, sha1))
         names = ",".join(m[1] for m in members)
         staged = ",".join(str(m[0]) for m in members)
-        return f"ENTRY {ek} path={path} inner={inner} members={count} discs={discs} primary={members[primary][3]} names={names} staged={staged}", False
+        return f"ENTRY {ek} path={path} inner={inner} members={count} discs={discs} primary={members[primary][3]} names={names} staged={staged} boot={boot}@{boot_at}", False
     if kind == 5:
         walked, entries, problems, size = w.num("I", 4), w.num("I", 4), w.num("I", 4), w.num("Q", 8)
         not_games = w.num("I", 4)

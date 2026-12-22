@@ -78,25 +78,43 @@ fn a_read_is_capped_and_a_missing_file_is_not_found() {
     assert!(e.to_string().contains("not a regular file"), "{e}");
 }
 
-/// `read_modified` reads as `read` does and gives the file's own last change (ADR-060).
+/// `read_identified` reads as `read` does and says which file it read: the same one while nothing
+/// writes it, another after an atomic replace or a write in place (ADR-060).
 #[test]
-fn a_read_with_its_time_gives_the_files_last_change() {
+fn a_read_with_its_identity_tells_a_changed_file() {
     let (tmp, dir) = base();
     let path = tmp.path().join("f");
     fs::write(&path, "12345").expect("file");
     let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
-    fs::File::options()
-        .write(true)
-        .open(&path)
-        .and_then(|f| f.set_modified(at))
-        .expect("set the time");
-    let (bytes, modified) = dir.read_modified(Path::new("f"), 5).expect("read");
+    let set_time = || {
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_modified(at))
+            .expect("set the time")
+    };
+    set_time();
+    let id = || dir.read_identified(Path::new("f"), 5).expect("read").1;
+    let (bytes, first) = dir.read_identified(Path::new("f"), 5).expect("read");
     assert_eq!(bytes, b"12345");
-    assert_eq!(modified, at);
-    let e = dir.read_modified(Path::new("f"), 4).expect_err("too big");
+    assert_eq!(first.modified, at);
+    assert_eq!(id(), first, "nothing wrote it");
+    dir.write(Path::new("f"), b"12345").expect("replace");
+    assert_ne!(id(), first, "replaced");
+    // A replace whose time is the old one's (the clock was set back): the inode tells it.
+    set_time();
+    assert_eq!(id().modified, first.modified);
+    #[cfg(unix)]
+    assert_ne!(id(), first, "replaced, at the old time");
+    // A write in place keeps the inode: the time tells it.
+    let before = id();
+    fs::write(&path, "1234").expect("in place");
+    assert_ne!(id(), before, "written in place");
+    fs::write(&path, "12345").expect("in place");
+    let e = dir.read_identified(Path::new("f"), 4).expect_err("too big");
     assert_eq!(e.kind(), io::ErrorKind::InvalidData);
     let e = dir
-        .read_modified(Path::new("none"), 5)
+        .read_identified(Path::new("none"), 5)
         .expect_err("missing");
     assert_eq!(e.kind(), io::ErrorKind::NotFound);
 }

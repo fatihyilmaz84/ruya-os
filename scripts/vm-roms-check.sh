@@ -44,7 +44,9 @@
 #            (User=ruya-romimport, no capability, PrivateNetwork, no address family, MemoryMax=512M,
 #            RuntimeMaxSec=1h, one task, a syscall filter with recvmsg, sendto and getsockopt but no
 #            socket, connect, bind, listen or accept); then one import job as ruya-gamedata over a fixture
-#            drive (a loose file, a headered .smc, hashed after its 512-byte copier header (ADR-048 A23), a cue of three tracks, an m3u of two discs, a zip holding a cue set, a
+#            drive (a loose file, a headered .smc, hashed after its 512-byte copier header (ADR-048 A23), a cue of three tracks, an m3u of two discs, a gdi set whose
+#            audio track is its largest (ADR-048 A26), a cue whose Saturn track is behind a pregap and is not its largest
+#            (A29: its boot track and the byte of INDEX 01), a zip holding a cue set, a
 #            symlink, a cue with a missing track): one entry per set with its members and the primary
 #            hash, the named problems (link-or-device, unsafe-path, nested-archive, member-missing),
 #            every staged file 640 ruya-romimport:ruya-romstage and named by a number; root is refused
@@ -56,11 +58,11 @@
 #            is true, an Import without an owner is not-allowed and of an unlisted volume not-found; the fixture
 #            (without the symlink) written onto the stick and ruya-shell's Import of it answers ok and a job id;
 #            ListJobs shows it finished ok, its owner and no `mine`; busctl monitor saw
-#            EntriesChanged with the five ids and JobChanged with the owner and the final state; ManageList as
-#            ruya-platform lists the nes and the snes file and the three sets (one entry each, needing a system),
-#            ListEntries the two files, and the headered .smc by its dump's sha1 with `header` 512; the job
-#            counts five added and three problems, which JobProblems names to ruya-shell (ruya-platform is
-#            AccessDenied) and ListJobs does not; a second import of the stick counts five duplicates and none
+#            EntriesChanged with the seven ids and JobChanged with the owner and the final state; ManageList as
+#            ruya-platform lists the nes and the snes file, the gdi under dreamcast, the pregap cue under saturn and the
+#            three other sets (one entry each, needing a system), ListEntries the four with a system, and the headered .smc by its dump's sha1 with `header` 512; the job
+#            counts seven added and three problems, which JobProblems names to ruya-shell (ruya-platform is
+#            AccessDenied) and ListJobs does not; a second import of the stick counts seven duplicates and none
 #            added (RUY-1960); CancelJob by another profile is not-allowed, by the owner ok; the entries are
 #            deleted. Then (ADR-048 A25 point 3, RUY-2060) a zipped .nes beside a loose .gb on the stick,
 #            scanned and imported with `systems` ["nes"]: the index gains the zipped cartridge alone; it is deleted and the fixture removed again
@@ -887,6 +889,23 @@ headered_smc() {
     tail -c 1024 "$1/snes/Headered.smc" | sha1sum | cut -c1-40
 }
 
+# track_sets <dir>: two sets whose primary is not their first track. gdi/Disc.gdi (ADR-048 A26): two data tracks, the
+# last one the larger, and an audio track larger than both. pregap/Pregap.cue (A29): its first data track holds a pregap
+# of two seconds before the Saturn system identifier at INDEX 01, its second one is the larger.
+track_sets() {
+    write_drive "$1" <<'PY'
+put("gdi/Disc.gdi", b"3\n1 0 4 2352 t1.bin 0\n2 756 0 2352 t2.raw 0\n3 45000 4 2352 t3.bin 0\n")
+for name, sectors in (("t1.bin", 1), ("t2.raw", 3), ("t3.bin", 2)):
+    put("gdi/" + name, os.urandom(sectors * 2352))
+track = "FILE \"%s\" BINARY\n  TRACK %02d MODE1/2352\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n"
+put("pregap/Pregap.cue", (track % ("p1.bin", 1) + track % ("p2.bin", 2)).encode())
+# A raw Mode 1 sector (ECMA-130 section 14): the sync, the header (its last byte the mode), the data at 16.
+head = b"\x00" + b"\xff" * 10 + b"\x00" + b"\x00\x02\x00\x01"
+put("pregap/p1.bin", bytes(150 * 2352) + (head + b"SEGA SEGASATURN ").ljust(2352, b"\0") + os.urandom(2352))
+put("pregap/p2.bin", os.urandom(160 * 2352))
+PY
+}
+
 # journal_problems <journal> [member-missing]: the helper journalled each problem of the import's drive with its
 # file and entry (RUY-1868); the import's also its cue with a missing track (a scan tells that one as incomplete).
 journal_problems() {
@@ -929,7 +948,7 @@ check_import() {
     drive="$work/import-drive"
     job="$romstage/check-$$"
     rm -rf "$drive"; mkdir -p "$drive" && chmod 0755 "$work" "$drive"
-    { import_drive "$drive" && dump="$(headered_smc "$drive")"; } || { bad "cannot make the fixture drive"; return; }
+    { import_drive "$drive" && track_sets "$drive" && dump="$(headered_smc "$drive")"; } || { bad "cannot make the fixture drive"; return; }
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "$job" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(ENTRY|PROBLEM|DONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
@@ -943,25 +962,31 @@ check_import() {
     expect "the m3u of two discs is one entry, its hash the first disc's, its disc count 2 (RUY-1591)" "$out" \
         "^ENTRY m3u path=m3u/Game\.m3u inner= members=5 discs=2 primary=$sha names=Game\.m3u,Game \(Disc 1\)\.cue,Game \(Disc 1\)\.bin,Game \(Disc 2\)\.cue,Game \(Disc 2\)\.bin "
     expect "the zip's cue set is one entry of one disc" "$out" '^ENTRY cue path=zip/Set\.zip inner=Set/Set\.cue members=2 discs=1 '
+    sha="$(sha1sum "$drive/gdi/t3.bin" | cut -c1-40)"
+    expect "the gdi's hash is its largest data track's, never the larger audio track's (ADR-048 A26)" "$out" \
+        "^ENTRY gdi path=gdi/Disc\.gdi inner= members=4 discs=1 primary=$sha names=Disc\.gdi,t1\.bin,t2\.raw,t3\.bin "
+    sha="$(sha1sum "$drive/pregap/p2.bin" | cut -c1-40)"
+    expect "the pregap cue's hash is its largest data track's, its boot track the first one at INDEX 01 (ADR-048 A29)" "$out" \
+        "^ENTRY cue path=pregap/Pregap\.cue inner= members=3 discs=1 primary=$sha names=Pregap\.cue,p1\.bin,p2\.bin staged=[0-9,]+ boot=1@352800$"
     expect "the symlink is refused, never followed" "$out" '^PROBLEM link-or-device path=link\.nes inner=$'
     expect "the zip's ../ entry is refused" "$out" '^PROBLEM unsafe-path path=zip/Set\.zip inner=\.\./evil\.nes$'
     expect "the zip inside the zip is not unpacked" "$out" '^PROBLEM nested-archive path=zip/Set\.zip inner=inner\.zip$'
     expect "the cue with a missing track is refused" "$out" '^PROBLEM member-missing path=cue/Missing\.cue inner=$'
-    expect "the job is done with five entries" "$out" '^DONE walked=[0-9]+ entries=5 problems=4 bytes=[0-9]+ not_games=0$'
-    if [ "$(echo "$out" | grep -c '^ENTRY')" = 5 ]; then pass "no set member is an entry of its own"; else bad "$(echo "$out" | grep -c '^ENTRY') entries, want 5"; fi
+    expect "the job is done with seven entries" "$out" '^DONE walked=[0-9]+ entries=7 problems=4 bytes=[0-9]+ not_games=0$'
+    if [ "$(echo "$out" | grep -c '^ENTRY')" = 7 ]; then pass "no set member is an entry of its own"; else bad "$(echo "$out" | grep -c '^ENTRY') entries, want 7"; fi
     out2="$(echo "$out" | grep '^STAGED')"
-    if [ "$(echo "$out2" | grep -c .)" = 13 ] && ! echo "$out2" | grep -vqE "^STAGED [0-9]+ 640 $imp_user $stage_group [0-9]+$"; then
-        pass "the 13 members are staged, each named by a number, 640 $imp_user:$stage_group"
+    if [ "$(echo "$out2" | grep -c .)" = 20 ] && ! echo "$out2" | grep -vqE "^STAGED [0-9]+ 640 $imp_user $stage_group [0-9]+$"; then
+        pass "the 20 members are staged, each named by a number, 640 $imp_user:$stage_group"
     else bad "the staged files: '$(echo "$out2" | head -3 | tr '\n' ' ')'"; fi
     out="$(python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "$job-root" 2>&1 | tr -d '\r')"
     expect "root is not the peer" "$out" '^REFUSED not-the-peer$'
     out="$(setpriv --reuid=nobody --regid=nobody --clear-groups -- python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "/tmp/ruya-romimport-nobody-$$" 2>&1 | tr -d '\r')"
     expect "nobody cannot reach the socket" "$out" '^CONNECT EACCES$'
     out="$(journalctl -u 'ruya-romimport@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
-    expect "the helper's journal line has the job's totals" "$out" '^ruya-romimport: done: [0-9]+ walked, 5 entries, 4 problems, [0-9]+ bytes staged$'
+    expect "the helper's journal line has the job's totals" "$out" '^ruya-romimport: done: [0-9]+ walked, 7 entries, 4 problems, [0-9]+ bytes staged$'
     expect "and the refused peer" "$out" '^ruya-romimport: refused: not-the-peer$'
     journal_problems "$out" member-missing
-    if echo "$out" | grep -qE 'good\.nes|Game|Headered'; then bad "the helper's journal names a file that is no problem: '$(echo "$out" | grep -E 'good|Game|Headered' | head -1)'"
+    if echo "$out" | grep -qE 'good\.nes|Game|Headered|Disc|Pregap'; then bad "the helper's journal names a file that is no problem: '$(echo "$out" | grep -E 'good|Game|Headered|Disc|Pregap' | head -1)'"
     else pass "the helper's journal names no file that is no problem"; fi
     echo "    $(systemd-analyze security ruya-romimport@check.service --no-pager 2>&1 | grep -i 'overall exposure' | tr -d '\r')"
     rm -rf "${job:?}" "$job-root" "/tmp/ruya-romimport-nobody-$$" "$drive"
@@ -1632,7 +1657,7 @@ check_import_bus() {
         "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Import 'ssa{sv}' "no-such-volume" check 0)" '^ss "not-found" ""$'
     dir="$mp/ruya-roms-check"
     rm -rf "$dir"; mkdir -p "$dir"
-    { import_drive "$dir" nolink && dump="$(headered_smc "$dir")"; } || { bad "cannot write the fixture onto the stick at $mp"; rm -rf "$dir"; return; }
+    { import_drive "$dir" nolink && track_sets "$dir" && dump="$(headered_smc "$dir")"; } || { bad "cannot write the fixture onto the stick at $mp"; rm -rf "$dir"; return; }
     sync
     signals="$work/import-signals"
     busctl --system monitor --json=short --match "type='signal',sender='$dest',path='$opath'" > "$signals" 2>&1 &
@@ -1646,22 +1671,22 @@ check_import_bus() {
     [ -z "$job" ] || wait_for "$roms_wait" signals_have "$signals" "$import_signals_of" "JOB [^ ]+ $job finished [^ ]+"
     kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
     echo "    ListJobs: ${state:-no record of $job}"
-    expect "the job finished ok in its copy phase, its owner kept, no mine (the door's key), five games added and three problems" "$state" \
-        '^check rom-import finished ok - copy no-mine added=5 duplicates=0 not_games=0 problems=3$'
+    expect "the job finished ok in its copy phase, its owner kept, no mine (the door's key), seven games added and three problems" "$state" \
+        '^check rom-import finished ok - copy no-mine added=7 duplicates=0 not_games=0 problems=3$'
     out="$(bus_json "$import_signals_of" < "$signals")"
     echo "$out" | sed 's/^/    /'
     ids="$(echo "$out" | sed -n 's/^ENTRIES //p' | tr ' ' '\n' | grep -E '^[0-9a-f]{32}$' | sort -u | tr '\n' ' ')"
     n="$(echo "$ids" | wc -w | tr -d ' ')"
-    if [ "$n" = 5 ]; then pass "EntriesChanged carried the five new ids"; else bad "EntriesChanged carried $n new ids, want 5: '$ids'"; fi
+    if [ "$n" = 7 ]; then pass "EntriesChanged carried the seven new ids"; else bad "EntriesChanged carried $n new ids, want 7: '$ids'"; fi
     expect "JobChanged carried the owner and the final state" "$out" "^JOB check $job finished ok\$"
     if [ "$n" -gt 0 ]; then
         # shellcheck disable=SC2086 # the ids, split on purpose
         out="$(as ruya-platform busctl --system --json=short call "$dest" "$opath" "$dest" ManageList 'a{sv}uu' 1 ids as "$n" $ids 0 500 | bus_json "$import_entries_of")"
-        expect "ManageList (as ruya-platform) has the nes and the snes file, the zip's cue set, the cue of three tracks and the m3u of two discs (sets need a system)" \
-            "$(echo "$out" | tr '\n' ' ')" '^- 2 - 4 - 5 nes 1 snes 1 $'
+        expect "ManageList (as ruya-platform) has the nes and the snes file, the zip's cue set, the cue of three tracks and the m3u of two discs (they need a system), the gdi under dreamcast and the pregap cue under saturn" \
+            "$(echo "$out" | tr '\n' ' ')" '^- 2 - 4 - 5 dreamcast 4 nes 1 saturn 3 snes 1 $'
         # shellcheck disable=SC2086
         out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListEntries 'a{sv}uu' 1 ids as "$n" $ids 0 500)"
-        expect "ListEntries (as ruya-platform) lists the nes and the snes file" "$out" '^saa\{sv\} "ok" 2 '
+        expect "ListEntries (as ruya-platform) lists the nes and the snes file, the gdi and the pregap cue" "$out" '^saa\{sv\} "ok" 4 '
         out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListEntries 'a{sv}uu' 1 sha1s as 1 "$dump" 0 500)"
         expect "the headered .smc is found by its dump's sha1, its header 512 (ADR-048 A23)" "$out" '^saa\{sv\} "ok" 1 .*"header" u 512( |$)'
     fi
@@ -1677,10 +1702,10 @@ check_import_bus() {
     # The same stick again: every game is there already, the problems are the same.
     out="$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Import 'ssa{sv}' "$vid" check 0)"
     again="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
-    expect "a second import of the stick adds nothing and counts five duplicates" "$(job_wait "$again")" \
-        '^check rom-import finished ok - copy no-mine added=0 duplicates=5 not_games=0 problems=3$'
-    expect "its JobProblems has the three problems first, then the five duplicates" "$(job_problems "$again" | cut -d'|' -f3 | tr '\n' ' ')" \
-        '^STATE ok 8 ((bad-set|bad-name|unsupported) ){3}(duplicate ){5}$'
+    expect "a second import of the stick adds nothing and counts seven duplicates" "$(job_wait "$again")" \
+        '^check rom-import finished ok - copy no-mine added=0 duplicates=7 not_games=0 problems=3$'
+    expect "its JobProblems has the three problems first, then the seven duplicates" "$(job_problems "$again" | cut -d'|' -f3 | tr '\n' ' ')" \
+        '^STATE ok 10 ((bad-set|bad-name|unsupported) ){3}(duplicate ){7}$'
     if [ -n "$job" ]; then
         expect "CancelJob by another profile, not an admin, is not-allowed" "$(call CancelJob ssb "$job" other false)" '^s "not-allowed"$'
         expect "CancelJob of the finished job by its owner is ok" "$(call CancelJob ssb "$job" check false)" '^s "ok"$'

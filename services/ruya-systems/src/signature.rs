@@ -138,6 +138,41 @@ impl<T: Read + Seek> ReadAt for T {
     }
 }
 
+/// Where an entry's signature is read (ADR-048 A29 points 2 and 3): the member's name, and the byte
+/// its track starts at (a cue's `INDEX 01`; 0 for a file that is no track).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Boot<'a> {
+    pub name: &'a str,
+    pub at: u64,
+}
+
+impl<'a> Boot<'a> {
+    /// The file `name` from its first byte.
+    pub fn start(name: &'a str) -> Boot<'a> {
+        Boot { name, at: 0 }
+    }
+}
+
+/// `src` from byte `at` on, so that every offset and limit of the table (A18 point 4) counts from
+/// there. From an `at` at or past its end it is empty, and matches nothing.
+pub(crate) struct FromByte<'a> {
+    pub(crate) src: &'a mut dyn ReadAt,
+    pub(crate) at: u64,
+}
+
+impl ReadAt for FromByte<'_> {
+    fn size(&mut self) -> io::Result<u64> {
+        Ok(self.src.size()?.saturating_sub(self.at))
+    }
+
+    fn fill_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        match self.at.checked_add(offset) {
+            Some(offset) => self.src.fill_at(offset, buf),
+            None => Ok(0),
+        }
+    }
+}
+
 /// A [`ReadAt`] that opens its source on its first use: [`crate::Systems::group_signed`] of an
 /// entry it does not read (not a disc image that needs a system, A18 point 1) opens nothing, so a
 /// caller never opens a file only to learn its name was enough (A16 point 2: the scan reads no
@@ -1019,7 +1054,8 @@ mod tests {
 
     /// The group a loose disc image `Game.iso` with these bytes gets.
     fn iso<'a>(s: &'a Systems, src: &mut dyn ReadAt) -> crate::Signed<'a> {
-        s.group_signed("Game.iso", "Game.iso", src).unwrap()
+        s.group_signed("Game.iso", "Game.iso", Boot::start("Game.iso"), src)
+            .unwrap()
     }
 
     fn signed_as(s: &Systems, src: &mut dyn ReadAt, id: &str) {
@@ -1091,6 +1127,71 @@ mod tests {
         let mut header = CD_SYNC.to_vec();
         header.extend([0x00, 0x02, 0x00, mode]);
         file(2352 * 2, &[(0, &header), (data_at, payload)])
+    }
+
+    /// ADR-048 A29: a set signs in its boot track from its `INDEX 01` on, in every kind of match;
+    /// at 0, or at or past the member's end, the same bytes match nothing.
+    #[test]
+    fn a_set_signs_in_its_boot_track_from_its_index_01() {
+        let s = image();
+        let at = 150 * 2352;
+        let signs = |disc: Vec<u8>, at: u64| {
+            let mut bytes = vec![0xffu8; 150 * 2352];
+            bytes.extend(disc);
+            let boot = Boot {
+                name: "Game (Track 2).bin",
+                at,
+            };
+            let got = s.group_signed(
+                "Game.cue",
+                "Game (Track 3).bin",
+                boot,
+                &mut Cursor::new(bytes),
+            );
+            got.unwrap().group
+        };
+        let raw = |text| raw(1, 16, text).into_inner();
+        assert_eq!(signs(raw(SATURN), at), Group::System("saturn"));
+        assert_eq!(
+            signs(raw(b"SEGA SEGAKATANA "), at),
+            Group::System("dreamcast")
+        );
+        assert_eq!(
+            signs(fx::ps1_disc("behind a pregap").to_vec(), at),
+            Group::System("psx")
+        );
+        let end = at + 2 * 2352;
+        for off in [0, 2352, at - 1, at + 1, end - 1, end, end + 1, u64::MAX] {
+            assert_eq!(signs(raw(SATURN), off), Group::NeedsSystem, "at {off}");
+        }
+        // Past any offset a file has: empty, whoever asks.
+        let mut past = FromByte {
+            src: &mut file(64, &[]),
+            at: u64::MAX,
+        };
+        assert_eq!(past.size().unwrap(), 0);
+        assert_eq!(past.fill_at(5, &mut [0; 4]).unwrap(), 0);
+        // Whether a set needs a signature is its boot track's name's to say, not its primary's.
+        let track = Boot::start("Game (Track 1).bin");
+        let got = s.group_signed(
+            "Game.cue",
+            "Game (Track 2).wav",
+            track,
+            &mut file(4096, &[(0, SATURN)]),
+        );
+        assert_eq!(got.unwrap().group, Group::System("saturn"));
+    }
+
+    // Dreamcast: the IP.BIN's hardware identifier `SEGA SEGAKATANA ` at the start of the first data
+    // track of a GD-ROM's high-density area, and of its first data track. Source: M. Comstedt,
+    // "Dreamcast Programming", IP0000.BIN (mc.pp.se/dc/ip0000.bin.html).
+    #[test]
+    fn a_dreamcast_hardware_id_signs_as_dreamcast() {
+        let s = image();
+        const KATANA: &[u8] = b"SEGA SEGAKATANA ";
+        signed_as(&s, &mut file(4096, &[(0, KATANA)]), "dreamcast");
+        signed_as(&s, &mut raw(1, 16, KATANA), "dreamcast");
+        unsigned(&s, &mut file(4096, &[(16, KATANA)]), "not at the start");
     }
 
     #[test]
@@ -1207,7 +1308,9 @@ mod tests {
         let s = image();
         for name in ["Game.gcm", "Game.pbp", "Game.txt", "Game.nes"] {
             let mut src = Sparse::new(0x440).put(0x18, WII.1);
-            let got = s.group_signed(name, name, &mut src).unwrap();
+            let got = s
+                .group_signed(name, name, Boot::start(name), &mut src)
+                .unwrap();
             assert_eq!(
                 (got.group, got.by),
                 (s.group(name, name), Decided::Extension),
@@ -1218,7 +1321,9 @@ mod tests {
         // A gdi names the Dreamcast itself (A26 point 1): even a signed track is not read.
         let mut src = Sparse::new(0x440).put(0x18, WII.1);
         for track in ["track03.bin", "track03.raw"] {
-            let got = s.group_signed("Game.gdi", track, &mut src).unwrap();
+            let got = s
+                .group_signed("Game.gdi", track, Boot::start(track), &mut src)
+                .unwrap();
             assert_eq!(
                 (got.group, got.by),
                 (Group::System("dreamcast"), Decided::Extension)
@@ -1228,7 +1333,12 @@ mod tests {
         // A cue set whose primary is a bin is a disc image: its signature decides.
         let mut src = file(4096, &[(0, SATURN)]);
         let got = s
-            .group_signed("Game.cue", "Game (Track 1).bin", &mut src)
+            .group_signed(
+                "Game.cue",
+                "Game (Track 1).bin",
+                Boot::start("Game (Track 1).bin"),
+                &mut src,
+            )
             .unwrap();
         assert_eq!(
             (got.group, got.by),
@@ -1276,7 +1386,9 @@ extensions = [\"nes\"]
         primary: &str,
         src: &mut dyn ReadAt,
     ) -> (Group<'a>, Decided, Vec<&'a str>) {
-        let got = s.group_signed(first, primary, src).unwrap();
+        let got = s
+            .group_signed(first, primary, Boot::start(primary), src)
+            .unwrap();
         (got.group, got.by, got.conflict)
     }
 
@@ -1417,7 +1529,9 @@ extensions = [\"nes\"]
             ("boot.img", efi_boot_img()),
             ("Fedora-Live.iso", linux_iso()),
         ] {
-            let got = s.group_signed(name, name, &mut Cursor::new(bytes)).unwrap();
+            let got = s
+                .group_signed(name, name, Boot::start(name), &mut Cursor::new(bytes))
+                .unwrap();
             assert_eq!(
                 (got.group, got.by),
                 (Group::NotAGame, Decided::Extension),
@@ -1463,7 +1577,12 @@ extensions = [\"nes\"]
             ),
         ] {
             let got = s
-                .group_signed(first, primary, &mut Cursor::new(bytes))
+                .group_signed(
+                    first,
+                    primary,
+                    Boot::start(primary),
+                    &mut Cursor::new(bytes),
+                )
                 .unwrap();
             assert_eq!(got.group, want, "{first}");
         }
@@ -1487,6 +1606,7 @@ extensions = [\"nes\"]
             [
                 "megadrive",
                 "saturn",
+                "dreamcast",
                 "psx",
                 "ps2",
                 "psp",
@@ -1525,8 +1645,13 @@ extensions = [\"nes\"]
         primary: &str,
         bytes: Vec<u8>,
     ) -> crate::Signed<'a> {
-        s.group_signed(first, primary, &mut Cursor::new(bytes))
-            .unwrap()
+        s.group_signed(
+            first,
+            primary,
+            Boot::start(primary),
+            &mut Cursor::new(bytes),
+        )
+        .unwrap()
     }
 
     fn is_system(s: &Systems, first: &str, primary: &str, bytes: Vec<u8>, id: &str) {
@@ -1912,7 +2037,9 @@ extensions = [\"nes\"]
             } else {
                 src = src.put(base + XDVDFS_DESCRIPTOR, &rng.bytes(32));
             }
-            let _ = s.group_signed("Game.iso", "Game.iso", &mut src).unwrap();
+            let _ = s
+                .group_signed("Game.iso", "Game.iso", Boot::start("Game.iso"), &mut src)
+                .unwrap();
             let mut roots = 0;
             for (at, len) in &src.reads {
                 if pvd_read((*at, *len)) {
@@ -1952,12 +2079,14 @@ extensions = [\"nes\"]
             Ok(Cursor::new(crate::fixture::xiso(&["default.xbe"])))
         };
         let mut src = OpenOnRead::new(open);
-        let got = s.group_signed("Game.nes", "Game.nes", &mut src).unwrap();
+        let got = s
+            .group_signed("Game.nes", "Game.nes", Boot::start("Game.nes"), &mut src)
+            .unwrap();
         assert_eq!(got.group, Group::System("nes"));
         assert!(!src.opened());
         let mut src = OpenOnRead::new(open);
         assert_eq!(
-            s.group_signed("Game.iso", "Game.iso", &mut src)
+            s.group_signed("Game.iso", "Game.iso", Boot::start("Game.iso"), &mut src)
                 .unwrap()
                 .group,
             Group::System("xbox"),
@@ -1970,7 +2099,9 @@ extensions = [\"nes\"]
         )
         .unwrap();
         let mut src = OpenOnRead::new(open);
-        let _ = bare.group_signed("Game.iso", "Game.iso", &mut src).unwrap();
+        let _ = bare
+            .group_signed("Game.iso", "Game.iso", Boot::start("Game.iso"), &mut src)
+            .unwrap();
         assert!(!src.opened(), "no blocks: nothing to read");
         let tries = std::cell::Cell::new(0);
         let mut failing = OpenOnRead::new(|| -> io::Result<Cursor<Vec<u8>>> {
@@ -1978,7 +2109,12 @@ extensions = [\"nes\"]
             Err(io::ErrorKind::PermissionDenied.into())
         });
         let err = s
-            .group_signed("Game.iso", "Game.iso", &mut failing)
+            .group_signed(
+                "Game.iso",
+                "Game.iso",
+                Boot::start("Game.iso"),
+                &mut failing,
+            )
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         assert!(failing.size().is_err(), "a failed open stays failed");
@@ -2123,6 +2259,7 @@ extensions = [\"nes\"]
             .group_signed(
                 "Ridge.cue",
                 "Ridge (Track 1).bin",
+                Boot::start("Ridge (Track 1).bin"),
                 &mut sparse(&fx::ps1_disc("r")),
             )
             .unwrap();
@@ -2524,7 +2661,9 @@ extensions = [\"nes\"]
                 disc.truncate((rng.next() % disc.len() as u64) as usize);
             }
             let mut src = sparse(&disc);
-            let _ = s.group_signed("Game.iso", "Game.iso", &mut src).unwrap();
+            let _ = s
+                .group_signed("Game.iso", "Game.iso", Boot::start("Game.iso"), &mut src)
+                .unwrap();
             let (mut pvd, mut other, mut bytes) = (0, 0, 0u64);
             for (at, len) in &src.reads {
                 if windows
