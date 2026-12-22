@@ -302,6 +302,12 @@ mod tests {
         assert!(!complete);
         assert!(view.set_icons(Icons::new()));
         assert_eq!(icon(&view, id), []);
+        // One that got its own since the worker looked keeps that alone.
+        let mut own = flatpak();
+        own[0].art = vec![("icon".into(), "/own.webp".into())];
+        view.set_icons(Icons::from([(id.to_owned(), "/i.webp".to_owned())]));
+        view.set_flatpak(own, true);
+        assert_eq!(icon(&view, id), [("icon".into(), "/own.webp".into())]);
     }
 
     fn linked(a: &str, b: &str) -> GameChoices {
