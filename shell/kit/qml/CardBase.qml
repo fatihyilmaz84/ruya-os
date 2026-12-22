@@ -44,8 +44,15 @@ Item {
     // game cards set none (RUY-1870). Each card draws it its own way; it is part of the accessible name.
     property string detail
 
-    // The title as a screen reader says it: the owner gives the longer name where the card's own is short of it.
-    property string spokenTitle: title
+    // The name with the game's region, which tells two versions apart: what a screen reader says and FocusedName shows. A title
+    // from the identification database names its region in brackets; one the player gave may not.
+    property string region: facts ? facts.region : ""
+    readonly property string fullName: region === "" || words((title.match(/[(\[][^)\]]*/g) ?? []).join(" ")).includes(words(region))
+        ? title : title + " (" + region + ")"
+    // `text` as lower case words with one space around each.
+    function words(text) {
+        return " " + text.toLowerCase().split(/[\s,()\[\]]+/).filter(w => w !== "").join(" ") + " "
+    }
     // The owner hides the pill where it would stand in the way (a dimmed card under FocusedName, 04 §5.13); the accessible
     // name keeps the state.
     property bool pillOffered: true
@@ -72,7 +79,7 @@ Item {
     Behavior on scale { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
 
     Accessible.role: Accessible.Button
-    Accessible.name: [spokenTitle, detail, stateText].filter(t => (t ?? "").length > 0).join(", ")
+    Accessible.name: [fullName, detail, stateText].filter(t => (t ?? "").length > 0).join(", ")
 
     // Accept feedback, run by the owner. It shrinks the art, not the card, so it does not fight
     // the focus scale; skipped under reduced motion (the launch toast that follows is the feedback).

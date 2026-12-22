@@ -356,7 +356,10 @@ void MockLibraryBackend::reset(const QString &scenario)
         // "home:<dir>": those, the last four never played and new (1, 2, 4 and 13 days): Home with a Recently added row (RUY-1881).
         const bool home = scenario.startsWith(QLatin1String("home:"));
         const bool covers = home || scenario.startsWith(QLatin1String("covers:"));
-        if (scenario == QLatin1String("manygames") || covers) {
+        // "versions": the same sixteen games and four ROM games never played (RUY-2182): two versions of one long name, a name whose
+        // region only its record has, and one whose drive is absent.
+        const bool versions = scenario == QLatin1String("versions");
+        if (scenario == QLatin1String("manygames") || covers || versions) {
             m_items.append({item("flatpak:org.example.Game9", "game", "Game Nine", 1749000000),
                             item("flatpak:org.example.Game10", "game", "Game Ten", 1748000000),
                             item("flatpak:org.example.Game11", "game", "Game Eleven", 1747000000),
@@ -365,6 +368,18 @@ void MockLibraryBackend::reset(const QString &scenario)
                             item("flatpak:org.example.Game14", "game", "Game Fourteen", 1744000000),
                             item("flatpak:org.example.Game15", "game", "Game Fifteen", 1743000000),
                             item("flatpak:org.example.Game16", "game", "Game Sixteen", 1742000000)});
+        }
+        if (versions) {
+            LibraryItem usagi = rom("7a00000000000000000000000000000c", "Usagi Story", "psx", "PlayStation", 1, 1);
+            usagi.romRegion = QStringLiteral("USA");
+            LibraryItem parade = rom("7a00000000000000000000000000000d", "Tin Parade", "psx", "PlayStation", 1, 1);
+            parade.romRegion = QStringLiteral("Japan");
+            m_unavailable.insert(parade.id);
+            m_items.append({rom("7a00000000000000000000000000000a",
+                                "Harbour Lights Chronicles - The Long Winter and the Lighthouse Keeper (Europe) (Rev 1)", "psx", "PlayStation", 1, 1),
+                            rom("7a00000000000000000000000000000b",
+                                "Harbour Lights Chronicles - The Long Winter and the Lighthouse Keeper (Europe) (Rev 2)", "psx", "PlayStation", 1, 1),
+                            usagi, parade});
         }
         if (covers) {
             const QString dir = scenario.mid(scenario.indexOf(QLatin1Char(':')) + 1);

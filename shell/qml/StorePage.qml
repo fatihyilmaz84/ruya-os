@@ -29,6 +29,7 @@ Page {
     readonly property var gridIds: bySystem ? systemIds : resultIds
 
     title: bySystem ? qsTr("Apps that play %1").arg(systemName) : qsTr("Store")
+    focusedName: resultsGrid.focusedName
     headOpacity: searching || bySystem ? resultsGrid.headOpacity : rowRoom.headOpacity
     // The view by system with no app has nothing to select: B only.
     hints: page.bySystem && page.systemIds.length === 0 ? page.backOnlyHints : page.selectHints
@@ -539,6 +540,7 @@ Page {
                     width: resultsGrid.itemWidth * page.u
                     captionLines: resultsGrid.captionLines
                     opacity: resultsGrid.opacityOf(y, height, GridView.isCurrentItem)
+                    pillOffered: !resultsGrid.peeks(y, height, GridView.isCurrentItem)
                     Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
                 }
 

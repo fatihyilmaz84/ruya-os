@@ -23,6 +23,17 @@ Text {
         Accessible.ignored: true
     }
 
+    // Another name with its tail, in one step: set one after the other they are measured twice, the first time as a line that
+    // nobody asked for. For an owner without bindings on them (FocusedName).
+    function show(name, tail) {
+        held = true
+        line.name = name
+        line.tail = tail
+        held = false
+        fit()
+    }
+    property bool held: false
+
     function fits(candidate) {
         probe.text = candidate
         return probe.implicitWidth <= maxWidth
@@ -31,6 +42,8 @@ Text {
     // The whole line when it fits, or when not even the tail does (`elide` then cuts its middle); else as much of the name as
     // fits before the tail.
     function fit() {
+        if (held)
+            return
         probe.font = font
         const tailFits = maxWidth < 0 || fits(fullText) || fits("…" + tail)
         elide = tailFits ? Text.ElideNone : Text.ElideMiddle
@@ -56,7 +69,7 @@ Text {
     Accessible.role: Accessible.StaticText
     Accessible.name: line.fullText
 
-    onFullTextChanged: fit()
+    onNameChanged: fit()
     onTailChanged: fit()
     onMaxWidthChanged: fit()
     onFontChanged: fit()
