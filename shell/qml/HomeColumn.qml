@@ -6,10 +6,11 @@ import RuyaShell
 // is about moving among them: the keys, which row and card is the current one, the vertical scroll and where the focus goes
 // when a card or a row leaves. The focus is the column's own, never a card's, so nothing that leaves can take it away.
 //
-// The current row's title always lies at the slot. The rows below wait a pitch lower each: the next one's title peeks over
-// the hint shade, its cards are not drawn. The rows above have faded out. Where a whole row does not fit under the hero
-// (a large UI size or overscan; measured, never a list of sizes), the slot moves up while the player is in the rows, and
-// the owner fades the hero out meanwhile (`raised`). At the default size it never moves.
+// The current row's title always lies at the slot. The slot has two places (RUY-2100): at rest, with the player above the
+// rows, it is low, and only the top of the covers shows over the hint shade; in the rows it is as high as a whole row
+// needs. `lift` runs between the two, and the owner's hero hangs from `slot`, so they move as one piece. The rows below
+// wait a pitch lower each: the next one's title peeks over the hint shade, its cards are not drawn. The rows above have
+// faded out. One rule for every UI size and overscan.
 Item {
     id: column
 
@@ -17,9 +18,9 @@ Item {
     property real marginX: 0
     // The rows top to bottom: [{ id, title, ids }], `ids` the Library items' ids. A row with no ids is not shown.
     property var rows: []
-    property real slotTop: 0            // the current row's title under the hero
-    property real topLimit: 0           // the highest the slot may move up to
-    property real clearBottom: height   // where the hint shade starts: a row must end above it
+    property real heroRoom: 0           // what stands above the slot: the owner's hero and the gap under it
+    property real topLimit: 0           // the top of Home's content: the highest the slot goes, and the hero at rest
+    property real clearBottom: height   // where the hint shade starts: in the rows a row ends above it
     property string optionsOpenFor      // the id whose Options menu is open on the current card, or ""
     property var runState: null         // Shell.itemRunState
 
@@ -31,11 +32,25 @@ Item {
     readonly property string currentRowId: currentRowItem ? currentRowItem.rowId : ""
     readonly property string currentId: currentRowItem ? currentRowItem.currentId : ""
 
-    readonly property real rowHeight: currentRowItem ? currentRowItem.implicitHeight : 0
+    // A whole row is 442 u high (04 §5.7). Where even the highest place is too low for it (150 %), its covers shrink.
+    readonly property real cardsTop: (60 + Theme.spaceXs) * u // token-ok: the title's height, component-local, 04 §5.7
+    readonly property real nameHeight: (Theme.spaceXs + 30) * u // token-ok: the one-line caption, component-local, 04 §5.7
+    readonly property real cardWidth: Math.max(1, Math.min(Theme.cardWidthCoverSmall,
+        Math.floor((clearBottom - topLimit - cardsTop - nameHeight) / u / Theme.cardCoverHeight(1)))) * u
+    readonly property real rowHeight: cardsTop + Theme.cardCoverHeight(cardWidth) + nameHeight
+    readonly property real wholeRowHeight: cardsTop + Theme.cardCoverHeight(Theme.cardWidthCoverSmall * u) + nameHeight
     readonly property real pitch: rowHeight + Theme.spaceS * u
-    readonly property bool fits: slotTop + rowHeight <= clearBottom + 0.5
-    readonly property bool raised: inRows && !fits
-    readonly property real raisedTop: Math.min(slotTop, Math.max(topLimit, clearBottom - rowHeight))
+
+    readonly property real restTop: Math.max(clearBottom - 160 * u - cardsTop, topLimit + heroRoom) // token-ok: the cover's part that shows at rest, component-local, 04 §5.7
+    readonly property real rowsTop: Math.max(topLimit, clearBottom - wholeRowHeight)
+    // How far the column is up, 0 at rest and 1 in the rows. A share, so a new screen size does not move anything.
+    property real lift: inRows ? 1 : 0
+    Behavior on lift {
+        NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
+    }
+    readonly property real slot: restTop + (rowsTop - restTop) * lift
+    // The hero still stands under the top bar while the rows are up; else the owner fades it out with `lift`.
+    readonly property bool heroFits: rowsTop - heroRoom >= topLimit - 0.5
 
     signal accepted()                   // Accept on the current card
     signal optionsRequested()           // the Options menu of the current card
@@ -186,18 +201,14 @@ Item {
 
     Item {
         id: content
-        // Both in their own unit (rows, and the share of the way up), so a new screen size does not scroll.
+        // In rows, so a new screen size does not scroll.
         property real place: column.currentRow
-        property real lift: column.raised ? 1 : 0
 
         width: parent.width
-        y: column.slotTop + (column.raisedTop - column.slotTop) * lift - place * column.pitch
+        y: column.slot - place * column.pitch
 
         Behavior on place {
             id: scroll
-            NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
-        }
-        Behavior on lift {
             NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide }
         }
 
@@ -220,6 +231,9 @@ Item {
                 ids: entry.ids
                 u: column.u
                 marginX: column.marginX
+                cardsTop: column.cardsTop
+                nameHeight: column.nameHeight
+                cardWidth: column.cardWidth
                 width: content.width
                 y: index * column.pitch
                 focused: column.activeFocus && column.currentRow === index

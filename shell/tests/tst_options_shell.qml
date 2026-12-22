@@ -201,15 +201,15 @@ Item {
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
             compare(menu().title, "Turbo Racer", "the hero's item")
-            compare(menu().placedSide, "below", "the compact hero lies right under the top bar (RUY-1881)")
+            compare(menu().placedSide, "above", "Home at rest has room over the pills (RUY-2100)")
             const gap = (Theme.focusRingOffset + Theme.focusRingWidth + Theme.spaceM) * tc.shell.u
             const sheet = findChild(menu(), "optionsSheet")
             const at = play.mapToItem(menu(), 0, 0)
             compare(menu().placedX, at.x, "left-aligned to the pill")
-            compare(Math.round(menu().placedY), Math.round(at.y + play.height + gap), "a gap below the pill")
+            compare(Math.round(menu().placedY + sheet.height), Math.round(at.y - gap), "a gap above the pill")
             compare(sheet.color, Theme.panel, "opaque over the art")
             const dt = find("homeDetails").mapToItem(menu(), 0, 0)
-            verify(dt.x >= menu().placedX + sheet.width || dt.y + play.height <= menu().placedY, "Details stays visible")
+            verify(dt.x >= menu().placedX + sheet.width || dt.y >= menu().placedY + sheet.height, "Details stays visible")
             verify(play.anchored)
             tryCompare(findChild(play, "focusRing"), "opacity", 0, 2000, "the pill loses only its ring")
             verify(!find("hintBar").activeFocus)
@@ -224,7 +224,7 @@ Item {
             verify(details.activeFocus)
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
-            compare(menu().placedSide, "below")
+            compare(menu().placedSide, "above")
             compare(menu().placedX, details.mapToItem(menu(), 0, 0).x, "left-aligned to Details")
             verify(details.anchored)
             const face = findChild(details, "buttonFace")
@@ -731,10 +731,11 @@ Item {
             tryCompare(Theme, "uiScale", 2)
             tryVerify(() => find("homePlay").activeFocus, 2000)
             toRecent()
-            keyClick(Qt.Key_Right)
+            for (let i = 0; i < 3; ++i)
+                keyClick(Qt.Key_Right)                  // the covers are 90 u wide here (04 §5.7): the fourth is in the middle
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
-            tryCompare(menu(), "placedSide", "edge", 2000, "no room for the menu on either side of the second card")
+            tryCompare(menu(), "placedSide", "edge", 2000, "no room for the menu on either side of the fourth card")
             keyClick(Qt.Key_Escape)
         }
         // ---- screenshots (dev.ps1 shots; English and Turkish) ----
@@ -823,9 +824,9 @@ Item {
                     DeviceSettings.language = lang
                     const tag = v[3] + "-" + lang
                     start()
-                    keyClick(Qt.Key_Menu)                   // the hero's Play pill: below
+                    keyClick(Qt.Key_Menu)                   // the hero's Play pill: above
                     tryVerify(() => menu().opacity >= 1, 2000)
-                    compare(menu().placedSide, "below")
+                    compare(menu().placedSide, "above")
                     settle()
                     grabImage(tc.shell).save(shotsDir + "/" + "63-options-hero-" + tag + ".png")
                     keyClick(Qt.Key_Escape)

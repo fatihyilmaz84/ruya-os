@@ -1733,12 +1733,14 @@ FocusScope {
                 monogram: false
                 shimmer: false
                 // A fitted portrait cover (RUY-1823, 04 §5.4): against the right edge of the safe area, in the clear zone between the top
-                // bar and the rows (the line the hero text stands on), so no chrome covers it. It fades out and in with
-                // the hero block, whose place the rows take where a row does not fit under it (HomeColumn.raised).
+                // bar and the rows (the line the hero text stands on), so no chrome covers it. Laid out and decoded for
+                // Home at rest; while the rows go up it shrinks with the room above them, and it fades where the hero does.
                 fitAlign: Qt.AlignRight
                 fitMarginX: root.marginX
                 fitMarginTop: root.homeTop
-                fitMarginBottom: Math.max(0, height - (heroBlock.y + heroBlock.height))
+                fitMarginBottom: Math.max(0, height - (homeColumn.restTop - Theme.spaceM * root.u))
+                fitDrawnScale: Math.max(0, homeColumn.slot - Theme.spaceM * root.u - root.homeTop)
+                               / Math.max(1, homeColumn.restTop - Theme.spaceM * root.u - root.homeTop)
                 fitOpacity: heroBlock.opacity
                 // Decoded at the drawn size, not the file's (up to ~19 MB a layer, two layers, held behind an app).
                 // At least 1 px a side: before layout it decodes tiny and again once sized, never at file size.
@@ -2143,7 +2145,7 @@ FocusScope {
             u: root.u
             marginX: root.marginX
             rows: homeModel.rows
-            slotTop: root.homeTop + (262 + Theme.spaceM) * root.u // token-ok: the hero's room, component-local, 04 §5.7
+            heroRoom: heroBlock.height + Theme.spaceM * root.u
             topLimit: root.homeTop
             clearBottom: hintShade.y
             optionsOpenFor: root.optionsOn && root.optionsSurface === "home" ? root.optionsItemId : ""
@@ -2161,10 +2163,9 @@ FocusScope {
             u: root.u
             width: Math.min(960 * root.u, root.width * 0.55)
             anchors { left: parent.left; leftMargin: root.marginX }
-            y: homeColumn.slotTop - Theme.spaceM * root.u - height      // at the foot of its room: what it leaves free is artwork
-            // Only where a whole row does not fit under it (04 §5.7): it makes room while the player is in the rows.
-            opacity: homeColumn.raised ? 0 : 1
-            Behavior on opacity { NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
+            y: homeColumn.slot - homeColumn.heroRoom        // it hangs from the first row's title and moves with it (04 §5.7)
+            // Where it would rise into the top bar with the rows up, it fades out on the way.
+            opacity: homeColumn.heroFits ? 1 : 1 - homeColumn.lift
             onActiveFocusChanged: if (activeFocus) homeColumn.toTop()
 
             title: root.libraryEmpty ? qsTr("Your library is empty") : (root.heroItem.title ?? "")

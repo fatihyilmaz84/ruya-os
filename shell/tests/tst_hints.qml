@@ -331,8 +331,11 @@ Item {
             verify(!find("hintBar").activeFocus)
         }
 
+        // In the rows; at rest the row runs on under the bar (04 §5.7, RUY-2100).
         function test_home_layout() {
             signInAsAda()
+            keyClick(Qt.Key_Down)
+            tryVerify(() => find("homeColumn").lift === 1)
             for (const tier of ["high", "performance"]) {
                 DeviceSettings.effectsQuality = tier
                 const bar = find("hintBar")

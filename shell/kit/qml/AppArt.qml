@@ -35,6 +35,9 @@ Rectangle {
     property real fitMarginTop: 0
     property real fitMarginBottom: 0
     property real fitZoom: 1
+    // The scale the fitted picture is drawn at, about the top of its area at the side it is aligned to (Home's gets smaller
+    // while the rows are up). Only a transform: the picture keeps its layout and is not decoded again.
+    property real fitDrawnScale: 1
     // How much of the fitted picture shows (Home fades it out with the hero block); its ground and a cropped picture stay.
     property real fitOpacity: 1
     property bool bare: false    // no fallback fill: the Home hero over a wallpaper shows the wallpaper until the picture is there (T-208)
@@ -251,6 +254,12 @@ Rectangle {
         objectName: "artFitImage"
         visible: art.fitted && status === Image.Ready
         opacity: art.fitOpacity
+        transform: Scale {
+            origin.x: art.fitAlign === Qt.AlignRight ? fitImage.width : fitImage.width / 2
+            origin.y: art.fitArea.y - fitImage.y
+            xScale: art.fitDrawnScale
+            yScale: art.fitDrawnScale
+        }
         x: art.fitRect.x
         y: art.fitRect.y
         width: art.fitRect.width
