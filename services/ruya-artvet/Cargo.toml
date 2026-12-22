@@ -1,0 +1,26 @@
+[package]
+name = "ruya-artvet"
+description = "RuyaOS picture helper (ADR-063, RUY-2108): decodes one untrusted Library picture per process for ruya-library and answers one canonical WebP, bytes both ways over a bus-less socket"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ruya-artvet-wire = { path = "../ruya-artvet-wire" }  # the request and the answer, shared with ruya-library
+ruya-play-art = { path = "../ruya-play-art" }  # vet_role: the picture decoded memory-safe and re-encoded to WebP
+ruya-seqpacket = { path = "../ruya-seqpacket" }  # the helper's connection: the peer's uid, one message, a body in chunks
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ruya-users = { path = "../ruya-users" }  # the peer user's uid (getpwnam_r), the one copy of the NSS calls
+# The non-dumpable process: a safe API (linux_raw), already in the tree, the feature adds no crate.
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
+
+[dev-dependencies]
+ruya-contract-test = { path = "../ruya-contract-test" }  # unit_files: tests/units.rs reads the image's units
+serde_json = "1"  # tests/units.rs reads image/security-baseline.json (already in the tree)
+image = { version = "0.25", default-features = false, features = ["png"] }  # the tests' PNG (already in the tree via ruya-play-art)
+
+[[bin]]
+name = "ruya-artvet"
+path = "src/main.rs"

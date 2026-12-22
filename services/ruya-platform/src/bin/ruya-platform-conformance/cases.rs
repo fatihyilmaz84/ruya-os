@@ -1702,6 +1702,61 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "an-allowed-hash-gets-the-rom-the-player-started",
+        covers: &[REQUEST, RESPONSE, HELD, LIST_ROMS],
+        run: |ctx| {
+            // ADR-048 A32: the app takes two dumps, the player allowed both for good and started the
+            // second: that one is the whole answer, asked before the record or after it.
+            let sha1s = [primary_sha1(SET3)?, primary_sha1(BIG)?];
+            let hash = format!(
+                r#"{{"system":"{SET3_SYSTEM}","sha1s":["{}","{}"]}}"#,
+                sha1s[0], sha1s[1]
+            );
+            for (early, rom, want) in [
+                (true, BIG, &[BIG][..]),
+                (false, BIG, &[BIG]),
+                (true, "", &[SET3, BIG]),
+                (false, "", &[SET3, BIG]),
+            ] {
+                let mut app = ctx.app()?;
+                for sha1 in &sha1s {
+                    let set = ctx.set_key(&app, &format!("rom.{sha1}"), true)?;
+                    ctx.expect(SET, &set, Status::Ok)?;
+                }
+                if early {
+                    app.peer.open()?;
+                    let request = ctx.request(&mut app, "hash", &hash)?;
+                    let none = ctx.roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?;
+                    if none != "-" {
+                        return Err(format!("held before the launch record came: {none}"));
+                    }
+                    ctx.launch(&app, rom, Status::Ok)?;
+                    let answer = format!("RomAccessResponse {request} ok {}", want.join("|"));
+                    let told = (!rom.is_empty()).then(|| "HeldChanged".to_owned());
+                    let signals: Vec<String> = told.into_iter().chain([answer]).collect();
+                    ctx.signals_are(&mut app, 0, &signals)?;
+                } else {
+                    ctx.launch(&app, rom, Status::Ok)?;
+                    app.peer.open()?;
+                    let request = ctx.request(&mut app, "hash", &hash)?;
+                    ctx.response(&mut app, &request, Status::Ok, want)?;
+                }
+                let mut held: Vec<String> = ctx
+                    .roms(&mut app, "list 0 held", LIST_ROMS, Status::Ok)?
+                    .split('|')
+                    .map(str::to_owned)
+                    .collect();
+                held.sort();
+                if held != want {
+                    return Err(format!(
+                        "started with {rom:?}, early {early}: held {held:?}, expected {want:?}"
+                    ));
+                }
+            }
+            Ok(())
+        },
+    },
+    Case {
         name: "a-library-request-never-waits-for-the-launch-record",
         covers: &[REQUEST, RESPONSE],
         run: |ctx| {

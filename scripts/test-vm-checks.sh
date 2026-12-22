@@ -3515,6 +3515,43 @@ expect_contains "vm-library-check.sh imagejudge: a missing id fails" "$(imj "$(i
 expect_contains "vm-library-check.sh imagejudge: another source fails" "$(imj "$(ij_list "$(im_rec ${fixture_ns}.TestGame steam 1)")" ${fixture_ns}.TestGame)" "has the source steam"
 expect_contains "vm-library-check.sh imagejudge: no reply fails" "$(imj "" ${fixture_ns}.TestGame)" "no ListItems reply"
 expect_contains "vm-library-check.sh imagejudge: no id to judge fails (nothing vacuous)" "$(imj "$imok")" "no app id to judge"
+# RUY-458: iconjudge reads ListItems too: the icon's path is a checked picture's, folder and file have the modes the shell
+# reads them by, it is a WebP, and neither nobody nor the profile user reads it.
+ic="$tmp/libicon"; mkdir -p "$ic/bin" "$ic/art"
+ic_file="$ic/art/flatpak-$(printf 'a%.0s' $(seq 64)).webp"
+printf 'RIFF\x04\0\0\0WEBP' > "$ic_file"
+printf '#!/usr/bin/env bash\necho "ruya-p1:x:1001:1001::/home/p1:/bin/sh"\n' > "$ic/bin/getent"
+cat > "$ic/bin/stat" <<'FAKEEOF'
+#!/usr/bin/env bash
+case "${*: -1}" in
+*.webp) [ "$FAKE_BUG" = file_open ] && echo "644 ruya-library ruya-shell" || echo "640 ruya-library ruya-shell";;
+*) [ "$FAKE_BUG" = folder_group ] && echo "2750 ruya-library ruya-library" || echo "2750 ruya-library ruya-shell";;
+esac
+FAKEEOF
+cat > "$ic/bin/runuser" <<'FAKEEOF'
+#!/usr/bin/env bash
+user="$2"; shift 3
+case "$user:$FAKE_BUG" in ruya-shell:shell_blind) exit 1;; ruya-shell:*|nobody:nobody_reads|ruya-p1:player_reads) exec "$@";; *) exit 1;; esac
+FAKEEOF
+chmod +x "$ic/bin/"*
+icj() { # <path> [bug]
+    printf '{"type":"aa{sv}","data":[[{"id":{"type":"s","data":"flatpak:%s.TestGame"},"art":{"type":"a{ss}","data":{%s}}}]]}' \
+        "$fixture_ns" "${1:+\"icon\":\"$1\"}" \
+        | LIBRARY_ART_DIR="$ic/art" FAKE_BUG="${2:-}" PATH="$ic/bin:$PATH" bash "$here/vm-library-check.sh" iconjudge "${fixture_ns}.TestGame" 2>&1
+}
+out="$(icj "$ic_file")"
+expect_lacks "vm-library-check.sh iconjudge: a good icon: no FAIL" "$out" "FAIL"
+for want in "is a checked picture's path" "the icon is 640 ruya-library ruya-shell" "ruya-shell reads it, a WebP" "nobody cannot read the icon" "ruya-p1 cannot read the icon"; do
+    expect_contains "vm-library-check.sh iconjudge: a good icon: $want" "$out" "$want"
+done
+expect_contains "vm-library-check.sh iconjudge: no icon fails" "$(icj "")" "FAIL: art.icon of ${fixture_ns}.TestGame is ''"
+expect_contains "vm-library-check.sh iconjudge: the raw export fails" "$(icj /var/lib/flatpak/exports/x.png)" "FAIL: art.icon of"
+for c in "file_open|FAIL: the icon is '644" "folder_group|FAIL: $ic/art is '2750 ruya-library ruya-library'" "shell_blind|FAIL: ruya-shell reads no WebP" \
+    "nobody_reads|FAIL: nobody can read" "player_reads|FAIL: ruya-p1 can read"; do
+    expect_contains "vm-library-check.sh iconjudge, ${c%%|*}: caught" "$(icj "$ic_file" "${c%%|*}")" "${c#*|}"
+done
+printf 'PNG' > "$ic_file"
+expect_contains "vm-library-check.sh iconjudge: a file that is no WebP fails" "$(icj "$ic_file")" "FAIL: ruya-shell reads no WebP"
 # RUY-1855: `<id>=<title>` also judges the title the shell's Apps section shows (the real image's first-party app).
 im_titled() { # <flatpak id> <title>
     local id="flatpak:$1"
@@ -6323,13 +6360,21 @@ expect_contains "roms seed chip8: the entry is listed" "$out" "PASS: the chip8 e
 expect_contains "roms seed chip8: ends passed" "$out" "ALL CHECKS PASSED"
 seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%s:%d:%s:%d" % (e["id"][-2:], e["system"], len(e["members"]), e["members"][0]["name"], e["members"][0]["size"]) for e in d["entries"]))' "$rt/state/index.json" 2>&1)"
 [ "$seeded" = "1d:chip8:1:test.ch8:24" ] && pass "roms seed chip8: the index holds the one chip8 entry with the file's size" || fail "roms seed chip8: index '$seeded'"
+# RUY-2110: seed chip8 <file> <file2> over it: both entries, in this order; seedids chip8 two names them.
+printf 'a chip8 program of 25 by.' > "$rt/work/c8b.rom"
+two="$(roms seedids chip8 two)"
+[ "$two" = "$ids c0ffee$(printf '%026x' 34)" ] && pass "roms seedids chip8 two: the second's id behind the first's" || fail "roms seedids chip8 two: '$two'"
+out="$(roms seed chip8 "$rt/work/c8.rom" "$rt/work/c8b.rom")"
+expect_contains "roms seed chip8: two files are two entries" "$out" "PASS: the two chip8 entries are listed"
+seeded="$("$realpy" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(" ".join("%s:%d" % (e["id"], e["members"][0]["size"]) for e in d["entries"]))' "$rt/state/index.json" 2>&1)"
+[ "$seeded" = "$ids:24 ${two#* }:25" ] && cmp -s "$rt/work/c8b.rom" "$rt/coll/chip8/${two#* }/test.ch8" && pass "roms seed chip8: the index holds both, the second as given" || fail "roms seed chip8 of two: index '$seeded'"
 cmp -s "$rt/work/c8.rom" "$rt/coll/chip8/$ids/test.ch8" && pass "roms seed chip8: the file is planted as given" || fail "roms seed chip8: no planted file: $(ls -R "$rt/coll" 2>&1 | tr '\n' ' ')"
 roms clean >/dev/null
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/chip8" ] && pass "roms clean: the chip8 entry is gone and the real index is back" \
     || fail "roms clean after seed chip8: '$(cat "$rt/state/index.json")', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
 out="$(roms seed chip8 "$rt/work/none.rom")"
 expect_contains "roms seed chip8: a ROM that is not there FAILs" "$out" "FAIL: no ROM at '$rt/work/none.rom'"
-rm -f "$rt/work/c8.rom"
+rm -f "$rt/work/c8.rom" "$rt/work/c8b.rom"
 out="$(FAKE_BUG=seed_lost roms seed)"
 expect_contains "roms seed: entries GameData1 does not list FAIL" "$out" "FAIL: the seeded entries are listed"
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/nes" ] && pass "roms seed: a failed seed cleans up itself" \
@@ -7001,6 +7046,107 @@ expect_contains "romfetch unit: passes" "$out" "ALL CHECKS PASSED"
 out="$(romfetch other)"
 expect_contains "romfetch: an unknown mode prints the usage" "$out" "usage:"
 
+#@@ section artvet
+# RUY-2108: vm-artvet-check.sh (ADR-063) against fakes: the socket's mode, the helper's user and groups, the unit as
+# systemd reads it, and what the probe prints for each request and caller. One fake over systemctl, stat, id, getent,
+# journalctl, systemd-analyze and the probe; FAKE_BUG breaks one fact.
+echo "== vm-artvet-check.sh: ruya-artvet@ (RUY-2108) =="
+av="$tmp/artvet"; mkdir -p "$av/bin"
+cat > "$av/fake.py" <<'PYEOF'
+import os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+who = os.environ.get("FAKE_AS", "root")
+if tool == "systemctl":
+    if args[0] == "is-active":
+        print("inactive" if "down" in bugs else "active")
+    elif args[0] == "list-units":
+        if "left" in bugs:
+            print("ruya-artvet@3-1-2.service loaded active running RuyaOS picture helper")
+    elif args[0] == "show":
+        for k, v in {"User": "ruya-artvet", "CapabilityBoundingSet": "cap_dac_override" if "caps" in bugs else "",
+                     "AmbientCapabilities": "", "NoNewPrivileges": "yes", "PrivateNetwork": "no" if "net" in bugs else "yes",
+                     "RestrictAddressFamilies": "", "MemoryMax": "536870912", "RuntimeMaxUSec": "30s", "TasksMax": "4",
+                     "ProtectSystem": "strict", "ReadWritePaths": "/var/cache/ruyaos/library-art" if "writes" in bugs else "",
+                     "InaccessiblePaths": "/run/dbus /var/lib/ruyaos%s -/run/media -/media -/mnt" % ("" if "sees_cache" in bugs else " /var/cache/ruyaos")}.items():
+            print("%s=%s" % (k, v))
+elif tool == "stat":
+    if args[-1].endswith(".sock"):
+        print("666 ruya-library" if "sock_open" in bugs else "600 ruya-library")
+    else:
+        print("755 root")
+elif tool == "id":
+    print("ruya-artvet ruya-shell" if "grouped" in bugs else "ruya-artvet")
+elif tool == "getent":
+    print("root:x:0:0::/root:/bin/bash\nruya-profiles:x:970:970::/:/usr/sbin/nologin")
+    if "no_profile" not in bugs:
+        print("ruya-p2:x:2002:2002::/var/home/ruya-p2:/usr/sbin/nologin")
+elif tool == "journalctl":
+    print("ruya-artvet: flatpak-icon: 4100 bytes to a webp of 900 bytes")
+    print("ruya-artvet: flatpak-icon: 410 bytes refused: bad-image (art.too_small)")
+    if "quiet_peer" not in bugs:
+        print("ruya-artvet: refused: not-the-peer")
+elif tool == "systemd-analyze":
+    print("-> Overall exposure level for ruya-artvet@check.service: 1.1 OK")
+elif tool == "probe":
+    # What the real helper answers each caller.
+    if who not in ("root", "ruya-library") and not (who == "ruya-shell" and "shell_in" in bugs):
+        print("CONNECT EACCES")
+    elif who != "ruya-library" and "root_served" not in bugs:
+        print("ANSWER error not-the-peer\nEOF")
+    elif args[0] == "line":
+        print("ANSWER ready\nEXTRA after the end" if "no_cap" in bugs else "ANSWER error bad-request\nEOF")
+    elif args[0] == "svg" and "svg" not in bugs or args[0] == "png" and int(args[1]) < 128:
+        print("ANSWER ready\nANSWER error bad-image\nEOF")
+    else:
+        side = 128 if args[0] == "svg" else int(args[1]) if "large" in bugs else min(512, int(args[1]))
+        print("ANSWER ready\nANSWER ok webp 900\nBODY %s of 900 webp %dx%d\nEOF" % ("700" if "short" in bugs else "900", side, side))
+PYEOF
+for t in systemctl stat id getent journalctl systemd-analyze; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$av/fake.py" "$t" > "$av/bin/$t"; chmod +x "$av/bin/$t"
+done
+printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$av/bin/setpriv"; chmod +x "$av/bin/setpriv"
+cat > "$av/bin/python3" <<SHIMEOF
+#!/bin/sh
+case "\$*" in *vm-artvet-probe.py\ *) shift 2; exec "$realpy" "$av/fake.py" probe "\$@" ;; esac
+exec "$realpy" "\$@"
+SHIMEOF
+chmod +x "$av/bin/python3"
+artvet() { # <mode>; FAKE_BUG in the environment
+    ARTVET_SOCK="$av/ruya-artvet.sock" ARTVET_CACHE="$av/cache" ARTVET_WORK="$av/work" \
+        PATH="$av/bin:$shims:$PATH" bash "$here/vm-artvet-check.sh" "$1" 2>&1
+}
+out="$(artvet check)"
+for want in "PASS: ruya-artvet.socket is active" "PASS: $av/ruya-artvet.sock is 600 ruya-library" "PASS: ruya-artvet exists and is in no other group" \
+    "PASS: $av/cache is 755 root" "PASS: the helper unit has User=ruya-artvet" "PASS: the helper unit has CapabilityBoundingSet=" \
+    "PASS: the helper unit has PrivateNetwork=yes" "PASS: the helper unit has RuntimeMaxUSec=30s" "PASS: the helper unit has ReadWritePaths=" \
+    "PASS: /run/dbus is inaccessible to it" "PASS: /var/lib/ruyaos is inaccessible to it" "PASS: /var/cache/ruyaos is inaccessible to it" \
+    "Overall exposure level for ruya-artvet@check.service" "PASS: a 1024 px icon comes back whole as a WebP of 512 px" \
+    "PASS: and nothing follows it" "PASS: a 128 px icon keeps its size" "PASS: a 64 px icon is refused" "PASS: an SVG is refused" \
+    "PASS: a length over the cap is refused before the source" "PASS: an unknown role is refused" "PASS: root is not the peer" \
+    "PASS: ruya-shell cannot reach the socket" "PASS: the profile user ruya-p2 cannot reach the socket" "PASS: nobody cannot reach the socket" \
+    "PASS: the journal has the WebP's line" "PASS: and the refused picture's" "PASS: and the refused peer's" \
+    "PASS: no helper instance is left running" "ALL CHECKS PASSED"; do
+    expect_contains "artvet check: $want" "$out" "$want"
+done
+expect_lacks "artvet check: no FAIL when all is well" "$out" "FAIL"
+[ ! -d "$av/work" ] && pass "artvet ask: removes its work folder" || fail "artvet ask: leaves $av/work behind"
+for case in "down:FAIL: ruya-artvet.socket is not active" "sock_open:FAIL: $av/ruya-artvet.sock is '666 ruya-library'" \
+    "grouped:FAIL: ruya-artvet's groups are 'ruya-artvet ruya-shell'" "caps:FAIL: the helper unit lacks CapabilityBoundingSet=" \
+    "net:FAIL: the helper unit lacks PrivateNetwork=yes" "writes:FAIL: the helper unit lacks ReadWritePaths=" \
+    "sees_cache:FAIL: InaccessiblePaths lacks /var/cache/ruyaos" "large:FAIL: a 1024 px icon comes back whole" "short:FAIL: a 128 px icon keeps its size" \
+    "svg:FAIL: an SVG is refused" "no_cap:FAIL: a length over the cap is refused before the source" "root_served:FAIL: root is not the peer" \
+    "shell_in:FAIL: ruya-shell cannot reach the socket" "quiet_peer:FAIL: and the refused peer's" "left:FAIL: 1 helper instances still run"; do
+    out="$(FAKE_BUG="${case%%:*}" artvet check)"
+    expect_contains "artvet check: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "artvet check: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+out="$(FAKE_BUG=no_profile artvet ask)"
+expect_contains "artvet ask: a console without a profile says so" "$out" "no profile user on this console"
+expect_contains "artvet ask: and still passes" "$out" "ALL CHECKS PASSED"
+expect_lacks "artvet unit: asks for nothing" "$(artvet unit)" "icon"
+expect_contains "artvet: an unknown mode prints the usage" "$(artvet other)" "usage:"
 #@@ section platform-perms
 echo "== vm-platform-check.sh perms: permissions v2 and the launch grant (RUY-1154) =="
 pp="$tmp/perms"; mkdir -p "$pp/bin" "$pp/home"
@@ -7904,10 +8050,15 @@ with zipfile.ZipFile(out, "w") as z:
             z.write(path, os.path.relpath(path, src).replace(os.sep, "/"))
 PY
 ti_id=c0ffee00000000000000000000000008
+ti_id2=c0ffee00000000000000000000000009
 # The fakes next to the check: the seed, and the helpers of vm-platform-check.sh it asks for (`platform`).
 cat > "$ti/guest/vm-roms-check.sh" <<ROMSEOF
 #!/bin/sh
-case "\$1" in seedids) echo $ti_id ;; seed) echo "ALL CHECKS PASSED" ;; esac
+case "\$1 \$2 \${3:+more}" in
+    "seedids chip8 more") echo $ti_id $ti_id2 ;;
+    "seedids chip8 ") echo $ti_id ;;
+    "seed chip8 more") echo "ALL CHECKS PASSED"; [ -z "\${4:-}" ] || : > "$ti/work/two" ;;
+esac
 ROMSEOF
 {
     echo "c8_hex='$here/../samples/chip8/rom/test.ch8.hex' c8_bytes=418"
@@ -7916,9 +8067,9 @@ ROMSEOF
 # Library1's rule (RUY-2095): the port is a candidate for its ROM and may be stored for that game, never for a system.
 play_with_as_shell() { # PlayWithCandidates ss <profile> <item> | SetPlayWith sssb <profile> <key> <app> <all>
     case "$1 $4" in
-        "PlayWithCandidates rom:$id")
+        "PlayWithCandidates rom:$id" | "PlayWithCandidates rom:${id2:-none}")
             echo "saa{sv} \"ok\" 1 3 \"app\" s \"play.$appid\" \"name\" s \"Hello\" \"kind\" s \"port\"" ;;
-        "SetPlayWith item:rom:$id") echo "$5" > "$work/choice"; echo 's "ok"' ;;
+        "SetPlayWith item:rom:$id" | "SetPlayWith item:rom:${id2:-none}") echo "$5" > "$work/choice-${4#item:}"; echo 's "ok"' ;;
         *) echo 's "invalid"' ;;
     esac
 }
@@ -7926,7 +8077,7 @@ grants_since() { if has four_records; then echo 4; else echo 5; fi; }
 answer_once() {
     if has page_none; then bad "the app ($2) asked for nothing: "; bus_exit; return 1; fi
     ok "AnswerAccess once $1 ($2): ok"
-    bus_msg signal RomAccessResponse '"req6","ok",[]'; port_plays; bus_exit
+    bus_msg signal RomAccessResponse '"req6","ok",[]'; port_plays "$rom"; bus_exit
 }
 PLATEOF
 } > "$ti/guest/vm-platform-check.sh"
@@ -7944,21 +8095,38 @@ bus_msg() { # <type> <member> <data...>, at $bus_now (microseconds)
     printf '{"type":"%s",%s"member":"%s","payload":{"data":[%s]}}\n' "$1" "$ts" "$2" "$3" >> "$work/signals.log"
 }
 bus_exit() { bus_msg signal AppExited "\"i\",\"play.$appid\",0,\"quit\""; }
-port_plays() { # the installed package's wrapper, with the ROM as an inherited fd
-    local given="$rom"
+port_plays() { # <rom>: the installed package's wrapper, with the ROM as an inherited fd
+    local given="$1"
     has other_rom && { printf 'another rom\n' > "$work/other"; given="$work/other"; }
     mkdir -p "${log%/*}"
     XDG_DATA_HOME="${log%/*}" sh "$work/romdoor-1/payload/run" --rom /proc/self/fd/9 9< "$given"
 }
+# Both dumps stored as Always (rom_tile_two): the door answers with no card.
+both_always() { [ "$(sort -u "$work/always" 2>/dev/null | wc -l)" = 2 ]; }
 busctl() {
-    local member="" n
-    case "$*" in *" monitor "*) echo "$*" > "$work/monitored"; return 0 ;; *" LaunchItem "*) member=LaunchItem ;; *" Launch "*) member=Launch ;; esac
+    local member="" n item="" given="$rom"
+    case "$*" in
+        *" monitor "*) echo "$*" > "$work/monitored"; return 0 ;;
+        *" SetPermission sssb p1 play.$appid rom."*" true")
+            has not_stored && { echo 's "limit-reached"'; return 0; }
+            echo "${*: -2:1}" >> "$work/always"; echo 's "ok"'; return 0 ;;
+        *" LaunchItem "*) member=LaunchItem item="${*: -2:1}" ;;
+        *" Launch "*) member=Launch ;;
+    esac
+    # The tile decides (A32); the bug before it: the first of the package's list.
+    [ "$item" = "rom:${id2:-none}" ] && ! has first_played && given="$rom2"
     # As ruya-session: rom:<id> starts the app the player chose, else nothing (A13.3).
-    if [ "$member" = LaunchItem ] && [ "$(cat "$work/choice" 2>/dev/null)" != "play.$appid" ]; then echo 'ss "no-app" ""'; return 0; fi
+    if [ "$member" = LaunchItem ] && [ "$(cat "$work/choice-$item" 2>/dev/null)" != "play.$appid" ]; then echo 'ss "no-app" ""'; return 0; fi
     n="$(($(cat "$work/starts" 2>/dev/null || echo 0) + 1))"; echo "$n" > "$work/starts"
     echo "$member ${*: -2:1}" >> "$work/launches"
     bus_msg signal AppStarted "\"i\",\"play.$appid\""
-    if [ "$member" = Launch ]; then
+    if [ "$member" = Launch ] && both_always; then
+        bus_msg method_call RequestRomAccess '"hash",{}'
+        has second_card && bus_msg signal AccessRequested "\"req$n\",\"p1\",\"play.$appid\",\"hash\",{}"
+        bus_msg signal RomAccessResponse "\"req$n\",\"ok\",[\"$id\",\"$id2\"]"
+        has page_second && given="$rom2"
+        port_plays "$given"; bus_exit
+    elif [ "$member" = Launch ]; then
         bus_msg method_call RequestRomAccess '"hash",{}'
         bus_now=$((bus_now + 400000)); has page_late && bus_now=$((bus_now + 7600000))
         # Another app's card is not this one's.
@@ -7966,13 +8134,13 @@ busctl() {
         has page_none || bus_msg signal AccessRequested "\"req6\",\"p1\",\"play.$appid\",\"hash\",{}"
     else
         # record_first: the record was there, the launcher found the ROM held and asked nothing.
-        if ! has record_first; then
+        if ! has record_first && ! { has second_record_first && [ -n "${id2:-}" ]; }; then
             bus_msg method_call RequestRomAccess '"hash",{}'
             has card && [ "$n" = 3 ] && bus_msg signal AccessRequested "\"req$n\",\"p1\",\"play.$appid\",\"hash\",{}"
             if has cancels; then bus_msg method_call CancelRomAccess "\"req$n\""; fi
-            has wait_stuck && [ "$n" = 2 ] || bus_msg signal RomAccessResponse "\"req$n\",\"ok\",[\"$id\"]"
+            has wait_stuck && [ "$n" = 2 ] || bus_msg signal RomAccessResponse "\"req$n\",\"ok\",[\"${item#rom:}\"]"
         fi
-        has wait_stuck && [ "$n" = 2 ] || port_plays
+        has wait_stuck && [ "$n" = 2 ] || port_plays "$given"
         bus_exit
     fi
     echo 'ss "ok" "i"'
@@ -7987,16 +8155,16 @@ FAKEEOF
 printf '#!/bin/sh\n# ruya-pack build <dir> -o <file>\n[ -f "$2/play.json" ] && [ -x "$2/payload/run" ] && cp "$2/play.json" "$4"\n' > "$ti/bin/ruya-pack"; chmod +x "$ti/bin/ruya-pack"
 {
     cat "$ti/fakes.sh"
-    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal start_app expect_exit start_monitor rom_door_install rom_door_ready rom_door_choice rom_tile_checks; do
+    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal start_app expect_exit start_monitor rom_door_install rom_door_ready rom_door_choice rom_tile_starts rom_tile_checks rom_tile_two; do
         sed -n "/^$f() {\$/,/^}\$/p" "$here/vm-play-check.sh"
     done
-    sed -n '/^rom_end() /p; /^platform() /p' "$here/vm-play-check.sh"
+    sed -n '/^rom_end() /p; /^platform() /p; /^door_manage() /p' "$here/vm-play-check.sh"
     echo 'set -u'
-    echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_choice=""'
+    echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_choice="" rd_always=""'
     echo 'appid=org.example.hello'
     echo 'rom_tile_checks; echo "fail=$fail"'
 } | sed "s|/var/home|$ti/home|g" > "$ti/run.sh"
-for f in rom_tile_checks rom_door_ready rom_door_install rom_wait_judge rom_end platform; do
+for f in rom_tile_checks rom_tile_two rom_tile_starts rom_door_ready rom_door_install rom_wait_judge rom_end platform door_manage; do
     grep -q "^$f() " "$ti/run.sh" || fail "rom-tile fixture: $f is not taken from vm-play-check.sh"
 done
 romtile() { # FAKE_BUG in the environment; $1: the chip8 to install (default the fake one), $2: the ldd that names its libraries
@@ -8005,15 +8173,22 @@ romtile() { # FAKE_BUG in the environment; $1: the chip8 to install (default the
         pack="$ti/bin/ruya-pack" PATH="${2-$rd/bin:}$PATH" bash -c '. "$1"' "$ti/guest/vm-play-check.sh" "$ti/run.sh" 2>&1
 }
 out="$(romtile)"
+ti_sha="$(sha1sum < "$ti/work/test.ch8" | cut -d' ' -f1)"; ti_sha2="$(sha1sum < "$ti/work/test2.ch8" | cut -d' ' -f1)"
+[ "$ti_sha" != "$ti_sha2" ] && [ -f "$ti/work/two" ] && pass "rom-tile: two dumps, seeded as two entries" || fail "rom-tile: the dumps are $ti_sha and $ti_sha2, $(ls "$ti/work" | tr '\n' ' ')"
+[ "$(cat "$ti/work/always")" = "$(printf 'rom.%s\n' "$ti_sha" "$ti_sha2")" ] && pass "rom-tile: both dumps are stored as Always" || fail "rom-tile stored: $(tr '\n' ' ' < "$ti/work/always")"
+python3 -c 'import json, sys; sys.exit([d["sha1"] for d in json.load(open(sys.argv[1], encoding="utf-8"))["requires"]["rom"][0]["dumps"]] != sys.argv[2:])' "$ti/work/romdoor-1/play.json" "$ti_sha" "$ti_sha2" \
+    && pass "rom-tile: the port accepts both dumps, the test ROM first" || fail "rom-tile: the port's requires.rom is not the two dumps in order"
 for want in "the sample installs (developer mode)" "SetPlayWith item:rom:$ti_id play.org.example.hello_romtile: ok" "start 1: the port read the ROM through its fd" "start 5: the port read the ROM through its fd" \
     "ruya-session sent the door five launch records with $ti_id" "five starts from the tile: 5 request(s), each ended, no card; 5 of 5 asked before their launch record came" \
     "the start from the page: the card came 0.4 s after the request" \
-    "the port read the ROM the shell gave" "fail=0"; do
+    "the port read the ROM the shell gave" "GameData1 holds the second chip8 entry $ti_id2 too" "SetPlayWith item:rom:$ti_id2 play.org.example.hello_romtile: ok" \
+    "start 5: the port read the ROM through its fd: sha1 $ti_sha2" "ruya-session sent the door five launch records with $ti_id2" \
+    "the page of the port gives the first dump of its list: sha1 $ti_sha" "with two copies: 6 request(s), each ended, no card" "fail=0"; do
     expect_contains "rom-tile: $want" "$out" "$want"
 done
 expect_lacks "rom-tile: no FAIL when all is well" "$out" "FAIL"
-want="$(printf 'LaunchItem rom:%s\n' $ti_id $ti_id $ti_id $ti_id $ti_id; echo "Launch play.org.example.hello_romtile")"
-[ "$(cat "$ti/work/launches")" = "$want" ] && pass "rom-tile: five starts of rom:<id>, then one of the port itself" || fail "rom-tile started: $(tr '\n' ' ' < "$ti/work/launches")"
+want="$(for i in $ti_id $ti_id2; do printf 'LaunchItem rom:%s\n' $i $i $i $i $i; echo "Launch play.org.example.hello_romtile"; done)"
+[ "$(cat "$ti/work/launches")" = "$want" ] && pass "rom-tile: five starts of rom:<id>, then one of the port itself, for each of the two copies" || fail "rom-tile started: $(tr '\n' ' ' < "$ti/work/launches")"
 expect_contains "rom-tile: the monitor hears Platform1 too" "$(cat "$ti/work/monitored")" "org.ruyaos.Session1 org.ruyaos.Platform1"
 out="$(FAKE_BUG=cancels,wait_stuck romtile)"
 expect_contains "rom-tile: a request the launcher cancelled itself has ended" "$out" "five starts from the tile: 5 request(s), each ended, no card"
@@ -8025,6 +8200,11 @@ for case in "record_first:FAIL: 0 of 5 starts asked before their launch record c
     "page_none:FAIL: the app (rom-tile page) asked for nothing" \
     "no_times:FAIL: the start from the page: no AccessRequested with a timestamp after the last request (1 card(s))" \
     "other_rom:FAIL: start 1 of rom:$ti_id: the port's ROM has sha1" \
+    "first_played:FAIL: start 1 of rom:$ti_id2: the port's ROM has sha1 $ti_sha, want $ti_sha2" \
+    "second_record_first:FAIL: 0 of 5 starts asked before their launch record came: this run proves nothing of A32, run rom-tile again" \
+    "not_stored:FAIL: SetPermission rom.$ti_sha: s \"limit-reached\"" \
+    "page_second:FAIL: the start from the page with two copies: the port's ROM has sha1 $ti_sha2, want $ti_sha" \
+    "second_card:FAIL: with two copies: the shell was asked 1 time(s)" \
     "four_records:FAIL: launch records with $ti_id: 4, want 5"; do
     out="$(FAKE_BUG="${case%%:*}" romtile)"
     expect_contains "rom-tile: ${case%%:*} FAILs" "$out" "${case#*:}"

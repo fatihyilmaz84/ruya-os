@@ -1,7 +1,7 @@
 import QtQuick
 import RuyaShell
 
-// Power: Suspend, Restart, Power off. Accept opens the confirmation (PowerConfirm, parented
+// Power: Sleep, Restart, Turn off. Accept opens the confirmation (PowerConfirm, parented
 // to the shell's modal layer); only Confirm reaches systemd-logind through Power.
 Page {
     id: page
@@ -42,7 +42,7 @@ Page {
             kind: "action"
             dimmed: !Power.canSuspend
             u: page.u
-            label: qsTr("Suspend")
+            label: qsTr("Sleep")
             value: Power.canSuspend ? "" : qsTr("Not available")
             onActivated: page.request("suspend", label)
         }
@@ -60,7 +60,7 @@ Page {
             kind: "action"
             dimmed: !Power.canPowerOff
             u: page.u
-            label: qsTr("Power off")
+            label: qsTr("Turn off")
             value: Power.canPowerOff ? "" : qsTr("Not available")
             onActivated: page.request("poweroff", label)
         }

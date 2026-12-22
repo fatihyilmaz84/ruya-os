@@ -19,18 +19,14 @@ fn main() {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::io;
-    use std::os::fd::{AsFd, BorrowedFd};
     use std::path::Path;
 
     use rustix::process::{set_dumpable_behavior, DumpableBehavior};
     use ruya_romfetch::fetch::{valid_host, Client, Endpoint, Timeouts};
-    use ruya_romfetch::serve::{describe, serve, Connection, Received};
+    use ruya_romfetch::serve::{describe, serve};
     use ruya_romfetch_wire::PEER_USER;
+    use ruya_seqpacket::serve::Stdin;
     use ruya_systems::{Systems, SYSTEMS_FILE};
-
-    /// Room for one descriptor, so a request that brings any is seen (and refused).
-    const MAX_FDS: usize = 1;
 
     pub fn run() -> i32 {
         // No core dump of the downloaded bytes, and no peer of the same uid opens /proc/<pid>/mem.
@@ -49,11 +45,9 @@ mod linux {
             .map_err(|e| eprintln!("ruya-romfetch: {e}"))
             .ok();
         let client = Client::new(endpoint, Timeouts::NAMED);
-        let stdin = io::stdin();
-        let mut conn = Socket { fd: stdin.as_fd() };
         // The one peer answered is the collection's user, looked up by name, never assumed.
         match serve(
-            &mut conn,
+            &mut Stdin::default(),
             ruya_users::uid_of(PEER_USER),
             systems.as_ref(),
             &client,
@@ -66,31 +60,6 @@ mod linux {
                 eprintln!("ruya-romfetch: the connection failed ({:?})", err.kind());
                 1
             }
-        }
-    }
-
-    /// The accepted connection on stdin.
-    struct Socket<'a> {
-        fd: BorrowedFd<'a>,
-    }
-
-    impl Connection for Socket<'_> {
-        fn peer_uid(&self) -> Option<u32> {
-            ruya_seqpacket::peer_uid(self.fd)
-        }
-
-        fn receive(&mut self, max: usize) -> io::Result<Received> {
-            // The descriptors are counted and closed here.
-            let msg = ruya_seqpacket::receive(self.fd, max, MAX_FDS)?;
-            Ok(Received {
-                data: msg.data,
-                fds: msg.fds.len(),
-                truncated: msg.truncated,
-            })
-        }
-
-        fn send(&mut self, message: &[u8]) -> io::Result<()> {
-            ruya_seqpacket::send(self.fd, message)
         }
     }
 }

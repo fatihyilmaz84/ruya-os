@@ -471,10 +471,29 @@ FocusScope {
             focusHome()
     }
 
-    // Home: the item that had focus before a page or the overlay, else Play.
+    // Home: the place the game that was in front was started from, else the item that had focus before a page or the
+    // overlay, else Play.
     function focusHome() {
         const saved = homeSavedFocus
+        const place = gameReturn
+        if ((saved || place) && !home.shown)
+            return              // asked while the last app's window goes: dropRecord asks again once Home takes the focus
         homeSavedFocus = null
+        if (place) {
+            // Between two windows of the game (`gapInstance`) it is not over: the place counts for its next one too.
+            gameReturn = gapInstance !== "" ? Object.assign({}, place, { used: true }) : null
+            if (place.row !== "" && homeColumn.comeBack(place.item, place.row)) {
+                homeColumn.forceActiveFocus()
+                return
+            }
+            if (place.button && place.button.visible)
+                place.button.forceActiveFocus()
+            else
+                heroBlock.focusFirst()
+            if (place.row === "")
+                homeColumn.comeBack(place.item, "")     // the hero still shows that game
+            return
+        }
         if (saved && saved.enabled && saved.visible)
             saved.forceActiveFocus()
         else
@@ -517,6 +536,7 @@ FocusScope {
             dropCloseScreen()
             dropAllPages()       // the next sign-in starts at home
             homeSavedFocus = null
+            gameReturn = null
             homeColumn.reset()
         } else {
             heroArt.clear()      // never the last player's game while this one's Home is read
@@ -711,6 +731,10 @@ FocusScope {
         onTriggered: root.gapInstance = ""
     }
     onAppOpenChanged: if (appOpen) endWindowGap()
+    onGapInstanceChanged: {
+        if (gapInstance === "" && gameReturn && gameReturn.used)    // its next window is there, or the game is over
+            gameReturn = appOpen ? Object.assign({}, gameReturn, { used: false }) : null
+    }
     Connections {
         target: systemPanel
         function onOpenChanged() { if (systemPanel.open) root.endWindowGap() }
@@ -722,6 +746,10 @@ FocusScope {
                 root.endWindowGap()
             if (root.stopPadHold !== "" && !Session.running.some(r => r.instance === root.stopPadHold))
                 root.stopPadHold = ""       // the record is gone without an AppExited: nothing is left to hold
+            // The game started from Home ended behind another one: its place is not that one's.
+            if (root.gameReturn && !root.launching && root.focusedApp && !root.returnGameInFront()
+                    && !Session.running.some(r => r.profile === Profiles.activeProfile && root.isReturnGame(r)))
+                root.gameReturn = null
         }
     }
     // The front window's instance lookup is pending (InputRoute holds the route meanwhile).
@@ -851,8 +879,8 @@ FocusScope {
         target: Power
         function onDone(action, ok) {
             if (!ok)
-                Notifications.show(qsTr("Could not %1").arg(action === "suspend" ? qsTr("suspend")
-                                   : action === "restart" ? qsTr("restart") : qsTr("power off")), "error")   // toast-ok: a fixed verb
+                Notifications.show(qsTr("Could not %1").arg(action === "suspend" ? qsTr("go to sleep")
+                                   : action === "restart" ? qsTr("restart") : qsTr("turn off")), "error")   // toast-ok: a fixed verb
         }
     }
 
@@ -986,6 +1014,10 @@ FocusScope {
         }
         dropCloseScreen()               // another game is started from the Hub while one closes: its splash takes over
         const rom = item ?? ""
+        // From the Hub or over another app the place stays: the game started from Home may come in front again.
+        const fromHome = !systemPanel.open && !focusedApp
+        if (fromHome)
+            gameReturn = homePlaceOf(rom !== "" ? rom : Library.itemForApp(appId).id)
         // Already on screen behind Home or the menu: bring it back. Never for a ROM (its appId is "" here, so
         // windowOf finds nothing): its app's window may be playing another ROM; LaunchItem's "already-running"
         // tells (launchAnswered).
@@ -995,7 +1027,8 @@ FocusScope {
             return
         }
         launchState = { appId: appId, item: rom, title: title, picture: picture ?? "", profile: Profiles.activeProfile,
-                        ok: false, instance: "", slow: false, restore: playersItem(), started: false }
+                        ok: false, instance: "", slow: false, restore: playersItem(), started: false,
+                        fromHome: fromHome }
         launchStillTimer.restart()
         // The player's pads first (RUY-837): a game that opens its pad once at start-up must find it,
         // and its ACL, before it runs. Input answers when they are ready, or after at most 1 s; then
@@ -1034,11 +1067,13 @@ FocusScope {
         // that plays this ROM; none means the app plays another game. With no window yet, say so.
         const run = st.item !== "" ? Session.running.find(r => r.item === st.item && r.profile === st.profile) : undefined
         const open = st.item === "" ? windowOf(st.appId) : (run ? windowOf(run.appId) : undefined)
+        const place = gameReturn
         endLaunch(true)
         if (status === "already-running") {
-            if (open)
+            if (open) {
+                gameReturn = place          // the game is in front after all
                 focusApp(open.item)
-            else if (st.item !== "" && !run)
+            } else if (st.item !== "" && !run)
                 Notifications.showNamed(NamedToasts.busy, titleOfApp(st.appId),
                                         "info", "", "", NamedToasts.stillPlaying)
             else
@@ -1075,8 +1110,11 @@ FocusScope {
         launchStillTimer.stop()
         const st = launchState
         launchState = null
-        if (st)
-            focusCurrent(restoreFocus ? st.restore : null)
+        if (!st || systemPanel.open)
+            return
+        focusCurrent(restoreFocus ? st.restore : null)
+        if (restoreFocus && st.fromHome)
+            gameReturn = null           // no game to come back from
     }
 
     Timer {
@@ -1224,17 +1262,19 @@ FocusScope {
         return found.id !== undefined ? ArtRoles.tile(found.art) : ""
     }
 
-    // Home from the quick menu: the apps keep running behind it and lose the focus; Home shows the
-    // card of the one that was in front, with its Running pill, and the focus is on it.
+    // Home from the quick menu: the apps keep running behind it and lose the focus. Home comes back as the player left it
+    // when the app in front was started there (`gameReturn`); else the focus is on that app's card.
     function sendAppsHome() {
         const appId = quickMenuApp ? quickMenuApp.appId : ""
         while (pageOpen)
             closePage()
+        if (!returnGameInFront())
+            gameReturn = null
         const found = Library.itemForApp(appId)
         appsBehindHome = true
         focusedApp = null
         endWindowGap()
-        homeSavedFocus = found.id !== undefined && homeColumn.select(found.id) ? homeColumn : null
+        homeSavedFocus = !gameReturn && found.id !== undefined && homeColumn.select(found.id) ? homeColumn : null
         systemPanel.open = false        // -> focusCurrent(): Home
     }
 
@@ -1748,12 +1788,14 @@ FocusScope {
                 monogram: false
                 shimmer: false
                 // A fitted portrait cover (RUY-1823, 04 §5.4): against the right edge of the safe area, in the clear zone between the top
-                // bar and the rows (the line the hero text stands on), so no chrome covers it. It fades out and in with
-                // the hero block, whose place the rows take where a row does not fit under it (HomeColumn.raised).
+                // bar and the rows (the line the hero text stands on), so no chrome covers it. Laid out and decoded for
+                // Home at rest; while the rows go up it shrinks with the room above them, and it fades where the hero does.
                 fitAlign: Qt.AlignRight
                 fitMarginX: root.marginX
                 fitMarginTop: root.homeTop
-                fitMarginBottom: Math.max(0, height - (heroBlock.y + heroBlock.height))
+                fitMarginBottom: Math.max(0, height - (homeColumn.restTop - Theme.spaceM * root.u))
+                fitDrawnScale: Math.max(0, homeColumn.slot - Theme.spaceM * root.u - root.homeTop)
+                               / Math.max(1, homeColumn.restTop - Theme.spaceM * root.u - root.homeTop)
                 fitOpacity: heroBlock.opacity
                 // Decoded at the drawn size, not the file's (up to ~19 MB a layer, two layers, held behind an app).
                 // At least 1 px a side: before layout it decodes tiny and again once sized, never at file size.
@@ -2158,7 +2200,7 @@ FocusScope {
             u: root.u
             marginX: root.marginX
             rows: homeModel.rows
-            slotTop: root.homeTop + (262 + Theme.spaceM) * root.u // token-ok: the hero's room, component-local, 04 §5.7
+            heroRoom: heroBlock.height + Theme.spaceM * root.u
             topLimit: root.homeTop
             clearBottom: hintShade.y
             optionsOpenFor: root.optionsOn && root.optionsSurface === "home" ? root.optionsItemId : ""
@@ -2177,10 +2219,9 @@ FocusScope {
             u: root.u
             width: Math.min(960 * root.u, root.width * 0.55)
             anchors { left: parent.left; leftMargin: root.marginX }
-            y: homeColumn.slotTop - Theme.spaceM * root.u - height      // at the foot of its room: what it leaves free is artwork
-            // Only where a whole row does not fit under it (04 §5.7): it makes room while the player is in the rows.
-            opacity: homeColumn.raised ? 0 : 1
-            Behavior on opacity { NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
+            y: homeColumn.slot - homeColumn.heroRoom        // it hangs from the first row's title and moves with it (04 §5.7)
+            // Where it would rise into the top bar with the rows up, it fades out on the way.
+            opacity: homeColumn.heroFits ? 1 : 1 - homeColumn.lift
             onActiveFocusChanged: if (activeFocus) homeColumn.toTop()
 
             title: root.libraryEmpty ? qsTr("Your library is empty") : (root.heroItem.title ?? "")
@@ -2268,8 +2309,39 @@ FocusScope {
             heroArt.show(libraryEmpty ? null : heroItem)
     }
 
-    // The home item to give focus back to after a page or the overlay (set by rememberHomeFocus,
-    // used once by focusHome). After an app closes, focus goes to Play.
+    // Where on Home the game now in front was started or resumed: { item, row (its row's id; "" on the hero), button (the
+    // hero's, else null), used }, or null (02 §1.10 "Coming back from a game"). Set by launchApp alone. It lasts as long as
+    // that game is in front: until Home has the focus again (focusHome; between two windows of the game, until a page opens
+    // there), its launch fails (endLaunch), the game ends behind another one or the profile leaves. An app started from the
+    // Hub or over the game leaves it.
+    property var gameReturn: null
+
+    // The place of the player's focus on Home for a launch of `item`; null when the launch is not Home's: another item, or
+    // a page other than the game page that Home's own Details opened.
+    function homePlaceOf(item) {
+        const onHome = home.shown
+        if (item === undefined || item !== heroItem.id || (!onHome && (!pageOpen || pageStack[0].key !== "appDetail")))
+            return null
+        const f = onHome ? playersItem() : homeSavedFocus
+        if (f === homeColumn)
+            return { item: item, row: homeColumn.currentRowId, button: null, used: false }
+        if (f === heroBlock.playButton || f === heroBlock.detailsButton)
+            return { item: item, row: "", button: f, used: false }
+        return null
+    }
+    // `run`: a Session record (or its item and appId).
+    function isReturnGame(run) {
+        return run.item === gameReturn.item || Library.itemForApp(run.appId).id === gameReturn.item
+    }
+    // The app in front is the game `gameReturn` is about. A game that is stopping counts (Close asks after its Stop).
+    function returnGameInFront() {
+        if (!gameReturn || !focusedApp)
+            return false
+        return isReturnGame(instanceOfWindow(recordOf(focusedApp)) ?? { item: "", appId: quickMenuApp.appId })
+    }
+
+    // The home item to give focus back to after a page or the overlay (set by rememberHomeFocus, used once by focusHome);
+    // without one, focus goes to Play.
     property Item homeSavedFocus: null
 
     function rememberHomeFocus() {
@@ -2278,6 +2350,8 @@ FocusScope {
         while (p && p !== home && p !== sectionNav)
             p = p.parent
         homeSavedFocus = p ? f : null
+        if (gameReturn && gameReturn.used)
+            gameReturn = null           // the player went on from Home between two windows of the game
     }
 
     function playHero() {
@@ -3353,7 +3427,7 @@ FocusScope {
                 pageProbe.cancel()              // closed before it settled (T-455)
             if (open) {
                 optionsMenu.dismiss()           // Guide closes the Options menu and opens the Hub (02 §1.7)
-                if (home.shown && !root.closingScreen)      // the closing screen holds the focus: keep where Close left it
+                if (home.shown && !root.closingScreen && !root.launching)   // a splash or the closing screen has the focus: Home's place is known
                     root.rememberHomeFocus()
                 Power.refresh()
                 present()

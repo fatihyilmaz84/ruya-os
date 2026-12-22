@@ -1,0 +1,66 @@
+[Unit]
+Description=RuyaOS picture helper (one untrusted Library picture for ruya-library)
+# ADR-063 points 1 to 4 (RUY-2108). It answers only the ruya-library user (SO_PEERCRED; its uid
+# looked up by name, root refused too), reads one request line (a role and a length) and that many
+# bytes, decodes them by the role's limits (ruya-play-art), replies with one WebP on the connection
+# and exits. It takes no path and no descriptor, opens no file, writes nothing and runs no program:
+# a bug in a decoder finds no data, no identity and nobody to talk to.
+# One instance per connection: a failed one is logged and unloaded, not left behind.
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/libexec/ruya-artvet
+StandardInput=socket
+# The socket carries the reply only; the one log line goes to the journal.
+StandardOutput=journal
+StandardError=journal
+# A static user, as ruya-romimport (a stable uid the lints and the VM check can name), in no other
+# group.
+User=ruya-artvet
+Group=ruya-artvet
+# It writes no file.
+UMask=0077
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+# From here on ruya-romimport@.service's hardening; tests/units.rs of ruya-artvet holds the two
+# together and names what differs. No bus, no network; the state of every service, their caches
+# (the pictures ruya-library keeps) and the drive mounts are hidden.
+InaccessiblePaths=/run/dbus /var/lib/ruyaos /var/cache/ruyaos -/run/media -/media -/mnt
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+# ~@network-io but the three calls the connection it was handed needs: getsockopt (SO_PEERCRED),
+# recvmsg and sendto. With no address family it cannot make a socket of any kind.
+SystemCallFilter=@system-service
+SystemCallFilter=~@network-io
+SystemCallFilter=getsockopt recvmsg sendto
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+# Nothing is executed: only the helper itself and the libraries it links may be mapped executable.
+NoExecPaths=/
+ExecPaths=/usr/libexec/ruya-artvet /usr/lib64 /usr/lib
+# Every role's worst case is under 448 MiB (a test of ruya-play-art's roles.rs).
+MemoryMax=512M
+# A picture takes well under a second; ruya-library gives up on a silent helper after 10 s.
+RuntimeMaxSec=30s
+TasksMax=4
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private

@@ -239,7 +239,7 @@ Item {
             setCpu(97, "critical")
             tryVerify(() => find("thermalNotice").shown, 2000)
             tryVerify(() => find("thermalNotice").secondsLeft <= 3, 3000, "the seconds go down")
-            verify(find("thermalNoticeDetail").text.indexOf("powers off in") > 0)
+            verify(find("thermalNoticeDetail").text.indexOf("turns off in") > 0)
         }
 
         // ---- Settings -> System

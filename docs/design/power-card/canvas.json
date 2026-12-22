@@ -1,0 +1,411 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T14:00:00Z"
+ },
+ "title": "RuyaOS Power Card",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Timing.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1120,
+   "title": "How a press and a hold behave: today, two other ways, and the recommended one"
+  },
+  "Hold.dc.html": {
+   "x": 0,
+   "y": 1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 Holding, half way: the ring fills where the card will open · 1080p"
+  },
+  "Hold-daylight.dc.html": {
+   "x": 4000,
+   "y": 1500,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 Holding, half way: the ring fills where the card will open · light theme · 1080p"
+  },
+  "Hold-720.dc.html": {
+   "x": 6000,
+   "y": 1500,
+   "w": 1280,
+   "h": 720,
+   "title": "1 Holding, half way: the ring fills where the card will open · 720p"
+  },
+  "Card.dc.html": {
+   "x": 0,
+   "y": 2700,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 The power card over a game · 1080p"
+  },
+  "Card-tr.dc.html": {
+   "x": 2000,
+   "y": 2700,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 The power card over a game · Türkçe · 1080p"
+  },
+  "Card-daylight.dc.html": {
+   "x": 4000,
+   "y": 2700,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 The power card over a game · light theme · 1080p"
+  },
+  "Card-720.dc.html": {
+   "x": 6000,
+   "y": 2700,
+   "w": 1280,
+   "h": 720,
+   "title": "2 The power card over a game · 720p"
+  },
+  "Card-tr-720.dc.html": {
+   "x": 7360,
+   "y": 2700,
+   "w": 1280,
+   "h": 720,
+   "title": "2 The power card over a game · Türkçe · 720p"
+  },
+  "Card-home.dc.html": {
+   "x": 0,
+   "y": 3900,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 The power card over Home · 1080p"
+  },
+  "Card-home-tr.dc.html": {
+   "x": 2000,
+   "y": 3900,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 The power card over Home · Türkçe · 1080p"
+  },
+  "Card-home-daylight.dc.html": {
+   "x": 4000,
+   "y": 3900,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 The power card over Home · light theme · 1080p"
+  },
+  "Card-home-720.dc.html": {
+   "x": 6000,
+   "y": 3900,
+   "w": 1280,
+   "h": 720,
+   "title": "3 The power card over Home · 720p"
+  },
+  "Card-home-tr-720.dc.html": {
+   "x": 7360,
+   "y": 3900,
+   "w": 1280,
+   "h": 720,
+   "title": "3 The power card over Home · Türkçe · 720p"
+  },
+  "Hold-home.dc.html": {
+   "x": 0,
+   "y": 5100,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 Holding on Home · 1080p"
+  },
+  "Hold-home-daylight.dc.html": {
+   "x": 4000,
+   "y": 5100,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 Holding on Home · light theme · 1080p"
+  },
+  "Hold-home-720.dc.html": {
+   "x": 6000,
+   "y": 5100,
+   "w": 1280,
+   "h": 720,
+   "title": "4 Holding on Home · 720p"
+  },
+  "Ask-game.dc.html": {
+   "x": 0,
+   "y": 6300,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Turn off with a game open: it asks first · 1080p"
+  },
+  "Ask-game-tr.dc.html": {
+   "x": 2000,
+   "y": 6300,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Turn off with a game open: it asks first · Türkçe · 1080p"
+  },
+  "Ask-game-daylight.dc.html": {
+   "x": 4000,
+   "y": 6300,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Turn off with a game open: it asks first · light theme · 1080p"
+  },
+  "Ask-game-720.dc.html": {
+   "x": 6000,
+   "y": 6300,
+   "w": 1280,
+   "h": 720,
+   "title": "5 Turn off with a game open: it asks first · 720p"
+  },
+  "Ask-game-tr-720.dc.html": {
+   "x": 7360,
+   "y": 6300,
+   "w": 1280,
+   "h": 720,
+   "title": "5 Turn off with a game open: it asks first · Türkçe · 720p"
+  },
+  "Ask-both.dc.html": {
+   "x": 0,
+   "y": 7500,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 Turn off with a game open and a download running · 1080p"
+  },
+  "Ask-both-tr.dc.html": {
+   "x": 2000,
+   "y": 7500,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 Turn off with a game open and a download running · Türkçe · 1080p"
+  },
+  "Ask-both-720.dc.html": {
+   "x": 6000,
+   "y": 7500,
+   "w": 1280,
+   "h": 720,
+   "title": "6 Turn off with a game open and a download running · 720p"
+  },
+  "Ask-both-tr-720.dc.html": {
+   "x": 7360,
+   "y": 7500,
+   "w": 1280,
+   "h": 720,
+   "title": "6 Turn off with a game open and a download running · Türkçe · 720p"
+  },
+  "Ask-download.dc.html": {
+   "x": 0,
+   "y": 8700,
+   "w": 1920,
+   "h": 1080,
+   "title": "7 Turn off with only a download running · 1080p"
+  },
+  "Ask-download-tr.dc.html": {
+   "x": 2000,
+   "y": 8700,
+   "w": 1920,
+   "h": 1080,
+   "title": "7 Turn off with only a download running · Türkçe · 1080p"
+  },
+  "Ask-restart.dc.html": {
+   "x": 0,
+   "y": 9900,
+   "w": 1920,
+   "h": 1080,
+   "title": "8 Restart with a game open · 1080p"
+  },
+  "Ask-restart-tr.dc.html": {
+   "x": 2000,
+   "y": 9900,
+   "w": 1920,
+   "h": 1080,
+   "title": "8 Restart with a game open · Türkçe · 1080p"
+  },
+  "Ask-sleep.dc.html": {
+   "x": 0,
+   "y": 11100,
+   "w": 1920,
+   "h": 1080,
+   "title": "9 Sleep while a download runs · 1080p"
+  },
+  "Ask-sleep-tr.dc.html": {
+   "x": 2000,
+   "y": 11100,
+   "w": 1920,
+   "h": 1080,
+   "title": "9 Sleep while a download runs · Türkçe · 1080p"
+  },
+  "Who.dc.html": {
+   "x": 0,
+   "y": 12300,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 Nobody signed in: no Switch profile · 1080p"
+  },
+  "Who-tr.dc.html": {
+   "x": 2000,
+   "y": 12300,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 Nobody signed in: no Switch profile · Türkçe · 1080p"
+  },
+  "Who-720.dc.html": {
+   "x": 6000,
+   "y": 12300,
+   "w": 1280,
+   "h": 720,
+   "title": "10 Nobody signed in: no Switch profile · 720p"
+  },
+  "Launch.dc.html": {
+   "x": 0,
+   "y": 13500,
+   "w": 1920,
+   "h": 1080,
+   "title": "11 While a game starts · 1080p"
+  },
+  "Launch-720.dc.html": {
+   "x": 6000,
+   "y": 13500,
+   "w": 1280,
+   "h": 720,
+   "title": "11 While a game starts · 720p"
+  },
+  "Dialog.dc.html": {
+   "x": 0,
+   "y": 14700,
+   "w": 1920,
+   "h": 1080,
+   "title": "12 Over an open dialog: Back returns to it · 1080p"
+  },
+  "Dialog-tr.dc.html": {
+   "x": 2000,
+   "y": 14700,
+   "w": 1920,
+   "h": 1080,
+   "title": "12 Over an open dialog: Back returns to it · Türkçe · 1080p"
+  },
+  "No-sleep.dc.html": {
+   "x": 0,
+   "y": 15900,
+   "w": 1920,
+   "h": 1080,
+   "title": "13 A console that cannot sleep: Turn off has the focus · 1080p"
+  },
+  "No-sleep-tr.dc.html": {
+   "x": 2000,
+   "y": 15900,
+   "w": 1920,
+   "h": 1080,
+   "title": "13 A console that cannot sleep: Turn off has the focus · Türkçe · 1080p"
+  },
+  "Main.dc.html": {
+   "x": 0,
+   "y": 17300,
+   "w": 1920,
+   "h": 1080,
+   "title": "The drawing all boards use"
+  }
+ },
+ "order": [
+  "Timing.dc.html",
+  "Hold.dc.html",
+  "Hold-daylight.dc.html",
+  "Hold-720.dc.html",
+  "Card.dc.html",
+  "Card-tr.dc.html",
+  "Card-daylight.dc.html",
+  "Card-720.dc.html",
+  "Card-tr-720.dc.html",
+  "Card-home.dc.html",
+  "Card-home-tr.dc.html",
+  "Card-home-daylight.dc.html",
+  "Card-home-720.dc.html",
+  "Card-home-tr-720.dc.html",
+  "Hold-home.dc.html",
+  "Hold-home-daylight.dc.html",
+  "Hold-home-720.dc.html",
+  "Ask-game.dc.html",
+  "Ask-game-tr.dc.html",
+  "Ask-game-daylight.dc.html",
+  "Ask-game-720.dc.html",
+  "Ask-game-tr-720.dc.html",
+  "Ask-both.dc.html",
+  "Ask-both-tr.dc.html",
+  "Ask-both-720.dc.html",
+  "Ask-both-tr-720.dc.html",
+  "Ask-download.dc.html",
+  "Ask-download-tr.dc.html",
+  "Ask-restart.dc.html",
+  "Ask-restart-tr.dc.html",
+  "Ask-sleep.dc.html",
+  "Ask-sleep-tr.dc.html",
+  "Who.dc.html",
+  "Who-tr.dc.html",
+  "Who-720.dc.html",
+  "Launch.dc.html",
+  "Launch-720.dc.html",
+  "Dialog.dc.html",
+  "Dialog-tr.dc.html",
+  "No-sleep.dc.html",
+  "No-sleep-tr.dc.html",
+  "Main.dc.html"
+ ],
+ "notes": {
+  "n1": {
+   "x": -1100,
+   "y": 0,
+   "w": 1000,
+   "fill": "orange",
+   "size": 24,
+   "text": "Recommended: the press pauses the game and dims it a little at once, so the button always answers. Letting go opens Ruya Hub. Still holding after 0.2 s shows the ring; at 0.8 s it becomes the card. Ruya Hub never flashes first."
+  },
+  "n2": {
+   "x": -1100,
+   "y": 1500,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "text": "The ring sits exactly where the Sleep row will be, so your eye is already in the right place. Letting go before it is full opens Ruya Hub."
+  },
+  "n3": {
+   "x": -1100,
+   "y": 2700,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "text": "Four rows, no title, no second lines. Hold, then A: the console sleeps, and the game is still there when it wakes. The card starts at the left edge, like Ruya Hub, and the game stays visible."
+  },
+  "n4": {
+   "x": -1100,
+   "y": 6300,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "text": "Turn off and Restart ask only when something would be lost: an open game or app, a download, an import or an update. With nothing open they act at once. Sleep keeps the game, so it asks only when it would stop a download."
+  },
+  "n5": {
+   "x": -1100,
+   "y": 12300,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "text": "Everyone gets the same card, guests and children too: whoever sits on the sofa can also reach the power button on the console. If another profile has a game open, the question says so without naming it."
+  },
+  "n6": {
+   "x": -1100,
+   "y": 15900,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "text": "Not in the card: turning off only the controller. Holding on already does that on most controllers (3 to 15 s), and controllers switch off when idle. Its place would be the Controllers tab of Ruya Hub."
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-22T14:00:00Z"
+  }
+ ]
+}

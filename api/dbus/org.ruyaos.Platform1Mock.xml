@@ -52,8 +52,9 @@
          scenario's profile, through the same code, with the same answer. The "held after a launch
          grant" fixture (RUY-1455): the app then holds that ROM (Roms.ListRoms "held"); when it had
          called already, its connections get Roms.HeldChanged. It also ends the wait of the app's
-         open "hash" or "pick" request (ADR-048 A24), as on a console: with a ROM that fits it the
-         app gets that ROM, else the request can be answered. A second Launch of an app whose
+         open "hash" or "pick" request (ADR-048 A24, A32), as on a console: with a ROM that fits it
+         the app gets that ROM alone, also when a stored allow has more matches; else a stored allow
+         gives its matches, and any other request can be answered. A second Launch of an app whose
          record lives answers "ok" and changes nothing when it has the same ROM (a re-grant after
          a restart, RUY-1640), else "invalid-argument"; EndLaunch ends it, and a Launch of that
          app after it is "invalid-argument" (a grant that landed late). Fire "ended" ends the

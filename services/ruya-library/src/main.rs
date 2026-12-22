@@ -14,11 +14,13 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use ruya_flatpak::installation::{self, Fingerprint};
+use ruya_flatpak::Installation;
 use ruya_library::dbus::{
     follow_profiles, gamedata_page, LibraryIface, Sources, BUS_NAME, GAMEDATA_NAME, GAMEDATA_PATH,
     OBJECT_PATH,
 };
 use ruya_library::flatpak::{AppLister, FixtureLister};
+use ruya_library::pictures::{IconWorker, CACHE_DIR};
 use ruya_library::roms::{self, SystemNames};
 use ruya_library::watch::Watcher;
 use ruya_library::{profile_items, steam};
@@ -104,7 +106,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         systems,
     };
     let (rom_wanted, rom_queue) = mpsc::channel();
-    let iface = LibraryIface::new(sources).with_rom_reader(rom_wanted.clone());
+    let (icons_wanted, icon_queue) = mpsc::channel();
+    let iface = LibraryIface::new(sources)
+        .with_rom_reader(rom_wanted.clone())
+        .with_icon_worker(icons_wanted);
     // Nothing on the session bus is root: the uid check of the root-only calls is off (logged).
     let iface = if session {
         iface.without_caller_check()
@@ -128,6 +133,16 @@ fn run() -> Result<(), Box<dyn Error>> {
             let connection = connection.clone();
             let root = root.clone();
             std::thread::spawn(move || watch_installation(&connection, &root, baseline));
+        }
+        {
+            let connection = connection.clone();
+            let icons = IconWorker::new(
+                Path::new(CACHE_DIR),
+                &root,
+                Path::new(Installation::Image.root()),
+                Box::new(ruya_artvet_wire::client::vet),
+            );
+            std::thread::spawn(move || find_icons(&connection, &icon_queue, icons));
         }
         {
             let connection = connection.clone();
@@ -283,6 +298,32 @@ fn read_roms(connection: &zbus::Connection, queue: &Receiver<()>, names: &System
                 }
                 Err(err) => eprintln!("ruya-library: interface not found: {err}"),
             }
+        });
+    }
+}
+
+/// Runs a pass of the icon worker each time it is asked to (asks that queued meanwhile are one
+/// pass): the icons it finds go into the view, with `ItemsChanged` when the list changed. Runs on
+/// its own thread, the only one that waits for the picture helper (ADR-063 point 7).
+fn find_icons(connection: &zbus::Connection, queue: &Receiver<()>, mut worker: IconWorker) {
+    let library = || {
+        let iface = connection.object_server();
+        let iface = iface.interface::<_, LibraryIface>(OBJECT_PATH);
+        futures_lite::future::block_on(iface)
+            .map_err(|err| eprintln!("ruya-library: interface not found: {err}"))
+            .ok()
+    };
+    while queue.recv().is_ok() {
+        while queue.try_recv().is_ok() {}
+        let Some(iface) = library() else { continue };
+        let (apps, complete) =
+            futures_lite::future::block_on(async { iface.get().await.icons_wanted() });
+        worker.pass(&apps, complete, &mut |icons| {
+            futures_lite::future::block_on(async {
+                if iface.get().await.set_icons(icons) {
+                    LibraryIface::announce(iface.signal_emitter()).await;
+                }
+            });
         });
     }
 }

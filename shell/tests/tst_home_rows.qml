@@ -18,6 +18,8 @@ Item {
     }
 
     Component { id: factsComponent; LibraryCardState {} }
+    // A window of an app.
+    Component { id: windowComponent; Item { property string appId } }
 
     SignalSpy { id: homeCallSpy; target: Library; signalName: "homeCallFinished" }
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
@@ -47,6 +49,7 @@ Item {
             DeviceSettings.language = "en"
             DeviceSettings.overscan = 0.05
             DeviceSettings.effectsQuality = "high"
+            DeviceSettings.theme = "dreamglass"
             Display.setUiScale(0)
         }
 
@@ -88,16 +91,21 @@ Item {
             start("")
             compare(tc.shell.u, 1)
             const hero = find("heroBlock")
-            compare([topOf(hero), bottomOf(hero)], [214, 432])
-            compare(topOf(find("homePlay")), 348)
+            compare([topOf(hero), bottomOf(hero)], [428, 646])
+            compare(topOf(find("homePlay")), 562)
             compare(find("homePlay").height, 84)
             tryCompare(column(), "pitch", 458)
-            compare(topOf(find("homeRow_continue")), 456)
-            compare(bottomOf(find("homeRow_continue")), 898)
-            compare(find("hintShade").y, 898, "the row ends where the shade starts")
-            verify(column().fits)
+            compare(topOf(find("homeRow_continue")), 670)
+            compare(topOf(find("homeCards_continue")), 738)
+            compare(find("hintShade").y, 898)
             const first = find("homeRow_continue").currentItem
             tryVerify(() => first.mapToItem(tc.shell, 0, 0).x === 96, 2000, "the first card at the safe area's edge")
+            keyClick(Qt.Key_Down)
+            tryVerify(() => column().lift === 1)
+            compare([topOf(hero), bottomOf(hero)], [214, 432])
+            compare(topOf(find("homePlay")), 348)
+            compare(topOf(find("homeRow_continue")), 456)
+            compare(bottomOf(find("homeRow_continue")), 898, "the row ends where the shade starts")
         }
 
         function test_the_hero_never_changes_its_size_at_the_default_size() {
@@ -105,7 +113,7 @@ Item {
             const hero = find("heroBlock")
             keyClick(Qt.Key_Down)
             tryVerify(() => find("homeRow_continue").focused)
-            wait(Theme.glideMs + 50)
+            tryVerify(() => column().lift === 1)
             compare(hero.opacity, 1)
             compare([topOf(hero), bottomOf(hero)], [214, 432])
             compare(topOf(find("homeRow_continue")), 456)
@@ -123,7 +131,7 @@ Item {
             verify(title.truncated)
             compare(title.lineCount, 1)
             compare(hero.height, 218)
-            compare(topOf(find("homePlay")), 348, "the buttons stay where they are")
+            compare(topOf(find("homePlay")), 562, "the buttons stay where they are")
         }
 
         // The game's name and the buttons, nothing about where it comes from (owner, 2026-12-22): Flatpak and Steam here, a ROM,
@@ -142,19 +150,82 @@ Item {
             compare([...seen].sort(), ["flatpak", "steam"])
         }
 
-        // The rows lie where they did before the hero lost its type line, at every size.
-        function test_the_rows_keep_their_place_at_every_size_data() {
-            return [{ tag: "1080p", h: 1080, scale: 100, top: 456 }, { tag: "720p", h: 720, scale: 100, top: 304 },
-                    { tag: "125 %", h: 1080, scale: 125, top: 556.5 }]
+        // The drawn places (docs/design/home/rests-low.md), in design px: the hero, the row's title and covers at rest, then
+        // the title and covers in the rows, a cover's width, and whether the hero stays.
+        function test_the_places_at_every_size_data() {
+            const usual = { rest: [428, 670, 738], rows: [456, 524], cover: 224, hero: true }
+            return [Object.assign({ tag: "1080p", h: 1080, scale: 100, overscan: 0.05 }, usual),
+                    Object.assign({ tag: "720p", h: 720, scale: 100, overscan: 0.05 }, usual),
+                    { tag: "125 %", h: 1080, scale: 125, overscan: 0.05, rest: [223, 465, 533], rows: [251, 319], cover: 224, hero: false },
+                    { tag: "150 %", h: 1080, scale: 150, overscan: 0.05, rest: [152, 394, 462], rows: [152, 220], cover: 198, hero: false },
+                    { tag: "200 %", h: 1080, scale: 200, overscan: 0.05, rest: [143, 385, 453], rows: [143, 211], cover: 90, hero: false },
+                    { tag: "10 % overscan", h: 1080, scale: 100, overscan: 0.1, rest: [374, 616, 684], rows: [402, 470], cover: 224, hero: false }]
         }
-        function test_the_rows_keep_their_place_at_every_size(data) {
+        function test_the_places_at_every_size(data) {
             size(data.h * 16 / 9, data.h)
             Display.setUiScale(data.scale)
+            DeviceSettings.overscan = data.overscan
             start("")
+            const u = tc.shell.u
             const hero = find("heroBlock")
-            tryVerify(() => Math.abs(topOf(find("homeRow_continue")) - data.top) < 0.5, 2000, "the row is at " + topOf(find("homeRow_continue")))
-            fuzzyCompare(bottomOf(hero), data.top - 24 * tc.shell.u, 0.5, "the hero ends above it")
+            const places = () => [topOf(hero), topOf(find("homeRow_continue")), topOf(find("homeCards_continue"))].map(y => y / u)
+            const near = (a, b) => a.every((y, i) => Math.abs(y - b[i]) <= 0.6)
+            tryVerify(() => near(places(), data.rest), 2000, "at rest: " + places())
+            compare(hero.opacity, 1)
+            fuzzyCompare(current().width / u, data.cover, 0.01)
             verify(topOf(hero) >= bottomOf(find("sectionNav")))
+            keyClick(Qt.Key_Down)
+            tryVerify(() => column().lift === 1)
+            verify(near(places().slice(1), data.rows), "in the rows: " + places())
+            compare(hero.opacity, data.hero ? 1 : 0)
+            fuzzyCompare(topOf(find("homeRow_continue")) - bottomOf(hero), Theme.spaceM * u, 0.01, "the hero moves with the row")
+            verify(bottomOf(find("homeRow_continue")) <= find("hintShade").y + 0.5, "a whole row and its names")
+            keyClick(Qt.Key_Up)
+            tryVerify(() => near(places(), data.rest), 2000, "at rest again: " + places())
+            compare(hero.opacity, 1)
+        }
+
+        // What opens from a card leaves the rows up; from Play Home comes back at rest; so does the next sign-in.
+        function test_the_rows_stay_up_under_a_page_of_a_card() {
+            start("")
+            keyClick(Qt.Key_Down)
+            tryVerify(() => column().lift === 1)
+            tc.shell.openDetails()
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            wait(Theme.glideMs + 50)
+            compare(column().lift, 1)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "")
+            tryVerify(() => column().activeFocus)
+            compare(column().lift, 1)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => column().lift === 0)
+            tc.shell.openDetails()
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("homePlay").activeFocus)
+            compare(column().lift, 0)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => find("sectionNav").activeFocus)
+            compare(column().lift, 0, "the top bar is above the rows too")
+        }
+        function test_a_home_of_one_row_moves_like_any_other() {
+            start("")
+            for (const row of ["pinned", "added"])
+                change(() => Library.setHomeRowHidden(row, true))
+            compare(rowsNow(), "continue")
+            compare([topOf(find("heroBlock")), topOf(find("homeRow_continue"))], [428, 670])
+            keyClick(Qt.Key_Down)
+            tryVerify(() => column().lift === 1)
+            compare([topOf(find("heroBlock")), topOf(find("homeRow_continue"))], [214, 456])
+        }
+
+        function test_the_empty_home_is_at_rest() {
+            start("empty")
+            tryVerify(() => bottomOf(find("heroBlock")) === 646)
+            keyClick(Qt.Key_Down)
+            wait(Theme.glideMs + 50)
+            compare(bottomOf(find("heroBlock")), 646)
         }
 
         // The way back up always ends on the first button, not on the one the player left by.
@@ -175,8 +246,8 @@ Item {
 
         // The focused cover is 8 % larger: it covers neither the hero's buttons nor the hint bar.
         function test_the_focused_cover_keeps_clear_data() {
-            return [{ tag: "100 %", scale: 0, overscan: 0.05, raised: false }, { tag: "125 %", scale: 125, overscan: 0.05, raised: true },
-                    { tag: "10 % overscan", scale: 0, overscan: 0.1, raised: true }]
+            return [{ tag: "100 %", scale: 0, overscan: 0.05, stays: true }, { tag: "125 %", scale: 125, overscan: 0.05, stays: false },
+                    { tag: "10 % overscan", scale: 0, overscan: 0.1, stays: false }]
         }
         function test_the_focused_cover_keeps_clear(data) {
             Display.setUiScale(data.scale)
@@ -188,13 +259,12 @@ Item {
             verify(topOf(row) >= bottomOf(hero), "with the focus on Play the row lies under the hero")
             keyClick(Qt.Key_Down)
             tryVerify(() => row.focused)
-            compare(column().raised, data.raised)
-            tryCompare(hero, "opacity", data.raised ? 0 : 1)
+            tryCompare(hero, "opacity", data.stays ? 1 : 0)
             tryVerify(() => bottomOf(row) <= find("hintShade").y + 0.5, 2000, "the whole row lies above the shade: " + bottomOf(row))
             tryCompare(current(), "scale", Theme.focusScale)
             tryVerify(() => bottomOf(current()) < topOf(find("hintBar")), 2000, "clear of the hint bar")
-            const above = data.raised ? Math.max(bottomOf(find("sectionNav")), bottomOf(find("statusTray"))) : bottomOf(find("homePlay"))
-            tryVerify(() => topOf(current()) > above, 2000, "clear of what is above it: " + topOf(current()) + " > " + above)
+            const above = () => data.stays ? bottomOf(find("homePlay")) : Math.max(bottomOf(find("sectionNav")), bottomOf(find("statusTray")))
+            tryVerify(() => topOf(current()) > above(), 2000, "clear of what is above it: " + topOf(current()) + " > " + above())
             keyClick(Qt.Key_Up)
             tryVerify(() => find("homePlay").activeFocus)
             tryCompare(hero, "opacity", 1)
@@ -330,6 +400,55 @@ Item {
             verify(find("homeRow_continue").focused)
         }
 
+        // A first play leaves Recently added (02 §1.10 "Coming back from a game"): the game's own card in another row, never
+        // the neighbour, or A would start another game; in no row, the hero.
+        function test_a_first_play_leaves_the_row_it_was_started_from_data() {
+            return [{ tag: "in Continue playing", hidden: false, ends: false }, { tag: "in no row", hidden: true, ends: false },
+                    { tag: "it ends", hidden: false, ends: true }]
+        }
+        function test_a_first_play_leaves_the_row_it_was_started_from(data) {
+            start("home:" + artFixtures)
+            if (data.hidden)
+                change(() => Library.setHomeRowHidden("continue", true))
+            const id = column().rows.find(r => r.id === "added").ids[1]
+            verify(column().select(id))
+            compare(column().currentRowId, "added")
+            column().forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Session.running.length === 1)
+            const app = createTemporaryObject(windowComponent, host, { appId: Library.sessionAppId(id) })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus)
+            if (data.ends) {
+                // Its window goes while it still runs, so its card is in Continue playing; the mock keeps no last played, so
+                // then it is new again and Continue playing has it no longer: the focus goes with it, not to a neighbour.
+                tc.shell.removeApp(app)
+                tryVerify(() => column().activeFocus && column().currentRowId === "continue" && column().currentId === id)
+                Session.mockEndFromOutside(Session.running[0].instance)
+                tryVerify(() => Session.running.length === 0)
+                tryVerify(() => column().currentRowId === "added" && column().currentId === id)
+                verify(column().activeFocus)
+                keyClick(Qt.Key_Left)
+                verify(column().currentId !== id)
+                compare(column().followed, null, "the player moved: no longer followed")
+                return
+            }
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("quickMenuItem_resume").focused)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)                          // Home
+            tryVerify(() => !tc.shell.appOpen)
+            verify(!column().rows.some(r => r.id === "added" && r.ids.includes(id)), "it is no longer new")
+            if (data.hidden) {
+                tryVerify(() => find("homePlay").activeFocus || find("homeDetails").activeFocus)
+                tryVerify(() => column().lift === 0)
+            } else {
+                tryVerify(() => column().activeFocus)
+                compare([column().currentRowId, column().currentId], ["continue", id])
+                tryVerify(() => column().lift === 1)
+            }
+        }
+
         // Every row hidden is the empty Home.
         function test_with_every_row_hidden_home_is_empty() {
             start("")
@@ -342,6 +461,26 @@ Item {
             compare(find("homePlay").text, "Play")
             verify(find("homePlay").activeFocus)
             compare(tc.shell.currentPage, "")
+        }
+
+        // Details goes with the last row: Play has the focus and its ring, at once and under the Hub.
+        function test_home_becomes_empty_with_the_focus_on_details_data() {
+            return [{ tag: "on Home", hub: false }, { tag: "under the Hub", hub: true }]
+        }
+        function test_home_becomes_empty_with_the_focus_on_details(data) {
+            start("")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("homeDetails").activeFocus)
+            if (data.hub) {
+                keyClick(Qt.Key_HomePage)
+                tryVerify(() => find("systemActions").activeFocus)
+            }
+            for (const row of ["continue", "pinned", "added"])
+                change(() => Library.setHomeRowHidden(row, true))
+            if (data.hub)
+                keyClick(Qt.Key_Escape)
+            tryVerify(() => find("homePlay").activeFocus)
+            tryCompare(findChild(find("homePlay"), "focusRing"), "opacity", 1)
         }
 
         // The Home is read after the sign-in. Until it is there nothing is drawn that could be wrong (not the empty Home, not a
@@ -706,6 +845,17 @@ Item {
             wait(1700)
             grabImage(tc.shell).save(shotsDir + "/home-rows-one-game.png")
         }
+        // Half way up: hero and rows are one piece.
+        function test_zz_shot_on_the_way_up() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            start("covers:" + artFixtures)
+            wait(1700)
+            Theme.motionFactor = 4
+            keyClick(Qt.Key_Down)
+            tryVerify(() => column().lift > 0.4)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-moving-up.png")
+        }
         function test_zz_shot_logo() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
@@ -723,8 +873,17 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/home-rows-empty.png")
         }
 
+        function test_zz_shot_daylight() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.theme = "daylight"
+            start("covers:" + artFixtures)
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-daylight-play.png")
+        }
         function test_zz_shot_no_room_data() {
-            return [{ tag: "125", scale: 125, overscan: 0.05 }, { tag: "overscan10", scale: 0, overscan: 0.1 }]
+            return [{ tag: "125", scale: 125, overscan: 0.05 }, { tag: "150", scale: 150, overscan: 0.05 },
+                    { tag: "200", scale: 200, overscan: 0.05 }, { tag: "overscan10", scale: 0, overscan: 0.1 }]
         }
         function test_zz_shot_no_room(data) {
             if (!shotsDir)

@@ -51,7 +51,6 @@ use ruya_romimport_wire::{Failure, Problem};
 use ruya_systems::Systems;
 
 use crate::collection::Shared;
-use crate::helper::Exchange;
 use crate::import::{converse, Ending};
 use crate::index::Index;
 use crate::jobs::{Control, REASON_BAD_ARCHIVE, REASON_HELPER};
@@ -59,6 +58,7 @@ use crate::refusals::{NamedProblem, MAX_NAMED};
 use crate::status::Status;
 use crate::twins::Twins;
 use crate::volume::{self, Volume};
+use ruya_seqpacket::client::{Client, Exchange};
 
 /// How long a scan that ended stays held (A16 point 7).
 pub const KEEP: Duration = Duration::from_secs(15 * 60);
@@ -566,10 +566,7 @@ pub struct HelperScan {
 }
 
 impl ScanIo for HelperScan {
-    #[cfg(target_os = "linux")]
-    type Conn = crate::helper::Connection;
-    #[cfg(not(target_os = "linux"))]
-    type Conn = crate::import::NoConnection;
+    type Conn = Client;
 
     #[cfg(target_os = "linux")]
     fn open(&mut self, control: &Control) -> io::Result<Self::Conn> {

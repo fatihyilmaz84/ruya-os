@@ -1,5 +1,6 @@
 //! Image slots: header checks first, then decode, sRGB, resize, strip, lossless WebP. ROM
-//! thumbnails ([`vet_thumbnail_bytes`]) take the same steps from bytes in memory.
+//! thumbnails ([`vet_thumbnail_bytes`]) and the Library's roles ([`vet_role_bytes`]) take the
+//! same steps from bytes in memory ([`vet_bytes`]).
 
 use std::cell::Cell;
 use std::io::Cursor;
@@ -12,6 +13,7 @@ use image::imageops::FilterType;
 use image::metadata::Orientation;
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, Limits, RgbaImage};
 
+use crate::roles::Role;
 use crate::{codes, fail, open_regular, read_limited, Fail, Slot};
 
 /// Largest accepted width or height (05 section 5).
@@ -125,6 +127,22 @@ fn thumbnail_spec() -> Spec {
         min_w: 16,
         min_h: 16,
         max_side: THUMBNAIL_MAX_SOURCE,
+        keep_alpha: true,
+    }
+}
+
+/// A role's limits as the vetting takes them; the numbers are [`Role::limits`]'.
+fn role_spec(role: Role) -> Spec {
+    let limits = role.limits();
+    Spec {
+        max_bytes: limits.max_bytes as u64,
+        allow_jpeg: false,
+        aspect: match role {
+            Role::FlatpakIcon => Aspect::Ratio(1, 1),
+        },
+        min_w: limits.min_side,
+        min_h: limits.min_side,
+        max_side: limits.max_side,
         keep_alpha: true,
     }
 }
@@ -337,6 +355,14 @@ fn crop_to_aspect(img: RgbaImage, (aw, ah): (u32, u32)) -> RgbaImage {
     RgbaImage::from_raw(cw as u32, ch as u32, raw).expect("buffer length was just set")
 }
 
+/// The image cropped to the exact ratio its spec asks for, if it asks for one.
+fn crop_to(img: RgbaImage, aspect: Aspect) -> RgbaImage {
+    match aspect {
+        Aspect::Ratio(w, h) => crop_to_aspect(img, (w, h)),
+        Aspect::AtMostFourWide | Aspect::Any => img,
+    }
+}
+
 fn aspect_ok(w: u32, h: u32, (aw, ah): (u32, u32)) -> bool {
     // |w/h - aw/ah| <= 1 % of aw/ah, in integers.
     let lhs = u64::from(w) * u64::from(ah);
@@ -368,10 +394,7 @@ pub(crate) fn vet_image(slot: Slot, path: &Path, out_dir: &Path) -> Result<Vec<P
     let (img, icc) = decode_vetted(&bytes, ext_format(path), &spec, &slot.key())?;
     drop(bytes);
 
-    let img = match spec.aspect {
-        Aspect::Ratio(w, h) => crop_to_aspect(img, (w, h)),
-        Aspect::AtMostFourWide | Aspect::Any => img,
-    };
+    let img = crop_to(img, spec.aspect);
     let transform = match icc {
         Some(profile) => Some(srgb_transform(&profile)?),
         None => None,
@@ -394,25 +417,35 @@ pub(crate) fn vet_image(slot: Slot, path: &Path, out_dir: &Path) -> Result<Vec<P
 }
 
 /// A ROM thumbnail's bytes (a PNG, as its `.png` URL says) to one canonical lossless WebP of at
-/// most [`THUMBNAIL_SIDE`] pixels a side, in memory: the slots' checks and steps (magic and
-/// header before any pixel, the end marker, a bounded colour profile, sRGB, metadata stripped),
-/// any shape, scaled down to fit and never up.
+/// most [`THUMBNAIL_SIDE`] pixels a side ([`vet_bytes`]), any shape.
 pub(crate) fn vet_thumbnail_bytes(bytes: &[u8]) -> Result<Vec<u8>, Fail> {
-    let spec = thumbnail_spec();
+    vet_bytes(bytes, &thumbnail_spec(), THUMBNAIL_SIDE, "thumbnail")
+}
+
+/// A Library picture's bytes (a PNG) by its role's limits ([`vet_bytes`]).
+pub(crate) fn vet_role_bytes(role: Role, bytes: &[u8]) -> Result<Vec<u8>, Fail> {
+    vet_bytes(bytes, &role_spec(role), role.limits().out_side, role.name())
+}
+
+/// A PNG's bytes to one canonical lossless WebP of at most `side` pixels a side, in memory: the
+/// slots' checks and steps (magic and header before any pixel, the end marker, a bounded colour
+/// profile, the crop to an exact ratio, sRGB, metadata stripped), scaled down to fit and never up.
+fn vet_bytes(bytes: &[u8], spec: &Spec, side: u32, label: &str) -> Result<Vec<u8>, Fail> {
     if bytes.len() as u64 > spec.max_bytes {
         return fail(
             codes::FILE_TOO_LARGE,
             format!("{} bytes, at most {}", bytes.len(), spec.max_bytes),
         );
     }
-    let (img, icc) = decode_vetted(bytes, Some(Format::Png), &spec, "thumbnail")?;
+    let (img, icc) = decode_vetted(bytes, Some(Format::Png), spec, label)?;
+    let img = crop_to(img, spec.aspect);
     let transform = match icc {
         Some(profile) => Some(srgb_transform(&profile)?),
         None => None,
     };
     encode_output(
         &img,
-        fit_within(img.dimensions(), THUMBNAIL_SIDE),
+        fit_within(img.dimensions(), side),
         transform.as_deref(),
         spec.keep_alpha,
     )

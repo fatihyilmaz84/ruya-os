@@ -429,6 +429,7 @@ Item {
 
         function test_home_keeps_the_game_frozen_until_its_card_resumes_it() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             const run = playRacer()
             openHubAndPause(run.instance)
             goTo("home")
@@ -873,6 +874,7 @@ Item {
 
         // The Racer frozen by the Hub and left behind Home: returns { app, instance }.
         function racerFrozenBehindHome() {
+            keyClick(Qt.Key_Down)                            // from its card
             const run = playRacer()
             openHubAndPause(run.instance)
             goTo("home")
@@ -1000,13 +1002,13 @@ Item {
         // Session.mockSleep / mockWake stand in for logind's PrepareForSleep(true) / (false) as ruya-session
         // follows them: every running app frozen ("sleep"), Thaw "sleeping" until the wake, nothing thawed by it.
 
-        // Hub > Power > Suspend, confirmed: the Hub stays open (its close would thaw the game as the system
+        // Hub > Power > Sleep, confirmed: the Hub stays open (its close would thaw the game as the system
         // sleeps), back on its first row.
         function suspendFromTheHub() {
             goTo("panel:power")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "powerMode", true)
-            keyClick(Qt.Key_Return)                          // Suspend, the first choice
+            keyClick(Qt.Key_Return)                          // Sleep, the first choice
             tryVerify(() => find("overlayPowerConfirm").shown)
             compare(find("overlayPowerConfirm").action, "suspend")
             keyClick(Qt.Key_Right)
@@ -1090,6 +1092,7 @@ Item {
         // and its Running card resumes it after the wake.
         function test_a_game_behind_home_sleeps_frozen_and_its_card_resumes_it() {
             start()
+            keyClick(Qt.Key_Down)                            // from its card
             DeviceSettings.pauseGamesInHub = false
             const run = playRacer()
             openHub()
