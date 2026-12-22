@@ -1,17 +1,45 @@
 #include "DBusDoorBackend.h"
 
+#include "DoorFile.h"
+
 #include <QDBusArgument>
 #include <QDBusPendingCallWatcher>
+#include <QDBusUnixFileDescriptor>
 #include <QDBusVariant>
+#include <QFile>
 
 using namespace ruya::platform1;
 
 namespace {
 
+// A regular file the service sent (`h`). The descriptor is this process's own copy: it closes with the last
+// QDBusUnixFileDescriptor that holds it.
+class FdFile final : public DoorFile
+{
+public:
+    explicit FdFile(const QDBusUnixFileDescriptor &fd)
+        : m_fd(fd)
+    {
+    }
+
+    QByteArray read(qint64 most) override
+    {
+        QFile file;
+        if (!m_fd.isValid() || !file.open(m_fd.fileDescriptor(), QIODevice::ReadOnly, QFileDevice::DontCloseHandle)
+            || file.isSequential())
+            return {};
+        return file.read(most);
+    }
+
+private:
+    const QDBusUnixFileDescriptor m_fd;
+};
+
 QVariant plain(const QVariant &value);
 
 // A container of the reply as plain QML values: a{..} a QVariantMap, `as` a QStringList, a struct array
-// of the Structs table a list of maps by its field names, any other array or struct a QVariantList.
+// of the Structs table a list of maps by its field names, any other array or struct a QVariantList, an `h` a
+// DoorFilePtr.
 QVariant plainArgument(const QDBusArgument &arg)
 {
     const QString signature = arg.currentSignature();
@@ -73,6 +101,8 @@ QVariant plain(const QVariant &value)
         return plainArgument(value.value<QDBusArgument>());
     if (value.metaType() == QMetaType::fromType<QDBusVariant>())
         return plain(value.value<QDBusVariant>().variant());
+    if (value.metaType() == QMetaType::fromType<QDBusUnixFileDescriptor>())
+        return QVariant::fromValue(DoorFilePtr(std::make_shared<FdFile>(value.value<QDBusUnixFileDescriptor>())));
     return value;
 }
 

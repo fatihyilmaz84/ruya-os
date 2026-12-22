@@ -4,7 +4,7 @@
 # offscreen. The only kit folder that may use QtDBus (scripts/lint-kit-boundary.ps1 rule d); RuyaKit
 # never imports it and the shell uses neither binding, so only the kit's standalone build makes it.
 # Every member follows one table, Platform1Members.h; tst_platform_contract compares it with the XML.
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Qml DBus)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml Quick DBus)
 
 if(RUYAKIT_SHARED)
     qt_add_library(ruyaplatform SHARED)
@@ -20,12 +20,16 @@ qt_add_qml_module(ruyaplatform
     SOURCES
         Platform1Members.h
         DoorBackend.h
+        DoorFile.h
         DBusDoorBackend.h DBusDoorBackend.cpp
         MockDoorConnection.h
         MockLifecycleBackend.h MockLifecycleBackend.cpp
         MockRomsManageBackend.h MockRomsManageBackend.cpp
         Lifecycle.h Lifecycle.cpp
         RomsManage.h RomsManage.cpp
+        BoxArt.h BoxArt.cpp
+        BoxArtLoader.h BoxArtLoader.cpp
+        BoxArtProvider.h BoxArtProvider.cpp
 )
 
 # Visual Studio skips qmltyperegistrar on the first build after a header changed: a new member would stay
@@ -38,7 +42,7 @@ ruya_guard_stale_qmltypes(ruyaplatform CMAKELISTS "${CMAKE_CURRENT_LIST_FILE}"
 
 # ServicesChoice.h, the transport rule every facade shares (RuyaKit's header; no link to RuyaKit).
 target_include_directories(ruyaplatform PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../src)
-target_link_libraries(ruyaplatform PRIVATE Qt6::Core Qt6::Qml Qt6::DBus)
+target_link_libraries(ruyaplatform PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::DBus)
 # Beside the kit's library and tests (one folder per config), where a test executable finds it.
 set_target_properties(ruyaplatform PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 
@@ -79,4 +83,12 @@ if(RUYAKIT_SHARED AND RUYAKIT_BUILD_TESTS)
     set_target_properties(tst_platform_contract PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
     add_dependencies(tst_platform_contract ruyaplatformplugin)
     add_test(NAME platform_contract COMMAND tst_platform_contract)
+
+    # The box art's loader, cache and checks against a door the test plays (RUY-1800). They are private to the
+    # module, so the test compiles them.
+    qt_add_executable(tst_boxart tests/tst_boxart.cpp BoxArt.h BoxArt.cpp BoxArtLoader.h BoxArtLoader.cpp DoorFile.h)
+    target_link_libraries(tst_boxart PRIVATE Qt6::Gui Qt6::Test)
+    target_include_directories(tst_boxart PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(tst_boxart PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    add_test(NAME boxart COMMAND tst_boxart)
 endif()
