@@ -347,7 +347,7 @@ try {
     New-Item -ItemType Directory -Force $qs | Out-Null
     [IO.File]::WriteAllText((Join-Path $qs "vm-a-check.sh"), "#!/usr/bin/env bash`n# modes: check other`n")
     [IO.File]::WriteAllText((Join-Path $qs "vm-b-check.sh"), "#!/usr/bin/env bash`n")
-    [IO.File]::WriteAllText((Join-Path $qs "vm-play-check.sh"), "#!/usr/bin/env bash`n# modes: check helper verify perms remove launch launch-windows bundled rom-door rom-tile parse`n")
+    [IO.File]::WriteAllText((Join-Path $qs "vm-play-check.sh"), "#!/usr/bin/env bash`n# modes: check helper verify perms remove launch launch-windows bundled exit-codes exit-codes-windows rom-door rom-tile parse`n")
     [IO.File]::WriteAllText((Join-Path $qs "vm-library-check.sh"), "#!/usr/bin/env bash`n# modes: check play romlink`n")
     # The `# needs:` reader (RUY-1163): a listed mode, a mode not listed, `all`, no line, the default mode of
     # a bare call, and the lines that cannot be read (each must carry an error; the 1c loop fails on it).
@@ -692,7 +692,7 @@ try {
         @{ check = "vm-play-check.sh parse"; skip = $false },
         @{ check = "vm-library-check.sh check"; skip = $false }
     )
-    foreach ($c in @("vm-play-check.sh", "vm-play-check.sh check", "vm-play-check.sh helper", "vm-play-check.sh verify", "vm-play-check.sh perms", "vm-play-check.sh remove", "vm-play-check.sh launch", "vm-play-check.sh launch-windows", "vm-play-check.sh bundled", "vm-play-check.sh rom-door", "vm-play-check.sh rom-tile", "vm-library-check.sh play", "vm-library-check.sh romlink")) {
+    foreach ($c in @("vm-play-check.sh", "vm-play-check.sh check", "vm-play-check.sh helper", "vm-play-check.sh verify", "vm-play-check.sh perms", "vm-play-check.sh remove", "vm-play-check.sh launch", "vm-play-check.sh launch-windows", "vm-play-check.sh bundled", "vm-play-check.sh exit-codes", "vm-play-check.sh exit-codes-windows", "vm-play-check.sh rom-door", "vm-play-check.sh rom-tile", "vm-library-check.sh play", "vm-library-check.sh romlink")) {
         $rules += @{ check = $c; skip = $true; why = "scripts/play-vm-files.sh" }
     }
     foreach ($r in $rules) {

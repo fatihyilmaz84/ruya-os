@@ -161,6 +161,7 @@ const FIXES: &[(&str, &str)] = &[
     ("run.game_placeholder_without_writable", "List the folders the game writes into in run.writable, or use ${payload} and prefix:, data: or config: instead of ${game} and game:."),
     ("run.writable_needs_game", "With run.writable, start run.command[0] with ${game}/ and set run.cwd to a path that starts with ${game}."),
     ("run.rom_placeholder_without_requires", "Name the game whose ROM ${rom} is in requires.rom, or take ${rom} out of the commands."),
+    ("run.exit_code", "Declare exit codes 1 to 124 as plain digits (\"3\", not \"03\"): 0 is always a normal end, and 125 and above are the console's."),
     ("run.", "Fix the run block of play.json (05 section 6.3)."),
     ("manifest.", "Fix play.json: it must be one UTF-8 JSON object of at most 1 MiB, nested at most 12 deep."),
     ("value.", "Use one of the values the message lists."),

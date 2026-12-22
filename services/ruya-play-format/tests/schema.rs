@@ -101,6 +101,27 @@ fn unknown_permission_key() {
     );
 }
 
+/// The schema takes exactly the codes the validator takes: 1 to `MAX_EXIT_CODE` in plain digits.
+#[test]
+fn exit_codes_are_the_validators_in_the_schema_too() {
+    for code in 0..=300u32 {
+        let m = with_run("exit_codes", json!({ code.to_string(): "ok" }));
+        if (1..=u32::from(MAX_EXIT_CODE)).contains(&code) {
+            assert_schema_ok(&m);
+        } else {
+            assert!(!problems(&m).is_empty(), "{code}");
+        }
+    }
+    for key in ["03", "+3", "3 ", " 3", "-1", "", "ok"] {
+        let m = with_run("exit_codes", json!({ key: "ok" }));
+        assert!(!problems(&m).is_empty(), "{key:?}");
+    }
+    for value in [json!("OK"), json!({"en": "Full."}), json!(0)] {
+        let m = with_run("exit_codes", json!({ "3": value }));
+        assert!(!problems(&m).is_empty(), "{value}");
+    }
+}
+
 #[test]
 fn unknown_run_key() {
     assert_schema_rejects(&with_run("shell", json!("sh -c x")), "/run/shell");
@@ -353,6 +374,10 @@ fn the_schema_states_the_same_limits_as_the_crate() {
         n("/$defs/run/properties/env/additionalProperties/maxLength"),
         MAX_ENV_VALUE_BYTES
     );
+    assert_eq!(
+        n("/$defs/run/properties/exit_codes/maxProperties"),
+        MAX_EXIT_CODES
+    );
     assert_eq!(n("/$defs/run/properties/setup/maxItems"), MAX_SETUP_STEPS);
     assert_eq!(n("/$defs/run/properties/discs/maxItems"), MAX_DISCS);
     assert_eq!(n("/$defs/run/properties/writable/maxItems"), MAX_WRITABLE);
@@ -434,6 +459,10 @@ fn the_schema_states_the_same_limits_as_the_crate() {
     assert_eq!(
         list("/$defs/run/properties/launch_mode/enum"),
         strs(&LAUNCH_MODES)
+    );
+    assert_eq!(
+        list("/$defs/run/properties/exit_codes/additionalProperties/enum"),
+        strs(&EXIT_CODE_MEANINGS)
     );
     assert_eq!(
         list("/$defs/run/properties/prefix/properties/arch/enum"),

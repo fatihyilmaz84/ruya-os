@@ -193,6 +193,7 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `run.writable` | *Experimental (ADR-040).* Folders of `payload/` the game writes into, such as `["System", "Save"]`; see [A game that writes next to its program](windows-games.md#a-game-that-writes-next-to-its-program). It adds the placeholder `${game}` and the save root `game:`. |
 | `run.env` | Extra environment variables. A deny list applies: the variables the platform sets (`PATH`, `HOME`, `WINEPREFIX`, `LD_*`, `XDG_*`, `SDL_*`, ...) are refused with `env.reserved`; `WINEDLLOVERRIDES`, `DXVK_*` and `PROTON_*` pass. Names match `[A-Z][A-Z0-9_]*` (at most 64 characters), values are at most 1024 bytes without control characters, at most 64 variables. The full deny list is `PATH`, `HOME`, `DISPLAY`, `XAUTHORITY`, `WINEPREFIX`, `WINESERVER`, `WINELOADER`, `WINEDLLPATH`, `WINEARCH`, `TMPDIR`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `PWD`, `UMU_ID` and every name starting `LD_`, `XDG_`, `FLATPAK_`, `DBUS_`, `WAYLAND_`, `PULSE_`, `PIPEWIRE_`, `SDL_`, `STEAM_COMPAT_`, `PRESSURE_VESSEL_`, `VK_`, `MESA_`, `LIBGL_`, `GST_`, `QT_`, `GTK_`, `GDK_`, `GIO_` or `RUYA_`. |
 | `run.launch_mode` | `fullscreen` (default), `gamescope` or `default`. |
+| `run.exit_codes` | *Experimental (ADR-060).* The exit codes that are a normal end of your game, such as `{ "3": "ok" }`: at most 16, each `"1"` to `"124"`; the only value is `"ok"`. See [How your game ends](#how-your-game-ends). |
 | `run.prefix` | The Wine prefix settings (Windows runners). |
 | `run.prefix.arch` | `win32` or `win64`. |
 | `run.prefix.template` | A prefix you ship, copied on first run. Must not contain a folder named `dosdevices`. |
@@ -373,8 +374,26 @@ A Windows game keeps its saves in a Wine **prefix**, a fake `C:` drive. The cons
 - **Placeholders**, the only substitutions: `${payload}` (`/app/payload`), `${data}` (`$XDG_DATA_HOME`, your per-profile data folder), `${config}` (`$XDG_CONFIG_HOME`), `${prefix}` (the Wine or Proton prefix), `${disc}` (the first of `run.discs`), `${component:<id>}` (the folder of the runner that component got) and, *experimental*, `${rom}` (the player's own copy of the game your `requires.rom` names, opened by the console for this run: [below](#ports-that-need-the-players-rom); `run.rom_placeholder_without_requires` without `requires.rom`, and never your working folder). Anything else, `${HOME}` or `$data` for example, stays literal. A named placeholder with no value for your runner (`${prefix}` in a native game) stops the launch with `launch.placeholder`.
 - **Environment**, in this order: the sandbox's own variables, then your `run.env` (its deny list, see the [field reference](#field-reference)), then the launcher's. Wine gets `WINEPREFIX`, `WINESERVER` and `WINELOADER`, plus `WINEARCH` from `run.prefix.arch` only on the launch that creates the prefix. Proton gets `STEAM_COMPAT_DATA_PATH` (`${data}/proton`) and `STEAM_COMPAT_CLIENT_INSTALL_PATH` (`${data}/proton/client`), and no `WINEPREFIX`, because Proton derives its own (`${data}/proton/pfx`); it also gets `SteamAppId=0` and `SteamGameId=0`, because a game outside Steam has no Steam id and GE-Proton's `protonfixes` needs one (it applies only its defaults for `0`). Every game gets `PWD`, the working folder it is started in.
 - **Setup steps:** a step with `"once": true` runs once per prefix (once per profile for a runner without a prefix); a step without it runs at every launch, before the game. Each step gets 10 minutes.
-- **Failures are one sentence**, which the console shows, for example "The game's first-time setup step vcredist ended with code 3." After a failed setup step the game does not start, and the next launch tries the step again.
+- **Failures are one sentence** and exit status 125, which you cannot declare as your own ([below](#how-your-game-ends)). The console shows the sentence, for example "The game's first-time setup step vcredist ended with code 3." After a failed setup step the game does not start, and the next launch tries the step again.
 - **`${data}/.ruya-play/` belongs to the launcher**: its status file `state.json` and the epoch backups. Do not write there. If `state.json` is damaged, the launcher reads it as epoch 0: an existing prefix is rebuilt with your `data.saves` kept, and setup runs again.
+
+## How your game ends
+
+*Experimental (ADR-060 amendment 1); built, the run on a console is pending.* A game that ends by itself with exit code 0 ended normally. Any other code is a crash to the console: the player sees "<name> crashed", and the play history says so. If your game quits with another code when nothing is wrong, and you cannot change it, declare that code:
+
+```json
+{
+  "run": { "exit_codes": { "3": "ok" } }
+}
+```
+
+- **The key** is the exit code, `"1"` to `"124"`, as plain digits: `"03"`, `"+3"` and `"3 "` are refused (`run.exit_code`), and so are `"0"` (always a normal end) and everything from 125. 125 is the console's launcher when it could not start your game; 126, 127 and 128 plus a signal's number are what a shell and the sandbox use. At most 16 codes.
+- **The value** is `"ok"`, the only one there is. A sentence per code may come later.
+- **What the console does.** It treats the end as if your game had ended with 0: no toast, `quit` in the play history. The real code is in the journal: `play.<id> ended with exit code 3, which its package declares a normal end`.
+- **What it does not do.** A signal is never a normal end, and a game the console could not start is never taken for one that ended, whatever you declare. Do not declare the code your engine uses for a crash: you would hide it from your players and yourself.
+- **Windows games.** A Linux exit code has 8 bits, so of a Windows program's code only the lowest 8 can arrive (256 looks like 0). Whether a code of 1 to 124 arrives unchanged through Proton is **not measured yet** (`scripts/vm-play-check.sh exit-codes-windows` does that); through Wine it is not checked. Test yours on a console before you rely on it.
+
+[`samples/hello-play-wine`](../../samples/hello-play-wine/README.md) declares a code for its command-line test program.
 
 ## Permissions and what each costs the player
 
@@ -668,6 +687,7 @@ Common ones first:
 | `run.disc_not_in_table` | Fix the run block of play.json (05 section 6.3). |
 | `run.disc_path` | Fix the run block of play.json (05 section 6.3). |
 | `run.disc_placeholder_without_discs` | Fix the run block of play.json (05 section 6.3). |
+| `run.exit_code` | Declare exit codes 1 to 124 as plain digits ("3", not "03"): 0 is always a normal end, and 125 and above are the console's. |
 | `run.game_placeholder_without_writable` | List the folders the game writes into in run.writable, or use ${payload} and prefix:, data: or config: instead of ${game} and game:. |
 | `run.lib_i386_reserved` | Move the files out of lib/i386-linux-gnu/ (for example below payload/): a wine or proton package gets the runtime's 32-bit libraries mounted there. |
 | `run.placeholder_component` | Fix the run block of play.json (05 section 6.3). |

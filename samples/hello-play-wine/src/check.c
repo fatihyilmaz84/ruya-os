@@ -16,7 +16,9 @@
  * It writes the report to Documents\Hello Play\check.txt (key=value lines) and prints it: launches,
  * pointer_bits, wow64, network, module (the path GetModuleFileNameW gives, as UTF-8), edition (the
  * number in check.ini, 0 without one) and beside (the count it wrote to beside.txt, or "failed").
- * Exit 0 when the report was written, 1 when it could not be.
+ * It ends with the number after "exit=" in check.ini when the report was written (0 without one: the
+ * file the package ships has none), so the check can see that a program's exit code reaches the
+ * console unchanged (RUY-2022; play.json declares 3 a normal end); 1 when it could not be written.
  *
  * Build: ./build.sh (mingw-w64, i686-w64-mingw32-gcc).
  */
@@ -136,6 +138,7 @@ int main(void)
 
     int launches = number_in(fopen(path, "r"), "launches") + 1;
     int edition = number_in(_wfopen(ini, L"r"), "edition");
+    int code = number_in(_wfopen(ini, L"r"), "exit");
     /* Next to the program, its own count: a relaunch and an update show the file stayed. */
     int here = number_in(_wfopen(beside, L"r"), "launches") + 1;
     char line[32], beside_text[16];
@@ -167,5 +170,5 @@ int main(void)
         return 1;
     }
     fputs(report, stdout);
-    return 0;
+    return code;
 }

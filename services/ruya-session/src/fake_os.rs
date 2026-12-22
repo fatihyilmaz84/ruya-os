@@ -20,6 +20,8 @@ pub(crate) const HOME: &str = "/var/home/ruya-p1";
 pub(crate) fn wall() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_766_300_000)
 }
+/// How long the fake's app runs on the wall clock: after the wait for it, that is the time.
+pub(crate) const RUN_TIME: Duration = Duration::from_secs(3_600);
 pub(crate) const RUNTIME: &str = "/run/user/1001";
 pub(crate) const WAYLAND: &str = "/run/ruya-wayland/ruya-p1";
 /// The unit's `NOTIFY_SOCKET` (the user manager's).
@@ -86,6 +88,8 @@ pub(crate) struct Fake {
     /// What a read of a `.play` app's status file gives: its bytes and last change, or the
     /// error's kind (`None`: there is no file, `NotFound`).
     pub(crate) play_state: Option<Result<(Vec<u8>, SystemTime), io::ErrorKind>>,
+    /// The wait for the app's run is over.
+    pub(crate) app_ended: bool,
     /// The manager does not close the barrier pipe in time.
     pub(crate) barrier_times_out: bool,
     /// The barrier cannot be sent.
@@ -299,6 +303,7 @@ impl X11Os for Fake {
             self.procs.retain(|_, &mut p| p == 1 || p == 0);
         }
         self.procs.remove(&pid);
+        self.app_ended = true;
         self.app_end
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
     }
@@ -319,7 +324,11 @@ impl X11Os for Fake {
         Ok(!self.barrier_times_out)
     }
     fn wall_now(&self) -> SystemTime {
-        wall()
+        if self.app_ended {
+            wall() + RUN_TIME
+        } else {
+            wall()
+        }
     }
     fn read_play_state(&self, home: &Path, rel: &str) -> io::Result<(Vec<u8>, SystemTime)> {
         assert_eq!(home, Path::new(HOME), "the profile's home");

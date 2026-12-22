@@ -35,6 +35,7 @@ use ruya_play_format::manifest::{parse_manifest, Manifest};
 use ruya_play_format::problem::Problems;
 use ruya_play_format::resolve::Override;
 use ruya_play_format::runner::{bundled_runners, BundledRunner};
+use ruya_play_format::state::EXIT_LAUNCHER_FAILED;
 use ruya_play_format::table::{parse_table, FileEntry, TableIndex};
 use state::{Sets, SetupFailure, State, BACKUPS};
 use std::collections::BTreeMap;
@@ -43,6 +44,15 @@ use std::time::Duration;
 
 /// How long the setup steps of one launch may take, each (05 §6.3).
 pub const SETUP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// Run the launcher's work, which comes back only when the game could not be started (a started
+/// game replaces this process), and give the exit status of that: [`EXIT_LAUNCHER_FAILED`], also
+/// for a panic, whose own status (101) a package may declare a normal end of its game.
+pub fn failure_status(work: impl FnOnce() + std::panic::UnwindSafe) -> u8 {
+    // The panic hook has said what happened on stderr.
+    let _ = std::panic::catch_unwind(work);
+    EXIT_LAUNCHER_FAILED
+}
 
 /// Why the game does not start: a stable code and one sentence for the player.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,6 +270,9 @@ pub fn prepare(
             &e,
         )
     })?;
+    // The last launch's codes: only the save before the exec names this one's (ADR-060), so no
+    // file of a launch that stops before its game says that an exit was normal.
+    state.exit_ok.clear();
     let prefix_exists = match ruya_play_format::runner::prefix_rel(&loaded.manifest.run.runner) {
         Some(rel) => os
             .kind(&data, rel)
@@ -316,6 +329,7 @@ pub fn prepare(
     )?;
     apply(os, &plan, &mut state)?;
     state.runner = plan.runner.clone();
+    state.exit_ok = loaded.manifest.run.exit_ok.clone();
     save(os, &plan.data, &state)?;
     Ok(plan.command)
 }

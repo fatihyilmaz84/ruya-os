@@ -176,6 +176,14 @@ pub const COMPONENT_SOURCES: [&str; 5] = [
 ];
 /// `run.launch_mode`, closed.
 pub const LAUNCH_MODES: [&str; 3] = ["fullscreen", "gamescope", "default"];
+/// Most entries in `run.exit_codes` (ADR-060 amendment 1).
+pub const MAX_EXIT_CODES: usize = 16;
+/// The largest exit status `run.exit_codes` may declare (the smallest is 1: 0 is always a normal
+/// end). 125 is the launcher's own ([`crate::state::EXIT_LAUNCHER_FAILED`]), and 126, 127 and
+/// 128+signal are the shell convention's.
+pub const MAX_EXIT_CODE: u8 = 124;
+/// What `run.exit_codes` may say of a status, closed: `ok`, a normal end.
+pub const EXIT_CODE_MEANINGS: [&str; 1] = ["ok"];
 /// `run.prefix.arch`, closed.
 pub const PREFIX_ARCHES: [&str; 2] = ["win32", "win64"];
 /// `permissions.input`, closed; the first is the default.
@@ -216,13 +224,14 @@ pub const MAX_ROM_NAME_CHARS: usize = MAX_NAME_CHARS;
 /// Largest `requires.rom[].dumps[].size`, in bytes: the largest whole number JSON readers keep exactly.
 pub const MAX_ROM_SIZE_BYTES: u64 = 1 << 53;
 /// Every key `run` accepts.
-pub const RUN_KEYS: [&str; 10] = [
+pub const RUN_KEYS: [&str; 11] = [
     "runner",
     "component",
     "command",
     "cwd",
     "env",
     "launch_mode",
+    "exit_codes",
     "prefix",
     "setup",
     "discs",

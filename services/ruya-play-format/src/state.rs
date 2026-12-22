@@ -1,12 +1,12 @@
 //! The launcher's status file `${data}/.ruya-play/state.json` (ADR-037, 05 §6.3) and the codes of a
 //! launch that failed before its game ran (ADR-060): what the launcher (`ruya-play-launch`) did to
 //! this profile's copy of the game, for its next run, for the shell's launch splash and for
-//! ruya-session's app-run, which reads the code when the run ended non-zero (RUY-1972). One reader,
-//! here: the launcher and app-run both use it.
+//! ruya-session's app-run, which reads the code (RUY-1972) and the game's declared exit codes
+//! (RUY-2022) when the run ended non-zero. One reader, here: the launcher and app-run both use it.
 //!
 //! ```json
 //! {"format":1,"epoch":2,"backup_of":null,"setup_done":["vcredist"],
-//!  "setup_failed":null,"launch_failed":null,"game_build":7,
+//!  "setup_failed":null,"launch_failed":null,"exit_ok":[3],"game_build":7,
 //!  "runner":{"component":"wine","family":"wine","version":"10.2","source":"system",
 //!            "hash":"<64 hex>"}}
 //! ```
@@ -18,7 +18,9 @@
 //! setup steps run again. An absent `game_build` (a file of a launcher before RUY-1019) means "no
 //! game tree": one is built, keeping what a tree there holds.
 
+use crate::limits::{MAX_EXIT_CODE, MAX_EXIT_CODES};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 
 /// Where the launcher keeps its files, below `${data}`.
 pub const DIR: &str = ".ruya-play";
@@ -28,6 +30,10 @@ pub const FILE: &str = ".ruya-play/state.json";
 pub const FORMAT: u64 = 1;
 /// The largest status file read.
 pub const MAX_STATE_BYTES: u64 = 64 * 1024;
+
+/// The exit status of every failure of the launcher's own (ADR-060 amendment 1): the game never
+/// ran. No package can declare it: `run.exit_codes` ends at [`MAX_EXIT_CODE`], one below.
+pub const EXIT_LAUNCHER_FAILED: u8 = 125;
 
 /// The status file of the `.play` app `app_id` (`play.<id>`) below its profile's home: in the
 /// app's Flatpak data, `.var/app/<app_id>/data/` + [`FILE`]. `None` for an id that is not a valid
@@ -43,9 +49,9 @@ pub fn file_in_home(app_id: &str) -> Option<String> {
 const PLAY_PREFIX: &str = "play.";
 
 /// The codes of the launcher's ROM step (`ruya_play_launch::rom`, RUY-1939): one stderr sentence,
-/// exit status 1, and the code in the status file's `launch_failed`. Frozen: Session1's
-/// `LaunchFailed` carries them (ADR-060) and the shell words each one; a code not in [`ALL`] is
-/// no code.
+/// exit status [`EXIT_LAUNCHER_FAILED`](super::EXIT_LAUNCHER_FAILED), and the code in the status
+/// file's `launch_failed`. Frozen: Session1's `LaunchFailed` carries them (ADR-060) and the shell
+/// words each one; a code not in [`ALL`] is no code.
 pub mod rom_codes {
     /// No ROM was given: the player said no or cancelled, nothing matched, or the time ran out
     /// (the door does not say which).
@@ -109,6 +115,10 @@ pub struct State {
     /// launch gets past that step. Only the code: never the ROM's path, id or title. As read, any
     /// string the file holds: a reader that acts on it checks it with [`rom_codes::known`].
     pub launch_failed: Option<String>,
+    /// The exit statuses the game that was started last declares a normal end (`run.exit_codes`):
+    /// written only in the launcher's last save before the game, so a file of a launch that
+    /// stopped earlier has none.
+    pub exit_ok: BTreeSet<u8>,
     /// The runner of the last launch.
     pub runner: Option<RunnerInUse>,
     /// The package `build` the game tree of `run.writable` was made from (ADR-040); none when
@@ -133,6 +143,19 @@ fn runner_of(v: &Value) -> Option<RunnerInUse> {
 
 fn code_of(v: &Value) -> Option<String> {
     text(v.as_object()?.get("code"))
+}
+
+/// `exit_ok` as read: every entry a status a package can declare, at most [`MAX_EXIT_CODES`] of
+/// them; anything else counts as none declared.
+fn exit_ok_of(v: &Value) -> Option<BTreeSet<u8>> {
+    let list = v.as_array().filter(|a| a.len() <= MAX_EXIT_CODES)?;
+    list.iter()
+        .map(|c| {
+            c.as_u64()
+                .and_then(|c| u8::try_from(c).ok())
+                .filter(|c| (1..=MAX_EXIT_CODE).contains(c))
+        })
+        .collect()
 }
 
 fn failure_of(v: &Value) -> Option<SetupFailure> {
@@ -165,6 +188,7 @@ impl State {
             setup_done,
             setup_failed: o.get("setup_failed").and_then(failure_of),
             launch_failed: o.get("launch_failed").and_then(code_of),
+            exit_ok: o.get("exit_ok").and_then(exit_ok_of).unwrap_or_default(),
             runner: o.get("runner").and_then(runner_of),
             game_build: o.get("game_build").and_then(Value::as_u64),
         })
@@ -187,6 +211,7 @@ impl State {
             "setup_done": self.setup_done,
             "setup_failed": failed,
             "launch_failed": self.launch_failed.as_ref().map(|code| json!({"code": code})),
+            "exit_ok": self.exit_ok,
             "runner": runner,
             "game_build": self.game_build,
         });
@@ -229,6 +254,7 @@ mod tests {
                 message: "It failed.".into(),
             }),
             launch_failed: Some(rom_codes::CANCELLED.into()),
+            exit_ok: [3, MAX_EXIT_CODE].into(),
             runner: Some(RunnerInUse {
                 component: "wine".into(),
                 family: "wine".into(),
@@ -243,6 +269,41 @@ mod tests {
             State::parse(&State::default().to_bytes()),
             Some(State::default())
         );
+    }
+
+    /// The game can write the file: an `exit_ok` with anything a package cannot declare (0, the
+    /// launcher's own status, a signal's, a text) counts as none, and the rest of the file stands.
+    #[test]
+    fn exit_ok_takes_only_what_a_package_can_declare() {
+        let read = |list: &str| {
+            let file = format!(r#"{{"format":1,"epoch":2,"exit_ok":{list}}}"#);
+            let state = State::parse(file.as_bytes()).expect("a status file");
+            assert_eq!(state.epoch, 2, "{list}");
+            state.exit_ok.into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(read("[1,124]"), [1, MAX_EXIT_CODE]);
+        assert_eq!(EXIT_LAUNCHER_FAILED, MAX_EXIT_CODE + 1);
+        let many = format!("{:?}", (1..=17).collect::<Vec<u8>>());
+        for bad in [
+            "null",
+            "3",
+            "{}",
+            "[3,0]",
+            "[3,125]",
+            "[3,126]",
+            "[3,139]",
+            "[3,256]",
+            "[3,259]",
+            "[3,-1]",
+            "[3,\"4\"]",
+            "[3,1.5]",
+            &many,
+        ] {
+            assert_eq!(read(bad), Vec::<u8>::new(), "{bad}");
+        }
+        // A status file from before RUY-2022.
+        let old = br#"{"format":1,"epoch":1}"#;
+        assert_eq!(State::parse(old).map(|s| s.exit_ok), Some(BTreeSet::new()));
     }
 
     #[test]

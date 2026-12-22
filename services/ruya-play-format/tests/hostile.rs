@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use ruya_play_format::limits::{MAX_ROM_DUMPS, MAX_ROM_LABEL_CHARS, MAX_ROM_NAME_CHARS};
 use ruya_play_format::{validate, EntryKind, ValidateOptions};
-use serde_json::json;
+use serde_json::{json, Value};
 
 // ----- valid ---------------------------------------------------------------------------------
 
@@ -1115,6 +1115,70 @@ fn reserved_app_name_is_not_applied_to_the_id() {
     let mut fx = Fx::minimal();
     fx.manifest["id"] = json!("com.example.settings");
     assert_valid(check(&fx));
+}
+
+// ----- run.exit_codes (ADR-060 amendment 1) ---------------------------------------------------
+
+fn with_exit_codes(v: Value) -> Fx {
+    let mut fx = Fx::minimal();
+    fx.manifest["run"]["exit_codes"] = v;
+    fx
+}
+
+#[test]
+fn exit_codes_that_are_ok() {
+    let ok = |v: Value| check(&with_exit_codes(v)).unwrap().manifest.run.exit_ok;
+    assert_eq!(
+        ok(json!({"1": "ok", "3": "ok", "124": "ok"})),
+        [1, 3, 124].into()
+    );
+    assert_eq!(ok(json!({})), [].into());
+    assert_eq!(
+        check(&Fx::minimal()).unwrap().manifest.run.exit_ok,
+        [].into()
+    );
+}
+
+/// 0 is a normal end already; 125 is the launcher's, 126, 127 and 128+n the shell convention's,
+/// 203 app-run's. One status has one spelling: nothing is normalised.
+#[test]
+fn exit_codes_no_game_can_declare() {
+    for key in [
+        "0", "125", "126", "127", "128", "139", "203", "255", "256", "257", "-1", "03", "+3", "3 ",
+        " 3", "", "3.0", "0x3", "\u{0663}", "ok",
+    ] {
+        assert_rejected_at(
+            check(&with_exit_codes(json!({ key: "ok" }))),
+            "run.exit_code",
+            &format!("/run/exit_codes/{key}"),
+        );
+    }
+}
+
+/// Every value but "ok" is refused, so a sentence per code can come later (point 6).
+#[test]
+fn exit_code_meanings_other_than_ok() {
+    for text in ["OK", "ok ", "", "crash", "The save is full."] {
+        assert_rejected_at(
+            check(&with_exit_codes(json!({ "3": text }))),
+            "value.unknown",
+            "/run/exit_codes/3",
+        );
+    }
+    for other in [json!(true), json!(0), json!(null), json!({"en": "Full."})] {
+        assert_rejected_at(
+            check(&with_exit_codes(json!({ "3": other }))),
+            "manifest.type",
+            "/run/exit_codes/3",
+        );
+    }
+    for whole in [json!(["3"]), json!("ok"), json!(3)] {
+        assert_rejected_at(
+            check(&with_exit_codes(whole)),
+            "manifest.type",
+            "/run/exit_codes",
+        );
+    }
 }
 
 // ----- run.env -------------------------------------------------------------------------------

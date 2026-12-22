@@ -45,8 +45,8 @@ pub fn fd_path(n: i32) -> String {
     format!("/proc/self/fd/{n}")
 }
 
-/// The failure codes of the ROM step: one stderr sentence, exit status 1, and the code in the
-/// status file. Frozen (RUY-1939); their one list is `ruya_play_format::state::rom_codes`, which
+/// The failure codes of the ROM step: one stderr sentence, exit status 125
+/// (`EXIT_LAUNCHER_FAILED`), and the code in the status file. Frozen (RUY-1939); their one list is `ruya_play_format::state::rom_codes`, which
 /// app-run reads them back through (ADR-060, RUY-1972).
 pub use ruya_play_format::state::rom_codes as codes;
 
