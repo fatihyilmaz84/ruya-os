@@ -56,6 +56,8 @@ Item {
         }
 
         function cleanup() {
+            host.width = 1280
+            host.height = 720
             Display.setUiScale(0)
             DeviceSettings.language = "en"
         }
@@ -217,6 +219,28 @@ Item {
             compare(title > buttons, !data.title)
             fuzzyCompare(menu().placedX, Math.max(title, buttons) + Theme.spaceM * tc.shell.u, 0.5)
             verify(menu().placedY + findChild(menu(), "optionsSheet").height <= find("hintBar").mapToItem(menu(), 0, 0).y, "above the hint bar")
+        }
+
+        // At a large UI size the same menu is higher than the screen: every row is seen when it has the focus (RUY-1882).
+        function test_every_row_of_the_heros_menu_is_seen_at_200_percent_data() {
+            return [{ tag: "1080p", w: 1920, h: 1080 }, { tag: "720p", w: 1280, h: 720 }]
+        }
+        function test_every_row_of_the_heros_menu_is_seen_at_200_percent(data) {
+            host.width = data.w
+            host.height = data.h
+            Display.setUiScale(200)
+            start()
+            keyClick(Qt.Key_Menu)
+            const ids = rowIds()
+            compare(ids.length, 6)
+            for (const id of ids) {
+                compare(menu().rows[menu().current].id, id)
+                const row = findChild(menu(), "optionsRow_" + id)
+                const top = row.mapToItem(tc.shell, 0, 0).y
+                verify(top > tc.shell.marginY, id + " at " + top)
+                verify(top + row.height <= find("hintBar").mapToItem(tc.shell, 0, 0).y, id + " over the hint bar")
+                keyClick(Qt.Key_Down)
+            }
         }
 
         // Guest's menu is short enough to go over them.

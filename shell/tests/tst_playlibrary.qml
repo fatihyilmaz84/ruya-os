@@ -106,6 +106,17 @@ Item {
             compare(ItemTexts.wordsIn(hero), ["Star Hopper", "Play", "Details"], "nothing says .play")
         }
 
+        // A menu that stands beside the hero keeps clear of the logo as drawn, not of the title it replaces (04 §5).
+        function test_what_the_hero_draws_ends_with_its_logo() {
+            start()
+            const hero = find("heroBlock")
+            tryCompare(hero, "logoShown", true)
+            const ring = (Theme.focusRingOffset + Theme.focusRingWidth) * hero.u
+            const buttons = find("homeDetails").mapToItem(hero, find("homeDetails").width, 0).x + ring
+            fuzzyCompare(hero.drawn.width, Math.max(buttons, find("heroLogo").paintedWidth), 0.5)
+            verify(Math.abs(hero.drawn.width - find("heroTitle").contentWidth) > 1, "not the hidden title")
+        }
+
         function test_hero_art_and_cards_take_the_play_roles() {
             start()
             verify(heroArtPicture().endsWith("playhero.png"), "the hero role: " + heroArtPicture())

@@ -105,6 +105,93 @@ Item {
             compare(lines[1], "ruya-shell: options menu open (pill)")
         }
 
+        // ---- a menu that is too high for the screen (RUY-1882) ----
+
+        function test_a_menu_too_high_for_the_screen_scrolls_data() {
+            return [{ tag: "200 %, 6 rows", u: 2, h: 1080, n: 6, visible: 3 }, { tag: "150 %, 8 rows", u: 1.5, h: 1080, n: 8, visible: 5 },
+                    { tag: "720p, 200 %, 6 rows", u: 4 / 3, h: 720, n: 6, visible: 3 },
+                    { tag: "with a note", u: 2, h: 1080, n: 6, visible: 3, note: "Store options are unavailable right now." },
+                    { tag: "room for two rows", u: 2.6, h: 1080, n: 4, visible: 2 }]
+        }
+        function test_a_menu_too_high_for_the_screen_scrolls(data) {
+            const menu = menuOf(data.u)
+            menu.width = data.h * 16 / 9
+            menu.height = data.h
+            menu.marginX = data.h * 0.09
+            menu.marginY = data.h * 0.05
+            menu.open(anchorAt(96, 300, 220, 84), "pill", "Turbo Racer", rowsOf(data.n, true), data.note ?? "")
+            const sheet = sheetOf(menu)
+            const view = findChild(menu, "optionsView")
+            compare(menu.visibleRows, data.visible)
+            compare(menu.firstRow, 0)
+            const height = sheet.height
+            verify(menu.placedY >= menu.marginY - 0.5 && menu.placedY + height <= menu.bottomLimit + 0.5, "between the top edge and the hint bar")
+            const inView = id => {
+                const y = rowOf(menu, id).mapToItem(view, 0, 0).y
+                return y >= -0.5 && y + menu.rowHeight <= view.height + 0.5
+            }
+            const check = i => {
+                compare(menu.current, i)
+                verify(inView("r" + i), "row " + i + " is whole in view")
+                for (const id of ["r" + (i - 1), "r" + (i + 1)])
+                    verify(data.visible < 3 || !rowOf(menu, id) || inView(id), "and its neighbour " + id)
+                compare(sheet.height, height, "the sheet keeps its size")
+                for (let k = 0; k < data.n; ++k) {
+                    const cue = k !== i && ((k === menu.firstRow && k > 0) || (k === menu.lastRow && k < data.n - 1))
+                    tryCompare(rowOf(menu, "r" + k), "opacity", cue ? Theme.peekOpacity : 1)
+                }
+                if (data.note)
+                    verify(findChild(menu, "optionsNote").y >= view.y + view.height)
+            }
+            check(0)
+            for (let i = 1; i < data.n; ++i) {
+                keyClick(Qt.Key_Down)
+                check(i)
+            }
+            for (let i = data.n - 2; i >= 0; --i) {
+                keyClick(Qt.Key_Up)
+                check(i)
+            }
+            // Accept does the row that is seen, after a scroll too.
+            for (let i = 1; i < data.n; ++i)
+                keyClick(Qt.Key_Down)
+            activatedSpy.target = menu
+            activatedSpy.clear()
+            keyClick(Qt.Key_Return)
+            compare(activatedSpy.signalArguments[0][0], "r" + (data.n - 1))
+        }
+
+        function test_a_menu_that_fits_does_not_scroll() {
+            const menu = menuOf(1)
+            menu.open(anchorAt(548, 300, 400, 225), "card", "Turbo Racer", rowsOf(8, true), "")
+            compare(menu.visibleRows, 8)
+            verify(!findChild(menu, "optionsView").clip)
+            for (let i = 0; i < 7; ++i)
+                keyClick(Qt.Key_Down)
+            compare(menu.firstRow, 0)
+            for (let i = 0; i < 8; ++i)
+                compare(rowOf(menu, "r" + i).opacity, 1)
+            verify(findChild(menu, "optionsDivider_r7").visible)
+        }
+
+        // Rows go while the menu is scrolled to its end; opened again it starts at the top.
+        function test_a_scrolled_menu_follows_its_rows() {
+            const menu = menuOf(2)
+            const anchor = anchorAt(96, 300, 220, 84)
+            menu.open(anchor, "pill", "Turbo Racer", rowsOf(8, false), "")
+            for (let i = 0; i < 7; ++i)
+                keyClick(Qt.Key_Down)
+            compare([menu.firstRow, menu.visibleRows], [5, 3])
+            menu.rows = rowsOf(6, false)
+            compare([menu.current, menu.firstRow], [5, 3], "no empty place under the last row")
+            menu.rows = rowsOf(2, false)
+            compare([menu.current, menu.firstRow, menu.visibleRows], [1, 0, 2])
+            menu.dismiss()
+            menu.rows = rowsOf(8, false)
+            menu.open(anchor, "pill", "Turbo Racer", rowsOf(8, false), "")
+            compare([menu.current, menu.firstRow], [0, 0])
+        }
+
         // ---- the sheet's numbers ----
 
         // 7 rows + 1 divider = 698 u at 1080p; the divider delta is computed from the tokens, never 9.

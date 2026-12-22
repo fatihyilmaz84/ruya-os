@@ -1299,6 +1299,22 @@ Item {
             save("toast")
         }
 
+        // The hero's menu at a large UI size: open, and at its last row.
+        function test_zz_shot_hero_menu_large_data() { return [{ tag: "150", scale: 150 }, { tag: "200", scale: 200 }] }
+        function test_zz_shot_hero_menu_large(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Display.setUiScale(data.scale)
+            start("covers:" + artFixtures)
+            keyClick(Qt.Key_Menu)
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-hero-menu-" + data.tag + ".png")
+            for (let i = 0; i < 8; ++i)
+                keyClick(Qt.Key_Down)
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-hero-menu-" + data.tag + "-last.png")
+        }
+
         function test_zz_shot_hero_menu() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
