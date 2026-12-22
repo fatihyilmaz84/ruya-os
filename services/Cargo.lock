@@ -1634,9 +1634,13 @@ version = "0.1.0"
 dependencies = [
  "base64ct",
  "flate2",
+ "ruya-fs",
+ "ruya-ids",
  "ruya-play-art",
  "ruya-play-format",
  "ruya-play-trust",
+ "ruya-romimport",
+ "ruya-systems",
  "serde_json",
  "tempfile",
 ]

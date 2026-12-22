@@ -621,6 +621,31 @@ Item {
             compare(setSpy.count, 1)
         }
 
+        // RUY-2095: no emulator plays the system, a .play port is made for this ROM: Play is not dimmed, asks once (the
+        // port is the only candidate, which is no choice) and starts the ROM with the port.
+        function test_a_port_made_for_the_rom_plays_it_after_the_player_chose_it() {
+            start()
+            Library.resetMockForTests("romports")
+            const europe = "rom:1a2b3c4d5e6f708192a3b4c5d6e7f801"
+            const port = "play.com.example.lanternfalldx"
+            tryVerify(() => Library.item(europe).id === europe)
+            const play = openGame(europe)
+            tryVerify(() => playWithLine() === tc.chooseLine)
+            verify(!play.dimmed)
+            keyClick(Qt.Key_Return)
+            const picker = find("detailPlayWithPicker")
+            tryVerify(() => picker && picker.shown && picker.activeFocus)
+            compare(picker.rows, [port])
+            keyClick(Qt.Key_Return)
+            tryCompare(itemSpy, "count", 1)
+            compare(setSpy.signalArguments[0][0], "item:" + europe, "stored for the game, never for the system")
+            compare(preparedSpy.signalArguments[0][0], port, "the port's pads")
+            compare(itemSpy.signalArguments[0][2], "ok")
+            const instance = itemSpy.signalArguments[0][3]
+            tryVerify(() => Session.running.some(r => r.instance === instance && r.appId === port && r.item === europe))
+            tryVerify(() => playWithLine() === "Plays with Lanternfall DX, chosen for this game.", 2000, playWithLine())
+        }
+
         // A drive that is absent dims Play; the status line is the drive reason in place of the Play with line (the
         // lead's decision, round 2), Accept toasts the same sentence and opens nothing (the drive comes before the choice).
         function test_an_absent_drive_dims_play_and_says_why() {

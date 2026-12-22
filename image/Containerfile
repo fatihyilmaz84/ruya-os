@@ -23,6 +23,9 @@ FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS services-build
 RUN dnf -y install --setopt=install_weak_deps=False cargo rust gcc glibc-static binutils flatpak-devel \
     && dnf clean all
 COPY services /src/services
+# Built into ruya-pack's rom-hash (ruya-systems' feature image-copy, RUY-2065); the services read
+# the installed file.
+COPY image/rootfs/usr/share/ruyaos/systems.toml /src/image/rootfs/usr/share/ruyaos/systems.toml
 # ruya-pack is not shipped (/tools is not copied into the image): the play-runners-check stage
 # runs its runner-check on the image's runners.
 RUN cd /src/services \

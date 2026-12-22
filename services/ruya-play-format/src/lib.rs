@@ -26,6 +26,7 @@ pub mod source;
 pub mod state;
 pub mod table;
 pub mod text;
+mod unassigned;
 pub mod zip;
 
 pub use folder::FolderSource;

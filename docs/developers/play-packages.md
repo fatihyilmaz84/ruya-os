@@ -122,7 +122,7 @@ Every JSON block in this chapter that is a whole manifest is checked against [`a
 
 ## Field reference
 
-Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art.icon`). Text is **plain text**: no markup, no links in the text, no control or invisible characters (they are refused, not stripped). A "localized" field is a map of BCP-47 language tags to text and must have `"en"`. Unknown keys are ignored, **except** under `permissions`, `run` and `components`, where an unknown key is an error. A key named twice is an error (`json.duplicate_key`). The list of fields below is compared with the schema by a test (`services/ruya-pack/tests/guide.rs`), so it cannot drift.
+Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art.icon`). Text is **plain text** ([the rules](#text)): no markup, no links in the text, no control or invisible characters (they are refused, not stripped). A "localized" field is a map of BCP-47 language tags to text and must have `"en"`. Unknown keys are ignored, **except** under `permissions`, `run` and `components`, where an unknown key is an error. A key named twice is an error (`json.duplicate_key`). The list of fields below is compared with the schema by a test (`services/ruya-pack/tests/guide.rs`), so it cannot drift.
 
 | Field | Rule |
 |---|---|
@@ -218,7 +218,7 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `requires.rom[].name` | The game's name, a localized map (`en` required, at most 60 characters, plain text), for "Needs your copy of <name>". |
 | `requires.rom[].dumps` | The good dumps you support, 1 to 16 (`requires.dumps_empty`, `requires.dumps_too_many`), the one you prefer first. Each is an object with the three keys below and no other. |
 | `requires.rom[].dumps[].sha1` | The dump's SHA-1, 40 lowercase hex digits, no two alike (`requires.sha1_*`). [Which hash to list](#which-hash-to-list) says which file's it is. |
-| `requires.rom[].dumps[].label` | Optional: what the catalogues call this dump, `USA` or `Europe, Rev 1`: 1 to 32 characters of plain text on one line, not only spaces. It is a name, not a sentence, so it is one text for every language, not a localized map. The console shows it on your game's own page, next to the copy the player has, and nowhere else. |
+| `requires.rom[].dumps[].label` | Optional: what the catalogues call this dump, `USA` or `Europe, Rev 1`: 1 to 32 characters of plain text on one line. It is a name, not a sentence, so it is one text for every language, not a localized map. The console shows it on your game's own page, next to the copy the player has, and nowhere else. |
 | `requires.rom[].dumps[].size` | Optional: that dump's file size in bytes (a set's: its primary file's), shown to the player. Never checked. |
 | `data` | Where your saves are, for backup. |
 | `data.saves` | Up to 32 paths with a root name: `data:` (your `$XDG_DATA_HOME`), `config:`, `prefix:` (inside the Wine prefix) or `game:` (inside the `run.writable` folder tree, *experimental*). Each is at most 1030 bytes and has no `..` or `.` part and no `\`. |
@@ -226,6 +226,34 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `update` | (planned) A self-hosted feed; see [Updates](#updates). |
 | `update.feed` | The https address of your signed feed. |
 | `update.channel` | A channel name, for example `stable`. |
+
+### Text
+
+One rule holds for every text of the package: names, summary, description, version, tags, captions, permission reasons, a dump's label. The console refuses a text that breaks it; it never changes one.
+
+- **Something to see** (`text.empty`): at least one visible character. White space is none, nor are the characters that draw nothing of their own: U+2800 (the empty Braille cell), U+FFFC, U+13441, U+13442 and U+1D159. A character that Unicode 16 has not assigned does not count either; next to others it is accepted.
+- **No control and direction characters** (`text.control`, `text.bidi`): a line break is fine in `description`.
+- **No invisible characters** (`text.zero_width`): everything Unicode calls default-ignorable or a format character is refused, such as the zero-width space, the soft hyphen, the Hangul fillers, U+034F, the Mongolian selectors and the tag characters. Accepted are only the Arabic, Syriac and Kaithi number and verse signs, which are drawn, and, in their place, the joiners and the variation selectors below. The emoji flags of England, Scotland and Wales are made of tag characters, so they are refused.
+- **Joiners join** (`text.zero_width`): U+200C and U+200D are allowed between two visible characters, as Persian, Hindi and emoji such as a family need them, also with marks in between; not at the start or end of a text, next to a space, or two in a row.
+- **One variation selector** (`text.zero_width`): U+FE00 to U+FE0F and U+E0100 to U+E01EF are allowed directly after a visible character, one for each.
+- **No private use characters and noncharacters** (`text.private_use`): U+E000 to U+F8FF, U+FDD0 to U+FDEF, U+F0000 and above, and the last two code points of each plane. They mean something in one font only.
+- **Marks stand on a character, at most 6 in a row** (`text.marks`): a combining mark at the start of a text or after a space would be drawn over what stands beside the text, and a stack over the lines above and below. To show a mark alone, put it on the dotted circle U+25CC. Vietnamese, Thai, Arabic with vowel marks, Hindi, Hebrew and Burmese stay within 6. The marks are counted as you wrote them, without normalising; a variation selector counts, and a joiner does not start a new count.
+- **No markup and no links** (`text.markup`, `text.link`): no `<b>`, no `://`.
+
+Some real spellings use a character the rule refuses. Write them like this:
+
+| Refused | Write instead |
+|---|---|
+| Malayalam: a chillu made with U+200D at the end of a word | Its own letter, U+0D7A to U+0D7F |
+| Bengali: khanda ta made with U+200D at the end of a word | Its own letter, U+09CE |
+| Arabic: heh with U+200D at the end, as in the sign of the Hijri year | Heh and a tatweel, U+0647 U+0640 |
+| Mongolian script: the vowel separator U+180E and the selectors U+180B to U+180D and U+180F | No exact spelling: leave the character out, which changes the shape of the letter, or write Mongolian in Cyrillic |
+| Hebrew, Arabic: the direction marks U+200E, U+200F and U+061C | Leave them out, and word the text so that a number, a bracket or a Latin name does not stand at its edge |
+| Hebrew: U+034F between points or accents | Leave it out |
+| Khmer: the inherent vowels U+17B4 and U+17B5 | Leave them out; they are never drawn |
+| Any language: the soft hyphen U+00AD | Leave it out; lines break at spaces |
+
+[`play.schema.json`](../../api/play/play.schema.json) cannot tell marks and unassigned characters from others and stops at U+FFFF. So it also takes a mark with nothing to stand on, a stack of marks, a joiner at the end with only marks after it, a variation selector after a mark, a text of unassigned characters alone, and the refused characters beyond U+FFFF, such as the tag characters; only `ruya-pack` and the console check those.
 
 ## Artwork
 
@@ -476,14 +504,41 @@ An update never runs while the game is running, and never adds a permission sile
 
 ### Which hash to list
 
-The console knows each game of the player's collection by one SHA-1, and a dump of yours matches only that one. List the hash the console records:
+The console knows each game of the player's collection by one SHA-1, and a dump of yours matches only that one. List the hash the console records. `ruya-pack rom-hash` runs the console's own import over a file of yours and prints the system, that hash and the line to paste into `dumps`:
+
+```text
+$ ruya-pack rom-hash Game.smc
+Game.smc: file
+  system snes
+  sha1   0123456789abcdef0123456789abcdef01234567
+  the hash is of the bytes after the 512-byte copier header
+  dumps  { "sha1": "0123456789abcdef0123456789abcdef01234567", "size": 524288 }
+```
+
+Name the dump, its zip or 7z, or for a disc in tracks its `.cue`, `.gdi` or `.m3u`, never one track. It reads that file and the files a set names next to it, nothing else, and sends nothing anywhere. A zip's or 7z's files are unpacked to temporary files, at most 8 GiB (a dual-layer DVD image fits); for a larger archive (`rom.scratch_full`) unpack it and name the file. When the file does not tell its system (`rom.no_system`), you write the system yourself.
+
+With `--json` the result has `games`, a list with one object for each game found:
+
+| Field | Meaning |
+|---|---|
+| `path` | The file you named; for a game in an archive the archive, `/` and the path in it |
+| `kind` | `file`, `cue`, `gdi` or `m3u` |
+| `system` | The system id for `requires.rom[].system`, or `null` when the file does not tell it (`rom.no_system`) |
+| `sha1` | The dump's `sha1` |
+| `size` | The dump's `size` in bytes, without a copier header; never 0 (an empty file is the problem `rom.empty`) |
+| `header` | The bytes of the copier header before the dump, 0 for none |
+| `primary` | The name of the file whose hash it is: a set's largest data track, else the file itself |
+
+An archive can give several games, or none. The import judges each file on its own, so a result with problems (`ok` is `false`, exit code `1`) can still have games, whose hashes are right: check `ok` and `problems` before you use the list as complete. A game with the same hash and the same system as one in the list is left out with the warning `rom.duplicate`, whose `path` is the copy; `ok` stays `true`. A `rom.refused` problem has one more field, `reason`, the import's own name of the problem, such as `member-missing`, `member-not-file` or `bad-archive`; the message names the first four files a set names in vain and counts the rest. On exit codes `2` and `3` there is no `games`.
+
+The rules it follows:
 
 - **One file** (a cartridge, a plain disc image): the file's own SHA-1, as `sha1sum` prints it. A game imported from a zip or 7z has the hash of the unpacked file, never the archive's.
 - **A SNES file with a copier header** (`.smc`, its size % 1024 is 512): the SHA-1 of the bytes **after** the 512-byte header, which is the headerless `.sfc`'s `sha1sum`. The player may have either file. The one you get is the file as it was imported: skip its `header` bytes ([ListRoms](roms.md#listing-and-opening)) if your code reads the dump.
 - **No other header or byte order is taken into account.** A `.nes` file's hash includes its 16-byte iNES header, so the hash of the bytes without it matches nothing. A Nintendo 64 dump has another hash in each byte order (`.z64`, `.v64`, `.n64`): list every one your game can read, each as its own dump.
 - **A cue or gdi set** (a disc in tracks): the SHA-1 of the whole file of its **largest data track**, the first on a tie, as the disc databases list it; on a Dreamcast disc that is usually track 3. In a cue that keeps every track in one `.bin`, that file is the whole `.bin`. It is never the `.cue`'s or `.gdi`'s own hash: that is a text file that differs between copies.
 - **An m3u set** (several discs): the first disc's hash, by the rules above.
-- **A CHD**: the console records the SHA-1 of the `.chd` file itself, a compressed container whose bytes depend on the tool and settings that made it. So **never list a CHD's hash alone**: it matches no cue or bin copy, and few other CHDs. List the track's hash too; a player whose copy is another CHD then has no match.
+- **A CHD**: the console records the SHA-1 of the `.chd` file itself, a compressed container whose bytes depend on the tool and settings that made it. So **never list a CHD's hash alone**: it matches no cue or bin copy, and few other CHDs. List the track's hash too; a player whose copy is another CHD then has no match. The same holds for the other compressed containers the console takes: `.cso` and `.pbp` (PSP, PlayStation), `.gcz` and `.rvz` (GameCube, Wii), `.wux` and `.wua` (Wii U), `.adz` and `.dms` (Amiga); and for `.wbfs`, which leaves out the unused parts of a Wii disc. The console records the hash of the container, never of the disc in it. `ruya-pack` warns for each of them (`rom.packed`).
 
 - **What it grants.** Your generated app gets exactly one more sandbox line, `[System Bus Policy] org.ruyaos.Platform1=talk`: the console's ROM door, the same one every sandboxed ROM app talks to ([ROMs](roms.md)). Nothing else: no bus name, policy or value is read from your package, and a package without `requires.rom` has no system bus at all. The player reads it as "Asks for your own copy of a game", low risk, so an unsigned package with it installs in developer mode; an update that adds it is shown as "The update adds: Asks for your own copy of a game".
 - **What it does not grant.** It pre-authorises nothing. Your game asks the door like any app: `org.ruyaos.Platform1.Roms.RequestRomAccess` with the scope `hash`, the `system` and the `sha1`s of your dumps as `sha1s`, then `OpenRom` of the entry the answer names, which gives read-only file descriptors ([ROMs](roms.md) has the calls, statuses and the order to set them up in). The player answers on the console's card, and that card is the only gate: your hash list tells the player which dumps your game can use, but it does not limit what your game may ask the door for. When the player's collection has no matching dump, your game gets no file: the card says so and offers only Cancel.
@@ -509,7 +564,7 @@ The console knows each game of the player's collection by one SHA-1, and a dump 
   A code outside this table is ignored: the run ends as if no code had been given (a non-zero exit is `crashed`), and the player sees the generic toast without a reason.
 
   Verified for native packages on the host; under Wine and Proton `${rom}` is not verified yet.
-- **Before the game runs.** The console checks the `system` against its `systems.toml` at install (`requires.system_unknown`); a port of a system the console has no ROMs of cannot be installed. The console links your port with the player's collection by the same rule the launcher picks a ROM by: an entry matches when its system is your `system` and its primary SHA-1 is the `sha1` of one of your dumps, and of several the one whose dump comes first in your list is tried first, then the one with the most discs (a player who has both a whole set and its first disc alone gives you the set), then the lowest entry id. So order `dumps` best first. A `label` or `size` never decides anything. Until a matching dump is in the collection the game's page says that it plays the player's own copy of <name>, with the system and your first dump's `size`; once there is one, the page lists it under "Your copy", named by your `label` of that dump (without a label, by the region the console's own database gives it), and the entry's page lists the ports that use it. The card on which the player allows your game a ROM never shows a label: it is your text, and the console vouches for that card.
+- **Before the game runs.** The console checks the `system` against its `systems.toml` at install (`requires.system_unknown`); a port of a system the console has no ROMs of cannot be installed. The console links your port with the player's collection by the same rule the launcher picks a ROM by: an entry matches when its system is your `system` and its primary SHA-1 is the `sha1` of one of your dumps, and of several the one whose dump comes first in your list is tried first, then the one with the most discs (a player who has both a whole set and its first disc alone gives you the set), then the lowest entry id. So order `dumps` best first. A `label` or `size` never decides anything. Until a matching dump is in the collection the game's page says that it plays the player's own copy of <name>, with the system and your first dump's `size`; once there is one, the page lists it under "Your copy", named by your `label` of that dump (without a label, by the region the console's own database gives it), and the entry's page lists the ports that use it. Your port is also offered in "Play with" for each of the player's games that is one of your dumps, never for the whole system: once the player has chosen it for a game, playing that game starts your port, and the launch names that copy. Ask for your dumps by hash and use what you are given; do not count on which of them it is when the player has more than one. The card on which the player allows your game a ROM never shows a label: it is your text, and the console vouches for that card.
 - **Ship no game data.** RuyaOS ships, downloads and suggests no ROMs, BIOS or game data, and neither may your package: the hashes are only a description of what the player's own dump must be. The sample is [`samples/hello-recomp`](../../samples/hello-recomp/README.md): the CHIP-8 player packaged with `requires.rom` for its CC0 test program (made from text, never committed as a binary), `run.command` `["${payload}/chip8", "--rom", "${rom}"]`, and a how-to for a player who builds a port on their own PC (build, `ruya-pack build`, USB, Install from USB, import your own copy in the ROM Manager, play from Games); `services/ruya-pack/tests/samples.rs` builds and inspects it.
 
 `ruya-pack inspect` prints the ROM your package needs, each dump with its label and size, and its line in the permissions.
@@ -684,6 +739,13 @@ Common ones first:
 | `revoked.id` | This package, key or runner is on the revocation list; do not distribute it. |
 | `revoked.key` | This package, key or runner is on the revocation list; do not distribute it. |
 | `revoked.runner` | This package, key or runner is on the revocation list; do not distribute it. |
+| `rom.duplicate` | Nothing to do: dumps takes each hash once, and games has it. |
+| `rom.empty` | Name a whole dump: an empty file is a failed copy or a placeholder. |
+| `rom.no_system` | Write the game's system into requires.rom yourself, as a system id of the console's systems.toml. |
+| `rom.not_a_game` | Name a dump of a system the console knows, with its usual file extension; for a disc in tracks, name its .cue, .gdi or .m3u. |
+| `rom.packed` | Also list the hash of an unpacked copy, if there is one (cue, gdi, iso, adf): run rom-hash on that copy. |
+| `rom.refused` | Give the import what the message names: a set needs every file it lists next to it, and an archive must be whole, unencrypted and hold no other archive. |
+| `rom.scratch_full` | Unpack the archive yourself and run rom-hash on the file in it, or on its cue, gdi or m3u: that writes no temporary file. |
 | `rotation.not_by_old_key` | Rotate with ruya-pack sign --rotate-from &lt;old key file&gt;, from the key the console last saw. |
 | `rotation.replayed` | Rotate with ruya-pack sign --rotate-from &lt;old key file&gt;, from the key the console last saw. |
 | `rotation.to_retired_key` | Rotate with ruya-pack sign --rotate-from &lt;old key file&gt;, from the key the console last saw. |
@@ -757,11 +819,13 @@ Common ones first:
 | `table.too_many` | Run ruya-pack build to write play.files again; do not edit it by hand. |
 | `text.bidi` | Write plain text: no markup, no links, no control or invisible characters. |
 | `text.control` | Write plain text: no markup, no links, no control or invisible characters. |
-| `text.empty` | Write plain text: no markup, no links, no control or invisible characters. |
+| `text.empty` | Write at least one visible character, or leave the field out. |
 | `text.link` | Write plain text: no markup, no links, no control or invisible characters. |
+| `text.marks` | Put each combining mark on a character, at most 6 in a row; others are drawn over other text. The dotted circle U+25CC carries a mark shown alone. |
 | `text.markup` | Write plain text: no markup, no links, no control or invisible characters. |
+| `text.private_use` | Remove the character: private use characters and noncharacters mean something in one font only. |
 | `text.too_long` | Write plain text: no markup, no links, no control or invisible characters. |
-| `text.zero_width` | Write plain text: no markup, no links, no control or invisible characters. |
+| `text.zero_width` | Remove the invisible character; a joiner (U+200C, U+200D) may only stand between two visible characters, a variation selector only directly after one. The guide's Text section lists other spellings. |
 | `trust.different_developer` | Sign the package with your developer key. |
 | `trust.needs_developer_mode` | Sign the package (ruya-pack sign), or turn on developer mode on the console. |
 | `url.invalid` | Use a plain https:// address. |
