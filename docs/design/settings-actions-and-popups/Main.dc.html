@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings actions and popups · the parameterised screen</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.sa{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden;background:var(--background);font-family:Inter,"Segoe UI",sans-serif;color:var(--text)}
+.sa .abs{position:absolute}
+.sa .ms{font-family:"Material Symbols Rounded";font-weight:400;font-size:40px;line-height:1;width:40px;height:40px;display:inline-block;text-align:center;font-feature-settings:"liga" 1;flex:0 0 auto;overflow:hidden}
+.sa .el{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sa .row{position:relative;box-sizing:border-box;display:flex;align-items:center;gap:16px;border-radius:42px;padding:0 36px;font-size:30px;line-height:36px;width:100%}
+.sa .row .l{flex:1 1 auto}
+.sa .row .v{flex:0 1 auto;max-width:75%;text-align:right}
+.sa .b{font-weight:600}
+.sa .two{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:4px}
+.sa .d{font-size:24px;line-height:30px}
+.sa .mid{align-items:center;text-align:center}
+.sa .fact{background:none;box-shadow:none}
+.sa .tg{position:relative;box-sizing:border-box;width:96px;height:48px;border-radius:24px;border:3px solid var(--text);flex:0 0 auto}
+.sa .tg i{position:absolute;top:5px;left:5px;width:32px;height:32px;border-radius:50%;background:var(--text)}
+.sa .tg.on{background:var(--primaryFill)}.sa .tg.on i{left:53px;background:var(--onPrimary)}
+.sa .ci{width:48px;height:48px;border-radius:50%;background:var(--selectedFill);display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.sa .dot{width:40px;height:40px;border-radius:50%;flex:0 0 auto;margin-left:-12px}
+.sa .bt{box-sizing:border-box;height:84px;border-radius:42px;padding:0 48px;display:inline-flex;align-items:center;justify-content:center;font-size:34px;font-weight:600;white-space:nowrap;flex:0 0 auto}
+.sa .bt.pr{background:var(--primaryFill);color:var(--onPrimary)}
+.sa .bt.off{background:color-mix(in srgb,var(--primaryFill) 40%,transparent)}
+.sa .sheet{box-sizing:border-box;border-radius:32px;padding:48px;background:linear-gradient(var(--glassTint),var(--glassTint)),linear-gradient(var(--glassStrong),var(--glassStrong)),color-mix(in srgb,var(--defaultTint) 42%,var(--background));box-shadow:inset 1px 1px 0 var(--glassRimLit),inset -1px -1px 0 var(--glassRim),0 10px 30px rgba(0,0,0,.35)}
+.sa .key{box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.sa .key.f{background:var(--entryKeyFocusFill);box-shadow:inset 0 0 0 4px var(--focusRing)}
+</style>
+</helmet>
+<div style="position:relative;width:1920px;height:1080px;overflow:hidden">
+<div class="rw sa" data-theme="{{theme}}" style="{{stage}}">
+  <div class="rw-backdrop"></div>
+  <div class="rw-glass strong rw-pillbar rw-shadow-pill abs" style="{{navPos}}">
+    <sc-for list="{{nav}}" as="n" hint-placeholder-count="5"><span class="rw-navpill">{{n}}</span></sc-for>
+    <span class="rw-navpill is-current" style="background:var(--primaryFill);color:var(--onPrimary)"><span class="ms">settings</span></span>
+  </div>
+  <div class="abs" style="{{clockPos}}">20:41</div>
+  <h1 class="abs el" style="{{titlePos}}">{{title}}</h1>
+  <sc-if value="{{hasCats}}" hint-placeholder-val="{{true}}">
+    <div class="abs" style="{{catPos}}">
+      <sc-for list="{{cats}}" as="c" hint-placeholder-count="8"><div class="el" style="{{c.style}}">{{c.label}}</div></sc-for>
+    </div>
+  </sc-if>
+  <div class="abs" style="{{panePos}}">
+    <sc-for list="{{rows}}" as="r" hint-placeholder-count="5">
+      <sc-if value="{{r.group}}" hint-placeholder-val="{{false}}"><div class="b" style="font-size:34px;line-height:41px;padding-bottom:8px">{{r.label}}</div></sc-if>
+      <sc-if value="{{r.note}}" hint-placeholder-val="{{false}}"><div class="d">{{r.label}}</div></sc-if>
+      <sc-if value="{{r.compact}}" hint-placeholder-val="{{false}}"><div style="{{r.compactStyle}}"><div class="{{r.cls}}" style="{{r.style}}"><span class="b" style="{{r.lblStyle}}">{{r.label}}</span></div><span class="d el">{{r.value}}</span></div></sc-if>
+      <sc-if value="{{r.bar}}" hint-placeholder-val="{{true}}">
+        <div class="{{r.cls}}" style="{{r.style}}">
+          <sc-if value="{{r.dot}}" hint-placeholder-val="{{false}}"><span class="dot" style="background:{{r.dot}}"></span></sc-if>
+          <sc-if value="{{r.icon}}" hint-placeholder-val="{{false}}"><span class="ms" style="{{r.lblStyle}}">{{r.icon}}</span></sc-if>
+          <sc-if value="{{r.two}}" hint-placeholder-val="{{false}}"><div class="{{r.twoCls}}"><span class="b el" style="max-width:100%;{{r.lblStyle}}">{{r.label}}</span><span class="d el" style="max-width:100%">{{r.value}}</span></div></sc-if>
+          <sc-if value="{{r.one}}" hint-placeholder-val="{{true}}"><span class="{{r.lblCls}}" style="{{r.lblStyle}}">{{r.label}}</span></sc-if>
+          <sc-if value="{{r.val}}" hint-placeholder-val="{{false}}"><span class="v el" style="{{r.valStyle}}">{{r.value}}</span></sc-if>
+          <sc-if value="{{r.choice}}" hint-placeholder-val="{{false}}"><span style="display:flex;align-items:center;gap:8px;margin-right:-20px"><span class="ci"><span class="ms">chevron_left</span></span><span>{{r.choice}}</span><span class="ci"><span class="ms">chevron_right</span></span></span></sc-if>
+          <sc-if value="{{r.toggle}}" hint-placeholder-val="{{false}}"><span class="tg {{r.toggle}}"><i></i></span></sc-if>
+          <sc-if value="{{r.page}}" hint-placeholder-val="{{false}}"><span class="ms" style="margin:0 -20px 0 -12px">chevron_right</span></sc-if>
+        </div>
+      </sc-if>
+    </sc-for>
+  </div>
+
+  <sc-if value="{{toast}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="{{toastPos}}"><span style="width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--toastSuccess) 18%,transparent)"><span class="ms" style="color:var(--toastSuccess)">check_circle</span></span><span class="b">{{toast}}</span></div>
+  </sc-if>
+
+  <sc-if value="{{scrim}}" hint-placeholder-val="{{false}}"><div class="abs" style="inset:0;background:var(--scrim)"></div></sc-if>
+
+  <sc-if value="{{sheet}}" hint-placeholder-val="{{false}}">
+    <div class="abs sheet" style="{{sheetPos}}">
+      <div class="b el" style="font-size:48px;line-height:58px">{{sheetTitle}}</div>
+      <div style="display:flex;flex-direction:column;gap:16px;margin-top:24px">
+        <sc-for list="{{form}}" as="f" hint-placeholder-count="2">
+          <div class="{{f.cls}}" style="{{f.style}}">
+            <span class="l el" style="{{f.dim}}">{{f.label}}</span>
+            <sc-if value="{{f.page}}" hint-placeholder-val="{{true}}"><span class="v el" style="{{f.dim}}">{{f.value}}</span><span class="ms" style="margin:0 -20px 0 -12px;{{f.dim}}">chevron_right</span></sc-if>
+            <sc-if value="{{f.toggle}}" hint-placeholder-val="{{false}}"><span class="tg {{f.toggle}}" style="{{f.dim}}"><i></i></span></sc-if>
+          </div>
+        </sc-for>
+      </div>
+      <div class="d el" style="height:30px;margin-top:16px;color:{{lineColor}}">{{line}}</div>
+      <div style="display:flex;gap:24px;margin-top:24px">
+        <div class="{{createCls}}" style="{{createRing}}">{{createLabel}}</div>
+        <div class="{{cancelCls}}" style="width:{{cancelW}};padding:0;{{cancelDim}}">{{cancel}}</div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{pad}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="{{padPos}}">
+      <div class="b" style="font-size:48px;line-height:58px;white-space:nowrap">{{padTitle}}</div>
+      <div style="display:flex;gap:16px"><sc-for list="{{dots}}" as="o" hint-placeholder-count="4"><span style="box-sizing:border-box;width:22px;height:22px;border-radius:50%;border:2px solid var(--textDim);background:{{o}}"></span></sc-for></div>
+      <div style="height:36px;font-size:24px;line-height:30px;color:var(--errorText);white-space:nowrap">{{padMsg}}</div>
+      <div style="width:420px;display:flex;flex-wrap:wrap"><sc-for list="{{padKeys}}" as="k" hint-placeholder-count="12"><span style="width:140px;height:140px;display:flex;align-items:center;justify-content:center"><span class="{{k.cls}}" style="{{k.style}}">{{k.t}}</span></span></sc-for></div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{kb}}" hint-placeholder-val="{{false}}">
+    <div class="abs" style="{{kbPos}}">
+      <div class="b" style="font-size:34px;line-height:41px">{{kbTitle}}</div>
+      <div style="box-sizing:border-box;width:1070px;height:84px;border-radius:18px;padding:0 28px;display:flex;align-items:center;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);font-size:34px;font-weight:600">{{kbText}}<span style="width:3px;height:46px;background:var(--text)"></span></div>
+      <div style="position:relative;width:1070px;height:460px"><sc-for list="{{keys}}" as="k" hint-placeholder-count="40"><span class="{{k.cls}}" style="{{k.style}}">{{k.t}}</span></sc-for></div>
+    </div>
+  </sc-if>
+
+  <div class="rw-hints abs" style="{{hintPos}}">
+    <sc-for list="{{hints}}" as="h" hint-placeholder-count="2"><span class="rw-hint"><span class="rw-glyph">{{h.g}}</span><span>{{h.t}}</span></span></sc-for>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["updates","updates-found","updates-busy","drive","devices","compat","power","profiles","profiles-now"],"default":"updates"},"dir":{"editor":"enum","options":["now","a","b","c"],"default":"a"},"popup":{"editor":"enum","options":["none","empty","named","ready","noname","busy","error","keyboard","pin","repeat","mismatch","admin","wrong"],"default":"none"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"ui":{"editor":"enum","options":["100","125","150","200"],"default":"100"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props, tr = p.lang === 'tr', T = (e, t) => (tr ? t : e);
+    const scene = p.scene ?? 'updates', dir = p.dir ?? 'a', pop = p.popup && p.popup !== 'none' ? p.popup : '';
+    const ui = Number(p.ui ?? 100) / 100, W = 1920 / ui, H = 1080 / ui, sx = W * 0.05, sy = H * 0.05;
+    const top = sy + 223, bottom = H - sy - 64;            // the content area, above the hint bar
+    const full = scene === 'power' || scene === 'drive' || scene === 'compat';   // pages, no category list
+    const px = full ? sx : sx + 534, pw = full ? Math.min(W - 2 * sx, 1100) : W - sx - px;
+    const narrow = pw < 700;                               // 150 % and up beside the category list
+    const dim = 'opacity:.4;';
+
+    // ---- rows ----
+    const G = 'rw-glass';
+    const out = [];
+    let hint = 'select';
+    const add = (o) => out.push(Object.assign({ h: 84 }, o));
+    const focusLook = (f) => (f ? ' is-focus' : '');
+    const bar = (o) => add(Object.assign({ bar: true, one: true, lblCls: 'l el', cls: 'row ' + G + focusLook(o.f), style: 'height:84px' }, o));
+    const fact = (label, value) => add({ bar: true, one: true, lblCls: 'l el', cls: 'row fact', style: 'height:84px', label: label, value: value, val: true });
+    const action = (label, value, o) => {
+      o = o || {};
+      const lbl = o.off ? dim : '';
+      const base = { label: label, value: value || '', lblStyle: lbl, icon: o.icon, action: true };
+      if (dir === 'now') {
+        bar(Object.assign(base, { f: o.f, two: !!value, one: !value, twoCls: 'two mid', lblCls: 'l el b', lblStyle: lbl + (value ? '' : 'text-align:center') }));
+      } else if (dir === 'c') {
+        add(Object.assign(base, { compact: true, f: o.f, compactStyle: 'display:flex;align-items:center;gap:24px;height:84px', cls: 'row ' + G + focusLook(o.f),
+          style: 'height:84px;width:auto;min-width:420px;max-width:75%;justify-content:center;flex:0 0 auto' }));
+      } else if (dir === 'b' || (narrow && (value || o.slot))) {
+        const h = value || o.slot ? 112 : 84;
+        bar(Object.assign(base, { f: o.f, h: h, style: 'height:' + h + 'px', two: !!value, one: !value, twoCls: 'two', lblCls: 'l el b' }));
+      } else {
+        bar(Object.assign(base, { f: o.f, lblCls: 'l el b', val: !!value }));
+      }
+    };
+    let title = T('Settings', 'Ayarlar'), cat = 'system';
+    const chk = T('Check for updates', 'Güncellemeleri denetle');
+    if (scene.indexOf('updates') === 0) {
+      add({ group: true, h: 49, label: T('Updates', 'Güncellemeler') });
+      fact(T('Version', 'Sürüm'), T('0.0.18 · Stable', '0.0.18 · Kararlı'));
+      bar({ label: T('Update channel', 'Güncelleme kanalı'), choice: T('Stable', 'Kararlı') });
+      bar({ label: T('Restart automatically for updates', 'Güncellemeler için otomatik yeniden başlat'), toggle: 'on' });
+      if (scene === 'updates-busy') action(T('Downloading version 0.0.19', '0.0.19 sürümü indiriliyor'), T('40 %', '%40'), { f: 1, slot: 1 });
+      else if (scene === 'updates-found') action(T('Download version 0.0.19', '0.0.19 sürümünü indir'), T('Update found', 'Güncelleme bulundu'), { f: 1, slot: 1 });
+      else action(chk, T('Last checked 22 Dec, 14:05', 'Son kontrol: 22 Ara, 14:05'), { f: 1, slot: 1 });
+      action(T('Roll back to the previous version', 'Önceki sürüme dön'));
+    } else if (scene === 'devices') {
+      cat = 'bluetooth';
+      bar({ label: 'Bluetooth', toggle: 'on' });
+      action(T('Add a device', 'Cihaz ekle'), T('Scanning…', 'Taranıyor…'), { f: 1, slot: 1 });
+      action(T('Pair a new controller', 'Yeni kontrolcü eşleştir'));
+      bar({ label: 'DualSense', icon: 'sports_esports', value: T('Connected · 60 %', 'Bağlı · %60'), val: true });
+      bar({ label: 'WH-1000XM4', icon: 'headphones', value: T('Paired', 'Eşleştirildi'), val: true });
+    } else if (scene === 'drive') {
+      title = T('Controls in games', 'Oyunlarda kontroller');
+      bar({ label: T('Remap buttons', 'Düğmeleri yeniden ata'), value: T('2 changed', '2 değişti'), val: true, page: true });
+      bar({ label: T('Left stick', 'Sol çubuk'), value: T('Default', 'Varsayılan'), val: true, page: true });
+      bar({ label: T('Right stick', 'Sağ çubuk'), value: T('Default', 'Varsayılan'), val: true, page: true });
+      action(T('Export to USB drive', 'USB belleğe aktar'), 'SANDISK 64', { f: 1 });
+      action(T('Import from USB drive', 'USB bellekten al'));
+      action(T('Reset to default', 'Varsayılana sıfırla'));
+    } else if (scene === 'compat') {
+      title = 'Lanternfall DX';
+      const why = T('It stopped unexpectedly last time.', 'Son seferde beklenmedik şekilde durdu.');
+      const asNote = dir === 'a';
+      action(T('Try the bundled runner', 'Oyunla gelen çalıştırıcıyı dene'), asNote ? '' : why, { f: 1 });
+      if (asNote) add({ note: true, h: 30, label: why });
+      bar({ label: T('Runner', 'Çalıştırıcı'), choice: 'GE-Proton 9-27' });
+    } else if (scene === 'power') {
+      title = T('Power', 'Güç');
+      const na = T('Not available', 'Kullanılamıyor');
+      action(T('Suspend', 'Askıya al'), na, { f: 1, off: 1 });
+      action(T('Restart', 'Yeniden başlat'));
+      action(T('Power off', 'Kapat'));
+      hint = 'none';
+    } else {
+      cat = 'profiles';
+      const prof = (n, v, c, page) => bar({ label: n, value: v, val: true, dot: c, page: page });
+      prof(T('Player One', 'Birinci Oyuncu'), T('Admin · PIN · You', 'Yönetici · PIN · Siz'), '#3a5bd9');
+      prof('Ada', T('Standard', 'Standart'), '#d9483a', true);
+      if (p.done === '1') prof('Mira', T('Standard · PIN', 'Standart · PIN'), '#2fa37a', true);
+      if (scene === 'profiles-now') {
+        action(T('Add profile', 'Profil ekle'), T('Close', 'Kapat'));
+        bar({ label: T('Name', 'Ad'), value: 'Mira', val: true, page: true });
+        bar({ label: T('Protect with a PIN', 'PIN ile koru'), toggle: 'off', f: 1 });
+        add({ bar: true, one: true, label: T('Create profile', 'Profil oluştur'), lblCls: 'l b', lblStyle: 'text-align:center', cls: 'row', style: 'height:84px;background:var(--primaryFill);color:var(--onPrimary)' });
+        hint = 'toggle';
+      } else {
+        action(T('Add profile', 'Profil ekle'), '', { f: !pop });
+      }
+    }
+    // A pane scrolls by whole rows with the focused row in view, one row of look-ahead.
+    const fi = Math.max(0, out.findIndex((r) => r.f));
+    const span = (a, b) => out.slice(a, b + 1).reduce((s, r) => s + r.h + 16, -16);
+    let a = 0;
+    const last = Math.min(out.length - 1, fi + 1);
+    while (a < fi && span(a, last) > bottom - top) a++;
+    if (span(a, last) > bottom - top) a = fi;
+    let b = a;
+    while (b + 1 < out.length && span(a, b + 1) <= bottom - top) b++;
+    const rows = out.slice(a, b + 1);
+
+    // ---- categories ----
+    const names = [['profiles', T('Manage profiles', 'Profilleri yönet')], ['network', T('Network', 'Ağ')], ['bluetooth', 'Bluetooth'], ['controllers', T('Controllers', 'Kontrolcüler')],
+      ['display', T('Display & motion', 'Ekran ve hareket')], ['audio', T('Audio', 'Ses')], ['storage', T('Storage', 'Depolama')], ['system', T('System', 'Sistem')]];
+    const fit = Math.max(1, Math.floor((bottom - top + 8) / 80));
+    const ci = names.findIndex((n) => n[0] === cat), c0 = Math.max(0, Math.min(ci - fit + 1, names.length - fit));
+    const cats = names.slice(c0, c0 + fit).map((n) => ({ label: n[1], style: 'box-sizing:border-box;height:72px;line-height:72px;border-radius:36px;padding:0 36px;font-size:30px;' +
+      (n[0] === cat ? 'background:var(--selectedFill);box-shadow:inset 0 0 0 1px var(--glassBorder);font-weight:600' : '') }));
+
+    // ---- the popup ----
+    const isPad = ['pin', 'repeat', 'mismatch', 'admin', 'wrong'].includes(pop), isKb = pop === 'keyboard';
+    const isSheet = !!pop && !isPad && !isKb;
+    const bandTop = sy, bandH = bottom - bandTop, who = p.who ?? 'Mira';
+    const named = !['empty', 'noname'].includes(pop), focusOn = pop === 'empty' ? 0 : pop === 'named' ? 1 : 2;
+    const busy = pop === 'busy';
+    const allForm = [
+      { label: T('Name', 'Ad'), page: true, value: named ? who : T('Not set', 'Ayarlanmadı') },
+      { label: T('Protect with a PIN', 'PIN ile koru'), toggle: named && pop !== 'named' ? 'on' : 'off' }
+    ].map((f, i) => Object.assign(f, { cls: 'row ' + G + focusLook(i === focusOn), style: 'height:84px', dim: busy ? dim : '' }));
+    const nRows = Math.max(1, Math.min(2, Math.floor((bandH - 332 + 16) / 100)));
+    const form = nRows === 2 ? allForm : [allForm[Math.min(focusOn, 1)]];
+    const sheetH = 332 + nRows * 100 - 16, sheetW = Math.min(996, W - 96);
+    const off = busy || !named;
+    const line = pop === 'noname' ? T('Enter a name first.', 'Önce bir ad girin.') : pop === 'error' ? T('The profile could not be created. Try again.', 'Profil oluşturulamadı. Yeniden deneyin.') : '';
+
+    const fitPad = Math.min(1, bandH / 748), fitKb = Math.min(1, bandH / 633, (W - 96) / 1070);
+    const mid = (w, h, s) => 'left:' + (W / 2 - w / 2) + 'px;top:' + (Math.max(bandTop, Math.min(H / 2 - h * s / 2, bottom - h * s))) + 'px;width:' + w + 'px;transform:scale(' + s + ');transform-origin:50% 0;';
+    const pinN = pop === 'pin' ? 2 : pop === 'repeat' ? 3 : pop === 'admin' ? 4 : 0;
+    const padTitle = pop === 'pin' ? T('Choose a PIN for ' + who, who + ' için bir PIN seçin') : pop === 'repeat' ? T('Repeat the PIN', 'PIN’i tekrar girin')
+      : pop === 'mismatch' ? T('Choose a PIN for ' + who, who + ' için bir PIN seçin') : T('Enter your own PIN', 'Kendi PIN’inizi girin');
+    const kf = pop === 'pin' ? '4' : pop === 'repeat' ? '7' : pop === 'admin' ? 'ok' : '1';
+    const padKeys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'ok'].map((k) => ({
+      t: k === 'del' ? T('Del', 'Sil') : k === 'ok' ? T('OK', 'Tamam') : k, cls: 'key b' + (k === kf ? ' f' : ''),
+      style: 'width:120px;height:120px;border-radius:50%;font-size:' + (k === 'del' || k === 'ok' ? (tr && k === 'ok' ? 30 : 34) : 48) + 'px;' + (k === kf ? 'transform:scale(1.1);' : '') + (k === 'ok' && pinN < 4 ? dim : '') }));
+
+    const keys = [];
+    const kr = (y, x0, list) => { let x = x0; list.forEach((k) => { const o = typeof k === 'string' ? { t: k, w: 1 } : k; const w = o.w;
+      const f = o.t === (tr ? 'a' : 'a') && y === 2; keys.push({ t: o.t, cls: 'key b' + (f ? ' f' : ''), style: 'position:absolute;left:' + x * 108 + 'px;top:' + y * 94 + 'px;width:' + (w * 108 - 10) + 'px;height:84px;border-radius:12px;font-size:' + (o.s ? 30 : 34) + 'px;' + (o.s ? 'font-weight:400;' : '') + (f ? 'transform:scale(1.06);' : '') }); x += w; }); };
+    if (isKb) {
+      const L = (s) => { const n = s.length, w = Math.min(1, 10 / n); return s.split('').map((c) => ({ t: c, w: w })); };
+      kr(0, 0, '1234567890'.split(''));
+      kr(1, 0, L(T('qwertyuiop', 'qwertyuıopğü')));
+      const home = L(T('asdfghjkl', 'asdfghjklşi')); kr(2, (10 - home.length * home[0].w) / 2, home);
+      const bt = T('zxcvbnm', 'zxcvbnmöç'), sw = bt.length > 7 ? 1.25 : 1.5, bw = Math.min(1, (10 - 2 * sw) / bt.length);
+      kr(3, 0, [{ t: 'Shift', w: sw, s: 1 }].concat(bt.split('').map((c) => ({ t: c, w: bw })), [{ t: T('Del', 'Sil'), w: sw, s: 1 }]));
+      kr(4, 0, [{ t: '#+=', w: 2, s: 1 }, { t: T('Space', 'Boşluk'), w: 6, s: 1 }, { t: T('Done', 'Bitti'), w: 2, s: 1 }]);
+    }
+
+    // ---- hints ----
+    const sel = { g: 'A', t: T('Select', 'Seç') }, back = { g: 'B', t: T('Back', 'Geri') }, cancel = T('Cancel', 'İptal');
+    let hints = hint === 'none' ? [back] : [hint === 'toggle' ? { g: 'A', t: T('Toggle', 'Aç/Kapat') } : sel, back];
+    if (isSheet) {
+      const x = { g: 'B', t: cancel };
+      hints = busy ? [] : off ? [x] : [pop === 'named' ? { g: 'A', t: T('Toggle', 'Aç/Kapat') } : sel, x];
+      if (pop === 'empty') hints = [{ g: 'A', t: T('Open', 'Aç') }, x];
+    } else if (isPad) hints = [sel, pinN ? { g: 'B', t: T('Delete', 'Sil') } : back];
+    else if (isKb) hints = [sel, { g: 'B', t: T('Delete', 'Sil') }];
+
+    return {
+      theme: p.theme ?? 'dreamglass',
+      stage: '--k:1;width:' + W + 'px;height:' + H + 'px;transform:scale(' + ui + ')',
+      navPos: 'left:' + sx + 'px;top:' + sy + 'px;position:absolute', nav: tr ? ['Ana ekran', 'Oyunlar', 'Uygulamalar', 'Medya', 'Mağaza'].slice(0, W < 1200 ? 2 : 5) : ['Home', 'Games', 'Apps', 'Media', 'Store'].slice(0, W < 1200 ? 3 : 5),
+      clockPos: 'right:' + sx + 'px;top:' + (sy + 22) + 'px;font-size:34px;line-height:41px;font-weight:600',
+      titlePos: 'left:' + sx + 'px;top:' + (sy + 110) + 'px;margin:0;font-size:64px;line-height:77px;font-weight:300;max-width:' + (W - 2 * sx) + 'px', title: title,
+      hasCats: !full, catPos: 'left:' + sx + 'px;top:' + top + 'px;width:470px;display:flex;flex-direction:column;gap:8px', cats: cats,
+      panePos: 'left:' + px + 'px;top:' + top + 'px;width:' + pw + 'px;display:flex;flex-direction:column;gap:16px', rows: rows,
+      toast: p.done === '1' ? T('Mira was created', 'Mira oluşturuldu') : '',
+      toastPos: 'right:' + sx + 'px;top:' + (sy + 110) + 'px;box-sizing:border-box;width:600px;border-radius:32px;padding:24px;display:flex;align-items:center;gap:24px;background:var(--toastBackground);font-size:30px;box-shadow:0 14px 40px rgba(0,0,0,.27)',
+      scrim: !!pop,
+      sheet: isSheet, sheetTitle: T('Add profile', 'Profil ekle'), form: form, line: line, lineColor: 'var(--errorText)',
+      sheetPos: 'left:' + (W - sheetW) / 2 + 'px;top:' + (bandTop + (bandH - sheetH) / 2) + 'px;width:' + sheetW + 'px;height:' + sheetH + 'px',
+      createCls: 'bt ' + (off ? 'pr off' : 'pr') + (focusOn === 2 ? ' ring-out' : ''), createRing: '', createLabel: busy ? T('Creating…', 'Oluşturuluyor…') : T('Create profile', 'Profil oluştur'),
+      cancelCls: 'bt ' + G, cancelW: '300px', cancelDim: busy ? 'color:color-mix(in srgb,var(--text) 40%,transparent)' : '', cancel: cancel,
+      pad: isPad, padPos: mid(780, 748, fitPad) + 'display:flex;flex-direction:column;align-items:center;gap:24px', padTitle: padTitle,
+      padMsg: pop === 'mismatch' ? T('PINs don’t match', 'PIN’ler eşleşmiyor') : pop === 'wrong' ? T('Wrong PIN. 2 attempts left.', 'Yanlış PIN. 2 deneme hakkı kaldı.') : '',
+      dots: [0, 1, 2, 3].map((i) => (i < pinN ? 'var(--text)' : 'transparent')), padKeys: padKeys,
+      kb: isKb, kbPos: mid(1070, 633, fitKb) + 'display:flex;flex-direction:column;align-items:center;gap:24px', kbTitle: T('Profile name', 'Profil adı'), kbText: 'Mir', keys: keys,
+      hintPos: 'left:' + sx + 'px;top:' + (H - sy - 40) + 'px', hints: hints
+    };
+  }
+}
+</script>
+</body>
+</html>
