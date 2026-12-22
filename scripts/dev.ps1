@@ -1939,7 +1939,7 @@ exit 3
         )
         foreach ($c in $cases) {
             if ($c.ContainsKey("Arrival")) {
-                $null = Write-HostLockWaitRecord $fake @{ pid = $sleeper.Id; processStart = $started + $c.Start; arrival = [DateTime]::UtcNow.AddSeconds($c.Arrival).Ticks
+                $null = Write-JsonFile $fake @{ pid = $sleeper.Id; processStart = $started + $c.Start; arrival = [DateTime]::UtcNow.AddSeconds($c.Arrival).Ticks
                                                           worktree = "F"; last = (Get-Date).AddSeconds($c.Last).ToString("o") }
             } else { [IO.File]::WriteAllText($fake, "{ half a rec") }
             $said = (& { $script:lockCase = Enter-HostLock $name "check.json" "Z" -TimeoutSec 0 -Resource "the check lock" } 6>&1 | Out-String)
