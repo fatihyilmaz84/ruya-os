@@ -1411,14 +1411,20 @@ access_request() {
     req="$(manage_as_shell ListAccessRequests | grep -o '"request" s "[0-9a-f]\{32\}"' | head -1 | grep -o '[0-9a-f]\{32\}')"
     [ -n "$req" ]
 }
-# answer_once <entry> <what> <log>: waits up to $c8_wait s for the first open ROM request the shell lists (the sample prints
-# nothing before it has a ROM, so the request is what the shell sees) and answers it once with <entry>, as the shell does
-# (AnswerAccess, as ruya-shell, never root). <what> names the run in the messages; <log> is the app's output, shown when
-# nothing was asked. vm-play-check.sh rom-door sources this file for it (RUY-1937: the same answer, for a .play).
+# answer_once <entry> <what> <log> [once|deny]: waits up to $c8_wait s for the first open ROM request the shell lists (the
+# sample prints nothing before it has a ROM, so the request is what the shell sees) and answers it with <entry> once, as the
+# shell does (AnswerAccess, as ruya-shell, never root); with `deny` the player says no (no entry: <entry> is then ignored).
+# <what> names the run in the messages; <log> is the app's output, shown when nothing was asked. vm-play-check.sh rom-door
+# sources this file for it (RUY-1937: the same answer, for a .play; RUY-1973: and the no).
 answer_once() {
-    local out req=""
+    local out req="" decision="${4:-once}"
     wait_for "$c8_wait" access_request
     [ -n "$req" ] && ok "ListAccessRequests as the shell names the request ($2)" || { bad "chip8 ($2) asked for nothing: $(tr '\n' ' ' < "$3" 2>&1)"; return 1; }
+    if [ "$decision" = deny ]; then
+        out="$(manage_as_shell AnswerAccess ssas "$req" deny 0)"
+        [ "$out" = 's "ok"' ] && ok "AnswerAccess deny ($2): ok" || { bad "AnswerAccess deny ($2): $out"; return 1; }
+        return 0
+    fi
     out="$(manage_as_shell AnswerAccess ssas "$req" once 1 "$1")"
     [ "$out" = 's "ok"' ] && ok "AnswerAccess once $1 ($2): ok" || { bad "AnswerAccess once $1 ($2): $out"; return 1; }
 }
