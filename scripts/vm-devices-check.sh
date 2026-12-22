@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# modes: batteries bluetooth check events gamepads inputd security state storage system thermal thermal-fake time twopads
+# modes: batteries bluetooth check events gamepads inputd security sound state storage system thermal thermal-fake time twopads
 # Checks the Devices service (audio T-128, network T-132, controller batteries T-161, Bluetooth T-173) inside a running VM booted with sound. Copy and run as root:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-devices-check.sh root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-devices-check.sh [check|events|security|state|batteries|bluetooth|gamepads|storage|thermal|thermal-fake|time|system|inputd]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-devices-check.sh [check|events|security|sound|state|batteries|bluetooth|gamepads|storage|thermal|thermal-fake|time|system|inputd]
 # check (default): unit active, name owned by ruya-shell, ListSinks, a MasterVolume write reaches
-# PipeWire, a call from another user is refused; then the network part: State is connected, Primary is
+# PipeWire, a mute and its volume are what wpctl says after WirePlumber and the service restarted (RUY-2101; `sound` runs
+# only this part), a call from another user is refused; then the network part: State is connected, Primary is
 # the ethernet link with an IPv4 address, ListWifi and Scan answer, unknown ids are refused, another
 # user is refused, pkcheck as the service's process allows the five NetworkManager actions it needs and
 # refuses eleven others (T-180, T-448); then the batteries part: upower is installed and answers on the bus, ListBatteries answers an
@@ -142,6 +143,59 @@ for o in objs:
     wait "$player"
     echo "pw-dump/wpctl processes seen around one UI sound (besides the monitor): $spawned"
     if [ "$spawned" = 0 ]; then ok "a UI sound starts no pw-dump and no wpctl"; else bad "$spawned pw-dump/wpctl around one UI sound (the service re-read the graph)"; fi
+}
+
+# RUY-2101: WirePlumber restores a saved mute and volume on the card's route, which the node's Props do
+# not show; the service must say what wpctl says after a restart. Muted at 45, then unmuted at 45:
+# set through Devices1, saved, WirePlumber restarted, then ruya-devices, so that its answer is a first
+# read and not what it still held. Whatever happens, the volume and mute it found are put back, the speaker's
+# and the microphone's (sound_restore, also on an exit half way), with wpctl: the service is what is under test.
+sound_wpctl() { as_shell wpctl get-volume "${1:-@DEFAULT_AUDIO_SINK@}" 2>/dev/null | awk '$1 == "Volume:" { printf "%d %s\n", $2 * 100 + 0.5, / \[MUTED\]/ ? "true" : "false" }'; }
+sound_devices1() {
+    echo "$(busctl --system get-property "$svc" "$path" "$ifc" MasterVolume 2>/dev/null | cut -d' ' -f2) $(busctl --system get-property "$svc" "$path" "$ifc" Muted 2>/dev/null | cut -d' ' -f2)"
+}
+# Polls the command $2.. for up to 15 s until it prints $1; prints its last answer.
+sound_until() {
+    want="$1"; shift; n=0
+    while got="$("$@")"; [ "$got" != "$want" ] && [ "$n" -lt 30 ]; do   # vmt-wait: RUY-2101 a counted poll
+        sleep 0.5; n=$((n + 1))
+    done
+    echo "$got"
+}
+# sound_put <target> <volume> <muted>: writes both and prints what wpctl then says.
+sound_put() {
+    as_shell wpctl set-volume "$1" "$2%" 2>/dev/null
+    as_shell wpctl set-mute "$1" "$([ "$3" = true ] && echo 1 || echo 0)" 2>/dev/null
+    sound_wpctl "$1"
+}
+sound_restore() {
+    trap - EXIT
+    # shellcheck disable=SC2086
+    left="$(sound_until "$speaker" sound_put @DEFAULT_AUDIO_SINK@ $speaker)"
+    if [ "$left" = "$speaker" ]; then ok "the speaker is back at $speaker (volume, muted)"; else bad "the speaker is left at '$left', it was '$speaker'"; fi
+    [ -n "$microphone" ] || return 0
+    # shellcheck disable=SC2086
+    left="$(sound_until "$microphone" sound_put @DEFAULT_AUDIO_SOURCE@ $microphone)"
+    if [ "$left" = "$microphone" ]; then ok "the microphone is back at $microphone (volume, muted)"; else bad "the microphone is left at '$left', it was '$microphone'"; fi
+}
+mute_restart_check() {
+    echo "--- a mute and its volume over a restart (RUY-2101)"
+    speaker="$(sound_wpctl)"
+    microphone="$(sound_wpctl @DEFAULT_AUDIO_SOURCE@)"
+    [ -n "$speaker" ] || { bad "wpctl names no volume of a default output"; return; }
+    trap sound_restore EXIT
+    for muted in true false; do
+        busctl --system set-property "$svc" "$path" "$ifc" MasterVolume u 45
+        busctl --system set-property "$svc" "$path" "$ifc" Muted b "$muted"
+        sleep "${SOUND_SAVE_S:-12}"   # WirePlumber saves its state a few seconds after a change
+        as_shell systemctl --user restart wireplumber.service
+        pw="$(sound_until "45 $muted" sound_wpctl)"
+        if [ "$pw" = "45 $muted" ]; then ok "WirePlumber restored volume 45, muted $muted"; else bad "WirePlumber restored '$pw', set was '45 $muted'"; fi
+        as_shell systemctl --user restart ruya-devices.service
+        own="$(sound_until "$pw" sound_devices1)"
+        if [ -n "$pw" ] && [ "$own" = "$pw" ]; then ok "Devices1 says what wpctl says after a restart: $own"; else bad "Devices1 says '$own' after a restart, wpctl '$pw' (volume, muted)"; fi
+    done
+    sound_restore
 }
 
 # T-133: PipeWire is followed by events (one long-running pw-dump --monitor), not polled.
@@ -1499,6 +1553,7 @@ check)
     as_shell wpctl get-volume @DEFAULT_AUDIO_SINK@ | grep -q MUTED && ok "mute reaches wpctl" || bad "mute not seen"
     busctl --system set-property "$svc" "$path" "$ifc" Muted b false
     busctl --system set-property "$svc" "$path" "$ifc" MasterVolume u 50
+    mute_restart_check
 
     echo "--- channels and errors"
     busctl --system call "$svc" "$path" "$ifc" SetChannelVolume su media 40
@@ -1642,6 +1697,9 @@ system)
     ;;
 events)
     events_check "${IDLE:-0}"
+    ;;
+sound)
+    mute_restart_check
     ;;
 batteries)
     busctl --system call "$svc" "$path" "$bat" ListBatteries

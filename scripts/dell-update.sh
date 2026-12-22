@@ -33,6 +33,11 @@ echo "system: $(systemctl is-system-running)"
 echo "greenboot: $(systemctl is-active greenboot-healthcheck.service greenboot-status.service 2>&1 | tr '\n' ' ')"
 echo "failed: $(systemctl --failed --no-legend --plain | awk '{print $1}' | tr '\n' ' ')"
 echo "ruya-shell: $(pgrep -x ruya-shell >/dev/null && echo running || echo NOT-running)  compositor: $(systemctl is-active 'ruya-compositor@tty1')"
+# What the shell shows of the sound against what PipeWire plays (RUY-2101: muted, shown as not muted).
+pw=$(runuser -u ruya-shell -- env XDG_RUNTIME_DIR="/run/user/$(id -u ruya-shell)" wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | awk '$1 == "Volume:" { printf "%d%s", $2 * 100 + 0.5, / \[MUTED\]/ ? " muted" : "" }')
+own() { busctl --system get-property org.ruyaos.Devices1 /org/ruyaos/Devices1 org.ruyaos.Devices1.Audio "$1" 2>/dev/null | cut -d' ' -f2; }
+own=$(own MasterVolume)$([ "$(own Muted)" = true ] && echo " muted")
+[ -n "$pw" ] && [ "$own" = "$pw" ] && echo "sound: $pw" || echo "sound: DIFFERS, Devices1 says '$own', wpctl '$pw'"
 pid=$(pgrep -x bluetoothd | head -1)
 if [ -n "$pid" ]; then
   a=$(awk '{print $14+$15}' /proc/$pid/stat); sleep 10; b=$(awk '{print $14+$15}' /proc/$pid/stat)
