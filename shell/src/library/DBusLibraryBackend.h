@@ -54,7 +54,8 @@ private:
     // An installation call (RUY-137): one status string, as installationCallFinished.
     void installationCall(const QString &method, const QString &profile, const QVariantList &args);
     // A Home setter (RUY-1879): one status string, as homeCallFinished for target (its row or item).
-    void homeCall(const QString &method, const QString &profile, const QString &target, const QVariantList &args);
+    void homeCall(const QString &method, const QString &profile, const QString &target, const QVariantList &args,
+                  bool hidden = false);
 
     QDBusConnection m_bus;
     QDBusServiceWatcher m_watcher;

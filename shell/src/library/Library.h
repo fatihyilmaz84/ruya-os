@@ -209,8 +209,9 @@ signals:
     void playWithSet(const QString &key, const QString &app, bool allProfiles, const QString &status);
     // homeRows, pinnedIds, hiddenItemIds or homeLoaded changed.
     void homeChanged();
-    // The answer of a Home call of the signed-in profile (status: a Library1 status string).
-    void homeCallFinished(const QString &call, const QString &target, const QString &status);
+    // The answer of a Home call of the signed-in profile (status: a Library1 status string). hidden: whether
+    // SetHomeRowHidden or SetItemHidden was asked to hide (false: to show, and for every other call).
+    void homeCallFinished(const QString &call, const QString &target, const QString &status, bool hidden);
 
 private:
     // Asks for the signed-in profile's Home (nothing for nobody).

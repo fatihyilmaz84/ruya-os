@@ -393,16 +393,17 @@ void DBusLibraryBackend::getHome(const QString &profile)
 }
 
 void DBusLibraryBackend::homeCall(const QString &method, const QString &profile, const QString &target,
-                                  const QVariantList &args)
+                                  const QVariantList &args, bool hidden)
 {
-    call(method, args, 1, [this, profile, method, target](bool ok, const QVariantList &out) {
-        emit homeCallFinished(profile, method, target, ok ? out.constFirst().toString() : QStringLiteral("failed"));
+    call(method, args, 1, [this, profile, method, target, hidden](bool ok, const QVariantList &out) {
+        emit homeCallFinished(profile, method, target, ok ? out.constFirst().toString() : QStringLiteral("failed"),
+                              hidden);
     });
 }
 
 void DBusLibraryBackend::setHomeRowHidden(const QString &profile, const QString &row, bool hidden)
 {
-    homeCall(QStringLiteral("SetHomeRowHidden"), profile, row, {profile, row, hidden});
+    homeCall(QStringLiteral("SetHomeRowHidden"), profile, row, {profile, row, hidden}, hidden);
 }
 
 void DBusLibraryBackend::moveHomeRow(const QString &profile, const QString &row, uint index)
@@ -427,7 +428,7 @@ void DBusLibraryBackend::movePin(const QString &profile, const QString &item, ui
 
 void DBusLibraryBackend::setItemHidden(const QString &profile, const QString &item, bool hidden)
 {
-    homeCall(QStringLiteral("SetItemHidden"), profile, item, {profile, item, hidden});
+    homeCall(QStringLiteral("SetItemHidden"), profile, item, {profile, item, hidden}, hidden);
 }
 
 void DBusLibraryBackend::rescan()

@@ -121,9 +121,12 @@ private:
     void answerInstallationCall(const QString &profile, const QString &call, const QString &status, bool changed);
     // The installations profile's Home calls know, with the games they are in (its links' missing ones too).
     MockHomeLayout::Holders homeHolders(const QString &profile) const;
+    // As Library1, before a change of profile's links or preferences: its Home is settled while the links still say
+    // which game a gone installation was in.
+    void settleHome(const QString &profile);
     // A Home setter: change (its answer a Library1 status) on the profile's settled layout, stored when "ok", and the
     // answer one event-loop turn later, after homeChanged when what GetHome answers changed.
-    void changeHome(const QString &profile, const QString &call, const QString &target,
+    void changeHome(const QString &profile, const QString &call, const QString &target, bool hidden,
                     const std::function<QString(MockHomeLayout &, const MockHomeLayout::Holders &)> &change);
     // Play with: the system of ROM item id ("" when the mock has no such ROM), the candidates for system (by name, then
     // app id), whether a system is known, and the app Play uses with its origin ({"", ""} when none).

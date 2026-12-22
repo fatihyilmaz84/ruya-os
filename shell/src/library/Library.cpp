@@ -106,9 +106,10 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
             readHome();
     });
     connect(m_backend.get(), &LibraryBackend::homeCallFinished, this,
-            [this](const QString &profile, const QString &call, const QString &target, const QString &status) {
+            [this](const QString &profile, const QString &call, const QString &target, const QString &status,
+                   bool hidden) {
                 if (profile == m_profile)
-                    emit homeCallFinished(call, target, status);
+                    emit homeCallFinished(call, target, status, hidden);
             });
     m_backend->listItems();
     m_backend->listRunners();

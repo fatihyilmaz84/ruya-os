@@ -84,7 +84,7 @@ qt_add_qml_module(ruyashell
         src/gamedata/GameData.h src/gamedata/GameData.cpp
         src/gamedata/GameDataImport.h src/gamedata/GameDataJobBook.h src/gamedata/GameDataJobBook.cpp
         src/gamedata/ImportSession.h src/gamedata/ImportSession.cpp
-        src/common/JobListLog.h src/common/ProfileId.h src/common/UserAcl.h
+        src/common/AppId.h src/common/JobListLog.h src/common/ProfileId.h src/common/UserAcl.h
         src/time/TimeBackend.h
         src/time/MockTimeBackend.h src/time/MockTimeBackend.cpp
         src/time/DBusTimeBackend.h src/time/DBusTimeBackend.cpp

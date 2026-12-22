@@ -337,7 +337,8 @@ public:
     virtual void playWithCandidates(const QString &profile, const QString &item) = 0;
     virtual void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) = 0;
     // RUY-1879, the profile's Home. getHome answers with homeAnswered; each setter with homeCallFinished (call: the
-    // Library1 method name, target: its row or item, status: a Library1 status string), and homeChanged follows
+    // Library1 method name, target: its row or item, status: a Library1 status string,
+    // hidden: whether the call asked to hide, false for one that hides and shows nothing), and homeChanged follows
     // when the Home changed. An index past the end is the last place.
     virtual void getHome(const QString &profile) = 0;
     virtual void setHomeRowHidden(const QString &profile, const QString &row, bool hidden) = 0;
@@ -371,7 +372,8 @@ signals:
                      const QString &status);
     // home: empty unless status is "ok".
     void homeAnswered(const QString &profile, const QString &status, const LibraryHome &home);
-    void homeCallFinished(const QString &profile, const QString &call, const QString &target, const QString &status);
+    void homeCallFinished(const QString &profile, const QString &call, const QString &target, const QString &status,
+                          bool hidden);
     // Library1 HomeChanged.
     void homeChanged(const QString &profile);
 
