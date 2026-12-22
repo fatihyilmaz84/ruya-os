@@ -1218,6 +1218,39 @@ mod tests {
         assert_eq!(t.store.profiles(), ["p2"]);
     }
 
+    /// On the disk: everything in the folder goes, also what is written once the profile is gone.
+    #[test]
+    fn deleting_a_profile_leaves_no_file_of_it() {
+        use crate::usage::testing::rec;
+        use crate::usage_store::FileStore;
+        let root = std::env::temp_dir().join(format!("ruya-usage-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = FileStore::new(&root);
+        for p in ["p1", "p2"] {
+            assert_eq!(store.append(p, &rec(A, 1_000, 60, 5)), Ok(()));
+            assert_eq!(
+                store.write_open(p, "100-unit", &rec(A, 2_000, 60, 5)),
+                Ok(())
+            );
+            assert!(std::fs::write(root.join(p).join("ledger.corrupt-7"), "x").is_ok());
+        }
+        let mut t = Tracker::new(store, FixedZone(0));
+        let keep = ["p2".to_owned()];
+        assert_eq!(t.purge_except(&keep), ["p1"]);
+        assert!(!root.join("p1").exists());
+        for left in ["ledger.tsv", "open", "ledger.corrupt-7"] {
+            assert!(root.join("p2").join(left).exists(), "{left} of who stays");
+        }
+        assert_eq!(t.store.append("p1", &rec(A, 3_000, 60, 5)), Ok(()));
+        assert_eq!(
+            t.purge_except(&keep),
+            ["p1"],
+            "a late write goes the next time"
+        );
+        assert!(!root.join("p1").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn old_sessions_roll_up_when_the_ledger_is_loaded_and_each_new_day() {
         let mut store = MemStore::default();

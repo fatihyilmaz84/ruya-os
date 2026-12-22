@@ -188,6 +188,16 @@ check)
     echo "$out" | grep -q '"invalid"\|"not-allowed"' && ok "a bad admin id is refused" || bad "bad admin id: $out"
 
     echo "--- deleting a profile deletes its usage data"
+    # ClearHistory removed the directory, so the profile plays once more (over 10 s in front, or the run is not kept).
+    inst="$(launch "$kid")"
+    [ -n "$inst" ] && ok "Launch: $inst" || bad "Launch 3 failed"
+    sleep 3
+    present_loop "$kid" "$inst" & loop=$!
+    sleep 20
+    as_shell busctl --system call "$svc" "$path" "$ifc" Stop s "$inst" >/dev/null
+    sleep 8
+    kill "$loop" 2>/dev/null
+    [ -s "$store/$kid/ledger.tsv" ] && ok "$kid has a ledger again" || bad "no ledger.tsv of $kid before the delete: nothing to check"
     prof SwitchTo ss "$other" "" >/dev/null
     out="$(prof DeleteProfile sss "$admin" 1234 "$kid")"
     case "$out" in 'suu "ok"'*) ok "DeleteProfile $kid";; *) bad "DeleteProfile: $out";; esac
