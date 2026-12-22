@@ -326,6 +326,7 @@ cargo run -p ruya-pack -- build ..\output\mygame --deflate   # writes play.files
 cargo run -p ruya-pack -- keygen ..\output\mykey              # mykey.key (secret) and mykey.pub
 cargo run -p ruya-pack -- sign ..\output\mygame.play.zip --key ..\output\mykey.key
 cargo run -p ruya-pack -- inspect ..\output\mygame.play.zip --system-wine 10.2
+cargo run -p ruya-pack -- rom-hash ..\output\Game.cue          # a ROM's system and SHA-1 for requires.rom
 ```
 
 `cargo build --release -p ruya-pack` leaves `services/target/release/ruya-pack(.exe)`. Exit codes are 0 ok, 1 problems found, 2 usage, 3 I/O; the key comes from `--key <file>` or the environment variable `RUYA_PACK_KEY`, never an argument. The tests need no Linux and no VM; `cargo test -p ruya-pack` runs them alone. Spec: `docs/specs/05-play-packages.md` section 13.

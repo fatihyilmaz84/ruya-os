@@ -35,6 +35,20 @@ pub mod codes {
     pub const KEY_EXISTS: &str = "key.exists";
     /// A runner needed by the package is not in the list given on the command line.
     pub const RESOLVE_NOT_CHECKED: &str = "resolve.not_checked";
+    /// The console's import takes the file for no game.
+    pub const ROM_NOT_A_GAME: &str = "rom.not_a_game";
+    /// The console's import refuses the file or the set (its own problem name in the message).
+    pub const ROM_REFUSED: &str = "rom.refused";
+    /// The hash is a packed file's (a CHD, a CSO, ...), which matches no other copy of the disc.
+    pub const ROM_PACKED: &str = "rom.packed";
+    /// A game of an archive has the hash of one before it.
+    pub const ROM_DUPLICATE: &str = "rom.duplicate";
+    /// The file does not tell which system it is for; the player chooses one on the console.
+    pub const ROM_NO_SYSTEM: &str = "rom.no_system";
+    /// The file whose hash is the game's is empty.
+    pub const ROM_EMPTY: &str = "rom.empty";
+    /// An archive unpacks to more than the tool writes to the temporary folder.
+    pub const ROM_SCRATCH_FULL: &str = "rom.scratch_full";
 
     /// Every code of this module.
     pub const ALL: &[&str] = &[
@@ -53,6 +67,13 @@ pub mod codes {
         KEY_EXISTS,
         KEY_SAME,
         RESOLVE_NOT_CHECKED,
+        ROM_NOT_A_GAME,
+        ROM_REFUSED,
+        ROM_PACKED,
+        ROM_DUPLICATE,
+        ROM_NO_SYSTEM,
+        ROM_EMPTY,
+        ROM_SCRATCH_FULL,
     ];
 }
 
@@ -81,6 +102,14 @@ const FIXES: &[(&str, &str)] = &[
     ("resolve.system_too_old", "Lower min if the older runner works, or bundle a copy and use source prefer-system or newest."),
     ("resolve.system_too_new", "Raise max_major once you tested the newer runner, or bundle a copy so the fence has a fallback."),
     ("resolve.no_bundled", "Add the bundled block (path, version, licence) and the files under components/, or choose source system."),
+    // rom-hash
+    ("rom.not_a_game", "Name a dump of a system the console knows, with its usual file extension; for a disc in tracks, name its .cue, .gdi or .m3u."),
+    ("rom.refused", "Give the import what the message names: a set needs every file it lists next to it, and an archive must be whole, unencrypted and hold no other archive."),
+    ("rom.packed", "Also list the hash of an unpacked copy, if there is one (cue, gdi, iso, adf): run rom-hash on that copy."),
+    ("rom.duplicate", "Nothing to do: dumps takes each hash once, and games has it."),
+    ("rom.empty", "Name a whole dump: an empty file is a failed copy or a placeholder."),
+    ("rom.scratch_full", "Unpack the archive yourself and run rom-hash on the file in it, or on its cue, gdi or m3u: that writes no temporary file."),
+    ("rom.no_system", "Write the game's system into requires.rom yourself, as a system id of the console's systems.toml."),
     // runner.json of a bundled copy (05 section 6.2.1)
     ("runner.format_too_new", "Install a newer ruya-pack; the bundled runner's runner.json uses a newer format than the tool knows."),
     ("runner.kind_mismatch", "Set kind in runner.json to the component's type, or bundle the runner under a component of its own type."),
@@ -168,6 +197,10 @@ const FIXES: &[(&str, &str)] = &[
     ("list.", "Shorten the list or remove the repeated entry."),
     ("id.", "Fix the package id."),
     ("name.", "Choose another name; system-like names are for the Official tier."),
+    ("text.empty", "Write at least one visible character, or leave the field out."),
+    ("text.marks", "Put each combining mark on a character, at most 6 in a row; others are drawn over other text. The dotted circle U+25CC carries a mark shown alone."),
+    ("text.zero_width", "Remove the invisible character; a joiner (U+200C, U+200D) may only stand between two visible characters, a variation selector only directly after one. The guide's Text section lists other spellings."),
+    ("text.private_use", "Remove the character: private use characters and noncharacters mean something in one font only."),
     ("text.", "Write plain text: no markup, no links, no control or invisible characters."),
     ("lang.", "Use BCP-47 language tags such as en, tr or pt-BR, at most 30."),
     ("url.", "Use a plain https:// address."),
