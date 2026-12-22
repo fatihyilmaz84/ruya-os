@@ -208,29 +208,30 @@ Item {
             compare(page.headOpacity, 0)
         }
 
+        // The card of an app, in the first row that has it, focused.
+        function cardOf(id) {
+            const row = keys.find(key => find("storeRow_" + key).ids.includes(id))
+            verify(row, id + " is in a row")
+            find("storeRow_" + row).forceActiveFocus()
+            tryVerify(() => cards(row).count > 0)
+            cards(row).currentIndex = find("storeRow_" + row).ids.indexOf(id)
+            tryVerify(() => cards(row).currentItem && cards(row).currentItem.itemId === id)
+            return cards(row).currentItem
+        }
+
         // A game's wide picture fills its card, an app's is never cropped into it: that card shows the icon, or the letter.
         function test_what_a_card_draws_and_says() {
             openStore()
-            const card = id => {
-                const page = find("page_store")
-                const row = keys.find(key => find("storeRow_" + key).ids.includes(id))
-                verify(row, id + " is in a row")
-                find("storeRow_" + row).forceActiveFocus()
-                tryVerify(() => cards(row).count > 0)
-                cards(row).currentIndex = find("storeRow_" + row).ids.indexOf(id)
-                tryVerify(() => cards(row).currentItem && cards(row).currentItem.itemId === id)
-                return cards(row).currentItem
-            }
-            const racer = card("org.example.Racer")
+            const racer = cardOf("org.example.Racer")
             compare(racer.game, true)
             compare(racer.picture, Store.app("org.example.Racer").tile)
-            const stream = card("org.example.Stream")
+            const stream = cardOf("org.example.Stream")
             compare(stream.game, false)
             compare(stream.picture, "", "an app's wide picture is not cropped")
             compare(stream.icon, Store.app("org.example.Stream").icon ?? "")
             const source = findChild(stream, "storeSource")
             verify(source.visible && source.solid, "the source on the art, on its own ground")
-            const chess = card("org.example.Chess")
+            const chess = cardOf("org.example.Chess")
             compare(chess.detail, "Update available")
             compare(findChild(chess, "artCardDetail").color, Theme.warningText)
             compare(findChild(stream, "artCardDetail").color, Theme.textDim)

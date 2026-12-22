@@ -23,9 +23,9 @@ Item {
         id: watchComponent
         QtObject {
             id: watch
-            property Item target: null
+            property ArtGrid target: null
             property real most: 0
-            readonly property real shown: target.headOpacity
+            readonly property real shown: target ? target.headOpacity : 0
             onShownChanged: watch.most = Math.max(watch.most, shown)
         }
     }
