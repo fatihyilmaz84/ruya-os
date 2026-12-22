@@ -295,6 +295,118 @@ function Do-Build([string]$Target) {
     Invoke-Native "cmake build$(if ($Target) { " ($Target)" })" { & $script:CMake --build $ShellBuild --config Release @targetArgs -- -m '-v:minimal' -nologo }   # quoted: PS 5.1 splits -v:x
 }
 
+# The limit on services\target (RUY-2066): cargo never removes the files a changed Cargo.lock or toolchain replaces. Runs
+# before the full test's rust part, under the full-test lock. Over $MaxGB it removes this checkout's two dev folders (the
+# tests build there too) and the build after it is a cold one; target\release stays.
+#   Size: the files of the two `deps` folders, 97 % of the whole and one flat listing each (no walk of 90,000 files).
+#   Delete: the folder is renamed first. Windows refuses that while a file in it is open (cargo's build lock), and a delete
+#   that stops half way leaves a folder cargo never looks at; the next run tries it again. A junction or link on the way to
+#   a folder is refused, one inside it goes as a link: `rd /s` does not follow it (.NET's delete stops at one).
+function Limit-RustTarget([string]$Root = $Repo, [double]$MaxGB = 20) {
+    $Root = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $target = Join-Path $Root "services\target"
+    $said = New-Object System.Collections.Generic.List[string]
+    $bytes = [long]0; $dirs = @()
+    foreach ($sub in "debug", "x86_64-unknown-linux-gnu\debug") {
+        $dir = Join-Path $target $sub
+        $link = ""
+        for ($d = $dir; $d.Length -gt $Root.Length; $d = Split-Path -Parent $d) {
+            if ((Test-Path -LiteralPath $d) -and ([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint)) { $link = $d }
+        }
+        if ($link) { $said.Add("WARNING: $link is a link, left alone"); continue }
+        if (Test-Path -LiteralPath (Split-Path -Parent $dir)) {
+            foreach ($old in [IO.Directory]::GetDirectories((Split-Path -Parent $dir), "debug.removing-*")) { Remove-RustTargetFolder $old $said }
+        }
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        $dirs += $dir
+        $deps = Join-Path $dir "deps"
+        if (Test-Path -LiteralPath $deps) { foreach ($f in ([IO.DirectoryInfo]$deps).EnumerateFiles()) { $bytes += $f.Length } }
+    }
+    $did = "under the limit of $MaxGB GB, kept"
+    if ($bytes -gt $MaxGB * 1GB) {
+        # A test program that runs does not hold its folder's name (the rename would work), but Windows opens no running
+        # program for writing. The process list is no answer: under load it had a new process without its path.
+        $busy = @(foreach ($dir in $dirs) { if (Test-Path -LiteralPath "$dir\deps") { foreach ($exe in [IO.Directory]::GetFiles("$dir\deps", "*.exe")) {
+            try { [IO.File]::Open($exe, "Open", "ReadWrite", "ReadWrite, Delete").Dispose() } catch { $exe; break } } } })
+        $did = "over the limit of $MaxGB GB, NOT removed: "
+        if ($busy) { $did += "$(Split-Path -Leaf $busy[0]) runs there" }
+        else {
+            $gone = 0
+            foreach ($dir in $dirs) {
+                $away = "$dir.removing-$([DateTime]::UtcNow.Ticks)"
+                try { [IO.Directory]::Move($dir, $away) } catch { $said.Add("WARNING: $dir is in use, left alone: $($_.Exception.InnerException.Message)"); continue }
+                $gone++
+                Remove-RustTargetFolder $away $said
+            }
+            if ($gone) { $did = "over the limit of $MaxGB GB, removed $gone of $($dirs.Count) dev folders: a cold build follows" } else { $did += "a build runs there" }
+        }
+    }
+    Write-Host ("    services\target: {0:N1} GB, {1}" -f ($bytes / 1GB), $did)
+    foreach ($s in $said) { Write-Host "    $s" -ForegroundColor Yellow }
+}
+
+function Remove-RustTargetFolder([string]$Path, $Said) {
+    $r = Invoke-NativeCaptured "$env:SystemRoot\System32\cmd.exe" @("/d", "/c", "rd /s /q `"$Path`"") "rust-target-rd"
+    if (Test-Path -LiteralPath $Path) { $Said.Add("WARNING: $Path is not all removed, the next full test tries again: $($r.Text.Trim())") }
+}
+
+# RUY-2066: Limit-RustTarget on a small stand-in checkout with a limit of 1 MB.
+function Test-RustTargetLimit {
+    $fx = Join-Path $Repo "output\rust-target-fixture"
+    $debug = Join-Path $fx "services\target\debug"; $linux = Join-Path $fx "services\target\x86_64-unknown-linux-gnu\debug"
+    $release = Join-Path $fx "services\target\release"; $other = Join-Path $fx "other"; $kept = Join-Path $other "kept.txt"
+    $bad = @()
+    $run = { param([double]$MaxGB = 0.001) @(Limit-RustTarget $fx $MaxGB 6>&1 | ForEach-Object { "$_" }) -join " " }
+    $fill = {
+        foreach ($d in "$debug\deps", "$linux\deps", $release, $other) { [void][IO.Directory]::CreateDirectory($d) }
+        foreach ($f in "$debug\deps\a.pdb", "$linux\deps\b.rmeta") { [IO.File]::WriteAllBytes($f, (New-Object byte[] 800KB)) }
+        [IO.File]::WriteAllText("$release\ruya-pack.exe", "x"); [IO.File]::WriteAllText($kept, "x")
+    }
+    # What the call has to say, and whether each of the two folders is still there.
+    $check = { param($Name, $Text, $Want, $DebugStays, $LinuxStays)
+        if ($Text -notmatch $Want -or (Test-Path "$debug\deps") -ne $DebugStays -or (Test-Path "$linux\deps") -ne $LinuxStays -or
+            -not (Test-Path "$release\ruya-pack.exe") -or -not (Test-Path $kept)) { "${Name}: '$Text', debug $(Test-Path "$debug\deps"), linux $(Test-Path "$linux\deps")" } }
+    $exe = $null
+    $said = New-Object System.Collections.Generic.List[string]
+    try {
+        Remove-RustTargetFolder $fx $said
+        $bad += $said
+        $text = & $run
+        & $fill
+        $bad += & $check "no target" $text "0[.,]0 GB, under the limit" $true $true
+        $bad += & $check "under" (& $run 0.01) "under the limit of .* kept" $true $true
+        # Each folder alone is under 1 MB, together they are over. The junction inside goes, what it points to stays.
+        New-Item -ItemType Junction -Path "$debug\link" -Target $other | Out-Null
+        $bad += & $check "over, a junction inside" (& $run) "removed 2 of 2 dev folders: a cold build follows$" $false $false
+        & $fill
+        $lock = [IO.File]::Open("$debug\.cargo-lock", "Create", "ReadWrite", "ReadWrite, Delete")
+        try { $bad += & $check "cargo's lock held" (& $run) "removed 1 of 2 .*WARNING: .*debug is in use, left alone" $true $false } finally { $lock.Close() }
+        & $fill
+        # What an earlier delete left (a file is open): a warning, the call goes on, and the next one removes the rest.
+        $rest = "$debug.removing-1"; [void][IO.Directory]::CreateDirectory($rest)
+        $lock = [IO.File]::Open("$rest\held", "Create", "ReadWrite", "None")
+        try { $bad += & $check "a delete that stops" (& $run) "removed 2 of 2 .*WARNING: .*debug\.removing-1 is not all removed" $false $false } finally { $lock.Close() }
+        $bad += & $check "the next run" (& $run) "0[.,]0 GB, under the limit .* kept$" $false $false
+        if (Test-Path $rest) { $bad += "the next run did not remove the rest" }
+        # A target folder that is itself a junction, to a folder that is over the limit.
+        $away = Join-Path $fx "elsewhere"; [void][IO.Directory]::CreateDirectory("$away\debug\deps"); [void][IO.Directory]::CreateDirectory("$fx\linked\services")
+        [IO.File]::WriteAllBytes("$away\debug\deps\a.pdb", (New-Object byte[] 2MB))
+        New-Item -ItemType Junction -Path "$fx\linked\services\target" -Target $away | Out-Null
+        $text = @(Limit-RustTarget "$fx\linked" 0.001 6>&1 | ForEach-Object { "$_" }) -join " "
+        if ($text -notmatch "WARNING: .*services.target is a link, left alone" -or -not (Test-Path "$away\debug\deps\a.pdb")) { $bad += "a linked target: '$text'" }
+        # Last: a program that was just ended may hold its file for a moment longer, so nothing after this needs it gone.
+        & $fill
+        Copy-Item (Join-Path $env:SystemRoot "System32\PING.EXE") "$debug\deps\ruya_x-1.exe"
+        $exe = Start-Process "$debug\deps\ruya_x-1.exe" "-n 120 127.0.0.1" -PassThru -WindowStyle Hidden
+        $bad += & $check "a test program runs" (& $run) "NOT removed: ruya_x-1\.exe runs there$" $true $true
+    } finally {
+        if ($exe) { Stop-Process -Id $exe.Id -Force -ErrorAction SilentlyContinue; $exe.WaitForExit() }
+        Remove-RustTargetFolder $fx $said   # what stays is removed by the next run
+    }
+    foreach ($b in $bad) { Write-Host "    $b" -ForegroundColor Yellow }
+    Record "services\target limit self-check (over and under it, cargo's lock, a running test program, a delete that stops, junctions; release stays, RUY-2066)" ($bad.Count -eq 0)
+}
+
 function Do-Rust {
     Step "Rust: fmt"
     Push-Location $Services
@@ -3342,6 +3454,8 @@ function Test-ScriptSelfChecks {
     Test-NativeCaptureStalls
     Test-CMakeConfigureCapture
     Test-QmlNameParsing
+    Step "services\target limit self-check (RUY-2066)"
+    Test-RustTargetLimit
     Test-AppLintCoverage
     Test-Duplicates
     Test-KitBoundary
@@ -4063,7 +4177,7 @@ switch ($Command) {
                 Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-TestParts; Test-GameSettingsSchema
                 Start-Parts $treeBefore -Full:$Full
                 Invoke-Part "vmlint" { Test-VmChecks }
-                Invoke-Part "rust" { Do-Rust }
+                Invoke-Part "rust" { Limit-RustTarget; Do-Rust }
                 Test-CargoDeny; Test-Conformance; Test-ScriptSelfChecks
                 Invoke-Part "qt" { Do-Shell }
                 Complete-Parts $treeBefore
