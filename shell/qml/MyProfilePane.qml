@@ -36,7 +36,7 @@ ProfilePaneBase {
         if (renamedTo.length === 0 || me.name !== renamedTo)
             return
         renamedTo = ""
-        renameRow.forceActiveFocus()
+        takeFocus(renameRow)
         ensureFocusedVisible()
     }
 

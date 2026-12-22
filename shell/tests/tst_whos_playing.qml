@@ -73,6 +73,11 @@ Item {
             DeviceSettings.reducedMotion = false
             DeviceSettings.pauseGamesInHub = true
             Library.resetMockForTests("")
+            Play.mockReset()
+            Store.mockReset()
+            Storage.mockReset(false)
+            Bluetooth.mockReset()
+            Usage.mockReset()
             Session.mockReset()
             Profiles.resetMockForTests("seeded")
             Profiles.mockSetAvailable(true)
@@ -488,6 +493,241 @@ Item {
             tryVerify(() => inside(focusItem(), "page_settings"), 2000)
             keyClick(Qt.Key_Escape)
             tryVerify(() => !tc.shell.pageOpen && focusItem() === card, 2000, "Home where the player was")
+        }
+
+        // ---- every page under it: a page moves the focus only while it has it (Page.settleFocus) ----
+
+        // What a page needs to have something to show. A page that is not here opens with none, so a new one is tested too.
+        readonly property var pageParams: ({
+            storeSystem: { system: "gba", systemName: "Game Boy Advance" },
+            appDetail: { id: "flatpak:play.com.example.starhopper" },
+            controller: { id: host.dualSense },
+            buttonTest: { id: host.dualSense },
+            controls: { id: host.dualSense },
+            controlsRemap: { id: host.dualSense },
+            controlsStick: { id: host.dualSense, side: "left" },
+            managedProfile: { id: "p2" },
+            appPermissions: { appId: "org.example.Puzzle" },
+            playCompatibility: { id: "flatpak:play.com.example.starhopper" },
+            gameOptions: { id: "flatpak:play.com.example.starhopper" },
+            activityGame: { appId: "org.example.Puzzle" },
+            installPackage: { path: Play.mockPath("starhopper") }
+        })
+        // Everything the pages show comes, or goes.
+        function fillAll() {
+            Library.resetMockForTests("play")
+            Play.mockSetDriveMounted(true)
+            Storage.mockReset(true)
+            Store.mockCatalogChanged()
+            Bluetooth.mockPopulate()
+            Usage.mockTouch("p1")
+        }
+        function emptyAll() {
+            Library.resetMockForTests("empty")
+            Play.mockSetDriveMounted(false)
+            Storage.mockReset(false)
+            Store.mockServiceLost()
+            Input.mockRemoveDevice(host.dualSense)
+            Bluetooth.mockReset()
+            Usage.mockFailNextRefresh("failed")
+            Usage.mockTouch("p1")
+        }
+        function test_every_page_under_it_data() {
+            const shell = shellComponent.createObject(host) as Shell
+            const keys = Object.keys(shell.builtinPages)
+            shell.destroy()
+            const rows = []
+            for (const key of keys) {
+                rows.push({ tag: key + " opens", key: key, before: false })
+                rows.push({ tag: key + " fills", key: key, before: true, start: emptyAll, change: fillAll })
+                rows.push({ tag: key + " empties", key: key, before: true, start: fillAll, change: emptyAll })
+            }
+            return rows
+        }
+        function test_every_page_under_it(data) {
+            signIn()
+            Library.resetMockForTests("play")
+            if (data.start)
+                data.start()
+            const open = () => tc.shell.openPage(data.key, pageParams[data.key] ?? {})
+            if (data.before) {
+                open()
+                wait(100)                                           // the answers, and what the page does with them
+            }
+            askWith(host.pro)
+            if (!data.before)
+                open()
+            else
+                data.change()
+            wait(300)
+            verify(prompt().shown)
+            verify(inside(focusItem(), "whosPlaying"), "the prompt keeps the focus, not " + focusItem())
+            keyClick(Qt.Key_Down)
+            verify(find("whosPlayingNotNow").activeFocus, "Down answers")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !prompt().shown, 2000, "A answers")
+            wait(50)
+            const page = tc.shell.pageOpen ? find("page_" + tc.shell.currentPage) : null
+            if (!page) {
+                verify(data.before && inside(focusItem(), "homeColumn") || find("homePlay").activeFocus || inside(focusItem(), "heroBlock"),
+                       "the page closed by itself: Home, not " + focusItem())
+                return
+            }
+            compare(tc.shell.focusRepairs, 0, "the page settled, without the net for a lost focus")
+            const on = focusItem()
+            const at = data.tag + ": " + on
+            for (let p = on; p !== page; p = p.parent)
+                verify(p, at + " is in the page")
+            verify(on.visible && on.enabled, at + " can be seen and used")
+            if (on === page || page.idleHolders.includes(on))
+                verify(!page.hints.some(h => h.action === "accept"), at + " has nothing to select, and the hint bar says so")
+            const pages = tc.shell.slotCount
+            keyPress(Qt.Key_Escape)                                 // held: the button test takes a short press as any other
+            tryVerify(() => tc.shell.slotCount < pages, 3000, "Back works")
+            keyRelease(Qt.Key_Escape)
+        }
+
+        // An install ends under it: the page tells the player when it has the focus back.
+        function test_an_install_that_ends_under_it_data() {
+            return [{ tag: "done", fixture: "starhopper", focus: "installPlay" }, { tag: "failed", fixture: "flaky", focus: "installResultOk" }]
+        }
+        function test_an_install_that_ends_under_it(data) {
+            signIn()
+            tc.shell.openPage("installPackage", { path: Play.mockPath(data.fixture) })
+            tryVerify(() => find("installButton").activeFocus, 3000)
+            Play.mockPauseAtPercent(30)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("installConfirm").shown, 2000)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("installCancel").activeFocus, 3000)
+            tryVerify(() => (Play.jobs[Play.mockPath(data.fixture)]?.percent ?? 0) >= 30, 5000, "the job waits")
+            askWith(host.pro)
+            Play.mockPauseJobs(false)
+            tryVerify(() => !find("page_installPackage").working, 15000, "the job ended")
+            verifyKept("the install ended")
+            verify(!find("installResult").shown, "no dialog under it")
+            notNow()
+            tryVerify(() => find(data.focus).activeFocus, 2000)
+            keyClick(Qt.Key_Return)
+            if (data.tag === "failed")
+                tryVerify(() => find("installButton").activeFocus, 2000, "OK goes back to Install")
+        }
+
+        // The answer to a search that was left arrives under it.
+        function test_a_late_search_answer_under_it() {
+            signIn()
+            tc.shell.openPage("store")
+            const page = find("page_store")
+            tryVerify(() => page.activeFocus && !page.idleHolders.includes(focusItem()), 2000)
+            page.beginSearch("block")
+            tryVerify(() => find("storeResults").activeFocus, 2000)
+            Store.mockSearchReplyDelay(200)
+            page.endSearch()
+            askWith(host.pro)
+            wait(400)
+            Store.mockSearchReplyDelay(0)
+            verifyKept("the answer came")
+            notNow()
+            tryVerify(() => page.activeFocus && page.currentRowIndex() >= 0, 2000, "the first row, as without the prompt, not " + focusItem())
+        }
+
+        // The game page checks an admin's PIN, and the answer comes under it.
+        function test_a_pin_answer_under_it() {
+            signIn()
+            Library.resetMockForTests("play")
+            tc.shell.openPage("appDetail", pageParams.appDetail)
+            const page = find("page_appDetail")
+            tryVerify(() => page.activeFocus && page.stopRows().length > 1, 2000)
+            const rows = page.stopRows()
+            rows[rows.length - 1][0].forceActiveFocus()
+            page.pinStep = "working"
+            askWith(host.pro)
+            Profiles.verifyAdminFinished("p1", "wrong-pin", 2, 0)
+            compare(page.pinStep, "idle")
+            verifyKept("the PIN was checked")
+            notNow()
+            tryVerify(() => page.stopRows()[0][0].activeFocus, 2000, "the first button, as without the prompt, not " + focusItem())
+            compare(tc.shell.focusRepairs, 0)
+        }
+
+        // A settings pane's answer after a PIN pad comes under it: the prompt keeps the focus, then the pane has it on the row.
+        function test_a_settings_answer_under_it_data() {
+            return [{ tag: "a rename fails", pane: "paneMyProfile", from: "rowWho", row: "rowRenameMe",
+                      answer: p => p.restoreFocus() },
+                    { tag: "a rename is done", pane: "paneMyProfile", from: "rowWho", row: "rowRenameMe",
+                      answer: p => { p.renamedTo = p.me.name; p.runPendingFocus() } }]
+        }
+        function test_a_settings_answer_under_it(data) {
+            signIn()
+            tc.shell.openPage("settings", { category: "myprofile" })
+            tryVerify(() => find(data.pane) !== null && find(data.row) !== null, 3000)
+            const pane = find(data.pane)
+            find(data.row).forceActiveFocus()
+            pane.returnTo = focusItem()
+            find(data.from).forceActiveFocus()
+            askWith(host.pro)
+            data.answer(pane)
+            wait(50)
+            verifyKept(data.tag)
+            notNow()
+            tryVerify(() => pane.activeFocus && focusItem().visible && focusItem().enabled, 2000, "a row of the pane, not " + focusItem())
+            compare(tc.shell.focusRepairs, 0)
+        }
+
+        // The PIN for a rollback is right, and the answer comes under it: the question waits for the player.
+        function test_the_rollback_question_under_it() {
+            signIn()
+            tc.shell.openPage("settings", { category: "system" })
+            tryVerify(() => find("paneSystem") !== null && find("paneSystem").focusableRows().length > 0, 3000)
+            const pane = find("paneSystem")
+            pane.focusableRows()[0].forceActiveFocus()
+            pane.beginModal()
+            pane.rollbackStep = "working"
+            askWith(host.pro)
+            Profiles.verifyAdminFinished("p1", "ok", 0, 0)
+            wait(50)
+            verifyKept("the PIN is right")
+            verify(find("updateRollbackConfirm") === null, "no question under it")
+            notNow()
+            tryVerify(() => find("updateRollbackConfirm") !== null && inside(focusItem(), "updateRollbackConfirm"), 2000, "the question, not " + focusItem())
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => pane.rollbackStep === "idle" && pane.activeFocus, 2000, "Back leaves it")
+            wait(50)
+            verify(!find("updateRollbackConfirm").shown, "and it is not asked again")
+        }
+
+        // "Keep this resolution?" lies over the prompt (04, z 40): it keeps the focus when the prompt goes, then what is on top has it.
+        function test_the_prompt_goes_under_keep_this_resolution_data() { return [{ tag: "home", hub: false }, { tag: "hub", hub: true }] }
+        function test_the_prompt_goes_under_keep_this_resolution(data) {
+            signIn()
+            let on = toHomeCard()
+            if (data.hub) {
+                keyClick(Qt.Key_HomePage)
+                tryVerify(() => find("systemPanel").open && inside(focusItem(), "systemPanel"), 2000)
+                on = focusItem()
+            }
+            askWith(host.pro)
+            const dialog = find("modeConfirm")
+            dialog.shown = true
+            verify(inside(focusItem(), "modeConfirm"))
+            Input.mockRemoveDevice(host.pro)
+            tryVerify(() => !prompt().shown, 2000, "the asking pad went")
+            wait(50)
+            verify(inside(focusItem(), "modeConfirm"), "the dialog keeps the focus, not " + focusItem())
+            dialog.shown = false
+            tryVerify(() => focusItem() === on, 2000, "the item the player was on, not " + focusItem())
+        }
+
+        function test_a_page_that_opens_under_keep_this_resolution() {
+            signIn()
+            const dialog = find("modeConfirm")
+            dialog.shown = true
+            tc.shell.openPage("games")
+            wait(50)
+            verify(inside(focusItem(), "modeConfirm"), "the dialog keeps the focus, not " + focusItem())
+            dialog.shown = false
+            tryVerify(() => find("gamesGrid").activeFocus, 2000, "the page on top now, not " + focusItem())
+            compare(tc.shell.focusRepairs, 0, "the dialog handed it on, not the net for a lost focus")
         }
 
         // The Hub keeps the focus by the same rule, with the prompt over it and without.

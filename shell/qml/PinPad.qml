@@ -50,6 +50,9 @@ FocusScope {
     readonly property var modalHints: [{ action: "accept", text: qsTr("Select") },
                                        { action: "back", text: entered.length > 0 ? qsTr("Delete") : qsTr("Back") }]
 
+    // Whose pad it is, a focus scope: gets the focus back when the pad closes with it. null: the user sees to it in `closed`.
+    property Item owner: null
+
     signal closed()
     signal collected(string pin)        // collect modes: the PIN the user entered (and confirmed)
     signal cancelled()                  // collect and admin modes: closed without a PIN
@@ -138,9 +141,12 @@ FocusScope {
     }
 
     function close() {
+        const had = activeFocus
         shown = false
         entered = ""                   // a half-typed PIN never outlives the pad (sign-out, the screen saver)
         firstEntry = ""
+        if (had && owner)
+            owner.forceActiveFocus()
         closed()
     }
 

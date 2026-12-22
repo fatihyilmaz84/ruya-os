@@ -554,6 +554,7 @@ Page {
         width: parent ? parent.width : 0
         height: parent ? parent.height : 0
         u: page.u
+        owner: page
         onCollected: pin => {
             if (page.pinStep === "pin") {
                 page.pinStep = "working"
@@ -563,7 +564,7 @@ Page {
         onCancelled: {
             if (page.pinStep === "pin") {
                 page.pinStep = "idle"
-                page.focusFirst()
+                page.toContent()
             }
         }
     }
@@ -574,7 +575,7 @@ Page {
             if (page.pinStep !== "working")
                 return
             page.pinStep = "idle"
-            page.focusFirst()
+            page.toContent()
             if (status === "ok") {
                 page.start(page.installed ? "update" : "install")
             } else {
@@ -680,7 +681,7 @@ Page {
         return rows.filter(r => r.length > 0)
     }
 
-    function focusFirst() {
+    function focusContent() {
         const rows = stopRows()
         if (rows.length > 0)
             rows[0][0].forceActiveFocus()
@@ -1263,7 +1264,7 @@ Page {
         if (target && target.visible && target.enabled)
             target.forceActiveFocus()
         else
-            focusFirst()
+            focusContent()
     }
 
     // The Text sheet (04 §5), in the modal layer and built on its first opening.

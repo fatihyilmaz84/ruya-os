@@ -56,22 +56,21 @@ Page {
                 page.installedPaths = page.installedPaths.concat([key])
         }
         function onSourcesChanged() {
-            Qt.callLater(page.keepFocus)
+            Qt.callLater(page.settleFocus)
         }
     }
 
-    // The list lost its rows under the focus (a drive was unplugged): the focus goes to the page, which has
-    // nothing to select, and Back still works.
-    function keepFocus() {
-        if (!empty && !list.activeFocus && page.activeFocus)
-            list.forceActiveFocus()
+    // The list, or (it lost its rows: a drive was unplugged) the page, which has nothing to select; Back still works.
+    function focusContent() {
         if (empty)
             page.forceActiveFocus()
+        else
+            list.forceActiveFocus()
     }
 
     Component.onCompleted: {
         Play.refreshSources()
-        Qt.callLater(keepFocus)
+        page.toContent()
     }
 
     Text {

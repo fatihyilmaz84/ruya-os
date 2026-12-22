@@ -451,6 +451,10 @@ FocusScope {
             whosPlaying.returnTo = target ?? null
             return
         }
+        if (modeConfirm.shown) {
+            modeConfirm.returnTo = target ?? null       // "Keep this resolution?" lies over everything and gives it back
+            return
+        }
         if (target && target.visible && target.enabled)
             target.forceActiveFocus()
         else if (closeOffersForceQuit)
@@ -3131,10 +3135,11 @@ FocusScope {
         // with the Hub open it stays in the Hub; else to what is on top (an app that came to the front meanwhile).
         onClosed: target => {
             if (systemPanel.open) {
-                if (target && target.visible && target.enabled && root.hasAncestor(target, systemPanel))
-                    target.forceActiveFocus()
+                const to = target && target.visible && target.enabled && root.hasAncestor(target, systemPanel) ? target : systemPanel.actions
+                if (modeConfirm.shown)
+                    modeConfirm.returnTo = to
                 else
-                    systemPanel.actions.forceActiveFocus()
+                    to.forceActiveFocus()
             } else {
                 root.focusCurrent(target)
             }
@@ -3148,6 +3153,7 @@ FocusScope {
         anchors.fill: parent
         z: 40
         u: root.u
+        onClosed: handed => { if (!handed) root.focusCurrent() }
     }
 
     // The screen saver and the dark screen (T-202): above everything, the OSD and the dialogs too.

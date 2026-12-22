@@ -29,7 +29,7 @@ SettingsPane {
     property string message: ""
     property bool messageIsError: false
     property bool zoneAsked: false         // a zone chosen in this pane's picker is on its way
-    property string rollbackStep: "idle"     // idle | pin | confirm | working
+    property string rollbackStep: "idle"     // idle | pin | working | ask (the PIN is right) | confirm
     property Item returnTo: null
 
     // A sensor row: label, a mark and its word when the level is not normal, and the value. A drive's
@@ -220,7 +220,7 @@ SettingsPane {
     function restoreFocus() {
         const target = returnTo
         if (target && target.visible && target.enabled)
-            target.forceActiveFocus()
+            takeFocus(target)
         Qt.callLater(keepFocus)
     }
     // The rollback row disappears once the rollback is done: move to the update row.
@@ -240,6 +240,20 @@ SettingsPane {
         pad.collect(qsTr("Enter your PIN"), false)
     }
 
+    // The question takes the focus, so it waits until the pane has it ("Who's playing?" can be up, RUY-2096).
+    function askRollback() {
+        if (rollbackStep !== "ask" || !activeFocus)
+            return
+        rollbackStep = "confirm"
+        rollbackSlot.active = true
+        rollbackConfirm.customTitle = qsTr("Roll back to the previous version?")
+        rollbackConfirm.detail = qsTr("The console starts the previous version the next time it restarts.")
+        rollbackConfirm.customConfirmName = qsTr("Roll back now")
+        rollbackConfirm.open("custom")
+    }
+
+    onActiveFocusChanged: if (activeFocus) Qt.callLater(askRollback)
+
     function abortRollback() {
         rollbackStep = "idle"
         restoreFocus()
@@ -256,6 +270,7 @@ SettingsPane {
             PinPad {
                 objectName: "updatePinPad"
                 u: pane.u
+                owner: pane
                 onCollected: pin => {
                     if (pane.rollbackStep === "pin") {
                         pane.rollbackStep = "working"
@@ -322,12 +337,8 @@ SettingsPane {
             if (pane.rollbackStep !== "working")
                 return
             if (status === "ok") {
-                pane.rollbackStep = "confirm"
-                rollbackSlot.active = true
-                pane.rollbackConfirm.customTitle = qsTr("Roll back to the previous version?")
-                pane.rollbackConfirm.detail = qsTr("The console starts the previous version the next time it restarts.")
-                pane.rollbackConfirm.customConfirmName = qsTr("Roll back now")
-                pane.rollbackConfirm.open("custom")
+                pane.rollbackStep = "ask"
+                pane.askRollback()
             } else {
                 Sfx.error()
                 pane.rollbackStep = "idle"

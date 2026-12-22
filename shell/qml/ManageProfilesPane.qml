@@ -83,10 +83,7 @@ ProfilePaneBase {
         const target = (next ? rowFor(next.id) : null) ?? addRow
         report(qsTr("Profile “%1” deleted.").arg(openedName), false)
         openedId = ""
-        if (pane.activeFocus)
-            target.forceActiveFocus()
-        else
-            target.focus = true
+        takeFocus(target)
         ensureFocusedVisible()
     }
 
@@ -138,7 +135,7 @@ ProfilePaneBase {
                 pane.adding = false
                 pane.report(qsTr("Profile “%1” created.").arg(created), false)
                 Notifications.showNamed(NamedToasts.profileCreated, created, "success")
-                addRow.forceActiveFocus()
+                pane.takeFocus(addRow)
                 pane.ensureFocusedVisible()
             } else {
                 Sfx.back()
