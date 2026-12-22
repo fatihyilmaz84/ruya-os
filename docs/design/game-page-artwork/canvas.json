@@ -1,0 +1,798 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T18:00:00Z"
+ },
+ "title": "RuyaOS Game Page Artwork",
+ "launch": {
+  "view": "canvas",
+  "page": "whole"
+ },
+ "pages": [
+  {
+   "id": "choose",
+   "name": "1 The choice: A"
+  },
+  {
+   "id": "whole",
+   "name": "2 The whole page"
+  },
+  {
+   "id": "page",
+   "name": "3 On the screen"
+  },
+  {
+   "id": "kinds",
+   "name": "4 Kinds of games"
+  },
+  {
+   "id": "sizes",
+   "name": "5 Sizes"
+  },
+  {
+   "id": "move",
+   "name": "6 Way in and background"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "The screen (source of every board)",
+   "page": "move",
+   "x": 0,
+   "y": 2500
+  },
+  "A-wide.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "A · Cover beside the name, artwork behind (chosen)",
+   "page": "choose",
+   "x": 0,
+   "y": 0
+  },
+  "B-wide.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "B · Artwork only, as on Home",
+   "page": "choose",
+   "x": 2000,
+   "y": 0
+  },
+  "C-wide.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "C · Large cover, soft artwork",
+   "page": "choose",
+   "x": 4000,
+   "y": 0
+  },
+  "A-boxart.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "A · Only a cover: the same cover, soft, as the ground",
+   "page": "choose",
+   "x": 0,
+   "y": 1500
+  },
+  "B-boxart.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "B · Only a cover",
+   "page": "choose",
+   "x": 2000,
+   "y": 1500
+  },
+  "C-boxart.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "C · Only a cover",
+   "page": "choose",
+   "x": 4000,
+   "y": 1500
+  },
+  "A-none.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "A · No picture at all",
+   "page": "choose",
+   "x": 0,
+   "y": 3000
+  },
+  "B-none.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "B · No picture at all",
+   "page": "choose",
+   "x": 2000,
+   "y": 3000
+  },
+  "C-none.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "C · No picture at all",
+   "page": "choose",
+   "x": 4000,
+   "y": 3000
+  },
+  "Play.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Installed",
+   "page": "page",
+   "x": 0,
+   "y": 0
+  },
+  "Play-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Installed · Türkçe",
+   "page": "page",
+   "x": 2000,
+   "y": 0
+  },
+  "Play-light.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Installed · Daylight",
+   "page": "page",
+   "x": 4000,
+   "y": 0
+  },
+  "Play-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "Installed · 720p",
+   "page": "page",
+   "x": 6000,
+   "y": 0
+  },
+  "Play-tr-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "Installed · Türkçe · 720p",
+   "page": "page",
+   "x": 7360,
+   "y": 0
+  },
+  "Scroll-shots.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Down: Screenshots",
+   "page": "page",
+   "x": 0,
+   "y": 1500
+  },
+  "Scroll-about.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Down: About",
+   "page": "page",
+   "x": 2000,
+   "y": 1500
+  },
+  "Scroll-activity.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Down: Your activity",
+   "page": "page",
+   "x": 4000,
+   "y": 1500
+  },
+  "Scroll-info.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Down: Information, with who made it",
+   "page": "page",
+   "x": 6000,
+   "y": 1500
+  },
+  "Scroll-manage.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Down: the end of the page",
+   "page": "page",
+   "x": 8000,
+   "y": 1500
+  },
+  "Scroll-light.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Down · Daylight",
+   "page": "page",
+   "x": 0,
+   "y": 3000
+  },
+  "Scroll-bright.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Down · the brightest picture",
+   "page": "page",
+   "x": 2000,
+   "y": 3000
+  },
+  "Scroll-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Down · Türkçe",
+   "page": "page",
+   "x": 4000,
+   "y": 3000
+  },
+  "Scroll-tr-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "Down · Türkçe · 720p",
+   "page": "page",
+   "x": 6000,
+   "y": 3000
+  },
+  "Scroll-performance.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Down · Performance tier: no blur",
+   "page": "page",
+   "x": 7360,
+   "y": 3000
+  },
+  "Running.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Running",
+   "page": "page",
+   "x": 0,
+   "y": 4500
+  },
+  "Running-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Running · Türkçe",
+   "page": "page",
+   "x": 2000,
+   "y": 4500
+  },
+  "Update.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Update ready",
+   "page": "page",
+   "x": 4000,
+   "y": 4500
+  },
+  "Not-installed.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Not installed (the Store opens this page)",
+   "page": "page",
+   "x": 6000,
+   "y": 4500
+  },
+  "Installing.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Installing",
+   "page": "page",
+   "x": 8000,
+   "y": 4500
+  },
+  "Bright.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "The brightest picture, dark theme",
+   "page": "page",
+   "x": 0,
+   "y": 6000
+  },
+  "Bright-aurora.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "The brightest picture, Aurora",
+   "page": "page",
+   "x": 2000,
+   "y": 6000
+  },
+  "Dark-light.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "A dark picture, Daylight",
+   "page": "page",
+   "x": 4000,
+   "y": 6000
+  },
+  "Not-installed-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Not installed · Türkçe",
+   "page": "page",
+   "x": 6000,
+   "y": 6000
+  },
+  "Not-installed-light.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Not installed · Daylight",
+   "page": "page",
+   "x": 8000,
+   "y": 6000
+  },
+  "Rom-snap.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "ROM with a game picture (snap)",
+   "page": "kinds",
+   "x": 0,
+   "y": 0
+  },
+  "Rom-cover.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "ROM with only a cover",
+   "page": "kinds",
+   "x": 2000,
+   "y": 0
+  },
+  "Rom-none.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "ROM with no picture",
+   "page": "kinds",
+   "x": 4000,
+   "y": 0
+  },
+  "Rom-drive.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "ROM, drive not connected",
+   "page": "kinds",
+   "x": 6000,
+   "y": 0
+  },
+  "Rom-long.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "A long name",
+   "page": "kinds",
+   "x": 8000,
+   "y": 0
+  },
+  "Rom-cover-light.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Only a cover · Daylight",
+   "page": "kinds",
+   "x": 0,
+   "y": 1500
+  },
+  "Rom-cover-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Only a cover · Türkçe",
+   "page": "kinds",
+   "x": 2000,
+   "y": 1500
+  },
+  "Rom-drive-tr-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "Drive not connected · Türkçe · 720p",
+   "page": "kinds",
+   "x": 4000,
+   "y": 1500
+  },
+  "Rom-none-light.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "No picture · Daylight",
+   "page": "kinds",
+   "x": 5360,
+   "y": 1500
+  },
+  "Port.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "A .play port, with who made it",
+   "page": "kinds",
+   "x": 0,
+   "y": 3000
+  },
+  "Port-needs.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "A .play port that needs your copy",
+   "page": "kinds",
+   "x": 2000,
+   "y": 3000
+  },
+  "Port-needs-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Needs your copy · Türkçe",
+   "page": "kinds",
+   "x": 4000,
+   "y": 3000
+  },
+  "Steam.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Steam game",
+   "page": "kinds",
+   "x": 6000,
+   "y": 3000
+  },
+  "App.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "An app",
+   "page": "kinds",
+   "x": 8000,
+   "y": 3000
+  },
+  "Follow-rm.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Follows: the ROM Manager game page",
+   "page": "kinds",
+   "x": 0,
+   "y": 4500
+  },
+  "Follow-package.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Follows: the package page (from USB)",
+   "page": "kinds",
+   "x": 2000,
+   "y": 4500
+  },
+  "App-light.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "An app · Daylight",
+   "page": "kinds",
+   "x": 4000,
+   "y": 4500
+  },
+  "App-scroll.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "An app, down",
+   "page": "kinds",
+   "x": 6000,
+   "y": 4500
+  },
+  "Size-125.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "125 %",
+   "page": "sizes",
+   "x": 0,
+   "y": 0
+  },
+  "Size-150.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "150 %",
+   "page": "sizes",
+   "x": 2000,
+   "y": 0
+  },
+  "Size-200.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "200 %: the cover gives way",
+   "page": "sizes",
+   "x": 4000,
+   "y": 0
+  },
+  "Size-over.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "10 % overscan",
+   "page": "sizes",
+   "x": 6000,
+   "y": 0
+  },
+  "Size-125-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "125 % · Running · Türkçe",
+   "page": "sizes",
+   "x": 0,
+   "y": 1500
+  },
+  "Size-150-rom.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "150 % · ROM · Türkçe",
+   "page": "sizes",
+   "x": 2000,
+   "y": 1500
+  },
+  "Size-200-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "200 % · Running · Türkçe",
+   "page": "sizes",
+   "x": 4000,
+   "y": 1500
+  },
+  "Size-200-scroll.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "200 % · down",
+   "page": "sizes",
+   "x": 6000,
+   "y": 1500
+  },
+  "Size-150-scroll.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "150 % · down",
+   "page": "sizes",
+   "x": 8000,
+   "y": 1500
+  },
+  "Whole-game.dc.html": {
+   "w": 1920,
+   "h": 2855,
+   "title": "A game",
+   "page": "whole",
+   "x": 0,
+   "y": 0
+  },
+  "Whole-port.dc.html": {
+   "w": 1920,
+   "h": 2469,
+   "title": "A .play port, with who made it",
+   "page": "whole",
+   "x": 2000,
+   "y": 0
+  },
+  "Whole-app.dc.html": {
+   "w": 1920,
+   "h": 2469,
+   "title": "An app",
+   "page": "whole",
+   "x": 4000,
+   "y": 0
+  },
+  "Whole-store.dc.html": {
+   "w": 1920,
+   "h": 2313,
+   "title": "A game that is not installed",
+   "page": "whole",
+   "x": 6000,
+   "y": 0
+  },
+  "Whole-rom.dc.html": {
+   "w": 1920,
+   "h": 1197,
+   "title": "A ROM: Information is all there is",
+   "page": "whole",
+   "x": 8000,
+   "y": 0
+  },
+  "Whole-game-tr.dc.html": {
+   "w": 1920,
+   "h": 2815,
+   "title": "A game · Türkçe",
+   "page": "whole",
+   "x": 0,
+   "y": 3100
+  },
+  "Whole-port-tr.dc.html": {
+   "w": 1920,
+   "h": 2469,
+   "title": "A .play port · Türkçe",
+   "page": "whole",
+   "x": 2000,
+   "y": 3100
+  },
+  "Whole-game-light.dc.html": {
+   "w": 1920,
+   "h": 2855,
+   "title": "A game · Daylight",
+   "page": "whole",
+   "x": 4000,
+   "y": 3100
+  },
+  "Whole-app-light.dc.html": {
+   "w": 1920,
+   "h": 2469,
+   "title": "An app · Daylight",
+   "page": "whole",
+   "x": 6000,
+   "y": 3100
+  },
+  "Way-in.dc.html": {
+   "w": 2980,
+   "h": 679,
+   "title": "From a card to the page",
+   "page": "move",
+   "x": 0,
+   "y": 0
+  },
+  "Grounds.dc.html": {
+   "w": 2980,
+   "h": 1318,
+   "title": "What stands behind the page, first one that exists",
+   "page": "move",
+   "x": 0,
+   "y": 900
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "A-wide.dc.html",
+  "B-wide.dc.html",
+  "C-wide.dc.html",
+  "A-boxart.dc.html",
+  "B-boxart.dc.html",
+  "C-boxart.dc.html",
+  "A-none.dc.html",
+  "B-none.dc.html",
+  "C-none.dc.html",
+  "Play.dc.html",
+  "Play-tr.dc.html",
+  "Play-light.dc.html",
+  "Play-720.dc.html",
+  "Play-tr-720.dc.html",
+  "Scroll-shots.dc.html",
+  "Scroll-about.dc.html",
+  "Scroll-activity.dc.html",
+  "Scroll-info.dc.html",
+  "Scroll-manage.dc.html",
+  "Scroll-light.dc.html",
+  "Scroll-bright.dc.html",
+  "Scroll-tr.dc.html",
+  "Scroll-tr-720.dc.html",
+  "Scroll-performance.dc.html",
+  "Running.dc.html",
+  "Running-tr.dc.html",
+  "Update.dc.html",
+  "Not-installed.dc.html",
+  "Installing.dc.html",
+  "Bright.dc.html",
+  "Bright-aurora.dc.html",
+  "Dark-light.dc.html",
+  "Not-installed-tr.dc.html",
+  "Not-installed-light.dc.html",
+  "Rom-snap.dc.html",
+  "Rom-cover.dc.html",
+  "Rom-none.dc.html",
+  "Rom-drive.dc.html",
+  "Rom-long.dc.html",
+  "Rom-cover-light.dc.html",
+  "Rom-cover-tr.dc.html",
+  "Rom-drive-tr-720.dc.html",
+  "Rom-none-light.dc.html",
+  "Port.dc.html",
+  "Port-needs.dc.html",
+  "Port-needs-tr.dc.html",
+  "Steam.dc.html",
+  "App.dc.html",
+  "Follow-rm.dc.html",
+  "Follow-package.dc.html",
+  "App-light.dc.html",
+  "App-scroll.dc.html",
+  "Size-125.dc.html",
+  "Size-150.dc.html",
+  "Size-200.dc.html",
+  "Size-over.dc.html",
+  "Size-125-tr.dc.html",
+  "Size-150-rom.dc.html",
+  "Size-200-tr.dc.html",
+  "Size-200-scroll.dc.html",
+  "Size-150-scroll.dc.html",
+  "Whole-game.dc.html",
+  "Whole-port.dc.html",
+  "Whole-app.dc.html",
+  "Whole-store.dc.html",
+  "Whole-rom.dc.html",
+  "Whole-game-tr.dc.html",
+  "Whole-port-tr.dc.html",
+  "Whole-game-light.dc.html",
+  "Whole-app-light.dc.html",
+  "Way-in.dc.html",
+  "Grounds.dc.html"
+ ],
+ "notes": {
+  "n-a-wide": {
+   "x": 0,
+   "y": -240,
+   "text": "A game with wide artwork",
+   "kind": "title1",
+   "maxW": 5760,
+   "page": "choose"
+  },
+  "n-a-boxart": {
+   "x": 0,
+   "y": 1260,
+   "text": "A ROM with only a cover",
+   "kind": "title1",
+   "maxW": 5760,
+   "page": "choose"
+  },
+  "n-a-none": {
+   "x": 0,
+   "y": 2760,
+   "text": "A game with no picture",
+   "kind": "title1",
+   "maxW": 5760,
+   "page": "choose"
+  },
+  "n-play": {
+   "x": 0,
+   "y": -240,
+   "text": "First screen",
+   "kind": "title1",
+   "maxW": 5760,
+   "page": "page"
+  },
+  "n-scroll-shots": {
+   "x": 0,
+   "y": 1260,
+   "text": "Scrolling down: the picture stays, goes soft and dark",
+   "kind": "title1",
+   "maxW": 5760,
+   "page": "page"
+  },
+  "n-running": {
+   "x": 0,
+   "y": 4260,
+   "text": "States",
+   "kind": "title1",
+   "maxW": 5760,
+   "page": "page"
+  },
+  "n-rom-snap": {
+   "x": 0,
+   "y": -240,
+   "text": "ROM games",
+   "kind": "title1",
+   "maxW": 5760,
+   "page": "kinds"
+  },
+  "n-port": {
+   "x": 0,
+   "y": 2760,
+   "text": ".play, Steam and apps",
+   "kind": "title1",
+   "maxW": 5760,
+   "page": "kinds"
+  },
+  "n-follow-rm": {
+   "x": 0,
+   "y": 4260,
+   "text": "Pages that follow",
+   "kind": "title1",
+   "maxW": 5760,
+   "page": "kinds"
+  },
+  "n-size-125": {
+   "x": 0,
+   "y": -240,
+   "text": "UI sizes",
+   "kind": "title1",
+   "maxW": 5760,
+   "page": "sizes"
+  },
+  "n-whole": {
+   "x": 0,
+   "y": -240,
+   "text": "The whole page, from top to bottom",
+   "kind": "title1",
+   "maxW": 5760,
+   "page": "whole"
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-18T12:00:00Z"
+  }
+ ]
+}

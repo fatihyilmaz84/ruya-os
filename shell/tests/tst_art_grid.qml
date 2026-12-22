@@ -119,6 +119,22 @@ Item {
             return caption.mapToItem(null, 0, caption.height).y
         }
 
+        // The grid has come to rest after a change of its room or size: the title done moving, the cursor's card in its cell, and
+        // the view on a whole row with that row among the whole ones, not past the last. "On a whole row, caption above the
+        // shade" is not enough: a layout pass before the grid's deferred scroll leaves it so with the card above the clip.
+        function atRest(grid) {
+            const rows = rowsScrolled(grid)
+            const top = Math.round(rows)
+            const row = Math.floor(grid.currentIndex / grid.columns)
+            const lowest = Math.max(0, Math.floor((grid.count - 1) / grid.columns) - grid.wholeRows + 1)
+            return (grid.headOpacity === 0 || grid.headOpacity === 1) && onWholeRow(grid)
+                && top <= lowest && row >= top && row < top + grid.wholeRows
+                && Math.abs(grid.currentItem.y - grid.originY - row * grid.cellHeight) < 0.5
+        }
+        function tryRest(grid, label) {
+            tryVerify(() => atRest(grid), 2000, label + ": the grid comes to rest, scrolled by " + rowsScrolled(grid) + " rows")
+        }
+
         // The focused card: whole, at full opacity, its caption above the fade of the shade.
         function checkFocusedClear(grid, label) {
             const card = grid.currentItem
@@ -308,6 +324,7 @@ Item {
                 tryVerify(() => headsAt(room ? 0 : 1), 2000, at + ": the title and the bar give way")
                 if (room)
                     tryVerify(() => Math.abs(cardTop() - nav.y - nav.height - 40 * grid.u) < 1, 2000, at + ": the first row stands 40 under the top bar")
+                tryRest(grid, at)
                 checkFocusedClear(grid, at)
                 keyClick(Qt.Key_Down)
                 compare(grid.currentIndex, columns)
@@ -338,9 +355,11 @@ Item {
                 tryCompare(Theme, "uiScale", scale / 100)
                 tryCompare(grid, "columns", columns)
                 tryCompare(grid, "headOpacity", scale === 100 ? 1 : 0)
+                // What a rendered frame may do before the grid's deferred scroll (Linux, train 13): here on every run.
+                grid.forceLayout()
                 compare(grid.ids[grid.currentIndex], id, at)
                 verify(grid.activeFocus && grid.currentItem.focused, at + ": its card shows the focus")
-                tryVerify(() => onWholeRow(grid) && captionFoot(grid.currentItem) <= shadeTop() + 0.5, 2000, at + ": at rest on a whole row")
+                tryRest(grid, at)
                 checkFocusedClear(grid, at)
             }
         }
@@ -421,11 +440,9 @@ Item {
             checkFocusedClear(grid, "1080p row 1")
             size(1280, 720)
             tryVerify(() => grid.height < 700, 2000, "the grid follows the window")
-            tryVerify(() => captionFoot(grid.currentItem) <= shadeTop() + 0.5, 2000,
-                      "the grid scrolls the card back above the shade")
             // The grid re-aligns after the resize (`onHeightChanged` -> Qt.callLater(scrollToCurrent)): until it has run, the
             // old contentY is read against the new row height (RUY-1383: "scrolled by 1.42 rows" under load).
-            tryVerify(() => onWholeRow(grid), 2000, "the grid comes to rest on a whole row after the resize")
+            tryRest(grid, "resized to 720p")
             checkFocusedClear(grid, "resized to 720p")
             checkScrolledByWholeRows(grid, "resized to 720p")
         }
