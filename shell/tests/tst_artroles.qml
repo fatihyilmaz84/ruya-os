@@ -132,7 +132,7 @@ Item {
             tc.shell.openSection("games")
             tryVerify(() => find("gameCard_" + item.id), 2000, "the card is in the grid")
             compare(find("gameCard_" + item.id).picture, item.art.cover)
-            compare(find("recentCard_" + item.id).picture, item.art.card)
+            compare(find("homeCard_continue_" + item.id).picture, item.art.card)
         }
 
         // ---- the surfaces ---------------------------------------------------------------------------
@@ -173,8 +173,8 @@ Item {
         function test_home_recent_card_data() { return artData() }
         function test_home_recent_card(data) {
             start()
-            tryVerify(() => find("recentCard_" + data.id), 2000, "the card is in the Recent row")
-            compare(find("recentCard_" + data.id).picture, data.art)
+            tryVerify(() => find("homeCard_continue_" + data.id), 2000, "the card is in the Recent row")
+            compare(find("homeCard_continue_" + data.id).picture, data.art)
         }
 
         function test_games_card_data() { return artData() }
@@ -200,9 +200,9 @@ Item {
             wait(900)
             grabImage(tc.shell).save(shotsDir + "/" + "160-artroles-home-card-only-1080p.png")
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("recentRow").activeFocus)
+            tryVerify(() => find("homeRow_continue").activeFocus)
             keyClick(Qt.Key_Right)
-            tryCompare(find("recentRow"), "currentIndex", 1)
+            tryCompare(find("homeRow_continue"), "currentIndex", 1)
             keyClick(Qt.Key_Up)
             wait(900)
             grabImage(tc.shell).save(shotsDir + "/" + "161-artroles-home-cover-only-1080p.png")

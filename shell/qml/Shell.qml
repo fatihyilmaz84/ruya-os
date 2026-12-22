@@ -2159,7 +2159,7 @@ FocusScope {
         // Moving along it changes the hero.
         ListView {
             id: recentRow
-            objectName: "recentRow"
+            objectName: "homeRow_continue"
             Accessible.role: Accessible.List
             Accessible.name: currentItem ? currentItem.Accessible.name : (root.recentIsFallback ? qsTr("Installed") : qsTr("Recent"))
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: root.marginY + hintBar.height + Theme.spaceM * root.u }
@@ -2187,7 +2187,7 @@ FocusScope {
                 required property string modelData
                 readonly property var entry: Library.item(modelData)
 
-                objectName: "recentCard_" + modelData
+                objectName: "homeCard_continue_" + modelData
                 u: root.u
                 width: Theme.cardWidthShelf * root.u
                 y: (ListView.view.height - height) / 2
@@ -2230,7 +2230,7 @@ FocusScope {
 
         AcceptHold {
             id: recentHold
-            objectName: "recentHold"
+            objectName: "homeHold"
             active: !root.libraryEmpty
             onTapped: root.playRecent()
             onLongPressed: root.openRecentOptions()

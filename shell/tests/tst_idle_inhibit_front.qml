@@ -127,7 +127,7 @@ Item {
             tryVerify(() => Session.running[0].frozen === true, 2000, "the Hub froze it")
             wait(100)
             verify(!held(), "frozen and behind Home: released")
-            tryVerify(() => findChild(tc.shell, "recentRow").activeFocus, 2000)
+            tryVerify(() => findChild(tc.shell, "homeRow_continue").activeFocus, 2000)
             keyClick(Qt.Key_Return)                         // Accept on its Running card
             tryVerify(() => tc.shell.appOpen, 2000)
             tryVerify(() => Session.running[0].frozen === false, 2000)

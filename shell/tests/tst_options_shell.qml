@@ -87,7 +87,7 @@ Item {
 
         function toRecent() {
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").activeFocus, 2000)
         }
 
         function openGames() {
@@ -152,7 +152,7 @@ Item {
             compare(panel.currentKey, "home")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").activeFocus, 2000)
         }
 
         // ---- opening ----
@@ -160,7 +160,7 @@ Item {
         function test_menu_opens_on_a_recent_card_and_back_returns_to_it() {
             start()
             toRecent()
-            const row = find("recentRow")
+            const row = find("homeRow_continue")
             const card = row.currentItem
             verify(card.focused)
             compare(findChild(card, "cardRing").border.width, Theme.focusRingWidth * tc.shell.u)
@@ -192,7 +192,7 @@ Item {
             verify(menu().shown)
             keyClick(Qt.Key_Menu)
             verify(!menu().shown)
-            verify(find("recentRow").activeFocus)
+            verify(find("homeRow_continue").activeFocus)
         }
 
         function test_menu_opens_beside_a_hero_pill_and_back_returns_to_it() {
@@ -210,7 +210,7 @@ Item {
             compare(sheet.color, Theme.panel, "opaque over the art")
             const dt = find("homeDetails").mapToItem(menu(), 0, 0)
             verify(dt.x >= menu().placedX + sheet.width || dt.y >= menu().placedY + sheet.height, "Details stays visible")
-            const rc = find("recentRow").mapToItem(menu(), 0, 0)
+            const rc = find("homeRow_continue").mapToItem(menu(), 0, 0)
             verify(rc.y >= menu().placedY + sheet.height, "so does the Recent row")
             verify(play.anchored)
             tryCompare(findChild(play, "focusRing"), "opacity", 0, 2000, "the pill loses only its ring")
@@ -285,7 +285,7 @@ Item {
         function test_a_tap_plays_on_release_and_shows_no_ring() {
             start()
             toRecent()
-            const card = find("recentRow").currentItem
+            const card = find("homeRow_continue").currentItem
             keyPress(Qt.Key_Return)
             compare(launchSpy.count, 0, "nothing on the press")
             verify(!card.holdShown)
@@ -307,7 +307,7 @@ Item {
         function test_a_hold_on_a_card_shows_the_ring_then_opens_the_menu() {
             start()
             toRecent()
-            const card = find("recentRow").currentItem
+            const card = find("homeRow_continue").currentItem
             const ring = findChild(card, "cardHoldRing")
             keyPress(Qt.Key_Return)
             tryVerify(() => card.holdShown, 2000, "the ring comes after holdRingDelayMs")
@@ -456,7 +456,7 @@ Item {
             verify(tc.shell.closeState.instance === racer)
             verify(Session.mockCalls().some(c => c.startsWith("stop")), "Session.stop was asked")
             tryVerify(() => !tc.shell.closingScreen, 5000, "it ends when the game has ended")
-            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is where Close left it: the card")
+            tryVerify(() => find("homeRow_continue").activeFocus, 2000, "the focus is where Close left it: the card")
         }
 
         // RUY-736: the Options menu's way in gets the same stuck state and Force quit as the Hub's.
@@ -478,7 +478,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => Session.mockCalls().includes("kill " + racer), 2000, "Session.kill was asked")
             tryVerify(() => !tc.shell.closingScreen, 3000, "AppExited ends it")
-            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is where Close left it: the card")
+            tryVerify(() => find("homeRow_continue").activeFocus, 2000, "the focus is where Close left it: the card")
             tryVerify(() => Session.running.length === 0, 2000)
         }
 
@@ -487,7 +487,7 @@ Item {
             const player = launchBare("org.example.Player")
             verify(player !== "")
             toRecent()
-            const row = find("recentRow")
+            const row = find("homeRow_continue")
             for (let i = 0; i < 8 && row.currentItem.itemId !== "flatpak:org.example.Player"; ++i)
                 keyClick(Qt.Key_Right)
             compare(row.currentItem.itemId, "flatpak:org.example.Player")
@@ -504,21 +504,21 @@ Item {
             compare(rowIds(), ["play", "details", "uninstall"], "no Your activity for Guest")
             keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Right)                   // Counter Strike
-            compare(find("recentRow").currentItem.itemId, "steam:730")
+            compare(find("homeRow_continue").currentItem.itemId, "steam:730")
             compare(hintVerbs(), "accept Open|options Options|tabPrev_tabNext Sections", "a Guest's Steam card has Details: the Options hint")
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
             compare(rowIds(), ["details"])
             verify(!findChild(menu(), "optionsEmpty").visible, "no empty menu on a card")
             keyClick(Qt.Key_Escape)
-            verify(find("recentRow").activeFocus)
+            verify(find("homeRow_continue").activeFocus)
         }
 
         function test_a_steam_game_has_details_and_activity_for_a_profile() {
             start()
             toRecent()
             keyClick(Qt.Key_Right)
-            compare(find("recentRow").currentItem.itemId, "steam:730")
+            compare(find("homeRow_continue").currentItem.itemId, "steam:730")
             compare(hintVerbs(), "accept Open|options Options|tabPrev_tabNext Sections")
             keyClick(Qt.Key_Menu)
             compare(rowIds(), ["details", "activity"])
@@ -546,8 +546,8 @@ Item {
             start()
             compare(hintVerbs(), "accept Select|options Options|tabPrev_tabNext Sections", "the hero's pills choose")
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("recentRow").activeFocus, 2000)
-            compare(find("recentRow").currentItem.itemId, "flatpak:org.example.Racer")
+            tryVerify(() => find("homeRow_continue").activeFocus, 2000)
+            compare(find("homeRow_continue").currentItem.itemId, "flatpak:org.example.Racer")
             compare(hintVerbs(), "accept Open|options Options|tabPrev_tabNext Sections")
             launchBare("org.example.Racer")
             tryVerify(() => tc.shell.heroRunning, 2000)
@@ -588,7 +588,7 @@ Item {
             Library.resetMockForTests("unlisted")
             start(1, "p2", 11)
             toRecent()
-            const row = find("recentRow")
+            const row = find("homeRow_continue")
             for (let i = 0; i < 8 && row.currentItem.itemId !== "flatpak:org.example.Unlisted"; ++i)
                 keyClick(Qt.Key_Right)
             compare(row.currentItem.itemId, "flatpak:org.example.Unlisted")
@@ -640,7 +640,7 @@ Item {
             verify(!menu().shown)
             keyClick(Qt.Key_Escape)
             tryVerify(() => !find("systemPanel").open, 2000)
-            tryVerify(() => find("recentRow").activeFocus, 2000, "Home gives the focus back to the card")
+            tryVerify(() => find("homeRow_continue").activeFocus, 2000, "Home gives the focus back to the card")
         }
 
         // ---- the rows' actions ----
@@ -702,7 +702,7 @@ Item {
             start()
             toRecent()
             keyClick(Qt.Key_Right)
-            const card = find("recentRow").currentItem
+            const card = find("homeRow_continue").currentItem
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
             tryVerify(() => besideCardError(card) < 1, 2000, "right of the card it opened on")
@@ -799,7 +799,7 @@ Item {
                 // a Recent card: the Hold ring on the art
                 toRecent()
                 keyPress(Qt.Key_Return)
-                tryVerify(() => find("recentRow").currentItem.holdShown, 2000)
+                tryVerify(() => find("homeRow_continue").currentItem.holdShown, 2000)
                 wait(150)
                 grabImage(tc.shell).save(shotsDir + "/" + "65-hold-ring-recent-" + lang + ".png")
                 keyClick(Qt.Key_Right)

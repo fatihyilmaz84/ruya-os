@@ -526,7 +526,7 @@ Item {
             signIn()
             const u = tc.shell.u
             // Home: the Recent row is the shelf size, its cards carry the picture's glow.
-            const recent = find("recentRow")
+            const recent = find("homeRow_continue")
             tryVerify(() => recent.currentItem !== null)
             compare(recent.currentItem.width, Theme.cardWidthShelf * u)
             compare(recent.currentItem.height, Theme.cardArtHeight(Theme.cardWidthShelf) * u)
@@ -648,7 +648,7 @@ Item {
         function test_focus_moves_the_glow_with_the_selection() {
             signIn()
             keyClick(Qt.Key_Down)                                  // to the Recent row
-            const recent = find("recentRow")
+            const recent = find("homeRow_continue")
             tryVerify(() => recent.activeFocus, 2000)
             const a = recent.currentItem
             tryCompare(a, "focused", true)
@@ -701,7 +701,7 @@ Item {
                 tryCompare(Theme, "lightness", theme === "daylight" ? 1 : 0, 3000)
                 signIn()
                 keyClick(Qt.Key_Down)                              // to the Recent row: the red card
-                tryVerify(() => find("recentRow").activeFocus, 2000)
+                tryVerify(() => find("homeRow_continue").activeFocus, 2000)
                 shoot(out + "home-red-" + theme)
                 keyClick(Qt.Key_Right)                             // the blue one
                 shoot(out + "home-blue-" + theme)

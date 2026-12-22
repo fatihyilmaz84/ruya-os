@@ -204,7 +204,7 @@ Item {
             goTo("home")                                                 // the app stays running behind Home: nothing is in front
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
-            tryVerify(() => find("recentRow").activeFocus, 2000, "the focus is on the app's card")
+            tryVerify(() => find("homeRow_continue").activeFocus, 2000, "the focus is on the app's card")
             openHub()
             verify(find("systemPanel").controlsOf("panels").indexOf("panel:performance") >= 0, "the entry is offered at Home")
             keyClick(Qt.Key_Escape)

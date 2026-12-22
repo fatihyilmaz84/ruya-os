@@ -263,7 +263,7 @@ Item {
             const at = f.mapToItem(sh, 0, 0)
             const bars = [find("statusTray"), find("sectionNav")]
             const barBottom = Math.max(...bars.map(b => b.mapToItem(sh, 0, b.height).y))
-            const rowTop = find("recentRow").mapToItem(sh, 0, 0).y
+            const rowTop = find("homeRow_continue").mapToItem(sh, 0, 0).y
             const hb = find("heroBlock")
             verify(at.y >= barBottom - 0.5, "under the top bar: " + at.y + " >= " + barBottom)
             verify(at.y + f.height <= rowTop - Theme.spaceL * sh.u + 0.5, "above the Recent row: " + (at.y + f.height) + " <= " + rowTop)
@@ -420,7 +420,7 @@ Item {
 
         function test_the_recent_card_draws_the_cover_fitted_and_centred() {
             start()
-            const card = find("recentCard_" + tc.romId)
+            const card = find("homeCard_continue_" + tc.romId)
             verify(card)
             const art = fitImageOf(card).parent
             tryVerify(() => art.fitted, tc.decodeMs)

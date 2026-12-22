@@ -192,7 +192,7 @@ Item {
             goTo("home")
             keyClick(Qt.Key_Return)
             tryVerify(() => !tc.shell.appOpen, 2000, "Home is in front")
-            const row = find("recentRow")
+            const row = find("homeRow_continue")
             tryVerify(() => row.activeFocus, 2000, "the focus is on the game's card")
             compare(row.currentItem.itemId, racerId(), "the card is Turbo Racer's")
             verify(row.currentItem.running, "with its Running pill")

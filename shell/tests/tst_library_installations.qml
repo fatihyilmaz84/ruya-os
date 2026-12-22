@@ -88,7 +88,7 @@ Item {
             wait(50)                                    // the Return that signed in has been released
             launchSpy.clear()
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").activeFocus, 2000)
             compare(tc.shell.heroItem.id, racer, "the Flatpak Turbo Racer is the first Recent card")
         }
 
@@ -108,7 +108,7 @@ Item {
 
         function focusOnTheCard() {
             verify(!menu().shown)
-            verify(find("recentRow").activeFocus, "the focus is back on the card")
+            verify(find("homeRow_continue").activeFocus, "the focus is back on the card")
             compare(tc.shell.heroItem.id, racer, "on the same game")
         }
 
@@ -257,7 +257,7 @@ Item {
             tryVerify(() => !picker().shown && playWithRow().activeFocus, 2000)
             keyClick(Qt.Key_Escape)                     // opened from the card: Back returns to it
             tryVerify(() => tc.shell.currentPage !== "gameOptions", 2000)
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").activeFocus, 2000)
             focusOnTheCard()
             runRow("play")
             tryCompare(launchSpy, "count", 1)
@@ -409,7 +409,7 @@ Item {
 
         function test_a_running_installation_play_does_not_use_reads_as_running_everywhere() {
             runningFromThePlay()
-            const card = find("recentRow").currentItem
+            const card = find("homeRow_continue").currentItem
             tryVerify(() => card.running, 2000, "the Recent card")
             verify(tc.shell.heroRunning, "the hero")
             compare(find("homePlay").text, "Resume")
@@ -500,7 +500,7 @@ Item {
             for (let i = 0; i < 30 && panel.currentKey !== "home"; ++i)
                 keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
-            tryVerify(() => find("recentRow").activeFocus, 2000)
+            tryVerify(() => find("homeRow_continue").activeFocus, 2000)
             keyClick(Qt.Key_Menu)
             compare(rowIds(), ["resume", "close", "details", "gameOptions", "activity"])
             const n = launchedSpy.count
@@ -561,7 +561,7 @@ Item {
                     Session.mockReset()
                     tryVerify(() => !playWithRow().dimmed, 2000)
                     keyClick(Qt.Key_Escape)
-                    tryVerify(() => find("recentRow").activeFocus, 2000)
+                    tryVerify(() => find("homeRow_continue").activeFocus, 2000)
                     keyClick(Qt.Key_Menu)               // the linked game's rows
                     tryVerify(() => menu().opacity >= 1, 2000)
                     settle()
