@@ -489,9 +489,9 @@ FocusScope {
                 target.forceActiveFocus()       // the profile picker or the setup
             return
         }
-        const keeper = focusKeeper()
-        if (keeper && hasAncestor(target, keeper)) {        // it lay over that dialog
-            const back = usable ? target : keeper
+        const under = [whosPlaying, modeConfirm, thermalPolicy.notice].find(d => d.shown && hasAncestor(target, d))
+        if (under) {                                        // it lay over that dialog
+            const back = usable ? target : under
             const above = [thermalPolicy.notice, modeConfirm].find(d => d.shown && hasAncestor(Window.activeFocusItem, d))
             if (above)
                 above.returnTo = back
@@ -504,7 +504,8 @@ FocusScope {
             return
         }
         const inHub = [systemPanel, powerConfirm, notificationSheet].some(o => hasAncestor(target, o))
-        const to = usable && inHub ? target : systemPanel.actions
+        const to = usable && inHub ? target : [powerConfirm, notificationSheet].find(o => o.shown) ?? systemPanel.actions
+        const keeper = focusKeeper()
         if (keeper)
             keeper.returnTo = to
         else

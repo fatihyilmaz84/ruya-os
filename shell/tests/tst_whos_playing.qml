@@ -868,6 +868,32 @@ Item {
             verify(find("systemPanel").open)
             compare(tc.shell.focusRepairs, 0)
         }
+        // From a row of the notifications: the heat adds its own to that list, so the row may be gone when the notice closes.
+        function test_the_heat_notice_over_a_notification_data() { return [{ tag: "A", cools: false }, { tag: "it cools down", cools: true }] }
+        function test_the_heat_notice_over_a_notification(data) {
+            signIn()
+            for (const text of ["One", "Two", "Three"])
+                Notifications.show(text, "info")
+            tc.shell.guideDown(false)
+            tryVerify(() => find("systemPanel").open && find("systemActions").activeFocus, 2000, "the Hub")
+            find("systemPanel").notificationsRequested()
+            tryVerify(() => inside(focusItem(), "notificationSheet") && focusItem().visible, 2000, "the sheet has the focus")
+            keyClick(Qt.Key_Down)
+            tryVerify(() => focusItem().objectName.startsWith("centreRow_"), 2000, "on a row, not " + focusItem())
+            overheat()
+            wait(50)
+            if (data.cools)
+                Thermal.mockReset()
+            else
+                keyClick(Qt.Key_Return)
+            tryVerify(() => !find("thermalNotice").shown, 2000, "the notice goes")
+            wait(50)
+            verify(inside(focusItem(), "notificationSheet"), "back in the sheet, not " + focusItem())
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => inside(focusItem(), "systemPanel"), 2000, "B closes the sheet, not " + focusItem())
+            verify(find("systemPanel").open)
+            compare(tc.shell.focusRepairs, 0)
+        }
         // A refused Stop leaves the game in front: the pads are the shell's while the notice is up, else none could answer it.
         function test_the_heat_notice_has_the_pads_when_the_stop_is_refused() {
             signIn()
@@ -896,6 +922,24 @@ Item {
             verify(find("thermalNoticeOk").activeFocus, "the notice keeps the focus, not " + focusItem())
             keyClick(Qt.Key_Return)
             verifyKept("the notice closed")
+            notNow()
+            tryVerify(() => focusItem() === on, 2000, "the player's place, not " + focusItem())
+            compare(tc.shell.focusRepairs, 0)
+        }
+        // The one on top goes first: back to the one in the middle, then to the prompt, then to the player's place.
+        function test_the_heat_notice_goes_first_over_two_dialogs() {
+            signIn()
+            const on = toHomeCard()
+            askWith(host.pro)
+            const dialog = find("modeConfirm")
+            dialog.shown = true
+            overheat()
+            keyClick(Qt.Key_Return)
+            verify(!find("thermalNotice").shown, "A answers it")
+            wait(50)
+            verify(inside(focusItem(), "modeConfirm"), "the dialog under it, not " + focusItem())
+            dialog.shown = false
+            verifyKept("the dialog closed")
             notNow()
             tryVerify(() => focusItem() === on, 2000, "the player's place, not " + focusItem())
             compare(tc.shell.focusRepairs, 0)
