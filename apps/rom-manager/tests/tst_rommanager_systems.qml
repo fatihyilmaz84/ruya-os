@@ -505,29 +505,30 @@ Item {
             compare(card(5).opacity, 1)
         }
 
+        // The grid's first cell stands in line with the title, at every UI size, resolution and overscan.
+        function verifyInLine(app, grid, label) {
+            for (const [w, h] of [[1920, 1080], [1280, 720]]) {
+                for (const area of [0, 0.05, 0.1]) {
+                    for (const scale of [1, 1.25, 1.5, 2]) {
+                        app.width = w
+                        app.height = h
+                        hooks.setSafeArea(area)
+                        hooks.setUiScale(scale)
+                        const title = child(app, "pageTitle").mapToItem(app, 0, 0).x
+                        const at = label + " " + w + "x" + h + ", overscan " + area + ", scale " + scale
+                        fuzzyCompare(title, w * area, 0.5, at + ": the title")
+                        tryVerify(() => grid.itemAtIndex(0) && Math.abs(placeOf(app, grid, grid.itemAtIndex(0)).x - title) < 0.5, 2000, at)
+                    }
+                }
+            }
+            hooks.setUiScale(1)
+            hooks.setSafeArea(0.05)
+        }
         // Both grids start where the title does, at every UI size, resolution and overscan (04 §5.2 "Left edge").
         function test_the_grids_start_in_line_with_the_title() {
             const app = systemsApp()
-            const inLine = (grid, label) => {
-                for (const [w, h] of [[1920, 1080], [1280, 720]]) {
-                    for (const area of [0, 0.05, 0.1]) {
-                        for (const scale of [1, 1.25, 1.5, 2]) {
-                            app.width = w
-                            app.height = h
-                            hooks.setSafeArea(area)
-                            hooks.setUiScale(scale)
-                            const title = child(app, "pageTitle").mapToItem(app, 0, 0).x
-                            const at = label + " " + w + "x" + h + ", overscan " + area + ", scale " + scale
-                            fuzzyCompare(title, w * area, 0.5, at + ": the title")
-                            tryVerify(() => grid.itemAtIndex(0) && Math.abs(placeOf(app, grid, grid.itemAtIndex(0)).x - title) < 0.5, 2000, at)
-                        }
-                    }
-                }
-                hooks.setUiScale(1)
-                hooks.setSafeArea(0.05)
-            }
-            inLine(child(app, "systemsGrid"), "systems")
-            inLine(openSystem(app, "psx"), "one system")
+            verifyInLine(app, child(app, "systemsGrid"), "systems")
+            verifyInLine(app, openSystem(app, "psx"), "one system")
         }
 
         // A card: the title and, for a set, "2 discs" under it (the record's `discs`; in Turkish "2 disk"); never the
