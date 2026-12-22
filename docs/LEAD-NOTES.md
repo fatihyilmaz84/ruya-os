@@ -1,51 +1,48 @@
 # Lead notes (handoff between lead sessions)
 
-The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-alive rule: never 60 min without a model turn, Monitors of at most 29 min, re-armed; `lead-clock.ps1 -Seen` when the owner writes; **`stale-procs.ps1 -Stop` at the start and the handoff**; **4b.8 pace and machine load**). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`; tokens in `D:\dev\paperplane_tokens\ruyaos\`); goals are formations. Context window 400k: a lead starts at about 26 % and hands off at 60 %. The Dell: `ssh -i ~/.ssh/ruyaos_dev root@192.168.178.109` (Git Bash), image **0.0.126**.
+The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-alive rule: never 60 min without a model turn, Monitors of at most 29 min, re-armed; `lead-clock.ps1 -Seen` when the owner writes; **`stale-procs.ps1 -Stop` at the start and the handoff**; **4b.8 pace and machine load**). **Rewrite this file at the end of every lead session**; keep it under about 6 KB. Paper Plane is the source of truth (http://192.168.178.164:8687, project `RUY`); goals are formations. The Dell: `ssh -i ~/.ssh/ruyaos_dev root@192.168.178.109` (Git Bash), image **0.0.128**. It sleeps when idle: the unit `lead-keep-awake` holds it awake (the owner allowed it) and is gone after a reboot; stop it for sleep tests.
 
-**OWNER, 2026-12-22 00:30 (asleep, back in the morning):** keep building without a stop, usage does not matter; **no new image yet**; keep the PC awake and the session alive; focus on the ROM work (important tickets) and **the new Home**; when the context is full start a new lead session (`start_session`), else go on. Ask nothing; collect questions for the morning report.
-**Standing rules (2026-12-19/20/21):** RUY-1931 findings first (deps before them), then the ROM service chain, and the Home redesign; Opus builders and reviews for complex tickets; review each ticket against main before dispatch (delegate the reading); merge trains, ONE gate per batch (call `merge-gate.ps1` from PowerShell itself, not `powershell -File`); the fold-in rule.
+**Standing rules (owner, 2026-12-19 to 22):** ROM work and the new Home first; Opus builders and reviews for complex tickets; review each ticket against main before dispatch; merge trains, ONE gate per batch (`merge-gate.ps1` from PowerShell itself); the fold-in rule; keep the PC awake.
+**Owner decisions, 2026-12-22:** 2:3 covers everywhere, the kit too; grids start at the left edge; holding Home opens the power card (approved); the Settings, Downloads and Notifications designs are approved; the game page (RUY-2141) is approved except two later text changes; keep building, do not stop for the weekly plan.
 
 ## State after lead-112 (Opus 5.6, 2026-12-22)
 
-- **On main, NOT pushed:** 1903, 1996 (train 2), the approved designs (Hub tabs, Home with 2:3 covers, performance overlay; owner: "Approve both", "Approve as drawn"), `CLAUDE.md` pruned. The ONE gate for all of it was started at the handoff by lead-112, which relays its result. **Edit or commit nothing on main until it ends.** Green: move 1903 and 1996 to Done, `push-main.ps1`, remove their worktrees (`worktree-done.ps1`).
-- **Lanes** (worktrees `D:\dev\RuyaOS-worktrees\RUY-n`). Review only after the builder's HANDOFF, never on the green marker alone (lead-112 did, while the builder still committed).
+- **Pushed:** trains 7 to 12 (6d845550), train 13 if `git log origin/main` shows it. **Image 0.0.128** (4054a199, train 9) passed its VM queue and is on the Dell (logs `output/vm-0.0.128`, results on RUY-1638).
+- **Train 13** (`t/train-13`, worktree `ADR-A25`): 2147, 2173, 2166, a fix for CI's `lint` job (red since train 11, a Windows path in `lint-vm-checks.ps1`), these notes. After its push: those tickets to Done, and look that CI is green again.
+- **Weekly plan:** reset by the owner at 23:01 (0 % used); the next reset is Friday 2026-12-25 18:00 UTC. Go on at full pace.
 
-| Lane | Branch | State | Runs in |
-|---|---|---|---|
-| RUY-1880 (`added`) | t/RUY-1880-library-added, 4ed918c7 | round 2 done, test green; delta review running | builder: lead-111 session; reviewer: lead-112 |
-| RUY-1973 (rom-door VM) | t/RUY-1973-rom-door-vm | round 2 building | lead-111 session |
-| RUY-2011 (FIFO lock) | t/RUY-2011-lock-fifo, 40116b38 | round 1, final test queued | lead-112 |
-| RUY-1992 + 1979 (folds 2007, 2008) | t/RUY-1992-vm-waits | round 1 | lead-112 |
-| RUY-1997 (test-parts map) | t/RUY-1997-test-parts | round 1, Opus | lead-112 |
-| RUY-1941 (.smc header) | t/RUY-1941-smc-header | round 1, Opus; then code AND API review | lead-112 |
-| RUY-1954 (CoverCard) | t/RUY-1954-cover-card | round 1, Opus; then code and design review | lead-112 |
+| Lane | Branch (worktree `D:\dev\RuyaOS-worktrees\RUY-n`) | State |
+|---|---|---|
+| RUY-1882 Pin, Hide, the title's stop | t/RUY-1882-home-menus (3abf3309) | code and design approved (round 1); delta review of round 2 running; needs the icon font |
+| RUY-1883 Settings > Home, part 1 | t/RUY-1883-home-settings, on 1882 | building; includes the rule "Close game is never the first row" |
+| RUY-2164 `OpenRom(id, max_fds)`, ADR-048 A34 | t/RUY-2164-max-fds | code and API approved at 3ba826f3; a last commit of texts to read |
+| RUY-2116 power card B1, then 2171 (B2, the look) | t/RUY-2116-guide-hold (dc55ef22); t/RUY-2171-power-card-look on it | B1 approved; B2 building; merge both together |
+| RUY-2009 a port needs your copy, before install | t/RUY-2009-needs-copy-before-install, on train 13 | building |
+| RUY-2183 unsteady cover test | t/RUY-2183-steady-art-test, on train 13 | building |
+| RUY-2177 top bar at 720p TR, then 2180 focus ring | t/RUY-2177-top-bar | building |
+| Game page design | `refs/heads/claude/game-page-design-1dc012` (46b35c56) | not merged: waits for the owner's yes on two text changes; then 2151 to 2157 |
 
-- The lead-111 session ("Lead session round 2") and the lead-112 session only relay: HANDOFFs and verdicts come from them; send round 2 texts to them for their builders.
+**Merge conditions:** 1882 needs the icon font cut with three glyphs (`subset-icons.sh` downloads a 15 MB font and a pip wheel: the owner was asked, no answer yet), then its menu shots again. **No image and no Dell update with 1882 but without 1883**: a hidden row could not come back. 1882 and main (2083) clash in two rows of `04` only (keep both texts of "Options menu"; in "ROM game card" no Art card in search).
 
 ## Next, in order
-1. Reviews as HANDOFFs land; **merge RUY-2011 first when approved** (the queue is the bottleneck), then every lane merges main.
-2. **Home:** 1954 -> 1881 part 1 (column, compact hero, focus) -> 1879 (Opus; after 1880 merges; reviewed) -> 1881 part 2 -> 1882 (split: menus, then reorder mode) -> 1883. RUY-2041 (dim and "more" mark) may run beside 1881 part 1 if it leaves Home's rows in Shell.qml alone. Reviews and rulings are on 1954 and 1881.
-3. **ROM:** 1994 (Opus; after 1973 and 1941: order swapped by lead-112), then 1918, 1960, 1901; mover chain 1930, 1943, 1944. 1938 is Blocked: check whether its blocker still holds.
-4. 1998 after 1997 and 2011; 2010 (GameLinkRow elide) in the next shell lane.
-5. Hub tabs 2030 to 2038 and overlay 2043 to 2045 are unblocked, after Home: each needs a lead review (Opus for 2033); 2047 (font digits) before the overlay. Open design tickets: 2019 Downloads, 2020 Notifications (follow 2017's map; may be mostly settled by the Hub design: check first). RecompLauncher: 2022, 2023 (public format), 2024 to 2027.
-6. **When the owner allows an image:** VM queue (RUY-1638): vm-roms-check signature+scan (1903), vm-library-check romlink (1985) and added (1880), vm-play-check rom-door (1973); RUY-1619 sleep still fails on 0.0.126. Then `dell-update.sh`, `free-space.ps1`.
+1. Finish the lanes above, each through its review.
+2. The hold tried with the owner on the Dell (2171), 2117, 2118; then the Hub tabs 2030 to 2038.
+3. **Home:** 2077 (reorder; then 1883 part 2), 2091 (contract first), 2103 (design), 2069, 2070, 2068, 2075, 2076.
+4. **ROM:** 2058 (design first), 1977, 1990, 1921, 2026, 2027, 2074, 2086, 2102, 2167, 2182.
+5. **Approved designs to build:** 2126, 2131, 2137 are Ready; the rest 2127 to 2139. Overlay 2043 to 2045. Store 2178, 2184.
+6. Scripts: 2186, 2181, 2187, 2172, 2087, 2050, 2010, 2056, 1975, 1976, 2079, 1378.
+7. **Next image:** its VM list and the one-time resets (ruya-play `trust.json`, ruya-platform `profiles`, ruya-library's files) are on RUY-1638; install chip8 and rom-reader again with 2164. Run `play-vm-files.sh` and `sample-vm-files.sh` first, or the queue refuses (RUY-2168). On the Dell still to do: import the SNES and disc ROMs again, the zipped Dragon Ball Z, frame times of Home's rows and the cover grids, sleep (RUY-1620). 17 old update archives (about 65 GB) lie in its /var/tmp.
 
-## Questions for the owner (morning report)
-- Home at a large UI size or overscan: a cover row does not fit under the hero, so there (only there) the hero fades while the focus is in the rows. Lead's choice; the default size keeps "no shrinking".
-- "See all" tile on Home rows (needs a drawing)? A cap on Pinned (the approved canvas has none)? 2:3 on the Apps page too?
-- RUY-1953 art source. Lead model not decided.
+## Questions for the owner (asked; do not repeat as a closing question)
+- The icon font download (above); the two game page texts; refuse a package from another maker when a game of that name left saves (RUY-2142; advice: refuse); join loose discs; the hero fades at 125 %; "See all" or a cap on Pinned; an own sentence per exit code; RUY-1953 art source; the lead model; an icon for the ROM Manager (RUY-1863).
 
-## Concerns (ranked)
-1. Seven lanes wait for one full-test lock (30 to 45 min each) until 2011 and 1998 land. Do not add lanes that need a full test soon.
-2. D: 67 GB free with three Rust lanes growing: check before each new worktree (4b.2).
-3. RUY-2010: maybe a real layout bug. Root `CLAUDE.md` is 11.0 KB (budget about 10).
-
-## Process in lead-112
-- Another lead session may show in `ListAgents` at the start: it is the old lead relaying (its transcript's message count shows it). A gate that only waits for the lock can be stopped at no cost to add merges to its batch.
+## Lessons
+- Before a gate run `lint-ci-lines`, `lint-test-members` and `lint-translations` too: train 10 lost a whole run to one CI line. Do not stop a `dev.ps1 test` halfway. The Linux job on a clean detached worktree finds races Windows never shows.
+- Check In Review tickets, not only messages: a review waited unseen when a builder went on in one run. A ticket moved back to In Progress needs an assignee, or its builder can neither claim nor move it (EnigmaNL/PaperPlane#20).
+- Give a builder a new worktree for the next ticket while the last one is in review.
 
 ## Quality signals (earlier rows are in `git log -p docs/LEAD-NOTES.md`)
 
 | Date | Range reviewed | Tasks | Findings (fixed / filed) | `dev.ps1 test` | VM |
 |---|---|---|---|---|---|
-| 2026-12-21 (lead-111) | b1e14284..HEAD | 1968, 1986, 1972 merged; 1903 approved; 1996, 1973, 1880 building; Home started | 1 blocking (1996, r2); 2 pre-build reshapes (1903 rule, 1879 AC); 7 filed (2007-2011, 2016; 3 dups archived) | train gate GREEN (Qt 3280/0) | none (no image) |
-| 2026-12-22 (lead-112) | edfa5187..HEAD | 1903, 1996 and the Hub, Home 2:3 and overlay designs merged; 2011, 1992+1979, 1997, 1941, 1954 building; 1880, 1973 in round 2 | 6 blocking (2 on 1880, 4 on 1973: its fake chip8 printed lines the real one never prints); 2 filed (2046, 2047) | train 2 gate queued at the handoff | none (owner: no image yet) |
+| 2026-12-22 (lead-112) | edfa5187..train 13 | trains 2 to 13, images 0.0.127 and 0.0.128 | reviews stopped a grid with empty cells (2041), a blank Home (1881), a libdbus disconnect at 17 covers (1800), one broken app blocking every permission (2145), an invisible title and a lost focus (2083); two rare test races fixed (2100) | 3735 passed, Windows and Linux | 0.0.128 green but the known `library firstparty` (1863) and `session sleep` (1619); `rom-tile` race unproven (2172) |
