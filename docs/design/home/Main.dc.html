@@ -21,11 +21,11 @@ body{margin:0}
 .hm-stat{position:absolute;right:96px;top:54px;height:92px;display:flex;align-items:center;gap:16px}
 .hm-bell{width:92px;height:92px;border-radius:46px;display:flex;align-items:center;justify-content:center;margin-right:8px}
 .hm-stat .rw-avatar{width:48px;height:48px;font-size:26px;font-weight:600}
-.card{position:absolute;width:224px;height:374px}
-.card .art{position:absolute;left:0;top:0;width:224px;height:336px;border-radius:18px;overflow:hidden}
+.card{position:absolute;width:var(--cw,224px);height:calc(var(--ch,336px) + 38px)}
+.card .art{position:absolute;left:0;top:0;width:var(--cw,224px);height:var(--ch,336px);border-radius:18px;overflow:hidden}
 .card .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:96px;font-weight:300;color:var(--text)}
-.card .ttl{position:absolute;left:0;right:0;top:344px;line-height:30px;font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.card .cring{position:absolute;left:0;top:0;width:224px;height:336px;border-radius:18px;box-shadow:inset 0 0 0 4px var(--focusRing)}
+.card .ttl{position:absolute;left:0;right:0;top:calc(var(--ch,336px) + 8px);line-height:30px;font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .cring{position:absolute;left:0;top:0;width:var(--cw,224px);height:var(--ch,336px);border-radius:18px;box-shadow:inset 0 0 0 4px var(--focusRing)}
 .card .pill{position:absolute;right:8px;top:8px;background:var(--toastBackground);color:var(--toastSuccess);box-shadow:none}
 .card .pillL{position:absolute;left:8px;top:8px;background:var(--toastBackground);color:var(--toastInfo);box-shadow:none}
 .hd{position:absolute;height:60px;display:flex;align-items:center;padding:0 24px;border-radius:30px;font-size:30px;font-weight:600;white-space:nowrap;line-height:1.2}
@@ -59,23 +59,25 @@ body{margin:0}
 .hm-sr.liftrow{background:var(--glassOpaque) !important;box-shadow:inset 0 0 0 4px var(--focusRing),0 28px 64px rgba(0,0,0,.7) !important;transform:translateY(-8px) scale(1.02);z-index:4}
 .hm-shade{z-index:10;position:absolute;left:0;right:0;top:922px;bottom:0;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 32px,var(--background) 64px)}
 .rw-glass.hm-tray{position:absolute;left:80px;width:1760px;height:466px;border-radius:32px;overflow:hidden;box-shadow:inset 0 0 0 4px var(--focusRing),0 28px 64px rgba(0,0,0,.7)}
-.cdot{position:absolute;right:8px;top:288px;width:40px;height:40px;border-radius:50%;background:var(--toastBackground);display:flex;align-items:center;justify-content:center}
+.cdot{position:absolute;right:8px;top:calc(var(--ch,336px) - 48px);width:40px;height:40px;border-radius:50%;background:var(--toastBackground);display:flex;align-items:center;justify-content:center}
 .cdot .ms{font-size:28px;width:28px;height:28px}
 .hd .dots{margin-left:8px}
 .hm-dim{position:absolute;inset:0;background:#000;opacity:.3;z-index:30}
+.hm-fit{position:absolute;border-radius:18px;transform-origin:100% 0}
 .hm-hints{position:absolute;left:96px;top:986px;z-index:31}
 </style>
 </helmet>
-<div class="rw rw-screen hm" data-theme="{{theme}}">
+<div class="rw rw-screen hm" data-theme="{{theme}}" style="{{fr.root}}">
   <sc-if value="{{artHero}}" hint-placeholder-val="{{true}}"><div class="abs" style="{{heroBg}}"></div></sc-if>
   <sc-if value="{{blobHero}}" hint-placeholder-val="{{false}}"><div class="rw-backdrop"></div></sc-if>
   <sc-if value="{{isHome}}" hint-placeholder-val="{{true}}"><div class="abs" style="inset:0;background:linear-gradient(90deg,var(--heroScrim),transparent 75%),linear-gradient(0deg,var(--artCaptionFade),transparent 45%)"></div></sc-if>
+  <sc-if value="{{hasFit}}" hint-placeholder-val="{{false}}"><div class="hm-fit" style="{{fitStyle}}"></div></sc-if>
 
-  <div class="rw-glass strong rw-pillbar rw-shadow-pill hm-top" style="z-index:30">
+  <div class="rw-glass strong rw-pillbar rw-shadow-pill hm-top" style="z-index:30;{{fr.top}}">
     <sc-for list="{{nav}}" as="n" hint-placeholder-count="5"><span class="{{n.cls}}">{{n.label}}</span></sc-for>
     <span class="{{gearCls}}"><span class="ms">settings</span></span>
   </div>
-  <div class="hm-stat" style="z-index:30">
+  <div class="hm-stat" style="z-index:30;{{fr.stat}}">
     <span class="rw-glass strong rw-shadow-pill hm-bell"><span class="ms">notifications</span></span>
     <span class="rw-avatar" style="background: var(--tileSettings)">A</span>
     <span class="t-body">Ada</span>
@@ -83,9 +85,9 @@ body{margin:0}
   </div>
 
   <sc-if value="{{isHome}}" hint-placeholder-val="{{true}}">
-    <div class="abs" style="left:96px;top:170px;width:960px;{{heroDim}}">
+    <div class="abs" style="{{fr.hero}}{{heroDim}}">
       <div class="one-line" style="font-size:96px;font-weight:700;letter-spacing:-0.02em;line-height:1.15;height:110px">{{hero.title}}</div>
-      <div class="t-body one-line" style="height:36px;margin-top:8px">{{hero.meta}}</div>
+      <sc-if value="{{hero.hasMeta}}" hint-placeholder-val="{{true}}"><div class="t-body one-line" style="height:36px;margin-top:8px">{{hero.meta}}</div></sc-if>
       <div style="display:flex;gap:24px;margin-top:24px">
         <span class="{{hero.primaryCls}}">{{hero.primary}}</span>
         <sc-if value="{{hero.hasSecondary}}" hint-placeholder-val="{{true}}"><span class="rw-btn secondary">{{S.details}}</span></sc-if>
@@ -113,7 +115,7 @@ body{margin:0}
   </sc-for>
 
   <sc-if value="{{hasHold}}" hint-placeholder-val="{{false}}"><div class="om-hold" style="{{holdDisc}};z-index:12" aria-hidden="true"><svg width="76" height="76" viewBox="0 0 76 76"><circle class="trk" cx="38" cy="38" r="36"></circle><circle class="arc" cx="38" cy="38" r="36"></circle></svg><span class="ms">more_horiz</span></div></sc-if>
-  <sc-if value="{{isHome}}" hint-placeholder-val="{{true}}"><div class="hm-shade"></div></sc-if>
+  <sc-if value="{{isHome}}" hint-placeholder-val="{{true}}"><div class="hm-shade" style="{{fr.shade}}"></div></sc-if>
 
   <sc-if value="{{menuShown}}" hint-placeholder-val="{{false}}">
     <div class="hm-dim"></div>
@@ -143,7 +145,7 @@ body{margin:0}
     </div>
   </sc-if>
 
-  <div class="rw-hints hm-hints">
+  <div class="rw-hints hm-hints" style="{{fr.hints}}">
     <sc-for list="{{hints}}" as="h" hint-placeholder-count="3">
       <span class="rw-hint"><span class="pair"><sc-for list="{{h.glyphs}}" as="g" hint-placeholder-count="1"><span class="{{g.cls}}">{{g.t}}</span></sc-for></span>{{h.text}}</span>
     </sc-for>
@@ -215,6 +217,24 @@ class Component extends DCLogic {
       'cancel': { rows: three(), s: 1, f: { title: 1 }, hc: 2 },
       'approw': { rows: three().concat([R.jel()]), s: 3, f: { r: 3, c: 0 } },
       'noart': { rows: three(), s: 1, f: { r: 1, c: 1 }, running: true },
+      // Home rests low (RUY-2100): `low` is how far the rows are up (0 at rest, 1 in the rows)
+      'low-rest': { rows: three(), s: 0, f: { hero: 1 }, low: 0 },
+      'low-mid': { rows: three(), s: 0, f: { r: 0, c: 0 }, low: 0.5 },
+      'low-rows': { rows: three(), s: 0, f: { r: 0, c: 0 }, low: 1 },
+      'low-row2': { rows: three(), s: 1, f: { r: 1, c: 2 }, low: 1 },
+      'low-lower': { rows: three(), s: 0, f: { hero: 1 }, low: 0, clearArt: 96 },
+      'low-one': { rows: [R.cont()], s: 0, f: { hero: 1 }, low: 0 },
+      'low-empty': { rows: [], s: 0, f: { hero: 1 }, empty: true, low: 0 },
+      'low-light': { rows: three(), s: 0, f: { hero: 1 }, low: 0, light: true },
+      'low-light-rows': { rows: three(), s: 0, f: { r: 0, c: 0 }, low: 1, light: true },
+      'low-fit': { rows: three(), s: 0, f: { hero: 1 }, low: 0, fit: true },
+      'low-fit-rows': { rows: three(), s: 0, f: { r: 0, c: 0 }, low: 1, fit: true },
+      'low-125': { rows: three(), s: 0, f: { hero: 1 }, low: 0, ui: 1.25 },
+      'low-125-rows': { rows: three(), s: 0, f: { r: 0, c: 0 }, low: 1, ui: 1.25 },
+      'low-200': { rows: three(), s: 0, f: { hero: 1 }, low: 0, ui: 2 },
+      'low-200-rows': { rows: three(), s: 0, f: { r: 0, c: 0 }, low: 1, ui: 2 },
+      'low-over': { rows: three(), s: 0, f: { hero: 1 }, low: 0, over: 0.1 },
+      'low-over-rows': { rows: three(), s: 0, f: { r: 0, c: 0 }, low: 1, over: 0.1 },
       'empty': { rows: [], s: 0, f: { hero: 1 }, empty: true },
       'settings': { settings: true, order: ['cont', 'pin', 'rec', 'jel'], on: { cont: 1, pin: 1, rec: 1, jel: 1 }, fi: 0, hidden: ['Moss Run', 'Tidewater'] },
       'setmove': { settings: true, order: ['cont', 'pin', 'rec', 'jel'], on: { cont: 1, pin: 1, rec: 1, jel: 1 }, fi: 0, chip: 1, hidden: ['Moss Run', 'Tidewater'] },
@@ -229,9 +249,28 @@ class Component extends DCLogic {
     const glyph = (t) => ({ t: t, cls: t.length > 1 ? 'rw-glyph pill' : 'rw-glyph' });
     const H = (gs, text) => ({ glyphs: gs.map(glyph), text: text });
     const art = (h) => 'radial-gradient(ellipse at 72% 28%, hsl(' + h + ' 75% 58%) 0%, transparent 55%), radial-gradient(ellipse at 18% 82%, hsl(' + ((h + 50) % 360) + ' 60% 32%) 0%, transparent 62%), linear-gradient(135deg, hsl(' + h + ' 55% 30%), hsl(' + ((h + 25) % 360) + ' 55% 11%))';
+    const LIGHT = 'radial-gradient(circle at 74% 26%, #fffdf4 0 7%, #fff3cf 8%, transparent 30%), linear-gradient(180deg, #cfe6f7 0%, #eaf3f8 52%, #f6efe0 60%, #e6d9bd 100%)';
     const tint = (h) => 'linear-gradient(135deg, hsl(' + h + ', 55%, 42%), hsl(' + h + ', 55%, 18%))';
 
-    const HEAD = 60, GAP = 8, PITCH = 458, TOP0 = 456, STEP = 248, W0 = 224, H0 = 374, VIEW = 1504;
+    // ---- the frame: `ui` the UI size, `over` the safe margin; every number in design px -------------
+    const low = cfg.low !== undefined, ui = cfg.ui || 1, over = cfg.over || 0.05;
+    const VW = 1920 / ui, VH = 1080 / ui, MX = VW * over, MY = VH * over;
+    const HEAD = 60, GAP = 8, HERO = 218;
+    const clear = VH - MY - 128, topLimit = MY + 116;                    // where the hint shade starts; `spaceM` under the bar
+    const restTop = Math.max(clear - (cfg.clearArt || 160) - 68, topLimit + HERO + 24);
+    const rowsTop = Math.max(topLimit, clear - 442);
+    const heroStays = rowsTop - 24 - HERO >= topLimit;                   // else it fades while the rows are up
+    const TOP0 = low ? Math.round(restTop + (rowsTop - restTop) * cfg.low) : 456;
+    const W0 = low ? Math.min(224, Math.floor((clear - rowsTop - 68 - 38) / 1.5)) : 224;
+    const H0 = W0 * 1.5 + 38, STEP = W0 + 24, PITCH = HEAD + GAP + H0 + 16, VIEW = VW - 2 * MX - W0;
+    const heroTop = TOP0 - 24 - HERO;
+    const fr = low ? {
+      root: 'width:' + VW + 'px;height:' + VH + 'px', top: 'left:' + MX + 'px;top:' + MY + 'px',
+      stat: 'right:' + MX + 'px;top:' + MY + 'px' + (ui === 2 ? ';display:none' : '') + (cfg.light ? ';color:#0f1420' : ''),
+      hero: 'left:' + MX + 'px;top:' + heroTop + 'px;width:' + Math.min(960, VW * 0.55) + 'px;' + (heroStays ? '' : 'opacity:' + (1 - cfg.low) + ';'),
+      shade: 'top:' + clear + 'px;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 44px,var(--background) 88px)',
+      hints: 'left:' + MX + 'px;top:' + (VH - MY - 40) + 'px'
+    } : { root: '', top: '', stat: '', hero: 'left:96px;top:170px;width:960px;', shade: '', hints: '' };
     let cards = [], holdDisc = null, hdrs = [], hero = {}, menu = { x: 0, y: 0, rows: [] }, hints = [];
     let artHero = false, blobHero = true, heroBg = '', heroDim = '', hasTray = false, trayTop = 0, menuShown = false, anchorBox = null, anchorTitle = '';
 
@@ -265,20 +304,20 @@ class Component extends DCLogic {
         // header
         const hAnch = titleFocus && menuOn;
         hdrs.push({
-          style: 'left:96px;top:' + hy + 'px;opacity:' + rowPeek + ';' + (liftThis ? 'z-index:5;' : hAnch ? 'z-index:31;' : ''),
+          style: 'left:' + MX + 'px;top:' + hy + 'px;opacity:' + rowPeek + ';' + (liftThis ? 'z-index:5;' : hAnch ? 'z-index:31;' : ''),
           cls: 'hd' + (titleFocus && !menuOn && !cfg.hold && !liftThis ? ' is-focus' : '') + (hAnch ? ' is-sel' : '') + (titleFocus && cfg.hold ? ' is-focus' : '') + (liftThis ? ' lift' : ''),
           label: row.title, lblCls: (titleFocus && cfg.hold) ? 'hide' : '', dots: titleFocus && !menuOn && !cfg.hold && !liftThis, hold: !!(titleFocus && cfg.hold), moving: liftThis
         });
         if (titleFocus) anchorTitle = row.title;
         if (liftThis) { hasTray = true; trayTop = hy - 8; }
         items.forEach((it, k) => {
-          const x = 96 + STEP * k - sx;
-          if (x + W0 <= 0 || x >= 1920) return;
+          const x = MX + STEP * k - sx;
+          if (x + W0 <= 0 || x >= VW) return;
           const y = hy + HEAD + GAP;
-          if (y >= 1080) return;
+          if (y >= VH) return;
           const focused = rowFocus && f.c === k;
           const isMoving = movingIdx === k;
-          const cut = (x < 96 || x + W0 > 1824);
+          const cut = (x < MX || x + W0 > VW - MX);
           let tr = '', sh = 'none', z = 1, op = cut ? 0.7 : 1;
           if (lifting && !isMoving && !liftThis) op = 0.7;
           if (focused && !isMoving) {
@@ -291,7 +330,7 @@ class Component extends DCLogic {
           }
           const clipR = liftThis && x + W0 > 1840 ? 'clip-path:inset(0 ' + (x + W0 - 1840) + 'px 0 0);' : '';
           cards.push({
-            cls: 'card', style: 'left:' + x + 'px;top:' + (y - raise) + 'px;z-index:' + z + ';opacity:' + op + ';' + tr + clipR,
+            cls: 'card', style: '--cw:' + W0 + 'px;--ch:' + (W0 * 1.5) + 'px;left:' + x + 'px;top:' + (y - raise) + 'px;z-index:' + z + ';opacity:' + op + ';' + tr + clipR,
             artStyle: 'background:' + (it.art ? art(it.h) : tint(it.h)) + ';box-shadow:' + sh, noart: !it.art, ini: it.t.charAt(0), title: it.t,
             ring: (focused && !(menuOn && false)) || isMoving, dots: focused && !isMoving && !menuOn && !cfg.holdCard, running: !!it.run, moving: isMoving
           });
@@ -302,7 +341,7 @@ class Component extends DCLogic {
         if (!heroItem && titleFocus) { heroItem = items[cfg.hc || 0]; heroRow = row; }
       });
       if (cfg.empty) {
-        hero = { eyebrow: '', title: S.emptyTitle, meta: '', primary: S.openStore, primaryCls: 'rw-btn primary is-focus', hasSecondary: false };
+        hero = { eyebrow: '', title: S.emptyTitle, meta: '', primary: S.openStore, primaryCls: 'rw-btn primary is-focus', hasSecondary: false, hasMeta: !low };
         hints = [H(['A'], S.select), H(['LB', 'RB'], S.sections)];
       } else {
         const it = heroItem || (cfg.rows[0] && cfg.rows[0].items[0]);
@@ -313,9 +352,9 @@ class Component extends DCLogic {
           meta: it.run ? S.runMeta : it.m,
           primary: it.run ? S.resume : (it.app ? S.open : S.play),
           primaryCls: 'rw-btn primary' + (heroFocus ? ' is-focus' : ''),
-          hasSecondary: !it.app
+          hasSecondary: !it.app, hasMeta: !low
         };
-        if (it.art) { artHero = true; blobHero = false; heroBg = 'position:absolute;inset:0;background:' + art(it.h); }
+        if (it.art) { artHero = true; blobHero = false; heroBg = 'position:absolute;inset:0;background:' + (cfg.fit ? tint(it.h) : cfg.light ? LIGHT : art(it.h)); }
         if (lifting) heroDim = '';
         const onCard = f.r !== undefined;
         if (cfg.lift || cfg.liftRow !== undefined) hints = [H(['A'], S.drop), H(['B'], S.cancel)];
@@ -376,6 +415,9 @@ class Component extends DCLogic {
       else if (cfg.chip) hints = [H(['A'], S.move), H(['B'], S.back)];
       else hints = [H(['A'], S.toggle), H(['B'], S.back)];
     }
+    // a narrow (box art) picture: whole, against the right safe edge, from the bar to the hero block's bottom
+    const fitH = restTop - 24 - topLimit, fitS = (TOP0 - 24 - topLimit) / fitH;
+    const fitStyle = cfg.fit ? 'right:' + MX + 'px;top:' + topLimit + 'px;width:' + Math.round(fitH / 1.5) + 'px;height:' + fitH + 'px;transform:scale(' + fitS + ');background:' + art(212) : '';
     const dimSet = (cfg.lifted !== undefined) ? 'opacity:0.7' : '';
 
     const nav = [S.home, S.games, S.apps, S.media, S.store].map((l, i) => ({ label: l, cls: 'rw-navpill' + (i === 0 && isHome ? ' current' : '') }));
@@ -383,7 +425,7 @@ class Component extends DCLogic {
 
     return {
       theme: theme, S: S, nav: nav, gearCls: 'rw-navpill' + (isSettings ? ' current' : ''), cats: cats,
-      isHome: isHome, isSettings: isSettings, isEmpty: !!cfg.empty,
+      isHome: isHome, isSettings: isSettings, isEmpty: !!cfg.empty, fr: fr, hasFit: !!cfg.fit, fitStyle: fitStyle,
       artHero: artHero, blobHero: !artHero, heroBg: heroBg, heroDim: heroDim, hero: hero,
       hdrs: hdrs, holdDisc: holdDisc, hasHold: !!holdDisc, cards: cards, hasTray: hasTray, trayTop: trayTop,
       menuShown: menuShown, menu: menu, hints: hints, srows: srows, hrows: hrows, grpDim: dimSet
