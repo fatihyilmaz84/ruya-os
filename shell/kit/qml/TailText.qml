@@ -44,11 +44,12 @@ Text {
     function fit() {
         if (held)
             return
+        const full = name + tail                    // not `fullText`: it follows a step behind the change that calls this
         probe.font = font
-        const tailFits = maxWidth < 0 || fits(fullText) || fits("…" + tail)
+        const tailFits = maxWidth < 0 || fits(full) || fits("…" + tail)
         elide = tailFits ? Text.ElideNone : Text.ElideMiddle
-        if (maxWidth < 0 || !tailFits || fits(fullText)) {
-            text = fullText
+        if (maxWidth < 0 || !tailFits || fits(full)) {
+            text = full
             return
         }
         const letters = Array.from(name)             // by code point: an emoji is never cut in two
