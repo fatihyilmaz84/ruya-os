@@ -17,6 +17,15 @@ Item {
         id: shellComponent
         Shell { anchors.fill: parent; version: "test"; focus: true }
     }
+    // What Main.qml does under --reverse.
+    Component {
+        id: mirroredShellComponent
+        Shell {
+            anchors.fill: parent; version: "test"; focus: true
+            LayoutMirroring.enabled: true
+            LayoutMirroring.childrenInherit: true
+        }
+    }
 
     TestCase {
         id: tc
@@ -46,16 +55,16 @@ Item {
         }
 
         // Open the page of `section` ("games" or "apps") with the grid focused, in a library of `items` items.
-        function start(scenario, items, section) {
+        function start(scenario, items, section, component) {
             Library.resetMockForTests(scenario)
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
-            tc.shell = createTemporaryObject(shellComponent, host)
+            tc.shell = createTemporaryObject(component ?? shellComponent, host)
             verify(tc.shell)
             tc.shell.forceActiveFocus()
             tryVerify(() => Profiles.profiles.length === 3)
             tryVerify(() => find("profileList").activeFocus, 2000, "picker has focus on start")
-            keyClick(Qt.Key_Right)
+            keyClick(tc.shell.LayoutMirroring.enabled ? Qt.Key_Left : Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(Profiles, "activeProfile", "p2")
             tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
@@ -189,6 +198,50 @@ Item {
             checkCards(apps, false, 320, 5, "Apps, small")
             apps.cardSize = "large"
             checkCards(apps, false, 544, 3, "Apps, large")
+        }
+
+        // The title of the page a grid is on.
+        function titleOf(grid) {
+            let page = grid.parent
+            while (!findChild(page, "pageTitle"))
+                page = page.parent
+            return findChild(page, "pageTitle")
+        }
+
+        // The first card starts where the title does, the leftover width at the other side, at every UI size, resolution and
+        // overscan (04 §5.2 "Left edge"); mirrored, it starts at the safe area's right edge.
+        function test_the_grid_starts_at_the_edge_data() {
+            return [{ tag: "games", section: "games", scenario: "manygames", items: 18 },
+                    { tag: "apps", section: "apps", scenario: "apps", items: 19 },
+                    { tag: "games-mirrored", section: "games", scenario: "manygames", items: 18, mirrored: true },
+                    { tag: "apps-mirrored", section: "apps", scenario: "apps", items: 19, mirrored: true }]
+        }
+        function test_the_grid_starts_at_the_edge(data) {
+            const grid = start(data.scenario, data.items, data.section, data.mirrored ? mirroredShellComponent : shellComponent)
+            compare(grid.currentIndex, 0)
+            for (const [w, h] of [[1920, 1080], [1280, 720]]) {
+                for (const overscan of [0, 0.05, 0.1]) {
+                    for (const scale of [100, 125, 150, 200]) {
+                        size(w, h)
+                        DeviceSettings.overscan = overscan
+                        Display.setUiScale(scale)
+                        tryCompare(Theme, "uiScale", scale / 100)
+                        const at = w + "x" + h + ", overscan " + overscan + ", " + scale + " %"
+                        // The card's place in the row, not mapped: the focused card is scaled.
+                        const cardX = () => grid.mapToItem(tc.shell, 0, 0).x + grid.currentItem.x - grid.contentX
+                        if (data.mirrored) {
+                            tryVerify(() => grid.currentItem && Math.abs(cardX() + grid.currentItem.width - w * (1 - overscan)) < 0.5, 2000, at)
+                        } else {
+                            const titleX = () => titleOf(grid).mapToItem(tc.shell, 0, 0).x
+                            tryVerify(() => Math.abs(titleX() - w * overscan) < 0.5, 2000, at + ": the title")
+                            tryVerify(() => grid.currentItem && Math.abs(cardX() - titleX()) < 0.5, 2000, at)
+                        }
+                        // Its glow has its room inside the grid's clip.
+                        const x = grid.currentItem.x - grid.contentX
+                        verify(x >= grid.glowPad - 0.5 && x + grid.currentItem.width <= grid.width - grid.glowPad + 0.5, at + ": the glow room")
+                    }
+                }
+            }
         }
 
         function test_games_small_scrolls_by_whole_rows() {
@@ -409,6 +462,16 @@ Item {
             Display.setUiScale(125)
             prepareCoverShot(1920, 1080, "en", "medium")
             grabImage(tc.shell).save(shotsDir + "/" + "covergrid-ui125-1080" + ".png")
+        }
+
+        function test_zz_screenshots_apps_ui_125() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Display.setUiScale(125)
+            size(1920, 1080)
+            start("apps", 19, "apps")
+            wait(2400)
+            grabImage(tc.shell).save(shotsDir + "/artgrid-apps-ui125-1080.png")
         }
 
         function test_zz_screenshots_games_daylight_720() {

@@ -97,7 +97,6 @@ Page {
             objectName: "gamesGrid"
             visible: Library.games.length > 0
             anchors {
-                horizontalCenter: parent.horizontalCenter
                 top: filterRow.bottom; topMargin: Theme.spaceM * page.u - grid.glowPadV
                 bottom: parent.bottom; bottomMargin: -grid.glowPadV
             }

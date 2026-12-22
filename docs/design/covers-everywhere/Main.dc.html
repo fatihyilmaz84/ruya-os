@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>2:3 covers everywhere · screen</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.cv{position:relative;overflow:hidden;background:var(--background);transform-origin:0 0}
+.abs{position:absolute}
+.ms{font-family:"Material Symbols Rounded";font-weight:400;font-style:normal;font-size:40px;line-height:1;width:40px;display:inline-block;text-align:center;font-feature-settings:"liga" 1;font-variation-settings:"FILL" 0,"wght" 400,"opsz" 40;flex:0 0 auto}
+.cv-stat{position:absolute;height:92px;display:flex;align-items:center;gap:16px;z-index:30}
+.cv-bell{width:92px;height:92px;border-radius:46px;display:flex;align-items:center;justify-content:center;margin-right:8px}
+.cv-stat .rw-avatar{width:48px;height:48px;font-size:26px;font-weight:600}
+.cv-title{position:absolute;margin:0;font-size:64px;font-weight:300;line-height:77px;white-space:nowrap}
+.cv-h{position:absolute;font-size:34px;font-weight:600;line-height:41px;white-space:nowrap}
+.cv-n{position:absolute;font-size:24px;line-height:30px;color:var(--text)}
+.ch{position:absolute;display:inline-flex;align-items:center;justify-content:center;gap:16px;height:76px;box-sizing:border-box;padding:0 36px;border-radius:38px;font-size:30px;white-space:nowrap;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.ch.on{background:var(--selectedFill);box-shadow:none;font-weight:600}
+.ch.is-focus{background:var(--focusFill) !important;box-shadow:inset 0 0 0 4px var(--focusRing) !important}
+.card{position:absolute}
+.card .art{position:absolute;left:0;top:0;width:100%;overflow:hidden;background-size:cover;background-position:center}
+.card .ic{position:absolute;background-size:contain;background-repeat:no-repeat;background-position:center}
+.card .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:300;color:var(--text);opacity:.85}
+.card .ttl,.card .det{position:absolute;left:0;right:0;font-size:24px;line-height:29px}
+.card .ttl{font-weight:600;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.card .ttl.one{display:block;white-space:nowrap;text-overflow:ellipsis}
+.card .det{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--textDim)}
+.card .det.warn{color:var(--warningText)}
+.card .cring{position:absolute;inset:0;box-shadow:inset 0 0 0 4px var(--focusRing)}
+.card .pill{position:absolute;right:8px;top:8px;background:var(--toastBackground);box-shadow:none}
+.card .pill.ok{color:var(--toastSuccess)}.card .pill.info{color:var(--toastInfo)}.card .pill.warn{color:var(--toastWarning)}
+.card .src{position:absolute;left:8px;bottom:8px;background:var(--toastBackground);color:var(--text);box-shadow:none}
+.cdot{position:absolute;right:8px;bottom:8px;width:40px;height:40px;border-radius:50%;background:var(--toastBackground);display:flex;align-items:center;justify-content:center}
+.cdot .ms{font-size:28px;width:28px;height:28px}
+.i-chat{background-image:url(/_blob/f77ca403c459a9206edfb4a40084ae31)}
+.i-globe{background-image:url(/_blob/095f42c65e1c8741304184ab4ea3c81e)}
+.i-home{background-image:url(/_blob/69d711fcd616bacafac9b2c1f3d412bf)}
+.i-kart{background-image:url(/_blob/5ad8bb285ebea231c48e714a741eea87)}
+.i-note{background-image:url(/_blob/9fb3abe6adfed6f1e105c42b72d365f5)}
+.i-reel{background-image:url(/_blob/1466df7ba70ea5ed1d0fae656ac1c25d)}
+.i-term{background-image:url(/_blob/1ba3b3d2c75f6743dad1251f690ddd3c)}
+.i-wave{background-image:url(/_blob/fb952f6d17941cab9b54a4f85789a5d8)}
+.w-chat{background-image:url(/_blob/7ba4ef46967acccdf7ceac3dc1b4e003)}
+.w-globe{background-image:url(/_blob/95240af47297e2006e05814d9ba977cf)}
+.w-home{background-image:url(/_blob/03527bd45693dc37755a4fb2418c9352)}
+.w-kart{background-image:url(/_blob/8c25342c1510f4a76b5e04022f3157f3)}
+.w-note{background-image:url(/_blob/fc05662623931bf2e2ee7e417d59ac03)}
+.w-reel{background-image:url(/_blob/672ec0fd8514782fb4725df449f8d452)}
+.w-term{background-image:url(/_blob/614e69e742a32ac24ba9e3a238e2312b)}
+.w-wave{background-image:url(/_blob/882005b84ef96ade51266542663f7c52)}
+.rm-cover{background-image:url(/_blob/ad8020aaaa1a9148985f7b531c8a9437)}
+.shade{position:absolute;left:0;right:0;bottom:0;z-index:10;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 32px,var(--background) 64px)}
+.hints{position:absolute;z-index:31}
+</style>
+</helmet>
+<div class="rw rw-screen cv" data-theme="{{theme}}" style="{{rootStyle}}">
+  <div class="rw-backdrop"></div>
+  <sc-if value="{{isPage}}" hint-placeholder-val="{{true}}">
+    <div class="rw-glass strong rw-pillbar rw-shadow-pill abs" style="{{navStyle}}">
+      <sc-for list="{{nav}}" as="n" hint-placeholder-count="5"><span class="{{n.cls}}">{{n.label}}</span></sc-for>
+      <sc-if value="{{shell}}" hint-placeholder-val="{{true}}"><span class="rw-navpill"><span class="ms">settings</span></span></sc-if>
+    </div>
+    <sc-if value="{{shell}}" hint-placeholder-val="{{true}}"><div class="cv-stat" style="{{statStyle}}">
+      <span class="rw-glass strong rw-shadow-pill cv-bell"><span class="ms">notifications</span></span>
+      <span class="rw-avatar" style="background: var(--tileSettings)">A</span><span class="t-body">Ada</span><span class="t-body">20:41</span>
+    </div></sc-if>
+    <h1 class="cv-title" style="{{titleStyle}}">{{title}}</h1>
+  </sc-if>
+  <sc-for list="{{chips}}" as="c" hint-placeholder-count="3"><span class="{{c.cls}}" style="{{c.style}}"><sc-if value="{{c.icon}}" hint-placeholder-val="{{false}}"><span class="ms">{{c.icon}}</span></sc-if><span>{{c.label}}</span></span></sc-for>
+  <sc-for list="{{heads}}" as="h" hint-placeholder-count="2"><div class="{{h.cls}}" style="{{h.style}}">{{h.label}}</div></sc-for>
+  <sc-for list="{{cards}}" as="c" hint-placeholder-count="7">
+    <div class="card" style="{{c.style}}">
+      <div class="{{c.artCls}}" style="{{c.artStyle}}">
+        <sc-if value="{{c.icon}}" hint-placeholder-val="{{false}}"><div class="{{c.icon}}" style="{{c.iconStyle}}"></div></sc-if>
+        <sc-if value="{{c.letter}}" hint-placeholder-val="{{false}}"><div class="ini" style="{{c.iniStyle}}">{{c.letter}}</div></sc-if>
+        <sc-if value="{{c.src}}" hint-placeholder-val="{{false}}"><span class="rw-badge src">{{c.src}}</span></sc-if>
+        <sc-if value="{{c.pill}}" hint-placeholder-val="{{false}}"><span class="{{c.pillCls}}">{{c.pill}}</span></sc-if>
+        <sc-if value="{{c.focus}}" hint-placeholder-val="{{false}}"><div class="cring" style="{{c.ringStyle}}"></div></sc-if>
+        <sc-if value="{{c.dots}}" hint-placeholder-val="{{false}}"><span class="cdot"><span class="ms">more_horiz</span></span></sc-if>
+      </div>
+      <sc-if value="{{c.cap}}" hint-placeholder-val="{{true}}"><div class="{{c.ttlCls}}" style="{{c.ttlStyle}}">{{c.title}}</div></sc-if>
+      <sc-if value="{{c.det}}" hint-placeholder-val="{{false}}"><div class="{{c.detCls}}" style="{{c.detStyle}}">{{c.det}}</div></sc-if>
+    </div>
+  </sc-for>
+  <sc-if value="{{isPage}}" hint-placeholder-val="{{true}}">
+    <div class="shade" style="{{shadeStyle}}"></div>
+    <div class="hints rw-hints" style="{{hintStyle}}"><sc-for list="{{hints}}" as="h" hint-placeholder-count="3"><span class="rw-hint"><span class="pair"><sc-for list="{{h.k}}" as="k" hint-placeholder-count="1"><span class="{{k.cls}}">{{k.t}}</span></sc-for></span>{{h.l}}</span></sc-for></div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"text","default":"apps"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"text","default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const lang = this.props.lang || 'en', theme = this.props.theme || 'dreamglass', scene = this.props.scene || 'apps';
+    const L = (e, t) => lang === 'tr' ? t : e;
+    // ---- stand-in pictures: made-up apps, drawn here -----------------------------------------------
+    const IC = { reel: 1, wave: 1, globe: 1, home: 1, note: 1, term: 1, chat: 1, kart: 1 }, W = IC;
+    const G = (h) => 'linear-gradient(180deg,hsl(' + h + ',55%,42%),hsl(' + h + ',60%,18%))';
+    const it = (k, t, h, dev, o) => Object.assign({ k: k, t: t, h: h, dev: dev }, o || {});
+    const RM = it('', 'ROM Manager', 204, 'RuyaOS', { coverCls: ' rm-cover' });
+    const reel = it('reel', L('Reelbox', 'Reelbox'), 29, 'Open Frame'), wave = it('wave', 'Tidewave', 141, 'Tidewave AB'), globe = it('globe', 'Meridian Browser', 262, 'Meridian Foundation'),
+      home = it('home', 'Hearth Media Center', 199, 'Hearth Team'), note = it('note', 'Paper Notes', 96, 'Lena Holt'), term = it('term', 'Black Box', 330, 'Ravel'), chat = it('chat', 'Parley', 234, 'Parley Inc.'),
+      kart = it('kart', 'Pepper Kart', 352, 'Pepper Kart Team', { game: true });
+    const none = it('', 'Quillmark', 78, 'N. Aydın');
+    // made-up game covers: a colour field, never a real box
+    const cov = (t, h, dev) => it('', t, h, dev, { game: true, cover: 'radial-gradient(circle at 72% 26%,hsl(' + h + ',80%,60%),transparent 46%),radial-gradient(circle at 20% 88%,hsl(' + (h + 50) + ',65%,34%),transparent 60%),linear-gradient(180deg,hsl(' + h + ',50%,30%),hsl(' + (h + 24) + ',55%,14%))' });
+    const APPS = [home, wave, RM, globe, reel, chat, note, term, none, it('wave', 'Night Radio', 141, 'S. Kaya'), it('home', 'Attic Photos', 199, 'Attic'), it('chat', 'Letterbox', 234, 'Letterbox'), it('note', 'Recipe Card', 220, 'L. Holt'), it('reel', 'Slidecast', 29, 'Open Frame')];
+    // ---- one card --------------------------------------------------------------------------------------
+    const cards = [], heads = [], chips = [];
+    // mode: 'icon' (the design), 'crop' (a wide picture cropped), 'neutral' (the icon on one ground)
+    const put = (x, y, w, i, o) => {
+      o = o || {};
+      const h = Math.round(w * 1.5), mode = o.mode || 'icon', r = w < 120 ? 12 : 18;
+      const real = i.cover || i.coverCls, ic = i.k ? 'ic i-' + i.k : '', wide = i.k ? ' w-' + i.k : '';
+      let bg = 'background:' + G(i.h) + ';', cls = 'art', icon = '', letter = '';
+      if (i.coverCls) { bg = ''; cls += i.coverCls; }
+      else if (real) bg = 'background:' + i.cover + ';';
+      else if (wide && (mode === 'crop' || (i.game && !o.gameicon))) { bg = ''; cls += wide; }
+      else if (ic) { icon = ic; if (mode === 'neutral') bg = 'background:var(--glassOpaque);box-shadow:inset 0 0 0 1px var(--glassBorder);'; }
+      else letter = i.t[0];
+      const s = Math.round(w * 0.6), lines2 = o.lines === undefined ? 2 : o.lines;
+      cards.push({
+        style: 'left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + (h + (lines2 === 0 ? 0 : lines2 === 1 ? 38 : 72)) + 'px;' + (o.f ? 'transform:scale(1.08);z-index:3;' : '') + (o.peek ? 'opacity:var(--peekOpacity);' : ''),
+        artCls: cls, artStyle: 'height:' + h + 'px;border-radius:' + r + 'px;' + bg + (o.f ? 'box-shadow:0 24px 56px rgba(0,0,0,.55),0 0 70px hsla(' + i.h + ',70%,50%,.35);' : ''),
+        icon: icon, iconStyle: 'left:' + Math.round((w - s) / 2) + 'px;top:' + Math.round((h - s) / 2) + 'px;width:' + s + 'px;height:' + s + 'px;',
+        letter: letter, iniStyle: 'font-size:' + (w < 120 ? 34 : 96) + 'px;',
+        src: o.src || '', pill: o.pill || '', pillCls: 'rw-badge pill ' + (o.pillK || 'ok'), focus: !!o.f, ringStyle: 'border-radius:' + r + 'px;', dots: !!o.f && !o.nodots,
+        cap: lines2 > 0, title: i.t, ttlCls: 'ttl' + (lines2 === 1 || o.det ? ' one' : ''), ttlStyle: 'top:' + (h + 8) + 'px;' + (lines2 === 1 ? 'line-height:30px;' : ''),
+        det: o.det || '', detCls: 'det' + (o.warn ? ' warn' : ''), detStyle: 'top:' + (h + 37) + 'px;'
+      });
+    };
+    const head = (x, y, l) => heads.push({ cls: 'cv-h', style: 'left:' + x + 'px;top:' + y + 'px', label: l });
+    const say = (x, y, w, l) => heads.push({ cls: 'cv-n', style: 'left:' + x + 'px;top:' + y + 'px;width:' + w + 'px', label: l });
+    const H = (k, l) => ({ k: k.map((g) => ({ t: g, cls: g.length > 1 ? 'rw-glyph pill' : 'rw-glyph' })), l: l });
+    const SEC = H(['LB', 'RB'], L('Sections', 'Bölümler')), OPT = H(['Menu'], L('Options', 'Seçenekler')), BACK = H(['B'], L('Back', 'Geri')), OPEN = H(['A'], L('Open', 'Aç')), DET = H(['A'], L('Details', 'Ayrıntılar'));
+
+    // ---- the frame: `ui` is the UI size, `m` the 5 % safe margin -----------------------------------------
+    const ui = { 'room-125': 1.25, 'room-125-bar': 1.25, 'room-150': 1.5, 'room-200': 2 }[scene] || 1;
+    let VW = 1920 / ui, VH = 1080 / ui, mx = VW * 0.05, my = VH * 0.05, page = 'apps', title = L('Apps', 'Uygulamalar'), hints = [], isPage = true, headOff = false;
+    const place = VW - 2 * mx, clear = VH - my - 64 - 64;            // where the hint shade starts
+    const grid = (list, w, y, o) => {
+      o = o || {};
+      const n = Math.floor((place + 24) / (w + 24)), x0 = mx, ch = w * 1.5 + (o.lines === 1 ? 38 : 72);
+      list.forEach((i, k) => {
+        const r = Math.floor(k / n), cy = y + r * (ch + 24);
+        if (cy > VH) return;
+        put(x0 + (k % n) * (w + 24), cy, w, i, Object.assign({ f: k === o.focus, peek: cy + ch > clear + 20 }, o.lines ? { lines: o.lines } : {}, o.each ? o.each(i, k) : {}));
+      });
+    };
+    const run = (i, k) => k === 0 ? { pill: L('Running', 'Çalışıyor') } : {};
+    const bar = (y, f) => {
+      chips.push({ cls: 'ch', style: 'left:' + mx + 'px;top:' + y + 'px', icon: 'search', label: L('Search', 'Ara') });
+      chips.push({ cls: 'ch' + (f ? ' is-focus' : ''), style: 'right:' + (mx + L(304, 400)) + 'px;top:' + y + 'px', icon: 'filter_list', label: L('Filter', 'Filtre') });
+      chips.push({ cls: 'ch', style: 'right:' + mx + 'px;top:' + y + 'px', icon: 'sort', label: L('Sort & view', 'Sırala ve görünüm') });
+    };
+    const store = () => {
+      page = 'store'; title = L('Store', 'Mağaza');
+      const w = (place - 48) / 3, l = [[L('Search', 'Ara'), 'search'], [L('Show all apps', 'Tüm uygulamaları göster'), ''], [L('Install from USB', 'USB’den kur'), '']];
+      l.forEach((q, k) => chips.push({ cls: 'ch', style: 'left:' + (mx + k * (w + 24)) + 'px;top:258px;width:' + w + 'px;height:84px;border-radius:42px', icon: q[1], label: q[0] }));
+    };
+    const com = L('Community', 'Topluluk'), off = L('Official', 'Resmî');
+    const srow = (list, y, f, peek) => list.forEach((i, k) => put(mx + k * 248, y, 224, i, { f: k === f, nodots: 1, peek: peek, src: i === RM ? off : com, det: i === wave ? L('Update available', 'Güncelleme var') : (i === home || i === RM) ? L('Installed', 'Yüklü') : i.dev, warn: i === wave }));
+    const games = [kart, cov('Lanternfall', 212, 'Harbor Nine'), cov('Glass Orchard', 292, 'Studio Pebble'), cov('Tide Runner', 176, 'Blue Kite'), it('kart', 'Marble Alley', 352, 'P. Lind', { iconGame: 1 }), cov('Rook & Ember', 16, 'Two Lamps'), cov('Paper Comet', 318, 'Folded Sky')];
+    const roms = [cov('Crystal Courier', 190), cov('Moss Run', 120), Object.assign(cov('Iron Lagoon', 30), {}), cov('Starfall Drift', 222), it('', 'Untitled Cartridge 04', 78, ''), cov('Harbor Lights', 28), cov('Velvet Rally', 340), cov('Owl and Lantern: The Long Winter', 262), cov('Dune Courier', 45), cov('Pine Hollow', 150), cov('Tin Harbor', 60), cov('Night Signal', 275), cov('Wren', 12), cov('Kite Story', 300)];
+
+    if (scene === 'apps') { grid(APPS, 264, 274, { focus: 1, each: run }); hints = [OPEN, OPT, BACK, SEC]; }
+    else if (scene === 'apps-bar') { bar(277); grid(APPS, 264, 393, { focus: 1, each: run }); hints = [OPEN, OPT, BACK, SEC]; }
+    else if (scene === 'apps-small') { bar(277); grid(APPS, 224, 393, { focus: 1, each: run }); hints = [OPEN, OPT, BACK, SEC]; }
+    else if (scene === 'store') { store(); head(mx, 374, L('Featured', 'Öne çıkanlar')); srow([RM, home, wave, globe, reel, chat, note], 438, 1); head(mx, 890, L('Games', 'Oyunlar')); hints = [DET, BACK, SEC]; }
+    else if (scene === 'store-games') { store(); head(mx, 374, L('Games', 'Oyunlar')); games.forEach((i, k) => put(mx + k * 248, 438, 224, i, { f: k === 0, nodots: 1, gameicon: k === 4, src: com, det: i.dev })); head(mx, 890, L('Apps & media', 'Uygulamalar ve medya')); hints = [DET, BACK, SEC]; }
+    else if (scene === 'store-search') { store(); chips[0] = Object.assign({}, chips[0], { cls: 'ch on', label: L('Search: “no”', 'Ara: “no”') }); const r = [note, it('wave', 'Night Radio', 141, 'S. Kaya'), it('home', 'Attic Nodes', 199, 'Attic'), cov('Northwind', 205, 'Two Lamps'), it('reel', 'Monocle', 29, 'Open Frame'), it('chat', 'Nomad Mail', 234, 'Nomad'), none, it('term', 'Nocturne', 220, 'Ravel'), it('globe', 'Nova Maps', 262, 'Nova')]; grid(r, 224, 382, { focus: 0, each: (i) => ({ nodots: 1, src: com, det: i.dev }) }); hints = [DET, BACK, SEC]; }
+    else if (scene === 'rom') { page = 'rom'; title = 'Super Nintendo'; grid(roms, 264, 274, { focus: 0, each: (i, k) => k === 4 ? { pill: L('Not identified', 'Tanınmadı'), pillK: 'warn', nodots: 1 } : k === 2 ? { det: L('2 discs', '2 disk'), nodots: 1 } : { nodots: 1 } }); hints = [DET, BACK, H(['LB', 'RB'], L('Tabs', 'Sekmeler'))]; }
+    else if (scene === 'room-125-bar') { bar(my + 92 + 131, true); grid(APPS, 264, my + 92 + 247, { each: run }); hints = [H(['A'], L('Select', 'Seç')), BACK, SEC]; }
+    else if (scene === 'room-125') { headOff = true; grid(APPS, 264, my + 92 + 40, { focus: 1, each: run }); hints = [OPEN, OPT, BACK, SEC]; }
+    else if (scene === 'room-150') { headOff = true; grid(APPS, 223, my + 92 + 40, { focus: 1, lines: 1, each: run }); hints = [OPEN, OPT, BACK]; }
+    else if (scene === 'room-200') { headOff = true; grid(APPS, 119, my + 92 + 40, { focus: 1, lines: 1 }); hints = [OPEN, OPT, BACK]; }
+    else if (scene === 'compare') {
+      isPage = false; VH = 1800;
+      const set = [home, wave, globe, reel, chat, note, term];
+      heads.push({ cls: 'cv-title', style: 'left:96px;top:54px', label: L('An app without a 2:3 picture', '2:3 resmi olmayan uygulama') });
+      const row = (y, l, n, mode) => { head(96, y, l); say(96, y + 47, 1700, n); set.forEach((i, k) => put(96 + k * 248, y + 96, 224, i, { mode: mode, lines: 1 })); };
+      row(170, L('A  Crop a wide picture', 'A  Geniş resmi kırp'), L('A 16:9 screenshot keeps 37.5 % of itself: a slice of a window. It never says which app it is.', '16:9 ekran görüntüsünün %37,5’i kalır: bir pencereden dilim. Hangi uygulama olduğu anlaşılmaz.'), 'crop');
+      row(700, L('B  The icon, large, on the app’s own colour (recommended)', 'B  Simge, büyük, uygulamanın kendi renginde (önerilen)'), L('The same for every app without a real cover, everywhere. The ground takes its colour from the icon.', 'Gerçek kapağı olmayan her uygulamada, her yerde aynı. Zemin rengini simgeden alır.'), 'icon');
+      row(1230, L('C  The icon on one neutral ground', 'C  Simge, tek nötr zeminde'), L('Calmer, but a page of them is grey, and beside real covers they read as empty.', 'Daha sakin, ama sayfa gri kalır; gerçek kapakların yanında boş görünür.'), 'neutral');
+    } else if (scene === 'rules') {
+      isPage = false;
+      heads.push({ cls: 'cv-title', style: 'left:96px;top:54px', label: L('Which picture a card shows', 'Bir kartta hangi resim görünür') });
+      const lab = (k, a, b) => { head(96 + k * 292, 166, a); say(96 + k * 292, 212, 270, b); };
+      lab(0, L('1 A real cover', '1 Gerçek kapak'), L('Always first, games and apps alike', 'Her zaman önce o gelir')); put(96, 306, 264, RM, { lines: 1 });
+      lab(1, L('2 Game art', '2 Oyun resmi'), L('Only games: a wide picture, cropped', 'Yalnızca oyunlar: geniş resim, kırpılmış')); put(388, 306, 264, kart, { lines: 1 });
+      lab(2, L('3 The icon', '3 Simge'), L('An app, or a game with nothing else', 'Uygulama veya başka resmi olmayan oyun')); put(680, 306, 264, home, { lines: 1 });
+      lab(3, L('4 The letter', '4 Harf'), L('No picture and no icon', 'Ne resim ne simge')); put(972, 306, 264, none, { lines: 1 });
+      lab(4, L('Focused', 'Odakta'), L('Lift, ring and options mark as on Games', 'Oyunlar’daki gibi')); put(1264, 306, 264, wave, { lines: 1, f: true });
+      lab(5, L('With a pill', 'Etiketle'), L('The pill never touches the icon', 'Etiket simgeye değmez')); put(1556, 306, 264, chat, { lines: 1, pill: L('Install 42 %', 'Kurulum %42'), pillK: 'info' });
+      head(96, 806, L('The icon is 0.6 of the card’s width, at every size', 'Simge her boyutta kart genişliğinin 0,6’sı'));
+      say(96, 853, 1040, L('Medium 158, Small 134, a running app in the Hub 48, a download 43. The ground takes its hue from the icon; a black, white or grey icon (Paper Notes, Black Box) keeps the colour the app has today.', 'Orta 158, Küçük 134, Hub’da çalışan uygulama 48, indirme 43. Zemin rengini simgeden alır; siyah, beyaz veya gri simgede uygulamanın bugünkü rengi kalır.'));
+      put(1268, 800, 80, wave, { lines: 0 }); put(1388, 806, 72, home, { lines: 0 }); put(1500, 806, 72, RM, { lines: 0 }); put(1612, 806, 72, none, { lines: 0 });
+    }
+    const names = page === 'rom' ? [L('Systems', 'Sistemler'), L('Import', 'İçe aktar'), L('Settings', 'Ayarlar')] : [L('Home', 'Ana ekran'), L('Games', 'Oyunlar'), L('Apps', 'Uygulamalar'), L('Media', 'Medya'), L('Store', 'Mağaza')];
+    const cur = page === 'rom' ? 0 : page === 'store' ? 4 : 2;
+    return {
+      theme: theme, isPage: isPage, shell: page !== 'rom', title: title, cards: cards, heads: heads, chips: chips, hints: hints,
+      nav: names.map((l, i) => ({ label: l, cls: 'rw-navpill' + (i === cur ? ' current' : '') })),
+      rootStyle: 'width:' + VW + 'px;height:' + VH + 'px;' + (ui !== 1 ? 'transform:scale(' + ui + ');' : ''),
+      navStyle: 'left:' + mx + 'px;top:' + my + 'px;z-index:30;', statStyle: 'right:' + mx + 'px;top:' + my + 'px;' + (ui === 2 ? 'display:none;' : ''),
+      titleStyle: 'left:' + mx + 'px;top:' + (my + 116) + 'px;' + (headOff ? 'display:none;' : ''),
+      shadeStyle: 'height:' + (VH - clear - 24) + 'px;', hintStyle: 'left:' + mx + 'px;bottom:' + (my) + 'px;'
+    };
+  }
+}
+</script>
+</body>
+</html>

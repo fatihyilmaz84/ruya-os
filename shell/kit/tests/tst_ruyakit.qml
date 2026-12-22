@@ -31,6 +31,22 @@ Item {
         iconName: "settings"
     }
 
+    // RUY-2088: a grid as the pages place it, in a place of any size, mirrored or not.
+    Item {
+        id: gridPlace
+        height: 400
+        RowGrid {
+            id: rowGrid
+            height: parent.height
+            placeWidth: gridPlace.width
+            model: 24
+            delegate: Item {
+                width: rowGrid.itemWidth * rowGrid.u
+                height: rowGrid.itemHeight * rowGrid.u
+            }
+        }
+    }
+
     TestCase {
         name: "RuyaKit"
         when: windowShown
@@ -147,6 +163,34 @@ Item {
             playButton.forceActiveFocus()
             verify(!icon.filled, "outlined again when the focus leaves")
             gearButton.u = 1
+        }
+
+        // RUY-2088 (04 §5.2 "Left edge"): the first card stands on the edge of the grid's place and a row holds `columns`
+        // cards, at every size: where the numbers don't come out even, a rounding error may not push the last card down.
+        function test_a_grid_starts_at_the_edge_with_all_its_columns_data() {
+            return [{ tag: "left to right", mirrored: false }, { tag: "mirrored", mirrored: true }]
+        }
+        function test_a_grid_starts_at_the_edge_with_all_its_columns(data) {
+            gridPlace.LayoutMirroring.enabled = data.mirrored
+            gridPlace.LayoutMirroring.childrenInherit = true
+            for (const h of [720, 768, 900, 1080, 1200, 1440, 2160]) {
+                for (const uiScale of [1, 1.25, 1.5, 2]) {
+                    for (const overscan of [0, 0.02, 0.03, 0.05, 0.07, 0.1]) {
+                        for (const cardWidth of [Theme.cardWidthHero, 264, 200]) {
+                            gridPlace.width = h * 16 / 9 * (1 - 2 * overscan)
+                            rowGrid.u = h / 1080 * uiScale
+                            rowGrid.itemWidth = cardWidth
+                            rowGrid.forceLayout()
+                            const at = h + "p, " + uiScale + ", overscan " + overscan + ", cards " + cardWidth
+                            const first = rowGrid.itemAtIndex(0)
+                            const x = first.mapToItem(gridPlace, 0, 0).x
+                            fuzzyCompare(data.mirrored ? gridPlace.width - x - first.width : x, 0, 0.5, at)
+                            compare(rowGrid.itemAtIndex(rowGrid.columns - 1).y, first.y, at + ": the last column")
+                            verify(rowGrid.itemAtIndex(rowGrid.columns).y > first.y, at + ": the next row")
+                        }
+                    }
+                }
+            }
         }
     }
 }
