@@ -1399,7 +1399,7 @@ mod tests {
     #[test]
     fn a_check_begun_during_a_rollback_ends_staged_with_the_rollback() {
         let u = service(host());
-        let (started, release) = u.bootc.hold_next_rollback();
+        let (started, release) = u.bootc.hold_next_call("rollback");
         std::thread::scope(|scope| {
             let rollback = scope.spawn(|| u.rollback(true, &clk()));
             // `bootc rollback` is running, with `commands` held.
@@ -2097,6 +2097,15 @@ mod tests {
         thread
     }
 
+    /// Pauses the held download. On return bootc has stopped, but the pause stays under way (its
+    /// thread is held in the `bootc status` after the pull) until the sender is sent to.
+    fn pause_under_way(u: &Update<FakeBootc>) -> std::sync::mpsc::Sender<()> {
+        let (stopped, release) = u.bootc.hold_next_call("status");
+        assert_eq!(u.pause_download(), Status::Ok);
+        stopped.recv().expect("the pull has stopped");
+        release
+    }
+
     fn paused(u: &Arc<Update<FakeBootc>>) {
         assert_eq!(u.begin_download(1000), Status::Ok);
         let thread = download_until_held(u);
@@ -2208,12 +2217,13 @@ mod tests {
         ]);
         assert_eq!(u.begin_download(1000), Status::Ok);
         let thread = download_until_held(&u);
-        assert_eq!(u.pause_download(), Status::Ok);
+        let release = pause_under_way(&u);
         assert_eq!(
             u.pause_download(),
             Status::Ok,
             "a pause under way: ok again"
         );
+        release.send(()).expect("release");
         thread.join().expect("the download thread");
         let j = job(&u);
         assert_eq!(
@@ -2247,6 +2257,27 @@ mod tests {
         assert_eq!(j.bytes_total, 1000, "fixed by the first run");
         assert_eq!(u.record().state, State::Staged);
         assert_eq!(calls_named(&u, "upgrade"), 2, "the same command again");
+    }
+
+    /// A player who presses Pause right after Resume pauses again, whether or not the resumed
+    /// bootc has started by then (RUY-2078).
+    #[test]
+    fn a_pause_just_after_a_resume_is_ok() {
+        let u = found_paused();
+        assert_eq!(u.resume_download(2000), Status::Ok);
+        assert_eq!(u.pause_download(), Status::Ok, "before bootc starts");
+        u.run_download(&clk(), &mut || {});
+        assert_eq!(job(&u).state.as_str(), "paused");
+
+        u.bootc
+            .script_pulls(vec![run(vec![bytes_ev(0, 600)], FakeEnd::HoldForStop)]);
+        assert_eq!(u.resume_download(2001), Status::Ok);
+        let thread = download_until_held(&u);
+        assert_eq!(u.pause_download(), Status::Ok, "while bootc runs");
+        thread.join().expect("the download thread");
+        let j = job(&u);
+        assert_eq!((j.id.as_str(), j.state.as_str()), ("os-1000", "paused"));
+        assert_eq!(u.record().staged, "", "nothing staged");
     }
 
     #[test]
@@ -2302,8 +2333,9 @@ mod tests {
         let u = found(vec![run(vec![bytes_ev(400, 1000)], FakeEnd::HoldForStop)]);
         assert_eq!(u.begin_download(1000), Status::Ok);
         let thread = download_until_held(&u);
-        assert_eq!(u.pause_download(), Status::Ok);
+        let release = pause_under_way(&u);
         assert_eq!(u.cancel_download(&clk()), Status::Ok);
+        release.send(()).expect("release");
         thread.join().expect("thread");
         assert_eq!(job(&u).status, "cancelled");
     }
