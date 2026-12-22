@@ -34,7 +34,8 @@ RowGrid {
         known: grid.parent !== null && grid.parent.height > 0
         active: grid.count > 0 && grid.activeFocus
         keep: grid.count > 0 && grid.keepRaised
-        live: grid.visible && grid.Window.activeFocusItem !== null
+        // An empty grid is never held up: its owner may hide it in the same step, and the title has to come back.
+        live: grid.count === 0 || (grid.visible && grid.Window.activeFocusItem !== null)
     }
 
     y: -glowPadV - room.risen * room.rise

@@ -169,8 +169,13 @@ Page {
         page.toContent()
     }
 
-    // First card of the first non-empty row, or the results grid, else the toolbar.
+    // First card of the first non-empty row, or the results grid, else the toolbar. The view by system has no toolbar: its
+    // grid keeps the focus while it is empty, and an app that arrives has it then.
     function focusContent() {
+        if (page.bySystem) {
+            resultsGrid.forceActiveFocus()
+            return
+        }
         if (page.searching) {
             if (resultsGrid.count > 0)
                 resultsGrid.forceActiveFocus()
@@ -189,7 +194,7 @@ Page {
     }
 
     // Rows fill in after the service answers, and a row can vanish under the focus: `settleFocus` then takes the first card.
-    idleHolders: [root, rowsPlace, resultsGrid]
+    idleHolders: resultsGrid.count === 0 ? [root, rowsPlace, resultsGrid] : [root, rowsPlace]
 
     function currentRowIndex() {
         for (let i = 0; i < rowRepeater.count; ++i) {

@@ -323,6 +323,43 @@ Item {
             }
         }
 
+        // The room changes under the cursor (the UI size): it stays on its game, whole and at rest on a whole row.
+        function test_the_cursor_stays_on_its_game_when_the_room_changes() {
+            size(1920, 1080)
+            const grid = start("manygames", 18, "games")
+            keyClick(Qt.Key_Down)
+            for (let i = 0; i < 3; ++i)
+                keyClick(Qt.Key_Right)
+            compare(grid.currentIndex, 9)
+            const id = grid.ids[9]
+            for (const [scale, columns] of [[125, 4], [150, 4], [200, 6], [100, 6], [125, 4]]) {
+                const at = scale + " %"
+                Display.setUiScale(scale)
+                tryCompare(Theme, "uiScale", scale / 100)
+                tryCompare(grid, "columns", columns)
+                tryCompare(grid, "headOpacity", scale === 100 ? 1 : 0)
+                compare(grid.ids[grid.currentIndex], id, at)
+                verify(grid.activeFocus && grid.currentItem.focused, at + ": its card shows the focus")
+                tryVerify(() => onWholeRow(grid) && captionFoot(grid.currentItem) <= shadeTop() + 0.5, 2000, at + ": at rest on a whole row")
+                checkFocusedClear(grid, at)
+            }
+        }
+
+        // The last game or app goes while the grid stands over the title: the title comes back.
+        function test_an_emptied_page_has_its_title_data() {
+            return [{ tag: "games", scenario: "manygames", items: 18 }, { tag: "apps", scenario: "apps", items: 19 }]
+        }
+        function test_an_emptied_page_has_its_title(data) {
+            size(1920, 1080)
+            Display.setUiScale(125)
+            const grid = start(data.scenario, data.items, data.tag)
+            const title = titleOf(grid)
+            tryCompare(title, "opacity", 0)
+            Library.resetMockForTests("empty")
+            tryVerify(() => find(data.tag + "OpenStore").activeFocus, 2000, "Open Store has the focus")
+            tryCompare(title, "opacity", 1)
+        }
+
         // The page must not move under what lies over it for a moment, nor behind a page that is opened from it.
         function test_the_grid_stays_up_under_a_menu_the_hub_and_a_page() {
             size(1920, 1080)

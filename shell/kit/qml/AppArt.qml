@@ -177,8 +177,10 @@ Rectangle {
         return path.length === 0 ? "" : path.startsWith("/") ? "file://" + path : /^[A-Za-z]:\//.test(path) ? "file:///" + path : path
     }
 
-    // Shown once the icon has loaded and no picture covers the tint.
-    readonly property bool iconShown: icon.length > 0 && iconImage.status === Image.Ready && !pictureShown
+    // Shown once the icon has loaded and there is no picture, or one that cannot be loaded: a picture on its way does not
+    // replace an icon card.
+    readonly property bool pictureFailed: image.shows === picture && image.status === Image.Error
+    readonly property bool iconShown: icon.length > 0 && iconImage.status === Image.Ready && (picture.length === 0 || pictureFailed)
     readonly property bool iconGround: iconShare > 0 && iconShown
 
     Text {
