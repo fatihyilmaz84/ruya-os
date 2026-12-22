@@ -118,7 +118,7 @@ codes! {
 
 impl Problem {
     /// The stable word a player-facing list shows for this problem (ADR-048 A16 point 12;
-    /// GameData1's ScanProblem `reason`): one of nine, several codes each. [`Problem::as_str`]
+    /// GameData1's ScanProblem `reason`): one of [`REASONS`], several codes each. [`Problem::as_str`]
     /// stays the exact name for a Details line. `too-many-files` and `too-deep` name a folder,
     /// every other reason a file (or an entry of an archive).
     pub fn reason(self) -> &'static str {
@@ -148,7 +148,9 @@ impl Problem {
     }
 }
 
-/// Every word [`Problem::reason`] gives, in GameData1.xml's order.
+/// Every reason a problem of an import has, in GameData1.xml's order: the one word list (ADR-048
+/// A21.7 point 5). [`Problem::reason`] gives all but the last two, which only `ruya-gamedata`'s
+/// mover gives (`mover::Problem::reason`), so a scan never does; the two together give every word.
 pub const REASONS: &[&str] = &[
     "unreadable",
     "damaged",
@@ -159,6 +161,8 @@ pub const REASONS: &[&str] = &[
     "bad-set",
     "too-many-files",
     "duplicate",
+    "no-space",
+    "failed",
 ];
 
 codes! {
@@ -222,14 +226,15 @@ mod tests {
         assert_eq!(Problem::from_code(200), None);
     }
 
-    /// RUY-1885 (ADR-048 A16 point 12): every code has one of the nine reasons, every reason has
-    /// a code, and the groups are the ones GameData1.xml names.
+    /// RUY-1885 (ADR-048 A16 point 12): every code has a reason of the one list (A21.7 point 5: a
+    /// subset of it; the mover's test, `ruya-gamedata`, checks that the two give every word), and
+    /// the groups are the ones GameData1.xml names.
     #[test]
     fn every_problem_has_a_reason() {
         let used: HashSet<&str> = Problem::ALL.iter().map(|p| p.reason()).collect();
         let listed: HashSet<&str> = REASONS.iter().copied().collect();
         assert_eq!(listed.len(), REASONS.len(), "a reason is listed twice");
-        assert_eq!(used, listed);
+        assert!(used.is_subset(&listed), "{used:?}");
         let of = |reason: &str| -> Vec<&str> {
             Problem::ALL
                 .iter()
@@ -271,5 +276,7 @@ mod tests {
         );
         assert_eq!(of("too-many-files"), ["too-many-files", "too-deep"]);
         assert_eq!(of("duplicate"), ["duplicate"]);
+        // A scan sees only the helper's problems, so it never gives these (GameData1.xml).
+        assert!(of("no-space").is_empty() && of("failed").is_empty());
     }
 }

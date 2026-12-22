@@ -152,6 +152,11 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
     // How AppArt fits or crops (RUY-1823): a ROM's 683 x 1024 portrait cover (2:3), a 4:3 box art and a 1920 x 1080 scene.
     scene("romcover", 683, 1024, QColor(200, 60, 40), QColor(110, 20, 30), QColor(255, 220, 120), 2);
     scene("fourthree", 640, 480, QColor(40, 150, 90), QColor(20, 70, 60), QColor(240, 240, 160), 1);
+    // The two shapes a 2:3 cover card crops most (04 §5.9, RUY-1954): a US SNES box (1.43) and a Super Famicom box (0.55).
+    scene("boxwide", 512, 358, QColor(60, 80, 200), QColor(20, 30, 90), QColor(160, 220, 255), 1);
+    scene("boxtall", 283, 512, QColor(200, 150, 40), QColor(110, 60, 10), QColor(255, 250, 210), 2);
+    // Narrower than 0.75 x a cover card's own 2:3 (0.4): only `cropKeep` 0 keeps it from being fitted there.
+    scene("boxslim", 200, 500, QColor(90, 90, 100), QColor(30, 30, 40), QColor(255, 180, 180), 2);
     scene("widehd", 1920, 1080, QColor(10, 120, 130), QColor(20, 50, 90), QColor(255, 200, 80), 0);
     // A logo (RUY-856): white letters on a transparent ground, as a .play package's logo.webp.
     QImage logo(480, 120, QImage::Format_ARGB32);

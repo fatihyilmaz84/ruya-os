@@ -5,7 +5,7 @@ import RuyaShell
 // A .play port that plays the player's own copy of a game (play.json requires.rom, ADR-039; RUY-1986, 04 §5.10): which of
 // the four match states the port is in, decided here once for every surface. The card's pill, the card's Accept, Home's
 // hero, the Options menu and the game page (PortCopyState adds what only the page knows) all read this one rule, so the
-// Library cannot show "Needs your copy" on a card and a Play button on its page.
+// Library cannot show "Copy needed" on a card and a Play button on its page.
 //
 // The data is Library1's (RUY-1985): a port item's `playRomSystem` (present only for a port that requires a ROM) and `playRomMatches` (the ids of the ROM items its
 // requires.rom names, in the launcher's pick order; installation ids, as ListItems serves them: an entry the player linked
@@ -63,7 +63,7 @@ QtObject {
         return out
     }
 
-    // The card's pill: no copy yet (Needs your copy), or every copy on an absent drive (Unavailable, as a ROM's card).
+    // The card's pill: no copy yet (Copy needed), or every copy on an absent drive (Unavailable, as a ROM's card).
     function needsCopy(id) {
         return matchStates[id] === "needs"
     }

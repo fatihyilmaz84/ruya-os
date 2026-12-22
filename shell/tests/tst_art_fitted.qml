@@ -6,8 +6,9 @@ import RuyaShell
 // surface is drawn whole on a ground of its own colour, never cropped to its middle 37.5 % and upscaled; a 1920 x 1080
 // and a 4:3 picture stay cropped. The unit tests run AppArt itself on fixture pictures (tst_main.cpp writes them) and
 // assert properties, never pixels; the surface tests and the screenshots (dev.ps1 shots, 1080 and 720, EN and TR) use
-// the mock library's `romart:<dir>` ROM entry on the hero, the game page, the launch splash, the screen saver and the
-// Games grid. Signs in as "Ada" (p2).
+// the mock library's `romart:<dir>` ROM entry on the hero, the game page, the launch splash and the screen saver. A cover
+// card never fits a picture: it always fills (RUY-1954, 04 §5.9), on the card itself and in the Games grid. Signs in as
+// "Ada" (p2).
 Item {
     id: host
     width: 1280
@@ -16,6 +17,14 @@ Item {
     Component {
         id: artComponent
         AppArt { u: 1; width: 320; height: 180; appId: "rom:fit"; appName: "Ashen Odyssey" }
+    }
+    Component {
+        id: coverComponent
+        CoverCard { itemId: "rom:fit"; title: "Ashen Odyssey" }
+    }
+    Component {
+        id: wideCardComponent
+        ArtCard { itemId: "rom:fit"; title: "Ashen Odyssey" }
     }
     Component {
         id: shellComponent
@@ -377,7 +386,50 @@ Item {
             ScreenSaver {}
         }
 
-        function test_the_games_card_draws_the_cover_fitted_and_centred() {
+        // ---- cover cards always fill (04 §5.9) --------------------------------------------------------------
+
+        function test_a_cover_card_always_fills_data() {
+            return [{ tag: "1.43 box", file: "boxwide" }, { tag: "0.55 box", file: "boxtall" }, { tag: "0.4 picture", file: "boxslim" },
+                    { tag: "2:3 cover", file: "romcover" },
+                    { tag: "16:9 picture", file: "widehd" }]
+        }
+
+        function test_a_cover_card_always_fills(data) {
+            const card = createTemporaryObject(coverComponent, host, { picture: artFixtures + "/" + data.file + ".png" })
+            verify(card)
+            const art = cropImageOf(card).parent
+            tryVerify(() => art.pictureReady, tc.decodeMs, "the picture loads")
+            compare(art.fitted, false, "never fitted, no ground")
+            compare(cropImageOf(card).visible, true)
+            compare(fitImageOf(card).visible, false)
+            compare(cropImageOf(card).fillMode, Image.PreserveAspectCrop)
+            compare(Qt.size(cropImageOf(card).width, cropImageOf(card).height), Qt.size(264, 396), "the picture covers the whole art")
+        }
+
+        // The 16:9 card keeps the 0.75 rule: the same boxes are fitted there (a 1.43 box keeps 80 % and is cropped).
+        function test_a_wide_card_still_fits_a_portrait_box() {
+            const tall = createTemporaryObject(wideCardComponent, host, { picture: artFixtures + "/boxtall.png" })
+            tryVerify(() => cropImageOf(tall).parent.pictureReady, tc.decodeMs)
+            compare(cropImageOf(tall).parent.cropKeep, 0.75)
+            compare(cropImageOf(tall).parent.fitted, true)
+            tryVerify(() => fitImageOf(tall).visible, tc.decodeMs)
+            const wide = createTemporaryObject(wideCardComponent, host, { picture: artFixtures + "/boxwide.png" })
+            tryVerify(() => cropImageOf(wide).parent.pictureReady, tc.decodeMs)
+            compare(cropImageOf(wide).parent.fitted, false)
+        }
+
+        function test_the_recent_card_draws_the_cover_fitted_and_centred() {
+            start()
+            const card = find("recentCard_" + tc.romId)
+            verify(card)
+            const art = fitImageOf(card).parent
+            tryVerify(() => art.fitted, tc.decodeMs)
+            const f = fitImageOf(art)
+            tryVerify(() => f.visible, tc.decodeMs)
+            fuzzyCompare(f.x + f.width / 2, art.width / 2, 0.5, "centred")
+        }
+
+        function test_the_games_card_fills_with_the_cover() {
             start()
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Right)
@@ -386,11 +438,10 @@ Item {
             tryCompare(tc.shell, "currentPage", "games")
             tryVerify(() => find("gameCard_" + tc.romId), tc.decodeMs, "the ROM's card is in the grid")
             const card = find("gameCard_" + tc.romId)
-            const art = findChild(card, "artFitImage").parent
-            tryVerify(() => art.fitted, tc.decodeMs)
-            const f = fitImageOf(art)
-            tryVerify(() => f.visible, tc.decodeMs)
-            fuzzyCompare(f.x + f.width / 2, art.width / 2, 0.5, "centred")
+            const art = cropImageOf(card).parent
+            tryVerify(() => art.pictureReady, tc.decodeMs)
+            compare(art.fitted, false)
+            compare(cropImageOf(card).visible, true)
         }
 
         // ---- screenshots (dev.ps1 shots): 1080 and 720, English and Turkish ----------------------------

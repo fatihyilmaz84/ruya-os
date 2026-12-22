@@ -82,13 +82,23 @@ impl FakeStage {
         }
     }
 
-    /// A staged entry of one disc (a test of an m3u sets its own count).
+    /// A staged entry of one disc (a test of an m3u sets its own count), loose on the drive.
     pub(crate) fn entry(&mut self, primary: usize, members: &[(&str, &[u8])]) -> StagedEntry {
         StagedEntry {
-            from_archive: false,
+            path: members[0].0.to_owned(),
+            inner: String::new(),
             primary,
             discs: 1,
             members: members.iter().map(|(n, b)| self.put(n, b)).collect(),
+        }
+    }
+
+    /// A staged entry of one file, unpacked from an archive.
+    pub(crate) fn packed(&mut self, name: &str, bytes: &[u8]) -> StagedEntry {
+        StagedEntry {
+            path: "roms/Pack.zip".into(),
+            inner: name.to_owned(),
+            ..self.entry(0, &[(name, bytes)])
         }
     }
 }
