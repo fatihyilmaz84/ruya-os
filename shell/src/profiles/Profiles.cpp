@@ -2,6 +2,7 @@
 #include "ServicesChoice.h"
 
 #include "DBusProfilesBackend.h"
+#include "DeviceSettings.h"
 #include "Input.h"
 #include "MockProfilesBackend.h"
 
@@ -60,7 +61,7 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
         const QSet<QString> kept = listedIds();
         for (const QString &id : std::as_const(gone)) {
             if (!kept.contains(id))
-                forgetInputOf(id);
+                forget(id);
         }
         sweepWhenListed();
     });
@@ -82,7 +83,7 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
     connect(m_backend.get(), &ProfilesBackend::renameFinished, this, &Profiles::renameFinished);
     connect(m_backend.get(), &ProfilesBackend::deleteFinished, this, [this](const QString &id, const QString &status) {
         if (status == QLatin1String("ok"))
-            forgetInputOf(id); // its controller profiles go with it (RUY-468)
+            forget(id); // its controller profiles go with it (RUY-468)
     });
     connect(m_backend.get(), &ProfilesBackend::deleteFinished, this, &Profiles::deleteFinished);
     connect(m_backend.get(), &ProfilesBackend::verifyAdminFinished, this, &Profiles::verifyAdminFinished);
@@ -122,10 +123,30 @@ QSet<QString> Profiles::listedIds() const
     return ids;
 }
 
-void Profiles::forgetInputOf(const QString &id)
+DeviceSettings *Profiles::settings() const
+{
+    return m_engine ? m_engine->singletonInstance<DeviceSettings *>("RuyaShell", "DeviceSettings") : nullptr;
+}
+
+void Profiles::forget(const QString &id)
 {
     if (Input *in = input())
         in->forgetConsoleProfile(id);
+    if (DeviceSettings *device = settings())
+        device->setPerformanceOverlay(id, false);
+}
+
+void Profiles::sweepOverlays()
+{
+    DeviceSettings *device = settings();
+    if (!device)
+        return;
+    const QSet<QString> kept = listedIds();
+    const QStringList stored = device->performanceOverlayProfiles().keys();
+    for (const QString &id : stored) {
+        if (!kept.contains(id))
+            device->setPerformanceOverlay(id, false);
+    }
 }
 
 void Profiles::sweepWhenListed()
@@ -135,6 +156,7 @@ void Profiles::sweepWhenListed()
     Input *in = input();
     if (!in)
         return;
+    sweepOverlays();
     m_sweep = Sweep::Asked;
     m_sweepKeep = listedIds();
     connect(in, &Input::storedConsoleProfilesListed, this, &Profiles::finishSweep, Qt::SingleShotConnection);
@@ -152,7 +174,7 @@ void Profiles::finishSweep(const QString &status, const QStringList &stored)
     for (const QString &id : stored) {
         if (!keep.contains(id)) {
             qInfo("ruya-shell: the controller profiles of %s are left from a profile that is gone: removed", qPrintable(id));
-            forgetInputOf(id);
+            forget(id);
         }
     }
 }
