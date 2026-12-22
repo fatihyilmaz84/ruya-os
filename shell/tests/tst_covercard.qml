@@ -1,0 +1,271 @@
+import QtQuick
+import QtTest
+import RuyaShell
+
+// CoverCard (RUY-1954, 04 §5.9): 2:3 art and the caption under it, in its two forms (the Games grid's 72 u caption, the one
+// line of Home's rows), and what it shares with ArtCard through CardBase: the pills, the focus and the accessible name.
+// The fill rule is in tst_art_fitted, the grid in tst_art_grid.
+Item {
+    id: host
+    width: 600
+    height: 600
+
+    readonly property string longTitle: "The Extraordinarily Long Adventures of the Lighthouse Keeper and the Sea"
+
+    Component {
+        id: cardComponent
+        CoverCard { itemId: "steam:620"; title: "Portal 2" }
+    }
+    Component {
+        id: wideComponent
+        ArtCard { itemId: "steam:620"; title: "Portal 2" }
+    }
+
+    Component { id: bareComponent; CoverCard { } }
+    Component { id: factsComponent; CardFacts { itemId: "rom:1"; title: "Lanternfall" } }
+
+    Component {
+        id: boardComponent
+        Rectangle {
+            width: 1520
+            height: 460
+            color: Theme.background
+            Row {
+                anchors.centerIn: parent
+                spacing: Theme.cardGap
+                Repeater {
+                    model: ["running", "closing", "installing", "unavailable", "needsCopy", "unidentified"]
+                    CoverCard {
+                        id: boardCard
+                        required property string modelData
+                        width: Theme.cardWidthCoverSmall
+                        itemId: modelData
+                        title: modelData
+                        installPercent: 100
+                        Component.onCompleted: boardCard[modelData] = true
+                    }
+                }
+            }
+        }
+    }
+
+    TestCase {
+        id: tc
+        name: "CoverCard"
+        when: windowShown
+
+        function init() {
+            verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
+        }
+
+        function cleanup() {
+            DeviceSettings.language = "en"
+        }
+
+        function make(props) {
+            const card = createTemporaryObject(cardComponent, host, props ?? {})
+            verify(card)
+            return card
+        }
+
+        function artOf(card) { return findChild(card, "artMonogram").parent }
+
+        // An item's rectangle in the card's own coordinates (the card's focus scale is not in it).
+        function inCard(card, item) {
+            const p = item.mapToItem(card, 0, 0)
+            return Qt.rect(p.x, p.y, item.width, item.height)
+        }
+
+        function test_sizes_data() {
+            return [{ tag: "medium", u: 1, width: 264, lines: 2, art: 396, height: 468 },
+                    { tag: "small", u: 1, width: 224, lines: 2, art: 336, height: 408 },
+                    { tag: "small, one line", u: 1, width: 224, lines: 1, art: 336, height: 374 },
+                    { tag: "small, one line, 4K", u: 2, width: 224, lines: 1, art: 336, height: 374 },
+                    { tag: "medium, 720p", u: 2 / 3, width: 264, lines: 2, art: 396, height: 468 }]
+        }
+
+        function test_sizes(data) {
+            const card = make({ u: data.u, width: data.width * data.u, captionLines: data.lines, title: host.longTitle })
+            fuzzyCompare(artOf(card).height, data.art * data.u, 0.01, "2:3")
+            compare(artOf(card).width, card.width)
+            compare(artOf(card).y, 0)
+            fuzzyCompare(card.height, data.height * data.u, 0.01)
+            const title = inCard(card, findChild(card, "artCardTitle"))
+            fuzzyCompare(title.y, (data.art + 8) * data.u, 0.01, "spaceXs under the art")
+            verify(title.y + title.height <= card.height + 0.01, "the caption stays in the card: " + (title.y + title.height))
+        }
+
+        function test_the_default_width_is_the_medium_card() {
+            compare(make().width, 264)
+            compare(make().height, 468)
+        }
+
+        function test_the_title_takes_two_lines_then_elides() {
+            const title = findChild(make({ title: host.longTitle }), "artCardTitle")
+            compare(title.lineCount, 2)
+            verify(title.truncated)
+            compare(title.width, 264)
+            const brief = findChild(make(), "artCardTitle")
+            compare(brief.lineCount, 1)
+            verify(!brief.truncated)
+            compare(brief.color, Theme.text)
+        }
+
+        function test_a_detail_takes_the_second_line() {
+            const card = make({ title: host.longTitle, detail: "3 discs" })
+            const title = findChild(card, "artCardTitle"), detail = findChild(card, "artCardDetail")
+            compare(title.lineCount, 1)
+            verify(title.truncated)
+            verify(detail.visible)
+            compare(detail.text, "3 discs")
+            compare(detail.color, Theme.textDim)
+            const t = inCard(card, title), d = inCard(card, detail)
+            fuzzyCompare(d.y, t.y + t.height, 0.01, "right under the title")
+            verify(d.y + d.height <= card.height + 0.01, "inside the card")
+            compare(card.height, 468, "the card keeps its height")
+            compare(card.Accessible.name, host.longTitle + ", 3 discs")
+            card.detail = ""
+            compare(title.lineCount, 2, "without a detail the title has both lines")
+            verify(!detail.visible)
+        }
+
+        function test_the_one_line_form_draws_the_name_only() {
+            const card = make({ width: 224, captionLines: 1, title: host.longTitle, detail: "3 discs" })
+            const title = findChild(card, "artCardTitle")
+            compare(title.lineCount, 1)
+            verify(title.truncated)
+            verify(!findChild(card, "artCardDetail").visible)
+        }
+
+        // The ring, the shadow, the focus layers, the pill and the Hold ring belong to the art, not to the caption.
+        function test_the_focus_is_on_the_art() {
+            const card = make({ focused: true, holdShown: true, running: true })
+            tryCompare(card, "scale", Theme.focusScale)
+            compare(card.transformOrigin, Item.Center, "it grows about the whole card's centre")
+            for (const name of ["cardRing", "cardLiftShadow", "cardFocusLayers"]) {
+                const layer = findChild(card, name)
+                compare(inCard(card, layer), Qt.rect(0, 0, 264, 396), name)
+                compare(layer.radius, artOf(card).radius, name + ": the art's corners")
+            }
+            compare(findChild(card, "cardRing").border.width, Theme.focusRingWidth)
+            verify(findChild(card, "cardLiftShadow").active)
+            const pill = inCard(card, findChild(card, "artCardPill"))
+            fuzzyCompare(pill.y, 8, 0.01)
+            fuzzyCompare(pill.x + pill.width, 264 - 8, 0.01)
+            const hold = inCard(card, findChild(card, "cardHoldRing"))
+            fuzzyCompare(hold.y + hold.height / 2, 198, 0.01, "centred on the art")
+            card.anchored = true
+            compare(findChild(card, "cardRing").border.width, 0, "the lift without the ring while its menu is open")
+            card.focused = false
+            verify(findChild(card, "cardLiftShadow").active)
+        }
+
+        // One base: both cards say the same words in the same order of precedence, and in every shipped
+        // language each word is whole in the small card's 208 u (the words are chosen for it, 04 §5.9).
+        readonly property var pillWords: ({
+            en: { unidentified: "Not identified", needsCopy: "Copy needed", unavailable: "Unavailable",
+                  installing: "Install 100 %", running: "Running", closing: "Closing" },
+            tr: { unidentified: "Tanınmadı", needsCopy: "Kopya gerekli", unavailable: "Erişilemiyor",
+                  installing: "Kurulum %100", running: "Çalışıyor", closing: "Kapanıyor" }
+        })
+        function test_the_states_are_the_art_cards_data() { return Object.keys(pillWords).map(l => ({ tag: l })) }
+        function test_the_states_are_the_art_cards(data) {
+            DeviceSettings.language = data.tag
+            const cover = make({ width: 224, installPercent: 100 })
+            const wide = createTemporaryObject(wideComponent, host, { installPercent: 100 })
+            const pill = findChild(cover, "artCardPill")
+            verify(!pill.visible)
+            let shown = 0
+            // From the weakest state to the strongest: each one set later wins.
+            for (const state of ["unidentified", "needsCopy", "unavailable", "installing", "running", "closing"]) {
+                cover[state] = true
+                wide[state] = true
+                verify(pill.visible)
+                compare(pill.text, pillWords[data.tag][state], state + ": its word, and it wins over the earlier ones")
+                compare(pill.text, wide.stateText, state)
+                compare(pill.kind, findChild(wide, "artCardPill").kind, state)
+                ++shown
+                compare(cover.Accessible.name, "Portal 2, " + pill.text)
+                verify(pill.implicitWidth <= 224 - 2 * 8, state + ": the word fits the small card: " + pill.implicitWidth)
+                verify(!findChild(pill, "badgeLabel").truncated, state + ": whole")
+            }
+            compare(shown, 6)
+            compare(cover.Accessible.role, Accessible.Button)
+        }
+
+        // The safety net: on a card with less room the pill still stays on the art and its word elides.
+        function test_a_pill_without_room_elides() {
+            const card = make({ width: 120, unavailable: true })
+            const pill = findChild(card, "artCardPill")
+            verify(pill.implicitWidth > 120 - 2 * 8)
+            compare(pill.width, 120 - 2 * 8)
+            verify(findChild(pill, "badgeLabel").truncated)
+            compare(card.Accessible.name, "Portal 2, Unavailable")
+        }
+
+        // An owner hands the item over as one object, and still may set a state by itself.
+        function test_the_facts_fill_the_card() {
+            const facts = createTemporaryObject(factsComponent, host)
+            const card = createTemporaryObject(bareComponent, host, { facts: facts })
+            compare(card.itemId, "rom:1")
+            compare(card.title, "Lanternfall")
+            compare(card.stateText, "")
+            for (const [state, word] of [["needsCopy", "Copy needed"], ["unavailable", "Unavailable"], ["running", "Running"],
+                                         ["closing", "Closing"]]) {
+                facts[state] = true
+                compare(card.stateText, word)
+            }
+            const bare = createTemporaryObject(bareComponent, host)
+            compare(bare.title, "")
+            compare(bare.stateText, "")
+        }
+
+        function test_no_art_shows_the_initial_in_the_middle() {
+            const card = make()
+            const letter = findChild(card, "artMonogram")
+            verify(letter.visible)
+            compare(letter.text, "P")
+            const r = inCard(card, letter)
+            fuzzyCompare(r.y + r.height / 2, 198, 1, "centred in the art")
+        }
+
+        // The picture is decoded at the size the focused card draws, not at the file's (683 x 1024), and the size does not
+        // follow the focus animation.
+        function test_the_picture_is_decoded_at_the_drawn_size() {
+            const card = make({ picture: artFixtures + "/romcover.png" })
+            const art = artOf(card)
+            tryVerify(() => art.pictureReady, 20000)
+            const dpr = Screen.devicePixelRatio
+            const wanted = Qt.size(Math.ceil(264 * 1.08 * dpr), Math.ceil(396 * 1.08 * dpr))
+            compare(art.decodeSize, wanted)
+            const image = findChild(card, "artImage")
+            verify(image.implicitWidth <= wanted.width + 1 && image.implicitHeight <= wanted.height + 1,
+                   "decoded at " + image.implicitWidth + " x " + image.implicitHeight)
+            card.focused = true
+            tryCompare(card, "scale", Theme.focusScale)
+            compare(art.decodeSize, wanted)
+            compare(make({ width: 0 }).decodeSize, Qt.size(1, 1), "never 0, which means the file's size")
+        }
+
+        // Every state on the small card, in Turkish (dev.ps1 shots).
+        function test_zz_screenshots_pills() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.language = "tr"
+            host.width = 1520
+            const board = createTemporaryObject(boardComponent, host)
+            wait(900)
+            grabImage(board).save(shotsDir + "/" + "covercard-pills-small-tr.png")
+            host.width = 600
+        }
+
+        function test_pulse_shrinks_the_art_alone() {
+            Theme.motionFactor = 1.0        // the subject is a short animation: long enough to be seen
+            const card = make()
+            card.pulse()
+            tryVerify(() => artOf(card).scale < 1, 2000)
+            compare(card.scale, 1)
+            tryCompare(artOf(card), "scale", 1)
+        }
+    }
+}

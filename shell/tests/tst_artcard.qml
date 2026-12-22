@@ -42,9 +42,9 @@ Item {
             card.running = false
             card.installing = true
             card.installPercent = 40
-            compare(card.stateText, "Installing 40 %")
+            compare(card.stateText, "Install 40 %")
             verify(findChild(card, "artCardPill").visible)
-            compare(card.Accessible.name, "Portal 2, Installing 40 %")
+            compare(card.Accessible.name, "Portal 2, Install 40 %")
         }
 
         // RUY-1409: a ROM game with no match says so in a warning pill; Unavailable (a drive to plug in) wins over it,
@@ -68,23 +68,23 @@ Item {
         }
 
         // RUY-1986 (04 §5.10): a port that needs the player's copy says so in the neutral solid pill; every other state the
-        // player sees wins over it: Running > Closing > Installing > Unavailable > Needs your copy.
+        // player sees wins over it: Running > Closing > Installing > Unavailable > Copy needed.
         function test_needs_your_copy_pill_comes_last() {
             const card = createTemporaryObject(cardComponent, host)
             verify(card)
             const pill = findChild(card, "artCardPill")
             card.needsCopy = true
             verify(pill.visible)
-            compare(card.stateText, "Needs your copy")
+            compare(card.stateText, "Copy needed")
             compare(pill.kind, "neutral")
             verify(pill.solid, "its own opaque fill, as every card pill")
-            compare(card.Accessible.name, "Portal 2, Needs your copy")
+            compare(card.Accessible.name, "Portal 2, Copy needed")
             card.unavailable = true
             compare(card.stateText, "Unavailable", "unavailable wins over needs your copy")
             card.unavailable = false
             card.installing = true
             card.installPercent = 5
-            compare(card.stateText, "Installing 5 %", "installing wins")
+            compare(card.stateText, "Install 5 %", "installing wins")
             card.running = true
             compare(card.stateText, "Running", "running wins")
             card.closing = true
@@ -92,7 +92,7 @@ Item {
             card.closing = false
             card.running = false
             card.installing = false
-            compare(card.stateText, "Needs your copy")
+            compare(card.stateText, "Copy needed")
             card.needsCopy = false
             verify(!pill.visible)
         }

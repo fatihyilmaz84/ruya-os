@@ -8,7 +8,7 @@ import RuyaKit
 // (the top bar; offset and blur follow the height). `active` is the owner's condition (a card:
 // focused); the shadow fades with `Theme.focusMs`. Only the shadow outside the surface is drawn (the
 // shape is cut out by an inverted mask), so it is safe under translucent surfaces too, and during a
-// scale or fade of the owner. A card's shadow follows the art's scale (ArtCard). Reduced motion does
+// scale or fade of the owner. A card's shadow follows the art's scale (CardBase). Reduced motion does
 // not remove shadows, it only makes the fade instant.
 //
 // The art glow (T-281, 04 §3.8): a card hands in the colour of its picture (`glow`, `glowStrength`

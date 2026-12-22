@@ -517,7 +517,7 @@ Item {
             const detail = findChild(child(app, "entryCard_" + gamma), "artCardDetail").text
             verify(detail.indexOf("Disc 2") < 0 && detail.indexOf(".cue") < 0, "the card does not name the missing member")
             hooks.setLanguage("tr")
-            tryCompare(pill(gamma), "text", "Kullanılamıyor")
+            tryCompare(pill(gamma), "text", "Erişilemiyor")
             compare(pill(idOf(21)).text, "Tanınmadı")
         }
 

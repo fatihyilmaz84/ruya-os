@@ -2,8 +2,9 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaShell
 
-// The grid of hero-size art cards of the Games and Apps pages (spec 02 §1, 04 §5 "Art card, hero", §5.6): as many
-// columns as fit the place (`placeWidth`; 4 at 1080p), the leftover width split left and right, cards `cardGap` apart.
+// The grid of art cards of the Games and Apps pages (spec 02 §1, 04 §5.2, §5.6, §5.9): 2:3 cover cards (`cover`, Games) or
+// 16:9 art cards (Apps) in the page's `cardSize`, as many columns as fit the place (`placeWidth`; 6 covers or 4 art cards
+// at 1080p), the leftover width split left and right, cards `cardGap` apart.
 // One home for the column rule, the glow room, the Accept-on-release / hold-for-Options keys, the launch rule and the
 // state of a card, so a page only says which ids it lists, where the grid sits and what Up from its top row does.
 //
@@ -16,6 +17,19 @@ import RuyaShell
 // (PortCopy, RUY-1986), has no Play, so Accept asks for its details (`detailsRequested`). A long Accept, or the Menu key, asks for the item's Options menu (`optionsRequested`).
 RowGrid {
     id: grid
+
+    // The page shows 2:3 covers (else 16:9 art), and the size of its cards: "small", "medium" or "large" (04 §5.8 "Card
+    // sizes"). A cover grid has no large size: it shows medium.
+    property bool cover: false
+    property string cardSize: "medium"
+
+    // The width (design px) of the cover card shown, 0 when the grid shows 16:9 cards: the asked size when a whole focused
+    // card, its caption included, fits the clear zone; else the small one; else none, and the grid keeps the 16:9 card (a
+    // large UI size or overscan, 04 §5.9). Measured from the room alone, which does not depend on the card.
+    readonly property real coverWidth: cover ? fittingCover(clearBottom - topMargin) : 0
+    readonly property bool coversShown: coverWidth > 0
+    readonly property real wideWidth: cover || cardSize === "medium" ? Theme.cardWidthHero
+                                    : cardSize === "large" ? Theme.cardWidthLarge : Theme.cardWidthShelf
 
     // Ids of the items to show; a list of ids keeps the grid from rebuilding on unrelated changes.
     property var ids: []
@@ -44,6 +58,15 @@ RowGrid {
     readonly property bool currentRunning: activeFocus && currentIndex >= 0 && runState !== null
         && runState(ids[currentIndex] ?? "") === "running"
 
+    // The cover width for `room` px of height, 0 when none fits. A focused card grows `focusScale` about its centre, half
+    // of it downwards. No height yet: the page is not laid out, so the asked size stands.
+    function fittingCover(room) {
+        const fits = width => height <= 0
+            || (Theme.cardCoverHeight(width) + Theme.cardCaptionHeight) * u * (1 + Theme.focusScale) / 2 <= room
+        const asked = cardSize === "small" ? Theme.cardWidthCoverSmall : Theme.cardWidthCover
+        return [asked, Theme.cardWidthCoverSmall].find(fits) ?? 0
+    }
+
     signal detailsRequested(string id)
     signal optionsRequested(string id, Item anchor)
     // Up from the top row.
@@ -70,7 +93,7 @@ RowGrid {
     function acceptCurrent() {
         if (currentIndex < 0)
             return
-        (currentItem as ArtCard)?.pulse()
+        (currentItem as CardBase)?.pulse()
         launch(ids[currentIndex])
     }
 
@@ -84,6 +107,8 @@ RowGrid {
     Accessible.name: currentItem ? currentItem.Accessible.name : heading
     focus: true
     topPad: Theme.spaceS
+    itemWidth: coversShown ? coverWidth : wideWidth
+    itemHeight: coversShown ? Theme.cardCoverHeight(coverWidth) + Theme.cardCaptionHeight : Theme.cardArtHeight(wideWidth)
     model: ids
     onCurrentIndexChanged: {
         hold.cancel()
@@ -91,36 +116,57 @@ RowGrid {
             Sfx.navigate()
     }
 
-    delegate: ArtCard {
-        id: card
+    // The two cards of the grid. Each passes the grid's state and the item's (`LibraryCardState`) to its card, the title
+    // alone and no detail line (RUY-1870: a ROM game's system is on the game page and in the filters). A card not whole in
+    // the clear zone (cut by the clip above or reaching into the shade's fade below) is drawn at `peekOpacity`, the scroll
+    // cue; the focused card never is: the grid scrolls it into the clear zone.
+    delegate: coversShown ? coverCard : wideCard
 
-        required property int index
-        required property string modelData
-        readonly property var entry: Library.item(modelData)
-        readonly property string runStateNow: grid.runState ? grid.runState(modelData) : ""
-        // Not whole in the clear zone (cut by the clip above or reaching into the shade's fade below): the row beyond the
-        // whole ones (the scroll cue). The focused card never is: the grid scrolls it into the clear zone.
-        readonly property bool peek: grid.peeks(y, height, GridView.isCurrentItem)
+    Component {
+        id: coverCard
 
-        objectName: grid.cardPrefix + modelData
-        u: grid.u
-        width: grid.cardWidth
-        itemId: modelData
-        title: entry.title ?? ""
-        picture: ArtRoles.tile(entry.art)
-        icon: grid.iconFallback ? (entry.art?.icon ?? "") : ""
-        focused: GridView.isCurrentItem && GridView.view.activeFocus
-        anchored: GridView.isCurrentItem && grid.optionsOpenFor === modelData
-        holdShown: GridView.isCurrentItem && hold.ringShown
-        holdProgress: hold.ringProgress
-        running: runStateNow === "running"
-        closing: runStateNow === "closing"
-        // A ROM game (RUY-144): the title alone, as every game's card (RUY-1870: its system is on the game page and in
-        // the filters); the pill while its files are absent.
-        unavailable: InstallationText.unavailable(entry) || PortCopy.copyAbsent(modelData)
-        needsCopy: PortCopy.needsCopy(modelData)
-        opacity: peek ? Theme.peekOpacity : 1
-        Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
+        CoverCard {
+            id: card
+
+            required property string modelData
+            readonly property LibraryCardState item: LibraryCardState { itemId: card.modelData; runState: grid.runState }
+
+            objectName: grid.cardPrefix + modelData
+            u: grid.u
+            width: grid.cardWidth
+            facts: item
+            picture: ArtRoles.cover(item.entry.art)
+            focused: GridView.isCurrentItem && GridView.view.activeFocus
+            anchored: GridView.isCurrentItem && grid.optionsOpenFor === modelData
+            holdShown: GridView.isCurrentItem && hold.ringShown
+            holdProgress: hold.ringProgress
+            opacity: grid.peeks(y, height, GridView.isCurrentItem) ? Theme.peekOpacity : 1
+            Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
+        }
+    }
+
+    Component {
+        id: wideCard
+
+        ArtCard {
+            id: card
+
+            required property string modelData
+            readonly property LibraryCardState item: LibraryCardState { itemId: card.modelData; runState: grid.runState }
+
+            objectName: grid.cardPrefix + modelData
+            u: grid.u
+            width: grid.cardWidth
+            facts: item
+            picture: ArtRoles.tile(item.entry.art)
+            icon: grid.iconFallback ? (item.entry.art?.icon ?? "") : ""
+            focused: GridView.isCurrentItem && GridView.view.activeFocus
+            anchored: GridView.isCurrentItem && grid.optionsOpenFor === modelData
+            holdShown: GridView.isCurrentItem && hold.ringShown
+            holdProgress: hold.ringProgress
+            opacity: grid.peeks(y, height, GridView.isCurrentItem) ? Theme.peekOpacity : 1
+            Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }
+        }
     }
 
     onActiveFocusChanged: if (!activeFocus) hold.cancel()

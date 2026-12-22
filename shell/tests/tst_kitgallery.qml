@@ -924,9 +924,9 @@ Item {
             // The tint follows the id hash: another system, another hue; the same id the same one.
             const other = makeTile({ systemId: "snes", name: "Super Nintendo" })
             const same = makeTile({ systemId: "ps2" })
-            const art = findChild(tile, "artCardTitle").parent
-            verify(Math.abs(art.hue - findChild(other, "artCardTitle").parent.hue) > 0.001)
-            compare(findChild(same, "artCardTitle").parent.hue, art.hue)
+            const art = findChild(tile, "artMonogram").parent
+            verify(Math.abs(art.hue - findChild(other, "artMonogram").parent.hue) > 0.001)
+            compare(findChild(same, "artMonogram").parent.hue, art.hue)
             compare(findChild(other, "artMonogram").text, "S")
         }
 
