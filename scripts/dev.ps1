@@ -2182,13 +2182,15 @@ function Test-GreenMarker {
         $mapText = [IO.File]::ReadAllText((Join-Path $Repo $TestPartsFile))
         [IO.File]::WriteAllText($mapFile, $mapText, $utf8)
         Save-Change "services\x.rs"
-        $state = [pscustomobject]@{ Head = (Get-Id HEAD); Tree = (Get-Id "HEAD^{tree}"); Clean = $true; Problem = "" }
+        $stamps = @{ "a.txt" = "1 1" }
+        $state = [pscustomobject]@{ Head = (Get-Id HEAD); Tree = (Get-Id "HEAD^{tree}"); Clean = $true; Problem = ""; Stamps = $stamps }
         $mk = Join-Path $dir ".git\marker.txt"
         # A dirty tree, or a moved HEAD, writes no marker.
-        $dirty = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $false; Problem = "" }
-        $moved = [pscustomobject]@{ Head = "0" * 40; Tree = $state.Tree; Clean = $true; Problem = "" }
-        $unread = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $true; Problem = "cannot open a file" }
-        foreach ($pair in @($dirty, $dirty), @($dirty, $state), @($state, $dirty), @($state, $moved), @($state, $unread), @($unread, $state)) { Write-GreenMarker $pair[0] $pair[1] $mk 6>$null }
+        $dirty = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $false; Problem = ""; Stamps = $stamps }
+        $moved = [pscustomobject]@{ Head = "0" * 40; Tree = $state.Tree; Clean = $true; Problem = ""; Stamps = $stamps }
+        $unread = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $true; Problem = "cannot open a file"; Stamps = $stamps }
+        $blind = [pscustomobject]@{ Head = $state.Head; Tree = $state.Tree; Clean = $true; Problem = ""; Stamps = $null }
+        foreach ($pair in @($dirty, $dirty), @($dirty, $state), @($state, $dirty), @($state, $moved), @($state, $unread), @($unread, $state), @($state, $blind), @($blind, $state)) { Write-GreenMarker $pair[0] $pair[1] $mk 6>$null }
         if (Test-Path -LiteralPath $mk) { $script:gmProblems += "a dirty, moved or unread tree wrote a marker" }
         Write-GreenMarker $state $state $mk 6>$null
         if (-not (Test-Path -LiteralPath $mk) -or ((Get-Content -LiteralPath $mk) -notcontains "tree $($state.Tree)")) { $script:gmProblems += "the marker does not record the tree" }
@@ -2664,6 +2666,8 @@ function Invoke-Stub([string]$Name) {
     if ($what -eq "break") { break }
     if ($what -eq "kill") { Stop-Process -Id $PID -Force }
     if ($what -eq "move") { & $Git -C $Repo -c user.name=check -c user.email=check@example.org commit -q --allow-empty -m moved }
+    if ($what -eq "edit") { $f = "$Repo\services\a.rs"; $was = [IO.File]::ReadAllBytes($f); [IO.File]::WriteAllText($f, "other"); [IO.File]::WriteAllBytes($f, $was) }
+    if ($what -eq "build") { Set-Content -LiteralPath "$Repo\output\built.txt" -Value (Get-Date); $null = & $Git -C $Repo status; $null = & $Git -C $Repo update-index --refresh }
     if ($what -eq "tools") { $global:Tools = "b" * 64 }
     Record $Name ($what -ne "red")
 }
@@ -2720,6 +2724,9 @@ foreach ($c in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json)) {
             @{ Tag = "after thrown"; Ran = "vmlint rust"; Reused = "qt=full" }
             @{ Tag = "moved"; Full = $true; Case = "move Do-Shell"; Ran = $all; Reused = $null }
             @{ Tag = "after moved"; Ran = $all; Reused = "" }
+            # RUY-2071: a file that was changed and put back while the run went on: no marker, no record, and its name.
+            @{ Tag = "edited"; Full = $true; Case = "edit Do-Shell"; Ran = $all; Reused = $null; Says = "no green marker: services/a.rs was written during the run" }
+            @{ Tag = "after edited"; Case = "build Do-Rust"; Ran = $all; Reused = "" }
             @{ Tag = "tools"; Full = $true; Case = "tools Do-Shell"; Ran = $all; Reused = "" }
             # Its tools changed under it and are back: nobody knows which it was tested with, so it is not recorded.
             @{ Tag = "after tools"; Do = "tools a"; Ran = "vmlint"; Reused = "rust=full qt=full" }
@@ -2748,6 +2755,7 @@ foreach ($c in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json)) {
             $want = "exit $([int]$c.Code), ran '$($c.Ran)', marker '$(if ($null -ne $c.Reused) { "marker " + ((@($c.Reused -split " " | Where-Object { $_ }) | ForEach-Object { $p, $t = $_ -split "="; "$p=$($trees[$t])" }) -join " ") })'"
             $got = "exit $code, ran '$ran', marker '$marker'"
             if ($got -cne $want) { $problems += "$($c.Tag): $got, wanted $want : $text" }
+            if ($c.Says -and -not $text.Contains($c.Says)) { $problems += "$($c.Tag): does not say '$($c.Says)': $text" }
             if ($c.Kept -and $kept -ne "True") { $problems += "$($c.Tag): the records changed" }
             if ($text.Contains("ALL GREEN") -ne (-not $c.Code)) { $problems += "$($c.Tag): ALL GREEN is there, or is not: $text" }
             $said = @([regex]::Matches($text.Substring([Math]::Max(0, $text.LastIndexOf(" time: "))), "REUSED (\w+) from tree [0-9a-f]{10}, \S+ (?:min|h) ago") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique).Count
@@ -2759,7 +2767,7 @@ foreach ($c in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json)) {
         if ($dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "part reuse self-check (a change runs the parts it touches; a red, killed, left or moved run, changed tools, a dirty tree, a refused map or a spoiled file reuse nothing; a reuse keeps the first run's tree)" (-not $problems)
+    Record "part reuse self-check (a change runs the parts it touches; a red, killed, left or moved run, a file edited and restored, changed tools, a dirty tree, a refused map or a spoiled file reuse nothing; a reuse keeps the first run's tree)" (-not $problems)
 }
 
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
@@ -3628,11 +3636,26 @@ function Test-Apps {
 # gates run `test`, which leaves out the parts such a change does not touch (RUY-1998).
 function Do-Docs { Test-Text; Test-DevDocs; Test-ApiChangelog; Test-TestParts; Test-GameSettingsSchema; Test-SpecComponents; Test-ScriptSelfChecks }
 
+# path -> "<last write, UTC ticks> <bytes>" of every tracked file; $null when git cannot list them.
+function Get-FileStamps([string]$Root) {
+    $files = ("$(& $Git -C $Root ls-files -z 2>$null)").Split([char[]]@([char]0), [StringSplitOptions]::RemoveEmptyEntries)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $stamps = @{}
+    foreach ($f in $files) {
+        $info = New-Object IO.FileInfo ([IO.Path]::Combine($Root, $f))
+        $stamps[$f] = if ($info.Exists) { "$($info.LastWriteTimeUtc.Ticks) $($info.Length)" } else { "missing" }
+    }
+    return $stamps
+}
+
 # HEAD and whether the working tree is clean (no tracked change, no untracked file that is not ignored). Changes
 # names every changed or untracked file with a hash of its content, so two states of a dirty tree compare. Problem
 # says what could not be read (git, or the first such file); then the other fields are no state to compare. No optional locks:
 # a queued run looks while its worktree is in use, and a plain status may take index.lock under a commit (RUY-2011).
-function Get-TreeState([string]$Root = $Repo) {
+# -Stamps (RUY-2071): also when each tracked file was last written and its size, so two states tell that a file was
+# written in between although its content is the same again. Read first: a write after it counts.
+function Get-TreeState([string]$Root = $Repo, [switch]$Stamps) {
+    $written = if ($Stamps) { Get-FileStamps $Root }
     $head = "$(& $Git -C $Root rev-parse HEAD 2>$null)".Trim()
     $okHead = ($LASTEXITCODE -eq 0) -and ($head -match '^[0-9a-f]{40}$')
     $dirty = @(& $Git -C $Root --no-optional-locks -c core.quotepath=false status --porcelain --untracked-files=all 2>$null)
@@ -3654,7 +3677,7 @@ function Get-TreeState([string]$Root = $Repo) {
     # The tree of the commit already read, so a commit between two reads cannot pair this HEAD with another tree.
     $tree = ""
     if ($okHead) { $tree = "$(& $Git -C $Root rev-parse "$head^{tree}" 2>$null)".Trim(); if ($LASTEXITCODE -ne 0) { $tree = "" } }
-    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and [bool]$tree -and (-not $dirty); Changes = $changes
+    return [pscustomobject]@{ Head = $head; Tree = $tree; Clean = $okHead -and $okStatus -and [bool]$tree -and (-not $dirty); Changes = $changes; Stamps = $written
         Problem = $(if (-not ($okHead -and $okStatus -and $tree)) { "git could not read the tree ($Root)" } elseif ($unopened) { "cannot open $unopened to compare it" }) }
 }
 
@@ -3686,6 +3709,11 @@ function Get-RunDoubt($Before, $After) {
     if (-not $Before.Clean -or $Before.Problem) { return "the tree was not clean when the run started" }
     if (-not $After.Clean -or $After.Problem) { return "the tree changed during the run" }
     if ($Before.Head -ne $After.Head) { return "HEAD moved during the run" }
+    # RUY-2071: the content is the same at both ends, but a part may have read what stood there in between.
+    if (-not $Before.Stamps -or -not $After.Stamps) { return "nobody can tell which files were written during the run" }
+    foreach ($f in $After.Stamps.Keys) {
+        if ($After.Stamps[$f] -eq "missing" -or $After.Stamps[$f] -cne $Before.Stamps[$f]) { return "$f was written during the run" }
+    }
     return ""
 }
 
@@ -3728,7 +3756,7 @@ function Invoke-Part([string]$Name, [scriptblock]$Steps) {
 function Complete-Parts($Before) {
     Step "green marker and records of the parts"
     $map = ConvertFrom-TestParts ([IO.File]::ReadAllText((Join-Path $Repo $TestPartsFile)))
-    $after = Get-TreeState
+    $after = Get-TreeState -Stamps
     $reused = @()
     if ($script:PartPlan) {
         $green = @($script:PartPlan.Values | Where-Object { $script:PartsDone[$_.Part] -eq "green" })
@@ -3999,7 +4027,7 @@ switch ($Command) {
         if ($script:TreeMove) { }
         elseif ($fullLock.State -ne "held") { $script:LockNotRun = $fullLock } else {
             try {
-                $treeBefore = Get-TreeState
+                $treeBefore = Get-TreeState -Stamps
                 Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-TestParts; Test-GameSettingsSchema
                 Start-Parts $treeBefore -Full:$Full
                 Invoke-Part "vmlint" { Test-VmChecks }
