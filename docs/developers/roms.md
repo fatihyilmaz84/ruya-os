@@ -45,7 +45,8 @@ The door tells your app nothing about the player's collection that the player di
   | `title` | s | the display title |
   | `system` | s | its system id |
   | `region` | s | the region, as the identification database names it; absent when unknown |
-  | `hashes` | a{ss} | the **primary** member's hashes: `sha1` always, `crc32` and `md5` when known, lowercase hex. The primary is the file itself; for a cue or gdi set its first data track; for an m3u set its first disc's primary. This is the hash `hash` requests and the `rom.<sha1>` permission match. |
+  | `hashes` | a{ss} | the **primary** member's hashes: `sha1` always, `crc32` and `md5` when known, lowercase hex, of the dump: for a system with a copier header (a SNES `.smc` of 512 B over a multiple of 1024) the bytes after the header, as No-Intro lists them. The primary is the file itself; for a cue or gdi set its first data track; for an m3u set its first disc's primary. This is the hash `hash` requests and the `rom.<sha1>` permission match. |
+  | `header` | u | the bytes before the dump in the primary file (a copier header), 0 when none. OpenRom's fd starts at the file's first byte: skip this many to read the dump (experimental, like the rest of `Roms`) |
   | `members` | a(sta{ss}) | every member file, in `OpenRom`'s order: (name, size in bytes, its hashes as above) |
   | `discs` | u | how many discs the entry is: an m3u set's discs, 1 for anything else (see [Sets](#sets-multi-disc-and-multi-track-games)) |
   | `available` | b | the entry can be opened now; always true for the console's own collection (a drive's entries are later) |
@@ -65,7 +66,7 @@ The sample reads the record of what it holds with one `ListRoms("held", 0, 500)`
         out[n].fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
 ```
 
-Read a member from its fd with `pread` or `read`; the sample hashes every member from offset 0 and compares the size and SHA-1 with the record.
+Read a member from its fd with `pread` or `read`; the sample hashes every member from the record's `header` (0 for a set and for most files) and compares the file's size and that SHA-1 with the record.
 
 The cover comes the same way, one fd in an array, duplicated before the reply goes; the sample asks only when the record's `art` is not `""`:
 

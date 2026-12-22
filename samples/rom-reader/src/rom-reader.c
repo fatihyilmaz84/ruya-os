@@ -53,6 +53,7 @@ struct entry {
     char *id;
     char *title;
     char *system;
+    uint32_t header; /* the bytes before the dump in a single file (a copier header), 0 for none */
     char *art; /* the box art's version token, "" for none: a cache of the cover is keyed by it */
     size_t n;
     struct member members[RUYA_ROM_MAX_MEMBERS];
@@ -176,6 +177,12 @@ static int read_string_value(sd_bus_message *m, char **out)
     return *out ? 0 : -ENOMEM;
 }
 
+/* A record's value of signature u. */
+static int read_u32_value(sd_bus_message *m, uint32_t *out)
+{
+    return sd_bus_message_read(m, "v", "u", out);
+}
+
 /* The record's members: a(sta{ss}), (name, size, hashes). */
 static int read_members(sd_bus_message *m, struct entry *e)
 {
@@ -239,6 +246,8 @@ static int read_record(sd_bus_message *m, struct entry *e)
             r = read_string_value(m, &e->system);
         else if (strcmp(key, "art") == 0)
             r = read_string_value(m, &e->art);
+        else if (strcmp(key, "header") == 0)
+            r = read_u32_value(m, &e->header);
         else if (strcmp(key, "members") == 0)
             r = read_members(m, e);
         else
@@ -406,7 +415,7 @@ static void read_art(sd_bus *bus, const struct entry *e)
     fd = open_art(bus, e->id);
     if (fd < 0)
         return;
-    err = sha1_fd(fd, hex, &size);
+    err = sha1_fd(fd, 0, hex, &size);
     if (err != 0)
         printf("box art: cannot read (%s)\n", strerror(err));
     else
@@ -426,6 +435,8 @@ static int read_entry(sd_bus *bus, const struct entry *e)
 
     printf("entry %s: %s (%s), %zu members\n", e->id, e->title ? e->title : "?",
            e->system ? e->system : "?", e->n);
+    if (e->header)
+        printf("the dump starts after a header of %u bytes\n", (unsigned)e->header);
     n = open_rom(bus, e->id, members, names);
     if (n < 0)
         return 1;
@@ -433,7 +444,9 @@ static int read_entry(sd_bus *bus, const struct entry *e)
         char hex[41];
         uint64_t size = 0;
         const struct member *rec = (size_t)i < e->n ? &e->members[i] : NULL;
-        err = sha1_fd(members[i].fd, hex, &size);
+        /* The record's hashes are of the dump: a single file's bytes after its header (a set has
+         * none, so `header` is 0). The fd is the whole file. */
+        err = sha1_fd(members[i].fd, e->header, hex, &size);
         if (err != 0) {
             printf("member %s: cannot read (%s)\n", members[i].name, strerror(err));
             bad = 1;
@@ -473,8 +486,8 @@ static int read_entry(sd_bus *bus, const struct entry *e)
             int fd;
             snprintf(by_name, sizeof by_name, "%s/%s", folder, members[i].name);
             fd = open(by_name, O_RDONLY | O_CLOEXEC);
-            if (fd < 0 || sha1_fd(fd, hex, &size) != 0 ||
-                sha1_fd(members[i].fd, want, &want_size) != 0 || strcmp(hex, want) != 0) {
+            if (fd < 0 || sha1_fd(fd, 0, hex, &size) != 0 ||
+                sha1_fd(members[i].fd, 0, want, &want_size) != 0 || strcmp(hex, want) != 0) {
                 printf("through the folder: %s does not read as its fd\n", members[i].name);
                 bad = 1;
             } else {

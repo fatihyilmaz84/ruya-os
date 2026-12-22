@@ -21,6 +21,11 @@
 //! `added`, RUY-1366); every entry has it (not in production: no index without it is read, owner
 //! 2026-11-27).
 //!
+//! `header` (absent: 0) is the bytes before the dump in a single file, its copier header (ADR-048
+//! A23): the value the mover hashed the file with, so the member's `sha1` is of the bytes after it.
+//! It is never computed again from systems.toml. Only an entry of one member has one, and it is
+//! shorter than the file.
+//!
 //! `match` (absent: unidentified) is the sha1 of the identification table's row the entry matched
 //! (ADR-048 A14, RUY-1418, `ident.rs`): the row of its primary member's sha1, or the one FixMatch
 //! chose. A match sets the entry's title and region from the row ([`Entry::matched`]), unless
@@ -41,7 +46,7 @@
 //! names, ADR-048 A11 point 7: `ruya_ids::check_member_order`), no `discs` or one its members
 //! cannot hold (`ruya_ids::check_disc_count`), a sha1 that
 //! is not 40 lowercase hex digits, a title or region that is not plain text, a `match` that is not
-//! a sha1) is left out alone, and the reason is logged; it is kept as the file wrote it and
+//! a sha1, a `header` a set has or that is not shorter than its file) is left out alone, and the reason is logged; it is kept as the file wrote it and
 //! written back unchanged, so no write of the index drops it (RUY-1310 review: a system
 //! systems.toml stops listing comes back). The index keeps no crc32 or md5 (identification matches
 //! the primary member's sha1 alone): a record's hashes hold the sha1 only.
@@ -97,6 +102,8 @@ pub struct Entry {
     primary: usize,
     /// Its discs (module docs), always one `ruya_ids::check_disc_count` accepts.
     discs: usize,
+    /// The bytes before the dump in its one file (module docs), 0 for none and for a set.
+    header: u32,
     /// When the mover copied it in, seconds since the epoch.
     pub added: u64,
     /// The sha1 of the identification table's row it matched (module docs); `None`: unidentified.
@@ -168,6 +175,12 @@ impl Entry {
         self.discs
     }
 
+    /// The bytes before the dump in its primary member, a copier header (ADR-048 A23); 0 for none.
+    /// Its sha1 is of the bytes after them.
+    pub fn header(&self) -> u32 {
+        self.header
+    }
+
     /// An entry from its parts, by the rules the index file is read with (`check_entry`), so the
     /// mover can only make an entry the index takes back. `Err` says which rule it breaks.
     pub fn new(
@@ -187,6 +200,7 @@ impl Entry {
                 region: None,
                 primary: shape.primary,
                 discs: Some(shape.discs),
+                header: shape.header,
                 added,
                 matched: None,
                 own_title: false,
@@ -213,6 +227,7 @@ impl Entry {
             region: self.region.clone(),
             primary: self.primary,
             discs: Some(self.discs),
+            header: self.header,
             added: self.added,
             matched: self.matched.clone(),
             own_title: self.own_title,
@@ -311,18 +326,21 @@ fn without_disc_group(title: &str) -> String {
 }
 
 /// Where an entry's record is among its members (`Entry::new`): the primary member (A10 point 6)
-/// and the disc count (module docs), as the import helper gave them.
+/// and the disc count (module docs), as the import helper gave them, and the copier header the
+/// mover hashes the entry's file with (`Systems::header_len`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shape {
     pub primary: usize,
     pub discs: usize,
+    pub header: u32,
 }
 
 impl Shape {
-    /// A single file: its own primary, one disc.
+    /// A single file: its own primary, one disc, no copier header.
     pub const SINGLE: Shape = Shape {
         primary: 0,
         discs: 1,
+        header: 0,
     };
 }
 
@@ -349,6 +367,8 @@ struct EntryDoc {
     /// field would make the whole file unusable.
     #[serde(default)]
     discs: Option<usize>,
+    #[serde(default)]
+    header: u32,
     added: u64,
     #[serde(default, rename = "match")]
     matched: Option<String>,
@@ -389,6 +409,8 @@ struct EntryOut<'a> {
     region: Option<&'a str>,
     primary: usize,
     discs: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    header: u32,
     added: u64,
     #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
     matched: Option<&'a str>,
@@ -404,6 +426,10 @@ struct MemberOut<'a> {
     sha1: &'a str,
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 impl<'a> EntryOut<'a> {
     fn of(e: &'a Entry) -> EntryOut<'a> {
         EntryOut {
@@ -413,6 +439,7 @@ impl<'a> EntryOut<'a> {
             region: e.region.as_deref(),
             primary: e.primary,
             discs: e.discs,
+            header: e.header,
             added: e.added,
             matched: e.matched.as_deref(),
             own_title: e.own_title,
@@ -506,6 +533,13 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
         return Err("its match is not 40 lowercase hex digits".into());
     }
     entry_rules::check_members(&refs).map_err(|fault| fault_sentence(&fault, &refs))?;
+    if doc.header > 0 {
+        match doc.members.as_slice() {
+            [one] if u64::from(doc.header) < one.size => {}
+            [_] => return Err("its header is not shorter than its file".into()),
+            _ => return Err("it is a set and has a header".into()),
+        }
+    }
     let members: Vec<Member> = doc
         .members
         .into_iter()
@@ -523,6 +557,7 @@ fn check_entry(doc: EntryDoc, systems: &Systems) -> Result<Entry, String> {
         members,
         primary: doc.primary,
         discs,
+        header: doc.header,
         added: doc.added,
         matched: doc.matched,
         own_title: doc.own_title,
@@ -1075,6 +1110,16 @@ pub(crate) mod tests {
                 entry_json(2, "nes", "S", 3).replace(r#""discs": 1"#, r#""discs": 2"#),
                 "need an m3u",
             ),
+            // The copier header (ADR-048 A23): a set has none, and it leaves some of the file.
+            (
+                entry_json(2, "nes", "S", 3).replace(r#""discs": 1"#, r#""discs": 1, "header": 1"#),
+                "it is a set and has a header",
+            ),
+            (
+                entry_json(2, "nes", "S", 1)
+                    .replace(r#""discs": 1"#, r#""discs": 1, "header": 4000000000"#),
+                "its header is not shorter than its file",
+            ),
         ] {
             let (index, left_out) = parse(&doc(&[good.clone(), bad.clone()]));
             assert_eq!(index.len(), 1, "{bad}");
@@ -1403,6 +1448,7 @@ pub(crate) mod tests {
             Shape {
                 primary: 1,
                 discs: 2,
+                header: 0,
             },
         );
         assert!(set.is_multi_disc());
@@ -1420,6 +1466,7 @@ pub(crate) mod tests {
             Shape {
                 primary: 1,
                 discs: 1,
+                header: 0,
             },
         );
         assert!(!one_disc_list.is_multi_disc());
@@ -1446,12 +1493,14 @@ pub(crate) mod tests {
         let primary_1 = Shape {
             primary: 1,
             discs: 1,
+            header: 0,
         };
         assert!(new(id(1), "nes", "T", primary_1, vec![m("a")]).is_err());
         // The disc rule (RUY-1591): one file with two discs.
         let two_discs = Shape {
             primary: 0,
             discs: 2,
+            header: 0,
         };
         assert!(new(id(1), "nes", "T", two_discs, vec![m("a")])
             .unwrap_err()
@@ -1459,6 +1508,39 @@ pub(crate) mod tests {
         assert!(new(id(1), "nes", "T", one, vec![m("a"), m("a")]).is_err());
         assert!(new("x".into(), "nes", "T", one, vec![m("a")]).is_err());
         assert!(new(id(1), "", "T", one, vec![m("a")]).is_ok());
+    }
+
+    /// ADR-048 A23: an entry's header is written and read back, absent when it has none, and every
+    /// change of the entry keeps it.
+    #[test]
+    fn a_header_is_kept_by_the_file_and_by_every_change() {
+        let s = systems();
+        let m = Member {
+            name: "a.nes".into(),
+            size: 1536,
+            sha1: sha(1),
+        };
+        let headered = Shape {
+            header: 512,
+            ..Shape::SINGLE
+        };
+        let entry = |n, shape| {
+            let members = vec![m.clone()];
+            Entry::new(id(n), "nes".into(), "T".into(), shape, members, 0, &s).unwrap()
+        };
+        let change = Change {
+            added: vec![entry(1, headered), entry(2, Shape::SINGLE)],
+            ..Change::default()
+        };
+        let text = Index::default().with_change(change).to_json();
+        assert_eq!(text.matches("\"header\"").count(), 1, "{text}");
+        let (index, left_out) = parse(&text);
+        assert!(left_out.is_empty(), "{left_out:?}");
+        let e = index.get(&id(1)).unwrap();
+        assert_eq!(e.header(), 512);
+        assert_eq!(index.get(&id(2)).unwrap().header(), 0);
+        assert_eq!(e.titled("U", &s).unwrap().header(), 512);
+        assert_eq!(e.filed("psx", &s).unwrap().header(), 512);
     }
 
     fn sample() -> Index {

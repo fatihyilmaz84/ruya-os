@@ -95,7 +95,7 @@ static int sha1_path(const char *path, char hex[41])
     int fd = open(path, O_RDONLY | O_CLOEXEC), err;
     if (fd < 0)
         return errno;
-    err = sha1_fd(fd, hex, &size);
+    err = sha1_fd(fd, 0, hex, &size);
     close(fd);
     return err;
 }

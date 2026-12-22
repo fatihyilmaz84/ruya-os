@@ -18,8 +18,8 @@ void sha1_update(struct sha1 *s, const void *data, size_t size);
 /* The digest as 40 lowercase hex digits and a NUL. */
 void sha1_hex(struct sha1 *s, char hex[41]);
 
-/* The SHA-1 of everything the fd reads from offset 0 (pread: the fd's own offset is not moved), as
- * hex, and its size. 0, or the errno of the read that failed. */
-int sha1_fd(int fd, char hex[41], uint64_t *size);
+/* The SHA-1 of everything the fd reads from offset `from` (pread: the fd's own offset is not moved),
+ * as hex, and the offset where the file ended, its size. 0, or the errno of the read that failed. */
+int sha1_fd(int fd, uint64_t from, char hex[41], uint64_t *size);
 
 #endif

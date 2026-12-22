@@ -81,6 +81,7 @@ const ROMS_COMMANDS: &[&str] = &[
     "list",
     "discs",
     "identified",
+    "header",
     "art-token",
     "art",
 ];
@@ -448,7 +449,7 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
         ["cancel", _, request] => {
             door_call(conn, ROMS, "CancelRomAccess", &(*request,), body::<String>).await
         }
-        [command @ ("list" | "discs" | "identified" | "art-token"), _, scope] => {
+        [command @ ("list" | "discs" | "identified" | "header" | "art-token"), _, scope] => {
             let command = *command;
             door_call(conn, ROMS, "ListRoms", &(*scope, 0u32, 500u32), |m| {
                 let (status, roms): (String, Vec<Map<String, zbus::zvariant::OwnedValue>>) =
@@ -459,10 +460,10 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
                         let id = r.get("id").and_then(|v| <&str>::try_from(&**v).ok())?;
                         // `?` for a record without the key of its signature.
                         let value = match command {
-                            "discs" => r
-                                .get("discs")
+                            "discs" | "header" => r
+                                .get(command)
                                 .and_then(|v| u32::try_from(&**v).ok())
-                                .map(|d| d.to_string()),
+                                .map(|n| n.to_string()),
                             "identified" => r
                                 .get("identified")
                                 .and_then(|v| bool::try_from(&**v).ok())
