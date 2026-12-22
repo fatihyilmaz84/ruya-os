@@ -23,6 +23,9 @@ pub(crate) struct Twins<K, T> {
     sets: HashMap<Vec<K>, Vec<usize>>,
     /// Any member's key -> the entries that have it.
     files: HashMap<K, Vec<usize>>,
+    /// How many entries [`Self::of`] looked at.
+    #[cfg(test)]
+    looked: std::cell::Cell<usize>,
 }
 
 impl<K: Clone + Eq + Ord + std::hash::Hash, T> Twins<K, T> {
@@ -31,6 +34,8 @@ impl<K: Clone + Eq + Ord + std::hash::Hash, T> Twins<K, T> {
             entries: Vec::new(),
             sets: HashMap::new(),
             files: HashMap::new(),
+            #[cfg(test)]
+            looked: Default::default(),
         }
     }
 
@@ -69,19 +74,14 @@ impl<K: Clone + Eq + Ord + std::hash::Hash, T> Twins<K, T> {
         same_keys
             .into_iter()
             .flatten()
-            .map(|n| &self.entries[*n])
+            .map(|n| {
+                #[cfg(test)]
+                self.looked.set(self.looked.get() + 1);
+                &self.entries[*n]
+            })
             .filter(move |(s, _)| system.is_empty() || s.is_empty() || s == system)
             .map(|(_, tag)| tag)
     }
-}
-
-/// The twins of a new entry of an import ([`Known::twin`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Twin {
-    /// The collection has one.
-    Collection,
-    /// Only this job plans some: their positions among its entries, at least one.
-    Job(Vec<usize>),
 }
 
 /// What the collection and the job so far hold, for the duplicate rule (an import's and
@@ -90,6 +90,9 @@ pub(crate) struct Known {
     /// By where the entry is: `None` the collection, `Some(at)` entry `at` of this job.
     twins: Twins<String, Option<usize>>,
     ids: HashSet<String>,
+    /// The job's entries that are copies of known ones, by their system and sorted sha1s: all of
+    /// one key have the same twins, so those are looked up once per key, never kept.
+    copies: HashMap<(String, Vec<String>), Vec<usize>>,
 }
 
 fn sha1s(members: &[Member]) -> Vec<String> {
@@ -112,6 +115,7 @@ impl Known {
         let mut known = Known {
             twins: Twins::new(),
             ids: HashSet::new(),
+            copies: HashMap::new(),
         };
         for e in index.all() {
             if except == Some(e.id.as_str()) {
@@ -140,16 +144,90 @@ impl Known {
         self.ids.contains(id)
     }
 
-    /// `mover.rs`, module docs, step 2: what makes an entry of `system` (`""`: a new one that needs
-    /// a system) with these members a duplicate; `None`: it is none.
-    pub(crate) fn twin(&self, system: &str, members: &[Member]) -> Option<Twin> {
-        let mut planned = Vec::new();
-        for at in self.twins.of(system, &sha1s(members)) {
-            match at {
-                None => return Some(Twin::Collection),
-                Some(at) => planned.push(*at),
+    /// `mover.rs`, module docs, step 2: an entry of `system` (`""`: a new one that needs a system)
+    /// with these members is a duplicate of a known one.
+    pub(crate) fn has_twin(&self, system: &str, members: &[Member]) -> bool {
+        self.twins.of(system, &sha1s(members)).next().is_some()
+    }
+
+    /// [`Self::has_twin`] of the job's entry `at`, which is then one of [`Self::copies`].
+    pub(crate) fn is_copy(&mut self, system: &str, members: &[Member], at: usize) -> bool {
+        let mut sha1s = sha1s(members);
+        sha1s.sort();
+        let key = (system.to_owned(), sha1s);
+        // Known entries are only added, so a copy's key stays one.
+        if !self.copies.contains_key(&key) && self.twins.of(&key.0, &key.1).next().is_none() {
+            return false;
+        }
+        self.copies.entry(key).or_default().push(at);
+        true
+    }
+
+    /// The job's copies, those with the same system and members together, each time with where all
+    /// their twins are: `None` the collection, `Some(at)` entry `at` of this job, the first known
+    /// first.
+    pub(crate) fn copies(
+        &self,
+    ) -> impl Iterator<Item = (&[usize], impl Iterator<Item = Option<usize>> + '_)> {
+        self.copies.iter().map(|((system, sha1s), copies)| {
+            let twins = self.twins.of(system, sha1s).copied();
+            (copies.as_slice(), twins)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn members(sha1s: &[&str]) -> Vec<Member> {
+        let member = |sha1: &&str| Member {
+            name: "x".into(),
+            size: 1,
+            sha1: sha1.to_string(),
+        };
+        sha1s.iter().map(member).collect()
+    }
+
+    /// A drive of thousands of sets that share one track, and as many loose copies of it: each
+    /// copy is held once, and the entries looked at grow with the entries, not with sets x copies.
+    #[test]
+    fn many_copies_of_what_many_sets_share_cost_no_product() {
+        const N: usize = 4000;
+        let mut known = Known::of(&Index::default());
+        for at in 0..N {
+            let (cue, system) = (format!("cue {at}"), ["", "dreamcast"][at % 2]);
+            let set = members(&[&cue, "track"]);
+            assert!(!known.is_copy(system, &set, at));
+            known.add(system, &at.to_string(), &set, Some(at));
+        }
+        let track = members(&["track"]);
+        for (n, system) in ["", "saturn", "dreamcast"].iter().enumerate() {
+            for copy in 0..N {
+                assert!(known.is_copy(system, &track, (n + 1) * N + copy));
             }
         }
-        (!planned.is_empty()).then_some(Twin::Job(planned))
+        let mut held = 0;
+        for (copies, twins) in known.copies() {
+            held += copies.len();
+            let twins = twins.count();
+            assert!([N, N / 2].contains(&twins), "{twins}");
+        }
+        assert_eq!(held, 3 * N);
+        let looked = known.twins.looked.get();
+        assert!(looked <= 5 * N, "{looked} entries looked at");
+    }
+
+    /// The copies of a key are judged with every entry of the job, one planned after them too.
+    #[test]
+    fn a_copy_has_the_twins_planned_after_it() {
+        let mut known = Known::of(&Index::default());
+        known.add("psx", "a", &members(&["x"]), Some(0));
+        assert!(known.is_copy("", &members(&["x"]), 1));
+        assert!(!known.is_copy("nes", &members(&["x"]), 2));
+        known.add("nes", "b", &members(&["x"]), Some(2));
+        let copies: Vec<(&[usize], Vec<_>)> =
+            known.copies().map(|(c, t)| (c, t.collect())).collect();
+        assert_eq!(copies, [(&[1][..], vec![Some(0), Some(2)])]);
     }
 }

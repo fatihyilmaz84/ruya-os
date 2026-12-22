@@ -39,7 +39,9 @@
 //!    `duplicate`, and its staged files are removed at once, before anything is copied. An entry
 //!    refused or dropped before this is not known, so its second copy is judged on its own. When
 //!    the job is done, a duplicate of entries of this job alone, none of which was filed, gets the
-//!    first one's refusal instead: `duplicate` always means that the game is in the collection;
+//!    first one's refusal instead: `duplicate` always means that the game is in the collection.
+//!    A duplicate is judged by the sha1s the helper gave, as it is never copied and the mover
+//!    hashes what it copies only: a wrong one leaves out the helper's own entry, no more;
 //! 3. its id, from 16 bytes of `getrandom` through `ruya_ids::entry_id_from`, drawn again when an
 //!    entry has it; its `added` is the job's time (`Job::added`). Before anything is copied the job's planned sets are written to `pending.json`
 //!    (the service's state, beside the index): the start-up [`sweep`](crate::pending::sweep) removes only what it names;
@@ -87,7 +89,7 @@ use crate::index::{Change, Entry, Member, Shape, MAX_TITLE};
 use crate::layout;
 use crate::pending::{PendingSet, Plan};
 use crate::status::Status;
-use crate::twins::{Known, Twin};
+use crate::twins::Known;
 use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
 use ruya_romimport_wire::wire::Wanted;
 use ruya_systems::{after_header, display_text, Boot, Group, OpenOnRead, ReadAt, Signed, Systems};
@@ -386,16 +388,27 @@ fn unstage<S: Staging>(staging: &mut S, journal: &dyn Fn(&str), e: &StagedEntry)
     }
 }
 
-/// The outcomes of the entries that were duplicates of ones this job planned (`waiting`: each with
-/// its twins), now that those have theirs (ADR-048 A30 point 3): `duplicate` when a twin is filed,
-/// else the refusal of the first.
-fn judge_waiting(outcomes: &mut [Outcome], waiting: &[(usize, Vec<usize>)]) {
-    for (at, twins) in waiting {
-        let filed = |t: &usize| matches!(outcomes[*t], Outcome::Filed(_));
-        outcomes[*at] = match twins.first() {
-            Some(first) if !twins.iter().any(filed) => outcomes[*first].clone(),
-            _ => Outcome::Refused(Problem::Duplicate),
-        };
+/// The outcomes of the job's copies of known entries, now that every other entry has its own
+/// (ADR-048 A30 point 3): `duplicate` when a twin is in the collection, else the refusal of the
+/// first twin.
+fn judge_copies(outcomes: &mut [Outcome], known: &Known) {
+    for (copies, twins) in known.copies() {
+        let mut outcome = None;
+        for twin in twins {
+            match twin.map(|at| &outcomes[at]) {
+                None | Some(Outcome::Filed(_)) => {
+                    outcome = None;
+                    break;
+                }
+                Some(refused) => outcome = outcome.or(Some(refused)),
+            }
+        }
+        let outcome = outcome
+            .cloned()
+            .unwrap_or(Outcome::Refused(Problem::Duplicate));
+        for at in copies {
+            outcomes[*at] = outcome.clone();
+        }
     }
 }
 
@@ -648,7 +661,6 @@ pub fn import<C: CollectionFs, S: Staging>(
     };
     let mut outcomes: Vec<Outcome> = vec![Outcome::Refused(Problem::BadEntry); entries.len()];
     let mut planned = Vec::new();
-    let mut waiting = Vec::new();
     for (at, e) in entries.iter().enumerate() {
         let entry = check_form(e).and_then(|title| {
             let decision = decide(&systems, e, job.staging, job.helper_uid, job.journal)?;
@@ -679,13 +691,10 @@ pub fn import<C: CollectionFs, S: Staging>(
                 continue;
             }
         };
-        if let Some(twin) = known.twin(&system, &members) {
+        if known.is_copy(&system, &members, at) {
             // Removed before anything is copied: staging and collection share the disk (A30.4).
+            // Its outcome is judged once its twins have theirs (`judge_copies`).
             unstage(job.staging, job.journal, e);
-            outcomes[at] = Outcome::Refused(Problem::Duplicate);
-            if let Twin::Job(twins) = twin {
-                waiting.push((at, twins));
-            }
             continue;
         }
         let id = new_id(job.random, &known, job.journal)?;
@@ -805,7 +814,7 @@ pub fn import<C: CollectionFs, S: Staging>(
             }
         }
     }
-    judge_waiting(&mut outcomes, &waiting);
+    judge_copies(&mut outcomes, &known);
     // A folder a failure left stays named in pending.json: the next start removes it.
     if !own.is_empty() && !left {
         plan.end(&mut *job.store);
@@ -1478,21 +1487,31 @@ mod tests {
         );
     }
 
-    /// A copy with several twins in the job is a duplicate when any of them is filed.
+    /// A copy with several twins in the job is a duplicate when any of them is filed, else it has
+    /// the first one's refusal.
     #[test]
     fn a_copy_with_one_filed_twin_is_a_duplicate() {
-        let mut w = World::new();
-        let one = w
-            .stage
-            .entry(1, &[("One.cue", b"1"), ("One.bin", b"track")]);
-        let two = w
-            .stage
-            .entry(1, &[("Two.cue", b"2"), ("Two.bin", b"track")]);
-        // Both sets need a system, so either is a twin of a file of any system they hold.
-        let loose = w.stage.entry(0, &[("Loose.nes", b"track")]);
-        w.fs.fail_at = Some(1);
-        let moved = w.run(&[one, two, loose]).unwrap();
-        assert_eq!(problems(&moved), ["copy-failed", "ok", "duplicate"]);
+        for (two_is_filed, outcomes) in [
+            (true, ["copy-failed", "ok", "duplicate"]),
+            (false, ["copy-failed", "staged-links", "copy-failed"]),
+        ] {
+            let mut w = World::new();
+            let one = w
+                .stage
+                .entry(1, &[("One.cue", b"1"), ("One.bin", b"track")]);
+            let two = w
+                .stage
+                .entry(1, &[("Two.cue", b"2"), ("Two.bin", b"track")]);
+            // Both sets need a system, so either is a twin of a file of any system they hold.
+            let loose = w.stage.entry(0, &[("Loose.nes", b"track")]);
+            w.fs.fail_at = Some(1);
+            if !two_is_filed {
+                let cue = two.members[0].staged;
+                w.stage.files.get_mut(&cue).unwrap().1.links = 2;
+            }
+            let moved = w.run(&[one, two, loose]).unwrap();
+            assert_eq!(problems(&moved), outcomes);
+        }
     }
 
     /// A30 point 2: an entry refused while planning is not known, so its copy is judged on its own.
