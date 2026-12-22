@@ -7,7 +7,7 @@
 # Re-use of an earlier green run: `dev.ps1 test` writes output\last-green-test.txt (commit, tree, time)
 # only when it ended ALL GREEN on a clean tree whose HEAD did not move during the run. The marker is
 # accepted when it is younger than 24 hours, its tree exists, and `git diff` from that tree to
-# HEAD's tree is empty (same content: the full test is skipped) or touches only docs\*.md that no test or script reads (green-marker.ps1; only
+# HEAD's tree is empty (same content: the full test is skipped) or touches only docs\*.md that no part in scripts\test-parts.json reads (green-marker.ps1; only
 # `dev.ps1 docs` runs, the group of every check that reads docs\). Anything else runs `dev.ps1 test`.
 # A run made here counts only with exit code 0, the ALL GREEN line and (`test`) the green marker it wrote for this
 # HEAD (Get-RunGaps in green-marker.ps1, RUY-2051); the NOT PUSHED line names what was missing.

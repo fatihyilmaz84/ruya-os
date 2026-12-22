@@ -1730,6 +1730,16 @@ function Test-FlatpakGlobal {
     Record "Flatpak global override lint (with its self-test)" ($LASTEXITCODE -eq 0)
 }
 
+# The rules live in scripts\lint-test-parts.ps1: scripts\test-parts.json, the map of what each part of `test`
+# reads, is true (ADR-061, RUY-1997). The gates skip tests on its word, so the lint fails when it cannot decide.
+function Test-TestParts {
+    Step "test parts lint (every step in one part, every file and every read of a part in scripts\test-parts.json)"
+    & (Join-Path $PSScriptRoot "lint-test-parts.ps1")
+    Record "test parts lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-test-parts.ps1") -SelfTest
+    Record "test parts lint self-test (each rule on a repository with one mistake; the parts a changed path touches)" ($LASTEXITCODE -eq 0)
+}
+
 # RUY-1969: lib-host-lock.ps1 with real second processes and a short fake body (never a real full run):
 # two holders run one after the other, a waiter past its limit fails, a killed holder's mutex is taken over.
 function Test-HostLock {
@@ -2048,10 +2058,12 @@ function Test-GreenMarker {
         G init -q
         Set-Content -LiteralPath (Join-Path $dir "code.txt") -Value "one"
         Set-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "doc"
-        # Readers a test names (RUY-1996): a Rust include_str! (slash form) and a script path (backslash form).
-        New-Item -ItemType Directory -Force -Path (Join-Path $dir "services"), (Join-Path $dir "scripts"), (Join-Path $dir "docs\specs") | Out-Null
-        Set-Content -LiteralPath (Join-Path $dir "services\x.rs") -Value 'const D: &str = include_str!("../docs/specs/03-x.md");'
-        Set-Content -LiteralPath (Join-Path $dir "scripts\y.ps1") -Value 'Get-Content docs\b.md'
+        # Docs a test reads (RUY-1996), as the map says (RUY-1997): 03-x.md and b.md. a.md is core's only.
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir "scripts"), (Join-Path $dir "docs\specs") | Out-Null
+        $mapFile = Join-Path $dir "scripts\test-parts.json"
+        $mapText = '{"version":1,"harness":["scripts/**","docs/harness.md"],"parts":{"rust":{"steps":["R"],"state":["rust"],"inputs":["code.txt","docs/specs/03-x.md"]},' +
+            '"vmlint":{"steps":["V"],"state":["wsl"],"inputs":["docs/b.md"]}},"core":{"steps":["C"],"no_docs":[],"only":["docs/*.md","docs/specs/**"]},"declared":[]}'
+        Set-Content -LiteralPath $mapFile -Value $mapText
         Set-Content -LiteralPath (Join-Path $dir "docs\specs\03-x.md") -Value "spec"
         Set-Content -LiteralPath (Join-Path $dir "docs\b.md") -Value "b"
         G add -A; G commit -q -m base
@@ -2074,18 +2086,38 @@ function Test-GreenMarker {
         G commit -q -am docs
         $h2 = "$(& $Git -C $dir rev-parse HEAD)".Trim()
         Expect "docs only" (Read-GreenMarker -Marker $mk -Head $h2 -Git $Git) "docs"
-        # A doc a test reads needs the full test (slash form, backslash form, a train); a doc nobody names stays docs.
+        # A doc a test reads needs the full test (alone and in a train); a doc no part reads stays docs.
         Add-Content -LiteralPath (Join-Path $dir "docs\specs\03-x.md") -Value "more"
         G commit -q -am spec-read
         $hs = "$(& $Git -C $dir rev-parse HEAD)".Trim()
-        Expect "a doc named by include_str! in services" (Read-GreenMarker -Marker $mk -Head $hs -Git $Git) $null
+        Expect "a doc that is an input of the rust part" (Read-GreenMarker -Marker $mk -Head $hs -Git $Git) $null
         Expect "train, a doc a test reads" (Select-GreenProof -Marker @($mk) -Head $hs -Git $Git) $null
         G reset -q --hard $h2
         Add-Content -LiteralPath (Join-Path $dir "docs\b.md") -Value "more"
-        G commit -q -am backslash-read
+        G commit -q -am vmlint-read
         $hb = "$(& $Git -C $dir rev-parse HEAD)".Trim()
-        Expect "a doc named with a backslash in scripts" (Read-GreenMarker -Marker $mk -Head $hb -Git $Git) $null
+        Expect "a doc that is an input of the vmlint part" (Read-GreenMarker -Marker $mk -Head $hb -Git $Git) $null
         G reset -q --hard $h2
+        # A doc the map does not know, and a doc in harness, are inputs of everything.
+        foreach ($doc in "docs\new\c.md", "docs\harness.md") {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $dir $doc)) | Out-Null
+            Set-Content -LiteralPath (Join-Path $dir $doc) -Value "new"
+            G add docs; G commit -q -m new-doc
+            Expect "$doc, unmapped or harness" (Read-GreenMarker -Marker $mk -Head "$(& $Git -C $dir rev-parse HEAD)".Trim() -Git $Git) $null
+            G reset -q --hard $h2
+        }
+        # No map, or a malformed one, at HEAD: a docs-only change after a green run of that tree proves nothing.
+        foreach ($broken in @($null, "{ not json", $mapText.Replace('"version":1', '"version":2'), $mapText.Replace('"inputs":["docs/b.md"]', '"input":["docs/b.md"]'))) {
+            if ($null -eq $broken) { Remove-Item -LiteralPath $mapFile } else { Set-Content -LiteralPath $mapFile -Value $broken }
+            G commit -q -am broken-map
+            $at = "$(& $Git -C $dir rev-parse HEAD)".Trim()
+            $mb = Join-Path $dir "broken.txt"
+            [IO.File]::WriteAllText($mb, (Format-GreenMarker $at "$(& $Git -C $dir rev-parse 'HEAD^{tree}')".Trim() ((Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))))
+            Add-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "more"
+            G commit -q -am docs-after-broken-map
+            Expect "docs only, but the map is '$broken'" (Read-GreenMarker -Marker $mb -Head "$(& $Git -C $dir rev-parse HEAD)".Trim() -Git $Git) $null
+            G reset -q --hard $h2
+        }
         # One code file.
         Add-Content -LiteralPath (Join-Path $dir "code.txt") -Value "two"
         G commit -q -am code
@@ -2113,7 +2145,7 @@ function Test-GreenMarker {
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     }
     if ($script:gmProblems) { Write-Host "    $($script:gmProblems -join "`n    ")" -ForegroundColor Yellow }
-    Record "green marker self-check (same tree, docs only, code changed, stale, dirty writes none, train, RUY-1981)" (-not $script:gmProblems)
+    Record "green marker self-check (same tree, docs only, a doc a part reads, an unmapped doc, no valid map, code changed, stale, dirty writes none, train, RUY-1981/1997)" (-not $script:gmProblems)
 }
 
 # A scratch repository on main at output\<Name> with this checkout's $Scripts, for the checks that run a gate or
@@ -2139,7 +2171,7 @@ function Save-ScriptFixture([string]$Dir) {
 # commit). Only a run with all three proofs is accepted, and push-main pushes nothing else.
 function Test-GateProof {
     Step "gate proof self-check (merge-gate and push-main want the exit code, the text and the marker, RUY-2051)"
-    $dir = New-ScriptFixture "gate-proof-check" @("merge-gate.ps1", "push-main.ps1", "green-marker.ps1", "lib-host-lock.ps1")
+    $dir = New-ScriptFixture "gate-proof-check" @("merge-gate.ps1", "push-main.ps1", "green-marker.ps1", "lib-host-lock.ps1", "test-parts.json")
     $origin = Join-Path $dir "output\origin.git"
     $problems = @()
     try {
@@ -2841,7 +2873,8 @@ function Test-AppLintCoverage {
 }
 
 # RUY-660: the self-checks of the scripts themselves need no build, so `docs` runs them too (revert-check
-# -Mode docs relies on it). Once per process: `test` (via Do-Shell) and `docs` each run them once.
+# -Mode docs relies on it). Once per process: `test` calls them itself, so that a run without Do-Shell's part keeps
+# them (RUY-1997), and Do-Shell's own call (`shell` mode) does nothing then; `docs` runs them once.
 function Test-ScriptSelfChecks {
     if ($script:ScriptChecksDone) { return }
     $script:ScriptChecksDone = $true
@@ -3172,10 +3205,10 @@ function Test-Apps {
 }
 
 # Every check that reads docs\ (text lint: all tracked files;
-# developer guide lint: docs\developers; spec lint: 04-design-system.md). A check that starts
+# developer guide lint: docs\developers; the game settings chapter; spec lint: 04-design-system.md). A check that starts
 # reading docs\ belongs here too: push-main.ps1 and the reviewer's round 2 run only this group
 # when nothing but docs\*.md changed since a green `test`.
-function Do-Docs { Test-Text; Test-DesignExports; Test-DevDocs; Test-ApiChangelog; Test-SpecComponents; Test-ScriptSelfChecks }
+function Do-Docs { Test-Text; Test-DevDocs; Test-ApiChangelog; Test-TestParts; Test-GameSettingsSchema; Test-SpecComponents; Test-ScriptSelfChecks }
 
 # HEAD and whether the working tree is clean (no tracked change, no untracked file that is not ignored). Changes
 # names every changed or untracked file with a hash of its content, so two states of a dirty tree compare. Problem
@@ -3454,7 +3487,8 @@ switch ($Command) {
         elseif ($fullLock.State -ne "held") { $script:LockNotRun = $fullLock } else {
             try {
                 $treeBefore = Get-TreeState
-                Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-VmChecks; Do-Rust; Test-Conformance; Do-Shell
+                Test-Text; Test-HostLock; Test-Boot; Test-DevDocs; Test-ApiChangelog; Test-TestParts; Test-GameSettingsSchema
+                Test-VmChecks; Do-Rust; Test-Conformance; Test-ScriptSelfChecks; Do-Shell
                 if ($script:Failures.Count -eq 0) { Write-GreenMarker $treeBefore (Get-TreeState) }
             } finally { Exit-HostLock $fullLock }
         }
