@@ -16,6 +16,8 @@ Item {
         Shell { anchors.fill: parent; version: "test"; focus: true }
     }
 
+    Component { id: factsComponent; LibraryCardState {} }
+
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
 
     TestCase {
@@ -190,6 +192,16 @@ Item {
             Library.mockRemoveItem(tc.shell.continueIds[2])
             tryVerify(() => row.count === tc.shell.continueIds.length)
             LiveRows.verifySame(tc, held, "a card beside one that left")
+        }
+
+        function test_a_cards_facts_are_read_again_with_the_list() {
+            start("")
+            const id = tc.shell.continueIds[0]
+            const facts = createTemporaryObject(factsComponent, host, { itemId: id })
+            compare(facts.title, Library.item(id).title)
+            verify(facts.title !== "")
+            Library.mockRemoveItem(id)
+            tryCompare(facts, "title", "")
         }
 
         // The next player starts at the top, not where the last one was.

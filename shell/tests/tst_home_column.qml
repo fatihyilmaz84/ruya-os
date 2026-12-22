@@ -354,6 +354,22 @@ Item {
             restOffset("one", 0, "six cards fit")
         }
 
+        // Only the row's end moved here: the current card keeps its number.
+        function test_the_row_closes_up_when_cards_behind_the_current_one_leave() {
+            make([{ id: "one", title: "One", ids: host.a.concat(["b1", "b2", "b3"]) }])
+            tc.column.enter()
+            press(Qt.Key_Right, 10)
+            restOffset("one", 976, "the last card")
+            press(Qt.Key_Left, 3)
+            compare(at(), "one:a7")
+            restOffset("one", 976, "a card inside scrolls nothing")
+            tc.column.rows = [{ id: "one", title: "One", ids: host.a }]
+            compare(at(), "one:a7")
+            // The list pulls itself back too; the row's own number is where its next move starts.
+            compare(findChild(tc.column, "homeRow_one").offset, 232)
+            restOffset("one", 232, "no empty place behind the last card")
+        }
+
         // The Shell makes the column before it has a size, and the cards come in two lists (Steam's after the sign-in).
         function test_the_first_card_lies_at_the_edge_however_the_row_came_to_be() {
             host.width = 0
