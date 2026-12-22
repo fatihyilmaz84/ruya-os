@@ -6,7 +6,7 @@
 //! time (a change reads, changes and writes a file).
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -112,10 +112,7 @@ impl Store {
             return Ok((false, state));
         }
         if state.is_empty() {
-            match fs::remove_file(path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(fail(e)),
-                _ => {}
-            }
+            remove_synced(path).map_err(fail)?;
         } else {
             let bytes = state.serialise();
             // A bigger file would read as garbled: refused, and what is stored stays.
@@ -128,7 +125,8 @@ impl Store {
                 );
                 return Err(Status::Failed);
             }
-            write_atomic(&self.dir, path, &bytes).map_err(fail)?;
+            fs::create_dir_all(&self.dir).map_err(fail)?;
+            ruya_fs::write_atomic(path, &bytes).map_err(fail)?;
         }
         Ok((true, state))
     }
@@ -157,19 +155,15 @@ pub fn object(
     }
 }
 
-/// `path` written through `<path>.tmp`, on disk before the rename, so a power cut leaves the old
-/// file or the new one.
-fn write_atomic(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    {
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
+/// `path` gone (or not there), on disk when this returns, as `ruya_fs::write_atomic` leaves a write.
+fn remove_synced(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(()) => path
+            .parent()
+            .map_or(Ok(()), |dir| ruya_fs::Dir::open(dir)?.sync()),
     }
-    fs::rename(&tmp, path)
 }
 
 /// Renames `path` to `<path>.corrupt-<unix seconds>`, so a later garbled file never replaces an
