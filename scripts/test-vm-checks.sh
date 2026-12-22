@@ -8505,7 +8505,7 @@ out="$(PLAY_CHIP8="$bu/none" bash "$here/vm-play-check.sh" rom-build 2>&1; echo 
 expect_contains "rom-build: without the built sample it is SKIPPED" "$out" "SKIPPED: no chip8 at $bu/none"
 expect_contains "rom-build: without the built sample it exits 2" "$out" "exit 2"
 # The shell's answer is what the check asks for (vm-platform-check.sh answer_once, over a fake Manage).
-got="$(req=r1; c8_wait=1; ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; wait_for() { :; }; manage_as_shell() { echo "$*" >&2; echo 's "ok"'; }
+got="$(req=r1; c8_wait=60; ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; wait_for() { :; }; manage_as_shell() { echo "$*" >&2; echo 's "ok"'; }
     eval "$(sed -n '/^answer_once() {$/,/^}$/p' "$here/vm-platform-check.sh" | sed 's/local out req=""/local out/')"
     answer_once e1 x /dev/null 2>&1; answer_once e1 x /dev/null always 2>&1; answer_once e1 x /dev/null deny 2>&1)"
 expect_contains "answer_once: once is the default" "$got" "AnswerAccess ssas r1 once 1 e1"
@@ -8937,7 +8937,7 @@ got="$(fin busy pass)"
     && pass "play: a failed cleanup makes the verdict FAIL (no FAIL after a PASS line) and exit 1" || fail "play: a failed cleanup: $got"
 got="$(fin ok fail)"
 [ "$(echo "$got" | tail -2 | head -1)" = "vm-play-check perms: FAIL" ] && [ "$(echo "$got" | tail -1)" = "rc=1" ] && pass "play: a failed step ends with the FAIL verdict and exit 1" || fail "play: a failed step: $got"
-grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 12 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
+grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 13 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
     && pass "play: every mode with the EXIT trap ends through finish" || fail "play: a mode prints its verdict before the cleanup"
 # the check mode stops the app it launched and waits for its end before the cleanup removes it
 stop_fn="$(sed -n '/^stop_wait() {/,/^}/p' "$pcs")"
