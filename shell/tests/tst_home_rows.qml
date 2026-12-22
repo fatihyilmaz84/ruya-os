@@ -181,7 +181,8 @@ Item {
             fuzzyCompare(topOf(find("homeRow_continue")) - bottomOf(hero), Theme.spaceM * u, 0.01, "the hero moves with the row")
             verify(bottomOf(find("homeRow_continue")) <= find("hintShade").y + 0.5, "a whole row and its names")
             keyClick(Qt.Key_Up)
-            tryVerify(() => near(places(), data.rest), 2000, "at rest again: " + places())
+            tryVerify(() => column().lift === 0)        // the glide has ended, not only come within half a pixel
+            verify(near(places(), data.rest), "at rest again: " + places())
             compare(hero.opacity, 1)
         }
 
