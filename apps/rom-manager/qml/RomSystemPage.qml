@@ -87,9 +87,15 @@ RomPage {
 
     component GameCard: CoverCard {
         property string region: ""
-        // A title from the database names its region; one the player gave may not.
-        readonly property string fullName: region === "" || title.toLowerCase().includes(region.toLowerCase())
+        // A title from the database names its region in brackets; one the player gave may not.
+        readonly property string fullName: region === "" || words((title.match(/[(\[][^)\]]*/g) ?? []).join(" ")).includes(words(region))
             ? title : title + " (" + region + ")"
+        spokenTitle: fullName
+
+        // `text` as lower case words with one space around each.
+        function words(text) {
+            return " " + text.toLowerCase().split(/[\s,()\[\]]+/).filter(w => w !== "").join(" ") + " "
+        }
     }
 
     RomGrid {
@@ -122,6 +128,7 @@ RomPage {
             detail: card.model.discs > 1 ? qsTr("%n disc(s)", "A game card's second line: how many discs the set has", card.model.discs) : ""
             unavailable: !card.model.available
             unidentified: !card.model.identified
+            pillOffered: !grid.peeks(card.y, card.height, GridView.isCurrentItem)
             focused: GridView.isCurrentItem && GridView.view.activeFocus
             opacity: grid.opacityOf(card.y, card.height, GridView.isCurrentItem)
             Behavior on opacity { NumberAnimation { duration: Theme.focusMs } }

@@ -21,6 +21,16 @@ Item {
         }
     }
 
+    // The full name's line by itself, in a page of any width.
+    Component {
+        id: nameComponent
+        Item {
+            property alias line: line
+            HintBar { id: hints }
+            FocusedName { id: line; hintBar: hints }
+        }
+    }
+
     SignalSpy {
         id: registerSpy
         target: Lifecycle
@@ -542,7 +552,9 @@ Item {
                 { id: idOf(600), title: longName + " (Europe) (Rev 1)", region: "Europe", system: "psx" },
                 { id: idOf(601), title: longName + " (Europe) (Rev 2)", region: "Europe", system: "psx" },
                 { id: idOf(602), title: longName + " and the Lighthouse Keeper's Daughter of the Northern Harbour (Europe) (En,Fr,De,Es,It) (Rev 2)", region: "Europe", system: "psx" },
-                { id: idOf(603), title: "Tin Parade", region: "Japan", system: "psx" }])
+                { id: idOf(603), title: "Tin Parade", region: "Japan", system: "psx" },
+                { id: idOf(604), title: "Usagi Story", region: "USA", system: "psx" },
+                { id: idOf(605), title: "Usagi Story (Europe, USA)", region: "USA", system: "psx" }])
         }
         readonly property string longName: "Harbour Lights Chronicles - The Long Winter"
 
@@ -571,7 +583,10 @@ Item {
             compare(say(601), first.replace("Rev 1", "Rev 2"))
             verify(findChild(grid.currentItem, "artCardTitle").truncated, "the card cuts it")
             verify(say(602).endsWith(" (Europe) (En,Fr,De,Es,It) (Rev 2)"), line.text)
+            compare(say(604), "Usagi Story (USA)", "a word that holds the region does not name it")
+            compare(say(605), "Usagi Story (Europe, USA)")
             compare(say(603), "Tin Parade (Japan)")
+            compare(grid.currentItem.Accessible.name, "Tin Parade (Japan)", "a screen reader says it too")
 
             fuzzyCompare(line.x, data.w * 0.05, 0.5, "from the safe edge")
             fuzzyCompare(line.height, 30 * u, 1)
@@ -589,6 +604,50 @@ Item {
             press(Qt.Key_Up)
             verify(child(app, "tabBar").activeFocus)
             verify(!line.visible, "no card has the focus")
+        }
+
+        // The cut line is as wide as the page allows and never wider: `Text` would cut it a second time, in its middle. With
+        // the app's font, whose letters are no whole pixels wide.
+        function test_a_long_name_is_cut_once() {
+            const words = ["Harbour", "Lights", "Chronicles", "and", "the", "Will", "o'", "Wisp", "Keeper", "of", "North"]
+            const tail = " (Europe) (Rev 1)"
+            const page = createTemporaryObject(nameComponent, host)
+            const line = page.line
+            let cut = 0
+            for (const [width, u] of [[1728, 1], [1728, 1.25], [1728, 1.5], [1728, 2], [1152, 2 / 3], [1152, 4 / 3], [701, 1]]) {
+                page.width = width
+                line.u = u
+                for (let n = 0; n < 60; ++n) {
+                    const full = Array.from({ length: 24 }, (_, i) => words[(n * 3 + i * (n % 5 + 1)) % words.length]).join(" ") + " " + n + tail
+                    line.fullName = full
+                    const label = width + " px, u " + u + ": " + line.text
+                    verify(!line.truncated && line.implicitWidth <= width, label)
+                    if (line.text === full)
+                        continue
+                    ++cut
+                    verify(line.text.endsWith("…" + tail), label)
+                    verify(line.implicitWidth > width - 2 * line.font.pixelSize, label + ": no more is cut than must be")
+                }
+            }
+            verify(cut > 300, cut + " names were cut")
+        }
+
+        // The pill of a card in the row that peeks would stand in the focused name's way (04 §5.13): it comes with the row.
+        function test_a_peeking_card_draws_no_state_pill() {
+            const many = []
+            for (let i = 0; i < 12; ++i)
+                many.push({ id: idOf(700 + i), title: "Game " + String.fromCharCode(65 + i), system: "psx", available: false })
+            RomsManage.mockPut(many)
+            const app = systemsApp()
+            const grid = openSystem(app, "psx")
+            tryCompare(grid, "count", 13)
+            const card = (i) => child(app, "entryCard_" + idOf(700 + i))
+            const pill = (i) => findChild(card(i), "artCardPill")
+            verify(pill(0).visible && pill(5).visible)
+            verify(!pill(6).visible && !pill(11).visible, "the row under them peeks")
+            compare(card(6).Accessible.name, "Game G, Unavailable", "its state is still said")
+            press(Qt.Key_Down)
+            tryVerify(() => pill(6).visible && pill(11).visible, 2000)
         }
 
         function imageOf(card) {
@@ -1251,7 +1310,7 @@ Item {
                         if (setup.name === "grid-set")
                             child(app, "entriesGrid").currentIndex = child(app, "entriesGrid").indexOfKey("entryId", gamma)
                         else if (setup.name === "grid-versions")
-                            child(app, "entriesGrid").currentIndex = child(app, "entriesGrid").indexOfKey("entryId", idOf(size.scale === 2 ? 602 : 601))
+                            child(app, "entriesGrid").currentIndex = child(app, "entriesGrid").indexOfKey("entryId", idOf(size.scale === 1.5 ? 601 : 602))
                         else if (setup.name === "grid-many")
                             child(app, "entriesGrid").currentIndex = 8
                         else if (setup.name === "grid-covers") {
