@@ -429,9 +429,13 @@ Item {
                                              && (x(c) < first - 1 || x(c) > first + (ids.length - 1) * 248 + 1))
             return strays.length > 0 ? "drawn outside the row: " + strays.map(c => c.itemId) : ""
         }
+        function moved(ids, from, to) {
+            const out = ids.slice()
+            out.splice(to, 0, out.splice(from, 1)[0])
+            return out
+        }
         // A long row whose cards change places: the view takes the moves in one by one, and the scroll may not get between.
         function test_every_card_is_in_its_place_after_a_move_data() {
-            const moved = (ids, from, to) => { const out = ids.slice(); out.splice(to, 0, out.splice(from, 1)[0]); return out }
             return [{ tag: "first to the end", change: (ids, at) => moved(ids, 0, ids.length - 1) },
                     { tag: "current to the end", change: (ids, at) => moved(ids, at, ids.length - 1) },
                     { tag: "first to the middle", change: (ids, at) => moved(ids, 0, ids.length >> 1) },
