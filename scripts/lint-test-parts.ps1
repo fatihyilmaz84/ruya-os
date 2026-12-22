@@ -151,7 +151,6 @@ function Add-TokenReads($S, [string]$Part, [string]$File, [string]$Text) {
         $p = (($m.Value + $m.Groups[1].Value) -replace '/+', '/')
         $next = $m.Groups[2].Value
         $bare = $p.TrimEnd('/', '.')
-        if ($S.Known.ContainsKey($p)) { $null = $files_.Add($S.Known[$p]); continue }
         if ($S.Known.ContainsKey($bare)) { $null = $files_.Add($S.Known[$bare]); continue }
         if (-not $p.Contains('/')) { continue }                       # "shell" alone is a word; rule 3 reads it
         if ($next -and '$%{*?[<'.Contains($next)) { $bare = $p.Substring(0, $p.LastIndexOf('/')) }
@@ -620,6 +619,7 @@ const HOSTILE: &str = "../../etc/passwd";
         @("Python, joinpath that ends in a variable", $py, "", "Path(root).joinpath(${q}docs$q, name)`n", "^vmlint: scripts/run\.py $d"),
         @("Python, a `# line in a docstring is text", $py, "", "t = $q$q$q`n# docs/m/x.md`n$q$q$q`n", "^vmlint: scripts/run\.py $x"),
         @("PowerShell, `$Repo + a string", $ps, "", "Get-Content (`$Repo + $q\docs\m\x.md$q)`n", "^qt: scripts/lint-qt\.ps1 $x"),
+        @("PowerShell, `$Repo + a folder + a variable", $ps, "", "Get-Content (`$Repo + $q\docs$q + `$n)`n", "^qt: scripts/lint-qt\.ps1 $d"),
         @("PowerShell, `$(Split-Path `$PSScriptRoot) in a string", $ps, "", "Get-Content $q`$(Split-Path `$PSScriptRoot)\docs\m\x.md$q`n", "^qt: scripts/lint-qt\.ps1 $x"),
         @("PowerShell, a variable between the root and the name", $ps, "", "Get-Content $q`$Repo\`$d\m\x.md$q`n", "^qt: scripts/lint-qt\.ps1 $x"),
         @("PowerShell, the root and only variables", $ps, "", "Get-Content $q`$Repo\`$d\`$n$q`n", "^qt: scripts/lint-qt\.ps1: a path on the repository root that goes on"),
