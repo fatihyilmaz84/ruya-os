@@ -462,8 +462,10 @@ Item {
             guideDown()
             tryVerify(() => ring().opacity === 1 && ring().progress > 0.1, 2000)
             compare(ring().progress, hold().ringProgress)
-            compare(ring().glyph, "power_settings_new")
-            verify(Qt.colorEqual(ring().ground, Theme.panel))
+            // What is drawn, not what was asked for.
+            compare(findChild(ring(), "holdRingGlyph").name, "power_settings_new")
+            verify(findChild(ring(), "holdRingGlyph").known)
+            verify(Qt.colorEqual(findChild(ring(), "holdRingDisc").color, Theme.panel))
             fuzzyCompare(ring().x, 112 * u, 1)
             fuzzyCompare(ring().y, 372 * u, 1)
             compare(find("hintBar").hints.length, 0, "the page's hints are hidden meanwhile")

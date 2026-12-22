@@ -52,12 +52,14 @@ Item {
     }
 
     Rectangle {
+        objectName: "holdRingDisc"
         anchors.fill: parent
         radius: width / 2
         color: ring.ground
     }
 
     Icon {
+        objectName: "holdRingGlyph"
         anchors.centerIn: parent
         u: ring.u
         name: ring.glyph
