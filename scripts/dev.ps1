@@ -3003,6 +3003,8 @@ Checked 2026-11-06.
            files = @{ "s/game.c" = "#include <stdio.h>`nint main(void) {`n    puts(`"hi`");`n    return 0;`n}`n" }; expect = 0; text = "" },
         @{ name = "a C block whose code differs from the sample file"; a = $chapter + "`n${fence}c`n/* sample: s/game.c */`nint main(void) {`n    return 1;`n}`n${fence}`n"; other = $other;
            files = @{ "s/game.c" = "#include <stdio.h>`nint main(void) {`n    puts(`"hi`");`n    return 0;`n}`n" }; expect = 1; text = "line is not in s/game.c" },
+        @{ name = "a QML block whose code differs from the sample file"; a = $chapter + "`n${fence}qml`n// sample: s/Page.qml`nItem { width: 2 }`n${fence}`n"; other = $other;
+           files = @{ "s/Page.qml" = "import QtQuick`nItem { width: 1 }`n" }; expect = 1; text = "line is not in s/Page.qml" },
         # T-297: an AppStream example is compared with the sample's real metainfo (names and attributes, not text).
         @{ name = "an AppStream example with the sample's elements and other text"; a = $chapter + "`nThe file (``samples/s/data/x.metainfo.xml``):`n`n${fence}xml`n<component type=`"desktop-application`"><id>a</id><name>Other name</name><releases><release version=`"2`" date=`"2030-01-01`"/></releases></component>`n${fence}`n"; other = $other;
            files = @{ "samples/s/data/x.metainfo.xml" = "<component type=`"desktop-application`"><id>b</id><name>Name</name><releases><release version=`"1`" date=`"2026-11-06`"/></releases></component>`n" }; expect = 0; text = "" },

@@ -194,6 +194,17 @@ Item {
             compare(a.gradient.stops[1].color, Theme.artBottom(a.glowColor.hslHue))
         }
 
+        // A black, white or grey picture has no hue to give: the id's stays, not the red a grey's hue of 0 would draw.
+        function test_the_ground_is_the_ids_tint_under_a_picture_without_a_hue() {
+            const grey = Qt.resolvedUrl("../kit/tests/fixtures/icon-grey.png").toString()
+            const a = artOn(grey, { appId: "rom:ground", width: 1000, height: 300 })
+            tryVerify(() => a.sampled, tc.decodeMs, "the palette samples it")
+            compare(a.fitted, true)
+            compare(a.sample.neutral, true)
+            verify(a.hue > 0.05, "the id's hue is not red: the test would prove nothing")
+            compare(a.groundHue, a.hue)
+        }
+
         function test_the_ground_is_the_ids_tint_until_the_picture_is_sampled() {
             const a = artOn(cover, { appId: "rom:ground" })
             tryVerify(() => a.sampled, tc.decodeMs)
