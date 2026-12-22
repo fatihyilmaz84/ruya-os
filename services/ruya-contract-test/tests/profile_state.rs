@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use ruya_contract_test::unit_files::values;
+use ruya_contract_test::unit_files::{repo_file, values};
 
 /// A unit's per-profile state.
 enum State {
@@ -58,15 +58,15 @@ const UNITS: &[(&str, State)] = &[
     ("ruya-update.service", None("the update's job")),
 ];
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 /// The image's units with a `StateDirectory=`, drop-ins included.
 fn units_with_state() -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for manager in ["system", "user"] {
-        let dir = repo().join("image/rootfs/usr/lib/systemd").join(manager);
+        let units = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../image/rootfs/usr/lib/systemd"
+        );
+        let dir = PathBuf::from(units).join(manager);
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap().to_owned();
@@ -99,7 +99,7 @@ fn every_unit_with_state_says_what_becomes_of_a_profile_s() {
             None(why) => assert!(!why.is_empty(), "{unit}"),
             Source => assert_eq!(unit, "ruya-profiles.service"),
             Reconciled(file, code) => {
-                let text = std::fs::read_to_string(repo().join(file)).expect(file);
+                let text = repo_file(file);
                 assert!(text.contains(code), "{unit}: {file} has no {code}");
             }
         }
