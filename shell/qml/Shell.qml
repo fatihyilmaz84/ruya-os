@@ -746,10 +746,7 @@ FocusScope {
                 root.endWindowGap()
             if (root.stopPadHold !== "" && !Session.running.some(r => r.instance === root.stopPadHold))
                 root.stopPadHold = ""       // the record is gone without an AppExited: nothing is left to hold
-            // The game started from Home ended behind another one: its place is not that one's.
-            if (root.gameReturn && !root.launching && root.focusedApp && !root.returnGameInFront()
-                    && !Session.running.some(r => r.profile === Profiles.activeProfile && root.isReturnGame(r)))
-                root.gameReturn = null
+            root.endReturnWithItsGame()
         }
     }
     // The front window's instance lookup is pending (InputRoute holds the route meanwhile).
@@ -2310,11 +2307,30 @@ FocusScope {
     }
 
     // Where on Home the game now in front was started or resumed: { item, row (its row's id; "" on the hero), button (the
-    // hero's, else null), used }, or null (02 §1.10 "Coming back from a game"). Set by launchApp alone. It lasts as long as
-    // that game is in front: until Home has the focus again (focusHome; between two windows of the game, until a page opens
-    // there), its launch fails (endLaunch), the game ends behind another one or the profile leaves. An app started from the
-    // Hub or over the game leaves it.
+    // hero's, else null), used, instance (its run's, "" until that is in the list) }, or null (02 §1.10 "Coming back from a
+    // game"). Set by launchApp alone. It lasts as long as that game is in front: until Home has the focus again (focusHome;
+    // between two windows of the game, until a page opens there), its launch fails (endLaunch), the game ends behind another
+    // one (endReturnWithItsGame) or the profile leaves. An app started from the Hub or over the game leaves it.
     property var gameReturn: null
+    // The game has run and ended, and another app is in front: the place is not that one's. Asked again whenever anything it
+    // depends on changes (Session's list and the three below), and it reads those themselves, not properties made of them, which may still have
+    // the value from before the change. Not decided during a launch, nor while the front window has no name yet (`pending`).
+    function endReturnWithItsGame() {
+        if (!gameReturn)
+            return
+        const run = Session.running.find(r => r.profile === Profiles.activeProfile && isReturnGame(r))
+        if (run) {
+            if (gameReturn.instance !== run.instance)
+                gameReturn = Object.assign({}, gameReturn, { instance: run.instance })
+            return
+        }
+        const front = focusedApp ? recordOf(focusedApp) : undefined
+        if (gameReturn.instance !== "" && !launchState && front && !front.pending && !returnGameInFront())
+            gameReturn = null
+    }
+    onAppsChanged: endReturnWithItsGame()
+    onFocusedAppChanged: endReturnWithItsGame()
+    onLaunchStateChanged: endReturnWithItsGame()
 
     // The place of the player's focus on Home for a launch of `item`; null when the launch is not Home's: another item, or
     // a page other than the game page that Home's own Details opened.
@@ -2324,9 +2340,9 @@ FocusScope {
             return null
         const f = onHome ? playersItem() : homeSavedFocus
         if (f === homeColumn)
-            return { item: item, row: homeColumn.currentRowId, button: null, used: false }
+            return { item: item, row: homeColumn.currentRowId, button: null, used: false, instance: "" }
         if (f === heroBlock.playButton || f === heroBlock.detailsButton)
-            return { item: item, row: "", button: f, used: false }
+            return { item: item, row: "", button: f, used: false, instance: "" }
         return null
     }
     // `run`: a Session record (or its item and appId).
@@ -2337,7 +2353,12 @@ FocusScope {
     function returnGameInFront() {
         if (!gameReturn || !focusedApp)
             return false
-        return isReturnGame(instanceOfWindow(recordOf(focusedApp)) ?? { item: "", appId: quickMenuApp.appId })
+        const record = recordOf(focusedApp)
+        if (!record)
+            return false
+        if (record.instance !== "" && record.instance === gameReturn.instance)
+            return true                 // its run may have left the list before its window goes
+        return isReturnGame(instanceOfWindow(record) ?? { item: "", appId: record.appId })
     }
 
     // The home item to give focus back to after a page or the overlay (set by rememberHomeFocus, used once by focusHome);
