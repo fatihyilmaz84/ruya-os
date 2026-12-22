@@ -829,8 +829,8 @@ FocusScope {
         target: Power
         function onDone(action, ok) {
             if (!ok)
-                Notifications.show(qsTr("Could not %1").arg(action === "suspend" ? qsTr("suspend")
-                                   : action === "restart" ? qsTr("restart") : qsTr("power off")), "error")   // toast-ok: a fixed verb
+                Notifications.show(qsTr("Could not %1").arg(action === "suspend" ? qsTr("go to sleep")
+                                   : action === "restart" ? qsTr("restart") : qsTr("turn off")), "error")   // toast-ok: a fixed verb
         }
     }
 
