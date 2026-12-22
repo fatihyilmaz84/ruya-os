@@ -1012,6 +1012,56 @@ What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `
 | Choose a PIN for Mira / Repeat the PIN / Player One, enter your PIN | Mira için bir PIN seçin / PIN'i tekrar girin / Player One, PIN'inizi girin |
 | Enter a name first. / PINs don't match / Wrong PIN. 2 attempts left. / Mira was created | Önce bir ad girin. / PIN'ler eşleşmiyor / Yanlış PIN. 2 deneme hakkı kaldı. / Mira oluşturuldu |
 
+### 5.16 Game page with the cover and the game's artwork (*target*: direction A chosen by the owner 2026-12-22, "its option A. make sure to show the rest of the page too", and the rest of the page approved the same day: "Yes, as drawn"; not built; RUY-2141, canvas "RuyaOS Game Page Artwork", https://claude.ai/artifact/W4usPcbADKRnTdyUXp4kBV, exported to `docs/design/game-page-artwork/`)
+
+Owner, 2026-12-22: "we also need a design session for updating the game page with the new cover format. we can use this to use game artwork (hero) on the background." The rules and the order of the blocks are in `02` §1.8 "Target". It is built by RUY-2151 (`PageArtwork`), 2152 (`GameHeader` and the ROM Manager), 2153 (the page), 2154 (picture order), 2155 (way in and back), 2156 (who made it) and 2157 (package page). Until then the rows "Game header", "Game page" and "Screenshot row" of §5 say what the page is. All sizes in 1080p design px, times `u`; existing tokens but for the additions at the end.
+
+**Directions.** **A (chosen):** the 2:3 cover beside the name, the artwork behind. Rejected: **B:** the artwork and the name only, as on Home; a ROM without wide artwork then shows no clear picture of itself. **C:** a large cover at the right over soft artwork; the cover hides what the artwork shows. The table is A.
+
+| Part | Rule |
+|---|---|
+| Viewport | the whole screen, no page title; the column moves under nothing and is clipped by nothing but the hint shade |
+| Cover | the Cover card's art at Medium: 264 x 396, `radiusM` as the card, x 96, y 306..702; no name under it, no focus. Its bottom is `max(shadeTop - 196, min(top + 396, shadeTop - 28))`, `shadeTop` the hint shade's top (898), `top` = the safe top + 24: under the cover there is room for the first block's heading and 75 of its content. No cover: the icon card of §5.13, else the tint and the initial |
+| Text column | x 408 (`spaceXl` after the cover), at most 840 wide. The buttons stand on the cover's bottom edge (y 618..702), the rest grows upwards from them: status lines `typeCaption`, progress bar (as wide as the text column), summary (not installed only: `typeBody`, 2 lines), facts line, title, badges. A header without buttons keeps the same bottom edge for its lowest line |
+| Title | `typeHero` Bold on one line; a name that does not fit takes `typeDisplay` Bold on up to two lines, then elides. Two fixed steps, no shrinking between them; "Room" below may hold the second to one line. A `.play` logo replaces it as today |
+| Facts line | one line, `typeBody` in `text`, " · " between: maker, last played, time played; a ROM: system, last played, else its discs; Steam: "Steam", last played. A part with no value is left out with its dot; a guest sees no last played and no time played. No type, no source ("Flatpak", "Flathub") and no controller support: those are in Information. A `.play` game's maker has its trust glyph before the name (`check_circle` official, `info` developer; RUY-2156) |
+| Badges | states only: Running, Update ready, Unavailable, Needs your copy, and the three red trust badges of §5.4, each with its own words: Unverified, Changed since signed, Removed for safety. A red one is always first |
+| Buttons | as built; `spaceM` apart, up to 1416 wide in all (RUY-1616). The gear only when the item has game options (RUY-1708) |
+| Blocks | the first heading at y 766, then `spaceXxl` between blocks; heading `typeHeadline` DemiBold, `spaceS`, content, all 1728 wide from x 96. Sizes as built: Screenshots 400 x 225, About 6 lines at a 1200 measure, Your activity 176 high, This game can, Information in two columns, Manage 852 wide. The canvas page "The whole page" shows each kind from top to bottom |
+| Artwork | fills the screen, cropped from the middle, still. Order in `02` §1.8. The best picture already on this machine shows first; when a better one arrives it cross-fades in once, over `tintMs` (reduced motion: a cut) |
+| No picture | the console background as pages have it now, with its page blur; no shade, no bed and no veil are added, at rest or scrolled |
+| Shade on the artwork | three layers, under everything. (1) A left-to-right gradient of `heroScrim`: full to 35 % of the width, clear at 85 %. (2) `background`, a fade at the bottom: 0 at 112 above the cover's bottom, 90 % at 88 below it and on. (3) **The text bed**, `background`: its alpha is 0.9 x the horizontal ramp x the vertical ramp, one still mask, no blur. Horizontal: 1 from x 0 to the text's real right end, then to 0 over 27 % of the width. Vertical: 1 up to 142 above the cover's bottom, 0 at 502 above it |
+| Contrast | computed with pure white artwork on the four dark themes and pure black on Daylight: at least 5.0:1 from y 418 down, at every point of the text column; the upper line of a two-line title at least 3.9:1 (large text needs 3:1). `tst_theme_contrast` gets rows for the bed and for the veil (RUY-2151) |
+| A block in focus below the header | its heading rests at y 118 (safe top + 64), never past the column's end; the blocks above it fade out. The header and the cover leave with the column, nothing stays pinned |
+| Artwork while a block has the focus | cross-fades over `glideMs` to one blurred copy of the picture (the one L0 copy of §3.6, made once) under `pageArtVeil` (`background` at 80 %); back in the header the sharp one returns. Text on it at least 8.1:1, on glass 6.0:1, on `focusFill` 4.8:1, the ring 7.0:1, on all five themes. 75 % is not enough (Aurora, `focusFill`: 4.2:1). Performance tier: no copy, plain `background` |
+| Pixel art as artwork | a ROM's snap or title picture: the smallest whole multiple of the file's pixels, counted in device pixels, that covers the screen, nearest neighbour, so pixels stay sharp; what is left over is cropped, evenly on both sides. Not blurred at rest, unlike the older note in RUY-1952 |
+| Only a cover | the cover, blurred once (the same L0 copy), fills the screen; the sharp cover stands in its place. Performance tier: a still two-stop ground of its colours (`ArtPalette`) |
+| Larger UI | 125 % and 150 % keep the cover. When the text column would be under 704 u (200 %), the cover gives way and the text starts at x 96. Your activity leaves out its chart when the page is under 1200 u wide |
+| Room | the text column never rises above the safe top + 24. When it would, in this order: (1) the summary goes (always at 200 %), (2) the title takes one line and elides. Of the status lines only the latest two show |
+| Status lines | above the buttons, the oldest at the top: Play with, "Uses your copy of %1.", the installations line ("2 installations, Play uses .play"), the update's lines ("Update ready: version %1", adds-permission, admin), a job's phase, the reason Play is dimmed. Not in the facts line |
+| No button in the header | Steam until RUY-1055; a guest on a port that needs a copy: the page opens at rest, header shown and artwork sharp, and stays so until the player presses Down. The scroll and veil rules do not follow a focus the page set by itself (RUY-2153) |
+| Way in | a Cover card opens the page: its cover glides from the card to its place over `glideMs` with `easeGlide` (scale 1.08 to 1; Medium has the same size, Small grows), the page before fades out, the artwork fades in; title, buttons and blocks appear in the second half. Keys act from the start. From Home's Details the artwork stays where it is. Back is the reverse when the card is still there, else a fade. No blur while it moves. Reduced motion: a cut |
+
+**Follows.** The Store's app page is this page. The ROM Manager's game page gets it through the kit's `GameHeader`. The package page takes the artwork, the cover and the text column, and keeps its trust row between the facts and the buttons (its summary moves to About).
+
+**Copy** (one new string): Information's first row on a `.play` game, **"Made by" / "Yapımcı"**. Its value is the glyph, the signer's name and the tier in the words of §5.4: "Fernway · Official" / "Fernway · Resmi", "Fernway · Developer" / "Fernway · Geliştirici"; no signer: "Unverified" / "Doğrulanmamış"; a changed or removed package: that badge's words in place of the tier. A glyph alone does not say "not official" from the sofa. The name elides, the tier stays whole. Accept opens the signer sheet (RUY-2156).
+
+**Additions (§8), approved with RUY-2151 and RUY-2152.** (1) The text bed above, a part of a `PageArtwork` component in the kit (artwork, shade, blurred copy, veil), which Home's hero can use later. (2) `pageArtVeil`: `background` at 80 %, derived, not themeable. (3) `GameHeader` takes a cover instead of the 704 x 396 picture.
+
+**Where the boards and this text differ** (the lead's decisions after the reviews, 2026-12-22, which the owner has not seen on a board). **Two wait for the owner's yes and are not built before it: controller support in Information only, and "Made by" / "Yapımcı" with the tier in words (RUY-2156, and the facts line of a game that is not installed in RUY-2153 and 2157).** For the rest this text wins. The list: controller support is drawn in the facts line of a game that is not installed (`Not-installed*`, `Installing`, `Whole-store`, `Follow-package`), here it is in Information only; "Made by" is drawn as "Yapan" in Turkish and without the tier's words; a port's page is drawn without its "Your copy" block, which comes first; the update's status lines are not drawn; the pages without a picture are drawn with the shade.
+
+**Edit with the build** (these describe what is built until then):
+
+| Text | What changes | Ticket |
+|---|---|---|
+| §5 "Game header", "Game page", "Screenshot row" | the numbers above in place of the 960 column, the 704 x 396 picture, the page title and y 258 | RUY-2152, 2153 |
+| §5.2 "Text under a glowing card" | the game page's 704 x 396 picture goes | RUY-2152 |
+| §5.4 "Package page" | the 704 x 396 picture and the 960 column; the summary moves to About, the trust row stays | RUY-2157 |
+| §5.4 ".play art on Home and the game page" | the trust row under the buttons; the game page no longer asks `ArtRoles.wide` | RUY-2154, 2156 |
+| §5.6 ROM Manager "Game page" | its header and y 258 | RUY-2152 |
+| §5.10 "Game page header", "Guest", "Focus and Back" | the order in the header, the trust row as a focus stop (now "Made by"), the guest's page opens at rest | RUY-2153, 2156 |
+| §5.13 "Not item cards, unchanged" | the game page's hero is no longer unchanged | RUY-2152 |
+
 ## 6. Writing
 
 - Sentence case everywhere ("Reduced motion", not "Reduced Motion"); the brand "RuyaOS" and language names are never translated.
