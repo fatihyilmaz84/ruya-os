@@ -266,7 +266,7 @@
     "system"     the image's runner
   exactly the values ruya-play-launch takes as its runner argument (ADR-037). The choices are stored per profile
   under /var/lib/ruyaos/library (one file per profile, with the profile's links, preferred
-  installations and Play with choices); `profile` is a Profiles1 id, which the caller (the shell for the signed-in
+  installations, Play with choices and Home, below); `profile` is a Profiles1 id, which the caller (the shell for the signed-in
   profile, ruya-session for the profile it launches for) passes. `id` is a .play installation's id
   ("flatpak:play.<id>"), also when it is not its game's id.
 
@@ -308,10 +308,44 @@
   system with no choice of its own uses it.
   No path is served.
 
+  Home (RUY-1879, docs/specs/02-shell.md section 1.10): what each profile keeps of its Home, in the same
+  file: its rows in order, each with a hidden flag, its pinned items in order, and the items hidden
+  from Home. The library stores them and draws nothing: which items a row shows is the shell's.
+  A row id is an opaque text:
+    "continue", "pinned", "added"   the built-in rows (Continue playing, Pinned, Recently added), in
+                                    this order and not hidden for a profile that changed nothing
+    "app:<flatpak id>"              an app's own row (RUY-1874, later; nothing adds one yet)
+  A stored row whose id the service does not know is kept and listed, and takes both row calls. The
+  built-in rows are always listed. A layout holds at most 64 rows, 1024 pins and 1024 hidden items
+  (counted as they are stored, by installation).
+  An item is named by a game's id or by the id of any of its installations. It is kept under that
+  installation and served as the game that holds it, once per game, so a link of two
+  installations keeps the pin and the hidden flag of either. When both were pinned (or hidden),
+  both stay stored: the linked game shows once, a call that names it means both, and an unlink gives
+  each its own back.
+  An index (MoveHomeRow, MovePin) is a place in what GetHome answers: rows with the hidden ones
+  counted, pinned games with the ones that are hidden from Home counted. A screen that leaves those
+  out must translate the place it shows into this one.
+  An entry whose item the list does not hold is not served. The next change of the layout (a Home call
+  or an installation call) drops it only when its installation is known to be gone: the latest
+  complete read of its source does not list it. A source that was not read yet, a library or a
+  drive that is missing and a game that is being updated keep it, in its place. When the
+  installation is gone and the player had linked it to one that is still there, the entry goes on
+  in its place under the installation Play uses; when that one has an entry already, the two are
+  one, in the first one's place.
+  What GetHome serves so depends on the list too: read it again after ItemsChanged.
+
+  Home record (a{sv}), keys (GetHome):
+    rows         a(sb) every row in order: its id and whether it is hidden
+    pinned       as   the pinned games' ids, in the player's order (a new pin is the last)
+    hidden       as   the ids of the games hidden from Home, the last hidden one last
+
   Status strings (stable API):
     "ok"         done
     "unknown"    no item with that id is installed (an installation; for SetPreferredInstallation
-                 also the game; for the Play with calls a ROM item the collection does not hold)
+                 also the game; for the Play with calls a ROM item the collection does not hold);
+                 for the Home calls also a row the layout does not hold, or an item that is not
+                 pinned (UnpinItem, MovePin)
     "not_play"   the item is not a .play app (a Steam game, a plain Flatpak app, a play.* app from
                  another remote)
     "invalid"    a malformed profile id or a choice that is not one of the three; for
@@ -321,9 +355,13 @@
                  alone, or there by an identical key); for PlayWith and PlayWithCandidates an item
                  that is neither "rom:<entry-id>" nor "system:<id>", or a system systems.toml does
                  not name; and for SetPlayWith a key outside the grammar, a system
-                 systems.toml does not name, or an app that is not a current candidate for it
+                 systems.toml does not name, or an app that is not a current candidate for it;
+                 for the Home calls a malformed profile id, a row id outside the grammar that the
+                 layout does not hold, or a text that is no item id
     "failed"     the choice (or the link, the preference) could not be stored; SetPlayWith also when
-                 the layer holds 1024 keys already, or Profiles1 did not answer (all_profiles)
+                 the layer holds 1024 keys already, or Profiles1 did not answer (all_profiles);
+                 PinItem and SetItemHidden also when 1024 items are pinned (or hidden) already;
+                 GetHome when the profile's file cannot be read
     "not_allowed" PutProfileItems or SetActiveProfile from a caller whose uid is not 0; SetPlayWith
                  with all_profiles from a temporary guest
     "no_app"     PlayWith: no app plays the game (no candidate, or several and none chosen).
@@ -509,6 +547,76 @@
       <arg name="all_profiles" type="b" direction="in"/>
       <arg name="status" type="s" direction="out"/>
     </method>
+
+    <!-- RUY-1879, Home (above). The caller rule of SetRunnerChoice: the shell and root (the bus
+         policy); `profile` is a Profiles1 id, the signed-in one's for the shell. -->
+
+    <!-- The profile's Home (a Home record; empty unless the status is "ok"): the default one when it
+         changed nothing. "ok", "invalid" (a malformed profile id) or "failed". -->
+    <method name="GetHome">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="home" type="a{sv}" direction="out"/>
+    </method>
+
+    <!-- The Home setters. Each changes the profile's own layout and answers "ok" (also when nothing
+         changed), "unknown", "invalid" or "failed"; nothing is stored unless "ok". HomeChanged follows
+         when GetHome's answer changed. An index past the end is the last place, and a move keeps
+         the order of the others. -->
+
+    <!-- Hides `row`, or shows it again. -->
+    <method name="SetHomeRowHidden">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="row" type="s" direction="in"/>
+      <arg name="hidden" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- `row` goes to place `index` (0 is the first) of GetHome's rows, the hidden ones counted. -->
+    <method name="MoveHomeRow">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="row" type="s" direction="in"/>
+      <arg name="index" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Pins `item`, as the last pin; one that is pinned already keeps its place. -->
+    <method name="PinItem">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="item" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- `item` is not pinned any more, by none of its installations. -->
+    <method name="UnpinItem">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="item" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- The pinned `item` goes to place `index` (0 is the first) of GetHome's pins, the hidden items
+         counted. -->
+    <method name="MovePin">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="item" type="s" direction="in"/>
+      <arg name="index" type="u" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- Hides `item` from every row of Home, or shows it again; it stays in the library, and a pin
+         stays a pin. -->
+    <method name="SetItemHidden">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="item" type="s" direction="in"/>
+      <arg name="hidden" type="b" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+    </method>
+
+    <!-- What GetHome answers for `profile` changed through a Home setter (a changed list sends
+         ItemsChanged only). -->
+    <signal name="HomeChanged">
+      <arg name="profile" type="s"/>
+    </signal>
 
     <!-- A profile's choice for a game changed (SetRunnerChoice). -->
     <signal name="RunnerChoiceChanged">

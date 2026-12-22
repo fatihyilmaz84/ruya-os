@@ -480,7 +480,8 @@ The console knows each game of the player's collection by one SHA-1, and a dump 
 
 - **One file** (a cartridge, a plain disc image): the file's own SHA-1, as `sha1sum` prints it.
 - **A SNES file with a copier header** (`.smc`, its size % 1024 is 512): the SHA-1 of the bytes **after** the 512-byte header, which is the headerless `.sfc`'s `sha1sum`. The player may have either file. The one you get is the file as it was imported: skip its `header` bytes ([ListRoms](roms.md#listing-and-opening)) if your code reads the dump.
-- **A cue or gdi set** (a disc in tracks): the SHA-1 of one data track's file, never of the `.cue` or `.gdi`, which is a text file that differs between copies. Today it is the disc's **first data track**. *Planned* (RUY-2061 for gdi, RUY-2062 for cue): the **largest data track**, the first on a tie, as the disc databases list it. On a disc with one data track they are the same. Where they differ, as on most Dreamcast discs, list both tracks as two dumps, the largest first.
+- **A gdi set** (a Dreamcast disc in tracks): the SHA-1 of its **largest data track** (the first on a tie; usually track 3), as the disc databases list it, never of the `.gdi`, which is a text file that differs between copies.
+- **A cue set**: the SHA-1 of its **first data track**, never of the `.cue`, for the same reason. *Planned* (RUY-2062): the largest data track, as for a gdi set. On a disc with one data track they are the same; where they differ, list both tracks as two dumps, the largest first.
 - **An m3u set** (several discs): the first disc's hash, by the rules above.
 - **A CHD**: the console records the SHA-1 of the `.chd` file itself, a compressed container whose bytes depend on the tool and settings that made it. So **never list a CHD's hash if your game should accept a cue or bin copy**: it matches no such copy, and few other CHDs. List the track's hash; a player whose copy is a CHD then has no match.
 

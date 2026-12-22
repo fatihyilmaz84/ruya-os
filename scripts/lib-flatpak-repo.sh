@@ -12,8 +12,8 @@
 #     downloaded once per pin and never enters an image layer. Volumes of older pins are removed after a
 #     successful build; `podman volume rm` of the current one makes the next build download it again.
 #   - The repository is rebuilt only when its inputs change: the stage image's id (the Fedora base, the
-#     pinned runtime, flatpak-builder) and every file under shell/kit, shell/cmake, apps (without the host
-#     build folders apps/*/build*, as .containerignore) and image/flatpak. The key is kept beside the
+#     pinned runtime, flatpak-builder) and every file under the folders image/flatpak/build-inputs lists
+#     (without the host build folders it leaves out). The key is kept beside the
 #     repository (output/flatpak-repo.key); a new repository changes the first-party stage's bind mount
 #     and so its layer, an unchanged one keeps the whole image cached.
 # Runs from the repository root (build.sh cds there). FEDORA_VERSION is passed on like build.sh does.
@@ -24,8 +24,16 @@ RUYA_FP_VOLUME_PREFIX=ruyaos-flatpak-sdk-
 
 # ruya_first_party_inputs: one "<sha256>  <path>" line per input file, sorted by path.
 ruya_first_party_inputs() {
-    find shell/kit shell/cmake apps image/flatpak -path 'apps/*/build*' -prune -o -type f -print0 |
-        LC_ALL=C sort -z | xargs -0 -r sha256sum --
+    local line folders=() skip=()
+    while read -r line || [[ -n "$line" ]]; do
+        case "$line" in
+            '' | '#'*) ;;
+            '!'*) skip+=(-path "${line#!}" -prune -o) ;;
+            *) folders+=("$line") ;;
+        esac
+    done < image/flatpak/build-inputs || return 1
+    [[ ${#folders[@]} -gt 0 ]] || { echo "first-party repo: image/flatpak/build-inputs lists no folder" >&2; return 1; }
+    find "${folders[@]}" "${skip[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum -- || return 1
     # This file too: a changed `podman run` must rebuild the repository.
     sha256sum -- "${BASH_SOURCE[0]}"
 }

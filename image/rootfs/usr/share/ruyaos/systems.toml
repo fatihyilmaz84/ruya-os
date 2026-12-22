@@ -18,7 +18,8 @@
 # the system: lowercase [a-z0-9]{1,8}, no dot, only ones specific to it (never a generic one:
 # bin, iso, img, chd, rom, cue, m3u, zip, 7z). A file no database entry matched is imported under
 # the one system its extension names; one several systems list (`pbp` is the PlayStation's and the
-# PSP's) leaves it needing a system in the ROM Manager; a cue, gdi or m3u set is always a game. A
+# PSP's) leaves it needing a system in the ROM Manager; a cue, gdi or m3u set is always a game,
+# and a gdi set is the Dreamcast's whatever its tracks are called (ADR-048 A26). A
 # loose file in `disc_images` or `signed_extensions` is a game only through its bytes: the one
 # system whose signature it holds, a conflict or a CHD container needs a system, anything else is
 # not a game (ADR-048 A20). A loose file with any other extension (a README.txt, a cover .jpg, a

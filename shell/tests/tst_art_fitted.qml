@@ -59,6 +59,7 @@ Item {
         function cleanup() {
             DeviceSettings.language = "en"
             DeviceSettings.wallpaper = ""
+            Display.setUiScale(0)
             host.width = 1280
             host.height = 720
             IdleClock.now = tc.realNow
@@ -263,14 +264,34 @@ Item {
             const at = f.mapToItem(sh, 0, 0)
             const bars = [find("statusTray"), find("sectionNav")]
             const barBottom = Math.max(...bars.map(b => b.mapToItem(sh, 0, b.height).y))
-            const rowTop = find("recentRow").mapToItem(sh, 0, 0).y
+            const rowTop = find("homeRow_continue").mapToItem(sh, 0, 0).y
             const hb = find("heroBlock")
             verify(at.y >= barBottom - 0.5, "under the top bar: " + at.y + " >= " + barBottom)
-            verify(at.y + f.height <= rowTop - Theme.spaceL * sh.u + 0.5, "above the Recent row: " + (at.y + f.height) + " <= " + rowTop)
+            verify(at.y + f.height <= rowTop - Theme.spaceM * sh.u + 0.5, "above the rows: " + (at.y + f.height) + " <= " + rowTop)
             verify(at.x >= hb.x + hb.width, "clear of the hero text block: " + at.x + " >= " + (hb.x + hb.width))
             fuzzyCompare(at.x + f.width, sh.width - sh.marginX, 0.5, "against the right edge of the safe area")
             verify(f.implicitHeight < 1024, "decoded to what it can show, not the file's 1024")
             compare(tc.shell.trayBackground().kind, "unknown", "the top bar's text reads on the ground, as on a placeholder")
+        }
+
+        // Where a row does not fit under the hero (04 §5.7 "Room") it takes the picture's place too: the picture leaves and
+        // returns with the hero block, its ground stays.
+        function test_the_fitted_hero_picture_fades_with_the_hero_block() {
+            Display.setUiScale(125)
+            host.width = 1920
+            host.height = 1080
+            start()
+            const heroes = [find("heroArtA"), find("heroArtB")]
+            tryVerify(() => heroes.some(h => h.fitted && fitImageOf(h).visible), 5000)
+            compare(fitImageOf(heroes.find(h => h.fitted)).opacity, 1)
+            keyClick(Qt.Key_Down)
+            tryVerify(() => find("homeColumn").raised)
+            const shown = () => heroes.find(h => h.fitted && h.opacity === 1)
+            tryVerify(() => shown() !== undefined && fitImageOf(shown()).opacity === 0, 3000, "no picture under the row")
+            compare(find("heroBlock").opacity, 0)
+            compare(shown().fillClear, false, "the ground stays")
+            keyClick(Qt.Key_Up)
+            tryVerify(() => shown() !== undefined && fitImageOf(shown()).opacity === 1, 3000, "back with the hero")
         }
 
         function test_a_fitted_hero_over_a_wallpaper_is_still_not_measured() {
@@ -418,15 +439,14 @@ Item {
             compare(cropImageOf(wide).parent.fitted, false)
         }
 
-        function test_the_recent_card_draws_the_cover_fitted_and_centred() {
+        function test_the_home_card_fills_with_the_cover() {
             start()
-            const card = find("recentCard_" + tc.romId)
+            const card = find("homeCard_continue_" + tc.romId)
             verify(card)
             const art = fitImageOf(card).parent
-            tryVerify(() => art.fitted, tc.decodeMs)
-            const f = fitImageOf(art)
-            tryVerify(() => f.visible, tc.decodeMs)
-            fuzzyCompare(f.x + f.width / 2, art.width / 2, 0.5, "centred")
+            tryVerify(() => art.pictureReady, tc.decodeMs)
+            compare(art.fitted, false, "2:3 cards never fit a picture (04 §5.9)")
+            compare(fitImageOf(card).visible, false)
         }
 
         function test_the_games_card_fills_with_the_cover() {

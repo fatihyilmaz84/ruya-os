@@ -13,6 +13,7 @@ use ruya_romimport::limits::Limits;
 use ruya_romimport::problem::Problem;
 use ruya_romimport::stage::MemoryStage;
 use ruya_romimport::wire::{Message, Request, ScanIncomplete, MAX_INCOMPLETE, MAX_MISSING};
+use ruya_systems::fixture::saturn_disc;
 
 fn request_on(drive: &Watched, request: &Request, limits: Limits) -> Run {
     request_with(drive, request, MemoryStage::new(), limits)
@@ -236,6 +237,77 @@ fn a_scan_opens_only_descriptors_archives_and_primary_disc_images() {
             "Zips/Solid.7z",
         ]
     );
+}
+
+/// ADR-048 A26 point 1: a gdi names its system, so none of its tracks is opened for a signature,
+/// loose or as an m3u's first disc; a cue's primary still is.
+#[test]
+fn a_scan_never_opens_a_gdis_tracks() {
+    let gdi = "2\n1 0 4 2352 t1.bin 0\n2 45000 4 2352 t2.bin 0\n";
+    let mut d = FakeDrive::new();
+    d.file("a/Game.gdi", gdi)
+        .file("a/t1.bin", bytes("a1", 100))
+        .file("a/t2.bin", bytes("a2", 200))
+        .file("b/Game.m3u", "Disc.gdi\n")
+        .file("b/Disc.gdi", gdi)
+        .file("b/t1.bin", bytes("b1", 100))
+        .file("b/t2.bin", bytes("b2", 200))
+        .file("c/Game.cue", cue(&[("t1.bin", "MODE1/2352")]))
+        .file("c/t1.bin", bytes("c1", 100));
+    let drive = Watched::new(d);
+    let run = request_on(&drive, &Request::Scan, Limits::A11);
+    let groups: Vec<String> = run.scanned().iter().map(|e| e.group.clone()).collect();
+    assert_eq!(groups, ["dreamcast", "dreamcast", ""]);
+    assert_eq!(
+        drive.opened(),
+        [
+            "a/Game.gdi",
+            "b/Disc.gdi",
+            "b/Game.m3u",
+            "c/Game.cue",
+            "c/t1.bin"
+        ]
+    );
+}
+
+/// A cue set stays its data track's to decide when an audio track is named `.gdi` (A26 point 1: the
+/// descriptor is asked, not a track).
+#[test]
+fn a_cues_track_named_gdi_does_not_make_it_a_dreamcast_set() {
+    let mut d = FakeDrive::new();
+    d.file(
+        "Game.cue",
+        cue(&[("a.gdi", "AUDIO"), ("b.bin", "MODE1/2048")]),
+    )
+    .file("a.gdi", bytes("audio", 100))
+    .file("b.bin", saturn_disc("data"));
+    let run = scan(&d);
+    let shapes: Vec<_> = run
+        .scanned()
+        .iter()
+        .map(|e| (e.group.clone(), e.members.len()))
+        .collect();
+    assert_eq!(shapes, [("saturn".to_string(), 3)]);
+}
+
+/// The other half: a gdi whose audio track is named `.cue` is still the Dreamcast's.
+#[test]
+fn a_gdis_track_named_cue_does_not_lose_its_system() {
+    let mut d = FakeDrive::new();
+    d.file(
+        "Game.gdi",
+        "3\n1 0 4 2352 t1.bin 0\n2 756 0 2352 t2.cue 0\n3 45000 4 2352 t3.bin 0\n",
+    )
+    .file("t1.bin", bytes("1", 100))
+    .file("t2.cue", bytes("2", 100))
+    .file("t3.bin", saturn_disc("never read"));
+    let run = scan(&d);
+    let shapes: Vec<_> = run
+        .scanned()
+        .iter()
+        .map(|e| (e.group.clone(), e.members.len()))
+        .collect();
+    assert_eq!(shapes, [("dreamcast".to_string(), 4)]);
 }
 
 /// A16 point 2: a scan decodes no archive data but its descriptors': a damaged member that is no
@@ -586,7 +658,7 @@ fn a_scan_ends_with_scan_done() {
 /// A16 point 5 with point 6: a set in an archive is read whole, whatever its members' names say.
 /// A gdi's `.raw` track and a cue's `.wav` track are no game by name, but a folder that holds a
 /// descriptor has every member read, so each set is ONE complete entry, in a zip and a 7z, for an
-/// import of every group and of `""` alone. Without a descriptor a `.raw` is not read: the archive
+/// import of every group and of its own alone. Without a descriptor a `.raw` is not read: the archive
 /// is never opened (its damaged data would be `bad-archive`).
 #[test]
 fn a_sets_tracks_in_an_archive_are_read_whatever_their_names() {
@@ -641,13 +713,15 @@ fn a_sets_tracks_in_an_archive_are_read_whatever_their_names() {
             ),
         ]
     };
-    for request in [every(), only(&[""])] {
+    for request in [every(), only(&[""]), only(&["", "dreamcast"])] {
         let run = common::request(&d, &request, MemoryStage::new());
         assert_eq!(run.codes(), Vec::<Problem>::new(), "{request:?}");
         let mut shapes = run.shapes();
         shapes.sort();
         let mut all = want("sets.7z");
         all.extend(want("sets.zip"));
+        // The gdi is the Dreamcast's (A26 point 1): an import of `""` alone leaves it.
+        all.retain(|(kind, ..)| request != only(&[""]) || kind == "cue");
         all.sort();
         assert_eq!(shapes, all, "{request:?}");
         let kept: usize = run.entries().iter().map(|e| e.members.len()).sum();

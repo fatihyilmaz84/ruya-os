@@ -10,6 +10,12 @@
 #   function, pipeline or `&` script below it.
 #   Does not: a cmdlet's own error (Get-Content of a missing file), native stderr, an error in a Sort-Object or
 #   Select-Object expression, `exit`.
+# Three more ways a check ends unseen (RUY-1998), found in every scripts\*.ps1 (Get-FlowProblems):
+#   - a `break` or `continue` with no loop or switch around it in its own function or script block: it leaves the caller's
+#     loop or switch, or ends the script with exit 0. Use `return`.
+#   - an `exit` in a function of dev.ps1 or of a script another one dot-sources: it ends the caller. dev.ps1 has Stop-Run.
+#   - a Verb-Noun command that is no cmdlet and no function of any script here (Windows PowerShell only: CI's pwsh on Linux
+#     lacks Windows' cmdlets). It would be an exception, but only once the run gets there.
 # -SelfTest: scripts without the line, with a changed one or with one in a function only are found; a planted unknown
 # type, throw and exit 1 end non-zero in this same PowerShell with -File.
 #
@@ -33,6 +39,50 @@ function Get-TrapProblem([string]$Path) {
     return ""
 }
 
+# The files' syntax trees: path -> tree. A file that does not parse is left out here (a lint or a run finds it).
+function Get-Trees([string[]]$Paths) {
+    $trees = [ordered]@{}
+    foreach ($p in $Paths) {
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$errors)
+        if (-not $errors) { $trees[$p] = $ast }
+    }
+    return $trees
+}
+
+# The name of the nearest parent of $Node that is one of $Types, and that parent; $null at the top of the script.
+function Get-Around($Node, [string[]]$Types) {
+    for ($p = $Node.Parent; $p; $p = $p.Parent) { foreach ($t in $Types) { if ($p -is "Management.Automation.Language.$t") { return $p } } }
+}
+
+function Get-FlowProblems($Trees) {
+    $functions = @{}; $sourced = @{ "dev.ps1" = $true }; $commands = @()
+    foreach ($path in $Trees.Keys) {
+        foreach ($n in $Trees[$path].FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -or $n -is [Management.Automation.Language.CommandAst] }, $true)) {
+            if ($n -is [Management.Automation.Language.FunctionDefinitionAst]) { $functions[$n.Name] = $true; continue }
+            if ($n.InvocationOperator -eq "Dot" -and $n.Extent.Text -match '([\w-]+\.ps1)') { $sourced[$Matches[1]] = $true }
+            if ($n.GetCommandName() -match '^[a-z]+-\w+$') { $commands += , @($path, $n) }
+        }
+    }
+    foreach ($path in $Trees.Keys) {
+        $file = Split-Path -Leaf $path
+        foreach ($n in $Trees[$path].FindAll({ param($n) $n -is [Management.Automation.Language.BreakStatementAst] -or $n -is [Management.Automation.Language.ContinueStatementAst] -or $n -is [Management.Automation.Language.ExitStatementAst] }, $true)) {
+            $at = "scripts/${file}:$($n.Extent.StartLineNumber)"
+            if ($n -is [Management.Automation.Language.ExitStatementAst]) {
+                $in = Get-Around $n "FunctionDefinitionAst"
+                if ($sourced[$file] -and $in -and $in.Name -ne "Stop-Run") { "$at an exit in $($in.Name) ends the script that called it" }
+            } elseif ((Get-Around $n "LoopStatementAst", "SwitchStatementAst", "TrapStatementAst", "ScriptBlockAst") -is [Management.Automation.Language.ScriptBlockAst]) {
+                "$at '$($n.Extent.Text)' has no loop or switch around it in its own function or script block"
+            }
+        }
+    }
+    if ($PSVersionTable.PSEdition -ne "Desktop") { return }
+    foreach ($c in $commands) {
+        $name = $c[1].GetCommandName()
+        if (-not $functions[$name] -and -not (Get-Command $name -ErrorAction SilentlyContinue)) { "scripts/$(Split-Path -Leaf $c[0]):$($c[1].Extent.StartLineNumber) no function or cmdlet is named $name" }
+    }
+}
+
 if ($SelfTest) {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-traps-" + [guid]::NewGuid().ToString("N"))
     $problems = @()
@@ -52,6 +102,25 @@ if ($SelfTest) {
             $said = Get-TrapProblem $file
             if ($said -notmatch $cases[$k][1]) { $problems += "$k : '$said'" }
         }
+        # The flow rules: a library's text -> the finding, "" = none. check.ps1 dot-sources the library, inside a loop.
+        $lib = Join-Path $tmp "lib-x.ps1"; $check = Join-Path $tmp "check.ps1"
+        [IO.File]::WriteAllText($check, 'foreach ($i in 1, 2) { . (Join-Path $PSScriptRoot "lib-x.ps1"); Step-One }' + "`nfunction Get-Own { exit 1 }")
+        $noLoop = "has no loop or switch around it"
+        $flows = [ordered]@{
+            'function Step-One { foreach ($i in 1) { if ($i) { break } }; do { continue } while ($false); switch (1) { 1 { break } } }' = ""
+            'function Step-One { if ($true) { break } }' = "lib-x.ps1:1 'break' $noLoop"
+            'function Step-One { if ($true) { continue } }' = "lib-x.ps1:1 'continue' $noLoop"
+            'function Step-One { foreach ($i in 1) { 1 | ForEach-Object { break } } }' = "'break' $noLoop"
+            'function Step-One { trap { continue }; Get-Own }' = ""
+            'function Step-One { if ($true) { exit 0 } }' = "an exit in Step-One ends"
+            'function Stop-Run { exit 2 }; function Step-One { return }' = ""
+            'function Step-One { Get-Date; Step-Two }' = $(if ($PSVersionTable.PSEdition -eq "Desktop") { "no function or cmdlet is named Step-Two" } else { "" })
+        }
+        foreach ($k in $flows.Keys) {
+            [IO.File]::WriteAllText($lib, $k)
+            $said = @(Get-FlowProblems (Get-Trees $lib, $check)) -join "; "
+            if ($(if ($flows[$k]) { -not $said.Contains($flows[$k]) } else { [bool]$said })) { $problems += "$k : '$said', wanted '$($flows[$k])'" }
+        }
         # Run, with the shared line and without: "without, type" shows the hole the line closes.
         $shell = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
         foreach ($with in $true, $false) {
@@ -65,7 +134,7 @@ if ($SelfTest) {
         }
     } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     if ($problems) { Write-Host "    lint-exception-traps self-test: $($problems -join "`n    ")" -ForegroundColor Yellow; exit 1 }
-    Write-Host "    lint-exception-traps self-test: ok (PowerShell $($PSVersionTable.PSVersion): an unknown type, a throw and an exit 1 end non-zero)"
+    Write-Host "    lint-exception-traps self-test: ok (PowerShell $($PSVersionTable.PSVersion): an unknown type, a throw and an exit 1 end non-zero; stray break and continue, exit in a function, unknown commands)"
     exit 0
 }
 
@@ -77,5 +146,8 @@ if ($bad) {
     Write-Host "    $TrapLine" -ForegroundColor Yellow
     exit 1
 }
-Write-Host "    lint-exception-traps: ok ($($names.Count) scripts end with exit 1 on an uncaught exception)"
+$trees = Get-Trees @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter "*.ps1" | ForEach-Object { $_.FullName })
+$flow = @(Get-FlowProblems $trees)
+if ($flow) { $flow | ForEach-Object { Write-Host "    $_" -ForegroundColor Yellow }; exit 1 }
+Write-Host "    lint-exception-traps: ok ($($names.Count) scripts end with exit 1 on an uncaught exception; no stray break, exit or unknown command in $($trees.Count))"
 exit 0

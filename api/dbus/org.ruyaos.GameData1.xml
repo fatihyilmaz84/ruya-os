@@ -43,7 +43,8 @@
   the ROM fetch helper ruya-romfetch downloads whole and sends as a bounded table (its socket
   /run/ruya-romfetch.sock; the request names the system only, nothing about the collection is
   sent). The match is by the entry's primary member's sha1 alone (the file itself; for a cue its
-  first data track, for a gdi its first data track (type 4), for an m3u its first disc's primary;
+  first data track, for a gdi its largest data track (type 4; ADR-048 A26), for an m3u its first
+  disc's primary;
   the index keeps no crc32): the table's row of that sha1 is the entry's `match` (the row's sha1),
   and its title and region become the row's, unless the title is the player's (a FixMatch title,
   which every later match keeps). An m3u set is the whole game but matches through its first
@@ -175,8 +176,9 @@
                                 unknown
            hashes     a{ss}     the primary member's hashes by algorithm: "sha1" always, "crc32"
                                 and "md5" when known, lowercase hex (ADR-048 A10 point 6: the file
-                                itself; for cue/gdi the first data track; for m3u the first disc's
-                                primary), of the dump: for a system with a copier header (a
+                                itself; for a cue the first data track; for a gdi the largest data
+                                track, the first on a tie (A26 point 3); for an m3u the first
+                                disc's primary), of the dump: for a system with a copier header (a
                                 SNES .smc of 512 bytes over a multiple of 1024) the bytes after
                                 the header, as No-Intro lists them (ADR-048 A23)
            header     u         the bytes before the dump in the primary member's file (a copier
@@ -633,7 +635,8 @@
            eta_s        u  0 (unknown)
            started      x  when it started, seconds since the epoch
            finished     x  when it ended; 0 before
-           added        u  the games it added to the collection, each set once
+           added        u  the games it added to the collection, each set once; the ones that still
+                           need a system too
            duplicates   u  the games it found there already, or a second time on the drive
            not_games    u  the files that are not games, on the drive or in an archive; 0 when the
                            helper did not finish
@@ -641,9 +644,12 @@
                            duplicates)
 
          The last four are what the import did (ADR-048 A21 point 3): 0 while it runs, final once it
-         is finished, however it ended. The record carries counts only: no file name, path, mount,
-         volume, profile id or owner, and never `mine`; the names are JobProblems'. Statuses: "ok",
-         "failed". -->
+         is finished, however it ended. After a job that did not end "ok" they cover only what it
+         reached and are a lower bound (a restart can leave games `added` does not count): list the
+         entries again. A job that ended "ok" but whose index write could not be confirmed counts
+         those games in `problems`, not in `added`; they may appear after the next restart. The
+         record carries counts only: no file name, path, mount, volume, profile id or owner, and
+         never `mine`; the names are JobProblems'. Statuses: "ok", "failed". -->
     <method name="ListJobs">
       <arg name="status" type="s" direction="out"/>
       <arg name="jobs" type="a(sa{sv})" direction="out"/>

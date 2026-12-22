@@ -5,7 +5,7 @@
 //!
 //! **The match.** An entry is identified by its primary member's sha1 alone (`Entry::primary`,
 //! A10 point 6, which the import helper sets: a single file is its own primary; a cue's is its first
-//! data track, a gdi's its first data track (type 4), an m3u's its first disc's primary, so a
+//! data track, a gdi's its largest data track (type 4), an m3u's its first disc's primary, so a
 //! descriptor, which no dat lists the way the import wrote it, never decides). The row of that sha1
 //! in its system's table ([`Table::get`]) is the match: the entry's `match` is the row's sha1 and
 //! its title and region become the row's, but a title the player set (FixMatch `title`) stays
@@ -422,12 +422,12 @@ pub(crate) mod tests {
     use std::sync::Mutex;
 
     /// nes (no-intro, the extension nes), psx (redump: cue sets are filed by their bin tracks), dc
-    /// (redump, its gdi sets' tracks are .raw here) and chip8 (no dat set).
+    /// (redump, its gdi sets named by their descriptor, A26 point 1) and chip8 (no dat set).
     pub(crate) fn systems() -> Systems {
         Systems::parse(
             "[[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\ndat = \"no-intro\"\n\
              [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\nextensions = [\"bin\"]\ndat = \"redump\"\n\
-             [[system]]\nid = \"dc\"\nname = \"D\"\nlibretro = \"L\"\nextensions = [\"raw\"]\ndat = \"redump\"\n\
+             [[system]]\nid = \"dc\"\nname = \"D\"\nlibretro = \"L\"\nextensions = [\"gdi\"]\ndat = \"redump\"\n\
              [[system]]\nid = \"chip8\"\nname = \"C\"\nlibretro = \"L\"\nextensions = [\"ch8\"]\n",
         )
         .unwrap()
@@ -676,7 +676,7 @@ pub(crate) mod tests {
     }
 
     /// Criterion: a cue/bin, a gdi and an m3u set identify through their primary member (the import
-    /// helper's: the first data track, the first disc's primary), never through the descriptor or
+    /// helper's: a cue's first data track, a gdi's largest, the first disc's primary), never through the descriptor or
     /// another member.
     #[test]
     fn multi_disc_and_multi_track_sets_identify_through_their_primary() {
@@ -711,12 +711,12 @@ pub(crate) mod tests {
             ],
         );
         let gdi = t.w.stage.entry(
-            1,
+            3,
             &[
-                ("Dream.gdi", b"3\n1 0 4 2352 track01.raw 0\n"),
-                ("track01.raw", b"dc low density data"),
+                ("Dream.gdi", b"3\n1 0 4 2352 track01.bin 0\n"),
+                ("track01.bin", b"dc low density data"),
                 ("track02.raw", b"dc audio"),
-                ("track03.raw", b"dc high density data"),
+                ("track03.bin", b"dc high density data"),
             ],
         );
         let ids = t.import(&[cue, m3u, other, gdi]);
@@ -732,8 +732,8 @@ pub(crate) mod tests {
             ),
         ]);
         let dc = encode(&[
-            row(b"dc low density data", "Dream (Japan)", "Japan"),
-            row(b"dc high density data", "Dream (Japan) (Track 3)", "Japan"),
+            row(b"dc low density data", "Dream (Japan) (Track 1)", "Japan"),
+            row(b"dc high density data", "Dream (Japan)", "Japan"),
         ]);
         let source = FakeSource {
             dats: HashMap::from([("psx".into(), psx), ("dc".into(), dc)]),

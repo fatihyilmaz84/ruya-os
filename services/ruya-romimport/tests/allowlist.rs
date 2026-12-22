@@ -237,8 +237,8 @@ fn an_archives_disc_image_is_the_empty_row_and_its_junk_a_count() {
 
 /// ADR-048 A21.7 point 1: `done` counts the files that are not games as `scan-done` does, whatever
 /// the import chose: an archive's members it never reads (beside a wanted game, in an archive of
-/// another group, in a 7z) and those of a folder with a set count too; the members of an archive that is
-/// refused count in neither.
+/// another group, in a 7z) and those of a folder with a set count too; an archive whose header does not read
+/// counts in neither.
 #[test]
 fn an_import_counts_the_files_that_are_not_games_as_the_scan_does() {
     let mut d = FakeDrive::new();
@@ -281,6 +281,19 @@ fn an_import_counts_the_files_that_are_not_games_as_the_scan_does() {
         let imported = request(&d, &wanted, MemoryStage::new());
         assert_eq!(imported.done().not_games, 6, "{wanted:?}");
     }
+}
+
+/// A refused archive is one problem and counts no member: the header of this 7z reads, its data is
+/// damaged, so the import refuses it whole (a scan, which reads no data, does count the text).
+#[test]
+fn an_archive_the_import_refuses_counts_none_of_its_members() {
+    let mut damaged = seven_z(&[("B.gba", &bytes("B", 4000)), ("b.txt", b"text")], false);
+    damaged[40] ^= 0xff;
+    let mut d = FakeDrive::new();
+    d.file("Damaged.7z", damaged);
+    let imported = request(&d, &every(), MemoryStage::new());
+    assert_eq!(imported.codes(), [Problem::BadArchive]);
+    assert_eq!(imported.done().not_games, 0);
 }
 
 /// ADR-048 A25 points 1 and 2: the scan marks the entries whose bytes decide and which it did not

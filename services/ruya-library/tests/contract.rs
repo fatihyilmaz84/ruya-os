@@ -174,12 +174,12 @@ fn library1_item_records_have_the_documented_keys() {
     assert_record_served("org.ruyaos.Library1.xml", "Installation", &labelled);
 }
 
-/// RUY-137: the installation calls take the caller rule of SetRunnerChoice: the shell and root (the
-/// bus policy), never root only. None carries `org.ruyaos.Caller`, which would make
+/// RUY-137, RUY-1879: the installation calls and the Home calls take the caller rule of
+/// SetRunnerChoice: the shell and root (the bus policy), never root only. None carries `org.ruyaos.Caller`, which would make
 /// lint-bus-policies deny it to ruya-shell, the policy names none of them, and its default context
 /// denies everyone else.
 #[test]
-fn the_installation_calls_are_for_the_shell_and_root() {
+fn the_installation_and_home_calls_are_for_the_shell_and_root() {
     let xml = ruya_contract_test::read_contract("org.ruyaos.Library1.xml");
     let policy =
         include_str!("../../../image/rootfs/usr/share/dbus-1/system.d/org.ruyaos.Library1.conf");
@@ -187,6 +187,13 @@ fn the_installation_calls_are_for_the_shell_and_root() {
         "SetPreferredInstallation",
         "LinkInstallations",
         "UnlinkInstallation",
+        "GetHome",
+        "SetHomeRowHidden",
+        "MoveHomeRow",
+        "PinItem",
+        "UnpinItem",
+        "MovePin",
+        "SetItemHidden",
     ] {
         let at = xml
             .find(&format!("<method name=\"{method}\">"))
@@ -302,6 +309,21 @@ fn library1_runner_and_resolution_records_have_the_documented_keys() {
             ),
         ],
     );
+}
+
+/// RUY-1879: the Home record of GetHome, through the function the service serves it with, and the
+/// built-in rows the contract names are the service's.
+#[test]
+fn library1_home_record_has_the_documented_keys() {
+    use ruya_library::dbus::home_record;
+    use ruya_library::home::{HomeLayout, BUILT_IN_ROWS};
+    let home = HomeLayout::default().home(&Default::default());
+    let served = record_signatures(&home_record(&home));
+    assert_eq!(served.get("rows").map(String::as_str), Some("a(sb)"));
+    assert_record_served("org.ruyaos.Library1.xml", "Home", &[("default", served)]);
+    let xml = ruya_contract_test::read_contract("org.ruyaos.Library1.xml");
+    let names = BUILT_IN_ROWS.map(|row| format!("{row:?}")).join(", ");
+    assert!(xml.contains(&format!("{names}   the built-in rows")));
 }
 
 /// RUY-1413: the Candidate record of PlayWithCandidates through the function the service serves it

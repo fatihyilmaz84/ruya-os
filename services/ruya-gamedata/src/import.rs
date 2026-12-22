@@ -29,8 +29,8 @@
 //!
 //! Cost of one job: one `statvfs`, one `mkdirat` and one `fchmod`, one connection and one `sendmsg`;
 //! per message of the helper one `recvmsg` (problems and progress update the job in memory; a
-//! `JobChanged` at most twice a second); then the mover's (`mover.rs`), one table write per phase
-//! and one at the end, and one removal of the job's folder. No spawn, no bus call.
+//! `JobChanged` at most twice a second); then the mover's (`mover.rs`), one table write per phase,
+//! one after the mover and one at the end, and one removal of the job's folder. No spawn, no bus call.
 
 use std::io;
 use std::path::PathBuf;
@@ -353,8 +353,8 @@ fn steps<I: ImportIo>(
         Ok(moved) => moved,
         Err(_) => return (STATUS_FAILED, REASON_COLLECTION),
     };
-    io.announce_added(&moved.added);
-    jobs.update(id, false, |job| {
+    // Saved at once: the sets are filed, and a crash before the job ends must not lose their count.
+    jobs.update(id, true, |job| {
         job.added = u32::try_from(moved.added.len()).unwrap_or(u32::MAX);
         for (entry, outcome) in heard.entries.iter().zip(&moved.outcomes) {
             match outcome {
@@ -364,6 +364,7 @@ fn steps<I: ImportIo>(
             }
         }
     });
+    io.announce_added(&moved.added);
     (STATUS_OK, "")
 }
 
@@ -504,6 +505,7 @@ pub(crate) mod tests {
     use crate::jobs::{Change, RomJob, PHASE_SCAN};
     use crate::mover::Problem;
     use crate::refusals::NamedProblem;
+    use ruya_jobs::record::REASON_INTERRUPTED;
     use ruya_romimport_wire::wire::{Done, Entry, EntryKind, Member};
     use ruya_romimport_wire::{Hashes, Problem as HelperProblem};
     use std::collections::VecDeque;
@@ -722,6 +724,10 @@ pub(crate) mod tests {
         copied: Option<usize>,
         announced: Mutex<Vec<String>>,
         cleaned: bool,
+        /// The job table's folder.
+        table: std::path::PathBuf,
+        /// The job as the next start would find it when the service died in `clean_up`.
+        after_a_crash: Option<Dict>,
         /// The job after the run.
         job: Option<RomJob>,
     }
@@ -744,6 +750,8 @@ pub(crate) mod tests {
                 copied: None,
                 announced: Mutex::default(),
                 cleaned: false,
+                table: std::path::PathBuf::new(),
+                after_a_crash: None,
                 job: None,
             }
         }
@@ -793,6 +801,14 @@ pub(crate) mod tests {
         }
         fn clean_up(&mut self) {
             self.cleaned = true;
+            // The table as it is on the disk now, read as a start reads it.
+            let copy = tempfile::tempdir().unwrap();
+            for file in std::fs::read_dir(&self.table).unwrap() {
+                let file = file.unwrap();
+                std::fs::copy(file.path(), copy.path().join(file.file_name())).unwrap();
+            }
+            let (jobs, _) = crate::jobs::tests::recorded(copy.path());
+            self.after_a_crash = jobs.list().unwrap().pop().map(|(_, record)| record);
         }
     }
 
@@ -804,6 +820,7 @@ pub(crate) mod tests {
     /// Run one job over `fake`: its final record and every change announced.
     fn run_job(fake: &mut Fake) -> (Dict, Vec<Change>) {
         let dir = tempfile::tempdir().unwrap();
+        fake.table = dir.path().to_owned();
         let (jobs, seen) = crate::jobs::tests::recorded(dir.path());
         let (id, control) = jobs.start("p1", "STICK", NOW).unwrap();
         run(
@@ -915,6 +932,13 @@ pub(crate) mod tests {
         });
         let (record, seen) = run_job(&mut fake);
         assert_eq!(counts(&record), [1, 2, 7 + 1, 2]);
+        // The sets are filed: a crash before the job ends keeps what it did.
+        let crashed = fake
+            .after_a_crash
+            .as_ref()
+            .expect("the job is in the table");
+        assert_eq!(word(crashed, "reason"), REASON_INTERRUPTED);
+        assert_eq!(counts(crashed), counts(&record));
         let want = [
             ("link-or-device", "planted/link", ""),
             ("hash-mismatch", "planted/Pack.zip", "Torn.iso"),

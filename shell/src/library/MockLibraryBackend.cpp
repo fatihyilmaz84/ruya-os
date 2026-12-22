@@ -271,6 +271,8 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_playWith.clear();
     m_playWithAll.clear();
     m_temporaryGuests.clear();
+    m_homes.clear();
+    m_failingHome.clear();
     listRunners();
     // "art:<dir>": the default library, each item with a picture from <dir> (tests only, T-281).
     const bool withArt = scenario.startsWith(QLatin1String("art:"));
@@ -687,6 +689,7 @@ void MockLibraryBackend::linkInstallations(const QString &profile, const QString
     const LibraryItem *gb = gameHolding(games, b);
     if (!ga || !gb)
         return answerInstallationCall(profile, call, QStringLiteral("unknown"), false);
+    settleHome(profile);
     if (ga->id == gb->id)
         return answerInstallationCall(profile, call, QStringLiteral("ok"), false);
     // The game of b joins the game of a, as Library1 does: one link under a's game id.
@@ -719,6 +722,7 @@ void MockLibraryBackend::unlinkInstallation(const QString &profile, const QStrin
     QMap<QString, QStringList> &links = m_links[profile];
     for (auto it = links.begin(); it != links.end(); ++it) {
         if (it.value().contains(installation)) {
+            settleHome(profile);
             it.value().removeAll(installation);
             // As Library1: the preference goes with the installation it named, or when one is left.
             const bool alone = it.value().isEmpty();
@@ -747,6 +751,7 @@ void MockLibraryBackend::setPreferredInstallation(const QString &profile, const 
         return answerInstallationCall(profile, call, QStringLiteral("unknown"), false);
     if (holder->id != game)
         return answerInstallationCall(profile, call, QStringLiteral("invalid"), false);
+    settleHome(profile);
     const bool changed = m_preferred.value(profile).value(game) != installation;
     m_preferred[profile].insert(game, installation);
     answerInstallationCall(profile, call, QStringLiteral("ok"), changed);
@@ -967,6 +972,126 @@ void MockLibraryBackend::listItemsDelayed(int ms)
         --m_pending;
         deliverList(request, snapshot);
     });
+}
+
+MockHomeLayout::Holders MockLibraryBackend::homeHolders(const QString &profile) const
+{
+    MockHomeLayout::Holders holders;
+    const QList<LibraryItem> games = gamesOf(profile);
+    for (const LibraryItem &g : games) {
+        for (const LibraryInstallation &i : g.installations)
+            holders.insert(i.id, {g.id, g.preferredInstallation(), true});
+    }
+    // An installation that is not here is still the game's its link names.
+    const QMap<QString, QStringList> links = m_links.value(profile);
+    for (auto it = links.constBegin(); it != links.constEnd(); ++it) {
+        const QStringList ids = QStringList{it.key()} + it.value();
+        const auto here = std::find_if(ids.cbegin(), ids.cend(), [&](const QString &id) { return holders.value(id).listed; });
+        if (here == ids.cend())
+            continue;
+        MockHomeLayout::Holder game = holders.value(*here);
+        game.listed = false;
+        for (const QString &id : ids) {
+            if (!holders.contains(id))
+                holders.insert(id, game);
+        }
+    }
+    return holders;
+}
+
+void MockLibraryBackend::settleHome(const QString &profile)
+{
+    if (const auto home = m_homes.find(profile); home != m_homes.end())
+        home->settle(homeHolders(profile));
+}
+
+void MockLibraryBackend::getHome(const QString &profile)
+{
+    getHomeDelayed(profile, 0);
+}
+
+void MockLibraryBackend::getHomeDelayed(const QString &profile, int ms)
+{
+    const quint64 request = beginHomeRequest();
+    QString status = QStringLiteral("ok");
+    LibraryHome home;
+    if (m_failingHome.contains(QLatin1String("GetHome")))
+        status = QStringLiteral("failed");
+    else if (!validProfileId(profile))
+        status = QStringLiteral("invalid");
+    else
+        home = m_homes.value(profile).home(homeHolders(profile));
+    ++m_pending;
+    QTimer::singleShot(ms, this, [this, request, profile, status, home] {
+        --m_pending;
+        deliverHome(request, profile, status, home);
+    });
+}
+
+void MockLibraryBackend::changeHome(const QString &profile, const QString &call, const QString &target, bool hidden,
+                                    const std::function<QString(MockHomeLayout &, const MockHomeLayout::Holders &)> &change)
+{
+    QString status = QStringLiteral("failed");
+    if (!m_failingHome.contains(call)) {
+        status = QStringLiteral("invalid");
+        if (validProfileId(profile)) {
+            const MockHomeLayout::Holders holders = homeHolders(profile);
+            MockHomeLayout layout = m_homes.value(profile);
+            const LibraryHome before = layout.home(holders);
+            layout.settle(holders);
+            status = change(layout, holders);
+            if (status == QLatin1String("ok")) {
+                m_homes.insert(profile, layout);
+                if (!(layout.home(holders) == before))
+                    QTimer::singleShot(0, this, [this, profile] { emit homeChanged(profile); });
+            }
+        }
+    }
+    QTimer::singleShot(0, this, [this, profile, call, target, status, hidden] {
+        emit homeCallFinished(profile, call, target, status, hidden);
+    });
+}
+
+void MockLibraryBackend::setHomeRows(const QString &profile, const QList<LibraryHomeRow> &rows)
+{
+    m_homes[profile].setRows(rows);
+    emit homeChanged(profile);
+}
+
+void MockLibraryBackend::setHomeRowHidden(const QString &profile, const QString &row, bool hidden)
+{
+    changeHome(profile, QStringLiteral("SetHomeRowHidden"), row, hidden,
+               [&](MockHomeLayout &home, const MockHomeLayout::Holders &) { return home.setRowHidden(row, hidden); });
+}
+
+void MockLibraryBackend::moveHomeRow(const QString &profile, const QString &row, uint index)
+{
+    changeHome(profile, QStringLiteral("MoveHomeRow"), row, false,
+               [&](MockHomeLayout &home, const MockHomeLayout::Holders &) { return home.moveRow(row, index); });
+}
+
+void MockLibraryBackend::pinItem(const QString &profile, const QString &item)
+{
+    changeHome(profile, QStringLiteral("PinItem"), item, false,
+               [&](MockHomeLayout &home, const MockHomeLayout::Holders &seen) { return home.pin(item, seen); });
+}
+
+void MockLibraryBackend::unpinItem(const QString &profile, const QString &item)
+{
+    changeHome(profile, QStringLiteral("UnpinItem"), item, false,
+               [&](MockHomeLayout &home, const MockHomeLayout::Holders &seen) { return home.unpin(item, seen); });
+}
+
+void MockLibraryBackend::movePin(const QString &profile, const QString &item, uint index)
+{
+    changeHome(profile, QStringLiteral("MovePin"), item, false,
+               [&](MockHomeLayout &home, const MockHomeLayout::Holders &seen) { return home.movePin(item, index, seen); });
+}
+
+void MockLibraryBackend::setItemHidden(const QString &profile, const QString &item, bool hidden)
+{
+    changeHome(profile, QStringLiteral("SetItemHidden"), item, hidden,
+               [&](MockHomeLayout &home, const MockHomeLayout::Holders &seen) { return home.setItemHidden(item, hidden, seen); });
 }
 
 void MockLibraryBackend::rescan()
