@@ -14,12 +14,13 @@
 #   .\scripts\dev.ps1 qml tst_themes tst_glass   # PARTIAL: builds the test runner, runs only these files
 #   .\scripts\dev.ps1 qml -App rom-manager tst_rommanager_game   # the same for a file of apps\rom-manager\tests (shots takes -App too)
 #   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all six; RUY-1849)
+#   .\scripts\dev.ps1 step Test-HostLock   # PARTIAL: runs only these core steps or script self-checks of `test` (RUY-2049)
 #   .\scripts\dev.ps1 docs      # the checks that read docs\ (text, board, developer guide, spec lint)
 #
 # Qt location: $env:RUYA_QT_DIR, default D:\dev\Qt\6.10.3\msvc2022_64.
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("check", "build", "test", "run", "shots", "rust", "shell", "qml", "kit", "docs")]
+    [ValidateSet("check", "build", "test", "run", "shots", "rust", "shell", "qml", "kit", "docs", "step")]
     [string]$Command = "test",
     # qml only: test files of shell\tests by name (tst_themes, tst_themes.qml; several, or comma-separated).
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)]
@@ -60,6 +61,13 @@ $FullTestWaitSec = if ($env:RUYA_FULLTEST_WAIT_SEC) { [double]$env:RUYA_FULLTEST
 $FullTestMutex = if ($env:RUYA_FULLTEST_MUTEX) { $env:RUYA_FULLTEST_MUTEX } else { "Local\RuyaOS-fulltest" }
 $script:LockNotRun = $null
 $script:TreeMove = $null
+# A revert check's mutation in this checkout: whatever this run built, tested or recorded would be about that (RUY-2049).
+. (Join-Path $PSScriptRoot "lib-revert-check.ps1")
+$refusal = Get-RevertRefusal $Repo
+if ($refusal) {
+    Write-Host "NOT RUN: $refusal" -ForegroundColor Yellow
+    exit $HostLockNotRunExit
+}
 $null = Show-HostLockWaitRecords $Repo         # a run of this worktree that was killed while it waited says so now
 $ShellBuild = Join-Path $Repo "shell\build-win"
 # RuyaKit and RuyaPlatform alone, SHARED (Test-RuyaKitModule): the import folder the apps build against.
@@ -652,8 +660,7 @@ function Test-RevertCheckPiping {
     $rustRepo = Join-Path $fx "rust-checkout"
     New-Item -ItemType Directory -Path (Join-Path $rustRepo "scripts"), (Join-Path $rustRepo "services\fixturecrate") -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $rustRepo ".git") -Value "gitdir: elsewhere"
-    Copy-Item -LiteralPath $script -Destination (Join-Path $rustRepo "scripts\revert-check.ps1")
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib-bash.ps1") -Destination (Join-Path $rustRepo "scripts\lib-bash.ps1")
+    foreach ($s in $RevertCheckFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $s) -Destination (Join-Path $rustRepo "scripts") }
     $rustTarget = Join-Path $rustRepo "services\fixturecrate\lib.rs"
     [IO.File]::WriteAllText($rustTarget, "value=good`n")
     $rustThrow = { if ((Get-Content -Raw -LiteralPath $rustTarget) -match 'value=bad') { throw "fixture cargo died" } else { "test result: ok. 1 passed; 0 failed" } }.GetNewClosure()
@@ -729,16 +736,72 @@ function Test-RevertCheckRestore {
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
 }
 
+# revert-check.ps1 and what it reads from its own folder.
+$RevertCheckFiles = @("revert-check.ps1", "lib-revert-check.ps1", "lib-host-lock.ps1", "lib-bash.ps1", "linux-bash.sh")
+
+# RUY-2049: a check that is killed with its mutation in the file, in a real repository with the real hook. Until it is
+# restored nothing may be committed or tested there, and while a check runs nobody else restores its mutation.
+function Test-RevertCheckKilled {
+    $problems = @()
+    $holder = $null
+    $oldLockDir = $env:RUYA_LOCK_DIR
+    $dir = New-DevFixture "revert-killed" "function Invoke-Stub([string]`$Name) { Step `$Name; Record `$Name `$true }`r`n" @("revert-check.ps1", "linux-bash.sh")
+    try {
+        $env:RUYA_LOCK_DIR = Join-Path $dir "output\locks"
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir ".githooks") | Out-Null
+        Copy-Item -LiteralPath (Join-Path $Repo ".githooks\pre-commit") -Destination (Join-Path $dir ".githooks")
+        [IO.File]::WriteAllText((Join-Path $dir "scripts\lint-text.ps1"), "exit 0`n")
+        $target = Join-Path $dir "scripts\target.txt"; $flag = Join-Path $dir "output\mutated"
+        [IO.File]::WriteAllText($target, "value=good`n")
+        $null = Save-ScriptFixture $dir
+        & $Git -C $dir config core.hooksPath .githooks
+        $check = Join-Path $dir "scripts\revert-check.ps1"; $dev = Join-Path $dir "scripts\dev.ps1"
+        # Each returns "<exit code> <output on one line>".
+        $commit = { $t = @(& $Git -C $dir -c user.name=check -c user.email=check@example.org commit -q --allow-empty -m try 2>&1); "$LASTEXITCODE $t" }
+        $docs = { $t = @(& powershell.exe -NoProfile -File $dev docs 2>&1); "$LASTEXITCODE $t" }
+        $again = { $t = @(& powershell.exe -NoProfile -Command "& '$check' -File '$target' -Old 'value=' -New 'other=' -Runner { 'Totals: 1 passed' } *>&1; exit `$LASTEXITCODE" 2>&1); "$LASTEXITCODE $t" }
+        # Without the spaces: a child's console breaks its lines anywhere.
+        $want = { param($When, $Said, $Pattern) if (($Said -replace "\s", "") -notmatch ($Pattern -replace "\\? ", "")) { "${When}: $Said (wanted /$Pattern/)" } }
+        # What the run itself starts may use the checkout.
+        $own = "$(& powershell.exe -NoProfile -Command "& '$check' -File '$target' -Old 'value=good' -New 'value=bad' -Runner { & '$dev' docs } *>&1; exit `$LASTEXITCODE" 2>&1)"
+        $problems += & $want "a check's own dev.ps1 docs" "$LASTEXITCODE $own" "^1 .*NOT CAUGHT"
+        $holder = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-Command",
+            "`"& '$check' -File '$target' -Old 'value=good' -New 'value=bad' -Runner { [IO.File]::WriteAllText('$flag', 'x'); Start-Sleep -Seconds 300 }`"")
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while (-not (Test-Path -LiteralPath $flag) -and -not $holder.HasExited -and $clock.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 100 }
+        if (-not (Test-Path -LiteralPath $flag)) { $problems += "the check that is to be killed never mutated its file" }
+        $name = [regex]::Escape($target)
+        $problems += & $want "a second check beside a running one" (& $again) "^2 another revert check \(pid $($holder.Id)\) is running in this checkout, on $name"
+        $problems += & $want "a commit beside a running check" (& $commit) "^1 .*pre-commit: a revert check .*$name"
+        $problems += & $want "dev.ps1 beside a running check" (& $docs) "^3 NOT RUN: a revert check \(pid $($holder.Id)\) is running .*$name"
+        if ([IO.File]::ReadAllText($target) -ne "value=bad`n") { $problems += "a running check's mutation was restored by another run" }
+        Stop-Process -Id $holder.Id -Force; $holder.WaitForExit()
+        $problems += & $want "a commit after a killed check" (& $commit) "^1 .*pre-commit: a revert check .*$name\..* \.\\scripts\\revert-check\.ps1 -Restore"
+        $problems += & $want "dev.ps1 after a killed check" (& $docs) "^3 NOT RUN: a killed revert check .*$name.* \.\\scripts\\revert-check\.ps1 -Restore"
+        $said = @(& powershell.exe -NoProfile -File $check -Restore 2>&1); $problems += & $want "-Restore" "$LASTEXITCODE $said" "^0 restored a mutation .*$name"
+        if ([IO.File]::ReadAllText($target) -ne "value=good`n") { $problems += "-Restore did not put the file back" }
+        $said = @(& powershell.exe -NoProfile -File $check -Restore 2>&1); $problems += & $want "a second -Restore" "$LASTEXITCODE $said" "^0 nothing to restore"
+        $problems += & $want "a commit after the restore" (& $commit) "^0 "
+        $problems += & $want "dev.ps1 after the restore" (& $docs) "^0 .*ALL GREEN \(docs\)"
+        $status = "$(& $Git -C $dir status --porcelain)"
+        if ($status) { $problems += "git sees what the checks left: $status" }
+    } finally {
+        if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
+        $env:RUYA_LOCK_DIR = $oldLockDir
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
+    Record "revert-check killed run self-check (while a check runs, or after it was killed, the hook, dev.ps1 and a second check refuse and name the file; -Restore ends that, RUY-2049)" (-not $problems)
+}
+
 # A fixture checkout (a temp folder with a .git file, so it is a checkout of its own) holding copies of
-# revert-check.ps1, lib-bash.ps1 and linux-bash.sh in scripts\; the command-mode self-checks add their fake children. Returns its path.
+# revert-check.ps1 and what it dot-sources in scripts\; the command-mode self-checks add their fake children. Returns its path.
 function New-RevertCheckFixture([string]$Name) {
     $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-revert-$Name-" + [guid]::NewGuid().ToString("N"))
     $scripts = Join-Path $fx "scripts"
     New-Item -ItemType Directory -Path $scripts | Out-Null
     Set-Content -LiteralPath (Join-Path $fx ".git") -Value "gitdir: elsewhere"
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "revert-check.ps1") -Destination (Join-Path $scripts "revert-check.ps1")
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib-bash.ps1") -Destination (Join-Path $scripts "lib-bash.ps1")
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "linux-bash.sh") -Destination (Join-Path $scripts "linux-bash.sh")
+    foreach ($s in $RevertCheckFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $s) -Destination $scripts }
     return $fx
 }
 
@@ -2291,7 +2354,7 @@ function New-ScriptFixture([string]$Name, [string[]]$Scripts) {
     return $dir
 }
 # What dev.ps1 test and the gates decide with: every fixture below needs them.
-$ProofFiles = @("lib-test-parts.ps1", "green-marker.ps1", "lib-host-lock.ps1", "test-parts.json")
+$ProofFiles = @("lib-test-parts.ps1", "green-marker.ps1", "lib-host-lock.ps1", "lib-revert-check.ps1", "test-parts.json")
 # Everything in the fixture as one commit; returns its sha.
 function Save-ScriptFixture([string]$Dir) {
     & $Git -C $Dir -c core.autocrlf=false -c core.safecrlf=false add -A
@@ -3241,6 +3304,8 @@ function Test-ScriptSelfChecks {
     Test-RevertCheckPiping
     Step "Revert check restore self-check (RUY-752)"
     Test-RevertCheckRestore
+    Step "Revert check killed run self-check (RUY-2049)"
+    Test-RevertCheckKilled
     Step "Revert check command modes self-check (RUY-1221)"
     Test-RevertCheckCommandModes
     Step "Revert check kit mode self-check (RUY-1849)"
@@ -3747,6 +3812,13 @@ function Test-QmlNameParsing {
     Record "qml -App self-check (an app by its apps\ folder name, its tests folder, an unknown app and an unknown file)" $okApp
 }
 
+# The functions `dev.ps1 step` runs: the map's core steps, and what Test-ScriptSelfChecks calls.
+function Get-NamedSteps {
+    $map = Get-Content -Raw -LiteralPath (Join-Path $Repo $TestPartsFile) | ConvertFrom-Json
+    $calls = ${function:Test-ScriptSelfChecks}.Ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() }
+    return @(@($map.core.steps) + @($calls) | Where-Object { $_ -match '^Test-' } | Select-Object -Unique)
+}
+
 $PartialBanner = "PARTIAL: dev.ps1 qml ran only the named test files (no lints, no Rust, no other tests). NOT a substitute for dev.ps1 test."
 $KitPartialBanner = "PARTIAL: dev.ps1 kit ran only the named kit runners (no lints, no Rust, no shell tests). NOT a substitute for dev.ps1 test."
 $TestNames = @(ConvertTo-TestNames $Tests)
@@ -3758,8 +3830,8 @@ if ($Full -and $Command -ne "test") {
     Write-Host "-Full only applies to 'test': the other modes reuse nothing" -ForegroundColor Red
     exit 2
 }
-if ($TestNames.Count -gt 0 -and $Command -ne "qml" -and $Command -ne "shots" -and $Command -ne "kit") {
-    Write-Host "Only 'qml', 'shots' and 'kit' take test names: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red
+if ($TestNames.Count -gt 0 -and $Command -notin "qml", "shots", "kit", "step") {
+    Write-Host "Only 'qml', 'shots', 'kit' and 'step' take test names: .\scripts\dev.ps1 qml tst_themes" -ForegroundColor Red
     exit 2
 }
 # RUY-1849: `kit` takes the kit build's runner names; an unknown one stops at once, before anything is built.
@@ -3769,6 +3841,16 @@ if ($Command -eq "kit") {
     $unknownKit = @($KitNames | Where-Object { $_ -like "unknown:*" } | ForEach-Object { $_.Substring(8) })
     if ($unknownKit.Count -gt 0) {
         Write-Host "no such test file: $($unknownKit -join ', '). Kit runners: $(@($KitRunners.Keys) -join ', ')" -ForegroundColor Red
+        exit 2
+    }
+}
+# RUY-2049: `step` takes the core steps of `test` and the self-checks Test-ScriptSelfChecks calls, by function name.
+$StepPartialBanner = "PARTIAL: dev.ps1 step ran only the named steps. NOT a substitute for dev.ps1 test."
+if ($Command -eq "step") {
+    $known = @(Get-NamedSteps)
+    $unknownStep = @($TestNames | Where-Object { $_ -notin $known })
+    if ($unknownStep.Count -gt 0 -or $TestNames.Count -eq 0) {
+        Write-Host "no such self-check: $(if ($unknownStep) { $unknownStep -join ', ' } else { 'name at least one' }). Steps: $($known -join ', ')" -ForegroundColor Red
         exit 2
     }
 }
@@ -3822,6 +3904,11 @@ switch ($Command) {
     "rust" { Do-Rust; Test-CargoDeny; $script:Ended = "done" }
     "shell" { Do-Shell; $script:Ended = "done" }
     "docs" { Do-Docs; $script:Ended = "done" }
+    "step" {
+        Write-Host $StepPartialBanner -ForegroundColor Yellow
+        foreach ($name in $TestNames) { Step $name; & $name }
+        $script:Ended = "done"
+    }
     "kit" {
         Write-Host $KitPartialBanner -ForegroundColor Yellow
         Use-Qt     # the runners load the Qt DLLs from PATH (without it they die with exit -1073741515)
@@ -4027,6 +4114,7 @@ if ($script:Failures.Count -gt 0) {
     Write-Host "FAILED: $($script:Failures -join ', ')" -ForegroundColor Red
     if ($Command -eq "qml") { Write-Host $PartialBanner -ForegroundColor Yellow }
     if ($Command -eq "kit") { Write-Host $KitPartialBanner -ForegroundColor Yellow }
+    if ($Command -eq "step") { Write-Host $StepPartialBanner -ForegroundColor Yellow }
     exit 1
 }
 # The fast modes never print ALL GREEN: that phrase means a full gate (push-main.ps1 matches it).
@@ -4038,6 +4126,11 @@ if ($Command -eq "qml") {
 if ($Command -eq "kit") {
     Write-Host "PARTIAL PASS (kit: $($KitNames -join ', '))" -ForegroundColor Yellow
     Write-Host $KitPartialBanner -ForegroundColor Yellow
+    exit 0
+}
+if ($Command -eq "step") {
+    Write-Host "PARTIAL PASS (step: $($TestNames -join ', '))" -ForegroundColor Yellow
+    Write-Host $StepPartialBanner -ForegroundColor Yellow
     exit 0
 }
 if ($Command -ne "run") { Write-Host "ALL GREEN ($Command)" -ForegroundColor Green }
