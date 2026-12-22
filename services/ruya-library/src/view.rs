@@ -4,7 +4,7 @@
 //! are kept (a put for a profile that is not active changes nothing visible); a switch of the
 //! active profile shows its list. Pure.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::catalog::{self, Item, Scan};
 use crate::games::{self, Game, GameChoices};
@@ -130,6 +130,25 @@ impl View {
     /// True when the served list changed.
     pub fn put(&mut self, profile: &str, read: Scan) -> bool {
         self.steam.insert(profile.to_owned(), read);
+        self.remerge()
+    }
+
+    /// The profiles something is kept of: a Steam read, or the active one's choices.
+    pub fn profiles(&self) -> BTreeSet<String> {
+        let mut profiles: BTreeSet<String> = self.steam.keys().cloned().collect();
+        if self.choices != GameChoices::default() {
+            profiles.insert(self.active.clone());
+        }
+        profiles
+    }
+
+    /// Drops the Steam read of the profiles `gone`, and the choices of the active one when it is
+    /// among them (who is active is ruya-session's to say). True when the served list changed.
+    pub fn drop_profiles(&mut self, gone: &BTreeSet<String>) -> bool {
+        self.steam.retain(|profile, _| !gone.contains(profile));
+        if gone.contains(&self.active) {
+            self.choices = GameChoices::default();
+        }
         self.remerge()
     }
 

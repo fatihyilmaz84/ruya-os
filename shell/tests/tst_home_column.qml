@@ -241,7 +241,9 @@ Item {
             tc.column.clearBottom = 897                // one pixel short: measured, not a list of sizes
             verify(tc.column.raised)
             rest("one", 455)
-            compare(row("one").mapToItem(host, 0, row("one").implicitHeight).y, 897)
+            // rest() takes 0.01 px as standing still; the glide's last step still has to land on the edge.
+            const bottom = () => row("one").mapToItem(host, 0, row("one").implicitHeight).y
+            tryVerify(() => bottom() === 897, 2000, "its bottom is on the clear edge, is at " + bottom())
             tc.column.clearBottom = 500                // not above the top bar's gap
             rest("one", 170)
             tc.column.clearBottom = 844

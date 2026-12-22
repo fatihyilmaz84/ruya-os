@@ -13,6 +13,7 @@
 #   (default: shell\qml, shell\kit\qml and every app's apps\<app>\qml, RUY-1408, of -Root, this repo)
 param([string[]]$QmlDir, [string]$Root = (Split-Path -Parent $PSScriptRoot))
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
 if (-not $QmlDir) { $QmlDir = Get-ConsoleQmlFolders $Root }
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -27,7 +28,9 @@ $positionRe = [regex]'\bposition\s*:\s*"([^"]+)"'
 $problems = New-Object System.Collections.Generic.List[string]
 foreach ($d in $QmlDir) { if (-not (Test-Path $d)) { Write-Host "    no such folder: $d" -ForegroundColor Yellow; exit 1 } }
 $Roots = @($QmlDir | ForEach-Object { (Resolve-Path $_).Path })
-foreach ($f in @($Roots | ForEach-Object { $root = $_; Get-ChildItem $root -Recurse -Filter *.qml | ForEach-Object { [pscustomobject]@{ FullName = $_.FullName; Root = $root } } })) {
+$files = @($Roots | ForEach-Object { $root = $_; Get-ChildItem $root -Recurse -Filter *.qml | ForEach-Object { [pscustomobject]@{ FullName = $_.FullName; Root = $root } } })
+Assert-Read $files.Count "QML files under $($Roots -join ', ')"
+foreach ($f in $files) {
     $n = 0
     $rel = $f.FullName.Substring($f.Root.Length).TrimStart('\', '/')
     foreach ($line in [IO.File]::ReadAllLines($f.FullName, $Utf8)) {

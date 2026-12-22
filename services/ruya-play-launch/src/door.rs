@@ -76,6 +76,8 @@ pub struct HeldRom {
     pub system: String,
     /// Its primary member's SHA-1 (`hashes.sha1`).
     pub sha1: String,
+    /// How many discs it has (`discs`).
+    pub discs: u32,
     /// Every member in OpenRom's order.
     pub members: Vec<RecordMember>,
 }

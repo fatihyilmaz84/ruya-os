@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "SettingsNav.js" as SettingsNav
 
 // Controls in games (RUY-465, 06 §7, RUY-42's design comment): the page from Settings > Controllers
 // and from a controller page, Remap buttons with the capture dialog, the stick editor, export to and
@@ -98,11 +99,7 @@ Item {
 
         // Settings on Controllers, the focus on its Controls in games row.
         function openPaneOnControls() {
-            tc.shell.openPage("settings", { category: "controllers" })
-            tryCompare(tc.shell, "currentPage", "settings")
-            tryVerify(() => find("categoryList").activeFocus, 2000)
-            keyClick(Qt.Key_Right)
-            tryVerify(() => find("paneControllers").activeFocus, 2000, "the pane has the focus")
+            SettingsNav.openPane(tc, "controllers")
             for (let i = 0; i < 6 && !find("rowControlsInGames").activeFocus; ++i)
                 keyClick(Qt.Key_Down)
             verify(find("rowControlsInGames").activeFocus, "on Controls in games")

@@ -6,7 +6,11 @@
 #   3. prints the tests that failed, and ALWAYS restores the file (and touches it so the next build recompiles),
 #   4. runs `dev.ps1 build` again so the build directory matches the restored source.
 # A run that is killed (an outer `timeout`) cannot restore: step 1 first writes output\revert-check-pending.json
-# (the file and its original bytes) and the next run of this script applies it before doing anything else (RUY-752).
+# (the file, its original bytes, the mutated content's hash and this process) and the next run applies it before anything else
+# (RUY-752). Until then dev.ps1 and the pre-commit hook refuse (RUY-2049); `-Restore` puts the file back and does no more.
+# A file that is no longer the mutated one is left alone, and the record stays until the file is right (exit 2):
+#   .\scripts\revert-check.ps1 -Restore
+# One run at a time per checkout: while the process of the record is alive, a second run is refused (exit 2).
 # Exit code 0 = the mutation was caught (at least one test failed, or the child exited non-zero or died on a terminating
 # error: "child aborted"), 1 = the child finished and nothing failed (the test cannot fail),
 # 2 = the mutation could not be applied (or a -Test name is not a test file). Run it from the checkout (worktree) that holds the change.
@@ -28,6 +32,9 @@
 #   .\scripts\revert-check.ps1 -Mode docs -File scripts\lint-translations.ps1 -Old '<a Get-PadNameFindings rule>' -New '<nothing>'
 #   .\scripts\revert-check.ps1 -Mode docs -File scripts\lint-bus-policies.ps1 -Old '<a rule>' -New '<nothing>'
 #   .\scripts\revert-check.ps1 -Mode vmlint -File scripts\vm-queue-lib.ps1 -Old '<a Get-VmNeedsProblems rule>' -New '<nothing>'
+# -Mode step (RUY-2049): step 2 is `dev.ps1 step <-Test names>`: only the named self-checks of dev.ps1, also those `docs`
+# does not run (Test-HostLock). An unknown name is exit 2.
+#   .\scripts\revert-check.ps1 -Mode step -File scripts\lib-host-lock.ps1 -Old '<a rule>' -New '<nothing>' -Test Test-HostLock
 # -Mode kit (RUY-1849): a -File under shell\kit\ (RuyaKit, RuyaPlatform, RuyaAppHost, their mocks and tests), which the shell's
 # own `dev.ps1 qml` run never tests. Step 2 is `dev.ps1 kit <-Test names>`: it builds the kit alone (shell\build-kit-win) and runs
 # the named kit runners offscreen (tst_ruyakit, tst_ruyakit_hooks, tst_kitpads, tst_ruyaplatform, tst_platform_contract,
@@ -44,12 +51,15 @@
 # A -File under services\<crate>\ is Rust: step 2 is `cargo test -p <crate> --all-features -- <-Test name filters>`
 # (every feature, so code behind one, like ruya-platform's dev-mock, is tested too), e.g.
 #   .\scripts\revert-check.ps1 -File services\ruya-session\src\spawner.rs -Old '...' -New '...' -Test scope_names
+[CmdletBinding(DefaultParameterSetName = "Check", PositionalBinding = $true)]
 param(
-    [Parameter(Mandatory = $true)][string]$File,
-    [Parameter(Mandatory = $true)][string]$Old,
-    [Parameter(Mandatory = $true)][string]$New,
+    [Parameter(Mandatory = $true, ParameterSetName = "Check")][string]$File,
+    [Parameter(Mandatory = $true, ParameterSetName = "Check")][string]$Old,
+    [Parameter(Mandatory = $true, ParameterSetName = "Check")][string]$New,
+    # Only restore what a killed run left in this checkout.
+    [Parameter(Mandatory = $true, ParameterSetName = "Restore")][switch]$Restore,
     [string[]]$Test = @(),
-    [ValidateSet("default", "docs", "vmchecks", "vmlint", "kit", "image-data")][string]$Mode = "default",
+    [ValidateSet("default", "docs", "vmchecks", "vmlint", "step", "kit", "image-data")][string]$Mode = "default",
     [string]$Crate = "",   # -Mode image-data only: the cargo package whose tests read the image file
     # Self-check only (dev.ps1): a script block that stands in for the build and test run and returns its
     # console text, with "FAIL!  : name" lines for failed tests. Nothing is rebuilt afterwards.
@@ -61,55 +71,45 @@ param(
 # text a caller's pipe (`| Select-Object -Last 3`) could cut (RUY-654).
 
 $Repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot "lib-revert-check.ps1")
 # RUY-765: a relative -File is the caller's, so it resolves against the current location (never against this
 # script's checkout: the main checkout's script run from a worktree once wrote an empty file into main). The
 # file must exist (nothing is ever created) and belong to the checkout this script and its dev.ps1 build.
-$here = (Get-Location -PSProvider FileSystem).ProviderPath
-$Path = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($File)) { $File } else { Join-Path $here $File }))
+$Path = ""; $owner = $Repo
+if (-not $Restore) {
+    $here = (Get-Location -PSProvider FileSystem).ProviderPath
+    $Path = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($File)) { $File } else { Join-Path $here $File }))
+    $owner = Split-Path -Parent $Path
+    while ($owner -and -not (Test-Path -LiteralPath (Join-Path $owner ".git"))) { $owner = Split-Path -Parent $owner }
+    if ($owner -and [IO.Path]::GetFullPath($owner).TrimEnd('\') -ne [IO.Path]::GetFullPath($Repo).TrimEnd('\')) {
+        Write-Host "$Path is in the checkout $owner, but this script is ${Repo}'s: run $owner\scripts\revert-check.ps1"; exit 2
+    }
+}
 
 # RUY-752: the restore in the `finally` below cannot run when this process is killed (an outer `timeout`, a closed
-# terminal), which left a mutation in the file. So the mutation is announced in a pending record first (the file's
-# path and its original bytes, base64) and the record is deleted after the restore. The next run starts by applying
-# a record it finds: a file that still differs from the saved bytes is restored, one that already equals them just
-# loses the record. The record lives in the checkout's git-ignored output\ (every worktree has its own); a stand-in
-# -Runner (self-checks) keeps it beside its fixture file, so a nested self-check never touches the record of the
-# real run that is executing `dev.ps1 docs`.
-$recordDir = if ($Runner) { Split-Path -Parent $Path } else { Join-Path $Repo "output" }
-$recordPath = Join-Path $recordDir "revert-check-pending.json"
-if (Test-Path -LiteralPath $recordPath -PathType Leaf) {
-    $left = $null
-    try {
-        $left = Get-Content -Raw -LiteralPath $recordPath | ConvertFrom-Json
-        $leftBytes = [Convert]::FromBase64String([string]$left.bytes)
-        if (-not [string]$left.path) { throw "the record names no file" }
-    } catch {
-        Write-Host "dropping an unreadable $recordPath ($($_.Exception.Message))"
-        $left = $null
-    }
-    if ($left) {
-        $leftPath = [string]$left.path
-        try {
-            if (-not (Test-Path -LiteralPath $leftPath -PathType Leaf) -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($leftPath)) -ne [string]$left.bytes) {
-                [IO.File]::WriteAllBytes($leftPath, $leftBytes)
-                (Get-Item -LiteralPath $leftPath).LastWriteTime = Get-Date
-                Write-Host "restored a mutation left by a killed revert-check run: $leftPath"
-            }
-        } catch {
-            # The record stays, so the next start retries.
-            Write-Host "could not restore ${leftPath}: $($_.Exception.Message)"; exit 2
-        }
-    }
-    Remove-Item -LiteralPath $recordPath -Force
+# terminal), which left a mutation in the file. So the mutation is announced in a pending record first and the record is
+# deleted after the restore (Restore-RevertRecord). The next run starts by applying a record whose process is gone: a file
+# that still is the mutated one is restored, one that is the original just loses the record, any other is refused. A record whose
+# process runs is another run's in this checkout, and its mutation is not ours to restore (RUY-2049): refused. The record
+# lives in the checkout's git-ignored output\ (every worktree has its own), whatever the runner; a self-check's fixture
+# file that is in no checkout has it beside it.
+$recordDir = if ($owner) { Join-Path $Repo "output" } else { Split-Path -Parent $Path }
+$left = Read-RevertRecord $recordDir
+if ($left -and $left.Alive) {
+    Write-Host "another revert check (pid $($left.Owner)) is running in this checkout, on $($left.File): one at a time, run this again when it has ended"; exit 2
+}
+if ($left) {
+    $back = Restore-RevertRecord $left
+    if (-not $back.Done) { Write-Host $back.Text; exit 2 }
+    if ($back.Restored) { Write-Host "restored a mutation left by a killed revert-check run: $($left.File)" }
+}
+if ($Restore) {
+    if (-not $left) { Write-Host "nothing to restore: no killed revert check left a record in this checkout" }
+    exit 0
 }
 
 if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { Write-Host "no such file: $Path"; exit 2 }
-$owner = Split-Path -Parent $Path
-while ($owner -and -not (Test-Path -LiteralPath (Join-Path $owner ".git"))) { $owner = Split-Path -Parent $owner }
-if ($owner) {
-    if ([IO.Path]::GetFullPath($owner).TrimEnd('\') -ne [IO.Path]::GetFullPath($Repo).TrimEnd('\')) {
-        Write-Host "$Path is in the checkout $owner, but this script is ${Repo}'s: run $owner\scripts\revert-check.ps1"; exit 2
-    }
-} elseif (-not $Runner) { Write-Host "$Path is in no checkout"; exit 2 }
+if (-not $owner -and -not $Runner) { Write-Host "$Path is in no checkout"; exit 2 }
 $rel = [IO.Path]::GetFullPath($Path).Substring([IO.Path]::GetFullPath($Repo).TrimEnd('\').Length).TrimStart('\')
 # RUY-1217: -Mode vmlint runs the lint in its quick mode, which does not run test-vm-checks.sh, so a mutation that only
 # that script (or a vm-*.sh helper it exercises) sees would read NOT CAUGHT whatever the test is worth. The mode takes
@@ -131,6 +131,8 @@ if ($Mode -eq "image-data") {
     # (security-baseline.json, system.d/*.conf) do read files under image\, so they take them.
     Write-Host "use -Mode image-data -Crate <cargo package>: ${rel} is image data a crate's tests read, which the $Mode mode does not run"; exit 2
 }
+
+if ($Mode -eq "step" -and $Test.Count -eq 0) { Write-Host "-Mode step needs -Test <self-check>: the functions of dev.ps1 to run"; exit 2 }
 
 $bytes = [IO.File]::ReadAllBytes($Path)
 $text = [Text.Encoding]::UTF8.GetString($bytes)
@@ -177,11 +179,13 @@ function Get-ChildFindings([string]$Out, [int]$Cap = 10) {
     return $found
 }
 # The record goes down before the first byte of the file changes.
-New-Item -ItemType Directory -Path $recordDir -Force | Out-Null
-[IO.File]::WriteAllText($recordPath, (@{ path = $Path; bytes = [Convert]::ToBase64String($bytes) } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+$mutated = [Text.Encoding]::UTF8.GetBytes($text.Substring(0, $at) + $New + $text.Substring($at + $Old.Length))
+$record = New-RevertRecord $recordDir $Path $bytes $mutated
+if (-not $record) { Write-Host "another revert check has just started in this checkout: one at a time, run this again when it has ended"; exit 2 }
+# What this run starts may use the checkout while the record is there (Get-RevertRefusal).
+$outerCheck = $env:RUYA_REVERT_CHECK_PID; $env:RUYA_REVERT_CHECK_PID = "$PID"
 try {
-    $mutated = $text.Substring(0, $at) + $New + $text.Substring($at + $Old.Length)
-    [IO.File]::WriteAllText($Path, $mutated, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllBytes($Path, $mutated)
     $childExit = $null
     # Only the logs of the -Test names, and only ones this run wrote: the old ones are deleted first (a stale
     # failing log from an earlier run made a test that cannot fail look caught).
@@ -207,6 +211,11 @@ try {
         } elseif ($Mode -eq "docs") {
             Write-Host "== mutated ${File}; dev.ps1 docs =="
             $out = & (Join-Path $PSScriptRoot "dev.ps1") docs *>&1 | Out-String -Width 4096
+            $childExit = $LASTEXITCODE
+            $logs = @()
+        } elseif ($Mode -eq "step") {
+            Write-Host "== mutated ${File}; dev.ps1 step $($Test -join ' ') =="
+            $out = & (Join-Path $PSScriptRoot "dev.ps1") step @Test *>&1 | Out-String -Width 4096
             $childExit = $LASTEXITCODE
             $logs = @()
         } elseif ($repoCommands.ContainsKey($Mode)) {
@@ -288,14 +297,16 @@ try {
         # what the child says it did not run (the quick lint's SKIPPED line), so a NOT CAUGHT is read with it
         @($out -split "`r?`n" | Where-Object { $_ -match '^\s*SKIPPED\b' }) | ForEach-Object { Write-Host "    $($_.Trim())" }
     } else {
-        ($out -split "`n") | Where-Object { $_ -match 'FAIL|no such test file|PARTIAL|ok: cmake|could not compile' } | ForEach-Object { Write-Host "    $($_.TrimEnd())" }
+        ($out -split "`n") | Where-Object { $_ -match 'FAIL|no such test file|no such self-check|PARTIAL|ok: cmake|could not compile' } | ForEach-Object { Write-Host "    $($_.TrimEnd())" }
     }
     # An aborted child is judged before these heuristics: its output is only the error text, which says nothing
     # about test names or builds.
     $buildBroke = (-not $cmdMode) -and -not $aborted -and (($out -match 'FAILED: cmake') -or ($rust -and $out -match 'could not compile'))
     if (-not $rust -and -not $cmdMode) { $badName = (-not $aborted) -and ($out -match 'no such test file') }
     $notRun = $Mode -eq "vmchecks" -and -not $Runner -and -not $aborted -and $childExit -eq -1
-    if ($notRun) {
+    if ($Mode -eq "step" -and -not $aborted -and $childExit -eq 2) {
+        Write-Host "dev.ps1 step could not run $($Test -join ', ') (the lines above say why): nothing was tested"; $badName = $true
+    } elseif ($notRun) {
         Write-Host "test-vm-checks.sh could not run in Linux (the FAIL line above names the fix): nothing was tested"; $badName = $true
     } elseif ($badName) {
         if (-not $rust) { Write-Host "a -Test name is not $(if ($Mode -eq 'kit') { 'a kit runner (the line above lists them)' } else { 'a file in ' + $(if ($appName) { "apps\$appName\tests" } else { 'shell\tests' }) }): nothing was tested" }
@@ -310,10 +321,11 @@ try {
         Write-Host "NOT CAUGHT: every test still passed with the change undone. The test cannot fail (or the file is not part of this build).$skipNote"
     }
 } finally {
-    [IO.File]::WriteAllBytes($Path, $bytes)
-    (Get-Item -LiteralPath $Path).LastWriteTime = Get-Date
-    Remove-Item -LiteralPath $recordPath -Force -ErrorAction SilentlyContinue
-    if ($Runner) {
+    $env:RUYA_REVERT_CHECK_PID = $outerCheck
+    $back = Restore-RevertRecord $record
+    if (-not $back.Done) {
+        Write-Host "== NOT restored == $($back.Text)"
+    } elseif ($Runner) {
         Write-Host "== restored ${File} =="
     } elseif ($cmdMode) {
         Write-Host "== restored ${File} =="
@@ -328,5 +340,5 @@ try {
         & (Join-Path $PSScriptRoot "dev.ps1") build 2>&1 | Out-Null
     }
 }
-if ($badName) { exit 2 }
+if ($badName -or -not $back.Done) { exit 2 }
 if ($caught) { exit 0 } else { exit 1 }

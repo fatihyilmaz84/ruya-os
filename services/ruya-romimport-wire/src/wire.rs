@@ -912,6 +912,10 @@ mod tests {
             decode(&[VERSION, K_PROBLEM, 0, 0, 0, 0, 0]).is_err(),
             "problem 0"
         );
+        assert!(
+            decode(&[VERSION, K_PROBLEM, 28, 0, 0, 0, 0]).is_err(),
+            "the helper's duplicate is gone (ADR-048 A30)"
+        );
         assert!(decode(&[VERSION, K_FAILED, 77]).is_err());
         let mut bad = entry(2);
         bad.primary = 2;

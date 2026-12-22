@@ -20,9 +20,12 @@ param(
     [switch]$WriteBaseline
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 
 $specText = [IO.File]::ReadAllText($Spec, [Text.Encoding]::UTF8)
-$files = $QmlDir | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Filter *.qml } | Where-Object { $_.FullName -notmatch '[\\/]themes[\\/]' }
+$files = @($QmlDir | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -Filter *.qml } | Where-Object { $_.FullName -notmatch '[\\/]themes[\\/]' })
+Assert-Read $files.Count "QML files under $($QmlDir -join ', ')"
 
 $unlisted = @()
 foreach ($f in $files) {

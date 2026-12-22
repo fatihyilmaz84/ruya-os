@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps image imagejudge installations installjudge play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
-# needs: profile installations steam
-# (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; vm-queue.ps1 reads this line)
+# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps image imagejudge installations installjudge madeprofile play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# needs: profile home installations playwith runners steam
+# (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; home and runners make one of their own, whose data ruya-library keeps across a restart, ADR-062; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
 # tiny signed Flatpak repository (one runtime, a game and an app, no download, like
 # vm-store-check.sh), adds it through Store1, installs and uninstalls through Store1 and watches
@@ -30,9 +30,10 @@
 #   runners   RUY-959: Library1 ListRunners (as ruya-shell) lists the image's GE-Proton with its
 #             kind and version; then the .play sample is installed as for `play` and a profile's
 #             runner choice for it (SetRunnerChoice "system") is stored in
-#             /var/lib/ruyaos/library/<profile>.json, survives `systemctl restart ruya-library`
+#             /var/lib/ruyaos/library/<profile>.json (a kept profile the check makes and removes), survives `systemctl restart ruya-library`
 #             and is cleared by "package" (no file left); an unknown choice is "invalid", an id that
 #             is not installed "unknown". Removes the sample after.
+#             Needs a profile (vm-goto.ps1 home, admin PIN 1234), which makes the check's own.
 #             vm-library-check.sh runners [/root/hello-play-native.play.zip]
 #             `runnersjudge` judges ListRunners as busctl --json=short on stdin (host fixtures);
 #             `choicejudge <choice>` judges a GetRunnerChoice reply (busctl's text, `ss "ok" "<choice>"`:
@@ -98,8 +99,8 @@
 #             all-profiles.console.json (ruya-library's, 0600); a temporary guest (CreateGuest, with the profile
 #             signed in) gets "not_allowed" for an all-profiles SetPlayWith and the console file is unchanged;
 #             both choices survive `systemctl restart ruya-library`;
-#             a non-candidate app and a malformed key are "invalid". As ruya-library, Profiles1 ListGuests is
-#             allowed and ListProfiles AccessDenied (its allow-list). Clears its choices, removes the apps and the
+#             a non-candidate app and a malformed key are "invalid". As ruya-library, Profiles1 ListGuests and
+#             ListProfiles are allowed and its ActiveProfile AccessDenied (its allow-list). Clears its choices, removes the apps and the
 #             entries after (also on a failure). Needs a profile (vm-goto.ps1 home) and vm-roms-check.sh next to it.
 #             `pwjudge <status> <app> <origin>` judges a PlayWith reply (busctl's text, `sss ...`) on stdin,
 #             `guestid` prints the id of an "ok" CreateGuest reply (`ssu "ok" "<id>" <n>`) on stdin (host fixtures)
@@ -131,13 +132,14 @@
 #             /usr/lib/tmpfiles.d/ruyaos.conf` (what the boot unit does for this file, without its --remove
 #             lines) makes the link again and a Rescan lists the app once more. The folder and link are made again whatever happens (exit trap).
 #             Needs no profile and no fixture app.
-#   home      RUY-1879: the Home calls as ruya-shell, on a profile id of the check's own (no sign-in): GetHome is the
+#   home      RUY-1879: the Home calls as ruya-shell, on a kept profile the check makes and removes (never signed in): GetHome is the
 #             default Home (three rows, nothing pinned or hidden) and leaves no file. With the test game and app
 #             installed, PinItem, MovePin, UnpinItem, SetItemHidden (hide and show), SetHomeRowHidden and MoveHomeRow
 #             are "ok", each sends one HomeChanged with the profile's id (busctl monitor) and is in GetHome; a repeated
 #             PinItem sends none. They are in the profile's file (ruya-library's, 0600) and back after `systemctl restart
-#             ruya-library`; a second profile id has the default Home; an item that is not installed is "unknown";
-#             undone, the file is gone. Needs no profile. `homejudge <rows> <pinned> <hidden>` judges a GetHome reply
+#             ruya-library`; an id no profile has gets the default Home; an item that is not installed is "unknown";
+#             undone, the file is gone. Needs a profile (vm-goto.ps1 home, admin PIN 1234), which makes the check's own.
+#             `madeprofile` makes such a profile and removes it again (host fixtures). `homejudge <rows> <pinned> <hidden>` judges a GetHome reply
 #             (busctl --json=short) on stdin: ids separated by commas, a hidden row as "-<id>"; `homesteps <item> <item>
 #             <monitor log>` runs the calls alone (both for the host fixtures)
 #   security  see vm-security-check.sh (unit hardening)
@@ -467,13 +469,15 @@ set_choice() { as_shell busctl --system call "$svc" "$path" "$ifc" SetRunnerChoi
 
 # runners_check <zip>
 runners_check() {
-    local id prof=vmcheck file=/var/lib/ruyaos/library/vmcheck.json n=0 got listing
+    local id prof file n=0 got listing
     listing="$(mktemp)"
     as_shell busctl --system --json=short call "$svc" "$path" "$ifc" ListRunners > "$listing" 2>&1 || bad "ListRunners failed: $(cat "$listing")"
     runners_judge < "$listing"
     rm -f "$listing"
     play_install "$1" || return
     id="flatpak:play.$play_id"
+    profile_make "Check Runners" || return
+    prof="$made_profile"; file=/var/lib/ruyaos/library/$prof.json
     got="$(set_choice "$prof" "$id" system)"
     [ "$got" = 's "ok"' ] && ok "SetRunnerChoice system: ok" || bad "SetRunnerChoice system: $got"
     choice_is "$prof" "$id" system && ok "GetRunnerChoice: system" || bad "GetRunnerChoice: $(choice_of "$prof" "$id")"
@@ -537,6 +541,29 @@ sign_in() {
     case "$out" in *'"wrong-pin"'*|*'"pin-required"'*) out="$(busctl --system call "$psvc" "$ppath" "$psvc" SwitchTo ss "$1" 1234 2>&1)";; esac
     echo "$out"
 }
+# The kept profile a mode made for itself and the admin that made it. State stored for an id no profile has does not
+# outlive a restart of ruya-library (ADR-062), so a mode that restarts it needs a real one.
+made_profile=""
+made_admin=""
+# profile_make <name>: a kept standard profile without a PIN, made by the first profile (the admin, dev PIN 1234).
+profile_make() {
+    local out
+    made_admin="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tr -d '"' | head -1)"
+    [ -n "$made_admin" ] || { bad "a profile is needed (vm-goto.ps1 home)"; return 1; }
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$made_admin" 1234 "$1" standard "" 2>&1)"
+    case "$out" in 'ssuu "ok" '*) made_profile="$(echo "$out" | cut -d'"' -f4)";; esac
+    [ -n "$made_profile" ] && ok "CreateProfile made $made_profile ($1)" || { bad "CreateProfile $1: $out"; return 1; }
+}
+# profile_unmake: removes it, when there is one. DeleteProfile refuses the active profile: then the admin signs in first.
+profile_unmake() {
+    local out
+    [ -n "$made_profile" ] || return 0
+    out="$(busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile 2>&1)"
+    [ "$out" = "s \"$made_profile\"" ] && sign_in "$made_admin" >/dev/null
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$made_admin" 1234 "$made_profile" 2>&1)"
+    case "$out" in 'suu "ok"'*) ok "DeleteProfile $made_profile: the check's profile is removed";; *) bad "DeleteProfile $made_profile: $out";; esac
+    made_profile=""
+}
 # wait_steam <expected ids, one per line, or ""> <seconds>: until ListItems' Steam ids are exactly those;
 # prints the seconds it took.
 wait_steam() {
@@ -552,19 +579,10 @@ steam_manifest() { # <appid> <name> <StateFlags>
 }
 # What the steam mode made in the profile's home (removed by the exit trap).
 steam_made=()
-# The second profile the steam mode made, if it made one, and the admin that made it.
-steam_profile_made=""
-steam_admin=""
 steam_clean() {
     [ "${#steam_made[@]}" -gt 0 ] && rm -rf "${steam_made[@]}"
     steam_made=()
-    if [ -n "$steam_profile_made" ]; then
-        # DeleteProfile refuses the active profile: the admin signs in first.
-        sign_in "$steam_admin" >/dev/null
-        out="$(busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$steam_admin" 1234 "$steam_profile_made" 2>&1)"
-        case "$out" in 'suu "ok"'*) ok "DeleteProfile $steam_profile_made: the check's profile is removed";; *) bad "DeleteProfile $steam_profile_made: $out";; esac
-        steam_profile_made=""
-    fi
+    profile_unmake
 }
 steam_check() {
     local ids me other user home apps out before t0 s want
@@ -574,9 +592,8 @@ steam_check() {
     if [ -z "$other" ]; then
         # The VM queue's fresh disk has the one profile vm-goto.ps1 made (admin, PIN 1234): a second
         # one for the switch, removed by the exit trap.
-        out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$me" 1234 "Check Steam" standard "" 2>&1)"
-        case "$out" in 'ssuu "ok" '*) other="$(echo "$out" | cut -d'"' -f4)"; steam_profile_made="$other"; steam_admin="$me";; esac
-        [ -n "$other" ] && ok "CreateProfile made $other (Check Steam) for the switch" || { bad "CreateProfile Check Steam: $out"; exit 1; }
+        profile_make "Check Steam" || exit 1
+        other="$made_profile"
     fi
     user="ruya-$me"; home="$(getent passwd "$user" | cut -d: -f6)"
     [ -d "$home" ] || { bad "no home for $user"; exit 1; }
@@ -809,7 +826,7 @@ home_is() {
     return "$got"
 }
 
-home_profile=vmhome
+home_profile=vmhome   # no profile has this id; home_check puts the one it makes here, the fake of homesteps takes any
 home_a=""; home_b=""   # the two items the check pins and hides
 home_log="$work/signals.log"
 home_clean() {
@@ -867,8 +884,10 @@ home_steps() {
 }
 
 home_check() {
-    local out file="/var/lib/ruyaos/library/$home_profile.json" plain="continue,pinned,added"
+    local out file plain="continue,pinned,added"
     systemctl is-active ruya-library >/dev/null && ok "ruya-library is active" || { bad "ruya-library is not active"; exit 1; }
+    profile_make "Check Home" || exit 1
+    home_profile="$made_profile"; file="/var/lib/ruyaos/library/$home_profile.json"
     out="$(home_is 5 "$home_profile" "$plain" "" "")" && [ ! -e "$file" ] && ok "a profile that changed nothing has the default Home and no file" || bad "the default Home: $out, $(ls -l "$file" 2>&1)"
     need_clean=1
     build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
@@ -886,7 +905,7 @@ home_check() {
     [ "$(stat -c '%U %a' "$file" 2>/dev/null)" = "ruya-library 600" ] && ok "$file is ruya-library's, 0600" || bad "$file: $(stat -c '%U %a' "$file" 2>&1)"
     systemctl restart ruya-library
     out="$(home_is 30 "$home_profile" "added,-continue,pinned" "$home_b" "$home_a")" && ok "the Home is back after a restart of ruya-library" || bad "after the restart: $out"
-    out="$(home_is 5 "${home_profile}2" "$plain" "" "")" && ok "another profile has the default Home" || bad "another profile's Home: $out"
+    out="$(home_is 5 vmhome "$plain" "" "")" && ok "an id no profile has gets the default Home" || bad "the Home of an id no profile has: $out"
     out="$(home_call PinItem ss "$home_profile" "flatpak:${fixture_ns}.NotInstalled")"
     [ "$out" = 's "unknown"' ] && ok "an item that is not installed is unknown" || bad "PinItem of no item: $out"
     home_clean
@@ -1295,7 +1314,9 @@ playwith_check() {
     out="$(setpriv --reuid=ruya-library --regid=ruya-library --clear-groups -- busctl --system call "$psvc" "$ppath" "$psvc" ListGuests 2>&1)"
     echo "$out" | grep -q '^a(ssu) ' && ok "ruya-library may call Profiles1 ListGuests" || bad "ListGuests as ruya-library: $out"
     out="$(setpriv --reuid=ruya-library --regid=ruya-library --clear-groups -- busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles 2>&1)"
-    echo "$out" | grep -qE 'Access denied|AccessDenied' && ok "ruya-library may not call Profiles1 ListProfiles" || bad "ListProfiles as ruya-library: $out"
+    echo "$out" | grep -q '^a(ssssb) ' && ok "ruya-library may call Profiles1 ListProfiles (ADR-062)" || bad "ListProfiles as ruya-library: $out"
+    out="$(setpriv --reuid=ruya-library --regid=ruya-library --clear-groups -- busctl --system get-property "$psvc" "$ppath" "$psvc" ActiveProfile 2>&1)"
+    echo "$out" | grep -qE 'Access denied|AccessDenied' && ok "ruya-library may not read Profiles1 ActiveProfile" || bad "ActiveProfile as ruya-library: $out"
 
     echo "--- clean"
     out="$(pw_call SetPlayWith sssb "$me" "system:nes" "" false)"; [ "$out" = 's "ok"' ] || bad "clearing the system choice: $out"
@@ -1533,9 +1554,9 @@ on_exit() {
     firstparty_restore
     # installations stopped between its link and its unlink: the profile keeps no link to the test apps.
     [ -n "${installs_linked:-}" ] && install_call UnlinkInstallation ss ${installs_linked} >/dev/null
-    steam_clean
     [ -n "${pw_profile:-}" ] && pw_clean
     [ -n "${home_a:-}" ] && home_clean
+    steam_clean   # and the profile the check made, after what was stored for it is undone
     [ "${roms_seeded:-0}" = 1 ] && bash "$roms_here/vm-roms-check.sh" clean >/dev/null 2>&1
     [ -n "${play_id:-}" ] && play_clean
     if [ "$need_clean" = 1 ] && { [ "$keep_on_success" = 0 ] || [ "$fail" != 0 ]; }; then
@@ -1559,6 +1580,7 @@ playjudge)
     ;;
 runners)
     runners_check "${2:-/root/hello-play-native.play.zip}"
+    profile_unmake
     play_clean
     ;;
 runnersjudge)
@@ -1575,7 +1597,12 @@ installjudge)
 home)
     home_wait_lib
     home_check
+    profile_unmake
     clean_all
+    ;;
+madeprofile)
+    profile_make "Check Profile"
+    profile_unmake
     ;;
 homesteps)
     home_wait_lib

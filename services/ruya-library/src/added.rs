@@ -32,6 +32,8 @@ use ruya_ids::{parse_item, valid_profile_id, ItemId};
 /// The file in the library's state folder.
 pub const ADDED_FILE: &str = "added.console.json";
 const FORMAT: u64 = 1;
+/// Before the profile's id in the baseline of its Steam list.
+const STEAM_BASELINE: &str = "steam:";
 /// The most item ids remembered in all (a library of thousands of games is far below).
 pub const MAX_IDS: usize = 16384;
 /// A record is an item id and a time: 16384 of them fit in 2 MiB.
@@ -54,7 +56,7 @@ impl Scope<'_> {
         match self {
             Scope::Flatpak => "flatpak".to_owned(),
             Scope::Rom => "rom".to_owned(),
-            Scope::Steam(profile) => format!("steam:{profile}"),
+            Scope::Steam(profile) => format!("{STEAM_BASELINE}{profile}"),
         }
     }
 
@@ -124,6 +126,26 @@ impl AddedState {
         changed
     }
 
+    /// The profiles with a Steam record or baseline.
+    fn profiles(&self) -> BTreeSet<String> {
+        self.baseline
+            .iter()
+            .filter_map(|b| b.strip_prefix(STEAM_BASELINE))
+            .chain(self.steam.keys().map(String::as_str))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Drops the Steam record and baseline of the profiles `gone`: who of them had one.
+    fn drop_profiles(&mut self, gone: &BTreeSet<String>) -> BTreeSet<String> {
+        let dropped = &self.profiles() & gone;
+        for profile in &dropped {
+            self.baseline.remove(&Scope::Steam(profile).baseline());
+            self.steam.remove(profile);
+        }
+        dropped
+    }
+
     /// When `id` of `scope` first showed up: 0 when unknown (a baseline item, or none).
     pub fn added(&self, scope: Scope<'_>, id: &str) -> i64 {
         match scope {
@@ -175,7 +197,7 @@ impl Stored for AddedState {
                 .iter()
                 .map(|s| match s.as_str() {
                     Some(s @ ("flatpak" | "rom")) => Ok(s.to_owned()),
-                    Some(s) if s.strip_prefix("steam:").is_some_and(valid_profile_id) => {
+                    Some(s) if s.strip_prefix(STEAM_BASELINE).is_some_and(valid_profile_id) => {
                         Ok(s.to_owned())
                     }
                     _ => Err(format!("{s} is no baseline")),
@@ -256,6 +278,26 @@ impl Added {
     pub fn with_clock(mut self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Added {
         self.clock = Box::new(clock);
         self
+    }
+
+    /// The profiles with a Steam record or baseline; none when the store cannot be read (logged by
+    /// `store.rs`).
+    pub fn profiles(&self) -> BTreeSet<String> {
+        Store::load(&self.path)
+            .map(|state: AddedState| state.profiles())
+            .unwrap_or_default()
+    }
+
+    /// Drops the Steam record and baseline of the profiles `gone` (ADR-062): who of them had one,
+    /// nobody when the store cannot be written (logged by `store.rs`; the next answer of Profiles1
+    /// tries again).
+    pub fn drop_profiles(&self, gone: &BTreeSet<String>) -> BTreeSet<String> {
+        let mut dropped = BTreeSet::new();
+        let stored = self.store.change(&self.path, |state: &mut AddedState| {
+            dropped = state.drop_profiles(gone);
+            Ok(!dropped.is_empty())
+        });
+        stored.map(|_| dropped).unwrap_or_default()
     }
 
     /// The store takes `scan`, a read of `scope` (its baseline, its new items, its gone ones),

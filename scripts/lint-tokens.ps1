@@ -16,6 +16,7 @@ param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot)
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
 
 $Repo = $Root
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
@@ -28,7 +29,11 @@ $patterns = 'duration\s*:\s*\d*[1-9]', '["'']#[0-9a-fA-F]{3,8}["'']', "[`"']($co
 # "themes" counts only as a directory directly under a scanned root, not anywhere in the path.
 function Test-Skipped($f, [string]$root) { return ($f.Name -eq "Theme.qml") -or ($f.FullName.Substring($root.Length) -match '^[\\/]themes[\\/]') }
 # Each scanned root's .qml files that the rules cover: @{ Root; File }.
-$files = @(foreach ($r in $Roots) { Get-ChildItem $r -Recurse -Filter *.qml | Where-Object { -not (Test-Skipped $_ $r) } })
+$files = @(foreach ($r in $Roots) {
+    $qml = @(Get-ChildItem $r -Recurse -Filter *.qml)
+    Assert-Read $qml.Count "QML files under $r"
+    $qml | Where-Object { -not (Test-Skipped $_ $r) }
+})
 $hits = @($files | Select-String -Pattern $patterns -CaseSensitive |
     Where-Object { $_.Line -notmatch 'token-ok:' })
 foreach ($h in $hits) {
@@ -76,10 +81,12 @@ if ($hits.Count -gt 0) {
 }
 # Theme sets: ThemeSet.qml (required properties) and Themes.tokenNames must list the same tokens.
 $setHits = @()
+$sets = 0
 foreach ($r in $Roots) {
     $setFile = Join-Path (Join-Path $r "themes") "ThemeSet.qml"
     $setsFile = Join-Path (Join-Path $r "themes") "Themes.qml"
     if (-not ((Test-Path $setFile) -and (Test-Path $setsFile))) { continue }
+    $sets++
     $declared = @([regex]::Matches([IO.File]::ReadAllText($setFile), 'required\s+property\s+(?:color|real|bool|int)\s+(\w+)') | ForEach-Object { $_.Groups[1].Value })
     $listText = [regex]::Match([IO.File]::ReadAllText($setsFile), 'tokenNames:\s*\[(.*?)\]', 'Singleline').Groups[1].Value
     $listed = @([regex]::Matches($listText, '"(\w+)"') | ForEach-Object { $_.Groups[1].Value })
@@ -87,6 +94,7 @@ foreach ($r in $Roots) {
     foreach ($n in $listed) { if ($declared -notcontains $n) { $setHits += "Themes.tokenNames lists '$n' which ThemeSet.qml does not declare" } }
     foreach ($g in ($listed | Group-Object | Where-Object { $_.Count -gt 1 })) { $setHits += "Themes.tokenNames lists '$($g.Name)' twice" }
 }
+if (-not $PSBoundParameters.ContainsKey("QmlDir")) { Assert-Read $sets "themes/ThemeSet.qml with Themes.qml under $($Roots -join ', ')" }
 foreach ($w in $setHits) { Write-Host "    $w" -ForegroundColor Yellow }
 if ($hits.Count -gt 0 -or $weightHits.Count -gt 0 -or $setHits.Count -gt 0) {
     exit 1

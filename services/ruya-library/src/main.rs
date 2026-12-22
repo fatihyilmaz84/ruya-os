@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use ruya_flatpak::installation::{self, Fingerprint};
 use ruya_library::dbus::{
-    gamedata_page, LibraryIface, Sources, BUS_NAME, GAMEDATA_NAME, GAMEDATA_PATH, OBJECT_PATH,
+    follow_profiles, gamedata_page, LibraryIface, Sources, BUS_NAME, GAMEDATA_NAME, GAMEDATA_PATH,
+    OBJECT_PATH,
 };
 use ruya_library::flatpak::{AppLister, FixtureLister};
 use ruya_library::roms::{self, SystemNames};
@@ -131,6 +132,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         {
             let connection = connection.clone();
             std::thread::spawn(move || read_roms(&connection, &rom_queue, &names));
+        }
+        {
+            // Its own thread: it writes the library's stores.
+            let connection = connection.clone();
+            std::thread::spawn(move || {
+                futures_lite::future::block_on(follow_profiles(&connection));
+            });
         }
         follow_gamedata(&connection, &rom_wanted).await;
         std::future::pending::<()>().await;

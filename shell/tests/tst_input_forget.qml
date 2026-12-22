@@ -26,6 +26,7 @@ Item {
         property var startForgets: []
         property var startStored: []
         property int startSweeps: 0
+        property var startOverlays: []
 
         function forgets() {
             return Input.mockProfileCalls().filter(c => c.method === "ForgetConsoleProfile").map(c => c.args.profile)
@@ -46,6 +47,9 @@ Item {
             for (const id of ["p1", "p2", "p77"])
                 Input.mockAddStoredConsoleProfile(id)
             compare(Input.mockStoredConsoleProfiles(), ["p1", "p2", "p77"])
+            // The performance overlay switch goes with its profile too (ADR-062).
+            for (const id of ["p1", "p77"])
+                DeviceSettings.setPerformanceOverlay(id, true)
             verify(Profiles.mock)
             tryCompare(storedSpy, "count", 1)
             compare(storedSpy.signalArguments[0][0], "ok")
@@ -53,6 +57,7 @@ Item {
             // The sweep's Forget calls are made as the answer arrives; their own answers follow.
             tc.startForgets = forgets()
             tc.startSweeps = sweeps()
+            tc.startOverlays = Object.keys(DeviceSettings.performanceOverlayProfiles)
             tryVerify(() => Input.mockStoredConsoleProfiles().length === 2)
             tc.startStored = Input.mockStoredConsoleProfiles()
             deleteSpy.target = Profiles
@@ -85,9 +90,11 @@ Item {
             compare(tc.startSweeps, 1, "one StoredConsoleProfiles, once both lists answered")
             compare(tc.startForgets, ["p77"], "only the id that is neither a profile nor a guest")
             compare(tc.startStored, ["p1", "p2"])
+            compare(tc.startOverlays, ["p1"], "p77's overlay switch went as well")
         }
 
         function test_a_deleted_profile_forgets_its_controls() {
+            DeviceSettings.setPerformanceOverlay("p3", true)
             Input.saveProfile("p3", profile("mine"))
             tryVerify(() => Input.mockStoredConsoleProfiles().indexOf("p3") >= 0)
             // A refused delete forgets nothing (Profiles reacts as deleteFinished arrives).
@@ -95,10 +102,12 @@ Item {
             tryCompare(deleteSpy, "count", 1)
             compare(deleteSpy.signalArguments[0][1], "wrong-pin")
             compare(forgets(), [], "wrong PIN: nothing goes")
+            verify(DeviceSettings.performanceOverlay("p3"))
             Profiles.deleteProfile("p1", "1234", "p3")
             tryCompare(deleteSpy, "count", 2)
             compare(deleteSpy.signalArguments[1][1], "ok")
             compare(forgets(), ["p3"], "Forget is called as DeleteProfile answers ok")
+            verify(!DeviceSettings.performanceOverlay("p3"), "its overlay switch goes with it")
             tryVerify(() => Input.mockStoredConsoleProfiles().indexOf("p3") < 0)
         }
 

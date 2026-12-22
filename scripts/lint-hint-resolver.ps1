@@ -12,6 +12,7 @@
 # Exit code 0 = fine, 1 = findings. -SelfTest proves each form is caught, the escape and ControlState.qml pass.
 param([string[]]$QmlDir, [string]$Root = (Split-Path -Parent $PSScriptRoot), [switch]$SelfTest)
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $Resolver = "ControlState.qml"
@@ -61,7 +62,9 @@ function Get-HintResolverTreeFindings([string[]]$dirs) {
     $out = New-Object System.Collections.Generic.List[string]
     foreach ($d in $dirs) {
         $base = (Resolve-Path $d).Path
-        foreach ($f in (Get-ChildItem $base -Recurse -Filter *.qml)) {
+        $files = @(Get-ChildItem $base -Recurse -Filter *.qml)
+        Assert-Read $files.Count "QML files under $base"
+        foreach ($f in $files) {
             if ($f.Name -eq $Resolver) { continue }
             $rel = $f.FullName.Substring($base.Length).TrimStart('\', '/')
             foreach ($m in (Get-HintResolverFindings ([IO.File]::ReadAllText($f.FullName, $Utf8)))) { $out.Add("${rel}:$m") }

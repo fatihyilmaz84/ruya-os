@@ -14,11 +14,13 @@
 #   (default: shell/tests and every app's apps/<app>/tests, RUY-1408, of -Root, this repo)
 param([string[]]$TestDir, [string]$Root = (Split-Path -Parent $PSScriptRoot))
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
 if (-not $TestDir) { $TestDir = @(Join-Path $Root "shell/tests") + @(Get-AppFolders $Root "tests") }
 
 $findings = 0
-foreach ($file in @($TestDir | ForEach-Object { Get-ChildItem -Path $_ -Filter *.qml })) {
+$files = @(foreach ($dir in $TestDir) { $qml = @(Get-ChildItem -Path $dir -Filter *.qml); Assert-Read $qml.Count "QML tests in $dir"; $qml })
+foreach ($file in $files) {
     $lines = @(Get-Content -LiteralPath $file.FullName -Encoding UTF8)
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -notmatch '\bwhile\s*\(') { continue }

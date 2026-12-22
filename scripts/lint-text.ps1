@@ -10,6 +10,8 @@
 #
 #   .\scripts\lint-text.ps1
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 $Repo = Split-Path -Parent $PSScriptRoot
 $strict = New-Object System.Text.UTF8Encoding($false, $true)
 $bad = '[\x00-\x09\x0B\x0C\x0E-\x1F\x7F]|\r(?!\n)'
@@ -25,7 +27,10 @@ $tabsFfAllowed = '^image/play/runners/[^/]+/licences/'
 
 # Binary = a NUL byte in the file. Not git's "-text": git also calls a file with a lone CR
 # binary, which is exactly the corruption this lint exists to catch (d09da99).
-$files = @(git -C $Repo ls-files)
+$list = Run-Native "git" @("-C", $Repo, "ls-files")
+if ($list.code -ne 0) { throw "git ls-files failed ($($list.code)): $($list.out)" }
+$files = @($list.out -split "`n" | Where-Object { $_ })
+Assert-Read $files.Count "tracked files in $Repo"
 $findings = 0
 foreach ($f in $files) {
     $path = Join-Path $Repo $f
