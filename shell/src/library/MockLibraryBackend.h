@@ -1,9 +1,12 @@
 #pragma once
 
 #include "LibraryBackend.h"
+#include "MockHomeLayout.h"
 
 #include <QPair>
 #include <QSet>
+
+#include <functional>
 
 // In-memory library: ten items (Steam and Flatpak, games and apps, varied last_played), in the
 // order of the contract. The scenario "empty" has no item. rescan() answers and changes nothing.
@@ -49,6 +52,22 @@ public:
     void playWith(const QString &profile, const QString &item) override;
     void playWithCandidates(const QString &profile, const QString &item) override;
     void setPlayWith(const QString &profile, const QString &key, const QString &app, bool allProfiles) override;
+    // RUY-1879, Home, by Library1's rules (MockHomeLayout), kept per profile in memory. What the profile's list does not
+    // hold is gone: the mock's reads are always complete.
+    void getHome(const QString &profile) override;
+    void setHomeRowHidden(const QString &profile, const QString &row, bool hidden) override;
+    void moveHomeRow(const QString &profile, const QString &row, uint index) override;
+    void pinItem(const QString &profile, const QString &item) override;
+    void unpinItem(const QString &profile, const QString &item) override;
+    void movePin(const QString &profile, const QString &item, uint index) override;
+    void setItemHidden(const QString &profile, const QString &item, bool hidden) override;
+    // Tests only: a GetHome of `profile` whose reply (a snapshot of now) arrives after ms.
+    void getHomeDelayed(const QString &profile, int ms);
+    // Tests only: these Home calls (Library1 names, "GetHome" included) answer "failed" and change nothing until the
+    // list is changed or the mock is reset; an empty list ends it.
+    void setFailingHomeCalls(const QStringList &calls) { m_failingHome = calls; }
+    // Tests only: `profile` has these rows from now on (an app's row, or one no service knows), announced as HomeChanged.
+    void setHomeRows(const QString &profile, const QList<LibraryHomeRow> &rows);
     // PlayWith's answer computed now, as playWith delivers it: the mock Session's resolver of a ROM's app (RUY-1683).
     PlayWithAnswer playWithAnswer(const QString &profile, const QString &item) const;
     // Tests only: an installed emulator app that declares `systems` (a candidate the mock Session may not know,
@@ -79,8 +98,8 @@ public:
     // items unplayed and two ROM entries, a two-disc set and an unavailable cartridge: RUY-144), or "playwith" (the
     // "roms" scenario and two emulator apps: DuckStation plays psx, Mednafen psx and snes; RUY-1413), or
     // "covers:<dir>" (sixteen games with one art role each: the shapes a cover card gets, RUY-1954). Every scenario
-    // lists the pinned runner again and forgets the runner choices, the links, the preferences, the Play with choices
-    // and the temporary guests.
+    // lists the pinned runner again and forgets the runner choices, the links, the preferences, the Play with choices,
+    // the temporary guests and the Homes.
     void reset(const QString &scenario);
     // Tests only: drops the item and announces the change (Library1's ItemsChanged after an app went).
     void removeItem(const QString &id);
@@ -101,6 +120,15 @@ private:
     // An installation call's answer, one event-loop turn later, after itemsChanged when the active
     // profile's list changed.
     void answerInstallationCall(const QString &profile, const QString &call, const QString &status, bool changed);
+    // The installations profile's Home calls know, with the games they are in (its links' missing ones too).
+    MockHomeLayout::Holders homeHolders(const QString &profile) const;
+    // As Library1, before a change of profile's links or preferences: its Home is settled while the links still say
+    // which game a gone installation was in.
+    void settleHome(const QString &profile);
+    // A Home setter: change (its answer a Library1 status) on the profile's settled layout, stored when "ok", and the
+    // answer one event-loop turn later, after homeChanged when what GetHome answers changed.
+    void changeHome(const QString &profile, const QString &call, const QString &target, bool hidden,
+                    const std::function<QString(MockHomeLayout &, const MockHomeLayout::Holders &)> &change);
     // Play with: the system of ROM item id ("" when the mock has no such ROM), the candidates for system (by name, then
     // app id), whether a system is known, and the app Play uses with its origin ({"", ""} when none).
     QString romSystemOf(const QString &item) const;
@@ -129,5 +157,7 @@ private:
     QMap<QString, QMap<QString, QString>> m_playWith;   // profile -> Play with key -> app
     QMap<QString, QString> m_playWithAll;               // the all-profiles layer: key -> app
     QStringList m_temporaryGuests;
-    int m_pending = 0; // ListItems and ListRunners replies not delivered yet
+    QMap<QString, MockHomeLayout> m_homes;              // profile -> its Home
+    QStringList m_failingHome;                          // Home calls that answer "failed"
+    int m_pending = 0; // ListItems, ListRunners and GetHome replies not delivered yet
 };

@@ -111,26 +111,66 @@ fn a_99_track_disc_and_its_cue_are_100_members_and_import() {
     assert_eq!(run.entries()[0].members.len(), 100);
 }
 
+/// ADR-048 A26: a gdi is the Dreamcast's by its descriptor and hashes its largest data track, loose,
+/// in an archive and as the first disc of an m3u.
 #[test]
-fn a_gdi_is_one_entry_whose_hash_is_its_first_data_track() {
-    let t1 = bytes("gd t1", 2352);
+fn a_gdi_is_one_dreamcast_entry_whose_hash_is_its_largest_data_track() {
+    let gdi = |n: u8| {
+        format!("3\n1 0 4 2352 {n}t1.bin 0\n2 756 0 2352 {n}t2.raw 0\n3 45000 4 2352 {n}t3.bin 0\n")
+    };
+    let large = |tag: &str| bytes(tag, 9 * 2352);
+    let tracks = |n: u8, tag: &str| {
+        [
+            (format!("{n}t1.bin"), bytes(&format!("{tag} {n}t1"), 2352)),
+            (format!("{n}t2.raw"), large(&format!("{tag} {n}t2"))),
+            (format!("{n}t3.bin"), large(&format!("{tag} {n}t3"))),
+        ]
+    };
     let mut drive = FakeDrive::new();
+    drive.file("dc/Game.gdi", gdi(1));
+    for (name, data) in tracks(1, "loose") {
+        drive.file(&format!("dc/{name}"), data);
+    }
+    let mut zipped = vec![Z::file("Zip.gdi", gdi(1))];
+    zipped.extend(tracks(1, "zip").map(|(name, data)| Z::file(&name, data)));
+    drive.file("dc.zip", zip(&zipped));
     drive
-        .file("dc/Game.gdi", "3\n1 0 4 2352 track01.bin 0\n2 756 0 2352 track02.raw 0\n3 45000 4 2352 track03.bin 0\n")
-        .file("dc/track01.bin", t1.clone())
-        .file("dc/track02.raw", bytes("gd t2", 2352))
-        .file("dc/track03.bin", bytes("gd t3", 2352));
+        .file("two/Two.m3u", "d1.gdi\nd2.gdi\n")
+        .file("two/d1.gdi", gdi(1))
+        .file("two/d2.gdi", gdi(2));
+    for (name, data) in tracks(1, "m3u").into_iter().chain(tracks(2, "m3u")) {
+        drive.file(&format!("two/{name}"), data);
+    }
     let run = run(&drive);
+    assert_eq!(run.codes(), Vec::<Problem>::new());
+    let scanned = common::scan(&drive);
+    let groups: Vec<&str> = scanned.scanned().iter().map(|e| e.group.as_str()).collect();
+    assert_eq!(groups, ["dreamcast"; 3]);
+    let mut got: Vec<_> = run
+        .entries()
+        .iter()
+        .map(|e| {
+            let place = if e.inner.is_empty() {
+                &e.path
+            } else {
+                &e.inner
+            };
+            (place.clone(), e.sha1_hex(), e.members.len())
+        })
+        .collect();
+    got.sort();
+    let want = |place: &str, tag: &str, members| {
+        let sha1 = digest::of(&large(&format!("{tag} 1t3"))).sha1_hex();
+        (place.to_string(), sha1, members)
+    };
     assert_eq!(
-        run.shapes(),
-        [(
-            "gdi".to_string(),
-            "dc/Game.gdi".to_string(),
-            String::new(),
-            names(&["Game.gdi", "track01.bin", "track02.raw", "track03.bin"])
-        )]
+        got,
+        [
+            want("Zip.gdi", "zip", 4),
+            want("dc/Game.gdi", "loose", 4),
+            want("two/Two.m3u", "m3u", 9),
+        ]
     );
-    assert_eq!(run.entries()[0].sha1_hex(), digest::of(&t1).sha1_hex());
 }
 
 /// RUY-1530 (ADR-048 A11 point 7): the order the importer sends (descriptor first, primary a file

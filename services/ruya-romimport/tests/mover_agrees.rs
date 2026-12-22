@@ -49,8 +49,25 @@ fn drive() -> FakeDrive {
     let cue = |bin: &str| format!("FILE \"{bin}\" BINARY\n  TRACK 01 MODE1/2048\n");
     let mut megadrive = vec![0u8; 0x200];
     megadrive[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+    let gdi = "2\n1 0 4 2352 t1.bin 0\n2 45000 4 2352 t2.bin 0\n";
     let mut drive = FakeDrive::new();
     drive
+        // GD-ROM sets: the descriptor names the system, wherever the set is (A26).
+        .file("dc/Loose.gdi", gdi)
+        .file("dc/t1.bin", *b"dc 1")
+        .file("dc/t2.bin", *b"dc track 2")
+        .file("dc2/Two.m3u", "One.gdi\n")
+        .file("dc2/One.gdi", gdi)
+        .file("dc2/t1.bin", *b"m3u 1")
+        .file("dc2/t2.bin", *b"m3u track 2")
+        .file(
+            "dc.zip",
+            zip(&[
+                Z::file("Zipped.gdi", gdi),
+                Z::file("t1.bin", *b"zip 1"),
+                Z::file("t2.bin", *b"zip track 2"),
+            ]),
+        )
         .file("Loose.nes", *b"loose nes")
         .file("Loose.sfc", *b"loose snes")
         .file("Loose.iso", xiso(&["default.xbe", "loose"]))
@@ -157,7 +174,7 @@ fn the_helper_and_the_mover_choose_the_same_entries_for_every_choice_of_rows() {
     let rows = rows();
     assert_eq!(
         rows.iter().map(String::as_str).collect::<Vec<_>>(),
-        ["", "nes", "snes", "xbox"],
+        ["", "dreamcast", "nes", "snes", "xbox"],
         "the drive covers these rows"
     );
     let rows: Vec<String> = rows.into_iter().collect();
