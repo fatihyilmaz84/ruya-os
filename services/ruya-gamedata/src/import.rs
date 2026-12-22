@@ -43,7 +43,6 @@ use ruya_romimport_wire::wire::{self, Message, Wanted, MAX_MESSAGE};
 use ruya_romimport_wire::{Failure, Problem, Refusal};
 
 use crate::collection::Shared;
-use crate::helper::Exchange;
 use crate::jobs::{
     Control, Jobs, PHASE_COPY, REASON_BAD_ARCHIVE, REASON_COLLECTION, REASON_HELPER,
     REASON_NO_SPACE,
@@ -51,6 +50,7 @@ use crate::jobs::{
 use crate::mover::{Moved, Outcome, StagedEntry, StagedMember};
 use crate::refusals::Refusals;
 use crate::status::Status;
+use ruya_seqpacket::client::{Client, Exchange};
 use ruya_systems::Systems;
 
 /// How long one receive from the helper may wait: its walk sends nothing for up to its
@@ -239,7 +239,7 @@ pub(crate) fn ask_helper(
     control: &Control,
     request: &wire::Request,
     fds: &[std::os::fd::BorrowedFd<'_>],
-) -> io::Result<crate::helper::Connection> {
+) -> io::Result<Client> {
     use std::os::fd::AsFd as _;
     let sock = ruya_seqpacket::connect(socket, WAIT)?;
     let stop = sock.try_clone()?;
@@ -248,7 +248,7 @@ pub(crate) fn ask_helper(
         let _ = ruya_seqpacket::shutdown(stop.as_fd());
     })));
     ruya_seqpacket::send_with_fds(sock.as_fd(), &wire::encode_request(request), fds)?;
-    Ok(crate::helper::Connection(sock))
+    Ok(Client(sock))
 }
 
 /// What one job does outside its own logic (module docs): [`HelperRun`] on Linux, a fake in tests.
@@ -397,10 +397,7 @@ pub struct HelperRun {
 pub type Added = Box<dyn Fn(&[String]) + Send>;
 
 impl ImportIo for HelperRun {
-    #[cfg(target_os = "linux")]
-    type Conn = crate::helper::Connection;
-    #[cfg(not(target_os = "linux"))]
-    type Conn = NoConnection;
+    type Conn = Client;
 
     fn free_bytes(&self) -> io::Result<u64> {
         crate::fsio::free_bytes(&self.folders.collection)
@@ -489,20 +486,6 @@ impl ImportIo for HelperRun {
                 );
             }
         }
-    }
-}
-
-/// Off Linux there is no connection to the helper.
-#[cfg(not(target_os = "linux"))]
-pub struct NoConnection;
-
-#[cfg(not(target_os = "linux"))]
-impl Exchange for NoConnection {
-    fn send(&mut self, _: &[u8]) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-    fn receive(&mut self, _: usize) -> io::Result<Vec<u8>> {
-        Err(io::ErrorKind::Unsupported.into())
     }
 }
 

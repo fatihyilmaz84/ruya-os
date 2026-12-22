@@ -17,6 +17,7 @@ import RuyaKit
 //    the Hold ring at the row's right end (Accept then acts on release, a tap as before). Hint: A <verb>, Start Options.
 //  - `hasOptions` and `acceptOpensOptions`: several actions and none main; A opens the menu on press (no hold, no
 //    ring) and so does Start. Hint: A Options.
+// Focused, either shows the options mark (OptionsMark) at its right end; its place is kept free at rest too, so nothing moves.
 // While the menu is open the owner sets `anchored`: `selectedFill` and a DemiBold label, no ring.
 // A row with `enabled: false` is a message: flat like a fact, never focused, with an info icon.
 SettingControl {
@@ -34,8 +35,13 @@ SettingControl {
     readonly property bool isAction: kind === "action" && !isFact
     readonly property bool isPage: kind === "page" && !isFact
     readonly property bool isCurrent: current && kind === "item" && !isFact
-    // The room the mark at the right end takes: its box plus the gap to the value.
+    // The room the chevron or the current mark at the right end takes: its box plus the gap to the value.
     readonly property real markWidth: Theme.iconM + Theme.spaceXxs
+    // The options mark lies `optionsMarkInset` from the right edge; what the row shows at its right end stops `endInset` from
+    // that edge: `spaceS` before the mark's box, so its dots never read as an ellipsis of the value, or `spaceS` (a chevron, the current mark) or `spaceL` (the value) from the edge.
+    readonly property real optionsMarkInset: 26 // token-ok: component-local, 04 §5
+    readonly property bool hasEndMark: isPage || isCurrent
+    readonly property real endInset: hasOptions && !isFact ? optionsMarkInset + Theme.iconM + Theme.spaceS : hasEndMark ? Theme.spaceS : Theme.spaceL
 
     // The row has an Options menu; see above. `acceptOpensOptions` makes A open it.
     property bool hasOptions: false
@@ -68,23 +74,23 @@ SettingControl {
     // What the right end takes beyond the usual spaceL margin, for the label and detail to end before.
     trailingWidth: isAction ? 0
                    : (value !== "" ? valueText.width + Theme.spaceS * u : 0)
-                     + (isPage || isCurrent ? (markWidth + Theme.spaceS - Theme.spaceL) * u : 0)
+                     + ((hasEndMark ? markWidth : 0) + endInset - Theme.spaceL) * u
 
     Text {
         id: valueText
         objectName: "value"
         visible: !row.isAction
-        // The value ends `spaceXxs` before the mark's box, or `spaceL` from the edge with no mark.
+        // The value ends `spaceXxs` before the chevron or the current mark, or `endInset` from the edge with neither.
         anchors {
             right: row.isPage ? chevron.left : row.isCurrent ? currentMark.left : parent.right
-            rightMargin: (row.isPage || row.isCurrent ? Theme.spaceXxs : Theme.spaceL) * row.u
+            rightMargin: (row.hasEndMark ? Theme.spaceXxs : row.endInset) * row.u
             verticalCenter: parent.verticalCenter
         }
         // A value never takes more than half the row (04 §5), so the label always stays readable; a longer one is elided.
         // The label comes first (RUY-609): the value gets only what the label leaves (its whole width, the gap and the
         // mark), but at least a quarter of the row, and then the label elides instead.
         readonly property real labelLeaves: row.width - row.labelLeft - row.labelWanted -Theme.spaceS * row.u
-                                            - (row.isPage || row.isCurrent ? Theme.spaceS + row.markWidth : Theme.spaceL) * row.u
+                                            - (row.endInset + (row.hasEndMark ? row.markWidth : 0)) * row.u
         width: Math.min(implicitWidth, row.width * 0.5, Math.max(row.width * 0.25, labelLeaves))     // 0.5, 0.25: layout ratios, not design tokens
         elide: Text.ElideRight
         horizontalAlignment: Text.AlignRight
@@ -101,7 +107,7 @@ SettingControl {
         objectName: "chevron"
         visible: row.isPage
         opacity: row.endOpacity
-        anchors { right: parent.right; rightMargin: Theme.spaceS * row.u; verticalCenter: parent.verticalCenter }
+        anchors { right: parent.right; rightMargin: row.endInset * row.u; verticalCenter: parent.verticalCenter }
         u: row.u
         name: "chevron_right"
         color: Qt.alpha(Theme.text, row.dimmed ? Theme.disabledOpacity : 1)
@@ -113,11 +119,22 @@ SettingControl {
         objectName: "currentMark"
         visible: row.isCurrent
         opacity: row.endOpacity
-        anchors { right: parent.right; rightMargin: Theme.spaceS * row.u; verticalCenter: parent.verticalCenter }
+        anchors { right: parent.right; rightMargin: row.endInset * row.u; verticalCenter: parent.verticalCenter }
         u: row.u
         name: "check_circle"
         filled: true
         color: Qt.alpha(Theme.text, row.dimmed ? Theme.disabledOpacity : 1)
+    }
+
+    // The options mark, built only for a row that has a menu.
+    Loader {
+        anchors { right: parent.right; rightMargin: row.optionsMarkInset * row.u; verticalCenter: parent.verticalCenter }
+        active: row.hasOptions && !row.isFact
+        sourceComponent: OptionsMark {
+            objectName: "rowOptionsMark"
+            u: row.u
+            shown: row.optionsOffered && row.activeFocus && !row.anchored && !(row.hold?.ringShown ?? false)
+        }
     }
 
     // While the Hold ring shows, what the row shows at its right end (the value, the current mark, a chevron) gives way to

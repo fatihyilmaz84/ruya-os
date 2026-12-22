@@ -14,8 +14,23 @@ Item {
     height: 720
 
     Component {
+        id: gridComponent
+        ArtGrid { objectName: "aloneGrid"; placeWidth: 1200; height: 600; ids: ["a", "b", "c"]; focus: false }
+    }
+    SignalSpy { id: tappedSpy; signalName: "tapped" }
+
+    Component {
         id: shellComponent
         Shell { anchors.fill: parent; version: "test"; focus: true }
+    }
+    // What Main.qml does under --reverse.
+    Component {
+        id: mirroredShellComponent
+        Shell {
+            anchors.fill: parent; version: "test"; focus: true
+            LayoutMirroring.enabled: true
+            LayoutMirroring.childrenInherit: true
+        }
     }
 
     TestCase {
@@ -46,16 +61,16 @@ Item {
         }
 
         // Open the page of `section` ("games" or "apps") with the grid focused, in a library of `items` items.
-        function start(scenario, items, section) {
+        function start(scenario, items, section, component) {
             Library.resetMockForTests(scenario)
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
-            tc.shell = createTemporaryObject(shellComponent, host)
+            tc.shell = createTemporaryObject(component ?? shellComponent, host)
             verify(tc.shell)
             tc.shell.forceActiveFocus()
             tryVerify(() => Profiles.profiles.length === 3)
             tryVerify(() => find("profileList").activeFocus, 2000, "picker has focus on start")
-            keyClick(Qt.Key_Right)
+            keyClick(tc.shell.LayoutMirroring.enabled ? Qt.Key_Left : Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(Profiles, "activeProfile", "p2")
             tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
@@ -191,6 +206,50 @@ Item {
             checkCards(apps, false, 544, 3, "Apps, large")
         }
 
+        // The title of the page a grid is on.
+        function titleOf(grid) {
+            let page = grid.parent
+            while (!findChild(page, "pageTitle"))
+                page = page.parent
+            return findChild(page, "pageTitle")
+        }
+
+        // The first card starts where the title does, the leftover width at the other side, at every UI size, resolution and
+        // overscan (04 §5.2 "Left edge"); mirrored, it starts at the safe area's right edge.
+        function test_the_grid_starts_at_the_edge_data() {
+            return [{ tag: "games", section: "games", scenario: "manygames", items: 18 },
+                    { tag: "apps", section: "apps", scenario: "apps", items: 19 },
+                    { tag: "games-mirrored", section: "games", scenario: "manygames", items: 18, mirrored: true },
+                    { tag: "apps-mirrored", section: "apps", scenario: "apps", items: 19, mirrored: true }]
+        }
+        function test_the_grid_starts_at_the_edge(data) {
+            const grid = start(data.scenario, data.items, data.section, data.mirrored ? mirroredShellComponent : shellComponent)
+            compare(grid.currentIndex, 0)
+            for (const [w, h] of [[1920, 1080], [1280, 720]]) {
+                for (const overscan of [0, 0.05, 0.1]) {
+                    for (const scale of [100, 125, 150, 200]) {
+                        size(w, h)
+                        DeviceSettings.overscan = overscan
+                        Display.setUiScale(scale)
+                        tryCompare(Theme, "uiScale", scale / 100)
+                        const at = w + "x" + h + ", overscan " + overscan + ", " + scale + " %"
+                        // The card's place in the row, not mapped: the focused card is scaled.
+                        const cardX = () => grid.mapToItem(tc.shell, 0, 0).x + grid.currentItem.x - grid.contentX
+                        if (data.mirrored) {
+                            tryVerify(() => grid.currentItem && Math.abs(cardX() + grid.currentItem.width - w * (1 - overscan)) < 0.5, 2000, at)
+                        } else {
+                            const titleX = () => titleOf(grid).mapToItem(tc.shell, 0, 0).x
+                            tryVerify(() => Math.abs(titleX() - w * overscan) < 0.5, 2000, at + ": the title")
+                            tryVerify(() => grid.currentItem && Math.abs(cardX() - titleX()) < 0.5, 2000, at)
+                        }
+                        // Its glow has its room inside the grid's clip.
+                        const x = grid.currentItem.x - grid.contentX
+                        verify(x >= grid.glowPad - 0.5 && x + grid.currentItem.width <= grid.width - grid.glowPad + 0.5, at + ": the glow room")
+                    }
+                }
+            }
+        }
+
         function test_games_small_scrolls_by_whole_rows() {
             size(1920, 1080)
             const grid = start("manygames", 18, "games")
@@ -214,9 +273,6 @@ Item {
             keyClick(Qt.Key_Down)
             compare(grid.currentIndex, 15)
             checkFocusedClear(grid, "the last game")
-            grid.focusNear(15)                                      // the cursor's place after an uninstall
-            verify(grid.activeFocus)
-            compare(grid.currentIndex, 15)
             keyClick(Qt.Key_Up)
             compare(grid.currentIndex, 9)
             checkFocusedClear(grid, "one row up")
@@ -327,6 +383,135 @@ Item {
             checkFocusedClear(grid, "the first row")
         }
 
+        // ---- a change of the list ----
+
+        // Before the player has been in the grid the cursor stays at the first place; then it follows its item.
+        function test_the_cursor_follows_its_item_once_entered() {
+            const grid = createTemporaryObject(gridComponent, host)
+            compare(grid.currentItem.itemId, "a")
+            grid.ids = ["new", "a", "b", "c"]
+            compare(grid.currentIndex, 0)
+            compare(grid.currentItem.itemId, "new", "what arrives in front is shown first")
+            grid.forceActiveFocus()
+            const card = grid.currentItem
+            grid.ids = ["newer", "a", "new", "b", "c"]
+            compare(grid.currentIndex, 2)
+            compare(grid.currentItem, card, "the same card, at its new place")
+            grid.ids = ["newer", "a", "b", "c"]
+            compare(grid.currentItem.itemId, "b", "the next one when its item left")
+            grid.ids = ["newer", "a"]
+            compare(grid.currentItem.itemId, "a", "else the last one")
+        }
+
+        // The list moved the cursor, not the player: no move sound. A key of the player has one.
+        function test_a_change_of_the_list_makes_no_move_sound() {
+            const grid = createTemporaryObject(gridComponent, host)
+            grid.forceActiveFocus()
+            const heard = SoundPlayer.navigateCount
+            grid.ids = ["new", "a", "b", "c"]
+            compare(grid.currentIndex, 1)
+            compare(SoundPlayer.navigateCount, heard)
+            keyClick(Qt.Key_Right)
+            compare(SoundPlayer.navigateCount, heard + 1)
+        }
+
+        // What a long grid shows after cards changed their place: every cell in the view has its own item, on whole rows, and
+        // the current card is in the clear zone with only the cut ones at the cue's opacity. "" or what is wrong.
+        function wrongCells(grid) {
+            const cards = {}
+            for (const c of grid.contentItem.children) {
+                if (c instanceof CardBase && c.visible)
+                    cards[c.itemId] = c
+            }
+            let wrong = onWholeRow(grid) ? "" : " not on a whole row"
+            for (let i = 0; i < grid.ids.length; ++i) {
+                const x = (i % grid.columns) * grid.cellWidth
+                const y = grid.originY + Math.floor(i / grid.columns) * grid.cellHeight
+                if (y + grid.cardHeight <= grid.contentY || y >= grid.contentY + grid.height)
+                    continue
+                const card = cards[grid.ids[i]]
+                if (!card)
+                    wrong += " empty:" + i
+                else if (Math.abs(card.x - x) > 0.5 || Math.abs(card.y - y) > 0.5)
+                    wrong += " elsewhere:" + i
+            }
+            const at = grid.currentItem ? grid.currentItem.y - grid.contentY : -1
+            if (at < grid.glowPadV - 1 || at + grid.cardHeight > grid.clearBottom + 1)
+                wrong += " current card at " + at
+            return wrong
+        }
+        function moved(list, from, to) {
+            const out = list.slice()
+            out.splice(to, 0, out.splice(from, 1)[0])
+            return out
+        }
+
+        function test_cards_that_change_place_data() {
+            const out = []
+            for (const cover of [false, true]) {
+                for (const count of [6, 14, 24, 40]) {
+                    // The sizes of 1080p and of 720p: a wrong origin shows with whole margins only, so at 1080p.
+                    for (const u of [1, 2 / 3])
+                        out.push({ tag: (cover ? "covers " : "wide ") + count + (u === 1 ? ", 1080p" : ", 720p"), cover: cover, count: count, u: u })
+                }
+            }
+            return out
+        }
+        function test_cards_that_change_place(data) {
+            const n = data.count
+            const changes = {
+                "first to the end": (l, at) => moved(l, 0, n - 1),
+                "current to the end": (l, at) => moved(l, at, n - 1),
+                "first to the middle": (l, at) => moved(l, 0, n >> 1),
+                "current to the front": (l, at) => moved(l, at, 0),
+                "reversed": (l, at) => l.slice().reverse(),
+                "a third stays": (l, at) => l.filter((id, i) => i % 3 === at % 3)
+            }
+            const list = Array.from({ length: n }, (x, i) => "item" + i)
+            for (const name in changes) {
+                for (let at = 0; at < n; at += 3) {                 // what the view shifts depends on where it is scrolled
+                    const grid = createTemporaryObject(gridComponent, host, { u: data.u, placeWidth: 1728 * data.u, height: 960 * data.u, cover: data.cover, ids: list })
+                    compare(grid.columns, data.cover ? 6 : 4)
+                    grid.forceActiveFocus()
+                    grid.currentIndex = at
+                    grid.ids = changes[name](list, at)
+                    const what = name + ", cursor " + at + ":"
+                    compare(what + wrongCells(grid), what, "at once")
+                    compare(grid.currentItem.itemId, list[at])
+                    wait(0)
+                    compare(what + wrongCells(grid), what, "and after the turn")
+                    keyClick(Qt.Key_Up)
+                    compare(what + wrongCells(grid), what, "and after Up")
+                    grid.destroy()
+                }
+            }
+        }
+
+        // A held A belongs to the item it was pressed on, wherever that goes.
+        function test_a_held_accept_stays_with_its_item() {
+            const grid = createTemporaryObject(gridComponent, host)
+            tappedSpy.target = findChild(grid, "aloneHold")
+            tappedSpy.clear()
+            grid.forceActiveFocus()
+            keyPress(Qt.Key_Return)
+            grid.ids = ["new", "a", "b", "c"]
+            compare(grid.currentItem.itemId, "a")
+            keyRelease(Qt.Key_Return)
+            compare(tappedSpy.count, 1, "it only moved")
+            tappedSpy.target = null
+        }
+        function test_a_held_accept_ends_when_its_item_leaves() {
+            const grid = createTemporaryObject(gridComponent, host)
+            tappedSpy.target = findChild(grid, "aloneHold")
+            tappedSpy.clear()
+            grid.forceActiveFocus()
+            keyPress(Qt.Key_Return)
+            grid.ids = ["b", "c"]
+            keyRelease(Qt.Key_Return)
+            compare(tappedSpy.count, 0, "it does not start the next one")
+            tappedSpy.target = null
+        }
+
         // ---- screenshots (dev.ps1 shots): the focused card on the last row, the caption clear of the shade ----
 
         // Open the page at the size and walk down to the last row; the test function saves the picture.
@@ -409,6 +594,16 @@ Item {
             Display.setUiScale(125)
             prepareCoverShot(1920, 1080, "en", "medium")
             grabImage(tc.shell).save(shotsDir + "/" + "covergrid-ui125-1080" + ".png")
+        }
+
+        function test_zz_screenshots_apps_ui_125() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Display.setUiScale(125)
+            size(1920, 1080)
+            start("apps", 19, "apps")
+            wait(2400)
+            grabImage(tc.shell).save(shotsDir + "/artgrid-apps-ui125-1080.png")
         }
 
         function test_zz_screenshots_games_daylight_720() {

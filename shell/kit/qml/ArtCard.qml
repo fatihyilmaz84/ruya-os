@@ -11,6 +11,10 @@ CardBase {
     // the top. The card, its focus layers, shadow, ring and pulse are the same ones: one card-focus implementation.
     property bool headlineCaption: false
     readonly property real captionSide: (headlineCaption ? Theme.spaceM : Theme.spaceS) * u
+    // Its owner's cards have Options menus: the caption ends before the options mark's place, focused or not, so the title
+    // does not change with the focus.
+    property bool optionsPlace: false
+    readonly property real captionEnd: optionsPlace ? (2 * Theme.spaceXs + Theme.iconM) * u : captionSide
     readonly property real captionFoot: (headlineCaption ? 20 : Theme.spaceS) * u // token-ok: component-local, DS-1 (04 §5.6)
 
     implicitWidth: Theme.cardWidthShelf * u
@@ -30,7 +34,7 @@ CardBase {
         },
         Text {
             objectName: "artCardTitle"
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: card.captionSide; rightMargin: card.captionSide }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: card.captionSide; rightMargin: card.captionEnd }
             // Above the detail line when there is one.
             anchors.bottomMargin: card.captionFoot + (detailLine.visible ? detailLine.height : 0)
             textFormat: Text.PlainText
@@ -44,7 +48,7 @@ CardBase {
             id: detailLine
             objectName: "artCardDetail"
             visible: card.detail.length > 0
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: card.captionSide; rightMargin: card.captionSide; bottomMargin: card.captionFoot }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: card.captionSide; rightMargin: card.captionEnd; bottomMargin: card.captionFoot }
             textFormat: Text.PlainText
             text: card.detail
             color: Theme.text

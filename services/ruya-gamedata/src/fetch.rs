@@ -2,14 +2,14 @@
 //! identification table ([`fetch_dat`]) or one identified entry's box art ([`fetch_art`],
 //! RUY-1797), each fetched on a new connection to its socket (`ruya-romfetch.socket`,
 //! `SOCK_SEQPACKET`, one request per connection). The request and the reply are the wire crate's
-//! (`ruya_romfetch_wire`: `Request::line`, `decode_header`, `Body`, `webp_header_ok`); this module
+//! (`ruya_romfetch_wire`: `Request::line`, `decode_header`) and `ruya_seqpacket::body`'s; this module
 //! only exchanges them (one body loop, [`ask`]), so the service links no HTTP or TLS code and
 //! parses nothing from the network but that reply. A table is handed back as bytes: the caller
 //! (`ident.rs`) decodes them with `table::decode`, which checks every rule again, before it keeps
 //! or stores anything. A cover is handed back only when it passed the wire's `MAX_WEBP` cap (in
 //! the header) and its one header and size check, `webp_header_ok`; nothing decodes it here.
 //!
-//! The exchange runs over an injected [`Exchange`] (`helper.rs`), so the reading of the reply is
+//! The exchange runs over an injected [`Exchange`] (`ruya_seqpacket::client`), so the reading of the reply is
 //! tested on any host; [`Helper`] is the Linux connection (`ruya_seqpacket::connect`), where each
 //! send and each receive gives up after [`WAIT`]. Whether a fetch may happen at all is the
 //! caller's rule (artwork on, a dat set, no failure this run: `ident.rs`; an identified entry
@@ -21,12 +21,12 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ruya_romfetch_wire::reply::{decode_header, webp_header_ok, Body, Header, Refusal, MAX_HEADER};
+use ruya_romfetch_wire::reply::{decode_header, Header, Refusal, MAX_WEBP};
 use ruya_romfetch_wire::request::{ArtKind, Request};
+use ruya_seqpacket::body::{webp_header_ok, MAX_HEADER};
+use ruya_seqpacket::client::{Client, Exchange};
 use ruya_seqpacket::WireError;
 use ruya_systems::System;
-
-pub use crate::helper::Exchange;
 
 /// How long one send or one receive on the helper's connection may take: longer than the
 /// helper's own overall timeout for a fetch (`ruya-romfetch`'s `fetch::GLOBAL_TIMEOUT`, 120 s), so
@@ -113,7 +113,7 @@ pub fn fetch_art(
         title: title.to_owned(),
     };
     let bytes = ask(conn, &request, Kind::Webp)?;
-    if !webp_header_ok(&bytes) {
+    if !webp_header_ok(&bytes, MAX_WEBP) {
         return Err(WireError("the body is not a WebP").into());
     }
     Ok(bytes)
@@ -143,7 +143,7 @@ fn ask(conn: &mut impl Exchange, request: &Request, kind: Kind) -> Result<Vec<u8
         }
     }
     // An `ok` header always announces a body.
-    let mut body = Body::of(header).expect("an ok header has a body");
+    let mut body = header.body().expect("an ok header has a body");
     while !body.is_complete() {
         let message = conn.receive(body.next_len())?;
         body.push(&message)?;
@@ -167,31 +167,17 @@ impl Helper {
 
     /// A new connection to the socket, each send and receive bounded by [`WAIT`].
     #[cfg(target_os = "linux")]
-    fn connect(&self) -> Result<crate::helper::Connection, FetchError> {
+    fn connect(&self) -> Result<Client, FetchError> {
         let socket = ruya_seqpacket::connect(&self.socket, WAIT)?;
-        Ok(crate::helper::Connection(socket))
+        Ok(Client(socket))
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn connect(&self) -> Result<NoConnection, FetchError> {
+    fn connect(&self) -> Result<Client, FetchError> {
         Err(FetchError::Io(io::Error::new(
             io::ErrorKind::Unsupported,
             format!("no ROM fetch helper off Linux ({})", self.socket.display()),
         )))
-    }
-}
-
-/// Off Linux there is no connection: [`Helper::connect`] always fails, so none is ever made.
-#[cfg(not(target_os = "linux"))]
-pub enum NoConnection {}
-
-#[cfg(not(target_os = "linux"))]
-impl Exchange for NoConnection {
-    fn send(&mut self, _message: &[u8]) -> io::Result<()> {
-        match *self {}
-    }
-    fn receive(&mut self, _max: usize) -> io::Result<Vec<u8>> {
-        match *self {}
     }
 }
 
@@ -217,9 +203,10 @@ impl ArtSource for Helper {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use ruya_romfetch_wire::reply::{chunks, encode_header, CHUNK, MAX_WEBP};
+    use ruya_romfetch_wire::reply::encode_header;
     use ruya_romfetch_wire::request::RequestError;
     use ruya_romfetch_wire::table::{self, Row, Table};
+    use ruya_seqpacket::body::{chunks, CHUNK};
     use ruya_systems::Systems;
     use std::collections::VecDeque;
 

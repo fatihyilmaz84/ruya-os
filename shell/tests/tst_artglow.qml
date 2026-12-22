@@ -542,7 +542,7 @@ Item {
             compare(artOf(game).height, Theme.cardCoverHeight(Theme.cardWidthCover) * u)
             compare(game.height, artOf(game).height + Theme.cardCaptionHeight * u)
             compare(grid.cellWidth, game.width + Theme.cardGap * u)
-            // Room for the glow on every side, and the leftover width split between left and right.
+            // Room for the glow on every side; the first card at the place's left edge, the leftover width at the right.
             const pad = Theme.glowPad * u
             const columns = Math.round((grid.width - 2 * pad + Theme.cardGap * u) / grid.cellWidth)
             verify(columns >= 1)
@@ -553,7 +553,7 @@ Item {
             const right = grid.width - (grid.itemAtIndex(last).x - grid.contentX + grid.itemAtIndex(last).width)
             verify(left >= pad && right >= pad, "room for the glow: " + left + " / " + right + " >= " + pad)
             verify(Math.abs(left - right) < 1.5, "centred: " + left + " vs " + right)
-            verify(Math.abs(grid.x + grid.width / 2 - grid.parent.width / 2) < 1, "the grid is centred in its place")
+            fuzzyCompare(grid.x + left, 0, 0.5, "the first card starts at the left edge of its place")
             verify(grid.itemAtIndex(0).y - grid.contentY >= Math.min(Theme.glowPad, Theme.spaceM) * u, "room above the first row (the free gap, not more)")
             verify(grid.width <= grid.parent.width + 2 * pad + 0.5, "the columns fit the place")
             verify(grid.cellHeight - game.height - Theme.cardGap * u < 0.001)
@@ -664,7 +664,7 @@ Item {
             tryCompare(shadowB, "glowMix", 1, 3000)
             tryCompare(shadowA, "glowMix", 0, 3000)
             tryVerify(() => artOf(b).sampled, 60000)
-            verify(near(shadowB.glow, artOf(b).glowColor, 0.01))
+            tryVerify(() => near(shadowB.glow, artOf(b).glowColor, 0.01), 3000, "the glow fades to the sampled colour")
             verify(hueGap(artOf(a).glowColor.hslHue, artOf(b).glowColor.hslHue) > 0.2, "red and blue neighbours")
             tc.shell.destroy()
         }

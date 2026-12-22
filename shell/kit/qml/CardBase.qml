@@ -4,7 +4,7 @@ import RuyaKit
 // The base of the art cards (04 §5.2, RUY-1954): `ArtCard` (16:9, the title on the art) and `CoverCard` (2:3, the caption
 // under the art). It holds everything the cards share: the item, its state and the state pill in words, the art itself
 // (AppArt: the picture, else the initial on a tint from the id hash), the card focus (ring, scale, lift shadow, top sheen
-// and a one-time glare: 04 §3.8), the Hold ring, the Accept pulse and the accessible name. A card adds its proportions and
+// and a one-time glare: 04 §3.8), the Hold ring, the options mark, the Accept pulse and the accessible name. A card adds its proportions and
 // its caption. A new mark or state of a card goes here once. The owner sets `focused` from its view and handles Accept.
 Item {
     id: card
@@ -24,6 +24,9 @@ Item {
     // The Hold ring (HoldRing) on the art while the owner holds Accept on this card.
     property bool holdShown: false
     property real holdProgress: 0
+    // The options button opens a menu on it: the options mark (OptionsMark) shows while it is focused, and goes for the menu
+    // and the Hold ring. The owner sets it from the rule that puts Options in its hint bar.
+    property bool optionsOffered: false
     readonly property bool lit: focused || anchored
     property bool running: facts ? facts.running : false
     property bool closing: facts ? facts.closing : false    // Close game was asked and the game has not ended yet (T-458)
@@ -129,6 +132,14 @@ Item {
             text: card.stateText
             kind: card.closing ? "neutral" : card.running ? "success" : card.installing ? "info"
                 : card.unavailable ? "neutral" : card.unidentified ? "warning" : "neutral"
+        }
+
+        OptionsMark {
+            objectName: "cardOptionsMark"
+            anchors { right: parent.right; bottom: parent.bottom; margins: Theme.spaceXs * card.u }
+            u: card.u
+            onArt: true
+            shown: card.optionsOffered && card.focused && !card.anchored && !card.holdShown
         }
     }
 

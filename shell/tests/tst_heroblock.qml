@@ -47,6 +47,15 @@ Item {
             return hero
         }
 
+        // 04 §5.7: a line for the title, `spaceM`, the buttons; the same height without a title.
+        function test_it_is_218_high() {
+            const hero = makeHero()
+            compare(hero.height, 218)
+            compare(hero.playButton.mapToItem(hero, 0, 0).y, 134)
+            hero.title = ""
+            compare(hero.height, 218)
+        }
+
         function test_a_tap_on_the_dimmed_play_is_blocked_once() {
             const hero = makeHero()
             keyClick(Qt.Key_Return)

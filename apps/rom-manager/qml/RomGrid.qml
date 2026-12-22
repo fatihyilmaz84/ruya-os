@@ -7,8 +7,8 @@ import "modelSync.js" as ModelSync
 // kit's `RowGrid` (columns, glow room, whole-row scroll and the peek cue, shared with the shell's ArtGrid) with what the
 // ROM Manager's pages need. A page gives it the size of an item, the gap and a delegate. What it adds:
 //
-//   place     `x`, `y` and `height` from its parent (the page's content area): the first row rests at the area's top, y 258 at
-//             1080p, with the glow room above and below it; with `split` the columns start `inset` in (the cards, x 124)
+//   place     `y` and `height` from its parent (the page's content area): the first row rests at the area's top, y 258 at
+//             1080p, with the glow room above and below it
 //   model     `items` (a ListModel) is kept in step with the page's list by `apply()`: rows are matched by their key, so a
 //             delegate and the focus on it survive an update, and the focus follows the key: a removed focused row moves it
 //             to the next row, else the previous one
@@ -20,8 +20,6 @@ RowGrid {
 
     // The rows of the grid; the page fills it with `apply()`.
     readonly property ListModel items: ListModel {}
-    // A change of the rows is under way (`apply()`): the cursor moves with them, which is no step of the player's.
-    property bool applying: false
 
     // Accept on the current item, and Up from the first row.
     signal activated(int index)
@@ -48,12 +46,11 @@ RowGrid {
     function apply(wanted, keyRole) {
         const key = currentKey(keyRole)
         const was = currentIndex
-        applying = true
-        ModelSync.patch(items, wanted, (have, want) => have[keyRole] === want[keyRole])
-        const at = key === "" ? -1 : indexOfKey(keyRole, key)
-        currentIndex = items.count === 0 ? -1 : (at >= 0 ? at : (key === "" ? 0 : Math.min(Math.max(was, 0), items.count - 1)))
-        applying = false
-        Qt.callLater(scrollToCurrent)
+        changeList(() => {
+            ModelSync.patch(items, wanted, (have, want) => have[keyRole] === want[keyRole])
+            const at = key === "" ? -1 : indexOfKey(keyRole, key)
+            currentIndex = items.count === 0 ? -1 : (at >= 0 ? at : (key === "" ? 0 : Math.min(Math.max(was, 0), items.count - 1)))
+        })
     }
 
     function checkEnd() {
@@ -71,7 +68,6 @@ RowGrid {
         activated(currentIndex)
     }
 
-    x: inset - glowPad
     y: -glowPadV
     height: parent ? parent.height + 2 * glowPadV : 0
     placeWidth: parent ? parent.width : 0
@@ -82,7 +78,7 @@ RowGrid {
     Accessible.name: currentItem ? currentItem.Accessible.name : ""
 
     onCurrentIndexChanged: {
-        if (activeFocus && !applying)
+        if (activeFocus && !listChanging)
             Sfx.navigate()
         checkEnd()
     }

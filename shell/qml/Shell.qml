@@ -363,6 +363,7 @@ FocusScope {
         const record = recordOf(item)
         if (!record || !appShownTo(record.profile))
             return
+        optionsMenu.dismiss()           // a menu belongs to the page the window now covers
         appsBehindHome = false
         item.z = ++appRaise             // the newest on top: "Switch to" and Resume bring one to the front
         focusedApp = item
@@ -495,6 +496,8 @@ FocusScope {
             dropAllPages()       // the next sign-in starts at home
             homeSavedFocus = null
             homeColumn.reset()
+        } else {
+            heroArt.clear()      // never the last player's game while this one's Home is read
         }
         routeFocus()
     }
@@ -509,7 +512,7 @@ FocusScope {
             setupActive = true
             setup.start()
         }
-        heroArt.show(libraryEmpty ? null : heroItem)   // the change handler misses a first value
+        showHeroArt()            // the change handler misses a first value
         routeFocus()
     }
 
@@ -1718,9 +1721,13 @@ FocusScope {
             property bool showB: false
             // Settled on Home over no wallpaper: an art layer's fill is opaque (not `bare`), so nothing
             // of the backdrop under it can be seen (T-421).
-            readonly property bool covers: opacity >= 1 && !wallpaperLayer.has
+            readonly property bool covers: opacity >= 1 && !wallpaperLayer.has && !artA.seeThrough && !artB.seeThrough
 
             component ArtLayer: AppArt {
+                // Nothing was handed to it since the sign-in: the Backdrop shows, not an item's colour field, until the
+                // profile's Home is read.
+                property bool blank: true
+                readonly property bool seeThrough: blank && opacity > 0
                 anchors.fill: parent
                 radius: 0
                 clip: false
@@ -1738,15 +1745,25 @@ FocusScope {
                 // At least 1 px a side: before layout it decodes tiny and again once sized, never at file size.
                 decodeSize: Qt.size(Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
                                     Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
-                bare: wallpaperLayer.has     // over a wallpaper an item without art shows the wallpaper, not a colour field
+                bare: blank || wallpaperLayer.has     // over a wallpaper an item without art shows the wallpaper, not a colour field
                 Behavior on opacity { NumberAnimation { duration: Theme.tintMs; easing.type: Easing.InOutQuad } }
             }
             ArtLayer { id: artA; objectName: "heroArtA"; u: root.u; opacity: heroArt.showB ? 0 : 1 }
             ArtLayer { id: artB; objectName: "heroArtB"; u: root.u; opacity: heroArt.showB ? 1 : 0 }
 
+            function clear() {
+                for (const layer of [artA, artB]) {
+                    layer.blank = true
+                    layer.appId = ""
+                    layer.appName = ""
+                    layer.picture = ""
+                }
+            }
+
             function show(item) {
                 const to = showB ? artA : artB
                 const known = item && item.id
+                to.blank = false
                 to.appId = known ? item.id : ""
                 to.appName = known ? (item.title ?? "") : ""
                 to.picture = known ? ArtRoles.wide(item.art) : ""
@@ -1782,6 +1799,8 @@ FocusScope {
     function trayBackground() {
         if (!root.pageOpen) {
             const front = heroArt.showB ? artB : artA
+            if (front.blank && !wallpaperLayer.has)
+                return { kind: "backdrop", source: "", aspect: 0 }
             // A fitted picture (RUY-1823) is a colour ground with the picture inside the safe area: not measured, as a placeholder.
             if (front.picture.length > 0 && !front.fitted)
                 return { kind: "art", source: front.picture, aspect: front.width / Math.max(1, front.height),
@@ -2124,11 +2143,12 @@ FocusScope {
             anchors.fill: parent
             u: root.u
             marginX: root.marginX
-            rows: root.homeRows
-            slotTop: heroBlock.y + heroBlock.height + Theme.spaceM * root.u
+            rows: homeModel.rows
+            slotTop: root.homeTop + (262 + Theme.spaceM) * root.u // token-ok: the hero's room, component-local, 04 §5.7
             topLimit: root.homeTop
             clearBottom: hintShade.y
             optionsOpenFor: root.optionsOn && root.optionsSurface === "home" ? root.optionsItemId : ""
+            optionsOffered: root.homeOptionsAvailable
             runState: root.itemRunState
             onAccepted: root.playCard()
             onOptionsRequested: root.openCardOptions()
@@ -2143,7 +2163,7 @@ FocusScope {
             u: root.u
             width: Math.min(960 * root.u, root.width * 0.55)
             anchors { left: parent.left; leftMargin: root.marginX }
-            y: root.homeTop
+            y: homeColumn.slotTop - Theme.spaceM * root.u - height      // at the foot of its room: what it leaves free is artwork
             // Only where a whole row does not fit under it (04 §5.7): it makes room while the player is in the rows.
             opacity: homeColumn.raised ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: Theme.glideMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
@@ -2152,8 +2172,6 @@ FocusScope {
             title: root.libraryEmpty ? qsTr("Your library is empty") : (root.heroItem.title ?? "")
             // A .play app's logo replaces the title text (RUY-856); only for an item Library1 says is a .play app.
             logo: !root.libraryEmpty && root.heroItem.play === true && root.heroItem.art ? (root.heroItem.art.logo ?? "") : ""
-            // The installation Play uses, the game page's word (.play, Flatpak, Steam; RUY-137).
-            meta: root.libraryEmpty ? "" : InstallationText.playName(root.heroItem)
             primaryText: root.libraryEmpty ? qsTr("Open Store") : (root.heroClosing ? qsTr("Closing…") : root.heroRunning ? qsTr("Resume")
                                                                        : root.heroItem.kind === "app" ? qsTr("Open", "Button: start an app (a game says Play)") : qsTr("Play"))
             // Shown when Play can start the preferred installation, and whenever any installation runs or
@@ -2161,8 +2179,8 @@ FocusScope {
             primaryShown: root.libraryEmpty || root.heroRunning || root.heroClosing
                           || PortCopy.canPlay(root.heroItem.id ?? "")
             primaryDimmed: root.heroClosing
-            secondaryText: root.libraryEmpty ? "" : qsTr("Details")
-            holdEnabled: !root.libraryEmpty
+            secondaryText: root.homeBlank ? "" : qsTr("Details")
+            holdEnabled: !root.homeBlank
 
             onOptionsRequested: anchor => {
                 if (!root.openOptions("hero", root.heroItem.id, anchor, "pill", null))
@@ -2172,31 +2190,35 @@ FocusScope {
             onPrimaryBlocked: root.sayStillClosing(root.heroItem.title ?? root.heroItem.id)    // the only reason it is dimmed
             onSecondaryAccepted: root.openDetails()
             onUpRequested: { Sfx.navigate(); sectionNav.forceActiveFocus() }
-            onDownRequested: if (!root.libraryEmpty) { Sfx.navigate(); homeColumn.enter() }
+            onDownRequested: if (!root.homeBlank) { Sfx.navigate(); homeColumn.enter() }
         }
     }
 
     // The top of Home's content: `spaceM` under the top bar.
     readonly property real homeTop: Math.max(statusTray.y + statusTray.height, sectionNav.y + sectionNav.height) + Theme.spaceM * u
 
-    // The rows of Home (02 §1.10), as `HomeColumn` takes them. Continue playing: the running items first, then the last
-    // played ones, eight in all. Nothing played yet (no `lastPlayed`) but something installed: the first eight installed
-    // items instead, in the order the Games page uses (the library's), under the title "Installed" (T-183). Made from the
-    // whole list, not from `Library.recent`, which is cut to eight already.
-    readonly property bool nothingPlayed: !Library.items.some(i => i.lastPlayed > 0)
-    readonly property var homeRows: [{ id: "continue", title: nothingPlayed ? qsTr("Installed") : qsTr("Continue playing"),
-                                       ids: continueIds }]
-    readonly property var continueIds: {
-        const running = runningItemKey === "" ? [] : runningItemKey.split("|")
-        const rest = Library.items.filter(i => (nothingPlayed || i.lastPlayed > 0) && !running.includes(i.id)).map(i => i.id)
-        return running.concat(rest).slice(0, 8)
+    // The signed-in profile's Home and its own list are both read (a read that fails counts: the default Home, no items).
+    readonly property bool homeRead: Library.homeLoaded && Library.itemsLoaded
+    // The rows of Home (02 §1.10). None until the Home is read, so nothing shows that the player has hidden or moved. They do
+    // not wait for the profile's own list, which may never come (Library1 was not told who signed in): the items that are
+    // nobody's in particular show at once, and the Steam games join them.
+    HomeRowModel {
+        id: homeModel
+        items: Library.items
+        runningIds: root.runningItemKey === "" ? [] : root.runningItemKey.split("|")
+        layout: Library.homeRows
+        pinnedIds: Library.pinnedIds
+        hiddenIds: Library.hiddenItemIds
+        nowMs: TimeZone.nowMs       // ticks with the clock on the screen: an item leaves Recently added in the minute its time is up
     }
     // Running apps of the signed-in profile (T-147): their application ids, and the library items they
     // are (a string, so that the row is made again only when this set changes, not on every Session1
     // state change).
     readonly property var runningAppIds: Session.running.filter(r => r.profile === Profiles.activeProfile).map(r => r.appId)
-    readonly property string runningItemKey: Library.items.filter(i => gameAppIn(i.id, runningAppIds) !== "")
-                                                          .map(i => i.id).join("|")
+    readonly property string runningItemKey: {
+        const ids = runningAppIds.map(app => Library.itemForApp(app).id)
+        return ids.length === 0 ? "" : Library.items.filter(i => ids.includes(i.id)).map(i => i.id).join("|")
+    }
     // The app id of game `id` that is in `appIds`, whichever of its installations it is (RUY-137): the one
     // answer for running, closing, Resume and Close, so a game started from an installation Play no longer
     // uses still reads as running. "" when none. Reads `Library.items` so a binding follows the list.
@@ -2218,12 +2240,17 @@ FocusScope {
     function gameBusy(id) {
         return gameAppIn(id, runningAppIds.concat(closingAppIds)) !== ""
     }
-    readonly property bool heroClosing: !libraryEmpty && gameAppIn(heroItem.id ?? "", closingAppIds) !== ""
-    readonly property bool heroRunning: !libraryEmpty && !heroClosing && gameAppIn(heroItem.id ?? "", runningAppIds) !== ""
-    readonly property bool libraryEmpty: homeColumn.empty
-    readonly property var heroItem: libraryEmpty ? ({}) : (Library.items.length > 0 ? Library.item(homeColumn.currentId) : ({}))
-    onHeroItemChanged: {
-        if (libraryEmpty || heroItem.id !== undefined)      // not in the moment its item left and the column has yet to follow
+    readonly property bool heroClosing: !homeBlank && gameAppIn(heroItem.id ?? "", closingAppIds) !== ""
+    readonly property bool heroRunning: !homeBlank && !heroClosing && gameAppIn(heroItem.id ?? "", runningAppIds) !== ""
+    // No row has a card. Either there is nothing to show, or `homeRead` is still to come and "empty" may be wrong: then the
+    // hero is blank and keeps the focus for its first button, and no key acts on it.
+    readonly property bool homeBlank: homeColumn.empty
+    readonly property bool libraryEmpty: homeBlank && homeRead
+    readonly property var heroItem: homeBlank ? ({}) : (Library.items.length > 0 ? Library.item(homeColumn.currentId) : ({}))
+    onHeroItemChanged: showHeroArt()
+    onLibraryEmptyChanged: if (libraryEmpty) showHeroArt()      // the Home is read and has nothing: heroItem stays as it was
+    function showHeroArt() {
+        if (libraryEmpty || heroItem.id !== undefined)      // not while Home is blank, nor in the moment its item left and the column has yet to follow
             heroArt.show(libraryEmpty ? null : heroItem)
     }
 
@@ -2244,7 +2271,7 @@ FocusScope {
             openSection("store")
             return
         }
-        const id = heroItem.id
+        const id = heroItem.id ?? ""
         if (!PortCopy.canPlay(id))
             return                      // no Play for it (the button is not drawn); see playCard
         Sfx.select()
@@ -2254,7 +2281,7 @@ FocusScope {
     // Accept on a card of Home: the card pulses, then the game starts (the hero follows the card). A
     // card with no launch path opens its details instead.
     function playCard() {
-        if (!libraryEmpty && !PortCopy.canPlay(heroItem.id)) {
+        if (!homeBlank && !PortCopy.canPlay(heroItem.id)) {
             Sfx.select()
             openDetails()
             return
@@ -2264,6 +2291,8 @@ FocusScope {
     }
 
     function openDetails() {
+        if (homeBlank)
+            return
         openPage("appDetail", { id: heroItem.id })
     }
 
@@ -2360,16 +2389,8 @@ FocusScope {
     // does not read `optionsOn`, which closing the menu changes.
     readonly property bool optionsItemPresent: optionsPage?.surfaceOptions ? optionsPage.surfaceOptions.exists(optionsItemId)
                                                                            : Library.items.some(i => i.id === optionsItemId)
-    // It went while the menu is open: close it; the surface moves its own focus. `dismiss()` returns the focus to
-    // the item only while it can take it; the menu still holding it means the item (or its row) is gone too, and
-    // the page it came from takes the focus back by its own rule (a Settings pane settles on the row now at that place).
-    onOptionsItemPresentChanged: {
-        if (optionsItemPresent || !optionsOn)
-            return
-        optionsMenu.dismiss()
-        if (optionsMenu.activeFocus && optionsPage)
-            optionsPage.forceActiveFocus()
-    }
+    // It went while the menu is open: close it; the surface moves its own focus.
+    onOptionsItemPresentChanged: if (!optionsItemPresent && optionsOn) optionsMenu.dismiss()
 
     // Opens the menu of item `id` on `surface`, anchored to `anchor` (a card or a pill). False when it
     // could not open (nobody signed in, no anchor, one is open already).
@@ -2387,7 +2408,7 @@ FocusScope {
     }
 
     function openCardOptions() {
-        if (!libraryEmpty)
+        if (!homeBlank)
             openOptions("home", homeColumn.currentId, homeColumn.currentCard(), "card", null)
     }
 
@@ -2421,11 +2442,7 @@ FocusScope {
             openPage("activityGame", { appId: appId !== "" ? appId : id })
             break
         case "uninstall":
-            // The card's place in its list, kept for the focus after it has gone.
-            uninstallConfirm.open(appId, item.title, {
-                itemId: id, surface: surface, page: optionsPage, title: item.title,
-                index: isGridSurface(surface) && optionsPage ? optionsPage.indexOfItem(id) : -1     // Home's column follows by itself
-            })
+            uninstallConfirm.open(appId, item.title, { itemId: id, surface: surface, title: item.title })
             break
         default: {
             // RUY-137: "link:<game>", "separate:<installation>". The item keeps its id, so the focus stays on its
@@ -2494,9 +2511,9 @@ FocusScope {
 
     // ---- Uninstall from a card (02 §1.7, RUY-499) ----
     // The dialog (UninstallConfirm, also the app page's) asks the service that owns the app (the Store, or Play
-    // for a .play app); the Shell follows the job of the apps it started: success toasts and moves the focus once the card has left the list (the Library
-    // service sees the removal a little later than the job's end), failure toasts and leaves the focus.
-    property var uninstallRuns: ({})            // appId -> { itemId, surface, page, title, index }
+    // for a .play app); the Shell follows the job of the apps it started: a toast for success and for failure, and
+    // `settleUninstalled` once the card has left the list (the Library service sees the removal a little after the job's end).
+    property var uninstallRuns: ({})            // appId -> { itemId, surface, title }
     property var uninstallGone: []              // the runs that finished well and wait for their card to leave
 
     function uninstallStarted(appId, context) {
@@ -2552,9 +2569,9 @@ FocusScope {
         }
     }
 
-    // The card of a finished uninstall is gone from the Library: the focus goes to the next card, else the
-    // previous one, else the surface's own default. Only where the focus still is on that surface. Home's column does
-    // it by itself; from a pill of its hero, the hero goes back to the first card.
+    // The card of a finished uninstall is gone from the Library. The cards settle by themselves (Home's column, the grids of
+    // Games and Apps: the next card, else the previous one, wherever the player is by then); a pill of Home's hero, if it
+    // still has the focus, goes back to the first card's.
     function settleUninstalled() {
         const waiting = []
         for (const run of uninstallGone) {
@@ -2562,10 +2579,7 @@ FocusScope {
                 waiting.push(run)
                 continue
             }
-            if (isGridSurface(run.surface)) {
-                if (run.page && hasAncestor(activeItem, run.page))
-                    run.page.focusAfterRemoval(run.index)
-            } else if (home.shown && run.surface === "hero" && heroBlock.activeFocus) {
+            if (home.shown && run.surface === "hero" && heroBlock.activeFocus) {
                 homeColumn.reset()
                 heroBlock.forceActiveFocus()
             }
@@ -2583,7 +2597,7 @@ FocusScope {
     }
 
     // Whether the focused item of Home has at least one row (the hint bar offers Options then).
-    readonly property bool homeOptionsAvailable: home.shown && !libraryEmpty && (heroBlock.activeFocus || homeColumn.activeFocus)
+    readonly property bool homeOptionsAvailable: home.shown && !homeBlank && (heroBlock.activeFocus || homeColumn.activeFocus)
                                                  && gameRows(heroItem.id).length > 0
 
     // Opens a section from the nav or LB/RB. From Home, "home" just brings focus to Play. On a
@@ -2906,6 +2920,11 @@ FocusScope {
         onClosed: {
             root.optionsOn = false
             heroBlock.anchoredItem = null
+            // The menu returns the focus to the item only while that can take it; still holding it means the item (or its
+            // row) is gone, and the page it came from takes the focus back by its own rule (a Settings pane settles on
+            // the row now at that place).
+            if (optionsMenu.activeFocus && root.optionsPage)
+                root.optionsPage.forceActiveFocus()
         }
     }
     // Uninstall… (the Options menu's row and the app page's button): the one dialog, in the modal layer.

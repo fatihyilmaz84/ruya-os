@@ -2841,6 +2841,71 @@ expect_contains "PrimaryAdapterOff set with both adapters on: FAIL" "$out" "shou
 out="$(btrun "" "hci0")"
 expect_contains "AdapterInUse set with both adapters on: FAIL" "$out" "not '' / 'hci0'"
 
+# --- vm-devices-check.sh mute_restart_check (RUY-2101): Devices1 against wpctl after a restart -------------------
+echo "vm-devices-check.sh: mute_restart_check, a mute that a restart hides"
+mrd="$tmp/mute-restart"; mkdir -p "$mrd"
+# $1 = the bug, $2 = the speaker as found, $3 = the microphone ("": none). The files, "<volume> <muted>": route (what
+# PipeWire has), own (what the service holds) and mic.
+muterun() {
+    (
+        export VM_CHECK_LIB_ONLY=1
+        # shellcheck disable=SC1090
+        . "$here/vm-devices-check.sh"
+        bug="${1:-}"; SOUND_SAVE_S=0; echo "${2:-70 false}" > "$mrd/route"; cp "$mrd/route" "$mrd/own"; echo "${3:-}" > "$mrd/mic"
+        sleep() { :; }
+        busctl() {
+            read -r v m < "$mrd/own"
+            case "$2 $6" in
+            "get-property MasterVolume") echo "u $v" ;;
+            "get-property Muted") echo "b $m" ;;
+            "set-property MasterVolume") echo "$8 $m" | tee "$mrd/own" > "$mrd/route" ;;
+            "set-property Muted") echo "$v $8" | tee "$mrd/own" > "$mrd/route" ;;
+            esac
+        }
+        as_shell() {
+            f="$mrd/route"; case "$*" in *SOURCE*) f="$mrd/mic" ;; esac
+            read -r v m < "$f"
+            case "$*" in
+            "wpctl set-"*" @DEFAULT_AUDIO_SOURCE@ "*) [ "$bug" = stuck ] && return
+                case "$2" in set-volume) echo "${4%\%} $m" ;; *) echo "$v $([ "$4" = 1 ] && echo true || echo false)" ;; esac > "$f" ;;
+            "wpctl set-volume"*) echo "${4%\%} $m" | tee "$f" > "$mrd/own" ;;
+            "wpctl set-mute"*) echo "$v $([ "$4" = 1 ] && echo true || echo false)" | tee "$f" > "$mrd/own" ;;
+            "wpctl get-volume"*) [ -z "$v" ] || echo "Volume: $(awk -v v="$v" 'BEGIN { printf "%.2f", v / 100 }')$([ "$m" = true ] && echo ' [MUTED]')" ;;
+            *"restart wireplumber.service")
+                [ -z "$(cat "$mrd/mic")" ] || echo "100 false" > "$mrd/mic"
+                [ "$bug" != lost ] || echo "40 false" > "$mrd/route" ;;
+            *"restart ruya-devices.service")
+                [ "$bug" != dies ] || exit 1
+                case "$bug" in props) echo "100 false" ;; mute) echo "$v false" ;; *) echo "$v $m" ;; esac > "$mrd/own" ;;
+            esac
+        }
+        mute_restart_check
+        echo "fail=$fail"
+    ) 2>&1
+    echo "left: $(cat "$mrd/route"), microphone: $(cat "$mrd/mic")"
+}
+out="$(muterun)"
+expect_contains "muted, restarted: PASS" "$out" "PASS: Devices1 says what wpctl says after a restart: 45 true"
+expect_contains "unmuted, restarted: PASS" "$out" "PASS: Devices1 says what wpctl says after a restart: 45 false"
+expect_contains "all passed" "$out" "fail=0"
+expect_contains "the speaker as found, no microphone" "$out" "left: 70 false, microphone: "
+expect_lacks "no microphone: nothing said of one" "$out" "the microphone is"
+out="$(muterun "" "33 true" "61 true")"
+expect_contains "a muted speaker and microphone as found" "$out" "left: 33 true, microphone: 61 true"
+expect_contains "put back: PASS" "$out" "fail=0"
+out="$(muterun dies "33 true" "61 true")"
+expect_lacks "it stopped half way" "$out" "fail="
+expect_contains "stopped half way: put back all the same" "$out" "left: 33 true, microphone: 61 true"
+out="$(muterun stuck "33 true" "61 true")"
+expect_contains "a microphone that stays changed: FAIL" "$out" "FAIL: the microphone is left at '100 false', it was '61 true'"
+out="$(muterun props)"
+expect_contains "the node's Props read: FAIL, muted" "$out" "FAIL: Devices1 says '100 false' after a restart, wpctl '45 true'"
+expect_contains "the node's Props read: FAIL, unmuted" "$out" "FAIL: Devices1 says '100 false' after a restart, wpctl '45 false'"
+out="$(muterun mute)"
+expect_contains "only the mute lost: FAIL" "$out" "FAIL: Devices1 says '45 false' after a restart, wpctl '45 true'"
+out="$(muterun lost)"
+expect_contains "WirePlumber lost it: FAIL" "$out" "FAIL: WirePlumber restored '40 false', set was '45 true'"
+
 # --- vm-devices-check.sh smart_check (RUY-737): the virtio disk is "unsupported" and has no numbers --------------
 echo "vm-devices-check.sh: smart_check, the virtio disk and a failing drive"
 smd="$tmp/smart/bin"; mkdir -p "$smd"
@@ -6936,6 +7001,107 @@ expect_contains "romfetch unit: passes" "$out" "ALL CHECKS PASSED"
 out="$(romfetch other)"
 expect_contains "romfetch: an unknown mode prints the usage" "$out" "usage:"
 
+#@@ section artvet
+# RUY-2108: vm-artvet-check.sh (ADR-063) against fakes: the socket's mode, the helper's user and groups, the unit as
+# systemd reads it, and what the probe prints for each request and caller. One fake over systemctl, stat, id, getent,
+# journalctl, systemd-analyze and the probe; FAKE_BUG breaks one fact.
+echo "== vm-artvet-check.sh: ruya-artvet@ (RUY-2108) =="
+av="$tmp/artvet"; mkdir -p "$av/bin"
+cat > "$av/fake.py" <<'PYEOF'
+import os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+who = os.environ.get("FAKE_AS", "root")
+if tool == "systemctl":
+    if args[0] == "is-active":
+        print("inactive" if "down" in bugs else "active")
+    elif args[0] == "list-units":
+        if "left" in bugs:
+            print("ruya-artvet@3-1-2.service loaded active running RuyaOS picture helper")
+    elif args[0] == "show":
+        for k, v in {"User": "ruya-artvet", "CapabilityBoundingSet": "cap_dac_override" if "caps" in bugs else "",
+                     "AmbientCapabilities": "", "NoNewPrivileges": "yes", "PrivateNetwork": "no" if "net" in bugs else "yes",
+                     "RestrictAddressFamilies": "", "MemoryMax": "536870912", "RuntimeMaxUSec": "30s", "TasksMax": "4",
+                     "ProtectSystem": "strict", "ReadWritePaths": "/var/cache/ruyaos/library-art" if "writes" in bugs else "",
+                     "InaccessiblePaths": "/run/dbus /var/lib/ruyaos%s -/run/media -/media -/mnt" % ("" if "sees_cache" in bugs else " /var/cache/ruyaos")}.items():
+            print("%s=%s" % (k, v))
+elif tool == "stat":
+    if args[-1].endswith(".sock"):
+        print("666 ruya-library" if "sock_open" in bugs else "600 ruya-library")
+    else:
+        print("755 root")
+elif tool == "id":
+    print("ruya-artvet ruya-shell" if "grouped" in bugs else "ruya-artvet")
+elif tool == "getent":
+    print("root:x:0:0::/root:/bin/bash\nruya-profiles:x:970:970::/:/usr/sbin/nologin")
+    if "no_profile" not in bugs:
+        print("ruya-p2:x:2002:2002::/var/home/ruya-p2:/usr/sbin/nologin")
+elif tool == "journalctl":
+    print("ruya-artvet: flatpak-icon: 4100 bytes to a webp of 900 bytes")
+    print("ruya-artvet: flatpak-icon: 410 bytes refused: bad-image (art.too_small)")
+    if "quiet_peer" not in bugs:
+        print("ruya-artvet: refused: not-the-peer")
+elif tool == "systemd-analyze":
+    print("-> Overall exposure level for ruya-artvet@check.service: 1.1 OK")
+elif tool == "probe":
+    # What the real helper answers each caller.
+    if who not in ("root", "ruya-library") and not (who == "ruya-shell" and "shell_in" in bugs):
+        print("CONNECT EACCES")
+    elif who != "ruya-library" and "root_served" not in bugs:
+        print("ANSWER error not-the-peer\nEOF")
+    elif args[0] == "line":
+        print("ANSWER ready\nEXTRA after the end" if "no_cap" in bugs else "ANSWER error bad-request\nEOF")
+    elif args[0] == "svg" and "svg" not in bugs or args[0] == "png" and int(args[1]) < 128:
+        print("ANSWER ready\nANSWER error bad-image\nEOF")
+    else:
+        side = 128 if args[0] == "svg" else int(args[1]) if "large" in bugs else min(512, int(args[1]))
+        print("ANSWER ready\nANSWER ok webp 900\nBODY %s of 900 webp %dx%d\nEOF" % ("700" if "short" in bugs else "900", side, side))
+PYEOF
+for t in systemctl stat id getent journalctl systemd-analyze; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$av/fake.py" "$t" > "$av/bin/$t"; chmod +x "$av/bin/$t"
+done
+printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$av/bin/setpriv"; chmod +x "$av/bin/setpriv"
+cat > "$av/bin/python3" <<SHIMEOF
+#!/bin/sh
+case "\$*" in *vm-artvet-probe.py\ *) shift 2; exec "$realpy" "$av/fake.py" probe "\$@" ;; esac
+exec "$realpy" "\$@"
+SHIMEOF
+chmod +x "$av/bin/python3"
+artvet() { # <mode>; FAKE_BUG in the environment
+    ARTVET_SOCK="$av/ruya-artvet.sock" ARTVET_CACHE="$av/cache" ARTVET_WORK="$av/work" \
+        PATH="$av/bin:$shims:$PATH" bash "$here/vm-artvet-check.sh" "$1" 2>&1
+}
+out="$(artvet check)"
+for want in "PASS: ruya-artvet.socket is active" "PASS: $av/ruya-artvet.sock is 600 ruya-library" "PASS: ruya-artvet exists and is in no other group" \
+    "PASS: $av/cache is 755 root" "PASS: the helper unit has User=ruya-artvet" "PASS: the helper unit has CapabilityBoundingSet=" \
+    "PASS: the helper unit has PrivateNetwork=yes" "PASS: the helper unit has RuntimeMaxUSec=30s" "PASS: the helper unit has ReadWritePaths=" \
+    "PASS: /run/dbus is inaccessible to it" "PASS: /var/lib/ruyaos is inaccessible to it" "PASS: /var/cache/ruyaos is inaccessible to it" \
+    "Overall exposure level for ruya-artvet@check.service" "PASS: a 1024 px icon comes back whole as a WebP of 512 px" \
+    "PASS: and nothing follows it" "PASS: a 128 px icon keeps its size" "PASS: a 64 px icon is refused" "PASS: an SVG is refused" \
+    "PASS: a length over the cap is refused before the source" "PASS: an unknown role is refused" "PASS: root is not the peer" \
+    "PASS: ruya-shell cannot reach the socket" "PASS: the profile user ruya-p2 cannot reach the socket" "PASS: nobody cannot reach the socket" \
+    "PASS: the journal has the WebP's line" "PASS: and the refused picture's" "PASS: and the refused peer's" \
+    "PASS: no helper instance is left running" "ALL CHECKS PASSED"; do
+    expect_contains "artvet check: $want" "$out" "$want"
+done
+expect_lacks "artvet check: no FAIL when all is well" "$out" "FAIL"
+[ ! -d "$av/work" ] && pass "artvet ask: removes its work folder" || fail "artvet ask: leaves $av/work behind"
+for case in "down:FAIL: ruya-artvet.socket is not active" "sock_open:FAIL: $av/ruya-artvet.sock is '666 ruya-library'" \
+    "grouped:FAIL: ruya-artvet's groups are 'ruya-artvet ruya-shell'" "caps:FAIL: the helper unit lacks CapabilityBoundingSet=" \
+    "net:FAIL: the helper unit lacks PrivateNetwork=yes" "writes:FAIL: the helper unit lacks ReadWritePaths=" \
+    "sees_cache:FAIL: InaccessiblePaths lacks /var/cache/ruyaos" "large:FAIL: a 1024 px icon comes back whole" "short:FAIL: a 128 px icon keeps its size" \
+    "svg:FAIL: an SVG is refused" "no_cap:FAIL: a length over the cap is refused before the source" "root_served:FAIL: root is not the peer" \
+    "shell_in:FAIL: ruya-shell cannot reach the socket" "quiet_peer:FAIL: and the refused peer's" "left:FAIL: 1 helper instances still run"; do
+    out="$(FAKE_BUG="${case%%:*}" artvet check)"
+    expect_contains "artvet check: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "artvet check: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+out="$(FAKE_BUG=no_profile artvet ask)"
+expect_contains "artvet ask: a console without a profile says so" "$out" "no profile user on this console"
+expect_contains "artvet ask: and still passes" "$out" "ALL CHECKS PASSED"
+expect_lacks "artvet unit: asks for nothing" "$(artvet unit)" "icon"
+expect_contains "artvet: an unknown mode prints the usage" "$(artvet other)" "usage:"
 #@@ section platform-perms
 echo "== vm-platform-check.sh perms: permissions v2 and the launch grant (RUY-1154) =="
 pp="$tmp/perms"; mkdir -p "$pp/bin" "$pp/home"
@@ -7848,7 +8014,15 @@ ROMSEOF
     echo "c8_hex='$here/../samples/chip8/rom/test.ch8.hex' c8_bytes=418"
     sed -n '/^c8_rom() {$/,/^}$/p' "$here/vm-platform-check.sh"
     cat <<'PLATEOF'
-play_with_as_shell() { case "$1" in PlayWithCandidates) echo "sas \"ok\" 1 \"play.$appid\"" ;; *) echo 's "ok"' ;; esac; }
+# Library1's rule (RUY-2095): the port is a candidate for its ROM and may be stored for that game, never for a system.
+play_with_as_shell() { # PlayWithCandidates ss <profile> <item> | SetPlayWith sssb <profile> <key> <app> <all>
+    case "$1 $4" in
+        "PlayWithCandidates rom:$id")
+            echo "saa{sv} \"ok\" 1 3 \"app\" s \"play.$appid\" \"name\" s \"Hello\" \"kind\" s \"port\"" ;;
+        "SetPlayWith item:rom:$id") echo "$5" > "$work/choice"; echo 's "ok"' ;;
+        *) echo 's "invalid"' ;;
+    esac
+}
 grants_since() { if has four_records; then echo 4; else echo 5; fi; }
 answer_once() {
     if has page_none; then bad "the app ($2) asked for nothing: "; bus_exit; return 1; fi
@@ -7880,6 +8054,8 @@ port_plays() { # the installed package's wrapper, with the ROM as an inherited f
 busctl() {
     local member="" n
     case "$*" in *" monitor "*) echo "$*" > "$work/monitored"; return 0 ;; *" LaunchItem "*) member=LaunchItem ;; *" Launch "*) member=Launch ;; esac
+    # As ruya-session: rom:<id> starts the app the player chose, else nothing (A13.3).
+    if [ "$member" = LaunchItem ] && [ "$(cat "$work/choice" 2>/dev/null)" != "play.$appid" ]; then echo 'ss "no-app" ""'; return 0; fi
     n="$(($(cat "$work/starts" 2>/dev/null || echo 0) + 1))"; echo "$n" > "$work/starts"
     echo "$member ${*: -2:1}" >> "$work/launches"
     bus_msg signal AppStarted "\"i\",\"play.$appid\""
@@ -7930,7 +8106,7 @@ romtile() { # FAKE_BUG in the environment; $1: the chip8 to install (default the
         pack="$ti/bin/ruya-pack" PATH="${2-$rd/bin:}$PATH" bash -c '. "$1"' "$ti/guest/vm-play-check.sh" "$ti/run.sh" 2>&1
 }
 out="$(romtile)"
-for want in "the sample installs (developer mode)" "start 1: the port read the ROM through its fd" "start 5: the port read the ROM through its fd" \
+for want in "the sample installs (developer mode)" "SetPlayWith item:rom:$ti_id play.org.example.hello_romtile: ok" "start 1: the port read the ROM through its fd" "start 5: the port read the ROM through its fd" \
     "ruya-session sent the door five launch records with $ti_id" "five starts from the tile: 5 request(s), each ended, no card; 5 of 5 asked before their launch record came" \
     "the start from the page: the card came 0.4 s after the request" \
     "the port read the ROM the shell gave" "fail=0"; do

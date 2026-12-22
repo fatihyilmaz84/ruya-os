@@ -46,8 +46,8 @@ public:
     void linkInstallations(const QString &profile, const QString &a, const QString &b) override;
     void unlinkInstallation(const QString &profile, const QString &installation) override;
     // RUY-1413, Play with, by Library1's rules: the candidates of a ROM item are the mock's installed emulator apps
-    // that declare its system (the "playwith" scenario has two), the choices are kept per profile and in one
-    // all-profiles layer in memory, and resolution is item (all profiles, then the profile's), system (likewise),
+    // that declare its system (the "playwith" scenario has two) and the ports made for it (the "romports" one's), the
+    // choices are kept per profile and in one all-profiles layer in memory, and resolution is item (all profiles, then the profile's), system (likewise),
     // the only candidate. A system is known when a mock ROM item or emulator names it.
     void playWith(const QString &profile, const QString &item) override;
     void playWithCandidates(const QString &profile, const QString &item) override;
@@ -71,7 +71,8 @@ public:
     // PlayWith's answer computed now, as playWith delivers it: the mock Session's resolver of a ROM's app (RUY-1683).
     PlayWithAnswer playWithAnswer(const QString &profile, const QString &item) const;
     // Tests only: an installed emulator app that declares `systems` (a candidate the mock Session may not know,
-    // as after an uninstall Library1 has not seen yet), announced as ItemsChanged.
+    // as after an uninstall Library1 has not seen yet), announced as ItemsChanged. An app that is there already keeps its
+    // item and now declares them (a port that does).
     void addEmulator(const QString &appId, const QString &name, const QStringList &systems);
     // Tests only: the profile ids that are temporary guests (setPlayWith with allProfiles answers "not_allowed").
     void setTemporaryGuests(const QStringList &guests) { m_temporaryGuests = guests; }
@@ -89,6 +90,11 @@ public:
     // "LinkInstallations", "UnlinkInstallation") answer "failed" and change nothing until the list is changed or
     // the mock is reset; an empty list ends it.
     void setFailingInstallationCalls(const QStringList &calls) { m_failingInstallation = calls; }
+    // Tests only: GetHome (ListItems) gets no answer; ListItems fails. Until ended or reset().
+    void holdHome(bool hold) { m_holdHome = hold; }
+    void holdList(bool hold) { m_holdList = hold; }
+    void setFailingList(bool fail) { m_failList = fail; }
+    void holdActiveProfile(bool hold) { m_holdActive = hold; }
     // Tests only: SetPlayWith answers after ms (a Back before the answer, RUY-1702) until reset().
     void setPlayWithSetDelayMs(int ms) { m_playWithSetDelayMs = ms; }
 
@@ -97,7 +103,9 @@ public:
     // and a .play "Turbo Racer", the title of the Flatpak one, never played: RUY-137), or "roms" (the default
     // items unplayed and two ROM entries, a two-disc set and an unavailable cartridge: RUY-144), or "playwith" (the
     // "roms" scenario and two emulator apps: DuckStation plays psx, Mednafen psx and snes; RUY-1413), or
-    // "covers:<dir>" (sixteen games with one art role each: the shapes a cover card gets, RUY-1954). Every scenario
+    // "covers:<dir>" (sixteen games with one art role each: the shapes a cover card gets, RUY-1954), or
+    // "home:<dir>" (those, four of them new and never played: Home's three rows, RUY-1881), or "steamonly" (the default
+    // Steam items and nothing else). Every scenario
     // lists the pinned runner again and forgets the runner choices, the links, the preferences, the Play with choices,
     // the temporary guests and the Homes.
     void reset(const QString &scenario);
@@ -129,12 +137,13 @@ private:
     // answer one event-loop turn later, after homeChanged when what GetHome answers changed.
     void changeHome(const QString &profile, const QString &call, const QString &target, bool hidden,
                     const std::function<QString(MockHomeLayout &, const MockHomeLayout::Holders &)> &change);
-    // Play with: the system of ROM item id ("" when the mock has no such ROM), the candidates for system (by name, then
-    // app id), whether a system is known, and the app Play uses with its origin ({"", ""} when none).
+    // Play with: ROM item id's record (nullptr when the mock has no such ROM) and its system (""), the candidates for a
+    // ROM item or a "system:<id>" (the system's apps, then the ROM's ports, each by name, then app id), whether a system is known, and the app Play uses with its origin ({"", ""} when none).
+    const LibraryItem *romItem(const QString &item) const;
     QString romSystemOf(const QString &item) const;
     // The system a read call asks about: the ROM's, or the id of a "system:<id>" item (ADR-048 A17.2).
     QString playWithSystemOf(const QString &item) const;
-    QList<LibraryCandidate> candidatesFor(const QString &system) const;
+    QList<LibraryCandidate> candidatesFor(const QString &item) const;
     bool knownSystem(const QString &system) const;
     QPair<QString, QString> resolvePlayWith(const QString &profile, const QString &item, const QString &system,
                                             const QList<LibraryCandidate> &candidates, bool systemOnly) const;
@@ -148,6 +157,10 @@ private:
     QMap<QString, QMap<QString, LibraryResolution>> m_resolutions; // item id -> choice -> answer
     QStringList m_failing;                           // runner calls that answer "failed"
     QStringList m_failingInstallation;               // installation calls that answer "failed"
+    bool m_holdHome = false;                         // GetHome gets no answer
+    bool m_holdList = false;                         // ListItems gets no answer
+    bool m_failList = false;                         // ListItems fails
+    bool m_holdActive = false;                       // SetActiveProfile does not arrive
     int m_playWithSetDelayMs = 0;                    // how late SetPlayWith answers
     QMap<QString, QMap<QString, QStringList>> m_links;  // profile -> anchor -> the installations linked to it
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation

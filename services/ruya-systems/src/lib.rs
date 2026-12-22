@@ -60,8 +60,9 @@ pub use signature::{
 
 /// The image's systems file.
 pub const SYSTEMS_FILE: &str = "/usr/share/ruyaos/systems.toml";
-/// The image's systems file as built into a developer harness (feature `image-copy`): a harness
-/// off the console knows the image's systems (ruya-platform's mock, RUY-1307).
+/// The image's systems file as built into a developer tool (feature `image-copy`): a tool off the
+/// console knows the image's systems (ruya-platform's mock, RUY-1307; `ruya-pack rom-hash`,
+/// RUY-2065). A service of the console reads [`SYSTEMS_FILE`].
 #[cfg(feature = "image-copy")]
 pub const IMAGE_SYSTEMS: &str = include_str!("../../../image/rootfs/usr/share/ruyaos/systems.toml");
 /// The largest systems file read, in bytes.

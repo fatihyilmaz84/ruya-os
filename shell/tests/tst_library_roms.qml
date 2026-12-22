@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "ItemTexts.js" as ItemTexts
 
 // ROM games in the library (RUY-144, ADR-048 point 7) against the mock's "roms" scenario: the default library, nothing
 // played, plus two entries of the ROM collection, a two-disc PlayStation set (five files, ONE item) and a Super Nintendo
@@ -95,12 +96,12 @@ Item {
             verify(!InstallationText.unavailable(set))
         }
 
-        // Home: the ROM is the hero (the fallback row by title), its source the meta line; no Play pill; Accept on
+        // Home: the ROM is the hero (the fallback row by title), without its source or system; no Play pill; Accept on
         // Details opens its page, Back returns to Details.
-        function test_home_shows_a_rom_with_its_source_and_no_play() {
+        function test_home_shows_a_rom_with_its_name_and_no_play() {
             start()
             compare(find("heroTitle").text, "Ashen Odyssey")
-            compare(find("heroMeta").text, "ROM Manager")
+            compare(ItemTexts.wordsIn(find("heroBlock")), ["Ashen Odyssey", "Play", "Details"], "no source, no system, no discs")
             verify(!find("homePlay").visible, "no Play for a ROM")
             const kart = find("homeCard_continue_" + tc.kartId)
             verify(kart, "the unavailable cartridge is on the row")

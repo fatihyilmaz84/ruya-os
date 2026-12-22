@@ -327,6 +327,39 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_port_runs_with_the_rom_and_its_runner_is_asked_for() {
+        // RUY-2095: a .play port made for the ROM, the player's choice for this game.
+        const PORT: &str = "play.org.example.dx";
+        let spawner: DynSpawner = Box::new(FakeSpawner::new().with_app(PORT));
+        let dir = ProfileSnapshot::new(["p1".to_owned()]);
+        let shared: Shared = Arc::new(Mutex::new(Session::new(spawner, dir, Vec::new())));
+        let turn: LaunchTurn = Arc::new(async_lock::Mutex::new(()));
+        let launcher = RomLauncher {
+            session: &shared,
+            turn: &turn,
+            limit: LIMIT,
+        };
+        let play = |origin: &'static str, runners: Arc<Mutex<Vec<String>>>| {
+            let ask = move |_item: String| async move {
+                reply("ok", PORT, origin).map_err(zbus::Error::Failure)
+            };
+            let runner = move |app: String| {
+                runners.lock().unwrap().push(app);
+                async { Ok(Vec::new()) }
+            };
+            block_on(launcher.launch(ENTRY, "p1", 7, ask, runner)).0
+        };
+        let runners = Arc::new(Mutex::new(Vec::new()));
+        assert_eq!(play("only", runners.clone()), Status::NoApp, "not chosen");
+        assert_eq!(play("item", runners.clone()), Status::Ok);
+        assert_eq!(*runners.lock().unwrap(), [PORT]);
+        let list = lock(&shared).list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].app_id, PORT);
+        assert_eq!(list[0].item, format!("rom:{ENTRY}"));
+    }
+
+    #[test]
     fn library1_is_asked_about_the_item_that_is_then_launched() {
         let c = console();
         let launcher = RomLauncher {

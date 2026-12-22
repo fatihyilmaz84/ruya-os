@@ -9,3 +9,10 @@ function textsIn(item) {
         out = out.concat(textsIn(c))
     return out
 }
+
+// The different words of it, in order: no empty texts, no icon glyphs (one private-use character), and a button's label once
+// (the button and the text it draws both hold it). For a block that may hold these words and no others.
+function wordsIn(item) {
+    const glyph = t => t.length === 1 && t.charCodeAt(0) >= 0xe000 && t.charCodeAt(0) <= 0xf8ff
+    return textsIn(item).filter((t, i, all) => t !== "" && !glyph(t) && all.indexOf(t) === i)
+}

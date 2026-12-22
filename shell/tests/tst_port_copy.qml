@@ -480,7 +480,7 @@ Item {
 
         function focusCard(id) {
             const grid = find("gamesGrid")
-            const at = grid.indexOfItem(id)
+            const at = grid.ids.indexOf(id)
             verify(at >= 0, id + " is in the grid")
             grid.currentIndex = at
             grid.forceLayout()

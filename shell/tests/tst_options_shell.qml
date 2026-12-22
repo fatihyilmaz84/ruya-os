@@ -613,10 +613,9 @@ Item {
             keyClick(Qt.Key_Menu)
             keyClick(Qt.Key_Down)
             compare(menu().rows[menu().current].id, "details")
-            const racer = launchBare("org.example.Racer")
-            addWindow({ pid: Session.mockPidOf(racer) })
-            tryVerify(() => rowIds().indexOf("resume") >= 0, 2000, "the rows are rebuilt in place")
-            compare(rowIds(), ["resume", "close", "details", "activity"])
+            launchBare("org.example.Racer")              // no window yet: one would come to the front and close the menu
+            tryVerify(() => rowIds().indexOf("close") >= 0, 2000, "the rows are rebuilt in place")
+            compare(rowIds(), ["close", "details", "activity"])
             compare(menu().rows[menu().current].id, "details", "the focus stays on the same action")
         }
 

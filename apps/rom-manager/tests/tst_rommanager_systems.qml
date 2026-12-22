@@ -57,6 +57,8 @@ Item {
         function init() {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             hooks.setLanguage("en")
+            hooks.setUiScale(1)
+            hooks.setSafeArea(0.05)
             Lifecycle.mockReset()
             RomsManage.mockReset()
             for (const spy of [registerSpy, systemsSpy, entriesSpy, driveSpy])
@@ -234,6 +236,36 @@ Item {
             compare(grid.currentKey("systemId"), "megadrive", "the tile moved up and took the focus with it")
             compare(grid.currentIndex, 0)
             compare(grid.items.get(1).systemId, "nes")
+        }
+
+        // Tiles that change places in a long grid: every cell in the view shows its own, the cursor stays on its system.
+        function test_a_long_grid_shows_its_tiles_after_a_new_order() {
+            const app = systemsApp()
+            const grid = child(app, "systemsGrid")
+            const counts = Array.from({ length: 40 }, (x, i) => 100 - i)
+            for (const at of [0, 10, 20, 36, 39]) {
+                answerSystems(app, systemRecords(counts))
+                tryCompare(grid, "count", 40)
+                tryVerify(() => grid.items.get(0).systemId === "sys0", 2000)
+                grid.currentIndex = at
+                const id = grid.currentKey("systemId")
+                const next = counts.slice()
+                next[0] = 1                                         // the first system is the last one now
+                answerSystems(app, systemRecords(next))
+                tryVerify(() => grid.items.get(39).systemId === "sys0", 2000)
+                compare(grid.currentKey("systemId"), id)
+                for (let i = 0; i < 40; ++i) {
+                    const y = grid.originY + Math.floor(i / grid.columns) * grid.cellHeight
+                    if (y + grid.cellHeight <= grid.contentY || y >= grid.contentY + grid.height)
+                        continue
+                    const tile = findChild(grid.contentItem, "systemTile_" + grid.items.get(i).systemId)
+                    verify(tile, "cursor " + at + ": cell " + i + " is empty")
+                    compare(Math.round(tile.x) + "," + Math.round(tile.y), Math.round((i % grid.columns) * grid.cellWidth) + "," + Math.round(y),
+                            "cursor " + at + ": cell " + i)
+                }
+                const top = grid.currentItem.y - grid.contentY
+                verify(top >= grid.glowPadV - 1 && top + grid.currentItem.height <= grid.clearBottom + 1, "cursor " + at + ": the focused tile is whole, at " + top)
+            }
         }
 
         // The focused tile whose last game goes stays focused where it is: no tile leaves, it moves behind the used ones
@@ -438,7 +470,7 @@ Item {
 
         // ---- one system's grid ----------------------------------------------------------------------
 
-        // Cards 400 x 225, 24 apart, 4 columns split left and right (x 124), from y 258; the focus on the first card.
+        // Cards 400 x 225, 24 apart, 4 columns from the safe area's left edge (x 96), from y 258; the focus on the first card.
         function test_card_geometry_data() {
             return [{ tag: "1080p", w: 1920, h: 1080 }, { tag: "720p", w: 1280, h: 720 }]
         }
@@ -460,17 +492,42 @@ Item {
             compare(grid.wholeRows, 2)
             const card = (i) => child(app, "entryCard_" + grid.items.get(i).entryId)    // the i-th card of the grid
             const at = (i) => placeOf(app, grid, card(i))
-            fuzzyCompare(at(1).x, (124 + 400 + 24) * u, 0.5, "x 124 for the first column, 24 apart")
+            fuzzyCompare(at(1).x, (96 + 400 + 24) * u, 0.5, "x 96 for the first column, 24 apart")
             fuzzyCompare(at(1).y, 258 * u, 0.5, "from y 258")
-            fuzzyCompare(at(2).x, (124 + 2 * (400 + 24)) * u, 0.5)
+            fuzzyCompare(at(2).x, (96 + 2 * (400 + 24)) * u, 0.5)
             fuzzyCompare(card(1).width, 400 * u, 0.5)
             fuzzyCompare(card(1).height, 225 * u, 0.5)
             fuzzyCompare(at(5).y, (258 + 225 + 24) * u, 0.5, "the second row")
-            fuzzyCompare(at(0).x, 124 * u, 0.5, "the first card is at x 124 (its scale left out)")
+            fuzzyCompare(at(0).x, 96 * u, 0.5, "the first card is at x 96 (its scale left out)")
             tryVerify(() => grid.count > 9 && findChild(app, "entryCard_" + grid.items.get(9).entryId) !== null, 2000, "the third row exists")
             // The fade-in animation ends at the peek opacity: wait for that end state, never read it mid-fade (RUY-1637).
             tryCompare(card(9), "opacity", Theme.peekOpacity, 2000, "the third row peeks")
             compare(card(5).opacity, 1)
+        }
+
+        // Both grids start where the title does, at every UI size, resolution and overscan (04 §5.2 "Left edge").
+        function test_the_grids_start_in_line_with_the_title() {
+            const app = systemsApp()
+            const inLine = (grid, label) => {
+                for (const [w, h] of [[1920, 1080], [1280, 720]]) {
+                    for (const area of [0, 0.05, 0.1]) {
+                        for (const scale of [1, 1.25, 1.5, 2]) {
+                            app.width = w
+                            app.height = h
+                            hooks.setSafeArea(area)
+                            hooks.setUiScale(scale)
+                            const title = child(app, "pageTitle").mapToItem(app, 0, 0).x
+                            const at = label + " " + w + "x" + h + ", overscan " + area + ", scale " + scale
+                            fuzzyCompare(title, w * area, 0.5, at + ": the title")
+                            tryVerify(() => grid.itemAtIndex(0) && Math.abs(placeOf(app, grid, grid.itemAtIndex(0)).x - title) < 0.5, 2000, at)
+                        }
+                    }
+                }
+                hooks.setUiScale(1)
+                hooks.setSafeArea(0.05)
+            }
+            inLine(child(app, "systemsGrid"), "systems")
+            inLine(openSystem(app, "psx"), "one system")
         }
 
         // A card: the title and, for a set, "2 discs" under it (the record's `discs`; in Turkish "2 disk"); never the
@@ -927,9 +984,11 @@ Item {
                 { name: "grid-gone", prepare: () => seedGone() },
                 { name: "grid-failed", prepare: () => RomsManage.mockFail("ListEntries", "failed") }
             ]
-            for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" }]) {
-                for (const setup of setups) {
+            for (const size of [{ w: 1920, h: 1080, tag: "1080" }, { w: 1280, h: 720, tag: "720" },
+                                { w: 1920, h: 1080, tag: "ui125-1080", scale: 1.25, only: ["systems", "grid-set"] }]) {
+                for (const setup of setups.filter(s => !size.only || size.only.includes(s.name))) {
                     init()
+                    hooks.setUiScale(size.scale ?? 1)
                     setup.prepare()
                     const app = makeApp(size.w, size.h)
                     const grid = child(app, "systemsGrid")

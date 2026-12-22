@@ -29,6 +29,7 @@ Item {
         readonly property string puzzle: "flatpak:org.example.Puzzle"
         readonly property string puzzleApp: "org.example.Puzzle"
 
+        function continueIds() { return find("homeColumn").rows.find(r => r.id === "continue")?.ids ?? [] }
         function find(name) { return findChild(tc.shell, name) }
 
         function init() {
@@ -450,16 +451,16 @@ Item {
             toRecentItem(tc.puzzle)
             const row = find("homeRow_continue")
             const at = row.currentIndex
-            const ids = tc.shell.continueIds.slice()
+            const ids = continueIds().slice()
             keyClick(Qt.Key_Menu)
             chooseUninstall()
             goAndPin("1234")
             tryVerify(() => Store.app(tc.puzzleApp).installed === false, 5000)
             tryVerify(() => toastTexts().indexOf("Block Puzzle was uninstalled") >= 0, 2000)
             Library.mockRemoveItem(tc.puzzle)            // Library1 sees the app go
-            tryVerify(() => !tc.shell.continueIds.includes(tc.puzzle), 2000, "the card leaves")
+            tryVerify(() => !continueIds().includes(tc.puzzle), 2000, "the card leaves")
             tryVerify(() => row.focused && row.currentIndex === at, 2000, "the focus is at its place")
-            compare(row.currentItem.itemId, tc.shell.continueIds[at])
+            compare(row.currentItem.itemId, continueIds()[at])
             verify(ids[at] !== row.currentItem.itemId)
         }
 
@@ -479,7 +480,7 @@ Item {
             compare(rowIds(), ["play", "details", "activity"])
             keyClick(Qt.Key_Escape)
             Library.mockRemoveItem(tc.puzzle)
-            tryVerify(() => !tc.shell.continueIds.includes(tc.puzzle), 2000)
+            tryVerify(() => !continueIds().includes(tc.puzzle), 2000)
             Store.mockPauseJobs(false)
             tryVerify(() => toastTexts().indexOf("Block Puzzle was uninstalled") >= 0, 5000)
             tryVerify(() => row.focused && row.currentIndex === at, 2000)
@@ -501,7 +502,7 @@ Item {
             tryVerify(() => find("homePlay").activeFocus, 2000, "the hero's primary button")
             compare(find("homeRow_continue").currentIndex, 0, "it shows the Recent row's first item")
             compare(find("heroTitle").text, tc.shell.heroItem.title)
-            compare(find("heroTitle").text, Library.item(tc.shell.continueIds[0]).title)
+            compare(find("heroTitle").text, Library.item(continueIds()[0]).title)
         }
 
         function test_nothing_installed_any_more_focuses_open_store() {
@@ -510,7 +511,7 @@ Item {
                 if (i.id !== tc.puzzle)
                     Library.mockRemoveItem(i.id)
             }
-            tryVerify(() => tc.shell.continueIds.length === 1, 2000)
+            tryVerify(() => continueIds().length === 1, 2000)
             tryVerify(() => find("homePlay").activeFocus, 2000)
             keyClick(Qt.Key_Menu)
             chooseUninstall()
@@ -550,6 +551,29 @@ Item {
             tryVerify(() => grid.count === 7, 2000)
             tryVerify(() => grid.activeFocus && grid.currentIndex === at, 2000, "the next card")
             verify(grid.currentItem.itemId !== tc.puzzle)
+        }
+
+        // The player went on to another game while the uninstall ran: the cursor stays there.
+        function test_games_the_cursor_stays_where_the_player_went() {
+            start()
+            openGames()
+            toGamesItem(tc.puzzle)
+            const grid = find("gamesGrid")
+            const at = grid.currentIndex
+            verify(at > 0)
+            keyClick(Qt.Key_Menu)
+            chooseUninstall()
+            goAndPin("1234")
+            tryVerify(() => Store.app(tc.puzzleApp).installed === false, 5000)
+            tryVerify(() => grid.activeFocus, 2000)
+            keyClick(Qt.Key_Left)
+            const on = grid.currentItem.itemId
+            verify(on !== tc.puzzle)
+            Library.mockRemoveItem(tc.puzzle)
+            tryVerify(() => grid.count === 7 && tc.shell.uninstallGone.length === 0, 2000)
+            wait(50)
+            compare(grid.currentItem.itemId, on)
+            verify(grid.activeFocus)
         }
 
         function test_games_with_nothing_left_focus_open_the_store() {

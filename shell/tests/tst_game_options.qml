@@ -349,6 +349,52 @@ Item {
             compare(focusedApp(), tc.duck, "the focus opens on the game's own choice")
         }
 
+        // ---- A .play port made for the ROM (RUY-2095), the "romports" library ----
+
+        readonly property string europe: "rom:1a2b3c4d5e6f708192a3b4c5d6e7f801"     // Lanternfall, megadrive
+        readonly property string portDx: "play.com.example.lanternfalldx"
+        readonly property string genx: "org.example.GenX"
+
+        // The port beside the system's only app: both by title, neither a default. Choosing the emulator stores it (it
+        // is no default to go back to), the port is stored for this game and never for the system.
+        function test_the_picker_offers_the_port_made_for_the_rom() {
+            start("romports")
+            Library.mockAddEmulator(tc.genx, "GenX", ["megadrive"])
+            openOptions(tc.europe)
+            compare([row().value, row().detail], ["Choose", "Not chosen yet"])
+            openPicker()
+            compare(picker().rows, [tc.genx, tc.portDx])
+            compare([pickerRow(tc.genx).label, pickerRow(tc.genx).detail], ["GenX", "Emulator"])
+            compare([pickerRow(tc.portDx).label, pickerRow(tc.portDx).detail],
+                    ["Lanternfall DX", "Made for this game's file (recomp)"])
+            compare(focusedApp(), tc.genx, "nothing in use: the first row")
+            storedSpy.clear()
+            keyClick(Qt.Key_Return)
+            tryCompare(storedSpy, "count", 1)
+            compare(stored(0), ["item:" + tc.europe, tc.genx, false, "ok"])
+            tryVerify(() => !picker().shown && row().activeFocus, 2000)
+
+            openPicker()
+            keyClick(Qt.Key_Down)
+            compare(focusedApp(), tc.portDx)
+            keyClick(Qt.Key_Return)
+            tryCompare(storedSpy, "count", 2)
+            compare(stored(1), ["item:" + tc.europe, tc.portDx, false, "ok"])
+            tryVerify(() => !picker().shown && row().activeFocus, 2000)
+            tryCompare(row(), "value", "Lanternfall DX")
+            compare(row().detail, "This game only", "the system's only app is no default to name")
+            compare(resolved("system:megadrive"), ["ok", tc.genx, "only"], "the system keeps its own")
+
+            // With a stored default it is the first row again, and choosing it clears the game's choice.
+            store("system:megadrive", tc.genx, false)
+            closeOptions()
+            openOptions(tc.europe)
+            compare(row().detail, "This game only · default: GenX")
+            openPicker()
+            compare(pickerRow(tc.genx).detail, "Emulator · default for Sega Mega Drive / Genesis")
+            compare(focusedApp(), tc.portDx, "the focus opens on the port in use")
+        }
+
         // Back closes the picker, stores nothing, and the focus is back on the row.
         function test_back_changes_nothing() {
             start()
@@ -656,6 +702,23 @@ Item {
             tryVerify(() => optionsPage().playWith.state === "none", 2000)
             settle()
             grabImage(tc.shell).save(dir + "none" + at)
+        }
+
+        function test_zz_port_screenshots_data() { return test_zz_screenshots_data() }
+        function test_zz_port_screenshots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.w
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            start("romports")
+            Library.mockAddEmulator(tc.genx, "GenX", ["megadrive"])
+            store("system:megadrive", tc.genx, false)
+            store("item:" + tc.europe, tc.portDx, false)
+            openOptions(tc.europe)
+            openPicker()
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/gameoptions-picker-port-" + data.tag + ".png")
         }
     }
 }

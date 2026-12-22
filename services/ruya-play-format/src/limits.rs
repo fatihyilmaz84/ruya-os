@@ -39,6 +39,9 @@ pub const MAX_NAME_CHARS: usize = 60;
 pub const MAX_SUMMARY_CHARS: usize = 140;
 /// Longest `description`, in characters.
 pub const MAX_DESCRIPTION_CHARS: usize = 4000;
+/// Most combining marks in a row in a text. Real writing has up to 6 (Burmese: medials, vowel signs,
+/// nasal and tone on one consonant); a stack of more is drawn over the lines above and below.
+pub const MAX_TEXT_MARKS: usize = 6;
 /// Longest `version`, in characters.
 pub const MAX_VERSION_CHARS: usize = 32;
 /// Longest developer or publisher name, in characters.

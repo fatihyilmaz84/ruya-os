@@ -472,8 +472,23 @@ Item {
             image.save(dir + "network-hold-ring-" + (active ? "active-" : "") + lang + ".png")
         }
 
+        // The network in use, focused: the check, then the options mark.
+        function markShot(dir, lang) {
+            shotSetup(lang)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => network("wifi-lounge").active, 2000)
+            tryVerify(() => find("wifi_wifi-lounge").activeFocus, 2000)
+            clearToasts()
+            wait(600)
+            grabImage(tc.shell)                          // the first grab of a window makes it lay the pane out
+            wait(600)
+            grabImage(tc.shell).save(dir + "network-options-mark-" + lang + ".png")
+        }
+
         function test_zz_menu_shot_en() { menuShot(shotsDir + "/", "en") }
         function test_zz_menu_shot_tr() { menuShot(shotsDir + "/", "tr") }
+        function test_zz_mark_shot_en() { markShot(shotsDir + "/", "en") }
+        function test_zz_mark_shot_tr() { markShot(shotsDir + "/", "tr") }
         function test_zz_ring_shot_en() { ringShot(shotsDir + "/", "en") }
         function test_zz_ring_shot_tr() { ringShot(shotsDir + "/", "tr") }
         function test_zz_ring_shot_active_en() { ringShot(shotsDir + "/", "en", true) }

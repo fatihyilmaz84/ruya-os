@@ -22,7 +22,8 @@ function Find-OldTableNames([string]$root) {
     foreach ($dir in "services", "shell", "image", "scripts", ".github", "api") {
         $path = Join-Path $root $dir
         # A build may take a file away while the tree is listed (SilentlyContinue); the folder itself has to be there.
-        foreach ($f in Get-ChildItem -LiteralPath (Get-Item -LiteralPath $path).FullName -Recurse -File -ErrorAction SilentlyContinue) {
+        # -Force: PowerShell on Linux calls .github hidden and does not find it without.
+        foreach ($f in Get-ChildItem -LiteralPath (Get-Item -LiteralPath $path -Force).FullName -Recurse -File -Force -ErrorAction SilentlyContinue) {
             if ($f.FullName -match $Skip) { continue }
             $read++
             if ($f.Name -eq "lint-app-table.ps1") { continue }
@@ -48,9 +49,13 @@ if ($SelfTest) {
     try {
         [IO.File]::WriteAllLines((Join-Path $tmp "services\x\src\lib.rs"), @('const A: &str = "/usr/share/ruyaos/app-args";', 'const B: &str = "x11-apps";', 'const C: &str = "app-argsX";'))
         [IO.File]::WriteAllLines((Join-Path $tmp "image\rootfs\usr\share\ruyaos\apps\a.conf"), @("[App]", "args=-a"))
+        # .github is hidden on Linux; made hidden here too, so that Windows tests the same.
+        $hidden = Join-Path $tmp ".github"
+        [IO.File]::WriteAllLines((Join-Path $hidden "ci.yml"), @("run: cat app-args"))
+        [IO.File]::SetAttributes($hidden, [IO.FileAttributes]"Directory, Hidden")
         $hits = @(Find-OldTableNames $tmp)
-        $ok = ($hits.Count -eq 2)
-        Write-Host ("    self-test hits (app-args, x11-apps; not a longer word): {0} ({1} hits, want 2)" -f $(if ($ok) { "ok" } else { "WRONG" }), $hits.Count)
+        $ok = ($hits.Count -eq 3)
+        Write-Host ("    self-test hits (app-args, x11-apps, a hidden .github; not a longer word): {0} ({1} hits, want 3)" -f $(if ($ok) { "ok" } else { "WRONG" }), $hits.Count)
         if (-not $ok) { exit 1 }
         exit 0
     } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }

@@ -149,6 +149,7 @@ void TimeZone::updateClock()
         m_tick.stop();
     else
         m_tick.start(msToNextTick(nowMs()));
+    emit ticked();
     const QString text = formatClock(nowMs());
     if (text == m_clockText)
         return;
