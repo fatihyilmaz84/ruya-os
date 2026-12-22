@@ -10,6 +10,7 @@
 # 500 ms and the worst at most 1000 ms: the first run after heavy checks is slow (644 ms once; a lone re-run
 # gave 190-426 ms), and the 1000 ms ceiling still catches a real regression. Copy and run (boot with plain smoke-test.ps1 -Keep):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-input-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (join)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-input-check.sh [check|restart|security|caps|profiles|forget|shell|close|shutdown|shutdown-verify|fallback|confirm|hold|twopads|startpad|guide|owner|nodes|uinput|start|useractive|signals|players|seathold|coop|join]
 # The probe's stand-in pads are root's uinput devices, which root vouches for (vm_uinput_trust.py next to the probe,
 # RUY-1063): a uinput device nobody vouched for is foreign and ruya-inputd never reads it.
@@ -397,7 +398,7 @@ route_now() { busctl --system get-property "$svc" "$path" "$ifc" Route 2>/dev/nu
 # Waits up to $2 seconds for the Route property to read $1.
 wait_route() {
     local n=0
-    while [ "$n" -lt "$(( $2 * 10 ))" ]; do
+    while [ "$n" -lt "$(( $2 * 10 ))" ]; do   # vmt-wait: RUY-2050 a counted poll
         [ "$(route_now)" = "$1" ] && return 0
         sleep 0.1; n=$((n + 1))
     done
@@ -417,7 +418,7 @@ frozen_count() {
 }
 wait_pad() {   # $1: present | gone, $2: seconds
     local n=0
-    while [ "$n" -lt "$(( $2 * 10 ))" ]; do
+    while [ "$n" -lt "$(( $2 * 10 ))" ]; do   # vmt-wait: RUY-2050 a counted poll
         if [ -n "$(virtual_pad)" ]; then [ "$1" = present ] && return 0; else [ "$1" = gone ] && return 0; fi
         sleep 0.1; n=$((n + 1))
     done
@@ -498,7 +499,7 @@ print(next((r["id"]["data"] for r in rows if r.get("name", {}).get("data") == "R
 # Waits up to $1 seconds for a virtual pad with phys ruya-input/pad1 (player 1's).
 wait_pad1() {
     local d n=0
-    while [ "$n" -lt "$(( $1 * 10 ))" ]; do
+    while [ "$n" -lt "$(( $1 * 10 ))" ]; do   # vmt-wait: RUY-2050 a counted poll
         for d in /sys/class/input/input*; do
             [ "$(cat "$d/phys" 2>/dev/null)" = ruya-input/pad1 ] && return 0
         done
@@ -758,7 +759,7 @@ name_owned() { busctl --system status "$svc" >/dev/null 2>&1; }
 # Waits up to $2 seconds for the shell's journal (since $since) to hold a line matching $1.
 wait_shell_log() {
     local n=0
-    while [ "$n" -lt "$(( $2 * 5 ))" ]; do
+    while [ "$n" -lt "$(( $2 * 5 ))" ]; do   # vmt-wait: RUY-2050 a counted poll
         journalctl -b _UID="$suid" --since "$since" --no-pager -o cat | grep -a -q "$1" && return 0
         sleep 0.2; n=$((n + 1))
     done
@@ -1006,19 +1007,23 @@ print(next((r["id"]["data"] for r in rows if r.get("name", {}).get("data") == "R
 # connects; Profiles1.VerifyPin with a wrong PIN answers wrong-pin and ActiveProfile stays, the right one answers ok
 # and ActiveProfile still stays; then Input1.JoinPlayer(pad, joiner) answers ok with a seat of 2-4, and ListPlayers in
 # JSON has that seat with the joiner on the pad. LeavePlayer gives the seat back.
+# pad_reported <log> <pid>: the stand-in pad wrote its "pad ..." line, or ended without one.
+pad_reported() { grep -q "^pad " "$1" 2>/dev/null || ! kill -0 "$2" 2>/dev/null; }
 join_check() {
     local out joiner="" pad="" padpid="" padlog slot before
     pgrep -u ruya-shell -x ruya-shell >/dev/null || { bad "the shell is not running (JoinPlayer needs a signed-in route)"; return; }
     [ -f "$probe" ] || { bad "$probe is missing: copy it next to this script"; return; }
+    . "$here/lib/vm-wait.sh" || { bad "lib/vm-wait.sh must be next to this script"; return; }
     [ "$(active_profile)" = "$me" ] || { sign_in_me && ok "$me signed in"; } || return
     wait_route shell 10 || { bad "signed in: the route reads '$(route_now)', not shell"; return; }
     out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile sssss "$me" 1234 "Check Joiner" standard 1234)"
     case "$out" in 'ssuu "ok" '*) joiner="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$joiner" ] && ok "CreateProfile made $joiner (Check Joiner, PIN 1234)" || { bad "CreateProfile Check Joiner: $out"; return; }
     padlog="${CHECK_TMP:-/var/tmp}/ruya-input-join-pad.log"
+    : > "$padlog"   # before the job: an earlier run's line must not be read while the job is not scheduled yet
     python3 "$probe" pad 120 > "$padlog" 2>&1 &
     padpid=$!
-    local n=0; until grep -q "^pad " "$padlog" || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+    wait_for 60 pad_reported "$padlog" "$padpid"
     if grep -q "^pad ready" "$padlog"; then
         pad="$(test_pad_id)"
         [ -n "$pad" ] && ok "a test pad is connected ($pad)" || bad "the test pad is not in ListDevices"

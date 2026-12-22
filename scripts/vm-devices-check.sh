@@ -156,7 +156,7 @@ events_check() {
     # Waits up to $2 tenths of a second for MasterVolume to read $1; prints the tenths it took.
     wait_volume() {
         n=0
-        while [ "$n" -le "$2" ]; do
+        while [ "$n" -le "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
             [ "$(busctl --system get-property "$svc" "$path" "$ifc" MasterVolume 2>/dev/null)" = "u $1" ] && { echo "$n"; return 0; }
             sleep 0.1; n=$((n + 1))
         done
@@ -1163,7 +1163,7 @@ thermal_check() {
 # Waits up to $2 seconds for Level to read $1; prints how long it took.
 thermal_wait_level() {
     local n=0
-    while [ "$n" -le "$2" ]; do
+    while [ "$n" -le "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
         [ "$(thermal_level)" = "s \"$1\"" ] && { echo "$n"; return 0; }
         sleep 1; n=$((n + 1))
     done

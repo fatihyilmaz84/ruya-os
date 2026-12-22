@@ -490,13 +490,7 @@ check_deputy() {
 # The log the probe of app $1 writes in the profile's data of that app.
 log_of() { echo "$home/.var/app/$1/data/platform.log"; }
 # wait_file <file> <regex> <s>: waits up to <s> s until the file has a line matching the regex.
-wait_file() {
-    local n=0
-    while ! grep -qE "$2" "$1" 2>/dev/null; do
-        [ "$n" -ge "$3" ] && return 1
-        sleep 1; n=$((n + 1))
-    done
-}
+wait_file() { wait_for "$3" grep -qsE "$2" "$1"; }
 # Waits up to $3 s until the log of app $1 has a line matching $2.
 wait_line() { wait_file "$(log_of "$1")" "$2" "$3"; }
 # The Flatpak scope of the running instance of app $1 (one instance at a time here).
@@ -736,6 +730,7 @@ check_romlaunch() {
 binds_since() { door_since "$1" | grep -cF ": its launch record is bound (rom $2)"; }
 # How many of A's probe lines are a ListRoms("held").
 held_count() { grep -c '^held ' "$(log_of "$appa")" 2>/dev/null; }
+held_more_than() { [ "$(held_count)" -gt "$1" ]; }
 
 # RUY-1640 (ADR-048 A15 amendment k): the launch record survives a restart of either service, with A's ROM run live
 # on A's scope $1 (the journal counted from $2, the ROM $3). ruya-platform restarts: ruya-session sends the record
@@ -753,7 +748,7 @@ romlaunch_restarts() {
     sleep "$restart_wait"
     before="$(held_count)"
     touch "$(dirname "$(log_of "$appa")")/askheld"
-    n=0; until [ "$(held_count)" -gt "$before" ] || [ "$n" -ge "$held_wait" ]; do sleep 1; n=$((n + 1)); done
+    wait_for "$held_wait" held_more_than "$before"
     out="$(grep '^held ' "$(log_of "$appa")" 2>/dev/null | tail -1)"
     [ "$(held_count)" -gt "$before" ] && [ "$out" = "held ok $one" ] \
         && ok "A's first call $restart_wait s after the restart finds $one held" \
@@ -785,6 +780,7 @@ romlaunch_restarts() {
 held_tail() {
     grep -E '^(held |signal org\.ruyaos\.Platform1\.Roms\.HeldChanged )' "$(log_of "$appa")" 2>/dev/null | tail -2 | tr '\n' '|'
 }
+held_tail_is() { [ "$(held_tail)" = "$1" ]; }
 
 # RUY-1630 (ADR-048 A15 amendment e): a process joined into A's scope $1 keeps the scope alive after A's run unit $2
 # is stopped; the launch record ends with the unit all the same. The process is a sleep of the profile user, moved
@@ -818,10 +814,7 @@ romlaunch_joined() {
         || bad "no '$pid $sa: the launch ended, its rom dropped' in the door's journal"
     # The probe's last HeldChanged and what it listed then: nothing.
     want="signal org.ruyaos.Platform1.Roms.HeldChanged -1|held ok |"
-    n=0
-    until [ "$(held_tail)" = "$want" ] || [ "$n" -ge "$held_wait" ]; do
-        sleep 1; n=$((n + 1))
-    done
+    wait_for "$held_wait" held_tail_is "$want"
     out="$(held_tail)"
     [ "$out" = "$want" ] && ok "A was told HeldChanged and its ListRoms(\"held\") is empty" \
         || bad "A's last HeldChanged and ListRoms(\"held\") after the launch's end: '$out', want '$want'"
@@ -1152,14 +1145,16 @@ sf_check() {
 
 # Steam starts with the global override in place (DELL: the VM has no Steam). A game needs a signed-in Steam
 # account: vm-session-check.sh steam-pause runs one on the Dell.
+steam_scoped() { sc="$(scope_of com.valvesoftware.Steam)"; [ -n "$sc" ]; }
 sb_steam() {
-    local out inst n=0 sc
+    local out inst began sc
     echo "--- Steam with the global override in place"
     flatpak info --system com.valvesoftware.Steam >/dev/null 2>&1 || { echo "info: Steam is not installed (the VM has none): this half runs on the Dell"; return; }
     out="$(launch com.valvesoftware.Steam)"; inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     [ -n "$inst" ] && ok "Launch Steam: ok ($inst)" || { bad "Launch Steam: $out (stop a running Steam first: it must start with the override in place)"; return; }
-    until sc="$(scope_of com.valvesoftware.Steam)"; [ -n "$sc" ] || [ "$n" -ge "$steam_wait" ]; do sleep 1; n=$((n + 1)); done
-    [ -n "$sc" ] && ok "Steam's sandbox runs ($sc, after $n s)" || bad "no Steam scope $steam_wait s after the Launch"
+    began=$SECONDS
+    wait_for "$steam_wait" steam_scoped
+    [ -n "$sc" ] && ok "Steam's sandbox runs ($sc, after $((SECONDS - began)) s)" || bad "no Steam scope $steam_wait s after the Launch"
     sleep "$presence_every"
     as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1 | grep -qF "\"$inst\"" && ok "Steam still runs" || bad "Steam ended after its start"
     echo "info: a game under Steam: run vm-session-check.sh steam-pause on the Dell with a signed-in Steam account"
@@ -1403,17 +1398,19 @@ EOF
 }
 c8_inst=""
 c8_clean() { sample_clean "$c8_app" "$c8_inst"; }
+# access_request: the first open ROM request the shell lists, in $req (answer_once's).
+access_request() {
+    req="$(manage_as_shell ListAccessRequests | grep -o '"request" s "[0-9a-f]\{32\}"' | head -1 | grep -o '[0-9a-f]\{32\}')"
+    [ -n "$req" ]
+}
 # answer_once <entry> <what> <log> [once|deny]: waits up to $c8_wait s for the first open ROM request the shell lists (the
 # sample prints nothing before it has a ROM, so the request is what the shell sees) and answers it with <entry> once, as the
 # shell does (AnswerAccess, as ruya-shell, never root); with `deny` the player says no (no entry: <entry> is then ignored).
 # <what> names the run in the messages; <log> is the app's output, shown when nothing was asked. vm-play-check.sh rom-door
 # sources this file for it (RUY-1937: the same answer, for a .play; RUY-1973: and the no).
 answer_once() {
-    local out req="" n=0 decision="${4:-once}"
-    while [ -z "$req" ] && [ "$n" -lt "$c8_wait" ]; do
-        req="$(manage_as_shell ListAccessRequests | grep -o '"request" s "[0-9a-f]\{32\}"' | head -1 | grep -o '[0-9a-f]\{32\}')"
-        [ -n "$req" ] || { sleep 1; n=$((n + 1)); }
-    done
+    local out req="" decision="${4:-once}"
+    wait_for "$c8_wait" access_request
     [ -n "$req" ] && ok "ListAccessRequests as the shell names the request ($2)" || { bad "the app ($2) asked for nothing: $(tr '\n' ' ' < "$3" 2>&1)"; return 1; }
     if [ "$decision" = deny ]; then
         out="$(manage_as_shell AnswerAccess ssas "$req" deny 0)"
