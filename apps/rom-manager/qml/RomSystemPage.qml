@@ -3,7 +3,7 @@ import QtQuick
 import RuyaKit
 
 // One system, pushed over the Systems tab (04 §5.6 "One system", RUY-1409, RM-1): the grid of its games, cards 400 x 225 u
-// (`cardWidthHero`) `cardGap` apart, 4 columns with the leftover width split left and right (x 124 at 1080p), from y 258,
+// (`cardWidthHero`) `cardGap` apart, 4 columns from the left safe edge (x 96 at 1080p; 04 §5.2 "Left edge"), from y 258,
 // whole rows, the next row peeking (RomGrid). The frame creates it with `systemId` and `title` (the system's name). A card
 // is an ArtCard: the tint of the entry's id with the title's first letter until the door serves art, the title, and under
 // it "2 discs" for a set (the record's `discs`; the page is titled with the system, so a card does not repeat it, and a
