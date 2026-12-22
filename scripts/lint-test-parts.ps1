@@ -24,7 +24,7 @@
 #   .\scripts\lint-test-parts.ps1 [-Root <repo>] [-SelfTest]
 # Exit code 0 = fine, 1 = findings.
 param([string]$Root = "", [switch]$SelfTest)
-# An error inside the lint is a finding too (the catch at the end): the caller reads the exit code only.
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "green-marker.ps1")
 
@@ -34,7 +34,7 @@ if (-not (Test-Path $Git)) { $Git = "git" }
 # The tool fingerprints a part may name in `state` (RUY-1998 implements them).
 $PartStates = @("rust", "qt", "python", "wsl")
 # What the `test` clause calls besides steps: it tests nothing.
-$Plumbing = @("Remove-Item", "ForEach-Object", "Write-Host", "Wait-LinuxBashBuilds", "Enter-HostLock", "Exit-HostLock", "Get-TreeState", "Get-TreeMove", "Write-GreenMarker")
+$Plumbing = @("Remove-Item", "ForEach-Object", "Write-Host", "Wait-LinuxBashBuilds", "Enter-HostLock", "Exit-HostLock", "Get-TreeState", "Get-AskedTree", "Get-TreeMove", "Write-GreenMarker")
 # Test-*/Do-* functions that are no check of `test`: the modes `check` and `docs`.
 $OtherModes = @("Do-Check", "Do-Docs")
 # Rust helpers that take a path from the repository root: their callers are read, not their bodies.
@@ -739,13 +739,8 @@ const HOSTILE: &str = "../../etc/passwd";
 }
 
 if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
-try {
-    if ($SelfTest) { if (Invoke-SelfTest) { exit 0 } else { exit 1 } }
-    $problems = @(Get-TestPartsProblems $Root)
-} catch {
-    Write-Host "    the lint itself failed: $($_.Exception.Message) $($_.ScriptStackTrace)" -ForegroundColor Yellow
-    exit 1
-}
+if ($SelfTest) { if (Invoke-SelfTest) { exit 0 } else { exit 1 } }
+$problems = @(Get-TestPartsProblems $Root)
 foreach ($p in $problems) { Write-Host "    $p" -ForegroundColor Yellow }
 if ($problems.Count -gt 0) { exit 1 }
 Write-Host "    ok: scripts\test-parts.json covers what the parts of dev.ps1 test read"
