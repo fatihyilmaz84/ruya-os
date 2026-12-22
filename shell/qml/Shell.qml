@@ -1982,8 +1982,9 @@ FocusScope {
             return beside >= sectionNav.compactWidth ? beside : Math.min(most, sectionNav.compactWidth)
         }
         // The tray takes what the nav leaves: the profile name elides (never under about six characters), the battery
-        // chips are as many as fit (the rest collapse into "+N"), then the name goes, then the other players.
-        readonly property real room: root.width - root.marginX - (sectionNav.x + sectionNav.width + Theme.spaceM * root.u)
+        // chips are as many as fit (the rest collapse into "+N"), then the name goes, then the other players. Counted
+        // with the nav and the clock at their widest, so nothing comes or goes with the section or the minute.
+        readonly property real room: root.width - root.marginX - (sectionNav.x + sectionNav.widestWidth + Theme.spaceM * root.u)
                                      - (sectionNav.bellWidth + Theme.spaceM * root.u)
         // Every device that earns a chip, in the order the slots are given out (T-301): pads and headsets
         // before mice, keyboards and the rest, each group lowest first (the service sorts that way), so
@@ -2004,7 +2005,7 @@ FocusScope {
         readonly property var otherPlayers: seated.filter(p => p.slot !== 1).slice(0, 3)
         readonly property bool manyPlayers: seated.length >= 2
         // Avatar, clock and the gap between them, and the other players' chips while they show.
-        readonly property real fixedWidth: (Theme.statusAvatarSize + Theme.spaceL) * root.u + clock.implicitWidth + (showsPlayers ? playersWidth : 0)
+        readonly property real fixedWidth: (Theme.statusAvatarSize + Theme.spaceL) * root.u + probeClock.implicitWidth + (showsPlayers ? playersWidth : 0)
         // How many chips fit, whether the "N more" chip has to drop its words to fit (T-301), and whether the name and the
         // other players have a place.
         readonly property var fit: fitTray()
@@ -2056,7 +2057,7 @@ FocusScope {
         // "N more", then without them; if none fits, the "N more" chip alone, with its words if they fit, else without.
         function fitTray() {
             const most = Math.min(statusTray.batteryDevices.length, Batteries.chips.length)
-            const base = (Theme.statusAvatarSize + Theme.spaceL) * root.u + clock.implicitWidth
+            const base = (Theme.statusAvatarSize + Theme.spaceL) * root.u + probeClock.implicitWidth
             const counts = Array.from({ length: most }, (_, i) => most - i)
             const forms = counts.map(n => ({ chips: n, compact: false })).concat(counts.map(n => ({ chips: n, compact: true })),
                                                                                 [{ chips: 0, compact: false }, { chips: 0, compact: true }])

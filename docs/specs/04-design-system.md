@@ -456,7 +456,9 @@ Method statuses become an error toast: `forbidden` "Only an admin can install fr
 | 4 | The other players' chips go, all of them (a part of them would say that fewer play); the Hub's players row lists them |
 | 5 | The nav is cut to the room left and its words scroll inside its glass: the focused pill, or the section on screen while the focus is elsewhere, is always whole, the next word shows in part, with a `spaceL` fade at an edge that has more. It glides over `glideMs` |
 
-The bell, the avatar, the clock and "+N" always stay. The nav's room is counted with the clock at its widest and with a "+N" even while no device needs one, and its words at their selected weight, so the nav does not change with the minute, a pad that connects or the section. What is left over goes to the name, the chips and the players.
+The bell, the avatar, the clock and "+N" always stay. The nav's room is counted with the clock at its widest and with a "+N" even while no device needs one, and its words at their selected weight, so the nav does not change with the minute, a pad that connects or the section. What is left over goes to the name, the chips and the players, counted with the same widest clock and widest words, so none of them comes or goes with the minute or the section. A pad that connects does not move the nav; in the tray it adds its battery chip or raises the "N more" count, and on a short line that can fold chips, then take the profile's name, then the other players' chips, in the order above (the bell stays left of the tray's first item and moves with it).
+
+*Planned (RUY-2019):* the download pill, while it is there, gives up its percentage before the nav's padding gives way, and keeps its glyph. The nav's room is counted with that glyph even while nothing downloads, so the nav does not change when a download starts.
 
 | UI size (5 % overscan) | Room | English | Turkish |
 |---|---|---|---|

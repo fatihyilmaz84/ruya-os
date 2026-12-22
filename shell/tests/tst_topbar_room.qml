@@ -185,6 +185,7 @@ Item {
         }
         function test_what_gives_way(data) {
             openShell(1920, 1080)
+            find("statusClock").text = "88:88"
             rename(host.longName)
             setSize(data.language, data.percent, 0.05)
             const words = findChild(nav, "navPills").parent.parent.parent as TabBar
@@ -211,6 +212,60 @@ Item {
                 const wider = Math.max(0, homeWord.advanceWidth * tc.shell.u - findChild(nav, "navPill_home").widestWord)
                 verify(words.widthAt(data.padding) + wider <= most, "\"Ana ekran\" fits")
             }
+        }
+
+        // What the tray shows is the same at every minute and on every section, where a short name is at the edge.
+        function test_the_tray_holds_still_data() {
+            const rows = [{ tag: "en 150, four players, no overscan", language: "en", percent: 150, overscan: 0, four: true }]
+            for (const language of ["en", "tr"]) {
+                for (const percent of [100, 125, 150, 200]) {
+                    for (const four of [false, true])
+                        rows.push({ tag: language + " " + percent + (four ? ", four players" : ""), language: language,
+                                    percent: percent, overscan: 0.05, four: four })
+                }
+            }
+            return rows
+        }
+        function test_the_tray_holds_still(data) {
+            Batteries.mockReset()
+            tryVerify(() => Batteries.devices.length === 1)
+            openShell(1920, 1080)
+            if (data.four)
+                seatFour()
+            const clock = find("statusClock")
+            for (const name of ["Ada", "Fatih", host.longName]) {
+                rename(name)
+                setSize(data.language, data.percent, data.overscan)
+                clock.text = "88:88"
+                const fit = () => JSON.stringify([tray.fit, tray.nameWidth])
+                const widest = fit()
+                for (const time of ["11:11", "12:34", "20:08"]) {
+                    clock.text = time
+                    compare(fit(), widest, name + " at " + time)
+                }
+                for (const key of nav.wordKeys) {
+                    tc.shell.openSection(key)
+                    tryCompare(nav, "section", key)
+                    compare(fit(), widest, name + " on " + key)
+                }
+                tc.shell.openSection("home")
+                tryCompare(nav, "section", "home")
+            }
+        }
+
+        // The "N more" chip goes while nothing has the focus: it gives nobody the focus, so what takes it next keeps it.
+        function test_a_hiding_chip_takes_the_focus_from_nobody() {
+            openShell(1920, 1080)
+            Batteries.mockPopulate()
+            tryVerify(() => find("batteryMore").visible)
+            const window = tc.shell.Window.window
+            for (let item = window.activeFocusItem; item !== tc.shell; item = window.activeFocusItem)
+                item.focus = false
+            compare(window.activeFocusItem, tc.shell, "nothing in the shell has the focus")
+            Batteries.mockClear()
+            tryVerify(() => !find("batteryMore").visible)
+            wait(0)
+            verify(!nav.activeFocus, "the nav did not take it")
         }
 
         // Signing in at a large size: the chips settle with the line, and that takes the focus from nobody.

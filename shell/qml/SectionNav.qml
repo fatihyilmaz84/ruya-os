@@ -32,6 +32,8 @@ FocusScope {
     // The room Shell leaves the words (04 §5.5 "Room in the top bar"), and the width that shows all of them.
     property real maximumWidth: Infinity
     readonly property alias compactWidth: words.compactWidth
+    // The most `width` is in this room, every word at its selected weight: the same on every section.
+    readonly property real widestWidth: Math.min(words.widthAt(words.pillPadding), maximumWidth)
     property Item blurSource
     property real blurX: 0               // position of this item in `blurSource` coordinates
     property real blurY: 0
