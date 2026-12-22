@@ -2299,6 +2299,29 @@ pub const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "a-set-over-max-fds-is-too-many-fds",
+        covers: &[REQUEST, RESPONSE, OPEN_ROM],
+        run: |ctx| {
+            // ADR-048 A34: never a part of the set, and the call's place is free again after it;
+            // without a grant the size is not told, and 0 is no number of fds.
+            let mut app = ctx.launched()?;
+            let open = |max: u32| format!("open-rom 0 {BIG} {max}");
+            ctx.roms(&mut app, &open(16), OPEN_ROM, Status::NotAllowed)?;
+            let pick = r#"{"system":"psx"}"#;
+            ctx.granted(&mut app, "pick", pick, "once", &[BIG])?;
+            for max in [16, 127] {
+                let names = ctx.roms(&mut app, &open(max), OPEN_ROM, Status::TooManyFds)?;
+                if !names.is_empty() {
+                    return Err(format!(
+                        "OpenRom with max_fds {max} gave the members {names}"
+                    ));
+                }
+            }
+            ctx.roms(&mut app, &open(0), OPEN_ROM, Status::InvalidArgument)?;
+            ctx.opens_whole(&mut app, BIG)
+        },
+    },
+    Case {
         name: "an-ungranted-and-a-missing-id-answer-alike",
         covers: &[REQUEST, RESPONSE, OPEN_ROM, LIST_ROMS],
         run: |ctx| {

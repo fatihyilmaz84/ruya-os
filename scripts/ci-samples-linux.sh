@@ -4,8 +4,8 @@
 # CI "samples" job (RUY-822): compile the .play samples (RUY-1946: hello-recomp too), build each .play.zip with the real
 # ruya-pack and inspect it; then (RUY-158) the Platform conformance run against the developer mock
 # with its self-test, platform-demo's `make test` against the mock, and the same test with no mock
-# (it must fail and say why); (RUY-1308) rom-reader's `make test` (its folder helper's test, then
-# the reader against the mock) and the same with no mock; (RUY-1315) chip8's `make test` (the CHIP-8
+# (it must fail and say why); (RUY-1308) rom-reader's `make test-libraries` (its folder helper's test, then
+# the reader and a client on libdbus and one on QtDBus against the mock) and the same with no mock; (RUY-1315) chip8's `make test` (the CHIP-8
 # core's test, then the player headless against the mock) and the same with no mock. Run it in
 # Fedora 44 (the CI container, or WSL: FedoraLinux-44):
 #
@@ -13,7 +13,7 @@
 #
 # It installs nothing. Packages (the same line as the `samples` job in .github/workflows/ci.yml):
 #     gcc SDL3-devel pkgconf-pkg-config mingw64-gcc mingw32-gcc cargo rust findutils make
-#     systemd-devel dbus-daemon
+#     systemd-devel dbus-daemon dbus-devel qt6-qtbase-devel gcc-c++
 # CARGO_TARGET_DIR overrides where ruya-pack, the mock and the runner are built (default:
 # services/target-samples).
 set -eu
@@ -81,11 +81,12 @@ else
 fi
 make -C "$root/samples/platform-demo" clean > /dev/null
 
-# RUY-1308: the ROM door's sample, against the same mock.
-if make -C "$root/samples/rom-reader" test; then
-    summary="${summary}rom-reader: make test ok\n"
+# RUY-1308: the ROM door's sample, against the same mock; test-libraries is `test` with the clients
+# of libdbus and QtDBus (RUY-2164, ADR-048 A34).
+if make -C "$root/samples/rom-reader" test-libraries; then
+    summary="${summary}rom-reader: make test-libraries ok\n"
 else
-    summary="${summary}rom-reader: FAILED (make test)\n"; fail=1
+    summary="${summary}rom-reader: FAILED (make test-libraries)\n"; fail=1
 fi
 # With no mock the test must fail and say what is missing.
 if absent=$(RUYA_PLATFORM_MOCK=/nonexistent/ruya-platform-mock make -C "$root/samples/rom-reader" test 2>&1); then
