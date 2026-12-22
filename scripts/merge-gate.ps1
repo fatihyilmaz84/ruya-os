@@ -5,7 +5,7 @@
 # Several worktrees: `-Worktree a,b` from PowerShell (`powershell -File ... -Worktree "a,b"` arrives as one string).
 # The builder's `dev.ps1 test` wrote <worktree>\output\last-green-test.txt (commit, tree, time). Main's HEAD
 # tree equal to a tested tree (a branch merged with nothing new on main, or brought up to date before its
-# last test) proves the code: no test runs. A tree that differs only in docs\*.md runs `dev.ps1 docs`. The
+# last test) proves the code: no test runs. A tree that differs only in docs\*.md runs `dev.ps1 docs`, unless a test or script reads a changed doc (green-marker.ps1). The
 # marker is copied to main's output\ so push-main.ps1 can use it too. Otherwise (no marker, older than 24 h,
 # code differs) the full `dev.ps1 test` runs. Several worktrees (a merge train): reuse only when the merged
 # tree equals one tested tree. Without -Worktree it runs the full test. Exit 0 = green.

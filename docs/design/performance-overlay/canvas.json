@@ -1,0 +1,446 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T10:00:00Z"
+ },
+ "title": "RuyaOS Performance Overlay",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Numbers.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1300,
+   "title": "The numbers: what the console gives today, and what is missing"
+  },
+  "Fps.dc.html": {
+   "x": 0,
+   "y": 2100,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 FPS only · 1080p"
+  },
+  "Fps-tr.dc.html": {
+   "x": 2000,
+   "y": 2100,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 FPS only · Türkçe · 1080p"
+  },
+  "Fps-720.dc.html": {
+   "x": 4000,
+   "y": 2100,
+   "w": 1280,
+   "h": 720,
+   "title": "1 FPS only · 720p"
+  },
+  "Fps-tr-720.dc.html": {
+   "x": 5360,
+   "y": 2100,
+   "w": 1280,
+   "h": 720,
+   "title": "1 FPS only · Türkçe · 720p"
+  },
+  "Fps-dark.dc.html": {
+   "x": 6720,
+   "y": 2100,
+   "w": 1920,
+   "h": 1080,
+   "title": "1 FPS only, dark game · 1080p"
+  },
+  "Compact.dc.html": {
+   "x": 0,
+   "y": 3300,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 Compact: one line · 1080p"
+  },
+  "Compact-tr.dc.html": {
+   "x": 2000,
+   "y": 3300,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 Compact: one line · Türkçe · 1080p"
+  },
+  "Compact-720.dc.html": {
+   "x": 4000,
+   "y": 3300,
+   "w": 1280,
+   "h": 720,
+   "title": "2 Compact: one line · 720p"
+  },
+  "Compact-tr-720.dc.html": {
+   "x": 5360,
+   "y": 3300,
+   "w": 1280,
+   "h": 720,
+   "title": "2 Compact: one line · Türkçe · 720p"
+  },
+  "Compact-dark.dc.html": {
+   "x": 6720,
+   "y": 3300,
+   "w": 1920,
+   "h": 1080,
+   "title": "2 Compact, dark game · 1080p"
+  },
+  "Detailed.dc.html": {
+   "x": 0,
+   "y": 4500,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 Detailed: graph, lows and every number · 1080p"
+  },
+  "Detailed-tr.dc.html": {
+   "x": 2000,
+   "y": 4500,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 Detailed: graph, lows and every number · Türkçe · 1080p"
+  },
+  "Detailed-720.dc.html": {
+   "x": 4000,
+   "y": 4500,
+   "w": 1280,
+   "h": 720,
+   "title": "3 Detailed: graph, lows and every number · 720p"
+  },
+  "Detailed-tr-720.dc.html": {
+   "x": 5360,
+   "y": 4500,
+   "w": 1280,
+   "h": 720,
+   "title": "3 Detailed: graph, lows and every number · Türkçe · 720p"
+  },
+  "Detailed-dark.dc.html": {
+   "x": 6720,
+   "y": 4500,
+   "w": 1920,
+   "h": 1080,
+   "title": "3 Detailed, a dark game that stutters · 1080p"
+  },
+  "Missing.dc.html": {
+   "x": 0,
+   "y": 6000,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 Detailed on Intel graphics, as the test console is today · 1080p"
+  },
+  "Missing-tr.dc.html": {
+   "x": 2000,
+   "y": 6000,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 Detailed on Intel graphics, as the test console is today · Türkçe · 1080p"
+  },
+  "Missing-720.dc.html": {
+   "x": 4000,
+   "y": 6000,
+   "w": 1280,
+   "h": 720,
+   "title": "4 Detailed on Intel graphics, as the test console is today · 720p"
+  },
+  "Missing-tr-720.dc.html": {
+   "x": 5360,
+   "y": 6000,
+   "w": 1280,
+   "h": 720,
+   "title": "4 Detailed on Intel graphics, as the test console is today · Türkçe · 720p"
+  },
+  "Compact-missing.dc.html": {
+   "x": 6720,
+   "y": 6000,
+   "w": 1920,
+   "h": 1080,
+   "title": "4 Compact on Intel graphics: the GPU is left out · 1080p"
+  },
+  "Measuring.dc.html": {
+   "x": 0,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Detailed, the first second · 1080p"
+  },
+  "Measuring-tr.dc.html": {
+   "x": 2000,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 Detailed, the first second · Türkçe · 1080p"
+  },
+  "Fps-measuring.dc.html": {
+   "x": 4000,
+   "y": 7200,
+   "w": 1920,
+   "h": 1080,
+   "title": "5 FPS only and Compact, the first second · 1080p"
+  },
+  "Stale.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 A reading failed just now: the last one, and it says so · 1080p"
+  },
+  "Stale-tr.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 A reading failed just now · Türkçe · 1080p"
+  },
+  "Compact-stale.dc.html": {
+   "x": 4000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1080,
+   "title": "6 The same in Compact · 1080p"
+  },
+  "Toast.dc.html": {
+   "x": 0,
+   "y": 9900,
+   "w": 1920,
+   "h": 1080,
+   "title": "7 A toast does not touch the overlay · 1080p"
+  },
+  "Toast-tr.dc.html": {
+   "x": 2000,
+   "y": 9900,
+   "w": 1920,
+   "h": 1080,
+   "title": "7 A toast does not touch the overlay · Türkçe · 1080p"
+  },
+  "Toast-720.dc.html": {
+   "x": 4000,
+   "y": 9900,
+   "w": 1280,
+   "h": 720,
+   "title": "7 A toast does not touch the overlay · 720p"
+  },
+  "Toast-tr-720.dc.html": {
+   "x": 5360,
+   "y": 9900,
+   "w": 1280,
+   "h": 720,
+   "title": "7 A toast does not touch the overlay · Türkçe · 720p"
+  },
+  "Toast-detailed.dc.html": {
+   "x": 6720,
+   "y": 9900,
+   "w": 1920,
+   "h": 1080,
+   "title": "7 A toast beside Detailed · 1080p"
+  },
+  "Large.dc.html": {
+   "x": 0,
+   "y": 11100,
+   "w": 1920,
+   "h": 1080,
+   "title": "8 UI size 200 %: the overlay stops at 150 % · 1080p"
+  },
+  "Large-toast.dc.html": {
+   "x": 2000,
+   "y": 11100,
+   "w": 1920,
+   "h": 1080,
+   "title": "8 UI size 200 % with a toast: Compact drops items from its end · 1080p"
+  },
+  "Daylight.dc.html": {
+   "x": 4000,
+   "y": 11100,
+   "w": 1920,
+   "h": 1080,
+   "title": "9 Daylight theme, dark game · 1080p"
+  },
+  "Hub.dc.html": {
+   "x": 0,
+   "y": 12600,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 Show over games: Compact · 1080p"
+  },
+  "Hub-tr.dc.html": {
+   "x": 2000,
+   "y": 12600,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 Show over games: Compact · Türkçe · 1080p"
+  },
+  "Hub-720.dc.html": {
+   "x": 4000,
+   "y": 12600,
+   "w": 1280,
+   "h": 720,
+   "title": "10 Show over games: Compact · 720p"
+  },
+  "Hub-tr-720.dc.html": {
+   "x": 5360,
+   "y": 12600,
+   "w": 1280,
+   "h": 720,
+   "title": "10 Show over games: Compact · Türkçe · 720p"
+  },
+  "Hub-off.dc.html": {
+   "x": 0,
+   "y": 13800,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 Off: the second row goes · 1080p"
+  },
+  "Hub-fps.dc.html": {
+   "x": 2000,
+   "y": 13800,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 FPS only: the second row goes · 1080p"
+  },
+  "Hub-detailed.dc.html": {
+   "x": 4000,
+   "y": 13800,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 Detailed · 1080p"
+  },
+  "Hub-interval.dc.html": {
+   "x": 6000,
+   "y": 13800,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 Update every focused · 1080p"
+  },
+  "Hub-detailed-tr.dc.html": {
+   "x": 8000,
+   "y": 13800,
+   "w": 1920,
+   "h": 1080,
+   "title": "10 Detailed · Türkçe · 1080p"
+  },
+  "Main.dc.html": {
+   "x": 0,
+   "y": 15300,
+   "w": 1920,
+   "h": 1080,
+   "title": "Main: the parameterised screen (scene, state, level, picture, toast, size, lang, theme)"
+  }
+ },
+ "order": [
+  "Numbers.dc.html",
+  "Fps.dc.html",
+  "Fps-tr.dc.html",
+  "Fps-720.dc.html",
+  "Fps-tr-720.dc.html",
+  "Fps-dark.dc.html",
+  "Compact.dc.html",
+  "Compact-tr.dc.html",
+  "Compact-720.dc.html",
+  "Compact-tr-720.dc.html",
+  "Compact-dark.dc.html",
+  "Detailed.dc.html",
+  "Detailed-tr.dc.html",
+  "Detailed-720.dc.html",
+  "Detailed-tr-720.dc.html",
+  "Detailed-dark.dc.html",
+  "Missing.dc.html",
+  "Missing-tr.dc.html",
+  "Missing-720.dc.html",
+  "Missing-tr-720.dc.html",
+  "Compact-missing.dc.html",
+  "Measuring.dc.html",
+  "Measuring-tr.dc.html",
+  "Fps-measuring.dc.html",
+  "Stale.dc.html",
+  "Stale-tr.dc.html",
+  "Compact-stale.dc.html",
+  "Toast.dc.html",
+  "Toast-tr.dc.html",
+  "Toast-720.dc.html",
+  "Toast-tr-720.dc.html",
+  "Toast-detailed.dc.html",
+  "Large.dc.html",
+  "Large-toast.dc.html",
+  "Daylight.dc.html",
+  "Hub.dc.html",
+  "Hub-tr.dc.html",
+  "Hub-720.dc.html",
+  "Hub-tr-720.dc.html",
+  "Hub-off.dc.html",
+  "Hub-fps.dc.html",
+  "Hub-detailed.dc.html",
+  "Hub-interval.dc.html",
+  "Hub-detailed-tr.dc.html",
+  "Main.dc.html"
+ ],
+ "notes": {
+  "t0": {
+   "x": 0,
+   "y": -300,
+   "text": "Start here: which numbers are real today",
+   "kind": "title1",
+   "maxW": 1920
+  },
+  "t1": {
+   "x": 0,
+   "y": 1800,
+   "text": "The three levels, over a bright and a dark game",
+   "kind": "title1",
+   "maxW": 3920
+  },
+  "t2": {
+   "x": 0,
+   "y": 5700,
+   "text": "When a number is missing",
+   "kind": "title1",
+   "maxW": 3920
+  },
+  "t3": {
+   "x": 0,
+   "y": 9600,
+   "text": "With a toast, a large UI size, a light theme",
+   "kind": "title1",
+   "maxW": 3920
+  },
+  "t4": {
+   "x": 0,
+   "y": 12300,
+   "text": "Where it is chosen: the Hub’s Performance tab",
+   "kind": "title1",
+   "maxW": 3920
+  },
+  "n1": {
+   "x": -1100,
+   "y": 0,
+   "w": 1000,
+   "fill": "orange",
+   "size": 24,
+   "text": "For the owner to decide. (1) The levels: Off, FPS only, Compact, Detailed. (2) Everything moves to the top left corner, so a toast never hides a number. (3) Compact leaves out what the console cannot measure; Detailed names it in one line at the bottom. (4) The graph is built only if a run on the Dell shows it costs the game nothing you can see."
+  },
+  "n2": {
+   "x": -1100,
+   "y": 2100,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "text": "All example numbers. The panel is opaque, so the text reads the same over snow and over a cave. No focus, no key, no blur, no animation, and nothing over Home, the Hub or an app."
+  },
+  "n3": {
+   "x": -1100,
+   "y": 4500,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "text": "The graph: one bar per tenth of a second, 10 seconds wide, its top at the slowest frame in it. The lines are 17 ms (60 FPS), 33 ms (30 FPS) and the floor. A bar never goes past 50 ms."
+  }
+ },
+ "designSystems": [
+  {
+   "title": "RuyaOS Dreamglass",
+   "namespace": "ruya",
+   "artifact": "https://claude.ai/artifact/MsbD4TaWxCBkvfPtmCwLwc",
+   "version": null,
+   "copiedAt": "2026-12-21T12:00:00Z"
+  }
+ ]
+}
