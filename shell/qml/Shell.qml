@@ -2606,6 +2606,7 @@ FocusScope {
         optionsPage = page ?? null
         optionsOn = true                    // the anchor keeps its look before the menu takes the focus
         Sfx.select()
+        optionsMenu.besideItem = surface === "hero" ? heroBlock.drawn : null
         optionsMenu.overArt = surface === "hero" || surface === "home" || surface === "homeRow" || isGridSurface(surface)
         optionsMenu.open(anchor, kind, optionTitle(surface, id), optionRows(surface, id), optionNote(surface, id))
         return true

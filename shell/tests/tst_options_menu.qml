@@ -258,6 +258,24 @@ Item {
             compare(menu.placedY, Math.max(54, Math.min(400, bottomLimit - sheetOf(menu).height)), "the pill's top, kept above the hint bar band")
         }
 
+        // Home's hero: clear of all it draws, else against the safe-area edge; not when the sheet fits above.
+        function test_beside_what_the_pill_belongs_to() {
+            const menu = menuOf(1)
+            menu.besideItem = anchorAt(96, 266, 700, 218)
+            menu.open(anchorAt(96, 400, 220, 84), "pill", "Turbo Racer", rowsOf(8, true), "")
+            compare(menu.placedSide, "right")
+            compare(menu.placedX, 96 + 700 + Theme.spaceM)
+            const bottomLimit = 1080 - 54 - (Theme.glyphSize + Theme.spaceM)
+            compare(menu.placedY, Math.max(54, Math.min(400, bottomLimit - sheetOf(menu).height)), "its top as beside a card")
+            menu.besideItem.width = 1300
+            tryCompare(menu, "placedX", 1920 - 96 - 560, 2000, "never past the safe-area edge")
+            compare(menu.placedSide, "right")
+            menu.dismiss()
+            menu.open(anchorAt(96, 700, 220, 84), "pill", "Turbo Racer", rowsOf(3, false), "")
+            compare(menu.placedSide, "above")
+            compare(menu.placedX, 96)
+        }
+
         function test_above_and_below_slide_vertically() {
             const menu = menuOf(1)
             menu.open(anchorAt(96, 700, 220, 84), "pill", "Turbo Racer", rowsOf(3, false), "")

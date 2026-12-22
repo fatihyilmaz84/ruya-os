@@ -195,15 +195,27 @@ Item {
             verify(find("homeRow_continue").focused)
         }
 
-        // A menu with every row of an idle Flatpak game is too high for the room over the pills: it goes beside (02 §1.7).
-        function test_a_full_menu_opens_beside_the_hero_pill() {
+        // A menu with every row of an idle Flatpak game is too high for the room over the pills: it goes beside all the
+        // hero draws and covers none of it (04 §5), whichever is wider, the title or the buttons.
+        function test_a_full_menu_opens_beside_the_hero_data() {
+            return [{ tag: "the title is wider", title: "" }, { tag: "the buttons are wider", title: "Go" },
+                    { tag: "from Details", title: "", details: true }]
+        }
+        function test_a_full_menu_opens_beside_the_hero(data) {
             start()
-            const play = find("homePlay")
+            const hero = find("heroBlock")
+            if (data.title)
+                hero.title = data.title
+            if (data.details)
+                keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Menu)
             compare(menu().rows.length, 6)
             compare(menu().placedSide, "right")
-            const gap = (Theme.focusRingOffset + Theme.focusRingWidth + Theme.spaceM) * tc.shell.u
-            fuzzyCompare(menu().placedX, play.mapToItem(menu(), play.width, 0).x + gap, 0.5)
+            const right = (item, width) => item.mapToItem(menu(), width, 0).x
+            const title = right(find("heroTitle"), find("heroTitle").contentWidth)
+            const buttons = right(find("homeDetails"), find("homeDetails").width) + (Theme.focusRingOffset + Theme.focusRingWidth) * tc.shell.u
+            compare(title > buttons, !data.title)
+            fuzzyCompare(menu().placedX, Math.max(title, buttons) + Theme.spaceM * tc.shell.u, 0.5)
             verify(menu().placedY + findChild(menu(), "optionsSheet").height <= find("hintBar").mapToItem(menu(), 0, 0).y, "above the hint bar")
         }
 

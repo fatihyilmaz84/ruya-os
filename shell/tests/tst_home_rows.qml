@@ -596,6 +596,17 @@ Item {
             compare(rowsNow(), "continue")
         }
 
+        // Where to find it again is the point of the toast: its line is whole in both languages.
+        function test_the_words_of_the_hide_toast_fit_data() { return [{ tag: "en" }, { tag: "tr" }] }
+        function test_the_words_of_the_hide_toast_fit(data) {
+            DeviceSettings.language = data.tag
+            start("home:" + artFixtures)
+            keyClick(Qt.Key_Down)
+            choose("hide")
+            tryVerify(() => find("toastDetail") !== null && find("toastDetail").visible)
+            verify(!find("toastDetail").truncated, find("toastDetail").text)
+        }
+
         // The row whose title's menu is open goes away.
         function test_the_row_menu_closes_with_its_row() {
             threeRows()

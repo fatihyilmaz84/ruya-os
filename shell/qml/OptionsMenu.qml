@@ -49,6 +49,9 @@ FocusScope {
     property string placedSide: "right"        // "above" | "below" a pill, "right" | "left" of the anchor, or "edge"
     // Over card art or captions (Home, Games) the sheet is opaque `panel`; elsewhere `glassOpaque` (04 §5).
     property bool overArt: false
+    // What a pill belongs to and the sheet keeps clear of when it fits neither above nor below the pill (Home's hero: its
+    // title and both pills); null: the pill alone. Set it before open().
+    property Item besideItem: null
 
     // The hint bar (Shell.modalHintsOf): Select only when there is a row to select.
     readonly property var modalHints: rows.length > 0
@@ -221,6 +224,9 @@ FocusScope {
                 side = "below"
                 x = Math.max(marginX, Math.min(r.left, rightEdge - w))
                 y = r.bottom + gap
+            } else if (kind === "pill" && besideItem) {
+                side = "right"
+                x = Math.min(besideItem.mapToItem(menu, besideItem.width, 0).x + Theme.spaceM * u, rightEdge - w)
             } else if (r.right + grow * r.w + gap + w <= rightEdge) {
                 side = "right"
                 x = r.right + grow * r.w + gap

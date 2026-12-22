@@ -5122,7 +5122,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>OptionsMenu</name>
     <message>
-        <location filename="../qml/OptionsMenu.qml" line="+55"/>
+        <location filename="../qml/OptionsMenu.qml" line="+58"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -5138,7 +5138,7 @@ This can&apos;t be undone.</translation>
         <translation>Options for %1</translation>
     </message>
     <message>
-        <location line="+278"/>
+        <location line="+281"/>
         <source>No options for this yet.</source>
         <translation>No options for this yet.</translation>
     </message>
@@ -7606,12 +7606,12 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="-220"/>
         <location line="+222"/>
-        <location line="+951"/>
+        <location line="+952"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2528"/>
+        <location line="-2529"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7715,7 +7715,7 @@ This can&apos;t be undone.</translation>
         <translation>Hide row</translation>
     </message>
     <message>
-        <location line="+135"/>
+        <location line="+136"/>
         <source>Hidden from Home</source>
         <comment>Toast: a game, an app or a row was taken off Home</comment>
         <translation>Hidden from Home</translation>
@@ -7764,7 +7764,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2448"/>
+        <location line="-2449"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7791,7 +7791,7 @@ This can&apos;t be undone.</translation>
         <translation>Same game as the %1 version?</translation>
     </message>
     <message>
-        <location line="+899"/>
+        <location line="+900"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Sections</translation>

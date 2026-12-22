@@ -5086,7 +5086,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>OptionsMenu</name>
     <message>
-        <location filename="../qml/OptionsMenu.qml" line="+55"/>
+        <location filename="../qml/OptionsMenu.qml" line="+58"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -5102,7 +5102,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 seçenekleri</translation>
     </message>
     <message>
-        <location line="+278"/>
+        <location line="+281"/>
         <source>No options for this yet.</source>
         <translation>Bunun için henüz seçenek yok.</translation>
     </message>
@@ -6699,7 +6699,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+23"/>
         <source>Home</source>
-        <translation>Ana sayfa</translation>
+        <translation>Ana ekran</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7191,7 +7191,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location filename="../qml/SectionNav.qml" line="+55"/>
         <source>Home</source>
-        <translation>Ana sayfa</translation>
+        <translation>Ana ekran</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7557,12 +7557,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-220"/>
         <location line="+222"/>
-        <location line="+951"/>
+        <location line="+952"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2528"/>
+        <location line="-2529"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7666,7 +7666,7 @@ Bu geri alınamaz.</translation>
         <translation>Satırı gizle</translation>
     </message>
     <message>
-        <location line="+135"/>
+        <location line="+136"/>
         <source>Hidden from Home</source>
         <comment>Toast: a game, an app or a row was taken off Home</comment>
         <translation>Ana ekrandan gizlendi</translation>
@@ -7674,7 +7674,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>Show it again in Settings &gt; Home.</source>
-        <translation>Ana ekran ayarlarından yeniden gösterebilirsiniz.</translation>
+        <translation>Ayarlar &gt; Ana ekran&apos;dan geri getirin.</translation>
     </message>
     <message>
         <location line="+737"/>
@@ -7715,7 +7715,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2448"/>
+        <location line="-2449"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7742,7 +7742,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+899"/>
+        <location line="+900"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
