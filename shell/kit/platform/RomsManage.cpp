@@ -161,7 +161,7 @@ int RomsManage::deleteArtwork()
 
 QString RomsManage::artUrl(const QString &id, const QString &token) const
 {
-    return ruya::boxart::urlOf(id, token);
+    return ruya::boxart::urlOf(id, token, m_art->turn(id, token));
 }
 
 template<typename Mock>

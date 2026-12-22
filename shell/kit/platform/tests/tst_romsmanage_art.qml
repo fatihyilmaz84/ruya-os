@@ -135,6 +135,38 @@ TestCase {
         tryCompare(image(again), "status", Image.Ready)
     }
 
+    // The same card does too, once its page has read its list again (an Image never loads one URL twice); a card whose
+    // cover is there keeps its URL, and nothing asks before the read.
+    function test_a_list_read_again_in_place_asks_again_data() {
+        return [{ tag: "the list", read: () => RomsManage.listEntries({}, 0, 500) },
+                { tag: "the entry", read: () => RomsManage.listEntries({ ids: [alpha] }, 0, 1) }]
+    }
+    function test_a_list_read_again_in_place_asks_again(data) {
+        RomsManage.mockArt(alpha, "left-out")
+        const c = createTemporaryObject(card, root, { entryId: alpha, token: root.token })
+        const other = createTemporaryObject(card, root, { entryId: beta, token: root.token })
+        tryCompare(image(c), "status", Image.Error)
+        tryCompare(image(other), "status", Image.Ready)
+        const before = [c.picture, other.picture]
+        compare(RomsManage.artUrl(alpha, root.token), before[0], "nothing was read yet")
+        RomsManage.mockArt(alpha, "")
+        data.read()
+        tryVerify(() => RomsManage.artUrl(alpha, root.token) !== before[0])
+        compare(RomsManage.artUrl(beta, root.token), before[1], "a cover that is there keeps its URL")
+        c.picture = RomsManage.artUrl(alpha, root.token)
+        tryCompare(image(c), "status", Image.Ready)
+        compare(calls().length, 2)
+        compare(calls()[1], [alpha])
+    }
+
+    // A cover of another shape fills the card.
+    function test_a_cover_of_any_shape() {
+        RomsManage.mockArt(alpha, "300x200")
+        const c = createTemporaryObject(card, root, { entryId: alpha, token: root.token })
+        tryCompare(image(c), "status", Image.Ready)
+        compare(Math.round(100 * image(c).implicitWidth / image(c).implicitHeight), 150)
+    }
+
     function test_delete_artwork_drops_the_covers() {
         const c = createTemporaryObject(card, root, { entryId: alpha, token: root.token })
         tryCompare(image(c), "status", Image.Ready)

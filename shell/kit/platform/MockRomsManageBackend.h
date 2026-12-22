@@ -84,7 +84,8 @@ public:
     // Replaces the systems (`{id, name}` records, the systems file's order; a record with an id outside
     // `[a-z0-9_]{1,32}` or no name is ignored). Entries are kept. Tests only: the image's table has more than a hundred.
     void setSystems(const QVariantList &records);
-    // What OpenArt gives for `id` instead of its cover: "left-out", "newer", "broken", "huge" ("": its cover).
+    // What OpenArt gives for `id` instead of its cover: "left-out", "newer", "broken", "huge", "300x200" (a cover of
+    // that size); "": its cover.
     void setArt(const QString &id, const QString &kind);
     // {calls: a list of id lists, files: the files given that are still open}.
     QVariantMap artState() const;

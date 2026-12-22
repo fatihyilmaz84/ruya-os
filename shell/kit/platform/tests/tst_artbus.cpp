@@ -1,6 +1,7 @@
 // The kit's box art over a real bus (RUY-1800): BoxArtLoader and DBusDoorBackend against a stand-in door that gives
-// real fds (this program again, as its own process), on a dbus-daemon of this test's own whose limits are out of the way. What only this can see: libdbus,
-// under QtDBus, cuts the connection at a reply with more than 16 fds. Linux only.
+// real fds (this program again, as its own process), on a dbus-daemon of this test's own whose limits are out of
+// the way. What only this can see: libdbus, under QtDBus, cuts the connection at a reply with more than 16 fds.
+// Linux only.
 
 #include "BoxArtLoader.h"
 #include "DBusDoorBackend.h"

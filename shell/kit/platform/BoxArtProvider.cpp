@@ -33,11 +33,12 @@ private:
 
 } // namespace
 
-QString urlOf(const QString &id, const QString &token)
+QString urlOf(const QString &id, const QString &token, int turn)
 {
     if (!isEntryId(id) || !isArtToken(token))
         return {};
-    return QStringLiteral("image://%1/%2/%3").arg(QLatin1String(ProviderName), id, token);
+    const QString url = QStringLiteral("image://%1/%2/%3").arg(QLatin1String(ProviderName), id, token);
+    return turn > 0 ? url + QLatin1Char('/') + QString::number(turn) : url;
 }
 
 Provider::Provider(Loader *loader)
@@ -49,7 +50,7 @@ Provider::Provider(Loader *loader)
 QQuickImageResponse *Provider::requestImageResponse(const QString &id, const QSize &requestedSize)
 {
     const QString entry = id.section(QLatin1Char('/'), 0, 0);
-    const QString token = id.section(QLatin1Char('/'), 1);
+    const QString token = id.section(QLatin1Char('/'), 1, 1);
     auto *response = new Response(entry, token, requestedSize);
     const RequestPtr request = response->request;
     if (!isEntryId(entry) || !isArtToken(token) || !qApp) {

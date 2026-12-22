@@ -5630,7 +5630,7 @@ if tool == "busctl":
             if name.startswith(eid + "-") and name.endswith(".webp"):
                 return name[len(eid) + 1:-len(".webp")]
         return ""
-    art_ids = ["c0ffee%026x" % n for n in (31, 32)]
+    art_ids = ["c0ffee%026x" % n for n in (29, 31, 32)]   # seed cover's, and the art mode's two
     if member == "ListEntries" and any(i in args for i in art_ids):
         ids = [i for i in art_ids if i in args]
         print(" ".join(['saa{sv} "ok" %d' % len(ids)] + ['2 "id" s "%s" "art" s "%s"' % (i, art_of(i)) for i in ids]))
@@ -6508,6 +6508,18 @@ cmp -s "$rt/work/c8.rom" "$rt/coll/chip8/$ids/test.ch8" && pass "roms seed chip8
 roms clean >/dev/null
 [ "$(cat "$rt/state/index.json")" = '{"version": 1, "entries": []}' ] && [ ! -d "$rt/coll/chip8" ] && pass "roms clean: the chip8 entry is gone and the real index is back" \
     || fail "roms clean after seed chip8: '$(cat "$rt/state/index.json")', $(ls "$rt/coll" 2>&1 | tr '\n' ' ')"
+# RUY-1800: seed cover <file> <picture>: that entry with the picture as its box art; clean removes both.
+printf 'RIFF a picture' > "$rt/work/cover.pic"
+f="$rt/romart/$ids-c0ffee01.webp"
+out="$(roms seed cover "$rt/work/c8.rom" "$rt/work/cover.pic")"
+expect_contains "roms seed cover: the entry is listed" "$out" "PASS: the chip8 entry is listed"
+expect_contains "roms seed cover: with its art" "$out" "PASS: the entry has the cover's token as art"
+expect_contains "roms seed cover: ends passed" "$out" "ALL CHECKS PASSED"
+cmp -s "$rt/work/cover.pic" "$f" && pass "roms seed cover: the picture is planted as given" || fail "roms seed cover: $(ls "$rt/romart" | tr '\n' ' ')"
+roms clean >/dev/null
+[ ! -e "$f" ] && [ ! -d "$rt/coll/chip8" ] && pass "roms clean: the entry and its cover are gone" || fail "roms clean after seed cover: $(ls "$rt/romart" "$rt/coll" | tr '\n' ' ')"
+expect_contains "roms seed cover: a picture that is not there FAILs" "$(roms seed cover "$rt/work/c8.rom" "$rt/work/none.pic")" "FAIL: no picture at '$rt/work/none.pic'"
+rm -f "$rt/work/cover.pic"
 out="$(roms seed chip8 "$rt/work/none.rom")"
 expect_contains "roms seed chip8: a ROM that is not there FAILs" "$out" "FAIL: no ROM at '$rt/work/none.rom'"
 rm -f "$rt/work/c8.rom" "$rt/work/c8b.rom"
@@ -10740,6 +10752,17 @@ if tool == "probe":
                         log("p1 %s: launch record of %s (rom %s)" % (scope(game), C8, "none" if "rom_none" in bugs else ID))
     save()
     sys.exit(0)
+if tool == "key":
+    # Return in the manager: it opens the system, and the kit's words about the cover are in the app's log (art, RUY-1800).
+    if "key_fails" in bugs:
+        sys.exit(1)
+    st["keys"] = st.get("keys", 0) + 1
+    seen = args == ["return"] and any(i["app"] == MANAGER for i in st["inst"].values()) and st["keys"] >= (2 if "key_early" in bugs else 1)
+    if seen and "art_silent" not in bugs:
+        words = "the box art of %s: it is no webp picture" % ID if "no_webp" in bugs else "box art: the first cover is read (webp, 200 x 300)"
+        st["journal"].append([st["clock"], "ruya-platform-binding: " + words])
+    save()
+    sys.exit(0)
 if tool == "flatpak":
     verb = args[0]
     if (verb == "install" and "install_fails" in bugs) or (verb == "remote-add" and "remote_add_fails" in bugs):
@@ -10793,6 +10816,8 @@ if method == "Launch":
     i = new_instance(app, launched=True)
     if app == MANAGER and "no_manager_record" not in bugs:
         log("p1 %s: launch record of %s (rom none)" % (scope(i), app))
+    if app == MANAGER and "no_apphost" not in bugs:
+        st["journal"].append([st["clock"], "ruya-apphost: /run/ruya-ui/ruya-p1/ui.json: read"])
     save()
     print('ss "ok" "%s"' % unit(app))
 elif method == "PlayWithCandidates":
@@ -10863,6 +10888,11 @@ case "$1 $2" in
     case ",${FAKE_BUG:-}," in *,seed_fails,*) echo "FAIL: cannot write the index"; exit 1 ;; esac
     [ -f "$3" ] || { echo "FAIL: no ROM at '$3'"; exit 1; }
     mkdir -p "$FAKE_COLL" && cp "$3" "$FAKE_COLL/test.ch8" && echo "ALL CHECKS PASSED" ;;
+"seed cover")
+    case ",${FAKE_BUG:-}," in *,seed_fails,*) echo "FAIL: cannot write the index"; exit 1 ;; esac
+    # A WebP file of 206 bytes, as its own header says.
+    [ -s "$3" ] && [ "$(head -c 4 "$4")$(head -c 12 "$4" | tail -c 4)" = RIFFWEBP ] && [ "$(wc -c < "$4")" -eq 206 ] || { echo "FAIL: no picture at '$4'"; exit 1; }
+    mkdir -p "$FAKE_COLL" && cp "$4" "$FAKE_COLL/box-art" && echo "ALL CHECKS PASSED" ;;
 "clean "*) rm -rf "$FAKE_COLL" ;;
 esac
 exit 0
@@ -10879,16 +10909,21 @@ rmplay() { # <run folder> [<chip8 binary> [<ROM text>]], FAKE_BUG in the environ
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_COLL="$rd/coll" FAKE_PIDFILE="$pidfile" \
         PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_MG_WAIT=3 PLAT_RM_TRIES=2 PLAT_RM_PAUSE=1 PLAT_RM_LIB_WAIT=3 \
         PLAT_CHIP8="${2:-$rmx/chip8}" PLAT_CHIP8_HEX="${3:-$here/../samples/chip8/rom/test.ch8.hex}" PLAT_ROMS_CHECK="$rmx/roms-check.sh" \
-        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rmx/bin:$shims:$PATH" bash "$here/vm-rom-manager-check.sh" "${MODE:-play}" > "$rd.out" 2>&1 &
+        PLAT_INJECT="$rmx/key.py" PLAT_RM_ART_WAIT=2 RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rmx/bin:$shims:$PATH" bash "$here/vm-rom-manager-check.sh" "${MODE:-play}" > "$rd.out" 2>&1 &
     echo $! > "$pidfile"
     wait $!
     echo "exit $?" >> "$rd.out"
 }
+# vm-inject-key.py: the key goes to the fake.
+printf 'import os, sys\nos.execv(sys.executable, [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake.py"), "key"] + sys.argv[1:])\n' > "$rmx/key.py"
 # The good run and the mutation runs at once. Each FAKE_BUG breaks one fact and fails its own line.
 rm_bugs="rom_unrecorded rom_first record_lost seed_fails remote_add_fails install_fails no_candidate setplay_refused no_manager_record play_refused play_failed play_other play_unanswered no_running no_game_record rom_none game_survives game_stuck c8_kept remote_kept term late_front hub_left leftover"
 rmplay "$rmx/good" &
 for b in $rm_bugs; do FAKE_BUG="$b" rmplay "$rmx/bug-$b" & done
 (MODE=check rmplay "$rmx/check") &
+(MODE=art rmplay "$rmx/art" "$rmx/none") &
+rm_art_bugs="seed_fails no_apphost key_fails key_early art_silent no_webp hub_left"
+for b in $rm_art_bugs; do (MODE=art FAKE_BUG="$b" rmplay "$rmx/art-$b" "$rmx/none") & done
 (rmplay "$rmx/nochip8" "$rmx/none"; true) &
 (rmplay "$rmx/nohex" "" "$rmx/none.hex"; true) &
 (rmplay "$rmx/short" "" "$rmx/short.hex"; true) &
@@ -10912,7 +10947,29 @@ expect_lacks "rom manager: no FAIL when all is well" "$out" "FAIL"
     && pass "rom manager: the fixtures, the remote, the choice, every instance and the planted entry are gone at the end" \
     || fail "rom manager: something the mode made is left: $(head -c 400 "$rmx/good/state.json") coll: $(ls "$rmx/good" | tr '\n' ' ')"
 grep -q '"plays": 1' "$rmx/good/state.json" && pass "rom manager: one Play when the shell answers ok at once" || fail "rom manager: plays: $(grep -o '"plays": [0-9]*' "$rmx/good/state.json")"
-expect_contains "rom manager: check is play" "$(cat "$rmx/check.out")" "ALL CHECKS PASSED"
+out="$(cat "$rmx/check.out")"
+expect_contains "rom manager: check passes" "$out" "ALL CHECKS PASSED"
+expect_contains "rom manager: check is play" "$out" "the game is starting"
+expect_contains "rom manager: and art" "$out" "PASS: the app read the cover: webp, 200 x 300"
+# art (RUY-1800): the app's own word that it read the planted WebP cover; no chip8 sample is needed.
+out="$(cat "$rmx/art.out")"
+for want in "GameData1 holds the chip8 entry $rm_id with a cover" "Launch $rm_app through Session1" "PASS: the app read the cover: webp, 200 x 300" \
+    "the VM is clean" "ALL CHECKS PASSED" "exit 0"; do
+    expect_contains "rom manager art: $want" "$out" "$want"
+done
+grep -q '"keys": 1' "$rmx/art/state.json" && grep -q '"inst": {}' "$rmx/art/state.json" && [ ! -e "$rmx/art/coll" ] \
+    && pass "rom manager art: one press, and the app and the entry are gone at the end" || fail "rom manager art: $(head -c 400 "$rmx/art/state.json")"
+for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
+    "no_apphost:FAIL: nothing of the app's host in its log" \
+    "key_fails:FAIL: the key could not be injected" \
+    "art_silent:in the app's log after 2 presses of Return: " \
+    "no_webp:in the app's log after 1 presses of Return: ruya-platform-binding: the box art of $rm_id: it is no webp picture" \
+    "hub_left:FAIL: a Hub is open over Home"; do
+    out="$(cat "$rmx/art-${case%%:*}.out" 2>&1)"
+    expect_contains "rom manager art: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "rom manager art: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+expect_contains "rom manager art: a press before the window is there is made again" "$(cat "$rmx/art-key_early.out")" "ALL CHECKS PASSED"
 for case in "seed_fails:FAIL: the seed failed: FAIL: cannot write the index" \
     "remote_add_fails:FAIL: remote-add" "install_fails:FAIL: flatpak install of chip8 failed" \
     "no_candidate:FAIL: Library1 does not list the fixture as a candidate for rom:$rm_id" \
