@@ -604,7 +604,46 @@ void MockLibraryBackend::reset(const QString &scenario)
 void MockLibraryBackend::removeItem(const QString &id)
 {
     m_items.removeIf([&](const LibraryItem &i) { return i.id == id; });
+    static const QString flatpak = QStringLiteral("flatpak:");
+    if (id.startsWith(flatpak))
+        forgetApp(id, id.mid(flatpak.size()));
     emit itemsChanged();
+}
+
+void MockLibraryBackend::forgetApp(const QString &id, const QString &app)
+{
+    for (QMap<QString, QString> &runners : m_choices)
+        runners.remove(id);
+    auto forgetPlayWith = [&](QMap<QString, QString> &layer) {
+        layer.removeIf([&](const auto &choice) { return choice.value() == app; });
+    };
+    for (QMap<QString, QString> &layer : m_playWith)
+        forgetPlayWith(layer);
+    forgetPlayWith(m_playWithAll);
+    // While the links still say which game the app was in.
+    const QStringList homes = m_homes.keys();
+    for (const QString &profile : homes)
+        settleHome(profile);
+    for (auto links = m_links.begin(); links != m_links.end(); ++links) {
+        QMap<QString, QString> &preferred = m_preferred[links.key()];
+        QMap<QString, QStringList> left;
+        for (auto link = links->cbegin(); link != links->cend(); ++link) {
+            QStringList ids = QStringList{link.key()} + link.value();
+            const QString used = preferred.take(link.key());
+            ids.removeAll(id);
+            if (ids.isEmpty())
+                continue;
+            // The next linked installation is the anchor when the anchor went.
+            const QString anchor = ids.takeFirst();
+            if (!used.isEmpty())
+                preferred.insert(anchor, used);
+            if (!ids.isEmpty())
+                left.insert(anchor, ids);
+        }
+        *links = left;
+    }
+    for (QMap<QString, QString> &preferred : m_preferred)
+        preferred.removeIf([&](const auto &choice) { return choice.key() == id || choice.value() == id; });
 }
 
 void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &matches, const QVariantMap &labels)
