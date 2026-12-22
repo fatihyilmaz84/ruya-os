@@ -29,11 +29,12 @@ shared `ds/` folder.
 | `rom-manager/` | RuyaOS ROM Manager | https://claude.ai/artifact/LaWitSmKRxzRk3P34jinvY | `1796587176-5535` (2026-12-06) | 64 | `04-design-system.md` 5.6 (ROM Manager, redrawn by RUY-1403) |
 | `rom-door/` | RuyaOS ROM Door | https://claude.ai/artifact/6Tqfesk9SsMpdrFp6VnVUb | `1797236476-1109` (2026-12-14) | 66 | `04-design-system.md` 5.6 (the ROM door's shell surfaces, RUY-1367; the import sheet's "Needs a system" group, RUY-1740) |
 | `rom-manager-art/` | RuyaOS ROM Manager Art | https://claude.ai/artifact/JsacQM8mQ5owrs5jAErffw | `1797536933-c7e2` (2026-12-17) | 26 | `04-design-system.md` 5.6 (the app's own artwork, RUY-1857); also holds the real image files and `make-art.py` |
-| `home/` | RuyaOS Home | https://claude.ai/artifact/HzokFJaEfYce9iesoK78ig | `1797895448-2e87` (2026-12-22) | 42 | `02-shell.md` 1.10, `04-design-system.md` 5.7 (Home rows, pin, reorder, Settings > Home, RUY-932) |
+| `home/` | RuyaOS Home | https://claude.ai/artifact/HzokFJaEfYce9iesoK78ig | `1797940038-f942` (2026-12-22) | 65 | `02-shell.md` 1.10, `04-design-system.md` 5.7 (Home rows, pin, reorder, Settings > Home, RUY-932); the page "Home rests low" (`Low-*`, RUY-2100) waits for the owner, its numbers are in `home/rests-low.md` |
 | `library-filters/` | RuyaOS Library Filters | https://claude.ai/artifact/TDdaSmkyuertsbopwKxbH3 | `1797605032-cf68` (2026-12-18) | 45 | `02-shell.md` 1.11, `04-design-system.md` 5.8 (Search, Filter and Sort & view, chip bar, sheets, card sizes, empty result, RUY-934) |
 | `cover-card/` | RuyaOS Cover Card | https://claude.ai/artifact/Xr55v5t5q4yu1ovhjbzAyn | `1797725655-ee4b` (2026-12-20) | 28 | `04-design-system.md` 5.9 (the 2:3 Cover card and the cover grid of Games, RUY-1951); its README lists the art's sources (the pictures are uploads to the canvas, not in git) |
 | `library-needs-copy/` | RuyaOS Library Needs Copy | https://claude.ai/artifact/RhBbEcZeWi2wnSUjWdPJ9r | `1797800320-df03` (2026-12-20) | 18 | `04-design-system.md` 5.10 (a `.play` port's "Needs your copy", the Your copy section and the port <-> ROM link, RUY-1938) |
 | `hub/` | RuyaOS Ruya Hub | https://claude.ai/artifact/TLjyhgnubspkk4CxLcm1Ls | `1797895751-2ca2` (2026-12-22) | 72 | `02-shell.md` 1.6 (Target), `04-design-system.md` 5.11 (the Hub with tabs; `Map.dc.html` is the navigation map of Performance, Downloads and Notifications, RUY-2017) |
+| `covers-everywhere/` | RuyaOS Covers Everywhere | https://claude.ai/artifact/VhK5jxr2Npt1Bmf6XxX8dy | `1797927858-257f` (2026-12-22) | 36 | `04-design-system.md` 5.13 (2:3 covers on Apps, the Store, search and the ROM Manager; an app without a cover, RUY-2081); its README says what the pictures are |
 | `performance-overlay/` | RuyaOS Performance Overlay | https://claude.ai/artifact/JfeoN5van56PBrxh3orAQw | `1797895235-a566` (2026-12-22) | 46 | `02-shell.md` 1.6 (Target: the performance overlay in levels), `04-design-system.md` 5.12 (Off, FPS only, Compact, Detailed; the frame time graph; `Numbers.dc.html` says which numbers are real today, RUY-2018) |
 
 In every folder: `Main.dc.html` is the canvas itself (the components and
@@ -43,7 +44,7 @@ frame, `-tr` the Turkish one), and `canvas.json` is the board layout.
 `ds/ruya/` is the RuyaOS design-system export that every canvas is built on:
 `tokens.json` and `components/bundle.css`. All eight older canvases carried the
 same two files (same sha256), so they are stored once here and not eight
-times; `rom-door/`, `rom-manager-art/`, `home/`, `library-filters/`, `library-needs-copy/`, `hub/` and `performance-overlay/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
+times; `rom-door/`, `rom-manager-art/`, `home/`, `library-filters/`, `library-needs-copy/`, `hub/`, `performance-overlay/` and `covers-everywhere/` link the same `ds/ruya` (its `tokens.json` and `bundle.css`
 were copied from the ROM Manager canvas).
 
 `rom-manager-art/` is the one folder that also holds **the art itself** (the PNG and WebP files, the Flatpak icon
@@ -52,11 +53,11 @@ lists each file. Its `.dc.html` boards show the same pictures, uploaded to the c
 
 **`cover-card/` holds no pictures.** Its boards draw real libretro box art and Steam covers, uploaded to the canvas only (publishers' art, never in git, and so no `png/` renders either); `cover-card/README.md` lists each picture's source URL, so a later session can fetch the same files to look at the boards locally.
 
-**`home/png/` (PNG renders).** One PNG per board of `home/` (40: 1920x1080 for a 1080p board, 1280x720 for a
-`-720` one, `Overview.png` 3008x700; named like the board, `-tr` kept), so the boards can be looked at without a
+**`home/png/` (PNG renders).** One PNG per board of `home/` (63: 1920x1080 for a 1080p board, 1280x720 for a
+`-720` one, `Overview.png` and `Low-motion.png` 3008x700; named like the board, `-tr` kept), so the boards can be looked at without a
 claude.ai sign-in. They are **local approximations**, not the Claude Design runtime: a small script expands each
 board's `Main` import with `Main.dc.html`'s own template and script into a static page (same `bundle.css`, same
-fonts), headless Chrome takes the screenshot, and the PNGs are reduced to 256 colours (160 for `Empty-home.png`)
+fonts), headless Chrome takes the screenshot, and the PNGs are reduced to 256 colours (160 for `Empty-home.png` and `Low-rest-empty.png`)
 with dithering to stay under 400 KB, so very smooth glows can show faint banding. Fonts come from Google Fonts at
 render time. The steps and the three scripts are in `home/render.md`; `library-filters/png/` (43 PNGs, same method, `library-filters/render.md`) was made the same way. If a board in the runtime and its PNG
 differ, the canvas is right.
