@@ -389,7 +389,8 @@ Item {
         // ---- cover cards always fill (04 §5.9) --------------------------------------------------------------
 
         function test_a_cover_card_always_fills_data() {
-            return [{ tag: "1.43 box", file: "boxwide" }, { tag: "0.55 box", file: "boxtall" }, { tag: "2:3 cover", file: "romcover" },
+            return [{ tag: "1.43 box", file: "boxwide" }, { tag: "0.55 box", file: "boxtall" }, { tag: "0.4 picture", file: "boxslim" },
+                    { tag: "2:3 cover", file: "romcover" },
                     { tag: "16:9 picture", file: "widehd" }]
         }
 
