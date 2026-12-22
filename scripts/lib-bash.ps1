@@ -57,8 +57,12 @@ function Get-LinuxBashSetupCommand([string]$Repo) {
 # not $script:, because dev.ps1, lint-vm-checks.ps1 and revert-check.ps1 each dot-source this file in their own script
 # scope inside the one process (dev.ps1 runs the other two with `&`). $null: no call has waited yet, so the next one
 # does; "done": a wait ended (or found no build), so later calls only say when a build runs beside them; anything else
-# is the FAIL text of a give-up, which every later call prints at once without asking WSL again. dev.ps1 test sets it
-# afresh with Wait-LinuxBashBuilds before it queues for the full-test lock; dev.ps1's Test-LinuxBash proves the rule.
+# is the FAIL text of a give-up, which every later call prints at once without asking WSL again. A new top-level script
+# run starts at $null again (RUY-2008: an interactive shell lives longer than one run): the outermost script on the call
+# stack has an InvocationInfo of its own in every run, the same one for every dot-source inside it. dev.ps1's
+# Test-LinuxBash proves the rule.
+$run = @(Get-PSCallStack | Where-Object { $_.ScriptName })[-1].InvocationInfo
+if (-not [object]::ReferenceEquals($run, $global:LinuxBashBuildRun)) { $global:LinuxBashBuildRun = $run; $global:LinuxBashBuildWait = $null }
 
 # The preflight in Linux (scripts/linux-bash.sh check [wait]): WSL not being compacted, the distribution, the user, the
 # packages, and (with -Wait) the wait for an image or disk build. Returns @{ Why = the FAIL text or $null; GaveUp =

@@ -176,7 +176,12 @@
            hashes     a{ss}     the primary member's hashes by algorithm: "sha1" always, "crc32"
                                 and "md5" when known, lowercase hex (ADR-048 A10 point 6: the file
                                 itself; for cue/gdi the first data track; for m3u the first disc's
-                                primary)
+                                primary), of the dump: for a system with a copier header (a
+                                SNES .smc of 512 bytes over a multiple of 1024) the bytes after
+                                the header, as No-Intro lists them (ADR-048 A23)
+           header     u         the bytes before the dump in the primary member's file (a copier
+                                header), 0 when none; always 0 for a set. OpenEntry's fd starts at the
+                                file's first byte: skip this many to read the dump
            members    a(sta{ss}) every member file in OpenEntry's order: (its file name, its size
                                 in bytes, its hashes as above); the order is a set's descriptor
                                 (m3u, cue or gdi) first, then the files it names, in its order
@@ -319,6 +324,8 @@
            region      s          the region, as the identification table's matched row names it;
                                   absent when unknown
            hashes      a{ss}      the primary member's hashes by algorithm ("sha1" always)
+           header      u          the bytes before the dump in the primary member's file, as the
+                                  Entry record's `header`
            members     a(sta{ss}) every member file: (its file name, its size, its hashes)
            discs       u          how many discs the entry holds, as the Entry record's `discs`
            available   b          every member can be opened now (always true in v1)

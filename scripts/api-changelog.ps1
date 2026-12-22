@@ -18,6 +18,7 @@ param(
     [string]$NewApiDir = "",
     [string]$Repo = ""
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $ErrorActionPreference = "Stop"
 if (-not $Repo) { $Repo = Split-Path -Parent $PSScriptRoot }
 $Lint = Join-Path $PSScriptRoot "lint-dev-docs.ps1"

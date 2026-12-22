@@ -112,13 +112,20 @@ fixture_ns=test.ruyaos.fixture
 # then the biggest first (the size heuristic of dev.ps1's Invoke-QmlShards, whose pattern this is), each in its own process
 # with its own temp directory and log, and prints the logs in the order of the file, so the output is the same on every
 # run and the same as when the sections ran one after the other. A section that dies before its summary (a `set -u`
-# stop, a crash, a hang past $VMT_TIMEOUT seconds, default 1800: `timeout` ends it with exit 124) is one FAIL line naming it and its last `ok` case (RUY-1949: the case after it is the one that hung). `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
+# stop, a crash, a hang past $VMT_TIMEOUT seconds, default 1800: `timeout` ends it, with a KILL 10 s after the TERM it may survive, RUY-1992;
+# each section is a session of its own, ended when it is over or the runner is killed, so no process a section started outlives
+# it, unless it made a session of its own) is one FAIL line naming it and its last `ok` case (RUY-1949: the case after it is the one that hung). `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
 # that took a large part of the run alone (it would otherwise start last and the run would wait for it).
 # `VMT_SECTION=<name> bash test-vm-checks.sh` is what each job runs.
 if [ -z "${VMT_SECTION:-}" ]; then
     jobs="${VMT_JOBS:-4}"
     work="$(mktemp -d)"
-    trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT   # a killed runner leaves no section running
+    # A killed runner leaves no section running: each section's session gets TERM (its own traps run), then KILL.
+    end_sessions() { # <signal>
+        local f
+        for f in "$work"/*.sid; do [ ! -f "$f" ] || pkill "-$1" -s "$(cat "$f")" 2>/dev/null; done
+    }
+    trap 'kill $(jobs -p) 2>/dev/null; if compgen -G "$work/*.sid" >/dev/null; then end_sessions TERM; sleep 1; end_sessions KILL; fi; rm -rf "$work"' EXIT
     declare -A shared_from=() shared_to=()
     names=(); starts=(); ends=(); uses=(); slows=(); endmark=0; prelude_end=0; cur=""; curkind=""
     close_block() { # <last line of the block that is open>
@@ -159,9 +166,20 @@ if [ -z "${VMT_SECTION:-}" ]; then
     done
     mapfile -t order < <(printf '%s\n' "${order[@]}" | sort -k1,1n -k2,2nr -k3,3n)
     run_section() { # <name>
-        local began=$SECONDS
-        VMT_SECTION="$1" VMT_HERE="$here" VMT_RESULT="$work/$1.fails" timeout "${VMT_TIMEOUT:-1800}" bash "$work/$1.sh" > "$work/$1.out" 2>&1
-        echo $? > "$work/$1.rc"
+        local began=$SECONDS session rc
+        # RUY-1992: setsid makes timeout the leader of a session of its own (its pid). -k ends a section that survives the
+        # TERM; the kill of the session then ends whatever the section left running (a fake that lost or trapped the TERM, a
+        # process started after it), which timeout does not: it returns as soon as the section's own bash has ended. A session,
+        # not a process group: every timeout inside the section makes a group of its own.
+        VMT_SECTION="$1" VMT_HERE="$here" VMT_RESULT="$work/$1.fails" setsid timeout -k 10 "${VMT_TIMEOUT:-1800}" bash "$work/$1.sh" > "$work/$1.out" 2>&1 &
+        session=$!
+        echo "$session" > "$work/$1.sid"
+        wait "$session"; rc=$?
+        pkill -KILL -s "$session" 2>/dev/null
+        rm "$work/$1.sid"
+        # 137: the -k kill, after the whole time (a section killed by something else ends sooner).
+        [ "$rc" != 137 ] || [ $((SECONDS - began)) -lt "${VMT_TIMEOUT:-1800}" ] || rc=124
+        echo "$rc" > "$work/$1.rc"
         echo $((SECONDS - began)) > "$work/$1.secs"
     }
     started=$SECONDS; running=0
@@ -1050,7 +1068,7 @@ printf '#!/bin/sh\nexec grep -a "froze" "$DROP_JOURNAL" 2>/dev/null\n' > "$tmp/d
 chmod +x "$tmp/drop-bin/flatpak" "$tmp/drop-bin/journalctl"
 rundrop() { # <script text> (DROP_* env set by the caller): runs it with the blocks sourced; prints the output and the log
     DROP_LOG="$tmp/drop.log"; : > "$DROP_LOG"
-    # vmt-wait: RUY-1919 follow-up (its inbox): session drop: "neither defence within 2 s" is a quiet period, not a fence
+    # vmt-wait: RUY-2050 session drop: "neither defence within 2 s" is a quiet period, not a fence
     DROP_LOG="$DROP_LOG" PATH="$tmp/drop-bin:$PATH" bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; wclient=${fixture_ns}.TestWaylandClient; work='$tmp/drop-work'; REFUSED_WAIT=2; . '$dropsrc'; $1" 2>&1
     cat "$DROP_LOG"
 }
@@ -2722,11 +2740,14 @@ SHIMEOF
 printf '#!/bin/sh\nexit 0\n' > "$jn/bin/pgrep"
 printf '#!/bin/sh\nexec %s 0.05\n' "$(command -v sleep)" > "$jn/bin/sleep"
 chmod +x "$jn/bin"/*
-mkdir -p "$jn/with"
+mkdir -p "$jn/with/lib"
 cp "$here/vm-input-check.sh" "$jn/with/"
-# A stand-in probe: `pad` says the pad is ready.
+cp "$here/lib/vm-wait.sh" "$jn/with/lib/"
+# A stand-in probe: `pad` says the pad is ready, later than 50 polls of the shimmed sleep, as on a loaded host: the check
+# waits for the line by the clock (RUY-1979: CI run 50760626070 got no FAIL line for no-seat).
 cat > "$jn/with/vm-input-probe.py" <<'SHIMEOF'
-import sys
+import sys, time
+time.sleep(4 if sys.argv[1:2] == ["pad"] else 0)
 print("pad ready /dev/input/event9" if sys.argv[1:2] == ["pad"] else "PASS: stand-in probe", flush=True)
 SHIMEOF
 runjoin() { # <dir>
@@ -2746,6 +2767,17 @@ expect_contains "join: the joiner is removed" "$log" "DeleteProfile sss p1 1234 
 expect_contains "join: ListPlayers has the seat" "$out" "PASS: ListPlayers (JSON): seat 2 is p7 on the test pad"
 expect_contains "join: all good passes" "$out" "ALL CHECKS PASSED"
 [ "$rc" = 0 ] && pass "join: exit 0" || fail "join: exit $rc"
+# A log of an earlier run is still there and the probe's job is scheduled late (a copy of the check that starts it 0.5 s
+# later, as a loaded host does): the check empties the log before the job, so it waits for this run's line (RUY-1979).
+mkdir -p "$jn/late/lib"
+cp "$jn/with/vm-input-probe.py" "$jn/late/"
+cp "$here/lib/vm-wait.sh" "$jn/late/lib/"
+sed 's|^    python3 "$probe" pad 120 > "$padlog" 2>&1 &$|    ( "$(type -P sleep)" 0.5; exec python3 "$probe" pad 120 > "$padlog" 2>\&1 ) \&|' "$here/vm-input-check.sh" > "$jn/late/vm-input-check.sh"
+grep -q 'exec python3 "$probe" pad 120' "$jn/late/vm-input-check.sh" && pass "join: the late copy delays the probe's job" || fail "join: the probe's job line is not the one the late copy replaces"
+echo "pad stale: an earlier run's line" > "$jn/state/ruya-input-join-pad.log"
+out="$(runjoin "$jn/late")"; rc=$?
+expect_lacks "join: an earlier run's log is not read" "$out" "FAIL: no test pad"
+expect_contains "join: ... and the run passes" "$out" "ALL CHECKS PASSED"
 # The order the shell uses: the wrong PIN, the right PIN, then the join.
 order="$(grep -oE 'VerifyPin ss p7 [0-9]+|JoinPlayer' "$tmp/join.log" | tr '\n' ',')"
 [ "$order" = "VerifyPin ss p7 0000,VerifyPin ss p7 1234,JoinPlayer," ] && pass "join: VerifyPin wrong, right, then JoinPlayer" \
@@ -2927,6 +2959,8 @@ fk_out() { printf '{"type":"%s","data":%s}\n' "$1" "$2"; }
 fk_bus() { # <member> <data as JSON> [sender]: a signal on the bus log
     printf '{"type":"signal","sender":"%s","member":"%s","payload":{"data":%s}}\n' "${3:-:1.9}" "$1" "$2" >> "$NOTIF_BUSLOG"
 }
+# fk_withhold <member> [<what of it>]: a bug variant sends no such signal; says so instead, which ends the check's wait.
+fk_withhold() { fk_bus withheld "[\"$1\",\"${2:-}\"]"; }
 # fk_drop <id|key> <value> <reason> [profile]: takes the matching items out of the profile (of all when none is
 # named); a reason also puts Removed on the bus.
 fk_drop() {
@@ -2959,7 +2993,7 @@ fk_restart() {
     fk_bug id_reuse && fk_wr next 1
     fk_bug setting_lost && fk_wr toast 4
     fk_bug shell_silent || echo "ruya-shell: Notifications1 is not on the bus; notifications are not kept" >> "$NOTIF_ST/journal"
-    fk_bug no_reread || fk_bus GetAll '["org.ruyaos.Notifications1"]' :1.7
+    if fk_bug no_reread; then fk_withhold GetAll; else fk_bus GetAll '["org.ruyaos.Notifications1"]' :1.7; fi
     return 0
 }
 systemctl() {
@@ -2978,12 +3012,18 @@ journalctl() { [ -f "$NOTIF_ST/journal" ] && while IFS= read -r line; do echo "$
 runuser() { local user="$2"; shift 3; FAKE_CALLER="$user" "$@"; } # runuser -u <user> -- <command...>
 id() { echo 990; }
 stdbuf() { shift; "$@"; }
-sleep() { return 0; }
+# sleep: short; while the check's monitor ($mon) has not opened the bus log yet, until it has, so no signal of what
+# follows is missed (the real check sleeps 1 s after it starts the monitor).
+sleep() {
+    while [ -n "${mon:-}" ] && [ ! -e "$NOTIF_ST/monitor-ready.$mon" ] && kill -0 "$mon" 2>/dev/null; do "$NOTIF_SLEEP" 0.05; done
+    "$NOTIF_SLEEP" 0.05
+}
 # monitor: prints what is added to the bus log from now on, until it is killed or the check is gone.
 fk_monitor() {
     local line i=0
     exec 8< "$NOTIF_BUSLOG"
     while IFS= read -r line <&8; do :; done
+    : > "$NOTIF_ST/monitor-ready.$BASHPID"
     while kill -0 $$ 2>/dev/null && [ "$i" -lt 600 ]; do
         while IFS= read -r line <&8; do printf '%s\n' "$line"; done
         i=$((i + 1)); "$NOTIF_SLEEP" 0.1 > /dev/null 2>&1
@@ -2998,10 +3038,11 @@ fk_notif() {
         if [ "${FAKE_CALLER:-root}" = nobody ] && ! fk_bug nobody_allowed; then echo "Call failed: Access denied" >&2; return 1; fi
         if [ "${FAKE_CALLER:-root}" = ruya-shell ] && fk_bug shell_forbidden; then fk_out su '["forbidden",0]'; return 0; fi
         if fk_off "$source" && ! fk_bug source_kept; then fk_out su '["ok",0]'; return 0; fi
-        [ -n "$key" ] && ! fk_bug no_replace && fk_drop key "$key" replaced "$profile"
+        if [ -n "$key" ] && fk_bug no_replace; then fk_withhold Removed replaced
+        elif [ -n "$key" ]; then fk_drop key "$key" replaced "$profile"; fi
         fk_rd next 1; id="$REPLY"; fk_wr next $((id + 1))
         echo "$id|$key|$source|$title|true" >> "$NOTIF_ST/items.$profile"
-        fk_bug no_added || fk_bus Added "[\"$profile\",[$id,\"$source\",\"\",\"info\",\"$title\",\"\",\"\",[],\"normal\",false,true,0]]"
+        if fk_bug no_added; then fk_withhold Added; else fk_bus Added "[\"$profile\",[$id,\"$source\",\"\",\"info\",\"$title\",\"\",\"\",[],\"normal\",false,true,0]]"; fi
         fk_out su "[\"ok\",$id]" ;;
     List)
         f="$NOTIF_ST/items.$2"; j=""; sep=""
@@ -3022,7 +3063,7 @@ fk_notif() {
         fk_bus Changed "[\"$2\"]"
         fk_out s '["ok"]' ;;
     Withdraw)
-        fk_bug no_withdraw || fk_drop key "$2" withdrawn
+        if fk_bug no_withdraw; then fk_withhold Removed withdrawn; else fk_drop key "$2" withdrawn; fi
         fk_out s '["ok"]' ;;
     Dismiss)
         fk_drop id "$2" ""
@@ -3081,15 +3122,12 @@ busctl() {
     fk_notif "${a[4]}" "${a[@]:6}"
 }
 FAKEEOF
-# The fake monitor's pause is the real sleep (real_sleep, the prelude's); the section's `sleep` is the no-op of $shims.
-# FAKE_BUG comes from the caller's prefix. $1 = the wait_seen bound in 0.2 s tries: the good run
-# gets the real check's 5 s (it returns as soon as the line shows, so a busy host costs nothing);
-# the bug run is expected to FAIL and waits the whole bound, so it keeps a short one.
+# The fake monitor's pause is the real sleep (real_sleep, the prelude's). FAKE_BUG comes from the caller's prefix. Every
+# wait ends on its signal or on the fake's "withheld", never on its deadline (VMT_DEADLINES).
 runnotif() {
     rm -rf "$nt/st"; mkdir -p "$nt/st"; : > "$nt/bus.log"
-    # vmt-wait: RUY-1919 follow-up (its inbox): notifications: a wait of 3 s for the fake monitor, not its event or a sentinel
-    NOTIF_ST="$nt/st" NOTIF_BUSLOG="$nt/bus.log" NOTIF_SLEEP="$real_sleep" \
-        NOTIF_BASELINE="$here/../image/security-baseline.json" NOTIF_WAIT="${1:-3}" \
+    NOTIF_ST="$nt/st" NOTIF_BUSLOG="$nt/bus.log" NOTIF_SLEEP="$real_sleep" VMT_DEADLINES="$vmt_deadlines" \
+        NOTIF_BASELINE="$here/../image/security-baseline.json" \
         bash -c '. "$1"; export -f $(compgen -A function); exec bash "$2" check' \
         _ "$nt/fake.sh" "$here/vm-notifications-check.sh" 2>&1
 }
@@ -3101,7 +3139,7 @@ notif_state() {
     [ -f "$nt/st/sources" ] && while read -r k v; do sources="$sources$k=$v;"; done < "$nt/st/sources"
     echo "active=[$active] toast=[$toast] sources=[$sources]"
 }
-out="$(runnotif 25)"; rc=$?
+out="$(runnotif)"; rc=$?
 expect_contains "notifications: a good service passes" "$out" "ALL CHECKS PASSED"
 expect_lacks "notifications: a good service: no FAIL" "$out" "FAIL"
 expect_contains "notifications: it signs a profile in when nobody is" "$out" "PASS: signed p1 in for the check"
@@ -5037,6 +5075,8 @@ if tool == "systemctl":
             hit = [e for e in d["entries"] if "match" not in e and e["members"][e.get("primary", 0)]["sha1"] == sha]
             for e in hit:
                 e["match"], e["title"] = sha, title
+                if "ident_header" in bugs:
+                    e.pop("header", None)
             if hit:
                 json.dump(d, open(ip, "w", encoding="utf-8"))
                 open(os.path.join(rt, "ident-log"), "a").write("ruya-gamedata: identification: nes: %d entries identified\n" % len(hit))
@@ -5090,10 +5130,10 @@ if tool == "busctl":
         print('s "p1"')
         sys.exit(0)
     # RUY-1384: import over the bus. Devices1 lists one stick (the folder STICK of the media folder) unless
-    # no_stick; busctl monitor prints the signals of the job at once; the job is job-1 and its four entries
+    # no_stick; busctl monitor prints the signals of the job at once; the job is job-1 and its five entries
     # the ids below.
     import json
-    bus_ids = ["e" * 31 + str(k) for k in range(4)]
+    bus_ids = ["e" * 31 + str(k) for k in range(5)]
     def var(sig, value):
         return {"type": sig, "data": value}
     if "monitor" in args and "ScanFinished" in line:
@@ -5171,8 +5211,16 @@ if tool == "busctl":
             n = 0
         refused = (who == "ruya-platform" and "platform_denied" in bugs) or (who == "ruya-library" and "library_denied" in bugs)
         if bus_ids[0] in args and not refused:
-            # The import's entries: only the nes file has a system (the sets need one).
-            print('saa{sv} "ok" 0' if "nes_unlisted" in bugs else 'saa{sv} "ok" 1 1 "id" s "%s"' % bus_ids[3])
+            # The import's entries: only the nes and the snes file have a system (the sets need one).
+            print('saa{sv} "ok" 0' if "nes_unlisted" in bugs else 'saa{sv} "ok" 2 1 "id" s "%s" 1 "id" s "%s"' % (bus_ids[3], bus_ids[4]))
+            sys.exit(0)
+        if "sha1s" in args and not refused:
+            # ADR-048 A23: the headered .smc of the stick, found by the sha1 of its bytes after the header (by the whole
+            # file's with bus_header_whole).
+            import hashlib
+            whole = open(os.path.join(rt, "media", "ruya-shell", "STICK", "ruya-roms-check", "snes", "Headered.smc"), "rb").read()
+            held = hashlib.sha1(whole if "bus_header_whole" in bugs else whole[512:]).hexdigest()
+            print('saa{sv} "ok" 1 2 "id" s "%s" "header" u %d' % (bus_ids[4], 0 if "bus_header_zero" in bugs else 512) if held in args else 'saa{sv} "ok" 0')
             sys.exit(0)
         print(denied if refused else 'saa{sv} "ok" %d' % (n if "seed_lost" not in bugs else 0))
     elif member in ("Scan", "ScanResult", "CancelScan"):
@@ -5351,8 +5399,8 @@ if tool == "busctl":
         if not allowed:
             print(denied)
         elif member == "ManageList" and bus_ids[0] in args:
-            members = {0: 2, 1: 4 if "bus_members" in bugs else 5, 2: 4, 3: 1}
-            entries = [{"id": var("s", i), "system": var("s", "nes" if k == 3 else ""),
+            members = {0: 2, 1: 4 if "bus_members" in bugs else 5, 2: 4, 3: 1, 4: 1}
+            entries = [{"id": var("s", i), "system": var("s", {3: "nes", 4: "snes"}.get(k, "")),
                         "members": var("a(sta{ss})", [["m%d" % m, 1, {}] for m in range(members[k])])} for k, i in enumerate(bus_ids)]
             print(json.dumps(var("saa{sv}", ["ok", entries])))
         elif member == "ListLocations" and os.path.exists(os.path.join(rt, "state", "index.json")):
@@ -5428,7 +5476,7 @@ if tool == "journalctl" and "ruya-romimport@*" in line:
         print('ruya-romimport: problem member-missing: "cue/Missing.cue"')
         print('ruya-romimport: problem unsafe-path: "zip/Set.zip" entry "../evil.nes"')
         print('ruya-romimport: problem nested-archive: "zip/Set.zip" entry "inner.zip"')
-    print("ruya-romimport: done: 16 walked, 4 entries, 4 problems, 23176 bytes staged")
+    print("ruya-romimport: done: 18 walked, 5 entries, 4 problems, 24712 bytes staged")
     print("ruya-romimport: refused: not-the-peer")
     # RUY-1744: the scan's line, its counts as the real helper's for the check's drive.
     print("ruya-romimport: scanned: 15 files, 3 folders, %d not games, 1 incomplete, 3 problems" % (0 if "scan_games" in bugs else 2))
@@ -5588,8 +5636,11 @@ if tool == "probe" and args[0] == "romimport":
     print("ENTRY m3u path=m3u/Game.m3u inner= members=5 discs=%d primary=%s names=Game.m3u,%s staged=5,6,7,8,9" % (1 if "m3u_discs" in bugs else 2, sha("m3u/Game (Disc 2).bin" if "m3u_primary" in bugs else "m3u/Game (Disc 1).bin"), ",".join(discs)))
     print("ENTRY cue path=zip/Set.zip inner=Set/Set.cue members=2 discs=1 primary=%s names=Set.cue,Set.bin staged=10,11" % ("0" * 40))
     print("ENTRY file path=good.nes inner= members=1 discs=1 primary=%s names=good.nes staged=12" % sha("good.nes"))
-    print("DONE walked=16 entries=%d problems=4 bytes=23176" % (6 if "set_split" in bugs else 4))
-    for n in range(1, 13):
+    # The headered .smc: the sha1 of the bytes after its copier header (ADR-048 A23), of the whole file with smc_whole.
+    smc = open(os.path.join(drive, "snes/Headered.smc"), "rb").read()
+    print("ENTRY file path=snes/Headered.smc inner= members=1 discs=1 primary=%s names=Headered.smc staged=13" % hashlib.sha1(smc if "smc_whole" in bugs else smc[512:]).hexdigest())
+    print("DONE walked=18 entries=%d problems=4 bytes=24712" % (7 if "set_split" in bugs else 5))
+    for n in range(1, 14):
         print("STAGED %d %s ruya-romimport ruya-romstage 2352" % (n, "644" if "staged_644" in bugs and n == 3 else "640"))
     sys.exit(0)
 if tool == "probe" and args[0] in ("media-list", "media-open", "stage-job", "stage-write", "stage-read"):
@@ -6008,15 +6059,16 @@ for want in "PASS: ruya-romimport.socket is active" "PASS: $rt/ruya-romimport.so
     "PASS: its syscall filter refuses connect" "PASS: the loose file is one entry" "PASS: the cue and its three tracks are one entry" \
     "PASS: the m3u of two discs is one entry, its hash the first disc's" "PASS: the zip's cue set is one entry" "PASS: the symlink is refused" \
     "PASS: the zip's ../ entry is refused" "PASS: the zip inside the zip is not unpacked" "PASS: the cue with a missing track is refused" \
-    "PASS: the job is done with four entries" "PASS: no set member is an entry of its own" "PASS: the 12 members are staged" \
+    "PASS: the job is done with five entries" "PASS: no set member is an entry of its own" "PASS: the 13 members are staged" \
+    "PASS: the headered .smc's hash is its dump's" "PASS: the headered .smc is found by its dump's sha1, its header 512" \
     "PASS: root is not the peer" "PASS: nobody cannot reach the socket" "PASS: the helper's journal line has the job's totals" \
     "PASS: the helper's journal names no file that is no problem" "PASS: the helper's journal names the problem link-or-device with its file" \
     "PASS: the helper's journal names the problem member-missing with its file" "PASS: the helper's journal names the problem nested-archive with its file" \
     "PASS: ImportAvailable is true with the stick (stick-1)" \
     "PASS: an Import with no owner is not-allowed" "PASS: an Import of a volume Devices1 does not list is not-found" \
-    "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the four new ids" \
-    "PASS: JobChanged carried the owner and the final state" "PASS: ManageList (as ruya-platform) has the nes file" \
-    "PASS: ListEntries (as ruya-platform) lists the nes file" "PASS: CancelJob by another profile, not an admin, is not-allowed" \
+    "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the five new ids" \
+    "PASS: JobChanged carried the owner and the final state" "PASS: ManageList (as ruya-platform) has the nes and the snes file" \
+    "PASS: ListEntries (as ruya-platform) lists the nes and the snes file" "PASS: CancelJob by another profile, not an admin, is not-allowed" \
     "PASS: CancelJob of the finished job by its owner is ok" "PASS: the imported entries are deleted again" "ALL CHECKS PASSED"; do
     expect_contains "roms import: $want" "$out" "$want"
 done
@@ -6040,7 +6092,7 @@ done
 mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
 for case in "sock_open:FAIL: $rt/ruya-romimport.sock is '666 ruya-gamedata'" \
     "ungrouped:FAIL: ruya-romimport is not in ruya-romstage" "set_split:FAIL: the cue and its three tracks are one entry" \
-    "set_split:FAIL: 6 entries, want 4" "m3u_primary:FAIL: the m3u of two discs is one entry, its hash the first disc's" \
+    "set_split:FAIL: 7 entries, want 5" "smc_whole:FAIL: the headered .smc's hash is its dump's" "m3u_primary:FAIL: the m3u of two discs is one entry, its hash the first disc's" \
     "m3u_discs:FAIL: the m3u of two discs is one entry, its hash the first disc's, its disc count 2" \
     "staged_644:FAIL: the staged files:" "peer_ok:FAIL: root is not the peer" "nobody_connects:FAIL: nobody cannot reach the socket"; do
     roms_case import "$case"
@@ -6060,8 +6112,9 @@ done
 # import: each bug of the job's signals, the platform's reads and CancelJob.
 mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
 for case in "no_signals:FAIL: EntriesChanged carried 0 new ids" \
-    "no_signals:FAIL: JobChanged carried the owner" "few_ids:FAIL: EntriesChanged carried 3 new ids" \
-    "bus_members:FAIL: ManageList (as ruya-platform) has the nes file" "nes_unlisted:FAIL: ListEntries (as ruya-platform) lists the nes file" \
+    "no_signals:FAIL: JobChanged carried the owner" "few_ids:FAIL: EntriesChanged carried 3 new ids, want 5" \
+    "bus_members:FAIL: ManageList (as ruya-platform) has the nes and the snes file" "nes_unlisted:FAIL: ListEntries (as ruya-platform) lists the nes and the snes file" \
+    "bus_header_whole:FAIL: the headered .smc is found by its dump's sha1" "bus_header_zero:FAIL: the headered .smc is found by its dump's sha1" \
     "cancel_any:FAIL: CancelJob by another profile"; do
     roms_case import "$case"
 done
@@ -6304,6 +6357,7 @@ for want in "PASS: the service keeps PrivateNetwork=yes" "PASS: the service keep
     "PASS: artwork off: the helper is not asked" "PASS: SetSetting turns artwork on" "PASS: $rt/state/dat-nes.table is 600 ruya-gamedata" \
     "PASS: the service kept the table the helper sent" "PASS: an unknown sha1 stays unidentified" \
     "PASS: a known sha1 identifies: its match and title are the row's" "PASS: the service says it identified it" \
+    "PASS: the identified entry keeps its copier header" \
     "PASS: a kept table is not fetched again" "ALL CHECKS PASSED"; do
     expect_contains "roms ident: $want" "$out" "$want"
 done
@@ -6313,7 +6367,7 @@ expect_lacks "roms ident: no FAIL when all is well" "$out" "FAIL"
 for case in "ident_net:FAIL: the service lacks PrivateNetwork=yes" "ident_af:FAIL: the service lacks RestrictAddressFamilies=AF_UNIX" \
     "ident_fetch_off:FAIL: artwork off: a table of nes was fetched" "ident_asked:FAIL: artwork off: the helper was asked" \
     "ident_nofetch:FAIL: the service kept the table the helper sent" "table_open:FAIL: $rt/state/dat-nes.table is '644 ruya-gamedata'" \
-    "ident_nomatch:FAIL: a known sha1 identifies"; do
+    "ident_nomatch:FAIL: a known sha1 identifies" "ident_header:FAIL: the identified entry keeps its copier header"; do
     out="$(FAKE_BUG="${case%%:*}" roms ident)"
     expect_contains "roms ident: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms ident: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
@@ -6893,7 +6947,7 @@ romlaunch() { # FAKE_BUG in the environment
         mkdir -p "$rl/cgroup/user.slice/user-1001.slice/user@1001.service/app.slice/app-flatpak-${fixture_ns}.TestPlatformA-4242.scope"
         : > "$rl/cgroup/user.slice/user-1001.slice/user@1001.service/app.slice/app-flatpak-${fixture_ns}.TestPlatformA-4242.scope/cgroup.procs"
     fi
-    # vmt-wait: RUY-1919 follow-up (its inbox): platform-romlaunch: the held ROM and the restart are awaited 2 s and 0 s, not on their event or a sentinel
+    # vmt-wait: RUY-2050 platform-romlaunch: the held ROM and the restart are awaited 2 s and 0 s, not on their event or a sentinel
     FAKE_CGROUP="$rl/cgroup" PLAT_CGROUP_ROOT="$rl/cgroup" \
     FAKE_STATE="$rl/state.json" FAKE_HOME="$rl/home" PLAT_WORK="$rl/work" PLAT_ROMS_CHECK="$rl/roms-check.sh" PLAT_PRESENCE_EVERY=0 \
         PLAT_HELD_WAIT=2 PLAT_RESTART_WAIT=0 RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
@@ -7164,7 +7218,7 @@ printf '#!/bin/sh\ncase "$1" in seedids) [ -z "$2" ] && echo "%s %s" ;; seed) [ 
 chmod +x "$rr/bin"/* "$rr/rom-reader"
 platrr() { # FAKE_BUG in the environment; $1: the sample's binary (default the fake one)
     rm -rf "$rr/work" "$rr/home/.var" "$rr/running" "$rr/answers"
-    # vmt-wait: RUY-1919 follow-up (its inbox): platform-rom-reader: the sample's lines are awaited 2 s, not on their event or a sentinel
+    # vmt-wait: RUY-2050 platform-rom-reader: the sample's lines are awaited 2 s, not on their event or a sentinel
     FAKE_APP=${fixture_ns}.TestRomReader FAKE_DIR="$rr" FAKE_HOME="$rr/home" FAKE_SET="$rr_set" PLAT_WORK="$rr/work" PLAT_RR_WAIT=2 PLAT_ROM_READER="${1:-$rr/rom-reader}" \
         PLAT_ROMS_CHECK="$rr/roms-check.sh" PLAT_ROMS_COLL="$rr/coll" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rr/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" rom-reader 2>&1
@@ -7255,7 +7309,7 @@ platc8() { # FAKE_BUG in the environment; $1: the sample's binary (default the f
         mkdir -p "$c8/home/.var/app/${fixture_ns}.TestChip8/data/saves"
         : > "$c8/home/.var/app/${fixture_ns}.TestChip8/data/saves/$c8_id.state"; echo 0 > "$c8/home/.var/app/${fixture_ns}.TestChip8/data/frames"
     fi
-    # vmt-wait: RUY-1919 follow-up (its inbox): platform-chip8: the sample's lines are awaited 2 s, not on their event or a sentinel
+    # vmt-wait: RUY-2050 platform-chip8: the sample's lines are awaited 2 s, not on their event or a sentinel
     FAKE_APP=${fixture_ns}.TestChip8 FAKE_DIR="$c8" FAKE_HOME="$c8/home" FAKE_ID="$c8_id" PLAT_WORK="$c8/work" PLAT_C8_WAIT=2 PLAT_CHIP8="${1:-$c8/chip8}" \
         PLAT_CHIP8_HEX="${2:-$c8_hex}" PLAT_ROMS_CHECK="$c8/roms-check.sh" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$c8/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" chip8 2>&1
@@ -7680,7 +7734,7 @@ sandbox() { # FAKE_BUG and FAKE_STEAM in the environment
     printf '[Context]\nsockets=!session-bus;\n' > "$sb/global-override"
     case ",${FAKE_BUG:-}," in *,nouser_file,*) : > "$sb/no-user/stray" ;; esac
     local gf="$sb/global-override"; case ",${FAKE_BUG:-}," in *,file,*) gf="$sb/no-such-file" ;; esac
-    # vmt-wait: RUY-1919 follow-up (its inbox): platform-sandbox: Steam's start is awaited 3 s, not on its event or a sentinel
+    # vmt-wait: RUY-2050 platform-sandbox: Steam's start is awaited 3 s, not on its event or a sentinel
     FAKE_STATE="$sb/state.json" FAKE_HOME="$sb/home" FAKE_BASELINE="$here/../image/security-baseline.json" PLAT_WORK="$sb/work" \
         PLAT_GLOBAL_LINK="$sb/global" PLAT_GLOBAL_FILE="$gf" PLAT_NO_USER="$sb/no-user" PLAT_STEAM_WAIT=3 PLAT_PRESENCE_EVERY=0 \
         PATH="$sb/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" sandbox 2>&1
@@ -9804,7 +9858,7 @@ echo "== vm-kit-check.sh: the kit's app host in the real RomManager (RUY-1785) =
 kx="$tmp/kit"; mkdir -p "$kx/bin"
 door_fake_lib "$kx"
 cat > "$kx/fake.py" <<'PYEOF'
-import glob, json, os
+import glob, json, os, time
 from doorfake import *   # tool, args, bugs, run, proc, home, st, load, save, log, scope, make_instance, drop_instance, ...
 MANAGER, UID, USER = "org.ruyaos.RomManager", 1001, "ruya-p1"
 UI, SYS, KX = os.environ["FAKE_UI"], os.environ["FAKE_SYS"], os.environ["FAKE_KX"]
@@ -9930,19 +9984,24 @@ if tool == "getfacl":
     print("\n".join(lines))
     sys.exit(0)
 if tool == "pwdump":
-    # The graph around the tap: the console's own stream (ruya-shell's client, not a pulse server's), another app's stream
-    # on the same pulse server (ruya-pulse@ruya-p1, pid 5151) and, when the tap was the Accept, the app's cue: a stream of the
-    # pulse server's client too (its pipewire.sec.pid is the server's, never the app's), whose binary is the app's exe.
-    try:
-        tapped = open(KX + "/tapped").read().strip()
-    except OSError:
-        tapped = ""
+    # Like pw-dump --monitor: the graph at once (the console's own stream: ruya-shell's client, not a pulse server's; another
+    # app's stream on the same pulse server, ruya-pulse@ruya-p1, pid 5151), then, once the pad tapped, what the tap added: when
+    # it was the Accept, the app's cue, a stream of the pulse server's client too (its pipewire.sec.pid is the server's, never
+    # the app's), whose binary is the app's exe. It ends after that (the real one goes on until it is ended), or after 60 s
+    # without a tap.
     doc = ui_doc()
     objs = [{"id": 30, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 4242}}},
             {"id": 31, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 30, "application.process.binary": "ruya-shell"}}},
             {"id": 32, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 5151}}},
             {"id": 33, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 32, "application.process.binary": "other-app"}}}]
-    print(json.dumps(objs))
+    print(json.dumps(objs), flush=True)
+    end = time.monotonic() + 60
+    while not os.path.exists(KX + "/tapped") and time.monotonic() < end:
+        time.sleep(0.05)
+    try:
+        tapped = open(KX + "/tapped").read().strip()
+    except OSError:
+        tapped = ""
     i = app()
     if i and tapped == (doc.get("pad1Confirm") or "south") and doc.get("uiSoundGain", 1) > 0 and "no_stream" not in bugs:
         pulse = int(i["apid"]) if "other_pulse" in bugs else 5151
@@ -9972,7 +10031,8 @@ method, rest = args[5], args[6:]
 if method == "Launch":
     iid, cpid, apid = new_ids()
     i = {"app": rest[1], "iid": iid, "cpid": cpid, "apid": apid, "unit": unit(rest[1])}
-    make_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (rest[1], iid), ["QT_QPA_PLATFORM=wayland"])
+    launch_instance(i, UID, "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\n" % (rest[1], iid), ["QT_QPA_PLATFORM=wayland"])
+    os.makedirs("%s/%s" % (proc, apid), exist_ok=True)
     open("%s/%s/cgroup" % (proc, apid), "w").write("0::/user.slice/user-1001.slice/user@1001.service/app.slice/%s\n" % scope(i))
     if "no_exe" not in bugs:
         open("%s/%s/exe" % (proc, apid), "w").write("/app/bin/rom-manager")
@@ -10031,8 +10091,7 @@ printf '#!/bin/sh\ncase "$*" in "-lZ /dev/input/"*) exec "%s" "%s" ls "$@" ;; es
 printf '#!/bin/sh\ncase ",${FAKE_BUG:-}," in *,socket,*) case "$*" in *"-type s"*) echo "$1/ruya-p1/bus"; exit 0 ;; esac ;; esac\nexec /usr/bin/find "$@"\n' > "$kx/bin/find"
 printf '#!/bin/sh\nprintf "%%s:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$2" "$FAKE_HOME"\n' > "$kx/bin/getent"
 printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-p2) echo 1002 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$kx/bin/id"
-# pw-dump --monitor: the graph once the pad has tapped (or after 8 s, as the check's timeout ends it).
-printf '#!/bin/sh\nn=0\nwhile [ ! -e "$FAKE_KX/tapped" ] && [ "$n" -lt 80 ]; do "%s" 0.1; n=$((n + 1)); done\nexec "%s" "%s" pwdump\n' "$real_sleep" "$realpy" "$kx/fake.py" > "$kx/bin/pw-dump"
+printf '#!/bin/sh\nexec "%s" "%s" pwdump\n' "$realpy" "$kx/fake.py" > "$kx/bin/pw-dump"
 # python3: the probe is the bash stand-in below; everything else is python.
 printf '#!/bin/sh\ncase "$1" in *vm-input-probe.py) shift; exec bash "%s" "$@" ;; esac\nexec "%s" "$@"\n' "$kx/probe.sh" "$realpy" > "$kx/bin/python3"
 # runuser -u <user> -- <command>: B (ruya-p2) is refused A's folder; anything else runs as it is.
@@ -10128,19 +10187,31 @@ kitrun() { # <run folder> [<mode>], FAKE_BUG in the environment: one run of the 
     [ ! -d "$rd/ui/ruya-p1" ] || printf '{"version":1,"theme":"dreamglass","tier":"high","pad1Confirm":"east","soundTheme":"dreamglass","uiSoundGain":%s}' "$gain" > "$rd/ui/ruya-p1/ui.json"
     [ ! -f "$rd/ui/ruya-p1/ui.json" ] || cp "$rd/ui/ruya-p1/ui.json" "$rd/ui.json.first"
     echo "$rd/ui/ruya-p1/ui.json" > "$rd/kx/ui-path.txt"
-    # vmt-wait: RUY-1975 kit: the door-fake bug variants still end on this deadline, not on a sentinel (ADR-058 part c)
+    case ",${FAKE_BUG:-}," in *,leftover,*) dead_instance "$rd/run/1001" org.ruyaos.RomManager ;; esac
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_UI="$rd/ui" FAKE_SYS="$rd/sys" FAKE_KX="$rd/kx" \
-        PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_MG_WAIT=3 KIT_UI_DIR="$rd/ui" KIT_SYS_INPUT="$rd/sys" KIT_WORK="$rd/work" KIT_WAIT=20 \
-        PATH="$kx/bin:$shims:$PATH" bash "$here/vm-kit-check.sh" "${2:-check}" > "$rd.out" 2>&1
+        PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" KIT_UI_DIR="$rd/ui" KIT_SYS_INPUT="$rd/sys" KIT_WORK="$rd/work" \
+        PATH="$kx/bin:$shims:$PATH" timeout -k 10 "${KIT_RUN_LIMIT:-300}" bash "$here/vm-kit-check.sh" "${2:-check}" > "$rd.out" 2>&1
     echo "exit $?" >> "$rd.out"
 }
 kit_bugs="no_prompt prompt_stays app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_pulse other_binary no_pulse no_exe no_real_acl standin_acl standin_owner hub_opens gain0 delete_fails"
 kitrun "$kx/good" &
 for m in ui pad sound; do kitrun "$kx/mode-$m" "$m" & done
-for b in $kit_bugs quit_ignored; do FAKE_BUG="$b" kitrun "$kx/bug-$b" & done
+# The runs that must pass wait as long as the check itself does (a loaded host); a bug variant ends on these deadlines.
+# vmt-wait: RUY-1975 kit: the door-fake bug variants still end on these deadlines, not on a sentinel (ADR-058 part c)
+for b in $kit_bugs; do FAKE_BUG="$b" PLAT_MG_WAIT=3 KIT_WAIT=20 kitrun "$kx/bug-$b" & done
+for v in quit_ignored leftover; do FAKE_BUG="$v" kitrun "$kx/bug-$v" & done
 FAKE_BUG=app_stopping kitrun "$kx/stopping" &
 FAKE_BUG=late_prompt kitrun "$kx/stale" &
+KIT_RUN_LIMIT=1 kitrun "$kx/limit" &
 wait
+# RUY-1992: a run that hangs ends at its limit and is named here (the one with a 1 s limit proves that it ends).
+for f in "$kx"/*.out; do
+    case "$f,$(tail -n 1 "$f")" in
+        "$kx/limit.out,exit 124"|"$kx/limit.out,exit 137") pass "kit: a run past its limit is ended" ;;
+        "$kx/limit.out,"*) fail "kit: the run with a 1 s limit ended with '$(tail -n 1 "$f")', not at its limit" ;;
+        *,"exit 124"|*,"exit 137") fail "kit: the run $(basename "$f" .out) hung: killed after ${KIT_RUN_LIMIT:-300} s; its last lines: $(tail -n 4 "$f" | tr '\n' ' ')" ;;
+    esac
+done
 out="$(cat "$kx/good.out")"
 for want in "PASS: profile p1 is signed in" "PASS: no app runs (ListRunning is empty)" "PASS: $kx/good/ui/ruya-p1 is ruya-shell's, 0750" \
     "PASS: its access ACL lets ruya-p1 in (user:ruya-p1:r-x)" "PASS: its default ACL hands ruya-p1 the files" "PASS: ruya-p1 reads $kx/good/ui/ruya-p1/ui.json, version 1" \
@@ -10175,6 +10246,14 @@ expect_contains "kit: an earlier run's prompt lines are not this run's: the late
 expect_contains "kit: ... the pad is read after the late prompt" "$out" "PASS: the pad appears: one ruya-input/pad1 node (/dev/input/event50), and the app reads it"
 expect_contains "kit: ... and the run passes" "$out" "ALL CHECKS PASSED"
 expect_lacks "kit: ... without a FAIL" "$out" "FAIL"
+# leftover (no bug): a dead instance folder of the manager from an earlier run, and this Launch's folder written only after it
+# answered (RUY-1722): the check's mg_instance skips the dead one and finds this run's.
+out="$(cat "$kx/bug-leftover.out")"
+expect_contains "kit: leftover: the launched instance is found past the dead folder" "$out" "PASS: its scope is app-flatpak-org.ruyaos.RomManager-"
+expect_contains "kit: leftover ends passed" "$out" "ALL CHECKS PASSED"
+expect_lacks "kit: leftover: no FAIL" "$out" "FAIL"
+[ -e "$kx/bug-leftover/run/1001/.flatpak/1/info" ] && [ ! -e "$kx/bug-leftover/run/.later" ] \
+    && pass "kit: leftover: the dead folder stayed and the held-back folder was written" || fail "kit: leftover: the dead folder went or a folder was never written"
 # A pad that does not take the quit is killed: nothing is left either.
 [ -z "$(ls "$kx/bug-quit_ignored/sys")" ] && expect_contains "kit: a pad that ignores quit is killed, the check still passes" "$(cat "$kx/bug-quit_ignored.out")" "ALL CHECKS PASSED" \
     || fail "kit: a pad that ignores quit is left: $(ls "$kx/bug-quit_ignored/sys" | tr '\n' ' ')"
@@ -10211,9 +10290,9 @@ for case in "app_left:FAIL: an app still runs (of any profile, the list says whi
     "no_two_log:FAIL: no 'two ruya-input/pad1 nodes; reading none' in the app's log" \
     "two_log_twice:FAIL: the app logged 'two ruya-input/pad1 nodes; reading none' 2 times, want once" \
     "no_reread:FAIL: the stand-in is gone but the app does not read the one ruya-input/pad1" \
-    "no_stream:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 8 s around the Accept" \
-    "other_pulse:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 8 s around the Accept" \
-    "other_binary:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 8 s around the Accept" \
+    "no_stream:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
+    "other_pulse:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
+    "other_binary:FAIL: no output stream of ruya-pulse@ruya-p1 (pid 5151) with application.process.binary rom-manager in the 20 s after the Accept" \
     "no_pulse:FAIL: ruya-pulse@ruya-p1 has no MainPID ('0')" "no_exe:FAIL: cannot read the binary of the app's process" \
     "no_real_acl:FAIL: the real pad1 node /dev/input/event50 has no ACL entry user:ruya-p1:rw-" \
     "standin_acl:FAIL: the stand-in /dev/input/event51 differs from the real pad1 /dev/input/event50" \
@@ -10224,6 +10303,10 @@ for case in "app_left:FAIL: an app still runs (of any profile, the list says whi
     out="$(cat "$kx/bug-${case%%:*}.out" 2>&1)"
     expect_contains "kit: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "kit: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+for b in no_prompt prompt_stays; do
+    expect_lacks "kit: $b: without a seated pad the pad part is not run" "$(cat "$kx/bug-$b.out")" "--- the app's pad"
+    expect_lacks "kit: $b: ... nor the sound part" "$(cat "$kx/bug-$b.out")" "--- AppSfx"
 done
 # A FAIL in the middle still undoes what the check made: the app, profile B, A's ui.json.
 grep -q '"inst": {}' "$kx/bug-no_two_log/state.json" && grep -q '"b": ""' "$kx/bug-no_two_log/state.json" && cmp -s "$kx/bug-no_two_log/ui/ruya-p1/ui.json" "$kx/bug-no_two_log/ui.json.first" \

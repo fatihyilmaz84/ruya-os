@@ -46,7 +46,7 @@ pub(crate) fn chd(tag: &[u8]) -> Vec<u8> {
 
 pub(crate) fn sha1_of(bytes: &[u8]) -> String {
     let mut sink = Vec::new();
-    copy_hashing(&mut &bytes[..], &mut sink, bytes.len() as u64)
+    copy_hashing(&mut &bytes[..], &mut sink, bytes.len() as u64, 0)
         .unwrap()
         .1
 }

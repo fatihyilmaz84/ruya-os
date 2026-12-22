@@ -1,5 +1,5 @@
 # The systems of the ROM collection (ADR-048 A8, A10 point 7; RUY-1153, RUY-1876), read by
-# ruya-gamedata at start: one [[system]] per system, with three keys and two optional ones. `id` is
+# ruya-gamedata at start: one [[system]] per system, with three keys and its optional ones. `id` is
 # [a-z0-9]{1,32} here (the grammar also allows `_`; every id of this file is the community short name,
 # lowercase, no separator; `all` and `manage` are reserved) and names the collection's folder
 # (/var/lib/ruyaos/roms/<id>/), the consent key `roms.<id>`, `x-ruya-systems` and
@@ -45,6 +45,13 @@
 # 1-32 bytes, every read below 1 GiB, the whole table at most 16 merged reads of 64 bytes, and no
 # block under two systems. One system holding = that system; two = a conflict, still needs one; a held disc block (cd, xdvdfs, iso9660) outranks a held
 # file block (a cooked Sega CD image also shows the Mega Drive's header).
+# `header` (optional, ADR-048 A23, RUY-1941): `{ size = N, size_mod = M }`, 0 < N < M <= 1048576. A
+# file of L bytes with L % M == N and L > N starts with an N-byte copier header that is not part of
+# the dump: its hashes are of the bytes after it, as the dat lists them, and the file stays as
+# imported. Only for a system with no signature block and no shared, signed or disc-image extension;
+# a set's members never have one. A row cites a source showing that the dat ruya-romfetch fetches
+# lists headerless hashes (docs/specs/03, 5.1). snes: the 512-byte SWC/FIG header on dumps that are
+# a multiple of 1024.
 # Each block's public source is cited in ruya-systems' signature tests and docs/specs/03, 5.1.
 
 disc_images = ["bin", "iso", "img", "chd"]
@@ -64,6 +71,7 @@ name = "Super Nintendo Entertainment System"
 libretro = "Nintendo - Super Nintendo Entertainment System"
 dat = "no-intro"
 extensions = ["sfc", "smc"]
+header = { size = 512, size_mod = 1024 }
 
 [[system]]
 id = "n64"

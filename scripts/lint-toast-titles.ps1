@@ -16,6 +16,7 @@
 #   .\scripts\lint-toast-titles.ps1 [-SelfTest] [-QmlDir <dir>]
 # Exit code 0 = fine, 1 = findings.
 param([switch]$SelfTest, [string]$QmlDir = "")
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $Repo = Split-Path -Parent $PSScriptRoot
 if (-not $QmlDir) { $QmlDir = Join-Path $Repo "shell\qml" }
 

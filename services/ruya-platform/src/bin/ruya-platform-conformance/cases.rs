@@ -155,6 +155,12 @@ const PALE: &str = "9a1e9a1e9a1e9a1e9a1e9a1e9a1e9a1e";
 /// The bytes of [`PALE`]'s cover.
 const PALE_COVER: &str = "Pale cover";
 
+/// A single `snes` file, [`HEADERED_DUMP`] behind a copier header (ADR-048 A23).
+const HEADERED: &str = "5bc05bc05bc05bc05bc05bc05bc05bc0";
+/// The letters of [`HEADERED`]'s header and dump, each with how many of it.
+const HEADERED_HEADER: (&str, usize) = ("h", 512);
+const HEADERED_DUMP: (&str, usize) = ("d", 1024);
+
 fn member(name: &str, text: &str) -> ScenarioMember {
     ScenarioMember {
         name: name.to_owned(),
@@ -183,8 +189,8 @@ fn rom_entry(
 }
 
 /// The collection: [`SET3`], [`ONE`] (with a cover), [`BIG`], [`GONE`], [`DOOMED`], [`FADED`],
-/// [`ADRIFT`] (needs a system, with a cover) and [`PALE`] (with a cover), every member's and
-/// cover's bytes inline.
+/// [`ADRIFT`] (needs a system, with a cover), [`PALE`] (with a cover) and [`HEADERED`], every
+/// member's and cover's bytes inline.
 fn entries() -> Vec<ScenarioEntry> {
     let set = vec![
         member(
@@ -219,6 +225,8 @@ fn entries() -> Vec<ScenarioEntry> {
         art: cover(PALE_COVER),
         ..rom_entry(PALE, "nes", 0, 1, vec![member("Pale.nes", "pale")])
     };
+    let run = |(letter, n): (&str, usize)| letter.repeat(n);
+    let headered = run(HEADERED_HEADER) + &run(HEADERED_DUMP);
     vec![
         rom_entry(SET3, SET3_SYSTEM, 1, 2, set),
         one,
@@ -228,6 +236,13 @@ fn entries() -> Vec<ScenarioEntry> {
         rom_entry(FADED, "nes", 0, 1, vec![member("Faded.nes", "faded")]),
         adrift,
         pale,
+        rom_entry(
+            HEADERED,
+            "snes",
+            0,
+            1,
+            vec![member("Headered.smc", &headered)],
+        ),
     ]
 }
 
@@ -1551,6 +1566,34 @@ pub const CASES: &[Case] = &[
             // A set opens whole: every member, in the entry's order, each a regular file opened
             // read-only that does not reopen for writing, with the scenario's bytes.
             ctx.opens_whole(&mut app, SET3)
+        },
+    },
+    Case {
+        name: "a-headered-rom-is-granted-by-its-dumps-hash",
+        covers: &[REQUEST, RESPONSE, LIST_ROMS, OPEN_ROM],
+        run: |ctx| {
+            // ADR-048 A23: the record hash is of the bytes after the copier header, which `header`
+            // counts; the fd is the whole file.
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            let dump = sha1_hex(HEADERED_DUMP.0.repeat(HEADERED_DUMP.1).as_bytes());
+            let hash = format!(r#"{{"system":"snes","sha1s":["{dump}"]}}"#);
+            ctx.granted(&mut app, "hash", &hash, "once", &[HEADERED])?;
+            let header = ctx.roms(&mut app, "header 0 held", LIST_ROMS, Status::Ok)?;
+            let want = format!("{HEADERED}:{}", HEADERED_HEADER.1);
+            if header != want {
+                return Err(format!("ListRoms held header: {header}, expected {want}"));
+            }
+            ctx.opens_whole(&mut app, HEADERED)?;
+            // A file without one says 0.
+            let mut nes = ctx.app()?;
+            nes.peer.open()?;
+            ctx.granted(&mut nes, "pick", r#"{"system":"nes"}"#, "once", &[ONE])?;
+            let header = ctx.roms(&mut nes, "header 0 held", LIST_ROMS, Status::Ok)?;
+            if header != format!("{ONE}:0") {
+                return Err(format!("ListRoms held header: {header}, expected {ONE}:0"));
+            }
+            Ok(())
         },
     },
     // ---- the launch record (RUY-1455, ADR-048 A15.4) ----
@@ -2971,7 +3014,10 @@ mod tests {
     fn the_rom_cases_use_the_scenarios_collection() {
         let s = scenario();
         let ids: Vec<&str> = s.entries.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, [SET3, ONE, BIG, GONE, DOOMED, FADED, ADRIFT, PALE]);
+        assert_eq!(
+            ids,
+            [SET3, ONE, BIG, GONE, DOOMED, FADED, ADRIFT, PALE, HEADERED]
+        );
         let count = |id: &str| rom(id).expect("there").members.len();
         assert_eq!(
             [
@@ -2982,9 +3028,10 @@ mod tests {
                 count(DOOMED),
                 count(FADED),
                 count(ADRIFT),
-                count(PALE)
+                count(PALE),
+                count(HEADERED)
             ],
-            [3, 1, ruya_ids::MAX_ENTRY_MEMBERS, 1, 1, 1, 1, 1]
+            [3, 1, ruya_ids::MAX_ENTRY_MEMBERS, 1, 1, 1, 1, 1, 1]
         );
         // The art cases' entries (RUY-1798, RUY-1834): ONE, ADRIFT and PALE have a cover, FADED
         // none until the case delivers it; ADRIFT needs a system.
@@ -3000,6 +3047,12 @@ mod tests {
             sha1_hex(b"disc one"),
             "an m3u's record hash is its first disc's"
         );
+        // The headered case's file has the header its `snes` rule finds (ADR-048 A23).
+        let file = rom(HEADERED).expect("there").members[0].text.clone();
+        let len = file.expect("inline").len() as u64;
+        let systems = ruya_platform::mock::image_systems().expect("the image's file parses");
+        let header = systems.header_len("snes", len);
+        assert_eq!(header, HEADERED_HEADER.1 as u64);
         // The discs the ListRoms cases expect served (RUY-1590): the set's two, one elsewhere.
         let discs = |id: &str| rom(id).expect("there").discs;
         assert_eq!(

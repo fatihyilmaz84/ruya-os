@@ -63,6 +63,10 @@ jobs:
         run: |
           pwsh -NoProfile -File scripts/lint-qmltypes-guard.ps1
           pwsh -NoProfile -File scripts/lint-qmltypes-guard.ps1 -SelfTest
+      - name: Exception trap lint (a lint that dies exits non-zero; the self-test proves it in pwsh, RUY-2051)
+        run: |
+          pwsh -NoProfile -File scripts/lint-exception-traps.ps1
+          pwsh -NoProfile -File scripts/lint-exception-traps.ps1 -SelfTest
       - name: Icon lint
         run: pwsh -NoProfile -File scripts/lint-icons.ps1
       - name: Spec lint (components named in 04)
