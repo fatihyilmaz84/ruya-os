@@ -325,6 +325,56 @@ fn a_set_is_refused_with_the_names_at_fault() {
     assert!(message.contains("(../a.bin, sub/b.bin)"), "{message}");
 }
 
+/// A message names the first four files and counts the rest, however many a set names in vain.
+#[test]
+fn a_set_that_misses_many_files_names_the_first_four() {
+    let dir = tempfile::tempdir().unwrap();
+    for (count, told) in [
+        (4, "(0, 1, 2, 3)."),
+        (5, "(0, 1, 2, 3 and 1 more)."),
+        (3000, "(0, 1, 2, 3 and 2996 more)."),
+    ] {
+        let cue: String = (0..count).map(|n| format!("FILE {n} BINARY\n")).collect();
+        put(dir.path(), "Game.cue", cue.as_bytes());
+        let o = rom_hash(dir.path(), "Game.cue");
+        let problem = &o.json["problems"][0];
+        assert_eq!(problem["reason"], json!("member-missing"), "{count}");
+        let message = problem["message"].as_str().unwrap();
+        assert!(message.ends_with(told), "{message}");
+    }
+}
+
+/// The names at fault are told with their own set's problem, not with the one after it.
+#[test]
+fn a_problem_without_names_does_not_get_the_last_sets() {
+    let dir = tempfile::tempdir().unwrap();
+    let entries = vec![
+        entry(
+            "a.cue",
+            b"FILE \"gone.bin\" BINARY\n  TRACK 01 MODE1/2048\n",
+        ),
+        entry("b.cue", b"\xff"),
+        entry("more.zip", b"PK"),
+    ];
+    let out = File::create(dir.path().join("Games.zip")).unwrap();
+    write_zip(out, entries, Options::default()).unwrap();
+    let o = rom_hash(dir.path(), "Games.zip");
+    let problems = o.json["problems"].as_array().unwrap();
+    let of = |path: &str| {
+        let at = problems.iter().position(|p| p["path"] == json!(path));
+        let at = at.unwrap_or_else(|| panic!("no problem of {path}: {}", o.text));
+        (at, problems[at]["message"].as_str().unwrap())
+    };
+    assert_eq!(problems.len(), 3, "{}", o.text);
+    let (set, message) = of("Games.zip/a.cue");
+    assert!(message.ends_with("member-missing (gone.bin)."), "{message}");
+    let (next, message) = of("Games.zip/b.cue");
+    assert_eq!(next, set + 1, "the one right after the set");
+    assert!(message.ends_with("set-bad."), "{message}");
+    let (_, message) = of("Games.zip/more.zip");
+    assert!(message.ends_with("nested-archive."), "{message}");
+}
+
 /// Every packed format has the warning, which names it; an unpacked one has none.
 #[test]
 fn a_packed_file_has_a_warning() {
@@ -365,7 +415,11 @@ fn a_game_twice_in_an_archive_is_listed_once() {
     assert_eq!(warnings(&o), ["rom.duplicate"]);
     let warning = &o.json["warnings"][0];
     assert_eq!(warning["path"], json!("Games.zip/Game.nes"));
-    assert!(o.text.contains("hash as Games.zip/Again.nes"), "{}", o.text);
+    assert!(
+        o.text.contains("system and hash as Games.zip/Again.nes"),
+        "{}",
+        o.text
+    );
 }
 
 /// The games of an archive come with its problems: `ok` is false and the hashes are right.

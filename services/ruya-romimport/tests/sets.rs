@@ -6,10 +6,13 @@ mod common;
 
 use common::*;
 use ruya_romimport::digest;
+use ruya_romimport::import::{self, Sink};
 use ruya_romimport::problem::Problem;
 use ruya_romimport::sets::{self, SetKind};
-use ruya_romimport::wire::EntryKind;
+use ruya_romimport::stage::MemoryStage;
+use ruya_romimport::wire::{EntryKind, Message, Request, Wanted};
 use ruya_systems::fixture::saturn_disc;
+use std::time::Duration;
 
 fn names(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
@@ -477,4 +480,52 @@ fn the_files_a_descriptor_names_are_told_whatever_their_case() {
         sets::named(SetKind::Cue, b"\xff", &folder),
         Err(Problem::SetBad)
     );
+}
+
+/// The names at fault of a refused set go to a sink of this process only ([`Sink::at_fault`]): no
+/// message to ruya-gamedata and no journal line holds one, on the drive and in an archive.
+#[test]
+fn the_names_at_fault_are_not_sent_and_not_journalled() {
+    #[derive(Default)]
+    struct Told {
+        recorded: Recorded,
+        at_fault: Vec<Vec<String>>,
+    }
+    impl Sink for Told {
+        fn send(&mut self, msg: &Message) -> std::io::Result<()> {
+            self.recorded.send(msg)
+        }
+        fn journal(&mut self, line: &str) {
+            self.recorded.journal(line);
+        }
+        fn at_fault(&mut self, names: Vec<String>) {
+            self.at_fault.push(names);
+        }
+    }
+    let missing = b"FILE \"secret 1.bin\" BINARY\n  TRACK 01 MODE1/2048\n";
+    let outside = b"FILE \"../secret 2.bin\" BINARY\n  TRACK 01 MODE1/2048\n";
+    let mut drive = FakeDrive::new();
+    drive
+        .file("a/Game.cue", missing.to_vec())
+        .file("b/Game.cue", outside.to_vec())
+        .file("Game.zip", zip(&[Z::file("Game.cue", missing.to_vec())]));
+    let mut told = Told::default();
+    import::run(
+        &drive,
+        &systems(),
+        &Request::Import(Wanted::Every),
+        &mut MemoryStage::new(),
+        &mut told,
+        &|| Duration::ZERO,
+    )
+    .expect("the job runs");
+    let mut names = told.at_fault.concat();
+    names.sort_unstable();
+    assert_eq!(names, ["../secret 2.bin", "secret 1.bin", "secret 1.bin"]);
+    let Recorded { messages, journal } = told.recorded;
+    let refused = |m: &&Message| matches!(m, Message::Problem { .. });
+    assert_eq!(messages.iter().filter(refused).count(), 3);
+    assert_eq!(journal.len(), 3, "{journal:?}");
+    let said = format!("{messages:?} {journal:?}");
+    assert!(!said.contains("secret"), "{said}");
 }

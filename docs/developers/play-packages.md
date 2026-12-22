@@ -529,7 +529,7 @@ With `--json` the result has `games`, a list with one object for each game found
 | `header` | The bytes of the copier header before the dump, 0 for none |
 | `primary` | The name of the file whose hash it is: a set's largest data track, else the file itself |
 
-An archive can give several games, or none. The import judges each file on its own, so a result with problems (`ok` is `false`, exit code `1`) can still have games, whose hashes are right: check `ok` and `problems` before you use the list as complete. A game whose hash the list already has is left out with the warning `rom.duplicate`, whose `path` is the copy; `ok` stays `true`. A `rom.refused` problem has one more field, `reason`, the import's own name of the problem, such as `member-missing`, `member-not-file` or `bad-archive`; the message names the files a set names in vain. On exit codes `2` and `3` there is no `games`.
+An archive can give several games, or none. The import judges each file on its own, so a result with problems (`ok` is `false`, exit code `1`) can still have games, whose hashes are right: check `ok` and `problems` before you use the list as complete. A game with the same hash and the same system as one in the list is left out with the warning `rom.duplicate`, whose `path` is the copy; `ok` stays `true`. A `rom.refused` problem has one more field, `reason`, the import's own name of the problem, such as `member-missing`, `member-not-file` or `bad-archive`; the message names the first four files a set names in vain and counts the rest. On exit codes `2` and `3` there is no `games`.
 
 The rules it follows:
 

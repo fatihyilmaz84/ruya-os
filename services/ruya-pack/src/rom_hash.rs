@@ -25,7 +25,7 @@ use ruya_romimport::Problem;
 use ruya_systems::{Boot, Group, OpenOnRead, ReadAt, Signed, Systems, IMAGE_SYSTEMS};
 use serde_json::{json, Value};
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::path::Path;
@@ -43,6 +43,9 @@ const SPEC: Spec = Spec {
 /// developer's temporary folder for a small hostile archive. A larger file is hashed unpacked, with
 /// no temporary file.
 const MAX_SCRATCH: u64 = 8 << 30;
+
+/// The most files one message names: a playlist can name thousands.
+const MAX_NAMED: usize = 4;
 
 /// The extensions of the disc and disk formats that pack or leave out part of what they hold, with
 /// bytes that depend on the tool and settings that made the file: its hash is no other copy's.
@@ -238,6 +241,16 @@ fn sign<'s>(
     )
 }
 
+/// The files a message names: the first [`MAX_NAMED`], and how many more there are.
+fn name_files(names: &[String]) -> String {
+    let (first, more) = names.split_at(names.len().min(MAX_NAMED));
+    let mut text = first.join(", ");
+    if !more.is_empty() {
+        text.push_str(&format!(" and {} more", more.len()));
+    }
+    text
+}
+
 /// The entry's lines, fields and warnings; nothing for one unpacked from an archive whose bytes show
 /// no game, which the mover drops.
 fn tell(
@@ -245,6 +258,7 @@ fn tell(
     entry: &Entry,
     signed: &Signed,
     games: &mut Vec<Value>,
+    listed: &mut HashMap<(Option<String>, String), String>,
     reply: &mut Reply,
 ) {
     let system = match signed.group {
@@ -274,20 +288,18 @@ fn tell(
     }
     let sha1 = entry.sha1_hex();
     // The import tells every copy; `dumps` takes a hash once.
-    if let Some(first) = games
-        .iter()
-        .find(|g| g["sha1"] == json!(sha1) && g["system"] == json!(system))
-    {
+    let key = (system.map(str::to_owned), sha1.clone());
+    if let Some(first) = listed.get(&key) {
         reply.warnings.push(Item::new(
             codes::ROM_DUPLICATE,
             at,
             format!(
-                "This has the same hash as {}, which is in the list already; it is left out.",
-                first["path"].as_str().unwrap_or_default()
+                "This has the same system and hash as {first}, which is in the list already; it is left out."
             ),
         ));
         return;
     }
+    listed.insert(key, at.clone());
     let dump = format!("{{ \"sha1\": \"{sha1}\", \"size\": {size} }}");
     reply.text.push_str(&format!(
         "{at}: {}\n  system {}\n  sha1   {sha1}\n",
@@ -380,6 +392,8 @@ fn rom_hash(path: &Path, max_scratch: u64) -> Result<Reply, Stop> {
     .map_err(|e| Stop::io("cannot read", path, &e))?;
     let mut reply = Reply::default();
     let mut games = Vec::new();
+    // Where each system and hash of `games` is.
+    let mut listed = HashMap::new();
     if stage.full.get() {
         reply.problems.push(Item::new(
             codes::ROM_SCRATCH_FULL,
@@ -423,7 +437,7 @@ fn rom_hash(path: &Path, max_scratch: u64) -> Result<Reply, Stop> {
                 };
                 let mut why = format!("The console's import refuses this: {problem}");
                 if !names.is_empty() {
-                    why.push_str(&format!(" ({})", names.join(", ")));
+                    why.push_str(&format!(" ({})", name_files(names)));
                 }
                 why.push('.');
                 reply
@@ -433,7 +447,14 @@ fn rom_hash(path: &Path, max_scratch: u64) -> Result<Reply, Stop> {
             Message::Entry(entry) => {
                 let signed = sign(&systems, entry, &drive, &mut stage)
                     .map_err(|e| Stop::io("cannot read", path, &e))?;
-                tell(&systems, entry, &signed, &mut games, &mut reply);
+                tell(
+                    &systems,
+                    entry,
+                    &signed,
+                    &mut games,
+                    &mut listed,
+                    &mut reply,
+                );
             }
             _ => {}
         }
