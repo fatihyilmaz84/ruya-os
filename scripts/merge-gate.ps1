@@ -77,6 +77,11 @@ if ($run.NotRun) {
     exit $HostLockNotRunExit
 }
 $gaps = @(Get-RunGaps -Run $run -Marker $marker -Head $head -Git $git)
+$moved = Get-RunMove -Run $run
+if ($gaps -and $moved) {
+    Say "NOT PROVEN: dev.ps1 test was green, but $moved, so it proves nothing about HEAD $($head.Substring(0, 10)). Nothing is red: keep the merge, leave the tree alone and run the gate again (full log: $log)"
+    exit 1
+}
 if ($gaps) {
     ($test -split "`n") | Select-String -Pattern "FAIL|RED|error" |
         Where-Object { $_.Line -notmatch "^\s+ok\b" } |

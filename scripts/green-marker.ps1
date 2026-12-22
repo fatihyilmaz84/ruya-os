@@ -165,6 +165,13 @@ function Select-GreenProof([string[]]$Marker, [string]$Head, [string]$Git, [int]
     return [pscustomobject]@{ Mode = $null; Why = $why; Commit = ""; Marker = "" }
 }
 
+# Why a run that went green left no marker, when somebody moved HEAD or the tree under it (RUY-2055); "" for every
+# other run: a red one, or one whose marker is there.
+function Get-RunMove($Run) {
+    if ($Run.Code -eq 0 -and $Run.Text -match "(?m)^ALL GREEN \(test\)\s*$" -and $Run.Text -match "(?m)^\s*no green marker: ([^(]+?)\s*(?:\(|$)") { return $Matches[1] }
+    return ""
+}
+
 # What a `dev.ps1 test` or `dev.ps1 docs` run that a gate has just made lacks to count as green; no output = accepted.
 # The one decision for merge-gate.ps1 and push-main.ps1 (RUY-2051: a run that an exception had cut short printed
 # ALL GREEN, and the gates read only that line). `docs` needs exit code 0 and its ALL GREEN line; `test` also the

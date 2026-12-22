@@ -1768,12 +1768,14 @@ function Test-HostLock {
     $log = Join-Path $dir "order.log"
     $child = Join-Path $dir "holder.ps1"
     Set-Content -LiteralPath $child -Encoding utf8 -Value @'
-param($Lib, $Name, $Dir, $Log, $Tag, $HoldSec, $BeatSec = 15)
+param($Lib, $Name, $Dir, $Log, $Tag, $HoldSec, $BeatSec = 15, $GoSec = 60)
 $env:RUYA_LOCK_DIR = $Dir
 . $Lib
 $l = Enter-HostLock $Name "check.json" $Tag -Resource "the check lock" -BeatSec $BeatSec
 Add-Content -LiteralPath $Log "$Tag start"
-if ($HoldSec -lt 0) { while (-not (Test-Path -LiteralPath "$Log.go")) { Start-Sleep -Milliseconds 100 } } else { Start-Sleep -Seconds $HoldSec }
+# "go": until the check says go, or $GoSec: a check that was killed says nothing (RUY-2055).
+$held = [Diagnostics.Stopwatch]::StartNew()
+if ($HoldSec -eq "go") { while (-not (Test-Path -LiteralPath "$Log.go") -and $held.Elapsed.TotalSeconds -lt $GoSec) { Start-Sleep -Milliseconds 100 } } else { Start-Sleep -Seconds $HoldSec }
 Add-Content -LiteralPath $Log "$Tag end"
 Exit-HostLock $l
 '@
@@ -1789,7 +1791,7 @@ $null = Enter-HostLock $Name "check.json" "K" -Resource "the check lock" -NoteEv
     $oldDir = $env:RUYA_LOCK_DIR; $env:RUYA_LOCK_DIR = $dir
     $problems = @()
     $procs = @()
-    function Start-Holder([string]$Tag, [int]$Hold) {
+    function Start-Holder([string]$Tag, [string]$Hold) {
         Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-File", $child, $lib, $name, $dir, $log, $Tag, $Hold)
     }
     function Wait-LogLine([string]$Text, [int]$Sec) {
@@ -1803,7 +1805,7 @@ $null = Enter-HostLock $Name "check.json" "K" -Resource "the check lock" -NoteEv
     try {
         # 1. Two concurrent holders run one after the other.
         # A holds until B is in the queue.
-        $a = Start-Holder "A" -1; $procs += $a
+        $a = Start-Holder "A" "go"; $procs += $a
         if (-not (Wait-LogLine "A start" 30)) { $problems += "the first holder never got the lock" }
         $b = Start-Holder "B" 0; $procs += $b
         $t = [Diagnostics.Stopwatch]::StartNew()
@@ -1855,6 +1857,12 @@ $null = Enter-HostLock $Name "check.json" "K" -Resource "the check lock" -NoteEv
         if (@(Show-HostLockWaitRecords "K").Count -ne 0) { $problems += "a killed waiter was reported twice" }
         }
         } else { $problems += "the holder for the give-up case never got the lock" }
+        # 5b. (RUY-2055) A holder whose check was killed never hears "go": it ends by itself.
+        Remove-Item -LiteralPath "$log.go", $log -ErrorAction SilentlyContinue
+        $alone = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @("-NoProfile", "-File", $child, $lib, "$name-alone", $dir, $log, "L", "go", 15, 1)
+        $procs += $alone
+        if (-not $alone.WaitForExit(30000)) { $problems += "a holder nobody released is still there" }
+        elseif (@(Get-Content -LiteralPath $log) -notcontains "L end") { $problems += "a holder nobody released did not end by its deadline" }
         # 6. The gates' runner shows the wait lines live, keeps the rest, and reports the exit code.
         $stub = Join-Path $dir "stub-dev.ps1"
         Set-Content -LiteralPath $stub -Encoding utf8 -Value @'
@@ -2198,6 +2206,7 @@ param($Mode)
 . (Join-Path $PSScriptRoot "green-marker.ps1")
 Set-Content -LiteralPath (Join-Path $PSScriptRoot "..\output\ran.txt") -Value $Mode
 if ($global:Case -match "text") { Write-Host "ALL GREEN ($Mode)" }
+if ($global:Case -match "moved") { Write-Host "    no green marker: HEAD moved during the run (push-main.ps1 will run test itself)" }
 if ($global:Case -match "marker") {
     $commit = & $global:GitExe rev-parse $(if ($global:Case -match "other") { "HEAD~1" } else { "HEAD" })
     $time = (Get-Date).ToUniversalTime().AddMinutes($(if ($global:Case -match "old") { -5 } else { 0 }))
@@ -2258,6 +2267,11 @@ foreach ($c in ($Cases -split ",")) {
         # An exception in the secret scan never ends in a push (the scan stopped, and the exit code before it was 0).
         $scan = "$(& powershell.exe -NoProfile -File $driver "push-main:text marker scan" $Git)"
         if ($scan -notmatch "^push-main:text marker scan\|1\|False\|test\|.*stopped by an exception") { $problems += "an exception in scan-secrets.ps1: $scan" }
+        # RUY-2055: a green run whose HEAD moved is no red one: the merge gate says so and does not ask for a revert.
+        $said = "$(& powershell.exe -NoProfile -File $driver "merge-gate:text moved" $Git)"
+        if ($said -notmatch "^merge-gate:text moved\|1\|.*NOT PROVEN: dev\.ps1 test was green, but HEAD moved during the run" -or $said -cmatch "RED:|revert") { $problems += "a green run whose HEAD moved: $said" }
+        $said = "$(& powershell.exe -NoProfile -File $driver "merge-gate:text moved red" $Git)"
+        if ($said -notmatch "RED: dev\.ps1 test") { $problems += "a red run whose HEAD moved: $said" }
         # A docs change after a green run: the gates run `docs`, and its exit code counts too.
         [IO.File]::WriteAllText((Join-Path $dir "output\earlier.txt"), (Format-GreenMarker $code "$(& $Git -C $dir rev-parse 'HEAD^{tree}')".Trim() ((Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))))
         Set-Content -LiteralPath (Join-Path $dir "docs\a.md") -Value "doc"
@@ -2277,7 +2291,7 @@ function Test-ExceptionTraps {
     Record "exception trap lint self-test" ($LASTEXITCODE -eq 0)
 }
 
-# RUY-2051: this file, copied, with every step replaced by one that only records ok, and one mistake planted in a step
+# RUY-2051, RUY-2055: this file, copied, with every step replaced by one that only records ok, and one mistake planted in a step
 # or in a lint that step runs. `test` (a full run: lock, tree state, marker) and `docs` must both end red. The copy
 # has its own mutex and lock folder and a stand-in lib-bash.ps1 (no wait for WSL).
 function Test-ExceptionStops {
@@ -2296,13 +2310,14 @@ function Test-ExceptionStops {
 function Invoke-Stub([string]$Name) {
     Step $Name
     if ($Name -eq "Test-DevDocs") {
-        switch ($global:Case) {
-            "step type" { [Ruya.NoSuchType]::Check() }
-            "step throw" { throw "planted" }
-            "step exit" { exit 1 }
-            { $_ -match "lint" } { & (Join-Path $PSScriptRoot "lint-planted.ps1") ($_ -split " ")[1]; Record "planted lint" ($LASTEXITCODE -eq 0) }
-            { $_ -match "bare" } { & (Join-Path $PSScriptRoot "bare-planted.ps1") ($_ -split " ")[1]; Record "planted script" ($LASTEXITCODE -eq 0) }
-        }
+        # No switch or loop here: a planted break must leave this step, as one in a real step would.
+        if ($global:Case -eq "step type") { [Ruya.NoSuchType]::Check() }
+        if ($global:Case -eq "step throw") { throw "planted" }
+        if ($global:Case -eq "step exit") { exit 1 }
+        if ($global:Case -eq "step break") { break }
+        if ($global:Case -eq "step continue") { continue }
+        if ($global:Case -match "lint") { & (Join-Path $PSScriptRoot "lint-planted.ps1") ($global:Case -split " ")[1]; Record "planted lint" ($LASTEXITCODE -eq 0) }
+        if ($global:Case -match "bare") { & (Join-Path $PSScriptRoot "bare-planted.ps1") ($global:Case -split " ")[1]; Record "planted script" ($LASTEXITCODE -eq 0) }
         if ($global:Case -eq "native") { cmd.exe /c "echo a warning 1>&2"; $null = cmd.exe /c "echo a warning 1>&2" 2>&1; Get-Item "Q:\planted" }
     }
     Record $Name $true
@@ -2320,7 +2335,7 @@ if ($global:Case -eq "release") { function Exit-HostLock($Lock) { $Lock.Mutex.Re
         [IO.File]::WriteAllText((Join-Path $dir "scripts\dev.ps1"), $copy, $utf8)
         # The planted lint as the trap lint's rule makes it, and the same script without the trap.
         $trap = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "lint-text.ps1") | Where-Object { $_ -match '^trap \{' })[0]
-        $body = 'switch ($Kind) { "type" { [Ruya.NoSuchType]::Check() } "throw" { throw "planted" } "exit" { exit 1 } }' + "`r`nexit 0`r`n"
+        $body = 'if ($Kind -eq "break") { 1 | ForEach-Object { break } }; switch ($Kind) { "type" { [Ruya.NoSuchType]::Check() } "throw" { throw "planted" } "exit" { exit 1 } }' + "`r`nexit 0`r`n"
         [IO.File]::WriteAllText((Join-Path $dir "scripts\lint-planted.ps1"), "param([string]`$Kind)`r`n$trap`r`n$body", $utf8)
         [IO.File]::WriteAllText((Join-Path $dir "scripts\bare-planted.ps1"), "param([string]`$Kind)`r`n$body", $utf8)
         $null = Save-ScriptFixture $dir
@@ -2337,8 +2352,9 @@ foreach ($c in ($Cases -split ",")) {
 '@
         $devCopy = Join-Path $dir "scripts\dev.ps1"; $markerCopy = Join-Path $dir "output\last-green-test.txt"
         # case -> what the run must say; "" = it is green (harmless stderr and a cmdlet error stay green).
+        $left = "left before its last step, after 'Test-DevDocs': a break or continue outside a loop"
         $want = [ordered]@{ "none" = ""; "native" = ""; "step type" = "stopped by an exception: Unable to find type"; "step throw" = "stopped by an exception: planted"
-            "step exit" = "==> Test-DevDocs"; "lint type" = "FAILED: planted lint"; "lint throw" = "FAILED: planted lint"; "lint exit" = "FAILED: planted lint"
+            "step exit" = "==> Test-DevDocs"; "step break" = $left; "step continue" = $left; "lint break" = $left; "lint type" = "FAILED: planted lint"; "lint throw" = "FAILED: planted lint"; "lint exit" = "FAILED: planted lint"
             "bare type" = "stopped by an exception: Unable to find type"; "bare throw" = "stopped by an exception: planted" }
         $cases = @(foreach ($mode in "test", "docs") { foreach ($k in $want.Keys) { "${mode}:$k" } }) + "test:release"
         $rows = @(& powershell.exe -NoProfile -File $driver ($cases -join ",") $devCopy $markerCopy 2>&1 | ForEach-Object { "$_" })
@@ -2362,7 +2378,7 @@ foreach ($c in ($Cases -split ",")) {
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "exception self-check (an unknown type, a throw and an exit 1 in a step, a lint and a script without the trap each fail test and docs; native stderr does not)" (-not $problems)
+    Record "exception self-check (an unknown type, a throw, an exit 1 and a break outside a loop in a step, a lint and a script without the trap each fail test and docs; native stderr does not)" (-not $problems)
 }
 
 # The rules live in scripts\lint-vm-checks.ps1 (shared with CI): the lead-run VM check scripts (T-296).
@@ -3409,13 +3425,16 @@ if ($Command -eq "shots" -and $TestNames.Count -gt 0) {
 # next statement, or, inside a try without a catch, leaves that try and goes on after it: a `test` cut short like
 # that printed ALL GREEN. Under a catch every such error, and every `throw`, in any function or script a step calls
 # ends here. Cmdlet errors and the stderr of native tools are not exceptions and do not (ErrorActionPreference above).
+# A `break` or `continue` outside a loop, in a step or in a script it calls, leaves the switch instead (RUY-2055): every
+# mode says at its end that it got there, and one that does not is red.
+$script:Ended = ""          # "done", "exception", or "" for a mode that was left
 try {
 switch ($Command) {
-    "check" { Do-Check }
-    "build" { Do-Build }
-    "rust" { Do-Rust }
-    "shell" { Do-Shell }
-    "docs" { Do-Docs }
+    "check" { Do-Check; $script:Ended = "done" }
+    "build" { Do-Build; $script:Ended = "done" }
+    "rust" { Do-Rust; $script:Ended = "done" }
+    "shell" { Do-Shell; $script:Ended = "done" }
+    "docs" { Do-Docs; $script:Ended = "done" }
     "kit" {
         Write-Host $KitPartialBanner -ForegroundColor Yellow
         Use-Qt     # the runners load the Qt DLLs from PATH (without it they die with exit -1073741515)
@@ -3425,6 +3444,7 @@ switch ($Command) {
             Step "Kit runners (offscreen): $($KitNames -join ', ') only"
             Invoke-KitRunners $KitNames
         }
+        $script:Ended = "done"
     }
     "qml" {
         Write-Host $PartialBanner -ForegroundColor Yellow
@@ -3465,6 +3485,7 @@ switch ($Command) {
                 }
             }
         }
+        $script:Ended = "done"
     }
     "test" {
         # A stale marker must never outlive a run that did not finish green.
@@ -3510,6 +3531,7 @@ switch ($Command) {
                 if ($script:Failures.Count -eq 0) { Write-GreenMarker $treeBefore (Get-TreeState) }
             } finally { Exit-HostLock $fullLock }
         }
+        $script:Ended = "done"
     }
     "shots" {
         if (Test-SessionLocked) { Stop-SessionLocked } else {
@@ -3565,20 +3587,26 @@ switch ($Command) {
                 }
             }
         }
+        $script:Ended = "done"
     }
     "run" {
         Do-Build
         Step "Run shell (windowed, mock services; Alt+F4 quits)"
         $env:RUYA_SERVICES = "mock"
         & (Join-Path $ShellBuild "Release\ruya-shell.exe") --windowed
+        $script:Ended = "done"
     }
 }
 } catch {
-    # A red run leaves no marker, also when the exception came after it was written (the release of the lock).
-    if ($Command -eq "test") { Remove-Item $GreenMarker -ErrorAction SilentlyContinue }
+    $script:Ended = "exception"
     Record "dev.ps1 $Command stopped by an exception: $_" $false
     Write-Host "    $($_.InvocationInfo.PositionMessage)`n$($_.ScriptStackTrace)" -ForegroundColor Red
 }
+if (-not $script:Ended) {
+    Record "dev.ps1 $Command left before its last step, after '$($script:StepName)': a break or continue outside a loop" $false
+}
+# A red run leaves no marker, also when it went red after it was written (the release of the lock).
+if ($Command -eq "test" -and $script:Failures.Count -gt 0) { Remove-Item $GreenMarker -ErrorAction SilentlyContinue }
 
 Close-Step
 Write-Host ""
