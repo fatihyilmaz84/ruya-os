@@ -82,7 +82,8 @@ pub struct CandidateChoice {
 }
 
 /// What a Play with read (PlayWith, PlayWithCandidates) asks about: one ROM game, or a system's
-/// default (`system:<id>`, ADR-048 A17.2). `candidates` are the apps that play its system.
+/// default (`system:<id>`, ADR-048 A17.2). `candidates` are the apps that play its system and, for a
+/// game, the ports made for it.
 struct Subject {
     /// The ROM item (`rom:<entry-id>`); `None` for a system.
     item: Option<String>,
@@ -369,13 +370,12 @@ impl LibraryIface {
             return Err(Status::Invalid);
         }
         let view = self.view.lock().map_err(|_| Status::Failed)?;
-        let system = view
+        let rom = view
             .rom(item)
             .and_then(|i| i.rom.as_ref())
-            .map(|r| r.system.clone())
             .ok_or(Status::Unknown)?;
-        let candidates = play_with::candidates(view.flatpak(), &system);
-        Ok((system, candidates))
+        let candidates = play_with::candidates(view.flatpak(), &rom.system, &rom.ports);
+        Ok((rom.system.clone(), candidates))
     }
 
     /// What a Play with read asks about (`item` of PlayWith and PlayWithCandidates): `system:<id>`
@@ -390,7 +390,7 @@ impl LibraryIface {
             return Ok(Subject {
                 item: None,
                 system: system.to_owned(),
-                candidates: play_with::candidates(view.flatpak(), system),
+                candidates: play_with::candidates(view.flatpak(), system, &[]),
             });
         }
         let (system, candidates) = self.rom_candidates(item)?;
@@ -457,21 +457,16 @@ impl LibraryIface {
 
     /// `SetPlayWith`'s checks before anything is stored: a profile id, a key in the grammar whose
     /// system `systems.toml` knows (or, to set one, whose ROM item the collection holds) and, unless
-    /// `app` is "" (a clear), an app that is a current candidate for that system.
+    /// `app` is "" (a clear), an app that is a current candidate for that system or ROM.
     pub fn check_play_with(&self, profile: &str, key: &str, app: &str) -> Result<(), Status> {
         if !ruya_ids::valid_profile_id(profile) {
             return Err(Status::Invalid);
         }
-        let system = match play_with::parse_key(key).ok_or(Status::Invalid)? {
-            Key::System(system) => {
-                if !self.knows_system(system) {
-                    return Err(Status::Invalid);
-                }
-                system.to_owned()
-            }
+        let candidates = match play_with::parse_key(key).ok_or(Status::Invalid)? {
             // A clear needs no item: a choice for a game that left the collection can still go.
             Key::Item(_) if app.is_empty() => return Ok(()),
-            Key::Item(item) => self.rom_candidates(item)?.0,
+            Key::Item(item) => self.rom_candidates(item)?.1,
+            Key::System(_) => self.subject(key)?.candidates,
         };
         if app.is_empty() {
             return Ok(());
@@ -479,11 +474,7 @@ impl LibraryIface {
         if !ruya_flatpak::valid_app_id(app) {
             return Err(Status::Invalid);
         }
-        let view = self.view.lock().map_err(|_| Status::Failed)?;
-        let candidate = play_with::candidates(view.flatpak(), &system)
-            .iter()
-            .any(|c| c.app == app);
-        if candidate {
+        if candidates.iter().any(|c| c.app == app) {
             Ok(())
         } else {
             Err(Status::Invalid)
@@ -832,7 +823,7 @@ pub fn candidate_record(c: &CandidateChoice) -> Dict {
     let mut entries = vec![
         ("app", Value::from(c.candidate.app.clone())),
         ("name", Value::from(c.candidate.name.clone())),
-        ("kind", Value::from(play_with::EMULATOR)),
+        ("kind", Value::from(c.candidate.kind.as_str())),
         ("chosen", Value::from(c.chosen)),
         ("default", Value::from(c.default.is_some())),
     ];
@@ -1208,6 +1199,187 @@ mod tests {
     use super::*;
     use crate::catalog::{Kind, Source};
     use crate::play::PlayInfo;
+    use crate::romlink::tests::{entry, labelled, port, A, B};
+
+    /// A library with these Flatpak items and ROM entries, as a scan and a read of the collection
+    /// bring them (off Linux a scan reads no `play.json`, so the ports are given).
+    fn library(state: &std::path::Path, flatpak: Vec<Item>, roms: Vec<Item>) -> LibraryIface {
+        struct Nothing;
+        impl crate::flatpak::AppLister for Nothing {
+            fn list(&self, _: ruya_flatpak::Installation) -> Result<Option<String>, String> {
+                Ok(Some(String::new()))
+            }
+            fn metainfo(&self, _: ruya_flatpak::Installation, _: &str) -> Option<String> {
+                None
+            }
+        }
+        const SYSTEMS: &str =
+            "[[system]]\nid = \"megadrive\"\nname = \"Mega Drive\"\nlibretro = \"M\"\n";
+        let lib = LibraryIface::new(Sources {
+            lister: Box::new(Nothing),
+            play_root: "/nonexistent".into(),
+            play_runners: "/nonexistent".into(),
+            choices_dir: state.to_path_buf(),
+            systems: Some(Systems::parse(SYSTEMS).unwrap()),
+        });
+        lib.show_flatpak(Scan::whole(flatpak));
+        lib.set_roms(roms);
+        lib
+    }
+
+    fn emulator(id: &str) -> Item {
+        Item {
+            id: format!("flatpak:{id}"),
+            title: id.into(),
+            systems: vec!["megadrive".into()],
+            ..item(None)
+        }
+    }
+
+    /// [app, kind, chosen, default] of PlayWithCandidates for p1.
+    fn listed(lib: &LibraryIface, item: &str) -> Vec<(String, &'static str, bool, bool)> {
+        lib.play_with_choices("p1", item)
+            .unwrap()
+            .into_iter()
+            .map(|c| {
+                let kind = c.candidate.kind.as_str();
+                (c.candidate.app, kind, c.chosen, c.default.is_some())
+            })
+            .collect()
+    }
+
+    fn set(lib: &LibraryIface, key: &str, app: &str) -> Result<bool, Status> {
+        lib.store_play_with("p1", key, app, false, false)
+    }
+
+    const DX: &str = "play.org.example.dx";
+    const MEGADRIVE: &str = "system:megadrive";
+
+    #[test]
+    fn a_port_is_a_candidate_for_its_rom_and_never_for_the_system() {
+        let state = tempfile::tempdir().unwrap();
+        let (own, other) = (
+            entry(1, "megadrive", Some(A)),
+            entry(2, "megadrive", Some(B)),
+        );
+        // Whatever its metainfo declares, a port plays its one game.
+        let mut dx = port("org.example.dx", &[A]);
+        dx.systems = vec!["megadrive".into()];
+        let lib = library(state.path(), vec![dx], vec![own.clone(), other.clone()]);
+        let rom_key = play_with::item_key(&own.id);
+        assert_eq!(listed(&lib, &own.id), [(DX.into(), "port", true, false)]);
+        assert_eq!(
+            lib.play_with_app("p1", &own.id),
+            Ok((DX.into(), Origin::Only)),
+            "the only candidate, which is no choice of the player (A13.3)"
+        );
+        assert!(listed(&lib, &other.id).is_empty());
+        assert!(listed(&lib, MEGADRIVE).is_empty());
+        assert_eq!(lib.play_with_app("p1", MEGADRIVE), Err(Status::NoApp));
+
+        let refused = Err(Status::Invalid);
+        assert_eq!(set(&lib, MEGADRIVE, DX), refused);
+        assert_eq!(set(&lib, &play_with::item_key(&other.id), DX), refused);
+        assert_eq!(set(&lib, &rom_key, DX), Ok(true));
+        assert_eq!(
+            lib.play_with_app("p1", &own.id),
+            Ok((DX.into(), Origin::Item))
+        );
+    }
+
+    #[test]
+    fn a_port_stands_beside_the_systems_apps_and_leaves_their_default_alone() {
+        let state = tempfile::tempdir().unwrap();
+        let rom = entry(1, "megadrive", Some(B));
+        // The dump the package labels, not its first one.
+        let dx = labelled("org.example.dx", &[(A, None), (B, Some("Europe, Rev 1"))]);
+        let lib = library(
+            state.path(),
+            vec![dx, emulator("x.y.Emu")],
+            vec![rom.clone()],
+        );
+        assert_eq!(
+            listed(&lib, &rom.id),
+            [
+                ("x.y.Emu".into(), "emulator", false, true),
+                (DX.into(), "port", false, false)
+            ],
+            "two candidates and nothing chosen; the system's only app is its default"
+        );
+        assert_eq!(lib.play_with_app("p1", &rom.id), Err(Status::NoApp));
+        assert_eq!(
+            listed(&lib, MEGADRIVE),
+            [("x.y.Emu".into(), "emulator", true, true)]
+        );
+
+        assert_eq!(set(&lib, MEGADRIVE, "x.y.Emu"), Ok(true));
+        assert_eq!(
+            lib.play_with_app("p1", &rom.id),
+            Ok(("x.y.Emu".into(), Origin::System))
+        );
+        assert_eq!(set(&lib, &play_with::item_key(&rom.id), DX), Ok(true));
+        assert_eq!(
+            listed(&lib, &rom.id),
+            [
+                ("x.y.Emu".into(), "emulator", false, true),
+                (DX.into(), "port", true, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn two_ports_of_one_rom_are_both_offered() {
+        let state = tempfile::tempdir().unwrap();
+        let rom = entry(1, "megadrive", Some(A));
+        let lib = library(
+            state.path(),
+            vec![
+                port("org.example.remix", &[A]),
+                port("org.example.dx", &[A]),
+            ],
+            vec![rom.clone()],
+        );
+        assert_eq!(
+            listed(&lib, &rom.id),
+            [
+                (DX.into(), "port", false, false),
+                ("play.org.example.remix".into(), "port", false, false)
+            ]
+        );
+        assert_eq!(lib.play_with_app("p1", &rom.id), Err(Status::NoApp));
+    }
+
+    #[test]
+    fn a_chosen_port_counts_only_while_it_is_there_and_made_for_the_rom() {
+        let state = tempfile::tempdir().unwrap();
+        let rom = entry(1, "megadrive", Some(A));
+        let lib = library(
+            state.path(),
+            vec![port("org.example.dx", &[A])],
+            vec![rom.clone()],
+        );
+        assert_eq!(set(&lib, &play_with::item_key(&rom.id), DX), Ok(true));
+        let chosen = Ok((DX.to_owned(), Origin::Item));
+        let show = |flatpak| lib.show_flatpak(Scan::whole(flatpak));
+
+        show(vec![]);
+        let gone = lib.play_with_app("p1", &rom.id);
+        assert_eq!(gone, Err(Status::NoApp), "uninstalled");
+        show(vec![port("org.example.dx", &[B]), emulator("x.y.Emu")]);
+        assert_eq!(
+            lib.play_with_app("p1", &rom.id),
+            Ok(("x.y.Emu".into(), Origin::Only)),
+            "an update asks for another dump: the player is asked again"
+        );
+        show(vec![port("org.example.dx", &[A])]);
+        assert_eq!(lib.play_with_app("p1", &rom.id), chosen, "back");
+
+        lib.set_roms(vec![]);
+        let deleted = lib.play_with_app("p1", &rom.id);
+        assert_eq!(deleted, Err(Status::Unknown), "the entry was deleted");
+        lib.set_roms(vec![rom.clone()]);
+        assert_eq!(lib.play_with_app("p1", &rom.id), chosen);
+    }
 
     fn item(play: Option<PlayInfo>) -> Item {
         Item {

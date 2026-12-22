@@ -7786,7 +7786,15 @@ ROMSEOF
     echo "c8_hex='$here/../samples/chip8/rom/test.ch8.hex' c8_bytes=418"
     sed -n '/^c8_rom() {$/,/^}$/p' "$here/vm-platform-check.sh"
     cat <<'PLATEOF'
-play_with_as_shell() { case "$1" in PlayWithCandidates) echo "sas \"ok\" 1 \"play.$appid\"" ;; *) echo 's "ok"' ;; esac; }
+# Library1's rule (RUY-2095): the port is a candidate for its ROM and may be stored for that game, never for a system.
+play_with_as_shell() { # PlayWithCandidates ss <profile> <item> | SetPlayWith sssb <profile> <key> <app> <all>
+    case "$1 $4" in
+        "PlayWithCandidates rom:$id")
+            echo "saa{sv} \"ok\" 1 3 \"app\" s \"play.$appid\" \"name\" s \"Hello\" \"kind\" s \"port\"" ;;
+        "SetPlayWith item:rom:$id") echo "$5" > "$work/choice"; echo 's "ok"' ;;
+        *) echo 's "invalid"' ;;
+    esac
+}
 grants_since() { if has four_records; then echo 4; else echo 5; fi; }
 answer_once() {
     if has page_none; then bad "the app ($2) asked for nothing: "; bus_exit; return 1; fi
@@ -7818,6 +7826,8 @@ port_plays() { # the installed package's wrapper, with the ROM as an inherited f
 busctl() {
     local member="" n
     case "$*" in *" monitor "*) echo "$*" > "$work/monitored"; return 0 ;; *" LaunchItem "*) member=LaunchItem ;; *" Launch "*) member=Launch ;; esac
+    # As ruya-session: rom:<id> starts the app the player chose, else nothing (A13.3).
+    if [ "$member" = LaunchItem ] && [ "$(cat "$work/choice" 2>/dev/null)" != "play.$appid" ]; then echo 'ss "no-app" ""'; return 0; fi
     n="$(($(cat "$work/starts" 2>/dev/null || echo 0) + 1))"; echo "$n" > "$work/starts"
     echo "$member ${*: -2:1}" >> "$work/launches"
     bus_msg signal AppStarted "\"i\",\"play.$appid\""
@@ -7868,7 +7878,7 @@ romtile() { # FAKE_BUG in the environment; $1: the chip8 to install (default the
         pack="$ti/bin/ruya-pack" PATH="${2-$rd/bin:}$PATH" bash -c '. "$1"' "$ti/guest/vm-play-check.sh" "$ti/run.sh" 2>&1
 }
 out="$(romtile)"
-for want in "the sample installs (developer mode)" "start 1: the port read the ROM through its fd" "start 5: the port read the ROM through its fd" \
+for want in "the sample installs (developer mode)" "SetPlayWith item:rom:$ti_id play.org.example.hello_romtile: ok" "start 1: the port read the ROM through its fd" "start 5: the port read the ROM through its fd" \
     "ruya-session sent the door five launch records with $ti_id" "five starts from the tile: 5 request(s), each ended, no card; 5 of 5 asked before their launch record came" \
     "the start from the page: the card came 0.4 s after the request" \
     "the port read the ROM the shell gave" "fail=0"; do

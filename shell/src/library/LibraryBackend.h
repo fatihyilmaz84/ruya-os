@@ -242,6 +242,9 @@ struct LibraryRunner
 // One app that can play a ROM game (Library1 "Candidate record", PlayWithCandidates, RUY-1413).
 struct LibraryCandidate
 {
+    // The kind of a .play port made for the ROM (RUY-2095): a candidate for that game only, never for its system.
+    static constexpr QLatin1StringView Port{"port"};
+
     QString app;            // its Flatpak id
     QString name;           // its title in the library
     QString kind = QStringLiteral("emulator");

@@ -87,6 +87,34 @@ Item {
             compare(resolve(ashen), ["ok", duck, "only"])
         }
 
+        // RUY-2095: a .play port made for a ROM (the "romports" links) is a candidate for that game only.
+        function test_a_port_is_a_candidate_for_its_rom_and_never_for_the_system() {
+            Library.resetMockForTests("romports")
+            const europe = "rom:1a2b3c4d5e6f708192a3b4c5d6e7f801"
+            const tanks = "rom:3c4d5e6f708192a3b4c5d6e7f8011a2b"
+            const dx = "play.com.example.lanternfalldx"
+            const genx = "org.example.GenX"
+            compare(candidates(europe), ["ok", [[dx, true, false]]], "a port is no default")
+            compare(resolve(europe), ["ok", dx, "only"])
+            compare(candidates("system:megadrive"), ["ok", []])
+            compare(resolve("system:megadrive"), ["no_app", "", ""])
+            compare(set("system:megadrive", dx, false), "invalid")
+            compare(set("item:" + tanks, dx, false), "invalid", "another game's port")
+
+            Library.mockAddEmulator(genx, "Zeta GenX", ["megadrive"])
+            compare(candidates(europe), ["ok", [[genx, false, true], [dx, false, false]]], "the emulators, then the ports")
+            const kinds = listed.signalArguments[listed.count - 1][2].map(c => c.kind)
+            compare(kinds, ["emulator", "port"])
+            compare(resolve(europe), ["no_app", "", ""], "two candidates, none chosen")
+            compare(set("system:megadrive", genx, false), "ok")
+            compare(resolve(europe), ["ok", genx, "system"])
+            compare(set("item:" + europe, dx, false), "ok")
+            compare(resolve(europe), ["ok", dx, "item"])
+            compare(resolve(tanks), ["ok", genx, "system"], "the choice is for the one game")
+            Library.mockRemoveItem("flatpak:" + dx)
+            compare(resolve(europe), ["ok", genx, "system"], "the port was uninstalled")
+        }
+
         function test_the_item_beats_the_system_and_the_choice_is_per_profile() {
             compare(set("system:psx", duck, false), "ok")
             compare(resolve(ashen), ["ok", duck, "system"])

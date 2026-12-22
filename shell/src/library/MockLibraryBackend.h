@@ -46,8 +46,8 @@ public:
     void linkInstallations(const QString &profile, const QString &a, const QString &b) override;
     void unlinkInstallation(const QString &profile, const QString &installation) override;
     // RUY-1413, Play with, by Library1's rules: the candidates of a ROM item are the mock's installed emulator apps
-    // that declare its system (the "playwith" scenario has two), the choices are kept per profile and in one
-    // all-profiles layer in memory, and resolution is item (all profiles, then the profile's), system (likewise),
+    // that declare its system (the "playwith" scenario has two) and the ports made for it (the "romports" one's), the
+    // choices are kept per profile and in one all-profiles layer in memory, and resolution is item (all profiles, then the profile's), system (likewise),
     // the only candidate. A system is known when a mock ROM item or emulator names it.
     void playWith(const QString &profile, const QString &item) override;
     void playWithCandidates(const QString &profile, const QString &item) override;
@@ -129,12 +129,13 @@ private:
     // answer one event-loop turn later, after homeChanged when what GetHome answers changed.
     void changeHome(const QString &profile, const QString &call, const QString &target, bool hidden,
                     const std::function<QString(MockHomeLayout &, const MockHomeLayout::Holders &)> &change);
-    // Play with: the system of ROM item id ("" when the mock has no such ROM), the candidates for system (by name, then
-    // app id), whether a system is known, and the app Play uses with its origin ({"", ""} when none).
+    // Play with: ROM item id's record (nullptr when the mock has no such ROM) and its system (""), the candidates for a
+    // ROM item or a "system:<id>" (the system's apps, then the ROM's ports, each by name, then app id), whether a system is known, and the app Play uses with its origin ({"", ""} when none).
+    const LibraryItem *romItem(const QString &item) const;
     QString romSystemOf(const QString &item) const;
     // The system a read call asks about: the ROM's, or the id of a "system:<id>" item (ADR-048 A17.2).
     QString playWithSystemOf(const QString &item) const;
-    QList<LibraryCandidate> candidatesFor(const QString &system) const;
+    QList<LibraryCandidate> candidatesFor(const QString &item) const;
     bool knownSystem(const QString &system) const;
     QPair<QString, QString> resolvePlayWith(const QString &profile, const QString &item, const QString &system,
                                             const QList<LibraryCandidate> &candidates, bool systemOnly) const;

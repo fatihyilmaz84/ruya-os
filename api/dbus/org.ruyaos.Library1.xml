@@ -281,27 +281,32 @@
   kept). Any profile may set the all-profiles layer but a temporary guest (Profiles1 ListGuests):
   kept profiles with the guest role and Standard profiles may (owner, RUY-838). A key holds at most
   one app per layer; a layer holds at most 1024 keys.
-  The candidates for a ROM game are the installed Flatpak apps whose AppStream metainfo
+  The candidates for a system are the installed Flatpak apps whose AppStream metainfo
   (<custom><value key="x-ruya-systems">) lists its system: system ids separated by commas, at most
   32, an id systems.toml does not name dropped, the whole value ignored when one id is malformed
-  (ruya_systems::Systems::declared, the one validator; the metainfo is read up to 256 KiB). Recomps
-  (a .play app's requires.rom, its entry's rom_ports) join them later (PW-1b).
+  (ruya_systems::Systems::declared, the one validator; the metainfo is read up to 256 KiB); a
+  .play port (requires.rom) is never one, whatever its metainfo says: it plays one game, so it is no
+  system's default. The candidates for a ROM game are its system's, then the ports in its entry's
+  rom_ports (the one link, above; RUY-2095, ADR-048 A13.2).
   Play of a game resolves, in this order, to the first value that names a current candidate:
     "item_all"    the item key in the all-profiles layer
     "item"        the item key in the profile's layer
     "system_all"  the system key in the all-profiles layer
     "system"      the system key in the profile's layer
-    "only"        nothing chosen, and exactly one candidate: that one
-  else nothing ("no_app"). A value that is no current candidate (the app was removed, or no longer
-  declares the system) is kept and ignored, and counts again when it is back.
+    "only"        nothing chosen, and exactly one candidate (an app or a port): that one
+  A system key only ever names one of the system's candidates, so never a port.
+  Else nothing ("no_app"). A value that is no current candidate (the app was removed, or no longer
+  declares the system; the port no longer needs this ROM) is kept and ignored, and counts
+  again when it is back.
 
   Candidate record (a{sv}), keys (PlayWithCandidates):
     app          s    its Flatpak application id
     name         s    its title in this library
-    kind         s    "emulator" (recomps come with PW-1b)
+    kind         s    "emulator" (an app that plays the system) or "port" (a .play port
+                      made for this ROM; only for a "rom:<entry-id>" item)
     chosen       b    Play of the game uses it now (PlayWith's answer)
     default      b    the system's default: what Play uses for a game of the system with no choice of
-                      its own (the system keys, else the only candidate)
+                      its own (the system keys, else the system's only candidate); never a port
     origin       s    where the default comes from ("system_all", "system" or "only"); absent except
                       on the record with `default` true (ADR-048 A17.2)
   For the item "system:<id>" (below) the one `chosen` record is the default: Play of a game of the
@@ -355,7 +360,8 @@
                  alone, or there by an identical key); for PlayWith and PlayWithCandidates an item
                  that is neither "rom:<entry-id>" nor "system:<id>", or a system systems.toml does
                  not name; and for SetPlayWith a key outside the grammar, a system
-                 systems.toml does not name, or an app that is not a current candidate for it;
+                 systems.toml does not name, or an app that is not a current candidate for it (a
+                 port under a "system:<id>" key, or under the key of a game it is not made for);
                  for the Home calls a malformed profile id, a row id outside the grammar that the
                  layout does not hold, or a text that is no item id
     "failed"     the choice (or the link, the preference) could not be stored; SetPlayWith also when
@@ -521,12 +527,13 @@
       <arg name="origin" type="s" direction="out"/>
     </method>
 
-    <!-- The candidates for ROM item `item` (Candidate records, by name then app id; empty when no
-         app plays its system, which is "ok"), the one PlayWith answers and the system's default
-         marked, with its `origin`. "ok", "unknown", "invalid" or "failed"; empty unless "ok".
-         `item` may also be "system:<id>" (as for PlayWith): the system's candidates, the default
-         the one `chosen` and the one with `default` and `origin`; a system systems.toml does not
-         name is "invalid" (A17.2). -->
+    <!-- The candidates for ROM item `item` (Candidate records: the apps that play its system,
+         then the ports made for it, each by name then app id; empty when there is none, which is
+         "ok"), the one PlayWith answers and the system's default marked, with its `origin`. "ok",
+         "unknown", "invalid" or "failed"; empty unless "ok".
+         `item` may also be "system:<id>" (as for PlayWith): the system's candidates (no
+         ports), the default the one `chosen` and the one with `default` and `origin`; a system
+         systems.toml does not name is "invalid" (A17.2). -->
     <method name="PlayWithCandidates">
       <arg name="profile" type="s" direction="in"/>
       <arg name="item" type="s" direction="in"/>
@@ -536,10 +543,10 @@
 
     <!-- Stores `app` under `key` ("system:<id>" or "item:rom:<entry-id>") in the all-profiles
          layer (`all_profiles` true) or in `profile`'s; `app` "" clears that layer's value of the
-         key (the other layer keeps its own). To set, `app` must be a current candidate for the
-         key's system (an item key's game must be in the collection); a clear takes any key of the
-         grammar. "ok" (also when nothing changed), "invalid", "unknown", "not_allowed" or
-         "failed"; nothing is stored unless "ok". -->
+         key (the other layer keeps its own). To set, `app` must be a current candidate for
+         what the key names: a system's never include a port, a game's do (the game must be in the
+         collection); a clear takes any key of the grammar. "ok" (also when nothing changed),
+         "invalid", "unknown", "not_allowed" or "failed"; nothing is stored unless "ok". -->
     <method name="SetPlayWith">
       <arg name="profile" type="s" direction="in"/>
       <arg name="key" type="s" direction="in"/>

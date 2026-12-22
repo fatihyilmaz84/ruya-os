@@ -8,8 +8,9 @@ import RuyaShell
 // went). The game page's Play and its status line read the same object (RUY-1702).
 //
 // It is also the Play with picker's source (PlayWithSource, RUY-1684): the rows are the candidates (the system's default
-// first), and a choice goes to Library1 SetPlayWith in the layer the picker's toggle names. Nothing signals a change
-// of the stored choice, so the source asks again after its own last "ok" (and after a refusal).
+// first, then the other emulators, then the .play ports made for this ROM), and a choice goes to Library1 SetPlayWith
+// in the layer the picker's toggle names. Nothing signals a change of the stored choice, so the source asks again after
+// its own last "ok" (and after a refusal).
 //
 // Every word is a binding that calls qsTr, so it follows a change of the UI language.
 PlayWithSource {
@@ -62,10 +63,12 @@ PlayWithSource {
     function nameOf(appId) {
         return (candidates.find(c => c.app === appId) ?? {}).name ?? appId
     }
-    // The system's default (Library1 `default`; with one candidate that candidate).
-    readonly property string defaultApp: (candidates.find(c => c.isDefault) ?? {}).app ?? ""
-    // The picker's default row, first in its list: the system's default when there are two or more candidates (with
-    // one, choosing it stores it: the lead's decision 4 on RUY-1415).
+    // The system's default the player stored (Library1 `default` with a system layer's `origin`): what the game follows
+    // with no choice of its own. The system's only app ("only") is none: Play does not start it unchosen, also when a
+    // port stands beside it (RUY-2095).
+    readonly property string defaultApp: (candidates.find(c => c.isDefault && c.origin !== "only") ?? {}).app ?? ""
+    // The picker's default row, first in its list: that default when there are two or more candidates (with one,
+    // choosing it stores it: the lead's decision 4 on RUY-1415).
     readonly property string defaultRowApp: candidates.length >= 2 ? defaultApp : ""
     // The row in use: the app Play uses, unless nothing is stored ("choose").
     readonly property string currentApp: state === "default" || state === "override" ? app : ""
@@ -76,8 +79,14 @@ PlayWithSource {
         const apps = candidates.map(c => c.app)
         return defaultRowApp !== "" ? [defaultRowApp].concat(apps.filter(a => a !== defaultRowApp)) : apps
     }
-    entries: rowApps.map(a => ({ key: a, label: nameOf(a),
-                                 detail: a === defaultRowApp ? qsTr("Emulator · default for %1").arg(systemName) : qsTr("Emulator") }))
+    entries: rowApps.map(a => ({ key: a, label: nameOf(a), detail: detailOf(a) }))
+    // What a row's app is: an emulator, the system's default, or a .play port made for this ROM (Library1 `kind`).
+    function detailOf(appId) {
+        if (appId === defaultRowApp)
+            return qsTr("Emulator · default for %1").arg(systemName)
+        return (candidates.find(c => c.app === appId) ?? {}).kind === "port" ? qsTr("Made for this game's file (recomp)")
+                                                                              : qsTr("Emulator")
+    }
     currentKey: currentApp
     layered: true
     stored: perGame
