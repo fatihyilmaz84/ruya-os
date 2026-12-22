@@ -1385,8 +1385,8 @@ RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only pa
 5. CI never reuses and runs the whole suite on every push and PR. No check, assertion or criterion is removed: each still runs whenever anything it reads changes. Splitting vmlint into sections is a later amendment after RUY-1975.
 
    As built (RUY-1998, `scripts/lib-test-parts.ps1`; each only makes reuse stricter): a record also carries a hash of the part's tool `state`, for `vmlint` the sorted `rpm -qa` of the WSL distribution read as `vmtest`, and one that differs or cannot be read runs the part.
-   `cargo deny` is a core step, so a new advisory turns a run red the same day.
-   A record is a verdict, green or red: a part is red from its start until its run ends with HEAD, tree and tools unchanged and no tracked file written in between, the newest verdict on the same inputs decides, and a file that cannot be read whole reuses nothing. A dirty tree or a map the lint refuses runs every part and records none.
+   `cargo deny` is a core step, so a new advisory turns a run red the same day. So are the shell lints that need no build (RUY-2176, `Test-SourceLints`): they run before the parts and no longer make `qt` red.
+   A record is a verdict, green or red: a part is red from its start until its steps have ended green with HEAD, tree and tools unchanged since the run began and no tracked file written in between (RUY-2176: at the part's own end, not the run's, so what fails or moves later takes nothing from it), the newest verdict on the same inputs decides, and a file that cannot be read whole reuses nothing. A dirty tree or a map the lint refuses runs every part and records none.
    A reuse writes no record, and the marker names each reused part with the tree and time of the run that tested it; the marker proves nothing once one of those is over 24 h old. A gate takes a marker of the same tree only while the records reuse every part on it, so not after a later red on the same inputs or with other tools.
    The lint also holds that a part's one `Invoke-Part` call runs that part's steps and nothing else; it runs in CI (point 5 stands: CI reuses nothing).
 
