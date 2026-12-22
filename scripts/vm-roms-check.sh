@@ -158,9 +158,10 @@
 #            file of the art store's form ($art_dir/<id>-c0ffee02.webp, 0640, written as ruya-gamedata) whose
 #            bytes `seedart` names (Roms.OpenRomArt, RUY-1798)
 #            `seed chip8 <file>` plants that one file as the only entry, of the system chip8 (ROM <file>'s own bytes
-#            and size in the index; vm-platform-check.sh chip8, RUY-1534), and `clean` removes it
+#            and size in the index; vm-platform-check.sh chip8, RUY-1534), and `clean` removes it; `seed chip8 <file>
+#            <file2>` plants both, two entries (vm-play-check.sh rom-tile, RUY-2110), also over a `seed chip8 <file>`
 #   seedids  prints the two entries' ids, the set's first (no change on the system); `seedids big` adds the
-#            third's; `seedids chip8` prints the chip8 entry's alone
+#            third's; `seedids chip8` prints the chip8 entry's alone, `seedids chip8 two` the second's behind it
 #   seedart  prints the sha1 of the bytes `seed big` plants as the single file's box art (no change on the system)
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-roms-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
@@ -210,7 +211,7 @@ link="$(id_of 6)"; fifo="$(id_of 7)"; big="$(id_of 8)"; ghost="$(id_of 9)"
 ip_good="$(id_of 17)"; ip_wr="$(id_of 18)"; ip_own="$(id_of 19)"
 xd_dir="$(id_of 20)"; xd_file="$(id_of 21)"
 seed_sys=chip8
-seed_set="$(id_of 22)"; seed_one="$(id_of 23)"; seed_big="$(id_of 28)"; seed_c8="$(id_of 29)"
+seed_set="$(id_of 22)"; seed_one="$(id_of 23)"; seed_big="$(id_of 28)"; seed_c8="$(id_of 29)"; seed_c8b="$(id_of 34)"
 mg_set="$(id_of 24)"; mg_one="$(id_of 25)"
 # scan over the bus: the planted nes entry the stick's dup.nes is a predicted duplicate of.
 sc_dup="$(id_of 30)"
@@ -346,7 +347,7 @@ unplant() {
     done
     # art: the planted file and its temp name (ruya_ids::art_temp_name), when DeleteArtwork did not remove them.
     rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/$seed_one-"*
-    rm -rf "${coll:?}/$seed_sys/$seed_c8"
+    rm -rf "${coll:?}/$seed_sys/$seed_c8" "${coll:?}/$seed_sys/$seed_c8b"
     rmdir "$coll/$sys" "$coll/$needs" "$coll/$seed_sys" 2>/dev/null
     if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
     elif [ -f "$work/index-backup/none" ]; then rm -f "$index"; fi
@@ -583,7 +584,7 @@ big_members() { local n; printf 'm000.cue'; for n in $(seq 1 127); do printf ',m
 # with big also the set of 128 (vm-platform-check.sh roms, RUY-1307).
 seed() {
     local m specs=() want=2 word=two
-    [ "${1:-}" = chip8 ] && { seed_chip8 "${2:-}"; return; }
+    [ "${1:-}" = chip8 ] && { seed_chip8 "${@:2}"; return; }
     echo "--- seed: a two-disc set and a single file${1:+ and a set of 128}, left for Library1 and the ROM door"
     backup_index
     entry "$coll" "$seed_set" && entry "$coll" "$seed_one" || { bad "cannot make the entries"; return; }
@@ -611,17 +612,23 @@ seed() {
 # seed chip8 <file>: <file> as the one entry of the system chip8 (RUY-1534: the sample's ROM, which is not nes), left in
 # the collection like the seed above; its size and sha1 in the index are the file's.
 seed_chip8() {
-    local rom="$1" name=test.ch8
-    echo "--- seed: $rom as the one chip8 entry, left for the ROM door"
-    [ -f "$rom" ] || { bad "no ROM at '$rom'"; return; }
+    local rom id name=test.ch8 specs=() ids=("$seed_c8" "$seed_c8b") what="the chip8 entry is listed"
+    set -- "$1" ${2:+"$2"}
+    echo "--- seed: $* as the only chip8 entries, left for the ROM door"
+    [ "$#" = 2 ] && what="the two chip8 entries are listed"
     backup_index
-    entry "$coll" "$seed_c8" "$seed_sys" || { bad "cannot make the entry"; return; }
-    cp "$rom" "$coll/$seed_sys/$seed_c8/$name" || { bad "cannot plant $rom"; return; }
-    chown "$gd_user:$gd_user" "$coll/$seed_sys/$seed_c8/$name"; chmod 0644 "$coll/$seed_sys/$seed_c8/$name"
-    write_index "$coll" "$seed_c8:$name:$seed_sys" || { bad "cannot write $index"; return; }
+    for rom in "$@"; do
+        id="${ids[${#specs[@]}]}"
+        [ -f "$rom" ] || { bad "no ROM at '$rom'"; return; }
+        entry "$coll" "$id" "$seed_sys" || { bad "cannot make the entry"; return; }
+        cp "$rom" "$coll/$seed_sys/$id/$name" || { bad "cannot plant $rom"; return; }
+        chown "$gd_user:$gd_user" "$coll/$seed_sys/$id/$name"; chmod 0644 "$coll/$seed_sys/$id/$name"
+        specs+=("$id:$name:$seed_sys")
+    done
+    write_index "$coll" "${specs[@]}" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
     restart_unit || { bad "$unit did not answer after the restart"; return; }
-    expect "the chip8 entry is listed" "$(call ListEntries 'a{sv}uu' 0 0 10)" "^saa\{sv\} \"ok\" 1( |\$)"
+    expect "$what" "$(call ListEntries 'a{sv}uu' 0 0 10)" "^saa\{sv\} \"ok\" ${#specs[@]}( |\$)"
     [ "$fail" = 0 ] && planted=0
 }
 
@@ -1766,8 +1773,8 @@ check_access() {
 case "$mode" in
 clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
 seedart) printf '%s' "$seed_art_bytes" | sha1sum | cut -d' ' -f1; exit 0 ;;
-seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
-seed) seed "${2:-}" "${3:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
+seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
+seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
 check|service|policy|fd|inplace|xdev|import|scan|zips|signature|access|manage|ident|art) ;;
 *) echo "usage: $0 [check|service|policy|fd|inplace|xdev|import|scan|zips|signature|access|manage|ident|art|clean|seed|seedids|seedart]"; exit 2 ;;
 esac
