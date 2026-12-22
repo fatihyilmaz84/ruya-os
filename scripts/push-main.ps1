@@ -64,7 +64,7 @@ if ($mode -eq "same") {
     $run = Invoke-DevTest $dev
     $test = $run.Text
     if ($run.NotRun) {
-        Write-Host "NOT PUSHED: not run (lock): dev.ps1 test never got the full-test lock; nothing was tested. Run push-main again." -ForegroundColor Yellow
+        Write-Host "NOT PUSHED: dev.ps1 test ran nothing (its NOT RUN line says why). Run push-main again." -ForegroundColor Yellow
         exit $HostLockNotRunExit
     }
     if ($test -notmatch "ALL GREEN \(test\)") {
