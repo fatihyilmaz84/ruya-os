@@ -1172,7 +1172,7 @@ Context: the helper files a zipped `Zelda.nes` under `nes` by its name and the s
 5. The counts and JobProblems follow from the mover's outcomes with no rule of their own.
 6. Reason: the helper compared hashes without the group and before anyone had judged the first copy. An archive's `.bin` with no signature could hide the same bytes as an `.a26`: the `.bin` was dropped as no game and the game never came in, on every import again. The helper removes its copies only after staging everything, so the move costs no extra staging space.
 
-*As built (RUY-2073; host-tested, VM check pending: `vm-roms-check.sh import`):* the wire is version 4, shared with A29. `Twins` keeps for each known entry what the caller knows it by, so `Known::twin` tells a twin in the collection from one this job plans. A duplicate of planned entries only waits for their outcomes: it is `duplicate` when any of them is filed, else it has the first one's refusal.
+*As built (RUY-2073; host-tested, VM check pending: `vm-roms-check.sh import`):* the wire is version 4, shared with A29. `Twins` keeps for each known entry what the caller knows it by, the collection or an entry of this job. Copies are kept by their system and members, so the twins of any number of equal copies are looked up once, after every other entry has its outcome: a copy is `duplicate` when a twin is in the collection or was filed, else it has the first one's refusal. A helper that names one staged file in two entries breaks the wire (`import.rs` `hear`).
 
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 

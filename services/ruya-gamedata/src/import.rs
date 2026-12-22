@@ -32,6 +32,7 @@
 //! `JobChanged` at most twice a second); then the mover's (`mover.rs`), one table write per phase,
 //! one after the mover and one at the end, and one removal of the job's folder. No spawn, no bus call.
 
+use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -179,9 +180,11 @@ pub(crate) fn converse(
 }
 
 /// Read the helper's messages until the job ends (module docs, step 2); `progress` is told the
-/// bytes it has staged so far.
+/// bytes it has staged so far. A staged file is of one entry: the mover removes an entry's files
+/// when it is done with them, so a helper that names one in two entries breaks the wire.
 pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
     let mut entries = Vec::new();
+    let mut named = HashSet::new();
     let mut refusals = Refusals::default();
     let mut not_games = 0;
     let ending = converse(conn, |msg| match msg {
@@ -198,6 +201,10 @@ pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
             None
         }
         Message::Entry(entry) => {
+            if !entry.members.iter().all(|m| named.insert(m.staged)) {
+                let why = "the reply broke the wire: a staged file is named by two entries";
+                return Some(Ending::Broken(why.to_owned()));
+            }
             entries.push(staged(entry));
             None
         }
@@ -511,6 +518,7 @@ pub(crate) mod tests {
     use ruya_romimport_wire::wire::{Done, Entry, EntryKind, Member};
     use ruya_romimport_wire::{Hashes, Problem as HelperProblem};
     use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
     use zbus::zvariant::Value;
 
@@ -534,7 +542,9 @@ pub(crate) mod tests {
         Ok(wire::encode(m))
     }
 
+    /// An entry of staged files no other one names.
     fn entry(kind: EntryKind, names: &[&str], primary: u16, discs: u16) -> Entry {
+        static STAGED: AtomicU32 = AtomicU32::new(0);
         Entry {
             kind,
             path: "roms/x".into(),
@@ -547,7 +557,7 @@ pub(crate) mod tests {
                 .iter()
                 .enumerate()
                 .map(|(n, name)| Member {
-                    staged: n as u32 + 1,
+                    staged: STAGED.fetch_add(1, Ordering::Relaxed),
                     name: (*name).to_owned(),
                     size: 10,
                     hashes: Hashes {
@@ -597,6 +607,25 @@ pub(crate) mod tests {
                 ("ro?ms/?Pack.zip", "in?ner/?Game.nes", true),
                 ("roms/x", "", false)
             ]
+        );
+    }
+
+    /// A staged file named by two entries would go with the first of them: the job ends instead.
+    #[test]
+    fn a_staged_file_of_two_entries_breaks_the_wire() {
+        let one = entry(EntryKind::File, &["a.nes"], 0, 1);
+        let mut two = entry(EntryKind::Cue, &["b.cue", "b.bin"], 1, 1);
+        two.members[1].staged = one.members[0].staged;
+        let messages = [
+            msg(&Message::Entry(one)),
+            msg(&Message::Entry(two)),
+            done(2),
+        ];
+        let heard = hear(&mut FakeConn(messages.into()), &mut |_| {});
+        assert!(
+            matches!(&heard.ending, Ending::Broken(why) if why.contains("two entries")),
+            "{:?}",
+            heard.ending
         );
     }
 

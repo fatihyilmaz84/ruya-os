@@ -230,10 +230,7 @@ fn fix_entry<C: CollectionFs>(
                 if *system == entry.system {
                     return Ok(false);
                 }
-                if Known::of_except(index, id)
-                    .twin(system, &entry.members)
-                    .is_some()
-                {
+                if Known::of_except(index, id).has_twin(system, &entry.members) {
                     return Err(Status::InvalidArgument);
                 }
                 entry.filed(system, systems)
