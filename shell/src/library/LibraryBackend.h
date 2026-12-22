@@ -92,6 +92,7 @@ struct LibraryItem
     QString launch;                        // "" for a ROM (no Play yet, RUY-453)
     QMap<QString, QString> art;            // role ("tile", "hero", "icon") -> path or URL
     qlonglong lastPlayed = 0;              // unix seconds, 0 if unknown
+    qlonglong added = 0;                   // unix seconds the library first saw it, 0 if unknown (RUY-1880)
 
     // A .play app (RUY-852). The art map then also holds "logo", "card", "cover", "preview" and
     // "trailer" when the package has them.
@@ -167,6 +168,7 @@ struct LibraryItem
             {QStringLiteral("launch"), launch},
             {QStringLiteral("art"), artMap},
             {QStringLiteral("lastPlayed"), lastPlayed},
+            {QStringLiteral("added"), added},
             {QStringLiteral("confidence"), confidence},
             {QStringLiteral("suggestions"), suggestions},
         };

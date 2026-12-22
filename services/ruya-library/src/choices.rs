@@ -13,23 +13,20 @@
 //! garbled (no migration: RuyaOS is not in production). Every file is written atomically (tmp,
 //! sync, rename) like the other services' stores; a file with nothing left goes. A file that does
 //! not parse is logged and moved aside (`<file>.corrupt-<time>`) before the next write, never
-//! overwritten silently; until then it reads as empty.
+//! overwritten silently; until then it reads as empty (all of that is `store.rs`, shared with
+//! `added.rs`).
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use crate::catalog::Item;
 use crate::games::GameChoices;
 use crate::play_with::{self, Layer};
+use crate::store::{document, object, Store, Stored};
 use ruya_ids::valid_profile_id;
 
 /// The choice a game has when its profile stored none.
 pub const DEFAULT_CHOICE: &str = "package";
-/// More than this in a file is read as garbled (a choice or a link is a few dozen bytes).
-const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// The file of the all-profiles Play with layer, in the choices folder.
 pub const CONSOLE_FILE: &str = "all-profiles.console.json";
 /// The format of a profile's file.
@@ -106,13 +103,6 @@ pub struct ConsoleState {
     pub play_with: Layer,
 }
 
-/// A state one file holds.
-trait Stored: Default {
-    fn parse(bytes: &[u8]) -> Result<Self, String>;
-    fn serialise(&self) -> Vec<u8>;
-    fn is_empty(&self) -> bool;
-}
-
 impl Stored for ProfileState {
     fn parse(bytes: &[u8]) -> Result<Self, String> {
         parse_profile(bytes)
@@ -162,107 +152,26 @@ impl ProfileState {
 
 /// The store of every profile's choices and of the console's all-profiles layer.
 pub struct Choices {
-    dir: PathBuf,
-    /// One change at a time: a change reads, changes and writes a file.
-    writing: Mutex<()>,
-}
-
-/// What a file says. Garbled when it does not parse.
-enum Read<S> {
-    State(S),
-    Garbled(String),
+    store: Store,
 }
 
 impl Choices {
     pub fn new(dir: impl Into<PathBuf>) -> Choices {
         Choices {
-            dir: dir.into(),
-            writing: Mutex::new(()),
+            store: Store::new(dir),
         }
     }
 
     pub fn dir(&self) -> &Path {
-        &self.dir
+        self.store.dir()
     }
 
     fn path(&self, profile: &str) -> PathBuf {
-        self.dir.join(format!("{profile}.json"))
+        self.store.dir().join(format!("{profile}.json"))
     }
 
     fn console_path(&self) -> PathBuf {
-        self.dir.join(CONSOLE_FILE)
-    }
-
-    fn read<S: Stored>(path: &Path) -> io::Result<Read<S>> {
-        let bytes = match fs::read(path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Read::State(S::default())),
-            Err(e) => return Err(e),
-        };
-        if bytes.len() as u64 > MAX_FILE_BYTES {
-            return Ok(Read::Garbled("too big".into()));
-        }
-        Ok(match S::parse(&bytes) {
-            Ok(state) => Read::State(state),
-            Err(why) => Read::Garbled(why),
-        })
-    }
-
-    /// What the file at `path` holds: empty when it holds nothing or is garbled (logged).
-    fn load<S: Stored>(path: &Path) -> Result<S, Status> {
-        match Self::read(path) {
-            Ok(Read::State(state)) => Ok(state),
-            Ok(Read::Garbled(why)) => {
-                eprintln!(
-                    "ruya-library: {} is garbled ({why}); it reads as empty",
-                    path.display()
-                );
-                Ok(S::default())
-            }
-            Err(err) => {
-                eprintln!("ruya-library: {} cannot be read: {err}", path.display());
-                Err(Status::Failed)
-            }
-        }
-    }
-
-    /// Changes the state in the file at `path` with `change` (Ok(true): it changed something) and
-    /// stores the result; the file goes when nothing is left. Answers whether it changed, and the
-    /// state after.
-    fn change<S: Stored>(
-        &self,
-        path: &Path,
-        change: impl FnOnce(&mut S) -> Result<bool, Status>,
-    ) -> Result<(bool, S), Status> {
-        let _one = self.writing.lock().map_err(|_| Status::Failed)?;
-        let fail = |err: io::Error| {
-            eprintln!("ruya-library: {} cannot be written: {err}", path.display());
-            Status::Failed
-        };
-        let mut state = match Self::read(path).map_err(fail)? {
-            Read::State(state) => state,
-            Read::Garbled(why) => {
-                let aside = move_aside(path).map_err(fail)?;
-                eprintln!(
-                    "ruya-library: {} is garbled ({why}); moved aside to {}, it starts empty",
-                    path.display(),
-                    aside.display()
-                );
-                S::default()
-            }
-        };
-        if !change(&mut state)? {
-            return Ok((false, state));
-        }
-        if state.is_empty() {
-            match fs::remove_file(path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(fail(e)),
-                _ => {}
-            }
-        } else {
-            write_atomic(&self.dir, path, &state.serialise()).map_err(fail)?;
-        }
-        Ok((true, state))
+        self.store.dir().join(CONSOLE_FILE)
     }
 
     /// Everything the profile chose: nothing when it chose nothing, or when the file is garbled
@@ -271,13 +180,13 @@ impl Choices {
         if !valid_profile_id(profile) {
             return Err(Status::Invalid);
         }
-        Self::load(&self.path(profile))
+        Store::load(&self.path(profile))
     }
 
     /// The console's all-profiles layer: empty when there is none, or when the file is garbled
     /// (logged).
     pub fn console(&self) -> Result<ConsoleState, Status> {
-        Self::load(&self.console_path())
+        Store::load(&self.console_path())
     }
 
     /// The profile's choice for the game with Flatpak id `app`: [`DEFAULT_CHOICE`] when none is
@@ -325,7 +234,7 @@ impl Choices {
         if !valid_profile_id(profile) {
             return Err(Status::Invalid);
         }
-        self.change(&self.path(profile), change)
+        self.store.change(&self.path(profile), change)
     }
 
     /// Changes the console's all-profiles layer with `change`, as `update` a profile's.
@@ -333,30 +242,7 @@ impl Choices {
         &self,
         change: impl FnOnce(&mut ConsoleState) -> Result<bool, Status>,
     ) -> Result<(bool, ConsoleState), Status> {
-        self.change(&self.console_path(), change)
-    }
-}
-
-/// The JSON object of a file of `format`.
-fn document(bytes: &[u8], format: u64) -> Result<serde_json::Value, String> {
-    let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    if v.get("format").and_then(serde_json::Value::as_u64) != Some(format) {
-        return Err(format!("not format {format}"));
-    }
-    Ok(v)
-}
-
-/// The object under `key` (an empty one when it is absent).
-fn object(
-    v: &serde_json::Value,
-    key: &str,
-) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    match v.get(key) {
-        Some(o) => o
-            .as_object()
-            .cloned()
-            .ok_or_else(|| format!("{key} is not an object")),
-        None => Ok(serde_json::Map::new()),
+        self.store.change(&self.console_path(), change)
     }
 }
 
@@ -421,39 +307,13 @@ fn parse_profile(bytes: &[u8]) -> Result<ProfileState, String> {
     })
 }
 
-/// `path` written through `<path>.tmp`, on disk before the rename, so a power cut leaves the old
-/// file or the new one.
-fn write_atomic(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    {
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
-    fs::rename(&tmp, path)
-}
-
-/// Renames `path` to `<path>.corrupt-<unix seconds>`, so a later garbled file never replaces an
-/// earlier copy.
-fn move_aside(path: &Path) -> io::Result<PathBuf> {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let mut name = path.as_os_str().to_os_string();
-    name.push(format!(".corrupt-{secs}"));
-    let aside = PathBuf::from(name);
-    fs::rename(path, &aside)?;
-    Ok(aside)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::catalog::{Kind, Source};
     use crate::play::PlayInfo;
+    use crate::store::MAX_FILE_BYTES;
+    use std::fs;
 
     fn item(id: &str, play: bool) -> Item {
         Item {
@@ -468,6 +328,7 @@ mod tests {
             launch: id.into(),
             art: Vec::new(),
             last_played: 0,
+            added: 0,
             play: play.then(PlayInfo::default),
             declared: Vec::new(),
             rom: None,

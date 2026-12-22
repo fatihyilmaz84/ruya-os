@@ -46,8 +46,7 @@ fn profile_scan() -> ! {
         eprintln!("ruya-library: profile-scan: no HOME");
         std::process::exit(1);
     };
-    let games = steam::scan_home(&home);
-    let doc = profile_items::encode(&games);
+    let doc = profile_items::encode(&steam::scan_home(&home));
     let mut out = std::io::stdout().lock();
     if let Err(err) = out.write_all(doc.as_bytes()).and_then(|()| out.flush()) {
         eprintln!("ruya-library: profile-scan: {err}");

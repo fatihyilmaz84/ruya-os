@@ -234,6 +234,7 @@ mod tests {
             launch: format!("flatpak:{id}"),
             art: Vec::new(),
             last_played: 0,
+            added: 0,
             play: None,
             declared: Vec::new(),
             rom: None,
