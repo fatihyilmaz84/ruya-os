@@ -31,6 +31,7 @@ param(
     [string]$Qmllint = "qmllint",
     [string]$CanaryType = "Storage"
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 
 $canary = "ruyaCanaryNoSuchMember"
 $utf8 = New-Object System.Text.UTF8Encoding($false)   # no BOM
