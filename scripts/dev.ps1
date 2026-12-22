@@ -1209,14 +1209,17 @@ function Test-VmCheckRunner {
             $hung = & $run $hang "2" "10"
             $hungLines = @($hung.Out -split "`r?`n" | ForEach-Object { $_.TrimEnd() })
             if ($hungLines -notcontains "    FAIL section 'f-hangs' stopped before its summary (exit code 124, it hung: killed after 10 s; its last ok: f second)" -or $hungLines -notcontains "    ok   g" -or $hungLines -notcontains "vm-check tests: 1 failed" -or $hung.Code -ne 1) { $problems += "a hung section was not ended as one named FAIL (exit $($hung.Code)): $($hung.Out)" }
-            # RUY-1992: nothing a hung section started survives it: a section that ignores TERM is killed (-k), and so is a
-            # grandchild that ignores it (the group kill). The wrapper asks while it still runs in the same Linux.
+            # RUY-1992: nothing a hung section started survives it: a section that ignores TERM is killed (-k), and so are
+            # a grandchild that ignores it and one under a timeout of its own, which has a process group of its own (the
+            # session kill). A killed runner ends its sections' sessions too. The wrapper asks while it still runs in the same Linux.
             $deaf = Join-Path $fx "deaf.sh"
-            [IO.File]::WriteAllText($deaf, $real.Substring(0, $firstSection + 1) + "#@@ section h-deaf-grandchild`nbash -c 'trap `"`" TERM; echo `$`$ > `"`$0`"; exec /usr/bin/sleep 60' `"`$here/grandchild.pid`" &`nPATH=/usr/bin:/bin exec sleep 120`n#@@ section i-deaf-section`ntrap '' TERM`nPATH=/usr/bin:/bin`nsleep 40`ntouch `"`$here/outlived`"`n" + $real.Substring($endMark + 1), $enc)
+            [IO.File]::WriteAllText($deaf, $real.Substring(0, $firstSection + 1) + "#@@ section h-deaf-grandchild`nbash -c 'trap `"`" TERM; echo `$`$ > `"`$0`"; exec /usr/bin/sleep 60' `"`$here/grandchild.pid`" &`nPATH=/usr/bin:/bin exec sleep 120`n#@@ section i-deaf-section`ntrap '' TERM`nPATH=/usr/bin:/bin`nsleep 40`ntouch `"`$here/outlived`"`n#@@ section j-nested-timeout`ntimeout 80 bash -c 'echo `$`$ > `"`$0`"; exec /usr/bin/sleep 70' `"`$here/nested.pid`" &`nPATH=/usr/bin:/bin exec sleep 120`n" + $real.Substring($endMark + 1), $enc)
+            $killed = Join-Path $fx "killed.sh"
+            [IO.File]::WriteAllText($killed, $real.Substring(0, $firstSection + 1) + "#@@ section k-runner-killed`ntrap '' TERM`necho `$BASHPID > `"`$here/killed.pid`"`nPATH=/usr/bin:/bin exec sleep 60`n" + $real.Substring($endMark + 1), $enc)
             $wrapper = Join-Path $fx "wrapper.sh"
-            [IO.File]::WriteAllText($wrapper, "d=`"`$(dirname `"`$0`")`"`nbash `"`$d/deaf.sh`"`nif kill -0 `"`$(cat `"`$d/grandchild.pid`")`" 2>/dev/null; then echo SURVIVOR; else echo no-survivor; fi`n[ ! -e `"`$d/outlived`" ] || echo OUTLIVED`n", $enc)
-            $deafRun = & $run $wrapper "2" "10"
-            if ($deafRun.Out -notmatch 'no-survivor' -or $deafRun.Out -match 'OUTLIVED' -or $deafRun.Out -notmatch "section 'i-deaf-section' stopped before its summary \(exit code 124, it hung") { $problems += "a process of a hung section survived it: $($deafRun.Out)" }
+            [IO.File]::WriteAllText($wrapper, "d=`"`$(dirname `"`$0`")`"`nalive() { kill -0 `"`$(cat `"`$d/`$1.pid`")`" 2>/dev/null && echo `"SURVIVOR `$1`" || echo `"gone `$1`"; }`nbash `"`$d/deaf.sh`"`nalive grandchild`nalive nested`n[ ! -e `"`$d/outlived`" ] || echo OUTLIVED`nbash `"`$d/killed.sh`" > /dev/null 2>&1 &`nr=`$!`nend=`$((SECONDS + 60))`nwhile [ ! -s `"`$d/killed.pid`" ] && [ `$SECONDS -lt `$end ]; do sleep 0.1; done`nkill `"`$r`"; wait `"`$r`"`nsleep 0.5`nalive killed`n", $enc)
+            $deafRun = & $run $wrapper "3" "10"
+            if ($deafRun.Out -notmatch 'gone grandchild' -or $deafRun.Out -notmatch 'gone nested' -or $deafRun.Out -notmatch 'gone killed' -or $deafRun.Out -match 'OUTLIVED' -or $deafRun.Out -notmatch "section 'i-deaf-section' stopped before its summary \(exit code 124, it hung") { $problems += "a process of a hung or killed section survived it: $($deafRun.Out)" }
         }
     } finally {
         Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue

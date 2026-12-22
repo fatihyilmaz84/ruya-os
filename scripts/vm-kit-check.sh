@@ -207,7 +207,9 @@ prompt_closed() {
 # choice of its own, so its family's applies, and the probe's pad is of the generic family, 06 section 11.2), and seats the
 # pad only once the prompt has let it go.
 pad_start() {
+    # Both emptied before the job: an earlier run's lines must not be read while the job is not scheduled yet (RUY-1979).
     : > "$kwork/pad.cmd"
+    : > "$kwork/pad.out"
     k_padt0="$(date +%s)"
     python3 "$khelp/vm-input-probe.py" pad 600 --commands "$kwork/pad.cmd" > "$kwork/pad.out" 2>&1 &
     k_padpid=$!
@@ -245,6 +247,7 @@ standin_start() {
     local hold="$kwork/standin.hold"
     rm -f "$hold"; mkfifo -m 0600 "$hold" || return 1
     exec {k_hold}<>"$hold"
+    : > "$kwork/standin.out"
     runuser -u "$user" -- python3 "$khelp/vm-input-probe.py" mkdev pad --seconds 600 < "$hold" {k_hold}>&- > "$kwork/standin.out" 2>&1 &
     k_standin=$!
 }
@@ -376,11 +379,15 @@ check|ui|pad|sound)
     # An early end still undoes what the mode made.
     trap kit_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
     case "$mode" in check|ui) check_ui_before ;; esac
-    case "$mode" in check|pad|sound) pad_start ;; esac
+    seated=1
+    case "$mode" in check|pad|sound) pad_start || seated=0 ;; esac
     if kit_launch; then
         case "$mode" in check|ui) check_ui_app ;; esac
-        case "$mode" in check|pad) check_pad ;; esac
-        case "$mode" in check|sound) check_sound ;; esac
+        # Without a seated pad nothing of the pad or sound parts can happen: their waits would only run out.
+        if [ "$seated" = 1 ]; then
+            case "$mode" in check|pad) check_pad ;; esac
+            case "$mode" in check|sound) check_sound ;; esac
+        fi
     fi
     kit_clean; trap - EXIT TERM INT
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;

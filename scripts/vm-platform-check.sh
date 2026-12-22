@@ -490,13 +490,7 @@ check_deputy() {
 # The log the probe of app $1 writes in the profile's data of that app.
 log_of() { echo "$home/.var/app/$1/data/platform.log"; }
 # wait_file <file> <regex> <s>: waits up to <s> s until the file has a line matching the regex.
-wait_file() {
-    local n=0
-    while ! grep -qE "$2" "$1" 2>/dev/null; do
-        [ "$n" -ge "$3" ] && return 1
-        sleep 1; n=$((n + 1))
-    done
-}
+wait_file() { wait_for "$3" grep -qsE "$2" "$1"; }
 # Waits up to $3 s until the log of app $1 has a line matching $2.
 wait_line() { wait_file "$(log_of "$1")" "$2" "$3"; }
 # The Flatpak scope of the running instance of app $1 (one instance at a time here).

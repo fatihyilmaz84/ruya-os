@@ -398,7 +398,7 @@ route_now() { busctl --system get-property "$svc" "$path" "$ifc" Route 2>/dev/nu
 # Waits up to $2 seconds for the Route property to read $1.
 wait_route() {
     local n=0
-    while [ "$n" -lt "$(( $2 * 10 ))" ]; do
+    while [ "$n" -lt "$(( $2 * 10 ))" ]; do   # vmt-wait: RUY-2050 a counted poll
         [ "$(route_now)" = "$1" ] && return 0
         sleep 0.1; n=$((n + 1))
     done
@@ -418,7 +418,7 @@ frozen_count() {
 }
 wait_pad() {   # $1: present | gone, $2: seconds
     local n=0
-    while [ "$n" -lt "$(( $2 * 10 ))" ]; do
+    while [ "$n" -lt "$(( $2 * 10 ))" ]; do   # vmt-wait: RUY-2050 a counted poll
         if [ -n "$(virtual_pad)" ]; then [ "$1" = present ] && return 0; else [ "$1" = gone ] && return 0; fi
         sleep 0.1; n=$((n + 1))
     done
@@ -499,7 +499,7 @@ print(next((r["id"]["data"] for r in rows if r.get("name", {}).get("data") == "R
 # Waits up to $1 seconds for a virtual pad with phys ruya-input/pad1 (player 1's).
 wait_pad1() {
     local d n=0
-    while [ "$n" -lt "$(( $1 * 10 ))" ]; do
+    while [ "$n" -lt "$(( $1 * 10 ))" ]; do   # vmt-wait: RUY-2050 a counted poll
         for d in /sys/class/input/input*; do
             [ "$(cat "$d/phys" 2>/dev/null)" = ruya-input/pad1 ] && return 0
         done
@@ -759,7 +759,7 @@ name_owned() { busctl --system status "$svc" >/dev/null 2>&1; }
 # Waits up to $2 seconds for the shell's journal (since $since) to hold a line matching $1.
 wait_shell_log() {
     local n=0
-    while [ "$n" -lt "$(( $2 * 5 ))" ]; do
+    while [ "$n" -lt "$(( $2 * 5 ))" ]; do   # vmt-wait: RUY-2050 a counted poll
         journalctl -b _UID="$suid" --since "$since" --no-pager -o cat | grep -a -q "$1" && return 0
         sleep 0.2; n=$((n + 1))
     done
@@ -1020,6 +1020,7 @@ join_check() {
     case "$out" in 'ssuu "ok" '*) joiner="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$joiner" ] && ok "CreateProfile made $joiner (Check Joiner, PIN 1234)" || { bad "CreateProfile Check Joiner: $out"; return; }
     padlog="${CHECK_TMP:-/var/tmp}/ruya-input-join-pad.log"
+    : > "$padlog"   # before the job: an earlier run's line must not be read while the job is not scheduled yet
     python3 "$probe" pad 120 > "$padlog" 2>&1 &
     padpid=$!
     wait_for 60 pad_reported "$padlog" "$padpid"

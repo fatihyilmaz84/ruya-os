@@ -128,7 +128,7 @@ EOF
 
 wait_job_in() { # signals log, job-id, seconds -> prints the JobFinished line or nothing
     n=0
-    while [ "$n" -lt "$3" ]; do
+    while [ "$n" -lt "$3" ]; do   # vmt-wait: RUY-2050 a counted poll
         st="$(grep -h "\"member\":\"JobFinished\"" "$1" 2>/dev/null | grep "\"$2\"" | head -1)"
         [ -n "$st" ] && { echo "$st"; return 0; }
         sleep 1; n=$((n + 1))
@@ -338,7 +338,7 @@ dl_call() { as_shell busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
 # matches ($1 state, $2 percent, $3 bytes_done, $4 rate_bps, $5 bytes_total, $6 status).
 dl_wait() {
     n=0
-    while [ "$n" -lt "$2" ]; do
+    while [ "$n" -lt "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
         job_records "$1" "$dwork/signals.log" | awk "$3 {found = 1} END {exit !found}" && return 0
         sleep 1; n=$((n + 1))
     done

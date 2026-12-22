@@ -113,13 +113,19 @@ fixture_ns=test.ruyaos.fixture
 # with its own temp directory and log, and prints the logs in the order of the file, so the output is the same on every
 # run and the same as when the sections ran one after the other. A section that dies before its summary (a `set -u`
 # stop, a crash, a hang past $VMT_TIMEOUT seconds, default 1800: `timeout` ends it, with a KILL 10 s after the TERM it may survive, RUY-1992;
-# no process a section started outlives it) is one FAIL line naming it and its last `ok` case (RUY-1949: the case after it is the one that hung). `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
+# each section is a session of its own, ended when it is over or the runner is killed, so no process a section started outlives
+# it, unless it made a session of its own) is one FAIL line naming it and its last `ok` case (RUY-1949: the case after it is the one that hung). `VMT_TIMES=1` prints every section's seconds; `slow` goes on a section
 # that took a large part of the run alone (it would otherwise start last and the run would wait for it).
 # `VMT_SECTION=<name> bash test-vm-checks.sh` is what each job runs.
 if [ -z "${VMT_SECTION:-}" ]; then
     jobs="${VMT_JOBS:-4}"
     work="$(mktemp -d)"
-    trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT   # a killed runner leaves no section running
+    # A killed runner leaves no section running: each section's session gets TERM (its own traps run), then KILL.
+    end_sessions() { # <signal>
+        local f
+        for f in "$work"/*.sid; do [ ! -f "$f" ] || pkill "-$1" -s "$(cat "$f")" 2>/dev/null; done
+    }
+    trap 'kill $(jobs -p) 2>/dev/null; if compgen -G "$work/*.sid" >/dev/null; then end_sessions TERM; sleep 1; end_sessions KILL; fi; rm -rf "$work"' EXIT
     declare -A shared_from=() shared_to=()
     names=(); starts=(); ends=(); uses=(); slows=(); endmark=0; prelude_end=0; cur=""; curkind=""
     close_block() { # <last line of the block that is open>
@@ -160,14 +166,17 @@ if [ -z "${VMT_SECTION:-}" ]; then
     done
     mapfile -t order < <(printf '%s\n' "${order[@]}" | sort -k1,1n -k2,2nr -k3,3n)
     run_section() { # <name>
-        local began=$SECONDS group rc
-        # RUY-1992: timeout leads a process group of its own (its pid). -k ends a section that survives the TERM; the kill of
-        # the group then ends whatever the section left running (a fake that lost or trapped the TERM, a process started
-        # after it), which timeout does not: it returns as soon as the section's own bash has ended.
-        VMT_SECTION="$1" VMT_HERE="$here" VMT_RESULT="$work/$1.fails" timeout -k 10 "${VMT_TIMEOUT:-1800}" bash "$work/$1.sh" > "$work/$1.out" 2>&1 &
-        group=$!
-        wait "$group"; rc=$?
-        kill -KILL -- "-$group" 2>/dev/null
+        local began=$SECONDS session rc
+        # RUY-1992: setsid makes timeout the leader of a session of its own (its pid). -k ends a section that survives the
+        # TERM; the kill of the session then ends whatever the section left running (a fake that lost or trapped the TERM, a
+        # process started after it), which timeout does not: it returns as soon as the section's own bash has ended. A session,
+        # not a process group: every timeout inside the section makes a group of its own.
+        VMT_SECTION="$1" VMT_HERE="$here" VMT_RESULT="$work/$1.fails" setsid timeout -k 10 "${VMT_TIMEOUT:-1800}" bash "$work/$1.sh" > "$work/$1.out" 2>&1 &
+        session=$!
+        echo "$session" > "$work/$1.sid"
+        wait "$session"; rc=$?
+        pkill -KILL -s "$session" 2>/dev/null
+        rm "$work/$1.sid"
         # 137: the -k kill, after the whole time (a section killed by something else ends sooner).
         [ "$rc" != 137 ] || [ $((SECONDS - began)) -lt "${VMT_TIMEOUT:-1800}" ] || rc=124
         echo "$rc" > "$work/$1.rc"
@@ -1059,7 +1068,7 @@ printf '#!/bin/sh\nexec grep -a "froze" "$DROP_JOURNAL" 2>/dev/null\n' > "$tmp/d
 chmod +x "$tmp/drop-bin/flatpak" "$tmp/drop-bin/journalctl"
 rundrop() { # <script text> (DROP_* env set by the caller): runs it with the blocks sourced; prints the output and the log
     DROP_LOG="$tmp/drop.log"; : > "$DROP_LOG"
-    # vmt-wait: RUY-1919 follow-up (its inbox): session drop: "neither defence within 2 s" is a quiet period, not a fence
+    # vmt-wait: RUY-2050 session drop: "neither defence within 2 s" is a quiet period, not a fence
     DROP_LOG="$DROP_LOG" PATH="$tmp/drop-bin:$PATH" bash -c "ok() { echo \"PASS: \$*\"; }; bad() { echo \"FAIL: \$*\"; }; wclient=${fixture_ns}.TestWaylandClient; work='$tmp/drop-work'; REFUSED_WAIT=2; . '$dropsrc'; $1" 2>&1
     cat "$DROP_LOG"
 }
@@ -2758,6 +2767,17 @@ expect_contains "join: the joiner is removed" "$log" "DeleteProfile sss p1 1234 
 expect_contains "join: ListPlayers has the seat" "$out" "PASS: ListPlayers (JSON): seat 2 is p7 on the test pad"
 expect_contains "join: all good passes" "$out" "ALL CHECKS PASSED"
 [ "$rc" = 0 ] && pass "join: exit 0" || fail "join: exit $rc"
+# A log of an earlier run is still there and the probe's job is scheduled late (a copy of the check that starts it 0.5 s
+# later, as a loaded host does): the check empties the log before the job, so it waits for this run's line (RUY-1979).
+mkdir -p "$jn/late/lib"
+cp "$jn/with/vm-input-probe.py" "$jn/late/"
+cp "$here/lib/vm-wait.sh" "$jn/late/lib/"
+sed 's|^    python3 "$probe" pad 120 > "$padlog" 2>&1 &$|    ( "$(type -P sleep)" 0.5; exec python3 "$probe" pad 120 > "$padlog" 2>\&1 ) \&|' "$here/vm-input-check.sh" > "$jn/late/vm-input-check.sh"
+grep -q 'exec python3 "$probe" pad 120' "$jn/late/vm-input-check.sh" && pass "join: the late copy delays the probe's job" || fail "join: the probe's job line is not the one the late copy replaces"
+echo "pad stale: an earlier run's line" > "$jn/state/ruya-input-join-pad.log"
+out="$(runjoin "$jn/late")"; rc=$?
+expect_lacks "join: an earlier run's log is not read" "$out" "FAIL: no test pad"
+expect_contains "join: ... and the run passes" "$out" "ALL CHECKS PASSED"
 # The order the shell uses: the wrong PIN, the right PIN, then the join.
 order="$(grep -oE 'VerifyPin ss p7 [0-9]+|JoinPlayer' "$tmp/join.log" | tr '\n' ',')"
 [ "$order" = "VerifyPin ss p7 0000,VerifyPin ss p7 1234,JoinPlayer," ] && pass "join: VerifyPin wrong, right, then JoinPlayer" \
@@ -6911,7 +6931,7 @@ romlaunch() { # FAKE_BUG in the environment
         mkdir -p "$rl/cgroup/user.slice/user-1001.slice/user@1001.service/app.slice/app-flatpak-${fixture_ns}.TestPlatformA-4242.scope"
         : > "$rl/cgroup/user.slice/user-1001.slice/user@1001.service/app.slice/app-flatpak-${fixture_ns}.TestPlatformA-4242.scope/cgroup.procs"
     fi
-    # vmt-wait: RUY-1919 follow-up (its inbox): platform-romlaunch: the held ROM and the restart are awaited 2 s and 0 s, not on their event or a sentinel
+    # vmt-wait: RUY-2050 platform-romlaunch: the held ROM and the restart are awaited 2 s and 0 s, not on their event or a sentinel
     FAKE_CGROUP="$rl/cgroup" PLAT_CGROUP_ROOT="$rl/cgroup" \
     FAKE_STATE="$rl/state.json" FAKE_HOME="$rl/home" PLAT_WORK="$rl/work" PLAT_ROMS_CHECK="$rl/roms-check.sh" PLAT_PRESENCE_EVERY=0 \
         PLAT_HELD_WAIT=2 PLAT_RESTART_WAIT=0 RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rl/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" romlaunch 2>&1
@@ -7182,7 +7202,7 @@ printf '#!/bin/sh\ncase "$1" in seedids) [ -z "$2" ] && echo "%s %s" ;; seed) [ 
 chmod +x "$rr/bin"/* "$rr/rom-reader"
 platrr() { # FAKE_BUG in the environment; $1: the sample's binary (default the fake one)
     rm -rf "$rr/work" "$rr/home/.var" "$rr/running" "$rr/answers"
-    # vmt-wait: RUY-1919 follow-up (its inbox): platform-rom-reader: the sample's lines are awaited 2 s, not on their event or a sentinel
+    # vmt-wait: RUY-2050 platform-rom-reader: the sample's lines are awaited 2 s, not on their event or a sentinel
     FAKE_APP=${fixture_ns}.TestRomReader FAKE_DIR="$rr" FAKE_HOME="$rr/home" FAKE_SET="$rr_set" PLAT_WORK="$rr/work" PLAT_RR_WAIT=2 PLAT_ROM_READER="${1:-$rr/rom-reader}" \
         PLAT_ROMS_CHECK="$rr/roms-check.sh" PLAT_ROMS_COLL="$rr/coll" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rr/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" rom-reader 2>&1
@@ -7273,7 +7293,7 @@ platc8() { # FAKE_BUG in the environment; $1: the sample's binary (default the f
         mkdir -p "$c8/home/.var/app/${fixture_ns}.TestChip8/data/saves"
         : > "$c8/home/.var/app/${fixture_ns}.TestChip8/data/saves/$c8_id.state"; echo 0 > "$c8/home/.var/app/${fixture_ns}.TestChip8/data/frames"
     fi
-    # vmt-wait: RUY-1919 follow-up (its inbox): platform-chip8: the sample's lines are awaited 2 s, not on their event or a sentinel
+    # vmt-wait: RUY-2050 platform-chip8: the sample's lines are awaited 2 s, not on their event or a sentinel
     FAKE_APP=${fixture_ns}.TestChip8 FAKE_DIR="$c8" FAKE_HOME="$c8/home" FAKE_ID="$c8_id" PLAT_WORK="$c8/work" PLAT_C8_WAIT=2 PLAT_CHIP8="${1:-$c8/chip8}" \
         PLAT_CHIP8_HEX="${2:-$c8_hex}" PLAT_ROMS_CHECK="$c8/roms-check.sh" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$c8/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" chip8 2>&1
@@ -7698,7 +7718,7 @@ sandbox() { # FAKE_BUG and FAKE_STEAM in the environment
     printf '[Context]\nsockets=!session-bus;\n' > "$sb/global-override"
     case ",${FAKE_BUG:-}," in *,nouser_file,*) : > "$sb/no-user/stray" ;; esac
     local gf="$sb/global-override"; case ",${FAKE_BUG:-}," in *,file,*) gf="$sb/no-such-file" ;; esac
-    # vmt-wait: RUY-1919 follow-up (its inbox): platform-sandbox: Steam's start is awaited 3 s, not on its event or a sentinel
+    # vmt-wait: RUY-2050 platform-sandbox: Steam's start is awaited 3 s, not on its event or a sentinel
     FAKE_STATE="$sb/state.json" FAKE_HOME="$sb/home" FAKE_BASELINE="$here/../image/security-baseline.json" PLAT_WORK="$sb/work" \
         PLAT_GLOBAL_LINK="$sb/global" PLAT_GLOBAL_FILE="$gf" PLAT_NO_USER="$sb/no-user" PLAT_STEAM_WAIT=3 PLAT_PRESENCE_EVERY=0 \
         PATH="$sb/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" sandbox 2>&1
@@ -10154,7 +10174,7 @@ kitrun() { # <run folder> [<mode>], FAKE_BUG in the environment: one run of the 
     case ",${FAKE_BUG:-}," in *,leftover,*) dead_instance "$rd/run/1001" org.ruyaos.RomManager ;; esac
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_UI="$rd/ui" FAKE_SYS="$rd/sys" FAKE_KX="$rd/kx" \
         PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" KIT_UI_DIR="$rd/ui" KIT_SYS_INPUT="$rd/sys" KIT_WORK="$rd/work" \
-        PATH="$kx/bin:$shims:$PATH" bash "$here/vm-kit-check.sh" "${2:-check}" > "$rd.out" 2>&1
+        PATH="$kx/bin:$shims:$PATH" timeout -k 10 "${KIT_RUN_LIMIT:-300}" bash "$here/vm-kit-check.sh" "${2:-check}" > "$rd.out" 2>&1
     echo "exit $?" >> "$rd.out"
 }
 kit_bugs="no_prompt prompt_stays app_left no_folder mode no_acl no_default_acl socket no_read_log no_theme_log no_refresh recreate b_lists b_reads stale_after_refresh no_seat no_pad_read standin_refused reads_two no_two_log two_log_twice no_reread no_stream other_pulse other_binary no_pulse no_exe no_real_acl standin_acl standin_owner hub_opens gain0 delete_fails"
@@ -10166,7 +10186,16 @@ for b in $kit_bugs; do FAKE_BUG="$b" PLAT_MG_WAIT=3 KIT_WAIT=20 kitrun "$kx/bug-
 for v in quit_ignored leftover; do FAKE_BUG="$v" kitrun "$kx/bug-$v" & done
 FAKE_BUG=app_stopping kitrun "$kx/stopping" &
 FAKE_BUG=late_prompt kitrun "$kx/stale" &
+KIT_RUN_LIMIT=1 kitrun "$kx/limit" &
 wait
+# RUY-1992: a run that hangs ends at its limit and is named here (the one with a 1 s limit proves that it ends).
+for f in "$kx"/*.out; do
+    case "$f,$(tail -n 1 "$f")" in
+        "$kx/limit.out,exit 124"|"$kx/limit.out,exit 137") pass "kit: a run past its limit is ended" ;;
+        "$kx/limit.out,"*) fail "kit: the run with a 1 s limit ended with '$(tail -n 1 "$f")', not at its limit" ;;
+        *,"exit 124"|*,"exit 137") fail "kit: the run $(basename "$f" .out) hung: killed after ${KIT_RUN_LIMIT:-300} s; its last lines: $(tail -n 4 "$f" | tr '\n' ' ')" ;;
+    esac
+done
 out="$(cat "$kx/good.out")"
 for want in "PASS: profile p1 is signed in" "PASS: no app runs (ListRunning is empty)" "PASS: $kx/good/ui/ruya-p1 is ruya-shell's, 0750" \
     "PASS: its access ACL lets ruya-p1 in (user:ruya-p1:r-x)" "PASS: its default ACL hands ruya-p1 the files" "PASS: ruya-p1 reads $kx/good/ui/ruya-p1/ui.json, version 1" \
@@ -10258,6 +10287,10 @@ for case in "app_left:FAIL: an app still runs (of any profile, the list says whi
     out="$(cat "$kx/bug-${case%%:*}.out" 2>&1)"
     expect_contains "kit: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "kit: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+for b in no_prompt prompt_stays; do
+    expect_lacks "kit: $b: without a seated pad the pad part is not run" "$(cat "$kx/bug-$b.out")" "--- the app's pad"
+    expect_lacks "kit: $b: ... nor the sound part" "$(cat "$kx/bug-$b.out")" "--- AppSfx"
 done
 # A FAIL in the middle still undoes what the check made: the app, profile B, A's ui.json.
 grep -q '"inst": {}' "$kx/bug-no_two_log/state.json" && grep -q '"b": ""' "$kx/bug-no_two_log/state.json" && cmp -s "$kx/bug-no_two_log/ui/ruya-p1/ui.json" "$kx/bug-no_two_log/ui.json.first" \
