@@ -235,7 +235,8 @@
   (ruya_play_format::manifest::RomRequirement::rank): an entry matches when its system is
   requires.rom's system and its primary SHA-1 (GameData1's hashes.sha1) is the sha1 of one of
   requires.rom's dumps; several are ordered by the place of their dump in that list, then by the
-  lowest entry id. A dump's label and size never count.
+  most discs (a set before its first disc alone), then by the lowest entry id. A dump's label and
+  size never count.
   requires.rom is read from the package's checked play.json, in the same load as the runner keys
   (the launcher's own reading of the package). The ids are installation ids, as the Installation
   records of ListItems serve them: an entry or a port the player linked into another game is still

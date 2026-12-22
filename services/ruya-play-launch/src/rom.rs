@@ -12,7 +12,8 @@
 //!    a request at 600 s; [`ANSWER_WAIT`] adds a margin), then `ListRoms("held")` again. A
 //!    `HeldChanged` while waiting (the console bound a launch ROM) is read too: a match ends the
 //!    wait and the request is cancelled;
-//! 4. of several matches, the one whose sha1 comes first in the package's list, then the lowest id;
+//! 4. of several matches, the one whose sha1 comes first in the package's list, then
+//!    the one with the most discs, then the lowest id;
 //! 5. `OpenRom(id)`: a single file is `/proc/self/fd/<n>`; a set is a folder of links,
 //!    `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>/` (0700), one per member named as the member, to
 //!    `/proc/self/fd/<n>`, and `${rom}` is the first member's (the set's descriptor; ADR-048 A11
@@ -29,7 +30,7 @@ use crate::door::{status, DoorClient, DoorError, DoorEvent, HeldRom};
 use crate::os::{join, LaunchOs};
 use crate::plan::env_dir;
 use crate::Failure;
-use ruya_play_format::manifest::{english, RomRequirement};
+use ruya_play_format::manifest::{english, RomCandidate, RomRequirement};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -101,15 +102,18 @@ fn door_error(need: &RomRequirement, e: DoorError) -> Failure {
 }
 
 /// The entry of `held` to use: one of the package's system whose primary sha1 is one of the
-/// package's, the earliest sha1 of the package's list first, then the lowest id
+/// package's, the earliest sha1 of the package's list first, then the most
+/// discs (the whole set before its first disc alone), then the lowest id
 /// ([`RomRequirement::pick_order`], the rule the library links a port to its ROMs by). Never an
 /// entry that is not one.
 pub fn pick(need: &RomRequirement, mut held: Vec<HeldRom>) -> Option<HeldRom> {
     let best = *need
-        .pick_order(
-            held.iter()
-                .map(|e| (e.system.as_str(), e.sha1.as_str(), e.id.as_str())),
-        )
+        .pick_order(held.iter().map(|e| RomCandidate {
+            system: &e.system,
+            sha1: &e.sha1,
+            discs: e.discs,
+            id: &e.id,
+        }))
         .first()?;
     Some(held.swap_remove(best))
 }

@@ -106,8 +106,9 @@
                         hex digits; FixMatch: a fix that is not exactly one key of its three, each a
                         string, a title that is empty, longer than 256 bytes or not plain text, a
                         system that is not in systems.toml, a match that is empty, longer than 64 bytes or not
-                        plain text, a system that would make the entry a duplicate (another entry of that
-                        system has the same member sha1s); Import: an owner that is not a profile id
+                        plain text, a system that would make the entry a duplicate (one other entry of
+                        that system has every one of its member sha1s); Import: an owner that is
+                        not a profile id
                         ([A-Za-z0-9_-], 1 to 32 bytes), a volume id that is empty, longer than 256 bytes or not
                         plain text, a key in `args` that is not `scan` or `systems` (`location`
                         included), a value of another type, `systems` without `scan` or not 1 to
@@ -387,8 +388,10 @@
            system  a system id of systems.toml: the entry is filed under that system (an entry that
                    needs a system gets one); its folder moves from <old>/<id> to <system>/<id>,
                    all or nothing, with its plan in pending.json, so a crash at any step leaves the
-                   folder where the index says. Refused ("invalid-argument") when another entry of
-                   that system has the same member sha1s (the import's duplicate rule)
+                   folder where the index says. Refused ("invalid-argument") when one other entry of
+                   that system has every one of its member sha1s: the import's duplicate rule, by
+                   which a disc of a known set is a duplicate, and a set of a known disc is not
+                   (ADR-048 A28 point 3)
            match   a row of the entry's system's identification table (a Candidates match): the
                    entry's `match` becomes it, its title (an m3u set's without the row's "(Disc N)"
                    group, IDENTIFICATION above) and region the row's, unless the title is
@@ -503,7 +506,8 @@
            folders     u  folders the walk saw, the root aside
            games       u  entries the import would add, each set once
            bytes       t  the bytes of their members
-           duplicates  u  entries already in the collection (same group, same member names and sizes)
+           duplicates  u  entries already in the collection (one entry of the same group has
+                          every one of their members, by name and size: a disc of a known set too)
            not_games   u  files that are not games (A20 points 1 and 5), on the drive or in an archive
            incomplete  u  sets with a missing member (skipped)
            problems    u  everything else the import would refuse that the scan can see
@@ -639,7 +643,8 @@
            finished     x  when it ended; 0 before
            added        u  the games it added to the collection, each set once; the ones that still
                            need a system too
-           duplicates   u  the games it found there already, or a second time on the drive
+           duplicates   u  the games it found there already or a second time on the drive, alone or
+                           as a disc of a set
            not_games    u  the files that are not games, on the drive or in an archive; 0 when the
                            helper did not finish
            problems     u  everything else it refused (what JobProblems names, without the

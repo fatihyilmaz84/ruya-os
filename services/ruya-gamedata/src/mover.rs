@@ -31,12 +31,12 @@
 //!    title the first member's file stem (`ruya_systems::title`; the first
 //!    member is the descriptor of a set), cut to `MAX_TITLE` at a character boundary;
 //! 2. a duplicate (`twins.rs`; the only place that decides one, ADR-048 A30: the helper sends every
-//!    entry it staged, the sets first): the same system (or a new entry that needs one, or an entry
-//!    that needs one is known: A18 point 7) and the same member sha1s as an entry of the index or an
-//!    earlier one this job planned (a set by its whole list of member sha1s, never the primary
-//!    alone; a single file also when it is a member of a known set, so it is not counted twice; not
-//!    one with a copier header, whose sha1 is of its dump and a set member's of the whole file) is
-//!    `duplicate`, and its staged files are removed at once, before anything is copied. An entry
+//!    entry it staged, the playlists first, then the other sets, then the files): the
+//!    same system (or a new entry that needs one, or an entry that needs one is known: A18 point 7)
+//!    and every one of its member sha1s in one entry of the index or one this job planned earlier
+//!    (A28 point 3: the same set, a disc of it, a file of it; never the primary alone, and a set is
+//!    none of its own disc's; not a file with a copier header, whose sha1 is of its dump and a set
+//!    member's of the whole file) is `duplicate`, and its staged files are removed at once, before anything is copied. An entry
 //!    refused or dropped before this is not known, so its second copy is judged on its own. When
 //!    the job is done, a duplicate of entries of this job alone, none of which was filed, gets the
 //!    first one's refusal instead: `duplicate` always means that the game is in the collection;
@@ -1431,6 +1431,59 @@ mod tests {
         assert!(died.is_err());
         assert_eq!(w.stage.removed[1..], staged, "after the first job's one");
         assert_eq!(w.stage.files.len(), 3, "the set's two and the game");
+    }
+
+    /// ADR-048 A28 point 3: a disc of a known set is a duplicate, as a CHD and as a cue or gdi with
+    /// its tracks. The whole set after its disc 1 is not: both stay. And two games that share one
+    /// track are two games.
+    #[test]
+    fn a_disc_of_a_known_set_is_a_duplicate_and_a_set_after_its_disc_is_not() {
+        let (one, two) = (chd(b"one"), chd(b"two"));
+        type Disc<'a> = &'a [(&'a str, &'a [u8])];
+        let chds: [Disc; 2] = [&[("1.chd", &one)], &[("2.chd", &two)]];
+        let cues: [Disc; 2] = [
+            &[("1.cue", b"cue 1"), ("1.bin", b"data 1"), ("1b.bin", b"cd")],
+            &[("2.cue", b"cue 2"), ("2.bin", b"data 2"), ("2b.bin", b"cd")],
+        ];
+        let gdis: [Disc; 2] = [
+            &[("1.gdi", b"gdi 1"), ("1-3.bin", b"data 1")],
+            &[("2.gdi", b"gdi 2"), ("2-3.bin", b"data 2")],
+        ];
+        for discs in [chds, cues, gdis] {
+            let playlist: Disc = &[("Game.m3u", b"the discs")];
+            let full = [playlist, discs[0], discs[1]].concat();
+            // A disc's primary: a CHD itself, a cue's or gdi's first track.
+            let primary = usize::from(discs[0].len() > 1);
+            let set = |w: &mut World| {
+                let mut e = w.stage.entry(1 + primary, &full);
+                e.discs = 2;
+                e
+            };
+            let disc = |w: &mut World, n: usize| w.stage.entry(primary, discs[n]);
+            let what = discs[0][0].0;
+
+            let mut w = World::new();
+            let known = set(&mut w);
+            assert_eq!(problems(&w.run(&[known]).unwrap()), ["ok"], "{what}");
+            let loose = [disc(&mut w, 0), disc(&mut w, 1)];
+            assert_eq!(
+                problems(&w.run(&loose).unwrap()),
+                ["duplicate"; 2],
+                "{what}"
+            );
+            assert_eq!(w.reread().len(), 1, "{what}");
+
+            let mut w = World::new();
+            let first = disc(&mut w, 0);
+            assert_eq!(problems(&w.run(&[first]).unwrap()), ["ok"], "{what}");
+            let full = set(&mut w);
+            assert_eq!(problems(&w.run(&[full]).unwrap()), ["ok"], "{what}");
+            assert_eq!(w.reread().len(), 2, "{what}: both stay");
+        }
+        // The cues' second track is the same: without a set that has both, they are two games.
+        let mut w = World::new();
+        let games = cues.map(|d| w.stage.entry(1, d));
+        assert_eq!(problems(&w.run(&games).unwrap()), ["ok"; 2]);
     }
 
     /// A30 point 3: `duplicate` is said only of a game that is in the collection when the job ends.
