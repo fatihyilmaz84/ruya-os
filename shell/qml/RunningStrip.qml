@@ -26,7 +26,7 @@ Item {
     readonly property real edgeY: Theme.spaceS * u
     readonly property real fullTileWidth: (width - 2 * edgeX - 2 * view.spacing) / 3
     readonly property real tileWidth: fullTileWidth * fit
-    readonly property real tileHeight: Theme.cardArtHeight(tileWidth)
+    readonly property real tileHeight: Theme.cardArtHeight(tileWidth) // token-ok: the Hub, 04 §5.6
     readonly property alias view: view
 
     // The line for the focused tile's name takes no height while the strip has no focus (RUY-401); it opens

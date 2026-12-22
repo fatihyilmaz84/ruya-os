@@ -316,6 +316,21 @@ Item {
             verify(!findChild(orange, "artIcon").visible, "the cover covers the card")
         }
 
+        // While the picture loads there is no icon card that it would replace a moment later; a picture that fails leaves it.
+        function test_no_icon_card_before_the_picture() {
+            const icon = host.kitFixtures + "/icon-orange.png"
+            const card = make({ game: true, art: { icon: icon } })
+            tryVerify(() => findChild(card, "artIcon").visible, 5000)
+            const art = findChild(card, "artMonogram").parent
+            card.art = { tile: artFixtures + "/fourthree.png", icon: icon }
+            verify(!art.pictureReady, "it is still loading")
+            verify(!findChild(card, "artIcon").visible, "no icon meanwhile")
+            tryVerify(() => art.pictureReady, 20000)
+            verify(!findChild(card, "artIcon").visible)
+            card.art = { tile: artFixtures + "/no-such-picture.png", icon: icon }
+            tryVerify(() => findChild(card, "artIcon").visible, 5000, "the picture cannot be loaded: the icon")
+        }
+
         // The icon card at both sizes: a coloured icon, a grey one, and the letter beside them (dev.ps1 shots).
         function test_zz_screenshots_icons() {
             if (!shotsDir)

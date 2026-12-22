@@ -1774,7 +1774,16 @@ function Test-Tokens {
     Set-Content -Path $bad -Value "Item {`n    Text {`n        text: id.toUpperCase()  // token-ok: an id`n    }`n}"
     & (Join-Path $PSScriptRoot "lint-tokens.ps1") -QmlDir $fixture 6>&1 | Out-Null
     $acceptedUpperId = ($LASTEXITCODE -eq 0)
+    # A game or an app is a 2:3 card everywhere (RUY-2083); the kit itself holds the wide card.
+    $wideOk = $true
+    foreach ($case in @(@("ArtCard { u: 1 }", 1), @("CoverCard { u: 1 }", 0), @("Item { height: Theme.cardArtHeight(width) }", 1),
+                        @("Item { height: Theme.cardArtHeight(width) // token-ok: a screenshot`n}", 0))) {
+        Set-Content -Path $bad -Value $case[0]
+        & (Join-Path $PSScriptRoot "lint-tokens.ps1") -QmlDir $fixture 6>&1 | Out-Null
+        if ($LASTEXITCODE -ne $case[1]) { Write-Host "    lint is wrong about: $($case[0])" -ForegroundColor Yellow; $wideOk = $false }
+    }
     Remove-Item -Recurse -Force $fixture
+    Record "token lint self-check (rejects a 16:9 item card outside the kit; token-ok exempts a picture that is no item)" $wideOk
     Record "token lint self-check (rejects a type step without font.weight)" ($rejectedW -and $acceptedW)
     Record "token lint self-check (weight in a child or comment, or a two-line size, is still rejected)" ($allRejected -and $acceptedTwoLine)
     Record "token lint self-check (rejects Font.AllUppercase and .toUpperCase(: capitals come from CapsText; token-ok exempts an id)" ($rejectedCaps -and $rejectedUpper -and $acceptedUpperId)

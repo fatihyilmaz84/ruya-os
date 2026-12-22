@@ -36,7 +36,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         u: card.u
         width: 256 * card.u * card.fit
-        height: Theme.cardArtHeight(width)
+        height: Theme.cardArtHeight(width) // token-ok: the Hub, 04 §5.6
         appId: card.appId
         appName: card.title
         picture: card.picture

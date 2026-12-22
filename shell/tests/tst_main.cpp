@@ -46,7 +46,7 @@ Q_IMPORT_QML_PLUGIN(RuyaKitPlugin)
 // Pictures for the art glow (T-281): solid-ish 160 x 90 pictures in a temporary directory, so no
 // binary is committed. red, blue, green, white and dark are a gentle diagonal gradient of one
 // colour; redblue is red on the left half and blue on the right; grey and pastel exercise the
-// sampler's limits; brighttop, darktop, portraitdarktop, squaredarktop, darkpatch, clockstrip, clockbusy, bellstrip and greyflat exercise the top band. Exposed to the tests as `artFixtures` (a path); the mock library and store take
+// sampler's limits; appicon0 to 2 are square app icons with clear corners; brighttop, darktop, portraitdarktop, squaredarktop, darkpatch, clockstrip, clockbusy, bellstrip and greyflat exercise the top band. Exposed to the tests as `artFixtures` (a path); the mock library and store take
 // the first six as card art (MockArt.h).
 static QString writeArtFixtures(const QTemporaryDir &dir)
 {
@@ -87,6 +87,21 @@ static QString writeArtFixtures(const QTemporaryDir &dir)
         bp.end();
         image.save(dir.filePath(QString::fromLatin1(name) + QStringLiteral(".png")));
     };
+    // Three app icons: a rounded square with a white disc, clear corners.
+    const QColor iconColours[] = {QColor(230, 110, 30), QColor(40, 120, 220), QColor(40, 160, 90)};
+    for (int i = 0; i < 3; ++i) {
+        QImage icon(512, 512, QImage::Format_ARGB32_Premultiplied);
+        icon.fill(Qt::transparent);
+        QPainter ip(&icon);
+        ip.setRenderHint(QPainter::Antialiasing);
+        ip.setPen(Qt::NoPen);
+        ip.setBrush(iconColours[i]);
+        ip.drawRoundedRect(16, 16, 480, 480, 110, 110);
+        ip.setBrush(Qt::white);
+        ip.drawEllipse(QPoint(256, 256), 110, 110);
+        ip.end();
+        icon.save(dir.filePath(QStringLiteral("appicon%1.png").arg(i)));
+    }
     band("brighttop", 160, 90, 30, Qt::white, Qt::black);
     band("darktop", 160, 90, 30, Qt::black, Qt::white);
     band("portraitdarktop", 300, 450, 112, Qt::black, Qt::white);

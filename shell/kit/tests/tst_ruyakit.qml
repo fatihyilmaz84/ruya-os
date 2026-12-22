@@ -47,6 +47,11 @@ Item {
         }
     }
 
+    Component {
+        id: otherWindow
+        Window { width: 80; height: 60; visible: true }
+    }
+
     // RUY-2082: a cover grid in a page's place at any UI size and overscan, as 04 §5.13 "Room" counts it: a top bar 92 u high
     // stays, the place starts 204 u under the safe area's top and ends 64 u above its foot.
     FocusScope {
@@ -304,7 +309,7 @@ Item {
                         const top = firstCardTop()
                         verify(top - more >= 1080 * area + 92 * u, at + ": under the top bar")
                         verify(top + high + more <= 1080 * (1 - area) - (64 + Theme.spaceXxl) * u + 0.01, at + ": above the shade")
-                        verify(coverGrid.itemWidth <= coverGrid.askedWidth, at + ": never larger than asked")
+                        verify(coverGrid.itemWidth <= (size === "small" ? Theme.cardWidthCoverSmall : Theme.cardWidthCover), at + ": never larger than asked")
                     }
                 }
             }
@@ -368,8 +373,32 @@ Item {
             coverPage.uiScale = 1
         }
 
+        // Another window takes the activation: no item has the focus then, and the page must not move under that window.
+        function test_a_risen_grid_stays_while_the_window_is_inactive() {
+            coverPage.height = 1080
+            coverPage.width = 1920
+            coverPage.uiScale = 1.25
+            coverGrid.forceActiveFocus()
+            tryCompare(coverGrid, "headOpacity", 0)
+            const other = createTemporaryObject(otherWindow, root)
+            other.requestActivate()
+            tryVerify(() => other.active && !coverGrid.activeFocus, 2000, "the other window is active")
+            wait(0)
+            compare(coverGrid.raised, true, "it stays risen")
+            compare(coverGrid.headOpacity, 0)
+            other.destroy()
+            root.Window.window.requestActivate()
+            tryVerify(() => coverGrid.activeFocus, 2000, "the page is back")
+            wait(0)
+            compare(coverGrid.raised, true)
+            playButton.forceActiveFocus()
+            tryCompare(coverGrid, "headOpacity", 1, 2000, "and it still comes down when the focus leaves it")
+            coverPage.uiScale = 1
+        }
+
         // The guide's page (docs/developers/cover-cards.md) is this file.
         function test_the_sample_page() {
+            failOnWarning(/TypeError/)
             const component = Qt.createComponent("../../../samples/kit-covers/CoverWall.qml")
             compare(component.status, Component.Ready, component.errorString())
             const icon = Qt.resolvedUrl("fixtures/icon-orange.png").toString()
@@ -392,7 +421,12 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             compare(seen, ["b"])
+            keyClick(Qt.Key_Enter)
+            compare(seen, ["b", "b"])
             tryCompare(cards[1], "scale", Theme.focusScale)
+            page.items = []
+            keyClick(Qt.Key_Return)
+            compare(seen, ["b", "b"], "an empty grid opens nothing")
         }
     }
 }
