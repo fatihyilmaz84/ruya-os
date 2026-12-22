@@ -13,9 +13,10 @@
 //! skipped.
 //!
 //! Two views of one installation:
-//! - [`apps`]: the deployed apps, their exported desktop entries and the commit of each branch.
-//! - [`everything`]: that and what else makes up the size on disk: the runtimes, the appstream
-//!   data of every remote, the removed-ref list and the names of the repository's remote refs.
+//! - [`apps`]: the deployed apps, their exported desktop entries and icons, the commit of each
+//!   branch and the appstream data of every remote (which has icons too).
+//! - [`everything`]: that and what else makes up the size on disk: the runtimes, the removed-ref
+//!   list and the names of the repository's remote refs.
 //!   The objects under `repo/objects` are not in it (too many to list); a change there alone (an
 //!   `ostree prune`, a pull that was never deployed) is not seen: the caller's backstop covers it.
 //!
@@ -157,32 +158,8 @@ fn leaves(dir: &Path, prefix: &str, out: &mut Fingerprint) {
     }
 }
 
-fn collect_apps(root: &Path, out: &mut Fingerprint) {
-    deployed(&root.join("app"), "app", out);
-    names(&root.join("exports/share/applications"), "desktop", out);
-}
-
-/// The deployed apps and their desktop entries under `root` (normally `/var/lib/flatpak`):
-/// `app/<name>`, `desktop/<name>`, `active/<id>/<arch>/<branch>=<commit>` and
-/// `commit/<id>/<arch>/<branch>/<commit>`, sorted.
-pub fn apps(root: &Path) -> Fingerprint {
-    let mut out = Vec::new();
-    collect_apps(root, &mut out);
-    out.sort();
-    out
-}
-
-/// [`apps`] and everything else the installation's size depends on: the runtimes (same layout as
-/// the apps, each entry prefixed `runtime:`), `appstream/<remote>/<arch>/active`, the names in
-/// `.removed/` and the remote refs under `repo/refs/remotes`, sorted.
-pub fn everything(root: &Path) -> Fingerprint {
-    let mut out = Vec::new();
-    collect_apps(root, &mut out);
-
-    let mut runtimes = Vec::new();
-    deployed(&root.join("runtime"), "runtime", &mut runtimes);
-    out.extend(runtimes.into_iter().map(|e| format!("runtime:{e}")));
-
+/// The data every remote's AppStream branch holds now: `appstream/<remote>/<arch>=<commit>`.
+fn collect_appstream(root: &Path, out: &mut Fingerprint) {
     let appstream = root.join("appstream");
     for remote in subdirs(&appstream) {
         for arch in subdirs(&appstream.join(&remote)) {
@@ -195,6 +172,35 @@ pub fn everything(root: &Path) -> Fingerprint {
             }
         }
     }
+}
+
+fn collect_apps(root: &Path, out: &mut Fingerprint) {
+    deployed(&root.join("app"), "app", out);
+    names(&root.join("exports/share/applications"), "desktop", out);
+    leaves(&root.join("exports/share/icons"), "icon", out);
+    collect_appstream(root, out);
+}
+
+/// The deployed apps under `root` (normally `/var/lib/flatpak`) and what shows them: `app/<name>`,
+/// `desktop/<name>`, `active/<id>/<arch>/<branch>=<commit>`, `commit/<id>/<arch>/<branch>/<commit>`,
+/// and where their icons come from (RUY-458): `icon/hicolor/<size>/apps/<name>`, which Flatpak links
+/// a moment after the app is deployed, and `appstream/<remote>/<arch>=<commit>`; sorted.
+pub fn apps(root: &Path) -> Fingerprint {
+    let mut out = Vec::new();
+    collect_apps(root, &mut out);
+    out.sort();
+    out
+}
+
+/// [`apps`] and everything else the installation's size depends on: the runtimes (same layout as
+/// the apps, each entry prefixed `runtime:`), the names in `.removed/` and the remote refs under `repo/refs/remotes`, sorted.
+pub fn everything(root: &Path) -> Fingerprint {
+    let mut out = Vec::new();
+    collect_apps(root, &mut out);
+
+    let mut runtimes = Vec::new();
+    deployed(&root.join("runtime"), "runtime", &mut runtimes);
+    out.extend(runtimes.into_iter().map(|e| format!("runtime:{e}")));
 
     names(&root.join(".removed"), "removed", &mut out);
     leaves(&root.join("repo/refs/remotes"), "ref", &mut out);
@@ -371,7 +377,7 @@ mod tests {
         std::fs::create_dir_all(appstream.join("c2")).unwrap();
         std::os::unix::fs::symlink("c1", appstream.join("active")).unwrap();
 
-        let before = everything(root);
+        let (before, apps_before) = (everything(root), apps(root));
         std::fs::remove_file(branch.join("active")).unwrap();
         std::os::unix::fs::symlink("bbbb", branch.join("active")).unwrap();
         let runtime_moved = everything(root);
@@ -384,6 +390,25 @@ mod tests {
             everything(root),
             "an appstream refresh moves `active`"
         );
+        assert_ne!(
+            apps_before,
+            apps(root),
+            "and may bring the apps other icons"
+        );
+    }
+
+    /// Flatpak exports an app's files after it deployed it, so its icon may come a look later.
+    #[test]
+    fn an_exported_icon_is_a_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        install(root, "org.example.Racer");
+        let before = apps(root);
+        let icons = root.join("exports/share/icons/hicolor/256x256/apps");
+        std::fs::create_dir_all(&icons).unwrap();
+        assert_eq!(before, apps(root), "a folder is none");
+        std::fs::write(icons.join("org.example.Racer.png"), "x").unwrap();
+        assert!(apps(root).contains(&"icon/hicolor/256x256/apps/org.example.Racer.png".to_owned()));
     }
 
     #[test]

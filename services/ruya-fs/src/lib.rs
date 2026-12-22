@@ -608,7 +608,15 @@ impl Dir {
     /// (a link there is replaced, not followed), then the folder is flushed.
     pub fn write(&self, rel: &Path, data: &[u8]) -> io::Result<()> {
         let (dir, name) = self.parent_of(rel, true)?;
-        dir.write_name(name, data, PRIVATE_FILE)
+        dir.write_name(name, data, PRIVATE_FILE, false)
+    }
+
+    /// [`Self::write`] of a file that ends with exactly the permission bits `mode`, whatever the
+    /// process umask (set on the descriptor, before the file has its name): for a file another
+    /// user reads through the folder's group, written by a service whose `UMask=` is 0077.
+    pub fn write_with_mode(&self, rel: &Path, data: &[u8], mode: u32) -> io::Result<()> {
+        let (dir, name) = self.parent_of(rel, true)?;
+        dir.write_name(name, data, mode, true)
     }
 
     /// Create the regular file `name` in this folder and open it for writing, for a writer that
@@ -623,8 +631,9 @@ impl Dir {
         }
     }
 
-    /// `mode` is the temporary file's, kept by the rename (the process umask still applies).
-    fn write_name(&self, name: &OsStr, data: &[u8], mode: u32) -> io::Result<()> {
+    /// `mode` is the temporary file's, kept by the rename; the process umask applies unless the
+    /// mode is to be `exact`.
+    fn write_name(&self, name: &OsStr, data: &[u8], mode: u32, exact: bool) -> io::Result<()> {
         let tmp = temp_name(name);
         match self.inner.kind(&tmp)? {
             Some(Kind::Dir) => return Err(refuse(&self.path.join(&tmp), "is a folder")),
@@ -633,6 +642,9 @@ impl Dir {
         }
         {
             let mut f = self.inner.create(&tmp, mode)?;
+            if exact {
+                imp::set_file_mode(&f, mode)?;
+            }
             f.write_all(data)?;
             f.sync_all()?;
         }
@@ -871,7 +883,7 @@ fn write_atomic_mode(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
-    Dir::open(folder)?.write_name(name, data, mode)
+    Dir::open(folder)?.write_name(name, data, mode, false)
 }
 
 #[cfg(test)]

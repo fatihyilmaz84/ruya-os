@@ -151,6 +151,7 @@ pub fn rom(n: u8) -> Item {
         }),
         systems: Vec::new(),
         image: false,
+        remote: String::new(),
     }
 }
 

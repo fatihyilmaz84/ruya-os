@@ -8,7 +8,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::catalog::{self, Item, Scan};
 use crate::games::{self, Game, GameChoices};
+use crate::pictures::{App, Icons};
 use crate::romlink;
+use ruya_flatpak::Installation;
 use ruya_ids::ItemId;
 
 /// May the caller with this Unix uid make the root-only calls (`PutProfileItems`,
@@ -16,6 +18,14 @@ use ruya_ids::ItemId;
 /// denies them to ruya-shell as well; this is the service's own check.
 pub fn may_put(uid: u32) -> bool {
     uid == 0
+}
+
+/// The art role of an app's icon.
+const ICON: &str = "icon";
+
+/// Whether the Flatpak `item` brings no icon of its own.
+fn wants_icon(item: &Item) -> bool {
+    item.art.iter().all(|(role, _)| role != ICON)
 }
 
 /// The lists and the merged view, kept in step.
@@ -36,6 +46,9 @@ pub struct View {
     games: Vec<Game>,
     /// The Flatpak list held now came from a complete scan.
     flatpak_complete: bool,
+    /// The checked icon of each Flatpak item that has one (`pictures.rs`), over all scans: a new
+    /// scan's items keep theirs until the worker has looked again.
+    icons: Icons,
     /// The ROM collection was read in this run (a failed read changes nothing).
     roms_read: bool,
 }
@@ -106,7 +119,13 @@ impl View {
             .steam
             .get(profile)
             .map_or_else(Vec::new, |read| read.items.clone());
-        let console = self.flatpak.iter().chain(&self.roms).cloned().collect();
+        let flatpak = self.flatpak.iter().cloned().map(|mut item| {
+            if let Some(path) = self.icons.get(&item.id).filter(|_| wants_icon(&item)) {
+                item.art.push((ICON.to_owned(), path.clone()));
+            }
+            item
+        });
+        let console = flatpak.chain(self.roms.iter().cloned()).collect();
         catalog::merge(steam, console)
     }
 
@@ -182,6 +201,32 @@ impl View {
         self.remerge()
     }
 
+    /// The Flatpaks whose icon is to be found (all but the `.play` apps, whose package brings it),
+    /// and whether the list held now came from a complete scan.
+    pub fn icons_wanted(&self) -> (Vec<App>, bool) {
+        let apps = self.flatpak.iter().filter(|item| wants_icon(item));
+        let apps = apps.filter_map(|item| match ruya_ids::parse_item(&item.id) {
+            Some(ItemId::Flatpak(id)) => Some(App {
+                item: item.id.clone(),
+                id: id.to_owned(),
+                remote: item.remote.clone(),
+                installation: if item.image {
+                    Installation::Image
+                } else {
+                    Installation::System
+                },
+            }),
+            _ => None,
+        });
+        (apps.collect(), self.flatpak_complete)
+    }
+
+    /// The icons found since. True when the served list changed.
+    pub fn set_icons(&mut self, icons: Icons) -> bool {
+        self.icons = icons;
+        self.remerge()
+    }
+
     /// The ROM items of a new, successful read of the collection. True when the served list
     /// changed.
     pub fn set_roms(&mut self, items: Vec<Item>) -> bool {
@@ -222,6 +267,41 @@ mod tests {
         fn set_active_plain(&mut self, profile: &str) -> bool {
             self.set_active(profile, GameChoices::default())
         }
+    }
+
+    #[test]
+    fn a_found_icon_is_the_items_and_stays_over_a_new_scan() {
+        let id = "flatpak:org.example.App";
+        let mut play = flatpak().remove(0);
+        play.id = "flatpak:play.org.example.game".into();
+        play.art = vec![("icon".into(), "/own.webp".into())];
+        let mut apps = flatpak();
+        apps[0].remote = "flathub".into();
+        apps.push(play);
+        let mut view = View::new(apps.clone());
+        let icons = Icons::from([(id.to_owned(), "/i.webp".to_owned())]);
+        assert!(view.set_icons(icons.clone()));
+        assert!(!view.set_icons(icons), "no change");
+        let icon = |view: &View, id: &str| {
+            let item = view.items().iter().find(|i| i.id == id).unwrap();
+            item.art.clone()
+        };
+        assert_eq!(icon(&view, id), [("icon".into(), "/i.webp".into())]);
+        assert!(!view.set_flatpak(apps, true), "a new scan of the same apps");
+        let (wanted, complete) = view.icons_wanted();
+        assert!(complete);
+        assert_eq!(wanted.len(), 1, "the .play app has its own: {wanted:?}");
+        assert_eq!(wanted[0].id, "org.example.App");
+        assert_eq!(wanted[0].remote, "flathub");
+        assert_eq!(wanted[0].installation, Installation::System);
+        let mut image = flatpak();
+        image[0].image = true;
+        view.set_flatpak(image, false);
+        let (wanted, complete) = view.icons_wanted();
+        assert_eq!(wanted[0].installation, Installation::Image);
+        assert!(!complete);
+        assert!(view.set_icons(Icons::new()));
+        assert_eq!(icon(&view, id), []);
     }
 
     fn linked(a: &str, b: &str) -> GameChoices {

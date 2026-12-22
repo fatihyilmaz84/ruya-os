@@ -3,8 +3,9 @@
 //! The Store (or `flatpak` on the command line) installs, updates and removes apps; the library
 //! must notice without a reboot. The fingerprint is `ruya_flatpak::installation::apps` (RUY-1377:
 //! the one rule, shared with `ruya-devices`): the names of the deployed apps and of the exported
-//! desktop entries, and for every deployed app the commit of each of its branches (T-183), so an
-//! update that renames or recategorises an app is seen too. When the fingerprint differs from the
+//! desktop entries and icons, for every deployed app the commit of each of its branches (T-183), so
+//! an update that renames or recategorises an app is seen too, and the commit of every remote's
+//! AppStream data, which has icons (RUY-458). When the fingerprint differs from the
 //! last one, the caller scans again (and `Rescan` only emits `ItemsChanged` if the list really
 //! differs). The polling loop in `main.rs` is the glue and is not unit-tested.
 //!

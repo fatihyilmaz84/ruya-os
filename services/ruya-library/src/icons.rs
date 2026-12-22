@@ -1,25 +1,42 @@
 //! Where an installed Flatpak's icon is on the disk (RUY-458): the PNG files Flatpak exported for
-//! the app and the ones the AppStream data of its remote brought along, the largest first. It
-//! names files and reads none of them: an icon is an untrusted picture, so what is in it is for
-//! the vetting (`ruya-play-art`) to say, which takes the first candidate it accepts.
+//! the app, then the ones the AppStream data of its remote brought along. It names files and gives
+//! their bytes; an icon is an untrusted picture, so whether it is one is for the picture helper to
+//! say (ADR-063, `pictures.rs`), which is asked for one candidate after the other.
 //!
-//! An SVG is never a candidate (`ruya-play-art` refuses it, 05 "Art"): an app that exports only
-//! one has the PNG its remote drew from it.
+//! An SVG is never a candidate (the helper refuses it, 05 "Art"): an app that exports only one has
+//! the PNG its remote drew from it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// The largest side a size folder may name; a folder of anything larger is not looked in.
-const MAX_SIDE: u32 = 1024;
+use ruya_play_art::Role;
+
+/// The most files tried for one app.
+pub const MAX_CANDIDATES: usize = 3;
+/// The most of them that are exports, so that an app whose own files are all refused still gets
+/// the icon its remote made.
+const MAX_EXPORTS: usize = 2;
 
 /// One file that may be the app's icon.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
-    /// The file itself, every link resolved: inside the app's own folder (an export) or its
-    /// remote's AppStream folder. The path holds the commit, so an updated app has another one.
-    pub path: PathBuf,
-    /// The side in pixels its folder names (`256x256@2` is 512): the order, not a checked fact.
+    /// The app's own folder (an export) or its remote's AppStream folder, free of links.
+    within: PathBuf,
+    /// The file itself below it, every link resolved.
+    file: PathBuf,
+    /// The side in pixels its size folder names (`256x256@2` is 512): the order, not a checked
+    /// fact.
     pub side: u32,
+}
+
+impl Candidate {
+    /// The file's bytes, opened once as a regular file and through no link, so a file swapped for
+    /// a link since it was looked for is not read. `None` when it is gone or over the role's cap.
+    pub fn read(&self) -> Option<Vec<u8>> {
+        ruya_fs::Dir::open(&self.within)
+            .and_then(|dir| dir.read(&self.file, Role::FlatpakIcon.limits().max_bytes as u64))
+            .ok()
+    }
 }
 
 /// The size folders of one installation, listed once for all of its apps.
@@ -60,32 +77,37 @@ impl IconFolders {
         }
     }
 
-    /// The files that may be the icon of app `id`, installed from the remote `origin`: regular
-    /// files of 1 to `max_bytes` bytes named `<id>.png`, the largest side first and an exported
-    /// one before a cached one of the same side, each file once. An export counts only when it
-    /// ends inside the app's own folder, a cached icon only inside its remote's; another remote's
-    /// icon for the same id is never taken.
-    pub fn candidates(&self, id: &str, origin: &str, max_bytes: u64) -> Vec<Candidate> {
+    /// The files to try for the icon of app `id`, installed from the remote `origin`, at most
+    /// `MAX_CANDIDATES`: the largest exported ones first, then the largest of the remote's AppStream
+    /// data. All are regular files named `<id>.png` within the role's byte and side limits (the
+    /// side by the folder's name), each file once. An export counts only when it ends inside the
+    /// app's own folder, a cached icon only inside its remote's; another remote's icon for the
+    /// same id is never taken.
+    pub fn candidates(&self, id: &str, origin: &str) -> Vec<Candidate> {
         if !ruya_flatpak::valid_app_id(id) {
             return Vec::new();
         }
         let file = format!("{id}.png");
-        let mut found: Vec<Candidate> = Vec::new();
-        let mut look = |sizes: &[(u32, PathBuf)], within: PathBuf| {
-            for (side, folder) in sizes {
-                if let Some(path) = file_within(&folder.join(&file), &within, max_bytes) {
-                    found.push(Candidate { path, side: *side });
-                }
-            }
+        let look = |sizes: &[(u32, PathBuf)], within: PathBuf| {
+            let mut found: Vec<Candidate> = sizes
+                .iter()
+                .filter_map(|(side, folder)| {
+                    let file = file_within(&folder.join(&file), &within)?;
+                    let (within, side) = (within.clone(), *side);
+                    Some(Candidate { within, file, side })
+                })
+                .collect();
+            found.sort_by_key(|c| std::cmp::Reverse(c.side));
+            let mut seen = HashSet::new();
+            found.retain(|c| seen.insert(c.file.clone()));
+            found
         };
-        look(&self.exported, self.root.join("app").join(id));
+        let mut found = look(&self.exported, self.root.join("app").join(id));
+        found.truncate(MAX_EXPORTS);
         if let Some(sizes) = self.cached.get(origin) {
-            look(sizes, self.root.join("appstream").join(origin));
+            found.extend(look(sizes, self.root.join("appstream").join(origin)));
         }
-        // Stable: the exported ones were found first.
-        found.sort_by_key(|c| std::cmp::Reverse(c.side));
-        let mut seen = std::collections::HashSet::new();
-        found.retain(|c| seen.insert(c.path.clone()));
+        found.truncate(MAX_CANDIDATES);
         found
     }
 }
@@ -101,7 +123,7 @@ fn names(dir: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// The side in pixels of a size folder's name: `<n>x<n>`, or `<n>x<n>@<scale>`; `None` for any
-/// other name (`scalable`, `symbolic`) and for more than `MAX_SIDE`.
+/// other name (`scalable`, `symbolic`) and for a side outside the role's limits.
 fn side_of(name: &str) -> Option<u32> {
     let (size, scale) = match name.split_once('@') {
         Some((size, scale)) => (size, scale.parse::<u32>().ok()?),
@@ -109,16 +131,20 @@ fn side_of(name: &str) -> Option<u32> {
     };
     let (width, height) = size.split_once('x')?;
     let side = width.parse::<u32>().ok()?.checked_mul(scale)?;
-    (width == height && (1..=MAX_SIDE).contains(&side)).then_some(side)
+    let limits = Role::FlatpakIcon.limits();
+    (width == height && (limits.min_side..=limits.max_side).contains(&side)).then_some(side)
 }
 
-/// The file `path` leads to, links resolved, when it is a regular file of 1 to `max_bytes` bytes
-/// inside the folder `within` (itself free of links).
-fn file_within(path: &Path, within: &Path, max_bytes: u64) -> Option<PathBuf> {
+/// The file `path` leads to, links resolved, below the folder `within` (itself free of links):
+/// `None` when it is not inside it, not a regular file, empty or over the role's byte cap.
+fn file_within(path: &Path, within: &Path) -> Option<PathBuf> {
     let real = std::fs::canonicalize(path).ok()?;
     let meta = std::fs::symlink_metadata(&real).ok()?;
-    (real.starts_with(within) && meta.is_file() && (1..=max_bytes).contains(&meta.len()))
-        .then_some(real)
+    let max = Role::FlatpakIcon.limits().max_bytes as u64;
+    if !meta.is_file() || !(1..=max).contains(&meta.len()) {
+        return None;
+    }
+    Some(real.strip_prefix(within).ok()?.to_owned())
 }
 
 #[cfg(test)]
@@ -126,7 +152,7 @@ mod tests {
     use super::*;
 
     const ID: &str = "org.example.Racer";
-    const MAX: u64 = 1000;
+    const MAX: usize = 2 * 1024 * 1024;
 
     /// An installation as Flatpak lays it out: `app/<id>/current` -> `x86_64/stable`, `active` ->
     /// the commit, and every exported file a link through both into the deployment.
@@ -225,10 +251,11 @@ mod tests {
         fn found(&self, id: &str, origin: &str) -> Vec<(u32, String)> {
             let root = std::fs::canonicalize(self.dir.path()).unwrap();
             IconFolders::read(self.dir.path())
-                .candidates(id, origin, MAX)
+                .candidates(id, origin)
                 .into_iter()
                 .map(|c| {
-                    let below = c.path.strip_prefix(&root).unwrap().to_string_lossy();
+                    let path = c.within.join(&c.file);
+                    let below = path.strip_prefix(&root).unwrap().to_string_lossy();
                     (c.side, below.replace('\\', "/"))
                 })
                 .collect()
@@ -248,8 +275,9 @@ mod tests {
     }
 
     #[test]
-    fn a_size_folder_names_a_square_of_at_most_the_largest_side() {
-        assert_eq!(side_of("48x48"), Some(48));
+    fn a_size_folder_names_a_square_within_the_roles_sides() {
+        assert_eq!(side_of("128x128"), Some(128));
+        assert_eq!(side_of("64x64@2"), Some(128));
         assert_eq!(side_of("256x256@2"), Some(512));
         assert_eq!(side_of("1024x1024"), Some(1024));
         for name in [
@@ -258,6 +286,8 @@ mod tests {
             "",
             "x",
             "0x0",
+            "64x64",
+            "127x127",
             "64x48",
             "64",
             "-64x-64",
@@ -272,24 +302,48 @@ mod tests {
     }
 
     #[test]
-    fn the_largest_comes_first_and_an_export_before_a_cached_icon_of_its_size() {
+    fn the_largest_exports_come_first_then_the_largest_cached_icon() {
         let Some(i) = Installation::new() else { return };
         i.deploy(ID, "aaaa");
-        for size in ["48x48", "512x512", "128x128"] {
-            i.export(ID, "aaaa", size, &format!("{ID}.png"), 10);
-        }
+        let png = format!("{ID}.png");
+        i.export(ID, "aaaa", "48x48", &png, 10);
+        i.export(ID, "aaaa", "128x128", &png, 10);
         i.cache("flathub", "128x128", 10);
         i.cache("flathub", "128x128@2", 10);
         assert_eq!(
             i.found(ID, "flathub"),
             [
-                (512, exported("aaaa", "512x512")),
-                (256, cached("flathub", "128x128@2")),
                 (128, exported("aaaa", "128x128")),
+                (256, cached("flathub", "128x128@2")),
                 (128, cached("flathub", "128x128")),
-                (48, exported("aaaa", "48x48")),
-            ]
+            ],
+            "an export of 48 px is none"
         );
+        i.export(ID, "aaaa", "256x256", &png, 10);
+        i.export(ID, "aaaa", "512x512", &png, 10);
+        assert_eq!(
+            i.found(ID, "flathub"),
+            [
+                (512, exported("aaaa", "512x512")),
+                (256, exported("aaaa", "256x256")),
+                (256, cached("flathub", "128x128@2")),
+            ],
+            "three in all, the remote's among them"
+        );
+    }
+
+    #[test]
+    fn the_bytes_are_the_files_and_a_link_put_in_its_place_is_not_read() {
+        let Some(i) = Installation::new() else { return };
+        i.cache("flathub", "128x128", 10);
+        let found = IconFolders::read(i.dir.path()).candidates(ID, "flathub");
+        assert_eq!(found[0].read(), Some(vec![b'x'; 10]));
+        let file = i.at(&cached("flathub", "128x128"));
+        write(&file, MAX + 1);
+        assert_eq!(found[0].read(), None, "it grew over the cap");
+        write(&i.at("secret.png"), 10);
+        link(&i.at("secret.png"), &file, false);
+        assert_eq!(found[0].read(), None);
     }
 
     #[test]
@@ -310,7 +364,7 @@ mod tests {
     fn another_remotes_icon_or_another_apps_is_never_taken() {
         let Some(i) = Installation::new() else { return };
         i.deploy(ID, "aaaa");
-        i.export(ID, "aaaa", "64x64", &format!("{ID}.Helper.png"), 10);
+        i.export(ID, "aaaa", "256x256", &format!("{ID}.Helper.png"), 10);
         i.cache("elsewhere", "128x128", 10);
         for origin in ["flathub", "", "..", "elsewhere/../elsewhere"] {
             assert_eq!(i.found(ID, origin), [], "{origin}");
@@ -323,12 +377,12 @@ mod tests {
         let Some(i) = Installation::new() else { return };
         i.deploy(ID, "aaaa");
         let png = format!("{ID}.png");
-        i.export(ID, "aaaa", "512x512", &png, MAX as usize + 1);
-        i.export(ID, "aaaa", "256x256", &png, 0);
-        std::fs::create_dir_all(i.deployed(ID, "aaaa", "128x128", &png)).unwrap();
-        i.export_link(ID, "128x128", &png);
-        i.export(ID, "aaaa", "64x64", &png, MAX as usize);
-        assert_eq!(i.sides(), [64]);
+        i.export(ID, "aaaa", "1024x1024", &png, MAX + 1);
+        i.export(ID, "aaaa", "512x512", &png, 0);
+        std::fs::create_dir_all(i.deployed(ID, "aaaa", "256x256", &png)).unwrap();
+        i.export_link(ID, "256x256", &png);
+        i.export(ID, "aaaa", "128x128", &png, MAX);
+        assert_eq!(i.sides(), [128]);
     }
 
     #[test]
@@ -364,23 +418,23 @@ mod tests {
         );
         i.export_link(ID, "128x128", &png);
         // A cached icon that leads out of its remote's folder.
-        i.cache("flathub", "64x64", 10);
+        i.cache("flathub", "128x128", 10);
         link(
             &outside.path().join("secret.png"),
-            &i.at(&cached("flathub", "64x64")),
+            &i.at(&cached("flathub", "128x128")),
             false,
         );
         assert!(i.sides().is_empty());
         // A link that stays inside the app's folder is the app's own business, and one file
         // under two sizes is one candidate, of the larger.
-        i.export(ID, "aaaa", "32x32", &png, 10);
+        i.export(ID, "aaaa", "192x192", &png, 10);
         link(
-            &i.deployed(ID, "aaaa", "32x32", &png),
-            &i.deployed(ID, "aaaa", "48x48", &png),
+            &i.deployed(ID, "aaaa", "192x192", &png),
+            &i.deployed(ID, "aaaa", "384x384", &png),
             false,
         );
-        i.export_link(ID, "48x48", &png);
-        assert_eq!(i.found(ID, "flathub"), [(48, exported("aaaa", "32x32"))]);
+        i.export_link(ID, "384x384", &png);
+        assert_eq!(i.found(ID, "flathub"), [(384, exported("aaaa", "192x192"))]);
     }
 
     #[test]
@@ -408,6 +462,6 @@ mod tests {
             assert_eq!(i.found(id, "flathub"), [], "{id}");
         }
         let gone = IconFolders::read(&i.at("not-there"));
-        assert_eq!(gone.candidates(ID, "flathub", MAX), []);
+        assert_eq!(gone.candidates(ID, "flathub"), []);
     }
 }

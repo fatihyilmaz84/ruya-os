@@ -464,6 +464,7 @@ mod tests {
                 rom: None,
                 systems: Vec::new(),
                 image: false,
+                remote: String::new(),
             })
             .collect()
     }

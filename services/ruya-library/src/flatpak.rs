@@ -423,7 +423,7 @@ pub fn play_origin_ids(output: &str) -> std::collections::HashSet<String> {
 }
 
 /// One item per row. A row without an application id is skipped; a missing name falls back to
-/// the id (see `title_of`). The origin column is not used yet. The kind is `game` when the desktop
+/// the id (see `title_of`). The origin column is the item's `remote`. The kind is `game` when the desktop
 /// entry's categories say so (`is_game`), else `app`; `systems` are the ones its metainfo declares
 /// (`declared_systems`, known to `systems`). Each app's desktop entry and metainfo are read once.
 pub fn parse_list(
@@ -445,6 +445,7 @@ pub fn parse_list(
                 desktop.as_deref(),
                 metainfo.as_deref(),
             );
+            let remote = cols.next().unwrap_or("").to_owned();
             Some(Item {
                 id: format!("flatpak:{id}"),
                 kind: if desktop.as_deref().is_some_and(is_game) {
@@ -466,6 +467,7 @@ pub fn parse_list(
                     .map(|m| declared_systems(m, systems))
                     .unwrap_or_default(),
                 image: installation == Installation::Image,
+                remote,
             })
         })
         .collect()
