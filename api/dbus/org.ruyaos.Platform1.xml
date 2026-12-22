@@ -687,7 +687,9 @@
 
          added, duplicates, not_games and problems are 0 while the job runs and final once it is
          finished, however it ended. When it did not end "ok" they cover only what it reached and are
-         a lower bound (it may have added games `added` does not count): list the entries again.
+         a lower bound (it may have added games `added` does not count): list the entries again. An
+         "ok" job whose index write could not be confirmed counts those games in `problems`, not in
+         `added`; they may appear after the next restart.
          They are counts: which files they are is not told to an app.
 
          "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->

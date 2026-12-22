@@ -645,10 +645,11 @@
 
          The last four are what the import did (ADR-048 A21 point 3): 0 while it runs, final once it
          is finished, however it ended. After a job that did not end "ok" they cover only what it
-         reached and are a lower bound (an index write whose outcome is not known, or a restart, can
-         leave games `added` does not count): list the entries again. The record carries counts only: no file name, path, mount,
-         volume, profile id or owner, and never `mine`; the names are JobProblems'. Statuses: "ok",
-         "failed". -->
+         reached and are a lower bound (a restart can leave games `added` does not count): list the
+         entries again. A job that ended "ok" but whose index write could not be confirmed counts
+         those games in `problems`, not in `added`; they may appear after the next restart. The
+         record carries counts only: no file name, path, mount, volume, profile id or owner, and
+         never `mine`; the names are JobProblems'. Statuses: "ok", "failed". -->
     <method name="ListJobs">
       <arg name="status" type="s" direction="out"/>
       <arg name="jobs" type="a(sa{sv})" direction="out"/>

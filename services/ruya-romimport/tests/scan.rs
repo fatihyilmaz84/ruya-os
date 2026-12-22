@@ -13,6 +13,7 @@ use ruya_romimport::limits::Limits;
 use ruya_romimport::problem::Problem;
 use ruya_romimport::stage::MemoryStage;
 use ruya_romimport::wire::{Message, Request, ScanIncomplete, MAX_INCOMPLETE, MAX_MISSING};
+use ruya_systems::fixture::saturn_disc;
 
 fn request_on(drive: &Watched, request: &Request, limits: Limits) -> Run {
     request_with(drive, request, MemoryStage::new(), limits)
@@ -267,6 +268,46 @@ fn a_scan_never_opens_a_gdis_tracks() {
             "c/t1.bin"
         ]
     );
+}
+
+/// A cue set stays its data track's to decide when an audio track is named `.gdi` (A26 point 1: the
+/// descriptor is asked, not a track).
+#[test]
+fn a_cues_track_named_gdi_does_not_make_it_a_dreamcast_set() {
+    let mut d = FakeDrive::new();
+    d.file(
+        "Game.cue",
+        cue(&[("a.gdi", "AUDIO"), ("b.bin", "MODE1/2048")]),
+    )
+    .file("a.gdi", bytes("audio", 100))
+    .file("b.bin", saturn_disc("data"));
+    let run = scan(&d);
+    let shapes: Vec<_> = run
+        .scanned()
+        .iter()
+        .map(|e| (e.group.clone(), e.members.len()))
+        .collect();
+    assert_eq!(shapes, [("saturn".to_string(), 3)]);
+}
+
+/// The other half: a gdi whose audio track is named `.cue` is still the Dreamcast's.
+#[test]
+fn a_gdis_track_named_cue_does_not_lose_its_system() {
+    let mut d = FakeDrive::new();
+    d.file(
+        "Game.gdi",
+        "3\n1 0 4 2352 t1.bin 0\n2 756 0 2352 t2.cue 0\n3 45000 4 2352 t3.bin 0\n",
+    )
+    .file("t1.bin", bytes("1", 100))
+    .file("t2.cue", bytes("2", 100))
+    .file("t3.bin", saturn_disc("never read"));
+    let run = scan(&d);
+    let shapes: Vec<_> = run
+        .scanned()
+        .iter()
+        .map(|e| (e.group.clone(), e.members.len()))
+        .collect();
+    assert_eq!(shapes, [("dreamcast".to_string(), 4)]);
 }
 
 /// A16 point 2: a scan decodes no archive data but its descriptors': a damaged member that is no

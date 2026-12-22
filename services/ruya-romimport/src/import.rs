@@ -728,7 +728,7 @@ impl Job<'_> {
         let mut candidates = Vec::with_capacity(out.len());
         for (kind, members, primary, discs) in out {
             let names = members.iter().map(|&i| found[i].name.as_str());
-            let descriptor = ruya_ids::disc_descriptor(names, primary);
+            let descriptor = ruya_ids::disc_descriptor(names);
             let name = &found[members[primary]].name;
             let group = match drive {
                 Some(drive) => {

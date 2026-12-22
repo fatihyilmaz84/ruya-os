@@ -297,7 +297,7 @@ struct Decision<'s> {
 fn names(e: &StagedEntry) -> (&str, &str) {
     let all = e.members.iter().map(|m| m.name.as_str());
     let primary = &e.members[e.primary].name;
-    (ruya_ids::disc_descriptor(all, e.primary), primary)
+    (ruya_ids::disc_descriptor(all), primary)
 }
 
 /// The entry's group by its primary member's signature: `Systems::group_signed` over `src`, the
