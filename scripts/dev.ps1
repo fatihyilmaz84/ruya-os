@@ -186,7 +186,8 @@ function Read-SharedText([string]$Path) {
     # UTF-8 (BOM detected), as File.ReadAllText
     try { return (New-Object IO.StreamReader($fs, $true)).ReadToEnd() } finally { $fs.Dispose() }
 }
-function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$Tag) {
+# -Clock: self-check only (RUY-2048), minutes that go on when the check says so, not when the PC is slow.
+function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$Tag, [scriptblock]$Clock) {
     $dir = Join-Path $Repo "output"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $outFile = Join-Path $dir "$Tag.out.txt"
@@ -198,13 +199,17 @@ function Invoke-NativeCaptured([string]$Exe, [string[]]$ArgumentList, [string]$T
     $stallMin = Get-StallMinutes
     $files = @(New-Object IO.FileInfo($outFile); New-Object IO.FileInfo($errFile))
     $lastSize = -1L
-    $quiet = [Diagnostics.Stopwatch]::StartNew()
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $Clock) { $Clock = { $watch.Elapsed.TotalMinutes } }
+    $quietSince = & $Clock
     $warned = $false
     while (-not $p.WaitForExit(250)) {
+        # The clock before the files: what a step wrote up to $now is in the size.
+        $now = & $Clock
         $size = 0L
         foreach ($f in $files) { $f.Refresh(); if ($f.Exists) { $size += $f.Length } }
-        if ($size -ne $lastSize) { $lastSize = $size; $quiet.Restart(); continue }
-        if (-not $warned -and $quiet.Elapsed.TotalMinutes -ge $stallMin) {
+        if ($size -ne $lastSize) { $lastSize = $size; $quietSince = $now; continue }
+        if (-not $warned -and $now - $quietSince -ge $stallMin) {
             $warned = $true
             $kids = @()
             try { $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" -ErrorAction Stop | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) } catch { }
@@ -3395,7 +3400,8 @@ function Test-NativeCapture {
 
 # Self-check (RUY-1714): a step returns when its own process exits even though a child it left behind (the
 # stand-in for vctip.exe) still holds the inherited output handles; a step silent for RUYA_STALL_MINUTES prints
-# one STALLED line naming it and is not killed; a step that keeps writing prints none.
+# one STALLED line naming it and is not killed; a step that keeps writing prints none. Nothing here is decided by how
+# fast the PC is (RUY-2048): the children end on a flag file, and the writing step's clock is counted in its own lines.
 function Test-NativeCaptureStalls {
     $fx = Join-Path $Repo "output\native-capture-stall-fixture"
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
@@ -3406,7 +3412,7 @@ function Test-NativeCaptureStalls {
     # The parent starts a child with no redirection (it inherits the parent's output handles), notes its pid, exits.
     $parentScript = Join-Path $fx "parent.ps1"
     [IO.File]::WriteAllText($parentScript, @"
-`$i = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', '-NoProfile -Command Start-Sleep 40'
+`$i = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', '-NoProfile -Command Start-Sleep 120'
 `$i.UseShellExecute = `$false
 `$c = [Diagnostics.Process]::Start(`$i)
 [IO.File]::WriteAllText('$($pidFile -replace "'", "''")', [string]`$c.Id)
@@ -3414,9 +3420,28 @@ function Test-NativeCaptureStalls {
 exit 4
 "@, $utf8)
     $stallScript = Join-Path $fx "silent.ps1"
-    [IO.File]::WriteAllText($stallScript, "'start'`nStart-Sleep 4`n'end'`n", $utf8)
+    # Both children wait for their flag file: 2 min at most, so a rule that never fires ends the check red, not hung.
+    $untilFlag = "`$w = [Diagnostics.Stopwatch]::StartNew(); while (-not (Test-Path -LiteralPath '{0}') -and `$w.Elapsed.TotalMinutes -lt 2) {{ Start-Sleep -Milliseconds 100 }}`n"
+    $stallFlag = Join-Path $fx "stalled"; $chattyFlag = Join-Path $fx "seen"
+    [IO.File]::WriteAllText($stallScript, "'start'`n$($untilFlag -f $stallFlag)'end'`n", $utf8)
     $chattyScript = Join-Path $fx "chatty.ps1"
-    [IO.File]::WriteAllText($chattyScript, "1..8 | ForEach-Object { 'tick'; Start-Sleep -Milliseconds 500 }`n", $utf8)
+    [IO.File]::WriteAllText($chattyScript, "1..8 | ForEach-Object { 'tick'; Start-Sleep -Milliseconds 300 }`n$($untilFlag -f $chattyFlag)", $utf8)
+    # 0.6 of the limit goes by per line written, so 4.8 limits in all, and none between two lines. The step may end once
+    # the loop has looked three times after the last line.
+    $chattyOut = Join-Path $Repo "output\native-capture-chatty.out.txt"
+    $looks = @{ Last = 0 }
+    $lineClock = {
+        $lines = [regex]::Matches((Read-SharedText $chattyOut), "tick").Count
+        if ($lines -eq 8 -and (++$looks.Last) -eq 3) { [IO.File]::WriteAllText($chattyFlag, "") }
+        return 0.03 * 0.6 * $lines
+    }
+    # And one where 0.6 of the limit goes by per look, for ten looks after the step's only line: silent for long, one line.
+    $silentOut = Join-Path $Repo "output\native-capture-once.out.txt"
+    $turns = @{ All = 0; Quiet = 0 }
+    $lookClock = {
+        if ((Read-SharedText $silentOut) -match "start" -and (++$turns.Quiet) -eq 10) { [IO.File]::WriteAllText($stallFlag, "") }
+        return 0.03 * 0.6 * (++$turns.All)
+    }
     $savedStall = $env:RUYA_STALL_MINUTES
     $orphanPid = 0
     try {
@@ -3426,24 +3451,31 @@ exit 4
         if (Test-Path $pidFile) { $orphanPid = [int][IO.File]::ReadAllText($pidFile) }
         $orphanAlive = $orphanPid -gt 0 -and [bool](Get-Process -Id $orphanPid -ErrorAction SilentlyContinue)
         $env:RUYA_STALL_MINUTES = "0.03"   # 1.8 s
-        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$stallScript`"") "native-capture-silent" 6>&1)
+        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$stallScript`"") "native-capture-silent" 6>&1 |
+            ForEach-Object { if ("$_" -match '^STALLED: ') { [IO.File]::WriteAllText($stallFlag, "") }; $_ })
         $silent = $all | Where-Object { $_ -isnot [Management.Automation.InformationRecord] }
         $stalled = @($all | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { "$_" } | Where-Object { $_ -match '^STALLED: ' })
-        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$chattyScript`"") "native-capture-chatty" 6>&1)
+        Remove-Item -LiteralPath $stallFlag -ErrorAction SilentlyContinue
+        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$stallScript`"") "native-capture-once" $lookClock 6>&1)
+        $once = @($all | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { "$_" } | Where-Object { $_ -match '^STALLED: ' })
+        $all = @(Invoke-NativeCaptured $ps @("-NoProfile", "-File", "`"$chattyScript`"") "native-capture-chatty" $lineClock 6>&1)
+        $chatty = $all | Where-Object { $_ -isnot [Management.Automation.InformationRecord] }
         $chattyStalled = @($all | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { "$_" } | Where-Object { $_ -match '^STALLED: ' })
     } finally {
         if ($orphanPid -gt 0) { Stop-Process -Id $orphanPid -Force -ErrorAction SilentlyContinue }   # by pid, never by name
         if ($null -eq $savedStall) { Remove-Item Env:\RUYA_STALL_MINUTES -ErrorAction SilentlyContinue } else { $env:RUYA_STALL_MINUTES = $savedStall }
         Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
     }
-    $ok = ($o.ExitCode -eq 4) -and ($o.Text -match 'parent done') -and ($orphanSec -lt 20) -and $orphanAlive
+    $ok = ($o.ExitCode -eq 4) -and ($o.Text -match 'parent done') -and $orphanAlive
     Record "native capture returns when the step's process exits, though an orphan child keeps its output handles open (RUY-1714)" $ok
     if (-not $ok) { Write-Host "    orphan: exit $($o.ExitCode), $([int]$orphanSec) s, child alive $orphanAlive, text '$($o.Text)'" -ForegroundColor Yellow }
-    $ok = ($silent.ExitCode -eq 0) -and ($silent.Text -match 'end') -and ($stalled.Count -eq 1) `
+    $ok = ($silent.ExitCode -eq 0) -and ($silent.Text -match 'end') -and ($stalled.Count -eq 1) -and ($once.Count -eq 1) -and ($turns.Quiet -ge 10) `
         -and ($stalled[0] -match '^STALLED: .+ silent for 0\.03 min \(native-capture-silent, pid \d+, children: ')
     Record "a step silent for RUYA_STALL_MINUTES prints one STALLED line naming it and is not killed (RUY-1714)" $ok
-    if (-not $ok) { Write-Host "    silent: exit $($silent.ExitCode), text '$($silent.Text)', STALLED lines: $($stalled -join ' | ')" -ForegroundColor Yellow }
-    Record "a step that keeps writing prints no STALLED line (RUY-1714)" ($chattyStalled.Count -eq 0)
+    if (-not $ok) { Write-Host "    silent: exit $($silent.ExitCode), text '$($silent.Text)', STALLED lines: $($stalled -join ' | '); in ten looks: $($once -join ' | ')" -ForegroundColor Yellow }
+    $ok = ($chattyStalled.Count -eq 0) -and $looks.Last -ge 3 -and ([regex]::Matches($chatty.Text, "tick").Count -eq 8)
+    Record "a step that keeps writing prints no STALLED line (RUY-1714)" $ok
+    if (-not $ok) { Write-Host "    writing: $($looks.Last) looks after the last line, text '$($chatty.Text)', STALLED lines: $($chattyStalled -join ' | ')" -ForegroundColor Yellow }
 }
 
 # Self-check (RUY-1660): a configure whose CMake prints a warning on stderr stays green, shows the warning as
