@@ -2005,6 +2005,8 @@ extensions = [\"nes\"]
     // CD-i: `CD-I` as the standard identifier of the volume descriptor, byte 1 of sector 16, where
     // an iso9660 disc has `CD001` (libcdio lib/driver/cd_types.c, the `CD-I` entry of `sigs`:
     // https://github.com/libcdio/libcdio/blob/master/lib/driver/cd_types.c).
+    // The 3DO and CD-i rows are looser than libcdio, which also wants `CD-ROM` at byte 40 for 3DO,
+    // and `CD-RTOS` at byte 8 and no bridge or XA mark for CD-i.
     const CD_FAMILIES: [(&str, u32, usize, &[u8]); 4] = [
         ("threedo", 0, 0, b"\x01ZZZZZ\x01"),
         ("pcfx", 0, 0, b"PC-FX:Hu_CD-ROM"),
