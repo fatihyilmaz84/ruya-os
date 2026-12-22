@@ -1882,8 +1882,9 @@ impl Basis {
     }
 }
 
-/// `Roms.OpenRom(id)` from `caller`: the set's read-only fds in the entry's order, forwarded from
-/// GameData1 `OpenEntry`. Outside a grant `not-allowed` (an id that does not exist too); with no
+/// `Roms.OpenRom(id, max_fds)` from `caller`: the set's read-only fds in the entry's order, forwarded
+/// from GameData1 `OpenEntry`. `max_fds` is the most fds the app's connection takes in one message
+/// (ADR-048 A34): a larger set is `too-many-fds`, said only to an instance that may open it. Outside a grant `not-allowed` (an id that does not exist too); with no
 /// grant at all, before any GameData1 call. `not-found` only for a held id whose entry has gone.
 /// Every fd is closed on every error path; on success they are closed when the [`OpenedSet`] is
 /// dropped after the reply.
@@ -1892,9 +1893,10 @@ pub async fn open_rom<G: GameData>(
     gd: &G,
     who: &Identity,
     id: &str,
+    max_fds: u32,
 ) -> Result<OpenedSet<G::Fd>, Status> {
     let (rom, mut seat, basis) =
-        with(core, |door| open_begin(door, who, id)).ok_or(Status::Failed)??;
+        with(core, |door| open_begin(door, who, id, max_fds)).ok_or(Status::Failed)??;
     let basis = match basis {
         Some(basis) => basis,
         None => {
@@ -1937,7 +1939,8 @@ pub async fn open_rom<G: GameData>(
         return Err(Status::Failed);
     }
     seat.settle(members.len());
-    with(core, |door| open_end(door, who, rom, &basis, &seat)).ok_or(Status::Failed)??;
+    let fits = members.len() <= max_fds as usize;
+    with(core, |door| open_end(door, who, rom, &basis, &seat, fits)).ok_or(Status::Failed)??;
     Ok(OpenedSet { members, seat })
 }
 
@@ -1945,13 +1948,17 @@ pub async fn open_rom<G: GameData>(
 /// grant: `None` when only the entry's system can tell (the instance holds some `roms.<system>`);
 /// `not-allowed` when it holds nothing that could open it. The caller was identified (and its
 /// bucket counted) before `id` is looked at, so an unknown caller is `not-an-app` and a flood
-/// `rate-limited` whatever `id` is.
+/// `rate-limited` whatever `id` is. A `max_fds` of 0 is `invalid-argument` as a malformed `id` is.
 fn open_begin<'a>(
     door: &mut Platform,
     who: &Identity,
     id: &'a str,
+    max_fds: u32,
 ) -> Result<(&'a str, Seat, Option<Basis>), Status> {
     let rom = entry_id_arg(id)?;
+    if max_fds == 0 {
+        return Err(Status::InvalidArgument);
+    }
     let seat = handler(door)?
         .flights
         .seat(Kind::Rom, &instance(who))
@@ -1986,19 +1993,23 @@ fn basis_of(door: &Platform, who: &Identity, rom: &str) -> Result<Option<Basis>,
 }
 
 /// After `OpenEntry`: the grant still holds (a withdrawal while it ran is seen) and the instance
-/// did not end; then the held-open record.
+/// did not end; only then whether the set fits the app's `max_fds`, and the held-open record.
 fn open_end(
     door: &mut Platform,
     who: &Identity,
     rom: &str,
     basis: &Basis,
     seat: &Seat,
+    fits: bool,
 ) -> Result<(), Status> {
     if !basis.holds(door, who, rom)? {
         return Err(Status::NotAllowed);
     }
     if !seat.current() {
         return Err(Status::Failed);
+    }
+    if !fits {
+        return Err(Status::TooManyFds);
     }
     handler(door)?
         .held_open
@@ -2338,7 +2349,19 @@ mod tests {
 
         fn open_at(&self, a: &App, id: &str, now: Instant) -> Result<OpenedSet<FakeFd>, Status> {
             let who = self.enter(a, now)?;
-            block_on(open_rom(&self.core, &self.gd, &who, id))
+            block_on(open_rom(&self.core, &self.gd, &who, id, 128))
+        }
+
+        /// `OpenRom(id, max_fds)` of `a`, `secs` after the start.
+        fn open_max(
+            &self,
+            a: &App,
+            id: &str,
+            max_fds: u32,
+            secs: u64,
+        ) -> Result<OpenedSet<FakeFd>, Status> {
+            let who = self.enter(a, self.at(secs))?;
+            block_on(open_rom(&self.core, &self.gd, &who, id, max_fds))
         }
 
         fn list(&self, a: &App, scope: &str) -> Result<Vec<Record<FakeValue>>, Status> {
@@ -2703,6 +2726,53 @@ mod tests {
         assert!(
             t.open(&apps[0], &entry(1)).is_ok(),
             "the seat was given back"
+        );
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (0, 0));
+    }
+
+    /// ADR-048 A34: a set larger than the app's connection takes is `too-many-fds`, never a part of
+    /// it; every fd and the call's place are given back and nothing is recorded as open.
+    #[test]
+    fn a_set_over_the_apps_max_fds_is_too_many_fds() {
+        let (t, apps) = setup(&[(1, APP, "1"), (1, OTHER, "2"), (1, APP, "3")]);
+        t.gd.add(17, "psx", 17);
+        t.set("p1", APP, "roms.all", true);
+        let (a, set) = (&apps[0], entry(17));
+        assert_eq!(t.open_max(a, &set, 16, 0).err(), Some(Status::TooManyFds));
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (0, 0));
+        assert!(t.held_open().is_empty(), "it was not opened");
+
+        for max_fds in [17, 128, u32::MAX] {
+            let opened = t.open_max(a, &set, max_fds, 1).expect("its place is free");
+            assert_eq!(opened.members().len(), 17);
+        }
+        assert_eq!(
+            t.open_max(a, &entry(1), 1, 2)
+                .map(|s| s.members().len())
+                .ok(),
+            Some(1)
+        );
+
+        let calls = t.gd.calls();
+        assert_eq!(
+            t.open_max(a, &set, 0, 3).err(),
+            Some(Status::InvalidArgument)
+        );
+        assert_eq!(t.gd.calls(), calls, "0 asks nothing");
+
+        // Without a grant the size is not told; nor once it was withdrawn while the set was opened.
+        for max_fds in [16, 128] {
+            let refused = t.open_max(&apps[1], &set, max_fds, 4).err();
+            assert_eq!(refused, Some(Status::NotAllowed), "{max_fds}");
+        }
+        let core = t.core.clone();
+        *t.gd.on_open.lock().expect("fake") = Some(Box::new(move || {
+            let mut door = core.lock().expect("free");
+            door.set_permission("p1", APP, "roms.all", false, Manager::Root);
+        }));
+        assert_eq!(
+            t.open_max(&apps[2], &set, 16, 5).err(),
+            Some(Status::NotAllowed)
         );
         assert_eq!((t.in_flight(), t.gd.live_fds()), (0, 0));
     }
@@ -4798,7 +4868,7 @@ mod tests {
         let open = |who: &Caller<'_>| {
             let entered = block_on(t.apps.enter(&t.core, who, Gate::ActiveProfile, t.now));
             entered
-                .and_then(|who| block_on(open_rom(&t.core, &t.gd, &who, &long)).map(drop))
+                .and_then(|who| block_on(open_rom(&t.core, &t.gd, &who, &long, 128)).map(drop))
                 .expect_err("refused")
         };
         let art = |who: &Caller<'_>| {

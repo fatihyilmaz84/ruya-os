@@ -16,7 +16,8 @@
 //!     art-token <n> <scope>     -> reply <n> <status> <id>:<art>|...  (as list, each id with its
 //!                                  record's `art`, `-` for "", `?` when it has none of signature s;
 //!                                  RUY-1796)
-//!     open-rom <n> <id>         -> reply <n> <status> <names>      (OpenRom; every fd must be a
+//!     open-rom <n> <id> [<max>] -> reply <n> <status> <names>      (OpenRom with max_fds <max>, else
+//!                                  128, which zbus takes; every fd must be a
 //!                                  regular file opened read-only, else error <n> not-read-only,
 //!                                  that does not reopen for writing through /proc/self/fd, else
 //!                                  error <n> reopens-for-writing; [`write_reopen_checked`])
@@ -114,6 +115,9 @@ const MANAGE_COMMANDS: &[(&str, usize)] = &[
     ("delete-artwork", 2),
     ("planned", 3),
 ];
+
+/// The `max_fds` of an `OpenRom` that names none: zbus has no limit of its own (ADR-048 A34).
+const MAX_FDS: u32 = ruya_ids::MAX_ENTRY_MEMBERS as u32;
 
 /// The fds an `open-rom-keep` kept, by entry id: (member name, file); an `art-keep`'s by
 /// `art:<id>`, its one fd named by its token.
@@ -408,7 +412,7 @@ async fn art_both(first: &Connection, second: &Connection, ids: &str, rom: &str)
         open_art(first, ROM_ART, ids, None),
         open_art(second, ROM_ART, ids, None),
     );
-    let ((a, b), rom) = futures_lite::future::zip(art, open_rom(first, rom, None)).await;
+    let ((a, b), rom) = futures_lite::future::zip(art, open_rom(first, rom, MAX_FDS, None)).await;
     let mut statuses = Vec::new();
     for reply in [a, b, rom] {
         match reply.split(' ').collect::<Vec<_>>().as_slice() {
@@ -422,10 +426,17 @@ async fn art_both(first: &Connection, second: &Connection, ids: &str, rom: &str)
     format!("reply {} {}|{}", statuses[0], statuses[1], statuses[2])
 }
 
-/// `OpenRom(id)`: `reply <status> <names>` or `error <why>`; with `keep`, the fds go into `kept`.
-async fn open_rom(conn: &Connection, id: &str, keep: Option<&mut Kept>) -> String {
+/// `OpenRom(id, max_fds)`: `reply <status> <names>` or `error <why>`; with `keep`, the fds go into
+/// `kept`.
+async fn open_rom(conn: &Connection, id: &str, max_fds: u32, keep: Option<&mut Kept>) -> String {
     let reply = conn
-        .call_method(Some(BUS_NAME), OBJECT_PATH, Some(ROMS), "OpenRom", &(id,))
+        .call_method(
+            Some(BUS_NAME),
+            OBJECT_PATH,
+            Some(ROMS),
+            "OpenRom",
+            &(id, max_fds),
+        )
         .await;
     let msg = match reply {
         Ok(msg) => msg,
@@ -795,12 +806,23 @@ pub fn serve() -> ExitCode {
                     }
                     Some(c) => {
                         let keep = (*command == "open-rom-keep").then_some(&mut kept);
-                        futures_lite::future::block_on(open_rom(c, id, keep))
+                        futures_lite::future::block_on(open_rom(c, id, MAX_FDS, keep))
                     }
                     None => "error no-such-connection".into(),
                 };
                 let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
                 say(&out, &format!("{kind} {} {rest}", n.unwrap_or(usize::MAX)));
+            }
+            ["open-rom", n, id, max] => {
+                let conn = n.parse::<usize>().ok().and_then(|n| conns.get(n));
+                let reply = match (conn.and_then(Option::as_ref), max.parse()) {
+                    (Some(c), Ok(max)) => {
+                        futures_lite::future::block_on(open_rom(c, id, max, None))
+                    }
+                    _ => "error no-such-connection".into(),
+                };
+                let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
+                say(&out, &format!("{kind} {n} {rest}"));
             }
             ["art-both", n, m, ids, rom] => {
                 let conn = |n: &str| conns.get(n.parse::<usize>().ok()?)?.as_ref();
