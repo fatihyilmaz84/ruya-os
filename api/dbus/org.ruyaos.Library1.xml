@@ -425,8 +425,10 @@
            installation  "system" (the Store, .play packages) or "image" (the image's own apps)
            commit        the deployed Flatpak commit, 64 lowercase hex digits; "" the app is
                          installed and its build cannot be told now: Flatpak is changing it, or was
-                         stopped while it did (a power cut), which stays until the app is installed
-                         or removed again. Its maker is "" too. A client keeps what it holds for
+                         stopped while it did (a power cut). The second stays: after a stopped
+                         first install until the app is removed, after a stopped uninstall (Flatpak
+                         refuses another one) until it is installed again, which takes two
+                         installs. Its maker is "" too. A client keeps what it holds for
                          the app and lets none of it count;
            maker         "image": an app of the image's installation;
                          "play:<claim>": a signed .play; the claim (32 lowercase hex digits) belongs to
