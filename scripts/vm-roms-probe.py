@@ -586,10 +586,10 @@ def role_gd_call(sock, member):
         print(f"CALL failed {type(e).__name__}: {e}")
 
 
-# The ROM import helper's wire, version 2 (services/ruya-romimport-wire/src/wire.rs) and its codes
+# The ROM import helper's wire, version 3 (services/ruya-romimport-wire/src/wire.rs) and its codes
 # (services/ruya-romimport-wire/src/problem.rs; services/ruya-romimport/tests/probe_codes.rs holds
 # these tables and the version to the crate's).
-ROMIMPORT_VERSION = 2
+ROMIMPORT_VERSION = 3
 ROMIMPORT_SOCKET = "/run/ruya-romimport.sock"
 PROBLEMS = {
     1: "unreadable",
@@ -686,7 +686,8 @@ def romimport_line(msg):
         return f"ENTRY {ek} path={path} inner={inner} members={count} discs={discs} primary={members[primary][3]} names={names} staged={staged}", False
     if kind == 5:
         walked, entries, problems, size = w.num("I", 4), w.num("I", 4), w.num("I", 4), w.num("Q", 8)
-        return f"DONE walked={walked} entries={entries} problems={problems} bytes={size}", True
+        not_games = w.num("I", 4)
+        return f"DONE walked={walked} entries={entries} problems={problems} bytes={size} not_games={not_games}", True
     if kind == 6:
         code = w.u8()
         return f"FAILED {FAILURES.get(code, code)}", True
@@ -696,11 +697,12 @@ def romimport_line(msg):
     if kind == 8:
         group = w.str() or "-"
         ek = ENTRY_KINDS.get(w.u8(), "?")
+        unchecked = w.u8()
         discs, count = w.num("H", 2), w.num("H", 2)
         members = [(w.str(), w.num("Q", 8)) for _ in range(count)]
         names = ",".join(m[0] for m in members)
         size = sum(m[1] for m in members)
-        return f"SCANENTRY {ek} group={group} members={count} discs={discs} bytes={size} names={names}", False
+        return f"SCANENTRY {ek} group={group} members={count} discs={discs} unchecked={unchecked} bytes={size} names={names}", False
     if kind == 9:
         title = w.str()
         missing = [w.str() for _ in range(w.u8())]

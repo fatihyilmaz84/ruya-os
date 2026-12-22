@@ -676,7 +676,14 @@
            eta_s        u  seconds left, 0 when unknown
            started      x  when it started, seconds since the epoch
            finished     x  when it finished; 0 before
+           added        u  the games an import added to the collection, each set once
+           duplicates   u  the games it found there already
+           not_games    u  the files it met that are not games
+           problems     u  everything else it refused
            mine         b  the caller's profile started it
+
+         added, duplicates, not_games and problems are 0 while the job runs and final once it is
+         finished, however it ended. They are counts: which files they are is not told to an app.
 
          "ok", "not-an-app", "not-allowed", "rate-limited", "failed". -->
     <method name="ListJobs">

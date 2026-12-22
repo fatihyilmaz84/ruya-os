@@ -5263,7 +5263,9 @@ if tool == "busctl":
         elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
             # RUY-2060 (import): the zipped cartridge's drive, its scan ended.
             rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}
-            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [], [], []])))
+            rows = [{"system": var("s", s), "games": var("u", 1), "multi_disc": var("u", 0), "bytes": var("t", b),
+                     "unchecked": var("u", int(s == "" and "unchecked_lost" not in bugs))} for s, b in (("nes", 256), ("gb", 128), ("", 4096))]
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, rows, [], []])))
         elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso")):
             # RUY-1899 (signature): the synthetic xiso is the xbox row (sig_row: the "" row, as before the signature);
             # RUY-1900: the PlayStation discs are the psx and ps2 rows (sig_ps_row: one "" row of both, as before A19).
@@ -5273,7 +5275,7 @@ if tool == "busctl":
             for k, v in (("files", 3), ("folders", 1), ("games", 3), ("duplicates", 0), ("not_games", 0), ("incomplete", 0), ("problems", 0)):
                 rec[k] = var("u", v)
             rec["bytes"] = var("t", sum(sizes.values()))
-            row = lambda system, games, size: {"system": var("s", system), "games": var("u", games), "multi_disc": var("u", 0), "bytes": var("t", size)}
+            row = lambda system, games, size: {"system": var("s", system), "games": var("u", games), "multi_disc": var("u", 0), "bytes": var("t", size), "unchecked": var("u", 0)}
             rows = [row("" if "sig_row" in bugs else "xbox", 1, sizes["Signed.iso"])]
             if "sig_ps_row" in bugs:
                 rows.append(row("", 2, sizes["Ps1.bin"] + sizes["Ps2.iso"]))
@@ -5304,7 +5306,7 @@ if tool == "busctl":
             for k, v in (("files", files), ("folders", 4), ("games", games), ("duplicates", dup), ("not_games", 2), ("incomplete", 1), ("problems", int(locked))):
                 rec[k] = var("u", v)
             rec["bytes"] = var("t", total)
-            systems = [{"system": var("s", r[0]), "games": var("u", r[1]), "multi_disc": var("u", r[2]), "bytes": var("t", r[3])} for r in rows]
+            systems = [{"system": var("s", r[0]), "games": var("u", r[1]), "multi_disc": var("u", r[2]), "bytes": var("t", r[3]), "unchecked": var("u", 0)} for r in rows]
             missing = "m3u/Two (Disc 2).chd" if "scan_path" in bugs else "Two (Disc 2).chd"
             incomplete = [{"title": var("s", "Two"), "missing": var("as", [missing])}]
             print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, systems, incomplete, problems])))
@@ -5321,6 +5323,14 @@ if tool == "busctl":
         elif rest[1] != "stick-1" or (scan is not None and scan not in held):
             print('ss "not-found" ""')
         else:
+            # RUY-1960: which import the job is, by what the drive holds: "first" and "again" of the whole stick (no scan),
+            # "zip" (cart.zip), "sig" (the signature discs) or "gb" (the scan's).
+            kind_p = os.path.join(rt, "import-kind")
+            here = lambda *p: os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", *p))
+            before = open(kind_p).read() if os.path.exists(kind_p) else ""
+            kind = ("again" if before == "first" else "first") if scan is None else "zip" if here("ruya-roms-check", "cart.zip") \
+                else "sig" if here("ruya-roms-signature", "Signed.iso") else "gb"
+            open(kind_p, "w").write(kind)
             if scan is not None:
                 # RUY-1745: the import of a scan takes it; with `systems` ["gb"] the index gains the gb entry
                 # alone (import_every: every group of the drive, as an import that ignored `systems`).
@@ -5369,7 +5379,35 @@ if tool == "busctl":
                "phase": var("s", "scan" if "job_failed" in bugs else "copy")}
         if "mine_served" in bugs:
             rec["mine"] = var("b", True)
+        # What the import did (RUY-1960): added, duplicates, not_games, problems.
+        kind_p = os.path.join(rt, "import-kind")
+        kind = open(kind_p).read() if os.path.exists(kind_p) else "first"
+        did = {"first": (5, 0, 0, 3), "again": (0, 5, 0, 3), "zip": (1, 0, 0, 0), "sig": (3, 0, 0, 0), "gb": (1, 0, 2, 2)}[kind]
+        if "dups_problems" in bugs:   # one count for both, as the codes were kept before A21
+            did = (did[0], 0, did[2], did[1] + did[3])
+        if "counts_lost" not in bugs:
+            rec.update(zip(("added", "duplicates", "not_games", "problems"), (var("u", n) for n in did)))
+        if "names_listed" in bugs:
+            rec["file"] = var("s", "ruya-roms-check/cue/Missing.cue")
         print(json.dumps(var("sa(sa{sv})", ["ok", [["check", rec]]])))
+    elif member == "JobProblems":
+        # RUY-1960: the shell's alone; the problems, then (the stick again) the duplicates.
+        if not (who in ("root", "ruya-shell") or (who == "ruya-platform" and "platform_problems" in bugs)):
+            print(denied)
+        elif args[-1] != "job-1":
+            print('saa{sv} "not-found" 0')
+        elif "--json=short" not in args:
+            print('saa{sv} "ok" 0')
+        else:
+            root = os.path.join(rt, "media", "ruya-shell", "STICK") + "/" if "problems_path" in bugs else ""
+            row = lambda f, m, r, c: {"file": var("s", root + "ruya-roms-check/" + f), "member": var("s", m), "reason": var("s", r), "code": var("s", c)}
+            rows = [row("cue/Missing.cue", "", "bad-set", "member-missing"), row("zip/Set.zip", "../evil.nes", "bad-name", "unsafe-path"),
+                    row("zip/Set.zip", "inner.zip", "unsupported", "nested-archive")]
+            if open(os.path.join(rt, "import-kind")).read() == "again":
+                dups = [row(f, m, "duplicate", "duplicate") for f, m in (("cue/Game.cue", ""), ("good.nes", ""), ("m3u/Game.m3u", ""),
+                                                                       ("snes/Headered.smc", ""), ("zip/Set.zip", "Set/Set.cue"))]
+                rows = dups + rows if "problems_order" in bugs else rows + dups
+            print(json.dumps(var("saa{sv}", ["ok", [] if "problems_lost" in bugs else rows])))
     elif member == "CancelJob":
         rest = args[args.index(member) + 1:]
         print('s "ok"' if rest[2] == "check" or "cancel_any" in bugs else 's "not-allowed"')
@@ -5537,14 +5575,14 @@ if tool == "probe" and args[0] in ("romscan", "romimport") and zips_drive and os
         print("PROBLEM bad-archive path=Goku.zip inner=")
     if args[0] == "romscan":
         if not bad_zip:
-            print("SCANENTRY file group=gba members=1 discs=1 bytes=262144 names=Goku (TorrentZip).gba")
-        print("SCANENTRY file group=nes members=1 discs=1 bytes=40976 names=Sonic (7z).nes")
+            print("SCANENTRY file group=gba members=1 discs=1 unchecked=0 bytes=262144 names=Goku (TorrentZip).gba")
+        print("SCANENTRY file group=nes members=1 discs=1 unchecked=0 bytes=40976 names=Sonic (7z).nes")
         print("SCANDONE files=2 folders=0 not_games=0 incomplete=0 problems=%d" % bad_zip)
     else:
         if not bad_zip:
             print("ENTRY file path=Goku.zip inner=Goku (TorrentZip).gba members=1 discs=1 primary=%s names=Goku (TorrentZip).gba staged=1" % ("0" * 40))
         print("ENTRY file path=Sonic.7z inner=Sonic (7z).nes members=1 discs=1 primary=%s names=Sonic (7z).nes staged=2" % ("0" * 40))
-        print("DONE walked=2 entries=%d problems=%d bytes=303120" % (2 - bad_zip, bad_zip))
+        print("DONE walked=2 entries=%d problems=%d bytes=303120 not_games=0" % (2 - bad_zip, bad_zip))
     sys.exit(0)
 if tool == "probe" and args[0] in ("romscan", "romimport") and os.path.isfile(os.path.join(args[1], "isolinux", "isolinux.bin")):
     # RUY-1871 (ADR-048 A20): what the real helper sends for the boot-tree stick (checked on the host against the
@@ -5561,11 +5599,11 @@ if tool == "probe" and args[0] in ("romscan", "romimport") and os.path.isfile(os
     if args[0] == "romscan":
         print("ARCHIVE Documents.zip")
         for kind, group, rel, names in games:
-            print("SCANENTRY %s group=%s members=%d discs=1 bytes=%d names=%s" % (kind, group, len(names),
+            print("SCANENTRY %s group=%s members=%d discs=1 unchecked=0 bytes=%d names=%s" % (kind, group, len(names),
                   sum(size(os.path.join(folder(rel), n)) for n in names), ",".join(names)))
         if "boot_needs_system" in bugs:
             for rel, name in junk:
-                print("SCANENTRY file group=- members=1 discs=1 bytes=%d names=%s" % (size(rel), name))
+                print("SCANENTRY file group=- members=1 discs=1 unchecked=0 bytes=%d names=%s" % (size(rel), name))
         print("SCANDONE files=15 folders=7 not_games=%d incomplete=0 problems=0" % (7 if "boot_needs_system" in bugs else 12))
     else:
         print("ARCHIVE Documents.zip")
@@ -5578,7 +5616,7 @@ if tool == "probe" and args[0] in ("romscan", "romimport") and os.path.isfile(os
             n += len(names)
             print("ENTRY %s path=%s inner= members=%d discs=1 primary=%s names=%s staged=%s" % (kind, rel, len(names), "0" * 40,
                   ",".join(names), ",".join(str(s) for s in staged)))
-        print("DONE walked=22 entries=%d problems=0 bytes=0" % len(entries))
+        print("DONE walked=22 entries=%d problems=0 bytes=0 not_games=%d" % (len(entries), 16 - len(entries)))
         for s in range(1, n + 1):
             print("STAGED %d 640 ruya-romimport ruya-romstage 1" % s)
     sys.exit(0)
@@ -5587,10 +5625,10 @@ if tool == "probe" and args[0] == "romscan" and os.path.isfile(os.path.join(args
     # helper and its xiso fixture); sig_unsigned: as the helper did before RUY-1899, the xiso a "" entry.
     # RUY-1900: the PlayStation discs by their iso9660 lookup (sig_ps_unsigned: as the helper did before A19, not games).
     size = lambda n: os.path.getsize(os.path.join(args[1], n))
-    print("SCANENTRY file group=%s members=1 discs=1 bytes=%d names=Signed.iso" % ("-" if "sig_unsigned" in bugs else "xbox", size("Signed.iso")))
+    print("SCANENTRY file group=%s members=1 discs=1 unchecked=0 bytes=%d names=Signed.iso" % ("-" if "sig_unsigned" in bugs else "xbox", size("Signed.iso")))
     if "sig_ps_unsigned" not in bugs:
-        print("SCANENTRY file group=psx members=1 discs=1 bytes=%d names=Ps1.bin" % size("Ps1.bin"))
-        print("SCANENTRY file group=ps2 members=1 discs=1 bytes=%d names=Ps2.iso" % size("Ps2.iso"))
+        print("SCANENTRY file group=psx members=1 discs=1 unchecked=0 bytes=%d names=Ps1.bin" % size("Ps1.bin"))
+        print("SCANENTRY file group=ps2 members=1 discs=1 unchecked=0 bytes=%d names=Ps2.iso" % size("Ps2.iso"))
     print("SCANDONE files=3 folders=0 not_games=%d incomplete=0 problems=0" % (2 if "sig_ps_unsigned" in bugs else 0))
     sys.exit(0)
 if tool == "probe" and args[0] == "romscan":
@@ -5611,13 +5649,13 @@ if tool == "probe" and args[0] == "romscan":
         print("INCOMPLETE title=Missing missing=Missing.bin")
     tracks = ["Game (Track %d).bin" % n for n in (1, 2, 3)]
     game = ["Game.cue"] + tracks
-    print("SCANENTRY cue group=- members=4 discs=1 bytes=%d names=%s" % (sum(size("cue/" + n) for n in game), ",".join(game)))
+    print("SCANENTRY cue group=- members=4 discs=1 unchecked=0 bytes=%d names=%s" % (sum(size("cue/" + n) for n in game), ",".join(game)))
     discs = ["Game.m3u", "Game (Disc 1).cue", "Game (Disc 1).bin", "Game (Disc 2).cue", "Game (Disc 2).bin"]
-    print("SCANENTRY m3u group=- members=5 discs=%d bytes=%d names=%s" % (1 if "m3u_discs" in bugs else 2, sum(size("m3u/" + n) for n in discs), ",".join(discs)))
-    print("SCANENTRY cue group=- members=2 discs=1 bytes=4200 names=Set.cue,Set.bin")
-    print("SCANENTRY file group=%s members=1 discs=1 bytes=%d names=good.nes" % ("-" if "scan_group" in bugs else "nes", size("good.nes")))
+    print("SCANENTRY m3u group=- members=5 discs=%d unchecked=0 bytes=%d names=%s" % (1 if "m3u_discs" in bugs else 2, sum(size("m3u/" + n) for n in discs), ",".join(discs)))
+    print("SCANENTRY cue group=- members=2 discs=1 unchecked=0 bytes=4200 names=Set.cue,Set.bin")
+    print("SCANENTRY file group=%s members=1 discs=1 unchecked=0 bytes=%d names=good.nes" % ("-" if "scan_group" in bugs else "nes", size("good.nes")))
     if "scan_games" in bugs:
-        print("SCANENTRY file group=- members=1 discs=1 bytes=8 names=README.txt")
+        print("SCANENTRY file group=- members=1 discs=1 unchecked=0 bytes=8 names=README.txt")
     if "scan_staged" in bugs:
         os.makedirs(os.path.join(rt, "romstage"), exist_ok=True)
         open(os.path.join(rt, "romstage", "1"), "w").close()
@@ -5653,7 +5691,7 @@ if tool == "probe" and args[0] == "romimport":
     # The headered .smc: the sha1 of the bytes after its copier header (ADR-048 A23), of the whole file with smc_whole.
     smc = open(os.path.join(drive, "snes/Headered.smc"), "rb").read()
     print("ENTRY file path=snes/Headered.smc inner= members=1 discs=1 primary=%s names=Headered.smc staged=13" % hashlib.sha1(smc if "smc_whole" in bugs else smc[512:]).hexdigest())
-    print("DONE walked=18 entries=%d problems=4 bytes=24712" % (7 if "set_split" in bugs else 5))
+    print("DONE walked=18 entries=%d problems=4 bytes=24712 not_games=0" % (7 if "set_split" in bugs else 5))
     for n in range(1, 14):
         print("STAGED %d %s ruya-romimport ruya-romstage 2352" % (n, "644" if "staged_644" in bugs and n == 3 else "640"))
     sys.exit(0)
@@ -5815,7 +5853,7 @@ roms() { # <mode> [<argument>]; FAKE_BUG in the environment
         "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_UID:-980}" "${GD_EFF:-0000000000000000}" "${GD_BND:-0000000000000000}" > "$rt/proc/100/status"
     printf 'Inter-|   Receive\n face |bytes\n    lo: 0 0\n' > "$rt/proc/100/net/dev"
     [ -n "${GD_NET:-}" ] && printf '  eth0: 0 0\n' >> "$rt/proc/100/net/dev"
-    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut"; mkdir -p "$rt/gdrun" "$rt/romart"
+    rm -f "$rt/mounted" "$rt/binds" "$rt/ident-log" "$rt/scan-held" "$rt/scan-n" "$rt/scan-platform" "$rt/unplugged" "$rt/art-cut" "$rt/import-kind"; mkdir -p "$rt/gdrun" "$rt/romart"
     FAKE_RT="$rt" ROMS_COLL="$rt/coll" ROMS_STATE="$rt/state" ROMS_SYSTEMS="$rt/systems.toml" ROMS_PROC="$rt/proc" ROMS_WORK="$rt/work" ROMS_ART="$rt/romart" \
         ROMS_MEDIA="$rt/media/ruya-shell" ROMS_GD_RUN="$rt/gdrun" ROMS_STAGE="$rt/romstage" ROMS_IMPORT_SOCK="$rt/ruya-romimport.sock" VMT_DEADLINES="$vmt_deadlines" \
         PATH="$rt/bin:$shims:$PATH" bash "$here/vm-roms-check.sh" "$@" 2>&1
@@ -6081,6 +6119,9 @@ for want in "PASS: ruya-romimport.socket is active" "PASS: $rt/ruya-romimport.so
     "PASS: ImportAvailable is true with the stick (stick-1)" \
     "PASS: an Import with no owner is not-allowed" "PASS: an Import of a volume Devices1 does not list is not-found" \
     "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the five new ids" \
+    "PASS: ruya-platform may not call JobProblems (the shell's)" "PASS: JobProblems (as ruya-shell) names the three problems from the drive's root" \
+    "PASS: ListJobs names no file of the drive" "PASS: JobProblems of no job is not-found" "PASS: a second import of the stick adds nothing" \
+    "PASS: its JobProblems has the three problems first, then the five duplicates" "PASS: the zipped disc image is the one game the scan could not check" \
     "PASS: JobChanged carried the owner and the final state" "PASS: ManageList (as ruya-platform) has the nes and the snes file" \
     "PASS: ListEntries (as ruya-platform) lists the nes and the snes file" "PASS: CancelJob by another profile, not an admin, is not-allowed" \
     "PASS: CancelJob of the finished job by its owner is ok" "PASS: the imported entries are deleted again" \
@@ -6120,7 +6161,17 @@ mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
 for case in "journal_names:FAIL: the helper's journal names a file that is no problem" "down:FAIL: ruya-romimport.socket is not active" \
     "journal_silent:FAIL: the helper's journal names the problem member-missing with its file" \
     "unavailable:FAIL: ImportAvailable is true with the stick" "job_failed:FAIL: the job finished ok in its copy phase" \
-    "mine_served:FAIL: the job finished ok in its copy phase"; do
+    "mine_served:FAIL: the job finished ok in its copy phase" "counts_lost:FAIL: the job finished ok in its copy phase" \
+    "dups_problems:FAIL: a second import of the stick adds nothing" "names_listed:FAIL: ListJobs names a file of the drive"; do
+    roms_case import "$case"
+done
+
+#@@ section roms-import-problems uses roms-fake
+# import: each bug of JobProblems and of the scan's unchecked count (RUY-1960).
+mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
+for case in "platform_problems:FAIL: ruya-platform may not call JobProblems" "problems_lost:FAIL: JobProblems (as ruya-shell) names the three problems" \
+    "problems_path:FAIL: JobProblems (as ruya-shell) names the three problems" "problems_order:FAIL: its JobProblems has the three problems first" \
+    "unchecked_lost:FAIL: the zipped disc image is the one game the scan could not check"; do
     roms_case import "$case"
 done
 
@@ -6151,7 +6202,7 @@ for want in "PASS: the loose file is one entry of its system" "PASS: the cue and
     "PASS: the Saturn cue set is the saturn game by its track's signature" "PASS: the GameCube disc is the gamecube game by its signature" \
     "PASS: notes.md is no game (md needs the Mega Drive's SEGA, RUY-1903)" "PASS: four entries: no boot file, ISO, document, picture or notes.md" \
     "PASS: nothing on the stick needs a system" "PASS: the scan counts the other 12 files and zip members as not games, no problem" \
-    "PASS: the import is done with the four entries and no problem" "PASS: the import staged the games' 5 files only" \
+    "PASS: the import is done with the four entries, no problem and the scan's 12 not games" "PASS: the import staged the games' 5 files only" \
     "PASS: no boot file, ISO, document or picture is an entry" \
     "PASS: ruya-platform may not call Scan" "PASS: ruya-platform may not call ScanResult" "PASS: ruya-platform may not call CancelScan" \
     "PASS: ruya-shell's Scan answers ok and a scan id (scan-1)" "PASS: the scan ended ok with exact counts" "PASS: its rows: nes, snes, gb, then the cue" \
@@ -9402,6 +9453,9 @@ if tool == "probe":
                 time.sleep(0.05)
             load()
             print("response none" if "no_response" in bugs or not st.get("answered") else "response req-1 cancelled")
+        elif word == "jobs":
+            s = call(i, "ListJobs", user)
+            print("jobs " + s + ("" if s != "ok" else " 0 0" if "no_jobs" in bugs else " 2 1" if "job_counts" in bugs else " 2 2"))
         elif word.startswith("OpenArt="):
             print(open_art(i, word.split("=", 1)[1], user), flush=True)
         elif word == "DeleteArtwork":
@@ -9611,13 +9665,14 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
 }
 # The good run and the mutation runs at once (a run of the mode is about half a minute here). Each FAKE_BUG breaks one
 # rule and fails its own line; the bugs of one run touch different steps, so none hides another's line.
-mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only play_unanswered,seed_failed hub_left art_rdwr,art_unannounced art_refused art_role_ignored std_stays leftover"
+mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_impersonation,no_keys,unsandboxed_ok,leak_response,admits_before_regrant,closed_unsaid spawn_records,no_regrant,no_response,args_unread,no_match,sandbox_gone,still_listed run_dead,no_record no_sandbox_key,leak_closed remote_kept,scope_kept,art_kept play_admin_only,no_jobs play_unanswered,seed_failed hub_left art_rdwr,art_unannounced art_refused,job_counts art_role_ignored std_stays leftover"
 manage "$mb/good" &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
 out="$(cat "$mb/good.out")"
 for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-$mb_app.service" \
     "ruya-session sent the door its launch record (app-flatpak-$mb_app-10" "the launched instance, through its own xdg-dbus-proxy: ListSystems is ok" \
+    "each of the 2 jobs of ListJobs has the four counts and a boolean mine" \
     "its launch record is bound to app-flatpak-$mb_app-10" "admitted, every served member judges the arguments" \
     "(i) a plain run (app-flatpak-$mb_app-" "(ii) --command (" "(ii) --env (" "(ii) --runtime from /var (" "(ii) --app-path (an empty /app) (" \
     "(ii) --usr-path (" "(ii) --devel (" "(ii) --sandbox (app-flatpak-$mb_app-" "its sandbox has no system bus, it cannot reach the door" \
@@ -9663,6 +9718,7 @@ for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impe
     "still_listed:FAIL: ListAccessRequests still lists the answered req-1" \
     "admits_before_regrant:FAIL: before the re-grant: '" "no_regrant:FAIL: no re-grant of app-flatpak-$mb_app-" \
     "no_response:FAIL: the manager's ManageResponse: 'response none'" "args_unread:FAIL: the launched instance's calls with arguments not of their form" \
+    "job_counts:FAIL: ListJobs: 1 of 2 jobs have the four counts" \
     "play_admin_only:FAIL: the standard profile's manager: '" "play_unanswered:FAIL: the standard profile's Play: 'response none '" \
     "no_record:FAIL: no 'p1 app-flatpak-$mb_app-" "no_match:FAIL: B's match rules" \
     "sandbox_gone:FAIL: (ii) --sandbox: no instance with its sandbox's process came" \
@@ -9678,6 +9734,7 @@ for case in "no_binding:FAIL: (i) a plain run (app-flatpak-$mb_app-" "binds_impe
     expect_contains "platform manage: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "platform manage: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
 done
+expect_contains "platform manage: no_jobs: no job kept is told, not failed" "$(cat "$mb/bug-play_admin_only,no_jobs.out" 2>&1)" "info: ListJobs is empty"
 # A Hub left open is named first and the mode goes no further: nothing of it ran, so no later `failed` is read for the Hub.
 out="$(cat "$mb/bug-hub_left.out" 2>&1)"
 expect_contains "platform manage: hub_left says to reset the console" "$out" "vm-goto.ps1 home"

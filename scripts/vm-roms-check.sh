@@ -58,7 +58,9 @@
 #            ListJobs shows it finished ok, its owner and no `mine`; busctl monitor saw
 #            EntriesChanged with the five ids and JobChanged with the owner and the final state; ManageList as
 #            ruya-platform lists the nes and the snes file and the three sets (one entry each, needing a system),
-#            ListEntries the two files, and the headered .smc by its dump's sha1 with `header` 512; CancelJob by another profile is not-allowed, by the owner ok; the entries are deleted. Then (ADR-048 A25
+#            ListEntries the two files, and the headered .smc by its dump's sha1 with `header` 512; the job counts five added and
+#            three problems, which JobProblems names to ruya-shell (ruya-platform is AccessDenied) and ListJobs does not; a second
+#            import of the stick counts five duplicates and none added (RUY-1960); CancelJob by another profile is not-allowed, by the owner ok; the entries are deleted. Then (ADR-048 A25
 #            point 3, RUY-2060) a zipped .nes beside a loose .gb on the stick, scanned and imported with `systems`
 #            ["nes"]: the index gains the zipped cartridge alone; it is deleted and the fixture removed again
 #   scan     the helper's scan (ADR-048 A16 point 2, RUY-1744): the import's fixture drive plus a README.txt
@@ -641,7 +643,7 @@ check_manage() {
     # The shell's members: never ruya-platform's; the shell's calls reach the service.
     platform_denied "CountEntries a{sv} 0" "EntriesOn sas internal 0" "Delete as 1 $ghost" "Move asss 1 $ghost internal p1" \
         "AddLocation s /org/freedesktop/UDisks2/block_devices/sdz1" "RemoveLocation s $ghost" "Import ssa{sv} vol p1 0" \
-        "${scan_members[@]}"
+        "${scan_members[@]}" "JobProblems s job-1"
     expect "ruya-shell may call Delete (an id no entry has: ok, none removed)" \
         "$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Delete as 1 "$ghost")" '^sas "ok" 0$'
     out="$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Move asss 1 "$ghost" internal p1)"
@@ -860,13 +862,18 @@ PY
     [ "${2:-}" = nolink ] || ln -s /etc/shadow "$1/link.nes"
 }
 
-# zipped_drive <dir>: a cartridge in a zip, and a loose one of another system beside it (RUY-2060).
+# zipped_drive <dir>: a cartridge in a zip, a loose one of another system beside it (RUY-2060) and a disc image in a zip,
+# which only the import can check (ADR-048 A25 point 2).
 zipped_drive() {
     write_drive "$1" <<'PY'
 archive = io.BytesIO()
 with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("Zipped.nes", os.urandom(256))
 put("cart.zip", archive.getvalue())
+disc = io.BytesIO()
+with zipfile.ZipFile(disc, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("Zipped.iso", os.urandom(4096))
+put("disc.zip", disc.getvalue())
 put("beside.gb", os.urandom(128))
 PY
 }
@@ -939,7 +946,7 @@ check_import() {
     expect "the zip's ../ entry is refused" "$out" '^PROBLEM unsafe-path path=zip/Set\.zip inner=\.\./evil\.nes$'
     expect "the zip inside the zip is not unpacked" "$out" '^PROBLEM nested-archive path=zip/Set\.zip inner=inner\.zip$'
     expect "the cue with a missing track is refused" "$out" '^PROBLEM member-missing path=cue/Missing\.cue inner=$'
-    expect "the job is done with five entries" "$out" '^DONE walked=[0-9]+ entries=5 problems=4 '
+    expect "the job is done with five entries" "$out" '^DONE walked=[0-9]+ entries=5 problems=4 bytes=[0-9]+ not_games=0$'
     if [ "$(echo "$out" | grep -c '^ENTRY')" = 5 ]; then pass "no set member is an entry of its own"; else bad "$(echo "$out" | grep -c '^ENTRY') entries, want 5"; fi
     out2="$(echo "$out" | grep '^STAGED')"
     if [ "$(echo "$out2" | grep -c .)" = 13 ] && ! echo "$out2" | grep -vqE "^STAGED [0-9]+ 640 $imp_user $stage_group [0-9]+$"; then
@@ -973,12 +980,12 @@ check_scan() {
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(SCANENTRY|INCOMPLETE|PROBLEM|SCANDONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
-    expect "the loose file is one entry of its system, its size from the drive" "$out" '^SCANENTRY file group=nes members=1 discs=1 bytes=256 names=good\.nes$'
+    expect "the loose file is one entry of its system, its size from the drive" "$out" '^SCANENTRY file group=nes members=1 discs=1 unchecked=0 bytes=256 names=good\.nes$'
     expect "the cue and its three tracks are one entry that needs a system" "$out" \
-        '^SCANENTRY cue group=- members=4 discs=1 bytes=[0-9]+ names=Game\.cue,Game \(Track 1\)\.bin,Game \(Track 2\)\.bin,Game \(Track 3\)\.bin$'
+        '^SCANENTRY cue group=- members=4 discs=1 unchecked=0 bytes=[0-9]+ names=Game\.cue,Game \(Track 1\)\.bin,Game \(Track 2\)\.bin,Game \(Track 3\)\.bin$'
     expect "the m3u of two discs is one entry, its disc count 2" "$out" \
-        '^SCANENTRY m3u group=- members=5 discs=2 bytes=[0-9]+ names=Game\.m3u,Game \(Disc 1\)\.cue,Game \(Disc 1\)\.bin,Game \(Disc 2\)\.cue,Game \(Disc 2\)\.bin$'
-    expect "the zip's cue set is one entry, read from its header and its descriptor" "$out" '^SCANENTRY cue group=- members=2 discs=1 bytes=[0-9]+ names=Set\.cue,Set\.bin$'
+        '^SCANENTRY m3u group=- members=5 discs=2 unchecked=0 bytes=[0-9]+ names=Game\.m3u,Game \(Disc 1\)\.cue,Game \(Disc 1\)\.bin,Game \(Disc 2\)\.cue,Game \(Disc 2\)\.bin$'
+    expect "the zip's cue set is one entry, read from its header and its descriptor" "$out" '^SCANENTRY cue group=- members=2 discs=1 unchecked=0 bytes=[0-9]+ names=Set\.cue,Set\.bin$'
     expect "the cue with a missing track is incomplete, named by its stem and the missing file" "$out" '^INCOMPLETE title=Missing missing=Missing\.bin$'
     expect "the symlink is refused, never followed" "$out" '^PROBLEM link-or-device path=link\.nes inner=$'
     expect "the zip's ../ entry is refused" "$out" '^PROBLEM unsafe-path path=zip/Set\.zip inner=\.\./evil\.nes$'
@@ -1052,11 +1059,11 @@ check_scan_boot_tree() {
     boot_tree_drive "$drive" || { bad "cannot make the boot-tree drive"; return; }
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(SCANENTRY|INCOMPLETE|PROBLEM|SCANDONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
-    expect "the iNES cartridge is the nes game" "$out" '^SCANENTRY file group=nes members=1 discs=1 bytes=[0-9]+ names=Zelda\.nes$'
-    expect "the GBA cartridge is the gba game" "$out" '^SCANENTRY file group=gba members=1 discs=1 bytes=[0-9]+ names=Advance\.gba$'
+    expect "the iNES cartridge is the nes game" "$out" '^SCANENTRY file group=nes members=1 discs=1 unchecked=0 bytes=[0-9]+ names=Zelda\.nes$'
+    expect "the GBA cartridge is the gba game" "$out" '^SCANENTRY file group=gba members=1 discs=1 unchecked=0 bytes=[0-9]+ names=Advance\.gba$'
     expect "the Saturn cue set is the saturn game by its track's signature" "$out" \
-        '^SCANENTRY cue group=saturn members=2 discs=1 bytes=[0-9]+ names=Panzer\.cue,Panzer \(Track 1\)\.bin$'
-    expect "the GameCube disc is the gamecube game by its signature" "$out" '^SCANENTRY file group=gamecube members=1 discs=1 bytes=4096 names=Cube\.iso$'
+        '^SCANENTRY cue group=saturn members=2 discs=1 unchecked=0 bytes=[0-9]+ names=Panzer\.cue,Panzer \(Track 1\)\.bin$'
+    expect "the GameCube disc is the gamecube game by its signature" "$out" '^SCANENTRY file group=gamecube members=1 discs=1 unchecked=0 bytes=4096 names=Cube\.iso$'
     if echo "$out" | grep -qE '^SCANENTRY .*names=notes\.md'; then bad "notes.md is an entry: '$(echo "$out" | grep -E 'names=notes\.md' | head -1)'"
     else pass "notes.md is no game (md needs the Mega Drive's SEGA, RUY-1903)"; fi
     if [ "$(echo "$out" | grep -c '^SCANENTRY')" = 4 ]; then pass "four entries: no boot file, ISO, document, picture or notes.md"
@@ -1067,7 +1074,7 @@ check_scan_boot_tree() {
         '^SCANDONE files=[0-9]+ folders=[0-9]+ not_games=12 incomplete=0 problems=0$'
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "$job" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(ENTRY|PROBLEM|DONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
-    expect "the import is done with the four entries and no problem" "$out" '^DONE walked=[0-9]+ entries=4 problems=0 '
+    expect "the import is done with the four entries, no problem and the scan's 12 not games" "$out" '^DONE walked=[0-9]+ entries=4 problems=0 bytes=[0-9]+ not_games=12$'
     if [ "$(echo "$out" | grep -c '^STAGED')" = 5 ]; then pass "the import staged the games' 5 files only"
     else bad "$(echo "$out" | grep -c '^STAGED') files staged, want 5"; fi
     if echo "$out" | grep -qE '^ENTRY .*names=(isolinux\.bin|kernel\.img|pxeboot\.img|boot\.img|Fedora-Live\.iso|report\.pdf|photo\.jpg|screen\.png)'; then
@@ -1111,8 +1118,8 @@ put("dup.nes", os.urandom(64))
 PY
 }
 # $scan_result_of, ScanResult's JSON on stdin: "STATE <status> <state> <status> <reason> files=.. folders=.. games=..
-# bytes=.. duplicates=.. not_games=.. incomplete=.. problems=..", then "SYSTEM <id, - for ""> <games> <multi_disc> <bytes>"
-# per row, "INCOMPLETE <title>|<missing, comma-separated>" per incomplete set and "PROBLEM <file>|<member>|<reason>|<code>"
+# bytes=.. duplicates=.. not_games=.. incomplete=.. problems=..", then "SYSTEM <id, - for ""> <games> <multi_disc> <bytes>
+# <unchecked>" per row, "INCOMPLETE <title>|<missing, comma-separated>" per incomplete set and "PROBLEM <file>|<member>|<reason>|<code>"
 # per named problem (RUY-1885); nothing when it is no such answer.
 scan_result_of='
 import json, sys
@@ -1124,7 +1131,7 @@ get = lambda r, k: r.get(k, {}).get("data")
 keys = ("files", "folders", "games", "bytes", "duplicates", "not_games", "incomplete", "problems")
 print("STATE", status, get(rec, "state") or "-", get(rec, "status") or "-", get(rec, "reason") or "-", *("%s=%s" % (k, get(rec, k)) for k in keys))
 for s in systems:
-    print("SYSTEM", get(s, "system") or "-", get(s, "games"), get(s, "multi_disc"), get(s, "bytes"))
+    print("SYSTEM", get(s, "system") or "-", get(s, "games"), get(s, "multi_disc"), get(s, "bytes"), get(s, "unchecked"))
 for i in incomplete:
     print("INCOMPLETE %s|%s" % (get(i, "title"), ",".join(get(i, "missing") or [])))
 for p in problems:
@@ -1240,14 +1247,14 @@ check_zips() {
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(SCANENTRY|PROBLEM|SCANDONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
-    expect "the scan lists the TorrentZip's gba game" "$out" '^SCANENTRY file group=gba members=1 discs=1 bytes=262144 names=Goku \(TorrentZip\)\.gba$'
-    expect "the scan lists the 7z's nes game" "$out" '^SCANENTRY file group=nes members=1 discs=1 bytes=40976 names=Sonic \(7z\)\.nes$'
+    expect "the scan lists the TorrentZip's gba game" "$out" '^SCANENTRY file group=gba members=1 discs=1 unchecked=0 bytes=262144 names=Goku \(TorrentZip\)\.gba$'
+    expect "the scan lists the 7z's nes game" "$out" '^SCANENTRY file group=nes members=1 discs=1 unchecked=0 bytes=40976 names=Sonic \(7z\)\.nes$'
     expect "the scan ends with two files and no problem" "$out" '^SCANDONE files=2 folders=[0-9]+ not_games=0 incomplete=0 problems=0$'
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romimport "$drive" "$job" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(ENTRY|PROBLEM|DONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
     expect "the import stages the TorrentZip's game" "$out" '^ENTRY file path=Goku\.zip inner=Goku \(TorrentZip\)\.gba members=1 discs=1 '
     expect "the import stages the 7z's game" "$out" '^ENTRY file path=Sonic\.7z inner=Sonic \(7z\)\.nes members=1 discs=1 '
-    expect "the import is done with two entries and no problem" "$out" '^DONE walked=[0-9]+ entries=2 problems=0 '
+    expect "the import is done with two entries and no problem" "$out" '^DONE walked=[0-9]+ entries=2 problems=0 bytes=[0-9]+ not_games=0$'
     out="$(journalctl -u 'ruya-romimport@*' --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "the helper's journal has the scan's totals, no problem" "$out" '^ruya-romimport: scanned: 2 files, [0-9]+ folders, 0 not games, 0 incomplete, 0 problems$'
     expect "and the import's, no problem" "$out" '^ruya-romimport: done: [0-9]+ walked, 2 entries, 0 problems, [0-9]+ bytes staged$'
@@ -1353,9 +1360,9 @@ check_signature() {
     ps2="$(wc -c < "$drive/Ps2.iso" | tr -d ' \r')"
     out="$(setpriv --reuid="$gd_user" --regid="$gd_user" --init-groups -- python3 -I "$helpers/vm-roms-probe.py" romscan "$drive" 2>&1 | tr -d '\r')"
     echo "$out" | grep -E '^(SCANENTRY|PROBLEM|SCANDONE|FAILED|REFUSED|EOF)' | sed 's/^/    /'
-    expect "the helper's scan files the synthetic xiso as xbox by its signature" "$out" "^SCANENTRY file group=xbox members=1 discs=1 bytes=$size names=Signed\.iso\$"
-    expect "the helper's scan files the synthetic PlayStation .bin as psx by its iso9660 lookup" "$out" "^SCANENTRY file group=psx members=1 discs=1 bytes=$ps1 names=Ps1\.bin\$"
-    expect "the helper's scan files the synthetic PS2 .iso as ps2 by its iso9660 lookup" "$out" "^SCANENTRY file group=ps2 members=1 discs=1 bytes=$ps2 names=Ps2\.iso\$"
+    expect "the helper's scan files the synthetic xiso as xbox by its signature" "$out" "^SCANENTRY file group=xbox members=1 discs=1 unchecked=0 bytes=$size names=Signed\.iso\$"
+    expect "the helper's scan files the synthetic PlayStation .bin as psx by its iso9660 lookup" "$out" "^SCANENTRY file group=psx members=1 discs=1 unchecked=0 bytes=$ps1 names=Ps1\.bin\$"
+    expect "the helper's scan files the synthetic PS2 .iso as ps2 by its iso9660 lookup" "$out" "^SCANENTRY file group=ps2 members=1 discs=1 unchecked=0 bytes=$ps2 names=Ps2\.iso\$"
     expect "the scan ends with three files and no problem" "$out" '^SCANDONE files=3 folders=[0-9]+ not_games=0 incomplete=0 problems=0$'
     if [ -z "$stick" ]; then
         echo "SKIP: the import over the bus needs a mounted removable volume in $media (see the header, import)"
@@ -1366,12 +1373,13 @@ check_signature() {
     out="$(scan_wait "$s")"
     echo "$out" | sed 's/^/    /'
     expect "the scan's rows are ps2, psx and xbox, with each disc's bytes" "$(echo "$out" | grep '^SYSTEM' | sort | tr '\n' ' ')" \
-        "^SYSTEM ps2 1 0 $ps2 SYSTEM psx 1 0 $ps1 SYSTEM xbox 1 0 $size \$"
+        "^SYSTEM ps2 1 0 $ps2 0 SYSTEM psx 1 0 $ps1 0 SYSTEM xbox 1 0 $size 0 \$"
     before="$(index_entries)"
     out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s" systems as 3 xbox psx ps2)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     if [ -n "$job" ]; then pass "Import of the scan with systems [xbox, psx, ps2] answers ok and a job id"; else bad "Import of the scan with systems [xbox, psx, ps2]: '$out'"; fi
-    expect "its job finished ok in its copy phase" "$(job_wait "$job")" '^check rom-import finished ok - copy no-mine$'
+    expect "its job finished ok in its copy phase, with its counts" "$(job_wait "$job")" \
+        '^check rom-import finished ok - copy no-mine added=3 duplicates=0 not_games=0 problems=0$'
     added="$(index_entries | grep -vxF -f <(echo "$before"))"
     echo "$added" | sed 's/^/    added: /'
     expect "the index gains exactly the three discs, each under its system" "$(echo "$added" | cut -d' ' -f2- | sort | tr '\n' ';')" \
@@ -1424,7 +1432,7 @@ check_scan_bus() {
     want="files=13 folders=4 games=4 bytes=$(( 256 + 512 + 128 + cue_bytes )) duplicates=1 not_games=2 incomplete=1 problems=1"
     expect "the scan ended ok with exact counts: 4 games, dup.nes a predicted duplicate, 2 not games, 1 incomplete, 1 problem" "$out" "^STATE ok finished ok - $want\$"
     expect "its rows: nes, snes, gb, then the cue that needs a system (systems.toml's order)" "$(echo "$out" | grep '^SYSTEM' | tr '\n' ' ')" \
-        "^SYSTEM nes 1 0 256 SYSTEM snes 1 0 512 SYSTEM gb 1 0 128 SYSTEM - 1 0 $cue_bytes \$"
+        "^SYSTEM nes 1 0 256 0 SYSTEM snes 1 0 512 0 SYSTEM gb 1 0 128 0 SYSTEM - 1 0 $cue_bytes 0 \$"
     expect "the m3u is incomplete, named by its stem and its missing disc" "$out" '^INCOMPLETE Two\|Two \(Disc 2\)\.chd$'
     # RUY-1885 (A16 point 12): the one problem a scan sees, named from the drive's root, never by the mount point.
     expect "the encrypted zip is the one problem, named from the drive's root" "$(echo "$out" | grep '^PROBLEM' | tr '\n' ';')" \
@@ -1439,7 +1447,9 @@ check_scan_bus() {
     out="$(shell_call Import 'ssa{sv}' "$vid" check 2 scan s "$s2" systems as 1 gb)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     if [ -n "$job" ]; then pass "Import of the scan with systems [gb] answers ok and a job id"; else bad "Import of the scan with systems [gb]: '$out'"; fi
-    expect "its job finished ok in its copy phase" "$(job_wait "$job")" '^check rom-import finished ok - copy no-mine$'
+    # The gb game; README.txt and cover.jpg; the encrypted zip and the m3u without its disc, whatever was chosen.
+    expect "its job finished ok in its copy phase, with its counts" "$(job_wait "$job")" \
+        '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=2 problems=2$'
     added="$(index_entries | grep -vxF -f <(echo "$before"))"
     echo "$added" | sed 's/^/    added: /'
     expect "the index gains exactly the gb entry, nothing of the other groups" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^gb game\.gb;$'
@@ -1511,7 +1521,8 @@ scan_dropped() {
 # signals_have <file> <program> <extended regex>: a line of what the program reads from a monitor's output matches (the
 # whole line), or the output has the fake's "withheld: <such a line>".
 signals_have() { grep -qE "^withheld: $3\$" "$1" 2>/dev/null || bus_json "$2" < "$1" | grep -qE "^$3\$"; }
-# $import_job_of <job>, ListJobs' JSON on stdin: "<owner> <kind> <state> <status> <reason> <phase> <mine?>", or nothing.
+# $import_job_of <job>, ListJobs' JSON on stdin: "<owner> <kind> <state> <status> <reason> <phase> <mine?>
+# added=.. duplicates=.. not_games=.. problems=.." (what the import did, RUY-1960), or nothing.
 import_job_of='
 import json, sys
 try:
@@ -1522,8 +1533,21 @@ for owner, rec in jobs:
     get = lambda k: rec.get(k, {}).get("data", "-")
     if get("id") == sys.argv[1]:
         print(owner, get("kind"), get("state"), get("status") or "-", get("reason") or "-", get("phase"),
-              "mine" if "mine" in rec else "no-mine")
+              "mine" if "mine" in rec else "no-mine", *("%s=%s" % (k, get(k)) for k in ("added", "duplicates", "not_games", "problems")))
 '
+# $job_problems_of, JobProblems' JSON on stdin: "STATE <status> <number of records>", then "PROBLEM <file>|<member>|<reason>|<code>"
+# per record in its order; nothing when it is no such answer.
+job_problems_of='
+import json, sys
+try:
+    status, problems = json.load(sys.stdin)["data"]
+except (ValueError, KeyError, TypeError):
+    sys.exit(0)
+print("STATE", status, len(problems))
+for p in problems:
+    print("PROBLEM %s" % "|".join(str(p.get(k, {}).get("data")) for k in ("file", "member", "reason", "code")))
+'
+job_problems() { as ruya-shell busctl --system --json=short call "$dest" "$opath" "$dest" JobProblems s "$1" | bus_json "$job_problems_of"; }
 # job_wait <job>: its ListJobs line ($import_job_of) once it finished, or the last one after $imp_wait s (nothing without
 # a job).
 job_wait() {
@@ -1576,12 +1600,14 @@ import_zipped() {
     zipped_drive "$2" || { bad "cannot write the zipped cartridge onto the stick"; return; }
     sync
     scan="$(scan_as_shell "$1")"
-    scan_wait "$scan" >/dev/null
+    expect "the zipped disc image is the one game the scan could not check" "$(scan_wait "$scan" | grep '^SYSTEM' | tr '\n' ' ')" \
+        '^SYSTEM nes 1 0 256 0 SYSTEM gb 1 0 128 0 SYSTEM - 1 0 4096 1 $'
     before="$(index_entries)"
     out="$(shell_call Import 'ssa{sv}' "$1" check 2 scan s "$scan" systems as 1 nes)"
     job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
     if [ -n "$job" ]; then pass "Import of the scan with systems [nes] answers ok and a job id"; else bad "Import of the scan with systems [nes]: '$out'"; fi
-    expect "the zipped import's job finished ok in its copy phase" "$(job_wait "$job")" '^check rom-import finished ok - copy no-mine$'
+    expect "the zipped import's job finished ok in its copy phase, with its counts" "$(job_wait "$job")" \
+        '^check rom-import finished ok - copy no-mine added=1 duplicates=0 not_games=0 problems=0$'
     added="$(index_entries | grep -vxF -f <(echo "$before"))"
     echo "$added" | sed 's/^/    added: /'
     expect "the zipped cartridge is filed under the chosen nes, and nothing else" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^nes Zipped\.nes;$'
@@ -1590,7 +1616,7 @@ import_zipped() {
 }
 
 check_import_bus() {
-    local stick vid mp dir out job i state mon signals ids n dump
+    local stick vid mp dir out job again i state mon signals ids n dump
     echo "--- import over the bus: GameData1.Import of a USB stick (RUY-1384)"
     stick="$(import_stick)"
     if [ -z "$stick" ]; then
@@ -1618,8 +1644,8 @@ check_import_bus() {
     [ -z "$job" ] || wait_for "$roms_wait" signals_have "$signals" "$import_signals_of" "JOB [^ ]+ $job finished [^ ]+"
     kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
     echo "    ListJobs: ${state:-no record of $job}"
-    expect "the job finished ok in its copy phase, its owner kept, no mine (the door's key)" "$state" \
-        '^check rom-import finished ok - copy no-mine$'
+    expect "the job finished ok in its copy phase, its owner kept, no mine (the door's key), five games added and three problems" "$state" \
+        '^check rom-import finished ok - copy no-mine added=5 duplicates=0 not_games=0 problems=3$'
     out="$(bus_json "$import_signals_of" < "$signals")"
     echo "$out" | sed 's/^/    /'
     ids="$(echo "$out" | sed -n 's/^ENTRIES //p' | tr ' ' '\n' | grep -E '^[0-9a-f]{32}$' | sort -u | tr '\n' ' ')"
@@ -1637,6 +1663,22 @@ check_import_bus() {
         out="$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListEntries 'a{sv}uu' 1 sha1s as 1 "$dump" 0 500)"
         expect "the headered .smc is found by its dump's sha1, its header 512 (ADR-048 A23)" "$out" '^saa\{sv\} "ok" 1 .*"header" u 512( |$)'
     fi
+    # What it refused (RUY-1960, ADR-048 A21 point 4), named to the shell alone.
+    platform_denied "JobProblems s ${job:-job-1}"
+    out="$(job_problems "$job")"
+    echo "$out" | sed 's/^/    /'
+    expect "JobProblems (as ruya-shell) names the three problems from the drive's root" "$(echo "$out" | sort | tr '\n' ';')" \
+        '^PROBLEM ruya-roms-check/cue/Missing\.cue\|\|bad-set\|member-missing;PROBLEM ruya-roms-check/zip/Set\.zip\|\.\./evil\.nes\|bad-name\|unsafe-path;PROBLEM ruya-roms-check/zip/Set\.zip\|inner\.zip\|unsupported\|nested-archive;STATE ok 3;$'
+    out="$(busctl --system --json=short call "$dest" "$opath" "$dest" ListJobs 2>&1)"
+    if echo "$out" | grep -q 'ruya-roms-check'; then bad "ListJobs names a file of the drive"; else pass "ListJobs names no file of the drive"; fi
+    expect "JobProblems of no job is not-found" "$(shell_call JobProblems s job-none)" '^saa\{sv\} "not-found" 0$'
+    # The same stick again: every game is there already, the problems are the same.
+    out="$(as ruya-shell busctl --system call "$dest" "$opath" "$dest" Import 'ssa{sv}' "$vid" check 0)"
+    again="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
+    expect "a second import of the stick adds nothing and counts five duplicates" "$(job_wait "$again")" \
+        '^check rom-import finished ok - copy no-mine added=0 duplicates=5 not_games=0 problems=3$'
+    expect "its JobProblems has the three problems first, then the five duplicates" "$(job_problems "$again" | cut -d'|' -f3 | tr '\n' ' ')" \
+        '^STATE ok 8 ((bad-set|bad-name|unsupported) ){3}(duplicate ){5}$'
     if [ -n "$job" ]; then
         expect "CancelJob by another profile, not an admin, is not-allowed" "$(call CancelJob ssb "$job" other false)" '^s "not-allowed"$'
         expect "CancelJob of the finished job by its owner is ok" "$(call CancelJob ssb "$job" check false)" '^s "ok"$'

@@ -7,17 +7,18 @@
 //! 2. **The helper** (phase `scan`): the job's staging folder `<stage>/<job>/` is made (`mkdir`, then
 //!    `fchmod` 0770: its group comes from the staging folder's setgid bit, and a setgid mode is
 //!    never asked for, which the unit's `RestrictSUIDSGID` refuses, A11 point 4), a connection to
-//!    `ruya-romimport`'s socket is made and the request (wire version 2: an import of the groups
+//!    `ruya-romimport`'s socket is made and the request (wire version 3: an import of the groups
 //!    `Import`'s `systems` chose, every group without it: [`run`]'s `wanted`; ADR-048 A16 point
 //!    6) sent with two descriptors, the drive's folder and the job's
 //!    (`ruya_seqpacket::send_with_fds`). Then [`hear`] reads its messages until `done` or
-//!    `failed`: each `problem` counted on the job, `progress` its `bytes_done`, each `entry` a set
+//!    `failed`: each `problem` kept for the job (counted, the first ones named), `progress` its `bytes_done`, each `entry` a set
 //!    for the mover. A connection that ends after an `archive` message without `done` or `failed`
-//!    is `bad-archive`; one that ends otherwise, breaks the wire (a scan's message included),
+//!    is `bad-archive`, a problem naming that archive; one that ends otherwise, breaks the wire (a scan's message included),
 //!    refuses (`no-systems` too: the helper cannot read systems.toml, an image fault the player
 //!    cannot mend) or stops answering for [`WAIT`] is `helper-failed`.
 //! 3. **The mover** (phase `copy`): `mover::import` copies the sets in under the changes' lock and
-//!    writes the index once (an entry of a group not chosen, the same `wanted`, is its `not-chosen`); each refused set's problem is counted on the job, the added ids go
+//!    writes the index once (an entry of a group not chosen, the same `wanted`, is its `not-chosen`); each refused set's problem goes to the job after the helper's, a set
+//!    dropped as no game to its `not_games` beside those `done` counted, the added ids go
 //!    out in `EntriesChanged`.
 //! 4. The job's staging folder is removed, whatever happened; the job ends `ok` (also when some
 //!    sets were refused: their problems are on it) or as above.
@@ -31,7 +32,6 @@
 //! `JobChanged` at most twice a second); then the mover's (`mover.rs`), one table write per phase
 //! and one at the end, and one removal of the job's folder. No spawn, no bus call.
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -39,7 +39,7 @@ use std::time::Duration;
 use ruya_jobs::record::{STATUS_CANCELLED, STATUS_FAILED, STATUS_OK};
 use ruya_romimport_wire::names::shown;
 use ruya_romimport_wire::wire::{self, Message, Wanted, MAX_MESSAGE};
-use ruya_romimport_wire::{Failure, Refusal};
+use ruya_romimport_wire::{Failure, Problem, Refusal};
 
 use crate::collection::Shared;
 use crate::helper::Exchange;
@@ -48,6 +48,7 @@ use crate::jobs::{
     REASON_NO_SPACE,
 };
 use crate::mover::{Moved, Outcome, StagedEntry, StagedMember};
+use crate::refusals::Refusals;
 use crate::status::Status;
 use ruya_systems::Systems;
 
@@ -65,8 +66,9 @@ pub enum Ending {
     Failed(Failure),
     /// `refused`: the request was not taken.
     Refused(Refusal),
-    /// The connection ended after an `archive` message without `done` or `failed`.
-    BadArchive,
+    /// The connection ended after an `archive` message without `done` or `failed`: the archive it
+    /// named.
+    BadArchive(String),
     /// The connection ended, broke the wire or failed (why, for the journal).
     Broken(String),
 }
@@ -75,8 +77,10 @@ pub enum Ending {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heard {
     pub entries: Vec<StagedEntry>,
-    /// Its problems, counted by code.
-    pub problems: BTreeMap<String, u32>,
+    /// Its problems.
+    pub refusals: Refusals,
+    /// The files that are not games, of its `done` (0 when none came).
+    pub not_games: u32,
     pub ending: Ending,
 }
 
@@ -146,21 +150,20 @@ pub(crate) fn converse(
     conn: &mut dyn Exchange,
     mut on: impl FnMut(Message) -> Option<Ending>,
 ) -> Ending {
-    let mut archive = false;
+    let mut archive = None;
     loop {
         let bytes = match conn.receive(MAX_MESSAGE) {
             Ok(bytes) => bytes,
             Err(e) => return Ending::Broken(e.to_string()),
         };
         if bytes.is_empty() {
-            return if archive {
-                Ending::BadArchive
-            } else {
-                Ending::Broken("the connection ended without done or failed".to_owned())
+            return match archive {
+                Some(path) => Ending::BadArchive(path),
+                None => Ending::Broken("the connection ended without done or failed".to_owned()),
             };
         }
         match wire::decode(&bytes) {
-            Ok(Message::Archive { .. }) => archive = true,
+            Ok(Message::Archive { path }) => archive = Some(path),
             Ok(Message::Failed(failure)) => return Ending::Failed(failure),
             Ok(Message::Refused(refusal)) => return Ending::Refused(refusal),
             Ok(msg) => {
@@ -177,10 +180,15 @@ pub(crate) fn converse(
 /// bytes it has staged so far.
 pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
     let mut entries = Vec::new();
-    let mut problems: BTreeMap<String, u32> = BTreeMap::new();
+    let mut refusals = Refusals::default();
+    let mut not_games = 0;
     let ending = converse(conn, |msg| match msg {
-        Message::Problem { problem, .. } => {
-            *problems.entry(problem.as_str().to_owned()).or_insert(0) += 1;
+        Message::Problem {
+            problem,
+            path,
+            inner,
+        } => {
+            refusals.add(problem, &path, &inner);
             None
         }
         Message::Progress { bytes, .. } => {
@@ -191,12 +199,16 @@ pub fn hear(conn: &mut dyn Exchange, progress: &mut dyn FnMut(u64)) -> Heard {
             entries.push(staged(entry));
             None
         }
-        Message::Done(_) => Some(Ending::Done),
+        Message::Done(done) => {
+            not_games = done.not_games;
+            Some(Ending::Done)
+        }
         _ => Some(Ending::Broken("a scan's message in an import".to_owned())),
     });
     Heard {
         entries,
-        problems,
+        refusals,
+        not_games,
         ending,
     }
 }
@@ -297,22 +309,19 @@ fn steps<I: ImportIo>(
             return (STATUS_FAILED, REASON_HELPER);
         }
     };
-    let heard = hear(&mut conn, &mut |bytes| {
+    let mut heard = hear(&mut conn, &mut |bytes| {
         jobs.update(id, false, |job| job.bytes_done = bytes);
     });
     drop(conn);
     control.on_cancel(None);
     // A cancel shuts the connection down: its end then names no archive.
     let cancelled = control.cancelled();
+    if let (Ending::BadArchive(path), false) = (&heard.ending, cancelled) {
+        heard.refusals.add(Problem::BadArchive, path, "");
+    }
     jobs.update(id, false, |job| {
-        for (code, n) in &heard.problems {
-            for _ in 0..*n {
-                job.count_problem(code);
-            }
-        }
-        if heard.ending == Ending::BadArchive && !cancelled {
-            job.count_problem(REASON_BAD_ARCHIVE);
-        }
+        job.refusals = heard.refusals;
+        job.not_games = heard.not_games;
     });
     if cancelled {
         return (STATUS_CANCELLED, "");
@@ -320,7 +329,7 @@ fn steps<I: ImportIo>(
     match &heard.ending {
         Ending::Done => {}
         Ending::Failed(failure) => return (STATUS_FAILED, failure.as_str()),
-        Ending::BadArchive => return (STATUS_FAILED, REASON_BAD_ARCHIVE),
+        Ending::BadArchive(_) => return (STATUS_FAILED, REASON_BAD_ARCHIVE),
         Ending::Refused(refusal) => {
             eprintln!("ruya-gamedata: import {id}: the import helper refused: {refusal}");
             return (STATUS_FAILED, REASON_HELPER);
@@ -347,9 +356,11 @@ fn steps<I: ImportIo>(
     io.announce_added(&moved.added);
     jobs.update(id, false, |job| {
         job.added = u32::try_from(moved.added.len()).unwrap_or(u32::MAX);
-        for outcome in &moved.outcomes {
-            if let Outcome::Refused(problem) = outcome {
-                job.count_problem(problem.code());
+        for (entry, outcome) in heard.entries.iter().zip(&moved.outcomes) {
+            match outcome {
+                Outcome::Filed(_) => {}
+                Outcome::Refused(problem) => job.refusals.add(*problem, &entry.path, &entry.inner),
+                Outcome::Dropped => job.not_games = job.not_games.saturating_add(1),
             }
         }
     });
@@ -490,8 +501,9 @@ pub(crate) mod tests {
     use super::*;
     use crate::collection::Collection;
     use crate::index::Index;
-    use crate::jobs::{Change, PHASE_SCAN};
+    use crate::jobs::{Change, RomJob, PHASE_SCAN};
     use crate::mover::Problem;
+    use crate::refusals::NamedProblem;
     use ruya_romimport_wire::wire::{Done, Entry, EntryKind, Member};
     use ruya_romimport_wire::{Hashes, Problem as HelperProblem};
     use std::collections::VecDeque;
@@ -548,6 +560,7 @@ pub(crate) mod tests {
             entries,
             problems: 1,
             bytes: 99,
+            not_games: 7,
         }))
     }
 
@@ -635,9 +648,10 @@ pub(crate) mod tests {
         assert_eq!(heard.ending, Ending::Done);
         assert_eq!(told, [40]);
         assert_eq!(
-            heard.problems,
-            BTreeMap::from([("link-or-device".to_owned(), 1)])
+            heard.refusals.named(),
+            [NamedProblem::new(HelperProblem::LinkOrDevice, "l", "")]
         );
+        assert_eq!(heard.not_games, 7);
         assert_eq!(heard.entries.len(), 3);
         assert_eq!(heard.entries[1].members.len(), 5);
         assert_eq!(heard.entries[1].primary, 2);
@@ -660,7 +674,10 @@ pub(crate) mod tests {
             })
         };
         let cases: Vec<(Vec<io::Result<Vec<u8>>>, Ending)> = vec![
-            (vec![archive(), Ok(Vec::new())], Ending::BadArchive),
+            (
+                vec![archive(), Ok(Vec::new())],
+                Ending::BadArchive("a.7z".into()),
+            ),
             (
                 vec![Ok(Vec::new())],
                 Ending::Broken("the connection ended without done or failed".into()),
@@ -705,8 +722,8 @@ pub(crate) mod tests {
         copied: Option<usize>,
         announced: Mutex<Vec<String>>,
         cleaned: bool,
-        /// The job's problem counts in its table line after the run (never served).
-        problems: BTreeMap<String, u32>,
+        /// The job after the run.
+        job: Option<RomJob>,
     }
 
     impl Fake {
@@ -727,7 +744,7 @@ pub(crate) mod tests {
                 copied: None,
                 announced: Mutex::default(),
                 cleaned: false,
-                problems: BTreeMap::new(),
+                job: None,
             }
         }
     }
@@ -801,7 +818,7 @@ pub(crate) mod tests {
             fake.cleaned,
             "the staging folder is removed whatever happened"
         );
-        fake.problems = jobs.table().unwrap().get(&id).unwrap().problems.clone();
+        fake.job = jobs.table().unwrap().get(&id).cloned();
         let list = jobs.list().unwrap();
         let (owner, record) = list.into_iter().last().unwrap();
         assert_eq!(owner, "p1");
@@ -842,6 +859,79 @@ pub(crate) mod tests {
         assert_eq!(seen.iter().filter(|c| c.last).count(), 1);
         assert_eq!(*fake.announced.lock().unwrap(), ["a".repeat(32)]);
         assert_eq!(&*record["percent"], &Value::from(100u32));
+    }
+
+    /// What the finished job names: (code, file, member).
+    fn refused(fake: &Fake) -> Vec<(String, String, String)> {
+        let job = fake.job.as_ref().expect("the job ran");
+        job.problems()
+            .iter()
+            .map(|p| (p.code.name().to_owned(), p.file.clone(), p.member.clone()))
+            .collect()
+    }
+
+    /// The record's added, duplicates, not_games and problems.
+    fn counts(record: &Dict) -> [u32; 4] {
+        ["added", "duplicates", "not_games", "problems"]
+            .map(|k| u32::try_from(&*record[k]).expect("a count"))
+    }
+
+    /// ADR-048 A21.7: the helper's refusals and the mover's are one count and one list, the
+    /// problems before the duplicates; a mover's refusal names its entry's archive and member; an
+    /// entry the mover drops as no game adds to `not_games` and is no problem; and no announced
+    /// change of the job holds a name of the drive.
+    #[test]
+    fn a_job_tells_what_the_helper_and_the_mover_refused() {
+        let problem = |problem, path: &str| {
+            msg(&Message::Problem {
+                problem,
+                path: path.into(),
+                inner: String::new(),
+            })
+        };
+        let packed = |inner: &str| {
+            let mut e = entry(EntryKind::File, &["x.iso"], 0, 1);
+            e.path = "planted/Pack.zip".into();
+            e.inner = inner.into();
+            msg(&Message::Entry(e))
+        };
+        let mut fake = Fake::new(vec![
+            problem(HelperProblem::Duplicate, "planted/Twice.nes"),
+            packed("New.iso"),
+            packed("Known.iso"),
+            problem(HelperProblem::LinkOrDevice, "planted/link"),
+            packed("boot.bin"),
+            packed("Torn.iso"),
+            done(4),
+        ]);
+        fake.moved = Ok(Moved {
+            outcomes: vec![
+                Outcome::Filed("a".repeat(32)),
+                Outcome::Refused(Problem::Duplicate),
+                Outcome::Dropped,
+                Outcome::Refused(Problem::HashMismatch),
+            ],
+            added: vec!["a".repeat(32)],
+        });
+        let (record, seen) = run_job(&mut fake);
+        assert_eq!(counts(&record), [1, 2, 7 + 1, 2]);
+        let want = [
+            ("link-or-device", "planted/link", ""),
+            ("hash-mismatch", "planted/Pack.zip", "Torn.iso"),
+            ("duplicate", "planted/Twice.nes", ""),
+            ("duplicate", "planted/Pack.zip", "Known.iso"),
+        ]
+        .map(|(c, f, m)| (c.to_owned(), f.to_owned(), m.to_owned()));
+        assert_eq!(refused(&fake), want);
+        for change in &seen {
+            let served = format!("{:?}", change.record);
+            for name in ["planted", "Pack", "Known", "Torn"] {
+                assert!(!served.contains(name), "{name}: {served}");
+            }
+            if !change.last {
+                assert_eq!(counts(&change.record), [0; 4], "while it runs");
+            }
+        }
     }
 
     /// Criterion 1: /var at or below the reserve ends the job `no-space` before the helper is
@@ -921,27 +1011,33 @@ pub(crate) mod tests {
         assert_eq!(word(&record, "reason"), "");
     }
 
-    /// The connection ending after an `archive` message names that archive (`bad-archive`, on
-    /// the job's line), unless a cancel shut it down: then the job ends `cancelled` and no
+    /// The connection ending after an `archive` message names that archive (`bad-archive`, a
+    /// problem of the job), unless a cancel shut it down: then the job ends `cancelled` and no
     /// archive is blamed.
     #[test]
     fn only_an_end_that_was_not_a_cancel_blames_the_archive() {
         let archive = || {
             msg(&Message::Archive {
-                path: "a.7z".into(),
+                path: "zips/a.7z".into(),
             })
         };
         let mut fake = Fake::new(vec![archive(), Ok(Vec::new())]);
         let (record, _) = run_job(&mut fake);
         assert_eq!(word(&record, "reason"), "bad-archive");
         assert_eq!(
-            fake.problems,
-            BTreeMap::from([("bad-archive".to_owned(), 1)])
+            refused(&fake),
+            [(
+                "bad-archive".to_owned(),
+                "zips/a.7z".to_owned(),
+                String::new()
+            )]
         );
+        assert_eq!(counts(&record), [0, 0, 0, 1], "counted and named alike");
         let mut fake = Fake::new(vec![archive()]);
         fake.cancel_in_helper = true;
         let (record, _) = run_job(&mut fake);
         assert_eq!(word(&record, "status"), "cancelled");
-        assert_eq!(fake.problems, BTreeMap::new());
+        assert_eq!(refused(&fake), []);
+        assert_eq!(counts(&record), [0; 4]);
     }
 }

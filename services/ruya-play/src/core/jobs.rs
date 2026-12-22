@@ -229,6 +229,7 @@ impl JobRecord {
             finished: self.finished,
             detail: None,
             path: Some(self.path.clone()),
+            import: None,
         }
     }
 

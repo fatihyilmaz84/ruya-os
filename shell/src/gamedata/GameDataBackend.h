@@ -18,8 +18,8 @@
 // which of its calls an answer is (the same facade serves the manager requests and the import
 // sheet). The members the shell calls: Delete, CountEntries, ListEntries (the cards of the ROM door,
 // ADR-048 A11.3) and ManageSystems (the systems with their counts); the import (RUY-1492, ADR-048
-// A16): the preview Scan, ScanResult and CancelScan with ScanFinished, Import, ListJobs and
-// CancelJob with JobChanged, ImportAvailable with ImportAvailableChanged, and ListLocations. The
+// A16): the preview Scan, ScanResult and CancelScan with ScanFinished, Import, ListJobs,
+// JobProblems and CancelJob with JobChanged, ImportAvailable with ImportAvailableChanged, and ListLocations. The
 // preview methods are named apart from Storage's own drive scan (previewScan, previewResult,
 // cancelPreview).
 class GameDataBackend : public QObject
@@ -57,6 +57,8 @@ public:
                               const QStringList &systems) = 0;
     // ListJobs: every job, oldest first, each with its owner.
     virtual void listJobs(quint64 call) = 0;
+    // JobProblems: the ScanProblem records of the files the job refused, at most 16.
+    virtual void jobProblems(quint64 call, const QString &job) = 0;
     // CancelJob(job, profile, admin).
     virtual void cancelJob(quint64 call, const QString &job, const QString &profile, bool admin) = 0;
     // ImportAvailable.
@@ -79,6 +81,8 @@ signals:
     void cancelPreviewFinished(quint64 call, const QString &status);
     void importFinished(quint64 call, const QString &status, const QString &job);
     void jobsListed(quint64 call, const QString &status, const QList<GameDataJob> &jobs);
+    // `problems`: the records with the XML's keys; empty unless "ok".
+    void jobProblemsFinished(quint64 call, const QString &status, const QList<QVariantMap> &problems);
     void cancelJobFinished(quint64 call, const QString &status);
     void importAvailableFinished(quint64 call, const QString &status, bool available);
     void locationsFinished(quint64 call, const QString &status, const QList<QVariantMap> &locations);
