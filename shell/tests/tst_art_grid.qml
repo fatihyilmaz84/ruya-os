@@ -132,7 +132,11 @@ Item {
                 && Math.abs(grid.currentItem.y - grid.originY - row * grid.cellHeight) < 0.5
         }
         function tryRest(grid, label) {
-            tryVerify(() => atRest(grid), 2000, label + ": the grid comes to rest, scrolled by " + rowsScrolled(grid) + " rows")
+            // Not tryVerify: its message is built before the wait, so it would name the rows at the start.
+            for (let waited = 0; !atRest(grid) && waited < 2000; waited += 10)
+                wait(10)
+            verify(atRest(grid), label + ": the grid comes to rest; it ended scrolled by " + rowsScrolled(grid)
+                + " rows, the cursor in row " + Math.floor(grid.currentIndex / grid.columns))
         }
 
         // The focused card: whole, at full opacity, its caption above the fade of the shade.
