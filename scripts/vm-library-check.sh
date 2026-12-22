@@ -553,6 +553,7 @@ play_check() {
     play_install "$1" || return
     json="$(list_items_json)"
     play_judge "$play_id" "$shots" "" <<< "$json" # not a pipe: $fail must survive
+    wait_lib
     installed_now "play.$play_id" ""
 }
 
@@ -1687,7 +1688,6 @@ trap 'fail=1; exit 1' INT TERM HUP
 
 case "${1:-check}" in
 play)
-    wait_lib
     play_check "${2:-/root/hello-play-native.play.zip}"
     play_clean
     ;;
