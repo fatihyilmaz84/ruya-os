@@ -3528,6 +3528,29 @@ This can&apos;t be undone.</translation>
     </message>
 </context>
 <context>
+    <name>HomeRowModel</name>
+    <message>
+        <location filename="../qml/HomeRowModel.qml" line="+25"/>
+        <source>Installed</source>
+        <translation>Installed</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Continue playing</source>
+        <translation>Continue playing</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Pinned</source>
+        <translation>Pinned</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Recently added</source>
+        <translation>Recently added</translation>
+    </message>
+</context>
+<context>
     <name>HubIconRow</name>
     <message>
         <location filename="../qml/HubIconRow.qml" line="+45"/>
@@ -7515,7 +7538,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+829"/>
+        <location filename="../qml/Shell.qml" line="+831"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -7561,17 +7584,7 @@ This can&apos;t be undone.</translation>
         <translation>Wallpaper could not be loaded</translation>
     </message>
     <message>
-        <location line="+480"/>
-        <source>Continue playing</source>
-        <translation>Continue playing</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Installed</source>
-        <translation>Installed</translation>
-    </message>
-    <message>
-        <location line="-35"/>
+        <location line="+462"/>
         <source>Your library is empty</source>
         <translation>Your library is empty</translation>
     </message>
@@ -7582,19 +7595,19 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+133"/>
+        <location line="+138"/>
         <source>Play</source>
         <translation>Play</translation>
     </message>
     <message>
-        <location line="-134"/>
-        <location line="+136"/>
+        <location line="-139"/>
+        <location line="+141"/>
         <location line="+921"/>
         <source>Resume</source>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2366"/>
+        <location line="-2388"/>
         <source>Update ready</source>
         <translation>Update ready</translation>
     </message>
@@ -7609,20 +7622,20 @@ This can&apos;t be undone.</translation>
         <translation>The game could not be closed</translation>
     </message>
     <message>
-        <location line="+1055"/>
+        <location line="+1072"/>
         <source>Closing…</source>
         <translation>Closing…</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+133"/>
+        <location line="+138"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="-127"/>
-        <location line="+132"/>
+        <location line="-132"/>
+        <location line="+137"/>
         <source>Details</source>
         <translation>Details</translation>
     </message>
@@ -7700,7 +7713,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2309"/>
+        <location line="-2331"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -7721,7 +7734,7 @@ This can&apos;t be undone.</translation>
         <translation>Running app</translation>
     </message>
     <message>
-        <location line="+1040"/>
+        <location line="+1062"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>Same game as the %1 version?</translation>

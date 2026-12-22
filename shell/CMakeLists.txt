@@ -231,6 +231,7 @@ qt_add_qml_module(ruyashell
         qml/HeroBlock.qml
         qml/HomeColumn.qml
         qml/HomeRow.qml
+        qml/HomeRowModel.qml
         qml/IdModel.qml
         qml/OptionsMenu.qml
         qml/SectionNav.qml

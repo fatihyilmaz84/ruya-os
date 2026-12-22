@@ -18,6 +18,7 @@ Item {
 
     Component { id: factsComponent; LibraryCardState {} }
 
+    SignalSpy { id: homeCallSpy; target: Library; signalName: "homeCallFinished" }
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
 
     TestCase {
@@ -27,6 +28,7 @@ Item {
 
         property Shell shell: null
 
+        function continueIds() { return find("homeColumn").rows.find(r => r.id === "continue")?.ids ?? [] }
         function find(name) { return findChild(tc.shell, name) }
         function column() { return find("homeColumn") }
         function topOf(item) { return item.mapToItem(tc.shell, 0, 0).y }
@@ -40,6 +42,7 @@ Item {
             size(1920, 1080)
         }
         function cleanup() {
+            TimeZone.mockReset()
             DeviceSettings.language = "en"
             DeviceSettings.overscan = 0.05
             DeviceSettings.effectsQuality = "high"
@@ -187,11 +190,11 @@ Item {
             start("manygames")
             const played = Library.items.filter(i => i.lastPlayed > 0).map(i => i.id)
             verify(played.length > 8)
-            compare(tc.shell.continueIds, played.slice(0, 8))
+            compare(continueIds(), played.slice(0, 8))
             const late = played[played.length - 1]
             run(late.slice("flatpak:".length))
-            tryVerify(() => tc.shell.continueIds[0] === late, 2000, "a running game is the first card")
-            compare(tc.shell.continueIds.length, 8)
+            tryVerify(() => continueIds()[0] === late, 2000, "a running game is the first card")
+            compare(continueIds().length, 8)
             compare(find("homeRow_continue").count, 8)
         }
 
@@ -205,14 +208,14 @@ Item {
             tryVerify(() => row.currentItem.running, 2000)
             compare(row.currentItem.itemId, at)
             LiveRows.verifySame(tc, held, "the card that runs now")
-            Library.mockRemoveItem(tc.shell.continueIds[2])
-            tryVerify(() => row.count === tc.shell.continueIds.length)
+            Library.mockRemoveItem(continueIds()[2])
+            tryVerify(() => row.count === continueIds().length)
             LiveRows.verifySame(tc, held, "a card beside one that left")
         }
 
         function test_a_cards_facts_are_read_again_with_the_list() {
             start("")
-            const id = tc.shell.continueIds[0]
+            const id = continueIds()[0]
             const facts = createTemporaryObject(factsComponent, host, { itemId: id })
             compare(facts.title, Library.item(id).title)
             verify(facts.title !== "")
@@ -229,21 +232,187 @@ Item {
             compare(find("homeRow_continue").currentIndex, 4)
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
+            compare(column().empty, true, "nobody's Home")
+            tryVerify(() => find("profileList").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("homePlay").activeFocus)
             compare(find("homeRow_continue").currentIndex, 0)
             compare(column().inRows, false)
         }
 
-        // Three rows in the Shell (their model is part 2 of RUY-1881): pages, sections and the quick menu give the
-        // place back, and Home by the nav starts at the top.
+        // ---- the rows of the profile's Home (which items they hold: tst_home_row_model) ----
+
+        function rowsNow() { return column().rows.filter(r => r.ids.length > 0).map(r => r.id).join(",") }
+        // Calls that change the profile's Home (`calls` of them): answered, and the changed Home is read.
+        function change(call, calls) {
+            const n = homeCallSpy.count
+            call()
+            tryVerify(() => homeCallSpy.count === n + (calls ?? 1) && Library.mockPendingReplies() === 0, 2000)
+        }
+        // Continue playing, Pinned (twelve, in an order of their own) and Recently added.
         function threeRows() {
-            const ids = Library.items.map(i => i.id)
-            column().rows = [{ id: "continue", title: "Continue playing", ids: ids.slice(0, 8) },
-                             { id: "pinned", title: "Pinned", ids: ids.slice(3).concat(ids.slice(0, 2)) },
-                             { id: "added", title: "Recently added", ids: ids.slice(5, 9) }]
+            start("home:" + artFixtures)
+            const played = Library.items.filter(i => i.lastPlayed > 0).map(i => i.id)
+            change(() => played.slice(3).concat(played.slice(0, 2)).forEach(id => Library.pinItem(id)), played.length - 1)
+            tryVerify(() => rowsNow() === "continue,pinned,added")
+        }
+
+        function test_the_rows_follow_the_profiles_home() {
+            threeRows()
+            compare(find("homeRowTitle_pinned").text, "Pinned")
+            compare(find("homeRowTitle_added").text, "Recently added")
+            compare(find("homeRow_pinned").ids, Library.pinnedIds)
+            compare(find("homeRow_pinned").count, 12, "no cap")
+            compare(find("homeRow_added").ids.map(id => Library.item(id).title), ["Game Fourteen", "Game Sixteen", "Game Thirteen", "Game Fifteen"])
+            change(() => Library.moveHomeRow("added", 0))
+            compare(rowsNow(), "added,continue,pinned")
+            compare(column().currentRowId, "added", "the focus is on Play: Home is at its first row")
+            compare(find("heroTitle").text, "Game Fourteen")
+            change(() => Library.setHomeRowHidden("added", true))
+            compare(rowsNow(), "continue,pinned")
+            const hidden = Library.pinnedIds[0]
+            verify(continueIds().includes(hidden))
+            change(() => Library.setItemHidden(hidden, true))
+            verify(!column().rows.some(r => r.ids.includes(hidden)), "in no row")
+            compare(find("homeRow_pinned").count, 11)
+        }
+
+        // The rows change under the player: the item keeps the focus where it can, else the next one takes it.
+        function test_a_change_of_the_home_under_the_player() {
+            threeRows()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            const at = column().currentId
+            const next = find("homeRow_pinned").ids[2]
+            const held = LiveRows.track(find("homeRow_pinned").currentItem)
+            change(() => Library.moveHomeRow("pinned", 0))
+            change(() => Library.movePin(at, 0))
+            compare(column().currentRowId + ":" + column().currentId, "pinned:" + at)
+            LiveRows.verifySame(tc, held, "a move builds no card again")
+            change(() => Library.movePin(at, 1))
+            change(() => Library.unpinItem(at))
+            compare(column().currentRowId + ":" + column().currentId, "pinned:" + next)
+            change(() => Library.setHomeRowHidden("pinned", true))
+            compare(column().currentRowId, "continue", "the row below")
+            verify(find("homeRow_continue").focused)
+        }
+
+        // Every row hidden is the empty Home.
+        function test_with_every_row_hidden_home_is_empty() {
+            start("")
+            keyClick(Qt.Key_Down)
+            for (const row of ["continue", "pinned", "added"])
+                change(() => Library.setHomeRowHidden(row, true))
+            compare(find("heroTitle").text, "Your library is empty")
+            tryVerify(() => find("homePlay").activeFocus)
+            change(() => Library.setHomeRowHidden("continue", false))
+            compare(find("homePlay").text, "Play")
+            verify(find("homePlay").activeFocus)
+            compare(tc.shell.currentPage, "")
+        }
+
+        // The Home is read after the sign-in. Until it is there nothing is drawn that could be wrong (not the empty Home, not a
+        // hidden game, not the last player's art) and no key does anything; then Play has the focus.
+        function signInHeld() {
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tryVerify(() => find("profileList").activeFocus)
+            Library.mockHoldHome(true)
+            keyClick(Qt.Key_Return)                                 // the picker stands on Ada
+            tryCompare(Profiles, "activeProfile", "p2")
+        }
+        function homeArrives() {
+            Library.mockHoldHome(false)
+            Library.mockHomeDelayed("p2", 0)
+        }
+        function blankHome() {
+            compare(Library.homeLoaded, false)
+            compare(rowsNow(), "")
+            compare(find("heroTitle").text, "")
+            compare([find("homePlay").visible, find("homeDetails").visible], [false, false])
+            compare([find("heroArtA").picture, find("heroArtB").picture], ["", ""])
+            compare(find("heroArt").covers, false, "the backdrop")
+            verify(find("heroBlock").activeFocus)
+        }
+        function test_a_late_home() {
+            start("home:" + artFixtures)
+            change(() => Library.setItemHidden("flatpak:org.example.Racer", true))
+            signInHeld()
+            blankHome()
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Menu)
+            keyClick(Qt.Key_Down)
+            tryVerify(() => Library.mockPendingReplies() === 0)     // the list and its Steam games come meanwhile
+            blankHome()
+            let empty = 0
+            const count = () => ++empty
+            tc.shell.libraryEmptyChanged.connect(count)
+            compare(launchedSpy.count, 0)
+            compare(tc.shell.currentPage, "")
+            homeArrives()
+            tryVerify(() => Library.homeLoaded)
+            compare(find("heroTitle").text, "Counter Strike", "not the hidden Turbo Racer")
+            tc.shell.libraryEmptyChanged.disconnect(count)
+            compare(empty, 0, "never the empty Home on the way")
+            verify(find("homeDetails").activeFocus, "a Steam game of nobody's: no Play")
+            compare(rowsNow(), "continue,added")
+        }
+        function test_a_home_that_cannot_be_read_is_the_default_one() {
+            start("home:" + artFixtures)
+            change(() => Library.setHomeRowHidden("added", true))
+            Library.mockFailHomeCalls(["GetHome"])
+            signInHeld()
+            blankHome()
+            homeArrives()
+            tryVerify(() => rowsNow() === "continue,added")
+            tryVerify(() => find("homePlay").activeFocus)
+        }
+        function test_a_late_home_with_nothing_in_it() {
+            start("empty")
+            signInHeld()
+            blankHome()
+            homeArrives()
+            tryCompare(find("heroTitle"), "text", "Your library is empty")
+            verify(find("homePlay").activeFocus)
+            tryVerify(() => find("heroArt").covers, 2000, "the empty Home's own look")
+        }
+        // Another player's Home: their rows, not the last player's.
+        function test_a_profile_switch() {
+            threeRows()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            compare(rowsNow(), "")
+            tryVerify(() => find("profileList").activeFocus)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(Profiles, "activeProfile", "p3")
+            tryVerify(() => rowsNow() === "continue,added", 2000, "Sam pinned nothing")
+            tryVerify(() => find("heroBlock").activeFocus)
+            compare(column().currentRowId, "continue")
+        }
+
+        // An item leaves Recently added in the minute its fourteen days are over, while Home rests.
+        function test_an_item_leaves_recently_added_with_the_clock() {
+            start("home:" + artFixtures)
+            const oldest = Library.items.find(i => i.title === "Game Fifteen")
+            const over = (oldest.added + 14 * 86400) * 1000
+            compare(find("homeRow_added").count, 4)
+            let changes = 0
+            const count = () => ++changes
+            column().rowsChanged.connect(count)
+            TimeZone.mockSetNow(over - 61000)
+            compare(find("homeRow_added").count, 4)
+            compare(changes, 0, "a minute that changes nothing makes no row again")
+            TimeZone.mockSetNow(over)
+            compare(find("homeRow_added").ids.includes(oldest.id), false)
+            compare([find("homeRow_added").count, changes], [3, 1])
+            column().rowsChanged.disconnect(count)
         }
 
         function test_row_three_comes_back_after_a_section_and_the_quick_menu() {
-            start("manygames")
             threeRows()
             for (let i = 0; i < 3; ++i)
                 keyClick(Qt.Key_Down)
@@ -274,15 +443,14 @@ Item {
 
         // An item in two rows leaves the Library under the player: the row it is in moves on, the other one too.
         function test_an_item_of_two_rows_goes() {
-            start("manygames")
             threeRows()
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             const gone = column().currentId
             const next = find("homeRow_pinned").ids[1]
             verify(find("homeRow_continue").ids.includes(gone))
-            const keep = column().rows.map(r => ({ id: r.id, title: r.title, ids: r.ids.filter(i => i !== gone) }))
-            column().rows = keep
+            Library.mockRemoveItem(gone)
+            tryVerify(() => !column().rows.some(r => r.ids.includes(gone)))
             compare(column().currentRowId, "pinned")
             compare(column().currentId, next)
             verify(find("homeRow_pinned").focused)
@@ -326,22 +494,32 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/home-rows-running.png")
         }
 
-        function test_zz_shot_three_rows() {
+        function test_zz_shot_three_rows_data() { return test_zz_shot_home_data() }
+        function test_zz_shot_three_rows(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            start("covers:" + artFixtures)
+            const save = name => grabImage(tc.shell).save(shotsDir + "/" + "home-rows-" + name + "-" + data.tag + ".png")
+            size(data.w, data.h)
+            DeviceSettings.language = data.lang
             threeRows()
             wait(1700)
-            grabImage(tc.shell).save(shotsDir + "/home-rows-three-default.png")
+            save("three-default")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
+            wait(1700)
+            save("row2")
+            if (data.tag !== "1080")
+                return
             for (let i = 0; i < 8; ++i)
                 keyClick(Qt.Key_Right)
             wait(1700)
-            grabImage(tc.shell).save(shotsDir + "/home-rows-three-row2.png")
+            save("pinned-scroll")
             keyClick(Qt.Key_Down)
             wait(Theme.glideMs / 5)                     // on the way
-            grabImage(tc.shell).save(shotsDir + "/home-rows-three-moving.png")
+            save("three-moving")
+            keyClick(Qt.Key_Left)
+            wait(1700)
+            save("row3")
         }
 
         // One game only; back on Play from a far card; a .play game's logo.

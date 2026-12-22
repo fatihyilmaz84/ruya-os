@@ -35,6 +35,9 @@ class TimeZone : public QObject
     Q_PROPERTY(QStringList regions READ regions NOTIFY timezonesChanged)
     // "HH:mm" now, in the zone; refreshed at every minute change and at once on a zone change.
     Q_PROPERTY(QString clockText READ clockText NOTIFY clockTextChanged)
+    // The time now (ms since the epoch), announced with every tick of the clock: what changes with the hour or the day binds
+    // to it and needs no timer of its own.
+    Q_PROPERTY(qint64 nowMs READ nowMs NOTIFY ticked)
     Q_PROPERTY(bool mock READ isMock CONSTANT)
 
 public:
@@ -48,6 +51,7 @@ public:
     QStringList timezones() const { return m_zones; }
     QStringList regions() const { return m_regions; }
     QString clockText() const { return m_clockText; }
+    qint64 nowMs() const;
     bool isMock() const { return m_backend->isMock(); }
 
     // The cities of a region, sorted by name: [{ zone: "Europe/Istanbul", city: "Istanbul" }];
@@ -88,6 +92,7 @@ signals:
     void ntpSynchronisedChanged();
     void timezonesChanged();
     void clockTextChanged();
+    void ticked();
     // status: "ok" | "invalid" | "forbidden" | "failed"
     void setTimezoneFinished(const QString &name, const QString &status);
 
@@ -95,7 +100,6 @@ private:
     void applyState(const QString &timezone, bool ntp);
     void applyZones(const QStringList &names);
     void updateClock();
-    qint64 nowMs() const;
 
     qint64 m_nowOverride = -1;
     std::unique_ptr<TimeBackend> m_backend;

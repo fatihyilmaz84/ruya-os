@@ -142,7 +142,8 @@ public:
 
     // Tests only, and only with the mock backend (otherwise a no-op). scenario: "" (the default library), "empty" (nothing installed) or "unlisted" (the default items and one Flatpak app with no Store record) or "apps" (the default items and nine more apps, a few with art: the Apps section, RUY-1150) or "play" (the default items and one .play app with every field, RUY-852) or "unplayed" (the default
     // items, none with a last played time) or "art:<dir>" (the default items with pictures: art.tile is
-    // <dir>/<colour>.png, cycling red, blue, green, white, dark, redblue; T-281 screenshots) or "covers:<dir>" (sixteen games, one art role each in the shapes a cover card gets, RUY-1954).
+    // <dir>/<colour>.png, cycling red, blue, green, white, dark, redblue; T-281 screenshots) or "covers:<dir>" (sixteen games, one art role each in the shapes a cover card gets, RUY-1954) or
+    // "home:<dir>" (those, four of them new and never played, RUY-1881).
     Q_INVOKABLE void resetMockForTests(const QString &scenario);
     // A list request whose reply (a snapshot of now) arrives after ms, and how many replies
     // (ListItems, ListRunners and GetHome) are still due. No-ops with the D-Bus backend.
@@ -184,6 +185,9 @@ public:
     // Home calls (Library1 names, "GetHome" included) answer "failed" from now on ([] none); the rows ({ id, hidden })
     // `profile` has from now on, announced as HomeChanged. resetMockForTests ends all.
     Q_INVOKABLE void mockHomeDelayed(const QString &profile, int ms);
+    // From now on GetHome gets no answer, until a mockHomeDelayed or this is ended (then the next one answers);
+    // resetMockForTests ends it.
+    Q_INVOKABLE void mockHoldHome(bool hold);
     Q_INVOKABLE void mockFailHomeCalls(const QStringList &calls);
     Q_INVOKABLE void mockSetHomeRows(const QString &profile, const QVariantList &rows);
 

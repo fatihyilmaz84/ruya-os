@@ -263,6 +263,7 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_failing.clear();
     m_failingInstallation.clear();
     m_playWithSetDelayMs = 0;
+    m_holdHome = false;
     m_links.clear();
     m_preferred.clear();
     m_versions.clear();
@@ -333,7 +334,9 @@ void MockLibraryBackend::reset(const QString &scenario)
         // grid that scrolls by rows, RUY-1336).
         // "covers:<dir>": the same games with one art role each from <dir>, the shapes a cover card gets (04 §5.9, RUY-1954):
         // a 2:3 cover, a 1.43 box, a 0.55 box, a .play cover, a wide card, a tile and none; one title takes two lines.
-        const bool covers = scenario.startsWith(QLatin1String("covers:"));
+        // "home:<dir>": those, the last four never played and new (1, 2, 4 and 13 days): Home with a Recently added row (RUY-1881).
+        const bool home = scenario.startsWith(QLatin1String("home:"));
+        const bool covers = home || scenario.startsWith(QLatin1String("covers:"));
         if (scenario == QLatin1String("manygames") || covers) {
             m_items.append({item("flatpak:org.example.Game9", "game", "Game Nine", 1749000000),
                             item("flatpak:org.example.Game10", "game", "Game Ten", 1748000000),
@@ -345,7 +348,7 @@ void MockLibraryBackend::reset(const QString &scenario)
                             item("flatpak:org.example.Game16", "game", "Game Sixteen", 1742000000)});
         }
         if (covers) {
-            const QString dir = scenario.mid(7);
+            const QString dir = scenario.mid(scenario.indexOf(QLatin1Char(':')) + 1);
             const QList<QPair<const char *, const char *>> art = {
                 {"cover", "romcover"}, {"cover", "boxwide"}, {"cover", "boxtall"}, {"cover", "playcover"},
                 {"card", "playcard"}, {"tile", "fourthree"}, {"", ""}};
@@ -357,6 +360,15 @@ void MockLibraryBackend::reset(const QString &scenario)
             // Two are unavailable, one with a picture and one without.
             m_unavailable.insert(m_items[5].id);
             m_unavailable.insert(m_items[6].id);
+            if (home) {
+                const qlonglong now = QDateTime::currentSecsSinceEpoch();
+                const int days[] = {4, 1, 13, 2};
+                for (int n = 0; n < 4; ++n) {
+                    LibraryItem &fresh = m_items[m_items.size() - 4 + n];
+                    fresh.lastPlayed = 0;
+                    fresh.added = now - days[n] * qlonglong(24 * 60 * 60);
+                }
+            }
             m_items[2].title = QStringLiteral("Portal 2: The Final Hours of the Aperture Science Laboratories");
         }
         // "play": one .play app with every field and the image roles (RUY-852; the real art is on the VM). It
@@ -1004,7 +1016,10 @@ void MockLibraryBackend::settleHome(const QString &profile)
 
 void MockLibraryBackend::getHome(const QString &profile)
 {
-    getHomeDelayed(profile, 0);
+    if (m_holdHome)
+        beginHomeRequest();         // sent, and never answered
+    else
+        getHomeDelayed(profile, 0);
 }
 
 void MockLibraryBackend::getHomeDelayed(const QString &profile, int ms)

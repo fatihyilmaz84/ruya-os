@@ -199,6 +199,12 @@ void Library::mockHomeDelayed(const QString &profile, int ms)
         mock->getHomeDelayed(profile, ms);
 }
 
+void Library::mockHoldHome(bool hold)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->holdHome(hold);
+}
+
 void Library::mockFailHomeCalls(const QStringList &calls)
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
