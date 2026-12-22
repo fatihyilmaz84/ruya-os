@@ -129,6 +129,7 @@ if ($SelfTest) {
         'Set-Content "$d\a" x; $n = "a\b"; [IO.File]::Delete((Join-Path $d $n))' = ""
         '$f = "a\b"; Get-Item $f; $f = "a/b"; [IO.File]::Delete($f)' = ""
         'function F { $f = "a\b"; Get-Item $f }; function G($f) { [IO.File]::Delete($f) }' = ""
+        'function F { $f = "a\b"; Get-Item $f }; function G { [IO.File]::Delete($f) }' = ""
         '[IO.File]::Delete($f.Replace("\", "/")); [IO.File]::Delete(($f -replace "\\", "/")); [IO.File]::Delete("$($f.Replace("\", "/"))/a")' = ""
         '[regex]::Match("a\b", "\w"); $s.Write("a\b")' = ""
     }
