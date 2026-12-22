@@ -2520,6 +2520,12 @@ function Test-GreenMarker {
                 Remove-Item -LiteralPath (Get-JsonTemp $file)
             }
         }
+        # An older green text beside it that cannot be written over is not the red one: the caller must know.
+        foreach ($f in $file, (Get-JsonTemp $file)) { [IO.File]::WriteAllText($f, (Get-Text @(Rec rust -1)), $utf8) }
+        $release = $false; $PartRecordsTrySec = 0.05
+        $holder = [IO.File]::Open((Get-JsonTemp $file), "Open", "Read", "Read")
+        try { Set-PartVerdicts $file $red 6>$null; $script:gmProblems += "a red verdict that an older green text beside the records hides is no error" } catch { } finally { $holder.Dispose() }
+        Remove-Item -LiteralPath (Get-JsonTemp $file)
         # Nowhere to write at all: the caller must know.
         New-Item -ItemType Directory -Path (Get-JsonTemp $file) | Out-Null
         try { Write-PartRecords $file @(); $script:gmProblems += "a write that went nowhere is no error" } catch { }
@@ -2933,6 +2939,9 @@ foreach ($c in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json)) {
             # A green verdict that can be written nowhere: the run ends green without that record.
             @{ Tag = "blocked"; Full = $true; Case = "block Do-Shell"; Ran = $all; Reused = ""; Says = "qt is not recorded green: cannot write" }
             @{ Tag = "after blocked"; Do = "unblock"; Ran = "qt"; Reused = "rust=full vmlint=full" }
+            # A red verdict that can be written nowhere: the part does not start, for its older green one would cover it.
+            @{ Tag = "blocked red"; Full = $true; Case = "block Test-Conformance"; Code = 1; Ran = "vmlint rust"; Reused = $null; Says = "stopped by an exception: cannot write" }
+            @{ Tag = "after blocked red"; Do = "unblock"; Ran = ""; Reused = "rust=full qt=full vmlint=full"; Kept = $true }
             @{ Tag = "map"; Case = "map red Test-TestParts"; Code = 1; Ran = $all; Reused = $null; Kept = $true }
             @{ Tag = "spoiled"; Do = "spoil"; Ran = $all; Reused = "" }
             @{ Tag = "other tools"; Do = "tools b"; Ran = "vmlint"; Reused = "rust=full qt=full" }
@@ -2964,8 +2973,8 @@ foreach ($c in (Get-Content -Raw -LiteralPath $Cases | ConvertFrom-Json)) {
             if ($c.Kept -and $kept -ne "True") { $problems += "$($c.Tag): the records changed" }
             if ($text.Contains("ALL GREEN") -ne (-not $c.Code)) { $problems += "$($c.Tag): ALL GREEN is there, or is not: $text" }
             $said = @([regex]::Matches($text.Substring([Math]::Max(0, $text.LastIndexOf(" time: "))), "REUSED (\w+) from tree [0-9a-f]{10}, \S+ (?:min|h) ago") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique).Count
-            # After a throw a part may have neither run nor been reused.
-            if ($c.Case -notmatch "throw" -and $said -ne 3 - @($ran -split " " | Where-Object { $_ }).Count) { $problems += "$($c.Tag): $said REUSED lines at the end: $text" }
+            # After an exception a part may have neither run nor been reused.
+            if (-not $text.Contains("stopped by an exception") -and $said -ne 3 - @($ran -split " " | Where-Object { $_ }).Count) { $problems += "$($c.Tag): $said REUSED lines at the end: $text" }
         }
     } finally {
         $env:RUYA_LOCK_DIR = $oldLockDir
