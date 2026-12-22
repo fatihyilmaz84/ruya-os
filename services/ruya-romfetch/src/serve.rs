@@ -24,33 +24,15 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use ruya_romfetch_wire::reply::{chunks, encode_header, Header, Refusal, MAX_WEBP};
+use ruya_romfetch_wire::reply::{encode_header, Header, Refusal, MAX_WEBP};
 use ruya_romfetch_wire::request::{Request, MAX_REQUEST};
 use ruya_romfetch_wire::table;
+use ruya_seqpacket::serve::Connection;
 use ruya_systems::Systems;
 
 use crate::dat::{self, MAX_DAT_BYTES};
 use crate::fetch::{Fetch, FetchError};
 use crate::url::{sibling_url, symlink_name, url_of};
-
-/// One request as the socket gave it.
-#[derive(Debug, Default)]
-pub struct Received {
-    pub data: Vec<u8>,
-    /// How many descriptors came with it (a request has none; they are closed).
-    pub fds: usize,
-    /// The kernel cut the data or the descriptors short (`MSG_TRUNC`, `MSG_CTRUNC`).
-    pub truncated: bool,
-}
-
-/// The accepted connection (the socket unit's `StandardInput=socket`).
-pub trait Connection {
-    /// The peer's uid (`SO_PEERCRED`), `None` when it cannot be read.
-    fn peer_uid(&self) -> Option<u32>;
-    /// One message of at most `max` bytes (one more is seen as `truncated`).
-    fn receive(&mut self, max: usize) -> io::Result<Received>;
-    fn send(&mut self, message: &[u8]) -> io::Result<()>;
-}
 
 /// What one connection got.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,19 +90,17 @@ pub fn serve<C: Connection>(
     systems: Option<&Systems>,
     fetch: &impl Fetch,
 ) -> io::Result<Served> {
-    let uid = conn.peer_uid();
-    if uid.is_none() || uid != peer {
+    if !conn.peer_is(peer) {
         return refuse(conn, None, Refusal::NotThePeer, None);
     }
-    let received = conn.receive(MAX_REQUEST)?;
-    if received.truncated || received.fds != 0 {
+    let Some(line) = conn.receive(MAX_REQUEST)?.plain() else {
         return refuse(
             conn,
             None,
             Refusal::Request(ruya_romfetch_wire::request::RequestError::BadRequest),
             None,
         );
-    }
+    };
     let Some(systems) = systems else {
         return refuse(
             conn,
@@ -129,7 +109,7 @@ pub fn serve<C: Connection>(
             Some("systems.toml is unreadable".into()),
         );
     };
-    let request = match Request::parse(&received.data, systems) {
+    let request = match Request::parse(&line, systems) {
         Ok(r) => r,
         Err(e) => return refuse(conn, None, Refusal::Request(e), None),
     };
@@ -158,7 +138,7 @@ pub fn serve<C: Connection>(
             Ok(parsed) => {
                 drop(body);
                 let bytes = table::encode(&parsed.table);
-                reply(conn, Header::Table(bytes.len()), &bytes)?;
+                conn.send_with_body(&encode_header(Header::Table(bytes.len())), &bytes)?;
                 Ok(Served::Table {
                     what,
                     rows: parsed.table.len(),
@@ -171,7 +151,7 @@ pub fn serve<C: Connection>(
         },
         Request::Art { .. } => match ruya_play_art::vet_thumbnail(&body) {
             Ok(webp) if webp.len() <= MAX_WEBP => {
-                reply(conn, Header::Webp(webp.len()), &webp)?;
+                conn.send_with_body(&encode_header(Header::Webp(webp.len())), &webp)?;
                 Ok(Served::Webp {
                     what,
                     bytes: webp.len(),
@@ -229,15 +209,6 @@ impl Deadline {
     }
 }
 
-/// The header, then the body in chunks.
-fn reply<C: Connection>(conn: &mut C, header: Header, body: &[u8]) -> io::Result<()> {
-    conn.send(&encode_header(header))?;
-    for chunk in chunks(body) {
-        conn.send(chunk)?;
-    }
-    Ok(())
-}
-
 fn refuse<C: Connection>(
     conn: &mut C,
     what: Option<String>,
@@ -285,8 +256,10 @@ pub fn describe(served: &Served) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ruya_romfetch_wire::reply::{decode_header, Body, CHUNK};
+    use ruya_romfetch_wire::reply::decode_header;
     use ruya_romfetch_wire::request::RequestError;
+    use ruya_seqpacket::body::{webp_header_ok, CHUNK};
+    use ruya_seqpacket::serve::Message;
     use std::cell::{Cell, RefCell};
 
     const PEER: u32 = 977;
@@ -311,7 +284,7 @@ libretro = "CHIP-8"
 
     struct Fake {
         uid: Option<u32>,
-        request: Received,
+        request: Message,
         received: Cell<bool>,
         sent: Vec<Vec<u8>>,
     }
@@ -320,9 +293,9 @@ libretro = "CHIP-8"
         fn new(uid: Option<u32>, data: &[u8]) -> Fake {
             Fake {
                 uid,
-                request: Received {
+                request: Message {
                     data: data.to_vec(),
-                    ..Received::default()
+                    ..Message::default()
                 },
                 received: Cell::new(false),
                 sent: Vec::new(),
@@ -332,7 +305,7 @@ libretro = "CHIP-8"
         /// The reply as the client reads it: the header and the reassembled body.
         fn reply(&self) -> (Header, Option<Vec<u8>>) {
             let header = decode_header(&self.sent[0]).expect("a header");
-            let body = Body::of(header).map(|mut b| {
+            let body = header.body().map(|mut b| {
                 for m in &self.sent[1..] {
                     assert!(m.len() <= CHUNK);
                     b.push(m).expect("a chunk");
@@ -350,7 +323,7 @@ libretro = "CHIP-8"
         fn peer_uid(&self) -> Option<u32> {
             self.uid
         }
-        fn receive(&mut self, max: usize) -> io::Result<Received> {
+        fn receive(&mut self, max: usize) -> io::Result<Message> {
             assert_eq!(max, MAX_REQUEST);
             self.received.set(true);
             Ok(std::mem::take(&mut self.request))
@@ -500,7 +473,7 @@ libretro = "CHIP-8"
         let (header, body) = c.reply();
         let body = body.unwrap();
         assert_eq!(header, Header::Webp(body.len()));
-        assert!(ruya_romfetch_wire::reply::webp_header_ok(&body));
+        assert!(webp_header_ok(&body, MAX_WEBP));
         // The journal has the verb, the system and the kind, never the title.
         let line = describe(&served);
         assert!(line.starts_with("art nes boxart: webp of "), "{line}");
@@ -610,7 +583,7 @@ libretro = "CHIP-8"
         let (header, body) = c.reply();
         let body = body.unwrap();
         assert_eq!(header, Header::Webp(body.len()));
-        assert!(ruya_romfetch_wire::reply::webp_header_ok(&body));
+        assert!(webp_header_ok(&body, MAX_WEBP));
         assert_eq!(
             describe(&served),
             format!("art psx boxart: webp of {} bytes", body.len())

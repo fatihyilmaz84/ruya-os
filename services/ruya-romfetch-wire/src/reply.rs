@@ -1,29 +1,24 @@
 //! The helper's reply to one request (RUY-1423): `SOCK_SEQPACKET` messages on the request's
 //! connection, then the helper closes it.
 //!
-//! 1. **One header message**, one ASCII line of at most [`MAX_HEADER`] bytes:
+//! 1. **One header message**, one ASCII line of at most `MAX_HEADER` bytes:
 //!    `ok table <len>\n`, `ok webp <len>\n` or `error <word>\n` ([`Refusal`]).
-//! 2. **After `ok`, the body** in messages of 1 to [`CHUNK`] bytes each, whose bytes in order
+//! 2. **After `ok`, the body** in messages of 1 to `CHUNK` bytes each, whose bytes in order
 //!    are exactly `<len>` bytes: an identification table ([`crate::table::encode`], at most
 //!    [`crate::table::MAX_TABLE_BYTES`]) or one canonical WebP that the helper vetted with
 //!    `ruya-play-art` (at most [`MAX_WEBP`]).
 //!
-//! Seqpacket chunks, not a descriptor: the reader keeps a plain cap per message and per body
-//! ([`Body`]), and needs no memfd seals to know the bytes cannot change under it. A header
-//! whose `<len>` is over its kind's cap, a chunk past `<len>` or an empty one, and a body that
-//! ends short (the connection closed early) are refused. The reader does not trust a WebP for
-//! being called one: [`webp_header_ok`] is the header and size check `ruya-gamedata` makes
-//! before it stores the bytes (it decodes no network byte, ADR-048 A14 point 3).
+//! The body is `ruya_seqpacket::body`'s, the form every helper's wire shares. A header whose
+//! `<len>` is over its kind's cap is refused. The reader does not trust a WebP for being called
+//! one: `ruya-gamedata` makes `webp_header_ok`'s check with [`MAX_WEBP`] before it stores the
+//! bytes (it decodes no network byte, ADR-048 A14 point 3).
 
+use ruya_seqpacket::body::{header_line, parse_len, Body};
 use ruya_seqpacket::WireError;
 
 use crate::request::RequestError;
 use crate::table::MAX_TABLE_BYTES;
 
-/// The longest header line, with its `\n`.
-pub const MAX_HEADER: usize = 64;
-/// The most body bytes in one message (well under the kernel's default socket buffer, 208 KiB).
-pub const CHUNK: usize = 64 * 1024;
 /// The largest vetted WebP (a lossless thumbnail of at most `ruya_play_art::THUMBNAIL_SIDE`
 /// pixels a side is at most about 4 MiB).
 pub const MAX_WEBP: usize = 8 * 1024 * 1024;
@@ -119,6 +114,14 @@ impl Header {
         }
     }
 
+    /// The body it announces, none for a refusal.
+    pub fn body(self) -> Option<Body> {
+        match self {
+            Header::Refused(_) => None,
+            h => Some(Body::new(h.len())),
+        }
+    }
+
     /// True for a refusal (no body).
     pub fn is_empty(self) -> bool {
         self.len() == 0
@@ -137,27 +140,14 @@ pub fn encode_header(header: Header) -> Vec<u8> {
 
 /// The header of a reply's first message, with its kind's cap checked.
 pub fn decode_header(bytes: &[u8]) -> Result<Header, WireError> {
-    if bytes.len() > MAX_HEADER {
-        return Err(WireError("the header is over its cap"));
-    }
-    let line = std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|s| s.strip_suffix('\n'))
-        .filter(|s| !s.contains('\n'))
-        .ok_or(WireError("the header is not one line"))?;
+    let line = header_line(bytes)?;
     let words: Vec<&str> = line.split(' ').collect();
     match words.as_slice() {
         ["error", word] => Refusal::from_word(word)
             .map(Header::Refused)
             .ok_or(WireError("an unknown refusal")),
         ["ok", kind, len] => {
-            // Digits only: no sign, no space, no leading zero.
-            if len.is_empty() || !len.bytes().all(|b| b.is_ascii_digit()) || len.starts_with('0') {
-                return Err(WireError("the length is not a number"));
-            }
-            let n: usize = len
-                .parse()
-                .map_err(|_| WireError("the length is not a number"))?;
+            let n = parse_len(len)?;
             match *kind {
                 "table" if n <= MAX_TABLE_BYTES => Ok(Header::Table(n)),
                 "webp" if n <= MAX_WEBP => Ok(Header::Webp(n)),
@@ -169,75 +159,10 @@ pub fn decode_header(bytes: &[u8]) -> Result<Header, WireError> {
     }
 }
 
-/// The body's messages, each at most [`CHUNK`] bytes.
-pub fn chunks(body: &[u8]) -> std::slice::Chunks<'_, u8> {
-    body.chunks(CHUNK)
-}
-
-/// A body being received: the header's length is the cap and the promise.
-#[derive(Debug)]
-pub struct Body {
-    want: usize,
-    bytes: Vec<u8>,
-}
-
-impl Body {
-    /// The body a header announced (none for a refusal).
-    pub fn of(header: Header) -> Option<Body> {
-        match header {
-            Header::Refused(_) => None,
-            h => Some(Body {
-                want: h.len(),
-                bytes: Vec::with_capacity(h.len()),
-            }),
-        }
-    }
-
-    /// The most bytes the next message may hold (a receive's buffer).
-    pub fn next_len(&self) -> usize {
-        (self.want - self.bytes.len()).min(CHUNK)
-    }
-
-    /// True once every announced byte arrived.
-    pub fn is_complete(&self) -> bool {
-        self.bytes.len() == self.want
-    }
-
-    /// One message of the body.
-    pub fn push(&mut self, message: &[u8]) -> Result<(), WireError> {
-        if message.is_empty() {
-            return Err(WireError("an empty chunk (the connection closed early?)"));
-        }
-        if message.len() > self.next_len() {
-            return Err(WireError("a chunk past the announced length"));
-        }
-        self.bytes.extend_from_slice(message);
-        Ok(())
-    }
-
-    /// The whole body, or why not: it ended short.
-    pub fn finish(self) -> Result<Vec<u8>, WireError> {
-        if self.is_complete() {
-            Ok(self.bytes)
-        } else {
-            Err(WireError("the body ended short"))
-        }
-    }
-}
-
-/// A WebP's container header holds: `RIFF`, its size field equal to the bytes after it, `WEBP`.
-/// The size and header check of a WebP from the helper (`ruya-gamedata` decodes nothing).
-pub fn webp_header_ok(bytes: &[u8]) -> bool {
-    bytes.len() >= 12
-        && bytes.len() <= MAX_WEBP
-        && &bytes[0..4] == b"RIFF"
-        && &bytes[8..12] == b"WEBP"
-        && u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize + 8 == bytes.len()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ruya_seqpacket::body::MAX_HEADER;
 
     #[test]
     fn every_header_reads_back() {
@@ -296,54 +221,9 @@ mod tests {
     }
 
     #[test]
-    fn a_body_is_exactly_its_announced_length() {
-        let data: Vec<u8> = (0..(2 * CHUNK + 5)).map(|i| i as u8).collect();
-        let mut body = Body::of(Header::Table(data.len())).unwrap();
-        let parts: Vec<&[u8]> = chunks(&data).collect();
-        assert_eq!(parts.len(), 3);
-        assert!(parts.iter().all(|p| p.len() <= CHUNK));
-        let mut pushed = 0;
-        for p in parts {
-            assert_eq!(body.next_len(), (data.len() - pushed).min(CHUNK));
-            body.push(p).unwrap();
-            pushed += p.len();
-        }
-        assert!(body.is_complete());
-        assert_eq!(body.finish().unwrap(), data);
-        assert!(Body::of(Header::Refused(Refusal::Timeout)).is_none());
-    }
-
-    #[test]
-    fn a_short_or_long_body_or_an_empty_chunk_is_refused() {
-        // Short: the connection closed after part of the body.
-        let mut body = Body::of(Header::Webp(10)).unwrap();
-        body.push(&[1; 9]).unwrap();
-        assert!(!body.is_complete());
-        assert!(body.finish().is_err());
-        // Long: a chunk past the length.
-        let mut body = Body::of(Header::Webp(10)).unwrap();
-        body.push(&[1; 6]).unwrap();
-        assert!(body.push(&[1; 5]).is_err());
-        // A chunk over CHUNK even inside the length.
-        let mut body = Body::of(Header::Table(CHUNK + 1)).unwrap();
-        assert!(body.push(&vec![0; CHUNK + 1]).is_err());
-        // An empty message is the end of the connection, never a chunk.
-        let mut body = Body::of(Header::Table(3)).unwrap();
-        assert!(body.push(&[]).is_err());
-    }
-
-    #[test]
-    fn a_webp_header_is_checked_with_its_size() {
-        let mut webp = b"RIFF\x04\x00\x00\x00WEBP".to_vec();
-        assert!(webp_header_ok(&webp));
-        webp.push(0);
-        assert!(
-            !webp_header_ok(&webp),
-            "a size field that is not the length"
-        );
-        assert!(!webp_header_ok(b"RIFF\x04\x00\x00\x00WEBQ"));
-        assert!(!webp_header_ok(b"\x89PNG\r\n\x1a\n\0\0\0\0"));
-        assert!(!webp_header_ok(b"RIFF"));
+    fn only_an_ok_header_announces_a_body() {
+        assert_eq!(Header::Webp(10).body().unwrap().next_len(), 10);
+        assert!(Header::Refused(Refusal::Timeout).body().is_none());
     }
 
     #[test]

@@ -7,15 +7,20 @@
 //! timeouts set (RUY-1418), on which the client then sends and receives the same way, and which
 //! it may [`shutdown`] from another thread to end a receive at once (RUY-1384). The wire
 //! of each helper stays its own; its decoder reads with the one [`Cursor`] and its error is the
-//! one [`WireError`].
+//! one [`WireError`], and what is longer than a message travels as the one [`body`]. [`client`] and
+//! [`serve`] are the two sides behind a trait, so both are tested without a socket (RUY-2108).
 //!
 //! Users: `ruya-platform-identify` (the caller's pidfd), `ruya-platform` (`procfs`: the client of that
 //! helper, [`send_with_fds`]), `ruya-romimport` (the drive's and the staging folder's
-//! descriptors), `ruya-romfetch` (its connection), `ruya-romfetch-wire` (its
-//! table's decoder: [`Cursor`] and [`WireError`]), `ruya-gamedata` (the client of
-//! `ruya-romfetch`: [`connect`], [`send`], [`receive`]; of `ruya-romimport`: [`connect`],
-//! [`send_with_fds`], [`receive`], [`shutdown`]), `ruya-session` (`app-run`'s `BARRIER=1` to the
+//! descriptors), `ruya-romfetch` and `ruya-artvet` ([`serve`]), `ruya-romfetch-wire` and
+//! `ruya-artvet-wire` ([`body`]; the first's table decoder: [`Cursor`]), `ruya-gamedata` (the
+//! [`client`] of `ruya-romfetch`, and of `ruya-romimport` with [`send_with_fds`] and
+//! [`shutdown`]), `ruya-session` (`app-run`'s `BARRIER=1` to the
 //! service manager with its pipe end: [`send_with_fds`] on a connected datagram socket).
+
+pub mod body;
+pub mod client;
+pub mod serve;
 
 /// A message that is not on a helper's wire grammar (for the log): the rule it breaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
