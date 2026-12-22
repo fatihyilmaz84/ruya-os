@@ -1434,6 +1434,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruya-artvet"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rustix",
+ "ruya-artvet-wire",
+ "ruya-contract-test",
+ "ruya-play-art",
+ "ruya-seqpacket",
+ "ruya-users",
+ "serde_json",
+]
+
+[[package]]
+name = "ruya-artvet-wire"
+version = "0.1.0"
+dependencies = [
+ "ruya-play-art",
+ "ruya-seqpacket",
+]
+
+[[package]]
 name = "ruya-bus"
 version = "0.1.0"
 dependencies = [
