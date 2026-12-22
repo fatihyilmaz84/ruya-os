@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace ruya::boxart {
@@ -27,8 +28,9 @@ Loader::Loader(CachePtr cache, Send send, Pace pace, QObject *parent)
     , m_tokens(pace.burst)
 {
     m_clock.start();
+    m_age.start();
     m_timer.setSingleShot(true);
-    connect(&m_timer, &QTimer::timeout, this, &Loader::pump);
+    connect(&m_timer, &QTimer::timeout, this, &Loader::due, Qt::QueuedConnection);
 }
 
 Loader::~Loader()
@@ -49,10 +51,59 @@ void Loader::want(const RequestPtr &request)
         request->finish(QImage());
         return;
     }
-    m_waiting.append({request, false, m_wave});
+    m_waiting.append({request, false, m_wave, m_age.elapsed()});
+    collect();
+}
+
+int Loader::collectFor() const
+{
+    QSet<QString> ids;
+    qint64 first = std::numeric_limits<qint64>::max();
+    qint64 last = 0;
+    for (const Waiting &w : m_waiting) {
+        if (w.request->isDone() || m_reading.contains(w.request->id))
+            continue;
+        ids.insert(w.request->id);
+        first = std::min(first, w.at);
+        last = std::max(last, w.at);
+    }
+    if (ids.size() >= MaxIds)
+        return -1;
+    if (ids.isEmpty())
+        return 0;
+    return int(std::max(qint64(0), std::min(last + m_pace.collectMs, first + m_pace.collectMostMs) - m_age.elapsed()));
+}
+
+void Loader::collect()
+{
     // With a call open, its answer goes on: never two at once.
-    if (m_open.isEmpty() && !m_timer.isActive())
-        m_timer.start(m_pace.collectMs);
+    if (!m_open.isEmpty() || m_paused || m_waiting.isEmpty())
+        return;
+    if (const int ms = collectFor(); ms < 0) {
+        m_timer.stop();
+        QMetaObject::invokeMethod(this, &Loader::due, Qt::QueuedConnection);
+    } else if (!m_timer.isActive()) {
+        m_timer.start(ms);
+    }
+}
+
+void Loader::pauseFor(int ms)
+{
+    m_paused = true;
+    m_timer.start(ms);
+}
+
+void Loader::due()
+{
+    if (!m_open.isEmpty() || m_timer.isActive())   // started again while this was on its way
+        return;
+    if (!std::exchange(m_paused, false)) {
+        if (const int ms = collectFor(); ms > 0) {
+            m_timer.start(ms);
+            return;
+        }
+    }
+    pump();
 }
 
 void Loader::spent()
@@ -82,6 +133,7 @@ QStringList Loader::nextBatch()
 
 void Loader::pump()
 {
+    m_timer.stop();
     ++m_wave;
     const QStringList ids = nextBatch();
     if (ids.isEmpty())
@@ -89,7 +141,7 @@ void Loader::pump()
     refill();
     const double missing = m_pace.keep + 1 - m_tokens;
     if (missing > 0) {
-        m_timer.start(std::max(1, int(std::ceil(missing * m_pace.refillMs))));
+        pauseFor(std::max(1, int(std::ceil(missing * m_pace.refillMs))));
         return;
     }
     for (Waiting &w : m_waiting)
@@ -124,13 +176,13 @@ void Loader::answered(const QString &status, const QVariantList &records)
             endWithout(w, false);   // not "no art": a card that comes back asks again
             return true;
         });
-        m_timer.start(m_pace.busyMs);
+        pauseFor(m_pace.busyMs);
         return;
     }
     if (status != QLatin1String("ok")) {
         qWarning("ruya-platform-binding: OpenArt: %s", qPrintable(status));
         endAsked();
-        pump();
+        collect();
         return;
     }
     for (const QVariant &r : records) {
@@ -193,7 +245,7 @@ void Loader::answered(const QString &status, const QVariantList &records)
         w.request->finish(QImage());
         return true;
     });
-    pump();
+    collect();
 }
 
 void Loader::endWithout(const Waiting &w, bool leftOut)
@@ -217,6 +269,11 @@ bool Loader::isLeftOut(const QString &id, const QString &token) const
 int Loader::turn(const QString &id, const QString &token) const
 {
     return m_turns.value(id).value(token);
+}
+
+int Loader::waiting() const
+{
+    return int(std::count_if(m_waiting.cbegin(), m_waiting.cend(), [](const Waiting &w) { return !w.request->isDone(); }));
 }
 
 void Loader::readingDone(const QString &id, const Reading &reading)

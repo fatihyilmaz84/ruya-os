@@ -17,7 +17,8 @@ namespace ruya::boxart {
 // (Platform1.xml, Limits): art leaves `keep` of them to Play, Delete and the rest.
 struct Pace
 {
-    int collectMs = 16;   // a screen's cards ask together: one call
+    int collectMs = 16;   // a screen's cards ask together: a call waits until none has asked for so long,
+    int collectMostMs = 100;   // but not longer than this for its first card, nor once it is full
     int burst = 10;
     int refillMs = 500;
     int keep = 5;
@@ -56,16 +57,28 @@ public:
     void listed(const QStringList &ids);
     // How often this cover was given another chance after it ended without a picture.
     int turn(const QString &id, const QString &token) const;
+    // The requests that wait for a call or for the open one's answer.
+    int waiting() const;
 
 private:
     struct Waiting
     {
         RequestPtr request;
         bool asked = false;   // in the open call
-        quint64 wave = 0;     // the requests of one collectMs
+        quint64 wave = 0;     // the requests between two calls
+        qint64 at = 0;        // when it asked, by m_age
         int tries = 0;        // its calls that were "busy" or "rate-limited"
     };
 
+    // The timer is up or the call is full: sends the call, or goes on collecting. Always an event of its own, behind
+    // the requests that came while the GUI thread was at work, so those are counted first.
+    void due();
+    // Sees to it that due() comes: at once for a full call, else by the timer.
+    void collect();
+    // How long to wait for more cards, -1 when the call is full.
+    int collectFor() const;
+    // No call before `ms` are over, whoever asks meanwhile.
+    void pauseFor(int ms);
     void pump();
     QStringList nextBatch();
     void refill();
@@ -87,7 +100,9 @@ private:
     CachePtr m_cache;
     Send m_send;
     Pace m_pace;
-    QTimer m_timer;                             // the next pump()
+    QTimer m_timer;                             // the next due()
+    bool m_paused = false;                      // it runs for pauseFor()
+    QElapsedTimer m_age;
     QList<Waiting> m_waiting;
     quint64 m_wave = 0;
     QStringList m_open;                         // the ids of the open call
