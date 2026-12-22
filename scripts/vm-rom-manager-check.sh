@@ -177,10 +177,10 @@ check_rom_manager_art() {
     uid="$(id -u "$user")"
 
     echo "--- the entry: one chip8 game with a WebP cover in the box art store"
-    mkdir -p "$work" && echo ruya-check > "$work/art.ch8" && echo "$rm_cover" | base64 -d > "$work/cover.webp" \
+    mkdir -p "$work" && echo ruya-check > "$work/art.ch8" && echo "$rm_cover" | base64 -d > "$work/art.pic" \
         || { bad "cannot write the fixture's files in $work"; return; }
     id="$(bash "$roms_check" seedids chip8)"
-    out="$(bash "$roms_check" seed cover "$work/art.ch8" "$work/cover.webp" 2>&1)"
+    out="$(bash "$roms_check" seed cover "$work/art.ch8" "$work/art.pic" 2>&1)"
     echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the chip8 entry $id with a cover" \
         || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
 
@@ -206,15 +206,9 @@ rm_clean() {
     [ -z "${home:-}" ] || rm -rf "$home/.var/app/$c8_app"
 }
 
-rm_item=""
-mode="${1:-check}"
-case "$mode" in
-clean)
-    # With nobody signed in there is no user manager to stop an instance in: the fixtures and the entry still go.
-    if signed_in >/dev/null 2>&1; then rm_clean; else drop_apps; bash "$roms_check" clean >/dev/null 2>&1; fi
-    echo "removed the ROM Manager check's fixtures"; exit 0 ;;
-check|play|art)
-    if [ "$mode" != art ]; then
+# rm_run <check|play|art>: the checks of that mode, from the sign-in to the clean VM; ends the script.
+rm_run() {
+    if [ "$1" != art ]; then
         # Built on a Linux host, never here (the image has no compiler): without it the check cannot run.
         [ -x "$c8_bin" ] || { echo "SKIPPED: no chip8 at $c8_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
         [ -f "$c8_hex" ] || { echo "SKIPPED: no test ROM text at $c8_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; exit 2; }
@@ -224,12 +218,24 @@ check|play|art)
     stop_all "$image_app" "$c8_app"; drop_apps
     # An early end still removes what the mode made.
     trap rm_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
-    [ "$mode" = art ] || check_rom_manager_play
-    [ "$mode" = play ] || check_rom_manager_art
+    [ "$1" = art ] || check_rom_manager_play
+    [ "$1" = play ] || check_rom_manager_art
     rm_clean; trap - EXIT TERM INT
     left="$(mg_left | tr '\n' ' ')"
     [ -z "$left" ] && ok "the VM is clean: no fixture ref, no $remote remote, no instance of $image_app or the fixtures runs" \
         || bad "left on the VM after the mode: $left"
-    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail"
+}
+
+rm_item=""
+mode="${1:-check}"
+case "$mode" in
+clean)
+    # With nobody signed in there is no user manager to stop an instance in: the fixtures and the entry still go.
+    if signed_in >/dev/null 2>&1; then rm_clean; else drop_apps; bash "$roms_check" clean >/dev/null 2>&1; fi
+    echo "removed the ROM Manager check's fixtures"; exit 0 ;;
+check) rm_run check ;;
+play) rm_run play ;;
+art) rm_run art ;;
 *) echo "usage: $0 [check|play|art|clean]"; exit 2 ;;
 esac

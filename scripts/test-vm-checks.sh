@@ -10658,7 +10658,7 @@ case "$1 $2" in
     case ",${FAKE_BUG:-}," in *,seed_fails,*) echo "FAIL: cannot write the index"; exit 1 ;; esac
     # A WebP file of 206 bytes, as its own header says.
     [ -s "$3" ] && [ "$(head -c 4 "$4")$(head -c 12 "$4" | tail -c 4)" = RIFFWEBP ] && [ "$(wc -c < "$4")" -eq 206 ] || { echo "FAIL: no picture at '$4'"; exit 1; }
-    mkdir -p "$FAKE_COLL" && cp "$4" "$FAKE_COLL/cover.webp" && echo "ALL CHECKS PASSED" ;;
+    mkdir -p "$FAKE_COLL" && cp "$4" "$FAKE_COLL/box-art" && echo "ALL CHECKS PASSED" ;;
 "clean "*) rm -rf "$FAKE_COLL" ;;
 esac
 exit 0
