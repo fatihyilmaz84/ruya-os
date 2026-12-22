@@ -2214,8 +2214,10 @@ FocusScope {
     // are (a string, so that the row is made again only when this set changes, not on every Session1
     // state change).
     readonly property var runningAppIds: Session.running.filter(r => r.profile === Profiles.activeProfile).map(r => r.appId)
-    readonly property string runningItemKey: Library.items.filter(i => gameAppIn(i.id, runningAppIds) !== "")
-                                                          .map(i => i.id).join("|")
+    readonly property string runningItemKey: {
+        const ids = runningAppIds.map(app => Library.itemForApp(app).id)
+        return ids.length === 0 ? "" : Library.items.filter(i => ids.includes(i.id)).map(i => i.id).join("|")
+    }
     // The app id of game `id` that is in `appIds`, whichever of its installations it is (RUY-137): the one
     // answer for running, closing, Resume and Close, so a game started from an installation Play no longer
     // uses still reads as running. "" when none. Reads `Library.items` so a binding follows the list.
