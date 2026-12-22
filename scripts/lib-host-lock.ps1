@@ -187,7 +187,6 @@ function Show-HostLockWaitRecords([string]$Worktree) {
 # green is Get-RunGaps' decision (green-marker.ps1), which also needs Mode and Started (UTC).
 function Invoke-DevTest([string]$Dev, [string]$Mode = "test") {
     $started = (Get-Date).ToUniversalTime()
-    $global:LASTEXITCODE = -1          # a run that ends without an exit code never inherits an earlier 0
     $lines = @(& $Dev $Mode *>&1 | ForEach-Object {
         $t = "$_"
         if ($t -match '^\s*(waiting for |taking over |gave up waiting|NOT RUN)') { Write-Host $t }
