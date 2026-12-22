@@ -217,7 +217,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             );
         }
         connection.request_name(BUS_NAME).await?;
-        watch_requests::<GameDataClient>(connection.clone(), core, wake).await;
+        watch_requests(connection.clone(), core, gd, after.clone(), wake).await;
         std::future::pending::<()>().await;
         Ok::<(), Box<dyn Error>>(())
     }))
