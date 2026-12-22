@@ -137,6 +137,11 @@ FocusScope {
         onLongPressed: hero.openOptions()
     }
 
+    // Gives the focus to the first button, whichever had it last (coming back up from the rows).
+    function focusFirst() {
+        (primaryShown ? play : details).forceActiveFocus()
+    }
+
     // The menu of the hero's item, anchored to the focused pill.
     function openOptions() {
         const button = play.activeFocus ? play : details.activeFocus ? details : null

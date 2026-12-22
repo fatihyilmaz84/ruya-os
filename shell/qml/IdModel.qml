@@ -27,5 +27,7 @@ ListModel {
             else if (at > i)
                 move(at, i, 1)
         }
+        if (count > ids.length)             // an id that stood here more often than it does now
+            remove(ids.length, count - ids.length)
     }
 }

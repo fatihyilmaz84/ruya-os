@@ -122,6 +122,22 @@ Item {
             compare(topOf(find("homePlay")), 348, "the buttons stay where they are")
         }
 
+        // The way back up always ends on the first button, not on the one the player left by.
+        function test_up_from_the_cards_goes_to_the_first_hero_button() {
+            start("")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("homeDetails").activeFocus)
+            keyClick(Qt.Key_Down)
+            tryVerify(() => find("homeRow_continue").focused)
+            keyClick(Qt.Key_Up)
+            tryVerify(() => find("homePlay").activeFocus, 2000, "Play")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            tryVerify(() => !find("homePlay").visible, 2000, "a Steam game has no Play")
+            keyClick(Qt.Key_Up)
+            tryVerify(() => find("homeDetails").activeFocus, 2000, "Details is the first button then")
+        }
+
         // The focused cover is 8 % larger: it covers neither the hero's buttons nor the hint bar.
         function test_the_focused_cover_keeps_clear_data() {
             return [{ tag: "100 %", scale: 0, overscan: 0.05, raised: false }, { tag: "125 %", scale: 125, overscan: 0.05, raised: true },
@@ -328,6 +344,32 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/home-rows-three-moving.png")
         }
 
+        // One game only; back on Play from a far card; a .play game's logo.
+        function test_zz_shot_more_heroes() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            start("covers:" + artFixtures)
+            keyClick(Qt.Key_Down)
+            for (let i = 0; i < 7; ++i)
+                keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Up)
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-back-up.png")
+            for (const i of Library.items.slice(1))
+                Library.mockRemoveItem(i.id)
+            tryVerify(() => Library.items.length === 1)
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-one-game.png")
+        }
+        function test_zz_shot_logo() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            start("playart:" + artFixtures)
+            tryVerify(() => find("heroBlock").logoShown)
+            wait(1700)
+            grabImage(tc.shell).save(shotsDir + "/home-rows-logo.png")
+        }
+
         function test_zz_shot_empty() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
@@ -336,16 +378,20 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/home-rows-empty.png")
         }
 
-        function test_zz_shot_large_ui() {
+        function test_zz_shot_no_room_data() {
+            return [{ tag: "125", scale: 125, overscan: 0.05 }, { tag: "overscan10", scale: 0, overscan: 0.1 }]
+        }
+        function test_zz_shot_no_room(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            Display.setUiScale(125)
+            Display.setUiScale(data.scale)
+            DeviceSettings.overscan = data.overscan
             start("covers:" + artFixtures)
             wait(1700)
-            grabImage(tc.shell).save(shotsDir + "/home-rows-125-play.png")
+            grabImage(tc.shell).save(shotsDir + "/" + "home-rows-" + data.tag + "-play.png")
             keyClick(Qt.Key_Down)
             wait(1700)
-            grabImage(tc.shell).save(shotsDir + "/home-rows-125-card.png")
+            grabImage(tc.shell).save(shotsDir + "/" + "home-rows-" + data.tag + "-card.png")
         }
 
         function test_zz_shot_hero_menu() {

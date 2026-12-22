@@ -110,7 +110,7 @@ Item {
             toTop()
             lost = wasIn
         } else {
-            setRow(to)
+            setRow(inRows ? to : 0)     // above the rows: the first row, whichever it is now
         }
         scroll.enabled = true
         tellLost()

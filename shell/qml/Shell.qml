@@ -1727,12 +1727,13 @@ FocusScope {
                 monogram: false
                 shimmer: false
                 // A fitted portrait cover (RUY-1823, 04 §5.4): against the right edge of the safe area, in the clear zone between the top
-                // bar and the rows (the line the hero text stands on), so no chrome covers it. Where the rows move up over the
-                // hero's place (HomeColumn.raised) it stays, and they lie on it.
+                // bar and the rows (the line the hero text stands on), so no chrome covers it. It fades out and in with
+                // the hero block, whose place the rows take where a row does not fit under it (HomeColumn.raised).
                 fitAlign: Qt.AlignRight
                 fitMarginX: root.marginX
                 fitMarginTop: root.homeTop
                 fitMarginBottom: Math.max(0, height - (heroBlock.y + heroBlock.height))
+                fitOpacity: heroBlock.opacity
                 // Decoded at the drawn size, not the file's (up to ~19 MB a layer, two layers, held behind an app).
                 // At least 1 px a side: before layout it decodes tiny and again once sized, never at file size.
                 decodeSize: Qt.size(Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
@@ -2131,8 +2132,8 @@ FocusScope {
             runState: root.itemRunState
             onAccepted: root.playCard()
             onOptionsRequested: root.openCardOptions()
-            onTopReached: { Sfx.navigate(); heroBlock.forceActiveFocus() }
-            onLastRowGone: heroBlock.forceActiveFocus()
+            onTopReached: { Sfx.navigate(); heroBlock.focusFirst() }
+            onLastRowGone: heroBlock.focusFirst()
         }
 
         HeroBlock {

@@ -14,6 +14,7 @@ Item {
     readonly property var b: ["b0", "b1", "b2"]
     readonly property var c: ["c0", "c1", "c2", "c3", "c4", "a3", "c6", "c7", "c8", "c9", "c10", "c11"]
 
+    Component { id: idModelComponent; IdModel {} }
     Component {
         id: columnComponent
         HomeColumn {
@@ -428,6 +429,33 @@ Item {
             fuzzyCompare(topOf("three"), 456, 0.05, "in its place at once")
             compare(leftSpy.count, 0)
             LiveRows.verifySame(tc, third, "the row that stays")
+        }
+
+        // With the focus on the hero or the nav the column is at its first row (04 §5.7), whichever row that is now.
+        function test_above_the_rows_the_column_stays_at_the_first_row_data() {
+            return [{ tag: "a row arrives above", order: ["new", "one", "two", "three"] },
+                    { tag: "two rows swap", order: ["two", "one", "three"] }]
+        }
+        function test_above_the_rows_the_column_stays_at_the_first_row(data) {
+            make()
+            above.forceActiveFocus()
+            tc.column.toTop()
+            const all = threeRows().concat([{ id: "new", title: "New", ids: ["n0", "n1"] }])
+            tc.column.rows = data.order.map(id => all.find(r => r.id === id))
+            compare(tc.column.currentRowId, data.order[0])
+            rest(data.order[0], 456)
+            verify(list(data.order[0]).visible, "its cards are drawn")
+            tc.column.enter()
+            compare(tc.column.currentRowId, data.order[0], "Down enters the first row")
+        }
+
+        function test_an_id_that_stood_twice_is_cut_to_the_list() {
+            const model = createTemporaryObject(idModelComponent, host)
+            const ids = () => Array.from({ length: model.count }, (_, i) => model.get(i).itemId)
+            model.sync(["d", "b", "a", "a", "d", "a"])
+            compare(ids(), ["d", "b", "a", "a", "d", "a"])
+            model.sync(["d"])
+            compare(ids(), ["d"])
         }
 
         function test_a_row_that_leaves_above_moves_nothing() {
