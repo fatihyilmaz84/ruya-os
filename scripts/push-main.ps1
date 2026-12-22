@@ -68,7 +68,7 @@ if ($mode -eq "same") {
     $run = Invoke-DevTest $dev
     $test = $run.Text
     if ($run.NotRun) {
-        Write-Host "NOT PUSHED: dev.ps1 test ran nothing (its NOT RUN line says why: the full-test lock, or a tree that changed while it waited). Run push-main again." -ForegroundColor Yellow
+        Write-Host "NOT PUSHED: dev.ps1 test ran nothing (its NOT RUN line says why). Run push-main again." -ForegroundColor Yellow
         exit $HostLockNotRunExit
     }
     $gaps = @(Get-RunGaps -Run $run -Marker $marker -Head $head -Git $git)

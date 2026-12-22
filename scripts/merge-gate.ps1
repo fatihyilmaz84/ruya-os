@@ -73,7 +73,7 @@ Set-Content -LiteralPath $log -Value $test -Encoding utf8
 $totals = ($test -split "`n") | Select-String -Pattern "Totals:" | Select-Object -Last 1
 if ($totals) { Say "$($totals.Line.Trim())" }
 if ($run.NotRun) {
-    Say "NOT RUN: dev.ps1 test ran nothing (its NOT RUN line says why: the full-test lock, or a tree that changed while it waited); keep the merge and run the gate again (full log: $log)"
+    Say "NOT RUN: dev.ps1 test ran nothing (its NOT RUN line says why); keep the merge and run the gate again (full log: $log)"
     exit $HostLockNotRunExit
 }
 $gaps = @(Get-RunGaps -Run $run -Marker $marker -Head $head -Git $git)
