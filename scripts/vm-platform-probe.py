@@ -135,9 +135,9 @@ def roms_probe():
 
 
 def open_rom(rp, conn, rom):
-    """OpenRom(rom): (status, [(member name, fd)]); the fds are the caller's to close."""
+    """OpenRom(rom, 128): (status, [(member name, fd)]); the fds are the caller's to close."""
     try:
-        (status, members), fds = conn.call(DEST, PATH, ROMS, "OpenRom", "s", (rom,))
+        (status, members), fds = conn.call(DEST, PATH, ROMS, "OpenRom", "su", (rom, 128))
     except rp.DBusError as e:
         return "error %s" % e.name, []
     return status, [(name, fds[i]) for name, i in members if i < len(fds)]

@@ -19,6 +19,7 @@
 #include <systemd/sd-bus.h>
 
 #define DOOR_MAX_BYTES 3584 /* what is left of CHIP-8's 4096 bytes after 0x200 */
+#define DOOR_MAX_FDS 128 /* the largest set there is: sd-bus takes any number of fds in one message */
 #define DOOR_MESSAGE 160
 
 struct door_rom {
