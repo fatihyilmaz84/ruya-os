@@ -53,7 +53,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
@@ -90,8 +90,30 @@ pub enum Kind {
 pub struct FileId {
     /// The file's last change.
     pub modified: SystemTime,
-    /// Its inode, another one after an atomic replace (0 off Unix).
+    /// Its inode (on Windows its file index), another one after an atomic replace.
     pub inode: u64,
+}
+
+/// The number the file system knows the open file `file` by.
+#[cfg(not(windows))]
+fn inode(_file: &File, meta: &fs::Metadata) -> io::Result<u64> {
+    Ok(walk::allocated(meta).2)
+}
+
+/// The number the file system knows the open file `file` by: the index NTFS gives each file.
+#[cfg(windows)]
+fn inode(file: &File, _meta: &fs::Metadata) -> io::Result<u64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open for as long as `file` is borrowed, and `info` is a writable
+    // struct of the type the call fills.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow))
 }
 
 /// What an open of one entry found.
@@ -556,10 +578,9 @@ impl Dir {
     pub fn read_identified(&self, rel: &Path, limit: u64) -> io::Result<(Vec<u8>, FileId)> {
         let file = self.open_file(rel)?;
         let meta = file.metadata()?;
-        let (_, _, inode, _) = walk::allocated(&meta);
         let id = FileId {
             modified: meta.modified()?,
-            inode,
+            inode: inode(&file, &meta)?,
         };
         Ok((self.read_open(file, rel, limit)?, id))
     }
