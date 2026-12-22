@@ -291,8 +291,10 @@
            header     u         the bytes before the dump in the primary member's file (a copier
                                 header), 0 when none; always 0 for a set. OpenRom's fd starts at the
                                 file's first byte: skip this many to read the dump
-           members    a(sta{ss}) every member file in OpenEntry's order: (its file name, its size
-                                in bytes, its hashes as above); the order is a set's descriptor
+           members    a(sta{ss}) every member file in OpenEntry's order: (its file name, the size
+                                in bytes of the whole file, its hashes: a single file's are the
+                                record's, of its dump; a set member's are of its whole file); the
+                                order is a set's descriptor
                                 (m3u, cue or gdi) first, then the files it names, in its order
                                 (an m3u: each disc followed by its tracks); a single file is its
                                 only member. The first member is the one to open; the primary,

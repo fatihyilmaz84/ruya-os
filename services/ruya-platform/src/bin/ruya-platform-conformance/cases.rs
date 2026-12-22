@@ -1593,6 +1593,15 @@ pub const CASES: &[Case] = &[
                 return Err(format!("ListRoms held header: {header}, expected {want}"));
             }
             ctx.opens_whole(&mut app, HEADERED)?;
+            // The whole file's SHA-1 does not name it: the player cannot answer with that entry.
+            let mut other = ctx.launched()?;
+            let whole = [HEADERED_HEADER, HEADERED_DUMP].map(|(letter, n)| letter.repeat(n));
+            let whole = sha1_hex(whole.concat().as_bytes());
+            let hash = format!(r#"{{"system":"snes","sha1s":["{whole}"]}}"#);
+            let request = ctx.request(&mut other, "hash", &hash)?;
+            ctx.answer(&request, "once", &[HEADERED], Status::InvalidArgument)?;
+            ctx.answer(&request, "cancel", &[], Status::Ok)?;
+            ctx.response(&mut other, &request, Status::Cancelled, &[])?;
             // A file without one says 0.
             let mut nes = ctx.launched()?;
             ctx.granted(&mut nes, "pick", r#"{"system":"nes"}"#, "once", &[ONE])?;

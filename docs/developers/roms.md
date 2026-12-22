@@ -50,8 +50,8 @@ The door tells your app nothing about the player's collection that the player di
   | `system` | s | its system id |
   | `region` | s | the region, as the identification database names it; absent when unknown |
   | `hashes` | a{ss} | the **primary** member's hashes: `sha1` always, `crc32` and `md5` when known, lowercase hex, of the dump: for a system with a copier header (a SNES `.smc` of 512 B over a multiple of 1024) the bytes after the header, as No-Intro lists them. The primary is the file itself; for a cue or gdi set its first data track; for an m3u set its first disc's primary. This is the hash `hash` requests and the `rom.<sha1>` permission match. |
-  | `header` | u | the bytes before the dump in the primary file (a copier header), 0 when none. OpenRom's fd starts at the file's first byte: skip this many to read the dump (experimental, like the rest of `Roms`) |
-  | `members` | a(sta{ss}) | every member file, in `OpenRom`'s order: (name, size in bytes, its hashes as above) |
+  | `header` | u | the bytes before the dump in the primary file (a copier header), 0 when none and always 0 for a set. OpenRom's fd starts at the file's first byte: skip this many to read the dump (experimental, like the rest of `Roms`) |
+  | `members` | a(sta{ss}) | every member file, in `OpenRom`'s order: (name, size in bytes, its hashes). `size` is always the whole file's. A single file's hashes are the record's, of its dump; a set member's are of its whole file |
   | `discs` | u | how many discs the entry is: an m3u set's discs, 1 for anything else (see [Sets](#sets-multi-disc-and-multi-track-games)) |
   | `available` | b | the entry can be opened now; always true for the console's own collection (a drive's entries are later) |
   | `identified` | b | the entry matched a row of its system's identification table; `false`: the title is the file's stem and `region` is absent (experimental, like the rest of `Roms`) |

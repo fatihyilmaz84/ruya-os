@@ -927,7 +927,7 @@ impl Job<'_> {
 }
 
 /// Whether a file staged from the drive is the bytes recognised: a descriptor's text read before
-/// (by its SHA-1 and size); any other file has nothing to compare.
+/// (by its size and its three hashes); any other file has nothing to compare.
 fn same_text(f: &Found, s: &Staged) -> bool {
     match &f.text {
         Some(Ok(text)) => text.len() as u64 == s.size && crate::digest::of(text) == s.digests.whole,
