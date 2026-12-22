@@ -1,8 +1,8 @@
 import QtQuick
 import RuyaShell
 
-// Hero block (04 §5, the compact form of §5.7): one title line, the meta line and the buttons of the focused item, over
-// the hero art. Play is the primary button and takes focus first; Left/Right move to Details. Up and
+// Hero block (04 §5, the compact form of §5.7): one title line and the buttons of the focused item, over the
+// hero art. Play is the primary button and takes focus first; Left/Right move to Details. Up and
 // Down are the owner's: it decides what lies above and below.
 FocusScope {
     id: hero
@@ -10,7 +10,6 @@ FocusScope {
     property real u: 1
     property string title
     property string logo               // a .play app's logo (path or URL): drawn instead of the title once it has loaded (RUY-856)
-    property string meta
     property string primaryText
     property string secondaryText      // empty: no secondary button
     property bool primaryShown: true   // false: no Play (an item with no launch path, T-147); Details takes the focus
@@ -32,12 +31,10 @@ FocusScope {
     signal upRequested()
     signal downRequested()
 
-    // One height whatever it shows (04 §5.7): the title's line, the meta line and the buttons keep their places when a text
-    // is missing or a logo takes the title's place.
+    // One height whatever it shows (04 §5.7): the title's line and the buttons keep their places when the title is
+    // missing or a logo takes its place.
     readonly property real titleHeight: 110 * u // token-ok: component-local, 04 §5.7
-    readonly property real metaHeight: Math.round(Theme.typeBody * Theme.lineFactor * u)
-    readonly property real metaTop: titleHeight + Theme.spaceXs * u
-    readonly property real buttonsTop: metaTop + metaHeight + Theme.spaceM * u
+    readonly property real buttonsTop: titleHeight + Theme.spaceM * u
 
     implicitWidth: 960 * u
     implicitHeight: buttonsTop + Theme.rowHeight * u
@@ -72,18 +69,6 @@ FocusScope {
         font.weight: Theme.weightBold
         font.letterSpacing: -0.02 * Theme.typeHero * hero.u
         maximumLineCount: 1
-        elide: Text.ElideRight
-    }
-    Text {
-        objectName: "heroMeta"
-        y: hero.metaTop
-        width: parent.width
-        height: hero.metaHeight
-        verticalAlignment: Text.AlignVCenter
-        textFormat: Text.PlainText
-        text: hero.meta
-        color: Theme.text
-        font.pixelSize: Theme.typeBody * hero.u
         elide: Text.ElideRight
     }
     Row {

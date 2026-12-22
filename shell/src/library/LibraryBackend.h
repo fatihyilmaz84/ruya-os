@@ -317,7 +317,7 @@ public:
     using QObject::QObject;
 
     virtual bool isMock() const = 0;
-    virtual void listItems() = 0; // answers with itemsListed
+    virtual void listItems() = 0; // answers with itemsListed or itemsListFailed
     virtual void rescan() = 0;    // answers with rescanFinished
     // RUY-959. listRunners answers with runnersListed; the choice calls with their own signals.
     // `status` is a Library1 status string ("ok", "unknown", "not_play", "invalid", "failed").
@@ -358,7 +358,9 @@ public:
     virtual void setItemHidden(const QString &profile, const QString &item, bool hidden) = 0;
 
 signals:
+    // The list as the service has it for activeProfile(): one read for the profile before is never reported (dropLists).
     void itemsListed(const QList<LibraryItem> &items);
+    void itemsListFailed();
     // The list changed in the service, or a service that appeared has its own: the facade lists again, and reads the
     // Home again, which depends on the list.
     void itemsChanged();
@@ -396,6 +398,14 @@ protected:
         if (acceptList(request))
             emit itemsListed(items);
     }
+    // A failure is an outcome too: an older reply after it is stale.
+    void failList(quint64 request)
+    {
+        if (acceptList(request))
+            emit itemsListFailed();
+    }
+    // Called before activeProfileChanged: the replies still under way are the last profile's (the facade lists again).
+    void dropLists() { acceptList(beginListRequest()); }
     // ListRunners replies, the same way.
     quint64 beginRunnersRequest() { return m_runnersSeq.begin(); }
     bool acceptRunners(quint64 request) { return m_runnersSeq.accept(request); }

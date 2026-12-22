@@ -53,6 +53,9 @@ class Library : public QObject
     Q_PROPERTY(QStringList pinnedIds READ pinnedIds NOTIFY homeChanged)
     Q_PROPERTY(QStringList hiddenItemIds READ hiddenItemIds NOTIFY homeChanged)
     Q_PROPERTY(bool homeLoaded READ isHomeLoaded NOTIFY homeChanged)
+    // The signed-in profile's own list was read: false from a profile change until ListItems answered with Library1's
+    // ActiveProfile on this profile. A list that cannot be read counts as read; it stays false while Library1 is not told of the profile.
+    Q_PROPERTY(bool itemsLoaded READ isItemsLoaded NOTIFY itemsLoadedChanged)
     // Library1 ActiveProfile (ADR-045): whose Steam items the service lists, "" for nobody. While it is
     // not `profile` (and `profile` is not ""), items, games, apps and recent hold no Steam item, so no profile
     // sees another's games during a switch; the list is read again when it changes.
@@ -76,6 +79,7 @@ public:
     QStringList pinnedIds() const { return m_home.pinned; }
     QStringList hiddenItemIds() const { return m_home.hidden; }
     bool isHomeLoaded() const { return m_homeLoaded; }
+    bool isItemsLoaded() const { return m_itemsLoaded; }
     void setProfile(const QString &profile);
     QString activeProfile() const { return m_backend->activeProfile(); }
 
@@ -143,7 +147,8 @@ public:
 
     // Tests only, and only with the mock backend (otherwise a no-op). scenario: "" (the default library), "empty" (nothing installed) or "unlisted" (the default items and one Flatpak app with no Store record) or "apps" (the default items and nine more apps, a few with art: the Apps section, RUY-1150) or "play" (the default items and one .play app with every field, RUY-852) or "unplayed" (the default
     // items, none with a last played time) or "art:<dir>" (the default items with pictures: art.tile is
-    // <dir>/<colour>.png, cycling red, blue, green, white, dark, redblue; T-281 screenshots) or "covers:<dir>" (sixteen games, one art role each in the shapes a cover card gets, RUY-1954).
+    // <dir>/<colour>.png, cycling red, blue, green, white, dark, redblue; T-281 screenshots) or "covers:<dir>" (sixteen games, one art role each in the shapes a cover card gets, RUY-1954) or
+    // "home:<dir>" (those, four of them new and never played, RUY-1881) or "steamonly" (the default Steam items alone).
     Q_INVOKABLE void resetMockForTests(const QString &scenario);
     // A list request whose reply (a snapshot of now) arrives after ms, and how many replies
     // (ListItems, ListRunners and GetHome) are still due. No-ops with the D-Bus backend.
@@ -185,6 +190,16 @@ public:
     // Home calls (Library1 names, "GetHome" included) answer "failed" from now on ([] none); the rows ({ id, hidden })
     // `profile` has from now on, announced as HomeChanged. resetMockForTests ends all.
     Q_INVOKABLE void mockHomeDelayed(const QString &profile, int ms);
+    // From now on ListItems gets no answer until this is ended (then the next one, mockListDelayed's too, answers), or
+    // fails; resetMockForTests ends both.
+    Q_INVOKABLE void mockHoldList(bool hold);
+    Q_INVOKABLE void mockFailList(bool fail);
+    // From now on a sign-in does not reach Library1 (ruya-session's SetActiveProfile is late or fails), so activeProfile stays
+    // what it is; ended, the signed-in profile is told. resetMockForTests ends it.
+    Q_INVOKABLE void mockHoldActiveProfile(bool hold);
+    // From now on GetHome gets no answer, until a mockHomeDelayed or this is ended (then the next one answers);
+    // resetMockForTests ends it.
+    Q_INVOKABLE void mockHoldHome(bool hold);
     Q_INVOKABLE void mockFailHomeCalls(const QStringList &calls);
     Q_INVOKABLE void mockSetHomeRows(const QString &profile, const QVariantList &rows);
 
@@ -210,6 +225,7 @@ signals:
     void playWithSet(const QString &key, const QString &app, bool allProfiles, const QString &status);
     // homeRows, pinnedIds, hiddenItemIds or homeLoaded changed.
     void homeChanged();
+    void itemsLoadedChanged();
     // The answer of a Home call of the signed-in profile (status: a Library1 status string). hidden: whether
     // SetHomeRowHidden or SetItemHidden was asked to hide (false: to show, and for every other call).
     void homeCallFinished(const QString &call, const QString &target, const QString &status, bool hidden);
@@ -218,6 +234,7 @@ private:
     // Asks for the signed-in profile's Home (nothing for nobody).
     void readHome();
     void setHome(const LibraryHome &home, bool loaded);
+    void setItemsLoaded(bool loaded);
 
     // items, games, apps and recent from the last list, its Steam items left out while the service's active
     // profile is not the signed-in one. itemsChanged after every list, otherwise only when they differ.
@@ -239,5 +256,8 @@ private:
     LibraryHome m_home;
     QVariantList m_homeRows; // m_home.rows as QML sees them
     bool m_homeLoaded = false;
+    enum class List { Asked, Read, Failed };
+    List m_list = List::Asked; // the last outcome of a list for the active profile
+    bool m_itemsLoaded = false;
     bool m_available = false;
 };

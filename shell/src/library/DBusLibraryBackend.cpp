@@ -250,6 +250,7 @@ void DBusLibraryBackend::setActive(const QString &profile)
     if (profile == m_activeProfile)
         return;
     m_activeProfile = profile;
+    dropLists();
     emit activeProfileChanged(profile);
 }
 
@@ -285,7 +286,7 @@ void DBusLibraryBackend::listItems()
     const quint64 request = beginListRequest();
     call(QStringLiteral("ListItems"), {}, 1, [this, request](bool ok, const QVariantList &out) {
         if (!ok) {
-            acceptList(request); // a failure is an outcome too: an older reply after it is stale
+            failList(request);
             return;
         }
         deliverList(request, records<LibraryItem>(out.constFirst(), toItem));

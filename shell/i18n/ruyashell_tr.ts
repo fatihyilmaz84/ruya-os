@@ -3515,6 +3515,29 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>HomeRowModel</name>
+    <message>
+        <location filename="../qml/HomeRowModel.qml" line="+25"/>
+        <source>Installed</source>
+        <translation>Kurulu</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Continue playing</source>
+        <translation>Oynamaya devam et</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Pinned</source>
+        <translation>Sabitlenenler</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Recently added</source>
+        <translation>Son eklenenler</translation>
+    </message>
+</context>
+<context>
     <name>HubIconRow</name>
     <message>
         <location filename="../qml/HubIconRow.qml" line="+45"/>
@@ -7471,7 +7494,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+829"/>
+        <location filename="../qml/Shell.qml" line="+831"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -7517,17 +7540,7 @@ Bu geri alınamaz.</translation>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
     <message>
-        <location line="+480"/>
-        <source>Continue playing</source>
-        <translation>Oynamaya devam et</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Installed</source>
-        <translation>Kurulu</translation>
-    </message>
-    <message>
-        <location line="-35"/>
+        <location line="+462"/>
         <source>Your library is empty</source>
         <translation>Kitaplığın boş</translation>
     </message>
@@ -7538,19 +7551,19 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+133"/>
+        <location line="+138"/>
         <source>Play</source>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-134"/>
-        <location line="+136"/>
+        <location line="-139"/>
+        <location line="+141"/>
         <location line="+921"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2366"/>
+        <location line="-2388"/>
         <source>Update ready</source>
         <translation>Güncelleme hazır</translation>
     </message>
@@ -7565,20 +7578,20 @@ Bu geri alınamaz.</translation>
         <translation>Oyun kapatılamadı</translation>
     </message>
     <message>
-        <location line="+1055"/>
+        <location line="+1072"/>
         <source>Closing…</source>
         <translation>Kapanıyor…</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+133"/>
+        <location line="+138"/>
         <source>Open</source>
         <comment>Button: start an app (a game says Play)</comment>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-127"/>
-        <location line="+132"/>
+        <location line="-132"/>
+        <location line="+137"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
@@ -7656,7 +7669,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2309"/>
+        <location line="-2331"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7677,7 +7690,7 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1040"/>
+        <location line="+1062"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>

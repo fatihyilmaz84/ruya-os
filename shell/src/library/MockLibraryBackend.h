@@ -90,6 +90,11 @@ public:
     // "LinkInstallations", "UnlinkInstallation") answer "failed" and change nothing until the list is changed or
     // the mock is reset; an empty list ends it.
     void setFailingInstallationCalls(const QStringList &calls) { m_failingInstallation = calls; }
+    // Tests only: GetHome (ListItems) gets no answer; ListItems fails. Until ended or reset().
+    void holdHome(bool hold) { m_holdHome = hold; }
+    void holdList(bool hold) { m_holdList = hold; }
+    void setFailingList(bool fail) { m_failList = fail; }
+    void holdActiveProfile(bool hold) { m_holdActive = hold; }
     // Tests only: SetPlayWith answers after ms (a Back before the answer, RUY-1702) until reset().
     void setPlayWithSetDelayMs(int ms) { m_playWithSetDelayMs = ms; }
 
@@ -98,7 +103,9 @@ public:
     // and a .play "Turbo Racer", the title of the Flatpak one, never played: RUY-137), or "roms" (the default
     // items unplayed and two ROM entries, a two-disc set and an unavailable cartridge: RUY-144), or "playwith" (the
     // "roms" scenario and two emulator apps: DuckStation plays psx, Mednafen psx and snes; RUY-1413), or
-    // "covers:<dir>" (sixteen games with one art role each: the shapes a cover card gets, RUY-1954). Every scenario
+    // "covers:<dir>" (sixteen games with one art role each: the shapes a cover card gets, RUY-1954), or
+    // "home:<dir>" (those, four of them new and never played: Home's three rows, RUY-1881), or "steamonly" (the default
+    // Steam items and nothing else). Every scenario
     // lists the pinned runner again and forgets the runner choices, the links, the preferences, the Play with choices,
     // the temporary guests and the Homes.
     void reset(const QString &scenario);
@@ -150,6 +157,10 @@ private:
     QMap<QString, QMap<QString, LibraryResolution>> m_resolutions; // item id -> choice -> answer
     QStringList m_failing;                           // runner calls that answer "failed"
     QStringList m_failingInstallation;               // installation calls that answer "failed"
+    bool m_holdHome = false;                         // GetHome gets no answer
+    bool m_holdList = false;                         // ListItems gets no answer
+    bool m_failList = false;                         // ListItems fails
+    bool m_holdActive = false;                       // SetActiveProfile does not arrive
     int m_playWithSetDelayMs = 0;                    // how late SetPlayWith answers
     QMap<QString, QMap<QString, QStringList>> m_links;  // profile -> anchor -> the installations linked to it
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation

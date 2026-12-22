@@ -664,7 +664,7 @@ Item {
             tryCompare(shadowB, "glowMix", 1, 3000)
             tryCompare(shadowA, "glowMix", 0, 3000)
             tryVerify(() => artOf(b).sampled, 60000)
-            verify(near(shadowB.glow, artOf(b).glowColor, 0.01))
+            tryVerify(() => near(shadowB.glow, artOf(b).glowColor, 0.01), 3000, "the glow fades to the sampled colour")
             verify(hueGap(artOf(a).glowColor.hslHue, artOf(b).glowColor.hslHue) > 0.2, "red and blue neighbours")
             tc.shell.destroy()
         }

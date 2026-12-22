@@ -263,6 +263,10 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_failing.clear();
     m_failingInstallation.clear();
     m_playWithSetDelayMs = 0;
+    m_holdHome = false;
+    m_holdList = false;
+    m_failList = false;
+    m_holdActive = false;
     m_links.clear();
     m_preferred.clear();
     m_versions.clear();
@@ -333,7 +337,9 @@ void MockLibraryBackend::reset(const QString &scenario)
         // grid that scrolls by rows, RUY-1336).
         // "covers:<dir>": the same games with one art role each from <dir>, the shapes a cover card gets (04 §5.9, RUY-1954):
         // a 2:3 cover, a 1.43 box, a 0.55 box, a .play cover, a wide card, a tile and none; one title takes two lines.
-        const bool covers = scenario.startsWith(QLatin1String("covers:"));
+        // "home:<dir>": those, the last four never played and new (1, 2, 4 and 13 days): Home with a Recently added row (RUY-1881).
+        const bool home = scenario.startsWith(QLatin1String("home:"));
+        const bool covers = home || scenario.startsWith(QLatin1String("covers:"));
         if (scenario == QLatin1String("manygames") || covers) {
             m_items.append({item("flatpak:org.example.Game9", "game", "Game Nine", 1749000000),
                             item("flatpak:org.example.Game10", "game", "Game Ten", 1748000000),
@@ -345,7 +351,7 @@ void MockLibraryBackend::reset(const QString &scenario)
                             item("flatpak:org.example.Game16", "game", "Game Sixteen", 1742000000)});
         }
         if (covers) {
-            const QString dir = scenario.mid(7);
+            const QString dir = scenario.mid(scenario.indexOf(QLatin1Char(':')) + 1);
             const QList<QPair<const char *, const char *>> art = {
                 {"cover", "romcover"}, {"cover", "boxwide"}, {"cover", "boxtall"}, {"cover", "playcover"},
                 {"card", "playcard"}, {"tile", "fourthree"}, {"", ""}};
@@ -357,6 +363,15 @@ void MockLibraryBackend::reset(const QString &scenario)
             // Two are unavailable, one with a picture and one without.
             m_unavailable.insert(m_items[5].id);
             m_unavailable.insert(m_items[6].id);
+            if (home) {
+                const qlonglong now = QDateTime::currentSecsSinceEpoch();
+                const int days[] = {4, 1, 13, 2};
+                for (int n = 0; n < 4; ++n) {
+                    LibraryItem &fresh = m_items[m_items.size() - 4 + n];
+                    fresh.lastPlayed = 0;
+                    fresh.added = now - days[n] * qlonglong(24 * 60 * 60);
+                }
+            }
             m_items[2].title = QStringLiteral("Portal 2: The Final Hours of the Aperture Science Laboratories");
         }
         // "play": one .play app with every field and the image roles (RUY-852; the real art is on the VM). It
@@ -566,6 +581,9 @@ void MockLibraryBackend::reset(const QString &scenario)
             for (LibraryItem &i : m_items)
                 i.lastPlayed = 0;
         }
+        // "steamonly": what a player without a single Flatpak app has.
+        if (scenario == QLatin1String("steamonly"))
+            m_items.removeIf([](const LibraryItem &i) { return i.source != QLatin1String("steam"); });
         std::sort(m_items.begin(), m_items.end(), before);
     }
     emit itemsChanged();
@@ -593,7 +611,10 @@ void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &m
 
 void MockLibraryBackend::listItems()
 {
-    listItemsDelayed(0);
+    if (m_holdList)
+        beginListRequest();         // sent, and never answered
+    else
+        listItemsDelayed(0);
 }
 
 QList<LibraryItem> MockLibraryBackend::installationsOf(const QString &profile) const
@@ -975,12 +996,13 @@ void MockLibraryBackend::profileSelected(const QString &profile)
 {
     // As ruya-session: SetActiveProfile after the switch, then ItemsChanged when the list differs.
     QTimer::singleShot(0, this, [this, profile] {
-        if (profile == m_active)
+        if (m_holdActive || profile == m_active)
             return;
         // The list differs when one has Steam games and the other not, or either grouped its games.
         auto grouped = [this](const QString &p) { return !m_links.value(p).isEmpty() || !m_preferred.value(p).isEmpty(); };
         const bool differs = hasSteamGames(m_active) != hasSteamGames(profile) || grouped(m_active) || grouped(profile);
         m_active = profile;
+        dropLists();
         emit activeProfileChanged(profile);
         if (differs)
             emit itemsChanged();
@@ -993,7 +1015,10 @@ void MockLibraryBackend::listItemsDelayed(int ms)
     ++m_pending;
     QTimer::singleShot(ms, this, [this, request, snapshot = gamesOf(m_active)] {
         --m_pending;
-        deliverList(request, snapshot);
+        if (m_failList)
+            failList(request);
+        else
+            deliverList(request, snapshot);
     });
 }
 
@@ -1030,7 +1055,10 @@ void MockLibraryBackend::settleHome(const QString &profile)
 
 void MockLibraryBackend::getHome(const QString &profile)
 {
-    getHomeDelayed(profile, 0);
+    if (m_holdHome)
+        beginHomeRequest();         // sent, and never answered
+    else
+        getHomeDelayed(profile, 0);
 }
 
 void MockLibraryBackend::getHomeDelayed(const QString &profile, int ms)

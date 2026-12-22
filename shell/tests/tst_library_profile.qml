@@ -78,6 +78,49 @@ Item {
             compare(Library.item("steam:730").title, "Counter Strike")
         }
 
+        // `itemsLoaded`: this profile's own list is here (RUY-1881: Home does not say "empty" before that).
+        function test_the_list_counts_as_read_only_for_its_own_profile() {
+            compare(Library.itemsLoaded, true, "p1's")
+            Library.profile = "p4"
+            compare(Library.itemsLoaded, false, "at once")
+            Library.mockHoldList(true)
+            Library.mockListDelayed(0)              // read while p1 is active, answered after the switch
+            tryCompare(Library, "activeProfile", "p4")
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            compare(Library.itemsLoaded, false, "p1's list is not p4's")
+            Library.mockHoldList(false)
+            Library.mockListDelayed(0)
+            tryCompare(Library, "itemsLoaded", true)
+            Library.profile = ""
+            compare(Library.itemsLoaded, false, "nobody's")
+            tryCompare(Library, "activeProfile", "")
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            compare(Library.itemsLoaded, false)
+        }
+
+        // The service can be on the profile before the shell is.
+        function test_a_list_that_is_the_profiles_already_counts_at_once() {
+            Library.profile = ""
+            compare(Library.itemsLoaded, false)
+            Library.profile = "p1"
+            compare(Library.activeProfile, "p1")
+            compare(Library.itemsLoaded, true)
+        }
+
+        function test_a_list_that_fails_counts_as_read_and_is_asked_again_for_the_next_profile() {
+            Library.mockFailList(true)
+            Library.profile = "p2"
+            tryCompare(Library, "itemsLoaded", true)
+            tryCompare(Library, "activeProfile", "p2")
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            Library.profile = "p3"
+            compare(Library.itemsLoaded, false, "p2's failure is not p3's")
+            compare(Library.mockPendingReplies(), 2, "the Home, and the list at once: a service that is down announces no switch")
+            Library.mockFailList(false)
+            tryCompare(Library, "itemsLoaded", true)
+            verify(steamIn(Library.items).length > 0)
+        }
+
         // A list that arrives after the switch but was read before it (the service answered before its
         // ActiveProfile change) never brings the previous profile's games back.
         function test_a_late_list_of_the_previous_profile_is_not_shown() {

@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "ItemTexts.js" as ItemTexts
 
 // A .play app in the Library (RUY-856, part B of RUY-104): Home's hero draws the logo in place of the title,
 // the cards and the hero art take the .play art roles, and the game page shows the trust row (and its signer
@@ -100,7 +101,8 @@ Item {
             compare(find("heroLogo").Accessible.name, "Star Hopper", "the title stays the accessible name")
             verify(find("heroLogo").height > 0)
             compare(find("heroLogo").height, find("heroTitle").height, "it takes the title's one line")
-            fuzzyCompare(hero.height, 262 * hero.u, 1, "and the hero keeps its size")
+            fuzzyCompare(hero.height, 218 * hero.u, 1, "and the hero keeps its size")
+            compare(ItemTexts.wordsIn(hero), ["Star Hopper", "Play", "Details"], "nothing says .play")
         }
 
         function test_hero_art_and_cards_take_the_play_roles() {
