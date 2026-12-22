@@ -142,10 +142,11 @@
 #            file written into it as ruya-gamedata the way the store writes one (umask 077, then fchmod 0640) is 640
 #            ruya-gamedata:ruya-shell (the folder's setgid gives the group); ruya-shell opens it, a profile uid cannot
 #            (EACCES); with two planted entries (the service restarted around them) ListEntries carries the planted
-#            file's token as `art` and "" for the other; OpenArt hands out exactly one O_RDONLY fd of the file that
-#            never reopens for writing (EROFS: the fd carries the read-only view /run/ruya-gamedata/art), answers
-#            no-art for the entry without art, not-found and invalid-argument, each with no fd at all (RUY-1826), and
-#            the service is still active after them; ruya-platform may call
+#            file's token as `art` and "" for the other; OpenArt (a batch, ADR-048 A33) of the two, of an id no entry has and
+#            of the first again answers ok with one record, the file's id and token and one O_RDONLY fd of it that
+#            never reopens for writing (EROFS: the fd carries the read-only view /run/ruya-gamedata/art), ok and
+#            nothing when none of the ids has art, invalid-argument for one that is not an id among good ones and for
+#            none, each with no fd at all (RUY-1826), and the service is still active after them; ruya-platform may call
 #            OpenArt and DeleteArtwork (its method_callers), a profile uid may not; DeleteArtwork as ruya-platform
 #            answers ok and EMPTIES THE FOLDER (every entry's art: it is rebuildable) and ListEntries then carries ""
 #   clean    removes what fd, inplace, xdev, manage, ident, art and seed planted (all but seed also clean up at the end and on exit)
@@ -154,15 +155,17 @@
 #            file; `clean` removes them and puts the real index back. A seed that fails cleans up itself.
 #            `seed big` also plants a third nes entry of 128 members, the descriptor m000.cue and the 127 files
 #            m001.bin to m127.bin, the primary m001.bin (the largest set, ADR-048 A10 point 3, in the order
-#            A11 point 7 says; for vm-platform-check.sh roms, RUY-1307), and box art for the single file, a
-#            file of the art store's form ($art_dir/<id>-c0ffee02.webp, 0640, written as ruya-gamedata) whose
-#            bytes `seedart` names (Roms.OpenRomArt, RUY-1798)
+#            A11 point 7 says; for vm-platform-check.sh roms, RUY-1307), and 32 covers, the most one art call
+#            takes (ADR-048 A33): of the single file and of 31 more single files planted for them, each a file of
+#            the art store's form ($art_dir/<id>-<token>.webp, 0640, written as ruya-gamedata) with a token and
+#            bytes of its own, which `seedart` names (Roms.OpenRomArt, RomsManage.OpenArt)
 #            `seed chip8 <file>` plants that one file as the only entry, of the system chip8 (ROM <file>'s own bytes
 #            and size in the index; vm-platform-check.sh chip8, RUY-1534), and `clean` removes it; `seed chip8 <file>
 #            <file2>` plants both, two entries (vm-play-check.sh rom-tile, RUY-2110), also over a `seed chip8 <file>`
 #   seedids  prints the two entries' ids, the set's first (no change on the system); `seedids big` adds the
 #            third's; `seedids chip8` prints the chip8 entry's alone, `seedids chip8 two` the second's behind it
-#   seedart  prints the sha1 of the bytes `seed big` plants as the single file's box art (no change on the system)
+#   seedart  prints what an art call must hand out of `seed big`'s 32 covers, a line each, the single file's first:
+#            <entry id>:<token>:O_RDONLY:<sha1 of its bytes> (no change on the system)
 # Copy and run (vm-queue.ps1 copies every vm-*/vm_* file and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-roms-check.sh scripts/vm-roms-probe.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
@@ -218,8 +221,20 @@ sc_dup="$(id_of 30)"
 # art: an entry with box art (its token), one without, and an id no entry has.
 art_one="$(id_of 31)"; art_none="$(id_of 32)"; art_ghost="$(id_of 33)"
 art_token=c0ffee01
-# seed big: the single file's box art (RUY-1798), its token and its bytes.
-seed_art_token=c0ffee02; seed_art_bytes=ruya-seed-art
+# seed big's 32 covers: "<entry id> <token> <bytes>" a line, the single file's first. The other 31 entries are planted
+# for their covers alone; their ids have a start of their own, which unplant removes.
+seed_cover_ids=c0ffeeca
+seed_covers() {
+    local n
+    echo "$seed_one c0ffee02 ruya-seed-art"
+    for n in $(seq 1 31); do printf '%s%024x c0ff%04x ruya-seed-art-%d\n' "$seed_cover_ids" "$n" "$n" "$n"; done
+}
+seed_art() {
+    local id token bytes
+    while read -r id token bytes; do
+        echo "$id:$token:O_RDONLY:$(printf '%s' "$bytes" | sha1sum | cut -d' ' -f1)"
+    done < <(seed_covers)
+}
 id_unknown="$(id_of 26)"; id_known="$(id_of 27)"
 # ident: the kept identification table of $sys (ident.rs); how many seconds the service's identification of $sys gets
 # (the helper's fetch gives up after 120 s).
@@ -345,8 +360,9 @@ unplant() {
     for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$id_unknown" "$id_known" "$sc_dup" "$art_one" "$art_none"; do
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done
+    rm -rf "${coll:?}/$sys/$seed_cover_ids"* "${art_dir:?}/$seed_cover_ids"*
     # art: the planted file and its temp name (ruya_ids::art_temp_name), when DeleteArtwork did not remove them.
-    rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/.$art_one-"* "${art_dir:?}/$seed_one-"*
+    rm -f "${art_dir:?}/$art_one-"* "${art_dir:?}/$seed_one-"*
     rm -rf "${coll:?}/$seed_sys/$seed_c8" "${coll:?}/$seed_sys/$seed_c8b"
     rmdir "$coll/$sys" "$coll/$needs" "$coll/$seed_sys" 2>/dev/null
     if [ -f "$work/index-backup/index.json" ]; then cp -p "$work/index-backup/index.json" "$index"
@@ -581,9 +597,9 @@ check_xdev() {
 # m001.bin to m127.bin (the first the primary, index 1); that order is also the names' sorted order.
 big_members() { local n; printf 'm000.cue'; for n in $(seq 1 127); do printf ',m%03d.bin' "$n"; done; }
 # seed [big]: a two-disc set and a single file, left in the collection for vm-library-check.sh roms (RUY-144);
-# with big also the set of 128 (vm-platform-check.sh roms, RUY-1307).
+# with big also the set of 128 and 32 covers (vm-platform-check.sh roms and manage, RUY-1307, RUY-2140).
 seed() {
-    local m specs=() want=2 word=two
+    local m specs=() want=2 word=two id token bytes roms=() arts=()
     [ "${1:-}" = chip8 ] && { seed_chip8 "${@:2}"; return; }
     echo "--- seed: a two-disc set and a single file${1:+ and a set of 128}, left for Library1 and the ROM door"
     backup_index
@@ -595,16 +611,24 @@ seed() {
     if [ "${1:-}" = big ]; then
         entry "$coll" "$seed_big" || { bad "cannot make the entry of 128"; return; }
         for m in $(big_members | tr ',' ' '); do file "$coll" "$seed_big" "$m"; done
-        specs+=("$seed_big:$(big_members)"); want=3; word=three
-        # The single file's box art, written as the art store writes (check_art); the restart below reads its token.
-        m="$art_dir/$seed_one-$seed_art_token.webp"
-        as "$gd_user" sh -c "umask 077; printf '%s' '$seed_art_bytes' > '$m' && chmod 0640 '$m'" >/dev/null \
-            || { bad "ruya-gamedata cannot write $m"; return; }
+        specs+=("$seed_big:$(big_members)"); want=34; word="34 (31 of them for their covers)"
+        # The covers' entries (the first is the single file above), one chown for all of them.
+        while read -r id token bytes; do
+            arts+=("$art_dir/$id-$token.webp" "$bytes")
+            [ "$id" = "$seed_one" ] && continue
+            mkdir -p "$coll/$sys/$id" && echo "$id" > "$coll/$sys/$id/cover.nes"
+            roms+=("$coll/$sys/$id"); specs+=("$id:cover.nes")
+        done < <(seed_covers)
+        chown -R "$gd_user:$gd_user" "${roms[@]}" && chmod 0700 "${roms[@]}" && chmod 0644 "${roms[@]/%//cover.nes}" \
+            || { bad "cannot make the covers' entries"; return; }
+        # The covers, written as the art store writes (check_art); the restart below reads their tokens.
+        as "$gd_user" sh -c 'umask 077; while [ $# -gt 0 ]; do printf %s "$2" > "$1" && chmod 0640 "$1" || exit 1; shift 2; done' \
+            sh "${arts[@]}" >/dev/null || { bad "ruya-gamedata cannot write the covers in $art_dir"; return; }
     fi
     write_index "$coll" "${specs[@]}" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
     restart_unit || { bad "$unit did not answer after the restart"; return; }
-    expect "the seeded entries are listed: $word, the set once" "$(call ListEntries 'a{sv}uu' 0 0 10)" "^saa\{sv\} \"ok\" $want( |\$)"
+    expect "the seeded entries are listed: $word, the set once" "$(call ListEntries 'a{sv}uu' 0 0 100)" "^saa\{sv\} \"ok\" $want( |\$)"
     # Left for the library check: `clean` (or a failed seed, through the exit trap) removes them.
     [ "$fail" = 0 ] && planted=0
 }
@@ -723,16 +747,18 @@ check_art() {
     out="$(call ListEntries 'a{sv}uu' 1 ids as 2 "$art_one" "$art_none" 0 500)"
     expect "ListEntries carries the planted file's token as art" "$out" "\"art\" s \"$art_token\""
     expect "and \"\" for the entry without art" "$out" '"art" s ""'
-    out="$(probe gd-art "$art_one")"; echo "$out" | sed 's/^/    /'
-    expect "OpenArt of the entry with art: ok, exactly one O_RDONLY fd of the file" "$out" '^ART status=ok kind=file flags=O_RDONLY mode=0640 bytes=14 count=1$'
+    # ADR-048 A33: the ids that have no cover are left out, a repeated one is answered once.
+    out="$(probe gd-art "$art_none,$art_one,$art_ghost,$art_one")"; echo "$out" | sed 's/^/    /'
+    expect "OpenArt of a batch with one entry with art: ok, one record and one fd" "$out" '^ART status=ok covers=1 fds=1$'
+    expect "it is that entry's: its id, its token and an O_RDONLY fd of the file" "$out" "^COVER id=$art_one token=$art_token kind=file flags=O_RDONLY mode=0640 bytes=14\$"
     expect "root cannot reopen it for writing: EROFS, the fd carries the read-only view" "$out" '^REOPEN art as root O_RDWR: EROFS'
-    # RUY-1826: no fd on any other status (a placeholder pipe is a FIFO dbus-broker may not pass under SELinux).
-    expect "OpenArt of the entry without art: no-art and no fd" "$(probe gd-art "$art_none")" '^ART status=no-art kind=none count=0$'
-    expect "OpenArt of an id no entry has: not-found and no fd" "$(probe gd-art "$art_ghost")" '^ART status=not-found kind=none count=0$'
-    expect "OpenArt of an id that is not one: invalid-argument and no fd" "$(probe gd-art "../$art_one")" '^ART status=invalid-argument kind=none count=0$'
+    # RUY-1826: no fd without a cover (a placeholder pipe is a FIFO dbus-broker may not pass under SELinux).
+    expect "OpenArt of an entry without art and an id no entry has: ok and nothing" "$(probe gd-art "$art_none,$art_ghost")" '^ART status=ok covers=0 fds=0$'
+    expect "OpenArt with an id that is not one beside a good one: invalid-argument and no fd" "$(probe gd-art "$art_one,../$art_one")" '^ART status=invalid-argument covers=0 fds=0$'
+    expect "OpenArt of no id: invalid-argument and no fd" "$(probe gd-art "")" '^ART status=invalid-argument covers=0 fds=0$'
     expect "$unit is still active after those answers (still on the bus)" "$(systemctl is-active "$unit")" '^active$'
-    expect "$user may call OpenArt (its method_callers; the service answers it)" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" OpenArt s not-an-id)" '^sah "invalid-argument" 0$'
-    expect "a profile uid may not call OpenArt" "$(as "$profile_uid" busctl --system call "$dest" "$opath" "$dest" OpenArt s "$art_one")" 'Access denied|AccessDenied'
+    expect "$user may call OpenArt (its method_callers; the service answers it)" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" OpenArt as 1 not-an-id)" '^sa\(ssh\) "invalid-argument" 0$'
+    expect "a profile uid may not call OpenArt" "$(as "$profile_uid" busctl --system call "$dest" "$opath" "$dest" OpenArt as 1 "$art_one")" 'Access denied|AccessDenied'
     expect "a profile uid may not call DeleteArtwork" "$(as "$profile_uid" busctl --system call "$dest" "$opath" "$dest" DeleteArtwork)" 'Access denied|AccessDenied'
     expect "$user may call DeleteArtwork (its method_callers): ok" "$(as "$user" busctl --system call "$dest" "$opath" "$dest" DeleteArtwork)" '^s "ok"$'
     out="$(ls -A "$art_dir" 2>&1)"
@@ -1772,7 +1798,7 @@ check_access() {
 
 case "$mode" in
 clean) { [ -d "$work/index-backup" ] || [ -d "$work/ident-backup" ]; } && planted=1; unplant; echo "removed what the check planted"; exit 0 ;;
-seedart) printf '%s' "$seed_art_bytes" | sha1sum | cut -d' ' -f1; exit 0 ;;
+seedart) seed_art; exit 0 ;;
 seedids) case "${2:-}" in big) echo "$seed_set $seed_one $seed_big" ;; chip8) echo "$seed_c8${3:+ $seed_c8b}" ;; *) echo "$seed_set $seed_one" ;; esac; exit 0 ;;
 seed) seed "${2:-}" "${3:-}" "${4:-}"; if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "SOME CHECKS FAILED"; fi; exit "$fail" ;;
 check|service|policy|fd|inplace|xdev|import|scan|zips|signature|access|manage|ident|art) ;;

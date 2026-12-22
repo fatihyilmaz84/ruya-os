@@ -7,6 +7,7 @@
 //! the PNG its remote drew from it.
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use ruya_play_art::Role;
@@ -40,8 +41,9 @@ impl Candidate {
 }
 
 /// The size folders of one installation, listed once for all of its apps.
-#[derive(Default)]
 pub struct IconFolders {
+    /// Every folder was listed. When not, an app without a candidate may have an icon all the same.
+    pub complete: bool,
     /// The installation's folder, links resolved.
     root: PathBuf,
     exported: Vec<(u32, PathBuf)>,
@@ -50,31 +52,67 @@ pub struct IconFolders {
 }
 
 impl IconFolders {
-    /// The icon folders of the installation at `root`; none of them for one that is not there.
+    /// The icon folders of the installation at `root`; none of them for one that is not there. One
+    /// that cannot be listed is logged and makes the rest not [`IconFolders::complete`].
     pub fn read(root: &Path) -> IconFolders {
-        let Ok(root) = std::fs::canonicalize(root) else {
-            return IconFolders::default();
+        let mut folders = IconFolders {
+            complete: true,
+            root: PathBuf::new(),
+            exported: Vec::new(),
+            cached: HashMap::new(),
         };
-        let exported = names(&root.join("exports/share/icons/hicolor"))
-            .into_iter()
-            .filter_map(|(name, folder)| Some((side_of(&name)?, folder.join("apps"))))
-            .collect();
-        let cached = names(&root.join("appstream"))
-            .into_iter()
-            .map(|(remote, folder)| {
-                let sizes = names(&folder)
-                    .into_iter()
-                    .flat_map(|(_arch, folder)| names(&folder.join("active/icons")))
-                    .filter_map(|(name, folder)| Some((side_of(&name)?, folder)))
-                    .collect();
-                (remote, sizes)
-            })
-            .collect();
-        IconFolders {
-            root,
-            exported,
-            cached,
+        match std::fs::canonicalize(root) {
+            Ok(real) => folders.root = real,
+            Err(err) => {
+                folders.complete = is_absent(&err);
+                if !folders.complete {
+                    eprintln!(
+                        "ruya-library: {} does not open for icons: {err}",
+                        root.display()
+                    );
+                }
+                return folders;
+            }
         }
+        folders.exported = folders.sizes(&folders.root.join("exports/share/icons/hicolor"), "apps");
+        for (remote, folder) in folders.list(&folders.root.join("appstream")) {
+            let mut sizes = Vec::new();
+            for (_arch, folder) in folders.list(&folder) {
+                sizes.extend(folders.sizes(&folder.join("active/icons"), ""));
+            }
+            folders.cached.insert(remote, sizes);
+        }
+        folders
+    }
+
+    /// The side and the folder of the files of each size folder in `dir`: its `files`, itself for
+    /// "". Each is listed only to know that it can be read: an app's file is asked for by its name,
+    /// and one missing from a folder that cannot be read would count as no icon.
+    fn sizes(&mut self, dir: &Path, files: &str) -> Vec<(u32, PathBuf)> {
+        let mut sizes = Vec::new();
+        for (name, folder) in self.list(dir) {
+            let Some(side) = side_of(&name) else { continue };
+            let folder = if files.is_empty() {
+                folder
+            } else {
+                folder.join(files)
+            };
+            self.list(&folder);
+            sizes.push((side, folder));
+        }
+        sizes
+    }
+
+    /// [`names`] of `dir`; when it cannot be listed, none and no longer complete.
+    fn list(&mut self, dir: &Path) -> Vec<(String, PathBuf)> {
+        names(dir).unwrap_or_else(|err| {
+            eprintln!(
+                "ruya-library: {} is not listed for icons: {err}",
+                dir.display()
+            );
+            self.complete = false;
+            Vec::new()
+        })
     }
 
     /// The files to try for the icon of app `id`, installed from the remote `origin`, at most
@@ -112,14 +150,28 @@ impl IconFolders {
     }
 }
 
-/// The entries of `dir` with a UTF-8 name, none when it cannot be listed.
-fn names(dir: &Path) -> Vec<(String, PathBuf)> {
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
-        .collect()
+/// Whether `err` says that there is no such folder, which is an answer: it has no icons.
+fn is_absent(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
+/// The entries of `dir` with a UTF-8 name; none when there is no such folder.
+fn names(dir: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    let entries = match std::fs::read_dir(dir) {
+        Err(err) if is_absent(&err) => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if let Ok(name) = entry.file_name().into_string() {
+            names.push((name, entry.path()));
+        }
+    }
+    Ok(names)
 }
 
 /// The side in pixels of a size folder's name: `<n>x<n>`, or `<n>x<n>@<scale>`; `None` for any
@@ -463,5 +515,54 @@ mod tests {
         }
         let gone = IconFolders::read(&i.at("not-there"));
         assert_eq!(gone.candidates(ID, "flathub"), []);
+    }
+
+    /// RUY-2119: a folder that is not there has no icons; one that cannot be listed says nothing.
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_not_an_empty_one() {
+        // No path of any host: neither "not found" nor a folder.
+        let unreadable = Path::new("a\0b");
+        assert!(names(unreadable).is_err());
+        assert!(!IconFolders::read(unreadable).complete);
+        let dir = tempfile::tempdir().unwrap();
+        let at = |path: &str| dir.path().join(native(path));
+        assert!(IconFolders::read(&at("not-there")).complete);
+        assert!(IconFolders::read(dir.path()).complete, "without a folder");
+        // Files among the remotes and the architectures are no folders.
+        write(&at("appstream/.lock"), 1);
+        write(&at("appstream/flathub/.timestamp"), 1);
+        write(
+            &at("appstream/elsewhere/x86_64/active/icons/128x128/x.png"),
+            1,
+        );
+        let folders = IconFolders::read(dir.path());
+        assert!(folders.complete);
+        assert_eq!(folders.cached["elsewhere"].len(), 1);
+
+        let Some(i) = Installation::new() else { return };
+        i.cache("flathub", "128x128", 10);
+        let active = i.at("appstream/elsewhere/x86_64/active");
+        link(&active, &active, true);
+        let folders = IconFolders::read(i.dir.path());
+        assert!(!folders.complete, "a link to itself cannot be listed");
+        assert_eq!(folders.candidates(ID, "flathub").len(), 1, "the others are");
+    }
+
+    /// RUY-2119: a size folder that cannot be listed, one of either kind, makes the read incomplete.
+    #[test]
+    fn a_size_folder_that_cannot_be_listed_is_not_an_empty_one() {
+        for bad in [
+            "exports/share/icons/hicolor/128x128",
+            "exports/share/icons/hicolor/128x128/apps",
+            "appstream/flathub/x86_64/active/icons/128x128",
+        ] {
+            let Some(i) = Installation::new() else { return };
+            let bad = i.at(bad);
+            std::fs::create_dir_all(bad.parent().unwrap()).unwrap();
+            assert!(IconFolders::read(i.dir.path()).complete, "not there yet");
+            link(&bad, &bad, true);
+            let folders = IconFolders::read(i.dir.path());
+            assert!(!folders.complete, "{}", bad.display());
+        }
     }
 }

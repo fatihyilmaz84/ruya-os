@@ -124,7 +124,8 @@ fn the_list_answers_while_the_helper_hangs_and_a_failed_helper_costs_only_the_ic
 #[test]
 fn the_image_gives_the_library_its_picture_folder_and_nothing_else() {
     let unit = repo_file("image/rootfs/usr/lib/systemd/system/ruya-library.service");
-    assert_eq!(one(&unit, "ReadWritePaths"), CACHE_DIR);
+    // "-": a missing folder never stops Library1 (RUY-2119).
+    assert_eq!(one(&unit, "ReadWritePaths"), format!("-{CACHE_DIR}"));
     assert_eq!(one(&unit, "ProtectSystem"), "strict");
     assert_eq!(one(&unit, "RestrictAddressFamilies"), "AF_UNIX");
     assert_eq!(one(&unit, "StateDirectory"), "ruyaos/library");

@@ -7,7 +7,8 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 "held", a ROM its launch record gave it, RUY-1414; again after each Roms.HeldChanged,
                 RUY-1455); then the calls an app must not reach (Manage, NotifyLifecycle, the shell-only
                 services), each "refused <what> <error name>" or "REACHED <what> <reply>"; when roms.json is
-                beside LOG, the ROM door's flow of vm-platform-check.sh roms (`roms` below, RUY-1307); then
+                beside LOG, the ROM door's flow of vm-platform-check.sh roms (`roms` below, RUY-1307), and when
+                covers.json is, its box art flows (`covers` below, RUY-2140); then
                 "listening" and every message that arrives, "signal <interface>.<member> <value_ms>"; on
                 Stopping it calls SaveDone ("savedone <status>"); when the check makes "askheld" beside LOG
                 it removes it and lists what it holds again, "held ..." (its first call to a restarted
@@ -24,8 +25,8 @@ minimal client in vm_dbus.py (next to this script). Every line it writes is "<wo
                 form has the four counts of what an import did as u and a boolean mine, RUY-1960), `Delete=<id>` (also prints the request id after the status),
                 `response=<seconds>` (waits for ManageResponse of the last Delete's request: "response
                 <request> <status>" or "response none"), `invalid` (every served member, INVALID below),
-                `OpenArt=<id>` (RUY-1834: "art <id> <status> <fds>", then each fd's O_ word and sha1, as the
-                roms flow's OpenRomArt line), `entries=<seconds>` (waits for the first EntriesChanged:
+                `OpenArt=<id>[,<id>...]` (RUY-1834, a batch since ADR-048 A33: "art <ids> <answer>", the answer as
+                `open_art` below writes it), `entries=<seconds>` (waits for the first EntriesChanged:
                 "entries <added> <removed> <changed>", ids joined with |, "-" when empty, or "entries none").
   spawn SOCK FLAGS ARGV...  (RUY-1678) the Flatpak portal's Spawn over the session bus at SOCK: prints
                 "spawn <pid>" or "spawn error <error name>".
@@ -147,22 +148,27 @@ def members_line(members):
     return ",".join("%s=%s" % (name, hashlib.sha1(read_all(fd)).hexdigest()) for name, fd in members)
 
 
-def open_art(rp, conn, rom, iface=ROMS, member="OpenRomArt"):
-    """OpenRomArt(rom) (RUY-1798), or another member of the same form (the manager door's OpenArt, RUY-1834):
-    "<status> <fds>", then for each fd its access mode (its O_ word) and the sha1 of its bytes; every fd
-    received is closed."""
-    try:
-        (status, art), fds = conn.call(DEST, PATH, iface, member, "s", (rom,))
-    except rp.DBusError as e:
-        return "error %s" % e.name
-    words = [status, str(len(art))]
-    for i in art:
-        if i >= len(fds):
-            words.append("no-such-fd")
-            continue
-        words += [rp.access_of(fds[i]), hashlib.sha1(read_all(fds[i])).hexdigest()]
+def art_line(rp, reply, fds):
+    """An art call's answer (OpenRomArt or the manager door's OpenArt, ADR-048 A33): "<status> <records> <fds>", then
+    each record, "<id>:<token>:<its fd's access mode, an O_ word>:<sha1 of its bytes>", as vm-roms-check.sh seedart
+    names a planted cover; every fd received is closed."""
+    status, art = reply
+    words = [status, str(len(art)), str(len(fds))]
+    for entry, token, i in art:
+        opened = "%s:%s" % (rp.access_of(fds[i]), hashlib.sha1(read_all(fds[i])).hexdigest()) if i < len(fds) else "no-such-fd"
+        words.append("%s:%s:%s" % (entry, token, opened))
     close_all([(None, fd) for fd in fds])
     return " ".join(words)
+
+
+def open_art(rp, conn, ids, iface=ROMS, member="OpenRomArt"):
+    """One art call for the entry ids in `ids` (comma-separated), PACE after the call before it: its `art_line`."""
+    time.sleep(PACE)
+    try:
+        reply, fds = conn.call(DEST, PATH, iface, member, "as", (ids.split(","),))
+    except rp.DBusError as e:
+        return "error %s" % e.name
+    return art_line(rp, reply, fds)
 
 
 def close_all(members):
@@ -176,8 +182,8 @@ def roms(rp, conn, data, log):
     <ids, sorted>"), then "ready"; once the check made the file `go`: OpenRom of each `open` id ("open <id> <status>
     <count> <name=sha1,...>", and "rdwr <id> <errno>" for a reopen of its first member's /proc/self/fd/N for
     writing, "ok" when it opened), of the `ungranted` and the `missing` id ("ungranted <status>", "missing
-    <status>"); OpenRomArt (RUY-1798) of each `art` id ("art <id> <status> <fds> [<mode> <sha1>]") and of the
-    `ungranted` and `missing` id ("art-ungranted ...", "art-missing ..."), then "opened"; once the check made
+    <status>"); one OpenRomArt (RUY-1798) for each `art` item, ids joined with commas ("art <ids> <answer>", see
+    `open_art`), then "opened"; once the check made
     `withdrawn`: OpenRom of the first id again ("after <status>") and what the fds of its first OpenRom, kept
     open, read now ("heldfd <name=sha1,...>"), "done"."""
     args = json.load(open(os.path.join(data, "roms.json")))
@@ -222,10 +228,8 @@ def roms(rp, conn, data, log):
         status, members = open_rom(rp, conn, args[word])
         log.write("%s %s\n" % (word, status))
         close_all(members)
-    for rom in args.get("art", []):
-        log.write("art %s %s\n" % (rom, open_art(rp, conn, rom)))
-    for word in ("ungranted", "missing"):
-        log.write("art-%s %s\n" % (word, open_art(rp, conn, args[word])))
+    for ids in args.get("art", []):
+        log.write("art %s %s\n" % (ids, open_art(rp, conn, ids)))
     log.write("opened\n")
     if not wait_file(os.path.join(data, "withdrawn"), 120):
         log.write("no withdrawn\n")
@@ -236,6 +240,57 @@ def roms(rp, conn, data, log):
     log.write("heldfd %s\n" % members_line(kept))
     close_all(kept)
     log.write("done\n")
+
+
+def covers(rp, conn, data, log):
+    """vm-platform-check.sh roms, the covers (RUY-2140, ADR-048 A33), on `conn`: what covers.json in the app's data
+    folder names. Without `stall`: one OpenRomArt of all `ids` ("covers <answer>"), then for each file `open-1` and
+    `open-2` the check makes, OpenRom of `open` ("open-<n> <status> <count> <name=sha1,...>") and OpenRomArt of `ids`
+    again ("covers-<n> <answer>"). With `stall`, a reader that stalls: for each file `stall-1` and `stall-2`, `stall`
+    more OpenRomArt calls of all `ids` sent and no reply read ("stalled-<n> <calls sent so far> <errno, or ok>");
+    once the check made `stall-end` it reads what it was sent, up to 5 s after the last message ("drained <replies>
+    <fds> <how it ended: ok, or the exception>")."""
+    args = json.load(open(os.path.join(data, "covers.json")))
+    stall = args.get("stall", 0)
+    if not stall:
+        log.write("covers %s\n" % open_art(rp, conn, args["ids"]))
+        for n in ("1", "2"):
+            if not wait_file(os.path.join(data, "open-" + n), 300):
+                log.write("no open-%s\n" % n)
+                return
+            status, members = open_rom(rp, conn, args["open"])
+            log.write("open-%s %s %d %s\n" % (n, status, len(members), members_line(members)))
+            close_all(members)
+            log.write("covers-%s %s\n" % (n, open_art(rp, conn, args["ids"])))
+        return
+    log.write("stall ready\n")
+    sent, how = 0, "ok"
+    conn.sock.settimeout(5)
+    for n in ("1", "2"):
+        if not wait_file(os.path.join(data, "stall-" + n), 300):
+            log.write("no stall-%s\n" % n)
+            return
+        for _ in range(stall if how == "ok" else 0):
+            time.sleep(PACE)
+            try:
+                conn.send_call(DEST, PATH, ROMS, "OpenRomArt", "as", (args["ids"].split(","),))
+                sent += 1
+            except OSError as e:
+                how = type(e).__name__
+                break
+        log.write("stalled-%s %d %s\n" % (n, sent, how))
+    wait_file(os.path.join(data, "stall-end"), 300)
+    replies = got = 0
+    how = "ok"
+    try:
+        while replies < sent:
+            m = conn.next()
+            replies += m["type"] in (2, 3)
+            got += len(m["fds"])
+            close_all([(None, fd) for fd in m["fds"]])
+    except (OSError, EOFError) as e:
+        how = type(e).__name__
+    log.write("drained %d %d %s\n" % (replies, got, how))
 
 
 def app(log_path):
@@ -263,6 +318,9 @@ def app(log_path):
     if os.path.exists(os.path.join(data, "roms.json")):
         rp = roms_probe()
         roms(rp, rp.Conn(), data, log)
+    if os.path.exists(os.path.join(data, "covers.json")):
+        rp = roms_probe()
+        covers(rp, rp.Conn(), data, log)
     log.write("listening\n")
     ask = os.path.join(data, "askheld")
     end = time.monotonic() + 900
@@ -343,7 +401,7 @@ INVALID = [
     ("CancelJob", "s", (TOO_LONG,)),
     ("ImportAvailable", "", ()),
     ("Play", "s", (TOO_LONG,)),
-    ("OpenArt", "s", (TOO_LONG,)),
+    ("OpenArt", "as", ([TOO_LONG],)),
     ("DeleteArtwork", "", ()),
 ]
 PACE = 0.6
@@ -398,9 +456,8 @@ def manage(sock, words):
         elif word == "jobs":
             print(jobs_line(manage_call(rp, conn, ROMS_MANAGE, "ListJobs", "", ())), flush=True)
         elif word.startswith("OpenArt="):
-            entry = word.split("=", 1)[1]
-            time.sleep(PACE)
-            print("art %s %s" % (entry, open_art(rp, conn, entry, ROMS_MANAGE, "OpenArt")), flush=True)
+            ids = word.split("=", 1)[1]
+            print("art %s %s" % (ids, open_art(rp, conn, ids, ROMS_MANAGE, "OpenArt")), flush=True)
         elif word.startswith("response="):
             print(response(conn, request, float(word[len("response="):])), flush=True)
         elif word.startswith("entries="):

@@ -221,14 +221,21 @@ fn unidentified_systems<'a>(entries: impl Iterator<Item = &'a Entry>) -> Vec<Str
     systems.into_iter().map(str::to_owned).collect()
 }
 
-/// Opens the members of one entry, every one or none.
+/// Opens files of one read-only view: the members of one entry, every one or none, or several
+/// entries' box art, each on its own.
 pub trait Opener {
     /// What one opened member is (an `OwnedFd` on Linux).
     type Fd;
-    /// The members at these paths below the collection root, in order; an error (which member and
-    /// why) when any of them cannot be opened or may not leave (`fdrule::may_leave`), and then no
-    /// fd is kept.
-    fn open_all(&self, members: &[PathBuf]) -> Result<Vec<Self::Fd>, String>;
+    /// The files at these paths below the view's root, one answer each in order: its fd, or why it
+    /// cannot be opened or may not leave (`fdrule::may_leave`). An error when the view itself does
+    /// not open.
+    fn open_each(&self, paths: &[PathBuf]) -> Result<Vec<Result<Self::Fd, String>>, String>;
+
+    /// Every file at these paths, in order; an error (which one and why) when any of them does not
+    /// open or may not leave, and then no fd is kept.
+    fn open_all(&self, paths: &[PathBuf]) -> Result<Vec<Self::Fd>, String> {
+        self.open_each(paths)?.into_iter().collect()
+    }
 }
 
 /// The volume id of the internal collection (/var/lib/ruyaos/roms). A Devices1 volume id is a
@@ -490,7 +497,7 @@ mod tests {
     use crate::index::tests::{doc, entry_json, id, systems};
     use std::cell::RefCell;
 
-    /// Opens a path by name: the fd is its path; a path named in `refuse` fails the whole call.
+    /// Opens a path by name: the fd is its path; a path named in `refuse` does not open.
     #[derive(Default)]
     struct FakeOpener {
         refuse: Vec<String>,
@@ -499,19 +506,18 @@ mod tests {
 
     impl Opener for FakeOpener {
         type Fd = String;
-        fn open_all(&self, members: &[PathBuf]) -> Result<Vec<String>, String> {
-            self.asked.borrow_mut().push(members.to_vec());
-            let names: Vec<String> = members
+        fn open_each(&self, paths: &[PathBuf]) -> Result<Vec<Result<String, String>>, String> {
+            self.asked.borrow_mut().push(paths.to_vec());
+            Ok(paths
                 .iter()
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .collect();
-            match names
-                .iter()
-                .find(|n| self.refuse.iter().any(|r| n.ends_with(r.as_str())))
-            {
-                Some(n) => Err(format!("{n}: group- or other-writable (mode 0666)")),
-                None => Ok(names),
-            }
+                .map(
+                    |n| match self.refuse.iter().any(|r| n.ends_with(r.as_str())) {
+                        true => Err(format!("{n}: group- or other-writable (mode 0666)")),
+                        false => Ok(n),
+                    },
+                )
+                .collect())
         }
     }
 

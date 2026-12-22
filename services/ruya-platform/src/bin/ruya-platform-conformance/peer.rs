@@ -23,10 +23,14 @@
 //!     open-rom-keep <n> <id>    -> as open-rom, and the fds are kept, by id (RUY-1307)
 //!     read-kept <n> <id>        -> reply <n> ok <sha1s>  |  error <n> not-kept   (each kept fd
 //!                                  read from its start: the SHA-1 of its bytes)
-//!     art <n> <id>              -> reply <n> <status> <fds> <sha1s>  (OpenRomArt: how many fds the
-//!                                  reply carried and the SHA-1 of each one's bytes, each checked
-//!                                  as open-rom's; RUY-1798)
-//!     art-keep <n> <id>         -> as art, and the fd is kept as `art:<id>` (read-kept <n> art:<id>)
+//!     art <n> <ids>             -> reply <n> <status> <id>:<token>:<sha1>|...  (OpenRomArt; ids:
+//!                                  joined with `,`, `-` for none; each record's token and the
+//!                                  SHA-1 of its fd's bytes, each fd checked as open-rom's;
+//!                                  RUY-1798, RUY-2140)
+//!     art-keep <n> <ids>        -> as art, and each fd is kept as `art:<id>` (read-kept <n> art:<id>)
+//!     art-both <n> <m> <ids> <id> -> reply <n> <status> <status>|<status>  (OpenRomArt on the
+//!                                  connections n and m at the same time, the two statuses with
+//!                                  "ok" first, and that of an OpenRom of <id> on n meanwhile)
 //!     close <n>                 -> closed <n>
 //!     (any time)                   signal <n> <Member> [<arguments>] unicast|broadcast
 //!
@@ -48,7 +52,7 @@
 //!     jobs <n>                  -> reply <n> <status> <id>:<state>:<mine>|...  (ListJobs)
 //!     cancel-job <n> <job>      -> reply <n> <status>              (CancelJob)
 //!     import-available <n>      -> reply <n> <status> <b>          (ImportAvailable)
-//!     manage-art <n> <id>       -> reply <n> <status> <fds> <sha1s>  (OpenArt, checked as art;
+//!     manage-art <n> <ids>      -> reply <n> <status> <id>:<token>:<sha1>|...  (OpenArt, as art;
 //!                                  RUY-1834)
 //!     delete-artwork <n>        -> reply <n> <status>              (DeleteArtwork)
 //!     planned <n> <Member>      -> error <n> <D-Bus error name> | reply <n> <status>  (a declared
@@ -112,7 +116,7 @@ const MANAGE_COMMANDS: &[(&str, usize)] = &[
 ];
 
 /// The fds an `open-rom-keep` kept, by entry id: (member name, file); an `art-keep`'s by
-/// `art:<id>`, its one fd named `art`.
+/// `art:<id>`, its one fd named by its token.
 type Kept = HashMap<String, Vec<(String, std::fs::File)>>;
 
 /// Whether a received fd's reopen for writing is checked: not as root, which passes any file mode
@@ -345,40 +349,77 @@ fn members_of(_msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::Fil
     Err("no-fds-off-linux".to_owned())
 }
 
-/// OpenRomArt's status and its fds, each a [`checked_file`] named `art`.
+/// An art call's status and its records: (entry id, token, its fd as a [`checked_file`]).
+type Art = (String, Vec<(String, String, std::fs::File)>);
+
 #[cfg(target_os = "linux")]
-fn art_of(msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>), String> {
-    let (status, art): (String, Vec<zbus::zvariant::OwnedFd>) = body(msg)?;
-    let mut files = Vec::with_capacity(art.len());
-    for fd in &art {
-        files.push(("art".to_owned(), checked_file("art", fd)?));
+fn art_of(msg: &zbus::Message) -> Result<Art, String> {
+    let (status, art): (String, Vec<(String, String, zbus::zvariant::OwnedFd)>) = body(msg)?;
+    let mut records = Vec::with_capacity(art.len());
+    for (id, token, fd) in &art {
+        records.push((id.clone(), token.clone(), checked_file("art", fd)?));
     }
-    Ok((status, files))
+    Ok((status, records))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn art_of(_msg: &zbus::Message) -> Result<(String, Vec<(String, std::fs::File)>), String> {
+fn art_of(_msg: &zbus::Message) -> Result<Art, String> {
     Err("no-fds-off-linux".to_owned())
 }
 
-/// `OpenRomArt(id)`, or the manager door's `OpenArt(id)` (`interface`, `member`): `reply <status>
-/// <fds> <sha1s>`, the SHA-1 of each fd's bytes read from its start, or `error <why>`; with
-/// `keep`, the fds go into `kept` as `art:<id>`.
+/// `OpenRomArt(ids)`, or the manager door's `OpenArt(ids)` (`interface`, `member`; `ids` as the
+/// command has them): `reply <status> <id>:<token>:<sha1>|...`, the SHA-1 of each fd's bytes read
+/// from its start, or `error <why>`; with `keep`, each fd goes into `kept` as `art:<id>`.
 async fn open_art(
     conn: &Connection,
     (interface, member): (&str, &str),
-    id: &str,
-    keep: Option<&mut Kept>,
+    ids: &str,
+    mut keep: Option<&mut Kept>,
 ) -> String {
-    door_call(conn, interface, member, &(id,), |msg| {
-        let (status, mut files) = art_of(msg)?;
-        let sha1s = sha1s_from_start(&mut files)?;
-        if let Some(kept) = keep {
-            kept.insert(format!("art:{id}"), files);
+    door_call(conn, interface, member, &(ids_of(ids),), |msg| {
+        let (status, records) = art_of(msg)?;
+        let mut words = Vec::with_capacity(records.len());
+        for (id, token, file) in records {
+            let mut files = [(token.clone(), file)];
+            let sha1s = sha1s_from_start(&mut files)?;
+            words.push(format!("{id}:{token}:{}", sha1s.concat()));
+            if let Some(kept) = keep.as_deref_mut() {
+                kept.insert(format!("art:{id}"), files.into());
+            }
         }
-        Ok(format!("{status} {} {}", sha1s.len(), joined(&sha1s)))
+        Ok(format!("{status} {}", joined(&words)))
     })
     .await
+}
+
+/// The ids of an art command: joined with `,`, `-` for none.
+fn ids_of(word: &str) -> Vec<&str> {
+    match word {
+        "-" => Vec::new(),
+        ids => ids.split(',').collect(),
+    }
+}
+
+/// `OpenRomArt(ids)` on both connections at the same time, and an `OpenRom(rom)` meanwhile:
+/// `reply <status> <status>|<status>`, the art calls' first ("ok" before another), or the error of
+/// the one that has none.
+async fn art_both(first: &Connection, second: &Connection, ids: &str, rom: &str) -> String {
+    let art = futures_lite::future::zip(
+        open_art(first, ROM_ART, ids, None),
+        open_art(second, ROM_ART, ids, None),
+    );
+    let ((a, b), rom) = futures_lite::future::zip(art, open_rom(first, rom, None)).await;
+    let mut statuses = Vec::new();
+    for reply in [a, b, rom] {
+        match reply.split(' ').collect::<Vec<_>>().as_slice() {
+            ["reply", status, ..] => statuses.push((*status).to_owned()),
+            _ => return reply,
+        }
+    }
+    if statuses[1] == "ok" {
+        statuses.swap(0, 1);
+    }
+    format!("reply {} {}|{}", statuses[0], statuses[1], statuses[2])
 }
 
 /// `OpenRom(id)`: `reply <status> <names>` or `error <why>`; with `keep`, the fds go into `kept`.
@@ -478,7 +519,7 @@ async fn roms_command(conn: &Connection, words: &[&str]) -> String {
             })
             .await
         }
-        ["art", _, id] => open_art(conn, ROM_ART, id, None).await,
+        ["art", _, ids] => open_art(conn, ROM_ART, ids, None).await,
         _ => "error unknown-command".to_owned(),
     }
 }
@@ -664,7 +705,7 @@ async fn manage_command(conn: &Connection, words: &[&str]) -> String {
             })
             .await
         }
-        ["manage-art", _, id] => open_art(conn, (ROMS_MANAGE, "OpenArt"), id, None).await,
+        ["manage-art", _, ids] => open_art(conn, (ROMS_MANAGE, "OpenArt"), ids, None).await,
         ["delete-artwork", _] => {
             door_call(conn, ROMS_MANAGE, "DeleteArtwork", &(), body::<String>).await
         }
@@ -760,6 +801,17 @@ pub fn serve() -> ExitCode {
                 };
                 let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
                 say(&out, &format!("{kind} {} {rest}", n.unwrap_or(usize::MAX)));
+            }
+            ["art-both", n, m, ids, rom] => {
+                let conn = |n: &str| conns.get(n.parse::<usize>().ok()?)?.as_ref();
+                let reply = match (conn(n), conn(m)) {
+                    (Some(first), Some(second)) => {
+                        futures_lite::future::block_on(art_both(first, second, ids, rom))
+                    }
+                    _ => "error no-such-connection".into(),
+                };
+                let (kind, rest) = reply.split_once(' ').unwrap_or((&reply, ""));
+                say(&out, &format!("{kind} {n} {rest}"));
             }
             ["read-kept", n, id] => {
                 let reply = read_kept(&mut kept, id);
