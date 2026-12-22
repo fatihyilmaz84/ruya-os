@@ -308,9 +308,13 @@ void MockLibraryBackend::reset(const QString &scenario)
         if (scenario == QLatin1String("unlisted"))
             m_items.append(item("flatpak:org.example.Unlisted", "app", "Unlisted App", 1762000000));
         // "firstparty": the image's own app as Library1 lists it from the installation `ruyaos` (RUY-1855): kind app,
-        // titled "ROM Manager" (the Name= of its desktop entry), never played, no art (Library1 gives a Flatpak none).
-        if (scenario == QLatin1String("firstparty"))
-            m_items.append(item("flatpak:org.ruyaos.RomManager", "app", "ROM Manager", 0));
+        // titled "ROM Manager" (the Name= of its desktop entry), never played, with an icon and no other art, as Library1
+        // gives a Flatpak (RUY-458).
+        if (scenario == QLatin1String("firstparty")) {
+            LibraryItem manager = item("flatpak:org.ruyaos.RomManager", "app", "ROM Manager", 0);
+            manager.art = {{QStringLiteral("icon"), QStringLiteral("qrc:/qt/qml/RuyaShell/assets/wallpapers/ember.jpg")}};
+            m_items.append(manager);
+        }
         // "apps": nine more apps, eleven with the default two: three rows of four at 1080p (the Apps section's peek
         // row, RUY-1150). Some carry a picture (a tile) or only an icon, the rest neither; four have been used.
         if (scenario == QLatin1String("apps")) {
