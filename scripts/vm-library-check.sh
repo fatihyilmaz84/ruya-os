@@ -76,14 +76,14 @@
 #             as busctl --json=short on stdin (host fixtures)
 #   romlink   RUY-1985 (ADR-039 amendment, ADR-048 A13.2): a .play port and the ROM entry its requires.rom names are
 #             linked both ways in ListItems. vm-roms-check.sh seed chip8 plants a small file as the one chip8 entry;
-#             vm-play-check.sh rompkg (the one packaging of a ROM-door port: the sample's play.json and art, chip8 in
+#             vm-play-check.sh rompkg (the one packaging of a ROM-door port: samples/hello-recomp's play.json and art, chip8 in
 #             payload/) writes a package whose requires.rom names that file's SHA-1, ruya-pack builds it and it is
 #             installed as the play mode installs the sample (developer mode, "<id>_library"). As ruya-shell, within
 #             60 s the port's game serves play_rom_system chip8, its system name, the name "RomLink test ROM" and
 #             play_rom_matches ["rom:<entry>"], and the entry's game rom_ports ["flatpak:play.<id>"] and a rom_size;
 #             after vm-roms-check.sh clean the port has no match, the entry is gone and ItemsChanged fired; seeded
 #             again, the link is back. Removes the port, the entry and its files after (also on a failure).
-#             vm-library-check.sh romlink [/root/hello-play-native.play.zip [/root/ruya-pack]]; needs chip8
+#             vm-library-check.sh romlink [/root/hello-recomp-package.zip [/root/ruya-pack]]; needs chip8
 #             (env PLAY_CHIP8, else next to this script; without it exit 2, SKIPPED), vm-play-check.sh and
 #             vm-roms-check.sh next to it. `romlinkjudge linked|apart <port app id> <entry id>` judges ListItems as
 #             busctl --json=short on stdin (host fixtures)
@@ -1092,7 +1092,7 @@ romlink_seed() {
 }
 
 # romlink: a .play port whose requires.rom names a seeded chip8 entry is linked with it both ways (RUY-1985). The port
-# is vm-play-check.sh rompkg's (the one packaging of a ROM-door port, built with ruya-pack) on the sample's play.json,
+# is vm-play-check.sh rompkg's (the one packaging of a ROM-door port, built with ruya-pack) on samples/hello-recomp's package,
 # installed as the play mode installs the sample; the ROM is any file, the collection keys its SHA-1.
 romlink_check() {
     local zip="$1" pack="$2" chip8 rom sha id out before
@@ -1101,7 +1101,7 @@ romlink_check() {
     for f in vm-roms-check.sh vm-play-check.sh; do [ -f "$roms_here/$f" ] || { bad "$f is not next to this script"; exit 1; }; done
     chmod +x "$pack" 2>/dev/null  # scp from Windows drops the exec bit
     [ -x "$pack" ] || { bad "no ruya-pack at $pack"; exit 1; }
-    [ -f "$zip" ] || { bad "no sample at $zip"; exit 1; }
+    [ -f "$zip" ] || { bad "no sample package at $zip (scripts/vm-queue.ps1 zips samples/hello-recomp/package)"; exit 1; }
     systemctl is-active ruya-library >/dev/null && ok "ruya-library is active" || { bad "ruya-library is not active"; exit 1; }
     mkdir -p "$work"
     rom="$work/romlink.ch8"
@@ -1526,7 +1526,7 @@ addedjudge)
     [ "$out" = PASS ] && ok "added_judge: the records agree" || bad "added_judge: ${out#FAIL: }"
     ;;
 romlink)
-    romlink_check "${2:-/root/hello-play-native.play.zip}" "${3:-/root/ruya-pack}"
+    romlink_check "${2:-/root/hello-recomp-package.zip}" "${3:-/root/ruya-pack}"
     play_clean
     rm -rf "$work/romlink" "$work/romlink.play.zip" "$work/romlink.ch8" "$work/romlink-build.log" "$work/signals.log"
     ;;
