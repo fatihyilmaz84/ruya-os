@@ -18,7 +18,7 @@
         "api/**",
         "image/**",
         "samples/**",
-        "apps/*/*.json",
+        "apps/**",
         "shell/art/pads/**",
         "shell/src/library/MockLibraryBackend.cpp",
         "rust-toolchain.toml",
@@ -29,7 +29,16 @@
         "docs/specs/06-input-requirements.md",
         "docs/specs/schemas/**",
         "docs/developers/controller-input.md",
-        "docs/developers/play-packages.md"
+        "docs/developers/play-packages.md",
+        "docs/specs/06-input.md",
+        "docs/design/rom-manager-art/**",
+        "shell/CLAUDE.md",
+        "shell/assets/wallpapers/aurora.jpg",
+        "LICENSES/MIT.txt",
+        "scripts/lint-private-state.ps1",
+        "scripts/vm-platform-check.sh",
+        "scripts/vm-play-check.sh",
+        "scripts/vm-security-check.sh"
       ]
     },
     "qt": {
@@ -52,7 +61,16 @@
         "scripts/ci-shell-linux.sh",
         "scripts/fetch-inter.sh",
         "scripts/run-qml-tests.sh",
-        "scripts/push-main.ps1"
+        "scripts/push-main.ps1",
+        "scripts/spikes/play/README.md",
+        "docs/dev-setup.md",
+        "docs/developers/sound-themes.md",
+        "docs/**/README.md",
+        "README.md",
+        "CLAUDE.md",
+        "services/PATTERNS.md",
+        "image/play/runners/Wine11/licences/**",
+        "image/rootfs/usr/share/plymouth/themes/ruyaos/glow.png"
       ]
     },
     "vmlint": {
@@ -64,8 +82,15 @@
         "api/**",
         "image/**",
         "samples/**",
-        "apps/*/*.json",
+        "apps/**",
+        "shell/kit/**",
+        "shell/cmake/**",
+        "shell/qml/Shell.qml",
+        "shell/sounds/**",
+        "README.md",
         "docs/dev-setup.md",
+        "docs/image-packages.md",
+        "docs/specs/06-input.md",
         ".containerignore"
       ]
     }
@@ -81,6 +106,11 @@
       "Test-GameSettingsSchema",
       "Test-ScriptSelfChecks",
       "Test-Conformance"
+    ],
+    "no_docs": [
+      { "step": "Test-HostLock", "on_fixture": [], "why": "two processes and a lock file under output" },
+      { "step": "Test-Boot", "on_fixture": [], "why": "reads image/ only" },
+      { "step": "Test-Conformance", "on_fixture": ["scripts/lint-dev-docs.ps1", "README.md"], "why": "runs the crate against api/; its developer guide lint reads a guide the step writes itself" }
     ],
     "only": [
       "docs/**",
@@ -109,6 +139,13 @@
     { "file": "scripts/vm-iso-check.ps1", "part": "vmlint", "anchor": "Join-Path $Root $Path", "reads": [], "why": "the caller's scratch disk, refused outside output\\, which git ignores" },
     { "file": "scripts/vm-queue.ps1", "part": "vmlint", "anchor": "Join-Path $PSScriptRoot $script", "reads": ["scripts/**"], "why": "the check script a queue line names" },
     { "file": "scripts/vm-queue.ps1", "part": "vmlint", "anchor": "Join-Path $Repo $workDisk", "reads": [], "why": "the working disk under output\\, which git ignores" },
-    { "file": "scripts/vm-reboot-check.ps1", "part": "vmlint", "anchor": "Join-Path $PSScriptRoot $_", "reads": ["scripts/**"], "why": "the files of the halves it copies to the VM" }
+    { "file": "scripts/vm-reboot-check.ps1", "part": "vmlint", "anchor": "Join-Path $PSScriptRoot $_", "reads": ["scripts/**"], "why": "the files of the halves it copies to the VM" },
+    { "file": "services/ruya-play/tests/toctou.rs", "part": "rust", "anchor": "dir.parent().unwrap().parent()", "reads": [], "why": "two folders up in the test's own temporary tree" },
+    { "file": "services/ruya-session/src/x11.rs", "part": "rust", "anchor": "run_cleanup(&mut os, \"../..\"", "reads": [], "why": "a bad window id the clean-up must refuse" },
+    { "file": "scripts/lint-boot.ps1", "part": "core", "anchor": "Join-Path $Root $rel", "reads": ["image/**"], "why": "Text gets the image/ paths the script names" },
+    { "file": "scripts/lint-boot.ps1", "part": "core", "anchor": "Join-Path $Root \"$themeDir/$img\"", "reads": ["image/rootfs/usr/share/plymouth/themes/ruyaos/**"], "why": "the images the boot theme's script loads" },
+    { "file": "image/flatpak/build-installation.sh", "part": "vmlint", "anchor": "$root/$", "times": 7, "reads": [], "why": "$root is the Flatpak installation it builds, not the repository" },
+    { "file": "scripts/test-vm-checks.sh", "part": "vmlint", "anchor": "$root/$8", "times": 2, "reads": [], "why": "$root is the fake profile store of a fixture" },
+    { "file": "scripts/vm-input-check.sh", "part": "vmlint", "anchor": "dir=\"$root/$gone\"", "reads": [], "why": "$root is the profile store inside the VM" }
   ]
 }

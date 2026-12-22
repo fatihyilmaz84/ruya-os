@@ -1880,7 +1880,7 @@ function Test-GreenMarker {
         New-Item -ItemType Directory -Force -Path (Join-Path $dir "scripts"), (Join-Path $dir "docs\specs") | Out-Null
         $mapFile = Join-Path $dir "scripts\test-parts.json"
         $mapText = '{"version":1,"harness":["scripts/**","docs/harness.md"],"parts":{"rust":{"steps":["R"],"state":["rust"],"inputs":["code.txt","docs/specs/03-x.md"]},' +
-            '"vmlint":{"steps":["V"],"state":["wsl"],"inputs":["docs/b.md"]}},"core":{"steps":["C"],"only":["docs/*.md","docs/specs/**"]},"declared":[]}'
+            '"vmlint":{"steps":["V"],"state":["wsl"],"inputs":["docs/b.md"]}},"core":{"steps":["C"],"no_docs":[],"only":["docs/*.md","docs/specs/**"]},"declared":[]}'
         Set-Content -LiteralPath $mapFile -Value $mapText
         Set-Content -LiteralPath (Join-Path $dir "docs\specs\03-x.md") -Value "spec"
         Set-Content -LiteralPath (Join-Path $dir "docs\b.md") -Value "b"

@@ -45,6 +45,12 @@ function ConvertFrom-TestParts([string]$Json) {
     $only = Strings $raw.core.only "core.only" -Globs
     $steps = Strings $raw.core.steps "core.steps"
     if ($raw.parts -isnot [pscustomobject]) { throw "parts is no object" }
+    if ($raw.core.no_docs -isnot [array]) { throw "core.no_docs is not a list" }
+    $noDocs = [ordered]@{}   # step -> the scripts it runs on a fixture only, and the names of files it writes there
+    foreach ($d in $raw.core.no_docs) {
+        foreach ($key in "step", "why") { if ($d.$key -isnot [string] -or -not $d.$key) { throw "a core.no_docs entry has no $key" } }
+        $noDocs[$d.step] = Strings $d.on_fixture "on_fixture of core.no_docs for $($d.step)" -Globs -MayBeEmpty
+    }
     $parts = [ordered]@{}
     foreach ($p in $raw.parts.PSObject.Properties) {
         $inputs = Strings $p.Value.inputs "parts.$($p.Name).inputs" -Globs
@@ -60,12 +66,12 @@ function ConvertFrom-TestParts([string]$Json) {
         foreach ($key in "file", "part", "anchor", "why") {
             if ($d.$key -isnot [string] -or -not $d.$key) { throw "a declared entry has no $key" }
         }
-        if (-not $parts.Contains($d.part)) { throw "the declared entry for $($d.file) names the unknown part '$($d.part)'" }
+        if ($d.part -ne "core" -and -not $parts.Contains($d.part)) { throw "the declared entry for $($d.file) names the unknown part '$($d.part)'" }
         $null = Strings $d.reads "the reads of the declared entry for $($d.file)" -Globs -MayBeEmpty
     }
     return [pscustomobject]@{
         HarnessGlobs = $harness; Harness = ConvertTo-GlobRegex $harness; CoreSteps = $steps
-        CoreOnly = $only; Core = ConvertTo-GlobRegex $only; Parts = $parts; Declared = $raw.declared
+        CoreOnly = $only; NoDocs = $noDocs; Core = ConvertTo-GlobRegex $only; Parts = $parts; Declared = $raw.declared
     }
 }
 
