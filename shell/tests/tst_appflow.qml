@@ -24,6 +24,7 @@ Item {
         Item {
             objectName: "standInApp"
             property string appId: "org.example.Racer"
+            property int pid: 0
             property var keys: []
             Keys.onPressed: event => {
                 keys = keys.concat([event.key])
@@ -426,10 +427,94 @@ Item {
             tc.shell.addApp(puzzle, "p2")
             tryVerify(() => puzzle.activeFocus, 2000)
             verify(tc.shell.gameReturn)
+            // With the first list that is without it: later ones say the same and must not be needed.
+            const atEnd = []
+            const note = () => noteEnd(atEnd)
+            Session.runningChanged.connect(note)
             Session.mockEndFromOutside(Session.running[0].instance)
             tc.shell.removeApp(racer)
             tryVerify(() => Session.running.length === 0)
+            Session.runningChanged.disconnect(note)
             verify(puzzle.activeFocus)
+            compare(atEnd[0], null)
+            compare(tc.shell.gameReturn, null)
+        }
+        // For `Session.runningChanged`: the place at each list that is empty.
+        function noteEnd(out) {
+            if (Session.running.length === 0)
+                out.push(tc.shell.gameReturn)
+        }
+
+        // It ends while the splash of another app is up: the place is gone once that app is in front.
+        function test_a_place_ends_with_its_game_under_a_splash() {
+            start()
+            downTo("continue")
+            const racer = playRacer()
+            tc.shell.openNotificationSource({ appId: "org.example.Puzzle" })
+            verify(tc.shell.launching)
+            tryVerify(() => Session.running.length === 2)
+            Session.mockEndFromOutside(Session.running.find(r => r.appId === "org.example.Racer").instance)
+            tc.shell.removeApp(racer)
+            tryVerify(() => Session.running.length === 1)
+            verify(tc.shell.gameReturn, "which app will be in front is not known yet")
+            const puzzle = createTemporaryObject(appComponent, host, { appId: "org.example.Puzzle" })
+            tc.shell.addApp(puzzle, "p2")
+            tryVerify(() => puzzle.activeFocus, 2000)
+            compare(tc.shell.gameReturn, null)
+        }
+
+        // It ends behind a window that Session1 has not named yet and that calls itself like the game.
+        function test_a_place_ends_when_the_front_window_is_named_late() {
+            start()
+            downTo("continue")
+            const racer = playRacer()
+            const game = Session.running[0].instance
+            Session.launch("org.example.Puzzle", "p2")
+            tryVerify(() => Session.running.length === 2)
+            const other = Session.running.find(r => r.appId === "org.example.Puzzle").instance
+            Session.mockDelayPidAnswers(400)
+            const front = createTemporaryObject(appComponent, host, { pid: Session.mockPidOf(other) })
+            tc.shell.addApp(front, "p2")
+            tryVerify(() => front.activeFocus, 2000)
+            Session.mockEndFromOutside(game)
+            tc.shell.removeApp(racer)
+            tryVerify(() => Session.running.length === 1)
+            verify(tc.shell.frontLookupPending)
+            verify(tc.shell.gameReturn, "it may be the game's own next window")
+            tryCompare(tc.shell, "frontLookupPending", false)
+            compare(tc.shell.gameReturn, null)
+        }
+
+        // The splash has ended for a window with a name of its own, and Session does not list the run yet: it has not ended.
+        function test_a_place_waits_for_the_run_to_be_listed() {
+            start()
+            downTo("continue")
+            keyClick(Qt.Key_Return)
+            verify(tc.shell.launching)
+            const app = createTemporaryObject(appComponent, host, { appId: "racer.x86_64" })
+            tc.shell.addApp(app, "p2")
+            tc.shell.endLaunch(false)
+            compare(Session.running.length, 0)
+            tryVerify(() => app.activeFocus, 2000)
+            verify(tc.shell.gameReturn)
+        }
+
+        // Its record leaves before its window, which has a name of its own: the game is still what is in front.
+        function test_a_place_lasts_while_the_games_own_window_is_in_front() {
+            start()
+            downTo("continue")
+            const id = find("homeColumn").currentId
+            keyClick(Qt.Key_Return)
+            tryVerify(() => Session.running.length === 1)
+            const app = createTemporaryObject(appComponent, host, { appId: "racer.x86_64", pid: Session.mockPidOf(Session.running[0].instance) })
+            tc.shell.addApp(app, "p2")
+            tryCompare(tc.shell, "frontLookupPending", false)
+            tryVerify(() => app.activeFocus, 2000)
+            Session.mockEndFromOutside(Session.running[0].instance)
+            tryVerify(() => Session.running.length === 0)
+            verify(tc.shell.gameReturn)
+            tc.shell.removeApp(app)
+            onCard("continue", id)
             compare(tc.shell.gameReturn, null)
         }
 
