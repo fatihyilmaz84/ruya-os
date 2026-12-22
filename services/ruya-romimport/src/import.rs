@@ -30,11 +30,12 @@
 //!    `MAX_INCOMPLETE`), then `scan-done`. It copies, hashes and stages nothing (A16 point 2).
 //! 5. An **import** stages the members of the entries of its wanted groups only (each copied to
 //!    `<job>/<n>` and hashed, at most `member_bytes`; a descriptor staged again is held to the
-//!    bytes recognised, else `set-bad`). Then **once** per job: an entry whose members are all
-//!    another entry's (by SHA-1), and a loose file whose SHA-1 is a set member's, is the problem
-//!    `duplicate`; the sets are counted first, so a set is never broken up by a loose copy of its
-//!    track elsewhere. Every staged file no entry keeps is removed. It sends the entries, then
-//!    `done` with the totals.
+//!    bytes recognised, else `set-bad`). Then every staged file no entry
+//!    keeps is removed, and it sends every entry, the playlists first, then the other sets, then the
+//!    files, each in the walk's order, and `done` with the totals. It compares no entry with
+//!    another: what is a duplicate is `ruya-gamedata`'s mover's to decide, in this order (ADR-048
+//!    A30 point 1): a disc is judged after the playlist that may hold it, and a file after the
+//!    disc, wherever on the drive they are.
 //!
 //! A [`Failure`] ends either with `failed`; the files staged so far stay for `ruya-gamedata` to
 //! remove with `<job>/`.
@@ -897,37 +898,15 @@ impl Job<'_> {
         }))
     }
 
-    /// Step 5, once per job (`done` itself is sent by [`run`]).
+    /// Step 5's end (`done` itself is sent by [`run`]).
     fn finish(&mut self, walked: usize) -> Result<Done, Stop> {
-        let entries = std::mem::take(&mut self.entries);
-        let (sets, loose): (Vec<Entry>, Vec<Entry>) =
-            entries.into_iter().partition(|e| e.kind != EntryKind::File);
-        let mut kept = Vec::new();
-        let mut dropped = Vec::new();
-        let mut set_keys: HashSet<Vec<[u8; 20]>> = HashSet::new();
-        let mut member_hashes: HashSet<[u8; 20]> = HashSet::new();
-        for e in sets {
-            let mut key: Vec<[u8; 20]> = e.members.iter().map(|m| m.hashes.sha1).collect();
-            key.sort_unstable();
-            if set_keys.insert(key) {
-                member_hashes.extend(e.members.iter().map(|m| m.hashes.sha1));
-                kept.push(e);
-            } else {
-                dropped.push(e);
-            }
-        }
-        let mut loose_hashes: HashSet<[u8; 20]> = HashSet::new();
-        for e in loose {
-            let sha1 = e.members[0].hashes.sha1;
-            if member_hashes.contains(&sha1) || !loose_hashes.insert(sha1) {
-                dropped.push(e);
-            } else {
-                kept.push(e);
-            }
-        }
-        for e in &dropped {
-            self.problem(Problem::Duplicate, &e.path, &e.inner)?;
-        }
+        let mut kept = std::mem::take(&mut self.entries);
+        // A stable sort: each kind stays in the walk's order.
+        kept.sort_by_key(|e| match e.kind {
+            EntryKind::M3u => 0,
+            EntryKind::Cue | EntryKind::Gdi => 1,
+            EntryKind::File => 2,
+        });
         let keep: BTreeSet<u32> = kept
             .iter()
             .flat_map(|e| e.members.iter().map(|m| m.staged))

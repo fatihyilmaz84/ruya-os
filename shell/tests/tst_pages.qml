@@ -30,6 +30,8 @@ Item {
         }
     }
 
+    Component { id: focusSpy; SignalSpy { signalName: "activeFocusItemChanged" } }
+
     TestCase {
         id: tc
         name: "Pages"
@@ -116,6 +118,49 @@ Item {
             tryVerify(() => find(data.focusName).activeFocus, 2000, "page focuses its first element")
             tryVerify(() => find("page_" + data.tag).visible)
             tryVerify(() => !find("home").visible, 2000, "home fades away")
+        }
+
+        // The slowest opening a player can meet: long motion, and a frame that hangs.
+        function hang(ms) {
+            const end = Date.now() + ms
+            while (Date.now() < end) {}
+        }
+
+        function test_a_key_during_the_opening_is_kept_data() {
+            const rows = []
+            for (const [page, params, key, stages] of [["settings", { category: "controllers" }, Qt.Key_Right, [0, 0.5, 0.98]],
+                                                       ["power", {}, Qt.Key_Down, [0.5]],
+                                                       ["controller", { id: "usb-045e-0b12-8e01c2d4a9f3" }, Qt.Key_Down, [0.5]]]) {
+                for (const at of stages) {
+                    for (const hangs of [false, true])
+                        rows.push({ tag: page + " at " + at + (hangs ? ", hanging" : ""), page: page, params: params, key: key, at: at, hangs: hangs })
+                }
+            }
+            return rows
+        }
+
+        // RUY-2084: a page has the focus once, when it opens. A key pressed at any moment of the opening moves the focus, and
+        // nothing gives the page its first focus again: not the end of the slide, not a frame that hangs.
+        function test_a_key_during_the_opening_is_kept(data) {
+            Theme.motionFactor = 4
+            const focused = () => tc.shell.Window.window.activeFocusItem
+            tc.shell.openPage(data.page, data.params)
+            const slot = find("pageSlot_" + data.page)
+            const first = focused()
+            if (data.hangs)
+                hang(250)
+            if (data.at > 0)
+                tryVerify(() => slot.opacity >= data.at, 10000, "the opening is at " + data.at)
+            keyClick(data.key)
+            const taken = focused()
+            verify(taken !== first && tc.shell.hasAncestor(taken, slot), "the key moved the focus in the page")
+            const moves = createTemporaryObject(focusSpy, host, { target: tc.shell.Window.window })
+            if (data.hangs)
+                hang(250)
+            tryVerify(() => slot.settled, 10000)
+            wait(50)
+            compare(moves.count, 0, "nothing else moved it")
+            compare(focused(), taken)
         }
 
         function test_back_restores_nav_focus() {

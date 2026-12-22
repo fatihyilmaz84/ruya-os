@@ -10,6 +10,7 @@ use crate::text::{
     check_chars, check_https_url, check_plain, is_language_tag, is_reserved_app_name,
 };
 use serde_json::{Map, Value};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The placeholders of [`PLACEHOLDERS`] that `run.cwd` may not start with: a disc is mounted for
@@ -338,20 +339,35 @@ impl RomRequirement {
     }
 
     /// The entries this package can use, in the order the launcher picks: by [`Self::rank`], then
-    /// the lowest id. `entries` are `(system, primary sha1, id)`; the answer holds the indices of
-    /// the ones that match, best first (empty when none does).
+    /// the most discs (a set's primary SHA-1 is its first disc's, so that disc alone matches as
+    /// well as the whole set, ADR-048 A28 point 4), then the lowest id. The answer holds the
+    /// indices of the entries that match, best first (empty when none does).
     pub fn pick_order<'a>(
         &self,
-        entries: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+        entries: impl IntoIterator<Item = RomCandidate<'a>>,
     ) -> Vec<usize> {
-        let mut ranked: Vec<(usize, &str, usize)> = entries
+        let mut ranked: Vec<_> = entries
             .into_iter()
             .enumerate()
-            .filter_map(|(n, (system, sha1, id))| Some((self.rank(system, sha1)?, id, n)))
+            .filter_map(|(n, e)| {
+                let rank = self.rank(e.system, e.sha1)?;
+                Some((rank, Reverse(e.discs), e.id, n))
+            })
             .collect();
-        ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-        ranked.into_iter().map(|(_, _, n)| n).collect()
+        ranked.sort_unstable();
+        ranked.into_iter().map(|(.., n)| n).collect()
     }
+}
+
+/// An entry of the ROM collection as [`RomRequirement::pick_order`] looks at it.
+#[derive(Debug, Clone, Copy)]
+pub struct RomCandidate<'a> {
+    pub system: &'a str,
+    /// Its primary member's SHA-1.
+    pub sha1: &'a str,
+    /// How many discs it has.
+    pub discs: u32,
+    pub id: &'a str,
 }
 
 /// `requires`: what the package needs from the player's console besides its own files.

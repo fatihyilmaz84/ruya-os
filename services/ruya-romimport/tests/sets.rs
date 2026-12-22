@@ -342,44 +342,40 @@ fn a_set_split_across_two_folders_is_not_guessed() {
     );
 }
 
+/// ADR-048 A30 point 1: every entry staged is sent, the playlists first, then the other sets, then
+/// the files, each in the walk's order, whatever bytes they share: what is a duplicate is the
+/// mover's to decide.
 #[test]
-fn a_sets_member_that_is_also_a_loose_file_elsewhere_is_not_counted_twice() {
+fn the_playlists_then_the_sets_are_sent_first_and_no_copy_is_left_out() {
     let bin = saturn_disc("the bin");
     let mut drive = FakeDrive::new();
     drive
-        .file("a/Game.cue", cue(&[("Game.bin", "MODE1/2352")]))
-        .file("a/Game.bin", bin.clone())
-        // Walked first ("Backup" < "a"), yet the set keeps its track.
-        .file("Backup/Game.bin", bin);
-    let run = run(&drive);
-    assert_eq!(run.entries().len(), 1);
-    assert_eq!(run.entries()[0].kind, EntryKind::Cue);
-    assert!(run.problems().contains(&(
-        Problem::Duplicate,
-        "Backup/Game.bin".into(),
-        String::new()
-    )));
-    assert_eq!(
-        run.staged().len(),
-        2,
-        "the cue and its bin; the loose copy is removed"
-    );
-}
-
-#[test]
-fn the_same_set_in_two_folders_is_one_entry() {
-    let mut drive = FakeDrive::new();
+        // Walked first ("Backup" < "a" < "b"), sent after the sets.
+        .file("Backup/Game.bin", bin.clone())
+        .file("z/Game.bin", bin.clone());
     for f in ["a", "b"] {
         drive
             .file(&format!("{f}/Game.cue"), cue(&[("Game.bin", "MODE1/2352")]))
-            .file(&format!("{f}/Game.bin"), bytes("bin", 100));
+            .file(&format!("{f}/Game.bin"), bin.clone());
     }
+    drive
+        .file("c/Game.m3u", "Game.cue\n")
+        .file("c/Game.cue", cue(&[("Game.bin", "MODE1/2352")]))
+        .file("c/Game.bin", bin.clone());
     let run = run(&drive);
-    assert_eq!(run.entries().len(), 1);
-    assert_eq!(run.entries()[0].path, "a/Game.cue");
-    assert!(run
-        .problems()
-        .contains(&(Problem::Duplicate, "b/Game.cue".into(), String::new())));
+    assert_eq!(run.codes(), Vec::<Problem>::new());
+    let paths: Vec<&str> = run.entries().iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "c/Game.m3u",
+            "a/Game.cue",
+            "b/Game.cue",
+            "Backup/Game.bin",
+            "z/Game.bin"
+        ]
+    );
+    assert_eq!(run.staged().len(), 3 + 2 + 2 + 1 + 1);
 }
 
 #[test]

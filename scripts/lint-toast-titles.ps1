@@ -17,6 +17,8 @@
 # Exit code 0 = fine, 1 = findings.
 param([switch]$SelfTest, [string]$QmlDir = "")
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 $Repo = Split-Path -Parent $PSScriptRoot
 if (-not $QmlDir) { $QmlDir = Join-Path $Repo "shell\qml" }
 
@@ -83,7 +85,9 @@ function Find-FullStops([string]$expression) {
 function Find-ToastFindings([string]$dir) {
     $hits = New-Object System.Collections.Generic.List[string]
     $callRx = [regex]'\bNotifications\.(show|showSticky|showNamed)\('
-    foreach ($f in Get-ChildItem -LiteralPath $dir -Recurse -File -Filter "*.qml") {
+    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter "*.qml")
+    Assert-Read $files.Count "QML files under $dir"
+    foreach ($f in $files) {
         $text = [IO.File]::ReadAllText($f.FullName)
         $isHelper = $helpers.ContainsKey($f.Name)
         if (-not $isHelper -and $text.IndexOf("Notifications.show") -lt 0) { continue }
@@ -193,6 +197,7 @@ if ($SelfTest) {
     exit 1
 }
 
+foreach ($h in $helpers.Keys) { Assert-Read @(Get-ChildItem -LiteralPath $QmlDir -Recurse -File -Filter $h).Count "$h under $QmlDir (a helper of this lint)" }
 $hits = @(Find-ToastFindings $QmlDir)
 if ($hits.Count -gt 0) {
     Write-Host "    toast titles (04 sections 5 and 6):" -ForegroundColor Yellow

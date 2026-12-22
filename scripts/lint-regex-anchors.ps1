@@ -9,16 +9,19 @@
 # Exit code 0 = fine, 1 = findings.
 param([switch]$SelfTest, [string]$Shell = "")
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 $Root = Split-Path -Parent $PSScriptRoot
 if (-not $Shell) { $Shell = Join-Path $Root "shell" }
 
 # Returns "file:line: text" for every unanchored ^...$ string literal in shell\src and shell\tests C++.
 function Find-BareAnchors([string]$shell) {
     $hits = New-Object System.Collections.Generic.List[string]
+    $read = 0
     foreach ($dir in @("src", "tests")) {
         $d = Join-Path $shell $dir
-        if (-not (Test-Path $d)) { continue }
         foreach ($f in Get-ChildItem $d -Recurse -Include "*.cpp", "*.h") {
+            $read++
             $lines = [IO.File]::ReadAllLines($f.FullName)
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 $line = $lines[$i]
@@ -30,13 +33,14 @@ function Find-BareAnchors([string]$shell) {
             }
         }
     }
+    Assert-Read $read "C++ files under $shell"
     return $hits
 }
 
 if ($SelfTest) {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-anchors-" + [guid]::NewGuid().ToString("N"))
     $src = Join-Path $tmp "src"
-    New-Item -ItemType Directory -Force $src | Out-Null
+    New-Item -ItemType Directory -Force $src, (Join-Path $tmp "tests") | Out-Null
     try {
         $code = @(
             'static const QRegularExpression a(QStringLiteral("^[a-z]{1,8}$"));',                                          # 1 hit

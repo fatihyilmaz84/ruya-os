@@ -25,6 +25,8 @@ param(
     [switch]$SelfCheck
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 
 # The printed pad names, once, and the contexts whose entries for them are button names.
 $PrintedPadNames = @("Create", "Menu", "View", "Options")
@@ -32,7 +34,9 @@ $PadNameContexts = @("Glyphs", "ButtonTestPage", "GameControls", "PadDiagram")
 
 # Findings (strings) for every translated printed pad name under $Dir.
 function Get-PadNameFindings([string]$Dir) {
-    foreach ($f in Get-ChildItem $Dir -Filter *.ts) {
+    $files = @(Get-ChildItem $Dir -Filter *.ts)
+    Assert-Read $files.Count "translation files in $Dir"
+    foreach ($f in $files) {
         $doc = New-Object System.Xml.XmlDocument
         $doc.Load($f.FullName)
         foreach ($ctx in $doc.TS.context) {
@@ -88,9 +92,9 @@ for ($k = 0; $k -lt $I18nDir.Count; $k++) {
         Copy-Item (Join-Path $dir "*.ts") $CheckDir
         $copies = @(Get-ChildItem $CheckDir -Filter *.ts | ForEach-Object { $_.FullName })
         # lupdate prints progress (and harmless parser noise) on stderr; only its exit code matters.
-        $out = & lupdate -project $project -ts $copies -locations none 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            $out | ForEach-Object { Write-Host "    $_" }
+        $r = Run-Native "lupdate" (@("-project", $project, "-ts") + $copies + @("-locations", "none"))
+        if ($r.code -ne 0) {
+            $r.out -split "`n" | ForEach-Object { Write-Host "    $_" }
             Write-Host "    lupdate failed" -ForegroundColor Red
             Remove-Item -Recurse -Force $CheckDir
             exit 1

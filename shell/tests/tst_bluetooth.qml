@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "PadPrompt.js" as PadPrompt
 import "SettingsNav.js" as SettingsNav
 
 // Settings -> Bluetooth & controllers against the mock backend: power, scanning (a controller
@@ -1240,9 +1241,7 @@ Item {
             Bluetooth.mockGamepad(true, "AA:00:00:00:00:04", "Wireless Controller", "playstation", "bluetooth")
             Input.mockAddDevice({ id: tc.matchedPad, name: "Wireless Controller", family: "playstation", model: "dualsense", connection: "bluetooth" })
             tryVerify(() => ControllerPads.controllers().some(p => p.id === tc.matchedPad && p.btId !== ""), 2000)
-            tryVerify(() => find("whosPlaying").shown, 3000, "the new pad asks who plays")
-            keyClick(Qt.Key_Escape)                      // Not now
-            tryVerify(() => !find("whosPlaying").shown, 3000)
+            PadPrompt.notNow(tc)
             tryVerify(() => find("paneBluetooth").activeFocus, 2000, "the pane has its focus back")
         }
 

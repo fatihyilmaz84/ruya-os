@@ -1452,6 +1452,9 @@ dependencies = [
 name = "ruya-contract-test"
 version = "0.1.0"
 dependencies = [
+ "async-io",
+ "async-lock",
+ "futures-lite",
  "quick-xml",
  "zbus",
 ]
@@ -1492,6 +1495,7 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1575,6 +1579,7 @@ dependencies = [
  "ruya-play-art",
  "ruya-play-format",
  "ruya-play-launch",
+ "ruya-profiles-client",
  "ruya-systems",
  "ruya-vdf",
  "serde_json",
@@ -1769,6 +1774,7 @@ version = "0.1.0"
 dependencies = [
  "async-io",
  "futures-lite",
+ "ruya-contract-test",
  "zbus",
 ]
 

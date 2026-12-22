@@ -20,22 +20,13 @@
 # fails if any script, workflow or hook but revert-check.ps1 passes the switch.
 param([switch]$Quick)
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 $Repo = Split-Path -Parent $PSScriptRoot
 $Scripts = Join-Path $Repo "scripts"
 $problems = New-Object System.Collections.Generic.List[string]
 . (Join-Path $Scripts "vm-queue-lib.ps1")
 . (Join-Path $Scripts "lib-bash.ps1")
-
-# A native tool's complaint on stderr must not end the script (Windows PowerShell 5.1 turns it into an
-# error record).
-function Run-Native([string]$exe, [string[]]$arguments) {
-    $old = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $out = & $exe @arguments 2>&1 | ForEach-Object { "$_" }
-        return @{ code = $LASTEXITCODE; out = ($out -join "`n") }
-    } finally { $ErrorActionPreference = $old }
-}
 
 $bash = Find-Bash
 if (-not $bash) { Write-Host "    bash was not found: the VM check scripts cannot be checked" -ForegroundColor Yellow; exit 1 }
@@ -43,7 +34,9 @@ $bashScripts = @(Get-ChildItem $Scripts -Filter "vm-*.sh") + @(Get-Item (Join-Pa
 
 # 1. syntax and exec bit
 $modes = @{}
-foreach ($line in @(git -C $Repo ls-files -s -- "scripts/vm-*.sh" "scripts/test-vm-checks.sh" "scripts/play-vm-files.sh" "scripts/sample-vm-files.sh" "scripts/lib-samples.sh" "scripts/linux-bash.sh")) {
+$list = Run-Native "git" @("-C", $Repo, "ls-files", "-s", "--", "scripts/vm-*.sh", "scripts/test-vm-checks.sh", "scripts/play-vm-files.sh", "scripts/sample-vm-files.sh", "scripts/lib-samples.sh", "scripts/linux-bash.sh")
+if ($list.code -ne 0) { throw "git ls-files failed ($($list.code)): $($list.out)" }
+foreach ($line in $list.out -split "`n") {
     if ($line -match '^(\d+) [0-9a-f]+ \d+\t(.+)$') { $modes[$Matches[2]] = $Matches[1] }
 }
 foreach ($f in $bashScripts) {
@@ -596,7 +589,7 @@ try {
     foreach ($e in @(
         @("vm-x11-check.sh", $true), @("vm-x11-check.sh check", $true), @("vm-x11-check.sh clean", $true),
         @("vm-runner-check.sh check", $true), @("vm-runner-check.sh sample", $true), @("vm-runner-check.sh newest", $false), @("vm-runner-check.sh steam", $false),
-        @("vm-library-check.sh steam", $true), @("vm-library-check.sh firstparty", $false), @("vm-library-check.sh installations", $true), @("vm-library-check.sh check", $false), @("vm-library-check.sh play", $false), @("vm-library-check.sh seed", $false),
+        @("vm-library-check.sh steam", $true), @("vm-library-check.sh firstparty", $false), @("vm-library-check.sh installations", $true), @("vm-library-check.sh home", $true), @("vm-library-check.sh runners", $true), @("vm-library-check.sh playwith", $true), @("vm-library-check.sh check", $false), @("vm-library-check.sh play", $false), @("vm-library-check.sh seed", $false),
         @("vm-platform-check.sh check", $true), @("vm-platform-check.sh identity", $true), @("vm-platform-check.sh deputy", $true), @("vm-platform-check.sh clean", $false), @("vm-platform-check.sh", $true),
         @("vm-session-check.sh check", $false), @("vm-notifications-check.sh check", $false), @("vm-sounds-check.sh", $false), @("vm-storage-check.ps1 scan", $false), @("vm-reboot-check.ps1 -SavedOutput", $false)
     )) {

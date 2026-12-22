@@ -13,8 +13,8 @@
 //! last fd. A folder that cannot be removed now is left to the next start (the plan kept).
 //!
 //! **FixMatch**: exactly one of `title` (white space trimmed, then display text of at most
-//! `MAX_TITLE` bytes), `system` (a system of systems.toml, never the duplicate of an entry of that
-//! system: the import's rule, `twins::Known`; the entry's match is dropped, `Entry::filed`) or
+//! `MAX_TITLE` bytes), `system` (a system of systems.toml, never one that has an entry of exactly
+//! the same members, `twins::same_entry`; the entry's match is dropped, `Entry::filed`) or
 //! `match` (a row's sha1 in the entry's system's identification table, `ident::Tables`, else
 //! `not-found`; `Entry::matched`: the row's title, unless the title is the player's, and region).
 //! A title becomes the player's (`Entry::titled`), which a later match keeps. A title or a match is
@@ -40,7 +40,7 @@ use crate::index::{Change, MAX_PAGE, MAX_TITLE};
 use crate::layout;
 use crate::pending::{moved_already, PendingSet, Plan};
 use crate::status::Status;
-use crate::twins::Known;
+use crate::twins;
 use ruya_systems::display_text;
 
 /// FixMatch's fix: exactly one of its three keys, each checked for its form ([`Fix::new`]).
@@ -230,7 +230,7 @@ fn fix_entry<C: CollectionFs>(
                 if *system == entry.system {
                     return Ok(false);
                 }
-                if Known::of_except(index, id).duplicate(system, &entry.members) {
+                if twins::same_entry(index, system, &entry.members) {
                     return Err(Status::InvalidArgument);
                 }
                 entry.filed(system, systems)
@@ -750,8 +750,7 @@ mod tests {
     }
 
     /// RUY-1911 (A18 point 7): a fix of an entry that needs a system to its system returns ok:
-    /// the entry is no duplicate of itself (it is a twin of any system while it is `""`); a
-    /// different disc of the system and the other's own fix are unaffected.
+    /// the entry is no duplicate of itself; a different disc of the system and the other's own fix are unaffected.
     #[test]
     fn a_system_fix_of_a_needs_system_entry_is_no_duplicate_of_itself() {
         let (mut w, set, one) = planted();
@@ -768,6 +767,67 @@ mod tests {
         let left = agrees(&w);
         assert!(left.contains(&(other, "nes".to_owned())));
         assert!(left.contains(&(one, "nes".to_owned())));
+    }
+
+    /// ADR-048 A28 point 3: a disc that came in before its whole set stays beside it, and is filed
+    /// under the set's system like any entry, before the set is and after it; so is the set. Only
+    /// an entry of exactly the same members refuses the fix.
+    #[test]
+    fn a_disc_beside_its_whole_set_can_be_given_the_sets_system() {
+        let (one, two) = (crate::testsupport::chd(b"1"), crate::testsupport::chd(b"2"));
+        type Files<'a> = &'a [(&'a str, &'a [u8])];
+        let chd: [Files; 2] = [
+            &[("1.chd", &one)],
+            &[("Set.m3u", b"m"), ("1.chd", &one), ("2.chd", &two)],
+        ];
+        let cue: [Files; 2] = [
+            &[("1.cue", b"cue 1"), ("1.bin", b"one")],
+            &[
+                ("Set.m3u", b"m"),
+                ("1.cue", b"cue 1"),
+                ("1.bin", b"one"),
+                ("2.cue", b"cue 2"),
+                ("2.bin", b"two"),
+            ],
+        ];
+        for [disc, whole] in [chd, cue] {
+            for set_first in [false, true] {
+                let mut w = World::new();
+                let primary = disc.len() - 1;
+                let disc_1 = w.stage.entry(primary, disc);
+                let disc_1 = ok(&w.run(&[disc_1]).unwrap()).remove(0);
+                let set = w.stage.entry(primary + 1, whole);
+                let set = ok(&w.run(&[set]).unwrap()).remove(0);
+                let mut fixes = [&disc_1, &set];
+                if set_first {
+                    fixes.reverse();
+                }
+                for id in fixes {
+                    assert_eq!(w.reread().get(id).unwrap().system, "");
+                    let what = format!("{} set_first: {set_first}", disc[0].0);
+                    assert_eq!(fix_in(&mut w, id, "system", "psx"), Ok(true), "{what}");
+                    assert_eq!(w.reread().get(id).unwrap().system, "psx");
+                }
+                assert_eq!(agrees(&w).len(), 2);
+
+                // An entry of the same members under the target system, listed in another order.
+                let mut twin = w.reread().get(&disc_1).unwrap().clone();
+                twin.id = id(9);
+                twin.system = "nes".into();
+                twin.members.reverse();
+                let planted = Change {
+                    added: vec![twin],
+                    ..Change::default()
+                };
+                let written = w.collection.write(planted, &mut w.store);
+                assert_eq!(written, IndexWrite::Written);
+                assert_eq!(
+                    fix_in(&mut w, &disc_1, "system", "nes"),
+                    Err(Status::InvalidArgument)
+                );
+                assert_eq!(w.reread().get(&disc_1).unwrap().system, "psx");
+            }
+        }
     }
 
     /// RUY-1899 (A18 points 6 and 7): a disc known as `""` (the unsigned track of a cue set here)

@@ -37,15 +37,18 @@ fn a_headered_smc_has_its_dumps_hashes() {
     }
 }
 
-/// A headered copy and the clean dump on one drive are one entry.
+/// A headered copy and the clean dump on one drive are both sent, with the same hash: the mover
+/// files the first as the entry and the second is the duplicate (`a_headered_smc_is_its_dump`; ADR-048 A30).
 #[test]
-fn a_headered_and_a_clean_copy_are_twins() {
+fn a_headered_and_a_clean_copy_are_sent_with_one_hash() {
     let (dump, file) = dump_and_headered();
     let mut drive = FakeDrive::new();
     drive.file("Game.sfc", dump).file("Game.smc", file);
     let run = run(&drive);
-    assert_eq!(run.entries().len(), 1);
-    assert_eq!(run.codes(), [Problem::Duplicate]);
+    assert_eq!(run.codes(), Vec::<Problem>::new());
+    let sha1s: Vec<String> = run.entries().iter().map(|e| e.sha1_hex()).collect();
+    assert_eq!(sha1s.len(), 2);
+    assert_eq!(sha1s[0], sha1s[1]);
 }
 
 /// A set's member is hashed whole (point 3), on the drive and in an archive, where it is staged

@@ -28,15 +28,14 @@
 //! `ScanFinished(scan)` is sent: once for every scan that stopped running, whatever the reason.
 //!
 //! **Duplicates are predicted, not decided** (A16 point 4): a scanned entry is "already in the
-//! collection" when an entry of the index of its group has the same (name, size) members, by the
-//! mover's one duplicate rule (`twins::Twins`, its key the member's name and size instead of its
-//! sha1): a set by all its members, a single file also as a member of a known set, a group `""`
-//! against every system (an entry that needs a system could be filed under any, as the mover
+//! collection" when one entry of the index of its group has every one of its (name, size) members,
+//! by the mover's one duplicate rule (`twins::Twins`, its key the member's name and size instead of
+//! its sha1): the same set, a disc or a file of a known set (A28 point 3), a group `""` against every system (an entry that needs a system could be filed under any, as the mover
 //! decides it). Nothing is hashed; duplicates within the drive are not predicted.
 //!
 //! Cost of one scan: one read lock over the index (one pass, 40 entries: 40 inserts), one
 //! connection and one `sendmsg`, then one `recvmsg` per helper message and one hash lookup per
-//! entry; no spawn, no bus call, no file read or written (the drive is the helper's to read). A
+//! member; no spawn, no bus call, no file read or written (the drive is the helper's to read). A
 //! `ScanResult` reads memory only (at most N+1 system rows, 16 incomplete sets and 16 problems).
 
 use std::collections::HashMap;
@@ -297,7 +296,7 @@ impl Scans {
 
 /// The duplicates a scan predicts (module docs): the index's entries by their members' names and
 /// sizes.
-pub struct Prediction(Twins<(String, u64)>);
+pub struct Prediction(Twins<(String, u64), ()>);
 
 fn keys<'a>(members: impl Iterator<Item = (&'a str, u64)>) -> Vec<(String, u64)> {
     members.map(|(n, s)| (n.to_owned(), s)).collect()
@@ -309,6 +308,7 @@ impl Prediction {
         for e in index.all() {
             twins.remember(
                 &e.system,
+                (),
                 &keys(e.members.iter().map(|m| (m.name.as_str(), m.size))),
             );
         }
@@ -322,10 +322,8 @@ impl Prediction {
 
     /// A scanned entry of `group` with these members is already in the collection.
     pub fn duplicate(&self, group: &str, members: &[ScanMember]) -> bool {
-        self.0.duplicate(
-            group,
-            &keys(members.iter().map(|m| (m.name.as_str(), m.size))),
-        )
+        let keys = keys(members.iter().map(|m| (m.name.as_str(), m.size)));
+        self.0.of(group, &keys).next().is_some()
     }
 }
 
@@ -623,7 +621,13 @@ mod tests {
               "members": [{{"name": "Disc.cue", "size": 120, "sha1": "{}"}},
                           {{"name": "Disc (Track 1).bin", "size": 4096, "sha1": "{}"}}]}},
             {{"id": "{}", "system": "", "title": "Mystery", "discs": 1, "added": 1,
-              "members": [{{"name": "Mystery.iso", "size": 7, "sha1": "{}"}}]}}]}}"#,
+              "members": [{{"name": "Mystery.iso", "size": 7, "sha1": "{}"}}]}},
+            {{"id": "{}", "system": "psx", "title": "Set", "primary": 2, "discs": 2, "added": 1,
+              "members": [{{"name": "Set.m3u", "size": 30, "sha1": "{}"}},
+                          {{"name": "Set (Disc 1).cue", "size": 80, "sha1": "{}"}},
+                          {{"name": "Set (Disc 1).bin", "size": 800, "sha1": "{}"}},
+                          {{"name": "Set (Disc 2).cue", "size": 80, "sha1": "{}"}},
+                          {{"name": "Set (Disc 2).bin", "size": 900, "sha1": "{}"}}]}}]}}"#,
             "1".repeat(32),
             sha('a'),
             "2".repeat(32),
@@ -631,6 +635,12 @@ mod tests {
             sha('c'),
             "3".repeat(32),
             sha('d'),
+            "4".repeat(32),
+            sha('e'),
+            sha('f'),
+            sha('0'),
+            sha('1'),
+            sha('2'),
         );
         let (index, left_out) = Index::parse(&text, &systems()).unwrap();
         assert!(left_out.is_empty(), "{left_out:?}");
@@ -1160,10 +1170,9 @@ mod tests {
     }
 
     /// A16 point 4: a duplicate is predicted by the members' names and sizes, never their bytes:
-    /// a set by all its members whatever their order, a single file also as a known set's member,
-    /// within its group, and a group `""` against every system and a known `""` entry against any
-    /// group (A18 point 7); a renamed or resized file is no
-    /// duplicate, nor is a set that has only some of the members.
+    /// an entry whose members one known entry has, whatever their order (A28 point 3: a disc of a
+    /// known set too, never a set of a known disc), within its group, and a group `""` against every system and a known `""` entry against any
+    /// group (A18 point 7); a renamed or resized file is no duplicate.
     #[test]
     fn duplicates_are_predicted_by_names_and_sizes_within_the_group() {
         let p = Prediction::of(&index());
@@ -1198,6 +1207,13 @@ mod tests {
                 ]
             ),
             "a set with a member more"
+        );
+        let disc_2 = [("Set (Disc 2).cue", 80), ("Set (Disc 2).bin", 900)];
+        assert!(dup("psx", &disc_2), "a disc of a known set");
+        assert!(!dup("saturn", &disc_2), "another group's disc");
+        assert!(
+            !dup("psx", &[disc_2[0], ("Disc (Track 1).bin", 4096)]),
+            "a member of one set and a member of another"
         );
         assert!(dup("", &[("Mystery.iso", 7)]));
         assert!(

@@ -60,7 +60,7 @@ impl ProblemCode {
 
     /// The game is there already: counted apart from the problems (A21.7 point 3).
     fn is_duplicate(self) -> bool {
-        self == ProblemCode::from(HelperProblem::Duplicate)
+        self == ProblemCode::from(MoverProblem::Duplicate)
     }
 }
 
@@ -138,7 +138,7 @@ impl Refusals {
     }
 
     fn count(&self, duplicates: bool) -> u32 {
-        let duplicate = ProblemCode::from(HelperProblem::Duplicate).name;
+        let duplicate = ProblemCode::from(MoverProblem::Duplicate).name;
         self.counts
             .iter()
             .filter(|(name, _)| (**name == duplicate) == duplicates)
@@ -233,12 +233,11 @@ mod tests {
     }
 
     /// A21.7 point 3: the problems are named before the duplicates, each in the job's order, 16 in
-    /// all, and the counts stay whole and disjoint. The helper's duplicates and the mover's are
-    /// one count.
+    /// all, and the counts stay whole and disjoint.
     #[test]
     fn problems_are_named_before_duplicates_and_all_are_counted() {
         let mut r = Refusals::default();
-        r.add(HelperProblem::Duplicate, "d0", "");
+        r.add(MoverProblem::Duplicate, "d0", "");
         r.add(HelperProblem::BadArchive, "p0", "");
         r.add(MoverProblem::Duplicate, "d1", "");
         r.add(MoverProblem::HashMismatch, "p1", "");
@@ -252,7 +251,7 @@ mod tests {
         for n in 15..17 {
             r.add(HelperProblem::BadName, &format!("p{n}"), "");
         }
-        r.add(HelperProblem::Duplicate, "d2", "");
+        r.add(MoverProblem::Duplicate, "d2", "");
         assert_eq!((r.problems(), r.duplicates()), (17, 3));
         let want: Vec<String> = (0..MAX_NAMED).map(|n| format!("p{n}")).collect();
         assert_eq!(
@@ -277,7 +276,7 @@ mod tests {
             Refusals::read(&owned(&r), Vec::new()),
             Some(Refusals::default())
         );
-        r.add(HelperProblem::Duplicate, "d", "");
+        r.add(MoverProblem::Duplicate, "d", "");
         r.add(MoverProblem::CopyFailed, "p", "in");
         let counts = owned(&r);
         let named = r.named().to_vec();

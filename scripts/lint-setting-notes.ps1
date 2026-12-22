@@ -10,11 +10,14 @@
 # properties start on the opener's line) and `Text.WordWrap`.
 param([string[]]$QmlDir, [string]$Root = (Split-Path -Parent $PSScriptRoot))
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
 if (-not $QmlDir) { $QmlDir = Get-ConsoleQmlFolders $Root }
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $problems = New-Object System.Collections.Generic.List[string]
-foreach ($f in @($QmlDir | ForEach-Object { Get-ChildItem $_ -Filter *Pane.qml })) {
+$files = @($QmlDir | ForEach-Object { Get-ChildItem $_ -Filter *Pane.qml })
+Assert-Read $files.Count "*Pane.qml in $($QmlDir -join ', ')"
+foreach ($f in $files) {
     $lines = [IO.File]::ReadAllLines($f.FullName, $Utf8)
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -notmatch '^(\s*)Text \{(.*)$') { continue }
