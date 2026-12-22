@@ -1,0 +1,9 @@
+# What the first-party Flatpak repository is built from: one folder per line, relative to the repository root, and
+# `!<pattern>` lines for what does not count below them (find -path). scripts/lib-flatpak-repo.sh hashes every other
+# file in them; a changed hash rebuilds output/flatpak-repo.
+shell/kit
+shell/cmake
+apps
+image/flatpak
+# the host build folders, as .containerignore
+!apps/*/build*

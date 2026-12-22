@@ -8512,7 +8512,9 @@ bs_="$here/build.sh"
 
 # lib-flatpak-repo.sh with a fake podman: the tools stage, the privileged run with the SDK volume, the input key (an
 # unchanged tree builds nothing, a host build folder does not count, a source change rebuilds), old SDK volumes removed.
-fpr="$tmp/fp-repo"; mkdir -p "$fpr/bin" "$fpr/tree/image/flatpak" "$fpr/tree/shell/kit" "$fpr/tree/shell/cmake" "$fpr/tree/apps/x/build-win"
+# The fake tree has folders of its own names (its build-inputs lists them), so no source of the shell or an app is an
+# input of these fixtures (test-parts.json).
+fpr="$tmp/fp-repo"; mkdir -p "$fpr/bin" "$fpr/tree/image/flatpak" "$fpr/tree/lib-src" "$fpr/tree/programs/x/build-win"
 cat > "$fpr/bin/podman" <<'FP'
 #!/bin/sh
 echo "podman $*" >> "$FAKE_PODMAN_LOG"
@@ -8526,7 +8528,8 @@ esac
 FP
 chmod +x "$fpr/bin/podman"
 cp "$here/../image/flatpak/pins" "$fpr/tree/image/flatpak/pins"; echo m > "$fpr/tree/image/flatpak/first-party"
-echo k > "$fpr/tree/shell/kit/k.cpp"; echo c > "$fpr/tree/shell/cmake/c.cmake"; echo a > "$fpr/tree/apps/x/a.qml"; echo 1 > "$fpr/tree/apps/x/build-win/junk"
+printf '%s\n' '# comment' '' lib-src programs image/flatpak '!programs/*/build*' > "$fpr/tree/image/flatpak/build-inputs"
+echo k > "$fpr/tree/lib-src/k.cpp"; echo a > "$fpr/tree/programs/x/a.qml"; echo 1 > "$fpr/tree/programs/x/build-win/junk"
 fp_run() { # [env assignment]: runs ruya_first_party_repo in the fake tree; the podman calls go to $fpr/log
     : > "$fpr/log"
     (cd "$fpr/tree" && set -o pipefail && export "${1:-X=}" FAKE_PODMAN_LOG="$fpr/log" PATH="$fpr/bin:$PATH" && source "$here/lib-flatpak-repo.sh" && ruya_first_party_repo) 2>&1
@@ -8542,14 +8545,33 @@ grep -q "^podman run --rm --privileged -v $fp_vol:/var/lib/flatpak -v .*:/src/tr
 expect_contains "lib-flatpak-repo: the run installs the SDK and then builds" "$fp_log" 'build-installation.sh" sdk "$b/pins"'
 [[ "$fp_vol" =~ ^ruyaos-flatpak-sdk-[0-9a-f]{12}$ ]] && grep -q '^podman volume rm ruyaos-flatpak-sdk-000000000000$' <<<"$fp_log" && ! grep -q "volume rm \(other\|$fp_vol\)" <<<"$fp_log" \
     && pass "lib-flatpak-repo: the SDK volume of an older pin is removed, the current one and others are kept" || fail "lib-flatpak-repo: volumes: '$fp_vol', $fp_log"
-echo 2 > "$fpr/tree/apps/x/build-win/junk"
+echo 2 > "$fpr/tree/programs/x/build-win/junk"
 out="$(fp_run)"; rc=$?
 [ "$rc" = 0 ] && ! grep -q '^podman run' "$fpr/log" && expect_contains "lib-flatpak-repo: unchanged inputs (a host build folder changed) build nothing" "$out" "unchanged inputs" \
     || fail "lib-flatpak-repo: an unchanged tree ran a build: exit $rc, $out"
-echo b > "$fpr/tree/shell/kit/k.cpp"
-out="$(fp_run)"; rc=$?
-[ "$rc" = 0 ] && grep -q '^podman run' "$fpr/log" && pass "lib-flatpak-repo: a changed kit source rebuilds the repository" || fail "lib-flatpak-repo: a changed source built nothing: exit $rc, $out"
-echo c > "$fpr/tree/shell/kit/k.cpp"
+for f in lib-src/k.cpp programs/x/a.qml image/flatpak/first-party; do
+    echo b > "$fpr/tree/$f"
+    out="$(fp_run)"; rc=$?
+    [ "$rc" = 0 ] && grep -q '^podman run' "$fpr/log" && pass "lib-flatpak-repo: a changed source ($f) rebuilds the repository" || fail "lib-flatpak-repo: a changed source ($f) built nothing: exit $rc, $out"
+done
+# The key covers all of build-inputs or there is no build: a folder that is gone, a list without a folder, no list.
+fp_list="$(cat "$fpr/tree/image/flatpak/build-inputs")"
+for c in "a folder that does not exist|$fp_list"$'\n'"gone" "no folder|# none" "no list|"; do
+    [ "${c%%|*}" = "no list" ] && rm "$fpr/tree/image/flatpak/build-inputs" || printf '%s\n' "${c#*|}" > "$fpr/tree/image/flatpak/build-inputs"
+    out="$(fp_run)"; rc=$?
+    [ "$rc" != 0 ] && ! grep -q '^podman run' "$fpr/log" && pass "lib-flatpak-repo: build-inputs with ${c%%|*} fails before the build" || fail "lib-flatpak-repo: build-inputs with ${c%%|*}: exit $rc, $out"
+done
+printf '%s\n' "$fp_list" > "$fpr/tree/image/flatpak/build-inputs"
+# The real list holds the folder of every manifest the build reads.
+fp_missing=""
+while read -r m; do
+    case "$m" in '' | '#'*) continue ;; esac
+    covered=""
+    while read -r d; do case "$d" in '' | '#'* | '!'*) ;; *) case "$m" in "$d"/*) covered=1 ;; esac ;; esac; done < "$here/../image/flatpak/build-inputs"
+    [ -n "$covered" ] || fp_missing="$fp_missing $m"
+done < "$here/../image/flatpak/first-party"
+[ -z "$fp_missing" ] && pass "lib-flatpak-repo: build-inputs covers every manifest of first-party" || fail "lib-flatpak-repo: build-inputs does not cover:$fp_missing"
+echo c > "$fpr/tree/lib-src/k.cpp"
 out="$(fp_run FAKE_NO_REPO=1)"; rc=$?
 [ "$rc" != 0 ] && [ ! -e "$fpr/tree/output/flatpak-repo.key" ] && expect_contains "lib-flatpak-repo: a run that leaves no repository fails" "$out" "has no repository after the build" \
     || fail "lib-flatpak-repo: a run without a repository passed: exit $rc, $out"
@@ -10430,7 +10452,7 @@ rs="$real_sleep"
 SHIMEOF
 cat >> "$kx/probe.sh" <<'SHIMEOF'
 bug() { case ",${FAKE_BUG:-}," in *,"$1",*) return 0 ;; esac; return 1; }
-# The shell opens the Hub over a game when player 1's pad goes while the app runs (Shell.qml player1Held, RUY-1828).
+# The shell opens the Hub over a game when player 1's pad goes while the app runs (player1Held in the shell, RUY-1828).
 lost() { if [ -e "$FAKE_KX/app-running" ] || bug hub_opens; then touch "$FAKE_KX/hub-opened"; fi; }
 node() { mkdir -p "$FAKE_SYS/$1/$2"; echo ruya-input/pad1 > "$FAKE_SYS/$1/phys"; }
 case "$1" in
@@ -10465,7 +10487,7 @@ pad)
             if [ "$1" = tap ] && [ "$2" = east ] && [ -e "$FAKE_KX/prompt-open" ]; then
                 bug prompt_stays || { rm "$FAKE_KX/prompt-open"; log 'navigator cleared (SetNavigator "")'; sync; }
                 echo "tapped $2"
-            elif [ "$1" = tap ]; then echo "$2" > "$FAKE_KX/tapped"; echo "tapped $2"
+            elif [ "$1" = tap ]; then echo "$2" > "$FAKE_KX/tapped.new"; mv "$FAKE_KX/tapped.new" "$FAKE_KX/tapped"; echo "tapped $2"
             elif [ "$1" = join ]; then join
             elif [ "$1" = quit ] && ! bug quit_ignored; then lost; rm -rf "$FAKE_SYS/input50"; echo quit; touch "$FAKE_KX/quit"; exit 0
             else echo "unknown command '$line'"; fi

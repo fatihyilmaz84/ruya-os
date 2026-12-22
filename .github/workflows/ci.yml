@@ -67,6 +67,10 @@ jobs:
         run: |
           pwsh -NoProfile -File scripts/lint-exception-traps.ps1
           pwsh -NoProfile -File scripts/lint-exception-traps.ps1 -SelfTest
+      - name: Test parts lint (scripts/test-parts.json, by which dev.ps1 test reuses parts; CI itself reuses none, RUY-1998)
+        run: |
+          pwsh -NoProfile -File scripts/lint-test-parts.ps1
+          pwsh -NoProfile -File scripts/lint-test-parts.ps1 -SelfTest
       - name: Icon lint
         run: pwsh -NoProfile -File scripts/lint-icons.ps1
       - name: Spec lint (components named in 04)
