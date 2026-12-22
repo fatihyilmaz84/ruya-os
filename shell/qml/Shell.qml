@@ -2129,6 +2129,7 @@ FocusScope {
             topLimit: root.homeTop
             clearBottom: hintShade.y
             optionsOpenFor: root.optionsOn && root.optionsSurface === "home" ? root.optionsItemId : ""
+            optionsOffered: root.homeOptionsAvailable
             runState: root.itemRunState
             onAccepted: root.playCard()
             onOptionsRequested: root.openCardOptions()

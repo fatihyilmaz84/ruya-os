@@ -287,7 +287,7 @@ Item {
         }
 
         function test_the_mark_is_there_where_the_hint_says_options_data() {
-            return surfaces().filter(s => s.surface !== "hero" && s.surface !== "home")
+            return surfaces().filter(s => s.surface !== "hero")
         }
         function test_the_mark_is_there_where_the_hint_says_options(data) {
             start()
@@ -304,10 +304,13 @@ Item {
             // Off the items: the row or the nav above them.
             for (let i = 0; i < 8 && hintSaysOptions(); ++i)
                 keyClick(Qt.Key_Up)
-            verifyMark("above the items", false)
+            if (data.surface !== "home")
+                verifyMark("above the items", false)
+            else
+                compare(marks(), 0, "the hero has the focus")
         }
 
-        function test_the_mark_goes_for_the_hold_ring_data() { return [{ tag: "games" }, { tag: "apps" }] }
+        function test_the_mark_goes_for_the_hold_ring_data() { return [{ tag: "home" }, { tag: "games" }, { tag: "apps" }] }
         function test_the_mark_goes_for_the_hold_ring(data) {
             start()
             const card = toItem(data.tag)
