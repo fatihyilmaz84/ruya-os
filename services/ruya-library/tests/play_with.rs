@@ -13,6 +13,9 @@ use ruya_library::dbus::{LibraryIface, Sources};
 use ruya_library::flatpak::AppLister;
 use ruya_library::play_with::Origin;
 use ruya_library::roms::RomInfo;
+
+mod common;
+use common::choice_files;
 use ruya_systems::Systems;
 
 const SYSTEMS: &str = "[[system]]\nid = \"psx\"\nname = \"PlayStation\"\nlibretro = \"P\"\n\
@@ -33,8 +36,8 @@ struct Installation {
 }
 
 impl AppLister for Installation {
-    fn list(&self, _: ruya_flatpak::Installation) -> Result<String, String> {
-        Ok(self.rows.lock().unwrap().clone())
+    fn list(&self, _: ruya_flatpak::Installation) -> Result<Option<String>, String> {
+        Ok(Some(self.rows.lock().unwrap().clone()))
     }
 
     fn metainfo(&self, _: ruya_flatpak::Installation, id: &str) -> Option<String> {
@@ -77,6 +80,7 @@ fn rom(id: &str, system: &str) -> Item {
         launch: String::new(),
         art: Vec::new(),
         last_played: 0,
+        added: 0,
         play: None,
         declared: Vec::new(),
         rom: Some(RomInfo {
@@ -337,11 +341,7 @@ fn a_bad_key_or_app_is_invalid_and_nothing_is_stored() {
         Err(Status::Unknown)
     );
     assert_eq!(lib.store_play_with("p1", gone, "", false, false), Ok(false));
-    assert_eq!(
-        fs::read_dir(state.path()).unwrap().count(),
-        0,
-        "nothing was stored"
-    );
+    assert_eq!(choice_files(state.path()), 0, "nothing was stored");
 }
 
 #[test]

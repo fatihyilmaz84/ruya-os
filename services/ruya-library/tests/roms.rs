@@ -100,6 +100,9 @@ fn gamedatas_records_are_one_item_per_entry() {
         Vec::<String>::try_from(r["rom_ports"].try_clone().unwrap()).unwrap(),
         Vec::<String>::new()
     );
+    // RUY-1880: `added` is when the library first saw the entry (the store stamps it, `added.rs`),
+    // never GameData1's own `added` of the entry: the item leaves roms.rs unknown.
+    assert_eq!(i64::try_from(r["added"].try_clone().unwrap()).unwrap(), 0);
     let installs: Vec<std::collections::HashMap<String, OwnedValue>> =
         Vec::try_from(r["installations"].try_clone().unwrap()).unwrap();
     assert_eq!(installs.len(), 1);
