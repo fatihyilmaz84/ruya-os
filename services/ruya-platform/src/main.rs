@@ -30,6 +30,7 @@ use ruya_platform::dbus::{
     OBJECT_PATH, PROFILES_FIRST_WAIT,
 };
 use ruya_platform::identity::{Procfs, Users};
+use ruya_platform::library1::{app_list, follow_library};
 use ruya_platform::procfs::SystemUsers;
 use ruya_platform::registry::Registry;
 use ruya_platform::roms_dbus::{watch_requests, GameDataClient, RomsIface};
@@ -154,6 +155,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             .await?;
         // GameData1 is called on this same connection, so the objects are served once it exists.
         let gd = Arc::new(GameDataClient::new(connection.clone()));
+        // The builds the stored permissions are compared with (ADR-064).
+        let apps = Arc::new(app_list(connection.clone()));
         let (opened, wake) = async_channel::bounded(1);
         let server = connection.object_server();
         server
@@ -162,13 +165,25 @@ fn run() -> Result<(), Box<dyn Error>> {
         server
             .at(
                 OBJECT_PATH,
-                ManageIface::new(core.clone(), checks, gd.clone(), after.clone()),
+                ManageIface::new(
+                    core.clone(),
+                    checks,
+                    gd.clone(),
+                    apps.clone(),
+                    after.clone(),
+                ),
             )
             .await?;
         server
             .at(
                 OBJECT_PATH,
-                RomsIface::new(core.clone(), gd.clone(), after.clone(), opened.clone()),
+                RomsIface::new(
+                    core.clone(),
+                    gd.clone(),
+                    apps.clone(),
+                    after.clone(),
+                    opened.clone(),
+                ),
             )
             .await?;
         // The manager door, open to the image's manager apps (RUY-1390): its forwarded
@@ -191,6 +206,9 @@ fn run() -> Result<(), Box<dyn Error>> {
                 gd.clone(),
                 announced,
             ))
+            .detach();
+        after
+            .spawn(follow_library(connection.clone(), core.clone(), apps))
             .detach();
         // The name is taken once the profiles are known (or PROFILES_FIRST_WAIT passed): its new
         // owner gets ruya-session's launch records at once, and each names a profile (RUY-1640).

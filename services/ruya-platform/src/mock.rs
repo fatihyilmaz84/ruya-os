@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use async_executor::Executor;
 use zbus::zvariant::{OwnedValue, Value};
 
+use ruya_flatpak::maker::Build;
 use ruya_flatpak::scope::{instance_scope, valid_instance_id};
 use ruya_flatpak::valid_app_id;
 use ruya_ids::{
@@ -36,6 +37,7 @@ use std::sync::Mutex;
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
+use crate::builds::{AppList, Apps};
 use crate::dbus::{self as door_dbus, notify_lifecycle, Checks, ManageIface, Shared};
 use crate::door::{arg, with, Directory, Manager};
 use crate::gamedata::{
@@ -50,7 +52,8 @@ use crate::roms;
 use crate::roms::ArgValue;
 use crate::roms_dbus::{run_lookup, send_pending, BusFd, Dict, RomsIface};
 use crate::roms_manage::{
-    self, image_launch_extensions, image_launch_info, Announced, ManagerApps, INTERNAL,
+    self, image_launch_extensions, image_launch_info, Announced, ManagerApps, IMAGE_LAUNCH_COMMIT,
+    INTERNAL,
 };
 use crate::roms_manage_dbus::{send_manage_pending, ManageRecord, RomsManageIface};
 use crate::store::Store;
@@ -1507,6 +1510,26 @@ impl GameData for MockGameData {
     }
 }
 
+/// The scenario's apps as Library1.InstalledApps would list them: each in the build its
+/// `.flatpak-info` names (`roms_manage::image_launch_info`), an app of the image.
+fn installed_apps(scenario: &Instances) -> AppList {
+    let apps: Apps = scenario
+        .apps
+        .values()
+        .map(|app| {
+            let build = Build {
+                commit: IMAGE_LAUNCH_COMMIT.to_owned(),
+                maker: Some("image".to_owned()),
+            };
+            (app.app_id.clone(), build)
+        })
+        .collect();
+    AppList::new(move || {
+        let apps = apps.clone();
+        async move { Some(apps) }
+    })
+}
+
 /// Everything the mock serves: Lifecycle (the service's bodies, with the faults the control
 /// interface sets), the service's own Manage (unchecked, as its `--session`), Roms and RomsManage
 /// over the mock's collection at `/org/ruyaos/Platform1`, and the control interface at
@@ -1536,10 +1559,17 @@ impl Objects {
             shell_uid: None,
         };
         let (wake, opened) = async_channel::bounded(1);
+        let apps = Arc::new(installed_apps(&scenario));
         Objects {
             lifecycle: MockLifecycle::new(core.clone(), faults.clone()),
-            manage: ManageIface::new(core.clone(), checks, gd.clone(), after.clone()),
-            roms: RomsIface::new(core.clone(), gd.clone(), after.clone(), wake.clone()),
+            manage: ManageIface::new(
+                core.clone(),
+                checks,
+                gd.clone(),
+                apps.clone(),
+                after.clone(),
+            ),
+            roms: RomsIface::new(core.clone(), gd.clone(), apps, after.clone(), wake.clone()),
             roms_manage: RomsManageIface::new(core.clone(), gd.clone(), after, wake),
             control: MockIface::new(core, scenario, faults, gd),
             opened,

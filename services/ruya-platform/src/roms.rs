@@ -1292,18 +1292,18 @@ impl Opened {
     }
 }
 
-/// `Roms.RequestRomAccess(scope, args)` from `caller`, under the core's lock; no GameData1 call.
-/// The order is the token bucket, then `args` (the adapter's bounded copy of the caller's dict, so
+/// `Roms.RequestRomAccess(scope, args)` from the instance `who`, whom `AppList::enter` identified,
+/// under the core's lock; no GameData1 call. The order is the token bucket (`enter`), then `args` (the adapter's bounded copy of the caller's dict, so
 /// a caller the bucket refuses costs no copy), then the parse; an `args` that answers an error
 /// ends the request with that status before anything opens or counts.
 pub fn request_access(
     door: &mut Platform,
-    caller: &Caller<'_>,
+    who: &Identity,
     scope: &str,
     args: impl FnOnce() -> Result<Args, Status>,
     now: Instant,
 ) -> Opened {
-    match open_request(door, caller, scope, args, now) {
+    match open_request(door, who, scope, args, now) {
         Ok(opened) => opened,
         Err(status) => Opened::refused(status),
     }
@@ -1311,15 +1311,14 @@ pub fn request_access(
 
 fn open_request(
     door: &mut Platform,
-    caller: &Caller<'_>,
+    who: &Identity,
     scope: &str,
     args: impl FnOnce() -> Result<Args, Status>,
     now: Instant,
 ) -> Result<Opened, Status> {
-    let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
     let args = args()?;
     let scope = Scope::parse(scope, &args, door.systems())?;
-    let inst = instance(&who);
+    let inst = instance(who);
     if instance_busy(door, &inst) {
         return Err(Status::Busy);
     }
@@ -1328,20 +1327,20 @@ fn open_request(
     let probe = if roms.refused(&inst) >= MAX_REFUSALS {
         Probe::Deny
     } else {
-        probe(door, &who, &scope)?
+        probe(door, who, &scope)?
     };
     // The ROM the player started may answer it: one the record names already, or may still name.
     let waits = probe != Probe::Deny && scope.takes_launch_rom();
     let launch_rom = door
         .grants()
-        .launch_rom(&who)
+        .launch_rom(who)
         .filter(|_| waits && matches!(scope, Scope::Hash { .. }))
         .map(str::to_owned);
-    let record_due = door.launch_record_due(&who, now).filter(|_| waits);
-    let wait_ends = door.launch_wait_ends(&who, now);
+    let record_due = door.launch_record_due(who, now).filter(|_| waits);
+    let wait_ends = door.launch_wait_ends(who, now);
     let seq = door.next_sequence();
     let roms = handler(door)?;
-    let request = roms.open(&who, scope, Phase::Lookup, seq, now);
+    let request = roms.open(who, scope, Phase::Lookup, seq, now);
     let lookup = if let Some(rom) = launch_rom {
         roms.look_up_launch_rom(&request, rom, wait_ends)
     } else if record_due.is_some() {
@@ -1471,7 +1470,7 @@ enum Step {
 /// it may manage). The ids are the pick or the hash match; each is checked with one GameData1
 /// `ListEntries` (its system, and for `hash` its primary SHA-1 against the request's); a mismatch
 /// is `invalid-argument` and grants nothing (the request stays open). `always` stores the keys
-/// through `Platform::set_permission` (a pick has none, so it is `once`; a guest's is `once`; a
+/// through `Platform::answer_permission` (a pick has none, so it is `once`; a guest's is `once`; a
 /// key the store refuses, a 257th `rom.*` say, is `once` and answers `limit-reached`).
 pub async fn answer_access<G: GameData>(
     core: &Mutex<Platform>,
@@ -1586,7 +1585,7 @@ fn keyed_roms<'a, R: 'a>(entries: impl Iterator<Item = &'a Entry<R>>) -> Vec<(St
         .collect()
 }
 
-/// Writes `keys` for the request's (profile, app) through the one writer, `set_permission`; the
+/// Writes `keys` for the request's (profile, app) through `Platform::answer_permission`; the
 /// first refusal stops the writes and is answered. A guest keeps nothing: nothing is written.
 fn store(
     door: &mut Platform,
@@ -1599,7 +1598,7 @@ fn store(
         return Status::Ok;
     }
     for key in keys {
-        let status = door.set_permission(&who.profile, &who.app_id, key, allowed, by);
+        let status = door.answer_permission(who, key, allowed, by);
         if status != Status::Ok {
             return status;
         }
@@ -1807,14 +1806,12 @@ pub fn next_deadline(door: &mut Platform) -> Option<Instant> {
 pub async fn list_roms<G: GameData>(
     core: &Mutex<Platform>,
     gd: &G,
-    caller: &Caller<'_>,
+    who: &Identity,
     scope: &str,
     offset: u32,
     limit: u32,
-    now: Instant,
 ) -> Result<Vec<G::Record>, Status> {
-    let filter =
-        with(core, |door| list_filter(door, caller, scope, now)).ok_or(Status::Failed)??;
+    let filter = with(core, |door| list_filter(door, who, scope)).ok_or(Status::Failed)??;
     let limit = limit.min(MAX_PAGE);
     let Some(filter) = filter.filter(|_| limit > 0) else {
         return Ok(Vec::new());
@@ -1829,25 +1826,19 @@ pub async fn list_roms<G: GameData>(
 }
 
 /// The filter of a `ListRoms` scope the instance may list; `None` when it holds nothing.
-fn list_filter(
-    door: &mut Platform,
-    caller: &Caller<'_>,
-    scope: &str,
-    now: Instant,
-) -> Result<Option<Filter>, Status> {
-    let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
+fn list_filter(door: &Platform, who: &Identity, scope: &str) -> Result<Option<Filter>, Status> {
     let scope = arg(scope, MAX_ROM_SCOPE)?;
     let allowed = |s: &State| *s == State::Allow;
     match scope {
         "held" => {
-            let ids = door.grants().held_roms(&who);
+            let ids = door.grants().held_roms(who);
             Ok((!ids.is_empty()).then(|| Filter {
                 ids: Some(ids),
                 ..Filter::default()
             }))
         }
         "all" => {
-            if door.may_use(&who, ALL_KEY)? {
+            if door.may_use(who, ALL_KEY)? {
                 Ok(Some(Filter::default()))
             } else {
                 Err(Status::NotAllowed)
@@ -1856,7 +1847,7 @@ fn list_filter(
         system => {
             let system = system_id(system, door.systems())?;
             let key = system_key(&system);
-            if door.use_states(&who, &[&key, ALL_KEY])?.iter().any(allowed) {
+            if door.use_states(who, &[&key, ALL_KEY])?.iter().any(allowed) {
                 Ok(Some(Filter {
                     system: Some(system),
                     ..Filter::default()
@@ -1897,12 +1888,11 @@ impl Basis {
 pub async fn open_rom<G: GameData>(
     core: &Mutex<Platform>,
     gd: &G,
-    caller: &Caller<'_>,
+    who: &Identity,
     id: &str,
-    now: Instant,
 ) -> Result<OpenedSet<G::Fd>, Status> {
-    let (who, rom, mut seat, basis) =
-        with(core, |door| open_begin(door, caller, id, now)).ok_or(Status::Failed)??;
+    let (rom, mut seat, basis) =
+        with(core, |door| open_begin(door, who, id)).ok_or(Status::Failed)??;
     let basis = match basis {
         Some(basis) => basis,
         None => {
@@ -1913,7 +1903,7 @@ pub async fn open_rom<G: GameData>(
                 return Err(Status::NotAllowed);
             };
             let basis = Basis::System(entry.system);
-            if !with(core, |door| basis.holds(door, &who, rom)).ok_or(Status::Failed)?? {
+            if !with(core, |door| basis.holds(door, who, rom)).ok_or(Status::Failed)?? {
                 return Err(Status::NotAllowed);
             }
             basis
@@ -1945,29 +1935,27 @@ pub async fn open_rom<G: GameData>(
         return Err(Status::Failed);
     }
     seat.settle(members.len());
-    with(core, |door| open_end(door, &who, rom, &basis, &seat)).ok_or(Status::Failed)??;
+    with(core, |door| open_end(door, who, rom, &basis, &seat)).ok_or(Status::Failed)??;
     Ok(OpenedSet { members, seat })
 }
 
-/// The caller, the checked entry id `id`, its seat (`busy` when it has one) and the basis of its
+/// The checked entry id `id`, its seat (`busy` when it has one) and the basis of its
 /// grant: `None` when only the entry's system can tell (the instance holds some `roms.<system>`);
-/// `not-allowed` when it holds nothing that could open it. The caller is identified (and its
+/// `not-allowed` when it holds nothing that could open it. The caller was identified (and its
 /// bucket counted) before `id` is looked at, so an unknown caller is `not-an-app` and a flood
 /// `rate-limited` whatever `id` is.
 fn open_begin<'a>(
     door: &mut Platform,
-    caller: &Caller<'_>,
+    who: &Identity,
     id: &'a str,
-    now: Instant,
-) -> Result<(Identity, &'a str, Seat, Option<Basis>), Status> {
-    let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
+) -> Result<(&'a str, Seat, Option<Basis>), Status> {
     let rom = entry_id_arg(id)?;
     let seat = handler(door)?
         .flights
-        .seat(Kind::Rom, &instance(&who))
+        .seat(Kind::Rom, &instance(who))
         .ok_or(Status::Busy)?;
-    let basis = basis_of(door, &who, rom)?;
-    Ok((who, rom, seat, basis))
+    let basis = basis_of(door, who, rom)?;
+    Ok((rom, seat, basis))
 }
 
 /// `id` as an entry id: `invalid-argument` when it is over [`MAX_ROM_ID`], has a control
@@ -2044,18 +2032,16 @@ async fn app_view<G: GameData>(gd: &G, ids: &[String]) -> Result<Vec<Entry<G::Re
 pub async fn open_rom_art<G: GameData>(
     core: &Mutex<Platform>,
     gd: &G,
-    caller: &Caller<'_>,
+    who: &Identity,
     ids: Vec<String>,
-    now: Instant,
 ) -> Result<OpenedArt<G::Fd>, Status> {
-    let (who, ids, mut seat) = with(core, |door| {
-        let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
+    let (ids, mut seat) = with(core, |door| {
         let ids = art_ids(ids).ok_or(Status::InvalidArgument)?;
-        if !may_open_some_rom(door, &who)? {
+        if !may_open_some_rom(door, who)? {
             return Err(Status::NotAllowed);
         }
-        let seat = art_seat(door, &who, ids.len())?;
-        Ok((who, ids, seat))
+        let seat = art_seat(door, who, ids.len())?;
+        Ok((ids, seat))
     })
     .ok_or(Status::Failed)??;
     // The systems of the listed entries that have art, by id.
@@ -2070,7 +2056,7 @@ pub async fn open_rom_art<G: GameData>(
         })
         .collect();
     let ids: Vec<String> = with(core, |door| {
-        let seen = visible(door, &who, &systems)?;
+        let seen = visible(door, who, &systems)?;
         Ok(ids
             .into_iter()
             .filter(|id| seen.contains(id.as_str()))
@@ -2079,7 +2065,7 @@ pub async fn open_rom_art<G: GameData>(
     .ok_or(Status::Failed)??;
     seat.settle(ids.len());
     fetch_art(core, gd, seat, &ids, |door, covers| {
-        let seen = visible(door, &who, &systems)?;
+        let seen = visible(door, who, &systems)?;
         covers.retain(|c| seen.contains(c.id.as_str()));
         Ok(())
     })
@@ -2172,9 +2158,12 @@ fn visible<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builds::fake::Library;
+    use crate::builds::AppList;
     use crate::door::tests::{directory, known, App, World, APP, OTHER};
     use crate::gamedata::fake::{entry, sha1, FakeFd, FakeGameData, FakeValue};
     use crate::gamedata::Record;
+    use crate::roms_manage::IMAGE_LAUNCH_COMMIT;
     use futures_lite::future::block_on;
     use std::time::Duration;
 
@@ -2183,6 +2172,8 @@ mod tests {
     struct T {
         core: Arc<Mutex<Platform>>,
         gd: FakeGameData,
+        library: Library,
+        apps: Arc<AppList>,
         now: Instant,
         _dir: tempfile::TempDir,
     }
@@ -2209,9 +2200,12 @@ mod tests {
         gd.add(2, "snes", 3);
         gd.add(3, "nes", 1);
         gd.add(4, "psx", 128);
+        let library = Library::default();
         let t = T {
             core: Arc::new(Mutex::new(f.door)),
             gd,
+            apps: Arc::new(library.list()),
+            library,
             now: f.now,
             _dir: f.dir,
         };
@@ -2262,10 +2256,20 @@ mod tests {
         }
 
         fn request_at(&self, a: &App, scope: &str, args: &Args, now: Instant) -> Opened {
+            let who = match self.enter(a, now) {
+                Ok(who) => who,
+                Err(status) => return Opened::refused(status),
+            };
             let mut door = self.door();
-            let opened = request_access(&mut door, &a.caller(), scope, || Ok(args.clone()), now);
+            let opened = request_access(&mut door, &who, scope, || Ok(args.clone()), now);
             replied(&mut door, &opened.request);
             opened
+        }
+
+        /// The caller `a` as the adapter identifies it before each call.
+        fn enter(&self, a: &App, now: Instant) -> Result<Identity, Status> {
+            let gate = Gate::ActiveProfile;
+            block_on(self.apps.enter(&self.core, &a.caller(), gate, now))
         }
 
         fn notices(&self) -> Vec<Notice> {
@@ -2331,19 +2335,13 @@ mod tests {
         }
 
         fn open_at(&self, a: &App, id: &str, now: Instant) -> Result<OpenedSet<FakeFd>, Status> {
-            block_on(open_rom(&self.core, &self.gd, &a.caller(), id, now))
+            let who = self.enter(a, now)?;
+            block_on(open_rom(&self.core, &self.gd, &who, id))
         }
 
         fn list(&self, a: &App, scope: &str) -> Result<Vec<Record<FakeValue>>, Status> {
-            block_on(list_roms(
-                &self.core,
-                &self.gd,
-                &a.caller(),
-                scope,
-                0,
-                MAX_PAGE,
-                self.now,
-            ))
+            let who = self.enter(a, self.now)?;
+            block_on(list_roms(&self.core, &self.gd, &who, scope, 0, MAX_PAGE))
         }
 
         fn set(&self, profile: &str, app: &str, key: &str, allowed: bool) {
@@ -2379,13 +2377,8 @@ mod tests {
         /// `OpenRomArt(ids)` of `a` at `secs` after the start (each test spreads its calls so the
         /// token bucket never refuses one it does not mean to).
         fn art_at(&self, a: &App, ids: &[String], secs: u64) -> Result<OpenedArt<FakeFd>, Status> {
-            block_on(open_rom_art(
-                &self.core,
-                &self.gd,
-                &a.caller(),
-                ids.to_vec(),
-                self.at(secs),
-            ))
+            let who = self.enter(a, self.at(secs))?;
+            block_on(open_rom_art(&self.core, &self.gd, &who, ids.to_vec()))
         }
 
         fn art_opens(&self) -> usize {
@@ -2765,29 +2758,53 @@ mod tests {
     }
 
     /// RUY-1369: a request's `args` are read after the token bucket: a caller it refuses costs no
-    /// copy.
+    /// copy. The bucket is `AppList::enter`'s, and a request is opened for the identity that gives.
     #[test]
-    fn a_rate_limited_request_never_reads_its_args() {
+    fn a_rate_limited_caller_is_refused_before_its_request() {
         let (t, apps) = setup(&[(1, APP, "1")]);
         for _ in 0..10 {
             assert_eq!(t.list(&apps[0], "all").err(), Some(Status::NotAllowed));
         }
-        let read = std::cell::Cell::new(false);
-        let opened = request_access(
-            &mut t.door(),
-            &apps[0].caller(),
-            "all",
-            || {
-                read.set(true);
-                Ok(Args::new())
-            },
-            t.now,
-        );
-        assert_eq!(opened.status, Status::RateLimited);
-        assert!(
-            !read.get(),
-            "the bucket refused it before the args were read"
-        );
+        assert_eq!(t.enter(&apps[0], t.now).err(), Some(Status::RateLimited));
+        let refused = t.request(&apps[0], "all", &Args::new());
+        assert_eq!(refused, Opened::refused(Status::RateLimited));
+        assert!(t.notices().is_empty());
+    }
+
+    /// ADR-064 points 1 and 4 at the door: the permission of another build counts for the same
+    /// maker's app only; any other app under the id is refused and asks the player.
+    #[test]
+    fn another_makers_build_asks_again_and_may_read_nothing_meanwhile() {
+        let before = "0b".repeat(32);
+        let maker = Some("play:0123456789abcdef0123456789abcdef");
+        for (now, allowed) in [(maker, true), (None, false), (Some("remote:x"), false)] {
+            let (t, apps) = setup(&[(1, APP, "1")]);
+            let a = &apps[0];
+            for installed in [&[][..], &[(APP, before.as_str(), maker)]] {
+                t.library.installs(installed);
+                assert!(block_on(t.apps.read(&t.core)));
+            }
+            t.set("p1", APP, "roms.all", true);
+            t.library.reads();
+            t.library.installs(&[(APP, IMAGE_LAUNCH_COMMIT, now)]);
+            if allowed {
+                assert_eq!(t.list(a, "all").map(|l| l.len()), Ok(4));
+                assert!(t.open(a, &entry(1)).is_ok());
+                t.request(a, "all", &Args::new());
+                assert!(!requested(&t.notices()), "no card");
+            } else {
+                assert_eq!(t.list(a, "all").err(), Some(Status::NotAllowed), "{now:?}");
+                assert_eq!(t.open(a, &entry(1)).err(), Some(Status::NotAllowed));
+                let art = t.art_at(a, &[entry(1)], 0).err();
+                assert_eq!(art, Some(Status::NotAllowed));
+                assert_eq!(t.gd.calls(), 0);
+                let opened = t.request(a, "all", &Args::new());
+                assert!(requested(&t.notices()), "{now:?}: the card");
+                assert_eq!(t.answer(&opened.request, "always", &[]), Status::Ok);
+                assert_eq!(t.list(a, "all").map(|l| l.len()), Ok(4));
+            }
+            assert_eq!(t.library.reads(), 1, "{now:?}");
+        }
     }
 
     /// RUY-1369: `args` that cannot be read end the request `invalid-argument`: nothing opens
@@ -2795,9 +2812,10 @@ mod tests {
     #[test]
     fn args_that_cannot_be_read_open_nothing() {
         let (t, apps) = setup(&[(1, APP, "1")]);
+        let who = t.enter(&apps[0], t.now).expect("an app");
         let opened = request_access(
             &mut t.door(),
-            &apps[0].caller(),
+            &who,
             "all",
             || Err(Status::InvalidArgument),
             t.now,
@@ -4371,13 +4389,8 @@ mod tests {
         for a in &apps[1..] {
             identity(&t, a);
         }
-        let opened = request_access(
-            &mut t.door(),
-            &apps[0].caller(),
-            "all",
-            || Ok(Args::new()),
-            t.now,
-        );
+        let who = t.enter(&apps[0], t.now).expect("an app");
+        let opened = request_access(&mut t.door(), &who, "all", || Ok(Args::new()), t.now);
         assert_eq!((opened.status, opened.request.len()), (Status::Ok, 32));
         assert!(t.notices().is_empty(), "nothing before the reply was sent");
         assert!(t.notices().is_empty(), "nor on a later drain");
@@ -4397,13 +4410,8 @@ mod tests {
     #[test]
     fn an_answer_before_the_reply_waits_for_it() {
         let (t, apps) = setup(&[(1, APP, "1")]);
-        let opened = request_access(
-            &mut t.door(),
-            &apps[0].caller(),
-            "system",
-            || Ok(sys("snes")),
-            t.now,
-        );
+        let who = t.enter(&apps[0], t.now).expect("an app");
+        let opened = request_access(&mut t.door(), &who, "system", || Ok(sys("snes")), t.now);
         let notices = t.notices();
         assert!(requested(&notices), "the shell may be asked at once");
         assert_eq!(t.answer(&opened.request, "once", &[]), Status::Ok);
@@ -4767,14 +4775,16 @@ mod tests {
         };
         let long = "9".repeat(MAX_ROM_ID + 1);
         let open = |who: &Caller<'_>| {
-            block_on(open_rom(&t.core, &t.gd, who, &long, t.now))
-                .map(drop)
+            let entered = block_on(t.apps.enter(&t.core, who, Gate::ActiveProfile, t.now));
+            entered
+                .and_then(|who| block_on(open_rom(&t.core, &t.gd, &who, &long)).map(drop))
                 .expect_err("refused")
         };
         let art = |who: &Caller<'_>| {
             let ids = vec![long.clone()];
-            block_on(open_rom_art(&t.core, &t.gd, who, ids, t.now))
-                .map(drop)
+            let entered = block_on(t.apps.enter(&t.core, who, Gate::ActiveProfile, t.now));
+            entered
+                .and_then(|who| block_on(open_rom_art(&t.core, &t.gd, &who, ids)).map(drop))
                 .expect_err("refused")
         };
         assert_eq!(open(&stranger), Status::NotAnApp);

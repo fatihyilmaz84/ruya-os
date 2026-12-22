@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use ruya_keyfile::{Keyfile, KeyfileError};
 
-use crate::{Installation, PLAY_REMOTE};
+use crate::{valid_checksum, Installation, PLAY_REMOTE};
 
 /// The deployed Flatpak commit of an app and who made it ([`maker`]; `None`: nobody can say).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -31,6 +31,21 @@ impl Build {
             maker: self.maker.clone().or_else(|| app.maker.clone()),
         })
     }
+}
+
+/// The commit of the app `app_id` in the path of its deployed files, as Flatpak writes it into an
+/// instance's `.flatpak-info`: `<installation>/app/<id>/<arch>/<branch>/<commit>/files`. `None` for
+/// every other path: a folder of the app's own (the portal's `app-fd`), another app's files, an
+/// installation RuyaOS does not run apps from.
+pub fn deployed_commit<'a>(app_id: &str, path: &'a str) -> Option<&'a str> {
+    let below = [Installation::System, Installation::Image]
+        .iter()
+        .find_map(|i| path.strip_prefix(i.root().to_str()?)?.strip_prefix("/app/"))?;
+    let mut parts = below.split('/');
+    let mut next = || parts.next().filter(|p| !matches!(*p, "" | "." | ".."));
+    let (id, _arch, _branch, commit, files) = (next()?, next()?, next()?, next()?, next()?);
+    (id == app_id && valid_checksum(commit) && files == "files" && parts.next().is_none())
+        .then_some(commit)
 }
 
 /// The hex digits of a claim: 128 random bits.
@@ -105,6 +120,34 @@ mod tests {
         Build {
             commit: commit.to_owned(),
             maker: maker.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn the_commit_is_read_from_the_path_of_a_deployment_only() {
+        const ID: &str = "org.example.Racer";
+        let c = "0123456789abcdef".repeat(4);
+        for root in ["/var/lib/flatpak", "/usr/lib/ruyaos/flatpak"] {
+            let path = format!("{root}/app/{ID}/x86_64/stable/{c}/files");
+            assert_eq!(deployed_commit(ID, &path), Some(c.as_str()), "{path}");
+        }
+        for path in [
+            String::new(),
+            format!("/var/home/ruya-p1/.var/app/{ID}/cache/x86_64/stable/{c}/files"),
+            format!(
+                "/var/home/ruya-p1/.var/app/{ID}/var/lib/flatpak/app/{ID}/x86_64/stable/{c}/files"
+            ),
+            format!("/var/home/ruya-p1/.local/share/flatpak/app/{ID}/x86_64/stable/{c}/files"),
+            format!("/var/lib/flatpak/app/org.example.Chess/x86_64/stable/{c}/files"),
+            format!("/var/lib/flatpak/runtime/{ID}/x86_64/stable/{c}/files"),
+            format!("/var/lib/flatpak/app/{ID}/../{ID}/{c}/files"),
+            format!("/var/lib/flatpak/app/{ID}/x86_64//{c}/files"),
+            format!("/var/lib/flatpak/app/{ID}/x86_64/stable/{c}"),
+            format!("/var/lib/flatpak/app/{ID}/x86_64/stable/{c}/files/bin"),
+            format!("/var/lib/flatpak/app/{ID}/x86_64/stable/active/files"),
+            format!("/var/lib/flatpak/app/{ID}/x86_64/stable/{}/files", &c[..63]),
+        ] {
+            assert_eq!(deployed_commit(ID, &path), None, "{path}");
         }
     }
 

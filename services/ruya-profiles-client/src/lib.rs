@@ -154,7 +154,7 @@ pub async fn follow<F, Fut>(
     .await;
     let read = || fetch(connection);
     let apply = |(active, dir)| apply(active, dir);
-    follow_answers(who, retry, answering, changes, read, apply).await;
+    follow_answers(who, "Profiles1", retry, answering, changes, read, apply).await;
 }
 
 /// [`follow`] without the active profile, for a service that keeps something per profile and drops
@@ -184,13 +184,15 @@ pub async fn follow_directory<H, HFut, T, F, Fut>(
         Ok((before, directory(connection).await?))
     };
     let apply = |(before, dir)| apply(before, dir);
-    follow_answers(who, retry, answering, changes, read, apply).await;
+    follow_answers(who, "Profiles1", retry, answering, changes, read, apply).await;
 }
 
-/// The loop of [`follow`] and [`follow_directory`]: `read` now and again on each of `changes`, each
+/// The loop of [`follow`] and [`follow_directory`], also for what a service keeps in line with
+/// another service (`service`, its name in the log): `read` now and again on each of `changes`, each
 /// good answer to `apply`; every `retry` while there is none.
-async fn follow_answers<S, T, R, RFut, F, Fut>(
+pub async fn follow_answers<S, T, R, RFut, F, Fut>(
     who: &str,
+    service: &str,
     retry: Duration,
     mut answering: bool,
     changes: zbus::Result<S>,
@@ -205,14 +207,14 @@ async fn follow_answers<S, T, R, RFut, F, Fut>(
 {
     let mut changes = match changes {
         Ok(changes) => changes,
-        Err(err) => return eprintln!("{who}: cannot follow Profiles1: {err}"),
+        Err(err) => return eprintln!("{who}: cannot follow {service}: {err}"),
     };
     loop {
         // Read after the streams are set up, so no change is missed in between.
         match read().await {
             Ok(answer) => {
                 if !answering {
-                    eprintln!("{who}: Profiles1 answers again");
+                    eprintln!("{who}: {service} answers again");
                 }
                 answering = true;
                 apply(answer).await;
@@ -220,7 +222,7 @@ async fn follow_answers<S, T, R, RFut, F, Fut>(
             Err(err) => {
                 if answering {
                     eprintln!(
-                        "{who}: Profiles1 not readable, asking again every {} s: {err}",
+                        "{who}: {service} not readable, asking again every {} s: {err}",
                         retry.as_secs()
                     );
                 }
@@ -238,7 +240,7 @@ async fn follow_answers<S, T, R, RFut, F, Fut>(
             .await
         };
         if !up {
-            return eprintln!("{who}: the bus closed, Profiles1 is not followed");
+            return eprintln!("{who}: the bus closed, {service} is not followed");
         }
     }
 }

@@ -9,6 +9,7 @@ use ruya_contract_test::{
     assert_interfaces_are, assert_record_served, assert_serves, member_annotations,
     member_comments, parse, parse_records, read_contract, record_signatures, served_xml,
 };
+use ruya_platform::builds::AppList;
 use ruya_platform::dbus::{Checks, LifecycleIface, ManageIface, Shared};
 use ruya_platform::gamedata::{
     Actor, Cover, Entry, Filter, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter,
@@ -82,11 +83,16 @@ fn core(dir: &tempfile::TempDir) -> Shared {
     )))
 }
 
+fn no_apps() -> Arc<AppList> {
+    Arc::new(AppList::new(|| async { None }))
+}
+
 fn roms(core: Shared) -> RomsIface<NoGameData> {
     let (wake, _) = async_channel::bounded(1);
     RomsIface::new(
         core,
         Arc::new(NoGameData),
+        no_apps(),
         Arc::new(async_executor::Executor::new()),
         wake,
     )
@@ -182,6 +188,7 @@ fn platform1_matches_the_contract() {
             core.clone(),
             checks,
             Arc::new(NoGameData),
+            no_apps(),
             Arc::new(async_executor::Executor::new()),
         ),
         &[],
