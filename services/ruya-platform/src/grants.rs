@@ -191,6 +191,17 @@ impl Grants {
             .is_some_and(|record| record.app_id == id.app_id)
     }
 
+    /// May the launch record of the instance `id` still come: it has none, and its launch has not
+    /// ended (then none is taken any more, [`Recorded::Ended`]).
+    pub fn awaits_record(&self, id: &Identity) -> bool {
+        !self.launched(id) && !self.ended.contains(&instance(id))
+    }
+
+    /// The ROM the instance `id` holds through its bound launch record.
+    pub fn launch_rom(&self, id: &Identity) -> Option<&str> {
+        self.held.get(&instance(id))?.launch.as_deref()
+    }
+
     fn hold(&mut self, id: &Identity) -> &mut Held {
         self.held.entry(instance(id)).or_insert_with(|| Held {
             app_id: id.app_id.clone(),

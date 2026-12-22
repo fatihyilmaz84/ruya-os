@@ -182,8 +182,10 @@
            header     u         the bytes before the dump in the primary member's file (a copier
                                 header), 0 when none; always 0 for a set. OpenEntry's fd starts at the
                                 file's first byte: skip this many to read the dump
-           members    a(sta{ss}) every member file in OpenEntry's order: (its file name, its size
-                                in bytes, its hashes as above); the order is a set's descriptor
+           members    a(sta{ss}) every member file in OpenEntry's order: (its file name, the size
+                                in bytes of the whole file, its hashes: a single file's are the
+                                record's, of its dump; a set member's are of its whole file); the
+                                order is a set's descriptor
                                 (m3u, cue or gdi) first, then the files it names, in its order
                                 (an m3u: each disc followed by its tracks); a single file is its
                                 only member. The first member is the one to open; the primary,
@@ -570,8 +572,10 @@
          the drive's folder and the job's staging folder as descriptors (no path) and walks,
          unpacks, recognises the sets and stages their files, of the `systems` groups only when
          `args` names them (phase "scan"); the mover then checks every staged file (an entry of
-         another group is refused, "not-chosen"; a disc image's group is decided again by the
-         signature of its staged primary, and an archive's disc image, the scan's "" row, is filed
+         another group is refused, "not-chosen", where an archive's entry belongs to the group
+         its names give, the scan's row for it, ADR-048 A25 point 3; a disc image's group is
+         decided again by the signature of its staged primary, and an archive's disc image, the
+         scan's "" row, is filed
          under that signature, or, when none holds, dropped as not a game: its staged copy removed,
          journalled "not-a-game", no problem; ADR-048 A18 and A20 point 6), copies each set into the collection whole (a primary
          whose copy then signs as another group is refused, "signature-mismatch", and nothing of its

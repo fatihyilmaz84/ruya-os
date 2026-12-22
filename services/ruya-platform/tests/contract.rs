@@ -178,7 +178,12 @@ fn platform1_matches_the_contract() {
     };
     assert_serves(
         FILE,
-        &ManageIface::new(core.clone(), checks, Arc::new(NoGameData)),
+        &ManageIface::new(
+            core.clone(),
+            checks,
+            Arc::new(NoGameData),
+            Arc::new(async_executor::Executor::new()),
+        ),
         &[],
     );
     assert_serves(FILE, &roms(core.clone()), roms_not_built());

@@ -86,8 +86,9 @@ answer() {
 }
 
 # launch <app> <rom-id>: the console starts the scenario app with that ROM ("" for none): the mock's
-# `launch` (its Launch, Platform1Mock.xml). Waits for nothing: call it after the player says it is
-# waiting.
+# `launch` (its Launch, Platform1Mock.xml). Waits for nothing. Before a --pick: the console shows a
+# request at once when it knows the app was started without a ROM, and waits up to 8 s to know. For
+# a record that comes late, call it after the player says it is waiting.
 launch() {
     got=$("$mock" launch "$1" "$2" 2>> "$work/mock.log") || fail "the mock's launch failed ($*)"
     [ "$got" = ok ] || fail "Launch $* answered '$got', not 'ok'"
@@ -111,6 +112,7 @@ has alone.log "chip8: The console's game service is not running, so there is no 
 mock_pid=$!
 "$mock" wait 10 2>> "$work/mock.log" || fail "the mock did not start"
 settle
+launch player ""
 "$player" --pick --headless 60 > "$work/pick.log" 2>&1 &
 player_pid=$!
 answer once "$test_id"
@@ -184,6 +186,7 @@ has stop.log "SaveDone: ok"
 
 # 8. The player says no: it shows a plain message and leaves with exit 0, having opened nothing.
 settle
+launch other ""
 RUYA_MOCK_APP=other "$player" --pick --headless 5 > "$work/deny.log" 2>&1 &
 player_pid=$!
 answer deny --app org.example.Other
@@ -238,6 +241,7 @@ lacks late.log "No game was chosen"
 "$mock" fire ended 0 > /dev/null 2>> "$work/mock.log" || fail "Fire ended (player) failed"
 
 # 11. Files that are not CHIP-8 programs: said in plain words, exit 0, nothing run.
+launch player ""
 for case in "$big_id|That game is too big for CHIP-8 (3584 bytes at most)." \
             "$empty_id|That game is empty." \
             "$pair_id|That is not a single CHIP-8 file, so it cannot be played."; do

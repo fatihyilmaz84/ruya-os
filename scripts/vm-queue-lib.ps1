@@ -375,7 +375,7 @@ function Get-SampleVmFiles([string]$Repo) {
     # repository (RUY-1534): the guest has no compiler, so vm-platform-check.sh chip8 makes the 418 bytes from it with
     # python3, from /root/test.ch8.hex.
     $data = @(Join-Path $Repo "samples\chip8\rom\test.ch8.hex" | Where-Object { Test-Path $_ })
-    # The ROM-door sample's package folder (play.json and art/), zipped: vm-play-check.sh rom-door and vm-library-check.sh
+    # The ROM-door sample's package folder (play.json and art/), zipped: vm-play-check.sh rom-door, rom-tile and vm-library-check.sh
     # romlink build their .play from it (RUY-1973), so the sample and the checks cannot drift.
     $pkgZip = New-RomPackageZip $Repo
     if ($pkgZip) { $data += $pkgZip }
@@ -404,7 +404,7 @@ function New-RomPackageZip([string]$Repo) {
 # Is this check one of the .play checks that need the package and ruya-pack on the guest?
 # (vm-runner-check.sh needs only ruya-pack, RUY-34; the two are built together.)
 function Test-PlayCheck([string]$Script, [string]$Mode) {
-    if ($Script -eq "vm-play-check.sh") { return (-not $Mode) -or ($Mode -in @("check", "helper", "verify", "perms", "remove", "launch", "launch-windows", "bundled", "rom-door")) }
+    if ($Script -eq "vm-play-check.sh") { return (-not $Mode) -or ($Mode -in @("check", "helper", "verify", "perms", "remove", "launch", "launch-windows", "bundled", "rom-door", "rom-tile")) }
     if ($Script -eq "vm-library-check.sh") { return $Mode -in @("play", "romlink") }  # romlink builds a port with ruya-pack (RUY-1985)
     if ($Script -eq "vm-runner-check.sh") { return $true }
     return $false

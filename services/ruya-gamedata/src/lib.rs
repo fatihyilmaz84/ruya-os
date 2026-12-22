@@ -4,7 +4,8 @@
 //! (`index.rs`; the shape rules of an entry's members, which the mover shares, are
 //! `entry_rules.rs`), the one rule that decides whether an fd may leave (`fdrule.rs`) and the calls
 //! (`collection.rs`), and the mover that copies an import's staged sets in and writes the index
-//! (`mover.rs`, RUY-1310; its plan and sweep `pending.rs`, its folders `fsio.rs`, RUY-1809), the ROM
+//! (`mover.rs`, RUY-1310; its plan and sweep `pending.rs`, the storage traits and their folders
+//! `fsio.rs`, RUY-1809; the duplicate rule `twins.rs`, RUY-1930), the ROM
 //! Manager's settings file (`settings.rs`, RUY-1366) and its
 //! changes, Delete and FixMatch through the mover's plan and the one index writer (`manage.rs`,
 //! RUY-1399), and the identification of the entries against each system's table, fetched through
@@ -42,4 +43,5 @@ pub mod settings;
 pub mod status;
 #[cfg(test)]
 pub(crate) mod testsupport;
+mod twins;
 pub mod volume;

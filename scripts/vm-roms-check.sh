@@ -58,8 +58,9 @@
 #            ListJobs shows it finished ok, its owner and no `mine`; busctl monitor saw
 #            EntriesChanged with the five ids and JobChanged with the owner and the final state; ManageList as
 #            ruya-platform lists the nes and the snes file and the three sets (one entry each, needing a system),
-#            ListEntries the two files, and the headered .smc by its dump's sha1 with `header` 512; CancelJob by another profile is not-allowed, by the owner ok; the entries are deleted
-#            and the fixture removed again
+#            ListEntries the two files, and the headered .smc by its dump's sha1 with `header` 512; CancelJob by another profile is not-allowed, by the owner ok; the entries are deleted. Then (ADR-048 A25
+#            point 3, RUY-2060) a zipped .nes beside a loose .gb on the stick, scanned and imported with `systems`
+#            ["nes"]: the index gains the zipped cartridge alone; it is deleted and the fixture removed again
 #   scan     the helper's scan (ADR-048 A16 point 2, RUY-1744): the import's fixture drive plus a README.txt
 #            and a cover.jpg, scanned as ruya-gamedata (the request with the drive's folder alone): one
 #            SCANENTRY per entry with its group (nes for the loose file, "-" for the sets that need a system),
@@ -859,6 +860,17 @@ PY
     [ "${2:-}" = nolink ] || ln -s /etc/shadow "$1/link.nes"
 }
 
+# zipped_drive <dir>: a cartridge in a zip, and a loose one of another system beside it (RUY-2060).
+zipped_drive() {
+    write_drive "$1" <<'PY'
+archive = io.BytesIO()
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("Zipped.nes", os.urandom(256))
+put("cart.zip", archive.getvalue())
+put("beside.gb", os.urandom(128))
+PY
+}
+
 # headered_smc <dir>: Headered.smc, a 1024-byte dump behind a 512-byte copier header (ADR-048 A23), written into
 # <dir>/snes; prints the dump's sha1.
 headered_smc() {
@@ -1556,6 +1568,27 @@ print("\n".join(rows))
 # mounted, BLANK removable volume (every file on it is imported): in QEMU
 # `-drive if=none,id=u,file=stick.img,format=raw -device usb-storage,drive=u` (a vfat or exFAT image) or the
 # monitor's drive_add + device_add, on the Dell a stick plugged in. Without one it says SKIP.
+# import_zipped <volume> <dir>: the sheet's import of one row (ADR-048 A25 point 3, RUY-2060): a zipped cartridge is
+# chosen by its system, as the scan showed it, and the loose cartridge of another system is not.
+import_zipped() {
+    local scan before out job added
+    rm -rf "$2"; mkdir -p "$2"
+    zipped_drive "$2" || { bad "cannot write the zipped cartridge onto the stick"; return; }
+    sync
+    scan="$(scan_as_shell "$1")"
+    scan_wait "$scan" >/dev/null
+    before="$(index_entries)"
+    out="$(shell_call Import 'ssa{sv}' "$1" check 2 scan s "$scan" systems as 1 nes)"
+    job="$(echo "$out" | sed -n 's/^ss "ok" "\(job-[0-9]*\)"$/\1/p')"
+    if [ -n "$job" ]; then pass "Import of the scan with systems [nes] answers ok and a job id"; else bad "Import of the scan with systems [nes]: '$out'"; fi
+    expect "the zipped import's job finished ok in its copy phase" "$(job_wait "$job")" '^check rom-import finished ok - copy no-mine$'
+    added="$(index_entries | grep -vxF -f <(echo "$before"))"
+    echo "$added" | sed 's/^/    added: /'
+    expect "the zipped cartridge is filed under the chosen nes, and nothing else" "$(echo "$added" | cut -d' ' -f2- | tr '\n' ';')" '^nes Zipped\.nes;$'
+    # shellcheck disable=SC2046 # the added ids, split on purpose
+    [ -z "$added" ] || call Delete as "$(echo "$added" | wc -l | tr -d ' ')" $(echo "$added" | cut -d' ' -f1) >/dev/null
+}
+
 check_import_bus() {
     local stick vid mp dir out job i state mon signals ids n dump
     echo "--- import over the bus: GameData1.Import of a USB stick (RUY-1384)"
@@ -1612,6 +1645,7 @@ check_import_bus() {
         # shellcheck disable=SC2086
         expect "the imported entries are deleted again" "$(call Delete as "$n" $ids)" "^sas \"ok\" $n "
     fi
+    import_zipped "$vid" "$dir"
     rm -rf "$dir" "$signals"
 }
 

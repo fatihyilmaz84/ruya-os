@@ -19,7 +19,8 @@ use crate::capabilities::{family, known_system, state_of, Family, State, FAMILIE
 use crate::grants::{Bound, Grants, Recorded};
 use crate::identity::{identify, Caller, Identity, Procfs, Users};
 use crate::limits::{
-    self, Buckets, CALLER_RATE, MAX_APP_ID, MAX_CAPABILITY, MAX_PROFILE_ID, MAX_ROM_ID, MAX_SCOPE,
+    self, Buckets, CALLER_RATE, LAUNCH_RECORD_WAIT, MAX_APP_ID, MAX_CAPABILITY, MAX_IDENTIFIED,
+    MAX_PROFILE_ID, MAX_ROM_ID, MAX_SCOPE,
 };
 use crate::registry::Registry;
 use crate::roms_manage::ManagerApps;
@@ -100,6 +101,9 @@ pub struct Platform {
     store: Store,
     /// The identity of each unique name that passed the recipe, until the name leaves the bus.
     names: HashMap<String, Identity>,
+    /// (profile, scope): when the instance was first identified, whatever connections it opens
+    /// later; dropped with the instance and its profile. At most [`MAX_IDENTIFIED`].
+    identified_at: HashMap<(String, String), Instant>,
     by_name: Buckets<String>,
     /// (profile, scope): one bucket per instance, whatever connections it opens.
     by_instance: Buckets<(String, String)>,
@@ -135,6 +139,7 @@ impl Platform {
             active: String::new(),
             store,
             names: HashMap::new(),
+            identified_at: HashMap::new(),
             by_name: Buckets::new(CALLER_RATE),
             by_instance: Buckets::new(CALLER_RATE),
             registry,
@@ -243,6 +248,7 @@ impl Platform {
                 match found {
                     Ok(id) => {
                         self.names.insert(caller.name.to_owned(), id.clone());
+                        self.first_identified(&id, now);
                         self.bind_record(&id);
                         id
                     }
@@ -263,6 +269,25 @@ impl Platform {
             return Err(Status::NotAllowed);
         }
         Ok(id)
+    }
+
+    /// The instance `id` was identified at `now`: kept when it is the first time.
+    fn first_identified(&mut self, id: &Identity, now: Instant) {
+        let instance = (id.profile.clone(), id.scope.clone());
+        if self.identified_at.len() < MAX_IDENTIFIED {
+            self.identified_at.entry(instance).or_insert(now);
+        }
+    }
+
+    /// Until when a request of the instance `id` waits for its launch record (ADR-048 A24.2):
+    /// [`LAUNCH_RECORD_WAIT`] after the instance's first call, never after the request. `None` when
+    /// it does not wait: the record is there, none can come any more, or the time has passed.
+    pub fn launch_record_due(&self, id: &Identity, now: Instant) -> Option<Instant> {
+        let first = self
+            .identified_at
+            .get(&(id.profile.clone(), id.scope.clone()))?;
+        let due = *first + LAUNCH_RECORD_WAIT;
+        (now < due && self.grants.awaits_record(id)).then_some(due)
     }
 
     /// The state of `key` for (profile, app): the player's choice, else its family's default
@@ -387,6 +412,7 @@ impl Platform {
             .cloned()
             .collect();
         self.names.retain(|_, id| known.ids.contains(&id.profile));
+        self.identified_at.retain(|(p, _), _| known.ids.contains(p));
         for profile in &gone {
             self.registry.profile_gone(profile);
             self.grants.profile_gone(profile);
@@ -670,6 +696,8 @@ impl Platform {
     /// ends (the capabilities' state, its "only this time" grants).
     pub fn instance_ended(&mut self, profile: &str, scope: &str) {
         self.registry.instance_ended(profile, scope);
+        self.identified_at
+            .remove(&(profile.to_owned(), scope.to_owned()));
         let dropped = self.grants.instance_ended(profile, scope);
         eprintln!("ruya-platform: {profile} {scope} ended, {dropped} grant(s) dropped");
     }
@@ -1333,6 +1361,44 @@ pub(crate) mod tests {
         }
         assert_eq!(door.grants().held_roms(&id), [ROM_ID]);
         assert_eq!(door.grants().records_len(), 1);
+    }
+
+    /// ADR-048 A24.1: the time of an instance's first call is kept once, goes with the instance and
+    /// its profile, and is kept for at most [`MAX_IDENTIFIED`] instances (one more never waits).
+    #[test]
+    fn the_first_calls_time_is_kept_once_and_bounded() {
+        let mut w = World::new();
+        let (a, again) = (w.app(1, APP, "8"), w.app(1, APP, "8"));
+        let mut f = w.door();
+        let (door, now) = (&mut f.door, f.now);
+        let id = door
+            .identify_caller(&a.caller(), Gate::ActiveProfile, now)
+            .expect("identified");
+        let later = now + Duration::from_secs(5);
+        door.identify_caller(&again.caller(), Gate::ActiveProfile, later)
+            .expect("identified");
+        assert_eq!(
+            door.launch_record_due(&id, later),
+            Some(now + LAUNCH_RECORD_WAIT)
+        );
+        door.instance_ended("p1", &id.scope);
+        assert!(door.identified_at.is_empty());
+        door.first_identified(&id, now);
+        door.follow_profiles(known(&["p2"]), "p2", now);
+        assert!(door.identified_at.is_empty());
+        for n in 0..=MAX_IDENTIFIED {
+            let scope = scope_of(APP, &n.to_string());
+            let id = Identity {
+                scope,
+                ..id.clone()
+            };
+            door.first_identified(&id, now);
+            assert_eq!(
+                door.launch_record_due(&id, now).is_some(),
+                n < MAX_IDENTIFIED,
+                "{n}"
+            );
+        }
     }
 
     /// ADR-048 A15 amendment k.4 (RUY-1640): an unbound record has no wait limit. The instance

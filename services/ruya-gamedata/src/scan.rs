@@ -29,7 +29,7 @@
 //!
 //! **Duplicates are predicted, not decided** (A16 point 4): a scanned entry is "already in the
 //! collection" when an entry of the index of its group has the same (name, size) members, by the
-//! mover's one duplicate rule (`mover::Twins`, its key the member's name and size instead of its
+//! mover's one duplicate rule (`twins::Twins`, its key the member's name and size instead of its
 //! sha1): a set by all its members, a single file also as a member of a known set, a group `""`
 //! against every system (an entry that needs a system could be filed under any, as the mover
 //! decides it). Nothing is hashed; duplicates within the drive are not predicted.
@@ -56,8 +56,8 @@ use crate::helper::Exchange;
 use crate::import::{converse, Ending};
 use crate::index::Index;
 use crate::jobs::{Control, REASON_BAD_ARCHIVE, REASON_HELPER};
-use crate::mover::Twins;
 use crate::status::Status;
+use crate::twins::Twins;
 use crate::volume::{self, Volume};
 
 /// How long a scan that ended stays held (A16 point 7).

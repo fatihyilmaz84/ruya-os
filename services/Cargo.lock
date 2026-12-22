@@ -1809,6 +1809,7 @@ dependencies = [
  "rustix",
  "ruya-contract-test",
  "ruya-fs",
+ "ruya-gamedata",
  "ruya-ids",
  "ruya-play-format",
  "ruya-romimport-wire",
@@ -1818,6 +1819,7 @@ dependencies = [
  "serde_json",
  "sevenz-rust2",
  "sha1",
+ "tempfile",
 ]
 
 [[package]]
