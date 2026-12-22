@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How a press and a hold behave</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>body{margin:0}
+.tm{position:relative;width:1920px;height:1120px;background:var(--background);color:var(--text);font-family:Inter,"Segoe UI",sans-serif;overflow:hidden}
+.tm h1{position:absolute;left:72px;top:54px;margin:0;font-size:48px;font-weight:600;line-height:58px}
+.tm .lg{position:absolute;left:72px;top:126px;display:flex;gap:36px;font-size:24px;line-height:30px}
+.tm .lg span{display:flex;align-items:center;gap:12px}.tm .lg i{width:36px;height:24px;border-radius:8px;display:block}
+.tm .ax{position:absolute;top:180px;font-size:24px;line-height:30px;color:var(--textDim)}
+.tm .rw1{position:absolute;left:48px;width:1824px;height:132px;border-radius:18px;background:var(--panel)}
+.tm .rec{box-shadow:inset 0 0 0 4px var(--focusRing)}
+.tm .nm{position:absolute;left:72px;width:280px;font-size:26px;line-height:32px;font-weight:600}
+.tm .nm span{display:block;margin-top:4px;font-size:22px;line-height:27px;font-weight:400;color:var(--textDim)}
+.tm .kd{position:absolute;left:376px;font-size:24px;line-height:26px}
+.tm .sg{position:absolute;height:48px;line-height:48px;box-sizing:border-box;padding-left:16px;font-size:24px;white-space:nowrap;overflow:hidden}
+.no{background:repeating-linear-gradient(90deg,#3a4152 0 6px,transparent 6px 12px)}.dm{background:#5a6478}.mv{background:linear-gradient(90deg,#26345f,#3a5bd9)}.on{background:#3a5bd9}.rg{background:#8a5a00}.cd{background:#1f7a58}
+.tm .h2{position:absolute;left:72px;font-size:34px;line-height:41px;font-weight:600}
+.tm .ln{position:absolute;left:460px;width:1275px;height:4px;background:var(--textDim)}
+.tm .mk{position:absolute;width:28px;height:28px;margin-left:-14px;border-radius:50%;background:var(--text)}.tm .hi{background:#4cc38a}
+.tm .bar{position:absolute;height:28px;border-radius:14px;background:var(--text)}
+.tm .mt{position:absolute;text-align:center;font-size:24px;line-height:30px}</style>
+</helmet>
+<div class="rw rw-screen tm" data-theme="dreamglass"><h1>One button: a press opens Ruya Hub, a hold opens the power card</h1>
+<div class="lg"><span><i class="no"></i>Nothing on screen</span><span><i class="dm"></i>Game pauses and dims a little</span><span><i class="mv"></i>Ruya Hub slides in</span><span><i class="on"></i>Ruya Hub</span><span><i class="rg"></i>Ring</span><span><i class="cd"></i>Power</span></div>
+<div class="ax" style="left:460px">0</div><div class="ax" style="left:580px">0.2 s</div><div class="ax" style="left:940px">0.8 s</div><div class="ax" style="left:1660px">2 s</div><div class="rw1" style="top:220px"></div><div class="nm" style="top:236px">Today<span>The menu flashes, then changes under your thumb</span></div><div class="kd" style="top:247px">Press</div><div class="sg mv" style="left:460px;top:236px;width:120px"></div><div class="sg on" style="left:580px;top:236px;width:1200px">Ruya Hub</div><div class="kd" style="top:303px">Hold</div><div class="sg mv" style="left:460px;top:292px;width:120px"></div><div class="sg on" style="left:580px;top:292px;width:1080px">Ruya Hub, in the way for 2 s</div><div class="sg cd" style="left:1660px;top:292px;width:120px">Power</div><div class="rw1" style="top:368px"></div><div class="nm" style="top:384px">Open on release only<span>Nothing happens until you let go</span></div><div class="kd" style="top:395px">Press</div><div class="sg no" style="left:460px;top:384px;width:60px"></div><div class="sg mv" style="left:520px;top:384px;width:120px"></div><div class="sg on" style="left:640px;top:384px;width:1140px">Ruya Hub</div><div class="kd" style="top:451px">Hold</div><div class="sg no" style="left:460px;top:440px;width:120px"></div><div class="sg rg" style="left:580px;top:440px;width:360px">Ring fills</div><div class="sg cd" style="left:940px;top:440px;width:840px">Power card</div><div class="rw1" style="top:516px"></div><div class="nm" style="top:532px">Menu becomes card<span>Fast, but the menu still flashes on every hold</span></div><div class="kd" style="top:543px">Press</div><div class="sg mv" style="left:460px;top:532px;width:120px"></div><div class="sg on" style="left:580px;top:532px;width:1200px">Ruya Hub</div><div class="kd" style="top:599px">Hold</div><div class="sg mv" style="left:460px;top:588px;width:120px"></div><div class="sg on" style="left:580px;top:588px;width:360px">Ruya Hub</div><div class="sg cd" style="left:940px;top:588px;width:840px">Power card</div><div class="rw1 rec" style="top:664px"></div><div class="nm" style="top:680px">Recommended<span>The press answers at once, the release decides</span></div><div class="kd" style="top:691px">Press</div><div class="sg dm" style="left:460px;top:680px;width:60px"></div><div class="sg mv" style="left:520px;top:680px;width:120px"></div><div class="sg on" style="left:640px;top:680px;width:1140px">Ruya Hub</div><div class="kd" style="top:747px">Hold</div><div class="sg dm" style="left:460px;top:736px;width:120px"></div><div class="sg rg" style="left:580px;top:736px;width:360px">Ring fills</div><div class="sg cd" style="left:940px;top:736px;width:840px">Power card</div><div class="h2" style="top:900px">When a controller switches itself off, if you keep holding</div>
+<div class="ln" style="top:1010px"></div>
+<div class="mk hi" style="left:528px;top:998px"></div><div class="mt" style="left:438px;top:950px;width:180px"><b>0.8 s</b></div><div class="mt" style="left:438px;top:1032px;width:180px">Power card</div>
+<div class="mk" style="left:715px;top:998px"></div><div class="mt" style="left:585px;top:950px;width:260px"><b>3 s</b></div><div class="mt" style="left:585px;top:1032px;width:260px">8BitDo Ultimate</div>
+<div class="mk" style="left:970px;top:998px"></div><div class="mt" style="left:840px;top:950px;width:260px"><b>about 6 s</b></div><div class="mt" style="left:840px;top:1032px;width:260px">Xbox</div>
+<div class="bar" style="left:1310px;top:998px;width:425px"></div><div class="mt" style="left:1310px;top:950px;width:425px"><b>10 to 15 s</b></div><div class="mt" style="left:1310px;top:1032px;width:425px">PlayStation</div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1120}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

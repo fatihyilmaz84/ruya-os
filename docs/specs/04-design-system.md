@@ -107,7 +107,7 @@ Turkish runs about 30 % longer than English: rows elide on the right (`Text.Elid
 
 Screen saver (T-202, `ScreenSaver.qml`; every duration is times `motionScale`, so 0 under reduced motion, except the Timer interval): `saverFadeMs` 2800 (art cross-fade), `saverDriftMs` 28000 (one pan, there and back), `saverZoomMs` 56000 (one zoom), `saverSlideMs` 20000 (the interval to the next picture, not scaled).
 
-**Input times** (not scaled by `motionScale`, like the Timer intervals above): `guideHoldMs` 2000 (holding Guide opens the power choices, built) and `longPressMs` 500 (holding Accept opens the Options menu, `02` §4.3) with `holdRingDelayMs` 200 (when the Hold ring appears during that hold) (**both built, RUY-16**: lines in `Theme.qml` next to `guideHoldMs`, not multiplied by `motionScale`, with a test (`tst_options_menu`) that reduced motion and `motionFactor` 0.1 leave them unchanged).
+**Input times** (not scaled by `motionScale`, like the Timer intervals above): `guideHoldMs` 2000 (holding Guide opens the power choices, built; **proposed, RUY-2090:** 800, and it opens the power card, §5.14) and `longPressMs` 500 (holding Accept opens the Options menu, `02` §4.3) with `holdRingDelayMs` 200 (when the Hold ring appears during that hold) (**both built, RUY-16**: lines in `Theme.qml` next to `guideHoldMs`, not multiplied by `motionScale`, with a test (`tst_options_menu`) that reduced motion and `motionFactor` 0.1 leave them unchanged).
 
 `focusMs` 140, `glideMs` 280 (the gliding highlight, T-205), `pageMs` 300 (slide `pageSlide` 60), `overlayMs` 200, `tintMs` 700 (also the hero art cross-fade), `launchMs` 400 (built, T-147: the launch splash's fade, art zoom and blur), pulse 0.94 over 70 + 180 ms, wrong-PIN shake 18 px over 45 / 90 ms, glare `glareMs` 550, ambient drift 18–29 s periods. **Every duration token is its base value times `motionScale`** (T-204): `motionScale` is `motionFactor` (a writable `Theme` property, default 1.0, the speed knob) and 0 under reduced motion, so reduced motion still zeroes every duration. Easing (built, T-204): `easeGlide` (cubic-bezier 0.25, 1, 0.5, 1) for the card focus lift (`ArtCard`, the Store card, `ProfileCard`), `easeSnap` (0.23, 1, 0.32, 1) for the page slide and fade and for the overlay and modal fades (Shell pages, the Guide overlay, PIN pad, keyboard, power and heat dialogs, app detail); both are `Easing.Bezier` arrays, used as `easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap`. `OutCubic` stays for toasts, the volume OSD, toggles and list scrolling until each screen is revisited; `InOutQuad` for tints and the glare, `InOutSine` for drift, `OutQuad`/`OutBack` for the pulse (`OutBack` with `easing.overshoot: popOvershoot` 0.94, about 3 %). Reduced motion: every duration 0 (audio fades excepted, 3.9), no pulse, no shake, no drift, no glare, no shimmer (`02-shell.md` §3.2). Only `opacity`, `scale`, `x`/`y` and colour animate.
 
@@ -842,6 +842,47 @@ Every grid or row of items shows the Cover card of §5.9. This replaces "Apps st
 | Kit | an app draws games and apps with `CoverCard` in the kit's cover grid; `ArtCard` is not offered for items |
 | Room (replaces "Room" of §5.9, Games too) | the size the player chose stays; there is no fall back to a 16:9 card. (a) It fits as it is: nothing changes. (b) A whole focused card does not fit: while the focus is in the grid the title and the bar (in the Store the toolbar) fade out and the grid moves up to 40 u under the top bar (a literal of the grid; the lift takes 19 of it), over `glideMs` with `easeGlide` (reduced motion: at once), as Home's hero does (§5.7 "Room"); Up from the first row brings them back. (c) It still does not fit: the card shrinks, 2:3 kept, with the one-line name (38): width = (room / 1.04 - 38) / 1.5, rounded down. At 5 % overscan: 125 % shows Medium in 4 columns, 150 % a 223 wide card in 4, 200 % a 119 wide card in 6 |
 | Focus, pills, Options mark, menu, Hold ring | the Cover card's, unchanged. No new token, no new string |
+
+### 5.14 Power card (*proposed*, not built; RUY-2090, canvas "RuyaOS Power Card", https://claude.ai/artifact/V2gPSKW3Wdh6csGAan9Fc1, exported to `docs/design/power-card/`)
+
+What it does, when it asks and where it opens are in `02` §1.4b. All sizes in `u`. Existing tokens and components, but for the proposals at the end.
+
+| Part | Numbers |
+|---|---|
+| Dim | `menuDim` (black 30 %, planned, RUY-2041) over the whole screen, tray included; fades in over `overlayMs` from the press. A release goes on to the Hub's `scrimOverlay` |
+| Hold ring | the Hold ring of §5: disc 76, `panel` ground (it lies over raw art), glyph `power_settings_new` at `iconM`, arc 4 in `focusRing`; x 112, and y where the card's first row will be; from `holdRingDelayMs` to `guideHoldMs`, linear |
+| Card | the Options menu's sheet without its title: 560 wide, x `marginX` (96), centred on the screen's height, `panel`, `radiusL`, padding `spaceS`, `GlassLayers` without grain, `GlassShadow` kind `panel`; it starts at the left edge as the Hub does |
+| Rows | 528 x 76 (`buttonHeight`), pills, `spaceXs` apart; glyph `iconM`, `spaceS`, label `typeBody`, padding `spaceL` at the sides; focused: `focusFill` and the 4 ring on its edge, the glyph filled |
+| Divider | `hairline` in `glassBorder`, inset `spaceL`, `spaceXs` under it, above Switch profile |
+| Height | four rows 369 (y 356); three rows without Switch profile 276 (y 402); without Sleep 285 (y 398) |
+| Question | `PowerConfirm` as built (Dialog card on `scrim`): title, one or two lines, Cancel (focus), the action; Restart now and Turn off now `danger`, Sleep now `neutral` |
+| Hints | the shell's `HintBar`; `A` Select, `B` Resume over an app, else Back; Cancel in the question |
+
+**Motion.** At `guideHoldMs` the ring's disc is the left end of the focused row: the row and the sheet grow out of it to the right over `overlayMs` with `easeSnap`. Closing fades over `overlayMs`. Reduced motion: cuts; the ring still follows the held time.
+
+**Sound.** The card opens with `Sfx.navigate()`, as the power choices do today.
+
+**Accessible names.** The sheet "Power" / "Güç", each row its label.
+
+**Copy** (new strings, or new words for old ones)
+
+| Where | EN | TR |
+|---|---|---|
+| Rows | Sleep; Restart; Turn off; Switch profile | Uyku; Yeniden başlat; Konsolu kapat; Profil değiştir |
+| Questions | Sleep now?; Restart now?; Turn off now? | Şimdi uykuya geçilsin mi?; Şimdi yeniden başlatılsın mı?; Konsol şimdi kapatılsın mı? |
+| Buttons | Sleep now; Restart now; Turn off now | Şimdi uykuya geç; Şimdi yeniden başlat; Şimdi kapat |
+| One app open | %1 is open. Unsaved progress may be lost. | %1 açık. Kaydedilmemiş ilerleme kaybolabilir. |
+| More apps open | %n apps are open. Unsaved progress may be lost. | %n uygulama açık. Kaydedilmemiş ilerleme kaybolabilir. |
+| Only another profile's app | Another profile has an app open. Unsaved progress may be lost. | Başka bir profilin açık uygulaması var. Kaydedilmemiş ilerleme kaybolabilir. |
+| A download runs | A download is running and has to start again. | Süren indirmenin baştan başlaması gerekecek. |
+| A ROM import or move runs | An import is running and has to start again. | Süren içe aktarmanın baştan başlaması gerekecek. |
+| The OS update downloads | An update is downloading and has to start again. | İndirilen güncellemenin baştan başlaması gerekecek. |
+| Several jobs | Downloads or imports are running and have to start again. | Süren indirme ve içe aktarmaların baştan başlaması gerekecek. |
+| Sleep, a job runs | A download is running. It waits until the console wakes. | Bir indirme sürüyor. Konsol uyanana kadar bekler. |
+
+"Turn off" is "Konsolu kapat" in Turkish, not "Kapat": that word is the hint bar's Close. **Unverified:** that a running job goes on after a sleep. The build checks it; if a job fails instead, that is a bug to fix, not a sentence to reword.
+
+**Proposals (§8).** (1) `guideHoldMs` 2000 -> **800**. (2) `HoldRing` takes its glyph and ground as properties (today `more_horiz` on `glassOpaque`). (3) Two glyphs for the subset, `bedtime` and `switch_account`. (4) **Hints over a game are drawn dark on every theme:** the shade in black and the words and glyphs in `inkLight`, because Daylight's white strip under a dark game is glaring; Home and the pages keep their own shade.
 
 ## 6. Writing
 

@@ -99,7 +99,7 @@ The owner approved this design on 2026-12-22 (ADR-033 amendment, `00`). Nothing 
 | **Performance** / Performans | `monitoring` | Show over games, Update every (RUY-2018 redraws them); left out while the app in front is not a game (RUY-1856) | Show over games |
 | **Audio** / Ses | `volume_up` | Output, Mute, Microphone, Mute microphone; **no Volume** | Output |
 | **Controllers** / Kontrolcüler | `sports_esports` | one read-only row per pad (none: "No controllers connected."), Controller settings | the first row |
-| **Settings & power** / Ayarlar ve güç | `power_settings_new` | Settings, Switch profile, then the power choices of §1.4 | Settings; held Guide: Suspend, else the first power choice offered |
+| **Settings & power** / Ayarlar ve güç | `power_settings_new` | Settings, Switch profile, then the power choices of §1.4 | Settings (**proposed, RUY-2090:** holding Guide no longer comes here, it opens the power card of §1.4b; until that is built: held Guide lands on Suspend, else the first power choice offered) |
 
 **App means every app (owner, 2026-12-22).** The Hub says App for games and apps alike: Close app, App options, No app running. The Options menu is one component, so its rows Close game and Game options become Close app and App options on every card too (§1.7). The sections Games and Apps on the top bar and "Show over games" keep their names: they are about games.
 
@@ -115,7 +115,7 @@ The owner approved this design on 2026-12-22 (ADR-033 amendment, `00`). Nothing 
 - LB/RB go to the previous or next tab from anywhere in the Hub and stop at the ends (no wrap). The focus lands on the new tab's first row; when it was on the tab bar, it stays there. A tab without a focusable row puts the focus on the tab bar.
 - Up from the first row goes to the tab bar, one focus stop. There Left/Right change the tab at once and stop at the ends; Down or A goes to the first row. In a row, Left/Right belong to the row's control and never change the tab.
 - **B closes the Hub from anywhere in it** (Resume over an app) and Guide does the same; there is no inner level to go back to. The power confirm keeps its own B, which returns to its row.
-- Every open starts on the Apps tab, on the app in front, so Guide then A always resumes; the last tab is not remembered. Holding Guide opens Settings & power instead. After a wake from Suspend the Hub is there on the Apps tab (ADR-051).
+- Every open starts on the Apps tab, on the app in front, so Guide then A always resumes; the last tab is not remembered. Holding Guide opens Settings & power instead (**proposed, RUY-2090:** it opens the power card, §1.4b, and the Hub opens on Guide's release). After a wake from Suspend the Hub is there on the Apps tab (ADR-051).
 - Hints, at most four, in this order: A's verb, the row's own second key (`←→ Change` or `Menu Options`), `B Resume` or `B Close`, `LB RB Tabs`. The tabs hint is the one dropped when there are more. The app in front shows no B, since A and B do the same there.
 
 **Time on a row.** One line, "Open for 12 min · 3 h total". The first part is this session's. The total is the usage ledger's (`Usage.game(appId).total`, §1.8), not Library1's, which only has the last-played time. There is no total when the ledger has none (a Steam game today, or an app that is not a game).
@@ -377,6 +377,44 @@ One shared filter-and-sort component for the content pages, used first by **Game
 - **Sleep**: stage `sleep`: `Power.suspend()`. Not entered unless `Power.sleepAllowed`. **A resume restarts the clock from `active`** in every stage: the monotonic clock stops while the machine sleeps, so the resume is read from `MonotonicClock.sleptMs` (CLOCK_BOOTTIME minus CLOCK_MONOTONIC on Linux; 0 elsewhere), which jumps across a suspend; a clock that does count the sleep shows as a gap above `gapMs` and is read the same way.
 - **Idle controllers**: every minute while the console has been idle for the controller time, and at once when input ends an idle period, the shell sends `Bluetooth.reportIdle(idle, timeout, hold)` (`Devices1.Bluetooth.ReportIdle`). `hold` is true while an app is in front (the shell does not see every button a game uses: X, Y, the triggers and the right stick are not mapped by `ruya-inputd`) or something holds the console awake (an install or update included, so a pad is never switched off during an install or update screen). The service (`idle_pads.rs`) disconnects each connected, paired controller once per idle period; a pad that reconnects gets the whole time again. The idle time is the console's, not the pad's: with two pads, input on one keeps both on.
 - **Settings -> Power saving** (an own category before System; `PowerSavingPane`): Screen saver (Off, 5, 10, 15, 30 minutes), Turn the screen off (Never, 15, 30 minutes, 1 hour), Sleep (Never, 30 minutes, 1, 2, 4 hours; where logind allows suspend but `/usr/share/ruyaos/suspend-verified` does not exist yet the row stays, reads "Sleep is not available on this console yet", is disabled (takes no focus, no value) and the step does not exist; without `CanSuspend` the row is hidden), Controllers turn off (Never, 5, 10, 15, 30 minutes) and a read-only "Keeping the console awake" row that names what holds the console awake ("a download or install", "a system update", "audio playing", "an app"; the log has the exact reasons). While audio is among the reasons a one-sentence note under the row says "Sound doesn't stop the screen saver." (RUY-562: audio holds the screen-off and sleep steps only, `01` section 2.2; `typeCaption`, wrapped, not focusable). Each row writes `DeviceSettings` at once and the clock follows without a restart. When a later step is set at or before an earlier one (for example the screen off at 15 minutes with the saver at 30) one extra row says so ("The screen saver never shows: The screen turns off first"; also for sleep: "The screen is not turned off: The console sleeps instead"); the choices stay free. A Power mode row (Balanced, Power saver, Performance) waits for `power-profiles-daemon` in the image. The saver's clock is `TimeZone.formatClock` (the console's zone, like the status bar), not the process zone. The look is in `04` §5 (Screen saver) and its tokens in §3.1 and §3.4.
+
+### 1.4b Power card: holding Guide (*proposed*, RUY-2090; not built; canvas "RuyaOS Power Card", https://claude.ai/artifact/V2gPSKW3Wdh6csGAan9Fc1, export `docs/design/power-card/`; numbers and copy in 04 §5.14)
+
+The owner chose the function on 2026-12-22 ("Power card"). Until it is built, "Holding Guide" in §1.4 is what the code does.
+
+**Press, hold, release.** Guide has one press and two meanings; the release decides.
+
+| Time | What happens |
+|---|---|
+| press | the game pauses (the Hub's Freeze, `HubPause`) and the screen dims a little (`menuDim`); nothing else opens |
+| release before `guideHoldMs` | Ruya Hub opens, on its Apps tab |
+| 200 ms (`holdRingDelayMs`) | the Hold ring appears where the card's first row will be, and fills |
+| 800 ms (`guideHoldMs`, 2000 today) | the ring becomes the power card; the release then does nothing |
+
+Compared with today a short press costs the time the button is down (about 100 ms on a tap; an estimate, to be measured on the Dell), and the pause and the dim answer in that time. Opening only on release leaves that time empty; a Hub that turns into the card still flashes on every hold. 800 ms is to be tried on the Dell beside 600 and 1000. It must stay well below 3 s: **the 8BitDo Ultimate pads switch themselves off after 3 s on this button, Xbox pads after about 6 s, PlayStation pads after 10 to 15 s** (the makers' manuals for 8BitDo, reports for the other two; the Switch Pro is not known).
+
+**The card.** Four rows: **Sleep** (focus), **Restart**, **Turn off**, a divider, **Switch profile**. No title, no second lines. Up and Down stop at the ends. B and a short press of Guide close it: over an app the game resumes (hint `B` Resume), elsewhere the focus returns to where it was (hint `B` Back). Holding Guide while it is open does nothing more. Rows that logind does not allow are left out. Without Sleep the focus is on Turn off, never on Restart.
+
+**Acting, and when it asks.** The card asks **only when something would be lost or stopped**; the question is the `PowerConfirm` dialog, Cancel focused, and Cancel or B returns to the card on the same row.
+- **Sleep** acts at once, also over a game: the game sleeps frozen and the console wakes under the Hub (ADR-051). It asks only while a job runs.
+- **Restart** and **Turn off** ask while an app is open (of any profile, frozen ones too) or a job runs, and act at once otherwise.
+- **A job** is a running Store or `.play` job, a ROM import or move, or an OS update being downloaded. A paused or queued job does not count. An update that is ready to install does not ask.
+- **Switch profile** never asks: the apps stay, frozen, and jobs go on.
+- The question has at most two sentences of facts, one for apps, one for jobs. An app of another profile is not named.
+
+**Where it opens.**
+- **Over an app, Home, a page, a launch splash:** as above. A starting game keeps starting under the card and pauses under it when its window arrives, as under the Hub.
+- **Over the Hub:** the hold closes the Hub and opens the card; the game stays paused.
+- **Over a dialog, the PIN pad or the keyboard:** the card opens above it and B returns to it unchanged. An open Options menu closes, as it does for the Hub. A short press still does nothing over a dialog.
+- **Nobody signed in** (the picker, its PIN pad, first-run Setup): the same card without Switch profile. A short press still does nothing there.
+- **Not over** "Keep this resolution?", the heat notice and the closing screen; under the screen saver or the dark screen the press only wakes, as every first input does.
+- **Every profile, a guest and a child too, sees every row.** The console's own power button does the same.
+- **Whose hold:** the pad that navigates (06 §11.3) and the keyboard's Super. Another player's Guide keeps what it does today.
+- **The pad goes away** while the ring or the card is up: it closes; over an app the Hub opens over the paused game, as for any lost seat-1 pad.
+
+**Not in the card:** turning off only the controller. On most pads holding on does it already, and idle pads switch off by themselves. A row for it belongs in Settings > Controllers and the Hub's Controllers tab.
+
+**Words.** Sleep and Turn off replace Suspend and Power off everywhere (the Power page, the Hub's Settings & power tab, `PowerConfirm`, the toasts): one word for one thing.
 
 ### 1.3 First-boot setup (as built, T-106)
 - `Setup.qml` is a full-screen modal (z 20, like the picker). The shell shows it when `Profiles.available && Profiles.profiles.length === 0` and keeps it up until its Done step, so the picker never flashes in between "profile created" and "all set". If a profile appears some other way before the account is being created, the shell drops setup.
