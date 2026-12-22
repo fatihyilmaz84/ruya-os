@@ -10,19 +10,34 @@
 //!
 //! Cost: one pass over the entries to index them by SHA-1, then per port only the entries of its
 //! own SHA-1s (at most 16): no call, no file, no spawn.
+//!
+//! A match also carries the label the package gives its dump (ADR-039 amendment 3), read by the
+//! rank the match has already: package text for the port's own page, never part of the matching.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use crate::catalog::Item;
+use ruya_play_format::manifest::RomRequirement;
+
+use crate::catalog::{clip, Item};
 
 /// An entry as the pick order takes it (`(system, primary sha1, id)`), with its index in `roms`.
 type Entry<'a> = (usize, (&'a str, &'a str, &'a str));
+
+/// One match of a port: the entry's index in `roms` and the label of the dump it is.
+type Match = (usize, Option<String>);
+
+/// The label `need` gives the dump that `entry` is, cleaned like every outside text.
+fn label(need: &RomRequirement, entry: &Entry) -> Option<String> {
+    let (_, (system, sha1, _)) = *entry;
+    let dump = &need.dumps[need.rank(system, sha1)?];
+    clip(dump.label.as_deref()?)
+}
 
 /// Links the ports among `flatpak` with the entries among `roms`: every earlier link is replaced.
 /// A port's matches are in the pick order; an entry's ports in the order of `flatpak` (the Flatpak
 /// list's: title, then id). An entry without a valid primary SHA-1 matches nothing.
 pub fn link(flatpak: &mut [Item], roms: &mut [Item]) {
-    let found: Vec<(usize, Vec<usize>)> = {
+    let found: Vec<(usize, Vec<Match>)> = {
         let mut by_sha1: HashMap<&str, Vec<Entry>> = HashMap::new();
         for (n, item) in roms.iter().enumerate() {
             if let Some(rom) = &item.rom {
@@ -40,14 +55,18 @@ pub fn link(flatpak: &mut [Item], roms: &mut [Item]) {
             .filter_map(|(p, item)| {
                 let need = &item.play.as_ref()?.requires_rom.as_ref()?.need;
                 let candidates: Vec<Entry> = need
-                    .sha1
+                    .dumps
                     .iter()
-                    .filter_map(|s| by_sha1.get(s.as_str()))
+                    .filter_map(|d| by_sha1.get(d.sha1.as_str()))
                     .flatten()
                     .copied()
                     .collect();
                 let order = need.pick_order(candidates.iter().map(|(_, key)| *key));
-                Some((p, order.into_iter().map(|i| candidates[i].0).collect()))
+                let matches = order
+                    .into_iter()
+                    .map(|i| (candidates[i].0, label(need, &candidates[i])))
+                    .collect();
+                Some((p, matches))
             })
             .collect()
     };
@@ -59,8 +78,12 @@ pub fn link(flatpak: &mut [Item], roms: &mut [Item]) {
     for (p, entries) in found {
         let port = flatpak[p].id.clone();
         let mut matches = Vec::with_capacity(entries.len());
-        for n in entries {
+        let mut match_labels = BTreeMap::new();
+        for (n, label) in entries {
             matches.push(roms[n].id.clone());
+            if let Some(label) = label {
+                match_labels.insert(roms[n].id.clone(), label);
+            }
             if let Some(rom) = roms[n].rom.as_mut() {
                 rom.ports.push(port.clone());
             }
@@ -71,6 +94,7 @@ pub fn link(flatpak: &mut [Item], roms: &mut [Item]) {
             .and_then(|play| play.requires_rom.as_mut())
         {
             needs.matches = matches;
+            needs.match_labels = match_labels;
         }
     }
 }
@@ -81,18 +105,30 @@ mod tests {
     use crate::catalog::{Kind, Source};
     use crate::play::{PlayInfo, PlayRom};
     use crate::roms::RomInfo;
-    use ruya_play_format::manifest::{Localized, RomRequirement};
+    use ruya_play_format::manifest::{Localized, RomDump, RomRequirement};
 
     const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
     fn port(id: &str, sha1s: &[&str]) -> Item {
+        let dumps: Vec<_> = sha1s.iter().map(|s| (*s, None)).collect();
+        labelled(id, &dumps)
+    }
+
+    /// A port with the label of each dump.
+    fn labelled(id: &str, dumps: &[(&str, Option<&str>)]) -> Item {
         let need = RomRequirement {
             system: "megadrive".into(),
-            sha1: sha1s.iter().map(|s| s.to_string()).collect(),
             name: Localized::from([("en".to_string(), "Lanternfall".to_string())]),
-            size: Some(1_048_576),
+            dumps: dumps
+                .iter()
+                .map(|(sha1, label)| RomDump {
+                    sha1: sha1.to_string(),
+                    label: label.map(str::to_owned),
+                    size: Some(1_048_576),
+                })
+                .collect(),
         };
         Item {
             id: format!("flatpak:play.{id}"),
@@ -153,6 +189,11 @@ mod tests {
             .clone()
     }
 
+    fn labels(item: &Item) -> Vec<(String, String)> {
+        let rom = item.play.as_ref().unwrap().requires_rom.as_ref().unwrap();
+        rom.match_labels.clone().into_iter().collect()
+    }
+
     fn ports(item: &Item) -> Vec<String> {
         item.rom.as_ref().unwrap().ports.clone()
     }
@@ -188,6 +229,55 @@ mod tests {
             assert_eq!(ports(r), ["flatpak:play.dx"]);
         }
         assert!(ports(&roms[3]).is_empty(), "no primary SHA-1: no link");
+    }
+
+    /// ADR-039 amendment 3: each match has its own dump's label, a match of a dump without one has
+    /// none, and the labels change neither the matches nor their order.
+    #[test]
+    fn each_match_has_the_label_of_the_dump_it_is() {
+        let entries = || {
+            vec![
+                entry(3, "megadrive", Some(B)),
+                entry(9, "megadrive", Some(A)),
+                entry(4, "megadrive", Some(A)),
+                entry(5, "megadrive", Some(C)),
+                entry(6, "nes", Some(A)),
+            ]
+        };
+        let (mut roms, mut plain) = (entries(), vec![port("dx", &[C, A, B])]);
+        link(&mut plain, &mut roms);
+        assert!(labels(&plain[0]).is_empty(), "the package names no label");
+        // The labels would sort the other way round, and one is another dump's SHA-1.
+        let dumps = [(C, None), (A, Some("Z, Rev 1")), (B, Some(C))];
+        let mut flatpak = vec![labelled("dx", &dumps)];
+        link(&mut flatpak, &mut roms);
+        assert_eq!(matches(&flatpak[0]), matches(&plain[0]));
+        let id = |n: usize| roms[n].id.clone();
+        assert_eq!(matches(&flatpak[0]), [id(3), id(2), id(1), id(0)]);
+        assert_eq!(
+            labels(&flatpak[0]),
+            [
+                (id(0), C.to_string()),
+                (id(2), "Z, Rev 1".to_string()),
+                (id(1), "Z, Rev 1".to_string())
+            ],
+            "by id; the entry of the dump without a label is not there"
+        );
+        // An entry that left takes its label with it.
+        roms.remove(0);
+        link(&mut flatpak, &mut roms);
+        assert_eq!(labels(&flatpak[0]).len(), 2);
+    }
+
+    /// The label is a package's text: cleaned as a title is, and none when nothing is left.
+    #[test]
+    fn a_label_is_cleaned_like_every_outside_text() {
+        for (raw, shown) in [(" U\u{7}S\u{202e}A ", Some("USA")), (" \n ", None)] {
+            let mut flatpak = vec![labelled("dx", &[(A, Some(raw))])];
+            link(&mut flatpak, &mut [entry(1, "megadrive", Some(A))]);
+            let got = labels(&flatpak[0]).pop().map(|(_, label)| label);
+            assert_eq!(got.as_deref(), shown, "{raw:?}");
+        }
     }
 
     #[test]

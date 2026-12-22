@@ -17,8 +17,26 @@ fn is_zero_width(c: char) -> bool {
     )
 }
 
-/// Check that `s` is plain text: no control characters (a line break only when `multiline`), no
-/// bidi overrides, no zero-width characters, no markup, no inline links.
+/// Unicode's line and paragraph separators: a second line in a text that is one line, and one more
+/// spelling of a line break in a text that may have them.
+fn is_line_separator(c: char) -> bool {
+    matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// Check that `s` shows something: a text of nothing but white space is drawn as nothing.
+pub fn check_visible(s: &str) -> Result<(), TextFault> {
+    if s.chars().all(char::is_whitespace) {
+        return Err((
+            codes::TEXT_EMPTY,
+            "The text has only white space; write something or leave the field out.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Check that `s` is plain text: no control characters and no Unicode line separators (a line break,
+/// `\n`, only when `multiline`), no bidi overrides, no zero-width characters, no markup, no inline
+/// links.
 ///
 /// The spec text said such characters are stripped; a signed manifest is shown exactly as written,
 /// so the format refuses them and the developer removes them.
@@ -45,7 +63,7 @@ pub fn check_plain(s: &str, multiline: bool) -> Result<(), TextFault> {
                 ),
             ));
         }
-        if c.is_control() {
+        if c.is_control() || is_line_separator(c) {
             return Err((
                 codes::TEXT_CONTROL,
                 format!(

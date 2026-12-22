@@ -83,6 +83,17 @@ pub enum Kind {
     Other,
 }
 
+/// Which file a name held when it was read ([`Dir::read_identified`]): two reads of one name give
+/// the same `FileId` exactly when the file was neither written nor replaced between them. Compared
+/// only with another one, never with a clock, which can be set back or forward meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileId {
+    /// The file's last change.
+    pub modified: SystemTime,
+    /// Its inode, another one after an atomic replace (0 off Unix).
+    pub inode: u64,
+}
+
 /// What an open of one entry found.
 pub(crate) enum Found<T> {
     /// The folder or regular file asked for.
@@ -539,13 +550,18 @@ impl Dir {
         self.read_open(self.open_file(rel)?, rel, limit)
     }
 
-    /// [`Self::read`], and when the file last changed, from the handle the bytes were read from
-    /// (`fstat`), so the time is that of the file read even when a name was swapped meanwhile
-    /// (app-run's read of a `.play` launcher's status file, ADR-060).
-    pub fn read_modified(&self, rel: &Path, limit: u64) -> io::Result<(Vec<u8>, SystemTime)> {
+    /// [`Self::read`], and which file that was, from the handle the bytes were read from
+    /// (`fstat`), so it is the file read even when a name was swapped meanwhile (app-run's reads of
+    /// a `.play` launcher's status file, ADR-060).
+    pub fn read_identified(&self, rel: &Path, limit: u64) -> io::Result<(Vec<u8>, FileId)> {
         let file = self.open_file(rel)?;
-        let modified = file.metadata()?.modified()?;
-        Ok((self.read_open(file, rel, limit)?, modified))
+        let meta = file.metadata()?;
+        let (_, _, inode, _) = walk::allocated(&meta);
+        let id = FileId {
+            modified: meta.modified()?,
+            inode,
+        };
+        Ok((self.read_open(file, rel, limit)?, id))
     }
 
     /// The bytes of the open file `file` (`rel` below this folder, for the message); bigger than

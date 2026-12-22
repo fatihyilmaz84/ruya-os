@@ -15,7 +15,7 @@ use ruya_library::play::PlayRom;
 use ruya_library::profile_items::{self, Game, SteamRead};
 use ruya_library::roms::RomInfo;
 use ruya_library::runners::{Resolution, Runner};
-use ruya_play_format::manifest::RomRequirement;
+use ruya_play_format::manifest::{RomDump, RomRequirement};
 
 mod common;
 use common::{full_deployment, FULL_ROW};
@@ -79,16 +79,19 @@ fn library1_item_records_have_the_documented_keys() {
     // served); the links are View's (romlink.rs), set here as it sets them.
     let mut port = play.clone();
     port.id = "flatpak:play.port".into();
+    let matched = ruya_ids::rom_item(&ruya_ids::entry_id_from([1; ruya_ids::ENTRY_ID_BYTES]));
     port.play.as_mut().unwrap().requires_rom = Some(PlayRom {
-        matches: vec![ruya_ids::rom_item(&ruya_ids::entry_id_from(
-            [1; ruya_ids::ENTRY_ID_BYTES],
-        ))],
+        matches: vec![matched.clone()],
+        match_labels: [(matched, "Europe, Rev 1".to_string())].into(),
         ..PlayRom::new(
             RomRequirement {
                 system: "psx".into(),
-                sha1: vec!["a".repeat(40)],
                 name: [("en".to_string(), "Ashen Odyssey".to_string())].into(),
-                size: Some(4096),
+                dumps: vec![RomDump {
+                    sha1: "a".repeat(40),
+                    label: Some("Europe, Rev 1".into()),
+                    size: Some(4096),
+                }],
             },
             None,
         )

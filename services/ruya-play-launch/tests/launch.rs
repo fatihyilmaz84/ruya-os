@@ -966,3 +966,56 @@ fn the_status_file_keeps_the_last_runner() {
         }
     );
 }
+
+// ----- the declared exit codes (ADR-060 amendment 1, RUY-2022) -------------------------------
+
+fn declares(mut g: Game, codes: serde_json::Value) -> Game {
+    g.manifest["run"]["exit_codes"] = codes;
+    g
+}
+
+#[test]
+fn the_codes_a_game_declares_are_in_the_file_of_a_launch_that_starts_it() {
+    let g = declares(Game::native(), json!({"3": "ok", "17": "ok"}));
+    let mut os = g.install();
+    launch(&mut os, &[]).unwrap();
+    assert_eq!(state(&os).exit_ok, [3, 17].into());
+    // An update that declares nothing: the last launch's codes are gone.
+    Game::native().install_into(&mut os);
+    launch(&mut os, &[]).unwrap();
+    assert_eq!(state(&os).exit_ok, [].into());
+}
+
+/// A launch that stops at a setup step saves the failure, so its file is this run's: it must not
+/// carry the codes of the launch before, nor this package's.
+#[test]
+fn a_launch_that_stops_before_the_game_leaves_no_declared_codes() {
+    let mut g = declares(Game::wine(), json!({"1": "ok"}));
+    g.set("/run/setup/0/once", json!(false));
+    let mut os = g.install();
+    launch(&mut os, &[]).unwrap();
+    assert_eq!(state(&os).exit_ok, [1].into());
+    os.on_run("vc.exe", Exit::Code(3), Duration::from_secs(5));
+    launch(&mut os, &[]).unwrap_err();
+    let after = state(&os);
+    assert!(after.setup_failed.is_some(), "the file is this launch's");
+    assert_eq!(after.exit_ok, [].into());
+}
+
+#[test]
+fn a_panic_of_the_launcher_is_its_own_failure_status() {
+    use ruya_play_format::limits::MAX_EXIT_CODE;
+    let status = ruya_play_launch::failure_status(|| panic!("a bug (this test's)"));
+    assert_eq!(status, 125);
+    assert!(status > MAX_EXIT_CODE, "no package can declare it");
+}
+
+/// The program itself, outside a game's sandbox: it cannot start anything, says so and ends 125.
+#[test]
+fn the_program_ends_its_own_failures_with_125() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ruya-play-launch"))
+        .output()
+        .expect("the launcher runs");
+    assert_eq!(out.status.code(), Some(125));
+    assert!(!out.stderr.is_empty(), "it says why");
+}

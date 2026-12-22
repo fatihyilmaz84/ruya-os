@@ -82,14 +82,15 @@ impl Meta {
     }
 }
 
+/// Bytes on disk, device, inode and link count.
 #[cfg(unix)]
-fn allocated(m: &std::fs::Metadata) -> (u64, u64, u64, u64) {
+pub(crate) fn allocated(m: &std::fs::Metadata) -> (u64, u64, u64, u64) {
     use std::os::unix::fs::MetadataExt;
     (m.blocks().saturating_mul(512), m.dev(), m.ino(), m.nlink())
 }
 
 #[cfg(not(unix))]
-fn allocated(m: &std::fs::Metadata) -> (u64, u64, u64, u64) {
+pub(crate) fn allocated(m: &std::fs::Metadata) -> (u64, u64, u64, u64) {
     (m.len(), 0, 0, 1)
 }
 

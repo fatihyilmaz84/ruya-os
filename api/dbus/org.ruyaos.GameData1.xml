@@ -42,9 +42,9 @@
   identification table, the libretro-database dat of the system's `dat` set in systems.toml, which
   the ROM fetch helper ruya-romfetch downloads whole and sends as a bounded table (its socket
   /run/ruya-romfetch.sock; the request names the system only, nothing about the collection is
-  sent). The match is by the entry's primary member's sha1 alone (the file itself; for a cue its
-  first data track, for a gdi its largest data track (type 4; ADR-048 A26), for an m3u its first
-  disc's primary;
+  sent). The match is by the entry's primary member's sha1 alone (the file itself; for a cue
+  or a gdi the whole file of its largest data track (ADR-048 A26 and A29; in a cue that keeps every
+  track in one .bin, that whole .bin), for an m3u its first disc's primary;
   the index keeps no crc32): the table's row of that sha1 is the entry's `match` (the row's sha1),
   and its title and region become the row's, unless the title is the player's (a FixMatch title,
   which every later match keeps). An m3u set is the whole game but matches through its first
@@ -176,9 +176,10 @@
                                 unknown
            hashes     a{ss}     the primary member's hashes by algorithm: "sha1" always, "crc32"
                                 and "md5" when known, lowercase hex (ADR-048 A10 point 6: the file
-                                itself; for a cue the first data track; for a gdi the largest data
-                                track, the first on a tie (A26 point 3); for an m3u the first
-                                disc's primary), of the dump: for a system with a copier header (a
+                                itself; for a cue or a gdi the whole file of its largest
+                                data track, the first on a tie (A26 point 3, A29 point 1; in a cue
+                                that keeps every track in one .bin, that whole .bin); for an m3u
+                                the first disc's primary), of the dump: for a system with a copier header (a
                                 SNES .smc of 512 bytes over a multiple of 1024) the bytes after
                                 the header, as No-Intro lists them (ADR-048 A23)
            header     u         the bytes before the dump in the primary member's file (a copier
@@ -472,15 +473,16 @@
     <!-- The import preview (ADR-048 A16). Shell only; a scan is not a job (never in ListJobs). The shell
          scans `volume` (resolved exactly as Import: "not-found" for the same reasons) after the player
          opened the import sheet (ADR-020 (6)): the helper walks the drive and reads set descriptors,
-         archive headers and the signature reads of each file on the drive whose extension makes it a
-         game only through its bytes (a disc image or a signed_extensions one) and of each set's
-         primary that needs a system (ADR-048 A18 and A20: at most 16 small reads and one 64 KiB root,
-         so such a file is a system's row when one signature names it, "" on a conflict or for a CHD
-         container, and else not a game, except a set's primary, which stays "" because a set is
-         always a game (A20 point 3); an archive member is never read: it is in its name's row,
-         "" when only its bytes could tell or it needs a system, and the import decides what it is
-         filed under) only; nothing is copied, hashed or staged and /var is not written. Answers at once
-         with "scan-<n>"; ScanFinished tells when it stopped. One scan is held: a new Scan replaces it; it
+         archive headers and the signature reads of each file on the drive whose extension makes it
+         a game only through its bytes (a disc image or a signed_extensions one) and of the boot
+         track of each set that needs a system (ADR-048 A29: from its INDEX 01) (A18 and A20: at
+         most 16 small reads and one 64 KiB root, so such a file is a system's row when one
+         signature names it, "" on a conflict or for a CHD container, and else not a game; such a
+         set stays "", because a set is always a game (A20 point 3); an archive member is never
+         read: it is in its name's row, "" when only its bytes could tell or it needs a system, and
+         the import decides what it is filed under) only; nothing is copied, hashed or staged and
+         /var is not written. Answers at once with "scan-<n>"; ScanFinished tells when it stopped.
+         One scan is held: a new Scan replaces it; it
          is dropped by CancelScan, by an Import naming it, when Devices1 no longer lists its volume
          removable and mounted, 15 minutes after it ended, and when the service stops.
          Statuses: "ok", "invalid-argument" (the volume as Import), "not-found", "busy" (an import job
@@ -584,16 +586,16 @@
          the drive's folder and the job's staging folder as descriptors (no path) and walks,
          unpacks, recognises the sets and stages their files, of the `systems` groups only when
          `args` names them (phase "scan"); the mover then checks every staged file (an entry of
-         another group is refused, "not-chosen", where an archive's entry belongs to the group
-         its names give, the scan's row for it, ADR-048 A25 point 3; a disc image's group is
-         decided again by the signature of its staged primary, and an archive's disc image, the
-         scan's "" row, is filed
-         under that signature, or, when none holds, dropped as not a game: its staged copy removed,
-         journalled "not-a-game", no problem; ADR-048 A18 and A20 point 6), copies each set into the collection whole (a primary
-         whose copy then signs as another group is refused, "signature-mismatch", and nothing of its
-         set is left) and writes the index once
-         (phase "copy"); the added entries go out in EntriesChanged's `added`, each set once. A set
-         the helper or the mover refuses does not fail the job: it ends "ok" with the others in. Its
+         another group is refused, "not-chosen", where an archive's entry belongs to the group its
+         names give, the scan's row for it, ADR-048 A25 point 3; a disc image's group is decided
+         again by its signature, a set's by the signature of its staged boot track, and an
+         archive's disc image, the scan's "" row, is filed under that signature, or, when none
+         holds, dropped as not a game: its staged copy removed, journalled "not-a-game", no
+         problem; ADR-048 A18 and A20 point 6), copies each set into the collection whole (a disc
+         image or a set whose boot track's copy then signs as another group is refused,
+         "signature-mismatch", and nothing of its set is left) and writes the index once (phase
+         "copy"); the added entries go out in EntriesChanged's `added`, each set once. A set the
+         helper or the mover refuses does not fail the job: it ends "ok" with the others in. Its
          staging folder is removed whatever happened. One import job runs at a time; Delete and
          FixMatch answer "busy" while its sets are copied in.
 

@@ -810,10 +810,12 @@ fn item_entries(
             entries.push(("play_rom_system", Value::from(rom.need.system.clone())));
             entries.push(("play_rom_system_name", Value::from(rom.system_name.clone())));
             entries.push(("play_rom_name", Value::from(rom.name.clone())));
-            if let Some(size) = rom.need.size {
+            if let Some(size) = rom.size() {
                 entries.push(("play_rom_size", Value::from(size)));
             }
             entries.push(("play_rom_matches", Value::from(rom.matches.clone())));
+            let labels: HashMap<String, String> = rom.match_labels.clone().into_iter().collect();
+            entries.push(("play_rom_match_labels", Value::from(labels)));
         }
     }
     // A ROM adds its own keys (RUY-144); others have none of them.

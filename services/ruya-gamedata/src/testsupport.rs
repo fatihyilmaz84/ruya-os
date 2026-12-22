@@ -88,6 +88,8 @@ impl FakeStage {
             path: members[0].0.to_owned(),
             inner: String::new(),
             primary,
+            boot: primary,
+            boot_at: 0,
             discs: 1,
             members: members.iter().map(|(n, b)| self.put(n, b)).collect(),
         }

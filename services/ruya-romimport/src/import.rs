@@ -16,9 +16,9 @@
 //!    job holds at once, else `too-many-sets`), into memory.
 //! 3. **Recognise** the folder's sets ([`crate::sets`]); each set and each loose file is one entry
 //!    to be, of the group `Systems::group_signed` gives it on the drive: a file whose name needs its
-//!    bytes (A20: a disc image or a `signed_extensions` one, and a set's primary that needs a
+//!    bytes (A20: a disc image or a `signed_extensions` one, and a set's boot track that needs a
 //!    system) is opened and its signature read (A18 points 4 and 5, through
-//!    `ruya_systems::OpenOnRead`, so no other file is opened), and one whose primary does not open
+//!    `ruya_systems::OpenOnRead`, so no other file is opened), and one whose boot track does not open
 //!    or read is the problem `unreadable`. An archive member's group is its name's
 //!    (`Systems::group`, never signed: its bytes are known only once unpacked; an Unchecked member
 //!    is `""` and the mover signs it, A20 point 6). A file or archive member that is not a game
@@ -46,7 +46,7 @@ use std::time::Duration;
 
 use ruya_fs::walk::{self, walk, DirSource, ScanSource};
 use ruya_fs::Kind;
-use ruya_systems::{Group, OpenOnRead, Systems};
+use ruya_systems::{Boot, Group, OpenOnRead, Systems};
 
 use crate::digest::{Digests, Hashing};
 use crate::limits::{
@@ -168,6 +168,9 @@ struct Candidate {
     members: Vec<usize>,
     /// The primary's position in `members`.
     primary: usize,
+    /// The boot track's position in `members`, and the byte it is read from.
+    boot: usize,
+    boot_at: u64,
     discs: usize,
     /// A system id, or `""`.
     group: String,
@@ -663,7 +666,7 @@ impl Job<'_> {
 
     /// Step 3: the folder's entries to be, each with its group; the refused descriptors told. An
     /// entry of a folder on the drive (`drive` given) gets `Systems::group_signed`'s group, its
-    /// primary opened only when the matcher reads it (A18 point 5, never a gdi's: A26; a primary that does not open
+    /// boot track opened only when the matcher reads it (A18 point 5 and A29, never a gdi's: A26; one that does not open
     /// or read is `unreadable`, and no entry); one of an archive's folder (`drive` none) its
     /// name's, `Systems::group`: its bytes are known only once unpacked, and the mover signs it.
     fn recognise<D: Drive>(
@@ -708,7 +711,9 @@ impl Job<'_> {
         }
         let mut out = Vec::new();
         for set in recognised.sets {
-            let Some(primary) = set.members.iter().position(|&i| i == set.primary) else {
+            let place_of = |item| set.members.iter().position(|&i| i == item);
+            let (Some(primary), Some(boot)) = (place_of(set.primary), place_of(set.boot.item))
+            else {
                 continue;
             };
             out.push((
@@ -719,22 +724,27 @@ impl Job<'_> {
                 },
                 set.members,
                 primary,
+                (boot, set.boot.at),
                 set.discs,
             ));
         }
         for i in recognised.loose {
-            out.push((EntryKind::File, vec![i], 0, sets::LOOSE_DISCS));
+            out.push((EntryKind::File, vec![i], 0, (0, 0), sets::LOOSE_DISCS));
         }
         let mut candidates = Vec::with_capacity(out.len());
-        for (kind, members, primary, discs) in out {
+        for (kind, members, primary, (boot, boot_at), discs) in out {
             let names = members.iter().map(|&i| found[i].name.as_str());
             let descriptor = ruya_ids::disc_descriptor(names);
             let name = &found[members[primary]].name;
             let group = match drive {
                 Some(drive) => {
-                    let (path, _) = place.of(name);
+                    let boot = Boot {
+                        name: &found[members[boot]].name,
+                        at: boot_at,
+                    };
+                    let (path, _) = place.of(boot.name);
                     let mut src = OpenOnRead::new(|| drive.open(&path));
-                    match self.systems.group_signed(descriptor, name, &mut src) {
+                    match self.systems.group_signed(descriptor, name, boot, &mut src) {
                         Ok(signed) => signed.group,
                         Err(_) => {
                             self.problem(Problem::Unreadable, &path, "")?;
@@ -759,6 +769,8 @@ impl Job<'_> {
                 kind,
                 members,
                 primary,
+                boot,
+                boot_at,
                 discs,
                 group,
                 unchecked,
@@ -877,6 +889,8 @@ impl Job<'_> {
             path,
             inner,
             primary: c.primary as u16,
+            boot: c.boot as u16,
+            boot_at: c.boot_at,
             // At most MAX_MEMBERS (a set has no more members, each disc one of them).
             discs: c.discs as u16,
             members,
