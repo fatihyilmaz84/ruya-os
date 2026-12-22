@@ -16,10 +16,15 @@
 //! their discs), then the cues and gdis, each in name order; a file a set already has cannot join
 //! another one ([`Problem::MemberShared`]).
 //!
-//! The primary member (A10 point 6, whose SHA-1 is the entry's): for a cue its first data track (the
-//! first `TRACK` of a `FILE` that is not `AUDIO`; its signature is read there), for a gdi its largest
-//! data track (type 4; the first on a tie: A26 point 3, the one track the dats list), for either its
-//! first track when all are audio, for an m3u its first disc's primary (a plain image is its own).
+//! The primary member (A10 point 6, whose SHA-1 is the entry's): for a cue or a gdi its
+//! largest data track, the first on a tie (a cue's `FILE` whose first `TRACK` is neither `AUDIO` nor
+//! `CDG`, a gdi's track of type 4: A26 point 3 and A29 point 1, the one track the dats list), its first track when
+//! all are audio, for an m3u its first disc's primary (a plain image is its own).
+//!
+//! The boot track ([`Boot`], A29 point 2), where a set's signature is read: a cue's first data track,
+//! or its first one after a `REM HIGH-DENSITY AREA` line, at its `INDEX 01`; for an m3u its first
+//! disc's; the primary's first byte for a gdi (never read: A26 point 1), a plain image and a cue
+//! without a data track.
 //!
 //! The disc count (RUY-1591, [`Set::discs`]): a cue or a gdi is one disc, an m3u as many as it
 //! names, each disc once whether it is a cue or gdi with tracks or a plain image (a mixed m3u of
@@ -64,11 +69,27 @@ pub struct Set {
     pub kind: SetKind,
     pub members: Vec<usize>,
     pub primary: usize,
+    pub boot: Boot,
     /// Its discs, the one disc count of services/ (the index keeps it, `ruya_ids::check_disc_count`
     /// holds it to the members): a cue or a gdi is 1, an m3u the discs it resolved (a disc's cue
     /// or gdi and its tracks count once; a refused set has no count). A loose file is 1 disc too
     /// ([`LOOSE_DISCS`]).
     pub discs: usize,
+}
+
+/// Where an entry's signature is read (ADR-048 A29 points 2 and 3): the item, and the byte in it
+/// where the track's `INDEX 01` is (past its end when the cue is wrong: nothing signs there).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Boot {
+    pub item: usize,
+    pub at: u64,
+}
+
+impl Boot {
+    /// A file's first byte.
+    pub fn start(item: usize) -> Boot {
+        Boot { item, at: 0 }
+    }
 }
 
 /// The discs of a file no set names.
@@ -92,6 +113,31 @@ pub struct Recognised {
 struct Ref {
     name: String,
     data: bool,
+}
+
+/// What a descriptor says: the names it gives, and a cue's boot track (the position in `refs` of the
+/// file that holds it, and the byte of its `INDEX 01` there).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Parsed {
+    refs: Vec<Ref>,
+    boot: Option<(usize, u64)>,
+}
+
+/// The two tracks of a disc that matter: whose hash is the entry's, and where it signs.
+#[derive(Debug, Clone, Copy)]
+struct Disc {
+    primary: usize,
+    boot: Boot,
+}
+
+impl Disc {
+    /// A disc that is one file, or whose signature is read where its hash is.
+    fn of(primary: usize) -> Disc {
+        Disc {
+            primary,
+            boot: Boot::start(primary),
+        }
+    }
 }
 
 /// The folder's sets and loose files.
@@ -132,7 +178,7 @@ pub fn recognise(items: &[Item]) -> Recognised {
             ..
         } = build;
         match (problem, found) {
-            (None, Some((primary, discs))) => {
+            (None, Some((Disc { primary, boot }, discs))) => {
                 for &m in &members {
                     claimed[m] = true;
                 }
@@ -140,6 +186,7 @@ pub fn recognise(items: &[Item]) -> Recognised {
                     kind,
                     members,
                     primary,
+                    boot,
                     discs,
                 });
             }
@@ -184,23 +231,24 @@ impl Build<'_, '_> {
         self.problem.get_or_insert(p);
     }
 
-    /// The set of descriptor `d`; its primary member and its discs, `None` when nothing resolved.
-    fn set(&mut self, d: usize, kind: SetKind) -> Option<(usize, usize)> {
-        let refs = match self.refs(d, kind) {
-            Ok(refs) => refs,
+    /// The set of descriptor `d`: its first disc's two tracks and its discs, `None` when nothing
+    /// resolved.
+    fn set(&mut self, d: usize, kind: SetKind) -> Option<(Disc, usize)> {
+        let parsed = match self.refs(d, kind) {
+            Ok(parsed) => parsed,
             Err(p) => {
                 self.note(p);
                 return None;
             }
         };
         match kind {
-            SetKind::Cue | SetKind::Gdi => self.tracks(kind, &refs).map(|primary| (primary, 1)),
+            SetKind::Cue | SetKind::Gdi => self.tracks(&parsed).map(|disc| (disc, 1)),
             SetKind::M3u => {
-                let mut primary = None;
+                let mut first = None;
                 // Each disc added once, whatever it holds (a cue or gdi with its tracks, or a
                 // plain image); a disc refused here leaves the set refused.
                 let mut discs = 0;
-                for r in &refs {
+                for r in &parsed.refs {
                     let Some(disc) = self.resolve(&r.name) else {
                         continue;
                     };
@@ -212,38 +260,39 @@ impl Build<'_, '_> {
                         continue;
                     }
                     discs += 1;
-                    let disc_primary = match set_kind(self.items[disc].name) {
+                    let tracks = match set_kind(self.items[disc].name) {
                         Some(k @ (SetKind::Cue | SetKind::Gdi)) => match self.refs(disc, k) {
-                            Ok(tracks) => self.tracks(k, &tracks),
+                            Ok(parsed) => self.tracks(&parsed),
                             Err(p) => {
                                 self.note(p);
                                 None
                             }
                         },
-                        _ => Some(disc),
+                        _ => Some(Disc::of(disc)),
                     };
-                    primary = primary.or(disc_primary);
+                    first = first.or(tracks);
                 }
-                primary.map(|primary| (primary, discs))
+                first.map(|disc| (disc, discs))
             }
         }
     }
 
-    /// The parsed names of descriptor `d`.
-    fn refs(&self, d: usize, kind: SetKind) -> Result<Vec<Ref>, Problem> {
-        let refs = parse(kind, self.items[d].text?)?;
-        if refs.is_empty() {
+    /// What descriptor `d` says.
+    fn refs(&self, d: usize, kind: SetKind) -> Result<Parsed, Problem> {
+        let parsed = parse(kind, self.items[d].text?)?;
+        if parsed.refs.is_empty() {
             return Err(Problem::SetEmpty);
         }
-        Ok(refs)
+        Ok(parsed)
     }
 
-    /// The tracks of a `kind` (cue or gdi) added; its primary: the first data track of a cue, the
-    /// largest of a gdi, else the first track.
-    fn tracks(&mut self, kind: SetKind, refs: &[Ref]) -> Option<usize> {
+    /// A cue's or a gdi's tracks added; its primary is the largest data track, else the first
+    /// track, and its boot track the one the cue gives, else the primary.
+    fn tracks(&mut self, parsed: &Parsed) -> Option<Disc> {
         let mut first = None;
         let mut data = Vec::new();
-        for r in refs {
+        let mut boot = None;
+        for (n, r) in parsed.refs.iter().enumerate() {
             let Some(t) = self.resolve(&r.name) else {
                 continue;
             };
@@ -254,15 +303,18 @@ impl Build<'_, '_> {
             if r.data {
                 data.push(t);
             }
+            if let Some((_, at)) = parsed.boot.filter(|(file, _)| *file == n) {
+                boot = Some(Boot { item: t, at });
+            }
         }
-        match kind {
-            SetKind::Gdi => self.largest(&data),
-            SetKind::Cue | SetKind::M3u => data.first().copied(),
-        }
-        .or(first)
+        let primary = self.largest(&data).or(first)?;
+        Some(Disc {
+            primary,
+            boot: boot.unwrap_or(Boot::start(primary)),
+        })
     }
 
-    /// The largest of `tracks` by size, the first on a tie (A26 point 3).
+    /// The largest of `tracks` by size, the first on a tie (A26 point 3, A29 point 1).
     fn largest(&self, tracks: &[usize]) -> Option<usize> {
         tracks
             .iter()
@@ -353,15 +405,16 @@ fn resolve(items: &[Item], index: &Index, name: &str) -> Result<usize, Problem> 
     }
 }
 
-/// A descriptor's names. Not UTF-8 (after a byte-order mark) or not its format is
+/// What a descriptor says. Not UTF-8 (after a byte-order mark) or not its format is
 /// [`Problem::SetBad`].
-fn parse(kind: SetKind, bytes: &[u8]) -> Result<Vec<Ref>, Problem> {
+fn parse(kind: SetKind, bytes: &[u8]) -> Result<Parsed, Problem> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let text = std::str::from_utf8(bytes).map_err(|_| Problem::SetBad)?;
+    let names = |refs| Parsed { refs, boot: None };
     match kind {
         SetKind::Cue => parse_cue(text),
-        SetKind::Gdi => parse_gdi(text),
-        SetKind::M3u => Ok(parse_m3u(text)),
+        SetKind::Gdi => parse_gdi(text).map(names),
+        SetKind::M3u => Ok(names(parse_m3u(text))),
     }
 }
 
@@ -390,11 +443,33 @@ fn name_field(s: &str) -> Result<(&str, &str), Problem> {
     Ok((name, rest))
 }
 
-/// `FILE "<name>" <type>` lines; a `TRACK <n> <mode>` line tells whether its file's first track
-/// is data. Other commands are read past.
-fn parse_cue(text: &str) -> Result<Vec<Ref>, Problem> {
+/// The frames (sectors) of a second of a CD, the last field of an `INDEX` time.
+const FRAMES: u64 = 75;
+/// The bytes of a raw sector: an audio track's, and a data mode's that names no size.
+const RAW_SECTOR: u64 = 2352;
+
+/// One `TRACK` of a cue, and where it is in its file.
+struct Track {
+    /// Its file's position in the cue.
+    file: usize,
+    data: bool,
+    /// After the `REM HIGH-DENSITY AREA` line.
+    high: bool,
+    /// The bytes of one of its sectors.
+    sector: u64,
+    /// Its first `INDEX` (its pregap's when the file holds one): the frame and the byte.
+    start: Option<(u64, u64)>,
+    /// The byte of its `INDEX 01`.
+    index_01: Option<u64>,
+}
+
+/// `FILE "<name>" <type>` lines; a `TRACK <n> <mode>` line tells whether its file's first track is
+/// data (not `AUDIO`, nor `CDG`, audio with graphics), and its `INDEX <n> <mm:ss:ff>` lines where it is in the file; `REM HIGH-DENSITY AREA` starts
+/// the area a GD-ROM boots from. Other commands are read past, and so is an `INDEX` that is no time.
+fn parse_cue(text: &str) -> Result<Parsed, Problem> {
     let mut refs: Vec<Ref> = Vec::new();
-    let mut first_track = false;
+    let mut tracks: Vec<Track> = Vec::new();
+    let mut high = false;
     for line in text.lines() {
         let (command, rest) = word(line);
         if command.eq_ignore_ascii_case("FILE") {
@@ -403,20 +478,84 @@ fn parse_cue(text: &str) -> Result<Vec<Ref>, Problem> {
                 name: name.to_owned(),
                 data: false,
             });
-            first_track = true;
+        } else if command.eq_ignore_ascii_case("REM") {
+            high |= rest.trim().eq_ignore_ascii_case("HIGH-DENSITY AREA");
         } else if command.eq_ignore_ascii_case("TRACK") {
-            let Some(file) = refs.last_mut() else {
-                return Err(Problem::SetBad);
-            };
-            if first_track {
-                let (_, rest) = word(rest);
-                let (mode, _) = word(rest);
-                file.data = !mode.is_empty() && !mode.eq_ignore_ascii_case("AUDIO");
-                first_track = false;
+            let file = refs.len().checked_sub(1).ok_or(Problem::SetBad)?;
+            let (_, rest) = word(rest);
+            let (mode, _) = word(rest);
+            let data = !["", "AUDIO", "CDG"]
+                .iter()
+                .any(|m| mode.eq_ignore_ascii_case(m));
+            if tracks.last().is_none_or(|t| t.file != file) {
+                refs[file].data = data;
+            }
+            tracks.push(Track {
+                file,
+                data,
+                high,
+                sector: sector_of(mode),
+                start: None,
+                index_01: None,
+            });
+        } else if command.eq_ignore_ascii_case("INDEX") {
+            let (number, rest) = word(rest);
+            if let (Ok(number), Some(frame)) = (number.parse(), frame_of(word(rest).0)) {
+                index(&mut tracks, number, frame);
             }
         }
     }
-    Ok(refs)
+    let first = |high: bool| tracks.iter().find(|t| t.data && t.high == high);
+    let boot = first(true).or(first(false));
+    let boot = boot.map(|t| {
+        let start = t.start.map_or(0, |(_, byte)| byte);
+        (t.file, t.index_01.unwrap_or(start))
+    });
+    Ok(Parsed { refs, boot })
+}
+
+/// The last track's `INDEX <number>` at `frame` of its file. The tracks before it in the file are
+/// counted in their own sector sizes. A cue is the drive's: numbers that make no sense saturate, and
+/// the worst they give is a byte where nothing signs.
+fn index(tracks: &mut [Track], number: u32, frame: u64) {
+    let Some((track, before)) = tracks.split_last_mut() else {
+        return;
+    };
+    let bytes = |from: u64, sector: u64| frame.saturating_sub(from).saturating_mul(sector);
+    let (start, byte) = *track.start.get_or_insert_with(|| {
+        let earlier = before.iter().rev().take_while(|t| t.file == track.file);
+        let byte = match earlier.filter_map(|t| Some((t.start?, t.sector))).next() {
+            Some(((start, byte), sector)) => byte.saturating_add(bytes(start, sector)),
+            None => bytes(0, track.sector),
+        };
+        (frame, byte)
+    });
+    if number == 1 {
+        track.index_01 = Some(byte.saturating_add(bytes(start, track.sector)));
+    }
+}
+
+/// The bytes of a sector of a cue's track mode: the number after its slash (`MODE1/2048`), else a
+/// raw sector's; a `CDG` (audio with graphics) sector holds 96 bytes of subcode more.
+fn sector_of(mode: &str) -> u64 {
+    if mode.eq_ignore_ascii_case("CDG") {
+        return RAW_SECTOR + 96;
+    }
+    mode.split_once('/')
+        .and_then(|(_, size)| size.parse::<u32>().ok())
+        .map_or(RAW_SECTOR, u64::from)
+}
+
+/// The frame of an `INDEX` time, `<minutes>:<seconds>:<frames>`.
+fn frame_of(time: &str) -> Option<u64> {
+    let mut fields = time
+        .split(':')
+        .map(|f| f.parse::<u32>().ok().map(u64::from));
+    let (minutes, seconds, frames) = (fields.next()??, fields.next()??, fields.next()??);
+    fields
+        .next()
+        .is_none()
+        .then_some((minutes * 60 + seconds) * FRAMES + frames)
 }
 
 /// The track count, then one line per track: `<n> <lba> <type> <sector size> <name> <offset>`

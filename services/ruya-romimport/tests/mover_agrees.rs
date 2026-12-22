@@ -16,11 +16,14 @@ use ruya_gamedata::index::{Index, MAX_INDEX};
 use ruya_gamedata::mover::{self, Job, Outcome, Problem, StagedEntry};
 use ruya_romimport::stage::{MemoryStage, Stage};
 use ruya_romimport::wire::Wanted;
-use ruya_systems::fixture::{chd_container, xiso};
+use ruya_systems::fixture::{chd_container, saturn_disc, xiso};
 
 const HELPER: u32 = 977;
 /// The one entry only its bytes tell is no game: staged for the `""` row, then dropped (A20.6).
 const NOT_A_GAME: &str = "boot.zip/isolinux.bin";
+
+/// The bytes of the two sectors before `INDEX 01` in the A29 sets' tracks.
+const PREGAP: usize = 2 * 2048;
 
 /// The helper's staging folder as the mover reads it.
 struct JobFolder(MemoryStage);
@@ -49,6 +52,22 @@ fn drive() -> FakeDrive {
     let cue = |bin: &str| format!("FILE \"{bin}\" BINARY\n  TRACK 01 MODE1/2048\n");
     let mut megadrive = vec![0u8; 0x200];
     megadrive[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+    // Sets that sign behind a pregap, in a track that is not their primary (A29).
+    let two = |rem: &str| {
+        format!(
+            "FILE \"a.bin\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 00 00:00:00\n    INDEX 01 00:00:02\n\
+             {rem}FILE \"b.bin\" BINARY\n  TRACK 02 MODE1/2048\n    INDEX 00 00:00:00\n    INDEX 01 00:00:02\n"
+        )
+    };
+    let gd_rom = two("REM HIGH-DENSITY AREA\n");
+    let behind = |disc: &[u8], extra: usize| [&vec![0; PREGAP], disc, &vec![0; extra]].concat();
+    let saturn = |tag: &str| behind(&saturn_disc(tag), 0);
+    let largest = |tag: &str| behind(tag.as_bytes(), 9000);
+    let katana = |tag: &str| {
+        let mut disc = [b"SEGA SEGAKATANA ", tag.as_bytes()].concat();
+        disc.resize(4096, 0);
+        behind(&disc, 9000)
+    };
     let gdi = "2\n1 0 4 2352 t1.bin 0\n2 45000 4 2352 t2.bin 0\n";
     let mut drive = FakeDrive::new();
     drive
@@ -68,6 +87,24 @@ fn drive() -> FakeDrive {
                 Z::file("t2.bin", *b"zip track 2"),
             ]),
         )
+        .file("sat/Loose.cue", two(""))
+        .file("sat/a.bin", saturn("loose"))
+        .file("sat/b.bin", largest("loose"))
+        .file("sat2/Two.m3u", "One.cue\n")
+        .file("sat2/One.cue", two(""))
+        .file("sat2/a.bin", saturn("m3u"))
+        .file("sat2/b.bin", largest("m3u"))
+        .file(
+            "sat.zip",
+            zip(&[
+                Z::file("Zipped.cue", two("")),
+                Z::file("a.bin", saturn("zip")),
+                Z::file("b.bin", largest("zip")),
+            ]),
+        )
+        .file("gd/Redump.cue", gd_rom)
+        .file("gd/a.bin", saturn("not the boot track"))
+        .file("gd/b.bin", katana("redump"))
         .file("Loose.nes", *b"loose nes")
         .file("Loose.sfc", *b"loose snes")
         .file("Loose.iso", xiso(&["default.xbe", "loose"]))
@@ -129,12 +166,13 @@ fn helper(wanted: &Wanted) -> (BTreeMap<String, StagedEntry>, MemoryStage) {
     (entries, run.stage)
 }
 
-/// The mover's import of `entries` for `wanted` into an empty collection: each entry's outcome.
+/// The mover's import of `entries` for `wanted` into an empty collection: each entry's outcome,
+/// and the system of each it filed.
 fn mover(
     entries: &BTreeMap<String, StagedEntry>,
     stage: MemoryStage,
     wanted: &Wanted,
-) -> BTreeMap<String, Outcome> {
+) -> (BTreeMap<String, Outcome>, BTreeMap<String, String>) {
     let coll = tempfile::tempdir().expect("the collection folder");
     let state = tempfile::tempdir().expect("the state folder");
     let shared = Shared::new(Collection::new(systems(), Ok(Index::default())));
@@ -157,7 +195,17 @@ fn mover(
     };
     let list: Vec<StagedEntry> = entries.values().cloned().collect();
     let moved = mover::import(&shared, &mut job, &list).expect("the import");
-    entries.keys().cloned().zip(moved.outcomes).collect()
+    let outcomes: BTreeMap<String, Outcome> = entries.keys().cloned().zip(moved.outcomes).collect();
+    let collection = shared.read().expect("the collection");
+    let index = collection.index().expect("its index");
+    let filed = outcomes
+        .iter()
+        .filter_map(|(place, outcome)| match outcome {
+            Outcome::Filed(id) => Some((place.clone(), index.get(id)?.system.clone())),
+            _ => None,
+        });
+    let filed = filed.collect();
+    (outcomes, filed)
 }
 
 /// The rows the sheet shows for this drive: the groups of the helper's scan.
@@ -169,12 +217,57 @@ fn rows() -> BTreeSet<String> {
         .collect()
 }
 
+/// The system the mover files each of the A29 sets under: loose, zipped and in an m3u, and a
+/// Redump-style GD-ROM, all by the boot track the helper sent.
+#[test]
+fn sets_are_filed_by_the_boot_track_the_helper_sent() {
+    let (all, stage) = helper(&Wanted::Every);
+    let sets = [
+        ("sat/Loose.cue", "saturn"),
+        ("sat2/Two.m3u", "saturn"),
+        ("sat.zip/Zipped.cue", "saturn"),
+        ("gd/Redump.cue", "dreamcast"),
+    ];
+    for (place, system) in sets {
+        let e = &all[place];
+        assert_eq!(e.members[e.primary].name, "b.bin", "{place}: the largest");
+        let boot = if system == "saturn" { "a.bin" } else { "b.bin" };
+        assert_eq!((&*e.members[e.boot].name, e.boot_at), (boot, PREGAP as u64));
+    }
+    let (_, filed) = mover(&all, stage, &Wanted::Every);
+    for (place, system) in sets {
+        assert_eq!(filed[place], system, "{place}");
+    }
+    // The helper previews the loose ones by the same bytes; an archive's needs a system until then.
+    let groups: Vec<String> = scan(&drive())
+        .scanned()
+        .iter()
+        .filter(|e| {
+            ["Loose.cue", "Two.m3u", "Zipped.cue", "Redump.cue"].contains(&&*e.members[0].name)
+        })
+        .map(|e| format!("{} {}", e.members[0].name, e.group))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            "Loose.cue ",
+            "Loose.cue saturn",
+            "Redump.cue dreamcast",
+            "Two.m3u dreamcast",
+            "Two.m3u saturn",
+            "Zipped.cue "
+        ]
+    );
+}
+
 #[test]
 fn the_helper_and_the_mover_choose_the_same_entries_for_every_choice_of_rows() {
     let rows = rows();
     assert_eq!(
         rows.iter().map(String::as_str).collect::<Vec<_>>(),
-        ["", "dreamcast", "nes", "snes", "xbox"],
+        ["", "dreamcast", "nes", "saturn", "snes", "xbox"],
         "the drive covers these rows"
     );
     let rows: Vec<String> = rows.into_iter().collect();
@@ -190,7 +283,7 @@ fn the_helper_and_the_mover_choose_the_same_entries_for_every_choice_of_rows() {
         // What the helper staged for the row, the mover takes: nothing is `not-chosen`.
         let (chosen, stage) = helper(&wanted);
         assert!(!chosen.is_empty(), "{chosen_rows:?}");
-        for (place, outcome) in mover(&chosen, stage, &wanted) {
+        for (place, outcome) in mover(&chosen, stage, &wanted).0 {
             match outcome {
                 Outcome::Filed(_) => {}
                 Outcome::Dropped => assert_eq!(place, NOT_A_GAME, "{chosen_rows:?}"),
@@ -199,7 +292,7 @@ fn the_helper_and_the_mover_choose_the_same_entries_for_every_choice_of_rows() {
         }
         // And of everything on the drive the mover takes no more than that.
         let (all, stage) = helper(&Wanted::Every);
-        for (place, outcome) in mover(&all, stage, &wanted) {
+        for (place, outcome) in mover(&all, stage, &wanted).0 {
             match outcome {
                 Outcome::Filed(_) => {
                     assert!(chosen.contains_key(&place), "{chosen_rows:?}: {place}")
