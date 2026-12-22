@@ -16,7 +16,7 @@ The sample [`samples/rom-reader`](../../samples/rom-reader/README.md) (C, sd-bus
 
   | `scope` | `args` | The player is asked for |
   |---|---|---|
-  | `pick` | `system` s (required), `several` b (default false) | one ROM of that system from the shell's picker, or up to 256 with `several` |
+  | `pick` | `system` s (required), `several` b (default false) | one ROM of that system from the shell's picker, or up to 256 with `several`; no picker when the request waited for the launch record and got a ROM of that system ([below](#the-wait-for-the-launch-record)) |
   | `hash` | `system` s, `sha1s` as (1 to 16 distinct SHA-1s, 40 lowercase hex digits each) | the entries whose record hash (`hashes.sha1`, see below) is one of yours |
   | `system` | `system` s | every ROM of that system, now and later |
   | `all` | none | the whole collection |
@@ -25,9 +25,20 @@ The sample [`samples/rom-reader`](../../samples/rom-reader/README.md) (C, sd-bus
 - `org.ruyaos.Platform1.Roms.RomAccessResponse` `(request s, status s, roms as)` is the outcome, sent to your instance's connections alone and always after `RequestRomAccess` answered the id. Set up the signal match **before** you call. `ok`: access is granted; for `pick` and `hash`, `roms` holds the entry ids your instance holds now; for `system` and `all` it is empty and `ListRoms` lists them. Anything else leaves `roms` empty.
 - `org.ruyaos.Platform1.Roms.CancelRomAccess` `(request s) -> (status s)` ends your own open request; it ends as `cancelled`, and the shell closes its card. Once your profile left the active seat there is nothing left to tidy up: the console has closed your request already, so `CancelRomAccess` of it answers `not-allowed`.
 
-For `hash`, `system` and `all` the player's stored choices are read first: a stored Don't allow ends the request as `cancelled` at once, a stored Always grants it without asking (for `hash`: the matching entries; with none the player is asked as for an unset choice), and an unset choice asks. `pick` always opens the picker.
+For `hash`, `system` and `all` the player's stored choices are read first: a stored Don't allow ends the request as `cancelled` at once, a stored Always grants it without asking (for `hash`: the matching entries; with none the player is asked as for an unset choice), and an unset choice asks. `pick` reads no stored choice and opens the picker, with the one exception below.
 
-**The card can come up to 8 seconds after your request.** When the player starts your app from a ROM's tile, your app may ask before the console has told the door which ROM that was. So a `hash` or `pick` request that would ask the player first waits for that word, at most 8 s from your instance's first call (ADR-048 A24, RUY-1994). If the player started your app with a ROM that fits the request (its system and one of your `sha1s`; for `pick` its system), the request ends as `ok` with that one id and no card. Otherwise the card comes as usual, normally well within a second. While it waits the request is open: another one answers `busy`, `CancelRomAccess` ends it, and its 600 s run. Do not put a short timeout of your own on the answer. `system` and `all` never wait: a ROM the player started is no answer for a library.
+### The wait for the launch record
+
+**The card can come up to 8 seconds after your request.** When the player starts your app from a ROM's tile, your app may ask before the console has told the door which ROM that was. So a `hash` or `pick` request that would ask the player first waits for that word, at most 8 s from your instance's first call (ADR-048 A24, RUY-1994). If the player started your app with a ROM that fits the request (its system and one of your `sha1s`; for `pick` its system), the request ends as `ok` with that one id and no card or picker, also for a `pick` with `several`. Otherwise the player is asked as usual, as soon as the record is there. An app the console did not start gets no record: it waits the full 8 s from its first call. Off the console the mock does the same, and `$mock launch` is the console's start ([Testing and debugging](testing-and-debugging.md#testing-the-platform-api-off-the-console)).
+
+This holds only for a request made **before** the record came. A `hash` or `pick` made after it asks the player as usual, also for the ROM your app was started with. So:
+
+- Call `ListRoms("held")` first, and ask only when it holds nothing that fits.
+- If your app needs a different or a second ROM, check the id you got against `ListRoms("held")` and call `pick` again: the record is there then, so the picker opens.
+
+While it waits the request is open: another one answers `busy`, `CancelRomAccess` ends it, and its 600 s run. `RequestRomAccess` itself replies at once; the answer comes within 600 s, so give your own timeout for it a little more (the samples wait 660 s). `system` and `all` never wait: a ROM the player started is no answer for a library.
+
+### How a request ends
 
 A request ends as `cancelled` after 600 s, when your instance ends, or when your profile is no longer the active one (another player signs in or the console locks: your app is frozen and its request is not kept for later; ask again when the player is back). After three requests of your instance were cancelled or denied by the player (or by root answering for the console, which counts the same for now), every further request of it ends as `cancelled` at once until the instance ends: ask when the player wants a game, not in a loop. The ends the console gives itself (the 600 s, a profile switch, a lock) and your own `CancelRomAccess` never count toward those three. A `cancelled` that arrives as your app resumes after a switch or a lock is not the player's refusal: do not store it as one, and ask again when the player wants a game.
 

@@ -7576,8 +7576,8 @@ romtile() { # FAKE_BUG in the environment; $1: the chip8 to install (default the
 }
 out="$(romtile)"
 for want in "the sample installs (developer mode)" "start 1: the port read the ROM through its fd" "start 5: the port read the ROM through its fd" \
-    "ruya-session sent the door five launch records with $ti_id" "five starts from the tile: 5 request(s), each ended, no card" \
-    "INFO: 5 of 5 starts asked before their launch record came" "the start from the page: the card came 0.4 s after the request" \
+    "ruya-session sent the door five launch records with $ti_id" "five starts from the tile: 5 request(s), each ended, no card; 5 of 5 asked before their launch record came" \
+    "the start from the page: the card came 0.4 s after the request" \
     "the port read the ROM the shell gave" "fail=0"; do
     expect_contains "rom-tile: $want" "$out" "$want"
 done
@@ -7585,12 +7585,10 @@ expect_lacks "rom-tile: no FAIL when all is well" "$out" "FAIL"
 want="$(printf 'LaunchItem rom:%s\n' $ti_id $ti_id $ti_id $ti_id $ti_id; echo "Launch play.org.example.hello_romtile")"
 [ "$(cat "$ti/work/launches")" = "$want" ] && pass "rom-tile: five starts of rom:<id>, then one of the port itself" || fail "rom-tile started: $(tr '\n' ' ' < "$ti/work/launches")"
 expect_contains "rom-tile: the monitor hears Platform1 too" "$(cat "$ti/work/monitored")" "org.ruyaos.Session1 org.ruyaos.Platform1"
-out="$(FAKE_BUG=record_first romtile)"
-expect_contains "rom-tile: records that came first pass, and the run says it never met the race" "$out" "INFO: 0 of 5 starts asked before their launch record came"
-expect_contains "rom-tile: records that came first: no FAIL" "$out" "fail=0"
 out="$(FAKE_BUG=cancels,wait_stuck romtile)"
 expect_contains "rom-tile: a request the launcher cancelled itself has ended" "$out" "five starts from the tile: 5 request(s), each ended, no card"
-for case in "card:FAIL: five starts from the tile: the shell was asked 1 time(s) for a ROM the player started it with" \
+for case in "record_first:FAIL: 0 of 5 starts asked before their launch record came: this run proves nothing of A24, run rom-tile again" \
+    "card:FAIL: five starts from the tile: the shell was asked 1 time(s) for a ROM the player started it with" \
     "wait_stuck:FAIL: five starts from the tile: 5 request(s) and 4 end(s): a wait did not end" \
     "wait_stuck:FAIL: start 2 of rom:$ti_id: no log at" \
     "page_late:FAIL: the start from the page: the card came 8.0 s after the request, want within 3 s" \

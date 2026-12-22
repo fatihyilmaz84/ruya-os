@@ -962,6 +962,13 @@ impl Ctx {
         self.mock_ok("SetAdmin", &(profile, admin))
     }
 
+    /// `f`, with every ListEntries of the mock's collection taking `ms` meanwhile.
+    fn stalled(&self, ms: u32, f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        self.mock_ok("StallGameData", &(ms,))?;
+        let result = f();
+        result.and(self.mock_ok("StallGameData", &(0u32,)))
+    }
+
     /// `f`, with the scenario's profile a standard one meanwhile; it is an admin again afterwards,
     /// whatever happened.
     fn as_standard(&self, f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
@@ -1687,6 +1694,42 @@ pub const CASES: &[Case] = &[
             ctx.launch(&page, "", Status::Ok)?;
             ctx.answer(&request, "once", &[ONE], Status::Ok)?;
             ctx.response(&mut page, &request, Status::Ok, &[ONE])
+        },
+    },
+    Case {
+        name: "a-launch-rom-that-does-not-match-shows-the-card",
+        covers: &[REQUEST, RESPONSE, HELD],
+        run: |ctx| {
+            // ADR-048 A24: the record's ROM is not one the waiting request names: the card.
+            let hash = format!(r#"{{"system":"nes","sha1s":["{}"]}}"#, primary_sha1(ONE)?);
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            let request = ctx.request(&mut app, "hash", &hash)?;
+            ctx.launch(&app, SET3, Status::Ok)?;
+            ctx.signal(&mut app, 0, "HeldChanged")?;
+            ctx.answer(&request, "once", &[ONE], Status::Ok)?;
+            ctx.response(&mut app, &request, Status::Ok, &[ONE])
+        },
+    },
+    Case {
+        name: "grant-launch-replies-before-its-lookup-ends",
+        covers: &[REQUEST, RESPONSE, HELD],
+        run: |ctx| {
+            // The service's own GrantLaunch, with a collection that takes 2 s to list: after the
+            // reply the request is still open (`busy`), so the reply did not wait for the lookup.
+            let hash = format!(r#"{{"system":"nes","sha1s":["{}"]}}"#, primary_sha1(ONE)?);
+            let mut app = ctx.app()?;
+            app.peer.open()?;
+            let request = ctx.request(&mut app, "hash", &hash)?;
+            ctx.stalled(2000, || {
+                let record = (PROFILE, app.app_id.as_str(), app.scope.as_str(), ONE);
+                let got = ctx.call(BUS_NAME, OBJECT_PATH, MANAGE, "GrantLaunch", &record)?;
+                ctx.expect(GRANT, &got, Status::Ok)?;
+                let again = format!("request 0 hash {hash}");
+                ctx.roms(&mut app, &again, REQUEST, Status::Busy)?;
+                ctx.signal(&mut app, 0, "HeldChanged")?;
+                ctx.response(&mut app, &request, Status::Ok, &[ONE])
+            })
         },
     },
     // ---- the launch record's end (RUY-1630, ADR-048 A15 amendment e) ----

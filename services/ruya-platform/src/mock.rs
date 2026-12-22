@@ -17,7 +17,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use async_executor::Executor;
 use zbus::zvariant::{OwnedValue, Value};
@@ -66,6 +66,8 @@ pub const MOCK_PATH: &str = "/org/ruyaos/Platform1Mock";
 pub const APP_ENV: &str = "RUYA_MOCK_APP";
 /// The Lifecycle methods `Fault` can make answer wrongly.
 pub const FAULTABLE: &[&str] = &["Register", "SaveDone"];
+/// The longest `StallGameData`.
+const MAX_STALL_MS: u32 = 60_000;
 /// The longest status `Fault` takes (every real one is far shorter).
 const MAX_STATUS: usize = 32;
 
@@ -680,6 +682,8 @@ pub struct MockGameData {
     dir: PathBuf,
     entries: Mutex<Vec<MockEntry>>,
     calls: AtomicU32,
+    /// How long a ListEntries takes, in ms (`Platform1Mock.StallGameData`).
+    stall_ms: AtomicU32,
     manage: Mutex<MockManage>,
     announce: async_channel::Sender<Announced<OwnedValue>>,
     announced: async_channel::Receiver<Announced<OwnedValue>>,
@@ -963,6 +967,7 @@ impl MockGameData {
             dir: dir.to_owned(),
             entries: Mutex::new(served),
             calls: AtomicU32::new(0),
+            stall_ms: AtomicU32::new(0),
             manage: Mutex::new(MockManage {
                 artwork: true,
                 import_available: false,
@@ -1395,6 +1400,10 @@ impl GameData for MockGameData {
         limit: u32,
     ) -> Result<Vec<Entry<Dict>>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        let stall = self.stall_ms.load(Ordering::SeqCst);
+        if stall > 0 {
+            async_io::Timer::after(Duration::from_millis(stall.into())).await;
+        }
         let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
         // An entry that needs a system is in no ListEntries page (GameData1.xml).
         let takes = |e: &&MockEntry| {
@@ -1807,6 +1816,14 @@ impl MockIface {
 
     async fn game_data_calls(&self) -> (String, u32) {
         (Status::Ok.as_str().to_owned(), self.gd.calls())
+    }
+
+    async fn stall_game_data(&self, ms: u32) -> String {
+        if ms > MAX_STALL_MS {
+            return Status::InvalidArgument.as_str().to_owned();
+        }
+        self.gd.stall_ms.store(ms, Ordering::SeqCst);
+        Status::Ok.as_str().to_owned()
     }
 
     async fn remove_entry(&self, id: &str) -> String {

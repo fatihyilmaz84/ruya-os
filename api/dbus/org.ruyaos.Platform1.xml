@@ -215,12 +215,18 @@
          player's stored choices are read first, before the collection is looked at: a stored no
          ends the request as cancelled (RomAccessResponse), an allow grants it without asking
          ("hash": the matching entries; with none the player is asked as for an unset key), and
-         unset asks the player. "pick" always opens the picker. A "hash" or "pick" that would ask
-         the player is shown to nobody while the console does not know yet what it started the
-         instance with, at most 8 s from the instance's first call (ADR-048 A24): started with a
-         ROM that fits the request, it ends as "ok" with that one id and no card, else the player
-         is asked. "system" and "all" never wait. One request per instance at a
-         time: a second is "busy" until the first ended. A request ends as cancelled after 600 s,
+         unset asks the player. "pick" reads no stored choice and opens the picker, except for a
+         request that waited for the launch record and got a ROM of its system (next). A "hash" or
+         "pick" that would ask the player is shown to nobody while the console does not know yet
+         what it started the instance with, at most 8 s from the instance's first call (ADR-048
+         A24; an app the console did not start waits the full 8 s). Started with a ROM that fits
+         the request ("hash": its system and one of the sha1s; "pick": its system), it ends as "ok"
+         with that one id and no card or picker, also with `several`; else the player is asked.
+         This holds only for a request made before the record came: one made after it asks the
+         player as usual. So call ListRoms("held") first and ask only when it holds nothing that
+         fits; an app that needs a different or a second ROM checks the id against
+         ListRoms("held") and calls "pick" again, which then opens the picker. "system" and "all"
+         never wait. One request per instance at a time: a second is "busy" until the first ended. A request ends as cancelled after 600 s,
          when the instance ends, or when the app's profile is no longer the active one (a switch
          or a lock: the app is frozen, its request is not kept for later). After three requests
          of an instance were cancelled or denied by an AnswerAccess (the player's through the

@@ -2188,9 +2188,12 @@ rom_tile_checks() {
     out="$(platform grants_since "$t0" "$id")"
     [ "$out" = 5 ] && ok "ruya-session sent the door five launch records with $id" || bad "launch records with $id: $out, want 5"
     if out="$(rom_wait_judge "$work/signals.log" "play.$appid" tile 2>&1)"; then
-        ok "five starts from the tile: $out"
         early="${out%% *}"
-        echo "INFO: $early of 5 starts asked before their launch record came (0: this run never met the race A24 closes)"
+        if [ "$early" = 0 ]; then
+            bad "0 of 5 starts asked before their launch record came: this run proves nothing of A24, run rom-tile again"
+        else
+            ok "five starts from the tile: $out; $early of 5 asked before their launch record came"
+        fi
     else
         bad "five starts from the tile: $out"
     fi
