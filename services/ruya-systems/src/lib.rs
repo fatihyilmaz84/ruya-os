@@ -1024,6 +1024,75 @@ extensions = {ext}
         assert_eq!(no_dat, spec_list("Systems without a dat: "));
     }
 
+    /// The "Recognised by" cell of the system at `n`, as docs/specs/03 5.1 writes it.
+    fn recognised_by(s: &Systems, n: usize) -> String {
+        let extensions: Vec<String> = s.list()[n]
+            .extensions
+            .iter()
+            .map(|ext| {
+                let mut cell = format!("`{ext}`");
+                if s.signed_extensions().contains(ext) {
+                    cell.push_str(" (needs its bytes)");
+                }
+                if s.for_extension(ext).len() > 1 {
+                    cell.push_str(" (shared)");
+                }
+                cell
+            })
+            .collect();
+        let mut parts = Vec::new();
+        if !extensions.is_empty() {
+            parts.push(extensions.join(", "));
+        }
+        let media = s.signatures.media(n);
+        if !media.is_empty() {
+            parts.push(format!("signature ({})", media.join(", ")));
+        }
+        if parts.is_empty() {
+            return "nothing yet".into();
+        }
+        parts.join("; ")
+    }
+
+    /// RUY-2027: the spec's table of systems is the image's file, row by row and in its order: id,
+    /// name, libretro name, dat and what a file is recognised by. The Lane column is the spec's own.
+    #[test]
+    fn the_spec_table_is_the_image_file_row_by_row() {
+        let spec = include_str!("../../../docs/specs/03-services-and-apps.md");
+        let head = "| id | System | libretro name | dat | Recognised by | Lane |";
+        let rows: Vec<String> = spec
+            .lines()
+            .skip_while(|l| *l != head)
+            .skip(2) // the head and the line under it
+            .take_while(|l| l.starts_with('|'))
+            .map(|l| {
+                let cells: Vec<&str> = l.trim_matches('|').split('|').map(str::trim).collect();
+                assert_eq!(cells.len(), 6, "{l}");
+                format!("| {} |", cells[..5].join(" | "))
+            })
+            .collect();
+        let s = image_systems();
+        let expected: Vec<String> = s
+            .list()
+            .iter()
+            .enumerate()
+            .map(|(n, system)| {
+                format!(
+                    "| `{}` | {} | {} | {} | {} |",
+                    system.id,
+                    system.name,
+                    system.libretro,
+                    system.dat.map_or("none", DatSet::as_str),
+                    recognised_by(&s, n)
+                )
+            })
+            .collect();
+        for (row, want) in rows.iter().zip(&expected) {
+            assert_eq!(row, want, "docs/specs/03, 5.1: the row is not the file's");
+        }
+        assert_eq!(rows.len(), expected.len(), "docs/specs/03, 5.1: rows");
+    }
+
     /// RUY-1876: the image's table follows its conventions: an id is the community short name
     /// (`[a-z0-9]{1,32}`, no separator), a name and a libretro name are set, and a system's extension
     /// is lowercase `[a-z0-9]{1,8}` and never a disc image, an archive, `rom`, `cue` or `m3u`.
