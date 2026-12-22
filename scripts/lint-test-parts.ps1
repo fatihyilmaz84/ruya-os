@@ -2,7 +2,9 @@
 # map's word (green-marker.ps1), so what this lint cannot decide is a finding, never a warning.
 #   - Steps: every command in the `test` clause of dev.ps1 is a step in exactly one list (a part's `steps` or
 #     `core.steps`) or named in $Plumbing; every listed step is called there; every Test-*/Do-* function of
-#     dev.ps1 is reached from that clause ($OtherModes names the ones other modes own).
+#     dev.ps1 is reached from that clause ($OtherModes names the ones other modes own). A part's steps are all that
+#     its one `Invoke-Part "<part>" { ... }` runs: that call leaves them out when the part is reused (RUY-1998).
+#   - State: a part that runs something in WSL names the state `wsl`.
 #   - Harness: dev.ps1, the map, this lint and everything they dot-source, transitively.
 #   - Mapped: every file git knows matches harness, a part's inputs or core.only.
 #   - Inputs: a part's inputs (or harness) cover every repository path named in the files it reaches: for rust the .rs
@@ -32,10 +34,13 @@ $ErrorActionPreference = "Stop"
 $Git = "$env:ProgramFiles\Git\cmd\git.exe"
 if (-not (Test-Path -LiteralPath $Git)) { $Git = "git" }   # CI's Linux has no ProgramFiles
 
-# The tool fingerprints a part may name in `state` (RUY-1998 implements them).
+# The tool states a part may name in `state`: the cases of Get-StateText in lib-test-parts.ps1 (RUY-1998).
 $PartStates = @("rust", "qt", "python", "wsl")
 # What the `test` clause calls besides steps: it tests nothing.
-$Plumbing = @("Remove-Item", "ForEach-Object", "Write-Host", "Wait-LinuxBashBuilds", "Enter-HostLock", "Exit-HostLock", "Get-TreeState", "Get-AskedTree", "Get-TreeMove", "Write-GreenMarker")
+$Plumbing = @("Remove-Item", "ForEach-Object", "Write-Host", "Wait-LinuxBashBuilds", "Enter-HostLock", "Exit-HostLock", "Get-TreeState", "Get-AskedTree", "Get-TreeMove", "Start-Parts", "Invoke-Part", "Complete-Parts")
+# A command that runs something in the Linux distribution: a part that reaches one needs the state `wsl`.
+$LinuxCommands = '^(?:Invoke-LinuxBash|wsl(?:\.exe)?)$'
+
 # Test-*/Do-* functions that are no check of `test`: the modes `check` and `docs`.
 $OtherModes = @("Do-Check", "Do-Docs")
 # Rust helpers that take a path from the repository root: their callers are read, not their bodies.
@@ -85,7 +90,7 @@ function Get-RepoFiles([string]$Repo) {
 function New-LintState([string]$Repo, [string[]]$Files) {
     if (-not $Files) { $Files = Get-RepoFiles $Repo }
     $s = [pscustomobject]@{
-        Repo = $Repo; Files = $files; Known = @{}; Folders = @{}; Tops = @{}; TopRegex = ""; Leaves = @{}; PathMatcher = $null; NameMatcher = $null; PieceMatcher = $null; OwnNames = @{}; Tokens = @{}
+        Repo = $Repo; Files = $files; Known = @{}; Folders = @{}; Tops = @{}; TopRegex = ""; Leaves = @{}; PathMatcher = $null; NameMatcher = $null; PieceMatcher = $null; OwnNames = @{}; Linux = @{}; Tokens = @{}
         Problems = New-Object System.Collections.Generic.List[string]
         Reads = @{}                                                  # "part|path|folder?" -> the first reader
         Sites = New-Object System.Collections.Generic.List[object]   # what the lint could not decide
@@ -360,6 +365,7 @@ function Add-PowerShellReads($S, [string]$Part, [string]$File, $Node) {
     Add-TokenReads $S $Part $File $code
     Add-RootSites $S $Part $File $code
     foreach ($c in (Find-Ast $Node "CommandAst")) {
+        if ($c.GetCommandName() -match $LinuxCommands) { $S.Linux[$Part] = $File }
         # A top-level folder without quotes or a prefix: Join-Path $Repo docs, Set-Location docs.
         if ($c.GetCommandName() -in $PathCommands) {
             foreach ($a in ($c.CommandElements | Select-Object -Skip 1)) {
@@ -486,6 +492,24 @@ function Add-StepProblems($S, $Map, $Clause) {
         $called += $name
         if ($name -notin $listed -and $name -notin $Plumbing) { $S.Problems.Add("step $name of the test clause is in no part and not in core.steps") }
     }
+    $runs = @{}
+    foreach ($c in (Find-Ast $Clause "CommandAst")) {
+        if ($c.GetCommandName() -ne "Invoke-Part") { continue }
+        $name, $block = @($c.CommandElements | Select-Object -Skip 1)
+        if ($c.CommandElements.Count -ne 3 -or $name -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $block -isnot [System.Management.Automation.Language.ScriptBlockExpressionAst]) {
+            $S.Problems.Add("the lint cannot tell which part '$($c.Extent.Text)' runs"); continue
+        }
+        $part = $name.Value
+        $runs[$part] = 1 + $runs[$part]
+        if ($Map.Parts.Keys -cnotcontains $part) { $S.Problems.Add("Invoke-Part ${part}: no such part"); continue }
+        # The steps and nothing else, not even a condition around one of them.
+        $text = ($block.Extent.Text.Trim('{', '}', ' ', "`t", "`r", "`n") -split '\s*[;\n]\s*') -join '; '
+        if ($text -cne ($Map.Parts[$part].Steps -join '; ')) { $S.Problems.Add("Invoke-Part $part runs '$text', and the part's steps are '$($Map.Parts[$part].Steps -join '; ')'") }
+    }
+    foreach ($part in $Map.Parts.Keys) {
+        if ($runs[$part] -ne 1) { $S.Problems.Add("part $part has $([int]$runs[$part]) Invoke-Part calls in the test clause, wanted one") }
+        foreach ($s_ in $Map.Parts[$part].Steps) { if (@($called -eq $s_).Count -gt 1) { $S.Problems.Add("step $s_ of part $part runs $(@($called -eq $s_).Count) times in the test clause, wanted once") } }
+    }
     foreach ($s_ in ($listed | Select-Object -Unique)) { if ($s_ -notin $called) { $S.Problems.Add("step $s_ is listed, but the test clause does not call it") } }
     $reached = Get-ReachedFunctions $S $called
     foreach ($f in $S.Functions.Values) {
@@ -574,7 +598,8 @@ function Get-TestPartsProblems([string]$Repo, [string[]]$Files) {
     if ($Map.Parts.Contains("qt")) { Add-QtReads $S }
     $steps = @($Map.CoreSteps) + @($Map.Parts.Values | ForEach-Object { $_.Steps })
     foreach ($p in $Map.Parts.Keys) { Add-StepReads $S $p $Map.Parts[$p].Steps $steps }
-    # A docs-only change runs `dev.ps1 docs` alone: a core step is in it, or on core.no_docs and reads no doc.
+    foreach ($p in $Map.Parts.Keys) { if ($S.Linux[$p] -and "wsl" -cnotin $Map.Parts[$p].State) { $S.Problems.Add("part ${p}: $($S.Linux[$p]) runs something in WSL, and its state does not name wsl") } }
+    # `dev.ps1 docs` is every check that reads a doc (the round 2 of a docs-only change): a core step is in it, or on core.no_docs and reads no doc.
     $inDocs = Get-ReachedFunctions $S @("Do-Docs")
     foreach ($c in $Map.CoreSteps) {
         if ($c -notin $inDocs -and $c -notin $Map.NoDocs.Keys) { $S.Problems.Add("core step $c is not run by ``dev.ps1 docs`` and not on core.no_docs") }
@@ -631,7 +656,7 @@ function Test-VmChecks { & (Join-Path $PSScriptRoot "lint-vm-checks.ps1") }
 function Do-Docs { Test-Text }
 switch ($Command) {
     "docs" { Do-Docs }
-    "test" { Test-Text; Test-VmChecks; Do-Rust; Test-Selfs; Do-Shell; Write-GreenMarker $x }
+    "test" { Test-Text; Start-Parts $x; Invoke-Part "vmlint" { Test-VmChecks }; Invoke-Part "rust" { Do-Rust }; Test-Selfs; Invoke-Part "qt" { Do-Shell }; Complete-Parts $x }
 }
 '@
     $rust = @'
@@ -752,10 +777,19 @@ const HOSTILE: &str = "../../etc/passwd";
         @("a new dot-source in dev.ps1", "scripts/dev.ps1", "`$Units =", ". (Join-Path `$PSScriptRoot ${q}lib-three.ps1$q)`n`$Units =", "^scripts/lib-three\.ps1 is not in harness"),
         @("a new dot-source in a library of dev.ps1", "scripts/lib-two.ps1", "", ". (Join-Path `$PSScriptRoot ${q}lib-three.ps1$q)`n", "^scripts/lib-three\.ps1 is not in harness"),
         @("a dot-source of a variable", "scripts/dev.ps1", "`$Units =", ". `$Lib`n`$Units =", "cannot tell what '\. \`$Lib' dot-sources"),
-        @("a step in no list", "scripts/dev.ps1", "; Do-Rust;", "; Do-Rust; Test-Icons;", "^step Test-Icons of the test clause is in no part"),
-        @("a test clause that runs a script itself", "scripts/dev.ps1", "; Do-Rust;", "; Do-Rust; & (Join-Path `$PSScriptRoot ${q}lint-qt.ps1$q);", "^the test clause runs '.*lint-qt\.ps1"),
+        @("a step in no list", "scripts/dev.ps1", "; Test-Selfs; I", "; Test-Selfs; Test-Icons; I", "^step Test-Icons of the test clause is in no part"),
+        @("a test clause that runs a script itself", "scripts/dev.ps1", "; Test-Selfs; I", "; Test-Selfs; & (Join-Path `$PSScriptRoot ${q}lint-qt.ps1$q); I", "^the test clause runs '.*lint-qt\.ps1"),
         @("a step in two lists", "scripts/test-parts.json", "[${q}Test-Text$q,", "[${q}Do-Rust$q, ${q}Test-Text$q,", "^step Do-Rust is listed 2 times"),
-        @("a listed step the test clause does not call", "scripts/dev.ps1", "; Do-Rust;", ";", "^step Do-Rust is listed, but the test clause does not call it"),
+        @("a listed step the test clause does not call", "scripts/dev.ps1", "{ Do-Rust }", "{ }", "^step Do-Rust is listed, but the test clause does not call it"),
+        @("a part that runs another part's step", "scripts/dev.ps1", "${q}rust$q { Do-Rust }", "${q}rust$q { Do-Rust; Do-Shell }", "^Invoke-Part rust runs 'Do-Rust; Do-Shell', and the part's steps are 'Do-Rust'"),
+        @("a part with a core step in it", "scripts/dev.ps1", "${q}rust$q { Do-Rust }; Test-Selfs", "${q}rust$q { Do-Rust; Test-Selfs }", "^Invoke-Part rust runs 'Do-Rust; Test-Selfs'"),
+        @("a part whose step runs under a condition", "scripts/dev.ps1", "{ Do-Rust }", "{ if (`$x) { Do-Rust } }", "^Invoke-Part rust runs 'if "),
+        @("a part under another part's name", "scripts/dev.ps1", "${q}rust$q { Do-Rust }", "${q}qt$q { Do-Rust }", "^part qt has 2 Invoke-Part calls"),
+        @("a part's step outside Invoke-Part", "scripts/dev.ps1", "Invoke-Part ${q}rust$q { Do-Rust }", "Do-Rust", "^part rust has 0 Invoke-Part calls"),
+        @("a part's step a second time, outside", "scripts/dev.ps1", "; Test-Selfs; I", "; Test-Selfs; Do-Rust; I", "^step Do-Rust of part rust runs 2 times"),
+        @("a part named by a variable", "scripts/dev.ps1", "Invoke-Part ${q}rust$q", "Invoke-Part `$p", "^the lint cannot tell which part"),
+        @("a part nobody listed", "scripts/dev.ps1", "; Test-Selfs; I", "; Test-Selfs; Invoke-Part ${q}more$q { Test-Selfs }; I", "^Invoke-Part more: no such part"),
+        @("a part that runs in WSL without its state", $ps, "", "wsl -d X`n", "^part qt: scripts/lint-qt\.ps1 runs something in WSL"),
         @("an uncalled Test-* function", "scripts/dev.ps1", "function Do-Docs", "function Test-Lost { 1 }`nfunction Do-Docs", "^function Test-Lost of dev\.ps1 is never called"),
         @("an unmapped file", "new/file.txt", "", "x", "^new/file\.txt is in no part, not in harness and not in core\.only"),
         @("an unknown state", "scripts/test-parts.json", "[${q}wsl$q]", "[${q}wls$q]", "^part vmlint: unknown state 'wls'"),
