@@ -8,17 +8,18 @@ The procedure is in [`LEAD.md`](LEAD.md) (budgets, "Lead efficiency", the keep-a
 ## State after lead-112 (Opus 5.6, 2026-12-22)
 
 - **Pushed:** trains 7 to 12 (6d845550), train 13 if `git log origin/main` shows it. **Image 0.0.128** (4054a199, train 9) passed its VM queue and is on the Dell (logs `output/vm-0.0.128`, results on RUY-1638).
-- **Train 13** (`t/train-13`, worktree `ADR-A25`): 2147, 2173, 2166, 2164, a fix for CI's `lint` job (red since train 11, a Windows path in `lint-vm-checks.ps1`), these notes. After its push: those tickets to Done, and look that CI is green again.
+- **Train 13** (`t/train-13`, worktree `ADR-A25`): 2147, 2173, 2166, 2164, 2183, 2189, a fix for CI's `lint` job (red since train 11, a Windows path in `lint-vm-checks.ps1`), these notes. After its push: those tickets to Done, and look that CI is green again.
 - **Weekly plan:** reset by the owner at 23:01 (0 % used); the next reset is Friday 2026-12-25 18:00 UTC. Go on at full pace.
+
+Every lane has a "Handover:" comment on its ticket.
 
 | Lane | Branch (worktree `D:\dev\RuyaOS-worktrees\RUY-n`) | State |
 |---|---|---|
-| RUY-1882 Pin, Hide, the title's stop | t/RUY-1882-home-menus (3abf3309) | code and design approved (round 1); delta review of round 2 running; needs the icon font |
-| RUY-1883 Settings > Home, part 1 | t/RUY-1883-home-settings, on 1882 | building; includes the rule "Close game is never the first row" |
-| RUY-2116 power card B1, then 2171 (B2, the look) | t/RUY-2116-guide-hold (dc55ef22); t/RUY-2171-power-card-look on it | B1 approved; B2 building; merge both together |
-| RUY-2009 a port needs your copy, before install | t/RUY-2009-needs-copy-before-install, on train 13 | building |
-| RUY-2183 unsteady cover test | t/RUY-2183-steady-art-test, on train 13 | building |
-| RUY-2177 top bar at 720p TR, then 2180 focus ring | t/RUY-2177-top-bar | building |
+| RUY-1882 Pin, Hide, the title's stop | t/RUY-1882-home-menus (a241ec2d, WIP) | round 3: the menu scrolls at large text; undo checks, shots, lints missing, then delta review; needs the icon font |
+| RUY-1883 Settings > Home, part 1 | t/RUY-1883-home-settings (1ff8b49e), on 1882 | built; merge 1882 into it, shots, tst_profile_admin again, reviews |
+| RUY-2116 power card B1, then 2171 (B2, the look) | t/RUY-2116-guide-hold (dc55ef22); t/RUY-2171-power-card-look (12c0a890) on it | B1 approved; B2 built: undo checks, shots, lints, reviews missing; merge both together |
+| RUY-2009 a port needs your copy, before install | t/RUY-2009-needs-copy-before-install (39f105b2, WIP) | written, the shell never compiled to the end |
+| RUY-2177 top bar at 720p TR; 2180 focus ring on it; 2186 path lint; 2182 full name in Games | de7e3c1b; b4241298; c6859751; ad327668 (WIP) | 2177 and 2186 need reviews; 2180 needs its checks; 2182 has red tests |
 | Game page design | `refs/heads/claude/game-page-design-1dc012` (46b35c56) | not merged: waits for the owner's yes on two text changes; then 2151 to 2157 |
 
 **Merge conditions:** 1882 needs the icon font cut with three glyphs (`subset-icons.sh` downloads a 15 MB font and a pip wheel: the owner was asked, no answer yet), then its menu shots again. **No image and no Dell update with 1882 but without 1883**: a hidden row could not come back. 1882 and main (2083) clash in two rows of `04` only (keep both texts of "Options menu"; in "ROM game card" no Art card in search).
