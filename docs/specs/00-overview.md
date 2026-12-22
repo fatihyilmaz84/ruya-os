@@ -1314,7 +1314,7 @@ Today a non-zero end after READY is `crashed` (session.rs:2145-2153).
 The barrier pipe is app-run's own and goes only to systemd, never onto the bus: it joins the lint-shared-homes `fd-maker` allow-list with that reason.
 A barrier timeout loses the code and the shell shows today's toast.
 
-**Amendment 1: a game may declare exit codes that are a normal end — *Accepted (architect, 2026-12-22), RUY-2022; idea approved by the owner 2026-12-21; points 1 to 5 built (RUY-2022), verified on the host, the VM run is pending: `vm-play-check.sh exit-codes` and `exit-codes-windows`*.**
+**Amendment 1: a game may declare exit codes that are a normal end — *Accepted (architect, 2026-12-22), RUY-2022; idea approved by the owner 2026-12-21; points 1 to 5 built (RUY-2022), verified on image 0.0.127: `vm-play-check.sh exit-codes` and `exit-codes-windows`*.**
 1. `run.exit_codes` is an optional strict map in `play.json`: at most 16 keys, each a decimal status `"1"` to `"124"` with no leading zero, sign or space. The only value in format 1 is `"ok"`; anything else is refused. 0 is always a normal end.
 2. `ruya-play-launch` ends every failure of its own with 125, not 1. 125 and above cannot be declared: they are the launcher's, the shell convention's (126, 127, 128+signal) and app-run's (203).
 3. The launcher clears `exit_ok` when it reads its status file and writes the declared codes there in its last save before the `exec`. app-run reads them with the one reader and the freshness rule of points 1 and 2 above. When a `.play` ended by itself with a listed code, app-run logs the real code and ends 0. Session1, the play ledger and the shell then see a normal `quit`. No signal, status form or contract changes.

@@ -402,7 +402,7 @@ A Windows game keeps its saves in a Wine **prefix**, a fake `C:` drive. The cons
 
 The rows for 3 and for 5, 9, 99 and 116 are Windows conventions, **not measured on the console**.
 
-- **Windows games.** A Linux exit code has 8 bits, so of a Windows program's code only the lowest 8 can arrive (256 looks like 0). Whether a code of 1 to 124 arrives unchanged through Proton is **not measured yet** (`scripts/vm-play-check.sh exit-codes-windows` does that); through Wine it is not checked. Test yours on a console before you rely on it.
+- **Windows games.** A Linux exit code has 8 bits, so of a Windows program's code only the lowest 8 can arrive (256 looks like 0). Through Proton, 4 and 42 were measured to arrive unchanged (console image 0.0.127, `scripts/vm-play-check.sh exit-codes-windows`); other codes were not tried, and through Wine it is not checked. Test yours on a console before you rely on it.
 
 [`samples/hello-play-wine`](../../samples/hello-play-wine/README.md) declares a code for its command-line test program.
 
