@@ -1941,7 +1941,7 @@ exit 3
                Move = { param($c) Write-Code "dirty, then edited"; $c.Text = "(?m)^NOT RUN: the tree changed .*with uncommitted changes -> $(Short) with uncommitted changes" } }
             # A changed file that somebody is writing (the run's own redirected log) is read, on a free lock.
             @{ Tag = "writer"; Free = $true; Code = 4; Text = "self-check hook"
-               Arrange = { param($c) $c.Held = [IO.File]::Open((Join-Path $c.Tree "code.txt"), "Open", "Write", "Read") } }
+               Arrange = { param($c) Write-Code "dirty"; $c.Held = [IO.File]::Open((Join-Path $c.Tree "code.txt"), "Open", "Write", "Read") } }
             # A tree that cannot be read: at once before queueing ...
             @{ Tag = "before"; Wait = 5; Release = $left; Code = 3; Text = "(?m)^NOT RUN: git could not read the tree \("
                Arrange = { param($c) Break-Tree "config" } }
@@ -1970,7 +1970,6 @@ exit 3
         $template = $c.Tree
         $script:lockProcs = @()
         try {
-            $env:RUYA_FULLTEST_WAIT_SEC = "120"
             foreach ($c in $cases) {
                 $at = Join-Path $dir "case-$($c.Tag)"
                 New-Item -ItemType Directory -Force -Path $at | Out-Null
@@ -1980,7 +1979,9 @@ exit 3
                 $env:RUYA_FULLTEST_MUTEX = "$name-$($c.Tag)"; $env:RUYA_FULLTEST_TREE_REPO = $c.Tree
                 if (-not $c.Free) { $c.Lock = Enter-HostLock $env:RUYA_FULLTEST_MUTEX "check.json" "P" -TimeoutSec 30 -Resource "the check lock" 6>$null }
                 if ($c.Arrange) { & $c.Arrange $c }
-                if ($c.Wait) { $env:RUYA_FULLTEST_WAIT_SEC = "$($c.Wait)" } else { $env:RUYA_FULLTEST_WAIT_SEC = "120" }
+                # A case's own limit is past the deadline below: a run that should leave the queue and does not is a failure,
+                # not a late timeout with the same message.
+                if ($c.Wait) { $env:RUYA_FULLTEST_WAIT_SEC = "$($c.Wait)" } else { $env:RUYA_FULLTEST_WAIT_SEC = "600" }
                 if ($c.Note) { $env:RUYA_FULLTEST_NOTE_SEC = "$($c.Note)" } else { Remove-Item Env:\RUYA_FULLTEST_NOTE_SEC -ErrorAction SilentlyContinue }
                 $c.Process = Start-Process powershell.exe -PassThru -WindowStyle Hidden -RedirectStandardOutput $c.Out `
                     -ArgumentList @("-NoProfile", "-File", "`"$(Join-Path $PSScriptRoot 'dev.ps1')`"", "test")
@@ -1990,7 +1991,7 @@ exit 3
             $env:RUYA_LOCK_DIR = $dir
             $t = [Diagnostics.Stopwatch]::StartNew()
             $pending = $cases
-            while ($pending.Count -gt 0 -and $t.Elapsed.TotalSeconds -lt 180) {
+            while ($pending.Count -gt 0 -and $t.Elapsed.TotalSeconds -lt 90) {
                 foreach ($c in $pending) {
                     # Its wait line, not its record: the record is there before the first try of the mutex, and a
                     # release in between would hand it a free lock (no wait, so no look at the tree).
