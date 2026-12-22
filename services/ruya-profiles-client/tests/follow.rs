@@ -1,7 +1,9 @@
 //! `follow` and `follow_directory` against a Profiles1 on a connected pair: what each asks, what
 //! wakes it, and that only a whole answer reaches the service (ADR-062).
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ruya_contract_test::profiles1::Profiles1;
@@ -15,10 +17,17 @@ const DEADLINE: Duration = Duration::from_secs(20);
 fn directories(service: Connection, retry: Duration) -> Receiver<Vec<String>> {
     let (send, answers) = channel();
     std::thread::spawn(move || {
-        zbus::block_on(follow_directory(&service, "test", retry, true, |dir| {
-            let _ = send.send(ids(dir));
-            async {}
-        }))
+        zbus::block_on(follow_directory(
+            &service,
+            "test",
+            retry,
+            true,
+            || async {},
+            |(), dir| {
+                let _ = send.send(ids(dir));
+                async {}
+            },
+        ))
     });
     answers
 }
@@ -112,4 +121,31 @@ fn follow_reads_the_active_profile_and_follows_its_change() {
     profiles1.answer(Some(&["p2"]), Some(&[]));
     profiles1.profiles_changed();
     assert_eq!(next(), ("p2".to_owned(), vec!["p2".to_owned()]));
+}
+
+/// `apply` learns what was held before the lists were asked for, not what came while they were read.
+#[test]
+fn follow_directory_asks_what_is_held_before_it_reads() {
+    let (mut profiles1, service) = Profiles1::new(&["p1"], &[]);
+    let held = Arc::new(AtomicU32::new(1));
+    let (send, answers) = channel();
+    let held_back = profiles1.hold_guests();
+    let now = held.clone();
+    std::thread::spawn(move || {
+        zbus::block_on(follow_directory(
+            &service,
+            "test",
+            DEADLINE,
+            true,
+            || async { now.load(Ordering::SeqCst) },
+            |before, _| {
+                let _ = send.send(before);
+                async {}
+            },
+        ))
+    });
+    profiles1.calls("ListGuests");
+    held.store(2, Ordering::SeqCst);
+    drop(held_back);
+    assert_eq!(answers.recv_timeout(DEADLINE), Ok(1));
 }

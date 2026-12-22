@@ -1453,6 +1453,7 @@ name = "ruya-contract-test"
 version = "0.1.0"
 dependencies = [
  "async-io",
+ "async-lock",
  "futures-lite",
  "quick-xml",
  "zbus",

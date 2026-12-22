@@ -15,6 +15,7 @@ use zbus::zvariant::{OwnedValue, Value};
 use zbus::Connection;
 
 use ruya_play_format::resolve::Override;
+use ruya_profiles_client::Directory;
 use ruya_systems::Systems;
 
 use crate::added::{self, Added, Scope};
@@ -177,16 +178,27 @@ impl LibraryIface {
         self.show_steam(profile, read)
     }
 
-    /// Drops what the library keeps of every profile that is not in `profiles`, all that exist
-    /// (ADR-062): its choices and Home, when its Steam games first showed up, and its Steam items.
-    /// True when the served list changed. Writes the stores: for a thread that may block.
-    pub fn keep_profiles(&self, profiles: &BTreeSet<String>) -> bool {
-        let mut gone = self.choices.keep_profiles(profiles);
-        gone.extend(self.added.keep_profiles(profiles));
-        for profile in gone {
+    /// The profiles the library keeps something of, on disk or in memory. Reads the stores: for a
+    /// thread that may block.
+    pub fn profiles_held(&self) -> BTreeSet<String> {
+        let mut held = self.choices.profiles();
+        held.extend(self.added.profiles());
+        if let Ok(view) = self.view.lock() {
+            held.extend(view.profiles());
+        }
+        held
+    }
+
+    /// Drops what the library keeps of the profiles `gone` (ADR-062): their choices and Home, when
+    /// their Steam games first showed up, and their Steam items. True when the served list changed.
+    /// Writes the stores: for a thread that may block.
+    pub fn drop_profiles(&self, gone: &BTreeSet<String>) -> bool {
+        let mut dropped = self.choices.drop_profiles(gone);
+        dropped.extend(self.added.drop_profiles(gone));
+        for profile in dropped {
             eprintln!("ruya-library: the library data of {profile} removed with the profile");
         }
-        self.store(|view| view.keep_profiles(profiles))
+        self.store(|view| view.drop_profiles(gone))
     }
 
     /// Development (`--session`): the root-only calls take any caller, since nothing on the
@@ -647,32 +659,38 @@ pub const GAMEDATA_PATH: &str = "/org/ruyaos/GameData1";
 const PROFILES_RETRY: Duration = Duration::from_secs(5);
 
 /// Follows who exists for as long as the bus is up (ADR-062): every whole answer of Profiles1 (at
-/// start, on `ProfilesChanged`, when its name comes back) drops what the library keeps of a profile
-/// or a guest that is gone. No answer, an error or half an answer drops nothing: it does not come
-/// here. The store is written on the calling thread: call it from one of its own.
+/// start, on `ProfilesChanged`, when its name comes back) drops what the library held, before it
+/// asked, of a profile or a guest that is gone. No answer, an error or half an answer drops
+/// nothing: it does not come here. The store is read and written on the calling thread: call it
+/// from one of its own.
 pub async fn follow_profiles(connection: &Connection) {
-    let who = "ruya-library";
-    ruya_profiles_client::follow_directory(
-        connection,
-        who,
-        PROFILES_RETRY,
-        true,
-        |dir| async move {
-            match connection
-                .object_server()
-                .interface::<_, LibraryIface>(OBJECT_PATH)
-                .await
-            {
-                Ok(iface) => {
-                    if iface.get().await.keep_profiles(&dir.ids) {
-                        LibraryIface::announce(iface.signal_emitter()).await;
-                    }
-                }
-                Err(err) => eprintln!("ruya-library: interface not found: {err}"),
+    let library = || async {
+        let server = connection.object_server();
+        let iface = server.interface::<_, LibraryIface>(OBJECT_PATH).await;
+        iface
+            .map_err(|err| eprintln!("ruya-library: interface not found: {err}"))
+            .ok()
+    };
+    let held = || async {
+        match library().await {
+            Some(iface) => iface.get().await.profiles_held(),
+            None => BTreeSet::new(),
+        }
+    };
+    let drop_gone = |held: BTreeSet<String>, dir: Directory| async move {
+        let gone = &held - &dir.ids;
+        if gone.is_empty() {
+            return;
+        }
+        if let Some(iface) = library().await {
+            if iface.get().await.drop_profiles(&gone) {
+                LibraryIface::announce(iface.signal_emitter()).await;
             }
-        },
-    )
-    .await;
+        }
+    };
+    let who = "ruya-library";
+    ruya_profiles_client::follow_directory(connection, who, PROFILES_RETRY, true, held, drop_gone)
+        .await;
 }
 
 /// One `GameData1.ListEntries` page of the whole collection (an empty filter): its records, or why

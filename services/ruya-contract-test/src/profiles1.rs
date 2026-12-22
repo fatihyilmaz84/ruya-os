@@ -28,6 +28,8 @@ struct Answers {
     /// `guests` as it was at the last ListProfiles: what ListGuests answers, so a change by the
     /// test never falls between the two calls of one read.
     guests_of_read: List,
+    /// ListGuests answers while it can take this.
+    guests_gate: Arc<async_lock::Mutex<()>>,
 }
 
 /// ListProfiles' record: id, name, avatar colour, role, has PIN.
@@ -51,7 +53,9 @@ impl Served {
             .collect())
     }
 
-    fn list_guests(&self) -> fdo::Result<Vec<(String, String, u32)>> {
+    async fn list_guests(&self) -> fdo::Result<Vec<(String, String, u32)>> {
+        let gate = self.0.lock().unwrap().guests_gate.clone();
+        gate.lock().await;
         let ids = self.0.lock().unwrap().guests_of_read.clone();
         let ids = ids.ok_or_else(|| fdo::Error::Failed("no guests".into()))?;
         Ok(ids
@@ -123,6 +127,12 @@ impl Profiles1 {
         let mut answers = self.answers.lock().unwrap();
         answers.profiles = own(profiles);
         answers.guests = own(guests);
+    }
+
+    /// ListGuests gets no answer until the guard is dropped: the test acts between the two lists.
+    pub fn hold_guests(&self) -> async_lock::MutexGuardArc<()> {
+        let gate = self.answers.lock().unwrap().guests_gate.clone();
+        gate.lock_arc_blocking()
     }
 
     /// Who is active from now on (no signal).

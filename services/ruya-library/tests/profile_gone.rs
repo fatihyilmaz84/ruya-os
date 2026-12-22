@@ -15,19 +15,21 @@ mod common;
 use common::{steam_read, Lister};
 
 /// The library of a console where p1, p2 and `all-profiles` (a valid id) have a Home, Steam games
-/// and a copy moved aside, and the console its Play with layer with a copy.
+/// a copy moved aside and a write that never ended, and the console its Play with layer with a copy.
 struct Library {
     iface: InterfaceRef<LibraryIface>,
     connection: Connection,
     state: tempfile::TempDir,
+    lister: Lister,
 }
 
 const PROFILES: [&str; 3] = ["p1", "p2", "all-profiles"];
 const CONSOLE: &str = r#"{"format":1,"play_with":{"system:psx":"org.example.Emu"}}"#;
 
 fn serve(connection: Connection, state: tempfile::TempDir) -> Library {
+    let lister = Lister::default();
     let lib = LibraryIface::new(Sources {
-        lister: Box::new(Lister::default()),
+        lister: Box::new(lister.clone()),
         play_root: "/nonexistent".into(),
         play_runners: "/nonexistent".into(),
         choices_dir: state.path().to_path_buf(),
@@ -40,6 +42,7 @@ fn serve(connection: Connection, state: tempfile::TempDir) -> Library {
         iface,
         connection,
         state,
+        lister,
     }
 }
 
@@ -55,11 +58,12 @@ impl Library {
                     .unwrap());
             });
             library.write(&format!("{profile}.json.corrupt-1700000000"), "{");
-            library.write(&format!("{profile}.json.corrupt-1700000001"), "{");
+            library.write(&format!("{profile}.json.tmp"), "{");
         }
         library.write(CONSOLE_FILE, CONSOLE);
         library.write(&format!("{CONSOLE_FILE}.corrupt-1700000000"), "{");
         library.write(&format!("{ADDED_FILE}.corrupt-1700000000"), "{");
+        library.write(&format!("{CONSOLE_FILE}.tmp"), "{");
         library
     }
 
@@ -85,7 +89,7 @@ impl Library {
         let files = names(self.state.path());
         let files = files
             .iter()
-            .filter(|n| **n == own || n.starts_with(&format!("{own}.corrupt-")));
+            .filter(|n| **n == own || n.starts_with(&format!("{own}.")));
         let added = std::fs::read(self.state.path().join(ADDED_FILE)).unwrap();
         let added: Json = serde_json::from_slice(&added).unwrap();
         let baseline = format!("steam:{profile}");
@@ -126,8 +130,12 @@ impl Library {
         let console = std::fs::read_to_string(self.state.path().join(CONSOLE_FILE));
         assert_eq!(console.unwrap(), CONSOLE, "{at}");
         let files = names(self.state.path());
-        for name in [CONSOLE_FILE, ADDED_FILE] {
-            let copy = format!("{name}.corrupt-1700000000");
+        for (name, end) in [
+            (CONSOLE_FILE, "corrupt-1700000000"),
+            (CONSOLE_FILE, "tmp"),
+            (ADDED_FILE, "corrupt-1700000000"),
+        ] {
+            let copy = format!("{name}.{end}");
             assert!(files.contains(&copy), "{copy}, {at}: {files:?}");
         }
     }
@@ -214,4 +222,52 @@ fn the_list_of_a_removed_active_profile_is_announced() {
     library.follow(&mut profiles1);
     profiles1.signal("ItemsChanged");
     assert_eq!(library.with(|lib| lib.list().len()), 0);
+}
+
+/// A profile made after ListProfiles answered is in neither list of that read; what it stored before
+/// ListGuests answers is a living player's.
+#[test]
+fn what_is_stored_between_the_two_lists_stays() {
+    let (mut profiles1, service) = Profiles1::new(&["p1"], &[]);
+    let library = Library::new(service);
+    let held_back = profiles1.hold_guests();
+    library.follow(&mut profiles1);
+    profiles1.calls("ListGuests"); // ListProfiles has answered, without p9
+    library.with(|lib| {
+        lib.put_steam("p9", steam_read(&["70"], &[], true));
+        lib.change_home("p9", |home, _| home.set_row_hidden("continue", true))
+            .unwrap();
+    });
+    profiles1.answer(Some(&["p1", "p9"]), Some(&[]));
+    drop(held_back);
+    profiles1.settle();
+    assert_eq!(library.kept("p9"), (1, true, true, 1));
+    assert!(library.hides_continue("p9"));
+
+    profiles1.answer(Some(&["p1"]), Some(&[]));
+    profiles1.settle();
+    assert_eq!(library.kept("p9"), (0, false, false, 0), "it is gone later");
+}
+
+/// The links of a removed active profile no longer group the console's games.
+#[test]
+fn the_choices_of_a_removed_active_profile_are_forgotten() {
+    let (mut profiles1, service) = Profiles1::new(&["p1"], &[]);
+    let library = Library::new(service);
+    let (a, b) = ("org.example.A", "org.example.B");
+    library
+        .lister
+        .set(&format!("{a}\tA\tflathub\n{b}\tB\tflathub\n"));
+    let games = library.with(|lib| {
+        lib.refresh();
+        lib.put_steam("p2", steam_read(&[], &[], true));
+        lib.activate("p2").unwrap();
+        lib.link("p2", &format!("flatpak:{a}"), &format!("flatpak:{b}"))
+            .unwrap();
+        lib.list().len()
+    });
+    assert_eq!(games, 1, "linked");
+    library.follow(&mut profiles1);
+    profiles1.signal("ItemsChanged");
+    assert_eq!(library.with(|lib| lib.list().len()), 2);
 }

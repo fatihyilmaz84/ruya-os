@@ -11,4 +11,5 @@ publish = false
 zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }  # p2p: the Profiles1 stand-in on a connected pair (ADR-062)
 futures-lite = "2"  # the stand-in's message stream; both already in the tree through zbus
 async-io = "2"  # its deadline
+async-lock = "3"  # holds an answer back; already in the tree through zbus
 quick-xml = "0.37"  # reads the contract and zbus's introspection (already in the tree through ruya-store)

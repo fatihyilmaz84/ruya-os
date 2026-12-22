@@ -200,10 +200,13 @@ pub fn valid_file_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
+/// After a file's name in the name of its temporary file.
+pub const TMP_SUFFIX: &str = ".tmp";
+
 /// The temporary file [`Dir::write`] uses for `name`: `<name>.tmp`, next to it.
 pub fn temp_name(name: &OsStr) -> OsString {
     let mut tmp = name.to_os_string();
-    tmp.push(".tmp");
+    tmp.push(TMP_SUFFIX);
     tmp
 }
 

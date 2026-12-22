@@ -159,20 +159,31 @@ pub async fn follow<F, Fut>(
 
 /// [`follow`] without the active profile, for a service that keeps something per profile and drops
 /// what belongs to nobody (ADR-062): ListProfiles and ListGuests now and again on ProfilesChanged
-/// and on the name coming back. It reads no property and follows no PropertiesChanged. `apply` gets
-/// whole answers only: no answer, an error or one list of the two never reaches it.
-pub async fn follow_directory<F, Fut>(
+/// and on the name coming back. It reads no property and follows no PropertiesChanged.
+///
+/// `held` says, before each read, whose state the service holds; `apply` gets that with the answer.
+/// Only what was held before the read may be dropped: a profile made between the two calls is in
+/// neither list, and what it stored meanwhile must stay. `apply` gets whole answers only: no
+/// answer, an error or one list of the two never reaches it.
+pub async fn follow_directory<H, HFut, T, F, Fut>(
     connection: &Connection,
     who: &str,
     retry: Duration,
     answering: bool,
-    apply: F,
+    held: H,
+    mut apply: F,
 ) where
-    F: FnMut(Directory) -> Fut,
+    H: Fn() -> HFut,
+    HFut: Future<Output = T>,
+    F: FnMut(T, Directory) -> Fut,
     Fut: Future<Output = ()>,
 {
     let changes = directory_changes(connection).await;
-    let read = || directory(connection);
+    let read = || async {
+        let before = held().await;
+        Ok((before, directory(connection).await?))
+    };
+    let apply = |(before, dir)| apply(before, dir);
     follow_answers(who, retry, answering, changes, read, apply).await;
 }
 

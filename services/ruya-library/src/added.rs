@@ -126,21 +126,24 @@ impl AddedState {
         changed
     }
 
-    /// Drops the Steam record and baseline of every profile that is not in `profiles`: who they were.
-    fn keep_profiles(&mut self, profiles: &BTreeSet<String>) -> BTreeSet<String> {
-        let gone: BTreeSet<String> = self
-            .baseline
+    /// The profiles with a Steam record or baseline.
+    fn profiles(&self) -> BTreeSet<String> {
+        self.baseline
             .iter()
             .filter_map(|b| b.strip_prefix(STEAM_BASELINE))
             .chain(self.steam.keys().map(String::as_str))
-            .filter(|profile| !profiles.contains(*profile))
             .map(str::to_owned)
-            .collect();
-        for profile in &gone {
+            .collect()
+    }
+
+    /// Drops the Steam record and baseline of the profiles `gone`: who of them had one.
+    fn drop_profiles(&mut self, gone: &BTreeSet<String>) -> BTreeSet<String> {
+        let dropped = &self.profiles() & gone;
+        for profile in &dropped {
             self.baseline.remove(&Scope::Steam(profile).baseline());
             self.steam.remove(profile);
         }
-        gone
+        dropped
     }
 
     /// When `id` of `scope` first showed up: 0 when unknown (a baseline item, or none).
@@ -277,16 +280,24 @@ impl Added {
         self
     }
 
-    /// Drops the Steam record and baseline of every profile that is not in `profiles` (ADR-062):
-    /// who they were, none when the store cannot be written (logged by `store.rs`; the next answer
-    /// of Profiles1 tries again).
-    pub fn keep_profiles(&self, profiles: &BTreeSet<String>) -> BTreeSet<String> {
-        let mut gone = BTreeSet::new();
+    /// The profiles with a Steam record or baseline; none when the store cannot be read (logged by
+    /// `store.rs`).
+    pub fn profiles(&self) -> BTreeSet<String> {
+        Store::load(&self.path)
+            .map(|state: AddedState| state.profiles())
+            .unwrap_or_default()
+    }
+
+    /// Drops the Steam record and baseline of the profiles `gone` (ADR-062): who of them had one,
+    /// nobody when the store cannot be written (logged by `store.rs`; the next answer of Profiles1
+    /// tries again).
+    pub fn drop_profiles(&self, gone: &BTreeSet<String>) -> BTreeSet<String> {
+        let mut dropped = BTreeSet::new();
         let stored = self.store.change(&self.path, |state: &mut AddedState| {
-            gone = state.keep_profiles(profiles);
-            Ok(!gone.is_empty())
+            dropped = state.drop_profiles(gone);
+            Ok(!dropped.is_empty())
         });
-        stored.map(|_| gone).unwrap_or_default()
+        stored.map(|_| dropped).unwrap_or_default()
     }
 
     /// The store takes `scan`, a read of `scope` (its baseline, its new items, its gone ones),

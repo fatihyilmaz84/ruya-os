@@ -94,7 +94,8 @@ pub fn valid_choice(choice: &str) -> bool {
     ruya_play_launch::parse_choice(choice).is_some()
 }
 
-/// The profile whose file (`<id>.json`), or a copy of it moved aside, `name` is. The console's files
+/// The profile whose file (`<id>.json`), a copy of it moved aside or the temporary file of a write
+/// that never ended (a power cut) `name` is. The console's files
 /// have a dot before their `.json`, so they are nobody's; `all-profiles.json` is the profile
 /// `all-profiles`' file.
 fn profile_of(name: &str) -> Option<&str> {
@@ -257,21 +258,27 @@ impl Choices {
         self.store.change(&self.path(profile), change)
     }
 
-    /// Removes the file, and its copies moved aside, of every profile that is not in `profiles`
-    /// (ADR-062): who they were. What cannot be removed is logged and stays until the next answer
-    /// of Profiles1.
-    pub fn keep_profiles(&self, profiles: &BTreeSet<String>) -> BTreeSet<String> {
-        let removed = self
-            .store
-            .remove(|name| profile_of(name).is_some_and(|id| !profiles.contains(id)))
+    /// The profiles with a file, a copy of it moved aside or a write that never ended; none when the
+    /// folder cannot be read (logged).
+    pub fn profiles(&self) -> BTreeSet<String> {
+        self.names_of(self.store.names())
+    }
+
+    /// Removes those files of the profiles `gone` (ADR-062): who of them had one. What cannot be
+    /// removed is logged and stays until the next answer of Profiles1.
+    pub fn drop_profiles(&self, gone: &BTreeSet<String>) -> BTreeSet<String> {
+        let of_gone = |name: &str| profile_of(name).is_some_and(|id| gone.contains(id));
+        self.names_of(self.store.remove(of_gone))
+    }
+
+    /// Whose files `names` are.
+    fn names_of(&self, names: std::io::Result<Vec<String>>) -> BTreeSet<String> {
+        names
             .unwrap_or_else(|err| {
-                eprintln!(
-                    "ruya-library: {} cannot be cleaned up: {err}",
-                    self.dir().display()
-                );
+                let dir = self.dir().display();
+                eprintln!("ruya-library: {dir} cannot be read or cleaned up: {err}");
                 Vec::new()
-            });
-        removed
+            })
             .iter()
             .filter_map(|name| profile_of(name))
             .map(str::to_owned)

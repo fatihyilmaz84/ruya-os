@@ -3388,6 +3388,38 @@ for c in "silent|FAIL: PinItem steam:70: 0 HomeChanged" "stranger|FAIL: PinItem 
     expect_contains "vm-library-check.sh homesteps, bug ${c%%|*}: caught" "$out" "${c#*|}"
     [ "$rc" = 1 ] && pass "vm-library-check.sh homesteps, bug ${c%%|*}: exit 1" || fail "vm-library-check.sh homesteps, bug ${c%%|*}: exit $rc"
 done
+# RUY-971 (ADR-062): home and runners keep state across a restart of ruya-library for a profile that exists: madeprofile
+# makes it and removes it against a fake Profiles1 whose log names each call; the admin signs in only when it is active.
+mp="$tmp/madeprofile"; mkdir -p "$mp/bin"
+cat > "$mp/bin/busctl" <<'FAKEEOF'
+#!/usr/bin/env bash
+case "$*" in
+*ListProfiles) [ "$FAKE_BUG" = nobody ] && echo 'a(ssssb) 0' || echo 'a(ssssb) 1 "p1" "Check Admin" "#3a5bd9" "admin" true';;
+*ActiveProfile) [ "$FAKE_BUG" = active ] && echo 's "p7"' || echo 's "p1"';;
+*CreateProfile*) echo "create ${*: -5}" >> "$MP_LOG"; [ "$FAKE_BUG" = refused ] && echo 'ssuu "not-allowed" "" 0 0' || echo 'ssuu "ok" "p7" 0 0';;
+*SwitchTo*) echo "switch ${*: -2}" >> "$MP_LOG"; echo 'suu "ok" 0 0';;
+*DeleteProfile*) echo "delete ${*: -3}" >> "$MP_LOG"; [ "$FAKE_BUG" = stays ] && echo 'suu "failed" 0 0' || echo 'suu "ok" 0 0';;
+esac
+FAKEEOF
+chmod +x "$mp/bin/busctl"
+mprun() { : > "$mp/log"; MP_LOG="$mp/log" FAKE_BUG="${1:-}" PATH="$mp/bin:$PATH" bash "$here/vm-library-check.sh" madeprofile 2>&1; }
+out="$(mprun)"; rc=$?
+[ "$rc" = 0 ] && pass "vm-library-check.sh madeprofile: exit 0" || fail "vm-library-check.sh madeprofile: exit $rc: $out"
+[ "$(cat "$mp/log")" = "create p1 1234 Check Profile standard 
+delete p1 1234 p7" ] && pass "vm-library-check.sh madeprofile: made, then removed, nobody signed in" || fail "vm-library-check.sh madeprofile: calls: $(cat "$mp/log")"
+mprun active >/dev/null
+grep -q '^switch p1' "$mp/log" && pass "vm-library-check.sh madeprofile: the admin signs in when the made profile is active" || fail "vm-library-check.sh madeprofile, active: $(cat "$mp/log")"
+for c in "nobody|FAIL: a profile is needed" "refused|FAIL: CreateProfile Check Profile" "stays|FAIL: DeleteProfile p7"; do
+    out="$(mprun "${c%%|*}")"; rc=$?
+    expect_contains "vm-library-check.sh madeprofile, ${c%%|*}: caught" "$out" "${c#*|}"
+    [ "$rc" = 1 ] && pass "vm-library-check.sh madeprofile, ${c%%|*}: exit 1" || fail "vm-library-check.sh madeprofile, ${c%%|*}: exit $rc"
+done
+for c in home runners; do
+    body="$(sed -n "/^${c}_check() {/,/^}/p" "$here/vm-library-check.sh")"
+    made="$(echo "$body" | grep -n '="$made_profile"' | cut -d: -f1 | head -1)"; again="$(echo "$body" | grep -n 'systemctl restart ruya-library' | cut -d: -f1 | head -1)"
+    [ -n "$made" ] && [ -n "$again" ] && [ "$made" -lt "$again" ] && pass "vm-library-check.sh $c: what a restart must keep is a real profile's" \
+        || fail "vm-library-check.sh $c: state across a restart for an id the check did not make"
+done
 # RUY-1454: imagejudge reads ListItems (busctl --json=short): an app in the image's installation and in --system is
 # ONE record of one installation; the image-only app is one record; a repeated record, a second installation or
 # another source fails.
