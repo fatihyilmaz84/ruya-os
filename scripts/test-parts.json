@@ -24,6 +24,7 @@
         "apps/**",
         "shell/art/pads/**",
         "shell/src/library/MockLibraryBackend.cpp",
+        "shell/src/profiles/Profiles.cpp",
         "rust-toolchain.toml",
         "CLAUDE.md",
         "scripts/vm-roms-probe.py",
@@ -128,6 +129,7 @@
     ]
   },
   "declared": [
+    { "file": "services/ruya-contract-test/tests/profile_state.rs", "part": "rust", "anchor": "repo_file(file)", "reads": ["services/*/src/dbus.rs", "shell/src/profiles/Profiles.cpp"], "why": "the files its table UNITS names" },
     { "file": "services/ruya-flatpak/tests/escape.rs", "part": "rust", "anchor": "repo().join(top)", "reads": ["samples/*/*.json", "apps/*/*.json"], "why": "the Flatpak manifests of every sample and app: the test lists both folders" },
     { "file": "services/ruya-pack/tests/guide.rs", "part": "rust", "anchor": "repo(doc)", "reads": ["docs/developers/play-packages.md", "docs/specs/05-play-packages.md"], "why": "a loop over the two documents with runner.json examples" },
     { "file": "services/ruya-play/build.rs", "part": "rust", "anchor": "std::env::var(\"CARGO_MANIFEST_DIR\")", "reads": ["services/ruya-play-format/tests/hostile.rs"], "why": "the build script makes hostile_cases.rs from it" },

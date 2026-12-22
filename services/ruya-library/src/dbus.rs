@@ -1,10 +1,11 @@
 //! org.ruyaos.Library1 on D-Bus. Thin adapter: the rules live in `catalog.rs`, `view.rs`,
 //! `games.rs`, `home.rs`, `profile_items.rs`, `runners.rs`, `play_with.rs` and `choices.rs`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use zbus::interface;
 use zbus::message::Header;
@@ -14,6 +15,7 @@ use zbus::zvariant::{OwnedValue, Value};
 use zbus::Connection;
 
 use ruya_play_format::resolve::Override;
+use ruya_profiles_client::Directory;
 use ruya_systems::Systems;
 
 use crate::added::{self, Added, Scope};
@@ -174,6 +176,29 @@ impl LibraryIface {
     pub fn put_steam(&self, profile: &str, mut read: Scan) -> bool {
         self.added.stamp(Scope::Steam(profile), &mut read);
         self.show_steam(profile, read)
+    }
+
+    /// The profiles the library keeps something of, on disk or in memory. Reads the stores: for a
+    /// thread that may block.
+    pub fn profiles_held(&self) -> BTreeSet<String> {
+        let mut held = self.choices.profiles();
+        held.extend(self.added.profiles());
+        if let Ok(view) = self.view.lock() {
+            held.extend(view.profiles());
+        }
+        held
+    }
+
+    /// Drops what the library keeps of the profiles `gone` (ADR-062): their choices and Home, when
+    /// their Steam games first showed up, and their Steam items. True when the served list changed.
+    /// Writes the stores: for a thread that may block.
+    pub fn drop_profiles(&self, gone: &BTreeSet<String>) -> bool {
+        let mut dropped = self.choices.drop_profiles(gone);
+        dropped.extend(self.added.drop_profiles(gone));
+        for profile in dropped {
+            eprintln!("ruya-library: the library data of {profile} removed with the profile");
+        }
+        self.store(|view| view.drop_profiles(gone))
     }
 
     /// Development (`--session`): the root-only calls take any caller, since nothing on the
@@ -630,30 +655,42 @@ impl LibraryIface {
 pub const GAMEDATA_NAME: &str = "org.ruyaos.GameData1";
 pub const GAMEDATA_PATH: &str = "/org/ruyaos/GameData1";
 
-/// Profiles1 (ADR-048 A13.1): ruya-library calls its `ListGuests` only (its `method_callers`
-/// entry), for SetPlayWith's rule that a temporary guest may not set the all-profiles layer.
-pub const PROFILES_NAME: &str = "org.ruyaos.Profiles1";
-pub const PROFILES_PATH: &str = "/org/ruyaos/Profiles1";
+/// How often Profiles1 is asked again while it does not answer.
+const PROFILES_RETRY: Duration = Duration::from_secs(5);
 
-/// The ids of Profiles1's live temporary guests (`ListGuests`, `a(ssu)`: id, avatar colour,
-/// number). A plain method call, no proxy: a proxy's property cache could ask `GetAll`, which the
-/// allow-list does not hold. (Not the shared Profiles1 client's `fetch`: it reads the kept
-/// profiles and the ActiveProfile property too, and that crate's `follow` would make this service
-/// a Profiles1 follower in lint-bus-policies' eyes.)
-pub async fn temporary_guests(connection: &Connection) -> Result<Vec<String>, String> {
-    let reply = connection
-        .call_method(
-            Some(PROFILES_NAME),
-            PROFILES_PATH,
-            Some(PROFILES_NAME),
-            "ListGuests",
-            &(),
-        )
-        .await
-        .map_err(|err| err.to_string())?;
-    let guests: Vec<(String, String, u32)> =
-        reply.body().deserialize().map_err(|err| err.to_string())?;
-    Ok(guests.into_iter().map(|(id, _, _)| id).collect())
+/// Follows who exists for as long as the bus is up (ADR-062): every whole answer of Profiles1 (at
+/// start, on `ProfilesChanged`, when its name comes back) drops what the library held, before it
+/// asked, of a profile or a guest that is gone. No answer, an error or half an answer drops
+/// nothing: it does not come here. The store is read and written on the calling thread: call it
+/// from one of its own.
+pub async fn follow_profiles(connection: &Connection) {
+    let library = || async {
+        let server = connection.object_server();
+        let iface = server.interface::<_, LibraryIface>(OBJECT_PATH).await;
+        iface
+            .map_err(|err| eprintln!("ruya-library: interface not found: {err}"))
+            .ok()
+    };
+    let held = || async {
+        match library().await {
+            Some(iface) => iface.get().await.profiles_held(),
+            None => BTreeSet::new(),
+        }
+    };
+    let drop_gone = |held: BTreeSet<String>, dir: Directory| async move {
+        let gone = &held - &dir.ids;
+        if gone.is_empty() {
+            return;
+        }
+        if let Some(iface) = library().await {
+            if iface.get().await.drop_profiles(&gone) {
+                LibraryIface::announce(iface.signal_emitter()).await;
+            }
+        }
+    };
+    let who = "ruya-library";
+    ruya_profiles_client::follow_directory(connection, who, PROFILES_RETRY, true, held, drop_gone)
+        .await;
 }
 
 /// One `GameData1.ListEntries` page of the whole collection (an empty filter): its records, or why
@@ -1100,7 +1137,9 @@ impl LibraryIface {
             if let Err(status) = self.check_play_with(profile, key, app) {
                 return status.as_str().to_owned();
             }
-            temporary_guests(connection).await
+            ruya_profiles_client::temporary_guests(connection)
+                .await
+                .map_err(|err| err.to_string())
         } else {
             Ok(Vec::new())
         };

@@ -34,6 +34,7 @@ Item {
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             Input.mockAddStoredConsoleProfile("p77")
             Input.mockAddStoredConsoleProfile("p4")
+            DeviceSettings.setPerformanceOverlay("p77", true)
             // Profiles is made by this call; its first refresh answers after it, ListGuests failing.
             Profiles.mockFailGuests("listGuests", "failed", 1)
             tryVerify(() => Profiles.profiles.length === 3)
@@ -44,12 +45,14 @@ Item {
             compare(calls("StoredConsoleProfiles").length, 0, "ListGuests failed: no sweep")
             compare(calls("ForgetConsoleProfile").length, 0)
             compare(Input.mockStoredConsoleProfiles(), ["p4", "p77"])
+            verify(DeviceSettings.performanceOverlay("p77"), "nor of the overlay switches")
 
             // Both lists answer: the sweep asks, and its answer waits.
             Input.mockHoldStoredConsoleProfiles(true)
             Profiles.refresh()
             tryVerify(() => calls("StoredConsoleProfiles").length === 1)
             compare(storedSpy.count, 0)
+            verify(!DeviceSettings.performanceOverlay("p77"))
             // While it waits, p4 is made (the mock's next id) and listed...
             Profiles.createProfile("p1", "1234", "Late Player", "standard", "")
             tryVerify(() => listedIds() === "p1,p2,p3,p4", 2000, listedIds())
