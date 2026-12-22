@@ -82,7 +82,7 @@ impl Folders {
 }
 
 /// Where an import finds what it needs: the shell's media folder (`volume::MEDIA_DIR`), the
-/// staging folder (`mover::STAGE_DIR`) and the import helper's socket
+/// staging folder (`fsio::STAGE_DIR`) and the import helper's socket
 /// (`ruya_romimport_wire::wire::SOCKET`); `main.rs` reads overrides from the environment.
 #[derive(Debug, Clone)]
 pub struct ImportPlaces {
@@ -95,7 +95,7 @@ impl Default for ImportPlaces {
     fn default() -> ImportPlaces {
         ImportPlaces {
             media: PathBuf::from(volume::MEDIA_DIR),
-            stage: PathBuf::from(crate::mover::STAGE_DIR),
+            stage: PathBuf::from(crate::fsio::STAGE_DIR),
             socket: PathBuf::from(ruya_romimport_wire::wire::SOCKET),
         }
     }

@@ -191,6 +191,13 @@ pub const LIMIT_NOFILE: usize = 4096;
 const _: () = assert!(FD_COPIES * MAX_FDS_IN_FLIGHT + BASE_FDS <= LIMIT_NOFILE);
 /// How long a request waits for its answer before it ends `cancelled`.
 pub const REQUEST_FOR: Duration = Duration::from_secs(600);
+/// How long after its first call an instance's `hash` and `pick` requests wait for its launch record
+/// before the shell is asked (ADR-048 A24): one look of ruya-session for the scope (1 s) and
+/// `GrantLaunch`'s 2 s call, on a loaded boot.
+pub const LAUNCH_RECORD_WAIT: Duration = Duration::from_secs(8);
+/// The most instances the door keeps the first call's time of. One past it is not kept: its requests
+/// go to the shell at once, as before A24 (a sandbox can start sub-sandboxes, each an instance).
+pub const MAX_IDENTIFIED: usize = 4096;
 /// After this many requests the player cancelled or denied, an instance's every further request
 /// ends `cancelled` at once until it ends.
 pub const MAX_REFUSALS: u32 = 3;

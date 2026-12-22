@@ -3573,7 +3573,12 @@ out="$(bash "$here/vm-play-check.sh" runid "$short" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && [ "${#out}" -le "$rust_max" ] && pass "vm-play-check.sh runid: an id that fits the limit passes" || fail "vm-play-check.sh runid: '$out' (rc $rc)"
 grep -q 'appid="\$(run_id "\$appid")"' "$here/vm-play-check.sh" && grep -q 'with_id "\$zip" "\$work/run.play.zip"' "$here/vm-play-check.sh" && pass "vm-play-check.sh check builds every package from the run-id copy (RUY-879)" || fail "vm-play-check.sh check: not built from the run-id copy"
 ids="$(grep -o 'appid="\$(pkg_id "\$appid" [a-z]*)"' "$here/vm-play-check.sh" | sort | tr '\n' ' ')"
-[ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" rollback)" appid="$(pkg_id "$appid" romdoor)" appid="$(pkg_id "$appid" running)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, rollback, rom-door, running, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887, RUY-1245, RUY-1265)" || fail "vm-play-check.sh: mode ids '$ids'"
+[ "$ids" = 'appid="$(pkg_id "$appid" perms)" appid="$(pkg_id "$appid" remove)" appid="$(pkg_id "$appid" rollback)" appid="$(pkg_id "$appid" running)" appid="$(pkg_id "$appid" verify)" ' ] && pass "vm-play-check.sh: remove, rollback, running, verify and perms install under their own ids, through pkg_id (RUY-877, RUY-887, RUY-1245, RUY-1265)" || fail "vm-play-check.sh: mode ids '$ids'"
+# rom-door and rom-tile share rom_door_ready, which installs under the part it is given (RUY-1994).
+parts="$(grep -o '^    rom_door_ready [a-z]*' "$here/vm-play-check.sh" | tr -s ' \n' ' ')"
+[ "$parts" = " rom_door_ready romdoor rom_door_ready romtile " ] && sed -n '/^rom_door_ready() {$/,/^}$/p' "$here/vm-play-check.sh" | grep -qF 'part="$1"' \
+    && sed -n '/^rom_door_ready() {$/,/^}$/p' "$here/vm-play-check.sh" | grep -qF 'appid="$(pkg_id "$appid" "$part")"' \
+    && pass "vm-play-check.sh: rom-door and rom-tile install under their own ids, through pkg_id" || fail "vm-play-check.sh: the ROM modes' parts are '$parts'"
 ! grep -Eq 'appid="\$appid\.|run_id\(\) \{ echo' "$here/vm-play-check.sh" && pass "vm-play-check.sh: no id is made by appending a dotted part (RUY-887)" || fail "vm-play-check.sh: an id with an appended dotted part"
 # RUY-887: every mode's id keeps a last part with '-' valid (verify, perms, the library check, check).
 for part in verify perms library; do
@@ -5266,6 +5271,10 @@ if tool == "busctl":
             print('s "ok"')
         elif "--json=short" not in args:
             print('sa{sv}aa{sv}aa{sv}aa{sv} "ok" 1 "state" s "finished" 0 0 0')
+        elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
+            # RUY-2060 (import): the zipped cartridge's drive, its scan ended.
+            rec = {"state": var("s", "finished"), "status": var("s", "ok"), "reason": var("s", "")}
+            print(json.dumps(var("sa{sv}aa{sv}aa{sv}aa{sv}", ["ok", rec, [], [], []])))
         elif os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature", "Signed.iso")):
             # RUY-1899 (signature): the synthetic xiso is the xbox row (sig_row: the "" row, as before the signature);
             # RUY-1900: the PlayStation discs are the psx and ps2 rows (sig_ps_row: one "" row of both, as before A19).
@@ -5335,7 +5344,12 @@ if tool == "busctl":
                 one = lambda eid, system, name: {"id": eid, "system": system, "title": "t", "added": 0, "primary": 0, "discs": 1,
                                                  "members": [{"name": name, "size": 16, "sha1": "0" * 40}]}
                 sig = os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-signature")
-                if os.path.isfile(os.path.join(sig, "Signed.iso")):
+                if os.path.isfile(os.path.join(os.environ["ROMS_MEDIA"], "STICK", "ruya-roms-check", "cart.zip")):
+                    # RUY-2060: the zipped cartridge under the chosen nes (zip_not_chosen: nothing, as the mover
+                    # that chose every archive entry by the "" row).
+                    if "zip_not_chosen" not in bugs:
+                        doc["entries"].append(one("a" * 32, "nes", "Zipped.nes"))
+                elif os.path.isfile(os.path.join(sig, "Signed.iso")):
                     # RUY-1899 (signature): the xiso filed under xbox and copied into xbox/<id>/ (sig_needs_system: under "",
                     # as the mover did before the signature; sig_no_file: the index names it, the file is not there).
                     # RUY-1900: Ps1.bin under psx, Ps2.iso under ps2 (sig_ps2_as_psx: both under psx, a lookup that took
@@ -6080,7 +6094,9 @@ for want in "PASS: ruya-romimport.socket is active" "PASS: $rt/ruya-romimport.so
     "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the five new ids" \
     "PASS: JobChanged carried the owner and the final state" "PASS: ManageList (as ruya-platform) has the nes and the snes file" \
     "PASS: ListEntries (as ruya-platform) lists the nes and the snes file" "PASS: CancelJob by another profile, not an admin, is not-allowed" \
-    "PASS: CancelJob of the finished job by its owner is ok" "PASS: the imported entries are deleted again" "ALL CHECKS PASSED"; do
+    "PASS: CancelJob of the finished job by its owner is ok" "PASS: the imported entries are deleted again" \
+    "PASS: Import of the scan with systems [nes] answers ok and a job id" "PASS: the zipped import's job finished ok in its copy phase" \
+    "PASS: the zipped cartridge is filed under the chosen nes, and nothing else" "ALL CHECKS PASSED"; do
     expect_contains "roms import: $want" "$out" "$want"
 done
 expect_lacks "roms import: no FAIL when all is well" "$out" "FAIL"
@@ -6126,7 +6142,8 @@ for case in "no_signals:FAIL: EntriesChanged carried 0 new ids" \
     "no_signals:FAIL: JobChanged carried the owner" "few_ids:FAIL: EntriesChanged carried 3 new ids, want 5" \
     "bus_members:FAIL: ManageList (as ruya-platform) has the nes and the snes file" "nes_unlisted:FAIL: ListEntries (as ruya-platform) lists the nes and the snes file" \
     "bus_header_whole:FAIL: the headered .smc is found by its dump's sha1" "bus_header_zero:FAIL: the headered .smc is found by its dump's sha1" \
-    "cancel_any:FAIL: CancelJob by another profile"; do
+    "cancel_any:FAIL: CancelJob by another profile" \
+    "zip_not_chosen:FAIL: the zipped cartridge is filed under the chosen nes"; do
     roms_case import "$case"
 done
 #@@ section roms-scan uses roms-fake
@@ -7229,16 +7246,16 @@ printf '#!/bin/sh\ncase "$1" in seedids) [ -z "$2" ] && echo "%s %s" ;; seed) [ 
 chmod +x "$rr/bin"/* "$rr/rom-reader"
 platrr() { # FAKE_BUG in the environment; $1: the sample's binary (default the fake one)
     rm -rf "$rr/work" "$rr/home/.var" "$rr/running" "$rr/answers"
-    # vmt-wait: RUY-2050 platform-rom-reader: the sample's lines are awaited 2 s, not on their event or a sentinel
-    FAKE_APP=${fixture_ns}.TestRomReader FAKE_DIR="$rr" FAKE_HOME="$rr/home" FAKE_SET="$rr_set" PLAT_WORK="$rr/work" PLAT_RR_WAIT=2 PLAT_ROM_READER="${1:-$rr/rom-reader}" \
+    # vmt-wait: RUY-2050 platform-rom-reader: the sample's lines and its request are awaited 2 s, not on their event or a sentinel
+    FAKE_APP=${fixture_ns}.TestRomReader FAKE_DIR="$rr" FAKE_HOME="$rr/home" FAKE_SET="$rr_set" PLAT_WORK="$rr/work" PLAT_RR_WAIT=2 PLAT_C8_WAIT=2 PLAT_ROM_READER="${1:-$rr/rom-reader}" \
         PLAT_ROMS_CHECK="$rr/roms-check.sh" PLAT_ROMS_COLL="$rr/coll" \
         RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$rr/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" rom-reader 2>&1
 }
 out="$(platrr)"
 d1sha="$(sha1sum "$rr/coll/nes/$rr_set/d1.bin" | cut -d' ' -f1)"
 for want in "GameData1 holds the seeded nes entries" "the rom-reader fixture is built" "Launch rom-reader: ok" \
-    "RequestRomAccess(\"pick\") from the sandbox: ok" "ListAccessRequests as the shell names the request" \
-    "AnswerAccess once $rr_set: ok" "RomAccessResponse: ok" \
+    "RequestRomAccess(\"pick\") from the sandbox: ok" "ListAccessRequests as the shell names the request (rom-reader)" \
+    "AnswerAccess once $rr_set (rom-reader): ok" "RomAccessResponse: ok" \
     "member d1.bin: 16 bytes, sha1 $d1sha, as the record says" "d2.bin opens by its name next to the path" \
     "the seeded set has its five members" "the path to open is the m3u's link in the app's runtime folder" \
     "rom-reader is done" "ALL CHECKS PASSED"; do
@@ -7248,8 +7265,8 @@ expect_lacks "platform rom-reader: no FAIL when all is well" "$out" "FAIL"
 expect_contains "platform rom-reader: the answer is once, with the set alone" "$(cat "$rr/answers")" "ssas 0123456789abcdef0123456789abcdef once 1 $rr_set"
 [ ! -e "$rr/running" ] && pass "platform rom-reader: the app is stopped at the end" || fail "platform rom-reader: the app is left running"
 for case in "no_request:FAIL: RequestRomAccess from the sandbox: 'RequestRomAccess: not-allowed'" \
-    "no_listed:FAIL: ListAccessRequests as the shell names no request" \
-    "answer_refused:FAIL: AnswerAccess once $rr_set: s \"invalid-argument\"" \
+    "no_listed:FAIL: the app (rom-reader) asked for nothing" \
+    "answer_refused:FAIL: AnswerAccess once $rr_set (rom-reader): s \"invalid-argument\"" \
     "cancelled:FAIL: RomAccessResponse: 'RomAccessResponse: cancelled'" \
     "wrong_sha:FAIL: rom-reader on d1.bin: 'member d1.bin: 16 bytes, sha1 0000" \
     "not_record:FAIL: a member is not as its record says" \
@@ -7344,7 +7361,7 @@ out="$(STALE=1 platc8)"
 expect_contains "platform chip8: a stale save and frame count are removed at the start" "$out" "PASS: display hash: c22c935b after 60 frames"
 expect_contains "platform chip8: a stale save does not make the first start a restore" "$out" "PASS: save: none, a new game"
 expect_contains "platform chip8: with stale data it ends passed" "$out" "ALL CHECKS PASSED"
-for case in "no_listed:FAIL: chip8 (first) asked for nothing" \
+for case in "no_listed:FAIL: the app (first) asked for nothing" \
     "answer_refused:FAIL: AnswerAccess once $c8_id (first): s \"invalid-argument\"" \
     "cancelled:FAIL: the first run of chip8 has no 'Register: ok'" \
     "wrong_hash:FAIL: the first run of chip8 has no 'display hash: c22c935b after 60 frames'" \
@@ -7364,14 +7381,10 @@ out="$(platc8 "" "$c8/none.hex"; echo "exit $?")"
 expect_contains "platform chip8: without the ROM's text it is SKIPPED, naming the file to copy" "$out" "SKIPPED: no test ROM text at $c8/none.hex: copy samples/chip8/rom/test.ch8.hex"
 expect_contains "platform chip8: without the ROM's text it exits 2" "$out" "exit 2"
 
-#@@ section play-rom-door
-# RUY-1937, RUY-1973: vm-play-check.sh rom-door (ADR-039 amendment). The source folder it builds (rompkg) from the sample's
-# package zip, a fake chip8 and the libraries a fake ldd names; the wrapper (payload/run) run on the host with a fake
-# loader and chip8 (it passes --rom on and logs the sha1 of the fd); the judges of the port's log and of state.json with
-# a bug variant each (no fd, no --rom, another sha1, no code, another code); the one system-bus line it expects is the
-# trust crate's golden grant; the parse of `flatpak info --show-permissions` keeps that line; without the sample, its ROM
-# text or its package it is SKIPPED.
-echo "== vm-play-check.sh rom-door: the ROM-door sample as a .play, requires.rom and the door's one line (RUY-1937, RUY-1973) =="
+#@@ shared rom-door-fake
+# The ROM-door sample for the sections play-rom-door and play-rom-tile: a package zip of its shape, a fake chip8, the
+# libraries a fake ldd names, the source folder made of them (rdpkg), its wrapper run on the host (rdrun, its log $rdlog)
+# and the judge of that log (rdjudge).
 rd="$tmp/romdoor"; mkdir -p "$rd/bin" "$rd/libs"
 python3 - "$rd/in.zip" <<'PY'
 import json, sys, zipfile
@@ -7407,6 +7420,18 @@ printf '\t$rd/libs/ld-linux-x86-64.so.2 (0x00007f0000001000)\n'
 LDDEOF
 chmod +x "$rd/bin/ldd" "$rd/chip8"
 rdpkg() { PATH="$rd/bin:$PATH" bash "$here/vm-play-check.sh" rompkg "$rd/in.zip" "$rd/out" org.example.x_romdoor "$rd/chip8" "$@"; }
+rdrun() { mkdir -p "$rd/xdg"; XDG_DATA_HOME="$rd/xdg" sh "$rd/out/payload/run" "$@"; }
+rdlog="$rd/xdg/platform.log"
+rdjudge() { bash "$here/vm-play-check.sh" romlogjudge "$rdlog" "${1:-$rd/rom.bin}" 2>&1; }
+
+#@@ section play-rom-door uses rom-door-fake
+# RUY-1937, RUY-1973: vm-play-check.sh rom-door (ADR-039 amendment). The source folder it builds (rompkg) from the sample's
+# package zip, a fake chip8 and the libraries a fake ldd names; the wrapper (payload/run) run on the host with a fake
+# loader and chip8 (it passes --rom on and logs the sha1 of the fd); the judges of the port's log and of state.json with
+# a bug variant each (no fd, no --rom, another sha1, no code, another code); the one system-bus line it expects is the
+# trust crate's golden grant; the parse of `flatpak info --show-permissions` keeps that line; without the sample, its ROM
+# text or its package it is SKIPPED.
+echo "== vm-play-check.sh rom-door: the ROM-door sample as a .play, requires.rom and the door's one line (RUY-1937, RUY-1973) =="
 rdjson() { python3 -c 'import json, sys; m = json.load(open(sys.argv[1], encoding="utf-8")); print(m["id"], m["run"]["command"], m.get("requires", {}).get("rom", [{}])[0].get("sha1"))' "$rd/out/play.json" 2>&1; }
 if rdpkg; then pass "rompkg: the folder is written"; else fail "rompkg: status $?"; fi
 got="$(rdjson)"
@@ -7429,9 +7454,6 @@ got="$(rdjson)"
 rdpkg || fail "rompkg again: status $?"
 printf 'a test rom\n' > "$rd/rom.bin"
 rdsha="$(sha1sum "$rd/rom.bin" | cut -d' ' -f1)"
-rdrun() { mkdir -p "$rd/xdg"; XDG_DATA_HOME="$rd/xdg" sh "$rd/out/payload/run" "$@"; }
-rdlog="$rd/xdg/platform.log"
-rdjudge() { bash "$here/vm-play-check.sh" romlogjudge "$rdlog" "${1:-$rd/rom.bin}" 2>&1; }
 rdrun --rom /proc/self/fd/9 9< "$rd/rom.bin"
 grep -qxF 'ARGS: --rom /proc/self/fd/9 --headless 60' "$rdlog" \
     && pass "payload/run passes --rom <fd path> on to chip8 unchanged, adding only --headless 60" || fail "payload/run's chip8 got: $(grep ARGS "$rdlog")"
@@ -7503,6 +7525,158 @@ printf '12 0A\n' > "$rd/test.hex"
 out="$(PLAY_CHIP8="$rd/chip8" PLAY_CHIP8_HEX="$rd/test.hex" PLAY_ROMPKG="$rd/none.zip" bash "$here/vm-play-check.sh" rom-door 2>&1; echo "exit $?")"
 expect_contains "rom-door: without the sample's package it is SKIPPED, naming how to make it" "$out" "SKIPPED: no sample package at $rd/none.zip: zip samples/hello-recomp/package"
 expect_contains "rom-door: without the sample's package it exits 2" "$out" "exit 2"
+
+#@@ section play-rom-tile slow uses rom-door-fake
+# RUY-1994 (ADR-048 A24): vm-play-check.sh rom-tile. Its own code (rom_tile_checks, rom_door_ready, rom_door_install,
+# rom_door_choice, start_app, start_monitor, rom_end and the judges, as the file has them) runs over a fake console: busctl is
+# a bash function whose Launch and LaunchItem write what Session1 and Platform1 put on the bus and run the port's own
+# wrapper with the ROM, vm-roms-check.sh and vm-platform-check.sh next to it are fakes (c8_rom is the real one), and /var/home
+# is a folder here. A bug variant breaks one fact and ends on the port's AppExited, never on a deadline. Where the sample's
+# libraries are installed (the Fedora WSL distribution), the real samples/chip8 is built and judged too.
+echo "== vm-play-check.sh rom-tile: a start from the ROM's tile shows no card, a start from the page shows it at once (RUY-1994) =="
+ti="$tmp/romtile"; mkdir -p "$ti/guest" "$ti/bin"
+python3 - "$here/../samples/hello-recomp/package" "$ti/package.zip" <<'PY'
+import os, sys, zipfile
+src, out = sys.argv[1:3]
+with zipfile.ZipFile(out, "w") as z:
+    for top, _, files in os.walk(src):
+        for f in files:
+            path = os.path.join(top, f)
+            z.write(path, os.path.relpath(path, src).replace(os.sep, "/"))
+PY
+ti_id=c0ffee00000000000000000000000008
+# The fakes next to the check: the seed, and the helpers of vm-platform-check.sh it asks for (`platform`).
+cat > "$ti/guest/vm-roms-check.sh" <<ROMSEOF
+#!/bin/sh
+case "\$1" in seedids) echo $ti_id ;; seed) echo "ALL CHECKS PASSED" ;; esac
+ROMSEOF
+{
+    echo "c8_hex='$here/../samples/chip8/rom/test.ch8.hex' c8_bytes=418"
+    sed -n '/^c8_rom() {$/,/^}$/p' "$here/vm-platform-check.sh"
+    cat <<'PLATEOF'
+play_with_as_shell() { case "$1" in PlayWithCandidates) echo "sas \"ok\" 1 \"play.$appid\"" ;; *) echo 's "ok"' ;; esac; }
+grants_since() { if has four_records; then echo 4; else echo 5; fi; }
+answer_once() {
+    if has page_none; then bad "the app ($2) asked for nothing: "; bus_exit; return 1; fi
+    ok "AnswerAccess once $1 ($2): ok"
+    bus_msg signal RomAccessResponse '"req6","ok",[]'; port_plays; bus_exit
+}
+PLATEOF
+} > "$ti/guest/vm-platform-check.sh"
+# The fake console. A start's messages: Session1's AppStarted and AppExited, the launcher's request and its end.
+cat > "$ti/fakes.sh" <<'FAKEEOF'
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+ok() { echo "PASS: $*"; }
+bad() { echo "FAIL: $*"; fail=1; }
+# Every line is on the bus before the check looks for it: its polls and the monitor's settling time need no real time.
+sleep() { :; }
+bus_now=1000000000
+bus_msg() { # <type> <member> <data...>, at $bus_now (microseconds)
+    local ts="\"timestamp-realtime\":$bus_now,"
+    has no_times && ts=""
+    printf '{"type":"%s",%s"member":"%s","payload":{"data":[%s]}}\n' "$1" "$ts" "$2" "$3" >> "$work/signals.log"
+}
+bus_exit() { bus_msg signal AppExited "\"i\",\"play.$appid\",0,\"quit\""; }
+port_plays() { # the installed package's wrapper, with the ROM as an inherited fd
+    local given="$rom"
+    has other_rom && { printf 'another rom\n' > "$work/other"; given="$work/other"; }
+    mkdir -p "${log%/*}"
+    XDG_DATA_HOME="${log%/*}" sh "$work/romdoor-1/payload/run" --rom /proc/self/fd/9 9< "$given"
+}
+busctl() {
+    local member="" n
+    case "$*" in *" monitor "*) echo "$*" > "$work/monitored"; return 0 ;; *" LaunchItem "*) member=LaunchItem ;; *" Launch "*) member=Launch ;; esac
+    n="$(($(cat "$work/starts" 2>/dev/null || echo 0) + 1))"; echo "$n" > "$work/starts"
+    echo "$member ${*: -2:1}" >> "$work/launches"
+    bus_msg signal AppStarted "\"i\",\"play.$appid\""
+    if [ "$member" = Launch ]; then
+        bus_msg method_call RequestRomAccess '"hash",{}'
+        bus_now=$((bus_now + 400000)); has page_late && bus_now=$((bus_now + 7600000))
+        # Another app's card is not this one's.
+        bus_msg signal AccessRequested '"other","p1","org.example.Other","pick",{}'
+        has page_none || bus_msg signal AccessRequested "\"req6\",\"p1\",\"play.$appid\",\"hash\",{}"
+    else
+        # record_first: the record was there, the launcher found the ROM held and asked nothing.
+        if ! has record_first; then
+            bus_msg method_call RequestRomAccess '"hash",{}'
+            has card && [ "$n" = 3 ] && bus_msg signal AccessRequested "\"req$n\",\"p1\",\"play.$appid\",\"hash\",{}"
+            if has cancels; then bus_msg method_call CancelRomAccess "\"req$n\""; fi
+            has wait_stuck && [ "$n" = 2 ] || bus_msg signal RomAccessResponse "\"req$n\",\"ok\",[\"$id\"]"
+        fi
+        has wait_stuck && [ "$n" = 2 ] || port_plays
+        bus_exit
+    fi
+    echo 'ss "ok" "i"'
+}
+as_shell() { "$@"; }
+dev_mode() { :; }
+launch_profile() { lprof=p1; }
+sign_in() { :; }
+pkg_id() { echo "$1_$2"; }
+install_wait() { [ -s "$1" ] && echo ok || echo "no package at $1"; }
+FAKEEOF
+printf '#!/bin/sh\n# ruya-pack build <dir> -o <file>\n[ -f "$2/play.json" ] && [ -x "$2/payload/run" ] && cp "$2/play.json" "$4"\n' > "$ti/bin/ruya-pack"; chmod +x "$ti/bin/ruya-pack"
+{
+    cat "$ti/fakes.sh"
+    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal start_app expect_exit start_monitor rom_door_install rom_door_ready rom_door_choice rom_tile_checks; do
+        sed -n "/^$f() {\$/,/^}\$/p" "$here/vm-play-check.sh"
+    done
+    sed -n '/^rom_end() /p; /^platform() /p' "$here/vm-play-check.sh"
+    echo 'set -u'
+    echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_choice=""'
+    echo 'appid=org.example.hello'
+    echo 'rom_tile_checks; echo "fail=$fail"'
+} | sed "s|/var/home|$ti/home|g" > "$ti/run.sh"
+for f in rom_tile_checks rom_door_ready rom_door_install rom_wait_judge rom_end platform; do
+    grep -q "^$f() " "$ti/run.sh" || fail "rom-tile fixture: $f is not taken from vm-play-check.sh"
+done
+romtile() { # FAKE_BUG in the environment; $1: the chip8 to install (default the fake one), $2: the ldd that names its libraries
+    rm -rf "${ti:?}/work" "${ti:?}/home" "${ti:?}/state"; mkdir -p "$ti/work"
+    rd_bin="${1:-$rd/chip8}" rd_hex="$here/../samples/chip8/rom/test.ch8.hex" rd_pkg="$ti/package.zip" work="$ti/work" state="$ti/state" \
+        pack="$ti/bin/ruya-pack" PATH="${2-$rd/bin:}$PATH" bash -c '. "$1"' "$ti/guest/vm-play-check.sh" "$ti/run.sh" 2>&1
+}
+out="$(romtile)"
+for want in "the sample installs (developer mode)" "start 1: the port read the ROM through its fd" "start 5: the port read the ROM through its fd" \
+    "ruya-session sent the door five launch records with $ti_id" "five starts from the tile: 5 request(s), each ended, no card; 5 of 5 asked before their launch record came" \
+    "the start from the page: the card came 0.4 s after the request" \
+    "the port read the ROM the shell gave" "fail=0"; do
+    expect_contains "rom-tile: $want" "$out" "$want"
+done
+expect_lacks "rom-tile: no FAIL when all is well" "$out" "FAIL"
+want="$(printf 'LaunchItem rom:%s\n' $ti_id $ti_id $ti_id $ti_id $ti_id; echo "Launch play.org.example.hello_romtile")"
+[ "$(cat "$ti/work/launches")" = "$want" ] && pass "rom-tile: five starts of rom:<id>, then one of the port itself" || fail "rom-tile started: $(tr '\n' ' ' < "$ti/work/launches")"
+expect_contains "rom-tile: the monitor hears Platform1 too" "$(cat "$ti/work/monitored")" "org.ruyaos.Session1 org.ruyaos.Platform1"
+out="$(FAKE_BUG=cancels,wait_stuck romtile)"
+expect_contains "rom-tile: a request the launcher cancelled itself has ended" "$out" "five starts from the tile: 5 request(s), each ended, no card"
+for case in "record_first:FAIL: 0 of 5 starts asked before their launch record came: this run proves nothing of A24, run rom-tile again" \
+    "card:FAIL: five starts from the tile: the shell was asked 1 time(s) for a ROM the player started it with" \
+    "wait_stuck:FAIL: five starts from the tile: 5 request(s) and 4 end(s): a wait did not end" \
+    "wait_stuck:FAIL: start 2 of rom:$ti_id: no log at" \
+    "page_late:FAIL: the start from the page: the card came 8.0 s after the request, want within 3 s" \
+    "page_none:FAIL: the app (rom-tile page) asked for nothing" \
+    "no_times:FAIL: the start from the page: no AccessRequested with a timestamp after the last request (1 card(s))" \
+    "other_rom:FAIL: start 1 of rom:$ti_id: the port's ROM has sha1" \
+    "four_records:FAIL: launch records with $ti_id: 4, want 5"; do
+    out="$(FAKE_BUG="${case%%:*}" romtile)"
+    expect_contains "rom-tile: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "rom-tile: ${case%%:*} ends failed" "$out" "fail=1"
+done
+: > "$ti/empty.log"
+expect_contains "romwaitjudge: a page start that asked nothing FAILs" "$(bash "$here/vm-play-check.sh" romwaitjudge "$ti/empty.log" play.x page)" "FAIL: no RequestRomAccess on the bus"
+out="$(PLAY_CHIP8="$ti/none" bash "$here/vm-play-check.sh" rom-tile 2>&1; echo "exit $?")"
+expect_contains "rom-tile: without the built sample it is SKIPPED" "$out" "SKIPPED: no chip8 at $ti/none"
+expect_contains "rom-tile: without the built sample it exits 2" "$out" "exit 2"
+# The real sample against the same judges: the fake chip8 above must not be kinder than it.
+if command -v cc >/dev/null 2>&1 && pkg-config --exists sdl3 libsystemd 2>/dev/null; then
+    cp -r "$here/../samples/chip8" "$ti/chip8" && make -C "$ti/chip8" chip8 > "$ti/make.log" 2>&1 || fail "rom-tile: samples/chip8 does not build: $(tail -n 3 "$ti/make.log" | tr '\n' ' ')"
+    out="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy romtile "$ti/chip8/chip8" "")"
+    expect_contains "rom-tile: the real samples/chip8 passes the port's judge" "$out" "start 5: the port read the ROM through its fd"
+    expect_contains "rom-tile: the real samples/chip8: no FAIL" "$out" "fail=0"
+    out="$(FAKE_BUG=other_rom SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy romtile "$ti/chip8/chip8" "")"
+    expect_contains "rom-tile: the real samples/chip8 with another ROM FAILs" "$out" "FAIL: start 1 of rom:$ti_id: the port's ROM has sha1"
+else
+    echo "    --   rom-tile: samples/chip8 is not built here (no cc, sdl3 or libsystemd): only the fake one was judged"
+fi
 
 #@@ shared sandbox-fake
 # RUY-1456: vm-platform-check.sh sandbox (ADR-048 A15.2, amendment (a), (c), (f)): the global override's link, the
@@ -7929,7 +8103,7 @@ got="$(fin busy pass)"
     && pass "play: a failed cleanup makes the verdict FAIL (no FAIL after a PASS line) and exit 1" || fail "play: a failed cleanup: $got"
 got="$(fin ok fail)"
 [ "$(echo "$got" | tail -2 | head -1)" = "vm-play-check perms: FAIL" ] && [ "$(echo "$got" | tail -1)" = "rc=1" ] && pass "play: a failed step ends with the FAIL verdict and exit 1" || fail "play: a failed step: $got"
-grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 9 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
+grep -c '^    finish "vm-play-check ' "$pcs" | grep -qx 10 && [ "$(grep -c '^finish "vm-play-check"$' "$pcs")" = 1 ] && ! grep -q 'echo "vm-play-check [a-z-]*: PASS" ||' "$pcs" \
     && pass "play: every mode with the EXIT trap ends through finish" || fail "play: a mode prints its verdict before the cleanup"
 # the check mode stops the app it launched and waits for its end before the cleanup removes it
 stop_fn="$(sed -n '/^stop_wait() {/,/^}/p' "$pcs")"

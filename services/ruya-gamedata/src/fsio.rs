@@ -1,17 +1,16 @@
-//! The mover's real folders and system calls (split from `mover.rs`, RUY-1809): the collection
-//! folder ([`CollectionDir`]), the state folder ([`StateDir`]), a job's staging folder
-//! (`StageJob`, Linux), the free bytes ([`free_bytes`]), the random source ([`random_bytes`]) and
-//! the lock error every holder maps ([`poisoned`]). The rules that use them stay in `mover.rs`.
+//! The storage of the collection's changes (split from `mover.rs`, RUY-1809, RUY-1930): the traits
+//! the mover, Delete, FixMatch and the sweep write through ([`CollectionFs`], [`StateStore`],
+//! [`Staging`]), the names of the state and staging places ([`PENDING_FILE`], [`STAGE_DIR`]), and
+//! their real folders and system calls: the collection folder ([`CollectionDir`]), the state folder
+//! ([`StateDir`]), a job's staging folder (`StageJob`, Linux), the free bytes ([`free_bytes`]), the
+//! random source ([`random_bytes`]) and the lock error every holder maps ([`poisoned`]). The rules
+//! that use them are in `mover.rs`, `manage.rs` and `pending.rs`; this module knows none of them.
 
-use std::io;
+use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 
 use crate::index::INDEX_FILE;
 use crate::layout::{self, FILE_MODE};
-use crate::mover::{CollectionFs, StateStore};
-#[cfg(target_os = "linux")]
-use crate::mover::{StagedStat, Staging};
-use crate::pending::{MAX_PENDING, PENDING_FILE};
 use crate::status::Status;
 use ruya_ids::ENTRY_ID_BYTES;
 
@@ -19,6 +18,75 @@ use ruya_ids::ENTRY_ID_BYTES;
 pub(crate) fn poisoned<T>(_: T) -> Status {
     eprintln!("ruya-gamedata: the collection's lock is poisoned");
     Status::Failed
+}
+
+/// The import's staging folder (`tmpfiles.d/ruyaos.conf`, 2770 ruya-gamedata:ruya-romstage).
+pub const STAGE_DIR: &str = "/var/lib/ruyaos/romstage";
+
+/// The planned sets of the running job, in the service's state folder beside the index.
+pub const PENDING_FILE: &str = "pending.json";
+/// The largest pending file read (a job of 100 000 entries is about 7 MiB).
+pub const MAX_PENDING: u64 = 16 * 1024 * 1024;
+
+/// What `fstat` of an opened staged file says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StagedStat {
+    pub regular: bool,
+    pub links: u64,
+    pub uid: u32,
+    pub size: u64,
+}
+
+/// The job's staging folder `<job>/` (`StageJob` on Linux, a fake in tests).
+pub trait Staging {
+    type File: Read + Seek;
+    /// Open `<job>/<staged>` for reading (never through a link) and `fstat` the handle.
+    fn open(&mut self, staged: u32) -> io::Result<(Self::File, StagedStat)>;
+    /// Remove `<job>/<staged>`.
+    fn remove(&mut self, staged: u32) -> io::Result<()>;
+}
+
+/// The collection's writes, below its root (`CollectionDir`, or a fake in tests). `dir` is a
+/// system folder (`layout::system_dir`), `id` an entry id.
+pub trait CollectionFs {
+    /// An open hidden set folder.
+    type Set;
+    type File: Write;
+    /// A member of an open set folder, opened again for reading.
+    type Member: Read + Seek;
+    /// Make `<dir>/.<id>/` (0700) empty: whatever is there is removed first, never followed.
+    fn start_set(&mut self, dir: &str, id: &str) -> io::Result<Self::Set>;
+    /// Create the member `name` in the set folder, exclusively, with mode 0644.
+    fn create(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::File>;
+    /// Flush a member's bytes (`fsync`).
+    fn finish(&mut self, file: Self::File) -> io::Result<()>;
+    /// Open the member `name` of the set folder for reading, never through a link (the mover's
+    /// confirm read of its own copy, ADR-048 A18 point 6).
+    fn open_member(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::Member>;
+    /// Flush the set folder, rename `<dir>/.<id>` to `<dir>/<id>` and flush `<dir>`.
+    fn commit_set(&mut self, set: Self::Set, dir: &str, id: &str) -> io::Result<()>;
+    /// Remove `<dir>/<name>` (a set folder or a hidden one) and what is in it, never through a
+    /// link; nothing there is not an error.
+    fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()>;
+    /// Rename the set folder `<from>/<id>` to `<to>/<id>` whole (FixMatch of the system; `<to>`
+    /// made 0700 when missing), then flush both folders (and the root when `<to>` is new).
+    /// Nothing at `<from>/<id>` is `NotFound` (a live FixMatch fails on it; the take-back and the
+    /// sweep read it as "moved already", `pending::moved_already`); a folder at `<to>/<id>` as
+    /// well is `AlreadyExists`, and nothing moves.
+    fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()>;
+}
+
+/// The service's state files: the index and the pending sets (`StateDir`, or a fake in tests).
+pub trait StateStore {
+    /// Write `index.json` atomically (0600).
+    fn write_index(&mut self, text: &str) -> io::Result<()>;
+    /// Write `pending.json` atomically (0600).
+    fn write_pending(&mut self, text: &str) -> io::Result<()>;
+    /// `pending.json`; `None` when there is none.
+    fn read_pending(&self) -> io::Result<Option<String>>;
+    /// `index.json` as it is on disk (`None` when there is none): read back only when its write
+    /// reported an error (`Shared::write`).
+    fn read_index(&self) -> io::Result<Option<String>>;
 }
 
 /// A hidden set folder `CollectionDir` filled, and whether its system folder is new.

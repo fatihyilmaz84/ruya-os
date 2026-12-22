@@ -32,7 +32,6 @@ use ruya_gamedata::ident::Identifier;
 use ruya_gamedata::index::{self, Index};
 use ruya_gamedata::jobs::{self, Change};
 use ruya_gamedata::layout;
-use ruya_gamedata::mover;
 use ruya_gamedata::open::{self, ViewOpener};
 use ruya_gamedata::pending;
 use ruya_gamedata::scan::Scans;
@@ -197,7 +196,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     sweep(
         &folders,
-        &path_from("RUYA_GAMEDATA_STAGE", mover::STAGE_DIR),
+        &path_from("RUYA_GAMEDATA_STAGE", fsio::STAGE_DIR),
         index.as_ref().ok().filter(|_| clean),
     );
     let opener = ViewOpener::new(&path_from("RUYA_GAMEDATA_VIEW", open::VIEW_DIR));
@@ -205,7 +204,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let free_bytes = Box::new(move || fsio::free_bytes(&collection));
     let places = ImportPlaces {
         media: path_from("RUYA_GAMEDATA_MEDIA", volume::MEDIA_DIR),
-        stage: path_from("RUYA_GAMEDATA_STAGE", mover::STAGE_DIR),
+        stage: path_from("RUYA_GAMEDATA_STAGE", fsio::STAGE_DIR),
         socket: path_from("RUYA_GAMEDATA_ROMIMPORT", ruya_romimport_wire::wire::SOCKET),
     };
     let iface = GameDataIface::new(

@@ -9,15 +9,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::fsio::{CollectionFs, StateStore, PENDING_FILE};
 use crate::index::Index;
 use crate::layout::{self, NEEDS_SYSTEM_DIR};
-use crate::mover::{CollectionFs, StateStore};
 use crate::status::Status;
-
-/// The planned sets of the running job, in the service's state folder beside the index.
-pub const PENDING_FILE: &str = "pending.json";
-/// The largest pending file read (a job of 100 000 entries is about 7 MiB).
-pub const MAX_PENDING: u64 = 16 * 1024 * 1024;
 
 /// One planned set of `pending.json`: a set an import fills or a Delete removes is at `<dir>/<id>`
 /// (the sweep removes it when the index does not name it); a set FixMatch moves (`from`) goes from

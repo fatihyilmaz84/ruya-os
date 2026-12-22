@@ -1460,8 +1460,9 @@ extensions = [\"nes\"]
     }
 
     /// The image's table: the five signed systems of RUY-1886, the three iso9660 ones of
-    /// RUY-1900 and the six of RUY-1903 (the Mega Drive, 3DS, 32X, Sega CD, Wii's WAD and C64's
-    /// CRT blocks), under the limits (the iso9660 blocks add no window: A19 point 6).
+    /// RUY-1900, the six of RUY-1903 (the Mega Drive, 3DS, 32X, Sega CD, Wii's WAD and C64's
+    /// CRT blocks) and the four CD families of RUY-1901, under the limits (the iso9660 blocks
+    /// add no window: A19 point 6).
     #[test]
     fn the_image_table_signs_its_systems_under_the_limits() {
         let s = image();
@@ -1486,16 +1487,22 @@ extensions = [\"nes\"]
                 "segacd",
                 "xbox",
                 "xbox360",
-                "c64"
+                "pcenginecd",
+                "pcfx",
+                "c64",
+                "threedo",
+                "cdi"
             ]
         );
-        // The cost of one disc image: one read of 40 bytes at 0 (the GameCube and Wii words, the
-        // Wii WAD's header, the Saturn and Sega CD identifiers in their three framings), one of 8
-        // bytes at 0x100 (the Mega Drive, 32X and 3DS words at 0x100 and 0x101) and one 28-byte
-        // descriptor read per xdvdfs base. The C64's CRT header lies inside the first read.
+        // The cost of one disc image: one read of 56 bytes at 0 (the GameCube and Wii words, the
+        // Wii WAD's header and every sector 0 identifier in its three framings, the PC Engine
+        // CD's 32 bytes reaching furthest), one of 8 bytes at 0x100 (the Mega Drive, 32X and 3DS
+        // words at 0x100 and 0x101), four for CD-i's sector 16 (cooked, the raw header, Mode 1
+        // and Mode 2 Form 1) and one 28-byte descriptor read per xdvdfs base. The C64's CRT
+        // header lies inside the first read.
         let windows = s.signatures.windows();
-        assert_eq!(windows.len(), 6, "{windows:?}");
-        assert_eq!(windows[0], Window { start: 0, len: 40 });
+        assert_eq!(windows.len(), 10, "{windows:?}");
+        assert_eq!(windows[0], Window { start: 0, len: 56 });
         assert!(windows
             .iter()
             .all(|w| w.len <= MAX_READ && w.end() <= READ_LIMIT));
@@ -1984,6 +1991,81 @@ extensions = [\"nes\"]
         Sparse::new(bytes.len() as u64).put(0, bytes)
     }
 
+    // The four CD families of RUY-1901, each at its own disc's first data sector but CD-i:
+    // 3DO: the Opera volume header at sector 0: record type 1, five sync bytes 0x5A, structure
+    // version 1 (trapexit/3dt, docs/disc-format.md, "Disc Label Structure", "Block Layout":
+    // https://github.com/trapexit/3dt/blob/master/docs/disc-format.md; libcdio
+    // lib/driver/cd_types.c, `_cdio_is_3do`, the same seven bytes).
+    // PC-FX: `PC-FX:Hu_CD-ROM` at byte 0 of a data track's first sector (Mednafen
+    // src/pcfx/pcfx.cpp, `TestMagicCD`:
+    // https://github.com/libretro-mirrors/mednafen-git/blob/master/src/pcfx/pcfx.cpp).
+    // PC Engine CD: 32 bytes of Shift-JIS text at byte 0 of the first data track's first sector
+    // (Mednafen src/pce/pce.cpp, `TestMagicCD`:
+    // https://github.com/libretro-mirrors/mednafen-git/blob/master/src/pce/pce.cpp).
+    // CD-i: `CD-I` as the standard identifier of the volume descriptor, byte 1 of sector 16, where
+    // an iso9660 disc has `CD001` (libcdio lib/driver/cd_types.c, the `CD-I` entry of `sigs`:
+    // https://github.com/libcdio/libcdio/blob/master/lib/driver/cd_types.c).
+    // The 3DO and CD-i rows are looser than libcdio, which also wants `CD-ROM` at byte 40 for 3DO,
+    // and `CD-RTOS` at byte 8 and no bridge or XA mark for CD-i.
+    const CD_FAMILIES: [(&str, u32, usize, &[u8]); 4] = [
+        ("threedo", 0, 0, b"\x01ZZZZZ\x01"),
+        ("pcfx", 0, 0, b"PC-FX:Hu_CD-ROM"),
+        (
+            "pcenginecd",
+            0,
+            0,
+            b"\x82\xb1\x82\xcc\x83\x76\x83\x8d\x83\x4f\x83\x89\x83\x80\x82\xcc\
+              \x92\x98\x8d\xec\x8c\xa0\x82\xcd\x8a\x94\x8e\xae\x89\xef\x8e\xd0",
+        ),
+        ("cdi", 16, 1, b"CD-I"),
+    ];
+
+    /// A disc image of `framing` with `payload` at byte `at` of sector `sector`.
+    fn headed(framing: Fr, sector: u32, at: usize, payload: &[u8]) -> Vec<u8> {
+        let mut image = vec![0; (sector as usize + 2) * framing.sector()];
+        if framing != Fr::Cooked {
+            let start = sector as usize * framing.sector();
+            image[start..start + CD_SYNC.len()].copy_from_slice(&CD_SYNC);
+            image[start + 15] = if framing == Fr::Mode1 { 1 } else { 2 };
+        }
+        let from = framing.at(sector, at);
+        image[from..from + payload.len()].copy_from_slice(payload);
+        image
+    }
+
+    #[test]
+    fn the_3do_cdi_pc_engine_cd_and_pc_fx_headers_sign_in_each_framing() {
+        let s = image();
+        for (id, sector, at, payload) in CD_FAMILIES {
+            for framing in Fr::ALL {
+                let disc = headed(framing, sector, at, payload);
+                for (first, primary) in [("G.iso", "G.iso"), ("G.cue", "G (Track 2).bin")] {
+                    is_system(&s, first, primary, disc.clone(), id);
+                }
+                for byte in 0..payload.len() {
+                    let mut other = disc.clone();
+                    other[framing.at(sector, at + byte)] ^= 1;
+                    let got = group_of(&s, "G.iso", "G.iso", other);
+                    assert_eq!(got.group, Group::NotAGame, "{id} byte {byte} {framing:?}");
+                }
+            }
+            // Only the primary's own start is read: a data track that does not begin the file
+            // (one file for the whole disc, or a pregap before the header) leaves the set
+            // needing a system.
+            let mut later = vec![0; 150 * 2352];
+            later.extend(headed(Fr::Mode1, sector, at, payload));
+            let got = group_of(&s, "G.cue", "G.bin", later);
+            assert_eq!(got.group, Group::NeedsSystem, "{id}");
+        }
+        // A Video CD or Photo CD is an iso9660 disc whose system identifier names CD-RTOS and
+        // CD-BRIDGE: its standard identifier is `CD001`, so it is no CD-i game.
+        for framing in Fr::ALL {
+            let bridge = fx::iso9660(framing, "CD-RTOS CD-BRIDGE", &[]);
+            let got = group_of(&s, "V.iso", "V.iso", bridge);
+            assert_eq!(got.group, Group::NotAGame, "{framing:?}");
+        }
+    }
+
     /// A PlayStation disc whose root holds `entries` (besides `.` and `..`).
     fn ps(framing: Fr, entries: &[(&str, &[u8])]) -> Vec<u8> {
         fx::iso9660(framing, "PLAYSTATION", entries)
@@ -2269,7 +2351,14 @@ extensions = [\"nes\"]
             src.reads
                 .iter()
                 .copied()
-                .filter(|r| !s.signatures.windows().iter().any(|w| w.start == r.0))
+                // A window is its start and its length: the lookup's reads of sector 16 start
+                // where CD-i's windows do.
+                .filter(|&(start, len)| {
+                    !s.signatures
+                        .windows()
+                        .iter()
+                        .any(|w| w.start == start && w.len == len as u64)
+                })
                 .collect()
         };
         let mut ps2 = sparse(&fx::ps2_disc("cost"));
