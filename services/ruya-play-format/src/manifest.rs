@@ -223,6 +223,9 @@ pub struct Run {
     pub env: BTreeMap<String, String>,
     /// A value of [`LAUNCH_MODES`].
     pub launch_mode: String,
+    /// The exit statuses `run.exit_codes` declares `"ok"`: a normal end of this game, as 0 is
+    /// (ADR-060 amendment 1). Each is 1 to [`MAX_EXIT_CODE`].
+    pub exit_ok: BTreeSet<u8>,
     /// Wine prefix settings.
     pub prefix: Option<Prefix>,
     /// First-run steps.
@@ -534,6 +537,14 @@ pub fn check_id(id: &str, official: bool) -> Result<(), (&'static str, String)> 
         ));
     }
     Ok(())
+}
+
+/// The exit status `key` of `run.exit_codes` names: 1 to [`MAX_EXIT_CODE`] in plain decimal digits,
+/// no leading zero, sign or space, so a status has one spelling.
+fn declared_exit_code(key: &str) -> Option<u8> {
+    key.parse()
+        .ok()
+        .filter(|code: &u8| (1..=MAX_EXIT_CODE).contains(code) && code.to_string() == key)
 }
 
 /// True when the `run.env` variable name `name` is one the platform owns (05 §6.3).
@@ -1991,6 +2002,41 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// `run.exit_codes` (ADR-060 amendment 1): the statuses declared `"ok"`, the only meaning
+    /// format 1 has.
+    fn exit_codes(&mut self, v: &Value) -> BTreeSet<u8> {
+        let mut ok = BTreeSet::new();
+        let Some(map) = self.obj(v, "/run/exit_codes") else {
+            return ok;
+        };
+        if map.len() > MAX_EXIT_CODES {
+            self.p.add(
+                codes::LIST_TOO_LONG,
+                "/run/exit_codes",
+                format!("At most {MAX_EXIT_CODES} exit codes."),
+            );
+            return ok;
+        }
+        for (k, meaning) in map {
+            let at = pointer_join("/run/exit_codes", k);
+            let Some(code) = declared_exit_code(k) else {
+                self.p.add(
+                    codes::RUN_EXIT_CODE,
+                    &at,
+                    format!(
+                        "{kq} is not an exit code a game can declare: write 1 to {MAX_EXIT_CODE} as plain digits.",
+                        kq = crate::problem::quote(k)
+                    ),
+                );
+                continue;
+            };
+            if self.vocab(meaning, &at, &EXIT_CODE_MEANINGS).is_some() {
+                ok.insert(code);
+            }
+        }
+        ok
+    }
+
     fn prefix(&mut self, v: &Value) -> Option<Prefix> {
         let p = self.obj(v, "/run/prefix")?;
         self.strict_keys(
@@ -2205,6 +2251,10 @@ impl<'a> Checker<'a> {
             .get("launch_mode")
             .and_then(|v| self.vocab(v, "/run/launch_mode", &LAUNCH_MODES))
             .unwrap_or_else(|| LAUNCH_MODES[0].to_string());
+        let exit_ok = r
+            .get("exit_codes")
+            .map(|v| self.exit_codes(v))
+            .unwrap_or_default();
         let prefix = r.get("prefix").and_then(|v| self.prefix(v));
         let mut setup = Vec::new();
         if let Some(v) = r.get("setup") {
@@ -2265,6 +2315,7 @@ impl<'a> Checker<'a> {
             cwd,
             env,
             launch_mode,
+            exit_ok,
             prefix,
             setup,
             discs,

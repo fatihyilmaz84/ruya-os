@@ -229,6 +229,7 @@ codes! {
     RUN_GAME_PLACEHOLDER_WITHOUT_WRITABLE = "run.game_placeholder_without_writable",
     RUN_WRITABLE_NEEDS_GAME = "run.writable_needs_game",
     RUN_ROM_PLACEHOLDER_WITHOUT_REQUIRES = "run.rom_placeholder_without_requires",
+    RUN_EXIT_CODE = "run.exit_code",
     ENV_BAD_NAME = "env.bad_name",
     ENV_RESERVED = "env.reserved",
     ENV_BAD_VALUE = "env.bad_value",

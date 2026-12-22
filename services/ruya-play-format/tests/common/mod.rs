@@ -108,6 +108,7 @@ impl Fx {
                 "cwd": "${payload}",
                 "env": {"WINEDLLOVERRIDES": "dinput8=n,b"},
                 "launch_mode": "fullscreen",
+                "exit_codes": {"3": "ok"},
                 "prefix": {"arch": "win64", "template": "payload/prefix-template", "epoch": 1},
                 "setup": [{"id": "vcredist", "command": ["${payload}/redist/vc_redist.x64.exe", "/q"], "once": true}],
                 "discs": ["payload/disc1.iso"]

@@ -242,6 +242,13 @@
           "additionalProperties": { "type": "string", "maxLength": 1024, "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*$" }
         },
         "launch_mode": { "enum": ["fullscreen", "gamescope", "default"] },
+        "exit_codes": {
+          "description": "Experimental (ADR-060 amendment 1): the exit statuses 1 to 124 that are a normal end of this game, as 0 always is. The one value is ok.",
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": { "pattern": "^([1-9]|[1-9][0-9]|1[01][0-9]|12[0-4])$" },
+          "additionalProperties": { "enum": ["ok"] }
+        },
         "prefix": {
           "type": "object",
           "additionalProperties": false,
