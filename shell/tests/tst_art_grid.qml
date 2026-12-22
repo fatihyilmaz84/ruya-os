@@ -5,7 +5,9 @@ import RuyaShell
 // The scroll rule of the art grid of the Games and Apps pages (RUY-1336, 04 §5): the grid scrolls by whole rows, just far
 // enough that the focused card (and so its caption, at its foot) lies above the Shell's hint shade; a card the clip or the
 // shade cuts is drawn at `peekOpacity`, never the focused one. Measured on the real geometry (the card's, the caption's
-// and the shade's rectangles in the Shell's coordinates) at 720p and 1080p, on both pages. Signs in as "Ada" (p2).
+// and the shade's rectangles in the Shell's coordinates) at 720p and 1080p, on both pages. And the cards of the two pages
+// (RUY-1954, 04 §5.9): 2:3 covers on Games, 16:9 on Apps, their sizes and columns, and the cover that fits the room (else
+// the 16:9 card). Signs in as "Ada" (p2).
 Item {
     id: host
     width: 1280
@@ -38,6 +40,9 @@ Item {
             size(1280, 720)
             DeviceSettings.theme = "dreamglass"
             DeviceSettings.overscan = 0.05
+            DeviceSettings.language = "en"
+            Display.setUiScale(0)
+            Session.mockReset()
         }
 
         // Open the page of `section` ("games" or "apps") with the grid focused, in a library of `items` items.
@@ -82,16 +87,23 @@ Item {
             verify(onWholeRow(grid), label + ": scrolled by " + rowsScrolled(grid) + " rows")
         }
 
+        // The foot of a card's title as drawn, in the Shell's coordinates.
+        function captionFoot(card) {
+            const caption = findChild(card, "artCardTitle")
+            return caption.mapToItem(null, 0, caption.height).y
+        }
+
         // The focused card: whole, at full opacity, its caption above the fade of the shade.
         function checkFocusedClear(grid, label) {
             const card = grid.currentItem
             tryVerify(() => card.opacity === 1, 2000, label + ": the focused card is never drawn at peekOpacity")
-            const caption = findChild(card, "artCardTitle")
-            const bottom = caption.mapToItem(null, 0, caption.height).y
+            const bottom = captionFoot(card)
             verify(bottom <= shadeTop() + 0.5, label + ": the caption's foot " + bottom + " lies in the shade, which starts at " + shadeTop())
             const cardTop = card.mapToItem(null, 0, 0).y
             const gridTop = grid.mapToItem(null, 0, 0).y
-            verify(cardTop >= gridTop + grid.glowPadV - 0.5, label + ": the card is cut by the clip above")
+            // A cover's focus growth (19 u, 04 §5.9) reaches into the glow room; a 16:9 card's (9 u) stays below it.
+            verify(cardTop >= gridTop + (grid.coversShown ? 0 : grid.glowPadV) - 0.5, label + ": the card, as large as it is focused, is cut by the clip above")
+            verify(card.y - grid.contentY >= grid.glowPadV - 0.5, label + ": the card's row starts in the glow room")
         }
 
         // Every other card is dim exactly when the clip above or the shade below cuts it.
@@ -136,6 +148,124 @@ Item {
             compare(rowsScrolled(grid), 0, label + ": back on the first row the grid is at rest")
         }
 
+        // ---- the cards of a page and their sizes (04 §5.8 "Card sizes", §5.9) -----------------------------------
+
+        // What the grid shows: `width` design px wide cards, 2:3 covers (their caption under them) or 16:9 art.
+        function checkCards(grid, cover, width, columns, label) {
+            tryVerify(() => grid.currentItem && Math.abs(grid.currentItem.width - width * grid.u) < 0.01, 2000,
+                      label + ": cards are " + width + " wide")
+            compare(grid.coversShown, cover, label)
+            compare(grid.columns, columns, label + ": columns")
+            const art = findChild(grid.currentItem, "artMonogram").parent
+            fuzzyCompare(art.height, (cover ? width * 3 / 2 : width * 9 / 16) * grid.u, 0.01, label + ": the art's height")
+            fuzzyCompare(grid.currentItem.height, art.height + (cover ? 72 * grid.u : 0), 0.01, label + ": the card's height")
+            fuzzyCompare(grid.cellHeight, grid.currentItem.height + 24 * grid.u, 0.01, label + ": the pitch")
+            const row = Math.floor(grid.currentIndex / columns) * columns       // the cursor's row: it is always laid out
+            const at = i => grid.itemAtIndex(i)
+            tryVerify(() => at(row) && at(row + columns - 1) && Math.abs(at(row + columns - 1).y - at(row).y) < 0.01, 2000, label + ": " + columns + " cards stand in a row")
+        }
+
+        function test_card_sizes_data() {
+            return [{ tag: "720p", w: 1280, h: 720 }, { tag: "1080p", w: 1920, h: 1080 }]
+        }
+
+        function test_card_sizes(data) {
+            size(data.w, data.h)
+            const games = start("manygames", 18, "games")
+            compare(games.cardSize, "medium")
+            checkCards(games, true, 264, 6, "Games, medium")
+            games.cardSize = "small"
+            checkCards(games, true, 224, 7, "Games, small")
+            games.cardSize = "large"
+            checkCards(games, true, 264, 6, "Games has no large: medium")
+        }
+
+        function test_card_sizes_apps_data() { return test_card_sizes_data() }
+        function test_card_sizes_apps(data) {
+            size(data.w, data.h)
+            const apps = start("apps", 19, "apps")
+            checkCards(apps, false, 400, 4, "Apps, medium")
+            apps.cardSize = "small"
+            checkCards(apps, false, 320, 5, "Apps, small")
+            apps.cardSize = "large"
+            checkCards(apps, false, 544, 3, "Apps, large")
+        }
+
+        function test_games_small_scrolls_by_whole_rows() {
+            size(1920, 1080)
+            const grid = start("manygames", 18, "games")
+            grid.cardSize = "small"
+            tryCompare(grid, "columns", 7)
+            walk(grid, "games small 1080p", true)
+        }
+
+        // Down onto a short last row lands on its last card, and Up from there goes one row up.
+        function test_a_short_last_row_takes_the_focus() {
+            size(1920, 1080)
+            const grid = start("manygames", 18, "games")            // 6, 6 and 4 games
+            compare(grid.count, 16)
+            for (let i = 0; i < 5; ++i)
+                keyClick(Qt.Key_Right)
+            compare(grid.currentIndex, 5)
+            keyClick(Qt.Key_Down)
+            compare(grid.currentIndex, 11)
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Down)
+            compare(grid.currentIndex, 15)
+            checkFocusedClear(grid, "the last game")
+            grid.focusNear(15)                                      // the cursor's place after an uninstall
+            verify(grid.activeFocus)
+            compare(grid.currentIndex, 15)
+            keyClick(Qt.Key_Up)
+            compare(grid.currentIndex, 9)
+            checkFocusedClear(grid, "one row up")
+        }
+
+        // ---- the cover that fits the room (04 §5.9) --------------------------------------------------------------
+
+        // Sets the overscan so that the grid's room for a card is `wanted` design px high.
+        function setRoom(grid, wanted) {
+            const room = () => (grid.clearBottom - grid.topMargin) / grid.u
+            DeviceSettings.overscan = DeviceSettings.overscan + (room() - wanted) * grid.u / (2 * host.height)
+            tryVerify(() => Math.abs(room() - wanted) < 1, 2000, "the room is " + wanted + " high, not " + room())
+        }
+
+        function test_a_cover_that_does_not_fit_gives_way() {
+            size(1920, 1080)
+            const grid = start("manygames", 18, "games")
+            keyClick(Qt.Key_Down)
+            const id = grid.ids[grid.currentIndex]
+            checkCards(grid, true, 264, 6, "the default size")
+            // A focused medium card needs 468 x 1.04 = 486.7, a small one 408 x 1.04 = 424.3.
+            // The overscan narrows the place too, so the small cover has six columns here and the 16:9 card three.
+            for (const [room, cover, width, columns] of [[489, true, 264, 6], [484, true, 224, 6], [427, true, 224, 6],
+                                                         [422, false, 400, 3], [489, true, 264, 6]]) {
+                setRoom(grid, room)
+                const label = "room " + room
+                checkCards(grid, cover, width, columns, label)
+                compare(grid.ids[grid.currentIndex], id, label + ": the cursor stays on its game")
+                verify(grid.activeFocus, label + ": and the focus on the grid")
+                verify(grid.currentItem.focused, label + ": its card shows it")
+                tryVerify(() => onWholeRow(grid), 2000, label + ": at rest on a whole row")
+                // The page's layout follows the new safe area on the next frame (as after a resize, below).
+                tryVerify(() => captionFoot(grid.currentItem) <= shadeTop() + 0.5, 2000, label + ": the caption settles above the shade")
+                checkFocusedClear(grid, label)
+            }
+        }
+
+        function test_a_larger_ui_size_keeps_the_caption_above_the_shade() {
+            size(1920, 1080)
+            Display.setUiScale(125)
+            tryCompare(Theme, "uiScale", 1.25)
+            const grid = start("manygames", 18, "games")
+            checkCards(grid, false, 400, 3, "125 %")
+            checkFocusedClear(grid, "125 %, the first row")
+            keyClick(Qt.Key_Down)
+            compare(grid.currentIndex, 3)
+            checkFocusedClear(grid, "125 %, the second row")
+        }
+
         function test_apps_720() {
             size(1280, 720)
             walk(start("apps", 19, "apps"), "apps 720p", false)
@@ -165,8 +295,7 @@ Item {
             checkFocusedClear(grid, "1080p row 2")
             size(1280, 720)
             tryVerify(() => grid.height < 700, 2000, "the grid follows the window")
-            const caption = findChild(grid.currentItem, "artCardTitle")
-            tryVerify(() => caption.mapToItem(null, 0, caption.height).y <= shadeTop() + 0.5, 2000,
+            tryVerify(() => captionFoot(grid.currentItem) <= shadeTop() + 0.5, 2000,
                       "the grid scrolls the card back above the shade")
             // The grid re-aligns after the resize (`onHeightChanged` -> Qt.callLater(scrollToCurrent)): until it has run, the
             // old contentY is read against the new row height (RUY-1383: "scrolled by 1.42 rows" under load).
@@ -237,6 +366,49 @@ Item {
                 skip("set RUYA_SHOTS_DIR to save screenshots")
             prepareShot("apps", 19, "apps", 1280, 720, "artgrid-apps-last-row-720")
             grabImage(tc.shell).save(shotsDir + "/artgrid-apps-last-row-720.png")
+        }
+
+        // The cover grid (04 §5.9) on every art shape, a two-line title, a running game and two unavailable ones; the test function saves the picture.
+        function prepareCoverShot(w, h, lang, cardSize) {
+            size(w, h)
+            DeviceSettings.language = lang
+            const grid = start("covers:" + artFixtures, 18, "games")
+            grid.cardSize = cardSize
+            Session.launch("org.example.Racer", "p2")
+            keyClick(Qt.Key_Right)
+            wait(2400)
+        }
+
+        function test_zz_screenshots_cover_grid_data() {
+            const rows = []
+            for (const [w, h] of [[1920, 1080], [1280, 720]])
+                for (const lang of ["en", "tr"])
+                    for (const cardSize of ["medium", "small"])
+                        rows.push({ tag: cardSize + "-" + lang + "-" + h, w: w, h: h, lang: lang, cardSize: cardSize })
+            return rows
+        }
+
+        function test_zz_screenshots_cover_grid(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            prepareCoverShot(data.w, data.h, data.lang, data.cardSize)
+            grabImage(tc.shell).save(shotsDir + "/" + "covergrid-" + data.tag + ".png")
+        }
+
+        function test_zz_screenshots_cover_grid_daylight() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.theme = "daylight"
+            prepareCoverShot(1920, 1080, "en", "medium")
+            grabImage(tc.shell).save(shotsDir + "/" + "covergrid-medium-daylight-1080" + ".png")
+        }
+
+        function test_zz_screenshots_cover_grid_ui_125() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Display.setUiScale(125)
+            prepareCoverShot(1920, 1080, "en", "medium")
+            grabImage(tc.shell).save(shotsDir + "/" + "covergrid-ui125-1080" + ".png")
         }
 
         function test_zz_screenshots_games_daylight_720() {

@@ -101,7 +101,10 @@ qt_add_qml_module(ruyakit
         qml/TextEntry.qml
         qml/BarChart.qml
         qml/AppArt.qml
+        qml/CardFacts.qml
+        qml/CardBase.qml
         qml/ArtCard.qml
+        qml/CoverCard.qml
         qml/SystemTile.qml
         qml/RowGrid.qml
         qml/SettingsPane.qml

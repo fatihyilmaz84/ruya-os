@@ -5,7 +5,8 @@ import RuyaKit
 // Art of an app: a gradient whose hue comes from the app id (the ProfileCard idea), the first
 // letter of the name, and the service's picture on top when it has one. Used by the Store cards
 // and the detail page. A picture is centre-cropped to fill; one much narrower than the art (a ROM's portrait
-// cover on a 16:9 surface) is `fitted` instead: drawn whole on a ground of its own colour (RUY-1823, 04 §5.4).
+// cover on a 16:9 surface) is `fitted` instead: drawn whole on a ground of its own colour (RUY-1823, 04 §5.4); a cover
+// card turns that off (`cropKeep` 0, 04 §5.9).
 Rectangle {
     id: art
 
@@ -21,6 +22,9 @@ Rectangle {
     property real monogramTop: -1                // the letter's top from the art's top, in u; negative: centred (a system tile's, 04 §5.6)
     property bool shimmer: true  // the gleam while loading; off for the Home hero (it fades in over the backdrop)
     property size decodeSize: Qt.size(0, 0)  // pixels the picture is decoded at (Qt crops to cover it); 0x0 is the file's size (the Home hero sets it, RUY-451)
+    // The share of the picture's height a crop must keep: a picture that would keep less is `fitted`. 0 always crops (the
+    // cover card, 04 §5.9: every picture fills its card).
+    property real cropKeep: 0.75
     // Where a fitted picture sits (`fitted`, RUY-1823, 04 §5.4): centred in the art (default), or against the right edge of
     // the area for a whole-screen art with its text on the left (the Home hero, `fitAlign: Qt.AlignRight`). The area is the art
     // less `fitMarginX` on both sides and `fitMarginTop` / `fitMarginBottom` (px; the safe area and the chrome of a whole screen).
@@ -58,11 +62,11 @@ Rectangle {
     // The picture's shape, known once it has loaded: its aspect is the file's whatever `decodeSize` asks (the size is not:
     // Qt scales it to cover the size asked for).
     readonly property size naturalSize: pictureReady ? Qt.size(image.implicitWidth, image.implicitHeight) : Qt.size(0, 0)
-    // The picture is narrower than 0.75 x the art's aspect (4 nw h < 3 nh w, exact for whole pixels): a crop would keep
+    // The picture is narrower than `cropKeep` x the art's aspect (nw h < 0.75 nh w, exact for whole pixels): a crop would keep
     // less than 75 % of its height (a 2:3 cover on a 16:9 surface: 37.5 %, upscaled 2.8x). It is then drawn whole instead,
     // on a ground of its own colour (04 §5.4). 4:3 and wider pictures on a 16:9 surface stay cropped.
     readonly property bool fitted: naturalSize.width > 0 && naturalSize.height > 0 && width > 0 && height > 0
-                                   && 4 * naturalSize.width * height < 3 * naturalSize.height * width
+                                   && naturalSize.width * height < cropKeep * naturalSize.height * width
     // The area the fitted picture may fill, in the art's own coordinates: the margins' area, shrunk about the art's centre by
     // `fitZoom` (the art's scale transform grows it back).
     readonly property rect fitArea: {
@@ -134,7 +138,7 @@ Rectangle {
     }
 
     radius: Theme.radiusM * u
-    border.width: 0    // the focus ring is the card's own item above the picture (ArtCard, the Store card)
+    border.width: 0    // the focus ring is the card's own item above the picture (CardBase, the Store card)
     clip: true      // rectangular: on the software renderer the picture's square corners stay (no MultiEffect there)
 
     // The picture's corners follow `radius` (a Rectangle's `clip` is rectangular): on a GPU the

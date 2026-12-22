@@ -117,7 +117,7 @@ public:
 
     // Tests only, and only with the mock backend (otherwise a no-op). scenario: "" (the default library), "empty" (nothing installed) or "unlisted" (the default items and one Flatpak app with no Store record) or "apps" (the default items and nine more apps, a few with art: the Apps section, RUY-1150) or "play" (the default items and one .play app with every field, RUY-852) or "unplayed" (the default
     // items, none with a last played time) or "art:<dir>" (the default items with pictures: art.tile is
-    // <dir>/<colour>.png, cycling red, blue, green, white, dark, redblue; T-281 screenshots).
+    // <dir>/<colour>.png, cycling red, blue, green, white, dark, redblue; T-281 screenshots) or "covers:<dir>" (sixteen games, one art role each in the shapes a cover card gets, RUY-1954).
     Q_INVOKABLE void resetMockForTests(const QString &scenario);
     // A list request whose reply (a snapshot of now) arrives after ms, and how many replies
     // (ListItems and ListRunners) are still due. No-ops with the D-Bus backend.
