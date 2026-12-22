@@ -122,7 +122,7 @@ Every JSON block in this chapter that is a whole manifest is checked against [`a
 
 ## Field reference
 
-Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art.icon`). Text is **plain text**: no markup, no links in the text, no control or invisible characters (they are refused, not stripped). A "localized" field is a map of BCP-47 language tags to text and must have `"en"`. Unknown keys are ignored, **except** under `permissions`, `run` and `components`, where an unknown key is an error. A key named twice is an error (`json.duplicate_key`). The list of fields below is compared with the schema by a test (`services/ruya-pack/tests/guide.rs`), so it cannot drift.
+Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art.icon`). Text is **plain text** ([the rules](#text)): no markup, no links in the text, no control or invisible characters (they are refused, not stripped). A "localized" field is a map of BCP-47 language tags to text and must have `"en"`. Unknown keys are ignored, **except** under `permissions`, `run` and `components`, where an unknown key is an error. A key named twice is an error (`json.duplicate_key`). The list of fields below is compared with the schema by a test (`services/ruya-pack/tests/guide.rs`), so it cannot drift.
 
 | Field | Rule |
 |---|---|
@@ -218,7 +218,7 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `requires.rom[].name` | The game's name, a localized map (`en` required, at most 60 characters, plain text), for "Needs your copy of <name>". |
 | `requires.rom[].dumps` | The good dumps you support, 1 to 16 (`requires.dumps_empty`, `requires.dumps_too_many`), the one you prefer first. Each is an object with the three keys below and no other. |
 | `requires.rom[].dumps[].sha1` | The dump's SHA-1, 40 lowercase hex digits, no two alike (`requires.sha1_*`). [Which hash to list](#which-hash-to-list) says which file's it is. |
-| `requires.rom[].dumps[].label` | Optional: what the catalogues call this dump, `USA` or `Europe, Rev 1`: 1 to 32 characters of plain text on one line, not only spaces. It is a name, not a sentence, so it is one text for every language, not a localized map. The console shows it on your game's own page, next to the copy the player has, and nowhere else. |
+| `requires.rom[].dumps[].label` | Optional: what the catalogues call this dump, `USA` or `Europe, Rev 1`: 1 to 32 characters of plain text on one line. It is a name, not a sentence, so it is one text for every language, not a localized map. The console shows it on your game's own page, next to the copy the player has, and nowhere else. |
 | `requires.rom[].dumps[].size` | Optional: that dump's file size in bytes (a set's: its primary file's), shown to the player. Never checked. |
 | `data` | Where your saves are, for backup. |
 | `data.saves` | Up to 32 paths with a root name: `data:` (your `$XDG_DATA_HOME`), `config:`, `prefix:` (inside the Wine prefix) or `game:` (inside the `run.writable` folder tree, *experimental*). Each is at most 1030 bytes and has no `..` or `.` part and no `\`. |
@@ -226,6 +226,18 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `update` | (planned) A self-hosted feed; see [Updates](#updates). |
 | `update.feed` | The https address of your signed feed. |
 | `update.channel` | A channel name, for example `stable`. |
+
+### Text
+
+One rule holds for every text of the package: names, summary, description, version, tags, captions, permission reasons, a dump's label. The console refuses a text that breaks it; it never changes one.
+
+- **Something to see** (`text.empty`): at least one visible character. Spaces, the empty Braille cell (U+2800) and combining marks alone are none.
+- **No invisible characters** (`text.zero_width`, `text.bidi`, `text.control`): control characters (a line break is fine in `description`), direction controls, and everything Unicode calls default-ignorable or a format character and does not draw, such as the zero-width space, the soft hyphen, the Hangul filler and the tag characters. So the emoji flags of England, Scotland and Wales, which are made of tag characters, are refused.
+- **Joiners join** (`text.zero_width`): U+200C and U+200D are allowed between two visible characters, as Persian, Hindi and emoji such as a family need them; not at the start or end of a text, next to a space, or two in a row. For a Malayalam chillu at the end of a word use its own letter (U+0D7A to U+0D7F).
+- **At most 6 combining marks in a row** (`text.marks`): more would be drawn over the lines above and below. Vietnamese, Thai, Arabic with vowel marks, Hindi, Hebrew and Burmese stay below it. The marks are counted as you wrote them, without normalising; a joiner does not start a new count.
+- **No markup and no links** (`text.markup`, `text.link`): no `<b>`, no `://`.
+
+[`play.schema.json`](../../api/play/play.schema.json) does not know which characters are combining marks, so it takes a stack of them and a text of marks alone, and it takes the invisible characters beyond U+FFFF, such as the tag characters; only `ruya-pack` and the console check those.
 
 ## Artwork
 
@@ -757,11 +769,12 @@ Common ones first:
 | `table.too_many` | Run ruya-pack build to write play.files again; do not edit it by hand. |
 | `text.bidi` | Write plain text: no markup, no links, no control or invisible characters. |
 | `text.control` | Write plain text: no markup, no links, no control or invisible characters. |
-| `text.empty` | Write plain text: no markup, no links, no control or invisible characters. |
+| `text.empty` | Write at least one visible character, or leave the field out. |
 | `text.link` | Write plain text: no markup, no links, no control or invisible characters. |
+| `text.marks` | Use at most 6 combining marks in a row; more are drawn over other text. |
 | `text.markup` | Write plain text: no markup, no links, no control or invisible characters. |
 | `text.too_long` | Write plain text: no markup, no links, no control or invisible characters. |
-| `text.zero_width` | Write plain text: no markup, no links, no control or invisible characters. |
+| `text.zero_width` | Remove the invisible character; a joiner (U+200C, U+200D) may only stand between two visible characters. |
 | `trust.different_developer` | Sign the package with your developer key. |
 | `trust.needs_developer_mode` | Sign the package (ruya-pack sign), or turn on developer mode on the console. |
 | `url.invalid` | Use a plain https:// address. |

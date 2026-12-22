@@ -7,7 +7,7 @@ use crate::path::{check_path, fold};
 use crate::problem::{codes, pointer_join, Problems};
 use crate::table::{FileEntry, TableIndex};
 use crate::text::{
-    check_chars, check_https_url, check_plain, check_visible, is_language_tag, is_reserved_app_name,
+    check_chars, check_https_url, check_plain, is_language_tag, is_reserved_app_name,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1799,17 +1799,9 @@ impl<'a> Checker<'a> {
         });
         let label = match o.get("label") {
             None => Some(None),
-            Some(v) => {
-                let here = pointer_join(at, "label");
-                self.text(v, &here, MAX_ROM_LABEL_CHARS, false)
-                    .and_then(|s| match check_visible(&s) {
-                        Ok(()) => Some(Some(s)),
-                        Err((code, msg)) => {
-                            self.p.add(code, &here, msg);
-                            None
-                        }
-                    })
-            }
+            Some(v) => self
+                .text(v, &pointer_join(at, "label"), MAX_ROM_LABEL_CHARS, false)
+                .map(Some),
         };
         let size = match o.get("size") {
             None => Some(None),

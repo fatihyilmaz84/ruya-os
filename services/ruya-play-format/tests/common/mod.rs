@@ -603,3 +603,53 @@ pub fn listing(src: &dyn Source) -> Vec<(String, EntryKind, u64)> {
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
 }
+
+/// Texts no field of a package may have, with the code (RUY-2072).
+pub const BAD_TEXTS: &[(&str, &str)] = &[
+    (" ", "text.empty"),
+    ("\u{a0}\u{3000} ", "text.empty"),
+    ("\u{2800}\u{2800}", "text.empty"), // the Braille cell without dots
+    (" \u{301}", "text.empty"),         // a mark on a space
+    ("\u{3164}", "text.zero_width"),    // the Hangul filler
+    ("Game\u{115F}", "text.zero_width"),
+    ("Ga\u{AD}me", "text.zero_width"),
+    ("Game\u{E0001}\u{E0041}", "text.zero_width"), // tag characters
+    ("Game\u{FFF9}x", "text.zero_width"),          // interlinear annotation
+    ("\u{200D}", "text.zero_width"),               // a joiner alone, first, last, at a space, twice
+    ("\u{200C}Game", "text.zero_width"),
+    ("Game\u{200D}", "text.zero_width"),
+    ("Game \u{200C}Two", "text.zero_width"),
+    ("Game\u{200C} Two", "text.zero_width"),
+    ("Ga\u{200C}\u{200D}me", "text.zero_width"),
+    (
+        "G\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}",
+        "text.marks",
+    ),
+    (
+        "G\u{334}\u{489}\u{FE0F}\u{34F}\u{301}\u{302}\u{303}",
+        "text.marks",
+    ),
+    // A joiner does not start a new stack.
+    (
+        "G\u{301}\u{302}\u{303}\u{301}\u{200D}\u{301}\u{302}\u{303}",
+        "text.marks",
+    ),
+];
+
+/// Real writing that every field takes as it is.
+pub const GOOD_TEXTS: &[&str] = &[
+    "Ph\u{1edf} v\u{e0} ti\u{1ebf}ng Vi\u{1ec7}t",
+    "tie\u{302}\u{301}ng Vie\u{323}\u{302}t", // Vietnamese, decomposed
+    "\u{e17}\u{e35}\u{e48}\u{e19}\u{e35}\u{e48} \u{e19}\u{e49}\u{e33}", // Thai: vowel and tone; sara am
+    "\u{645}\u{64f}\u{62d}\u{64e}\u{645}\u{651}\u{64e}\u{62f}\u{64c}", // Arabic: shadda with a vowel
+    "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",       // Persian: ZWNJ
+    "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940} \u{95c}\u{93f}\u{902}\u{926}\u{917}\u{940}", // Hindi
+    "\u{915}\u{94d}\u{200d}\u{937} \u{915}\u{94d}\u{200c}\u{937}", // Hindi: a half form, an explicit virama
+    "\u{9b0}\u{200d}\u{9cd}\u{9af}\u{9be}\u{9ac}", // Bengali: a joiner before a mark
+    "\u{5e9}\u{5bc}\u{5c1}\u{5b8}\u{5dc}\u{5d5}\u{5b9}\u{5dd}", // Hebrew: three points on one letter
+    "\u{101c}\u{103b}\u{103d}\u{103e}\u{102f}\u{1036}\u{1037}", // Burmese: six marks, the bound
+    "\u{f66}\u{f92}\u{fb2}\u{f74}\u{f56}",                      // Tibetan
+    "\u{845b}\u{e0100}\u{98fe}",                                // an ideographic variant
+    "\u{2764}\u{fe0f} \u{1f468}\u{1f3fd}\u{200d}\u{1f680} 1\u{fe0f}\u{20e3}", // emoji
+    "\u{2813}\u{2800}\u{280a}",                                 // Braille with its space
+];
