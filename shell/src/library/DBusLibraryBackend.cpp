@@ -94,6 +94,28 @@ QList<T> records(const QVariant &v, Convert convert)
     return out;
 }
 
+// The Home record.
+LibraryHome toHome(const QVariantMap &d)
+{
+    LibraryHome h;
+    const QVariant rows = d.value(QStringLiteral("rows"));
+    if (rows.canConvert<QDBusArgument>()) { // a(sb)
+        const QDBusArgument arg = rows.value<QDBusArgument>();
+        arg.beginArray();
+        while (!arg.atEnd()) {
+            LibraryHomeRow row;
+            arg.beginStructure();
+            arg >> row.id >> row.hidden;
+            arg.endStructure();
+            h.rows.append(row);
+        }
+        arg.endArray();
+    }
+    h.pinned = d.value(QStringLiteral("pinned")).toStringList();
+    h.hidden = d.value(QStringLiteral("hidden")).toStringList();
+    return h;
+}
+
 LibraryCandidate toCandidate(const QVariantMap &d)
 {
     LibraryCandidate c;
@@ -195,12 +217,13 @@ DBusLibraryBackend::DBusLibraryBackend(QObject *parent)
 {
     connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] {
         fetchActive();
-        listItems();
+        emit itemsChanged(); // the facade reads the list and the signed-in profile's Home
         listRunners();
     });
     m_bus.connect(Service, Path, Interface, QStringLiteral("ItemsChanged"), this, SIGNAL(itemsChanged()));
     m_bus.connect(Service, Path, Interface, QStringLiteral("RunnerChoiceChanged"), this,
                   SIGNAL(runnerChoiceChanged(QString, QString, QString)));
+    m_bus.connect(Service, Path, Interface, QStringLiteral("HomeChanged"), this, SIGNAL(homeChanged(QString)));
     m_bus.connect(Service, Path, PropertiesInterface, QStringLiteral("PropertiesChanged"), this,
                   SLOT(onPropertiesChanged(QString, QVariantMap, QStringList)));
     fetchActive();
@@ -356,6 +379,55 @@ void DBusLibraryBackend::setPlayWith(const QString &profile, const QString &key,
          [this, profile, key, app, allProfiles](bool ok, const QVariantList &out) {
              emit playWithSet(profile, key, app, allProfiles, ok ? out.constFirst().toString() : QStringLiteral("failed"));
          });
+}
+
+void DBusLibraryBackend::getHome(const QString &profile)
+{
+    const quint64 request = beginHomeRequest();
+    call(QStringLiteral("GetHome"), {profile}, 2, [this, request, profile](bool ok, const QVariantList &out) {
+        const QString status = ok ? out.at(0).toString() : QStringLiteral("failed");
+        const bool read = status == QLatin1String("ok");
+        deliverHome(request, profile, status,
+                    read ? toHome(parseDict(out.at(1).value<QDBusArgument>())) : LibraryHome());
+    });
+}
+
+void DBusLibraryBackend::homeCall(const QString &method, const QString &profile, const QString &target,
+                                  const QVariantList &args)
+{
+    call(method, args, 1, [this, profile, method, target](bool ok, const QVariantList &out) {
+        emit homeCallFinished(profile, method, target, ok ? out.constFirst().toString() : QStringLiteral("failed"));
+    });
+}
+
+void DBusLibraryBackend::setHomeRowHidden(const QString &profile, const QString &row, bool hidden)
+{
+    homeCall(QStringLiteral("SetHomeRowHidden"), profile, row, {profile, row, hidden});
+}
+
+void DBusLibraryBackend::moveHomeRow(const QString &profile, const QString &row, uint index)
+{
+    homeCall(QStringLiteral("MoveHomeRow"), profile, row, {profile, row, index});
+}
+
+void DBusLibraryBackend::pinItem(const QString &profile, const QString &item)
+{
+    homeCall(QStringLiteral("PinItem"), profile, item, {profile, item});
+}
+
+void DBusLibraryBackend::unpinItem(const QString &profile, const QString &item)
+{
+    homeCall(QStringLiteral("UnpinItem"), profile, item, {profile, item});
+}
+
+void DBusLibraryBackend::movePin(const QString &profile, const QString &item, uint index)
+{
+    homeCall(QStringLiteral("MovePin"), profile, item, {profile, item, index});
+}
+
+void DBusLibraryBackend::setItemHidden(const QString &profile, const QString &item, bool hidden)
+{
+    homeCall(QStringLiteral("SetItemHidden"), profile, item, {profile, item, hidden});
 }
 
 void DBusLibraryBackend::rescan()

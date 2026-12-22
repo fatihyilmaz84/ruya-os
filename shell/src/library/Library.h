@@ -43,6 +43,15 @@ class Library : public QObject
     // Whose runner choices the choice calls read and store (Shell binds the signed-in profile, as it
     // does NotificationCentre's; "" = nobody, and Library1 refuses the calls as "invalid").
     Q_PROPERTY(QString profile READ profile WRITE setProfile NOTIFY profileChanged)
+    // The signed-in profile's Home (Library1 GetHome, RUY-1879, 02 section 1.10). homeRows: every row in the player's order,
+    // { id, hidden }, id "continue" | "pinned" | "added" | "app:<flatpak id>" (an id the shell does not know may be
+    // listed). pinnedIds: the pinned games' ids in order. hiddenItemIds: the ids of the games hidden from Home. The ids are
+    // those of `items`, once both were read after a change. All three are empty and homeLoaded false from a profile change until its own answer is here;
+    // when that first read fails, it is the default Home, so Home is never left without its rows.
+    Q_PROPERTY(QVariantList homeRows READ homeRows NOTIFY homeChanged)
+    Q_PROPERTY(QStringList pinnedIds READ pinnedIds NOTIFY homeChanged)
+    Q_PROPERTY(QStringList hiddenItemIds READ hiddenItemIds NOTIFY homeChanged)
+    Q_PROPERTY(bool homeLoaded READ isHomeLoaded NOTIFY homeChanged)
     // Library1 ActiveProfile (ADR-045): whose Steam items the service lists, "" for nobody. While it is
     // not `profile` (and `profile` is not ""), items, games, apps and recent hold no Steam item, so no profile
     // sees another's games during a switch; the list is read again when it changes.
@@ -62,6 +71,10 @@ public:
     bool isMock() const { return m_backend->isMock(); }
     QVariantList runners() const { return m_runners; }
     QString profile() const { return m_profile; }
+    QVariantList homeRows() const { return m_homeRows; }
+    QStringList pinnedIds() const { return m_home.pinned; }
+    QStringList hiddenItemIds() const { return m_home.hidden; }
+    bool isHomeLoaded() const { return m_homeLoaded; }
     void setProfile(const QString &profile);
     QString activeProfile() const { return m_backend->activeProfile(); }
 
@@ -96,6 +109,17 @@ public:
     Q_INVOKABLE void playWithCandidates(const QString &item);
     Q_INVOKABLE void setPlayWith(const QString &key, const QString &app, bool allProfiles);
 
+    // RUY-1879: the signed-in profile's changes to its Home. Each answers with homeCallFinished (call: the Library1 method
+    // name, target: the row or the item), and homeChanged follows once the changed Home was read again; nothing is
+    // changed here before that. item: a game's id (or an installation's). A new pin is the last one; index is the place in
+    // homeRows (hidden rows counted) or in pinnedIds, past the end is the last place.
+    Q_INVOKABLE void setHomeRowHidden(const QString &row, bool hidden);
+    Q_INVOKABLE void moveHomeRow(const QString &row, int index);
+    Q_INVOKABLE void pinItem(const QString &item);
+    Q_INVOKABLE void unpinItem(const QString &item);
+    Q_INVOKABLE void movePin(const QString &item, int index);
+    Q_INVOKABLE void setItemHidden(const QString &item, bool hidden);
+
     // rescanned follows when the service has read its files again.
     Q_INVOKABLE void rescan();
     // Asks for the item to be started. Only emits launchRequested; Shell.qml answers it with
@@ -120,7 +144,7 @@ public:
     // <dir>/<colour>.png, cycling red, blue, green, white, dark, redblue; T-281 screenshots).
     Q_INVOKABLE void resetMockForTests(const QString &scenario);
     // A list request whose reply (a snapshot of now) arrives after ms, and how many replies
-    // (ListItems and ListRunners) are still due. No-ops with the D-Bus backend.
+    // (ListItems, ListRunners and GetHome) are still due. No-ops with the D-Bus backend.
     Q_INVOKABLE void mockListDelayed(int ms);
     Q_INVOKABLE int mockPendingReplies() const;
     // The service saw an app go (an uninstall finished, RUY-499): the item leaves the list and itemsChanged
@@ -155,6 +179,12 @@ public:
     // Tests only, mock only (RUY-1413): the profile ids the mock treats as temporary guests (Profiles1 ListGuests)
     // for setPlayWith's all-profiles rule. resetMockForTests ends it.
     Q_INVOKABLE void mockSetTemporaryGuests(const QStringList &guests);
+    // Tests only, mock only (RUY-1879): a GetHome of `profile` whose reply (a snapshot of now) arrives after ms; which
+    // Home calls (Library1 names, "GetHome" included) answer "failed" from now on ([] none); the rows ({ id, hidden })
+    // `profile` has from now on, announced as HomeChanged. resetMockForTests ends all.
+    Q_INVOKABLE void mockHomeDelayed(const QString &profile, int ms);
+    Q_INVOKABLE void mockFailHomeCalls(const QStringList &calls);
+    Q_INVOKABLE void mockSetHomeRows(const QString &profile, const QVariantList &rows);
 
 signals:
     void itemsChanged();
@@ -176,8 +206,16 @@ signals:
     void playWithAnswered(const QString &item, const QString &status, const QString &app, const QString &origin);
     void playWithCandidatesListed(const QString &item, const QString &status, const QVariantList &candidates);
     void playWithSet(const QString &key, const QString &app, bool allProfiles, const QString &status);
+    // homeRows, pinnedIds, hiddenItemIds or homeLoaded changed.
+    void homeChanged();
+    // The answer of a Home call of the signed-in profile (status: a Library1 status string).
+    void homeCallFinished(const QString &call, const QString &target, const QString &status);
 
 private:
+    // Asks for the signed-in profile's Home (nothing for nobody).
+    void readHome();
+    void setHome(const LibraryHome &home, bool loaded);
+
     // items, games, apps and recent from the last list, its Steam items left out while the service's active
     // profile is not the signed-in one. itemsChanged after every list, otherwise only when they differ.
     void rebuild(bool listed);
@@ -195,5 +233,8 @@ private:
     QVariantList m_recent;
     QVariantList m_runners;
     QString m_profile;
+    LibraryHome m_home;
+    QVariantList m_homeRows; // m_home.rows as QML sees them
+    bool m_homeLoaded = false;
     bool m_available = false;
 };

@@ -3257,6 +3257,17 @@ expect_contains "vm-library-check.sh installjudge linked: two games are not link
 expect_contains "vm-library-check.sh installjudge apart: two games pass" "$(ij "$apart" apart "$A" "$B")" "PASS: install_judge apart"
 expect_contains "vm-library-check.sh installjudge apart: one game fails" "$(ij "$linked" apart "$A" "$B")" "$B is not a game of its own"
 expect_contains "vm-library-check.sh installjudge: no reply fails" "$(ij "" apart "$A" "$B")" "no ListItems reply"
+# RUY-1879: homejudge reads a GetHome reply (busctl --json=short): the rows in order (a hidden one with "-"), the pins and
+# the hidden items.
+hj() { printf '%s\n' "$1" | bash "$here/vm-library-check.sh" homejudge "${@:2}" 2>&1; }
+hj_home='{"type":"sa{sv}","data":["ok",{"hidden":{"type":"as","data":["steam:70"]},"rows":{"type":"a(sb)","data":[["added",false],["continue",true],["pinned",false]]},"pinned":{"type":"as","data":["steam:220","steam:70"]}}]}'
+expect_contains "vm-library-check.sh homejudge: the rows, pins and hidden items in order" "$(hj "$hj_home" added,-continue,pinned steam:220,steam:70 steam:70)" "PASS: home_judge"
+expect_contains "vm-library-check.sh homejudge: another row order fails" "$(hj "$hj_home" -continue,added,pinned steam:220,steam:70 steam:70)" "FAIL: home_judge"
+expect_contains "vm-library-check.sh homejudge: a row that is not hidden fails" "$(hj "$hj_home" added,continue,pinned steam:220,steam:70 steam:70)" "FAIL: home_judge"
+expect_contains "vm-library-check.sh homejudge: another pin order fails" "$(hj "$hj_home" added,-continue,pinned steam:70,steam:220 steam:70)" "FAIL: home_judge"
+expect_contains "vm-library-check.sh homejudge: a missing hidden item fails" "$(hj "$hj_home" added,-continue,pinned steam:220,steam:70 "")" "FAIL: home_judge"
+expect_contains "vm-library-check.sh homejudge: a status that is not ok fails" "$(hj '{"type":"sa{sv}","data":["failed",{}]}' "" "" "")" "FAIL: home_judge"
+expect_contains "vm-library-check.sh homejudge: no reply fails" "$(hj "" "" "" "")" "no GetHome reply"
 # RUY-1454: imagejudge reads ListItems (busctl --json=short): an app in the image's installation and in --system is
 # ONE record of one installation; the image-only app is one record; a repeated record, a second installation or
 # another source fails.

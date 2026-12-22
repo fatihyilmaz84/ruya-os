@@ -117,7 +117,18 @@ impl Store {
                 _ => {}
             }
         } else {
-            write_atomic(&self.dir, path, &state.serialise()).map_err(fail)?;
+            let bytes = state.serialise();
+            // A bigger file would read as garbled: refused, and what is stored stays.
+            if bytes.len() as u64 > S::MAX_BYTES {
+                eprintln!(
+                    "ruya-library: {} would be {} bytes, over its {}; not stored",
+                    path.display(),
+                    bytes.len(),
+                    S::MAX_BYTES
+                );
+                return Err(Status::Failed);
+            }
+            write_atomic(&self.dir, path, &bytes).map_err(fail)?;
         }
         Ok((true, state))
     }

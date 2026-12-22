@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: added addedjudge check choicejudge clean firstparty guestid image imagejudge installations installjudge play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge image imagejudge installations installjudge play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile installations steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -52,7 +52,7 @@
 #             .play sample (as for `play`), signs in the first profile, links them (LinkInstallations as
 #             ruya-shell: one game under the Flatpak's id, confidence confirmed), sets the Flatpak as the
 #             preferred one (SetPreferredInstallation: the game's launch is the Flatpak's), finds both in
-#             /var/lib/ruyaos/library/<profile>.json (format 3), restarts ruya-library and finds the
+#             /var/lib/ruyaos/library/<profile>.json (format 4), restarts ruya-library and finds the
 #             state back once ruya-session has set the active profile again, then UnlinkInstallation splits
 #             them (two games, nothing of them left in the file). Removes both after (also on a failure).
 #             vm-library-check.sh installations [/root/hello-play-native.play.zip] (vm-play-check.sh next
@@ -91,7 +91,7 @@
 #             (TestEmu declares x-ruya-systems "nes", TestEmu2 "snes, nes") and an app with a malformed value
 #             ("nes,../x": no candidate) are installed through Store1. As ruya-shell: PlayWithCandidates of the
 #             single entry lists exactly the two emulators; PlayWith is "no_app" (two, none chosen);
-#             SetPlayWith system:nes TestEmu gives origin "system" and the profile's file is format 3 with
+#             SetPlayWith system:nes TestEmu gives origin "system" and the profile's file is format 4 with
 #             play_with; SetPlayWith of the item for all profiles gives "item_all" and writes
 #             all-profiles.console.json (ruya-library's, 0600); a temporary guest (CreateGuest, with the profile
 #             signed in) gets "not_allowed" for an all-profiles SetPlayWith and the console file is unchanged;
@@ -129,6 +129,13 @@
 #             /usr/lib/tmpfiles.d/ruyaos.conf` (what the boot unit does for this file, without its --remove
 #             lines) makes the link again and a Rescan lists the app once more. The folder and link are made again whatever happens (exit trap).
 #             Needs no profile and no fixture app.
+#   home      RUY-1879: the Home calls as ruya-shell, on a profile id of the check's own (no sign-in): GetHome is the
+#             default Home (three rows, nothing pinned or hidden) and leaves no file; PinItem of the first listed
+#             game or app, SetHomeRowHidden and MoveHomeRow are "ok" and in GetHome, and in the profile's file
+#             (ruya-library's, 0600); they are back after `systemctl restart ruya-library`; a second profile id has the
+#             default Home; an item that is not installed is "unknown"; undone, the file is gone. Needs no
+#             profile and no fixture app. `homejudge <rows> <pinned> <hidden>` judges a GetHome reply (busctl
+#             --json=short) on stdin: ids separated by commas, a hidden row as "-<id>" (host fixtures)
 #   security  see vm-security-check.sh (unit hardening)
 # Boot the VM with plain smoke-test.ps1 -Keep (or -Work -Keep for the screenshot).
 set -u
@@ -741,8 +748,8 @@ installations_check() {
     out="$(install_call SetPreferredInstallation sss "$me" "$a" "$a")"
     [ "$out" = 's "ok"' ] && ok "SetPreferredInstallation: ok" || bad "SetPreferredInstallation: $out"
     out="$(installs_are linked "$a" "$b" "$a" 5)" && ok "one game under $a, the Flatpak preferred and launched" || bad "after the link: $out"
-    grep -q '"format":3' "$file" 2>/dev/null && grep -q "$b" "$file" && grep -q "\"preferred\":{\"$a\":\"$a\"}" "$file" \
-        && ok "the link and the preference are in $file (format 3)" || bad "$file: $(cat "$file" 2>&1)"
+    grep -q '"format":4' "$file" 2>/dev/null && grep -q "$b" "$file" && grep -q "\"preferred\":{\"$a\":\"$a\"}" "$file" \
+        && ok "the link and the preference are in $file (format 4)" || bad "$file: $(cat "$file" 2>&1)"
     [ "$(stat -c '%U %a' "$file" 2>/dev/null)" = "ruya-library 600" ] && ok "$file is ruya-library's, 0600" || bad "$file: $(stat -c '%U %a' "$file" 2>&1)"
     systemctl restart ruya-library
     out="$(installs_are linked "$a" "$b" "$a" 30)" && ok "the state is back after a restart of ruya-library" || bad "after the restart: $out"
@@ -756,6 +763,74 @@ installations_check() {
     ! grep -q -e "$a" -e "$b" "$file" 2>/dev/null && ok "nothing of them is left in $file" || bad "$file still names them: $(cat "$file")"
     out="$(install_call UnlinkInstallation ss "$me" "$b")"
     [ "$out" = 's "invalid"' ] && ok "a second unlink has nothing to separate: invalid" || bad "the second UnlinkInstallation: $out"
+}
+
+# RUY-1879: home_judge <rows> <pinned> <hidden> reads a GetHome reply (busctl --json=short) on stdin: "ok" and exactly
+# these rows (a hidden one as "-<id>"), pins and hidden items, each a comma separated list in order.
+home_judge() {
+    python3 -c '
+import json, sys
+def val(v):
+    return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
+try:
+    status, home = json.load(sys.stdin)["data"]
+    home = {k: val(v) for k, v in home.items()}
+    got = [status, ",".join(("-" if h else "") + r for r, h in home.get("rows", [])),
+           ",".join(home.get("pinned", [])), ",".join(home.get("hidden", []))]
+except (ValueError, KeyError, TypeError, AttributeError):
+    got = None
+want = ["ok"] + sys.argv[1:4]
+print("PASS" if got == want else "FAIL: %s, not %s" % (got if got else "no GetHome reply", want))
+' "$@"
+}
+
+home_call() { as_shell busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
+home_of() { as_shell busctl --system --json=short call "$svc" "$path" "$ifc" GetHome s "$1" 2>/dev/null; }
+
+# home_is <seconds> <profile> <rows> <pinned> <hidden>: until home_judge passes; prints its last line.
+home_is() {
+    local n=0 last secs="$1" who="$2"
+    shift 2
+    while :; do
+        last="$(home_of "$who" | home_judge "$@")"
+        [ "$last" = PASS ] || [ "$n" -ge "$secs" ] && break
+        sleep 1; n=$((n + 1))
+    done
+    echo "$last"
+    [ "$last" = PASS ]
+}
+
+home_profile=vmhome
+home_item=""
+home_clean() {
+    home_call UnpinItem ss "$home_profile" "$home_item" >/dev/null
+    home_call SetHomeRowHidden ssb "$home_profile" continue false >/dev/null
+    home_call MoveHomeRow ssu "$home_profile" added 2 >/dev/null
+    home_item=""
+}
+
+home_check() {
+    local out file="/var/lib/ruyaos/library/$home_profile.json" plain="continue,pinned,added"
+    systemctl is-active ruya-library >/dev/null && ok "ruya-library is active" || { bad "ruya-library is not active"; exit 1; }
+    out="$(home_is 5 "$home_profile" "$plain" "" "")" && [ ! -e "$file" ] && ok "a profile that changed nothing has the default Home and no file" || bad "the default Home: $out, $(ls -l "$file" 2>&1)"
+    home_item="$(list_items_json | python3 -c 'import json, sys
+print(next((r["id"]["data"] for r in json.load(sys.stdin)["data"][0]), ""))')"
+    [ -n "$home_item" ] || { bad "ListItems is empty: nothing to pin"; exit 1; }
+    out="$(home_call PinItem ss "$home_profile" "$home_item")"
+    [ "$out" = 's "ok"' ] && ok "PinItem $home_item: ok" || bad "PinItem $home_item: $out"
+    out="$(home_call SetHomeRowHidden ssb "$home_profile" continue true)"
+    [ "$out" = 's "ok"' ] && ok "SetHomeRowHidden: ok" || bad "SetHomeRowHidden: $out"
+    out="$(home_call MoveHomeRow ssu "$home_profile" added 0)"
+    [ "$out" = 's "ok"' ] && ok "MoveHomeRow: ok" || bad "MoveHomeRow: $out"
+    out="$(home_is 5 "$home_profile" "added,-continue,pinned" "$home_item" "")" && ok "GetHome has the pin, the order and the hidden row" || bad "GetHome: $out"
+    [ "$(stat -c '%U %a' "$file" 2>/dev/null)" = "ruya-library 600" ] && ok "$file is ruya-library's, 0600" || bad "$file: $(stat -c '%U %a' "$file" 2>&1)"
+    systemctl restart ruya-library
+    out="$(home_is 30 "$home_profile" "added,-continue,pinned" "$home_item" "")" && ok "the Home is back after a restart of ruya-library" || bad "after the restart: $out"
+    out="$(home_is 5 "${home_profile}2" "$plain" "" "")" && ok "another profile has the default Home" || bad "another profile's Home: $out"
+    out="$(home_call PinItem ss "$home_profile" "flatpak:${fixture_ns}.NotInstalled")"
+    [ "$out" = 's "unknown"' ] && ok "an item that is not installed is unknown" || bad "PinItem of no item: $out"
+    home_clean
+    out="$(home_is 5 "$home_profile" "$plain" "" "")" && [ ! -e "$file" ] && ok "undone: the default Home again, and no file" || bad "undone: $out, $(ls -l "$file" 2>&1)"
 }
 
 # RUY-144: roms_judge <present|gone> <set id> <single id> reads ListItems (busctl --json=short) on stdin.
@@ -1118,8 +1193,8 @@ playwith_check() {
     out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge ok "$emu" system)"
     [ "$out" = PASS ] && ok "PlayWith: the profile's system choice" || bad "PlayWith after the system choice: $out"
     file="/var/lib/ruyaos/library/$me.json"
-    grep -q '"format":3' "$file" && grep -q "\"play_with\":{[^}]*\"system:nes\":\"$emu\"" "$file" \
-        && ok "$file is format 3 with the choice" || bad "$file: $(cat "$file" 2>&1)"
+    grep -q '"format":4' "$file" && grep -q "\"play_with\":{[^}]*\"system:nes\":\"$emu\"" "$file" \
+        && ok "$file is format 4 with the choice" || bad "$file: $(cat "$file" 2>&1)"
     out="$(pw_call SetPlayWith sssb "$me" "item:$pw_item" "$emu2" true)"
     [ "$out" = 's "ok"' ] && ok "SetPlayWith of the game for all profiles: ok" || bad "SetPlayWith all profiles: $out"
     out="$(pw_call PlayWith ss "$me" "$pw_item" | pw_judge ok "$emu2" item_all)"
@@ -1395,6 +1470,7 @@ on_exit() {
     [ -n "${installs_linked:-}" ] && install_call UnlinkInstallation ss ${installs_linked} >/dev/null
     steam_clean
     [ -n "${pw_profile:-}" ] && pw_clean
+    [ -n "${home_item:-}" ] && home_clean
     [ "${roms_seeded:-0}" = 1 ] && bash "$roms_here/vm-roms-check.sh" clean >/dev/null 2>&1
     [ -n "${play_id:-}" ] && play_clean
     if [ "$need_clean" = 1 ] && { [ "$keep_on_success" = 0 ] || [ "$fail" != 0 ]; }; then
@@ -1430,6 +1506,13 @@ installations)
     ;;
 installjudge)
     install_verdict "${2:-}" "${3:-}" "${4:-}" "${5:-}"
+    ;;
+home)
+    home_check
+    ;;
+homejudge)
+    out="$(home_judge "${2:-}" "${3:-}" "${4:-}")"
+    [ "$out" = PASS ] && ok "home_judge: the Home is as asked" || bad "home_judge: ${out#FAIL: }"
     ;;
 roms)
     roms_check

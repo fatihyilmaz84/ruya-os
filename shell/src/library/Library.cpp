@@ -33,7 +33,10 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
         rebuild(false);
         m_backend->listItems();
     });
-    connect(m_backend.get(), &LibraryBackend::itemsChanged, this, [this] { m_backend->listItems(); });
+    connect(m_backend.get(), &LibraryBackend::itemsChanged, this, [this] {
+        m_backend->listItems();
+        readHome(); // which pins and hidden items are served, and under which ids, follows the list
+    });
     connect(m_backend.get(), &LibraryBackend::rescanFinished, this, &Library::rescanned);
     connect(m_backend.get(), &LibraryBackend::runnersListed, this, [this](const QList<LibraryRunner> &runners) {
         m_runners.clear();
@@ -89,6 +92,24 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
                 if (profile == m_profile)
                     emit playWithSet(key, app, allProfiles, status);
             });
+    connect(m_backend.get(), &LibraryBackend::homeAnswered, this,
+            [this](const QString &profile, const QString &status, const LibraryHome &home) {
+                if (profile != m_profile)
+                    return;
+                if (status == QLatin1String("ok"))
+                    setHome(home, true);
+                else if (!m_homeLoaded)
+                    setHome(LibraryHome::defaults(), true);
+            });
+    connect(m_backend.get(), &LibraryBackend::homeChanged, this, [this](const QString &profile) {
+        if (profile == m_profile)
+            readHome();
+    });
+    connect(m_backend.get(), &LibraryBackend::homeCallFinished, this,
+            [this](const QString &profile, const QString &call, const QString &target, const QString &status) {
+                if (profile == m_profile)
+                    emit homeCallFinished(call, target, status);
+            });
     m_backend->listItems();
     m_backend->listRunners();
 }
@@ -116,9 +137,84 @@ void Library::setProfile(const QString &profile)
     if (profile == m_profile)
         return;
     m_profile = profile;
+    setHome(LibraryHome(), false);
     emit profileChanged();
     m_backend->profileSelected(profile);
     rebuild(false);
+    readHome();
+}
+
+void Library::readHome()
+{
+    if (!m_profile.isEmpty())
+        m_backend->getHome(m_profile);
+}
+
+void Library::setHome(const LibraryHome &home, bool loaded)
+{
+    if (home == m_home && loaded == m_homeLoaded)
+        return;
+    m_home = home;
+    m_homeLoaded = loaded;
+    m_homeRows.clear();
+    for (const LibraryHomeRow &r : home.rows)
+        m_homeRows.append(QVariantMap{{QStringLiteral("id"), r.id}, {QStringLiteral("hidden"), r.hidden}});
+    emit homeChanged();
+}
+
+void Library::setHomeRowHidden(const QString &row, bool hidden)
+{
+    m_backend->setHomeRowHidden(m_profile, row, hidden);
+}
+
+void Library::moveHomeRow(const QString &row, int index)
+{
+    m_backend->moveHomeRow(m_profile, row, uint(std::max(0, index)));
+}
+
+void Library::pinItem(const QString &item)
+{
+    m_backend->pinItem(m_profile, item);
+}
+
+void Library::unpinItem(const QString &item)
+{
+    m_backend->unpinItem(m_profile, item);
+}
+
+void Library::movePin(const QString &item, int index)
+{
+    m_backend->movePin(m_profile, item, uint(std::max(0, index)));
+}
+
+void Library::setItemHidden(const QString &item, bool hidden)
+{
+    m_backend->setItemHidden(m_profile, item, hidden);
+}
+
+void Library::mockHomeDelayed(const QString &profile, int ms)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->getHomeDelayed(profile, ms);
+}
+
+void Library::mockFailHomeCalls(const QStringList &calls)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setFailingHomeCalls(calls);
+}
+
+void Library::mockSetHomeRows(const QString &profile, const QVariantList &rows)
+{
+    auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get());
+    if (!mock)
+        return;
+    QList<LibraryHomeRow> list;
+    for (const QVariant &v : rows) {
+        const QVariantMap m = v.toMap();
+        list.append({m.value(QStringLiteral("id")).toString(), m.value(QStringLiteral("hidden")).toBool()});
+    }
+    mock->setHomeRows(profile, list);
 }
 
 void Library::rebuild(bool listed)
