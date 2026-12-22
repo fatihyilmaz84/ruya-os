@@ -3,11 +3,9 @@
 # scripts run scripts/test-vm-checks.sh.
 #   linux-bash.sh setup <user>   one-time, as root (the command is lib-bash.ps1's Get-LinuxBashSetupCommand, which
 #                                every "missing" FAIL line prints): creates <user> and installs the packages below
-#   linux-bash.sh check [wait]   before every run, as that user: exit 3 with one `missing <command> (<package>)` line
-#                                per command that is not there. With `wait` (the first call of a run, lib-bash.ps1's
-#                                Wait-LinuxBashBuilds) it waits while an image or disk build runs in WSL, with a note
-#                                every 5 minutes, and gives up (exit 4) after 90 minutes; without it (the run already
-#                                waited once) it says that a build runs and that the run goes on beside it
+#   linux-bash.sh check          before every run, as that user: exit 3 with one `missing <command> (<package>)` line
+#                                per command that is not there. It says when an image or disk build runs in WSL, and
+#                                the run goes on beside it: the two share nothing but the machine (RUY-2092)
 #   linux-bash.sh builds         prints the image and disk builds that run in WSL, exit 0 when there is one
 #                                (free-space-wsl.sh asks the same)
 #   linux-bash.sh state          one line that changes when what the fixtures run on does: the user, and the number and
@@ -34,7 +32,6 @@ needs=(
 # bootc-image-builder inside: with that name unanchored, two preflights at once took each other's pgrep for a build.
 build_pattern='^(sudo )?([^ ]*/)?(podman build|podman run .*/bootc-image-builder|bootc-image-builder|bash ([^ ]*/)?(image-chain|build|make-disk)\.sh)([ :]|$)'
 builds() { pgrep -fa "$build_pattern"; }
-cap_min=90
 
 case "${1:-}" in
     setup)
@@ -50,22 +47,9 @@ case "${1:-}" in
             command -v "${n%%:*}" >/dev/null 2>&1 || { echo "missing ${n%%:*} (${n#*:})"; miss=1; }
         done
         [ "$miss" = 0 ] || exit 3
-        if [ "${2:-}" != wait ]; then
-            if running="$(builds)"; then
-                echo "    an image or disk build runs in WSL; this run waited for builds once already, so it runs beside it: $(head -1 <<< "$running")"
-            fi
-            exit 0
+        if running="$(builds)"; then
+            echo "    an image or disk build runs in WSL; this run goes on beside it, slower: $(head -1 <<< "$running")"
         fi
-        began=$SECONDS; note=0
-        while running="$(builds)"; do
-            waited=$(( (SECONDS - began) / 60 ))
-            if [ "$waited" -ge "$cap_min" ]; then echo "an image or disk build still runs in WSL after $cap_min min: $(head -1 <<< "$running")"; exit 4; fi
-            if [ $((SECONDS - began)) -ge "$note" ]; then
-                echo "    waiting for the image or disk build in WSL to end (waited $waited min): $(head -1 <<< "$running")"
-                note=$((note + 300))
-            fi
-            sleep 30
-        done
         ;;
     builds) builds ;;
     state)
@@ -74,5 +58,5 @@ case "${1:-}" in
         echo "linux state: user $(id -un), $(wc -l <<< "$packages") packages $(sha256sum <<< "$packages" | cut -d' ' -f1)"
         ;;
     matches) grep -Eq "$build_pattern" <<< "${2:?usage: linux-bash.sh matches <command line>}" ;;
-    *) echo "usage: linux-bash.sh setup <user> | check [wait] | builds | state | matches <command line>"; exit 2 ;;
+    *) echo "usage: linux-bash.sh setup <user> | check | builds | state | matches <command line>"; exit 2 ;;
 esac
