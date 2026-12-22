@@ -17,7 +17,7 @@
 //! another one ([`Problem::MemberShared`]).
 //!
 //! The primary member (A10 point 6, whose SHA-1 is the entry's): for a cue or a gdi its
-//! largest data track, the first on a tie (a cue's `FILE` whose first `TRACK` is neither `AUDIO` nor
+//! largest data track, the first on a tie (a cue's `FILE` whose first track is neither `AUDIO` nor
 //! `CDG`, a gdi's track of type 4: A26 point 3 and A29 point 1, the one track the dats list), its first track when
 //! all are audio, for an m3u its first disc's primary (a plain image is its own).
 //!
@@ -450,22 +450,25 @@ const RAW_SECTOR: u64 = 2352;
 
 /// One `TRACK` of a cue, and where it is in its file.
 struct Track {
-    /// Its file's position in the cue.
+    /// The file it is in, by its position in the cue.
     file: usize,
     data: bool,
     /// After the `REM HIGH-DENSITY AREA` line.
     high: bool,
     /// The bytes of one of its sectors.
     sector: u64,
-    /// Its first `INDEX` (its pregap's when the file holds one): the frame and the byte.
+    /// Its first `INDEX` in the file (its pregap's when the file holds one): the frame and the byte.
     start: Option<(u64, u64)>,
     /// The byte of its `INDEX 01`.
     index_01: Option<u64>,
 }
 
-/// `FILE "<name>" <type>` lines; a `TRACK <n> <mode>` line tells whether its file's first track is
-/// data (not `AUDIO`, nor `CDG`, audio with graphics), and its `INDEX <n> <mm:ss:ff>` lines where it is in the file; `REM HIGH-DENSITY AREA` starts
-/// the area a GD-ROM boots from. Other commands are read past, and so is an `INDEX` that is no time.
+/// `FILE "<name>" <type>` lines; `TRACK <n> <mode>` lines, whose first in a file tells whether the
+/// file is data (not `AUDIO`, nor `CDG`, audio with graphics), and their `INDEX <n> <mm:ss:ff>`
+/// lines, where they are in the file; `REM HIGH-DENSITY AREA` starts the area a GD-ROM boots from.
+/// A track is in the file its `INDEX 01` is in: a tool that appends each gap to the file before
+/// writes a track's `TRACK` and `INDEX 00` under that file, then the next `FILE`, then its
+/// `INDEX 01`. Other commands are read past, and so is an `INDEX` that is no time.
 fn parse_cue(text: &str) -> Result<Parsed, Problem> {
     let mut refs: Vec<Ref> = Vec::new();
     let mut tracks: Vec<Track> = Vec::new();
@@ -484,15 +487,11 @@ fn parse_cue(text: &str) -> Result<Parsed, Problem> {
             let file = refs.len().checked_sub(1).ok_or(Problem::SetBad)?;
             let (_, rest) = word(rest);
             let (mode, _) = word(rest);
-            let data = !["", "AUDIO", "CDG"]
-                .iter()
-                .any(|m| mode.eq_ignore_ascii_case(m));
-            if tracks.last().is_none_or(|t| t.file != file) {
-                refs[file].data = data;
-            }
             tracks.push(Track {
                 file,
-                data,
+                data: !["", "AUDIO", "CDG"]
+                    .iter()
+                    .any(|m| mode.eq_ignore_ascii_case(m)),
                 high,
                 sector: sector_of(mode),
                 start: None,
@@ -501,9 +500,15 @@ fn parse_cue(text: &str) -> Result<Parsed, Problem> {
         } else if command.eq_ignore_ascii_case("INDEX") {
             let (number, rest) = word(rest);
             if let (Ok(number), Some(frame)) = (number.parse(), frame_of(word(rest).0)) {
-                index(&mut tracks, number, frame);
+                if let Some(file) = refs.len().checked_sub(1) {
+                    index(&mut tracks, number, frame, (file, high));
+                }
             }
         }
+    }
+    // The first track in a file is the last one written here.
+    for t in tracks.iter().rev() {
+        refs[t.file].data = t.data;
     }
     let first = |high: bool| tracks.iter().find(|t| t.data && t.high == high);
     let boot = first(true).or(first(false));
@@ -514,16 +519,27 @@ fn parse_cue(text: &str) -> Result<Parsed, Problem> {
     Ok(Parsed { refs, boot })
 }
 
-/// The last track's `INDEX <number>` at `frame` of its file. The tracks before it in the file are
-/// counted in their own sector sizes. A cue is the drive's: numbers that make no sense saturate, and
-/// the worst they give is a byte where nothing signs.
-fn index(tracks: &mut [Track], number: u32, frame: u64) {
+/// The last track's `INDEX <number>` at `frame` of the cue's last file (its position, and whether it
+/// is in the high-density area). The tracks before it in the file are counted in their own sector
+/// sizes. A cue is the drive's: numbers that make no sense saturate, and the worst they give is a
+/// byte where nothing signs. The first `INDEX 01` of a track counts.
+fn index(tracks: &mut [Track], number: u32, frame: u64, (file, high): (usize, bool)) {
     let Some((track, before)) = tracks.split_last_mut() else {
         return;
     };
+    if track.index_01.is_some() {
+        return;
+    }
+    if track.file != file {
+        // A `FILE` since its `TRACK`: only its `INDEX 01` tells that the track is in it.
+        if number != 1 {
+            return;
+        }
+        (track.file, track.high, track.start) = (file, high, None);
+    }
     let bytes = |from: u64, sector: u64| frame.saturating_sub(from).saturating_mul(sector);
     let (start, byte) = *track.start.get_or_insert_with(|| {
-        let earlier = before.iter().rev().take_while(|t| t.file == track.file);
+        let earlier = before.iter().rev().take_while(|t| t.file == file);
         let byte = match earlier.filter_map(|t| Some((t.start?, t.sector))).next() {
             Some(((start, byte), sector)) => byte.saturating_add(bytes(start, sector)),
             None => bytes(0, track.sector),

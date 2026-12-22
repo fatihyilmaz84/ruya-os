@@ -986,7 +986,7 @@ check_import() {
     expect "the helper's journal line has the job's totals" "$out" '^ruya-romimport: done: [0-9]+ walked, 7 entries, 4 problems, [0-9]+ bytes staged$'
     expect "and the refused peer" "$out" '^ruya-romimport: refused: not-the-peer$'
     journal_problems "$out" member-missing
-    if echo "$out" | grep -qE 'good\.nes|Game|Headered'; then bad "the helper's journal names a file that is no problem: '$(echo "$out" | grep -E 'good|Game|Headered' | head -1)'"
+    if echo "$out" | grep -qE 'good\.nes|Game|Headered|Disc|Pregap'; then bad "the helper's journal names a file that is no problem: '$(echo "$out" | grep -E 'good|Game|Headered|Disc|Pregap' | head -1)'"
     else pass "the helper's journal names no file that is no problem"; fi
     echo "    $(systemd-analyze security ruya-romimport@check.service --no-pager 2>&1 | grep -i 'overall exposure' | tr -d '\r')"
     rm -rf "${job:?}" "$job-root" "/tmp/ruya-romimport-nobody-$$" "$drive"

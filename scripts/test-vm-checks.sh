@@ -5539,6 +5539,9 @@ if tool == "journalctl" and "ruya-romimport@*" in line:
     print("ruya-romimport: scanned: 15 files, 3 folders, %d not games, 1 incomplete, 3 problems" % (0 if "scan_games" in bugs else 2))
     if "journal_names" in bugs:
         print("ruya-romimport: cannot open good.nes")
+    for bug, name in (("journal_gdi", "gdi/Disc.gdi"), ("journal_pregap", "pregap/Pregap.cue")):
+        if bug in bugs:
+            print("ruya-romimport: cannot open " + name)
     sys.exit(0)
 if tool == "journalctl" and "ruya-romfetch@*" in line:
     # RUY-1418 (ident): the helper is asked only when the check's bug says so.
@@ -6169,7 +6172,9 @@ done
 #@@ section roms-import-bus uses roms-fake
 # import: each bug of the helper's journal and of the import over the bus (Devices1's stick, the job).
 mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
-for case in "journal_names:FAIL: the helper's journal names a file that is no problem" "down:FAIL: ruya-romimport.socket is not active" \
+for case in "journal_names:FAIL: the helper's journal names a file that is no problem" \
+    "journal_gdi:FAIL: the helper's journal names a file that is no problem" "journal_pregap:FAIL: the helper's journal names a file that is no problem" \
+    "down:FAIL: ruya-romimport.socket is not active" \
     "journal_silent:FAIL: the helper's journal names the problem member-missing with its file" \
     "unavailable:FAIL: ImportAvailable is true with the stick" "job_failed:FAIL: the job finished ok in its copy phase" \
     "mine_served:FAIL: the job finished ok in its copy phase" "counts_lost:FAIL: the job finished ok in its copy phase" \
