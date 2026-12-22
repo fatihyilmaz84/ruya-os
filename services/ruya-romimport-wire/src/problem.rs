@@ -106,9 +106,7 @@ codes! {
         SetNested = 26, "set-nested";
         /// A set of more than `MAX_MEMBERS` members (ADR-048 A10 point 3).
         TooManyMembers = 27, "too-many-members";
-        /// An entry this job already has (the same files by hash, or a loose copy of a set's
-        /// member): not imported twice.
-        Duplicate = 28, "duplicate";
+        // 28 was `duplicate`: ruya-gamedata's mover alone decides that (ADR-048 A30).
         /// A cue, gdi or m3u read past `MAX_DESCRIPTOR_TEXT`, the bytes of descriptors the job
         /// holds at once (one folder's, and those of an archive in it): it is not read, and the
         /// files it names are the folder's loose files.
@@ -143,13 +141,12 @@ impl Problem {
             | Problem::TooManyMembers
             | Problem::TooManySets => "bad-set",
             Problem::TooManyFiles | Problem::TooDeep => "too-many-files",
-            Problem::Duplicate => "duplicate",
         }
     }
 }
 
 /// Every reason a problem of an import has, in GameData1.xml's order: the one word list (ADR-048
-/// A21.7 point 5). [`Problem::reason`] gives all but the last two, which only `ruya-gamedata`'s
+/// A21.7 point 5). [`Problem::reason`] gives all but the last three, which only `ruya-gamedata`'s
 /// mover gives (`mover::Problem::reason`), so a scan never does; the two together give every word.
 pub const REASONS: &[&str] = &[
     "unreadable",
@@ -275,8 +272,9 @@ mod tests {
             ]
         );
         assert_eq!(of("too-many-files"), ["too-many-files", "too-deep"]);
-        assert_eq!(of("duplicate"), ["duplicate"]);
         // A scan sees only the helper's problems, so it never gives these (GameData1.xml).
-        assert!(of("no-space").is_empty() && of("failed").is_empty());
+        for movers in ["duplicate", "no-space", "failed"] {
+            assert!(of(movers).is_empty(), "{movers}");
+        }
     }
 }

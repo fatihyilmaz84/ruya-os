@@ -917,16 +917,17 @@ pub(crate) mod tests {
             msg(&Message::Entry(e))
         };
         let mut fake = Fake::new(vec![
-            problem(HelperProblem::Duplicate, "planted/Twice.nes"),
+            packed("Twice.iso"),
             packed("New.iso"),
             packed("Known.iso"),
             problem(HelperProblem::LinkOrDevice, "planted/link"),
             packed("boot.bin"),
             packed("Torn.iso"),
-            done(4),
+            done(5),
         ]);
         fake.moved = Ok(Moved {
             outcomes: vec![
+                Outcome::Refused(Problem::Duplicate),
                 Outcome::Filed("a".repeat(32)),
                 Outcome::Refused(Problem::Duplicate),
                 Outcome::Dropped,
@@ -946,7 +947,7 @@ pub(crate) mod tests {
         let want = [
             ("link-or-device", "planted/link", ""),
             ("hash-mismatch", "planted/Pack.zip", "Torn.iso"),
-            ("duplicate", "planted/Twice.nes", ""),
+            ("duplicate", "planted/Pack.zip", "Twice.iso"),
             ("duplicate", "planted/Pack.zip", "Known.iso"),
         ]
         .map(|(c, f, m)| (c.to_owned(), f.to_owned(), m.to_owned()));
