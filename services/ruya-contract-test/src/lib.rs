@@ -914,6 +914,7 @@ mod tests {
                 "Input1.xml Device",
                 "Input1.xml Player",
                 "Library1.xml Candidate",
+                "Library1.xml Home",
                 "Library1.xml Installation",
                 "Library1.xml Item",
                 "Library1.xml Resolution",
