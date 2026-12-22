@@ -279,6 +279,7 @@ pub(crate) mod fake {
             record.insert("title".into(), text(&format!("Title {}", self.id)));
             record.insert("system".into(), text(&self.system));
             record.insert("hashes".into(), FakeValue::Other("a{ss}"));
+            record.insert("header".into(), FakeValue::Other("u"));
             record.insert("members".into(), FakeValue::Other("a(sta{ss})"));
             record.insert("discs".into(), FakeValue::Other("u"));
             record.insert("available".into(), FakeValue::Other("b"));

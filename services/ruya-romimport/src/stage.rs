@@ -4,8 +4,8 @@
 //! on the wire, and `ruya-gamedata`'s mover gives them to the files it copies into the collection
 //! (ADR-048 A11 point 4).
 //!
-//! [`copy_hashed`] is the one loop that writes: it hashes what it writes and asks a check before
-//! each piece, so every limit (a member's size, an archive's size, the compression ratio, the
+//! [`copy`] is the one loop that writes ([`copy_hashed`] also hashes what it writes): it asks a
+//! check before each piece, so every limit (a member's size, an archive's size, the compression ratio, the
 //! free space) is counted on the bytes actually written, never on a header.
 
 use std::cell::{RefCell, RefMut};
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::rc::Rc;
 
-use crate::digest::{Hashes, Hashing};
+use crate::digest::{Digests, Hashing};
 use crate::problem::{Failure, Problem};
 
 /// The mode of a staged file (ADR-048 A11 point 4: 0640, the unit's `UMask=0027`), readable by
@@ -49,15 +49,27 @@ pub enum CopyError {
     Write(io::Error),
 }
 
-/// Copy `src` to `dst`, hashing it. `check(written, next)` runs before each piece is written,
-/// with the bytes written so far and the piece's length; its `Err` stops the copy.
+/// [`copy`], hashing what is written with `hashing`.
 pub fn copy_hashed(
     src: &mut dyn Read,
     dst: &mut dyn Write,
+    mut hashing: Hashing,
     check: &mut dyn FnMut(u64, u64) -> Result<(), Halt>,
-) -> Result<(u64, Hashes), CopyError> {
+) -> Result<(u64, Digests), CopyError> {
+    let written = copy(src, dst, &mut |piece| hashing.update(piece), check)?;
+    Ok((written, hashing.finish()))
+}
+
+/// Copy `src` to `dst`, giving `wrote` each piece once it is written; returns the bytes written.
+/// `check(written, next)` runs before each piece is written, with the bytes written so far and the
+/// piece's length; its `Err` stops the copy.
+pub fn copy(
+    src: &mut dyn Read,
+    dst: &mut dyn Write,
+    wrote: &mut dyn FnMut(&[u8]),
+    check: &mut dyn FnMut(u64, u64) -> Result<(), Halt>,
+) -> Result<u64, CopyError> {
     let mut buf = vec![0u8; 256 * 1024];
-    let mut hashing = Hashing::new();
     let mut written = 0u64;
     loop {
         let n = match src.read(&mut buf) {
@@ -68,20 +80,20 @@ pub fn copy_hashed(
         };
         check(written, n as u64).map_err(CopyError::Halt)?;
         dst.write_all(&buf[..n]).map_err(CopyError::Write)?;
-        hashing.update(&buf[..n]);
+        wrote(&buf[..n]);
         written += n as u64;
     }
     dst.flush().map_err(CopyError::Write)?;
-    Ok((written, hashing.finish()))
+    Ok(written)
 }
 
 /// Read `src` to its end without keeping it (an archive entry that is not staged but stands in a
-/// solid stream before others); `check` as for [`copy_hashed`]. Returns the bytes read.
+/// solid stream before others); `check` as for [`copy`]. Returns the bytes read.
 pub fn drain(
     src: &mut dyn Read,
     check: &mut dyn FnMut(u64, u64) -> Result<(), Halt>,
 ) -> Result<u64, CopyError> {
-    copy_hashed(src, &mut io::sink(), check).map(|(n, _)| n)
+    copy(src, &mut io::sink(), &mut |_| {}, check)
 }
 
 /// The free-space rule (ADR-048 A11 point 5): writing `more` bytes must leave
@@ -216,14 +228,17 @@ mod tests {
         let data = vec![7u8; 600 * 1024];
         let mut out = Vec::new();
         let mut asked = Vec::new();
-        let (n, h) = copy_hashed(&mut data.as_slice(), &mut out, &mut |w, next| {
+        let systems =
+            ruya_systems::Systems::parse(ruya_systems::IMAGE_SYSTEMS).expect("the image's file");
+        let hashing = Hashing::new(&systems, "");
+        let (n, h) = copy_hashed(&mut data.as_slice(), &mut out, hashing, &mut |w, next| {
             asked.push((w, next));
             Ok(())
         })
         .expect("copy");
         assert_eq!(n, data.len() as u64);
         assert_eq!(out, data);
-        assert_eq!(h, crate::digest::of(&data));
+        assert_eq!(h.whole, crate::digest::of(&data));
         assert_eq!(asked[0], (0, 256 * 1024));
         assert_eq!(asked.iter().map(|(_, n)| n).sum::<u64>(), data.len() as u64);
     }
@@ -232,7 +247,7 @@ mod tests {
     fn a_check_that_says_no_stops_before_the_piece_is_written() {
         let data = vec![1u8; 300 * 1024];
         let mut out = Vec::new();
-        let r = copy_hashed(&mut data.as_slice(), &mut out, &mut |w, _| {
+        let r = copy(&mut data.as_slice(), &mut out, &mut |_| {}, &mut |w, _| {
             if w > 0 {
                 Err(Halt::Problem(Problem::MemberTooLarge))
             } else {

@@ -5,6 +5,7 @@
 #
 #   .\scripts\lint-ci-lines.ps1 [-SelfTest]
 param([switch]$SelfTest)
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $Root = Split-Path -Parent $PSScriptRoot
 
 function Get-CiLines([string]$text) {

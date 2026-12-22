@@ -8,6 +8,7 @@
 #   .\scripts\lint-app-table.ps1 [-SelfTest]
 # Exit code 0 = fine, 1 = findings.
 param([switch]$SelfTest, [string]$Root = "")
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $Repo = Split-Path -Parent $PSScriptRoot
 if (-not $Root) { $Root = $Repo }
 $Pattern = '\b(app-args|x11-apps)\b'

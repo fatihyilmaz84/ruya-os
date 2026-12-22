@@ -825,6 +825,8 @@ pub fn entry_record(e: &Entry, art: &str) -> Dict {
         ("title", Value::from(e.title.clone())),
         ("system", Value::from(e.system.clone())),
         ("hashes", Value::from(hashes(&e.primary().sha1))),
+        // The bytes before the dump in the primary member, as the mover hashed it (ADR-048 A23).
+        ("header", Value::from(e.header())),
         ("members", Value::from(members)),
         // The index's count, the import's (RUY-1591); never more than 128 (`check_disc_count`).
         (

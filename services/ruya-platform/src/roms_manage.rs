@@ -103,6 +103,7 @@ pub const ENTRY_KEYS: Table = &[
     ("system", "s"),
     ("region", "s"),
     ("hashes", "a{ss}"),
+    ("header", "u"),
     ("members", "a(sta{ss})"),
     ("discs", "u"),
     ("available", "b"),

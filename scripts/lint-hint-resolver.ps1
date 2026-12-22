@@ -11,6 +11,7 @@
 #   (default: shell\qml, shell\kit\qml and every app's apps\<app>\qml of -Root, this repo)
 # Exit code 0 = fine, 1 = findings. -SelfTest proves each form is caught, the escape and ControlState.qml pass.
 param([string[]]$QmlDir, [string]$Root = (Split-Path -Parent $PSScriptRoot), [switch]$SelfTest)
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $Resolver = "ControlState.qml"

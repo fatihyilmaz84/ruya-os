@@ -38,6 +38,10 @@
 //! [`Systems::group_signed`] decides such an entry by its own bytes, read through [`ReadAt`]
 //! within fixed bounds; its callers hand it an [`OpenOnRead`], so a file it does not read is never
 //! opened.
+//!
+//! A system may also carry a copier-header rule, `header = { size = 512, size_mod = 1024 }` (ADR-048
+//! A23): [`Systems::header_len`] is the one computation of the bytes before the dump, and an
+//! entry's hashes are of the bytes after them ([`after_header`]).
 
 use std::io;
 use std::path::Path;
@@ -75,6 +79,9 @@ pub const NOT_SYSTEM_EXTENSIONS: [&str; 5] = ["zip", "7z", "rom", "cue", "m3u"];
 pub const CHD_MAGIC: &[u8; 8] = b"MComprHD";
 /// The disc-image extension of a CHD container.
 const CHD_EXTENSION: &str = "chd";
+/// The largest `size_mod` of a copier-header rule, in bytes (ADR-048 A23 point 2), so a header is
+/// always shorter.
+pub const MAX_HEADER_MOD: u32 = 1024 * 1024;
 /// The most systems one app's `x-ruya-systems` value may name (ADR-048 A13.2).
 pub const MAX_DECLARED_SYSTEMS: usize = 32;
 /// The AppStream `<custom><value key=...>` an app names the systems it plays with (ADR-048
@@ -94,6 +101,25 @@ pub struct System {
     /// The libretro-database set of the system's identification dat (ADR-048 A14); `None`: the
     /// system has no dat to fetch.
     pub dat: Option<DatSet>,
+    /// The copier header its dumps may carry (ADR-048 A23); `None`: every file is hashed whole.
+    pub header: Option<Header>,
+}
+
+/// A system's copier-header rule as the file writes it (ADR-048 A23 point 2): a file of L bytes
+/// with L % `size_mod` == `size` and L > `size` starts with a header of `size` bytes that is no
+/// part of the dump. `parse` holds 0 < `size` < `size_mod` <= [`MAX_HEADER_MOD`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)] // a rule: size and size_mod
+pub struct Header {
+    pub size: u32,
+    pub size_mod: u32,
+}
+
+/// The part of `piece`, read `at` bytes into a file, that is after the file's first `header` bytes:
+/// what a hash of the dump takes of it (ADR-048 A23 point 1).
+pub fn after_header(piece: &[u8], at: u64, header: u64) -> &[u8] {
+    let skip = usize::try_from(header.saturating_sub(at)).unwrap_or(usize::MAX);
+    &piece[skip.min(piece.len())..]
 }
 
 /// The libretro-database set a system's identification dat belongs to, as the file writes it
@@ -221,7 +247,7 @@ struct FileDoc {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)] // a system: id, name, libretro and the optional extensions, dat and signature
+#[serde(deny_unknown_fields)] // a system: id, name, libretro and the optional extensions, dat, header and signature
 struct SystemDoc {
     id: String,
     name: String,
@@ -230,6 +256,8 @@ struct SystemDoc {
     extensions: Vec<String>,
     #[serde(default)]
     dat: Option<DatSet>,
+    #[serde(default)]
+    header: Option<Header>,
     #[serde(default)]
     signature: Vec<signature::SignatureDoc>,
 }
@@ -296,10 +324,48 @@ fn check_signed_extensions(
     Ok(())
 }
 
+/// The systems' copier-header rules held to ADR-048 A23 points 2 and 3: the numbers of
+/// [`Header`], and a system only its files' names decide, so whoever hashes a file knows the rule
+/// before it reads a byte. That is no signature block and no extension of `shared_extensions`. An
+/// extension of `disc_images` or `signed_extensions` is refused with them: no system lists the
+/// first, and [`check_signed_extensions`] wants a signature block of whoever lists the second.
+fn check_headers(
+    shared_extensions: &[String],
+    systems: &[System],
+    signatures: &signature::Table,
+) -> Result<(), String> {
+    for (n, system) in systems.iter().enumerate() {
+        let Some(Header { size, size_mod }) = system.header else {
+            continue;
+        };
+        let id = &system.id;
+        if size == 0 || size >= size_mod || size_mod > MAX_HEADER_MOD {
+            return Err(format!(
+                "system {id}: its header is {size} bytes over a multiple of {size_mod}, not 0 < size < size_mod <= {MAX_HEADER_MOD}"
+            ));
+        }
+        if signatures.signs(n) {
+            return Err(format!(
+                "system {id}: it carries both a header rule and a signature block"
+            ));
+        }
+        if let Some(ext) = system
+            .extensions
+            .iter()
+            .find(|e| shared_extensions.contains(e))
+        {
+            return Err(format!(
+                "system {id}: it carries a header rule and lists the shared extension {ext:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Systems {
     /// The systems of the text of a systems file; every rule broken is the error: larger than
     /// `MAX_SYSTEMS_FILE`, not TOML, a top-level key that is not `disc_images`, `shared_extensions`
-    /// or `system`, a system key that is not `id`, `name`, `libretro`, `extensions` or `dat`, an id
+    /// or `system`, a system key that is not `id`, `name`, `libretro`, `extensions`, `dat`, `header` or `signature`, an id
     /// outside `ruya_ids::valid_system_id` (so also `all` and `manage`), an id written twice, a name
     /// that is not `display_text`, an extension outside `valid_extension`, listed twice by one
     /// system or in `disc_images`, a system's extension that is in `disc_images` or
@@ -307,7 +373,8 @@ impl Systems {
     /// list (or a `shared_extensions` entry that is invalid, written twice or claimed by fewer than
     /// two systems), a `signed_extensions` entry that is invalid, written twice, in
     /// `NOT_SYSTEM_EXTENSIONS` or `disc_images`, listed by no system, or listed by a system without
-    /// a signature block (ADR-048 A20 point 2), or no system at all.
+    /// a signature block (ADR-048 A20 point 2), a `header` that breaks [`Header`]'s numbers or whose
+    /// system has a signature block or a shared extension (A23 point 3), or no system at all.
     pub fn parse(text: &str) -> Result<Systems, String> {
         if text.len() > MAX_SYSTEMS_FILE {
             return Err(format!(
@@ -377,6 +444,7 @@ impl Systems {
                 libretro: s.libretro,
                 extensions: s.extensions,
                 dat: s.dat,
+                header: s.header,
             });
         }
         if systems.is_empty() {
@@ -435,6 +503,7 @@ impl Systems {
             &systems,
             &signatures,
         )?;
+        check_headers(&doc.shared_extensions, &systems, &signatures)?;
         Ok(Systems {
             systems,
             disc_images: doc.disc_images,
@@ -479,6 +548,28 @@ impl Systems {
     /// The system of `id`, if it is one of the systems.
     pub fn get(&self, id: &str) -> Option<&System> {
         self.systems.iter().find(|s| s.id == id)
+    }
+
+    /// The copier-header rule of `system` (ADR-048 A23): what a reader that streams a file has to
+    /// know before the file's length is; [`Systems::header_len`] then says whether it has one.
+    pub fn header(&self, system: &str) -> Option<Header> {
+        self.get(system)?.header
+    }
+
+    /// The bytes before the dump in a file of `len` bytes of `system` (ADR-048 A23 point 2): its
+    /// copier header, 0 when the file has none, the system has no rule or `system` is `""`. The one
+    /// computation of it: the import helper's staging digest and the mover (`ruya-gamedata`) both
+    /// ask here. `len` is the count of bytes read, never a size an archive declares. A member of a
+    /// set never has a header (point 3): the caller does not ask for one.
+    pub fn header_len(&self, system: &str, len: u64) -> u64 {
+        match self.header(system) {
+            Some(Header { size, size_mod })
+                if len > u64::from(size) && len % u64::from(size_mod) == u64::from(size) =>
+            {
+                u64::from(size)
+            }
+            _ => 0,
+        }
     }
 
     /// The systems an app says it plays, from its AppStream metainfo
@@ -1374,6 +1465,10 @@ extensions = {ext}
     const SEGA_BLOCK: &str =
         "[[system.signature]]\nmedia = \"file\"\nmatch = [{ offset = 256, hex = \"53454741\" }]\n";
 
+    /// Another system's block (no two carry the same one).
+    const SEGA_32X_BLOCK: &str =
+        "[[system.signature]]\nmedia = \"file\"\nmatch = [{ offset = 256, hex = \"5345474120333258\" }]\n";
+
     /// A file whose system `a` lists `md` and `gen` (signed when `a_signs`) and system `b` lists
     /// `x1` (never signed), with this `signed_extensions` (as TOML).
     fn signed_file(signed: &str, a_signs: bool) -> String {
@@ -1488,6 +1583,164 @@ extensions = {ext}
                 "03 section 5.1 does not name {id}"
             );
         }
+    }
+
+    /// System "a" with the TOML line `header` and the extension `h`, beside "b" (signed, `md`) and
+    /// "c" and "d" (both `st`); `ext` is one more extension of "a", `block` its signature block.
+    fn header_file(header: &str, ext: &str, block: &str) -> String {
+        format!(
+            "disc_images = [\"iso\"]\nshared_extensions = [\"st\"]\nsigned_extensions = [\"md\"]\n\
+             {}extensions = [\"h\"{ext}]\n{header}\n{block}\
+             {}extensions = [\"md\"]\n{SEGA_BLOCK}\
+             {}extensions = [\"st\"]\n{}extensions = [\"st\"]\n",
+            one("a"),
+            one("b"),
+            one("c"),
+            one("d")
+        )
+    }
+
+    const SNES_HEADER: &str = "header = { size = 512, size_mod = 1024 }";
+
+    /// ADR-048 A23 point 2: a rule is read, and a system without one has none.
+    #[test]
+    fn a_header_rule_is_read_and_defaults_to_none() {
+        let s = Systems::parse(&header_file(SNES_HEADER, "", "")).unwrap();
+        let rule = Header {
+            size: 512,
+            size_mod: 1024,
+        };
+        assert_eq!(s.header("a"), Some(rule));
+        assert_eq!(s.header("c"), None);
+        assert_eq!(s.header(""), None);
+        let largest = "header = { size = 1048575, size_mod = 1048576 }";
+        assert!(Systems::parse(&header_file(largest, "", "")).is_ok());
+    }
+
+    fn header_refusal(header: &str, ext: &str, block: &str) -> String {
+        Systems::parse(&header_file(header, ext, block)).unwrap_err()
+    }
+
+    #[test]
+    fn a_header_of_no_bytes_is_refused() {
+        let err = header_refusal("header = { size = 0, size_mod = 1024 }", "", "");
+        assert!(err.contains("system a: its header is 0 bytes"), "{err}");
+    }
+
+    #[test]
+    fn a_header_not_shorter_than_its_grid_is_refused() {
+        for size in [1024, 1025] {
+            let rule = format!("header = {{ size = {size}, size_mod = 1024 }}");
+            let err = header_refusal(&rule, "", "");
+            assert!(err.contains("not 0 < size < size_mod"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_header_grid_over_a_mebibyte_is_refused() {
+        let err = header_refusal("header = { size = 512, size_mod = 1048577 }", "", "");
+        assert!(err.contains("size_mod <= 1048576"), "{err}");
+    }
+
+    #[test]
+    fn a_header_rule_of_another_shape_is_refused() {
+        for (rule, why) in [
+            (
+                "header = { size = 512, size_mod = 1024, magic = \"NES\" }",
+                "unknown field",
+            ),
+            ("header = { size = 512 }", "missing field"),
+            ("header = { size = -1, size_mod = 1024 }", "invalid value"),
+            ("header = 512", "invalid type"),
+        ] {
+            let err = header_refusal(rule, "", "");
+            assert!(err.contains(why), "{rule}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_header_rule_beside_a_signature_block_is_refused() {
+        let err = header_refusal(SNES_HEADER, "", SEGA_32X_BLOCK);
+        assert!(
+            err.contains("system a: it carries both a header rule and a signature block"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_header_rule_on_a_shared_extension_is_refused() {
+        let err = header_refusal(SNES_HEADER, ", \"st\"", "");
+        assert!(err.contains("lists the shared extension \"st\""), "{err}");
+    }
+
+    /// A signed extension wants a signature block of its system, which a rule excludes: refused
+    /// with the block and without it.
+    #[test]
+    fn a_header_rule_on_a_signed_extension_is_refused() {
+        let shared = |text: String| text.replace("[\"st\"]\nsigned", "[\"st\", \"md\"]\nsigned");
+        for (block, why) in [
+            (SEGA_32X_BLOCK, "both a header rule and a signature block"),
+            ("", "carries no signature block"),
+        ] {
+            let text = shared(header_file(SNES_HEADER, ", \"md\"", block));
+            let err = Systems::parse(&text).unwrap_err();
+            assert!(err.contains(why), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_header_rule_on_a_disc_image_is_refused() {
+        let err = header_refusal(SNES_HEADER, ", \"iso\"", "");
+        assert!(err.contains("\"iso\" names no single system"), "{err}");
+    }
+
+    /// ADR-048 A23 over the image's table: only `snes` has a rule, the SWC/FIG header, and its
+    /// system is one its files' names alone decide (point 3).
+    #[test]
+    fn only_snes_has_a_header_rule_in_the_image() {
+        let s = image_systems();
+        let ruled: Vec<&System> = s.list().iter().filter(|x| x.header.is_some()).collect();
+        assert_eq!(ruled.len(), 1);
+        let snes = ruled[0];
+        let rule = Header {
+            size: 512,
+            size_mod: 1024,
+        };
+        assert_eq!((snes.id.as_str(), snes.header), ("snes", Some(rule)));
+        let n = s.list().iter().position(|x| x.id == "snes").unwrap();
+        assert!(!s.signatures.signs(n));
+        for ext in &snes.extensions {
+            let name = format!("Game.{ext}");
+            assert_eq!(s.group(&name, &name), Group::System("snes"), "{ext}");
+        }
+    }
+
+    #[test]
+    fn the_header_length_is_the_rules_on_the_grid_and_else_none() {
+        let s = image_systems();
+        for (system, len, want) in [
+            ("snes", 1536, 512),
+            ("snes", 4 * 1024 * 1024 + 512, 512),
+            ("snes", 1024, 0),
+            ("snes", 1000, 0),
+            ("snes", 512, 0),
+            ("snes", 0, 0),
+            ("nes", 1536, 0),
+            ("", 1536, 0),
+            ("nosuch", 1536, 0),
+        ] {
+            assert_eq!(s.header_len(system, len), want, "{system:?} {len}");
+        }
+    }
+
+    #[test]
+    fn a_piece_after_the_header_is_what_is_left_of_it() {
+        assert_eq!(after_header(b"abcd", 0, 0), b"abcd");
+        assert_eq!(after_header(b"abcd", 0, 3), b"d");
+        assert_eq!(after_header(b"abcd", 0, 4), b"");
+        assert_eq!(after_header(b"abcd", 0, 9), b"");
+        assert_eq!(after_header(b"abcd", 7, 9), b"cd");
+        assert_eq!(after_header(b"abcd", 9, 9), b"abcd");
     }
 
     #[test]

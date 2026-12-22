@@ -27,6 +27,7 @@
 #   .\scripts\lint-shared-homes.ps1 [-SelfTest]
 # Exit code 0 = fine, 1 = findings.
 param([switch]$SelfTest, [string]$Services = "")
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $Root = Split-Path -Parent $PSScriptRoot
 if (-not $Services) { $Services = Join-Path $Root "services" }
 

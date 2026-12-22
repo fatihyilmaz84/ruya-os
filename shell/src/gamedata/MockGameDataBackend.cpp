@@ -55,6 +55,7 @@ QVariantMap recordOf(int n, const QString &system, const QString &title, const Q
                        {QStringLiteral("title"), title},
                        {QStringLiteral("system"), system},
                        {QStringLiteral("hashes"), hashesOf(sha1)},
+                       {QStringLiteral("header"), 0u},
                        {QStringLiteral("members"), members},
                        {QStringLiteral("discs"), quint32(discs)},
                        {QStringLiteral("available"), available},

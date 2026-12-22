@@ -64,6 +64,9 @@ pub const ROM_KEYS: Table = &[
     ("system", "s"),
     ("region", "s"),
     ("hashes", "a{ss}"),
+    // The bytes before the dump in the primary member, a copier header (ADR-048 A23): the hashes
+    // are of the bytes after them.
+    ("header", "u"),
     ("members", "a(sta{ss})"),
     ("discs", "u"),
     ("available", "b"),
@@ -2988,6 +2991,7 @@ mod tests {
             "title",
             "system",
             "hashes",
+            "header",
             "members",
             "discs",
             "available",

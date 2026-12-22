@@ -1,0 +1,151 @@
+{
+  "version": 1,
+  "harness": [
+    "scripts/dev.ps1",
+    "scripts/green-marker.ps1",
+    "scripts/lib-host-lock.ps1",
+    "scripts/lib-bash.ps1",
+    "scripts/test-parts.json",
+    "scripts/lint-test-parts.ps1",
+    ".gitattributes"
+  ],
+  "parts": {
+    "rust": {
+      "steps": ["Do-Rust"],
+      "state": ["rust"],
+      "inputs": [
+        "services/**",
+        "api/**",
+        "image/**",
+        "samples/**",
+        "apps/**",
+        "shell/art/pads/**",
+        "shell/src/library/MockLibraryBackend.cpp",
+        "rust-toolchain.toml",
+        "CLAUDE.md",
+        "scripts/vm-roms-probe.py",
+        "docs/specs/03-services-and-apps.md",
+        "docs/specs/05-play-packages.md",
+        "docs/specs/06-input-requirements.md",
+        "docs/specs/schemas/**",
+        "docs/developers/controller-input.md",
+        "docs/developers/play-packages.md",
+        "docs/specs/06-input.md",
+        "docs/design/rom-manager-art/**",
+        "shell/CLAUDE.md",
+        "shell/assets/wallpapers/aurora.jpg",
+        "LICENSES/MIT.txt",
+        "scripts/lint-private-state.ps1",
+        "scripts/vm-platform-check.sh",
+        "scripts/vm-play-check.sh",
+        "scripts/vm-security-check.sh"
+      ]
+    },
+    "qt": {
+      "steps": ["Do-Shell"],
+      "state": ["qt", "python"],
+      "inputs": [
+        "shell/**",
+        "apps/**",
+        "api/**",
+        "samples/**",
+        "services/ruya-devices/tests/fixtures/format-chars.txt",
+        "docs/specs/04-design-system.md",
+        "docs/specs/schemas/**",
+        ".github/workflows/ci.yml",
+        "scripts/lint-*",
+        "scripts/lib-*.ps1",
+        "scripts/*.py",
+        "scripts/subset-icons.sh",
+        "scripts/subset-icons-requirements.txt",
+        "scripts/ci-shell-linux.sh",
+        "scripts/fetch-inter.sh",
+        "scripts/run-qml-tests.sh",
+        "scripts/push-main.ps1",
+        "scripts/spikes/play/README.md",
+        "docs/dev-setup.md",
+        "docs/developers/sound-themes.md",
+        "docs/**/README.md",
+        "README.md",
+        "CLAUDE.md",
+        "services/PATTERNS.md",
+        "image/play/runners/Wine11/licences/**",
+        "image/rootfs/usr/share/plymouth/themes/ruyaos/glow.png"
+      ]
+    },
+    "vmlint": {
+      "steps": ["Test-VmChecks"],
+      "state": ["wsl"],
+      "inputs": [
+        "scripts/**",
+        "services/**",
+        "api/**",
+        "image/**",
+        "samples/**",
+        "apps/**",
+        "shell/kit/**",
+        "shell/cmake/**",
+        "shell/qml/Shell.qml",
+        "shell/sounds/**",
+        "README.md",
+        "docs/dev-setup.md",
+        "docs/image-packages.md",
+        "docs/specs/06-input.md",
+        ".containerignore"
+      ]
+    }
+  },
+  "core": {
+    "steps": [
+      "Test-Text",
+      "Test-HostLock",
+      "Test-Boot",
+      "Test-DevDocs",
+      "Test-ApiChangelog",
+      "Test-TestParts",
+      "Test-GameSettingsSchema",
+      "Test-ScriptSelfChecks",
+      "Test-Conformance"
+    ],
+    "no_docs": [
+      { "step": "Test-HostLock", "on_fixture": [], "writes": [], "why": "two processes and a lock file under output" },
+      { "step": "Test-Boot", "on_fixture": [], "writes": [], "why": "reads image/ only" },
+      { "step": "Test-Conformance", "on_fixture": [{ "script": "scripts/lint-dev-docs.ps1", "call": "-Dir $fx -Repo $fx" }], "writes": ["README.md"], "why": "runs the crate against api/; its developer guide lint reads a guide the step writes itself" }
+    ],
+    "only": [
+      "docs/**",
+      ".claude/**",
+      ".githooks/**",
+      ".github/**",
+      ".gitignore",
+      "AGENTS.md",
+      "README.md",
+      "LICENSE.md",
+      "LICENSES/**"
+    ]
+  },
+  "declared": [
+    { "file": "services/ruya-flatpak/tests/escape.rs", "part": "rust", "anchor": "repo().join(top)", "reads": ["samples/*/*.json", "apps/*/*.json"], "why": "the Flatpak manifests of every sample and app: the test lists both folders" },
+    { "file": "services/ruya-pack/tests/guide.rs", "part": "rust", "anchor": "repo(doc)", "reads": ["docs/developers/play-packages.md", "docs/specs/05-play-packages.md"], "why": "a loop over the two documents with runner.json examples" },
+    { "file": "services/ruya-play/build.rs", "part": "rust", "anchor": "std::env::var(\"CARGO_MANIFEST_DIR\")", "reads": ["services/ruya-play-format/tests/hostile.rs"], "why": "the build script makes hostile_cases.rs from it" },
+    { "file": "services/ruya-play/tests/hostile_install.rs", "part": "rust", "anchor": "env!(\"OUT_DIR\")", "reads": ["services/ruya-play-format/tests/hostile.rs"], "why": "includes what build.rs made of it" },
+    { "file": "services/ruya-play/tests/codes.rs", "part": "rust", "anchor": "{}/{path}", "reads": ["services/ruya-play/**", "docs/specs/05-play-packages.md", "api/dbus/org.ruyaos.Play1.xml"], "why": "read(path) from the crate's folder; its callers' ../../ literals are read as well" },
+    { "file": "services/ruya-play-format/tests/codes.rs", "part": "rust", "anchor": "{}/{path}", "reads": ["services/ruya-play-format/**", "docs/specs/05-play-packages.md"], "why": "read(path) from the crate's folder; its callers' ../../ literals are read as well" },
+    { "file": "services/ruya-play-trust/tests/codes.rs", "part": "rust", "anchor": "{}/{path}", "reads": ["services/ruya-play-trust/**", "docs/specs/05-play-packages.md"], "why": "read(path) from the crate's folder; its callers' ../../ literals are read as well" },
+    { "file": "services/ruya-session/tests/shutdown_delay.rs", "part": "rust", "anchor": "env!(\"CARGO_MANIFEST_DIR\")", "reads": ["image/rootfs/usr/lib/systemd/logind.conf.d/50-ruyaos-inhibit-delay.conf"], "why": "the constant DROPIN" },
+    { "file": "scripts/dev.ps1", "part": "qt", "anchor": "Join-Path $Repo $", "times": 6, "reads": ["shell/**", "apps/**"], "why": "the folders of $Apps and the CMake projects Update-LUpdateProject gets" },
+    { "file": "scripts/dev.ps1", "part": "qt", "anchor": "Join-Path $PSScriptRoot \"..\"", "reads": ["shell/**", "apps/**"], "why": "check-font-coverage.py gets the root and reads the qml, i18n and src folders" },
+    { "file": "scripts/dell-perf-bench.sh", "part": "vmlint", "anchor": "${json#", "reads": [], "why": "cuts the root off a path it prints; reads nothing" },
+    { "file": "scripts/vm-iso-check.ps1", "part": "vmlint", "anchor": "Join-Path $Root $Path", "reads": [], "why": "the caller's scratch disk, refused outside output\\, which git ignores" },
+    { "file": "scripts/vm-queue.ps1", "part": "vmlint", "anchor": "Join-Path $PSScriptRoot $script", "reads": ["scripts/**"], "why": "the check script a queue line names" },
+    { "file": "scripts/vm-queue.ps1", "part": "vmlint", "anchor": "Join-Path $Repo $workDisk", "reads": [], "why": "the working disk under output\\, which git ignores" },
+    { "file": "scripts/vm-reboot-check.ps1", "part": "vmlint", "anchor": "Join-Path $PSScriptRoot $_", "reads": ["scripts/**"], "why": "the files of the halves it copies to the VM" },
+    { "file": "services/ruya-play/tests/toctou.rs", "part": "rust", "anchor": "dir.parent().unwrap().parent()", "reads": [], "why": "two folders up in the test's own temporary tree" },
+    { "file": "services/ruya-session/src/x11.rs", "part": "rust", "anchor": "run_cleanup(&mut os, \"../..\"", "reads": [], "why": "a bad window id the clean-up must refuse" },
+    { "file": "scripts/lint-boot.ps1", "part": "core", "anchor": "Join-Path $Root $rel", "reads": ["image/**"], "why": "Text gets the image/ paths the script names" },
+    { "file": "scripts/lint-boot.ps1", "part": "core", "anchor": "Join-Path $Root \"$themeDir/$img\"", "reads": ["image/rootfs/usr/share/plymouth/themes/ruyaos/**"], "why": "the images the boot theme's script loads" },
+    { "file": "image/flatpak/build-installation.sh", "part": "vmlint", "anchor": "$root/$", "times": 7, "reads": [], "why": "$root is the Flatpak installation it builds, not the repository" },
+    { "file": "scripts/test-vm-checks.sh", "part": "vmlint", "anchor": "$root/$8", "times": 2, "reads": [], "why": "$root is the fake profile store of a fixture" },
+    { "file": "scripts/vm-input-check.sh", "part": "vmlint", "anchor": "dir=\"$root/$gone\"", "reads": [], "why": "$root is the profile store inside the VM" }
+  ]
+}

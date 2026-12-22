@@ -19,6 +19,7 @@
 # of a complete run (no SKIPPED line, the test-vm-checks.sh summary, the full ok line), and lint-quick-callers.ps1
 # fails if any script, workflow or hook but revert-check.ps1 passes the switch.
 param([switch]$Quick)
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $Repo = Split-Path -Parent $PSScriptRoot
 $Scripts = Join-Path $Repo "scripts"
 $problems = New-Object System.Collections.Generic.List[string]
