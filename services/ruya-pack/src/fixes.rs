@@ -35,6 +35,14 @@ pub mod codes {
     pub const KEY_EXISTS: &str = "key.exists";
     /// A runner needed by the package is not in the list given on the command line.
     pub const RESOLVE_NOT_CHECKED: &str = "resolve.not_checked";
+    /// The console's import takes the file for no game.
+    pub const ROM_NOT_A_GAME: &str = "rom.not_a_game";
+    /// The console's import refuses the file or the set (its own problem name in the message).
+    pub const ROM_REFUSED: &str = "rom.refused";
+    /// The hash is a CHD container's, which matches no other copy of the disc.
+    pub const ROM_CHD: &str = "rom.chd";
+    /// The file does not tell which system it is for; the player chooses one on the console.
+    pub const ROM_SYSTEM_UNKNOWN: &str = "rom.system_unknown";
 
     /// Every code of this module.
     pub const ALL: &[&str] = &[
@@ -53,6 +61,10 @@ pub mod codes {
         KEY_EXISTS,
         KEY_SAME,
         RESOLVE_NOT_CHECKED,
+        ROM_NOT_A_GAME,
+        ROM_REFUSED,
+        ROM_CHD,
+        ROM_SYSTEM_UNKNOWN,
     ];
 }
 
@@ -81,6 +93,11 @@ const FIXES: &[(&str, &str)] = &[
     ("resolve.system_too_old", "Lower min if the older runner works, or bundle a copy and use source prefer-system or newest."),
     ("resolve.system_too_new", "Raise max_major once you tested the newer runner, or bundle a copy so the fence has a fallback."),
     ("resolve.no_bundled", "Add the bundled block (path, version, licence) and the files under components/, or choose source system."),
+    // rom-hash
+    ("rom.not_a_game", "Name a dump of a system the console knows, with its usual file extension; for a disc in tracks, name its .cue, .gdi or .m3u."),
+    ("rom.refused", "Give the import what the message names: a set needs every file it lists next to it, and an archive must be whole, unencrypted and hold no other archive."),
+    ("rom.chd", "List the hash of the disc's cue, gdi or iso copy as well: run rom-hash on that copy."),
+    ("rom.system_unknown", "Write the game's system into requires.rom yourself, as a system id of the console's systems.toml."),
     // runner.json of a bundled copy (05 section 6.2.1)
     ("runner.format_too_new", "Install a newer ruya-pack; the bundled runner's runner.json uses a newer format than the tool knows."),
     ("runner.kind_mismatch", "Set kind in runner.json to the component's type, or bundle the runner under a component of its own type."),

@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use ruya_romimport::digest;
 use ruya_romimport::problem::Problem;
+use ruya_romimport::sets::{self, SetKind};
 use ruya_romimport::wire::EntryKind;
 use ruya_systems::fixture::saturn_disc;
 
@@ -462,4 +463,22 @@ fn a_7z_holding_a_multi_disc_set_imports_it_as_one_entry() {
         assert_eq!(entries[0].sha1_hex(), digest::of(&d1).sha1_hex());
         assert_eq!(run.bytes(entries[0].members[4].staged), d2, "solid {solid}");
     }
+}
+
+/// The files of a folder one descriptor names, case ignored: what `ruya-pack rom-hash` shows the
+/// import of the folder. Two that differ by case are both told, so `recognise` refuses them.
+#[test]
+fn the_files_a_descriptor_names_are_told_whatever_their_case() {
+    let folder: Vec<String> = ["d1.bin", "D1.bin", "d2.bin", "Game.cue"]
+        .map(String::from)
+        .to_vec();
+    let cue = b"FILE \"D1.BIN\" BINARY\n  TRACK 01 MODE1/2048\n";
+    assert_eq!(
+        sets::named(SetKind::Cue, cue, &folder),
+        Ok(vec!["d1.bin".to_owned(), "D1.bin".to_owned()])
+    );
+    assert_eq!(
+        sets::named(SetKind::Cue, b"\xff", &folder),
+        Err(Problem::SetBad)
+    );
 }

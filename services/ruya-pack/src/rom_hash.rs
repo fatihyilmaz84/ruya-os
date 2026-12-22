@@ -1,0 +1,366 @@
+//! `rom-hash <file>`: the system and the SHA-1 the console records for a ROM, ready for a
+//! package's `requires.rom` (05 section 4.1, RUY-2065).
+//!
+//! Nothing is judged or hashed here: the command runs the console's own import
+//! ([`ruya_romimport::import::run`]) over a drive that shows the named file alone ([`OneRom`]), so
+//! copier headers, archives, the primary track of a set and every refusal are the import's. For a
+//! cue, gdi or m3u the drive also shows the files it names. The folder's names are listed only
+//! then, and no other file of it is opened. The system is `Systems::group_signed`'s, as the
+//! console's mover asks it.
+
+use crate::args::{parse, Spec};
+use crate::fixes::codes;
+use crate::report::{Item, Reply, Stop};
+use crate::Context;
+use ruya_fs::walk::{DirSource, Listing, Meta, ScanSource};
+use ruya_fs::Dir;
+use ruya_ids::set_kind;
+use ruya_romimport::import::{self, Drive, Ended};
+use ruya_romimport::limits::{MAX_DESCRIPTOR, MAX_WALKED};
+use ruya_romimport::names::archive_kind;
+use ruya_romimport::sets::named;
+use ruya_romimport::stage::Stage;
+use ruya_romimport::wire::{Entry, EntryKind, Message, Request, Wanted};
+use ruya_romimport::Problem;
+use ruya_systems::{Boot, Group, OpenOnRead, ReadAt, Signed, Systems, IMAGE_SYSTEMS};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io::{self, BufReader, Read, Write};
+use std::path::Path;
+use std::time::Instant;
+
+const SPEC: Spec = Spec {
+    values: &[],
+    switches: &[],
+    positionals: (1, 1),
+};
+
+/// The drive the import sees: the named file, and what it names when it is a set's descriptor.
+struct OneRom {
+    dir: Dir,
+    source: DirSource,
+    shown: BTreeSet<String>,
+}
+
+impl OneRom {
+    fn new(folder: &Path, name: &str) -> io::Result<OneRom> {
+        let mut rom = OneRom {
+            dir: Dir::open(folder)?,
+            source: DirSource::new(Dir::open(folder)?),
+            shown: BTreeSet::from([name.to_owned()]),
+        };
+        if set_kind(name).is_some() {
+            let siblings = rom.dir.list(Path::new(""), MAX_WALKED, &|| false)?.names;
+            // The discs of an m3u name files in turn; a set nests no deeper.
+            for descriptor in rom.show_named_by(name, &siblings) {
+                rom.show_named_by(&descriptor, &siblings);
+            }
+        }
+        Ok(rom)
+    }
+
+    /// Shows the files the descriptor `name` names, and returns those. A file that is no
+    /// descriptor, or one that does not open or read, names none: the import says why.
+    fn show_named_by(&mut self, name: &str, siblings: &[String]) -> Vec<String> {
+        let files = set_kind(name)
+            .and_then(|kind| {
+                let mut text = Vec::new();
+                let file = self.dir.open_file(Path::new(name)).ok()?;
+                file.take(MAX_DESCRIPTOR).read_to_end(&mut text).ok()?;
+                named(kind, &text, siblings).ok()
+            })
+            .unwrap_or_default();
+        self.shown.extend(files.iter().cloned());
+        files
+    }
+}
+
+impl ScanSource for OneRom {
+    fn list(&self, _dir: &str, _max: usize, _stop: &dyn Fn() -> bool) -> Result<Listing, String> {
+        Ok(Listing {
+            names: self.shown.iter().cloned().collect(),
+            ..Listing::default()
+        })
+    }
+
+    fn stat(&self, path: &str) -> Result<Meta, String> {
+        self.source.stat(path)
+    }
+}
+
+impl Drive for OneRom {
+    type File = BufReader<File>;
+
+    fn open(&self, rel: &str) -> io::Result<BufReader<File>> {
+        self.dir.open_file(Path::new(rel)).map(BufReader::new)
+    }
+}
+
+/// Where the import writes its copies: nowhere for a file that is on the disk already, and to
+/// unnamed temporary files for what it unpacks, whose signature is read after the import, as the
+/// console's mover reads it. A full disk is then a failed write.
+struct Scratch {
+    unpacked: Option<BTreeMap<u32, File>>,
+}
+
+impl Stage for Scratch {
+    fn create(&mut self, id: u32) -> io::Result<Box<dyn Write>> {
+        let Some(files) = &mut self.unpacked else {
+            return Ok(Box::new(io::sink()));
+        };
+        let file = tempfile::tempfile()?;
+        files.insert(id, file.try_clone()?);
+        Ok(Box::new(file))
+    }
+
+    fn remove(&mut self, id: u32) -> io::Result<()> {
+        if let Some(files) = &mut self.unpacked {
+            files.remove(&id);
+        }
+        Ok(())
+    }
+
+    fn free_bytes(&self) -> io::Result<u64> {
+        Ok(u64::MAX)
+    }
+}
+
+/// The entry's system as the console's mover decides it: by its names, else by its boot track.
+fn sign<'s>(
+    systems: &'s Systems,
+    entry: &Entry,
+    drive: &OneRom,
+    stage: &mut Scratch,
+) -> io::Result<Signed<'s>> {
+    let names = entry.members.iter().map(|m| m.name.as_str());
+    let boot = &entry.members[usize::from(entry.boot)];
+    let mut src = OpenOnRead::new(|| -> io::Result<File> {
+        match &mut stage.unpacked {
+            Some(files) => files
+                .remove(&boot.staged)
+                .ok_or_else(|| io::ErrorKind::NotFound.into()),
+            None => drive.dir.open_file(Path::new(&boot.name)),
+        }
+    });
+    systems.group_signed(
+        ruya_ids::disc_descriptor(names),
+        &entry.members[usize::from(entry.primary)].name,
+        Boot {
+            name: &boot.name,
+            at: entry.boot_at,
+        },
+        &mut src as &mut dyn ReadAt,
+    )
+}
+
+/// The entry's lines, fields and warnings; nothing for one unpacked from an archive whose bytes show
+/// no game, which the mover drops.
+fn tell(
+    systems: &Systems,
+    entry: &Entry,
+    signed: &Signed,
+    games: &mut Vec<Value>,
+    reply: &mut Reply,
+) {
+    let system = match signed.group {
+        Group::System(id) => Some(id),
+        Group::NeedsSystem => None,
+        // `group_signed` never answers Unchecked.
+        Group::NotAGame | Group::Unchecked => return,
+    };
+    let at = match entry.inner.as_str() {
+        "" => entry.path.clone(),
+        inner => format!("{}/{inner}", entry.path),
+    };
+    let primary = &entry.members[usize::from(entry.primary)];
+    // Only a single file has a copier header (ADR-048 A23).
+    let header = match entry.kind {
+        EntryKind::File => systems.header_len(system.unwrap_or_default(), primary.size),
+        _ => 0,
+    };
+    let sha1 = entry.sha1_hex();
+    let size = primary.size - header;
+    let dump = format!("{{ \"sha1\": \"{sha1}\", \"size\": {size} }}");
+    reply.text.push_str(&format!(
+        "{at}: {}\n  system {}\n  sha1   {sha1}\n",
+        entry.kind.as_str(),
+        system.unwrap_or("not told by the file")
+    ));
+    if entry.kind != EntryKind::File {
+        reply
+            .text
+            .push_str(&format!("  the hash is of {}\n", primary.name));
+    }
+    if header > 0 {
+        reply.text.push_str(&format!(
+            "  the hash is of the bytes after the {header}-byte copier header\n"
+        ));
+    }
+    reply.text.push_str(&format!("  dumps  {dump}\n"));
+    games.push(json!({
+        "path": at,
+        "kind": entry.kind.as_str(),
+        "system": system,
+        "sha1": sha1,
+        "size": size,
+        "header": header,
+        "primary": primary.name,
+    }));
+    if system.is_none() {
+        let why = match signed.conflict.as_slice() {
+            [] => {
+                "The file does not tell which system it is for; the console asks the player.".into()
+            }
+            ids => format!(
+                "The file looks like one of several systems ({}); the console asks the player.",
+                ids.join(", ")
+            ),
+        };
+        reply
+            .warnings
+            .push(Item::new(codes::ROM_SYSTEM_UNKNOWN, at.clone(), why));
+    }
+    if ruya_ids::extension(&primary.name).as_deref() == Some("chd") {
+        reply.warnings.push(Item::new(
+            codes::ROM_CHD,
+            at,
+            "This is the hash of the CHD file itself: it matches no cue, gdi or iso copy of the disc, and few other CHDs.",
+        ));
+    }
+}
+
+/// `rom-hash`.
+pub fn run(args: &[String], _ctx: &Context) -> Result<Reply, Stop> {
+    let p = parse(args, &SPEC)?;
+    let path = Path::new(&p.positional[0]);
+    let not_a_file = || {
+        Stop::Usage(format!(
+            "{} is not a file; rom-hash takes one ROM file, archive, cue, gdi or m3u",
+            path.display()
+        ))
+    };
+    let meta = std::fs::symlink_metadata(path).map_err(|e| Stop::io("cannot read", path, &e))?;
+    let name = path.file_name().and_then(|n| n.to_str());
+    let (false, Some(name)) = (meta.is_dir(), name) else {
+        return Err(not_a_file());
+    };
+    let folder = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let systems = Systems::parse(IMAGE_SYSTEMS).map_err(Stop::Io)?;
+    let drive = OneRom::new(folder, name).map_err(|e| Stop::io("cannot read", folder, &e))?;
+    let mut stage = Scratch {
+        unpacked: archive_kind(name).map(|_| BTreeMap::new()),
+    };
+    let mut sent: Vec<Message> = Vec::new();
+    let started = Instant::now();
+    let ended = import::run(
+        &drive,
+        &systems,
+        &Request::Import(Wanted::Every),
+        &mut stage,
+        &mut sent,
+        &|| started.elapsed(),
+    )
+    .map_err(|e| Stop::io("cannot read", path, &e))?;
+    if let Ended::Failed(failure) = ended {
+        return Err(Stop::IoAt {
+            path: path.display().to_string(),
+            message: format!("the import stopped: {failure}"),
+        });
+    }
+
+    let mut reply = Reply::default();
+    let mut games = Vec::new();
+    for message in &sent {
+        match message {
+            Message::Problem {
+                problem: Problem::Unreadable,
+                path,
+                ..
+            } => {
+                return Err(Stop::IoAt {
+                    path: folder.join(path).display().to_string(),
+                    message: "cannot read the file".into(),
+                });
+            }
+            Message::Problem {
+                problem,
+                path,
+                inner,
+            } => {
+                let at = match inner.as_str() {
+                    "" => path.clone(),
+                    inner => format!("{path}/{inner}"),
+                };
+                reply.problems.push(Item::new(
+                    codes::ROM_REFUSED,
+                    at,
+                    format!("The console's import refuses this: {problem}."),
+                ));
+            }
+            Message::Entry(entry) => {
+                let signed = sign(&systems, entry, &drive, &mut stage)
+                    .map_err(|e| Stop::io("cannot read", path, &e))?;
+                tell(&systems, entry, &signed, &mut games, &mut reply);
+            }
+            _ => {}
+        }
+    }
+    if games.is_empty() && reply.problems.is_empty() {
+        reply.problems.push(Item::new(
+            codes::ROM_NOT_A_GAME,
+            name,
+            "The console's import finds no game in this file.",
+        ));
+    }
+    reply.fields.insert("games".into(), Value::Array(games));
+    Ok(reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The drive shows the named file, the files its descriptors name whatever their case, and
+    /// nothing else of the folder.
+    #[test]
+    fn the_import_sees_the_named_file_and_its_set_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        put("Game.m3u", "Disc 1.cue\nDisc 2.gdi\nDisc 3.chd\n");
+        put(
+            "Disc 1.cue",
+            "FILE \"D1.BIN\" BINARY\n  TRACK 01 MODE1/2048\n",
+        );
+        put("Disc 2.gdi", "1\n1 0 4 2048 track01.bin 0\n");
+        for name in [
+            "d1.bin",
+            "track01.bin",
+            "Disc 3.chd",
+            "other.bin",
+            "Other.cue",
+        ] {
+            put(name, "x");
+        }
+        let shown = |name: &str| -> Vec<String> {
+            let rom = OneRom::new(dir.path(), name).unwrap();
+            rom.shown.into_iter().collect()
+        };
+        assert_eq!(shown("d1.bin"), ["d1.bin"]);
+        assert_eq!(shown("Disc 1.cue"), ["Disc 1.cue", "d1.bin"]);
+        assert_eq!(
+            shown("Game.m3u"),
+            [
+                "Disc 1.cue",
+                "Disc 2.gdi",
+                "Disc 3.chd",
+                "Game.m3u",
+                "d1.bin",
+                "track01.bin"
+            ]
+        );
+    }
+}

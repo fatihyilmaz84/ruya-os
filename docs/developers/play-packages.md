@@ -488,7 +488,18 @@ An update never runs while the game is running, and never adds a permission sile
 
 ### Which hash to list
 
-The console knows each game of the player's collection by one SHA-1, and a dump of yours matches only that one. List the hash the console records:
+The console knows each game of the player's collection by one SHA-1, and a dump of yours matches only that one. List the hash the console records. `ruya-pack rom-hash` runs the console's own import over a file of yours and prints the system, that hash and the line to paste into `dumps`:
+
+```text
+$ ruya-pack rom-hash Game.smc
+Game.smc: file
+  system snes
+  sha1   0123456789abcdef0123456789abcdef01234567
+  the hash is of the bytes after the 512-byte copier header
+  dumps  { "sha1": "0123456789abcdef0123456789abcdef01234567", "size": 524288 }
+```
+
+Name the dump, its zip or 7z, or for a disc in tracks its `.cue`, `.gdi` or `.m3u`, never one track. It reads that file and the files a set names next to it, nothing else, and sends nothing anywhere. When the file does not tell its system (`rom.system_unknown`), you write the system yourself. The rules it follows:
 
 - **One file** (a cartridge, a plain disc image): the file's own SHA-1, as `sha1sum` prints it. A game imported from a zip or 7z has the hash of the unpacked file, never the archive's.
 - **A SNES file with a copier header** (`.smc`, its size % 1024 is 512): the SHA-1 of the bytes **after** the 512-byte header, which is the headerless `.sfc`'s `sha1sum`. The player may have either file. The one you get is the file as it was imported: skip its `header` bytes ([ListRoms](roms.md#listing-and-opening)) if your code reads the dump.
@@ -696,6 +707,10 @@ Common ones first:
 | `revoked.id` | This package, key or runner is on the revocation list; do not distribute it. |
 | `revoked.key` | This package, key or runner is on the revocation list; do not distribute it. |
 | `revoked.runner` | This package, key or runner is on the revocation list; do not distribute it. |
+| `rom.chd` | List the hash of the disc's cue, gdi or iso copy as well: run rom-hash on that copy. |
+| `rom.not_a_game` | Name a dump of a system the console knows, with its usual file extension; for a disc in tracks, name its .cue, .gdi or .m3u. |
+| `rom.refused` | Give the import what the message names: a set needs every file it lists next to it, and an archive must be whole, unencrypted and hold no other archive. |
+| `rom.system_unknown` | Write the game's system into requires.rom yourself, as a system id of the console's systems.toml. |
 | `rotation.not_by_old_key` | Rotate with ruya-pack sign --rotate-from &lt;old key file&gt;, from the key the console last saw. |
 | `rotation.replayed` | Rotate with ruya-pack sign --rotate-from &lt;old key file&gt;, from the key the console last saw. |
 | `rotation.to_retired_key` | Rotate with ruya-pack sign --rotate-from &lt;old key file&gt;, from the key the console last saw. |

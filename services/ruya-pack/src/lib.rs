@@ -4,7 +4,8 @@
 //! `ruya pack` without a rewrite: [`run`] takes the arguments after the program name and returns
 //! an [`Outcome`] (exit code, JSON result, text). Every command takes `--json`. The rules are not
 //! in this crate: it calls `ruya-play-format`, `ruya-play-art` and `ruya-play-trust`, the crates
-//! the console verifies with, so a package the tool accepts is a package the console accepts.
+//! the console verifies with, so a package the tool accepts is a package the console accepts;
+//! `rom-hash` runs the console's ROM import, `ruya-romimport`.
 //!
 //! Exit codes: 0 ok, 1 problems found, 2 usage, 3 I/O.
 //!
@@ -23,6 +24,7 @@ pub mod keys;
 pub mod pkg;
 pub mod png;
 pub mod report;
+pub mod rom_hash;
 pub mod runner_check;
 pub mod sign;
 pub mod validate;
@@ -93,6 +95,9 @@ usage: ruya-pack <command> [options]   (every command takes --json)
         write play.sig
   inspect <pkg> [--system-wine V] ...
         show what the console will show
+  rom-hash <file>
+        print a ROM's system and the SHA-1 the console's import records, ready for requires.rom's
+        dumps; <file> is a dump, a zip or 7z, or a disc's cue, gdi or m3u (not one of its tracks)
   runner-check <dir> [--write-hash]
         check a runner folder's runner.json and entries and print its runner hash;
         --write-hash writes .ruya-runner-hash (image build; the folder needs a system runner's name)
@@ -147,6 +152,7 @@ pub fn run(args: &[String], ctx: &Context) -> Outcome {
         "keygen" => keys::keygen(&tail, ctx),
         "sign" => sign::run(&tail, ctx),
         "inspect" => inspect::run(&tail, ctx),
+        "rom-hash" => rom_hash::run(&tail, ctx),
         "runner-check" => runner_check::run(&tail, ctx),
         other => Err(Stop::Usage(format!(
             "unknown command {}; try --help",

@@ -210,6 +210,23 @@ pub fn recognise(items: &[Item]) -> Recognised {
     out
 }
 
+/// The names of `folder` a descriptor's names may resolve to (case ignored, as [`recognise`] looks
+/// them up; it then decides), for a caller that shows [`recognise`] one set of a folder and not
+/// the folder: `ruya-pack rom-hash`. An m3u gives its discs only, whose own descriptors the caller
+/// asks for next.
+pub fn named(kind: SetKind, bytes: &[u8], folder: &[String]) -> Result<Vec<String>, Problem> {
+    let wanted: HashSet<String> = parse(kind, bytes)?
+        .refs
+        .iter()
+        .map(|r| r.name.to_lowercase())
+        .collect();
+    Ok(folder
+        .iter()
+        .filter(|name| wanted.contains(&name.to_lowercase()))
+        .cloned()
+        .collect())
+}
+
 /// One set being put together.
 struct Build<'a, 'b> {
     items: &'b [Item<'a>],
