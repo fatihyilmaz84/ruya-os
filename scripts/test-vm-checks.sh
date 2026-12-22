@@ -5048,6 +5048,8 @@ if tool == "systemctl":
             hit = [e for e in d["entries"] if "match" not in e and e["members"][e.get("primary", 0)]["sha1"] == sha]
             for e in hit:
                 e["match"], e["title"] = sha, title
+                if "ident_header" in bugs:
+                    e.pop("header", None)
             if hit:
                 json.dump(d, open(ip, "w", encoding="utf-8"))
                 open(os.path.join(rt, "ident-log"), "a").write("ruya-gamedata: identification: nes: %d entries identified\n" % len(hit))
@@ -5101,10 +5103,10 @@ if tool == "busctl":
         print('s "p1"')
         sys.exit(0)
     # RUY-1384: import over the bus. Devices1 lists one stick (the folder STICK of the media folder) unless
-    # no_stick; busctl monitor prints the signals of the job at once; the job is job-1 and its four entries
+    # no_stick; busctl monitor prints the signals of the job at once; the job is job-1 and its five entries
     # the ids below.
     import json
-    bus_ids = ["e" * 31 + str(k) for k in range(4)]
+    bus_ids = ["e" * 31 + str(k) for k in range(5)]
     def var(sig, value):
         return {"type": sig, "data": value}
     if "monitor" in args and "ScanFinished" in line:
@@ -5182,8 +5184,16 @@ if tool == "busctl":
             n = 0
         refused = (who == "ruya-platform" and "platform_denied" in bugs) or (who == "ruya-library" and "library_denied" in bugs)
         if bus_ids[0] in args and not refused:
-            # The import's entries: only the nes file has a system (the sets need one).
-            print('saa{sv} "ok" 0' if "nes_unlisted" in bugs else 'saa{sv} "ok" 1 1 "id" s "%s"' % bus_ids[3])
+            # The import's entries: only the nes and the snes file have a system (the sets need one).
+            print('saa{sv} "ok" 0' if "nes_unlisted" in bugs else 'saa{sv} "ok" 2 1 "id" s "%s" 1 "id" s "%s"' % (bus_ids[3], bus_ids[4]))
+            sys.exit(0)
+        if "sha1s" in args and not refused:
+            # ADR-048 A23: the headered .smc of the stick, found by the sha1 of its bytes after the header (by the whole
+            # file's with bus_header_whole).
+            import hashlib
+            whole = open(os.path.join(rt, "media", "ruya-shell", "STICK", "ruya-roms-check", "snes", "Headered.smc"), "rb").read()
+            held = hashlib.sha1(whole if "bus_header_whole" in bugs else whole[512:]).hexdigest()
+            print('saa{sv} "ok" 1 2 "id" s "%s" "header" u %d' % (bus_ids[4], 0 if "bus_header_zero" in bugs else 512) if held in args else 'saa{sv} "ok" 0')
             sys.exit(0)
         print(denied if refused else 'saa{sv} "ok" %d' % (n if "seed_lost" not in bugs else 0))
     elif member in ("Scan", "ScanResult", "CancelScan"):
@@ -5362,8 +5372,8 @@ if tool == "busctl":
         if not allowed:
             print(denied)
         elif member == "ManageList" and bus_ids[0] in args:
-            members = {0: 2, 1: 4 if "bus_members" in bugs else 5, 2: 4, 3: 1}
-            entries = [{"id": var("s", i), "system": var("s", "nes" if k == 3 else ""),
+            members = {0: 2, 1: 4 if "bus_members" in bugs else 5, 2: 4, 3: 1, 4: 1}
+            entries = [{"id": var("s", i), "system": var("s", {3: "nes", 4: "snes"}.get(k, "")),
                         "members": var("a(sta{ss})", [["m%d" % m, 1, {}] for m in range(members[k])])} for k, i in enumerate(bus_ids)]
             print(json.dumps(var("saa{sv}", ["ok", entries])))
         elif member == "ListLocations" and os.path.exists(os.path.join(rt, "state", "index.json")):
@@ -5439,7 +5449,7 @@ if tool == "journalctl" and "ruya-romimport@*" in line:
         print('ruya-romimport: problem member-missing: "cue/Missing.cue"')
         print('ruya-romimport: problem unsafe-path: "zip/Set.zip" entry "../evil.nes"')
         print('ruya-romimport: problem nested-archive: "zip/Set.zip" entry "inner.zip"')
-    print("ruya-romimport: done: 16 walked, 4 entries, 4 problems, 23176 bytes staged")
+    print("ruya-romimport: done: 18 walked, 5 entries, 4 problems, 24712 bytes staged")
     print("ruya-romimport: refused: not-the-peer")
     # RUY-1744: the scan's line, its counts as the real helper's for the check's drive.
     print("ruya-romimport: scanned: 15 files, 3 folders, %d not games, 1 incomplete, 3 problems" % (0 if "scan_games" in bugs else 2))
@@ -5599,8 +5609,11 @@ if tool == "probe" and args[0] == "romimport":
     print("ENTRY m3u path=m3u/Game.m3u inner= members=5 discs=%d primary=%s names=Game.m3u,%s staged=5,6,7,8,9" % (1 if "m3u_discs" in bugs else 2, sha("m3u/Game (Disc 2).bin" if "m3u_primary" in bugs else "m3u/Game (Disc 1).bin"), ",".join(discs)))
     print("ENTRY cue path=zip/Set.zip inner=Set/Set.cue members=2 discs=1 primary=%s names=Set.cue,Set.bin staged=10,11" % ("0" * 40))
     print("ENTRY file path=good.nes inner= members=1 discs=1 primary=%s names=good.nes staged=12" % sha("good.nes"))
-    print("DONE walked=16 entries=%d problems=4 bytes=23176" % (6 if "set_split" in bugs else 4))
-    for n in range(1, 13):
+    # The headered .smc: the sha1 of the bytes after its copier header (ADR-048 A23), of the whole file with smc_whole.
+    smc = open(os.path.join(drive, "snes/Headered.smc"), "rb").read()
+    print("ENTRY file path=snes/Headered.smc inner= members=1 discs=1 primary=%s names=Headered.smc staged=13" % hashlib.sha1(smc if "smc_whole" in bugs else smc[512:]).hexdigest())
+    print("DONE walked=18 entries=%d problems=4 bytes=24712" % (7 if "set_split" in bugs else 5))
+    for n in range(1, 14):
         print("STAGED %d %s ruya-romimport ruya-romstage 2352" % (n, "644" if "staged_644" in bugs and n == 3 else "640"))
     sys.exit(0)
 if tool == "probe" and args[0] in ("media-list", "media-open", "stage-job", "stage-write", "stage-read"):
@@ -6019,15 +6032,16 @@ for want in "PASS: ruya-romimport.socket is active" "PASS: $rt/ruya-romimport.so
     "PASS: its syscall filter refuses connect" "PASS: the loose file is one entry" "PASS: the cue and its three tracks are one entry" \
     "PASS: the m3u of two discs is one entry, its hash the first disc's" "PASS: the zip's cue set is one entry" "PASS: the symlink is refused" \
     "PASS: the zip's ../ entry is refused" "PASS: the zip inside the zip is not unpacked" "PASS: the cue with a missing track is refused" \
-    "PASS: the job is done with four entries" "PASS: no set member is an entry of its own" "PASS: the 12 members are staged" \
+    "PASS: the job is done with five entries" "PASS: no set member is an entry of its own" "PASS: the 13 members are staged" \
+    "PASS: the headered .smc's hash is its dump's" "PASS: the headered .smc is found by its dump's sha1, its header 512" \
     "PASS: root is not the peer" "PASS: nobody cannot reach the socket" "PASS: the helper's journal line has the job's totals" \
     "PASS: the helper's journal names no file that is no problem" "PASS: the helper's journal names the problem link-or-device with its file" \
     "PASS: the helper's journal names the problem member-missing with its file" "PASS: the helper's journal names the problem nested-archive with its file" \
     "PASS: ImportAvailable is true with the stick (stick-1)" \
     "PASS: an Import with no owner is not-allowed" "PASS: an Import of a volume Devices1 does not list is not-found" \
-    "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the four new ids" \
-    "PASS: JobChanged carried the owner and the final state" "PASS: ManageList (as ruya-platform) has the nes file" \
-    "PASS: ListEntries (as ruya-platform) lists the nes file" "PASS: CancelJob by another profile, not an admin, is not-allowed" \
+    "PASS: ruya-shell's Import answers ok with a job id" "PASS: the job finished ok in its copy phase" "PASS: EntriesChanged carried the five new ids" \
+    "PASS: JobChanged carried the owner and the final state" "PASS: ManageList (as ruya-platform) has the nes and the snes file" \
+    "PASS: ListEntries (as ruya-platform) lists the nes and the snes file" "PASS: CancelJob by another profile, not an admin, is not-allowed" \
     "PASS: CancelJob of the finished job by its owner is ok" "PASS: the imported entries are deleted again" "ALL CHECKS PASSED"; do
     expect_contains "roms import: $want" "$out" "$want"
 done
@@ -6051,7 +6065,7 @@ done
 mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
 for case in "sock_open:FAIL: $rt/ruya-romimport.sock is '666 ruya-gamedata'" \
     "ungrouped:FAIL: ruya-romimport is not in ruya-romstage" "set_split:FAIL: the cue and its three tracks are one entry" \
-    "set_split:FAIL: 6 entries, want 4" "m3u_primary:FAIL: the m3u of two discs is one entry, its hash the first disc's" \
+    "set_split:FAIL: 7 entries, want 5" "smc_whole:FAIL: the headered .smc's hash is its dump's" "m3u_primary:FAIL: the m3u of two discs is one entry, its hash the first disc's" \
     "m3u_discs:FAIL: the m3u of two discs is one entry, its hash the first disc's, its disc count 2" \
     "staged_644:FAIL: the staged files:" "peer_ok:FAIL: root is not the peer" "nobody_connects:FAIL: nobody cannot reach the socket"; do
     roms_case import "$case"
@@ -6071,8 +6085,9 @@ done
 # import: each bug of the job's signals, the platform's reads and CancelJob.
 mkdir -p "$rt/media/ruya-shell/STICK"   # the stick, as roms-import has it
 for case in "no_signals:FAIL: EntriesChanged carried 0 new ids" \
-    "no_signals:FAIL: JobChanged carried the owner" "few_ids:FAIL: EntriesChanged carried 3 new ids" \
-    "bus_members:FAIL: ManageList (as ruya-platform) has the nes file" "nes_unlisted:FAIL: ListEntries (as ruya-platform) lists the nes file" \
+    "no_signals:FAIL: JobChanged carried the owner" "few_ids:FAIL: EntriesChanged carried 3 new ids, want 5" \
+    "bus_members:FAIL: ManageList (as ruya-platform) has the nes and the snes file" "nes_unlisted:FAIL: ListEntries (as ruya-platform) lists the nes and the snes file" \
+    "bus_header_whole:FAIL: the headered .smc is found by its dump's sha1" "bus_header_zero:FAIL: the headered .smc is found by its dump's sha1" \
     "cancel_any:FAIL: CancelJob by another profile"; do
     roms_case import "$case"
 done
@@ -6315,6 +6330,7 @@ for want in "PASS: the service keeps PrivateNetwork=yes" "PASS: the service keep
     "PASS: artwork off: the helper is not asked" "PASS: SetSetting turns artwork on" "PASS: $rt/state/dat-nes.table is 600 ruya-gamedata" \
     "PASS: the service kept the table the helper sent" "PASS: an unknown sha1 stays unidentified" \
     "PASS: a known sha1 identifies: its match and title are the row's" "PASS: the service says it identified it" \
+    "PASS: the identified entry keeps its copier header" \
     "PASS: a kept table is not fetched again" "ALL CHECKS PASSED"; do
     expect_contains "roms ident: $want" "$out" "$want"
 done
@@ -6324,7 +6340,7 @@ expect_lacks "roms ident: no FAIL when all is well" "$out" "FAIL"
 for case in "ident_net:FAIL: the service lacks PrivateNetwork=yes" "ident_af:FAIL: the service lacks RestrictAddressFamilies=AF_UNIX" \
     "ident_fetch_off:FAIL: artwork off: a table of nes was fetched" "ident_asked:FAIL: artwork off: the helper was asked" \
     "ident_nofetch:FAIL: the service kept the table the helper sent" "table_open:FAIL: $rt/state/dat-nes.table is '644 ruya-gamedata'" \
-    "ident_nomatch:FAIL: a known sha1 identifies"; do
+    "ident_nomatch:FAIL: a known sha1 identifies" "ident_header:FAIL: the identified entry keeps its copier header"; do
     out="$(FAKE_BUG="${case%%:*}" roms ident)"
     expect_contains "roms ident: ${case%%:*} FAILs" "$out" "${case#*:}"
     expect_contains "roms ident: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"

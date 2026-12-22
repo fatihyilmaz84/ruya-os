@@ -41,7 +41,9 @@
 //!    only) and checked on its handle: a regular file (`staged-not-file`), one link
 //!    (`staged-links`), owned by the helper's user (`staged-owner`), the size the helper gave
 //!    (`staged-size`); it is copied into a new file (created exclusively, `fchmod` 0644 despite the
-//!    unit's `UMask=0077`) and hashed while it is copied; a sha1 that is not the helper's is
+//!    unit's `UMask=0077`) and hashed while it is copied, a single file from the byte after its
+//!    copier header (ADR-048 A23: `Systems::header_len` of the entry's system and the file's size,
+//!    kept in the entry; a set's member never has one); a sha1 that is not the helper's is
 //!    `hash-mismatch` (the helper's hash only previews identification); the copy is flushed and
 //!    the staged file removed. Then the primary's copy, opened again read-only in the hidden folder
 //!    no other user can write (`CollectionFs::open_member`), must sign as the decided group
@@ -77,7 +79,7 @@ use crate::pending::{PendingSet, Plan, PENDING_FILE};
 use crate::status::Status;
 use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
 use ruya_romimport_wire::wire::Wanted;
-use ruya_systems::{display_text, Group, OpenOnRead, ReadAt, Signed, Systems};
+use ruya_systems::{after_header, display_text, Group, OpenOnRead, ReadAt, Signed, Systems};
 
 /// The import's staging folder (`tmpfiles.d/ruyaos.conf`, 2770 ruya-gamedata:ruya-romstage).
 pub const STAGE_DIR: &str = "/var/lib/ruyaos/romstage";
@@ -535,6 +537,17 @@ fn cut(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
+/// The copier header of a new entry of `system` (ADR-048 A23): a single file's by the one rule, none
+/// for a set (point 3). The file's size is the helper's, and [`open_staged`] and [`copy_member`]
+/// refuse a file of any other.
+fn header_of(systems: &Systems, system: &str, members: &[Member]) -> u32 {
+    match members {
+        // Below `ruya_systems::MAX_HEADER_MOD`: it fits.
+        [one] => systems.header_len(system, one.size) as u32,
+        _ => 0,
+    }
+}
+
 /// A planned set: where it goes and the entry it becomes.
 struct Planned {
     at: usize,
@@ -542,12 +555,13 @@ struct Planned {
     entry: Entry,
 }
 
-/// Copy `src` (at most `size + 1` bytes of it) to `dst`, hashing what is copied: the bytes copied
-/// and their sha1.
+/// Copy `src` (at most `size + 1` bytes of it) to `dst`, hashing what is copied after the first
+/// `header` bytes (its copier header): the bytes copied and that sha1.
 pub(crate) fn copy_hashing(
     src: &mut dyn Read,
     dst: &mut dyn Write,
     size: u64,
+    header: u32,
 ) -> io::Result<(u64, String)> {
     let mut src = src.take(size.saturating_add(1));
     let mut buf = vec![0u8; 256 * 1024];
@@ -561,7 +575,7 @@ pub(crate) fn copy_hashing(
             Err(e) => return Err(e),
         };
         dst.write_all(&buf[..n])?;
-        sha.update(&buf[..n]);
+        sha.update(after_header(&buf[..n], copied, u64::from(header)));
         copied += n as u64;
     }
     dst.flush()?;
@@ -605,18 +619,19 @@ fn open_staged<S: Staging>(
     Ok(file)
 }
 
-/// One member into the open set folder (module docs, step 5).
+/// One member into the open set folder, hashed after its `header` (module docs, step 5).
 fn copy_member<C: CollectionFs, S: Staging>(
     job: &mut Job<'_, C, S>,
     set: &C::Set,
     m: &StagedMember,
+    header: u32,
 ) -> Result<(), Problem> {
     let mut file = open_staged(job.staging, m, job.helper_uid)?;
     let mut out = job
         .fs
         .create(set, &m.name)
         .map_err(|e| copy_failed(&m.name, &e))?;
-    let (copied, sha1) = match copy_hashing(&mut file, &mut out, m.size) {
+    let (copied, sha1) = match copy_hashing(&mut file, &mut out, m.size, header) {
         Ok(done) => done,
         Err(e) => return Err(copy_failed(&m.name, &e)),
     };
@@ -631,29 +646,30 @@ fn copy_member<C: CollectionFs, S: Staging>(
     Ok(())
 }
 
-/// One set into `<dir>/<id>`, all of it or nothing, its primary's copy signing as `system` before
-/// the folder is renamed in (module docs, step 5). A hidden folder that cannot be removed after a
+/// One set, planned as `p`, into `<dir>/<id>`, all of it or nothing, its primary's copy signing as
+/// its system before the folder is renamed in (module docs, step 5). A hidden folder that cannot be removed after a
 /// failure sets `left`: `pending.json` is then kept for the next start.
 fn copy_set<C: CollectionFs, S: Staging>(
     job: &mut Job<'_, C, S>,
     systems: &Systems,
-    (dir, id, system): (&str, &str, &str),
+    p: &Planned,
     staged: &StagedEntry,
     left: &mut bool,
 ) -> Result<(), Problem> {
+    let (dir, id) = (p.dir.as_str(), p.entry.id.as_str());
     let set = job
         .fs
         .start_set(dir, id)
         .map_err(|e| copy_failed(&format!("{dir}/{id}"), &e))?;
     let mut copied = Ok(());
     for m in &staged.members {
-        copied = copy_member(job, &set, m);
+        copied = copy_member(job, &set, m, p.entry.header());
         if copied.is_err() {
             break;
         }
     }
     let done = copied
-        .and_then(|()| confirm(job.fs, &set, systems, staged, system))
+        .and_then(|()| confirm(job.fs, &set, systems, staged, &p.entry.system))
         .and_then(|()| {
             job.fs
                 .commit_set(set, dir, id)
@@ -757,6 +773,7 @@ pub fn import<C: CollectionFs, S: Staging>(
         let shape = Shape {
             primary: e.primary,
             discs: e.discs,
+            header: header_of(&systems, &system, &members),
         };
         let entry = match Entry::new(id, system, title, shape, members, job.added, &systems) {
             Ok(entry) => entry,
@@ -808,8 +825,7 @@ pub fn import<C: CollectionFs, S: Staging>(
         } else if !room {
             Err(Problem::NoSpace)
         } else {
-            let at = (p.dir.as_str(), p.entry.id.as_str(), p.entry.system.as_str());
-            copy_set(job, &systems, at, staged, &mut left)
+            copy_set(job, &systems, &p, staged, &mut left)
         };
         match done {
             Ok(()) => {
@@ -1172,6 +1188,130 @@ mod tests {
         // The same bytes with the right hash go in.
         let good = w.stage.entry(0, &[("A.nes", b"a")]);
         assert_eq!(problems(&w.run(&[good]).unwrap()), ["ok"]);
+    }
+
+    /// A world of the image's systems (`snes` has the copier-header rule).
+    fn image_world() -> World {
+        World::with_systems(Systems::parse(ruya_systems::IMAGE_SYSTEMS).unwrap())
+    }
+
+    /// A 1024-byte dump, and the same behind a 512-byte copier header.
+    fn dump_and_headered() -> (Vec<u8>, Vec<u8>) {
+        let body: Vec<u8> = (0..1024u32).map(|i| (i % 251) as u8).collect();
+        let file = [vec![0xaa; 512], body.clone()].concat();
+        (body, file)
+    }
+
+    /// The one-file entry the helper describes for `file`, hashed as `dump`.
+    fn staged_as(w: &mut World, name: &str, file: &[u8], dump: &[u8]) -> StagedEntry {
+        let mut e = w.stage.entry(0, &[(name, file)]);
+        e.members[0].sha1 = sha1_of(dump);
+        e
+    }
+
+    /// ADR-048 A23: a headered `.smc` is hashed after its header, which the entry keeps; the file
+    /// goes in byte for byte. Its headerless twin has the same sha1 and is a duplicate, and an app's
+    /// `hash` filter and the identification table match the body's sha1.
+    #[test]
+    fn a_headered_smc_is_its_dump() {
+        let mut w = image_world();
+        let (body, file) = dump_and_headered();
+        let smc = staged_as(&mut w, "Game.smc", &file, &body);
+        let sfc = staged_as(&mut w, "Game.sfc", &body, &body);
+        let moved = w.run(&[smc, sfc.clone()]).unwrap();
+        assert_eq!(problems(&moved), ["ok", "duplicate"]);
+        let id = &moved.added[0];
+        let stored = std::fs::read(w.path(&format!("snes/{id}/Game.smc"))).unwrap();
+        assert_eq!(stored, file, "nothing is stripped");
+        {
+            let c = w.collection.read().unwrap();
+            let e = c.index().unwrap().get(id).unwrap();
+            assert_eq!((e.header(), e.system.as_str()), (512, "snes"));
+            assert_eq!(
+                (e.primary().size, &e.primary().sha1),
+                (1536, &sha1_of(&body))
+            );
+            let filter =
+                crate::index::Filter::new(Some("snes".into()), Some(vec![sha1_of(&body)]), None)
+                    .unwrap();
+            assert_eq!(c.entries(&filter, 0, 10).unwrap().len(), 1);
+            let mut table = ruya_romfetch_wire::table::Table::new();
+            table
+                .insert(crate::ident::tests::row(&body, "Game (USA)", "USA"))
+                .unwrap();
+            let entries = c.index().unwrap().all();
+            let found = crate::ident::identify(entries, c.systems_file(), "snes", &table);
+            assert_eq!(found[0].title, "Game (USA)");
+            assert_eq!(found[0].header(), 512);
+        }
+        // The other way round, in a later job: the clean dump first, then the headered copy.
+        let mut w = image_world();
+        let sfc = staged_as(&mut w, "Game.sfc", &body, &body);
+        assert_eq!(problems(&w.run(&[sfc]).unwrap()), ["ok"]);
+        let smc = staged_as(&mut w, "Game.smc", &file, &body);
+        assert_eq!(problems(&w.run(&[smc]).unwrap()), ["duplicate"]);
+    }
+
+    /// The integrity check is of the dump: a changed body, or the whole file's sha1, is refused.
+    #[test]
+    fn a_headered_smc_whose_body_changed_is_a_hash_mismatch() {
+        let (body, file) = dump_and_headered();
+        let mut w = image_world();
+        let e = staged_as(&mut w, "Game.smc", &file, &body);
+        w.stage.files.get_mut(&1).unwrap().0[1535] ^= 1;
+        assert_eq!(problems(&w.run(&[e]).unwrap()), ["hash-mismatch"]);
+        let whole = staged_as(&mut w, "Game.smc", &file, &file);
+        assert_eq!(problems(&w.run(&[whole]).unwrap()), ["hash-mismatch"]);
+    }
+
+    /// ADR-048 A23 point 3: a member of a set has no header, whatever its size.
+    #[test]
+    fn a_sets_member_is_hashed_whole() {
+        let (_, file) = dump_and_headered();
+        let mut w = image_world();
+        let set = w
+            .stage
+            .entry(1, &[("Game.m3u", b"Game.sfc\n"), ("Game.sfc", &file)]);
+        let moved = w.run(&[set]).unwrap();
+        assert_eq!(problems(&moved), ["ok"]);
+        let c = w.collection.read().unwrap();
+        let e = c.index().unwrap().get(&moved.added[0]).unwrap();
+        assert_eq!((e.system.as_str(), e.header()), ("snes", 0));
+        assert_eq!(e.primary().sha1, sha1_of(&file));
+    }
+
+    /// ADR-048 A23 point 4: the helper's staging digest and the mover's hash of the same bytes agree
+    /// for every size around the rule.
+    #[test]
+    fn the_helpers_digest_is_the_movers_hash() {
+        use ruya_romimport::{digest::Hashing, stage};
+        let systems = Systems::parse(ruya_systems::IMAGE_SYSTEMS).unwrap();
+        let bytes: Vec<u8> = (0..600 * 1024u32).map(|i| (i % 249) as u8).collect();
+        for (system, len, header) in [
+            ("snes", 512, 0),
+            ("snes", 1000, 0),
+            ("snes", 1024, 0),
+            ("snes", 1536, 512),
+            ("snes", 512 * 1024 + 512, 512),
+            ("nes", 1536, 0),
+            ("", 1536, 0),
+        ] {
+            let file = &bytes[..len];
+            let hashing = Hashing::new(&systems, system);
+            let copied =
+                stage::copy_hashed(&mut &file[..], &mut io::sink(), hashing, &mut |_, _| Ok(()));
+            let (_, digests) = copied.unwrap();
+            let member = Member {
+                name: "Game".into(),
+                size: len as u64,
+                sha1: String::new(),
+            };
+            let at = header_of(&systems, system, &[member]);
+            assert_eq!(at, header, "{system:?} {len}");
+            let (_, sha1) = copy_hashing(&mut &file[..], &mut io::sink(), len as u64, at).unwrap();
+            assert_eq!(digests.dump().sha1_hex(), sha1, "{system:?} {len}");
+            assert_eq!(sha1, sha1_of(&file[header as usize..]), "{system:?} {len}");
+        }
     }
 
     /// Duplicates (lead-58): by gamedata's own hashes, a set by its whole member list in the same

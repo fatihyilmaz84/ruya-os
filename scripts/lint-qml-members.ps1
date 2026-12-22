@@ -14,6 +14,7 @@
 # -QmlDir: one folder whose qml, tests, kit/qml and kit/tests are read; default: -Root's (this repo's) shell
 # and every app's apps/<app> (its qml and tests, RUY-1408).
 param([string]$QmlDir, [string]$Root = (Split-Path -Parent $PSScriptRoot))
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
 $bases = if ($QmlDir) { @($QmlDir) } else { @(Join-Path $Root "shell") + @(Get-AppFolders $Root) }
 $Utf8 = New-Object System.Text.UTF8Encoding($false)

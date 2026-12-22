@@ -52,6 +52,7 @@ param(
     # Samples whose `make test` another CI job runs (named in ci.yml with the reason).
     [string[]]$SkipSample = @()
 )
+trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $ErrorActionPreference = "Stop"
 # `pwsh -File` passes "a,b" as one string (the CI step): split it, as the usage line promises.
 $SkipSample = @($SkipSample | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
