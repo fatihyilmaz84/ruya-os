@@ -161,7 +161,7 @@ The label is shown on the app page ("Ages 12+"). **A game without a `<content_ra
 | `x-ruya-hero` | Key art behind the app page, 16:9 | at least 1920x1080 |
 | `x-ruya-logo` | The card picture in the Store. Today it is drawn as a 16:9 picture that is cropped to fill the card, so give it a 16:9 image; the spec's separate transparent logo and tile come with the art pipeline (**planned**, spec 02 section 6) | 640x360 or more |
 
-Both keys take a URL (`https:` or `file:`). If a picture is missing the shell draws a generated tile from the app's id and name, so nothing breaks. The Store uses the keys above today; the Games row and Home draw art for **installed** games from the library service, which carries no artwork yet (spec 03 section 5), so an installed game shows the generated tile until the art pipeline (**planned**) fills it in. All of the sample's art is in `samples/hello-game/art/`, and `art/make-art.py` shows how it was made.
+Both keys take a URL (`https:` or `file:`). If a picture is missing the shell draws a generated tile from the app's id and name, so nothing breaks. The Store uses the keys above today; the Games row and Home draw art for **installed** games from the library service, which carries only the icon of an installed app so far ([below](#the-icon-in-the-library)), no hero or card art (spec 03 section 5): an installed game shows the generated tile there until the art pipeline (**planned**) fills it in. All of the sample's art is in `samples/hello-game/art/`, and `art/make-art.py` shows how it was made.
 
 ### The icon in the Library
 
@@ -170,7 +170,7 @@ For an installed app the Library shows a **PNG**, never an SVG. It takes the fir
 1. the largest PNG your app exports, `share/icons/hicolor/<size>x<size>/apps/<app-id>.png`, then the next largest;
 2. the largest PNG icon for your app in the AppStream data of the remote it was installed from.
 
-Good means square, 128 to 1024 px a side and at most 2 MiB. The console shows a copy of at most 512 px and never scales a small one up. An app that exports only an SVG has an icon only when its remote made a PNG from it. With no good icon at all, nothing breaks: the Library shows the app without one. So export a 512x512 PNG, also when you have an SVG.
+Good means square, 128 to 1024 px a side and at most 2 MiB. The name of the size folder counts first: a 512 px file in `64x64` is never looked at, so put each PNG in the folder of its real size. The console shows a copy of at most 512 px and never scales a small one up. An app that exports only an SVG has an icon only when its remote made a PNG from it; a bundle (`.flatpak`) or a local install has no such remote, so there an SVG alone gives no icon. With no good icon at all, nothing breaks: the Library shows the app without one. So export a 512x512 PNG, also when you have an SVG, as `samples/hello-game` does (`data/org.example.HelloGame.png`).
 
 ## Checklist
 
