@@ -271,19 +271,10 @@ impl StateStore for Store {
     }
 }
 
-/// [`systems`] and two systems by signature (ADR-048 A18; the image's xdvdfs rows): an xiso whose
-/// root holds `default.xbe` is `xbox`, `default.xex` `xbox360`, both a conflict.
-pub(crate) fn signed_systems() -> Systems {
-    Systems::parse(
-        "disc_images = [\"bin\", \"iso\", \"img\", \"chd\"]\n\
-         [[system]]\nid = \"nes\"\nname = \"N\"\nlibretro = \"L\"\nextensions = [\"nes\"]\n\
-         [[system]]\nid = \"psx\"\nname = \"P\"\nlibretro = \"L\"\n\
-         [[system]]\nid = \"xbox\"\nname = \"X\"\nlibretro = \"L\"\n\
-         [[system.signature]]\nmedia = \"xdvdfs\"\nroot_file = \"default.xbe\"\n\
-         [[system]]\nid = \"xbox360\"\nname = \"X\"\nlibretro = \"L\"\n\
-         [[system.signature]]\nmedia = \"xdvdfs\"\nroot_file = \"default.xex\"\n",
-    )
-    .unwrap()
+/// The image's systems table (`ruya_systems::IMAGE_SYSTEMS`): its rows sign disc images, an xiso
+/// whose root holds `default.xbe` as `xbox`, `default.xex` as `xbox360`.
+pub(crate) fn image_systems() -> Systems {
+    Systems::parse(ruya_systems::IMAGE_SYSTEMS).unwrap()
 }
 
 /// A collection folder, a state folder and the service's collection over them.

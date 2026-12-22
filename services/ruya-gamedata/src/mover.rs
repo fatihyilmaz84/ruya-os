@@ -586,13 +586,6 @@ pub fn import<C: CollectionFs, S: Staging>(
             if !job.wanted.takes(decision.chosen_by) {
                 return Err(Problem::NotChosen);
             }
-            if !decision.conflict.is_empty() {
-                // ADR-048 A18 point 2: no problem, no refusal; the entry stays "".
-                (job.journal)(&format!(
-                    "ruya-gamedata: import: entry {at}: signature-conflict {}",
-                    decision.conflict.join(" ")
-                ));
-            }
             let system = decision.system.to_owned();
             let members: Vec<Member> = e
                 .members
@@ -606,9 +599,9 @@ pub fn import<C: CollectionFs, S: Staging>(
             if known.duplicate(&system, &members) {
                 return Err(Problem::Duplicate);
             }
-            Ok(Some((system, title, members)))
+            Ok(Some((system, title, members, decision.conflict)))
         });
-        let (system, title, members) = match entry {
+        let (system, title, members, conflict) = match entry {
             Ok(Some(parts)) => parts,
             Ok(None) => {
                 drop_not_a_game(job.staging, job.journal, at, e);
@@ -634,6 +627,14 @@ pub fn import<C: CollectionFs, S: Staging>(
                 continue;
             }
         };
+        if !conflict.is_empty() {
+            // ADR-048 A18 point 2: no problem, no refusal; the entry stays "". Journalled only for
+            // an entry that goes on, never for one refused above.
+            (job.journal)(&format!(
+                "ruya-gamedata: import: entry {at}: signature-conflict {}",
+                conflict.join(" ")
+            ));
+        }
         known.remember(&entry.system, &entry.id, &entry.members);
         let dir = layout::system_dir(&systems, &entry.system)
             .map_err(|_| Status::Failed)?
@@ -752,7 +753,7 @@ mod tests {
     use crate::layout::NEEDS_SYSTEM_DIR;
     use crate::pending::{pending_text, sweep, sweep_staging, Swept};
     use crate::testsupport::{
-        chd, id, ok, problems, sha1_of, signed_systems, systems, FakeStage, World, ADDED, HELPER,
+        chd, id, image_systems, ok, problems, sha1_of, systems, FakeStage, World, ADDED, HELPER,
     };
     #[cfg(target_os = "linux")]
     use std::path::PathBuf;
@@ -1053,7 +1054,7 @@ mod tests {
 
     /// A world of the image's systems (`snes` has the copier-header rule).
     fn image_world() -> World {
-        World::with_systems(Systems::parse(ruya_systems::IMAGE_SYSTEMS).unwrap())
+        World::with_systems(image_systems())
     }
 
     /// A 1024-byte dump, and the same behind a 512-byte copier header.
@@ -1146,7 +1147,7 @@ mod tests {
     #[test]
     fn the_helpers_digest_is_the_movers_hash() {
         use ruya_romimport::{digest::Hashing, stage};
-        let systems = Systems::parse(ruya_systems::IMAGE_SYSTEMS).unwrap();
+        let systems = image_systems();
         let bytes: Vec<u8> = (0..600 * 1024u32).map(|i| (i % 249) as u8).collect();
         for (system, len, header) in [
             ("snes", 512, 0),
@@ -1730,7 +1731,7 @@ mod tests {
     /// open more than its copy), never a cartridge's.
     #[test]
     fn a_disc_image_is_filed_by_its_staged_signature() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         w.wanted = Wanted::Only(vec!["xbox".into(), "nes".into(), String::new()]);
         let halo = w.stage.entry(0, &[("Halo.iso", &xbox_disc("halo"))]);
         let set = w
@@ -1772,7 +1773,7 @@ mod tests {
     /// so the helper and the mover disagree, `not-a-game`. An Xbox disc is not the `""` row's.
     #[test]
     fn staged_bytes_that_lost_their_signature_are_no_game_and_an_xbox_disc_is_not_the_empty_rows() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         w.wanted = Wanted::Only(vec!["xbox".into()]);
         let changed = w
             .stage
@@ -1794,7 +1795,7 @@ mod tests {
     /// does not choose it.
     #[test]
     fn an_archive_entry_is_chosen_as_empty_and_filed_by_its_signature() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         w.wanted = Wanted::Only(vec!["xbox".into()]);
         let mut packed = w.stage.entry(0, &[("Packed.iso", &xbox_disc("packed"))]);
         packed.from_archive = true;
@@ -1817,7 +1818,7 @@ mod tests {
     /// pending.json name nothing of it, and the job's other entries are in.
     #[test]
     fn a_primary_changed_after_the_decision_is_signature_mismatch() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         let first = xbox_disc("halo");
         let mut later = first.clone();
         // The magic gone: the same size, no signature.
@@ -1849,22 +1850,24 @@ mod tests {
     /// problem and no refusal; the entry stays `""` and the journal names the systems.
     #[test]
     fn a_signature_conflict_stays_empty_and_is_journalled() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         let both = ruya_systems::fixture::xiso(&["default.xbe", "default.xex"]);
         let entry = w.stage.entry(0, &[("Both.iso", &both)]);
         assert_eq!(problems(&w.run(&[entry]).unwrap()), ["ok"]);
         assert_eq!(filed(&w), pairs(&[("", "Both.iso")]));
-        assert_eq!(
-            *w.journal.lock().unwrap(),
-            ["ruya-gamedata: import: entry 0: signature-conflict xbox xbox360"]
-        );
+        let line = ["ruya-gamedata: import: entry 0: signature-conflict xbox xbox360"];
+        assert_eq!(*w.journal.lock().unwrap(), line);
+        // Imported again it is a duplicate, which journals no conflict (RUY-1944).
+        let again = w.stage.entry(0, &[("Both.iso", &both)]);
+        assert_eq!(problems(&w.run(&[again]).unwrap()), ["duplicate"]);
+        assert_eq!(*w.journal.lock().unwrap(), line);
     }
 
     /// RUY-1943: `reread` and `restart` read with the World's own systems, so an entry filed under
     /// a system only they know is read back and not left out.
     #[test]
     fn a_reread_and_a_restart_know_the_worlds_systems() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         let halo = w.stage.entry(0, &[("Halo.iso", &xbox_disc("halo"))]);
         let added = ok(&w.run(&[halo]).unwrap());
         assert_eq!(w.reread().get(&added[0]).map(|e| &*e.system), Some("xbox"));
@@ -1878,7 +1881,7 @@ mod tests {
     /// `staged-unreadable`.
     #[test]
     fn a_staged_primary_that_fails_its_checks_is_refused_at_the_decision() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         let theirs = w.stage.entry(0, &[("Theirs.iso", &xbox_disc("theirs"))]);
         w.stage
             .files
@@ -1898,8 +1901,7 @@ mod tests {
     /// `.bin` that also shows that header is `segacd`.
     #[test]
     fn a_signed_archive_bin_is_filed_by_its_signature() {
-        let image = Systems::parse(ruya_systems::IMAGE_SYSTEMS).unwrap();
-        let mut w = World::with_systems(image);
+        let mut w = World::with_systems(image_systems());
         w.wanted = Wanted::Only(vec![String::new()]);
         let mut md = vec![0u8; 0x200];
         md[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
@@ -1932,7 +1934,7 @@ mod tests {
     /// refused too.
     #[test]
     fn an_unsigned_archive_bin_is_dropped_and_a_loose_one_refused() {
-        let mut w = World::with_systems(signed_systems());
+        let mut w = World::with_systems(image_systems());
         let mut packed = w.stage.entry(0, &[("isolinux.bin", b"\xfa boot code")]);
         packed.from_archive = true;
         let staged = packed.members[0].staged;

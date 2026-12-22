@@ -775,7 +775,7 @@ mod tests {
     /// FixMatch then files the `""` set under `xbox`, no duplicate of itself.
     #[test]
     fn a_known_empty_twin_refuses_the_signed_import_and_its_fix_still_files_it() {
-        let mut w = World::with_systems(crate::testsupport::signed_systems());
+        let mut w = World::with_systems(crate::testsupport::image_systems());
         let disc = ruya_systems::fixture::xiso(&["default.xbe"]);
         let set = w.stage.entry(
             1,
