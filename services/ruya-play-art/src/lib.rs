@@ -13,9 +13,11 @@
 //! directory. It does not depend on the package-format crate.
 //!
 //! A ROM thumbnail (ADR-048 A14 point 3) takes the image steps from bytes in memory and comes
-//! back as bytes: [`vet_thumbnail`].
+//! back as bytes: [`vet_thumbnail`]. So does a picture the Library shows but did not make
+//! (ADR-063): [`vet_role`], by the limits of its [`Role`].
 
 mod image_art;
+mod roles;
 mod video;
 
 use std::collections::BTreeMap;
@@ -25,6 +27,7 @@ pub use image_art::{
     peak_decode_bytes, MAX_DIMENSION, MAX_PIXELS, THUMBNAIL_MAX_BYTES, THUMBNAIL_MAX_SOURCE,
     THUMBNAIL_SIDE,
 };
+pub use roles::{Limits, Role};
 
 /// The roles of vetted art files, from the file names `ruya-play-art` writes (05 section 12).
 /// Each slot is its language (only a per-language logo has one) and its files. `icon` is the
@@ -281,6 +284,15 @@ pub struct Refused {
     pub message: String,
 }
 
+impl From<Fail> for Refused {
+    fn from(f: Fail) -> Refused {
+        Refused {
+            code: f.code,
+            message: f.message,
+        }
+    }
+}
+
 /// Vet a ROM thumbnail held in memory (ADR-048 A14 point 3, RUY-1423: `ruya-romfetch` vets the
 /// libretro-thumbnails PNG it downloaded before any byte reaches `ruya-gamedata`): the image
 /// slots' checks and steps, any shape, at most [`THUMBNAIL_MAX_SOURCE`] pixels a side and
@@ -288,10 +300,15 @@ pub struct Refused {
 /// [`THUMBNAIL_SIDE`] pixels a side (scaled down to fit, never up). Nothing is read or written
 /// but the given bytes.
 pub fn vet_thumbnail(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
-    image_art::vet_thumbnail_bytes(bytes).map_err(|f| Refused {
-        code: f.code,
-        message: f.message,
-    })
+    image_art::vet_thumbnail_bytes(bytes).map_err(Refused::from)
+}
+
+/// Vet a Library picture held in memory by its role (ADR-063 point 4; RUY-2108: `ruya-artvet`,
+/// and nobody else: `ruya-library` decodes nothing): the image slots' checks and steps with the
+/// role's [`Limits`], out as one canonical lossless WebP of at most [`Limits::out_side`] pixels a
+/// side (scaled down to fit, never up). Nothing is read or written but the given bytes.
+pub fn vet_role(role: Role, bytes: &[u8]) -> Result<Vec<u8>, Refused> {
+    image_art::vet_role_bytes(role, bytes).map_err(Refused::from)
 }
 
 /// Number of pixel decodes started in this thread (test hook: header checks must refuse a file

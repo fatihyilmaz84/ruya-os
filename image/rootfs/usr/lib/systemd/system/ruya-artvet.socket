@@ -1,0 +1,20 @@
+[Unit]
+Description=RuyaOS picture helper socket (decodes untrusted Library pictures for ruya-library)
+# ADR-063 (RUY-2108): ruya-library holds every profile's Library choices and decodes no picture; it
+# hands this socket one picture's bytes (an installed app's icon) and gets one canonical WebP back.
+# ruya-library's user only: the socket is 0600 ruya-library, and the helper also refuses any peer
+# whose uid is not ruya-library's, root too.
+Before=ruya-library.service
+
+[Socket]
+ListenSequentialPacket=/run/ruya-artvet.sock
+SocketUser=ruya-library
+SocketGroup=ruya-library
+SocketMode=0600
+# One helper process per picture (ruya-artvet@.service). ruya-library's one worker asks for one
+# picture at a time; the second connection is the margin for one it gave up on.
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

@@ -7001,6 +7001,107 @@ expect_contains "romfetch unit: passes" "$out" "ALL CHECKS PASSED"
 out="$(romfetch other)"
 expect_contains "romfetch: an unknown mode prints the usage" "$out" "usage:"
 
+#@@ section artvet
+# RUY-2108: vm-artvet-check.sh (ADR-063) against fakes: the socket's mode, the helper's user and groups, the unit as
+# systemd reads it, and what the probe prints for each request and caller. One fake over systemctl, stat, id, getent,
+# journalctl, systemd-analyze and the probe; FAKE_BUG breaks one fact.
+echo "== vm-artvet-check.sh: ruya-artvet@ (RUY-2108) =="
+av="$tmp/artvet"; mkdir -p "$av/bin"
+cat > "$av/fake.py" <<'PYEOF'
+import os, sys
+sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
+tool, args = sys.argv[1], sys.argv[2:]
+bugs = set(os.environ.get("FAKE_BUG", "").split(","))
+who = os.environ.get("FAKE_AS", "root")
+if tool == "systemctl":
+    if args[0] == "is-active":
+        print("inactive" if "down" in bugs else "active")
+    elif args[0] == "list-units":
+        if "left" in bugs:
+            print("ruya-artvet@3-1-2.service loaded active running RuyaOS picture helper")
+    elif args[0] == "show":
+        for k, v in {"User": "ruya-artvet", "CapabilityBoundingSet": "cap_dac_override" if "caps" in bugs else "",
+                     "AmbientCapabilities": "", "NoNewPrivileges": "yes", "PrivateNetwork": "no" if "net" in bugs else "yes",
+                     "RestrictAddressFamilies": "", "MemoryMax": "536870912", "RuntimeMaxUSec": "30s", "TasksMax": "4",
+                     "ProtectSystem": "strict", "ReadWritePaths": "/var/cache/ruyaos/library-art" if "writes" in bugs else "",
+                     "InaccessiblePaths": "/run/dbus /var/lib/ruyaos%s -/run/media -/media -/mnt" % ("" if "sees_cache" in bugs else " /var/cache/ruyaos")}.items():
+            print("%s=%s" % (k, v))
+elif tool == "stat":
+    if args[-1].endswith(".sock"):
+        print("666 ruya-library" if "sock_open" in bugs else "600 ruya-library")
+    else:
+        print("755 root")
+elif tool == "id":
+    print("ruya-artvet ruya-shell" if "grouped" in bugs else "ruya-artvet")
+elif tool == "getent":
+    print("root:x:0:0::/root:/bin/bash\nruya-profiles:x:970:970::/:/usr/sbin/nologin")
+    if "no_profile" not in bugs:
+        print("ruya-p2:x:2002:2002::/var/home/ruya-p2:/usr/sbin/nologin")
+elif tool == "journalctl":
+    print("ruya-artvet: flatpak-icon: 4100 bytes to a webp of 900 bytes")
+    print("ruya-artvet: flatpak-icon: 410 bytes refused: bad-image (art.too_small)")
+    if "quiet_peer" not in bugs:
+        print("ruya-artvet: refused: not-the-peer")
+elif tool == "systemd-analyze":
+    print("-> Overall exposure level for ruya-artvet@check.service: 1.1 OK")
+elif tool == "probe":
+    # What the real helper answers each caller.
+    if who not in ("root", "ruya-library") and not (who == "ruya-shell" and "shell_in" in bugs):
+        print("CONNECT EACCES")
+    elif who != "ruya-library" and "root_served" not in bugs:
+        print("ANSWER error not-the-peer\nEOF")
+    elif args[0] == "line":
+        print("ANSWER ready\nEXTRA after the end" if "no_cap" in bugs else "ANSWER error bad-request\nEOF")
+    elif args[0] == "svg" and "svg" not in bugs or args[0] == "png" and int(args[1]) < 128:
+        print("ANSWER ready\nANSWER error bad-image\nEOF")
+    else:
+        side = 128 if args[0] == "svg" else int(args[1]) if "large" in bugs else min(512, int(args[1]))
+        print("ANSWER ready\nANSWER ok webp 900\nBODY %s of 900 webp %dx%d\nEOF" % ("700" if "short" in bugs else "900", side, side))
+PYEOF
+for t in systemctl stat id getent journalctl systemd-analyze; do
+    printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$av/fake.py" "$t" > "$av/bin/$t"; chmod +x "$av/bin/$t"
+done
+printf '#!/bin/sh\nu=root\nfor a in "$@"; do case "$a" in --reuid=*) u="${a#--reuid=}" ;; esac; done\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nFAKE_AS="$u" exec "$@"\n' > "$av/bin/setpriv"; chmod +x "$av/bin/setpriv"
+cat > "$av/bin/python3" <<SHIMEOF
+#!/bin/sh
+case "\$*" in *vm-artvet-probe.py\ *) shift 2; exec "$realpy" "$av/fake.py" probe "\$@" ;; esac
+exec "$realpy" "\$@"
+SHIMEOF
+chmod +x "$av/bin/python3"
+artvet() { # <mode>; FAKE_BUG in the environment
+    ARTVET_SOCK="$av/ruya-artvet.sock" ARTVET_CACHE="$av/cache" ARTVET_WORK="$av/work" \
+        PATH="$av/bin:$shims:$PATH" bash "$here/vm-artvet-check.sh" "$1" 2>&1
+}
+out="$(artvet check)"
+for want in "PASS: ruya-artvet.socket is active" "PASS: $av/ruya-artvet.sock is 600 ruya-library" "PASS: ruya-artvet exists and is in no other group" \
+    "PASS: $av/cache is 755 root" "PASS: the helper unit has User=ruya-artvet" "PASS: the helper unit has CapabilityBoundingSet=" \
+    "PASS: the helper unit has PrivateNetwork=yes" "PASS: the helper unit has RuntimeMaxUSec=30s" "PASS: the helper unit has ReadWritePaths=" \
+    "PASS: /run/dbus is inaccessible to it" "PASS: /var/lib/ruyaos is inaccessible to it" "PASS: /var/cache/ruyaos is inaccessible to it" \
+    "Overall exposure level for ruya-artvet@check.service" "PASS: a 1024 px icon comes back whole as a WebP of 512 px" \
+    "PASS: and nothing follows it" "PASS: a 128 px icon keeps its size" "PASS: a 64 px icon is refused" "PASS: an SVG is refused" \
+    "PASS: a length over the cap is refused before the source" "PASS: an unknown role is refused" "PASS: root is not the peer" \
+    "PASS: ruya-shell cannot reach the socket" "PASS: the profile user ruya-p2 cannot reach the socket" "PASS: nobody cannot reach the socket" \
+    "PASS: the journal has the WebP's line" "PASS: and the refused picture's" "PASS: and the refused peer's" \
+    "PASS: no helper instance is left running" "ALL CHECKS PASSED"; do
+    expect_contains "artvet check: $want" "$out" "$want"
+done
+expect_lacks "artvet check: no FAIL when all is well" "$out" "FAIL"
+[ ! -d "$av/work" ] && pass "artvet ask: removes its work folder" || fail "artvet ask: leaves $av/work behind"
+for case in "down:FAIL: ruya-artvet.socket is not active" "sock_open:FAIL: $av/ruya-artvet.sock is '666 ruya-library'" \
+    "grouped:FAIL: ruya-artvet's groups are 'ruya-artvet ruya-shell'" "caps:FAIL: the helper unit lacks CapabilityBoundingSet=" \
+    "net:FAIL: the helper unit lacks PrivateNetwork=yes" "writes:FAIL: the helper unit lacks ReadWritePaths=" \
+    "sees_cache:FAIL: InaccessiblePaths lacks /var/cache/ruyaos" "large:FAIL: a 1024 px icon comes back whole" "short:FAIL: a 128 px icon keeps its size" \
+    "svg:FAIL: an SVG is refused" "no_cap:FAIL: a length over the cap is refused before the source" "root_served:FAIL: root is not the peer" \
+    "shell_in:FAIL: ruya-shell cannot reach the socket" "quiet_peer:FAIL: and the refused peer's" "left:FAIL: 1 helper instances still run"; do
+    out="$(FAKE_BUG="${case%%:*}" artvet check)"
+    expect_contains "artvet check: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "artvet check: ${case%%:*} ends failed" "$out" "SOME CHECKS FAILED"
+done
+out="$(FAKE_BUG=no_profile artvet ask)"
+expect_contains "artvet ask: a console without a profile says so" "$out" "no profile user on this console"
+expect_contains "artvet ask: and still passes" "$out" "ALL CHECKS PASSED"
+expect_lacks "artvet unit: asks for nothing" "$(artvet unit)" "icon"
+expect_contains "artvet: an unknown mode prints the usage" "$(artvet other)" "usage:"
 #@@ section platform-perms
 echo "== vm-platform-check.sh perms: permissions v2 and the launch grant (RUY-1154) =="
 pp="$tmp/perms"; mkdir -p "$pp/bin" "$pp/home"

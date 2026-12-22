@@ -1,0 +1,11 @@
+[package]
+name = "ruya-artvet-wire"
+description = "RuyaOS picture helper's wire (ADR-063, RUY-2108): the one-line request, the reply, and the bounded client that ruya-library asks ruya-artvet with"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ruya-play-art = { path = "../ruya-play-art" }  # Role and its limits: the names and caps both sides hold; this crate vets nothing
+ruya-seqpacket = { path = "../ruya-seqpacket" }  # the connection, the body in chunks, the WebP header check: every helper wire's one copy

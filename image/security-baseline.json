@@ -51,6 +51,11 @@
       "user": "ruya-romimport",
       "reason": "estimate (RUY-1309, ADR-048 A5 and A11 points 4-5), not measured yet: its own static user ruya-romimport in the staging group ruya-romstage, socket-activated per import job of ruya-gamedata only (0600 ruya-gamedata socket and SO_PEERCRED), works only on the two folder descriptors it is sent, empty capability set, no bus (InaccessiblePaths=/run/dbus), no network (PrivateNetwork, no address family, ~@network-io but the three calls of its connection), /var/lib/ruyaos and the drive mounts hidden, nothing executable but itself and its libraries (NoExecPaths=/), one task, MemoryMax=512M, RuntimeMaxSec=1h. Below the identity helper's 1.6 (root with two capabilities); vm-roms-check.sh import prints the measured value"
     },
+    "ruya-artvet@.service": {
+      "max_exposure": 1.2,
+      "user": "ruya-artvet",
+      "reason": "estimate (RUY-2108, ADR-063), not measured yet: ruya-romimport@'s hardening (1.2) without its file access: its own static user ruya-artvet in no other group, socket-activated per picture of ruya-library only (0600 ruya-library socket and SO_PEERCRED), bytes both ways and no descriptor, empty capability set, no bus (InaccessiblePaths=/run/dbus), no network (PrivateNetwork, no address family, ~@network-io but the three calls of its connection), /var/lib/ruyaos, /var/cache/ruyaos and the drive mounts hidden, nothing writable, nothing executable but itself and its libraries (NoExecPaths=/), four tasks, MemoryMax=512M, RuntimeMaxSec=30s; vm-artvet-check.sh prints the measured value"
+    },
     "ruya-romfetch@.service": {
       "max_exposure": 2.2,
       "user": "ruya-romfetch",
@@ -238,6 +243,11 @@
     ]
   },
   "no_exec": [
+    {
+      "unit": "ruya-artvet@.service",
+      "source": "services/ruya-artvet/src",
+      "reason": "The picture helper decodes the icons of installed third-party apps for ruya-library (ADR-063, RUY-2108): it runs no program, so a decoder bug can never become a started process, and it is not dumpable. Its unit also maps nothing executable but itself and its libraries (NoExecPaths=/). Read by scripts/lint-private-state.ps1 rule 7."
+    },
     {
       "unit": "ruya-romfetch@.service",
       "source": "services/ruya-romfetch/src",
