@@ -52,9 +52,9 @@ Item {
 
     readonly property string stateText: closing ? qsTr("Closing")
                                       : running ? qsTr("Running")
-                                      : installing ? qsTr("Installing %1 %").arg(installPercent)
+                                      : installing ? qsTr("Install %1 %", "A card's state pill: how much of the install is done").arg(installPercent)
                                       : unavailable ? qsTr("Unavailable", "A card's state pill: the game's files are not connected")
-                                      : needsCopy ? qsTr("Needs your copy", "A card's state pill: a port that plays the player's own copy of a game, which the player has not added yet")
+                                      : needsCopy ? qsTr("Copy needed", "A card's state pill: a port that plays the player's own copy of a game, which the player has not added yet")
                                       : unidentified ? qsTr("Not identified", "A card's state pill: the ROM game has no match in the game database yet") : ""
 
     scale: lit ? Theme.focusScale : 1.0
@@ -120,8 +120,8 @@ Item {
         Badge {
             objectName: "artCardPill"
             anchors { right: parent.right; top: parent.top; margins: Theme.spaceXs * card.u }
-            // Never wider than the art: the longest states do not fit the small cover and elide (04 §5.9); the accessible name
-            // has them whole.
+            // Never wider than the art. The words are chosen to fit the small cover in every language (04 §5.9); eliding is
+            // the safety net, and the accessible name has them whole.
             width: Math.min(implicitWidth, parent.width - 2 * Theme.spaceXs * card.u)
             u: card.u
             visible: card.stateText.length > 0

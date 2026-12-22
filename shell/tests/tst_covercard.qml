@@ -24,6 +24,31 @@ Item {
     Component { id: bareComponent; CoverCard { } }
     Component { id: factsComponent; CardFacts { itemId: "rom:1"; title: "Lanternfall" } }
 
+    Component {
+        id: boardComponent
+        Rectangle {
+            width: 1520
+            height: 460
+            color: Theme.background
+            Row {
+                anchors.centerIn: parent
+                spacing: Theme.cardGap
+                Repeater {
+                    model: ["running", "closing", "installing", "unavailable", "needsCopy", "unidentified"]
+                    CoverCard {
+                        id: boardCard
+                        required property string modelData
+                        width: Theme.cardWidthCoverSmall
+                        itemId: modelData
+                        title: modelData
+                        installPercent: 100
+                        Component.onCompleted: boardCard[modelData] = true
+                    }
+                }
+            }
+        }
+    }
+
     TestCase {
         id: tc
         name: "CoverCard"
@@ -135,37 +160,47 @@ Item {
             verify(findChild(card, "cardLiftShadow").active)
         }
 
-        // One base: both cards say the same words in the same order of precedence, in English and Turkish, and the
-        // pill never leaves the small card.
-        function test_the_states_are_the_art_cards_data() { return [{ tag: "en" }, { tag: "tr" }] }
+        // One base: both cards say the same words in the same order of precedence, and in every shipped
+        // language each word is whole in the small card's 208 u (the words are chosen for it, 04 §5.9).
+        readonly property var pillWords: ({
+            en: { unidentified: "Not identified", needsCopy: "Copy needed", unavailable: "Unavailable",
+                  installing: "Install 100 %", running: "Running", closing: "Closing" },
+            tr: { unidentified: "Tanınmadı", needsCopy: "Kopya gerekli", unavailable: "Erişilemiyor",
+                  installing: "Kurulum %100", running: "Çalışıyor", closing: "Kapanıyor" }
+        })
+        function test_the_states_are_the_art_cards_data() { return Object.keys(pillWords).map(l => ({ tag: l })) }
         function test_the_states_are_the_art_cards(data) {
             DeviceSettings.language = data.tag
-            const cover = make({ width: 224 })
-            const wide = createTemporaryObject(wideComponent, host)
+            const cover = make({ width: 224, installPercent: 100 })
+            const wide = createTemporaryObject(wideComponent, host, { installPercent: 100 })
             const pill = findChild(cover, "artCardPill")
             verify(!pill.visible)
-            const seen = [], elided = []
+            let shown = 0
             // From the weakest state to the strongest: each one set later wins.
             for (const state of ["unidentified", "needsCopy", "unavailable", "installing", "running", "closing"]) {
                 cover[state] = true
                 wide[state] = true
                 verify(pill.visible)
+                compare(pill.text, pillWords[data.tag][state], state + ": its word, and it wins over the earlier ones")
                 compare(pill.text, wide.stateText, state)
                 compare(pill.kind, findChild(wide, "artCardPill").kind, state)
-                verify(!seen.includes(pill.text), state + " wins over the earlier ones: " + pill.text)
-                seen.push(pill.text)
+                ++shown
                 compare(cover.Accessible.name, "Portal 2, " + pill.text)
-                verify(pill.width <= 224 - 2 * 8, state + ": the pill stays on the small card: " + pill.width)
-                // The words with no room on the small card (208 u) elide; the accessible name above has them whole.
-                compare(findChild(pill, "badgeLabel").truncated, pill.implicitWidth > 224 - 2 * 8, state + ": " + pill.implicitWidth)
-                if (findChild(pill, "badgeLabel").truncated)
-                    elided.push(state)
-                verify(!findChild(findChild(wide, "artCardPill"), "badgeLabel").truncated, state + ": whole on the art card")
+                verify(pill.implicitWidth <= 224 - 2 * 8, state + ": the word fits the small card: " + pill.implicitWidth)
+                verify(!findChild(pill, "badgeLabel").truncated, state + ": whole")
             }
-            verify(elided.includes("needsCopy") && !elided.includes("running"), "elided on the small card: " + elided)
+            compare(shown, 6)
             compare(cover.Accessible.role, Accessible.Button)
-            if (data.tag === "tr")
-                compare(pill.text, "Kapanıyor", "the words moved to CardBase with their translations")
+        }
+
+        // The safety net: on a card with less room the pill still stays on the art and its word elides.
+        function test_a_pill_without_room_elides() {
+            const card = make({ width: 120, unavailable: true })
+            const pill = findChild(card, "artCardPill")
+            verify(pill.implicitWidth > 120 - 2 * 8)
+            compare(pill.width, 120 - 2 * 8)
+            verify(findChild(pill, "badgeLabel").truncated)
+            compare(card.Accessible.name, "Portal 2, Unavailable")
         }
 
         // An owner hands the item over as one object, and still may set a state by itself.
@@ -175,7 +210,7 @@ Item {
             compare(card.itemId, "rom:1")
             compare(card.title, "Lanternfall")
             compare(card.stateText, "")
-            for (const [state, word] of [["needsCopy", "Needs your copy"], ["unavailable", "Unavailable"], ["running", "Running"],
+            for (const [state, word] of [["needsCopy", "Copy needed"], ["unavailable", "Unavailable"], ["running", "Running"],
                                          ["closing", "Closing"]]) {
                 facts[state] = true
                 compare(card.stateText, word)
@@ -210,6 +245,18 @@ Item {
             tryCompare(card, "scale", Theme.focusScale)
             compare(art.decodeSize, wanted)
             compare(make({ width: 0 }).decodeSize, Qt.size(1, 1), "never 0, which means the file's size")
+        }
+
+        // Every state on the small card, in Turkish (dev.ps1 shots).
+        function test_zz_screenshots_pills() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.language = "tr"
+            host.width = 1520
+            const board = createTemporaryObject(boardComponent, host)
+            wait(900)
+            grabImage(board).save(shotsDir + "/" + "covercard-pills-small-tr.png")
+            host.width = 600
         }
 
         function test_pulse_shrinks_the_art_alone() {

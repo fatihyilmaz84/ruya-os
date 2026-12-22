@@ -4,7 +4,7 @@
 <context>
     <name>CardBase</name>
     <message>
-        <location filename="../qml/CardBase.qml" line="+51"/>
+        <location filename="../qml/CardBase.qml" line="+53"/>
         <source>Closing</source>
         <translation>Kapanıyor</translation>
     </message>
@@ -15,20 +15,21 @@
     </message>
     <message>
         <location line="+1"/>
-        <source>Installing %1 %</source>
-        <translation>Yükleniyor %1 %</translation>
+        <source>Install %1 %</source>
+        <comment>A card&apos;s state pill: how much of the install is done</comment>
+        <translation>Kurulum %%1</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Unavailable</source>
         <comment>A card&apos;s state pill: the game&apos;s files are not connected</comment>
-        <translation>Kullanılamıyor</translation>
+        <translation>Erişilemiyor</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Needs your copy</source>
+        <source>Copy needed</source>
         <comment>A card&apos;s state pill: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
-        <translation>Kopyanız gerekli</translation>
+        <translation>Kopya gerekli</translation>
     </message>
     <message>
         <location line="+1"/>
