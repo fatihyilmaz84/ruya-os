@@ -1212,12 +1212,12 @@ Bu geri alınamaz.</translation>
     <name>AppsPage</name>
     <message>
         <location filename="../qml/AppsPage.qml" line="+12"/>
-        <location line="+57"/>
+        <location line="+55"/>
         <source>Apps</source>
         <translation>Uygulamalar</translation>
     </message>
     <message>
-        <location line="-39"/>
+        <location line="-36"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -1248,7 +1248,7 @@ Bu geri alınamaz.</translation>
         <translation>Bölümler</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+52"/>
         <source>No apps yet. Apps you install from the Store show up here.</source>
         <translation>Henüz uygulama yok. Mağaza’dan kurduğunuz uygulamalar burada görünür.</translation>
     </message>
@@ -3445,12 +3445,12 @@ Bu geri alınamaz.</translation>
     <name>GamesPage</name>
     <message>
         <location filename="../qml/GamesPage.qml" line="+13"/>
-        <location line="+81"/>
+        <location line="+87"/>
         <source>Games</source>
         <translation>Oyunlar</translation>
     </message>
     <message>
-        <location line="-69"/>
+        <location line="-74"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -3484,7 +3484,7 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+40"/>
         <source>Show</source>
         <translation>Göster</translation>
     </message>
@@ -3504,7 +3504,7 @@ Bu geri alınamaz.</translation>
         <translation>Flatpak</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="+50"/>
         <source>No games yet — visit the Store</source>
         <translation>Henüz oyun yok — Mağaza&apos;yı ziyaret et</translation>
     </message>
@@ -5086,7 +5086,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>OptionsMenu</name>
     <message>
-        <location filename="../qml/OptionsMenu.qml" line="+58"/>
+        <location filename="../qml/OptionsMenu.qml" line="+59"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -5097,12 +5097,12 @@ Bu geri alınamaz.</translation>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+78"/>
         <source>Options for %1</source>
         <translation>%1 seçenekleri</translation>
     </message>
     <message>
-        <location line="+281"/>
+        <location line="+283"/>
         <source>No options for this yet.</source>
         <translation>Bunun için henüz seçenek yok.</translation>
     </message>
@@ -5159,7 +5159,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Page</name>
     <message>
-        <location filename="../qml/Page.qml" line="+30"/>
+        <location filename="../qml/Page.qml" line="+39"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -7503,7 +7503,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+927"/>
+        <location filename="../qml/Shell.qml" line="+932"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -8197,7 +8197,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 oynatan uygulamalar</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+37"/>
         <source>Featured</source>
         <translation>Öne çıkanlar</translation>
     </message>
@@ -8213,13 +8213,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+196"/>
-        <location line="+70"/>
+        <location line="+206"/>
         <source>Installed</source>
         <translation>Kurulu</translation>
     </message>
     <message>
-        <location line="-212"/>
+        <location line="-138"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
@@ -8234,13 +8233,12 @@ Bu geri alınamaz.</translation>
         <translation>Topluluk</translation>
     </message>
     <message>
-        <location line="+141"/>
-        <location line="+70"/>
+        <location line="+138"/>
         <source>Update available</source>
         <translation>Güncelleme var</translation>
     </message>
     <message>
-        <location line="+132"/>
+        <location line="+150"/>
         <source>Search</source>
         <translation>Ara</translation>
     </message>
@@ -8260,12 +8258,12 @@ Bu geri alınamaz.</translation>
         <translation>USB&apos;den kur</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+69"/>
         <source>Search results</source>
         <translation>Arama sonuçları</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+41"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>

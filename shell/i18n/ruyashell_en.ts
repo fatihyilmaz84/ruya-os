@@ -1221,12 +1221,12 @@ This can&apos;t be undone.</translation>
     <name>AppsPage</name>
     <message>
         <location filename="../qml/AppsPage.qml" line="+12"/>
-        <location line="+57"/>
+        <location line="+55"/>
         <source>Apps</source>
         <translation>Apps</translation>
     </message>
     <message>
-        <location line="-39"/>
+        <location line="-36"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -1257,7 +1257,7 @@ This can&apos;t be undone.</translation>
         <translation>Sections</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+52"/>
         <source>No apps yet. Apps you install from the Store show up here.</source>
         <translation>No apps yet. Apps you install from the Store show up here.</translation>
     </message>
@@ -3458,12 +3458,12 @@ This can&apos;t be undone.</translation>
     <name>GamesPage</name>
     <message>
         <location filename="../qml/GamesPage.qml" line="+13"/>
-        <location line="+81"/>
+        <location line="+87"/>
         <source>Games</source>
         <translation>Games</translation>
     </message>
     <message>
-        <location line="-69"/>
+        <location line="-74"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -3497,7 +3497,7 @@ This can&apos;t be undone.</translation>
         <translation>Open</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+40"/>
         <source>Show</source>
         <translation>Show</translation>
     </message>
@@ -3517,7 +3517,7 @@ This can&apos;t be undone.</translation>
         <translation>Flatpak</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="+50"/>
         <source>No games yet — visit the Store</source>
         <translation>No games yet — visit the Store</translation>
     </message>
@@ -5122,7 +5122,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>OptionsMenu</name>
     <message>
-        <location filename="../qml/OptionsMenu.qml" line="+58"/>
+        <location filename="../qml/OptionsMenu.qml" line="+59"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -5133,12 +5133,12 @@ This can&apos;t be undone.</translation>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+78"/>
         <source>Options for %1</source>
         <translation>Options for %1</translation>
     </message>
     <message>
-        <location line="+281"/>
+        <location line="+283"/>
         <source>No options for this yet.</source>
         <translation>No options for this yet.</translation>
     </message>
@@ -5195,7 +5195,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Page</name>
     <message>
-        <location filename="../qml/Page.qml" line="+30"/>
+        <location filename="../qml/Page.qml" line="+39"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -7552,7 +7552,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+927"/>
+        <location filename="../qml/Shell.qml" line="+932"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -8246,7 +8246,7 @@ This can&apos;t be undone.</translation>
         <translation>Apps that play %1</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+37"/>
         <source>Featured</source>
         <translation>Featured</translation>
     </message>
@@ -8262,13 +8262,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+196"/>
-        <location line="+70"/>
+        <location line="+206"/>
         <source>Installed</source>
         <translation>Installed</translation>
     </message>
     <message>
-        <location line="-212"/>
+        <location line="-138"/>
         <source>Official</source>
         <translation>Official</translation>
     </message>
@@ -8283,13 +8282,12 @@ This can&apos;t be undone.</translation>
         <translation>Community</translation>
     </message>
     <message>
-        <location line="+141"/>
-        <location line="+70"/>
+        <location line="+138"/>
         <source>Update available</source>
         <translation>Update available</translation>
     </message>
     <message>
-        <location line="+132"/>
+        <location line="+150"/>
         <source>Search</source>
         <translation>Search</translation>
     </message>
@@ -8309,12 +8307,12 @@ This can&apos;t be undone.</translation>
         <translation>Install from USB</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+69"/>
         <source>Search results</source>
         <translation>Search results</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+41"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>

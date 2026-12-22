@@ -107,6 +107,30 @@ Item {
 
         // ---- a menu that is too high for the screen (RUY-1882) ----
 
+        // Functions of the TestCase, not arrows in the test: qmllint stops checking a file with a local in a nested function.
+        function wholeInView(menu, id) {
+            const view = findChild(menu, "optionsView")
+            const y = rowOf(menu, id).mapToItem(view, 0, 0).y
+            return y >= -0.5 && y + menu.rowHeight <= view.height + 0.5
+        }
+        // The menu with the focus on row `i`: it and its neighbours are whole in view, the cue, the divider, the sheet's size.
+        function checkScrolled(menu, data, i, height) {
+            const view = findChild(menu, "optionsView")
+            compare(menu.current, i)
+            verify(wholeInView(menu, "r" + i), "row " + i + " is whole in view")
+            for (const id of ["r" + (i - 1), "r" + (i + 1)])
+                verify(data.visible < 3 || !rowOf(menu, id) || wholeInView(menu, id), "and its neighbour " + id)
+            compare(sheetOf(menu).height, height, "the sheet keeps its size")
+            for (let k = 0; k < data.n; ++k) {
+                const cue = k !== i && ((k === menu.firstRow && k > 0) || (k === menu.lastRow && k < data.n - 1))
+                tryCompare(rowOf(menu, "r" + k), "opacity", cue ? Theme.peekOpacity : 1)
+            }
+            // The divider belongs to the row under it: no line at the edge of the view while that row is out of it.
+            compare(findChild(menu, "optionsDivider_r" + (data.n - 1)).visible, menu.lastRow === data.n - 1)
+            if (data.note)
+                verify(findChild(menu, "optionsNote").y >= view.y + view.height)
+        }
+
         function test_a_menu_too_high_for_the_screen_scrolls_data() {
             return [{ tag: "200 %, 6 rows", u: 2, h: 1080, n: 6, visible: 3 }, { tag: "150 %, 8 rows", u: 1.5, h: 1080, n: 8, visible: 5 },
                     { tag: "720p, 200 %, 6 rows", u: 4 / 3, h: 720, n: 6, visible: 3 },
@@ -120,37 +144,18 @@ Item {
             menu.marginX = data.h * 0.09
             menu.marginY = data.h * 0.05
             menu.open(anchorAt(96, 300, 220, 84), "pill", "Turbo Racer", rowsOf(data.n, true), data.note ?? "")
-            const sheet = sheetOf(menu)
-            const view = findChild(menu, "optionsView")
             compare(menu.visibleRows, data.visible)
             compare(menu.firstRow, 0)
-            const height = sheet.height
+            const height = sheetOf(menu).height
             verify(menu.placedY >= menu.marginY - 0.5 && menu.placedY + height <= menu.bottomLimit + 0.5, "between the top edge and the hint bar")
-            const inView = id => {
-                const y = rowOf(menu, id).mapToItem(view, 0, 0).y
-                return y >= -0.5 && y + menu.rowHeight <= view.height + 0.5
-            }
-            const check = i => {
-                compare(menu.current, i)
-                verify(inView("r" + i), "row " + i + " is whole in view")
-                for (const id of ["r" + (i - 1), "r" + (i + 1)])
-                    verify(data.visible < 3 || !rowOf(menu, id) || inView(id), "and its neighbour " + id)
-                compare(sheet.height, height, "the sheet keeps its size")
-                for (let k = 0; k < data.n; ++k) {
-                    const cue = k !== i && ((k === menu.firstRow && k > 0) || (k === menu.lastRow && k < data.n - 1))
-                    tryCompare(rowOf(menu, "r" + k), "opacity", cue ? Theme.peekOpacity : 1)
-                }
-                if (data.note)
-                    verify(findChild(menu, "optionsNote").y >= view.y + view.height)
-            }
-            check(0)
+            checkScrolled(menu, data, 0, height)
             for (let i = 1; i < data.n; ++i) {
                 keyClick(Qt.Key_Down)
-                check(i)
+                checkScrolled(menu, data, i, height)
             }
             for (let i = data.n - 2; i >= 0; --i) {
                 keyClick(Qt.Key_Up)
-                check(i)
+                checkScrolled(menu, data, i, height)
             }
             // Accept does the row that is seen, after a scroll too.
             for (let i = 1; i < data.n; ++i)
