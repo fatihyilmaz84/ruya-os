@@ -69,7 +69,8 @@ FocusScope {
     property var switching: null
     property var knownPads: []
     property bool padsPrimed: false
-    // What had the focus when it opened (the Shell gives it back on close when it can still take it).
+    // What had the focus when it opened (the Shell gives it back on close when it can still take it). The Shell changes it
+    // when something else comes on top meanwhile (`focusCurrent`): null is whatever is on top when it closes.
     property Item returnTo: null
     // Between two asking pads: the prompt closed for one and opens for the next in the same turn, so the
     // game stays frozen and the Shell moves no focus (RUY-122 round 2).

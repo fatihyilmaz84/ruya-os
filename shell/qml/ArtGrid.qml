@@ -103,7 +103,6 @@ RowGrid {
         const first = !entered && currentIndex <= 0
         changeList(() => {
             cards.sync(ids)
-            forceLayout()
             if (count > 0 && (first || currentIndex < 0))
                 currentIndex = 0
         })

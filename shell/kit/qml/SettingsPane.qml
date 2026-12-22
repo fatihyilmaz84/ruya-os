@@ -294,6 +294,17 @@ FocusScope {
         flick.contentY = topOf(list[top < 0 ? i : top])
         updateView()
     }
+    // The focus goes to `row` for a change that came by itself (an answer, a list): the pane moves the focus only while it
+    // has it (04 section 4). Else the row is where it goes when the pane gets it back.
+    function takeFocus(row) {
+        if (!row)
+            return
+        if (activeFocus)
+            row.forceActiveFocus()
+        else
+            row.focus = true
+    }
+
     // On entering the pane, and whenever rows appear or hide: if no row that can hold the focus
     // holds it (the remembered row is hidden or disabled, or there is none yet), take the visible
     // row nearest to the remembered one; with no such row the pane holds the focus itself, never a
