@@ -146,7 +146,7 @@
                         deleted; RomsManage (which sees the whole collection): no such entry or
                         job
     "too-many-fds"      OpenRom: the entry has more members than the `max_fds` the app gave; none is
-                        opened (ADR-048 A34)
+                        opened (ADR-048 A34). The app's own limit, for its developer to raise
     "no-app"            ManageResponse of Play (ADR-048 A22): no installed app plays the entry's
                         system, Library1's candidate set for it is empty; narrower than Session1's
                         "no-app" (which also covers an app the player has not chosen)
@@ -354,10 +354,12 @@
          to open.
          `max_fds` is the most fds the app's connection takes in one message (ADR-048 A34): 16 for
          libdbus and QtDBus as they come; 128 once the app raised that limit
-         (dbus_connection_set_max_message_unix_fds), or with sd-bus, GDBus or zbus. An app that
+         (dbus_connection_set_max_message_unix_fds), or with sd-bus, GDBus or zbus; 16 when the
+         library is not known (dbus-python and other bindings are built on libdbus). An app that
          passes 128 on libdbus or QtDBus without raising it is cut off the bus by the reply to a
          larger set, and a blocking QtDBus call never returns. A set with more members than
-         `max_fds` is "too-many-fds" and no fd; the record's `members` has the count beforehand. 0
+         `max_fds` is "too-many-fds" and no fd; the record's `members` has the count beforehand. That
+         is the app's limit and its developer's to fix: with 128 the status cannot happen. 0
          is "invalid-argument", any higher number is taken as it is.
          The service keeps no fd after its reply; the app's fds stay valid until
          it closes them, also when the permission is taken back later. One OpenRom in flight per

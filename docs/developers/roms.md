@@ -103,12 +103,12 @@ The covers come in one call for all the entries on screen: the sample asks for u
 
 ### How many fds your connection takes
 
-*Experimental.* The D-Bus library of your app decides how many fds it takes in one message, and the console cannot see which one you use. So you say it, as `max_fds` of `OpenRom` (0 is `invalid-argument`, a number above 128 is as good as 128):
+*Experimental.* The D-Bus library of your app decides how many fds it takes in one message, and the console cannot see which one you use. So you say it, as `max_fds` of `OpenRom` (0 is `invalid-argument`, a number above 128 is as good as 128). It is an unsigned 32-bit number (`u`): in QtDBus pass a `quint32` or `16u`, never a plain `int`, which gives a D-Bus error and no status. **If you do not know your library, pass 16**: dbus-python and other bindings are built on libdbus.
 
 | Your library | `max_fds` |
 |---|---|
 | sd-bus, GDBus, zbus | 128: they have no limit of their own. The `rom-reader` and `chip8` samples use sd-bus |
-| libdbus, QtDBus, as they come | 16. A set of more than 16 files (a disc image with many tracks) is then `too-many-fds`: tell the player. The record's `members` in `ListRoms` has the count beforehand |
+| libdbus, QtDBus, as they come | 16. A set of more than 16 files (a disc image with many tracks) is then `too-many-fds`. The record's `members` in `ListRoms` has the count beforehand |
 | libdbus, QtDBus, after your app raised the limit (one line, below) | 128 |
 
 With libdbus, on the connection that calls `OpenRom`, before the call:
@@ -123,6 +123,8 @@ QtDBus reads its messages with libdbus, so it is the same line on the connection
 ```cpp
 dbus_connection_set_max_message_unix_fds(static_cast<DBusConnection *>(bus.internalPointer()), 128);
 ```
+
+**`too-many-fds` is your app's limit, and yours to fix**, not the player's: raise the limit, pass 128, and the status cannot happen, because no set has more than 128 files. An app that does not raise it tells the player, for example: "This game has more files than this app can open."
 
 **Never pass 128 on libdbus or QtDBus without that line.** The reply to a larger set then disconnects your app from the bus: with libdbus this call and every later one fails, and a blocking QtDBus call never returns, whatever its timeout. The sample's `make test-libraries` runs both libraries against a cue with 20 tracks.
 
@@ -142,7 +144,7 @@ Every status is a stable string ([`org.ruyaos.Platform1.xml`](../../api/dbus/org
 | `RomAccessResponse` | `ok`, `cancelled`, `failed` (an internal error, or your instance holds as many ROMs as it may this time: 256) |
 | `CancelRomAccess` | `ok`, `not-an-app`, `invalid-argument`, `not-allowed` (not your instance's open request, unknown or another's alike), `rate-limited`, `failed` |
 | `ListRoms` | `ok`, `not-an-app`, `invalid-argument`, `not-allowed`, `rate-limited`, `failed` |
-| `OpenRom` | `ok`, `not-an-app`, `invalid-argument`, `not-allowed`, `not-found`, `too-many-fds` (the set has more members than your `max_fds`; no fd came), `busy`, `rate-limited`, `failed`; `unavailable` (a held entry whose drive is absent) is declared and not returned yet; the caller is identified (and its rate bucket counted) before the id is checked, so a non-app is `not-an-app` whatever the id |
+| `OpenRom` | `ok`, `not-an-app`, `invalid-argument`, `not-allowed`, `not-found`, `too-many-fds` (the set has more members than your `max_fds`; no fd came; [your app's limit, yours to fix](#how-many-fds-your-connection-takes)), `busy`, `rate-limited`, `failed`; `unavailable` (a held entry whose drive is absent) is declared and not returned yet; the caller is identified (and its rate bucket counted) before the id is checked, so a non-app is `not-an-app` whatever the id |
 | `OpenRomArt` | `ok` (the covers there are, perhaps none), `not-an-app`, `invalid-argument` (no id, more than 32, or one that is no entry id), `not-allowed` (your instance has no ROM grant), `busy` (it has an art call in flight), `rate-limited`, `failed`; none but `ok` carries an fd; identified before the ids are checked, as `OpenRom` |
 | `HeldChanged` (signal) | none: no arguments, sent to your instance's connections only when a ROM it was started with is granted after its first call, or taken back when that launch ends |
 

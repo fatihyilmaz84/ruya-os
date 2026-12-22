@@ -27,6 +27,7 @@ static void openRom(const QDBusConnection &bus, const QString &id, uint maxFds)
     QDBusMessage call = QDBusMessage::createMethodCall(QStringLiteral("org.ruyaos.Platform1"), QStringLiteral("/org/ruyaos/Platform1"),
                                                        QStringLiteral("org.ruyaos.Platform1.Roms"), QStringLiteral("OpenRom"));
     call << id << maxFds;
+    // The timeout is no protection: with 128 and no raise, a larger set's reply hangs this call for good (too-many-fds, with 16, returns).
     const QDBusMessage reply = bus.call(call, QDBus::Block, 5000);
     if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 2) {
         std::printf("OpenRom %u: %s\n", maxFds, qPrintable(reply.errorName()));
