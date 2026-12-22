@@ -537,9 +537,9 @@
          The first 16 the import would refuse, in the walk's order; `problems` in the Scan record counts
          them all (an entry of a group systems.toml does not name is counted only, it has no file). A
          scan sees what names, sizes, set descriptors and archive headers show: a damaged member or a
-         ratio bomb shows at import only. A scan never gives the reasons "no-space" and "failed":
-         they are for a game an import read from the drive and did not add to the collection. A scan
-         that did not end "ok": none.
+         ratio bomb shows at import only. A scan never gives the reasons "duplicate",
+         "no-space" and "failed": they are for a game an import read from the drive and did not add
+         to the collection. A scan that did not end "ok": none.
          While running: the Scan record only, its counts 0.
          Statuses: "ok", "not-found" (no scan held has that id). -->
     <method name="ScanResult">
@@ -659,7 +659,8 @@
 
     <!-- The files the job `job` refused (ADR-048 A21 point 4), each a ScanProblem record (ScanResult's
          block; here every reason can occur): the problems first, then the games that were there
-         already (reason "duplicate"), each in the job's order, the first 16 in all; the Job
+         already (reason "duplicate"; a copy of a game this job could not add has that game's
+         problem instead, ADR-048 A30), each in the job's order, the first 16 in all; the Job
          record's `problems` and `duplicates` count them all. Kept as long as the job, across a
          restart too; empty while it runs. The names are what is on the player's drive, so they are
          the shell's: no other record or signal carries them, and Platform1 does not forward this

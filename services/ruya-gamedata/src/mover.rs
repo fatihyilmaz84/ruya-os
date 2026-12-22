@@ -30,11 +30,18 @@
 //!    needs a system, A25 point 3), and is still filed under its decided group) and its
 //!    title the first member's file stem (`ruya_systems::title`; the first
 //!    member is the descriptor of a set), cut to `MAX_TITLE` at a character boundary;
-//! 2. a duplicate (`twins.rs`): the same system (or a new entry that needs one, or an entry that needs one is
-//!    known: A18 point 7) and the same member sha1s as an entry of the index or an earlier one of
-//!    this job (a set by its whole list of member sha1s, never the primary alone; a single file also when it is a
-//!    member of a known set, so it is not counted twice; not one with a copier header, whose sha1
-//!    is of its dump and a set member's of the whole file) is `duplicate`;
+//! 2. a duplicate (`twins.rs`; the only place that decides one, ADR-048 A30: the helper sends every
+//!    entry it staged, the sets first): the same system (or a new entry that needs one, or an entry
+//!    that needs one is known: A18 point 7) and the same member sha1s as an entry of the index or an
+//!    earlier one this job planned (a set by its whole list of member sha1s, never the primary
+//!    alone; a single file also when it is a member of a known set, so it is not counted twice; not
+//!    one with a copier header, whose sha1 is of its dump and a set member's of the whole file) is
+//!    `duplicate`, and its staged files are removed at once, before anything is copied. An entry
+//!    refused or dropped before this is not known, so its second copy is judged on its own. When
+//!    the job is done, a duplicate of entries of this job alone, none of which was filed, gets the
+//!    first one's refusal instead: `duplicate` always means that the game is in the collection.
+//!    A duplicate is judged by the sha1s the helper gave, as it is never copied and the mover
+//!    hashes what it copies only: a wrong one leaves out the helper's own entry, no more;
 //! 3. its id, from 16 bytes of `getrandom` through `ruya_ids::entry_id_from`, drawn again when an
 //!    entry has it; its `added` is the job's time (`Job::added`). Before anything is copied the job's planned sets are written to `pending.json`
 //!    (the service's state, beside the index): the start-up [`sweep`](crate::pending::sweep) removes only what it names;
@@ -374,18 +381,35 @@ fn decide<'s, S: Staging>(
     })
 }
 
-/// An entry dropped as not a game (ADR-048 A20 point 6): its staged files removed and the journal
-/// told; no problem.
-fn drop_not_a_game<S: Staging>(
-    staging: &mut S,
-    journal: &dyn Fn(&str),
-    at: usize,
-    e: &StagedEntry,
-) {
+/// The staged files of an entry that will not be copied, removed.
+fn unstage<S: Staging>(staging: &mut S, journal: &dyn Fn(&str), e: &StagedEntry) {
     for m in &e.members {
         remove_staged(staging, journal, m.staged);
     }
-    journal(&format!("ruya-gamedata: import: entry {at}: not-a-game"));
+}
+
+/// The outcomes of the job's copies of known entries, now that every other entry has its own
+/// (ADR-048 A30 point 3): `duplicate` when a twin is in the collection, else the refusal of the
+/// first twin.
+fn judge_copies(outcomes: &mut [Outcome], known: &Known) {
+    for (copies, twins) in known.copies() {
+        let mut outcome = None;
+        for twin in twins {
+            match twin.map(|at| &outcomes[at]) {
+                None | Some(Outcome::Filed(_)) => {
+                    outcome = None;
+                    break;
+                }
+                Some(refused) => outcome = outcome.or(Some(refused)),
+            }
+        }
+        let outcome = outcome
+            .cloned()
+            .unwrap_or(Outcome::Refused(Problem::Duplicate));
+        for at in copies {
+            outcomes[*at] = outcome.clone();
+        }
+    }
 }
 
 /// Remove `<job>/<staged>`; a failure is only logged: the job's folder goes when the job ends, and
@@ -653,21 +677,26 @@ pub fn import<C: CollectionFs, S: Staging>(
                     sha1: m.sha1.clone(),
                 })
                 .collect();
-            if known.duplicate(&system, &members) {
-                return Err(Problem::Duplicate.into());
-            }
             Ok((system, title, members, decision.conflict))
         });
         let (system, title, members, conflict) = match entry {
             Ok(parts) => parts,
             Err(outcome) => {
                 if outcome == Outcome::Dropped {
-                    drop_not_a_game(job.staging, job.journal, at, e);
+                    // ADR-048 A20 point 6: the journal is told; no problem.
+                    unstage(job.staging, job.journal, e);
+                    (job.journal)(&format!("ruya-gamedata: import: entry {at}: not-a-game"));
                 }
                 outcomes[at] = outcome;
                 continue;
             }
         };
+        if known.is_copy(&system, &members, at) {
+            // Removed before anything is copied: staging and collection share the disk (A30.4).
+            // Its outcome is judged once its twins have theirs (`judge_copies`).
+            unstage(job.staging, job.journal, e);
+            continue;
+        }
         let id = new_id(job.random, &known, job.journal)?;
         let shape = Shape {
             primary: e.primary,
@@ -690,7 +719,7 @@ pub fn import<C: CollectionFs, S: Staging>(
                 conflict.join(" ")
             ));
         }
-        known.remember(&entry.system, &entry.id, &entry.members);
+        known.plan(&entry, at);
         let dir = layout::system_dir(&systems, &entry.system)
             .map_err(|_| Status::Failed)?
             .to_owned();
@@ -744,53 +773,48 @@ pub fn import<C: CollectionFs, S: Staging>(
             Err(outcome) => outcomes[p.at] = outcome,
         }
     }
-    let added: Vec<String> = placed.iter().map(|p| p.entry.id.clone()).collect();
+    let mut added = Vec::new();
     if !placed.is_empty() {
         let change = Change {
             added: placed.iter().map(|p| p.entry.clone()).collect(),
             ..Change::default()
         };
-        let wrote = collection.write(change, &mut *job.store);
-        if let IndexWrite::Unknown(why) = &wrote {
-            // index.json may name the sets: nothing is removed and pending.json keeps them, so
-            // the next start keeps the listed ones and removes the others.
-            (job.journal)(&format!(
-                "ruya-gamedata: import: {why}; the job's sets are left to the next start"
-            ));
-            for p in &placed {
-                outcomes[p.at] = Outcome::Refused(Problem::IndexFailed);
-            }
-            return Ok(Moved {
-                outcomes,
-                added: Vec::new(),
-            });
-        }
-        if let IndexWrite::NotWritten(why) = wrote {
-            (job.journal)(&format!(
-                "ruya-gamedata: import: {why}; the job's sets are removed"
-            ));
-            for p in &placed {
-                outcomes[p.at] = Outcome::Refused(Problem::IndexFailed);
-                if let Err(e) = job.fs.remove_set(&p.dir, &p.entry.id) {
-                    (job.journal)(&format!(
-                        "ruya-gamedata: import: {}/{} not removed: {e}",
-                        p.dir, p.entry.id
-                    ));
-                    left = true;
+        match collection.write(change, &mut *job.store) {
+            IndexWrite::Written => {
+                for p in &placed {
+                    outcomes[p.at] = Outcome::Filed(p.entry.id.clone());
+                    added.push(p.entry.id.clone());
                 }
             }
-            if !left {
-                plan.end(&mut *job.store);
+            IndexWrite::Unknown(why) => {
+                // index.json may name the sets: nothing is removed and pending.json keeps them, so
+                // the next start keeps the listed ones and removes the others.
+                (job.journal)(&format!(
+                    "ruya-gamedata: import: {why}; the job's sets are left to the next start"
+                ));
+                for p in &placed {
+                    outcomes[p.at] = Outcome::Refused(Problem::IndexFailed);
+                }
+                left = true;
             }
-            return Ok(Moved {
-                outcomes,
-                added: Vec::new(),
-            });
-        }
-        for p in &placed {
-            outcomes[p.at] = Outcome::Filed(p.entry.id.clone());
+            IndexWrite::NotWritten(why) => {
+                (job.journal)(&format!(
+                    "ruya-gamedata: import: {why}; the job's sets are removed"
+                ));
+                for p in &placed {
+                    outcomes[p.at] = Outcome::Refused(Problem::IndexFailed);
+                    if let Err(e) = job.fs.remove_set(&p.dir, &p.entry.id) {
+                        (job.journal)(&format!(
+                            "ruya-gamedata: import: {}/{} not removed: {e}",
+                            p.dir, p.entry.id
+                        ));
+                        left = true;
+                    }
+                }
+            }
         }
     }
+    judge_copies(&mut outcomes, &known);
     // A folder a failure left stays named in pending.json: the next start removes it.
     if !own.is_empty() && !left {
         plan.end(&mut *job.store);
@@ -815,7 +839,7 @@ mod tests {
 
     /// ADR-048 A21 point 2, A21.7 points 2, 4 and 5: every code of the mover has its reason, the
     /// helper's reasons and the mover's together are the one word list, and a code both have
-    /// (a job's record keeps the code alone) means the same reason from either.
+    /// (a job's record keeps the code alone) would mean the same reason from either; since A30 none is.
     #[test]
     fn the_helpers_and_the_movers_reasons_are_the_one_list() {
         use ruya_romimport_wire::problem::{Problem as HelperProblem, REASONS};
@@ -863,7 +887,7 @@ mod tests {
                 both.push(p.code());
             }
         }
-        assert_eq!(both, ["duplicate"]);
+        assert!(both.is_empty(), "{both:?}");
     }
 
     /// ADR-048 A21 point 4: where an entry was on the drive is for the list of a job's problems
@@ -1387,6 +1411,117 @@ mod tests {
             ["ok", "duplicate"]
         );
         assert_eq!(w.reread().len(), 3);
+    }
+
+    /// ADR-048 A30 point 4: a duplicate's staged files are gone before the first copy starts, of the
+    /// collection's twin and of this job's.
+    #[test]
+    fn a_duplicates_staged_files_are_removed_before_anything_is_copied() {
+        let mut w = World::new();
+        let old = w.stage.entry(0, &[("Old.nes", b"old")]);
+        assert_eq!(problems(&w.run(&[old]).unwrap()), ["ok"]);
+        let game = w.stage.entry(0, &[("Game.nes", b"rom")]);
+        let set: [(&str, &[u8]); 2] = [("A.cue", b"cue"), ("A.bin", b"bin")];
+        let first = w.stage.entry(1, &set);
+        let copies = [
+            w.stage.entry(1, &set),
+            w.stage.entry(0, &[("Copy.nes", b"rom")]),
+            w.stage.entry(0, &[("Old copy.nes", b"old")]),
+        ];
+        let staged: Vec<u32> = copies
+            .iter()
+            .flat_map(|e| e.members.iter().map(|m| m.staged))
+            .collect();
+        // The process dies at the first member the job copies.
+        w.fs.die_at = Some(2);
+        let [a, b, c] = copies;
+        let entries = [first, game, a, b, c];
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.run(&entries)));
+        assert!(died.is_err());
+        assert_eq!(w.stage.removed[1..], staged, "after the first job's one");
+        assert_eq!(w.stage.files.len(), 3, "the set's two and the game");
+    }
+
+    /// A30 point 3: `duplicate` is said only of a game that is in the collection when the job ends.
+    /// A copy of an entry this job could not file has that entry's refusal.
+    #[test]
+    fn a_copy_of_an_entry_that_failed_has_its_refusal() {
+        let twice = |w: &mut World| {
+            [
+                w.stage.entry(0, &[("Game.nes", b"rom")]),
+                w.stage.entry(0, &[("Again.nes", b"rom")]),
+                w.stage.entry(0, &[("Other.nes", b"other")]),
+            ]
+        };
+        let mut w = World::new();
+        let entries = twice(&mut w);
+        w.free = ROM_RESERVE_BYTES;
+        let moved = w.run(&entries).unwrap();
+        assert_eq!(problems(&moved), ["no-space"; 3]);
+
+        let mut w = World::new();
+        let entries = twice(&mut w);
+        w.fs.fail_at = Some(1);
+        let moved = w.run(&entries).unwrap();
+        assert_eq!(problems(&moved), ["copy-failed", "copy-failed", "ok"]);
+
+        for unknown in [false, true] {
+            let mut w = World::new();
+            let entries = twice(&mut w);
+            w.store.index_fails = !unknown;
+            w.store.index_flush_fails = unknown;
+            w.store.index_unreadable = unknown;
+            let moved = w.run(&entries).unwrap();
+            assert_eq!(problems(&moved), ["index-failed"; 3], "unknown: {unknown}");
+            assert_eq!(moved.added, Vec::<String>::new());
+        }
+
+        // In the collection already: a duplicate whatever becomes of the job.
+        let mut w = World::new();
+        let [game, again, other] = twice(&mut w);
+        assert_eq!(problems(&w.run(&[game]).unwrap()), ["ok"]);
+        w.free = ROM_RESERVE_BYTES;
+        assert_eq!(
+            problems(&w.run(&[other, again]).unwrap()),
+            ["no-space", "duplicate"]
+        );
+    }
+
+    /// A copy with several twins in the job is a duplicate when any of them is filed, else it has
+    /// the first one's refusal.
+    #[test]
+    fn a_copy_with_one_filed_twin_is_a_duplicate() {
+        for (two_is_filed, outcomes) in [
+            (true, ["copy-failed", "ok", "duplicate"]),
+            (false, ["copy-failed", "staged-links", "copy-failed"]),
+        ] {
+            let mut w = World::new();
+            let one = w
+                .stage
+                .entry(1, &[("One.cue", b"1"), ("One.bin", b"track")]);
+            let two = w
+                .stage
+                .entry(1, &[("Two.cue", b"2"), ("Two.bin", b"track")]);
+            // Both sets need a system, so either is a twin of a file of any system they hold.
+            let loose = w.stage.entry(0, &[("Loose.nes", b"track")]);
+            w.fs.fail_at = Some(1);
+            if !two_is_filed {
+                let cue = two.members[0].staged;
+                w.stage.files.get_mut(&cue).unwrap().1.links = 2;
+            }
+            let moved = w.run(&[one, two, loose]).unwrap();
+            assert_eq!(problems(&moved), outcomes);
+        }
+    }
+
+    /// A30 point 2: an entry refused while planning is not known, so its copy is judged on its own.
+    #[test]
+    fn a_copy_of_an_entry_refused_while_planning_is_judged_on_its_own() {
+        let mut w = World::new();
+        let mut bad = w.stage.entry(0, &[("Game.nes", b"rom")]);
+        bad.discs = 2;
+        let good = w.stage.entry(0, &[("Again.nes", b"rom")]);
+        assert_eq!(problems(&w.run(&[bad, good]).unwrap()), ["bad-entry", "ok"]);
     }
 
     /// RUY-1530 (A11 point 7): the order is part of the entry's form, refused before the duplicate

@@ -297,7 +297,7 @@ impl Scans {
 
 /// The duplicates a scan predicts (module docs): the index's entries by their members' names and
 /// sizes.
-pub struct Prediction(Twins<(String, u64)>);
+pub struct Prediction(Twins<(String, u64), ()>);
 
 fn keys<'a>(members: impl Iterator<Item = (&'a str, u64)>) -> Vec<(String, u64)> {
     members.map(|(n, s)| (n.to_owned(), s)).collect()
@@ -309,6 +309,7 @@ impl Prediction {
         for e in index.all() {
             twins.remember(
                 &e.system,
+                (),
                 &keys(e.members.iter().map(|m| (m.name.as_str(), m.size))),
             );
         }
@@ -322,10 +323,8 @@ impl Prediction {
 
     /// A scanned entry of `group` with these members is already in the collection.
     pub fn duplicate(&self, group: &str, members: &[ScanMember]) -> bool {
-        self.0.duplicate(
-            group,
-            &keys(members.iter().map(|m| (m.name.as_str(), m.size))),
-        )
+        let keys = keys(members.iter().map(|m| (m.name.as_str(), m.size)));
+        self.0.of(group, &keys).next().is_some()
     }
 }
 

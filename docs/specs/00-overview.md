@@ -1162,13 +1162,15 @@ Context: the helper files a zipped `Zelda.nes` under `nes` by its name and the s
 
 *As built (RUY-2062; host-tested, VM check pending: `vm-roms-check.sh import`):* the wire is version 4. `Systems::group_signed(descriptor, primary, boot, src)` takes the boot track's name and offset and reads `src` from there. Whether a set needs a signature is asked of the boot track's extension. `sets.rs` works the offset out from the cue, also when one file holds several tracks. A `CDG` track (audio with graphics) is no data track. The `dreamcast` row landed. The mover refuses a boot member that is the set's descriptor as `bad-entry`, as it does for the primary.
 
-**A30. The mover alone decides what is a duplicate** (answers the RUY-1960 review; amends A21.7 point 3 and A11.5; wins where they differ). *Accepted (architect, 2026-12-22); not built*
+**A30. The mover alone decides what is a duplicate** (answers the RUY-1960 review; amends A21.7 point 3 and A11.5; wins where they differ). *Accepted (architect, 2026-12-22)*
 1. The import helper no longer compares entries by hash. It sends every entry it staged, the sets first and then the loose files, each in the walk's order. Its problem 28 `duplicate` goes, and the wire's version is raised.
 2. The mover judges the entries in that order with its one rule (`Twins`: A18.7 and A28.3). An entry that is dropped or refused while planning is not remembered, so its second copy is judged on its own and gets its own true outcome.
 3. `duplicate` then means one thing: the same game is in the collection when the job ends, from before or from this job. If an entry's twin in this job fails after planning (no space, a failed copy, an index that cannot be written), the entry takes that twin's refusal, never `duplicate`.
 4. The staged files of an entry refused as `duplicate` are removed at once, before anything is copied, as the helper did: staging and collection share the disk's space.
 5. The counts and JobProblems follow from the mover's outcomes with no rule of their own.
 6. Reason: the helper compared hashes without the group and before anyone had judged the first copy. An archive's `.bin` with no signature could hide the same bytes as an `.a26`: the `.bin` was dropped as no game and the game never came in, on every import again. The helper removes its copies only after staging everything, so the move costs no extra staging space.
+
+*As built (RUY-2073; host-tested, VM check pending: `vm-roms-check.sh import`):* the wire is version 4, shared with A29. `Twins` keeps for each known entry what the caller knows it by, the collection or an entry of this job. Copies are kept by their system and members, so the twins of any number of equal copies are looked up once, after every other entry has its outcome: a copy is `duplicate` when a twin is in the collection or was filed, else it has the first one's refusal. A helper that names one staged file in two entries breaks the wire (`import.rs` `hear`).
 
 ### ADR-049 — ruya-profiles holds the PIN hashes as its own user and spawns nothing — *Accepted (architect, 2026-11-27, RUY-1130 review; implemented by RUY-1264)*
 
