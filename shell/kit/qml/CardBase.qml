@@ -44,6 +44,12 @@ Item {
     // game cards set none (RUY-1870). Each card draws it its own way; it is part of the accessible name.
     property string detail
 
+    // The title as a screen reader says it: the owner gives the longer name where the card's own is short of it.
+    property string spokenTitle: title
+    // The owner hides the pill where it would stand in the way (a dimmed card under FocusedName, 04 §5.13); the accessible
+    // name keeps the state.
+    property bool pillOffered: true
+
     // The art is the card's top `artHeight` px, as wide as the card: all of it unless the card has a caption under the art.
     property real artHeight: height
     readonly property alias artRadius: art.radius      // one radius for the picture, the shadow's cut-out and the ring (T-314)
@@ -66,7 +72,7 @@ Item {
     Behavior on scale { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
 
     Accessible.role: Accessible.Button
-    Accessible.name: [title, detail, stateText].filter(t => (t ?? "").length > 0).join(", ")
+    Accessible.name: [spokenTitle, detail, stateText].filter(t => (t ?? "").length > 0).join(", ")
 
     // Accept feedback, run by the owner. It shrinks the art, not the card, so it does not fight
     // the focus scale; skipped under reduced motion (the launch toast that follows is the feedback).
@@ -128,7 +134,7 @@ Item {
             // the safety net, and the accessible name has them whole.
             width: Math.min(implicitWidth, parent.width - 2 * Theme.spaceXs * card.u)
             u: card.u
-            visible: card.stateText.length > 0
+            visible: card.pillOffered && card.stateText.length > 0
             solid: true             // its own opaque fill: readable over any art tint (04 §5)
             text: card.stateText
             kind: card.closing ? "neutral" : card.running ? "success" : card.installing ? "info"

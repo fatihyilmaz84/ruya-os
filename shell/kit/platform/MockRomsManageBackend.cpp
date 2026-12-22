@@ -4,6 +4,7 @@
 
 #include <QBuffer>
 #include <QImage>
+#include <QPainter>
 #include <QRegularExpression>
 #include <QTimer>
 
@@ -138,8 +139,15 @@ public:
     {
         if (m_kind == QLatin1String("broken"))
             return QByteArrayLiteral("no picture");
-        QImage image(m_kind == QLatin1String("huge") ? QSize(1025, 8) : QSize(200, 300), QImage::Format_RGB32);
-        image.fill(QColor::fromHsv(int(qHash(m_name) % 360), 160, 200));
+        // "300x200": a cover of that shape.
+        const QStringList sides = m_kind.split(QLatin1Char('x'));
+        const QSize shape = sides.size() == 2 ? QSize(sides[0].toInt(), sides[1].toInt()) : QSize();
+        QImage image(m_kind == QLatin1String("huge") ? QSize(1025, 8) : shape.isEmpty() ? QSize(200, 300) : shape, QImage::Format_RGB32);
+        const int hue = int(qHash(m_name) % 360);
+        image.fill(QColor::fromHsv(hue, 160, 200));
+        // A plate in the middle, a tenth from each edge: what a card crops can be seen.
+        const int dx = image.width() / 10, dy = image.height() / 10;
+        QPainter(&image).fillRect(image.rect().adjusted(dx, dy, -dx, -dy), QColor::fromHsv(hue, 190, 120));
         QByteArray bytes;
         QBuffer buffer(&bytes);
         buffer.open(QIODevice::WriteOnly);

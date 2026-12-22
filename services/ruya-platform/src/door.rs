@@ -678,6 +678,19 @@ impl Platform {
             );
             return Status::Failed;
         }
+        // An allow of an instance of another build: the installed app's own choice stays. Whoever was
+        // answered holds the access itself (`roms::grant`).
+        if allowed && !self.builds.is_installed(app_id, &choice) {
+            let stored = self.store.load(profile).unwrap_or_default();
+            let stored = stored.get(app_id).and_then(|keys| keys.get(capability));
+            if stored.is_some_and(|choice| self.builds.is_installed(app_id, choice)) {
+                eprintln!(
+                    "ruya-platform: {profile} {app_id} {capability}: an instance of another build was \
+                     allowed it, the installed app's choice stays"
+                );
+                return Status::Ok;
+            }
+        }
         match self.store.set(profile, app_id, capability, choice) {
             Ok(()) => {}
             Err(WriteError::Io(err)) => {

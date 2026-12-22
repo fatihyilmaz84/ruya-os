@@ -24,7 +24,7 @@ struct Library {
 }
 
 const PROFILES: [&str; 3] = ["p1", "p2", "all-profiles"];
-const CONSOLE: &str = r#"{"format":1,"play_with":{"system:psx":"org.example.Emu"}}"#;
+const CONSOLE: &str = r#"{"format":2,"play_with":{}}"#;
 
 fn serve(connection: Connection, state: tempfile::TempDir) -> Library {
     let lister = Lister::default();

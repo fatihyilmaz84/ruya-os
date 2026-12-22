@@ -255,6 +255,8 @@ check("covers: the 32 in one call, then the set and the 32 for each of the check
       got == ["covers " + arts(100), "open-1 " + opened(132), "covers-1 " + arts(135), "open-2 " + opened(167), "covers-2 " + arts(170)],
       "\n".join(got))
 check("covers: the call's one argument is the list of ids", conn.calls[0] == ("OpenRomArt", "as", (COVERS,)), conn.calls[0])
+check("covers: OpenRom takes the whole set in one message (max_fds, ADR-048 A34)",
+      [c for c in conn.calls if c[0] == "OpenRom"] == [("OpenRom", "su", (BIG, 128))] * 2, conn.calls)
 check("covers: every fd is closed", closed == list(range(100, 202)), closed)
 got, conn, closed = run_covers(["stall-1", "stall-2", "stall-end"], stall=2)
 check("covers: the stalled app sends its calls, and reads the replies only at the end",

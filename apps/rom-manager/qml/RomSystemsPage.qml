@@ -5,7 +5,7 @@ import RuyaKit
 // The Systems tab (04 §5.6 "Systems", RUY-1409, RM-1): a grid of system tiles, 400 x 260 u, `spaceL` apart, 4 columns
 // from the content area's left, rows at y 258 and 554 at 1080p, the third row peeking at `peekOpacity` (RomGrid). A tile
 // holds the system's name and its game count (the count only: no badge, no app name, ADR-048 A12.1.7), and the tint of
-// its id with the name's first letter until the kit binds the door's art (`OpenArt`, A11.10; RUY-1800).
+// its id with the name's first letter (a system has no art of its own).
 //
 // The tiles are `library.systems`, every system the door lists (by entries descending, then name, so the systems that hold
 // no game come last): the page never asks the door itself. A system with no game is a tile like the others, "0 games", dimmed

@@ -66,6 +66,12 @@ QString problemOf(const Picture &picture)
     return {};
 }
 
+QString formOf(const Picture &picture)
+{
+    const QSize size = Reader(picture).reader.size();
+    return QStringLiteral("%1, %2 x %3").arg(QString::fromLatin1(picture.format)).arg(size.width()).arg(size.height());
+}
+
 QImage decode(const Picture &picture, const QSize &wanted)
 {
     Reader r(picture);

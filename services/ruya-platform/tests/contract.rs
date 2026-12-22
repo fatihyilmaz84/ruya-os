@@ -607,6 +607,7 @@ fn every_rom_member_documents_its_statuses() {
                 InvalidArgument,
                 NotAllowed,
                 NotFound,
+                TooManyFds,
                 Unavailable,
                 Busy,
                 RateLimited,

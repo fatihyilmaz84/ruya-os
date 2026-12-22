@@ -1,7 +1,7 @@
 //! ADR-064, RUY-2145: which build of an app is installed and who made it, read from installations
 //! laid out as Flatpak lays them out.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ruya_flatpak::maker::{Build, Carried};
 use ruya_flatpak::Installation;
@@ -11,94 +11,24 @@ use ruya_library::installed::{Announcer, Installed, MAX_APPS};
 
 mod common;
 use common::{put, served};
+use ruya_contract_test::installation::{
+    commit, link, signed, trust, unlink, Console, CLAIM, CONFIG,
+};
 
-const CONFIG: &str = "[core]\nrepo_version=1\n\n[remote \"flathub\"]\nurl=https://example.org/\n\n\
-    [remote \"racer-origin\"]\nurl=\nxa.noenumerate=true\n\n\
-    [remote \"ruyaos-play-local\"]\nurl=\nxa.noenumerate=true\n";
+/// Id, installation, the commit's first digit, maker.
+type Row = (String, &'static str, char, String);
+
 const PLAY: &str = "ruyaos-play-local";
-const CLAIM: &str = "5b0c6f1de2a94738b1c05d9e7f3a2648";
 const RACER: &str = "org.example.Racer";
 const GAME: &str = "play.com.example.game";
 
-fn commit(digit: char) -> String {
-    String::from(digit).repeat(64)
-}
-
-/// A link to a folder at `at`, replacing one that is there.
-fn link(target: &str, at: &Path) {
-    unlink(at);
-    let target: PathBuf = target.split('/').collect();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(target, at).unwrap();
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_dir(target, at).unwrap();
-}
-
-fn unlink(at: &Path) {
-    #[cfg(unix)]
-    let _ = std::fs::remove_file(at);
-    #[cfg(windows)]
-    let _ = std::fs::remove_dir(at);
-}
-
-/// The two installations of a console, both there and empty.
-struct Console {
-    dir: tempfile::TempDir,
-}
-
-impl Console {
-    /// `None` where this host lets nobody make a link (Windows without developer mode).
-    fn new() -> Option<Console> {
-        let dir = tempfile::tempdir().unwrap();
-        #[cfg(windows)]
-        if std::os::windows::fs::symlink_file("a", dir.path().join("probe")).is_err() {
-            eprintln!("cannot create a symlink on this host");
-            return None;
-        }
-        let console = Console { dir };
-        put(&console.system().join("repo/config"), CONFIG.as_bytes());
-        std::fs::create_dir_all(console.image()).unwrap();
-        Some(console)
-    }
-
-    fn system(&self) -> PathBuf {
-        self.dir.path().join("system")
-    }
-
-    fn image(&self) -> PathBuf {
-        self.dir.path().join("image")
-    }
-
-    fn installed(&self) -> Installed {
-        Installed::new(&self.system(), &self.image())
-    }
-
-    fn app(&self, id: &str) -> PathBuf {
-        self.system().join("app").join(id)
-    }
-
-    /// Deploys `commit` of `id` from `origin` below `root` and makes it the one that runs. Its
-    /// folder.
-    fn deploy_in(&self, root: &Path, id: &str, origin: &str, commit: &str) -> PathBuf {
-        let app = root.join("app").join(id);
-        let branch = app.join("x86_64").join("stable");
-        let folder = branch.join(commit);
-        put(
-            &folder.join("deploy"),
-            format!("{origin}\0{commit}\0").as_bytes(),
-        );
-        link(commit, &branch.join("active"));
-        link("x86_64/stable", &app.join("current"));
-        folder
-    }
-
-    fn deploy(&self, id: &str, origin: &str, commit: &str) -> PathBuf {
-        self.deploy_in(&self.system(), id, origin, commit)
-    }
+/// What Library1 reads of the console.
+trait Answers {
+    fn installed(&self) -> Installed;
 
     /// The rows, `(id, installation, the commit's first digit, maker)`; the digit is '-' and the
     /// maker empty for an app without a build.
-    fn rows(&self) -> Option<Vec<(String, &'static str, char, String)>> {
+    fn rows(&self) -> Option<Vec<Row>> {
         let apps = self.installed().read()?;
         Some(
             apps.into_iter()
@@ -127,24 +57,23 @@ impl Console {
     }
 }
 
+impl Answers for Console {
+    fn installed(&self) -> Installed {
+        Installed::new(&self.system(), &self.image())
+    }
+}
+
+/// One tick of the watch; `changed`: something happened since the last one. True: the signal goes
+/// out.
+fn look(announcer: &mut Announcer, installed: &Installed, changed: bool) -> bool {
+    announcer.due(changed) && announcer.heard(installed.read().as_deref())
+}
+
 /// The build of the one app that is installed.
 fn only(installed: &Installed) -> Build {
     let mut apps = installed.read().unwrap();
     assert_eq!(apps.len(), 1);
     apps.remove(0).build.unwrap()
-}
-
-fn trust(folder: &Path, text: &str) {
-    put(
-        &folder.join("files/share/ruyaos/play/trust.json"),
-        text.as_bytes(),
-    );
-}
-
-fn signed(claim: &str) -> String {
-    format!(
-        r#"{{"format":1,"tier":"developer","signer_id":"3f9a41c07be2d6058e21b4a9d0c7f312","signer_name":"X","store_signed":false,"claim":"{claim}"}}"#
-    )
 }
 
 #[test]
@@ -375,30 +304,42 @@ fn the_signal_follows_a_change_of_the_answer_and_a_half_read_is_tried_again() {
     let Some(c) = Console::new() else { return };
     let installed = c.installed();
     let mut announcer = Announcer::default();
-    assert!(announcer.look(&installed, false), "the service started");
-    assert!(!announcer.look(&installed, false));
-    assert!(!announcer.look(&installed, true), "an icon came");
+    assert!(
+        look(&mut announcer, &installed, false),
+        "the service started"
+    );
+    assert!(!look(&mut announcer, &installed, false));
+    assert!(!look(&mut announcer, &installed, true), "an icon came");
     c.deploy(RACER, "flathub", &commit('a'));
-    assert!(announcer.look(&installed, true));
+    assert!(look(&mut announcer, &installed, true));
     let active = c.app(RACER).join("x86_64").join("stable").join("active");
     unlink(&active);
-    assert!(announcer.look(&installed, true), "its build is not known");
-    assert!(!announcer.look(&installed, false));
+    assert!(
+        look(&mut announcer, &installed, true),
+        "its build is not known"
+    );
+    assert!(!look(&mut announcer, &installed, false));
     link(&commit('a'), &active);
-    assert!(announcer.look(&installed, false), "read again, as before");
-    assert!(!announcer.look(&installed, false));
+    assert!(
+        look(&mut announcer, &installed, false),
+        "read again, as before"
+    );
+    assert!(!look(&mut announcer, &installed, false));
     // No answer at all is nothing to announce, and is tried again too.
-    let away = c.dir.path().join("away");
+    let away = c.system().with_file_name("away");
     std::fs::rename(c.image(), &away).unwrap();
-    assert!(!announcer.look(&installed, true));
+    assert!(!look(&mut announcer, &installed, true));
     std::fs::rename(&away, c.image()).unwrap();
-    assert!(!announcer.look(&installed, false), "read again, the same");
+    assert!(
+        !look(&mut announcer, &installed, false),
+        "read again, the same"
+    );
     std::fs::rename(c.image(), &away).unwrap();
-    assert!(!announcer.look(&installed, true));
+    assert!(!look(&mut announcer, &installed, true));
     c.deploy(RACER, "flathub", &commit('b'));
     std::fs::rename(&away, c.image()).unwrap();
     assert!(
-        announcer.look(&installed, false),
+        look(&mut announcer, &installed, false),
         "read again, another build"
     );
 }

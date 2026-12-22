@@ -9,13 +9,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace ruya::boxart {
 
 namespace {
 
-constexpr qsizetype MaxLeftOut = 4096;   // ids remembered; the memory starts over beyond this
+constexpr qsizetype MaxWithout = 4096;   // ids remembered; the memory starts over beyond this
 
 } // namespace
 
@@ -27,8 +28,9 @@ Loader::Loader(CachePtr cache, Send send, Pace pace, QObject *parent)
     , m_tokens(pace.burst)
 {
     m_clock.start();
+    m_age.start();
     m_timer.setSingleShot(true);
-    connect(&m_timer, &QTimer::timeout, this, &Loader::pump);
+    connect(&m_timer, &QTimer::timeout, this, &Loader::due, Qt::QueuedConnection);
 }
 
 Loader::~Loader()
@@ -45,14 +47,63 @@ void Loader::want(const RequestPtr &request)
         decodeFor(request, picture);
         return;
     }
-    if (m_leftOut.value(request->id).contains(request->token)) {
+    if (isLeftOut(request->id, request->token)) {
         request->finish(QImage());
         return;
     }
-    m_waiting.append({request, false, m_wave});
+    m_waiting.append({request, false, m_wave, m_age.elapsed()});
+    collect();
+}
+
+int Loader::collectFor() const
+{
+    QSet<QString> ids;
+    qint64 first = std::numeric_limits<qint64>::max();
+    qint64 last = 0;
+    for (const Waiting &w : m_waiting) {
+        if (w.request->isDone() || m_reading.contains(w.request->id))
+            continue;
+        ids.insert(w.request->id);
+        first = std::min(first, w.at);
+        last = std::max(last, w.at);
+    }
+    if (ids.size() >= MaxIds)
+        return -1;
+    if (ids.isEmpty())
+        return 0;
+    return int(std::max(qint64(0), std::min(last + m_pace.collectMs, first + m_pace.collectMostMs) - m_age.elapsed()));
+}
+
+void Loader::collect()
+{
     // With a call open, its answer goes on: never two at once.
-    if (m_open.isEmpty() && !m_timer.isActive())
-        m_timer.start(m_pace.collectMs);
+    if (!m_open.isEmpty() || m_paused || m_waiting.isEmpty())
+        return;
+    if (const int ms = collectFor(); ms < 0) {
+        m_timer.stop();
+        QMetaObject::invokeMethod(this, &Loader::due, Qt::QueuedConnection);
+    } else if (!m_timer.isActive()) {
+        m_timer.start(ms);
+    }
+}
+
+void Loader::pauseFor(int ms)
+{
+    m_paused = true;
+    m_timer.start(ms);
+}
+
+void Loader::due()
+{
+    if (!m_open.isEmpty() || m_timer.isActive())   // started again while this was on its way
+        return;
+    if (!std::exchange(m_paused, false)) {
+        if (const int ms = collectFor(); ms > 0) {
+            m_timer.start(ms);
+            return;
+        }
+    }
+    pump();
 }
 
 void Loader::spent()
@@ -82,6 +133,7 @@ QStringList Loader::nextBatch()
 
 void Loader::pump()
 {
+    m_timer.stop();
     ++m_wave;
     const QStringList ids = nextBatch();
     if (ids.isEmpty())
@@ -89,7 +141,7 @@ void Loader::pump()
     refill();
     const double missing = m_pace.keep + 1 - m_tokens;
     if (missing > 0) {
-        m_timer.start(std::max(1, int(std::ceil(missing * m_pace.refillMs))));
+        pauseFor(std::max(1, int(std::ceil(missing * m_pace.refillMs))));
         return;
     }
     for (Waiting &w : m_waiting)
@@ -104,7 +156,7 @@ void Loader::endAsked()
 {
     for (const Waiting &w : std::as_const(m_waiting)) {
         if (w.asked)
-            w.request->finish(QImage());
+            endWithout(w, false);
     }
     m_waiting.removeIf([](const Waiting &w) { return w.asked; });
 }
@@ -121,16 +173,16 @@ void Loader::answered(const QString &status, const QVariantList &records)
         m_waiting.removeIf([this](const Waiting &w) {
             if (w.tries < m_pace.tries)
                 return false;
-            w.request->finish(QImage());   // not "no art": a card that comes back asks again
+            endWithout(w, false);   // not "no art": a card that comes back asks again
             return true;
         });
-        m_timer.start(m_pace.busyMs);
+        pauseFor(m_pace.busyMs);
         return;
     }
     if (status != QLatin1String("ok")) {
         qWarning("ruya-platform-binding: OpenArt: %s", qPrintable(status));
         endAsked();
-        pump();
+        collect();
         return;
     }
     for (const QVariant &r : records) {
@@ -151,7 +203,7 @@ void Loader::answered(const QString &status, const QVariantList &records)
         m_reading.insert(id);
         QThreadPool::globalInstance()->start([self = QPointer<Loader>(this), cache = m_cache, epoch = m_openEpoch, id, token,
                                               file = std::move(file), requests]() mutable {
-            QStringList refused;
+            Reading reading;
             // Closed unread when every card that wanted it is gone.
             if (std::any_of(requests.cbegin(), requests.cend(), [](const RequestPtr &q) { return !q->isDone(); })) {
                 Picture picture{file->read(MaxFileBytes + 1), file->format()};
@@ -162,21 +214,27 @@ void Loader::answered(const QString &status, const QVariantList &records)
                     cache->put(id, token, picture, epoch);
                 } else {
                     qWarning("ruya-platform-binding: the box art of %s: %s", qPrintable(id), qPrintable(problem));
-                    refused.append(token);
                 }
+                reading.form = problem.isEmpty() ? formOf(picture) : QLatin1String("");
+                reading.tokens.append(token);
                 for (const RequestPtr &q : std::as_const(requests)) {
-                    if (!problem.isEmpty())
-                        refused.append(q->token);
-                    if (!q->isDone())
-                        q->finish(problem.isEmpty() ? decode(picture, q->size) : QImage());
+                    reading.tokens.append(q->token);
+                    if (q->isDone())
+                        continue;
+                    const QImage image = problem.isEmpty() ? decode(picture, q->size) : QImage();
+                    if (!image.isNull())
+                        reading.drawn = true;
+                    else if (problem.isEmpty())
+                        qWarning("ruya-platform-binding: the box art of %s: it does not decode", qPrintable(id));
+                    q->finish(image);
                 }
             }
             file.reset();
             // Through the application, never through `self`, which may end while this runs.
             if (qApp) {
-                QMetaObject::invokeMethod(qApp, [self, id, refused] {
+                QMetaObject::invokeMethod(qApp, [self, id, reading] {
                     if (self)
-                        self->readingDone(id, refused);
+                        self->readingDone(id, reading);
                 }, Qt::QueuedConnection);
             }
         });
@@ -184,30 +242,59 @@ void Loader::answered(const QString &status, const QVariantList &records)
     // What is left was left out: no picture, and no further question about these tokens.
     for (const Waiting &w : std::as_const(m_waiting)) {
         if (w.asked && asked.contains(w.request->id))
-            leaveOut(w.request->id, w.request->token);
+            endWithout(w, true);
     }
-    endAsked();
+    m_waiting.removeIf([](const Waiting &w) { return w.asked; });
     m_waiting.removeIf([this](const Waiting &w) {   // a card that asked the same during the call
-        if (!m_leftOut.value(w.request->id).contains(w.request->token))
+        if (!isLeftOut(w.request->id, w.request->token))
             return false;
         w.request->finish(QImage());
         return true;
     });
-    pump();
+    collect();
 }
 
-void Loader::leaveOut(const QString &id, const QString &token)
+void Loader::endWithout(const Waiting &w, bool leftOut)
 {
-    if (m_leftOut.size() >= MaxLeftOut)
-        m_leftOut.clear();
-    m_leftOut[id].insert(token);
+    without(w.request->id, w.request->token, leftOut);
+    w.request->finish(QImage());
 }
 
-void Loader::readingDone(const QString &id, const QStringList &refused)
+void Loader::without(const QString &id, const QString &token, bool leftOut)
+{
+    if (m_without.size() >= MaxWithout)
+        m_without.clear();
+    m_without[id].insert(token, leftOut);
+}
+
+bool Loader::isLeftOut(const QString &id, const QString &token) const
+{
+    return m_without.value(id).value(token);
+}
+
+int Loader::turn(const QString &id, const QString &token) const
+{
+    return m_turns.value(id).value(token);
+}
+
+int Loader::waiting() const
+{
+    return int(std::count_if(m_waiting.cbegin(), m_waiting.cend(), [](const Waiting &w) { return !w.request->isDone(); }));
+}
+
+void Loader::readingDone(const QString &id, const Reading &reading)
 {
     m_reading.remove(id);
-    for (const QString &token : refused)
-        leaveOut(id, token);
+    for (const QString &token : reading.tokens) {
+        if (reading.form.isEmpty())
+            without(id, token, true);
+        else if (const auto it = m_without.find(id); it != m_without.end())
+            it->remove(token);   // it is there after all: its URL stays as it is
+    }
+    if (reading.drawn && !m_said) {
+        m_said = true;
+        qInfo("ruya-platform-binding: box art: the first cover is decoded (%s)", qPrintable(reading.form));
+    }
     // Cards that asked for it meanwhile.
     QList<RequestPtr> later;
     m_waiting.removeIf([&](const Waiting &w) {
@@ -231,10 +318,12 @@ void Loader::entriesChanged(const QStringList &ids)
 
 void Loader::listed(const QStringList &ids)
 {
-    if (ids.isEmpty())
-        m_leftOut.clear();
-    for (const QString &id : ids)
-        m_leftOut.remove(id);
+    const QStringList again = ids.isEmpty() ? m_without.keys() : ids;
+    for (const QString &id : again) {
+        const QHash<QString, bool> tokens = m_without.take(id);
+        for (auto it = tokens.cbegin(); it != tokens.cend(); ++it)
+            ++m_turns[id][it.key()];
+    }
 }
 
 } // namespace ruya::boxart

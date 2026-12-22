@@ -131,11 +131,12 @@ function Get-HostLockWaitRecord([string]$InfoName, [string]$Worktree) {
 }
 
 # A small JSON file, written beside and renamed over, so a reader never sees half of it (the wait records here, the
-# records of green parts in lib-test-parts.ps1). False = not written.
+# records of green parts in lib-test-parts.ps1). False = not in place; its text may then stand in Get-JsonTemp's file.
+function Get-JsonTemp([string]$Path) { return [IO.Path]::ChangeExtension($Path, ".tmp") }
 function Write-JsonFile([string]$Path, [hashtable]$Record) {
     try {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) -ErrorAction Stop | Out-Null
-        $temp = [IO.Path]::ChangeExtension($Path, ".tmp")
+        $temp = Get-JsonTemp $Path
         [IO.File]::WriteAllText($temp, ($Record | ConvertTo-Json -Compress))
         if (Test-Path -LiteralPath $Path) { [IO.File]::Replace($temp, $Path, [NullString]::Value) } else { [IO.File]::Move($temp, $Path) }
         return $true

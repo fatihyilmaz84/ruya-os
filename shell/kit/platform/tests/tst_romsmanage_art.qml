@@ -135,6 +135,39 @@ TestCase {
         tryCompare(image(again), "status", Image.Ready)
     }
 
+    // The same card does too, once its page has read its list again (an Image never loads one URL twice); a card whose
+    // cover is there keeps its URL, and nothing asks before the read.
+    function test_a_list_read_again_in_place_asks_again_data() {
+        return [{ tag: "the list", read: () => RomsManage.listEntries({}, 0, 500) },
+                { tag: "the entry", read: () => RomsManage.listEntries({ ids: [alpha] }, 0, 1) }]
+    }
+    function test_a_list_read_again_in_place_asks_again(data) {
+        RomsManage.mockArt(alpha, "left-out")
+        const c = createTemporaryObject(card, root, { entryId: alpha, token: root.token })
+        const other = createTemporaryObject(card, root, { entryId: beta, token: root.token })
+        tryCompare(image(c), "status", Image.Error)
+        tryCompare(image(other), "status", Image.Ready)
+        const before = [c.picture, other.picture]
+        const asked = calls().length
+        compare(RomsManage.artUrl(alpha, root.token), before[0], "nothing was read yet")
+        RomsManage.mockArt(alpha, "")
+        data.read()
+        tryVerify(() => RomsManage.artUrl(alpha, root.token) !== before[0])
+        compare(RomsManage.artUrl(beta, root.token), before[1], "a cover that is there keeps its URL")
+        c.picture = RomsManage.artUrl(alpha, root.token)
+        tryCompare(image(c), "status", Image.Ready)
+        compare(calls().length, asked + 1)
+        compare(calls()[asked], [alpha])
+    }
+
+    // A cover of another shape fills the card.
+    function test_a_cover_of_any_shape() {
+        RomsManage.mockArt(alpha, "300x200")
+        const c = createTemporaryObject(card, root, { entryId: alpha, token: root.token })
+        tryCompare(image(c), "status", Image.Ready)
+        compare(Math.round(100 * image(c).implicitWidth / image(c).implicitHeight), 150)
+    }
+
     function test_delete_artwork_drops_the_covers() {
         const c = createTemporaryObject(card, root, { entryId: alpha, token: root.token })
         tryCompare(image(c), "status", Image.Ready)
@@ -148,7 +181,8 @@ TestCase {
         compare(calls().length, 2, "it is not in memory any more: the door was asked")
     }
 
-    // 500 games: only the cards that are there ask, and a fast scroll leaves the app's other calls their share.
+    // 500 games: only the cards that are there ask, and a fast scroll leaves the app's other calls their share. No number
+    // here depends on how fast the cards come (RUY-2183): the first answer is held until all of them have asked.
     function test_a_grid_of_500_asks_for_what_is_there() {
         const records = []
         for (let i = 0; i < 500; ++i) {
@@ -157,17 +191,34 @@ TestCase {
             rows.append({ entryId: id })
         }
         RomsManage.mockPut(records)
+        RomsManage.mockHold("OpenArt", true)
+        const start = Date.now()
         const g = createTemporaryObject(grid, root)
-        tryVerify(() => { const c = g.itemAtIndex(0); return c !== null && image(c).status === Image.Ready })
-        const opened = calls().length
-        verify(opened <= 2, "the page opened with " + opened + " calls")
+        const cards = 24   // two rows on screen, two in the view's cacheBuffer
+        tryVerify(() => RomsManage.mockArtState().waiting === cards, 20000)
+        RomsManage.mockHold("OpenArt", false)
+        tryVerify(() => {
+            for (let i = 0; i < cards; ++i) {
+                const c = g.itemAtIndex(i)
+                if (c === null || image(c).status !== Image.Ready)
+                    return false
+            }
+            return true
+        }, 20000)
+        const first = calls()[0].length
+        compare(calls().length, 1 + Math.ceil((cards - first) / 16), "calls of " + calls().map(ids => ids.length))
+        const asked = calls().reduce((all, ids) => all.concat(ids), [])
+        compare(asked.length, cards, "no cover is asked for twice")
+        compare(new Set(asked).size, cards)
         for (let i = 0; i < 20; ++i) {
             g.contentY += 600
             wait(20)
         }
         const last = g.indexAt(10, g.contentY + 10)
-        tryVerify(() => { const c = g.itemAtIndex(last); return c !== null && image(c).status === Image.Ready }, 8000)
-        verify(calls().length <= opened + 12, calls().length + " calls")
+        tryVerify(() => { const c = g.itemAtIndex(last); return c !== null && image(c).status === Image.Ready }, 20000)
+        // Five of the burst's ten calls, then the door's two a second.
+        const most = 5 + Math.ceil((Date.now() - start) / 500)
+        verify(calls().length <= most, calls().length + " calls, at most " + most)
         verify(calls().every(ids => ids.length <= 16))
         rows.clear()
     }

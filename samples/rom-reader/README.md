@@ -36,6 +36,10 @@ On Linux, with a C compiler, `pkg-config`, sd-bus (`systemd-devel` on Fedora, `l
 make test
 ```
 
-`make test` runs the folder helper's test (no bus), then the reader with no Platform service (it must say so and exit 0), then starts the mock on a private bus with `tests/scenario.json` and checks a pick answered "only this time" (`ruya-platform-mock answer once`), read whole and as its record says, with its cover; the same instance reading what it holds with `--held`; a new cover (`ruya-platform-mock deliver-cover`) read under a new token; and another app that the player says no to (`answer deny`), which reads nothing and exits 0. Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.
+`make test` runs the folder helper's test (no bus), then the reader with no Platform service (it must say so and exit 0), then starts the mock on a private bus with `tests/scenario.json` and checks a pick answered "only this time" (`ruya-platform-mock answer once`), read whole and as its record says, with its cover; the same instance reading what it holds with `--held`; a new cover (`ruya-platform-mock deliver-cover`) read under a new token; and another app that the player says no to (`answer deny`), which reads nothing and exits 0. It also reads a cue with 20 tracks, 21 files in one reply. The private bus (`tests/bus.conf`) passes as many fds in one message as the console's.
+
+`make test-libraries` is `make test` and, for that cue, a small client on libdbus (`tests/bus-libdbus.c`) and one on QtDBus (`tests/bus-qtdbus.cpp`): with `max_fds` 16 both get `too-many-fds` and stay on the bus, with their limit raised they get the whole set. It needs a C++ compiler and both libraries' development files (`dbus-devel qt6-qtbase-devel gcc-c++` on Fedora, `libdbus-1-dev qt6-base-dev g++` on Debian and Ubuntu). [ROMs](../../docs/developers/roms.md#how-many-fds-your-connection-takes) says what your app must do with those libraries.
+
+Another mock: `RUYA_PLATFORM_MOCK=<path> make test`.
 
 As a Flatpak: `flatpak-builder` with `org.ruyaos.samples.RomReader.json` (its one permission is `--system-talk-name=org.ruyaos.Platform1`; the build runs the helper's test).

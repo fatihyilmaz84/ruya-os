@@ -593,13 +593,14 @@ impl<G: BusGameData> RomsIface<G> {
     async fn open(
         &self,
         id: &str,
+        max_fds: u32,
         header: &Header<'_>,
         conn: &Connection,
     ) -> Result<Vec<(String, Held<BusFd>)>, Status> {
         let app = AppCall::of(header, conn).await.ok_or(Status::NotAnApp)?;
         let set = async {
             let who = self.enter(&app).await?;
-            roms::open_rom(&self.core, &*self.gd, &who, id).await
+            roms::open_rom(&self.core, &*self.gd, &who, id, max_fds).await
         }
         .await;
         app.settle(&self.core, conn).await;
@@ -704,10 +705,11 @@ roms_interface! {
     async fn open_rom(
         &self,
         id: &str,
+        max_fds: u32,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
     ) -> (String, Vec<(String, Held<BusFd>)>) {
-        listed(self.open(id, &header, conn).await)
+        listed(self.open(id, max_fds, &header, conn).await)
     }
 
     /// The covers on "ok", none otherwise (never a placeholder); their fds drop once the reply was
@@ -879,8 +881,10 @@ mod tests {
         let core = Mutex::new(f.door);
         let before = open_here();
 
-        let set = futures_lite::future::block_on(open_rom(&core, &files, &app, &entry(2)))
-            .expect("its launch rom");
+        let open = |app: &crate::identity::Identity, max_fds: u32| {
+            futures_lite::future::block_on(open_rom(&core, &files, app, &entry(2), max_fds))
+        };
+        let set = open(&app, 3).expect("its launch rom");
         let members = set.into_members();
         assert_eq!(open_here(), before + 3, "the reply's fds");
         let reply = zbus::Message::signal("/org/ruyaos/Platform1", "org.ruyaos.Test", "Reply")
@@ -903,15 +907,15 @@ mod tests {
         drop(reply);
         assert_eq!(open_here(), before, "success: the door keeps none");
 
-        // Errors: GameData1 failed after opening; no grant at all; the instance holds none.
+        // Errors: GameData1 failed after opening; the instance holds none; a set over the app's bound.
         files.fail.store(true, Ordering::SeqCst);
-        let failed = futures_lite::future::block_on(open_rom(&core, &files, &app, &entry(2)));
-        assert_eq!(failed.err(), Some(Status::Failed));
+        assert_eq!(open(&app, 3).err(), Some(Status::Failed));
         assert_eq!(open_here(), before, "failed: nothing kept");
         files.fail.store(false, Ordering::SeqCst);
-        let refused = futures_lite::future::block_on(open_rom(&core, &files, &other, &entry(2)));
-        assert_eq!(refused.err(), Some(Status::NotAllowed));
+        assert_eq!(open(&other, 3).err(), Some(Status::NotAllowed));
         assert_eq!(open_here(), before, "not-allowed: nothing kept");
+        assert_eq!(open(&app, 2).err(), Some(Status::TooManyFds));
+        assert_eq!(open_here(), before, "too-many-fds: nothing kept");
     }
 
     #[test]

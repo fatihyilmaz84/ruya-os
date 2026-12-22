@@ -425,7 +425,7 @@ impl DoorClient for LinuxDoor {
 
     fn open_rom(&mut self, id: &str) -> Result<(String, Vec<(String, i32)>), DoorError> {
         let (word, members): (String, Vec<(String, zbus::zvariant::OwnedFd)>) =
-            self.call("OpenRom", &(id,))?;
+            self.call("OpenRom", &(id, ruya_ids::MAX_ENTRY_MEMBERS as u32))?;
         let mut out = Vec::with_capacity(members.len());
         for (name, fd) in members {
             let fd = OwnedFd::from(fd);

@@ -14,14 +14,19 @@
 //! the app. A process is one of them when `/proc/<pid>/exe` **is** that file (device and inode), not
 //! by its name or arguments, which it can set itself; the sandbox's own `/usr/bin/bwrap` is another
 //! file. A process that cannot be read, or has just ended, counts as the app's, and so does a scope
-//! that cannot be read: any doubt is the SIGTERM.
+//! that cannot be read, and one with a cgroup below it: `cgroup.kill` ends what runs there too, and
+//! `cgroup.procs` does not list it (RUY-2173). Any doubt is the SIGTERM.
 //!
 //! Reading and killing are two steps, some microseconds to a few milliseconds apart: an app process
 //! that starts in between is killed in the first moments of its own code, without a SIGTERM. That is
 //! why only a Stop the player or the shell asked for (`spawner::StopBy::Player`) goes this way,
 //! never the end of a session, a power off, or the stop of a run the service itself gives up.
 
-use crate::steam_probe::{own_app_slice, scope_pids, valid_scope, MAX_PROCS};
+use std::path::{Path, PathBuf};
+
+use crate::steam_probe::{
+    own_app_slice, read_capped, scope_dir, scope_pids, valid_scope, MAX_PROCS, MAX_SMALL_FILE,
+};
 
 /// The subcommand of `ruya-session` that runs this.
 pub const SUBCOMMAND: &str = "kill-setup";
@@ -47,6 +52,32 @@ pub fn only_setup(running: &[Option<Program>], setup: &[Program]) -> bool {
         && running
             .iter()
             .all(|p| p.is_some_and(|p| setup.contains(&p)))
+}
+
+/// Has the scope with this folder no cgroup below it? By `nr_descendants` in its `cgroup.stat`; false
+/// when that cannot be read.
+fn no_cgroup_below(dir: &Path) -> bool {
+    read_capped(dir.join("cgroup.stat"), MAX_SMALL_FILE)
+        .and_then(|stat| String::from_utf8(stat).ok())
+        .is_some_and(|stat| stat.lines().any(|line| line == "nr_descendants 0"))
+}
+
+/// Does known setup, and nothing else, run in the scopes with these folders? `program_of` is the
+/// program of a process. The cgroups below are looked for after the list of processes: one that left
+/// the scope for a cgroup of its own before the list is then seen by that cgroup.
+fn setup_alone(
+    dirs: &[PathBuf],
+    setup: &[Program],
+    program_of: impl Fn(u32) -> Option<Program>,
+) -> bool {
+    let mut running = Vec::new();
+    for dir in dirs {
+        let Some(pids) = scope_pids(dir) else {
+            return false;
+        };
+        running.extend(pids.into_iter().map(&program_of));
+    }
+    only_setup(&running, setup) && dirs.iter().all(|dir| no_cgroup_below(dir))
 }
 
 /// The file `path` leads to (a `/proc/<pid>/exe` leads to the program itself, whatever its mount
@@ -76,20 +107,16 @@ pub fn main_step(scopes: &[String]) -> i32 {
         return 1;
     };
     let setup: Vec<Program> = SETUP_PROGRAMS.iter().filter_map(|p| program(p)).collect();
-    let mut running = Vec::new();
-    for scope in scopes {
-        let Some(pids) = scope_pids(&slice, scope) else {
-            return LEFT_EXIT;
-        };
-        running.extend(pids.iter().map(|pid| program(&format!("/proc/{pid}/exe"))));
-    }
-    if !only_setup(&running, &setup) {
+    let dirs: Vec<PathBuf> = scopes.iter().map(|s| scope_dir(&slice, s)).collect();
+    if !setup_alone(&dirs, &setup, |pid| program(&format!("/proc/{pid}/exe"))) {
         return LEFT_EXIT;
     }
-    for scope in scopes {
-        if let Err(err) = std::fs::write(format!("/sys/fs/cgroup{slice}/{scope}/cgroup.kill"), "1")
-        {
-            eprintln!("ruya-session {SUBCOMMAND}: cannot end {scope}: {err}");
+    for dir in &dirs {
+        if let Err(err) = std::fs::write(dir.join("cgroup.kill"), "1") {
+            eprintln!(
+                "ruya-session {SUBCOMMAND}: cannot end {}: {err}",
+                dir.display()
+            );
             return 1;
         }
     }
@@ -133,6 +160,48 @@ mod tests {
         assert!(!only_setup(&vec![Some(BWRAP); MAX_PROCS], SETUP), "cut off");
         assert!(!only_setup(&started, &[]), "the image's files unknown");
         assert!(!only_setup(&started, &[FLATPAK, BWRAP]), "one of them");
+    }
+
+    /// Two scopes in set-up, as the kernel shows them, then each doubt about the second one.
+    #[test]
+    fn a_scope_with_a_cgroup_below_it_is_left() {
+        const ALONE: &str = "nr_descendants 0\nnr_dying_descendants 2\n";
+        let tmp = tempfile::tempdir().expect("tmp");
+        let dirs = [tmp.path().join("one.scope"), tmp.path().join("two.scope")];
+        let write = |dir: &Path, file: &str, text: &str| {
+            std::fs::write(dir.join(file), text).expect("write");
+        };
+        for (dir, pids) in dirs.iter().zip(["100\n101\n", "102\n"]) {
+            std::fs::create_dir(dir).expect("scope");
+            write(dir, "cgroup.procs", pids);
+            write(dir, "cgroup.stat", ALONE);
+        }
+        let alone = || {
+            setup_alone(&dirs, SETUP, |pid| match pid {
+                100 => Some(FLATPAK),
+                101 | 102 => Some(BWRAP),
+                _ => None,
+            })
+        };
+        assert!(alone(), "set-up in both");
+
+        for stat in [
+            "nr_descendants 1\nnr_dying_descendants 0\n",
+            "nr_dying_descendants 0\n",
+            "",
+        ] {
+            write(&dirs[1], "cgroup.stat", stat);
+            assert!(!alone(), "{stat:?}");
+        }
+        std::fs::remove_file(dirs[1].join("cgroup.stat")).expect("remove");
+        assert!(!alone(), "cgroup.stat cannot be read");
+        write(&dirs[1], "cgroup.stat", ALONE);
+        assert!(alone(), "set-up in both again");
+
+        write(&dirs[1], "cgroup.procs", "102\n103\n");
+        assert!(!alone(), "an app process in the second scope");
+        std::fs::remove_file(dirs[1].join("cgroup.procs")).expect("remove");
+        assert!(!alone(), "its processes cannot be read");
     }
 
     #[test]
