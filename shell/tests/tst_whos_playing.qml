@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "SettingsNav.js" as SettingsNav
 
 // "Who's playing?" for a new controller (RUY-122, ADR-017 points 2-3 and 6, 02 §1.9), through the Shell
 // and the mock services: it opens on a pad with no player that connects, presses (unless quiet) or
@@ -76,6 +77,7 @@ Item {
             Profiles.resetMockForTests("seeded")
             Profiles.mockSetAvailable(true)
             Input.mockFail(false)
+            Input.mockPrepareDelayMs(0)
             Input.mockFailJoin("")
             Input.mockSeatHoldMs(60000)
             Input.mockResetDevices()
@@ -396,6 +398,176 @@ Item {
             askWith(host.dualSense)
         }
 
+        // ---- what happens under it (RUY-2096) ------------------------------------------------------------------
+
+        function inside(item, name) {
+            for (let p = item; p; p = p.parent) {
+                if (p === find(name))
+                    return true
+            }
+            return false
+        }
+        function focusItem() { return tc.shell.Window.window.activeFocusItem }
+        function verifyKept(what) {
+            wait(50)                                                // what is queued for the end of the turn has run too
+            verify(prompt().shown)
+            verify(find("whosPlayingCards").activeFocus, what + ": the prompt keeps the focus, not " + focusItem())
+        }
+        function notNow() {
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !prompt().shown, 2000)
+        }
+
+        // A card of Home's rows: not where Home puts the focus by itself (the hero).
+        function toHomeCard() {
+            keyClick(Qt.Key_Down)
+            const card = focusItem()
+            verify(inside(card, "homeColumn"), "on a card, not " + card)
+            return card
+        }
+        // Settings, Controllers, and on it the DualSense's own page, as its row opens it.
+        function openPadPage() {
+            SettingsNav.openPane(tc, "controllers")
+            tc.shell.openPage("controller", { id: host.dualSense })
+            tryCompare(tc.shell, "currentPage", "controller")
+            tryVerify(() => inside(focusItem(), "page_controller"), 2000)
+        }
+
+        // The controller's page closes by itself when its pad goes.
+        function test_a_page_that_closes_under_it_leaves_it_the_focus() {
+            signIn()
+            openPadPage()
+            askWith(host.pro)
+            Input.mockRemoveDevice(host.dualSense)
+            tryCompare(tc.shell, "currentPage", "settings", 2000, "the page closed by itself")
+            verifyKept("the page went")
+            notNow()
+            compare(tc.shell.currentPage, "settings", "Not now went to the prompt, not to the page")
+            tryVerify(() => inside(focusItem(), "page_settings"), 2000, "what is on top now has the focus")
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !tc.shell.pageOpen, 2000, "its keys work")
+        }
+
+        function test_a_page_that_closed_before_it_gets_no_focus_back() {
+            signIn()
+            openPadPage()
+            Input.mockRemoveDevice(host.dualSense)
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => inside(focusItem(), "page_settings"), 2000)
+            const on = focusItem()
+            askWith(host.pro)
+            notNow()
+            tryVerify(() => focusItem() === on, 2000, "the row it opened over")
+        }
+
+        function test_a_page_that_opens_under_it_waits_for_the_focus() {
+            signIn()
+            SettingsNav.openPane(tc, "controllers")
+            keyClick(Qt.Key_Down)
+            const row = focusItem()
+            verify(inside(row, "page_settings"))
+            askWith(host.pro)
+            tc.shell.openPage("controller", { id: host.dualSense })
+            compare(tc.shell.currentPage, "controller")
+            verifyKept("a page came")
+            notNow()
+            tryVerify(() => inside(focusItem(), "page_controller"), 2000, "the new page has the focus")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => focusItem() === row, 2000, "Back lands on the row the player was on")
+        }
+
+        function test_a_page_that_opens_over_home_under_it() {
+            signIn()
+            const card = toHomeCard()
+            askWith(host.pro)
+            tc.shell.openPage("settings")
+            verifyKept("a page came")
+            notNow()
+            tryVerify(() => inside(focusItem(), "page_settings"), 2000)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !tc.shell.pageOpen && focusItem() === card, 2000, "Home where the player was")
+        }
+
+        // The Hub keeps the focus by the same rule, with the prompt over it and without.
+        function test_a_page_that_closes_under_the_hub_data() { return [{ tag: "hub", ask: false }, { tag: "prompt over the hub", ask: true }] }
+        function test_a_page_that_closes_under_the_hub(data) {
+            signIn()
+            openPadPage()
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemPanel").open && inside(focusItem(), "systemPanel"), 2000)
+            const on = focusItem()
+            if (data.ask)
+                askWith(host.pro)
+            Input.mockRemoveDevice(host.dualSense)
+            tryCompare(tc.shell, "currentPage", "settings")
+            if (data.ask) {
+                verifyKept("the page went")
+                notNow()
+            }
+            wait(50)
+            compare(focusItem(), on, "the Hub's row")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !find("systemPanel").open && inside(focusItem(), "page_settings"), 2000, "then the page on top")
+        }
+
+        function test_a_page_that_closes_under_it_behind_an_app() {
+            signIn()
+            openPadPage()
+            const app = createTemporaryObject(appComponent, host)
+            tc.shell.addApp(app, "p1")
+            tryVerify(() => app.activeFocus, 2000)
+            askWith(host.pro)
+            Input.mockRemoveDevice(host.dualSense)
+            tryCompare(tc.shell, "currentPage", "settings")
+            verifyKept("the page behind the app went")
+            notNow()
+            tryVerify(() => app.activeFocus, 2000, "the app in front")
+            compare(app.keysSeen, 0)
+        }
+
+        // An app that starts and one that cannot start: neither the splash nor its end takes the focus.
+        function test_a_launch_under_it() {
+            signIn()
+            askWith(host.pro)
+            tc.shell.launchStillMs = 50
+            tc.shell.launchApp("org.example.Racer", "Turbo Racer", "")
+            tryVerify(() => tc.shell.launchState && tc.shell.launchState.slow, 2000)
+            verifyKept("the splash and its Close")
+            notNow()
+            tryVerify(() => inside(focusItem(), "launchSplash"), 2000, "the splash has the keys now")
+        }
+        // A game that cannot start: the prompt keeps the focus, then the player is where Play was pressed.
+        function test_a_failed_launch_under_it() {
+            signIn()
+            const on = toHomeCard()
+            askWith(host.pro)
+            tc.shell.launchApp("org.nope.Missing", "Not there", "")
+            verify(tc.shell.launchState)
+            tryVerify(() => !tc.shell.launchState, 3000, "it could not start")
+            verifyKept("the failed launch")
+            notNow()
+            tryVerify(() => focusItem() === on, 2000, "back where the player was")
+        }
+        // The other order: a pad that presses under the splash waits for the launch, so the prompt gives the focus back to
+        // the player's place, not to the splash that is gone.
+        function test_a_pad_that_asks_during_a_failing_launch() {
+            signIn()
+            const on = toHomeCard()
+            Input.mockPrepareDelayMs(500)
+            tc.shell.launchApp("org.nope.Missing", "Not there", "")
+            tryVerify(() => inside(focusItem(), "launchSplash"), 2000)
+            Input.mockPadButton(host.pro, "south")
+            wait(100)
+            verify(tc.shell.launchState && !prompt().shown, "the splash is up, the prompt waits")
+            tryVerify(() => prompt().shown, 3000)
+            verify(!tc.shell.launchState)
+            verifyKept("after the launch")
+            notNow()
+            tryVerify(() => focusItem() === on, 2000, "back where the player was")
+        }
+
         // ---- the queue and the navigator ----------------------------------------------------------------------
 
         function test_two_pads_queue_and_the_navigator_follows() {
@@ -642,6 +814,7 @@ Item {
             tryVerify(() => Notifications.model.count === 1, 2000)
             compare(Notifications.model.get(0).text, "Ada could not join")
             Input.mockFail(false)
+            Input.mockPrepareDelayMs(0)
         }
 
         function test_a_switch_with_no_seat_gives_up_after_its_timeout() {
@@ -659,6 +832,7 @@ Item {
             compare(Notifications.model.get(0).text, "Ada could not join")
             compare(joinSpy.count, 0)
             Input.mockFail(false)
+            Input.mockPrepareDelayMs(0)
         }
 
         // ---- errors -------------------------------------------------------------------------------------------

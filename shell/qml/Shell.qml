@@ -149,8 +149,7 @@ FocusScope {
             appsBehindHome = true               // only frozen apps left: Home, their Running cards bring them back (T-464)
         if (next !== focusedApp) {
             focusedApp = next
-            if (!systemPanel.open)
-                focusCurrent()
+            focusCurrent()
         }
     }
     // The update service restarts the console only when no app runs, also one left behind Home
@@ -370,8 +369,7 @@ FocusScope {
         const appId = appIdOf(record)
         if (appId !== "")
             lastFrontOf[appId] = record.id
-        if (!systemPanel.open && !whosPlaying.pausing)   // the overlay (or "Who's playing?") keeps the focus until it closes
-            focusCurrent()
+        focusCurrent()
     }
 
     function removeApp(item) {
@@ -402,7 +400,7 @@ FocusScope {
             windowGapTimer.restart()
         }
         // An app that was behind Home going away leaves the focus where the user put it.
-        if (!systemPanel.open && !whosPlaying.pausing && (wasFront || focusedApp !== null))
+        if (wasFront || focusedApp !== null)
             focusCurrent()              // the next app, else the page or Home
     }
 
@@ -431,11 +429,31 @@ FocusScope {
         }
     }
 
-    // Gives focus to whatever is on top: the focused app, else the open page, else Home.
-    function focusCurrent() {
-        if (!signedIn)
+    // An overlay that pauses the game is up: the Hub or "Who's playing?" (its hand-over between two pads included). A
+    // function, not a property: the overlays' own signal handlers ask it before a binding would have followed.
+    function overlayUp() {
+        return systemPanel.open || whosPlaying.pausing
+    }
+
+    // The item the player is on: what has the focus, or what "Who's playing?" gives it back to.
+    function playersItem() {
+        return whosPlaying.pausing ? whosPlaying.returnTo : Window.activeFocusItem
+    }
+
+    // Gives focus to `target` if it can take it, else to whatever is on top: the focused app, else the open page, else
+    // Home. The one rule for who may take it (RUY-2096): under an overlay nothing does, whatever opens, closes or comes to
+    // the front there. The Hub asks again when it closes; "Who's playing?" then goes to `target`, or to what is on top by
+    // then, and no longer to the item it opened over.
+    function focusCurrent(target) {
+        if (!signedIn || systemPanel.open)
             return
-        if (closeOffersForceQuit)
+        if (whosPlaying.pausing) {
+            whosPlaying.returnTo = target ?? null
+            return
+        }
+        if (target && target.visible && target.enabled)
+            target.forceActiveFocus()
+        else if (closeOffersForceQuit)
             launchSplash.focusForceQuit()           // back from the Hub to a stuck close (RUY-736)
         else if (romDoor.shown)
             romDoor.focusCard()                     // a ROM door card over the app in front, or over its launch splash, has the keys (RUY-1736, RUY-1940)
@@ -629,7 +647,7 @@ FocusScope {
         appId: root.quickMenuApp ? root.quickMenuApp.appId : ""
         frozen: root.quickMenuApp ? root.quickMenuApp.frozen : false
         // A ROM door card over the app (RUY-1736) holds its pads too: the app is not frozen, but the card has the input.
-        overlay: systemPanel.open || whosPlaying.pausing || modeConfirm.shown || IdleClock.covered || romDoor.shown
+        overlay: root.overlayUp() || modeConfirm.shown || IdleClock.covered || romDoor.shown
         heldInstance: root.heldGame ? root.heldGame.instance : ""
         heldAppId: root.heldGame ? root.heldGame.appId : ""
         heldInFront: root.stopHeldInFront
@@ -973,7 +991,7 @@ FocusScope {
             return
         }
         launchState = { appId: appId, item: rom, title: title, picture: picture ?? "", profile: Profiles.activeProfile,
-                        ok: false, instance: "", slow: false, restore: Window.activeFocusItem, started: false }
+                        ok: false, instance: "", slow: false, restore: playersItem(), started: false }
         launchStillTimer.restart()
         // The player's pads first (RUY-837): a game that opens its pad once at start-up must find it,
         // and its ACL, before it runs. Input answers when they are ready, or after at most 1 s; then
@@ -982,8 +1000,7 @@ FocusScope {
             Library.playWith(rom)
         else
             Input.preparePads(appId, Profiles.activeProfile)
-        if (!systemPanel.open)
-            focusCurrent()
+        focusCurrent()
     }
 
     Connections {
@@ -1054,13 +1071,8 @@ FocusScope {
         launchStillTimer.stop()
         const st = launchState
         launchState = null
-        if (!st || systemPanel.open)
-            return
-        const target = restoreFocus ? st.restore : null
-        if (target && target.visible && target.enabled)
-            target.forceActiveFocus()
-        else if (restoreFocus || !whosPlaying.pausing)  // "Who's playing?" keeps the focus until it closes (focusApp)
-            focusCurrent()
+        if (st)
+            focusCurrent(restoreFocus ? st.restore : null)
     }
 
     Timer {
@@ -1070,7 +1082,7 @@ FocusScope {
             if (!root.launchState)
                 return
             root.launchState = Object.assign({}, root.launchState, { slow: true })
-            if (!systemPanel.open)
+            if (!root.overlayUp())
                 launchSplash.focusClose()
         }
     }
@@ -1346,8 +1358,7 @@ FocusScope {
             if (!root.closeState)
                 return
             root.closeState = Object.assign({}, root.closeState, { stuck: true, killing: false })
-            if (!systemPanel.open)
-                launchSplash.focusForceQuit()       // the Hub keeps the focus; Back from it lands here
+            root.focusCurrent()                     // Force quit; under the Hub, Back from it lands there
         }
     }
 
@@ -1405,8 +1416,7 @@ FocusScope {
         if (!closeState)
             return
         dropCloseScreen()
-        if (!systemPanel.open)
-            focusCurrent()
+        focusCurrent()
     }
 
     // The service refused or could not Stop `instance`: it is not closing.
@@ -1487,7 +1497,7 @@ FocusScope {
     HubPause {
         id: hubPause
         objectName: "hubPause"
-        overlayOpen: systemPanel.open || whosPlaying.pausing
+        overlayOpen: root.overlayUp()
         front: root.appOpen && root.quickMenuApp ? root.quickMenuApp.instance : ""
         pauseOn: DeviceSettings.pauseGamesInHub
         profile: root.signedIn ? Profiles.activeProfile : ""
@@ -1507,8 +1517,8 @@ FocusScope {
     // is forgotten once the close has been handled, so a later Resume (Home's Running card) is not timed.
     property string lastPausingOverlay: ""
     function forgetPausingOverlay() {
-        if (!systemPanel.open && !whosPlaying.pausing)
-            Qt.callLater(() => { if (!systemPanel.open && !whosPlaying.pausing) root.lastPausingOverlay = "" })
+        if (!overlayUp())
+            Qt.callLater(() => { if (!overlayUp()) root.lastPausingOverlay = "" })
     }
     Connections {
         target: systemPanel
@@ -1564,7 +1574,7 @@ FocusScope {
     Binding {
         target: Notifications
         property: "overlayOpen"
-        value: systemPanel.open || whosPlaying.pausing
+        value: root.overlayUp()
     }
     // The notification centre is the signed-in profile's (RUY-413).
     Binding {
@@ -2259,7 +2269,7 @@ FocusScope {
     property Item homeSavedFocus: null
 
     function rememberHomeFocus() {
-        const f = Window.activeFocusItem
+        const f = playersItem()
         let p = f
         while (p && p !== home && p !== sectionNav)
             p = p.parent
@@ -2877,7 +2887,7 @@ FocusScope {
             // Disabling a slot drops its focus, so the focused item is noted when a page
             // is pushed over it and given focus again when it is on top once more.
             function rememberFocus() {
-                const f = Window.activeFocusItem
+                const f = root.playersItem()
                 let p = f
                 while (p && p !== page)
                     p = p.parent
@@ -2902,7 +2912,7 @@ FocusScope {
         // Raised above the Hub (z 20) while the notification sheet or "Who's playing?" shows over it.
         z: whosPlaying.visible && systemPanel.open ? 21 : 15
         glassSource: l0          // the layer the glass sheets of the picker modals blur
-        covered: systemPanel.open || whosPlaying.pausing
+        covered: root.overlayUp()
     }
 
     // The Options menu (02 §1.7): one for every surface, in the modal layer.
@@ -3015,7 +3025,7 @@ FocusScope {
         const run = romDoorRun
         return appId !== "" && run !== null && appId === run.appId
             && !Session.running.some(r => r.instance === run.instance && r.frozen === true)
-            && !systemPanel.open && !whosPlaying.pausing && !IdleClock.covered && !modeConfirm.shown
+            && !overlayUp() && !IdleClock.covered && !modeConfirm.shown
             && !powerConfirm.shown && !closingScreen && !modalShown(romDoor)
     }
     // A manager app's RomsManage.Play (RUY-1416): no card; the one Play decision (playGame) starts the game, and with
@@ -3118,20 +3128,15 @@ FocusScope {
                 root.openLostPadHub()
         }
         // The focus goes back where it was (a Hub row, a page's row, Home's tile) if that can still take it;
-        // with the Hub open it stays in the Hub; with an app in front and the Hub closed it is the app's.
+        // with the Hub open it stays in the Hub; else to what is on top (an app that came to the front meanwhile).
         onClosed: target => {
-            const usable = target && target.visible && target.enabled
             if (systemPanel.open) {
-                if (usable && root.hasAncestor(target, systemPanel))
+                if (target && target.visible && target.enabled && root.hasAncestor(target, systemPanel))
                     target.forceActiveFocus()
                 else
                     systemPanel.actions.forceActiveFocus()
-            } else if (root.focusedApp) {
-                root.focusCurrent()
-            } else if (usable) {
-                target.forceActiveFocus()
             } else {
-                root.focusCurrent()
+                root.focusCurrent(target)
             }
         }
     }
