@@ -89,8 +89,11 @@ public:
     // "LinkInstallations", "UnlinkInstallation") answer "failed" and change nothing until the list is changed or
     // the mock is reset; an empty list ends it.
     void setFailingInstallationCalls(const QStringList &calls) { m_failingInstallation = calls; }
-    // Tests only: SetPlayWith answers after ms (a Back before the answer, RUY-1702) until reset().
+    // Tests only: GetHome (ListItems) gets no answer; ListItems fails. Until ended or reset().
     void holdHome(bool hold) { m_holdHome = hold; }
+    void holdList(bool hold) { m_holdList = hold; }
+    void setFailingList(bool fail) { m_failList = fail; }
+    // Tests only: SetPlayWith answers after ms (a Back before the answer, RUY-1702) until reset().
     void setPlayWithSetDelayMs(int ms) { m_playWithSetDelayMs = ms; }
 
     // Tests only. scenario: "", "empty", "unplayed" or "art:<dir>" (the default items, each with
@@ -99,7 +102,8 @@ public:
     // items unplayed and two ROM entries, a two-disc set and an unavailable cartridge: RUY-144), or "playwith" (the
     // "roms" scenario and two emulator apps: DuckStation plays psx, Mednafen psx and snes; RUY-1413), or
     // "covers:<dir>" (sixteen games with one art role each: the shapes a cover card gets, RUY-1954), or
-    // "home:<dir>" (those, four of them new and never played: Home's three rows, RUY-1881). Every scenario
+    // "home:<dir>" (those, four of them new and never played: Home's three rows, RUY-1881), or "steamonly" (the default
+    // Steam items and nothing else). Every scenario
     // lists the pinned runner again and forgets the runner choices, the links, the preferences, the Play with choices,
     // the temporary guests and the Homes.
     void reset(const QString &scenario);
@@ -151,6 +155,8 @@ private:
     QStringList m_failing;                           // runner calls that answer "failed"
     QStringList m_failingInstallation;               // installation calls that answer "failed"
     bool m_holdHome = false;                         // GetHome gets no answer
+    bool m_holdList = false;                         // ListItems gets no answer
+    bool m_failList = false;                         // ListItems fails
     int m_playWithSetDelayMs = 0;                    // how late SetPlayWith answers
     QMap<QString, QMap<QString, QStringList>> m_links;  // profile -> anchor -> the installations linked to it
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation

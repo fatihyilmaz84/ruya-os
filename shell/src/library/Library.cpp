@@ -24,10 +24,19 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
             m_available = true;
             emit availableChanged();
         }
+        m_list = List::Read;
+        if (!m_profile.isEmpty() && m_backend->activeProfile() == m_profile)
+            setItemsLoaded(true);
+    });
+    connect(m_backend.get(), &LibraryBackend::itemsListFailed, this, [this] {
+        m_list = List::Failed;
+        if (!m_profile.isEmpty())
+            setItemsLoaded(true);
     });
     // A list read before the change holds the previous profile's Steam items (the service's replies and
     // its PropertiesChanged arrive in order): they leave at once, and the list is read again.
     connect(m_backend.get(), &LibraryBackend::activeProfileChanged, this, [this] {
+        m_list = List::Asked;
         m_listed.removeIf([](const LibraryItem &i) { return i.hasSteam(); });
         emit activeProfileChanged();
         rebuild(false);
@@ -139,10 +148,27 @@ void Library::setProfile(const QString &profile)
         return;
     m_profile = profile;
     setHome(LibraryHome(), false);
+    setItemsLoaded(false);
     emit profileChanged();
     m_backend->profileSelected(profile);
     rebuild(false);
+    if (!m_profile.isEmpty()) {
+        if (m_list == List::Failed) {
+            m_list = List::Asked;
+            m_backend->listItems(); // the failure was not this profile's
+        } else if (m_list == List::Read && m_backend->activeProfile() == m_profile) {
+            setItemsLoaded(true); // the service switched first
+        }
+    }
     readHome();
+}
+
+void Library::setItemsLoaded(bool loaded)
+{
+    if (loaded == m_itemsLoaded)
+        return;
+    m_itemsLoaded = loaded;
+    emit itemsLoadedChanged();
 }
 
 void Library::readHome()
@@ -197,6 +223,18 @@ void Library::mockHomeDelayed(const QString &profile, int ms)
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
         mock->getHomeDelayed(profile, ms);
+}
+
+void Library::mockHoldList(bool hold)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->holdList(hold);
+}
+
+void Library::mockFailList(bool fail)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setFailingList(fail);
 }
 
 void Library::mockHoldHome(bool hold)

@@ -66,7 +66,8 @@ Item {
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(Profiles, "activeProfile", "p2")
-            tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after sign-in")
+            const first = scenario === "steamonly" ? "homeDetails" : "homePlay"      // Ada cannot play a Steam game here
+            tryVerify(() => find(first).activeFocus, 2000, "the hero's first button takes the focus after sign-in")
             tryCompare(Library, "activeProfile", "p2")
             if (scenario === "empty")
                 tryVerify(() => Library.items.length === 0)
@@ -322,12 +323,16 @@ Item {
             keyClick(Qt.Key_Return)                                 // the picker stands on Ada
             tryCompare(Profiles, "activeProfile", "p2")
         }
+        function listArrives() {
+            Library.mockHoldList(false)
+            Library.mockListDelayed(0)
+        }
         function homeArrives() {
             Library.mockHoldHome(false)
             Library.mockHomeDelayed("p2", 0)
         }
         function blankHome() {
-            compare(Library.homeLoaded, false)
+            compare(tc.shell.homeRead, false)
             compare(rowsNow(), "")
             compare(find("heroTitle").text, "")
             compare([find("homePlay").visible, find("homeDetails").visible], [false, false])
@@ -376,6 +381,66 @@ Item {
             tryCompare(find("heroTitle"), "text", "Your library is empty")
             verify(find("homePlay").activeFocus)
             tryVerify(() => find("heroArt").covers, 2000, "the empty Home's own look")
+        }
+        // Steam games only: before the profile's own list there is nothing to show, and "empty" would be wrong. Both orders.
+        function test_a_late_list_data() {
+            return [{ tag: "home first", listFirst: false }, { tag: "list first", listFirst: true }]
+        }
+        function test_a_late_list(data) {
+            start("steamonly")
+            Library.mockHoldList(true)
+            signInHeld()
+            tryCompare(Library, "activeProfile", "p2")
+            blankHome()
+            let empty = 0
+            const count = () => ++empty
+            tc.shell.libraryEmptyChanged.connect(count)
+            if (data.listFirst) {
+                listArrives()
+                tryCompare(Library, "itemsLoaded", true)
+                blankHome()
+                homeArrives()
+            } else {
+                homeArrives()
+                tryCompare(Library, "homeLoaded", true)
+                blankHome()
+                listArrives()
+            }
+            tryCompare(tc.shell, "homeRead", true)
+            tc.shell.libraryEmptyChanged.disconnect(count)
+            compare(empty, 0, "never the empty Home on the way")
+            compare(find("heroTitle").text, "Counter Strike")
+            verify(find("homeDetails").activeFocus, "a Steam game of nobody's: no Play")
+            compare(find("homeRow_continue").count, 5)
+        }
+        // Ada's sign-in is cut short: what was read for her is not Sam's.
+        function test_a_late_list_and_a_switch() {
+            start("steamonly")
+            Library.mockHoldList(true)
+            signInHeld()
+            homeArrives()
+            tryCompare(Library, "homeLoaded", true)
+            Library.mockListDelayed(0)
+            Profiles.lock()
+            tryCompare(Profiles, "activeProfile", "")
+            tryVerify(() => find("profileList").activeFocus)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryCompare(Profiles, "activeProfile", "p3")
+            tryCompare(Library, "homeLoaded", true)
+            tryVerify(() => Library.mockPendingReplies() === 0)
+            blankHome()
+            listArrives()
+            tryCompare(tc.shell, "homeRead", true)
+            compare(find("heroTitle").text, "Counter Strike")
+        }
+        function test_a_list_that_cannot_be_read_ends_the_wait() {
+            start("empty")
+            Library.mockFailList(true)
+            signInHeld()
+            homeArrives()
+            tryCompare(find("heroTitle"), "text", "Your library is empty")
+            verify(find("homePlay").activeFocus)
         }
         // Another player's Home: their rows, not the last player's.
         function test_a_profile_switch() {

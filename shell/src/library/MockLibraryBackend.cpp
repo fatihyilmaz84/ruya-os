@@ -264,6 +264,8 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_failingInstallation.clear();
     m_playWithSetDelayMs = 0;
     m_holdHome = false;
+    m_holdList = false;
+    m_failList = false;
     m_links.clear();
     m_preferred.clear();
     m_versions.clear();
@@ -578,6 +580,9 @@ void MockLibraryBackend::reset(const QString &scenario)
             for (LibraryItem &i : m_items)
                 i.lastPlayed = 0;
         }
+        // "steamonly": what a player without a single Flatpak app has.
+        if (scenario == QLatin1String("steamonly"))
+            m_items.removeIf([](const LibraryItem &i) { return i.source != QLatin1String("steam"); });
         std::sort(m_items.begin(), m_items.end(), before);
     }
     emit itemsChanged();
@@ -605,7 +610,10 @@ void MockLibraryBackend::setRomMatches(const QString &port, const QStringList &m
 
 void MockLibraryBackend::listItems()
 {
-    listItemsDelayed(0);
+    if (m_holdList)
+        beginListRequest();         // sent, and never answered
+    else
+        listItemsDelayed(0);
 }
 
 QList<LibraryItem> MockLibraryBackend::installationsOf(const QString &profile) const
@@ -975,6 +983,7 @@ void MockLibraryBackend::profileSelected(const QString &profile)
         auto grouped = [this](const QString &p) { return !m_links.value(p).isEmpty() || !m_preferred.value(p).isEmpty(); };
         const bool differs = hasSteamGames(m_active) != hasSteamGames(profile) || grouped(m_active) || grouped(profile);
         m_active = profile;
+        dropLists();
         emit activeProfileChanged(profile);
         if (differs)
             emit itemsChanged();
@@ -987,7 +996,10 @@ void MockLibraryBackend::listItemsDelayed(int ms)
     ++m_pending;
     QTimer::singleShot(ms, this, [this, request, snapshot = gamesOf(m_active)] {
         --m_pending;
-        deliverList(request, snapshot);
+        if (m_failList)
+            failList(request);
+        else
+            deliverList(request, snapshot);
     });
 }
 
