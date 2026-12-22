@@ -1,4 +1,4 @@
-//! The box art store (ADR-048 A14 and B10, RUY-1796; RUY-1450's decisions). One WebP file per
+//! The box art store (ADR-048 A14, RUY-1796; RUY-1450's decisions). One WebP file per
 //! entry in the art folder [`ART_DIR`] (tmpfiles.d 2750 ruya-gamedata:ruya-shell: the setgid folder
 //! gives each file the group ruya-shell, which reads it; nobody else does), named
 //! `<entry-id>-<token>.webp` by `ruya_ids::art_file_name`, the one name rule. The token is a

@@ -3465,6 +3465,15 @@ function Test-SpecComponents {
 }
 
 # RUY-889: no new copied block of 80+ tokens in shell, services or scripts: scripts\lint-duplicates.ps1 (shared with CI).
+# The rules live in scripts\lint-adr-refs.ps1 (shared with CI, which runs it with pwsh): RUY-1921.
+function Test-AdrRefs {
+    Step "ADR reference lint (every ADR, amendment and point named in a tracked file is in 00-overview.md)"
+    & (Join-Path $PSScriptRoot "lint-adr-refs.ps1")
+    Record "ADR reference lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-adr-refs.ps1") -SelfTest
+    Record "ADR reference lint self-test" ($LASTEXITCODE -eq 0)
+}
+
 function Test-Duplicates {
     Step "duplicate-code lint (new copied blocks fail; old ones are on the baseline)"
     & (Join-Path $PSScriptRoot "lint-duplicates.ps1")
@@ -3577,6 +3586,7 @@ function Test-SourceLints {
     Test-PrivateState
     Test-FlatpakGlobal
     Test-BusPolicies
+    Test-AdrRefs
 }
 
 # RUY-660: the self-checks of the scripts themselves need no build, so `docs` runs them too (revert-check

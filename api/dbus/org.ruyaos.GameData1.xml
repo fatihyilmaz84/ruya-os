@@ -296,7 +296,7 @@
     </method>
 
     <!-- Removes every box art file the service holds (the Settings card's "Delete artwork", ADR-048
-         B10), and nothing else: the index, every entry's `match` and the identification tables
+         A14.4), and nothing else: the index, every entry's `match` and the identification tables
          stay. The entries that had art go out in EntriesChanged's `changed` (their `art` is now "");
          after "failed" the entries whose art was removed are still announced. A repeat call is "ok"
          with no EntriesChanged when no entry had art. It takes no actor: the caller's admin gate is
