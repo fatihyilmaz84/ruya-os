@@ -213,6 +213,19 @@ Item {
             }
         }
 
+        // Signing in at a large size: the chips settle with the line, and that takes the focus from nobody.
+        function test_signing_in_lands_on_play_data() {
+            return [{ tag: "125 %", percent: 125 }, { tag: "150 %", percent: 150 }, { tag: "200 %", percent: 200 }]
+        }
+        function test_signing_in_lands_on_play(data) {
+            Batteries.mockReset()
+            tryVerify(() => Batteries.devices.length === 1 && Batteries.devices[0].percent === 60)
+            setSize("en", data.percent, 0.05)
+            openShell(1920, 1080)
+            wait(100)
+            verify(find("homePlay").activeFocus, "and it stays there")
+        }
+
         // The other players go together, after the name, and come back with the room.
         function test_the_other_players_give_way_together() {
             openShell(1920, 1080)

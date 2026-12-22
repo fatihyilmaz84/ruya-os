@@ -338,16 +338,18 @@ Item {
             }
         }
 
+        // The tab lies whole inside the bar, clear of its soft edges.
+        function tabIsWhole(bar, key) {
+            const mask = findChild(bar, "navFadeMask")
+            const pill = findChild(bar, "navPill_" + key)
+            const left = pill.mapToItem(bar, 0, 0).x
+            return left >= bar.width * mask.before - 0.5 && left + pill.width <= bar.width * (1 - mask.after) + 0.5
+        }
         function test_tabbar_scrolls_to_the_kept_tab() {
             const bar = makeBar()
             bar.maximumWidth = bar.compactWidth * 0.6
             const mask = findChild(bar, "navFadeMask")
-            const whole = key => {
-                const pill = findChild(bar, "navPill_" + key)
-                const left = pill.mapToItem(bar, 0, 0).x
-                const right = left + pill.width
-                return left >= bar.width * mask.before - 0.5 && right <= bar.width * (1 - mask.after) + 0.5
-            }
+            const whole = key => tabIsWhole(bar, key)
             verify(bar.overflows)
             compare(bar.width, bar.maximumWidth, "no wider than its room")
             verify(findChild(bar, "navViewport").clip)

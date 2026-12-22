@@ -2132,7 +2132,7 @@ FocusScope {
                     onStepRequested: direction => root.stepSection(direction)
                     // Lost with the chip (nothing hidden any more): the focus goes to the nav, not nowhere.
                     onActiveFocusChanged: if (!activeFocus) Qt.callLater(root.rescueFocus)
-                    onVisibleChanged: if (!visible) Qt.callLater(root.rescueFocus)
+                    onVisibleChanged: if (!visible && activeFocus) Qt.callLater(root.rescueFocus)   // a hidden item keeps the focus
                 }
             }
             // The profile: the first seat's avatar, its name and the other players' avatars, one item of the bar.
