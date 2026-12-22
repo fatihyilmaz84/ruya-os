@@ -46,6 +46,16 @@ Item {
             compare(model.rows.map(r => r.title), ["Recently added", "Pinned"])
         }
 
+        // The stored Home may name an item by any of its installations (they were linked after it was read).
+        function test_pinned_and_hidden_are_asked_by_item() {
+            const linked = { id: "a", lastPlayed: 9, added: 0, installations: [{ id: "a" }, { id: "a2" }] }
+            const model = make({ items: [linked, item("b", 5)], pinnedIds: ["a2"], hiddenIds: ["b", "gone"] })
+            compare([model.isPinned("a"), model.isPinned("b"), model.isPinned("gone")], [true, false, false])
+            compare([model.isHidden("a"), model.isHidden("b")], [false, true])
+            model.hiddenIds = ["a2"]
+            compare([model.isHidden("a"), model.isHidden("b")], [true, false])
+        }
+
         function test_no_row_before_the_home_is_read() {
             compare(make({ items: played(3), layout: [] }).rows, [])
         }

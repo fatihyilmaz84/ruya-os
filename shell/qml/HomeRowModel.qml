@@ -71,6 +71,14 @@ QtObject {
                                .sort((a, b) => b.added - a.added).slice(0, limit).map(i => i.id))
     }
 
+    // Whether item `id` is pinned to Home, or hidden from it, through any of its installations.
+    function isPinned(id) {
+        return pinnedIds.some(p => holders.get(p) === id)
+    }
+    function isHidden(id) {
+        return hiddenIds.some(h => holders.get(h) === id)
+    }
+
     function keyOf(ids) {
         return ids.join("|")
     }

@@ -204,6 +204,7 @@ Item {
             keyClick(Qt.Key_Right)
             tryCompare(find("homeRow_continue"), "currentIndex", 1)
             keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
             wait(900)
             grabImage(tc.shell).save(shotsDir + "/" + "161-artroles-home-cover-only-1080p.png")
             Library.launch(coverOnly)

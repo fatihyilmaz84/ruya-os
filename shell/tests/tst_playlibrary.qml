@@ -75,6 +75,7 @@ Item {
                 keyClick(Qt.Key_Right)
             tryCompare(find("homeRow_continue"), "currentIndex", order.indexOf(id))
             keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
             tryVerify(() => find("homePlay").activeFocus)
         }
 

@@ -2254,9 +2254,12 @@ FocusScope {
             clearBottom: hintShade.y
             optionsOpenFor: root.optionsOn && root.optionsSurface === "home" ? root.optionsItemId : ""
             optionsOffered: root.homeOptionsAvailable
+            titleStops: root.notGuest
+            titleOptionsOpenFor: root.optionsOn && root.optionsSurface === "homeRow" ? root.optionsItemId : ""
             runState: root.itemRunState
             onAccepted: root.playCard()
             onOptionsRequested: root.openCardOptions()
+            onTitleOptionsRequested: root.openRowOptions()
             onTopReached: { Sfx.navigate(); heroBlock.focusFirst() }
             onLastRowGone: heroBlock.focusFirst()
         }
@@ -2474,13 +2477,17 @@ FocusScope {
     // ---- The Options menu (02 §1.7, designed RUY-4) ----
     // One menu in the modal layer for every surface that has one. A surface asks `openOptions(surface, id,
     // anchor, kind)`: "home" (the current card of Home's rows), "hero" (its Play / Details pills) and "games" and "apps" (the
-    // Games and Apps grids, a page asking through `Page.optionsRequested`) all show a game or app card's rows (`gameRows`).
+    // Games and Apps grids, a page asking through `Page.optionsRequested`) all show a game or app card's rows (`gameRows`);
+    // "homeRow" (the title of a row of Home) has its own (`homeRowOptions`).
     // While it is open the rows are bound to the item's state (a game starts, the Store answers), and the
     // menu closes by itself when the item goes.
     property string optionsSurface: ""
     property string optionsItemId: ""
     property Page optionsPage: null
     property bool optionsOn: false             // from the opening until it closes (not the fade-out)
+    // Somebody is signed in and is not a guest (02 §1.7): Your activity, and the changes to the player's own Home (the Pin and
+    // Hide rows, a row's title as a stop).
+    readonly property bool notGuest: Profiles.activeProfile !== "" && (Profiles.active.role ?? "") !== "guest"
     // The rows of a game or app card, in order; a false condition leaves its row out (never dimmed).
     function gameRows(id) {
         const item = Library.items.find(i => i.id === id)
@@ -2502,17 +2509,28 @@ FocusScope {
         // whose page has a row (a ROM, two or more installations, a .play game with a runner).
         if (GameOptions.has(item))
             rows.push({ id: "gameOptions", label: qsTr("Game options"), icon: "settings" })
-        if (Profiles.activeProfile !== "" && (Profiles.active.role ?? "") !== "guest")
+        if (notGuest)
             rows.push({ id: "activity", label: qsTr("Your activity"), icon: "bar_chart" })
         // One game, several installations (RUY-137): the ones the player linked, and the games with the same title it
         // may be (added after the rest, the first to go at the cap of 8); which one Play uses is the game options
         // page's Play with (RUY-1684). None while this game runs or closes: it must not change under a running instance.
+        const linked = []
         const installs = running || closing ? [] : (item.installations ?? [])
         if (item.confidence === "confirmed" && !running && !closing) {
             for (const inst of installs) {
                 if (inst.id !== id)
-                    rows.push({ id: "separate:" + inst.id, label: qsTr("Separate %1", "Options: make an installation a game of its own again").arg(InstallationText.name(inst)), icon: "close" })
+                    linked.push({ id: "separate:" + inst.id, label: qsTr("Separate %1", "Options: make an installation a game of its own again").arg(InstallationText.name(inst)), icon: "close" })
             }
+        }
+        // The player's Home (02 §1.10): one row that pins or unpins and one that hides or shows. A hidden item has only Show:
+        // a pin would change nothing that can be seen.
+        const homeRows = []
+        if (notGuest && homeModel.isHidden(id)) {
+            homeRows.push({ id: "show", label: qsTr("Show on Home"), icon: "visibility" })
+        } else if (notGuest) {
+            homeRows.push(homeModel.isPinned(id) ? { id: "unpin", label: qsTr("Unpin"), icon: "keep_off" }
+                                                 : { id: "pin", label: qsTr("Pin to Home"), icon: "push_pin" })
+            homeRows.push({ id: "hide", label: qsTr("Hide from Home"), icon: "visibility_off" })
         }
         const suggestions = []
         const others = running || closing ? [] : (item.suggestions ?? []).map(s => Library.item(s)).filter(o => o.id !== undefined && !gameBusy(o.id))
@@ -2527,7 +2545,8 @@ FocusScope {
         // removal then) is the dialog's rule (a .play app is Play's).
         const uninstall = appId !== "" && item.source === "flatpak" && !running && !closing && uninstallConfirm.canUninstall(appId)
             && !uninstallConfirm.runs(appId) && uninstallRuns[appId] === undefined
-        rows.push(...suggestions.slice(0, Math.max(0, optionsMenu.maxRows - rows.length - (uninstall ? 1 : 0))))
+        const room = optionsMenu.maxRows - rows.length - homeRows.length - (uninstall ? 1 : 0)
+        rows.push(...linked.concat(suggestions).slice(0, Math.max(0, room)), ...homeRows)
         if (uninstall)
             rows.push({ id: "uninstall", label: qsTr("Uninstall…"), icon: "delete", divider: rows.length > 0 })
         return rows
@@ -2538,9 +2557,19 @@ FocusScope {
         return Library.sessionAppId(id) !== "" && !Play.isPlayApp(Library.sessionAppId(id)) && !Store.available ? qsTr("Store options are unavailable right now.") : ""
     }
 
-    // The page that owns the open menu's rows (Page.surfaceOptions), else null: the Library's items. While no
-    // menu is open the pages ask `optionRows` for their hints, and that is the Library's alone.
-    readonly property var ownedOptions: optionsOn ? (optionsPage?.surfaceOptions ?? null) : null
+    // The menu of a row's title on Home (04 §5.7), in the form of `Page.surfaceOptions`; the id is the row's.
+    readonly property var homeRowOptions: ({
+        rows: id => [{ id: "hide", label: qsTr("Hide row"), icon: "visibility_off" }],
+        title: id => homeModel.rows.find(r => r.id === id)?.title ?? "",
+        note: id => "",
+        exists: id => homeModel.rows.some(r => r.id === id && r.ids.length > 0),
+        run: (id, action) => Library.setHomeRowHidden(id, true)
+    })
+
+    // Who owns the rows of the menu that was opened last (`Page.surfaceOptions` or a row's title), else null: the Library's
+    // items. While no menu is open the pages ask `optionRows` for their hints, and that is the Library's alone.
+    readonly property var optionsOwner: optionsSurface === "homeRow" ? homeRowOptions : (optionsPage?.surfaceOptions ?? null)
+    readonly property var ownedOptions: optionsOn ? optionsOwner : null
 
     function optionRows(surface, id) {
         if (ownedOptions)
@@ -2562,8 +2591,8 @@ FocusScope {
 
     // Whether the item the menu was opened for is still there: a Library item, or the page's own (`exists`). It
     // does not read `optionsOn`, which closing the menu changes.
-    readonly property bool optionsItemPresent: optionsPage?.surfaceOptions ? optionsPage.surfaceOptions.exists(optionsItemId)
-                                                                           : Library.items.some(i => i.id === optionsItemId)
+    readonly property bool optionsItemPresent: optionsOwner ? optionsOwner.exists(optionsItemId)
+                                                            : Library.items.some(i => i.id === optionsItemId)
     // It went while the menu is open: close it; the surface moves its own focus.
     onOptionsItemPresentChanged: if (!optionsItemPresent && optionsOn) optionsMenu.dismiss()
 
@@ -2577,7 +2606,7 @@ FocusScope {
         optionsPage = page ?? null
         optionsOn = true                    // the anchor keeps its look before the menu takes the focus
         Sfx.select()
-        optionsMenu.overArt = surface === "hero" || surface === "home" || isGridSurface(surface)
+        optionsMenu.overArt = surface === "hero" || surface === "home" || surface === "homeRow" || isGridSurface(surface)
         optionsMenu.open(anchor, kind, optionTitle(surface, id), optionRows(surface, id), optionNote(surface, id))
         return true
     }
@@ -2586,13 +2615,16 @@ FocusScope {
         if (!homeBlank)
             openOptions("home", homeColumn.currentId, homeColumn.currentCard(), "card", null)
     }
+    function openRowOptions() {
+        openOptions("homeRow", homeColumn.currentRowId, homeColumn.currentRowItem?.titlePill ?? null, "row", null)
+    }
 
     // A row was chosen (the menu has closed and the focus is on the item).
     function runOption(surface, id, action) {
-        // The menu has closed already (`optionsOn` is false): the page that opened it runs its row. A page's own
+        // The menu has closed already (`optionsOn` is false): whoever opened it runs its row. A page's own
         // call (`Page.runOption`, surface "page") never reaches a page that opened a menu earlier.
-        if (optionsPage?.surfaceOptions && surface === optionsSurface) {
-            optionsPage.surfaceOptions.run(id, action)
+        if (optionsOwner && surface === optionsSurface) {
+            optionsOwner.run(id, action)
             return
         }
         const item = Library.items.find(i => i.id === id)
@@ -2615,6 +2647,19 @@ FocusScope {
             break
         case "activity":
             openPage("activityGame", { appId: appId !== "" ? appId : id })
+            break
+        // The changes of the profile's Home: the screen follows Library.homeChanged, the answer is told below.
+        case "pin":
+            Library.pinItem(id)
+            break
+        case "unpin":
+            Library.unpinItem(id)
+            break
+        case "hide":
+            Library.setItemHidden(id, true)
+            break
+        case "show":
+            Library.setItemHidden(id, false)
             break
         case "uninstall":
             uninstallConfirm.open(appId, item.title, { itemId: id, surface: surface, title: item.title })
@@ -2643,6 +2688,18 @@ FocusScope {
             if (status !== "ok" && call !== "SetPreferredInstallation")
                 Notifications.showNamed(NamedToasts.notChanged, root.installationTitle,
                                         "error", "", "", NamedToasts.tryAgain)
+        }
+        // A change of the profile's Home was answered. Only a hide says that it worked: what left can be brought back, and
+        // the toast says where (02 §1.10). A refused one changed nothing, and names the item or the row it was about.
+        function onHomeCallFinished(call, target, status, hidden) {
+            if (status === "ok") {
+                if (hidden)
+                    Notifications.show(qsTr("Hidden from Home", "Toast: a game, an app or a row was taken off Home"), "success", "", "",
+                                       qsTr("Show it again in Settings > Home."))
+                return
+            }
+            const name = homeModel.rows.find(r => r.id === target)?.title ?? Library.item(target).title ?? ""
+            Notifications.showNamed(NamedToasts.notChanged, name, "error", "", "", NamedToasts.tryAgain)
         }
     }
 
@@ -3393,6 +3450,8 @@ FocusScope {
         const sections = { actions: ["tabPrev", "tabNext"], text: qsTr("Sections") }
         if (homeBlank && !libraryEmpty && heroBlock.activeFocus)
             return [sections]
+        if (homeColumn.activeFocus && homeColumn.onTitle)       // a row's title has only its menu
+            return [{ action: "accept", text: qsTr("Options") }, sections]
         const accept = { action: "accept", text: !homeColumn.activeFocus ? qsTr("Select") : heroRunning ? qsTr("Resume") : qsTr("Open", "Hint: start an app") }
         if (homeOptionsAvailable) {
             return [accept,

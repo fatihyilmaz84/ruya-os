@@ -168,7 +168,7 @@ Item {
             verify(menu().shown, "Menu opens it at once")
             verify(menu().activeFocus)
             compare(menu().title, "Turbo Racer")
-            compare(rowIds(), ["play", "details", "activity", "uninstall"])
+            compare(rowIds(), ["play", "details", "activity", "pin", "hide", "uninstall"])
             compare(menu().current, 0, "on the first row")
             compare(menu().placedSide, "right")
             compare(findChild(menu(), "optionsSheet").color, Theme.panel, "opaque over the captions")
@@ -195,8 +195,21 @@ Item {
             verify(find("homeRow_continue").focused)
         }
 
-        function test_menu_opens_beside_a_hero_pill_and_back_returns_to_it() {
+        // A menu with every row of an idle Flatpak game is too high for the room over the pills: it goes beside (02 §1.7).
+        function test_a_full_menu_opens_beside_the_hero_pill() {
             start()
+            const play = find("homePlay")
+            keyClick(Qt.Key_Menu)
+            compare(menu().rows.length, 6)
+            compare(menu().placedSide, "right")
+            const gap = (Theme.focusRingOffset + Theme.focusRingWidth + Theme.spaceM) * tc.shell.u
+            fuzzyCompare(menu().placedX, play.mapToItem(menu(), play.width, 0).x + gap, 0.5)
+            verify(menu().placedY + findChild(menu(), "optionsSheet").height <= find("hintBar").mapToItem(menu(), 0, 0).y, "above the hint bar")
+        }
+
+        // Guest's menu is short enough to go over them.
+        function test_menu_opens_beside_a_hero_pill_and_back_returns_to_it() {
+            start(2, "p3")
             const play = find("homePlay")
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
@@ -261,7 +274,7 @@ Item {
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
             compare(menu().title, "Counter Strike")
-            compare(rowIds(), ["details", "activity"], "a Steam game: no launch path, no Store record; its page is Details")
+            compare(rowIds(), ["details", "activity", "pin", "hide"], "a Steam game: no launch path, no Store record; its page is Details")
             compare(findChild(menu(), "optionsSheet").color, Theme.panel, "opaque over the Games art")
             const card = grid.currentItem
             verify(card.anchored)
@@ -424,7 +437,7 @@ Item {
             goHome(app)
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
-            compare(rowIds(), ["resume", "close", "details", "activity"])
+            compare(rowIds(), ["resume", "close", "details", "activity", "pin", "hide"])
             compare(menu().rows[1].label, "Close game")
             keyClick(Qt.Key_Return)                  // Resume: the window comes back
             tryVerify(() => app.activeFocus, 2000)
@@ -437,7 +450,7 @@ Item {
             toRecent()
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
-            compare(rowIds(), ["close", "details", "activity"])
+            compare(rowIds(), ["close", "details", "activity", "pin", "hide"])
         }
 
         function test_close_game_runs_the_hubs_closing_screen() {
@@ -500,7 +513,7 @@ Item {
             verify(tc.shell.signedIn)
             toRecent()
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "uninstall"], "no Your activity for Guest")
+            compare(rowIds(), ["play", "details", "uninstall"], "no Your activity for Guest, and no change of the Home")
             keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Right)                   // Counter Strike
             compare(find("homeRow_continue").currentItem.itemId, "steam:730")
@@ -520,7 +533,7 @@ Item {
             compare(find("homeRow_continue").currentItem.itemId, "steam:730")
             compare(hintVerbs(), "accept Open|options Options|tabPrev_tabNext Sections")
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["details", "activity"])
+            compare(rowIds(), ["details", "activity", "pin", "hide"])
         }
 
         function test_the_options_hint_on_home_and_games() {
@@ -569,15 +582,15 @@ Item {
             Store.mockServiceLost()
             tryVerify(() => !Store.available)
             keyClick(Qt.Key_Menu)
-            compare(rowIds(), ["play", "details", "activity"], "RUY-524: Details is no Store row any more")
+            compare(rowIds(), ["play", "details", "activity", "pin", "hide"], "RUY-524: Details is no Store row any more")
             const note = findChild(menu(), "optionsNote")
             verify(note.visible)
             compare(note.text, "Store options are unavailable right now.")
             // it answers again while the menu is open: Details comes back in place
             Store.mockServiceRegained()
             tryVerify(() => Store.available)
-            tryVerify(() => menu().rows.length === 4)
-            compare(rowIds(), ["play", "details", "activity", "uninstall"])
+            tryVerify(() => menu().rows.length === 6)
+            compare(rowIds(), ["play", "details", "activity", "pin", "hide", "uninstall"])
             verify(!note.visible)
         }
 
@@ -594,7 +607,7 @@ Item {
             verify(Store.app("org.example.Unlisted").id === undefined, "the Store has no record")
             keyClick(Qt.Key_Menu)
             verify(menu().shown)
-            compare(rowIds(), ["play", "details", "activity"])
+            compare(rowIds(), ["play", "details", "activity", "pin", "hide"])
             compare(findChild(menu(), "optionsNote").visible, false, "the Store answers: no note")
         }
 
@@ -615,7 +628,7 @@ Item {
             compare(menu().rows[menu().current].id, "details")
             launchBare("org.example.Racer")              // no window yet: one would come to the front and close the menu
             tryVerify(() => rowIds().indexOf("close") >= 0, 2000, "the rows are rebuilt in place")
-            compare(rowIds(), ["close", "details", "activity"])
+            compare(rowIds(), ["close", "details", "activity", "pin", "hide"])
             compare(menu().rows[menu().current].id, "details", "the focus stays on the same action")
         }
 

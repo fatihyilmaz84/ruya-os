@@ -136,6 +136,9 @@ Item {
             keyClick(Qt.Key_Down)                        // the shelf
             walk(Qt.Key_Right, 4, "shelf")
             keyClick(Qt.Key_Up)
+            checkFocused("the title of a row")
+            verify(/homeColumn: Continue playing, row 1 of \d$/.test(seen[seen.length - 1]), "the title says where it is: " + seen)
+            keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Up)                          // the section nav
             walk(Qt.Key_Right, 5, "section nav")
             // The nav is one focus item: its name must follow the current pill.

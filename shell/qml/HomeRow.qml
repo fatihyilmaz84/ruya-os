@@ -20,6 +20,8 @@ Item {
     property string title
     property var ids: []
     property bool focused: false            // the player is on this row's current card
+    property bool titleFocused: false       // the player is on this row's title
+    property bool titleAnchored: false      // the title's menu is open
     property bool entered: false            // the player is in this row, also while a page or a menu has the focus
     property bool cardsShown: true          // false: only the title is drawn (a row that waits below)
     property bool holdShown: false
@@ -31,6 +33,7 @@ Item {
     readonly property alias count: cards.count
     readonly property alias currentIndex: list.currentIndex
     readonly property alias currentItem: list.currentItem
+    readonly property alias titlePill: titlePill      // what the title's menu is anchored to
     // The id of the current card, "" while the row has none. Written after the list has taken a change in, so it never
     // names a card by a place that is about to move.
     property string currentId
@@ -149,17 +152,46 @@ Item {
         }
     }
 
-    // Above the cards: the glow of a focused one reaches up to it.
-    Text {
-        objectName: "homeRowTitle_" + row.rowId
-        anchors { left: parent.left; right: parent.right; margins: row.marginX + Theme.spaceM * row.u }
+    // The title, a pill of its own when the player is on it (04 §5.7 "The title pill as an item"). Above the cards: the glow
+    // of a focused one reaches up to it. It is longer by the options mark while that shows; the text never moves, and is cut
+    // where the mark still fits.
+    Rectangle {
+        id: titlePill
+        objectName: "homeRowPill_" + row.rowId
+
+        readonly property real padding: Theme.spaceM * row.u
+        readonly property real markRoom: Theme.spaceS * row.u + titleMark.width
+
+        x: row.marginX
+        width: titleText.width + (titleMark.shown ? markRoom : 0) + 2 * padding
         height: row.cardsTop - Theme.spaceXs * row.u
-        verticalAlignment: Text.AlignVCenter
-        textFormat: Text.PlainText
-        text: row.title
-        color: Theme.text
-        font.pixelSize: Theme.typeBody * row.u
-        font.weight: Theme.weightDemiBold
-        elide: Text.ElideRight
+        radius: height / 2
+        color: row.titleAnchored ? Theme.selectedFill : row.titleFocused ? Theme.focusFill : Qt.alpha(Theme.focusFill, 0)
+        Behavior on color { ColorAnimation { duration: Theme.focusMs } }
+        border.width: row.titleFocused && !row.titleAnchored ? Theme.focusRingWidth * row.u : 0
+        border.color: Theme.focusRing
+
+        Text {
+            id: titleText
+            objectName: "homeRowTitle_" + row.rowId
+            x: titlePill.padding
+            width: Math.min(implicitWidth, Math.max(0, row.room - titlePill.markRoom - 2 * titlePill.padding))
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            textFormat: Text.PlainText
+            text: row.title
+            color: Theme.text
+            font.pixelSize: Theme.typeBody * row.u
+            font.weight: Theme.weightDemiBold
+            elide: Text.ElideRight
+        }
+
+        OptionsMark {
+            id: titleMark
+            objectName: "homeRowMark_" + row.rowId
+            u: row.u
+            anchors { right: parent.right; rightMargin: titlePill.padding; verticalCenter: parent.verticalCenter }
+            shown: row.titleFocused && !row.titleAnchored
+        }
     }
 }
