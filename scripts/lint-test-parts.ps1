@@ -182,9 +182,9 @@ function Add-TokenReads($S, [string]$Part, [string]$File, [string]$Text) {
     }
     foreach ($f in $folders_) { Add-Read $S $Part $File $f $true }
 }
-# What stands between two pieces of a path, and the next piece.
+# What stands between two pieces of a path, and the next piece ($BeforePiece's `join` is also Join-Path, os.path.join and .join).
 $NextPiece = [regex]'\G[\s)]*(?:/|,|\+|\.join\(|\.push\(|(?<=[\s)]))\s*&?["'']/?([\w.@+-][\w.@+/-]*)["'']'
-$BeforePiece = '(?<=(?:/=?|\+=?|\.(?:join|push|append|joinpath|filePath|absoluteFilePath|cd)\(|\b(?:Join-Path|join|Combine|joinpath)\b[^;\n]*[\s,(])\s*&?)["'']/?'
+$BeforePiece = '(?<=(?:/=?|\+=?|\.(?:push|joinpath|filePath|cd)\(|\b(?:join|Combine)\b[^;\n]*[\s,(])\s*&?)["'']/?'
 
 # A path that starts at the repository root and goes on in a variable: nothing names what is read.
 $RootSite = '(?i)\$(?:\{(?:repo|root|repo_root)\}|(?:repo|root|repo_root)\b)/+(?:\.\./)*[$%{*]' +   # "$Repo\$name"
@@ -607,6 +607,7 @@ const HOSTILE: &str = "../../etc/passwd";
         @("shell, after a cd to the root", $sh, "", "cd ${q}`$(dirname ${q}`$0$q)/..$q && cat docs/m/x.md`n", "^vmlint: scripts/run\.sh $x"),
         @("shell, `$root/", $sh, "", "cat ${q}`$root/docs/m/x.md$q`n", "^vmlint: scripts/run\.sh $x"),
         @("shell, `${here%/*}/", $sh, "", "cat ${q}`${here%/*}/docs/m/x.md$q`n", "^vmlint: scripts/run\.sh $x"),
+        @("shell, a file without an extension", $sh, "", "cat docs/m/plain`n", "^vmlint: scripts/run\.sh reads docs/m/plain, "),
         @("shell, a folder and a variable", $sh, "", "cat docs/m/`$name`n", "^vmlint: scripts/run\.sh $m"),
         @("shell, a glob", $sh, "", "cat docs/m/*.md`n", "^vmlint: scripts/run\.sh $m"),
         @("shell, a `# line in a heredoc is text", $sh, "", "python3 - <<'PY'`n# docs/m/x.md`nPY`n", "^vmlint: scripts/run\.sh $x"),
@@ -616,6 +617,7 @@ const HOSTILE: &str = "../../etc/passwd";
         @("Python, pathlib in pieces that end in a variable", $py, "", "Path(root) / ${q}docs$q / name`n", "^vmlint: scripts/run\.py $d"),
         @("Python, os.path.join", $py, "", "os.path.join(root, ${q}docs$q, ${q}m$q, ${q}x.md$q)`n", "^vmlint: scripts/run\.py $x"),
         @("Python, os.path.join that ends in a variable", $py, "", "os.path.join(root, ${q}docs$q, ${q}m$q, name)`n", "^vmlint: scripts/run\.py $m"),
+        @("Python, joinpath that ends in a variable", $py, "", "Path(root).joinpath(${q}docs$q, name)`n", "^vmlint: scripts/run\.py $d"),
         @("Python, a `# line in a docstring is text", $py, "", "t = $q$q$q`n# docs/m/x.md`n$q$q$q`n", "^vmlint: scripts/run\.py $x"),
         @("PowerShell, `$Repo + a string", $ps, "", "Get-Content (`$Repo + $q\docs\m\x.md$q)`n", "^qt: scripts/lint-qt\.ps1 $x"),
         @("PowerShell, `$(Split-Path `$PSScriptRoot) in a string", $ps, "", "Get-Content $q`$(Split-Path `$PSScriptRoot)\docs\m\x.md$q`n", "^qt: scripts/lint-qt\.ps1 $x"),
@@ -627,12 +629,15 @@ const HOSTILE: &str = "../../etc/passwd";
         @("PowerShell, nested Join-Path on `$root", $ps, "", "Get-Content (Join-Path (Join-Path `$root ${q}docs$q) ${q}m\x.md$q)`n", "^qt: scripts/lint-qt\.ps1 $x"),
         @("PowerShell, nested Join-Path that ends in a variable", $ps, "", "Get-Content (Join-Path (Join-Path `$root ${q}docs$q) `$n)`n", "^qt: scripts/lint-qt\.ps1 $d"),
         @("C++, cdUp and a path", "shell/a.cpp", "", "d.cdUp(); d.filePath(${q}docs/m/x.md$q);`n", "^qt: shell/a\.cpp $x"),
+        @("C++, cd to a folder", "shell/a.cpp", "", "d.cd(${q}docs$q); d.entryList();`n", "^qt: shell/a\.cpp $d"),
+        @("C++, filePath of a folder", "shell/a.cpp", "", "QDir(d.filePath(${q}docs$q)).entryList();`n", "^qt: shell/a\.cpp $d"),
         @("C++, cdUp alone", "shell/a.cpp", "", "d.cdUp(); d.filePath(name);`n", "^qt: shell/a\.cpp: a climb the lint cannot follow"),
         @("CMake, a variable before the path", "shell/CMakeLists.txt", "", "file(READ `${R}/docs/m/x.md T)`n", "^qt: shell/CMakeLists\.txt $x"),
         @("Rust, format! with the root in a variable", "services/a/src/b.rs", "", "let r = ${q}../..$q; read(format!(${q}{r}/docs/m/x.md$q));`n", "^rust: services/a/src/b\.rs $x"),
         @("Rust, the root in a variable", "services/a/src/b.rs", "", "let r = ${q}../..$q; read(format!(${q}{r}/{x}$q));`n", "^rust: services/a/src/b\.rs: a climb the lint cannot follow"),
         @("Rust, joined pieces without CARGO_MANIFEST_DIR", "services/a/src/b.rs", "", "Path::new(BASE).join(${q}docs$q).join(${q}m$q).join(${q}x.md$q);`n", "^rust: services/a/src/b\.rs $x"),
         @("Rust, joined pieces that end in a variable", "services/a/src/b.rs", "", "Path::new(BASE).join(${q}docs$q).join(${q}m$q).join(n);`n", "^rust: services/a/src/b\.rs $m"),
+        @("Rust, push of a folder", "services/a/src/b.rs", "", "p.push(${q}docs$q); p.push(n);`n", "^rust: services/a/src/b\.rs $d"),
         @("Rust, climbs without CARGO_MANIFEST_DIR", "services/a/src/b.rs", "", "Path::new(${q}..$q).join(${q}..$q).join(n);`n", "^rust: services/a/src/b\.rs: a climb the lint cannot follow"),
         @("Rust, parent() twice", "services/a/src/b.rs", "", "c.parent().unwrap().parent().unwrap().join(n);`n", "^rust: services/a/src/b\.rs: a climb the lint cannot follow"),
         @("Rust, parent() twice and pieces", "services/a/src/b.rs", "", "c.parent().unwrap().parent().unwrap().join(${q}docs$q).join(${q}x.md$q);`n", "^rust: services/a/src/b\.rs $x"),
@@ -680,7 +685,7 @@ const HOSTILE: &str = "../../etc/passwd";
     $touch = @(
         @("rust,vmlint", @("services/x.rs")), @("qt", @("shell/qml/x.qml")), @("rust,qt", @("shell/art/pads/x.svg")),
         @("rust,qt,vmlint", @("scripts/dev.ps1")), @("rust,qt,vmlint", @("nobody/knows.txt")), @("rust,qt,vmlint", @("Shell/qml/x.qml")),
-        @("", @("docs/LEAD.md", "AGENTS.md")), @("qt,vmlint", @("docs/dev-setup.md", "shell/x.cpp")), @("vmlint", @("scripts/lint-a/b.txt")), @("qt,vmlint", @("scripts/lint-a.txt"))
+        @("", @("docs/LEAD.md", "AGENTS.md")), @("qt,vmlint", @("docs/dev-setup.md", "shell/x.cpp")), @("vmlint", @("scripts/lint-a/b.txt")), @("vmlint", @("docs/image-packages.md")), @("qt,vmlint", @("scripts/lint-a.txt"))
     )
     foreach ($t in $touch) {
         $got = @(Get-TouchedParts $real $t[1]) -join ','
