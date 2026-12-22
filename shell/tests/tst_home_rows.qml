@@ -206,6 +206,17 @@ Item {
             tryVerify(() => find("sectionNav").activeFocus)
             compare(column().lift, 0, "the top bar is above the rows too")
         }
+        function test_a_home_of_one_row_moves_like_any_other() {
+            start("")
+            for (const row of ["pinned", "added"])
+                change(() => Library.setHomeRowHidden(row, true))
+            compare(rowsNow(), "continue")
+            compare([topOf(find("heroBlock")), topOf(find("homeRow_continue"))], [428, 670])
+            keyClick(Qt.Key_Down)
+            tryVerify(() => column().lift === 1)
+            compare([topOf(find("heroBlock")), topOf(find("homeRow_continue"))], [214, 456])
+        }
+
         function test_the_empty_home_is_at_rest() {
             start("empty")
             tryVerify(() => bottomOf(find("heroBlock")) === 646)

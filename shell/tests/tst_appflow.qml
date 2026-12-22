@@ -263,6 +263,28 @@ Item {
 
         // ---- Home and Close ---------------------------------------------------------------------
 
+        // RUY-2100: the focus says whether the rows are up; a game that ends itself gives it back to where it was.
+        function test_a_game_that_ends_leaves_home_as_it_was_opened_data() {
+            return [{ tag: "from Play", down: false }, { tag: "from a card", down: true }]
+        }
+        function test_a_game_that_ends_leaves_home_as_it_was_opened(data) {
+            start()
+            const column = find("homeColumn")
+            compare(column.lift, 0, "a sign-in starts at rest")
+            if (data.down) {
+                keyClick(Qt.Key_Down)
+                tryVerify(() => column.lift === 1)
+            }
+            const app = playRacer()
+            compare(column.lift, data.down ? 1 : 0)
+            Session.mockEndFromOutside(Session.running[0].instance)
+            tc.shell.removeApp(app)
+            tryVerify(() => find(data.down ? "homeColumn" : "homePlay").activeFocus, 2000)
+            tryVerify(() => Session.running.length === 0)
+            wait(Theme.glideMs + 50)
+            compare(column.lift, data.down ? 1 : 0)
+        }
+
         function test_home_leaves_the_game_running_with_its_card_focused_and_accept_resumes() {
             start()
             const app = playRacer()
@@ -273,6 +295,7 @@ Item {
             keyClick(Qt.Key_Return)                          // Home
             tryVerify(() => !tc.shell.appOpen, 2000)
             tryVerify(() => find("homeRow_continue").focused, 2000, "the focus is on the Recent row")
+            tryVerify(() => find("homeColumn").lift === 1, 2000, "so the rows are up")
             const card = find(tc.racerCard)
             verify(card, "the game's card is there")
             verify(card.focused, "and focused")

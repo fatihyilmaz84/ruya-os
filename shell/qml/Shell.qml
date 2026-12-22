@@ -451,6 +451,8 @@ FocusScope {
     // Home: the item that had focus before a page or the overlay, else Play.
     function focusHome() {
         const saved = homeSavedFocus
+        if (saved && !home.shown)
+            return              // asked while the last app's window goes: dropRecord asks again once Home takes the focus
         homeSavedFocus = null
         if (saved && saved.enabled && saved.visible)
             saved.forceActiveFocus()
@@ -962,6 +964,8 @@ FocusScope {
             return
         }
         dropCloseScreen()               // another game is started from the Hub while one closes: its splash takes over
+        if (!pageOpen && !systemPanel.open)
+            rememberHomeFocus()         // a game that ends gives Home back as it was left: the rows up, or at rest
         const rom = item ?? ""
         // Already on screen behind Home or the menu: bring it back. Never for a ROM (its appId is "" here, so
         // windowOf finds nothing): its app's window may be playing another ROM; LaunchItem's "already-running"
@@ -2253,8 +2257,8 @@ FocusScope {
             heroArt.show(libraryEmpty ? null : heroItem)
     }
 
-    // The home item to give focus back to after a page or the overlay (set by rememberHomeFocus,
-    // used once by focusHome). After an app closes, focus goes to Play.
+    // The home item to give focus back to after a page, the overlay or an app started from Home (set by
+    // rememberHomeFocus, used once by focusHome); without one, focus goes to Play.
     property Item homeSavedFocus: null
 
     function rememberHomeFocus() {
