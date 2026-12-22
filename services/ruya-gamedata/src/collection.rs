@@ -22,12 +22,11 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, TryLockError};
 
-use crate::fsio::poisoned;
+use crate::fsio::{poisoned, StateStore};
 use crate::index::{
     Change, Entry, Filter, Index, ManageFilter, Member, INTERNAL_LOCATION, MAX_INDEX, MAX_PAGE,
 };
 use crate::layout;
-use crate::mover::StateStore;
 use crate::status::Status;
 use ruya_systems::{System, Systems};
 
@@ -683,7 +682,7 @@ mod tests {
         fail: bool,
     }
 
-    impl crate::mover::StateStore for MemStore {
+    impl crate::fsio::StateStore for MemStore {
         fn write_index(&mut self, text: &str) -> std::io::Result<()> {
             if self.fail {
                 return Err(std::io::Error::other("read-only"));

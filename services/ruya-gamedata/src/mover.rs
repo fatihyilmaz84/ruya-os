@@ -27,7 +27,7 @@
 //!    row for it, and is still filed by its signature) and its
 //!    title the first member's file stem (`ruya_systems::title`; the first
 //!    member is the descriptor of a set), cut to `MAX_TITLE` at a character boundary;
-//! 2. a duplicate: the same system (or a new entry that needs one, or an entry that needs one is
+//! 2. a duplicate (`twins.rs`): the same system (or a new entry that needs one, or an entry that needs one is
 //!    known: A18 point 7) and the same member sha1s as an entry of the index or an earlier one of
 //!    this job (a set by its whole list of member sha1s, never the primary alone; a single file also when it is a
 //!    member of a known set, so it is not counted twice; not one with a copier header, whose sha1
@@ -69,21 +69,21 @@
 //! no lock; the write lock is held for the swap only.
 
 use sha1::{Digest, Sha1};
-use std::collections::{HashMap, HashSet};
-use std::io::{self, Read, Seek, Write};
+use std::collections::HashSet;
+use std::io::{self, Read, Write};
 
 use crate::collection::{IndexWrite, Shared};
 use crate::entry_rules::{self, EntryFault, MemberRef};
-use crate::index::{Change, Entry, Index, Member, Shape, MAX_TITLE};
+use crate::fsio::{CollectionFs, Staging, StateStore, PENDING_FILE};
+use crate::index::{Change, Entry, Member, Shape, MAX_TITLE};
 use crate::layout;
-use crate::pending::{PendingSet, Plan, PENDING_FILE};
+use crate::pending::{PendingSet, Plan};
 use crate::status::Status;
+use crate::twins::Known;
 use ruya_ids::{ENTRY_ID_BYTES, ROM_RESERVE_BYTES};
 use ruya_romimport_wire::wire::Wanted;
 use ruya_systems::{after_header, display_text, Group, OpenOnRead, ReadAt, Signed, Systems};
 
-/// The import's staging folder (`tmpfiles.d/ruyaos.conf`, 2770 ruya-gamedata:ruya-romstage).
-pub const STAGE_DIR: &str = "/var/lib/ruyaos/romstage";
 /// How many times a new id is drawn when an entry has it already.
 const ID_DRAWS: usize = 4;
 
@@ -177,67 +177,6 @@ pub struct StagedEntry {
     pub from_archive: bool,
 }
 
-/// What `fstat` of an opened staged file says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StagedStat {
-    pub regular: bool,
-    pub links: u64,
-    pub uid: u32,
-    pub size: u64,
-}
-
-/// The job's staging folder `<job>/` (`StageJob` on Linux, a fake in tests).
-pub trait Staging {
-    type File: Read + Seek;
-    /// Open `<job>/<staged>` for reading (never through a link) and `fstat` the handle.
-    fn open(&mut self, staged: u32) -> io::Result<(Self::File, StagedStat)>;
-    /// Remove `<job>/<staged>`.
-    fn remove(&mut self, staged: u32) -> io::Result<()>;
-}
-
-/// The collection's writes, below its root (`CollectionDir`, or a fake in tests). `dir` is a
-/// system folder (`layout::system_dir`), `id` an entry id.
-pub trait CollectionFs {
-    /// An open hidden set folder.
-    type Set;
-    type File: Write;
-    /// A member of an open set folder, opened again for reading.
-    type Member: Read + Seek;
-    /// Make `<dir>/.<id>/` (0700) empty: whatever is there is removed first, never followed.
-    fn start_set(&mut self, dir: &str, id: &str) -> io::Result<Self::Set>;
-    /// Create the member `name` in the set folder, exclusively, with mode 0644.
-    fn create(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::File>;
-    /// Flush a member's bytes (`fsync`).
-    fn finish(&mut self, file: Self::File) -> io::Result<()>;
-    /// Open the member `name` of the set folder for reading, never through a link (the mover's
-    /// confirm read of its own copy, ADR-048 A18 point 6).
-    fn open_member(&mut self, set: &Self::Set, name: &str) -> io::Result<Self::Member>;
-    /// Flush the set folder, rename `<dir>/.<id>` to `<dir>/<id>` and flush `<dir>`.
-    fn commit_set(&mut self, set: Self::Set, dir: &str, id: &str) -> io::Result<()>;
-    /// Remove `<dir>/<name>` (a set folder or a hidden one) and what is in it, never through a
-    /// link; nothing there is not an error.
-    fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()>;
-    /// Rename the set folder `<from>/<id>` to `<to>/<id>` whole (FixMatch of the system; `<to>`
-    /// made 0700 when missing), then flush both folders (and the root when `<to>` is new).
-    /// Nothing at `<from>/<id>` is `NotFound` (a live FixMatch fails on it; the take-back and the
-    /// sweep read it as "moved already", [`moved_already`]); a folder at `<to>/<id>` as well is
-    /// `AlreadyExists`, and nothing moves.
-    fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()>;
-}
-
-/// The service's state files: the index and the pending sets (`StateDir`, or a fake in tests).
-pub trait StateStore {
-    /// Write `index.json` atomically (0600).
-    fn write_index(&mut self, text: &str) -> io::Result<()>;
-    /// Write `pending.json` atomically (0600).
-    fn write_pending(&mut self, text: &str) -> io::Result<()>;
-    /// `pending.json`; `None` when there is none.
-    fn read_pending(&self) -> io::Result<Option<String>>;
-    /// `index.json` as it is on disk (`None` when there is none): read back only when its write
-    /// reported an error (`Shared::write`).
-    fn read_index(&self) -> io::Result<Option<String>>;
-}
-
 /// What one job needs besides its entries.
 pub struct Job<'a, C: CollectionFs, S: Staging> {
     pub fs: &'a mut C,
@@ -280,116 +219,6 @@ pub enum Outcome {
 pub struct Moved {
     pub outcomes: Vec<Outcome>,
     pub added: Vec<String>,
-}
-
-/// The one duplicate rule (module docs, step 2), over any key of a member: the mover's is its
-/// sha1, the scan's prediction its (name, size) (ADR-048 A16 point 4, `scan.rs`). A set is a
-/// duplicate by the sorted keys of all its members, never one alone; a single file also when it is
-/// a member of a known set (by the mover's key never one with a copier header: its sha1 is of its
-/// dump, a set member's of the whole file); and only within its group: a known entry of the same system, or of any
-/// system for a new entry that needs one (`""`), as that entry could be filed under any; and a
-/// known entry that needs one (`""`) is a twin of a new entry of any system (A18 point 7).
-pub(crate) struct Twins<K> {
-    /// A set's sorted member keys -> the systems of the entries that have them.
-    sets: HashMap<Vec<K>, Vec<String>>,
-    /// Any member's key -> the systems of the entries that have it.
-    files: HashMap<K, Vec<String>>,
-}
-
-impl<K: Clone + Eq + Ord + std::hash::Hash> Twins<K> {
-    pub(crate) fn new() -> Twins<K> {
-        Twins {
-            sets: HashMap::new(),
-            files: HashMap::new(),
-        }
-    }
-
-    /// The members' keys, sorted: a set's key, whatever the order of its members.
-    fn set_key(keys: &[K]) -> Vec<K> {
-        let mut key = keys.to_vec();
-        key.sort();
-        key
-    }
-
-    /// An entry of `system` with members of `keys` is known from now on.
-    pub(crate) fn remember(&mut self, system: &str, keys: &[K]) {
-        let push = |list: &mut Vec<String>| {
-            if !list.iter().any(|s| s == system) {
-                list.push(system.to_owned());
-            }
-        };
-        if keys.len() > 1 {
-            push(self.sets.entry(Self::set_key(keys)).or_default());
-        }
-        for k in keys {
-            push(self.files.entry(k.clone()).or_default());
-        }
-    }
-
-    /// An entry of `system` (`""`: a new one that needs a system) with members of `keys` would be
-    /// a duplicate. A known entry of `""` is a twin of a new entry of any system (ADR-048 A18
-    /// point 7: the same disc imported once as `""` and once signed is one disc).
-    pub(crate) fn duplicate(&self, system: &str, keys: &[K]) -> bool {
-        let same = |systems: &Vec<String>| {
-            system.is_empty() || systems.iter().any(|s| s.is_empty() || s == system)
-        };
-        match keys {
-            [one] => self.files.get(one).is_some_and(same),
-            _ => self.sets.get(&Self::set_key(keys)).is_some_and(same),
-        }
-    }
-}
-
-/// What the collection and the job so far hold, for the duplicate rule (an import's and
-/// FixMatch's, `manage.rs`): the members' sha1s, and the ids taken.
-pub(crate) struct Known {
-    twins: Twins<String>,
-    ids: HashSet<String>,
-}
-
-fn sha1s(members: &[Member]) -> Vec<String> {
-    members.iter().map(|m| m.sha1.clone()).collect()
-}
-
-impl Known {
-    pub(crate) fn of(index: &Index) -> Known {
-        Known::build(index, None)
-    }
-
-    /// As [`Self::of`], but entry `id` does not count as a twin: FixMatch's fix of that entry is
-    /// not a duplicate of itself (a needs-a-system entry is a twin of any system, A18 point 7).
-    /// Its id stays taken.
-    pub(crate) fn of_except(index: &Index, id: &str) -> Known {
-        Known::build(index, Some(id))
-    }
-
-    fn build(index: &Index, except: Option<&str>) -> Known {
-        let mut known = Known {
-            twins: Twins::new(),
-            ids: HashSet::new(),
-        };
-        for e in index.all() {
-            if except == Some(e.id.as_str()) {
-                known.ids.insert(e.id.clone());
-            } else {
-                known.remember(&e.system, &e.id, &e.members);
-            }
-        }
-        // A left-out entry's id stays its own: it is written back and may be read again.
-        known.ids.extend(index.kept_ids().iter().cloned());
-        known
-    }
-
-    fn remember(&mut self, system: &str, id: &str, members: &[Member]) {
-        self.twins.remember(system, &sha1s(members));
-        self.ids.insert(id.to_owned());
-    }
-
-    /// Module docs, step 2: an entry of `system` (`""`: a new one that needs a system) with these
-    /// members would be a duplicate.
-    pub(crate) fn duplicate(&self, system: &str, members: &[Member]) -> bool {
-        self.twins.duplicate(system, &sha1s(members))
-    }
 }
 
 /// Step 1 of the module docs: the entry's form and its title (its group is [`decide`]'s).
@@ -698,7 +527,7 @@ fn new_id(
             Status::Failed
         })?;
         let id = ruya_ids::entry_id_from(bytes);
-        if !known.ids.contains(&id) {
+        if !known.has_id(&id) {
             return Ok(id);
         }
     }
@@ -892,8 +721,8 @@ pub fn import<C: CollectionFs, S: Staging>(
 mod tests {
     use super::*;
     use crate::collection::Collection;
-    use crate::fsio::{free_bytes, CollectionDir, StateDir};
-    use crate::index::{INDEX_FILE, MAX_INDEX, MAX_MEMBERS};
+    use crate::fsio::{free_bytes, CollectionDir, StagedStat, StateDir};
+    use crate::index::{Index, INDEX_FILE, MAX_INDEX, MAX_MEMBERS};
     use crate::layout::NEEDS_SYSTEM_DIR;
     use crate::pending::{pending_text, sweep, sweep_staging, Swept};
     use crate::testsupport::{

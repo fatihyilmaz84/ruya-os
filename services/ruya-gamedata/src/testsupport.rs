@@ -7,12 +7,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::collection::{Collection, Shared};
-use crate::fsio::{CollectionDir, OpenSet, StateDir};
-use crate::index::{Index, MAX_INDEX};
-use crate::mover::{
-    copy_hashing, import, CollectionFs, Job, Moved, Outcome, StagedEntry, StagedMember, StagedStat,
-    Staging, StateStore,
+use crate::fsio::{
+    CollectionDir, CollectionFs, OpenSet, StagedStat, Staging, StateDir, StateStore,
 };
+use crate::index::{Index, MAX_INDEX};
+use crate::mover::{copy_hashing, import, Job, Moved, Outcome, StagedEntry, StagedMember};
 use crate::pending::{parse_pending, sweep, PendingSet, Swept};
 use crate::status::Status;
 use ruya_ids::ENTRY_ID_BYTES;

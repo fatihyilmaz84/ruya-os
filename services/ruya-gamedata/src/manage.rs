@@ -14,7 +14,7 @@
 //!
 //! **FixMatch**: exactly one of `title` (white space trimmed, then display text of at most
 //! `MAX_TITLE` bytes), `system` (a system of systems.toml, never the duplicate of an entry of that
-//! system: the import's rule, `mover::Known`; the entry's match is dropped, `Entry::filed`) or
+//! system: the import's rule, `twins::Known`; the entry's match is dropped, `Entry::filed`) or
 //! `match` (a row's sha1 in the entry's system's identification table, `ident::Tables`, else
 //! `not-found`; `Entry::matched`: the row's title, unless the title is the player's, and region).
 //! A title becomes the player's (`Entry::titled`), which a later match keeps. A title or a match is
@@ -34,12 +34,13 @@ use std::collections::HashSet;
 
 use crate::art::ArtStore;
 use crate::collection::{IndexWrite, Shared};
+use crate::fsio::{CollectionFs, StateStore, PENDING_FILE};
 use crate::ident::Tables;
 use crate::index::{Change, MAX_PAGE, MAX_TITLE};
 use crate::layout;
-use crate::mover::{CollectionFs, Known, StateStore};
-use crate::pending::{moved_already, PendingSet, Plan, PENDING_FILE};
+use crate::pending::{moved_already, PendingSet, Plan};
 use crate::status::Status;
+use crate::twins::Known;
 use ruya_systems::display_text;
 
 /// FixMatch's fix: exactly one of its three keys, each checked for its form ([`Fix::new`]).
