@@ -401,6 +401,72 @@ Item {
             LiveRows.verifySame(tc, other, "a card of another row")
         }
 
+        // What is wrong with a row at rest, "" when nothing: every place in sight holds its own card, nothing else is drawn
+        // there, and the current card is the wanted one, whole inside the safe area.
+        function rowFault(ids, currentId) {
+            const l = list("one")
+            const r = row("one")
+            if (r.currentId !== currentId || l.currentItem?.itemId !== currentId)
+                return "the current card is " + r.currentId + " / " + l.currentItem?.itemId + ", not " + currentId
+            const x = card => card.x - l.contentX
+            const cards = [...l.contentItem.children].filter(c => c.itemId !== undefined && c.visible)
+            if (x(l.currentItem) < 95.5 || x(l.currentItem) + 224 > 1920 - 95.5)
+                return currentId + " is at " + x(l.currentItem)
+            const first = x(l.currentItem) - ids.indexOf(currentId) * 248       // where that puts the row's first card
+            if (first > 96.5 || (ids.length > 7 && first + ids.length * 248 - 24 < 1920 - 96.5))
+                return "the row starts at " + first
+            for (let i = 0; i < ids.length; ++i) {
+                const place = first + i * 248
+                if (place + 224 <= 0 || place >= 1920)
+                    continue
+                const here = cards.filter(c => Math.abs(x(c) - place) < 124).map(c => c.itemId)
+                if (here.join() !== ids[i] || Math.abs(x(cards.find(c => c.itemId === ids[i])) - place) > 0.5)
+                    return "place " + i + " holds [" + here + "], not " + ids[i]
+            }
+            const strays = cards.filter(c => x(c) + 224 > 0 && x(c) < 1920
+                                             && (x(c) < first - 1 || x(c) > first + (ids.length - 1) * 248 + 1))
+            return strays.length > 0 ? "drawn outside the row: " + strays.map(c => c.itemId) : ""
+        }
+        // A long row whose cards change places: the view takes the moves in one by one, and the scroll may not get between.
+        function test_every_card_is_in_its_place_after_a_move_data() {
+            const moved = (ids, from, to) => { const out = ids.slice(); out.splice(to, 0, out.splice(from, 1)[0]); return out }
+            return [{ tag: "first to the end", change: (ids, at) => moved(ids, 0, ids.length - 1) },
+                    { tag: "current to the end", change: (ids, at) => moved(ids, at, ids.length - 1) },
+                    { tag: "first to the middle", change: (ids, at) => moved(ids, 0, ids.length >> 1) },
+                    { tag: "last to the front", change: (ids, at) => moved(ids, ids.length - 1, 0) },
+                    { tag: "reverse", change: (ids, at) => ids.slice().reverse() },
+                    { tag: "half of them leave", change: (ids, at) => ids.filter((id, i) => i === at || i % 2 === 1) },
+                    { tag: "as many join between", change: (ids, at) => ids.reduce((out, id) => out.concat("new" + id, id), []) }]
+        }
+        function test_every_card_is_in_its_place_after_a_move(data) {
+            const faults = []
+            for (const n of [6, 7, 8, 10, 14, 24, 40]) {
+                const ids = Array.from({ length: n }, (_, i) => "i" + i)
+                // The current card, and last the row at its first card without the player: it stays at the first.
+                for (const [at, inside] of [[0, true], [1, true], [n >> 1, true], [n - 2, true], [n - 1, true], [0, false]]) {
+                    make([{ id: "one", title: "One", ids: ids }])
+                    if (!inside)
+                        above.forceActiveFocus()
+                    compare(tc.column.inRows, inside)
+                    row("one").show(at)
+                    tryCompare(row("one"), "currentId", ids[at])
+                    tryVerify(() => rowFault(ids, ids[at]) === "", 1000, "before: " + rowFault(ids, ids[at]))
+                    const after = data.change(ids, at)
+                    tc.column.rows = [{ id: "one", title: "One", ids: after }]
+                    const wanted = inside ? ids[at] : after[0]
+                    let fault = ""
+                    for (let i = 0; i < 30 && (i < 3 || fault !== ""); ++i) {
+                        wait(10)
+                        fault = rowFault(after, wanted)
+                    }
+                    if (fault !== "")
+                        faults.push(n + " cards, " + (inside ? "on " + at : "not in the row") + ": " + fault)
+                    tc.column.destroy()
+                }
+            }
+            compare(faults.join("; "), "")
+        }
+
         // What arrives in front of the first card while the player is on the hero is what the hero shows.
         function test_a_row_at_its_first_card_stays_there_while_the_player_is_not_in_it() {
             make()
