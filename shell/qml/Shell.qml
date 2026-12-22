@@ -992,7 +992,9 @@ FocusScope {
         }
         dropCloseScreen()               // another game is started from the Hub while one closes: its splash takes over
         const rom = item ?? ""
-        if (!systemPanel.open)          // the Hub's starts leave it: the game started from Home may come in front again
+        // From the Hub or over another app the place stays: the game started from Home may come in front again.
+        const fromHome = !systemPanel.open && !focusedApp
+        if (fromHome)
             gameReturn = homePlaceOf(rom !== "" ? rom : Library.itemForApp(appId).id)
         // Already on screen behind Home or the menu: bring it back. Never for a ROM (its appId is "" here, so
         // windowOf finds nothing): its app's window may be playing another ROM; LaunchItem's "already-running"
@@ -1003,7 +1005,8 @@ FocusScope {
             return
         }
         launchState = { appId: appId, item: rom, title: title, picture: picture ?? "", profile: Profiles.activeProfile,
-                        ok: false, instance: "", slow: false, restore: Window.activeFocusItem, started: false }
+                        ok: false, instance: "", slow: false, restore: Window.activeFocusItem, started: false,
+                        fromHome: fromHome }
         launchStillTimer.restart()
         // The player's pads first (RUY-837): a game that opens its pad once at start-up must find it,
         // and its ACL, before it runs. Input answers when they are ready, or after at most 1 s; then
@@ -1093,7 +1096,7 @@ FocusScope {
             target.forceActiveFocus()
         else if (restoreFocus || !whosPlaying.pausing)  // "Who's playing?" keeps the focus until it closes (focusApp)
             focusCurrent()
-        if (restoreFocus)
+        if (restoreFocus && st.fromHome)
             gameReturn = null           // no game to come back from
     }
 
@@ -2293,8 +2296,9 @@ FocusScope {
 
     // Where on Home the game now in front was started or resumed: { item, row (its row's id; "" on the hero), button (the
     // hero's, else null), used }, or null (02 §1.10 "Coming back from a game"). Set by launchApp alone. It lasts as long as
-    // that game is in front: until Home has the focus again (focusHome), the launch fails (endLaunch), the game ends behind
-    // another one or the profile leaves. Pages and the Hub never write it.
+    // that game is in front: until Home has the focus again (focusHome; between two windows of the game, until a page opens
+    // there), its launch fails (endLaunch), the game ends behind another one or the profile leaves. An app started from the
+    // Hub or over the game leaves it.
     property var gameReturn: null
 
     // The place of the player's focus on Home for a launch of `item`; null when the launch is not Home's: another item, or
@@ -2331,6 +2335,8 @@ FocusScope {
         while (p && p !== home && p !== sectionNav)
             p = p.parent
         homeSavedFocus = p ? f : null
+        if (gameReturn && gameReturn.used)
+            gameReturn = null           // the player went on from Home between two windows of the game
     }
 
     function playHero() {

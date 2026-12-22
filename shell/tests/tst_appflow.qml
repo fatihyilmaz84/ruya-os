@@ -451,6 +451,60 @@ Item {
             tryCompare(tc.shell, "gameReturn", null)
         }
 
+        // Between two windows of the game the player goes on from its card: Back from a page is where that page was opened,
+        // and the game's end moves nothing.
+        function test_a_page_opened_between_two_windows_ends_the_place() {
+            start()
+            tc.shell.windowGapMs = 600000
+            downTo("continue")
+            const id = find("homeColumn").currentId
+            const app = playRacer()
+            tc.shell.removeApp(app)
+            onCard("continue", id)
+            keyClick(Qt.Key_Up)
+            atRest("homePlay")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("homeDetails").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "appDetail")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "")
+            verify(tc.shell.gapInstance !== "", "still between two windows")
+            atRest("homeDetails")
+            Session.mockEndFromOutside(Session.running[0].instance)
+            tryVerify(() => Session.running.length === 0)
+            tryCompare(tc.shell, "gapInstance", "")
+            atRest("homeDetails")
+        }
+
+        // An app started over the game (a notification's) that ends, or never starts: the game's place is as it was.
+        function test_an_app_started_over_the_game_leaves_its_place_data() {
+            return [{ tag: "it ends", fails: false }, { tag: "it fails", fails: true }]
+        }
+        function test_an_app_started_over_the_game_leaves_its_place(data) {
+            start()
+            downTo("continue")
+            const id = find("homeColumn").currentId
+            const racer = playRacer()
+            tc.shell.openNotificationSource({ appId: "org.example.Puzzle" })
+            verify(tc.shell.launching)
+            if (data.fails) {
+                tc.shell.endLaunch(true)
+            } else {
+                tryVerify(() => Session.running.length === 2)
+                const puzzle = createTemporaryObject(appComponent, host, { appId: "org.example.Puzzle" })
+                tc.shell.addApp(puzzle, "p2")
+                tryVerify(() => puzzle.activeFocus, 2000)
+                Session.mockEndFromOutside(Session.running.find(r => r.appId === "org.example.Puzzle").instance)
+                tc.shell.removeApp(puzzle)
+                tryVerify(() => Session.running.length === 1)
+            }
+            tryVerify(() => racer.activeFocus, 2000, "the game is in front again")
+            leave("itself", racer)
+            onCard("continue", id)
+            compare(tc.shell.gameReturn, null)
+        }
+
         function test_home_leaves_the_game_running_with_its_card_focused_and_accept_resumes() {
             start()
             keyClick(Qt.Key_Down)                            // from its card
