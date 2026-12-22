@@ -81,6 +81,10 @@ jobs:
         run: |
           pwsh -NoProfile -File scripts/lint-duplicates.ps1
           pwsh -NoProfile -File scripts/lint-duplicates.ps1 -SelfTest
+      - name: ADR reference lint (every ADR, amendment and point named in a tracked file exists, RUY-1921)
+        run: |
+          pwsh -NoProfile -File scripts/lint-adr-refs.ps1
+          pwsh -NoProfile -File scripts/lint-adr-refs.ps1 -SelfTest
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
