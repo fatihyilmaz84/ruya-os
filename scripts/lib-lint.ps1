@@ -2,7 +2,7 @@
 # Works on Windows PowerShell 5.1 and on pwsh (Linux).
 #
 # Every lint starts with $ErrorActionPreference = "Stop" (lint-exception-traps.ps1 asks for it), so a missing or
-# unreadable file ends it red. Two things that line cannot do are here.
+# unreadable file ends it red. Two things that line cannot do are here, and the lints' C#.
 
 # A folder with nothing in it, or a filter that matches nothing any more, is no error to a cmdlet.
 function Assert-Read([int]$Count, [string]$What) {
@@ -19,4 +19,15 @@ function Run-Native([string]$exe, [string[]]$arguments) {
         $out = & $exe @arguments 2>&1 | ForEach-Object { "$_" }
         return @{ code = $LASTEXITCODE; out = ($out -join "`n") }
     } finally { $ErrorActionPreference = $old }
+}
+
+# The class $Name out of C# source (C# 5 only: Windows PowerShell 5.1 compiles with the .NET Framework compiler). A loaded
+# type stays for the life of the PowerShell process, so its name carries a hash of the source: a changed lint runs its new
+# code also in a session that ran the old one, as revert-check.ps1's do (RUY-2080).
+function Get-CSharpType([string]$Name, [string]$Source) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Source)) } finally { $sha.Dispose() }
+    $space = "Lint_" + ([BitConverter]::ToString($hash, 0, 8) -replace '-', '')
+    if (-not ("$space.$Name" -as [type])) { Add-Type -TypeDefinition "namespace $space {`n$Source`n}" }
+    return ("$space.$Name" -as [type])
 }

@@ -32,12 +32,11 @@ param(
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 $areas = @("shell/qml", "shell/src", "shell/kit", "apps/*/qml", "apps/*/src", "services/*/src", "scripts")   # apps: RUY-1408
 $extensions = @(".qml", ".js", ".cpp", ".h", ".hpp", ".rs", ".sh", ".ps1")
 
-if (-not ("DupScan" -as [type])) {
-    # C# 5 only (Windows PowerShell 5.1 compiles with the .NET Framework compiler).
-    Add-Type -TypeDefinition @'
+$DupScan = Get-CSharpType "DupScan" @'
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -222,7 +221,6 @@ public static class DupScan
     }
 }
 '@
-}
 
 function Get-SourceFiles([string]$base) {
     $found = New-Object System.Collections.Generic.List[string]
@@ -260,7 +258,7 @@ function Get-SourceFiles([string]$base) {
 function Get-DuplicatePairs([string]$base, [int]$min, [int]$distinct) {
     if ($distinct -le 0) { $distinct = [Math]::Max(2, [int]($min / 4)) }
     $files = Get-SourceFiles $base
-    $regions = [DupScan]::Run($base, [string[]]$files, $min, $distinct)
+    $regions = $DupScan::Run($base, [string[]]$files, $min, $distinct)
     $pairs = [ordered]@{}
     foreach ($r in $regions) {
         $key = "$($r.A) | $($r.B)"

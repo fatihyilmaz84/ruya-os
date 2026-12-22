@@ -98,8 +98,7 @@ foreach ($f in $files) {
     }
 }
 
-if (-not ("QmlMembers" -as [type])) {
-    Add-Type -TypeDefinition @'
+$QmlMembers = Get-CSharpType "QmlMembers" @'
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -255,17 +254,16 @@ public static class QmlMembers
     }
 }
 '@
-}
 $rels = @(); $scopes = @(); $texts = @()
 foreach ($f in $files) {
     $rels += Get-RelPath $f
     $scopes += $(if ($f.FullName.Substring($f.Base.Length) -match '^[\\/]kit[\\/]') { "kit" } else { $f.Base })
     $texts += [IO.File]::ReadAllText($f.FullName, $Utf8)
 }
-$own = [QmlMembers]::Run([string[]]$rels, [string[]]$scopes, [string[]]$texts)
+$own = $QmlMembers::Run([string[]]$rels, [string[]]$scopes, [string[]]$texts)
 foreach ($p in $own) { $problems.Add($p) }
 
 foreach ($p in $problems) { Write-Host "    $p" -ForegroundColor Yellow }
 if ($problems.Count -gt 0) { exit 1 }
-Write-Host "    ok: no QML property shadows a member of QQuickItem or of its own base type ($([QmlMembers]::Declared) declarations)"
+Write-Host "    ok: no QML property shadows a member of QQuickItem or of its own base type ($($QmlMembers::Declared) declarations)"
 exit 0

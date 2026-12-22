@@ -3388,6 +3388,14 @@ function Test-QmlTypesGuard {
     Record "qmltypes guard lint self-test (a module with headers and no guard is caught; a guarded one, a QML-only one and a commented call are judged right)" ($LASTEXITCODE -eq 0)
 }
 
+# RUY-2080: a lint's C# in a session that has already run another version of it, as after a revert-check.ps1 mutation.
+function Test-LintCSharp {
+    Step "lint C# self-check (changed source is compiled again, the same source is not)"
+    . (Join-Path $PSScriptRoot "lib-lint.ps1")
+    $types = foreach ($n in 1, 2, 1) { Get-CSharpType "LintProbe" "using System; public static class LintProbe { public static int Answer() { return $n; } }" }
+    Record "lint C# self-check (each version answers for itself: 1, 2, 1)" ((@($types | ForEach-Object { $_::Answer() }) -join ",") -eq "1,2,1" -and $types[0] -eq $types[2])
+}
+
 # RUY-2080: the member lint's base type rule (its other rules have their fixtures in Test-Tokens).
 function Test-QmlMembers {
     Step "QML member lint self-test (a property that a project base type already has)"
@@ -3473,6 +3481,7 @@ function Test-ScriptSelfChecks {
     Test-CMakeConfigureCapture
     Test-QmlNameParsing
     Test-AppLintCoverage
+    Test-LintCSharp
     Test-QmlMembers
     Test-Duplicates
     Test-KitBoundary
