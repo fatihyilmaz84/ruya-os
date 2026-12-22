@@ -291,6 +291,7 @@ Item {
             compare(tc.shell.lastPausingOverlay, "hub")
             guideDown()
             hub().open = false
+            wait(20)                                 // it is forgotten once the event is over
             compare(tc.shell.lastPausingOverlay, "hub", "not forgotten while Guide still pauses the game")
             hold().cancel()
             tryCompare(tc.shell, "lastPausingOverlay", "")
@@ -322,9 +323,9 @@ Item {
                 guideUp()
             Input.mockRemoveDevice(host.xbox)
             tryVerify(() => Input.players.length === 1 && Input.players[0].held === true, 2000, "seat 1 is held")
+            tryVerify(() => hubReady(), 2000, "the Hub is open")
             if (!data.releaseFirst)
                 guideUp()
-            tryVerify(() => hubReady(), 2000, "the Hub is open")
             verify(!hold().active && !hold().ringShown, "no ring left")
             wait(Theme.guideHoldMs)
             verify(hub().open && !hub().powerMode, "and it stays, without the power choices")
