@@ -151,8 +151,8 @@
       ends at the last heartbeat; sessions under 10 s are dropped;
     - a profile switch ends the previous profile's sessions;
     - raw sessions are kept 90 days, then rolled up into daily totals kept 24 months;
-    - the shell reads the active profile only: ListSessions and GetTotals answer "not-allowed"
-      for any other profile (the history of another profile is not browsable, admin or not).
+    - the shell reads the active profile only: ListSessions, GetTotals and GetLastPlayed answer
+      "not-allowed" for any other profile (the history of another profile is not browsable, admin or not).
 
   Session record (a{sv}), keys:
     app_id              s    Flatpak application id (a Steam game's session: Steam's)
@@ -369,6 +369,21 @@
       <arg name="status" type="s" direction="out"/>
       <arg name="today" type="s" direction="out"/>
       <arg name="rows" type="aa{sv}" direction="out"/>
+    </method>
+
+    <!-- When the profile last played each item (RUY-2120): Library1 item id ("flatpak:<app_id>",
+         "steam:<appid>", "rom:<entry-id>") to unix seconds, the end of its latest session; "now"
+         for an app that runs and has counted 10 s. An item with no session in the ledger is not in
+         it (never played, under 10 s in front, more than 24 months ago, or cleared). At most 1000
+         items, the ones played last. Same statuses as ListSessions; the map is empty unless "ok".
+         A session that ends later than the console's clock says it is now (the clock was wrong,
+         then or now) is served as one second before the session recorded after it, or before now
+         when it is the latest: such sessions keep their order, and none of them stays ahead of
+         what is played later. Its own time is served once the clock has reached it. -->
+    <method name="GetLastPlayed">
+      <arg name="profile" type="s" direction="in"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="last_played" type="a{sx}" direction="out"/>
     </method>
 
     <!-- Deletes the profile's whole ledger. With admin_id "" the profile must be the active one

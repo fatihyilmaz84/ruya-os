@@ -21,7 +21,8 @@
 # RomsManage.Play(<id>). The shell takes the request when the app that asked is the one in front (its window needs a moment
 # to be: the ask is repeated while the answer is `failed`, up to PLAT_RM_TRIES times, PLAT_RM_PAUSE seconds apart). Asserted:
 # Play answers ok with a request id; the shell's ManageResponse for it is ok; Session1.ListRunning has rom:<id>; the door's
-# journal shows ruya-session's launch record of the chip8 fixture with that ROM. The fixtures, the choice and the planted entry
+# journal shows ruya-session's launch record of the chip8 fixture with that ROM; after both ended, Session1.GetLastPlayed has
+# the ROM and the manager's Flatpak app, the ROM later, and again after a restart of ruya-session (RUY-2120). The fixtures, the choice and the planted entry
 # are removed at the end (also on an early end), and the VM is clean (no fixture ref, no remote, nothing of the fixtures runs).
 # `clean` removes every fixture. Copy and run (vm-queue.ps1 copies every vm-* file, the samples' files and lib/vm-*.sh):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-rom-manager-check.sh scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/
@@ -45,6 +46,24 @@ rm_candidate() { play_with_as_shell PlayWithCandidates ss "$pid" "$rm_item" | gr
 rm_running() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1 | grep -qF "\"$rm_item\""; }
 # rm_record <since> <entry id>: the door's journal has ruya-session's launch record of the fixture with that ROM.
 rm_record() { door_since "$1" | grep -qF ": launch record of $c8_app (rom $2)"; }
+# rm_in_front <instance>: the shell's report that this app is in front, for 16 s (the service drops a run under 10 s; the live
+# shell, which reports every 20 s, may say otherwise for one of the 2 s steps).
+rm_in_front() {
+    local i
+    for i in 1 2 3 4 5 6 7 8; do
+        as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ReportPresence sss "$pid" "$1" active >/dev/null 2>&1
+        sleep 2
+    done
+}
+# rm_order <what>: the profile's play record has the ROM and the Flatpak app, the ROM as the later one.
+rm_order() {
+    local out rom app
+    out="$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" GetLastPlayed s "$pid" 2>&1)"
+    rom="$(echo "$out" | sed -n "s/.*\"$rm_item\" \([0-9]*\).*/\1/p")"
+    app="$(echo "$out" | sed -n "s/.*\"flatpak:$image_app\" \([0-9]*\).*/\1/p")"
+    [ -n "$rom" ] && [ -n "$app" ] && [ "$rom" -gt "$app" ] && ok "$1: $rm_item ($rom) was played after flatpak:$image_app ($app)" \
+        || bad "$1: $rm_item at '$rom', flatpak:$image_app at '$app', want both and the ROM later: $(echo "$out" | cut -c1-300)"
+}
 # The fixture: the sample as an emulator of chip8 that plays the ROM its launch record holds, until it is stopped.
 rm_build() {
     sample_build "$c8_app" "$c8_bin" chip8 <<'EOF'
@@ -113,10 +132,21 @@ check_rom_manager_play() {
     wait_for "$mg_wait" rm_record "$t0" "$id" && ok "the door's journal has ruya-session's launch record of $c8_app (rom $id)" \
         || bad "no ': launch record of $c8_app (rom $id)' in the door's journal: $(door_since "$t0" | grep -F ': launch record of ' | tail -3 | tr '\n' ' ')"
 
-    echo "--- both end through Session1"
+    echo "--- each is in front long enough to count as played"
     game="$(as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1 | grep -o "ruya-app-[^\"]*$c8_app[^\"]*\.service" | head -1)"
-    [ -z "$game" ] || stop_app "$game" || bad "the game ($game) is still in ListRunning 15 s after Stop"
+    rm_in_front "$inst"
+    [ -z "$game" ] || rm_in_front "$game"
+
+    echo "--- both end through Session1, the game last"
     stop_app "$inst" || bad "$image_app ($inst) is still in ListRunning 15 s after Stop"
+    sleep 2
+    [ -z "$game" ] || stop_app "$game" || bad "the game ($game) is still in ListRunning 15 s after Stop"
+
+    echo "--- the play record names both, the game as the last played (what Home orders Continue playing by, RUY-2120)"
+    rm_order "GetLastPlayed"
+    systemctl restart ruya-session
+    wait_for "$mg_wait" systemctl is-active --quiet ruya-session || bad "ruya-session is not active after its restart"
+    rm_order "GetLastPlayed after a restart of ruya-session"
 }
 
 # What the mode made, removed: the choice, every instance and fixture, the planted entry and the game's data.

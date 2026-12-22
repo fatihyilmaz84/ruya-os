@@ -3,12 +3,13 @@
 #include "LibraryBackend.h"
 #include "MockHomeLayout.h"
 
+#include <QHash>
 #include <QPair>
 #include <QSet>
 
 #include <functional>
 
-// In-memory library: ten items (Steam and Flatpak, games and apps, varied last_played), in the
+// In-memory library: ten items (Steam and Flatpak, games and apps), in the
 // order of the contract. The scenario "empty" has no item. rescan() answers and changes nothing.
 // Steam items are per profile (ADR-045): the mock's three profiles (p1 Player One, p2 Ada, p3 Sam) and
 // nobody ("") have the Steam games, a profile made later (p4 on) has none. The mock plays ruya-session:
@@ -26,6 +27,9 @@ public:
     explicit MockLibraryBackend(QObject *parent = nullptr);
 
     bool isMock() const override { return true; }
+    // When the scenario's items were last played, by item id, but for Steam's: like Library1, the mock serves a last_played
+    // for Steam games only; the others' times are the play record's (Library hands them to the mock Usage, RUY-2120).
+    QHash<QString, qint64> playRecord() const { return m_playRecord; }
     void listItems() override;
     // Tests only: ask for the list, but deliver the reply (a snapshot of now) after ms.
     void listItemsDelayed(int ms);
@@ -150,6 +154,7 @@ private:
     // The status of a read call for profile and item ("ok" when it is a ROM item of the mock or a system it knows).
     QString playWithStatus(const QString &profile, const QString &item) const;
 
+    QHash<QString, qint64> m_playRecord;
     QList<LibraryItem> m_items; // every installed item, Steam ones included
     QString m_active; // Library1 ActiveProfile
     QList<LibraryRunner> m_runners;

@@ -1,7 +1,7 @@
 //! The play ledger's data (T-247): sessions, daily totals, the time zone and the calendar. Pure:
 //! no files, no clock. `usage_tracker.rs` does the live accounting, `usage_store.rs` the files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Sessions shorter than this are dropped (a launcher flash, a crash at start-up).
 pub const MIN_SESSION_SECS: u32 = 10;
@@ -15,6 +15,8 @@ pub const MAX_RAW_SESSIONS: usize = 5000;
 pub const MAX_ROWS: usize = 20_000;
 /// The most `ListSessions` returns.
 pub const MAX_LIST: usize = 1000;
+/// The most items `GetLastPlayed` returns.
+pub const MAX_LAST_PLAYED: usize = 1000;
 
 /// Why a session ended. `Quit`, `Crashed`, `Killed` and `LaunchFailed` are the `AppExited`
 /// reasons (`LaunchFailed` a run that reached running and then did not start its game, a `.play`
@@ -270,6 +272,40 @@ impl Ledger {
         map.into_values().collect()
     }
 
+    /// When each item was last played, at most `limit` items, the ones played last. Walks from the
+    /// newest record to the oldest. An end later than `now` is a wrong clock's: it counts as one
+    /// second before what was recorded after it, so such ends keep their order and none stays ahead
+    /// of what is played later.
+    pub fn last_played(
+        &self,
+        now: i64,
+        limit: usize,
+        open: &[SessionRecord],
+    ) -> HashMap<String, i64> {
+        // The sessions are in the order they were recorded; the rows, which are older, by day.
+        let mut rows: Vec<(&str, i64)> = self
+            .rows
+            .iter()
+            .map(|r| (r.item.as_str(), r.last))
+            .collect();
+        rows.sort_unstable_by_key(|(_, last)| std::cmp::Reverse(*last));
+        let sessions = open.iter().chain(self.sessions.iter().rev());
+        let mut after = now;
+        let mut latest: HashMap<&str, i64> = HashMap::new();
+        for (item, end) in sessions.map(|s| (s.item.as_str(), s.end)).chain(rows) {
+            let end = if end > now { after - 1 } else { end };
+            after = end;
+            let have = latest.entry(item).or_insert(end);
+            *have = (*have).max(end);
+        }
+        let mut all: Vec<(&str, i64)> = latest.into_iter().collect();
+        all.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        all.truncate(limit);
+        all.into_iter()
+            .map(|(item, end)| (item.to_owned(), end))
+            .collect()
+    }
+
     /// Sessions that ended at or after `since`, newest first (by start), at most `limit`.
     pub fn list(&self, since: i64, limit: usize, open: &[SessionRecord]) -> Vec<SessionRecord> {
         let mut all: Vec<SessionRecord> = self
@@ -398,6 +434,81 @@ mod tests {
         );
         assert_eq!(l.totals(Some(20_400), Some(20_400), &[]).len(), 1);
         assert_eq!(l.totals(Some(20_402), None, &[]).len(), 0);
+    }
+
+    /// The items of `last_played`, the last played first.
+    fn order(l: &Ledger, now: i64, limit: usize, open: &[SessionRecord]) -> Vec<String> {
+        let mut all: Vec<_> = l.last_played(now, limit, open).into_iter().collect();
+        all.sort_by_key(|(_, end)| std::cmp::Reverse(*end));
+        all.into_iter()
+            .map(|(item, _)| item.replace("flatpak:org.ruyaos.", ""))
+            .collect()
+    }
+
+    #[test]
+    fn last_played_is_the_latest_end_in_raw_rolled_and_open_sessions() {
+        let day = |d: i32| i64::from(d) * 86_400;
+        let mut l = Ledger::default();
+        for (app, d) in [
+            (A, 20_000),
+            (B, 20_001),
+            (A, 20_300),
+            ("org.ruyaos.Old", 19_990),
+        ] {
+            l.add(rec(app, day(d), 60, d));
+        }
+        l.roll_up(20_400, day(20_400));
+        assert!(l.sessions.is_empty(), "all rolled up");
+        l.add(rec(B, day(20_390), 60, 20_390));
+        let now = day(20_400);
+        let got = l.last_played(now, 10, &[]);
+        assert_eq!(got.len(), 3);
+        assert_eq!(got["flatpak:org.ruyaos.Racer"], day(20_300) + 60);
+        assert_eq!(got["flatpak:org.ruyaos.Puzzle"], day(20_390) + 60);
+        assert_eq!(order(&l, now, 10, &[]), ["Puzzle", "Racer", "Old"]);
+        assert_eq!(
+            order(&l, now, 2, &[]),
+            ["Puzzle", "Racer"],
+            "the last played stay"
+        );
+        let open = rec("org.ruyaos.Old", now - 60, 60, 20_399);
+        assert_eq!(order(&l, now, 10, &[open]), ["Old", "Puzzle", "Racer"]);
+    }
+
+    #[test]
+    fn a_session_from_a_wrong_clock_does_not_stay_in_front() {
+        let now = 20_400 * 86_400;
+        let year = 365 * 86_400;
+        let mut l = Ledger::default();
+        l.add(rec(B, now - 5000, 60, 20_399));
+        // The clock was a year ahead for one session.
+        l.add(rec(A, now + year, 60, 20_765));
+        assert_eq!(
+            order(&l, now, 10, &[]),
+            ["Racer", "Puzzle"],
+            "it was the last"
+        );
+        assert!(l.last_played(now, 10, &[])["flatpak:org.ruyaos.Racer"] < now);
+        l.add(rec(B, now - 100, 60, 20_399));
+        assert_eq!(order(&l, now, 10, &[]), ["Puzzle", "Racer"]);
+        assert_eq!(
+            l.last_played(now, 10, &[])["flatpak:org.ruyaos.Racer"],
+            now - 41
+        );
+    }
+
+    #[test]
+    fn a_clock_behind_every_session_keeps_the_order() {
+        // A console whose clock lost its battery, before it has reached a time server.
+        let now = 20_000 * 86_400;
+        let mut l = Ledger::default();
+        l.add(rec("org.ruyaos.Old", now + 86_400, 60, 20_001));
+        l.add(rec(B, now + 86_400, 60, 20_001));
+        l.roll_up(20_200, now + 200 * 86_400);
+        assert_eq!(l.rows.len(), 2);
+        l.add(rec(A, now + 300 * 86_400, 60, 20_300));
+        l.add(rec(B, now + 301 * 86_400, 60, 20_301));
+        assert_eq!(order(&l, now, 10, &[]), ["Puzzle", "Racer", "Old"]);
     }
 
     #[test]
