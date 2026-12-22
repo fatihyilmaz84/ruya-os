@@ -6004,6 +6004,11 @@ This can&apos;t be undone.</translation>
         <translation>Emulator</translation>
     </message>
     <message>
+        <location line="-1"/>
+        <source>Made for this game&apos;s file (recomp)</source>
+        <translation>Made for this game&apos;s file (recomp)</translation>
+    </message>
+    <message>
         <location line="+56"/>
         <source>No app here plays %1 games</source>
         <translation>No app here plays %1 games</translation>
