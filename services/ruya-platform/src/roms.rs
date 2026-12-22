@@ -33,6 +33,10 @@
 //!   and every fd of that call closed: a set is never split). A successful `OpenRom` leaves a
 //!   held-open record (instance, entry id) that ends with the instance or the profile, never with
 //!   a withdrawn grant (the fds stay valid) or a connection that left.
+//! - **OpenRomArt** answers up to 32 covers (A33): one art call in flight per instance, beside its
+//!   `OpenRom`; at most [`MAX_ART_FDS`] of the fds in flight are covers, reserved whole before
+//!   GameData1 is asked ([`fetch_art`], the manager's `OpenArt` too). An entry the instance may
+//!   not see, a missing one and one without art are left out alike.
 //!
 //! The flows that call GameData1 (`finish_lookup`, `answer_access`, `list_roms`, `open_rom`) take
 //! the core's lock only between the calls, never across one. Everything the adapter sends
@@ -46,17 +50,20 @@ use std::hash::{BuildHasher, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use ruya_ids::{valid_entry_id, valid_sha1, valid_system_id, MAX_ENTRY_MEMBERS, MAX_SYSTEM_ID};
+use ruya_ids::{
+    art_ids, valid_art_token, valid_entry_id, valid_sha1, valid_system_id, MAX_ENTRY_MEMBERS,
+    MAX_SYSTEM_ID,
+};
 use ruya_systems::Systems;
 
 use crate::capabilities::{known_system, State};
 use crate::door::{arg, with, Gate, Manager, Platform};
-use crate::gamedata::{Entry, Filter, GameData, GameDataStatus, RecordValue};
+use crate::gamedata::{Cover, Entry, Filter, GameData, GameDataStatus, RecordValue};
 use crate::grants::MAX_PER_INSTANCE;
 use crate::identity::{Caller, Identity};
 use crate::limits::{
-    MAX_FDS_IN_FLIGHT, MAX_PAGE, MAX_REFUSALS, MAX_REQUEST, MAX_ROM_ID, MAX_ROM_SCOPE, MAX_SHA1S,
-    REQUEST_FOR,
+    MAX_ART_FDS, MAX_FDS_IN_FLIGHT, MAX_PAGE, MAX_REFUSALS, MAX_REQUEST, MAX_ROM_ID, MAX_ROM_SCOPE,
+    MAX_SHA1S, REQUEST_FOR,
 };
 use crate::registry::Handler;
 use crate::roms_manage::{served_record, Table};
@@ -496,21 +503,31 @@ pub(crate) fn closed<N: ClosedNotice>(notices: &[N]) -> Vec<(String, EndedBy)> {
     notices.iter().filter_map(N::closing).collect()
 }
 
+/// What a call opens. An instance has one place for each, so its covers never wait for its ROM nor
+/// the other way round (ADR-048 A33 point 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Kind {
+    /// `OpenRom`: an entry's members.
+    Rom,
+    /// `OpenRomArt` and the manager's `OpenArt`: covers.
+    Art,
+}
+
 #[derive(Debug, Default)]
 struct FlightState {
-    /// The fds the door holds, every call together (every [`FdLease`]).
+    /// The fds the door holds, every call together.
     fds: usize,
-    /// The instances with an `OpenRom` in flight, each with the ticket of its seat.
-    opening: BTreeMap<Instance, u64>,
+    /// Those of them that are covers.
+    art: usize,
+    /// The calls in flight by what they open and for whom, each with the ticket of its seat.
+    opening: BTreeMap<(Kind, Instance), u64>,
     next: u64,
 }
 
-/// The door's fds in flight and its `OpenRom`s: [`MAX_FDS_IN_FLIGHT`] fds in all, counted by one
-/// [`FdLease`] per call whatever it opens (an `OpenRom`'s set, an `OpenRomArt`'s or a manager's
-/// `OpenArt`'s cover, [`fd_lease`]), and one
-/// `OpenRom` per instance (its [`Seat`]). Its own small lock, so a lease or a seat is released on
-/// drop without the core's; the core's lock may be held while this one is taken, never the other
-/// way round.
+/// The door's calls that hand out fds: [`MAX_FDS_IN_FLIGHT`] fds in all, at most [`MAX_ART_FDS`] of
+/// them covers, and one call of each [`Kind`] per instance (its [`Seat`]). Its own small lock, so a
+/// seat is released on drop without the core's; the core's lock may be held while this one is
+/// taken, never the other way round.
 #[derive(Debug, Clone, Default)]
 pub struct Flights(Arc<Mutex<FlightState>>);
 
@@ -521,34 +538,28 @@ impl Flights {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A lease that counts nothing yet: the call's share of the fds in flight.
-    pub(crate) fn lease(&self) -> FdLease {
-        FdLease {
-            flights: self.clone(),
-            fds: 0,
-        }
-    }
-
-    /// The instance's seat, `None` when it has an `OpenRom` in flight already.
-    fn seat(&self, instance: &Instance) -> Option<Seat> {
+    /// The instance's seat for a call that opens `kind`, `None` when it has one in flight already.
+    fn seat(&self, kind: Kind, instance: &Instance) -> Option<Seat> {
+        let place = (kind, instance.clone());
         let mut st = self.state();
-        if st.opening.contains_key(instance) {
+        if st.opening.contains_key(&place) {
             return None;
         }
         st.next += 1;
         let ticket = st.next;
-        st.opening.insert(instance.clone(), ticket);
+        st.opening.insert(place.clone(), ticket);
         drop(st);
         Some(Seat {
-            instance: instance.clone(),
+            flights: self.clone(),
+            place,
             ticket,
-            lease: self.lease(),
+            fds: 0,
         })
     }
 
     /// The instances that ended: a call still in flight for one of them hands out nothing.
     fn end_where(&self, gone: impl Fn(&Instance) -> bool) {
-        self.state().opening.retain(|i, _| !gone(i));
+        self.state().opening.retain(|(_, i), _| !gone(i));
     }
 
     /// The fds in flight now.
@@ -557,62 +568,60 @@ impl Flights {
     }
 }
 
-/// One call's fds in flight, given back when dropped (after the reply, or on any error): the one
-/// counter of [`MAX_FDS_IN_FLIGHT`] every fd the door hands out is drawn from.
+/// One call in flight: its instance's place and the fds it carries, both given back when dropped
+/// (after the reply, or on any error).
 #[derive(Debug)]
-pub struct FdLease {
+pub struct Seat {
     flights: Flights,
+    place: (Kind, Instance),
+    ticket: u64,
     fds: usize,
 }
 
-impl FdLease {
-    /// Counts `n` more fds in flight; false, and nothing counted, past [`MAX_FDS_IN_FLIGHT`].
+impl Seat {
+    /// Counts `n` more fds in flight; false, and nothing counted, past [`MAX_FDS_IN_FLIGHT`], or
+    /// past [`MAX_ART_FDS`] when they are covers.
     pub(crate) fn carry(&mut self, n: usize) -> bool {
         let mut st = self.flights.state();
-        if st.fds + n > MAX_FDS_IN_FLIGHT {
+        let art = match self.place.0 {
+            Kind::Rom => 0,
+            Kind::Art => n,
+        };
+        if st.fds + n > MAX_FDS_IN_FLIGHT || st.art + art > MAX_ART_FDS {
             return false;
         }
         st.fds += n;
+        st.art += art;
         self.fds += n;
         true
     }
 
     /// The call carries `n` fds after all (at most what it reserved): the rest is given back.
-    pub(crate) fn settle(&mut self, n: usize) {
-        let n = n.min(self.fds);
-        self.flights.state().fds -= self.fds - n;
-        self.fds = n;
+    fn settle(&mut self, n: usize) {
+        let back = self.fds - n.min(self.fds);
+        self.give_back(&mut self.flights.state(), back);
+        self.fds -= back;
     }
-}
 
-impl Drop for FdLease {
-    fn drop(&mut self) {
-        self.flights.state().fds -= self.fds;
+    fn give_back(&self, st: &mut FlightState, n: usize) {
+        st.fds -= n;
+        if self.place.0 == Kind::Art {
+            st.art -= n;
+        }
     }
-}
 
-/// One `OpenRom` in flight: its instance's place and the fds it carries (its lease), released
-/// when dropped (after the reply, or on any error).
-#[derive(Debug)]
-pub struct Seat {
-    instance: Instance,
-    ticket: u64,
-    lease: FdLease,
-}
-
-impl Seat {
     /// Is the instance still the one that took the seat (it did not end meanwhile)?
     fn current(&self) -> bool {
-        self.lease.flights.state().opening.get(&self.instance) == Some(&self.ticket)
+        self.flights.state().opening.get(&self.place) == Some(&self.ticket)
     }
 }
 
 impl Drop for Seat {
-    /// The place is given back; the lease, a field, drops right after.
     fn drop(&mut self) {
-        let mut st = self.lease.flights.state();
-        if st.opening.get(&self.instance) == Some(&self.ticket) {
-            st.opening.remove(&self.instance);
+        let mut st = self.flights.state();
+        self.give_back(&mut st, self.fds);
+        if st.opening.get(&self.place) == Some(&self.ticket) {
+            st.opening.remove(&self.place);
         }
     }
 }
@@ -637,47 +646,54 @@ impl<F> OpenedSet<F> {
         let seat = Arc::new(self.seat);
         self.members
             .into_iter()
-            .map(|(name, fd)| {
-                let held = Held {
-                    fd,
-                    _hold: seat.clone(),
-                };
-                (name, held)
-            })
+            .map(|(name, fd)| (name, Held::new(fd, &seat)))
             .collect()
     }
 }
 
-/// An fd on its way to the app, with what its call holds: an `OpenRom` member with the call's
-/// [`Seat`], an `OpenRomArt` cover with its [`FdLease`]. The fields drop in their order: the fd
-/// closes first, then this share of the hold goes (the last share releases it).
+/// A successful art call: the covers that opened, in the order of the ids asked, and their seat.
 #[derive(Debug)]
-pub struct Held<F, H = Seat> {
-    fd: F,
-    /// Held only to be dropped after `fd`.
-    _hold: Arc<H>,
+pub struct OpenedArt<F> {
+    covers: Vec<Cover<F>>,
+    seat: Seat,
 }
 
-impl<F, H> Held<F, H> {
+impl<F> OpenedArt<F> {
+    pub fn covers(&self) -> &[Cover<F>] {
+        &self.covers
+    }
+
+    /// The records for the reply, (entry id, art token, fd), each fd holding the call's seat as
+    /// [`OpenedSet::into_members`]'s do.
+    pub fn into_records(self) -> Vec<(String, String, Held<F>)> {
+        let seat = Arc::new(self.seat);
+        self.covers
+            .into_iter()
+            .map(|c| (c.id, c.token, Held::new(c.fd, &seat)))
+            .collect()
+    }
+}
+
+/// An fd on its way to the app, with its call's [`Seat`]. The fields drop in their order: the fd
+/// closes first, then this share of the seat goes (the last share releases it).
+#[derive(Debug)]
+pub struct Held<F> {
+    fd: F,
+    /// Held only to be dropped after `fd`.
+    _seat: Arc<Seat>,
+}
+
+impl<F> Held<F> {
+    fn new(fd: F, seat: &Arc<Seat>) -> Self {
+        Held {
+            fd,
+            _seat: seat.clone(),
+        }
+    }
+
     pub fn fd(&self) -> &F {
         &self.fd
     }
-}
-
-impl<F> Held<F, FdLease> {
-    /// One box art fd with its call's lease (`Roms.OpenRomArt`, `RomsManage.OpenArt`).
-    pub(crate) fn leased(fd: F, lease: FdLease) -> Self {
-        Held {
-            fd,
-            _hold: Arc::new(lease),
-        }
-    }
-}
-
-/// A lease of the door's one fd budget (the Roms handler's [`Flights`]), counting nothing yet:
-/// every fd either ROM door hands out is drawn from it (the manager door's OpenArt too, RUY-1834).
-pub(crate) fn fd_lease(door: &mut Platform) -> Result<FdLease, Status> {
-    Ok(handler(door)?.flights.lease())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1892,10 +1908,11 @@ pub async fn open_rom<G: GameData>(
         None => {
             // Only the entry's system tells whether one of the instance's `roms.<system>` keys
             // covers it: one lookup, then that key.
-            let Some(system) = app_view_entry(gd, rom).await?.map(|e| e.system) else {
+            let listed = app_view(gd, &[rom.to_owned()]).await?;
+            let Some(entry) = listed.into_iter().next() else {
                 return Err(Status::NotAllowed);
             };
-            let basis = Basis::System(system);
+            let basis = Basis::System(entry.system);
             if !with(core, |door| basis.holds(door, &who, rom)).ok_or(Status::Failed)?? {
                 return Err(Status::NotAllowed);
             }
@@ -1907,7 +1924,7 @@ pub async fn open_rom<G: GameData>(
     // The process holds each counted fd up to limits::FD_COPIES times (the peak is 2N per call:
     // GameData1's reply while it is read, the app's reply while it is sent), which the unit's
     // LimitNOFILE covers.
-    if !seat.lease.carry(MAX_ENTRY_MEMBERS) {
+    if !seat.carry(MAX_ENTRY_MEMBERS) {
         eprintln!(
             "ruya-platform: {} {}: OpenRom refused, {MAX_FDS_IN_FLIGHT} fds in flight",
             who.profile, who.scope
@@ -1927,7 +1944,7 @@ pub async fn open_rom<G: GameData>(
         );
         return Err(Status::Failed);
     }
-    seat.lease.settle(members.len());
+    seat.settle(members.len());
     with(core, |door| open_end(door, &who, rom, &basis, &seat)).ok_or(Status::Failed)??;
     Ok(OpenedSet { members, seat })
 }
@@ -1947,7 +1964,7 @@ fn open_begin<'a>(
     let rom = entry_id_arg(id)?;
     let seat = handler(door)?
         .flights
-        .seat(&instance(&who))
+        .seat(Kind::Rom, &instance(&who))
         .ok_or(Status::Busy)?;
     let basis = basis_of(door, &who, rom)?;
     Ok((who, rom, seat, basis))
@@ -2002,98 +2019,154 @@ fn open_end(
     Ok(())
 }
 
-/// The entry `rom` as an app may see it, one `ListEntries` of that id (GameData1's app view):
-/// `None` when it lists none, a missing id and an entry that needs a system alike.
-async fn app_view_entry<G: GameData>(
-    gd: &G,
-    rom: &str,
-) -> Result<Option<Entry<G::Record>>, Status> {
+/// The entries `ids` (at most a page) as an app may see them, one `ListEntries` (GameData1's app
+/// view): a missing id and an entry that needs a system are both not there.
+async fn app_view<G: GameData>(gd: &G, ids: &[String]) -> Result<Vec<Entry<G::Record>>, Status> {
     let filter = Filter {
-        ids: Some(vec![rom.to_owned()]),
+        ids: Some(ids.to_vec()),
         ..Filter::default()
     };
-    let entries = gd
-        .list_entries(&filter, 0, 1)
+    let mut entries = gd
+        .list_entries(&filter, 0, ids.len().min(MAX_PAGE as usize) as u32)
         .await
         .map_err(|_| Status::Failed)?;
-    Ok(entries.into_iter().find(|e| e.id == rom))
+    entries.retain(|e| ids.contains(&e.id));
+    Ok(entries)
 }
 
-/// `Roms.OpenRomArt(id)` from `caller` (RUY-1798): the read-only fd of the entry's box art,
-/// forwarded from GameData1 `OpenArt`, with OpenRom's grant rules and without its seat (no
-/// `busy`): one fd of the door's [`MAX_FDS_IN_FLIGHT`], counted by the call's own [`FdLease`].
-/// GameData1's OpenArt finds every entry of its index, those that need a system included, so the
-/// id is always looked up in the app's view first (`ListEntries`, what `ListRoms` lists), whatever
-/// the basis: an entry missing there is `not-found` for a held id and `not-allowed` for any other,
-/// and one whose record's `art` is "" is `no-art` before any fd is counted. With no grant at all
-/// nothing is asked of GameData1. The grant is checked again after OpenArt, as [`open_rom`] does.
+/// `Roms.OpenRomArt(ids)` from `caller` (RUY-1798, ADR-048 A33): the box art of the entries among
+/// `ids` the instance may see, with OpenRom's grant rules. With no ROM grant at all it is
+/// `not-allowed` and nothing is asked of GameData1. GameData1's OpenArt finds every entry of its
+/// index, those that need a system included, so the ids are always looked up in the app's view
+/// first (one `ListEntries`, what `ListRoms` lists), whatever the grants: an entry missing there,
+/// one the instance may not see and one whose record's `art` is "" are left out alike, before
+/// OpenArt is asked. The grants are read again after OpenArt, and what was withdrawn is left out.
 pub async fn open_rom_art<G: GameData>(
     core: &Mutex<Platform>,
     gd: &G,
     caller: &Caller<'_>,
-    id: &str,
+    ids: Vec<String>,
     now: Instant,
-) -> Result<Held<G::Fd, FdLease>, Status> {
-    let (who, rom, basis, mut lease) =
-        with(core, |door| art_begin(door, caller, id, now)).ok_or(Status::Failed)??;
-    let gone = if basis == Some(Basis::Held) {
-        Status::NotFound
-    } else {
-        Status::NotAllowed
-    };
-    let Some(entry) = app_view_entry(gd, rom).await? else {
-        return Err(gone);
-    };
-    let basis = match basis {
-        Some(basis) => basis,
-        None => {
-            let basis = Basis::System(entry.system);
-            if !with(core, |door| basis.holds(door, &who, rom)).ok_or(Status::Failed)?? {
-                return Err(Status::NotAllowed);
-            }
-            basis
+) -> Result<OpenedArt<G::Fd>, Status> {
+    let (who, ids, mut seat) = with(core, |door| {
+        let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
+        let ids = art_ids(ids).ok_or(Status::InvalidArgument)?;
+        if !may_open_some_rom(door, &who)? {
+            return Err(Status::NotAllowed);
         }
-    };
-    let has_art = entry
-        .record
+        let seat = art_seat(door, &who, ids.len())?;
+        Ok((who, ids, seat))
+    })
+    .ok_or(Status::Failed)??;
+    // The systems of the listed entries that have art, by id.
+    let systems: BTreeMap<String, String> = app_view(gd, &ids)
+        .await?
         .into_iter()
-        .any(|(key, value)| key == "art" && value.text().is_some_and(|t| !t.is_empty()));
-    if !has_art {
-        return Err(Status::NoArt);
-    }
-    if !lease.carry(1) {
+        .filter_map(|e| {
+            let has_art = e.record.into_iter().any(|(key, value)| {
+                key == "art" && value.text().is_some_and(|token| !token.is_empty())
+            });
+            has_art.then_some((e.id, e.system))
+        })
+        .collect();
+    let ids: Vec<String> = with(core, |door| {
+        let seen = visible(door, &who, &systems)?;
+        Ok(ids
+            .into_iter()
+            .filter(|id| seen.contains(id.as_str()))
+            .collect())
+    })
+    .ok_or(Status::Failed)??;
+    seat.settle(ids.len());
+    fetch_art(core, gd, seat, &ids, |door, covers| {
+        let seen = visible(door, &who, &systems)?;
+        covers.retain(|c| seen.contains(c.id.as_str()));
+        Ok(())
+    })
+    .await
+}
+
+/// Does the instance hold any ROM grant now: an entry this time, `roms.all` or some
+/// `roms.<system>`?
+fn may_open_some_rom(door: &Platform, who: &Identity) -> Result<bool, Status> {
+    Ok(!door.grants().held_roms(who).is_empty()
+        || door.may_use(who, ALL_KEY)?
+        || door.may_use_some_system(who)?)
+}
+
+/// The seat of an art call for `n` covers, every fd reserved before GameData1 is asked: `busy`
+/// while the instance has another, `rate-limited` when they do not all fit.
+pub(crate) fn art_seat(door: &mut Platform, who: &Identity, n: usize) -> Result<Seat, Status> {
+    let mut seat = handler(door)?
+        .flights
+        .seat(Kind::Art, &instance(who))
+        .ok_or(Status::Busy)?;
+    if !seat.carry(n) {
         eprintln!(
-            "ruya-platform: {} {}: OpenRomArt refused, {MAX_FDS_IN_FLIGHT} fds in flight",
+            "ruya-platform: {} {}: {n} covers refused, {MAX_ART_FDS} art fds or \
+             {MAX_FDS_IN_FLIGHT} fds in flight",
             who.profile, who.scope
         );
         return Err(Status::RateLimited);
     }
-    let fd = match gd.open_art(rom).await {
-        Ok(fd) => fd,
-        // The cover went, or the entry, since the lookup.
-        Err(GameDataStatus::NoArt) => return Err(Status::NoArt),
-        Err(GameDataStatus::NotFound) => return Err(gone),
-        Err(_) => return Err(Status::Failed),
-    };
-    if !with(core, |door| basis.holds(door, &who, rom)).ok_or(Status::Failed)?? {
-        return Err(Status::NotAllowed);
-    }
-    Ok(Held::leased(fd, lease))
+    Ok(seat)
 }
 
-/// The caller, the checked entry id `id`, the basis of its grant (as [`open_begin`], the caller
-/// identified before `id` is looked at) and its call's lease, which counts nothing yet.
-fn art_begin<'a>(
-    door: &mut Platform,
-    caller: &Caller<'_>,
-    id: &'a str,
-    now: Instant,
-) -> Result<(Identity, &'a str, Option<Basis>, FdLease), Status> {
-    let who = door.identify_caller(caller, Gate::ActiveProfile, now)?;
-    let rom = entry_id_arg(id)?;
-    let basis = basis_of(door, &who, rom)?;
-    let lease = fd_lease(door)?;
-    Ok((who, rom, basis, lease))
+/// The covers of `ids` (each once, `seat` holds an fd for each) from GameData1's `OpenArt`, the one
+/// call both ROM doors make for box art. GameData1's answer is checked: only ids it was asked for,
+/// each once, each with a valid token; any other answer, and any status but `ok`, is `failed` and
+/// every fd closed. Then, under the core's lock, the instance must not have ended, and `recheck`
+/// takes out what the caller may not have any more. With no id nothing is asked.
+pub(crate) async fn fetch_art<G: GameData>(
+    core: &Mutex<Platform>,
+    gd: &G,
+    mut seat: Seat,
+    ids: &[String],
+    recheck: impl FnOnce(&mut Platform, &mut Vec<Cover<G::Fd>>) -> Result<(), Status>,
+) -> Result<OpenedArt<G::Fd>, Status> {
+    let mut covers = match ids {
+        [] => Vec::new(),
+        ids => gd.open_art(ids).await.map_err(|_| Status::Failed)?,
+    };
+    let place = |c: &Cover<G::Fd>| ids.iter().position(|id| *id == c.id);
+    let mut seen = BTreeSet::new();
+    let sound = covers
+        .iter()
+        .all(|c| place(c).is_some_and(|at| seen.insert(at)) && valid_art_token(&c.token));
+    if !sound {
+        eprintln!("ruya-platform: GameData1.OpenArt: an answer that was not asked for: refused");
+        return Err(Status::Failed);
+    }
+    covers.sort_by_key(place);
+    with(core, |door| {
+        if !seat.current() {
+            return Err(Status::Failed);
+        }
+        recheck(door, &mut covers)
+    })
+    .ok_or(Status::Failed)??;
+    seat.settle(covers.len());
+    Ok(OpenedArt { covers, seat })
+}
+
+/// The entries of `systems` (id to system) the instance may see now: one it holds, or one of a
+/// system it may list. One read of its permission file, however many there are.
+fn visible<'a>(
+    door: &Platform,
+    who: &Identity,
+    systems: &'a BTreeMap<String, String>,
+) -> Result<BTreeSet<&'a str>, Status> {
+    let keys: Vec<String> = systems.values().map(|s| system_key(s)).collect();
+    let mut asked: Vec<&str> = vec![ALL_KEY];
+    asked.extend(keys.iter().map(String::as_str));
+    let states = door.use_states(who, &asked)?;
+    let all = states.first() == Some(&State::Allow);
+    Ok(systems
+        .keys()
+        .zip(states.iter().skip(1))
+        .filter(|(id, state)| all || **state == State::Allow || door.grants().holds_rom(who, id))
+        .map(|(id, _)| id.as_str())
+        .collect())
 }
 
 #[cfg(test)]
@@ -2303,14 +2376,14 @@ mod tests {
             handler(&mut self.door()).expect("served").fds_in_flight()
         }
 
-        /// `OpenRomArt(id)` of `a` at `secs` after the start (each test spreads its calls so the
+        /// `OpenRomArt(ids)` of `a` at `secs` after the start (each test spreads its calls so the
         /// token bucket never refuses one it does not mean to).
-        fn art_at(&self, a: &App, id: &str, secs: u64) -> Result<Held<FakeFd, FdLease>, Status> {
+        fn art_at(&self, a: &App, ids: &[String], secs: u64) -> Result<OpenedArt<FakeFd>, Status> {
             block_on(open_rom_art(
                 &self.core,
                 &self.gd,
                 &a.caller(),
-                id,
+                ids.to_vec(),
                 self.at(secs),
             ))
         }
@@ -2318,6 +2391,27 @@ mod tests {
         fn art_opens(&self) -> usize {
             self.gd.art_opens.load(std::sync::atomic::Ordering::SeqCst)
         }
+
+        /// `count` entries of `system` with art, `entry(from)` on.
+        fn covers(&self, system: &str, from: u8, count: u8) -> Vec<String> {
+            let ids: Vec<String> = (from..from + count).map(entry).collect();
+            for n in from..from + count {
+                self.gd.add(n, system, 1);
+                self.gd.set_art(n, &format!("t{n}"));
+            }
+            ids
+        }
+    }
+
+    /// The (id, token) of each cover, in order; each fd is the one its token names.
+    fn covers_of(art: &OpenedArt<FakeFd>) -> Vec<(String, String)> {
+        art.covers()
+            .iter()
+            .map(|c| {
+                assert_eq!(c.fd.member, format!("{}-{}.webp", c.id, c.token));
+                (c.id.clone(), c.token.clone())
+            })
+            .collect()
     }
 
     /// The one response among `notices` (its status and ids), and the names it goes to.
@@ -4357,8 +4451,8 @@ mod tests {
         }
         let flights = Flights::default();
         let inst = ("p1".to_owned(), "app.scope".to_owned());
-        let mut seat = flights.seat(&inst).expect("free");
-        assert!(seat.lease.carry(2));
+        let mut seat = flights.seat(Kind::Rom, &inst).expect("free");
+        assert!(seat.carry(2));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let probe = || Probe {
             flights: flights.clone(),
@@ -4375,7 +4469,10 @@ mod tests {
             "each fd closed while its seat still counted it"
         );
         assert_eq!(flights.fds(), 0);
-        assert!(flights.seat(&inst).is_some(), "the seat is free again");
+        assert!(
+            flights.seat(Kind::Rom, &inst).is_some(),
+            "the seat is free again"
+        );
     }
 
     /// RUY-1306 review (3): an Always of a hash that cannot be granted (the instance holds 256
@@ -4553,77 +4650,105 @@ mod tests {
 
     // ---- RUY-1798: OpenRomArt ----
 
-    /// The door's statuses in their order: identity and rate, `invalid-argument`, the grant;
-    /// outside a grant `not-allowed` for an existing and a missing id alike, with no GameData1
-    /// call at all without any grant; a held entry without art `no-art` before any fd is counted
-    /// or OpenArt asked; with art exactly one fd, counted until it is closed; a held id whose
-    /// entry went `not-found`, any other missing id `not-allowed`.
+    /// ADR-048 A33: which covers an instance gets. With no ROM grant `not-allowed` and no GameData1
+    /// call; else the entries it may see that have art, in the order asked, each once with its
+    /// token. One it may not see, a missing one, one without art and one that needs a system are
+    /// left out alike: the same calls, and OpenArt is never asked for them.
     #[test]
-    fn open_rom_art_answers_by_the_grant_and_the_record() {
+    fn open_rom_art_answers_what_the_instance_may_see() {
         let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, OTHER, "2")]);
         let (a, b) = (&apps[0], &apps[1]);
         t.gd.set_art(1, "c0ver1");
-        assert_eq!(t.art_at(a, "xyz", 0).err(), Some(Status::InvalidArgument));
-        for id in [entry(1), entry(99)] {
-            assert_eq!(t.art_at(a, &id, 0).err(), Some(Status::NotAllowed), "{id}");
+        t.gd.set_art(3, "c0ver3");
+        for ids in [[entry(1)], [entry(99)]] {
+            assert_eq!(t.art_at(a, &ids, 0).err(), Some(Status::NotAllowed));
         }
         assert_eq!(t.gd.calls(), 0, "no grant at all: GameData1 is not asked");
 
-        // Held: entry 2 has no art, entry 1 has.
+        // Entry 2 held, without art first. 1 has art but is not a's, 99 is not there.
         assert_eq!(t.launch(APP, "1", &entry(2)), Status::Ok);
-        assert_eq!(t.art_at(a, &entry(2), 1).err(), Some(Status::NoArt));
-        assert_eq!(
-            (t.art_opens(), t.in_flight()),
-            (0, 0),
-            "no fd counted, none asked"
-        );
-        t.gd.set_art(2, "c0ver2");
-        let art = t.art_at(a, &entry(2), 2).expect("its cover");
-        assert_eq!(art.fd().member, format!("{}-c0ver2.webp", entry(2)));
-        assert_eq!((t.in_flight(), t.gd.live_fds()), (1, 1));
-        drop(art);
-        assert_eq!(
-            (t.in_flight(), t.gd.live_fds()),
-            (0, 0),
-            "the lease goes with the fd"
-        );
-        assert_eq!(
-            t.art_at(a, &entry(1), 3).err(),
-            Some(Status::NotAllowed),
-            "not held"
-        );
-        t.gd.remove(2);
-        assert_eq!(t.art_at(a, &entry(2), 3).err(), Some(Status::NotFound));
-
-        // A system grant covers its system's entries only, looked up first.
-        t.set("p1", OTHER, "roms.snes", true);
-        assert!(t.art_at(b, &entry(1), 0).is_ok(), "a snes entry");
-        t.gd.set_art(3, "c0ver3");
-        for id in [entry(3), entry(99)] {
-            assert_eq!(t.art_at(b, &id, 1).err(), Some(Status::NotAllowed), "{id}");
+        for id in [entry(1), entry(2), entry(99)] {
+            let calls = t.gd.calls();
+            let art = t.art_at(a, std::slice::from_ref(&id), 1).expect("served");
+            assert_eq!(covers_of(&art), [], "{id}");
+            assert_eq!(t.gd.calls() - calls, 1, "{id}: one ListEntries");
         }
-        assert_eq!(t.gd.live_fds(), 0);
+        assert_eq!(t.art_opens(), 0);
+        t.gd.set_art(2, "c0ver2");
+        let ids = [entry(99), entry(2), entry(1), entry(2)];
+        let art = t.art_at(a, &ids, 2).expect("its cover");
+        assert_eq!(covers_of(&art), [(entry(2), "c0ver2".to_owned())]);
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (1, 1));
+        let records = art.into_records();
+        assert_eq!(records.len(), 1);
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (1, 1), "until it is sent");
+        drop(records);
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (0, 0));
+
+        // A system grant covers its system's entries, whichever way they are asked.
+        t.set("p1", OTHER, "roms.snes", true);
+        let art = t
+            .art_at(b, &[entry(3), entry(2), entry(1)], 0)
+            .expect("snes");
+        let snes = [(2, "c0ver2"), (1, "c0ver1")].map(|(n, t)| (entry(n), t.to_owned()));
+        assert_eq!(covers_of(&art), snes);
+        drop(art);
+
+        // GameData1's OpenArt would serve an entry that needs a system; no app learns of it.
+        t.set("p1", OTHER, "roms.all", true);
+        t.gd.needs_system(1);
+        let art = t.art_at(b, &[entry(1), entry(3)], 1).expect("served");
+        assert_eq!(covers_of(&art), [(entry(3), "c0ver3".to_owned())]);
+        assert_eq!(
+            t.gd.art_asked.lock().expect("fake").last(),
+            Some(&vec![entry(3)])
+        );
+        assert_eq!(
+            block_on(t.gd.open_art(&[entry(1)])).expect("found").len(),
+            1
+        );
     }
 
-    /// Lead-96 privacy rule: GameData1's OpenArt finds entries that need a system, which no app
-    /// may learn of. The door asks only after the app's view (ListEntries) listed the id, so under
-    /// `roms.all` such an entry answers as a missing id, after the same calls, and OpenArt is never
-    /// asked for it.
+    /// 1 to 32 ids, counted with the repeats; none, more or a malformed one among good ones is
+    /// `invalid-argument`: no fd, no seat, no GameData1 call.
     #[test]
-    fn an_entry_that_needs_a_system_answers_as_a_missing_one() {
+    fn open_rom_art_takes_1_to_32_ids() {
         let (t, apps) = setup(&[(1, APP, "1")]);
         let a = &apps[0];
         t.set("p1", APP, "roms.all", true);
-        t.gd.set_art(1, "c0ver1");
-        t.gd.needs_system(1);
+        let ids = t.covers("snes", 10, 33);
+        let mut bad = ids[..3].to_vec();
+        bad[1] = "../x".to_owned();
+        for (n, ids) in [&[][..], &ids, &vec![entry(10); 33], &bad]
+            .into_iter()
+            .enumerate()
+        {
+            let answer = t.art_at(a, ids, n as u64);
+            assert_eq!(answer.err(), Some(Status::InvalidArgument), "case {n}");
+        }
+        assert_eq!((t.gd.calls(), t.in_flight()), (0, 0));
         let calls = t.gd.calls();
-        assert_eq!(t.art_at(a, &entry(1), 0).err(), Some(Status::NotAllowed));
-        let needs = t.gd.calls() - calls;
-        assert_eq!(t.art_at(a, &entry(99), 1).err(), Some(Status::NotAllowed));
-        assert_eq!(t.gd.calls() - calls - needs, needs, "the same calls");
-        assert_eq!(t.art_opens(), 0, "OpenArt was never asked");
-        // GameData1 itself would have served it.
-        assert!(block_on(t.gd.open_art(&entry(1))).is_ok());
+        let art = t.art_at(a, &ids[..32], 5).expect("32");
+        assert_eq!(art.covers().len(), 32);
+        assert_eq!(
+            t.gd.calls() - calls,
+            2,
+            "one ListEntries and one OpenArt for 32"
+        );
+    }
+
+    /// A cover replaced after the app read its record comes under its new token, with the new
+    /// bytes: the token is OpenArt's, never the listing's.
+    #[test]
+    fn a_cover_replaced_meanwhile_comes_with_its_new_token() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        t.set("p1", APP, "roms.all", true);
+        t.gd.set_art(1, "0ld");
+        let listed = t.list(&apps[0], "all").expect("listed");
+        assert_eq!(listed[0]["art"].text(), Some("0ld"));
+        t.gd.set_art(1, "new");
+        let art = t.art_at(&apps[0], &[entry(1)], 0).expect("served");
+        assert_eq!(covers_of(&art), [(entry(1), "new".to_owned())]);
     }
 
     /// RUY-1841: OpenRom and OpenRomArt know who the caller is, and count its call in its bucket,
@@ -4647,7 +4772,8 @@ mod tests {
                 .expect_err("refused")
         };
         let art = |who: &Caller<'_>| {
-            block_on(open_rom_art(&t.core, &t.gd, who, &long, t.now))
+            let ids = vec![long.clone()];
+            block_on(open_rom_art(&t.core, &t.gd, who, ids, t.now))
                 .map(drop)
                 .expect_err("refused")
         };
@@ -4664,100 +4790,169 @@ mod tests {
         assert_eq!(t.gd.calls(), 0, "GameData1 was never asked");
     }
 
-    /// GameData1's answer after the lookup (the cover or the entry went meanwhile, a failure) and
-    /// a grant withdrawn while OpenArt ran: mapped as OpenRom's, and no fd outlives the call.
+    /// GameData1's answer is not trusted as it comes (ADR-048 A33 point 7): an id not asked for, one
+    /// twice, a token that is none, and any status but `ok` are `failed`, every fd closed.
     #[test]
-    fn open_rom_art_maps_gamedata1s_answer_and_sees_a_withdrawal() {
-        let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, OTHER, "2")]);
-        let (a, b) = (&apps[0], &apps[1]);
+    fn an_answer_of_gamedata1_that_was_not_asked_for_is_refused() {
+        let (t, apps) = setup(&[(1, APP, "1")]);
+        let a = &apps[0];
+        t.set("p1", APP, "roms.all", true);
         t.gd.set_art(1, "c0ver1");
-        assert_eq!(t.launch(APP, "1", &entry(1)), Status::Ok);
-        t.set("p1", OTHER, "roms.all", true);
-        let answers = [
-            (GameDataStatus::NoArt, Status::NoArt, Status::NoArt),
-            (
-                GameDataStatus::NotFound,
-                Status::NotFound,
-                Status::NotAllowed,
-            ),
-            (GameDataStatus::Failed, Status::Failed, Status::Failed),
-            (
-                GameDataStatus::InvalidArgument,
-                Status::Failed,
-                Status::Failed,
-            ),
+        t.gd.set_art(2, "c0ver2");
+        let ids = [entry(1), entry(2)];
+        let answer = |pairs: &[(u8, &str)]| {
+            let pairs = pairs.iter().map(|(n, t)| (entry(*n), (*t).to_owned()));
+            *t.gd.art_answer.lock().expect("fake") = Some(pairs.collect());
+        };
+        let wrong: [&[(u8, &str)]; 4] = [
+            &[(1, "c0ver1"), (3, "c0ver3")],
+            &[(1, "c0ver1"), (1, "c0ver1")],
+            &[(1, "c0ver1"), (2, "")],
+            &[(1, "Not/One"), (2, "c0ver2")],
         ];
-        for (n, (gave, held, all)) in answers.into_iter().enumerate() {
+        for (n, pairs) in wrong.into_iter().enumerate() {
+            answer(pairs);
+            let got = t.art_at(a, &ids, n as u64).err();
+            assert_eq!(got, Some(Status::Failed), "{pairs:?}");
+            assert_eq!((t.gd.live_fds(), t.in_flight()), (0, 0), "{pairs:?}");
+        }
+        answer(&[(2, "c0ver2"), (1, "c0ver1")]);
+        let art = t.art_at(a, &ids, 5).expect("in another order");
+        let asked = [(1, "c0ver1"), (2, "c0ver2")].map(|(n, t)| (entry(n), t.to_owned()));
+        assert_eq!(covers_of(&art), asked, "the records follow the ids");
+        drop(art);
+        *t.gd.art_answer.lock().expect("fake") = None;
+
+        for (n, gave) in GameDataStatus::ALL.into_iter().skip(1).enumerate() {
             *t.gd.art_fail.lock().expect("fake") = Some(gave);
-            let at = n as u64;
-            assert_eq!(
-                t.art_at(a, &entry(1), at).err(),
-                Some(held),
-                "held, {gave:?}"
-            );
-            assert_eq!(
-                t.art_at(b, &entry(1), at).err(),
-                Some(all),
-                "roms.all, {gave:?}"
-            );
+            let got = t.art_at(a, &ids, 10 + n as u64).err();
+            assert_eq!(got, Some(Status::Failed), "{gave:?}");
         }
         *t.gd.art_fail.lock().expect("fake") = None;
         *t.gd.fail.lock().expect("fake") = Some(GameDataStatus::Failed);
-        assert_eq!(
-            t.art_at(b, &entry(1), 5).err(),
-            Some(Status::Failed),
-            "no lookup"
-        );
+        let opens = t.art_opens();
+        assert_eq!(t.art_at(a, &ids, 20).err(), Some(Status::Failed));
+        assert_eq!(t.art_opens(), opens, "no lookup, no OpenArt");
         *t.gd.fail.lock().expect("fake") = None;
         assert_eq!((t.gd.live_fds(), t.in_flight()), (0, 0));
+        assert!(t.art_at(a, &ids, 21).is_ok(), "the place was given back");
+    }
 
-        let core = t.core.clone();
-        *t.gd.on_open.lock().expect("fake") = Some(Box::new(move || {
-            let status = core.lock().expect("free").set_permission(
-                "p1",
-                OTHER,
-                "roms.all",
-                false,
-                Manager::Root,
-            );
+    /// The grants are read again after OpenArt: what was withdrawn meanwhile is left out and its fd
+    /// closed, what the instance holds another way stays. An instance that ended gets nothing.
+    #[test]
+    fn a_grant_withdrawn_during_the_art_call_hands_out_nothing() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1")]);
+        let a = &apps[0];
+        t.gd.set_art(1, "c0ver1");
+        t.gd.set_art(3, "c0ver3");
+        assert_eq!(t.launch(APP, "1", &entry(3)), Status::Ok);
+        t.set("p1", APP, "roms.snes", true);
+        let meanwhile = |f: fn(&mut Platform)| {
+            let core = t.core.clone();
+            *t.gd.on_open.lock().expect("fake") =
+                Some(Box::new(move || f(&mut core.lock().expect("free"))));
+        };
+        meanwhile(|door| {
+            let status = door.set_permission("p1", APP, "roms.snes", false, Manager::Root);
             assert_eq!(status, Status::Ok);
-        }));
-        assert_eq!(t.art_at(b, &entry(1), 6).err(), Some(Status::NotAllowed));
+        });
+        let art = t.art_at(a, &[entry(1), entry(3)], 0).expect("served");
+        assert_eq!(covers_of(&art), [(entry(3), "c0ver3".to_owned())]);
+        assert_eq!((t.gd.live_fds(), t.in_flight()), (1, 1));
+        drop(art);
+
+        meanwhile(|door| {
+            handler(door)
+                .expect("served")
+                .end_where(|_| true, EndedBy::Instance)
+        });
+        assert_eq!(t.art_at(a, &[entry(3)], 1).err(), Some(Status::Failed));
         assert_eq!((t.gd.live_fds(), t.in_flight()), (0, 0));
     }
 
-    /// OpenRomArt takes no seat (no `busy` beside the instance's OpenRom) and draws its one fd
-    /// from the same 512 as OpenRom: the 513th fd is `rate-limited` before OpenArt is asked.
+    /// ADR-048 A33 point 5: one art call in flight per instance, whichever connection asks; its
+    /// OpenRom has a place of its own, and each works during the other.
     #[test]
-    fn open_rom_art_shares_the_512_fds_and_has_no_seat() {
-        let (t, apps) = five_instances_with_roms_all();
-        t.gd.set_art(1, "c0ver1");
-        let psx = entry(4);
-        let mut held = vec![t.open(&apps[0], &psx).expect("opens")];
-        let art = t
-            .art_at(&apps[0], &entry(1), 0)
-            .expect("no busy beside its OpenRom");
-        assert_eq!(t.in_flight(), 129);
-        drop(art);
-        for a in &apps[1..4] {
-            held.push(t.open(a, &psx).expect("fits"));
+    fn a_second_art_call_is_busy_and_open_rom_is_not() {
+        let (t, apps) = setup_before_records(&[(1, APP, "1"), (1, APP, "1"), (1, APP, "2")]);
+        t.set("p1", APP, "roms.all", true);
+        let ids = t.covers("snes", 10, 2);
+        let first = t.art_at(&apps[0], &ids, 0).expect("served").into_records();
+        for a in &apps[..2] {
+            assert_eq!(t.art_at(a, &ids, 0).err(), Some(Status::Busy));
         }
-        assert_eq!((t.in_flight(), t.gd.live_fds()), (512, 512));
-        let opens = t.art_opens();
-        assert_eq!(
-            t.art_at(&apps[4], &entry(1), 0).err(),
-            Some(Status::RateLimited),
-            "the 513th fd"
-        );
-        assert_eq!(
-            (t.in_flight(), t.gd.live_fds(), t.art_opens()),
-            (512, 512, opens),
-            "refused before OpenArt"
-        );
-        drop(held.pop());
-        let art = t.art_at(&apps[4], &entry(1), 1).expect("room again");
-        assert_eq!(t.in_flight(), 385);
-        drop((art, held));
+        assert!(t.art_at(&apps[2], &ids, 0).is_ok(), "another instance");
+        let rom = t.open(&apps[1], &entry(1)).expect("its OpenRom works");
+        assert_eq!(t.open(&apps[0], &entry(1)).err(), Some(Status::Busy));
+        drop(first);
+        assert!(t.art_at(&apps[0], &ids, 1).is_ok(), "during its OpenRom");
+        drop(rom);
         assert_eq!((t.in_flight(), t.gd.live_fds()), (0, 0));
+    }
+
+    /// ADR-048 A33 point 5: covers hold at most 128 of the 512 fds. A call that does not fit whole
+    /// is `rate-limited`, reserves nothing and asks GameData1 nothing; a set of 128 still opens
+    /// then. What the ROMs hold counts for the covers too.
+    #[test]
+    fn covers_hold_at_most_128_fds_and_never_keep_a_rom_from_opening() {
+        let (t, apps) = five_instances_with_roms_all();
+        let ids = t.covers("snes", 10, 32);
+        let mut art: Vec<_> = (0..4)
+            .map(|n| {
+                t.art_at(&apps[n], &ids[usize::from(n == 3)..], 0)
+                    .expect("fits")
+            })
+            .collect();
+        assert_eq!(t.in_flight(), 127);
+        let calls = t.gd.calls();
+        assert_eq!(
+            t.art_at(&apps[4], &ids[..2], 0).err(),
+            Some(Status::RateLimited),
+            "one of the two would fit"
+        );
+        assert_eq!((t.in_flight(), t.gd.calls()), (127, calls), "nothing done");
+        let last = t.art_at(&apps[4], &ids[..1], 1).expect("the 128th");
+        let psx = entry(4);
+        let mut sets: Vec<_> = (0..3)
+            .map(|n| t.open(&apps[n], &psx).expect("a set of 128"))
+            .collect();
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (512, 512));
+        assert_eq!(t.open(&apps[3], &psx).err(), Some(Status::RateLimited));
+
+        // The 512 bound the covers as well: 32 of them gone, a fourth set does not fit, but 32
+        // other covers do.
+        drop((art.remove(0), last));
+        assert_eq!(t.in_flight(), 479);
+        art.push(t.art_at(&apps[0], &ids, 1).expect("fits"));
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (511, 511));
+        drop(sets.pop());
+        assert_eq!(t.in_flight(), 383);
+        drop((art, sets));
+        assert_eq!((t.in_flight(), t.gd.live_fds()), (0, 0));
+    }
+
+    /// The two bounds of a seat apart (the calls above reach 512 only with covers at 128 or less).
+    #[test]
+    fn a_seat_counts_covers_within_both_bounds() {
+        let flights = Flights::default();
+        let seat = |kind, n: usize| {
+            flights
+                .seat(kind, &("p1".to_owned(), n.to_string()))
+                .expect("free")
+        };
+        let mut roms = seat(Kind::Rom, 1);
+        assert!(roms.carry(MAX_FDS_IN_FLIGHT - 10));
+        let mut art = seat(Kind::Art, 1);
+        assert!(!art.carry(11), "past the 512");
+        assert!(art.carry(10));
+        drop(roms);
+        assert!(!art.carry(MAX_ART_FDS - 9), "past the 128");
+        assert!(art.carry(MAX_ART_FDS - 10));
+        art.settle(1);
+        assert_eq!(flights.fds(), 1);
+        assert!(seat(Kind::Art, 2).carry(MAX_ART_FDS - 1), "given back");
+        drop(art);
+        assert_eq!(flights.fds(), 0);
     }
 }

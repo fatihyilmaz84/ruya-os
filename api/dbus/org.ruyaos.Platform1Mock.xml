@@ -113,9 +113,10 @@
       <arg name="calls" type="u" direction="out"/>
     </method>
 
-    <!-- Every ListEntries the ROM door makes from now on is answered after `ms` milliseconds (0: at
-         once, as at the start; at most 60000), for showing what does not wait for GameData1
-         (RUY-1994, ADR-048 A24: GrantLaunch's reply). "ok", "invalid-argument". -->
+    <!-- Every ListEntries and OpenArt the ROM doors make from now on is answered after `ms`
+         milliseconds (0: at once, as at the start; at most 60000), for showing what does not wait
+         for GameData1 (RUY-1994, ADR-048 A24: GrantLaunch's reply) and what a call meets while
+         another is in flight (RUY-2140: the art calls' "busy"). "ok", "invalid-argument". -->
     <method name="StallGameData">
       <arg name="ms" type="u" direction="in"/>
       <arg name="status" type="s" direction="out"/>

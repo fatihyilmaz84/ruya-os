@@ -8,8 +8,7 @@
 //!   response back until then (`roms::replied`), whoever drains it.
 //! - `OpenRom` replies with the fds GameData1 gave, unchanged; each member holds its call's seat
 //!   (`roms::Held`), so the fds close when the reply was sent and only then is the seat released.
-//!   `OpenRomArt`'s one fd holds its call's lease (`roms::FdLease`) the same way. GameData1's
-//!   reply message, with its own copies of the fds, is dropped right after it was read.
+//!   `OpenRomArt`'s fds hold theirs the same way. GameData1's reply message, with its own copies of the fds, is dropped right after it was read.
 //! - `GrantLaunch` (`dbus.rs`) replies before the lookup that may answer a request waiting for that
 //!   launch record ([`run_lookup`]).
 //! - Requests, and their waits for a launch record, run out ([`watch_requests`]): the timer sleeps
@@ -29,12 +28,10 @@ use zbus::{interface, Connection};
 
 use crate::dbus::{as_app, AppCall, ManageIface, Shared, OBJECT_PATH};
 use crate::door::with;
-use crate::gamedata::{Entry, Filter, GameData, GameDataStatus, RecordValue};
+use crate::gamedata::{Cover, Entry, Filter, GameData, GameDataStatus, RecordValue};
 use crate::limits::{DictBounds, ROM_ARGS};
 #[cfg(test)]
 use crate::limits::{MAX_ROM_ARG_KEY, MAX_ROM_ARG_TEXT, MAX_SHA1S};
-#[cfg(target_os = "linux")]
-use crate::roms::FdLease;
 use crate::roms::{self, ArgValue, Args, Held, Lookup, Notice, Opened, Pending};
 use crate::roms_manage;
 use crate::roms_manage_dbus::send_manage_pending;
@@ -49,6 +46,10 @@ pub type Dict = HashMap<String, OwnedValue>;
 pub type BusFd = zbus::zvariant::OwnedFd;
 #[cfg(not(target_os = "linux"))]
 pub type BusFd = std::convert::Infallible;
+
+/// One cover as both ROM doors send it: (entry id, art token, fd).
+#[cfg(target_os = "linux")]
+pub(crate) type ArtRecord = (String, String, Held<BusFd>);
 
 /// A GameData1 the adapter can serve from: the bus client, or the developer mock's collection.
 pub trait BusGameData:
@@ -218,28 +219,24 @@ impl GameData for GameDataClient {
     }
 
     #[cfg(target_os = "linux")]
-    async fn open_art(&self, id: &str) -> Result<BusFd, GameDataStatus> {
-        let reply = self.call("OpenArt", &(id,)).await?;
-        // As OpenEntry: the fd read is a copy of the message's own, which is dropped right here.
-        let read: Result<(String, Vec<BusFd>), _> = reply.body().deserialize();
+    async fn open_art(&self, ids: &[String]) -> Result<Vec<Cover<BusFd>>, GameDataStatus> {
+        let reply = self.call("OpenArt", &(ids,)).await?;
+        // As OpenEntry: each fd read is a copy of the message's own, which is dropped right here.
+        let read = reply.body().deserialize::<(String, Vec<_>)>();
         drop(reply);
-        let (status, mut art) = read.map_err(|err| {
+        let (status, art) = read.map_err(|err| {
             eprintln!("ruya-platform: GameData1.OpenArt: not its shape: {err}");
             GameDataStatus::Failed
         })?;
         answered("OpenArt", &status)?;
-        // "ok" carries exactly one fd (GameData1.xml); any other count is refused, none kept.
-        match (art.pop(), art.is_empty()) {
-            (Some(fd), true) => Ok(fd),
-            _ => {
-                eprintln!("ruya-platform: GameData1.OpenArt: ok without exactly one fd: refused");
-                Err(GameDataStatus::Failed)
-            }
-        }
+        Ok(art
+            .into_iter()
+            .map(|(id, token, fd): (String, String, BusFd)| Cover { id, token, fd })
+            .collect())
     }
 
     #[cfg(not(target_os = "linux"))]
-    async fn open_art(&self, _id: &str) -> Result<BusFd, GameDataStatus> {
+    async fn open_art(&self, _ids: &[String]) -> Result<Vec<Cover<BusFd>>, GameDataStatus> {
         Err(GameDataStatus::Failed)
     }
 }
@@ -330,14 +327,14 @@ pub fn request_record(p: &Pending) -> Dict {
         .collect()
 }
 
-/// An fd goes on the bus as the fd itself (`h`); its share of the seat or lease is not sent.
-impl<F: Serialize, H> Serialize for Held<F, H> {
+/// An fd goes on the bus as the fd itself (`h`); its share of the seat is not sent.
+impl<F: Serialize> Serialize for Held<F> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.fd().serialize(serializer)
     }
 }
 
-impl<F: Type, H> Type for Held<F, H> {
+impl<F: Type> Type for Held<F> {
     const SIGNATURE: &'static Signature = F::SIGNATURE;
 }
 
@@ -593,15 +590,15 @@ impl<G: BusGameData> RomsIface<G> {
     #[cfg(target_os = "linux")]
     async fn open_art(
         &self,
-        id: &str,
+        ids: Vec<String>,
         header: &Header<'_>,
         conn: &Connection,
-    ) -> Result<Vec<Held<BusFd, FdLease>>, Status> {
+    ) -> Result<Vec<ArtRecord>, Status> {
         let app = AppCall::of(header, conn).await.ok_or(Status::NotAnApp)?;
         let caller = app.caller();
-        let art = roms::open_rom_art(&self.core, &*self.gd, &caller, id, Instant::now()).await;
+        let art = roms::open_rom_art(&self.core, &*self.gd, &caller, ids, Instant::now()).await;
         app.settle(&self.core, conn).await;
-        Ok(vec![art?])
+        Ok(art?.into_records())
     }
 }
 
@@ -691,15 +688,15 @@ roms_interface! {
         listed(self.open(id, &header, conn).await)
     }
 
-    /// One fd on "ok", none otherwise (never a placeholder); the fd drops once the reply was
-    /// sent, and only then its lease.
+    /// The covers on "ok", none otherwise (never a placeholder); their fds drop once the reply was
+    /// sent, and only then their seat.
     async fn open_rom_art(
         &self,
-        id: &str,
+        ids: Vec<String>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
-    ) -> (String, Vec<Held<BusFd, FdLease>>) {
-        listed(self.open_art(id, &header, conn).await)
+    ) -> (String, Vec<ArtRecord>) {
+        listed(self.open_art(ids, &header, conn).await)
     }
 }
 
@@ -814,8 +811,8 @@ mod tests {
                 }
                 Ok(opened)
             }
-            async fn open_art(&self, _: &str) -> Result<BusFd, GameDataStatus> {
-                Err(GameDataStatus::NoArt)
+            async fn open_art(&self, _: &[String]) -> Result<Vec<Cover<BusFd>>, GameDataStatus> {
+                Ok(Vec::new())
             }
         }
         let files = Files {

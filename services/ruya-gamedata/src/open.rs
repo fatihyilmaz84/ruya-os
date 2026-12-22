@@ -24,6 +24,18 @@ use crate::collection::Opener;
 /// The service's read-only view of the collection.
 pub const VIEW_DIR: &str = "/run/ruya-gamedata/ro";
 
+/// How many descriptors one fd handed out is in the process at its peak: the opened one, and the
+/// copy zvariant's `add_fd` makes into the reply until it is sent.
+pub const FD_COPIES: usize = 2;
+/// The descriptors the process holds apart from those: the bus connections, the helpers' sockets,
+/// the state files and an import's staged files.
+pub const BASE_FDS: usize = 256;
+/// `LimitNOFILE=` of `ruya-gamedata.service` (`tests/units.rs` checks the unit): every fd
+/// Platform1's doors have in flight was opened here, so the peak is theirs (ADR-048 A33), with room
+/// to spare.
+pub const LIMIT_NOFILE: usize = 4096;
+const _: () = assert!(FD_COPIES * ruya_ids::MAX_FDS_IN_FLIGHT + BASE_FDS <= LIMIT_NOFILE);
+
 /// Opens members through the read-only view at `root`.
 pub struct ViewOpener {
     root: PathBuf,
@@ -147,13 +159,13 @@ mod imp {
     impl Opener for ViewOpener {
         type Fd = ViewFd;
 
-        fn open_all(&self, members: &[PathBuf]) -> Result<Vec<ViewFd>, String> {
+        fn open_each(&self, paths: &[PathBuf]) -> Result<Vec<Result<ViewFd, String>>, String> {
             let root =
                 open_root(&self.root).map_err(|e| format!("{}: {e}", self.root.display()))?;
-            members
+            Ok(paths
                 .iter()
                 .map(|rel| open_member(&root, rel).map_err(|e| format!("{}: {e}", rel.display())))
-                .collect()
+                .collect())
         }
     }
 }
@@ -169,7 +181,7 @@ pub enum NoFd {}
 impl Opener for ViewOpener {
     type Fd = NoFd;
 
-    fn open_all(&self, _members: &[PathBuf]) -> Result<Vec<NoFd>, String> {
+    fn open_each(&self, _paths: &[PathBuf]) -> Result<Vec<Result<NoFd, String>>, String> {
         Err(format!(
             "{}: read-only fds are Linux only",
             self.root.display()

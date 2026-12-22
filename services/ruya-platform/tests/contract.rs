@@ -11,8 +11,8 @@ use ruya_contract_test::{
 };
 use ruya_platform::dbus::{Checks, LifecycleIface, ManageIface, Shared};
 use ruya_platform::gamedata::{
-    Actor, Entry, Filter, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter, Setting,
-    SystemCount,
+    Actor, Cover, Entry, Filter, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter,
+    Setting, SystemCount,
 };
 use ruya_platform::procfs::{NoProcfs, SystemUsers};
 use ruya_platform::registry::Registry;
@@ -66,7 +66,7 @@ impl GameData for NoGameData {
         Err(GameDataStatus::Failed)
     }
 
-    async fn open_art(&self, _id: &str) -> Result<BusFd, GameDataStatus> {
+    async fn open_art(&self, _ids: &[String]) -> Result<Vec<Cover<BusFd>>, GameDataStatus> {
         Err(GameDataStatus::Failed)
     }
 }
@@ -614,8 +614,7 @@ fn every_rom_member_documents_its_statuses() {
                 NotAnApp,
                 InvalidArgument,
                 NotAllowed,
-                NotFound,
-                NoArt,
+                Busy,
                 RateLimited,
                 Failed,
             ],
@@ -654,6 +653,7 @@ fn every_rom_member_documents_its_statuses() {
         ("ListJobs", with(&[])),
         ("CancelJob", with(&[InvalidArgument, NotFound])),
         ("ImportAvailable", with(&[])),
+        ("OpenArt", with(&[InvalidArgument, Busy])),
         (
             "ManageResponse",
             vec![
@@ -688,6 +688,32 @@ fn every_rom_member_documents_its_statuses() {
             .collect();
         let want: BTreeSet<&str> = want.iter().map(|s| s.as_str()).collect();
         assert_eq!(named, want, "{member}");
+    }
+}
+
+/// Box art in batches (ADR-048 A33 point 1): the two doors and the GameData1 member behind them
+/// have one signature.
+#[test]
+fn the_three_art_members_have_one_signature() {
+    let shape = |file: &str, interface: &str, member: &str| {
+        let contract =
+            ruya_contract_test::parse(&read_contract(file)).expect("the contract parses");
+        contract[interface][&format!("method {member}")].clone()
+    };
+    for (file, interface, member) in [
+        (
+            "org.ruyaos.GameData1.xml",
+            "org.ruyaos.GameData1",
+            "OpenArt",
+        ),
+        (FILE, ROMS_MANAGE, "OpenArt"),
+        (FILE, ROMS, "OpenRomArt"),
+    ] {
+        assert_eq!(
+            shape(file, interface, member),
+            "(in:as, out:s, out:a(ssh))",
+            "{interface}.{member}"
+        );
     }
 }
 

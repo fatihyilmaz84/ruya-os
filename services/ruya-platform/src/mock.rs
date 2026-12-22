@@ -39,8 +39,8 @@ use zbus::object_server::SignalEmitter;
 use crate::dbus::{self as door_dbus, notify_lifecycle, Checks, ManageIface, Shared};
 use crate::door::{arg, with, Directory, Manager};
 use crate::gamedata::{
-    Actor, Entry, Filter, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter, Setting,
-    SystemCount,
+    Actor, Cover, Entry, Filter, Fix, GameData, GameDataManage, GameDataStatus, ManageFilter,
+    Setting, SystemCount,
 };
 use crate::identity::{FileError, Procfs, Reply, Users};
 use crate::lifecycle::Event;
@@ -1403,6 +1403,16 @@ fn read_only(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+impl MockGameData {
+    /// What `Platform1Mock.StallGameData` set: how long an answer waits.
+    async fn stall(&self) {
+        let stall = self.stall_ms.load(Ordering::SeqCst);
+        if stall > 0 {
+            async_io::Timer::after(Duration::from_millis(stall.into())).await;
+        }
+    }
+}
+
 impl GameData for MockGameData {
     type Value = OwnedValue;
     type Record = Dict;
@@ -1415,10 +1425,7 @@ impl GameData for MockGameData {
         limit: u32,
     ) -> Result<Vec<Entry<Dict>>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let stall = self.stall_ms.load(Ordering::SeqCst);
-        if stall > 0 {
-            async_io::Timer::after(Duration::from_millis(stall.into())).await;
-        }
+        self.stall().await;
         let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
         // An entry that needs a system is in no ListEntries page (GameData1.xml).
         let takes = |e: &&MockEntry| {
@@ -1469,31 +1476,33 @@ impl GameData for MockGameData {
     }
 
     /// As GameData1's OpenArt: every entry of the collection is asked about, those that need a
-    /// system included; `no-art` without a cover.
+    /// system included; one that is not there, has no cover or whose cover does not open is left
+    /// out.
     #[cfg(target_os = "linux")]
-    async fn open_art(&self, id: &str) -> Result<BusFd, GameDataStatus> {
+    async fn open_art(&self, ids: &[String]) -> Result<Vec<Cover<BusFd>>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let name = {
-            let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
-            let entry = entries
-                .iter()
-                .find(|e| e.id == id)
-                .ok_or(GameDataStatus::NotFound)?;
-            let token = entry.art.as_ref().ok_or(GameDataStatus::NoArt)?;
-            ruya_ids::art_file_name(id, token).ok_or(GameDataStatus::Failed)?
+        self.stall().await;
+        let entries = self.entries.lock().map_err(|_| GameDataStatus::Failed)?;
+        let cover = |id: &String| {
+            let token = entries.iter().find(|e| e.id == *id)?.art.clone()?;
+            let name = ruya_ids::art_file_name(id, &token)?;
+            let file = std::fs::File::open(self.dir.join(ART_FOLDER).join(&name))
+                .inspect_err(|err| eprintln!("ruya-platform-mock: {name} not opened: {err}"))
+                .ok()?;
+            Some(Cover {
+                id: id.clone(),
+                token,
+                fd: BusFd::from(std::os::fd::OwnedFd::from(file)),
+            })
         };
-        let path = self.dir.join(ART_FOLDER).join(&name);
-        let file = std::fs::File::open(&path).map_err(|err| {
-            eprintln!("ruya-platform-mock: {name} not opened: {err}");
-            GameDataStatus::Failed
-        })?;
-        Ok(BusFd::from(std::os::fd::OwnedFd::from(file)))
+        Ok(ids.iter().filter_map(cover).collect())
     }
 
     /// No fd type off Linux: nothing is opened.
     #[cfg(not(target_os = "linux"))]
-    async fn open_art(&self, _id: &str) -> Result<BusFd, GameDataStatus> {
+    async fn open_art(&self, _ids: &[String]) -> Result<Vec<Cover<BusFd>>, GameDataStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        self.stall().await;
         Err(GameDataStatus::Failed)
     }
 }
@@ -2845,15 +2854,15 @@ mod tests {
         #[cfg(target_os = "linux")]
         {
             let read = |id: &str| art_bytes(&gd, id);
-            assert_eq!(read(CART), Ok(b"cart cover".to_vec()));
+            assert_eq!(read(CART), Some(b"cart cover".to_vec()));
             assert_eq!(
                 read(ADRIFT),
-                Ok(b"adrift cover".to_vec()),
+                Some(b"adrift cover".to_vec()),
                 "OpenArt finds it"
             );
-            assert_eq!(read(SET), Ok(PLACEHOLDER_COVER.to_vec()));
-            assert_eq!(read(ONE), Err(GameDataStatus::NoArt));
-            assert_eq!(read(&"9".repeat(32)), Err(GameDataStatus::NotFound));
+            assert_eq!(read(SET), Some(PLACEHOLDER_COVER.to_vec()));
+            assert_eq!(read(ONE), None, "no art");
+            assert_eq!(read(&"9".repeat(32)), None, "no such entry");
         }
 
         // A cover needs exactly one of file and text; "" is the only system outside the image's.
@@ -2905,10 +2914,10 @@ mod tests {
         {
             assert_eq!(
                 art_bytes(&gd, CART),
-                Ok(b"cart cover".to_vec()),
+                Some(b"cart cover".to_vec()),
                 "the scenario's picture, not the placeholder"
             );
-            assert_eq!(art_bytes(&gd, ADRIFT), Err(GameDataStatus::NoArt));
+            assert_eq!(art_bytes(&gd, ADRIFT), None);
         }
     }
 
@@ -2929,16 +2938,22 @@ mod tests {
             .collect()
     }
 
-    /// The bytes of `id`'s cover through the mock's OpenArt.
+    /// The bytes of `id`'s cover through the mock's OpenArt, under the token its record has; `None`
+    /// when the answer leaves it out.
     #[cfg(target_os = "linux")]
-    fn art_bytes(gd: &MockGameData, id: &str) -> Result<Vec<u8>, GameDataStatus> {
+    fn art_bytes(gd: &MockGameData, id: &str) -> Option<Vec<u8>> {
         use std::io::Read;
-        let fd = futures_lite::future::block_on(gd.open_art(id))?;
+        let mut covers =
+            futures_lite::future::block_on(gd.open_art(&[id.to_owned()])).expect("answers");
+        assert!(covers.len() < 2);
+        let Cover { id: of, token, fd } = covers.pop()?;
+        assert_eq!(of, id);
+        assert_eq!(token_of(&managed_records(gd), id), Some(token));
         let mut bytes = Vec::new();
         std::fs::File::from(std::os::fd::OwnedFd::from(fd))
             .read_to_end(&mut bytes)
             .expect("reads");
-        Ok(bytes)
+        Some(bytes)
     }
 
     /// `DeliverCover`'s answers: an id that is no entry id is "invalid-argument", one the
@@ -2980,7 +2995,7 @@ mod tests {
         assert_eq!(bytes_of(&new), b"a new picture");
         #[cfg(target_os = "linux")]
         {
-            assert_eq!(art_bytes(&gd, CART), Ok(b"a new picture".to_vec()));
+            assert_eq!(art_bytes(&gd, CART), Some(b"a new picture".to_vec()));
         }
         assert_eq!(gd.deliver_cover(CART, "").ok(), Some(true));
         let again = token();
