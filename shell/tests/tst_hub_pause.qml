@@ -1000,13 +1000,13 @@ Item {
         // Session.mockSleep / mockWake stand in for logind's PrepareForSleep(true) / (false) as ruya-session
         // follows them: every running app frozen ("sleep"), Thaw "sleeping" until the wake, nothing thawed by it.
 
-        // Hub > Power > Suspend, confirmed: the Hub stays open (its close would thaw the game as the system
+        // Hub > Power > Sleep, confirmed: the Hub stays open (its close would thaw the game as the system
         // sleeps), back on its first row.
         function suspendFromTheHub() {
             goTo("panel:power")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "powerMode", true)
-            keyClick(Qt.Key_Return)                          // Suspend, the first choice
+            keyClick(Qt.Key_Return)                          // Sleep, the first choice
             tryVerify(() => find("overlayPowerConfirm").shown)
             compare(find("overlayPowerConfirm").action, "suspend")
             keyClick(Qt.Key_Right)

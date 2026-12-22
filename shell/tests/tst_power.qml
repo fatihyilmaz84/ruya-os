@@ -132,7 +132,7 @@ Item {
             openPowerPage()
             const dialog = find("powerConfirmDialog")
             const label = findChild(dialog, "powerConfirmLabel")
-            const expected = [["suspend", "Suspend now"], ["restart", "Restart now"], ["poweroff", "Power off now"]]
+            const expected = [["suspend", "Sleep now"], ["restart", "Restart now"], ["poweroff", "Turn off now"]]
             for (const [action, text] of expected) {
                 dialog.open(action)
                 tryVerify(() => find("powerCancel").activeFocus, 2000, action + ": Cancel has focus")
@@ -175,6 +175,49 @@ Item {
             compare(find("powerCancel").Accessible.name, "İptal")
             dialog.cancel()
             tryVerify(() => !dialog.shown)
+        }
+
+        // RUY-2115: one word for one thing, on the Power page, in the question, among the Hub's choices and in
+        // the failure toast; Turkish "Kapat" alone is Close, so turning off names the console.
+        function test_the_power_words_data() {
+            return [
+                { tag: "en", rows: ["Sleep", "Restart", "Turn off"],
+                  titles: ["Sleep now?", "Restart now?", "Turn off now?"],
+                  buttons: ["Sleep now", "Restart now", "Turn off now"],
+                  toasts: ["Could not go to sleep", "Could not restart", "Could not turn off"] },
+                { tag: "tr", rows: ["Uyku", "Yeniden başlat", "Konsolu kapat"],
+                  titles: ["Şimdi uykuya geçilsin mi?", "Şimdi yeniden başlatılsın mı?", "Konsol şimdi kapatılsın mı?"],
+                  buttons: ["Şimdi uykuya geç", "Şimdi yeniden başlat", "Şimdi kapat"],
+                  toasts: ["uykuya geçme işlemi yapılamadı", "yeniden başlatma işlemi yapılamadı", "konsolu kapatma işlemi yapılamadı"] }
+            ]
+        }
+
+        function clearToasts() {
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            Notifications.pending = []
+        }
+
+        function test_the_power_words(data) {
+            DeviceSettings.language = data.tag
+            openPowerPage()
+            const actions = ["suspend", "restart", "poweroff"]
+            const rows = ["powerSuspend", "powerRestart", "powerOff"]
+            const dialog = find("powerConfirmDialog")
+            const menu = find("systemPanel")
+            clearToasts()
+            for (let i = 0; i < actions.length; ++i) {
+                compare(find(rows[i]).label, data.rows[i], "the Power page's row")
+                compare(menu.labelOf(actions[i]), data.rows[i], "the Hub's choice")
+                dialog.open(actions[i])
+                compare(find("powerConfirmTitle").text, data.titles[i])
+                compare(findChild(dialog, "powerConfirmLabel").text, data.buttons[i])
+                dialog.cancel()
+                Power.done(actions[i], false, "")
+                compare(Notifications.model.count, 1)
+                compare(Notifications.model.get(0).text, data.toasts[i])
+                clearToasts()
+            }
         }
 
         // What is wrong with the buttons' place inside the dialog at the size the shell really
@@ -260,16 +303,16 @@ Item {
 
         function test_each_action_is_requested() {
             openPowerPage()
-            keyClick(Qt.Key_Return)                    // Suspend
-            compare(find("powerConfirmTitle").text, "Suspend now?")
+            keyClick(Qt.Key_Return)                    // Sleep
+            compare(find("powerConfirmTitle").text, "Sleep now?")
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(Power, "lastAction", "suspend")
             tryVerify(() => find("powerSuspend").activeFocus)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Return)                    // Power off
-            compare(find("powerConfirmTitle").text, "Power off now?")
+            keyClick(Qt.Key_Return)                    // Turn off
+            compare(find("powerConfirmTitle").text, "Turn off now?")
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
             tryCompare(Power, "lastAction", "poweroff")
@@ -282,12 +325,12 @@ Item {
             openPowerPage()
             compare(find("powerSuspend").dimmed, true)
             const before = Notifications.shownCount
-            keyClick(Qt.Key_Return)                    // Suspend is not allowed
+            keyClick(Qt.Key_Return)                    // Sleep is not allowed
             tryVerify(() => Notifications.shownCount > before, 2000, "it says why")
             const texts = []
             for (let i = 0; i < Notifications.model.count; ++i)
                 texts.push(Notifications.model.get(i).text)
-            verify(texts.includes("Suspend: Not available"), "name: reason, never a silent no-op")
+            verify(texts.includes("Sleep: Not available"), "name: reason, never a silent no-op")
             verify(!find("powerConfirmDialog").shown)
             verify(find("powerSuspend").activeFocus, "focus stays on the row")
             compare(Power.actionCount, 0)
@@ -335,7 +378,7 @@ Item {
             keyRelease(data.key)
             wait(100)
             verify(find("systemPanel").open, "releasing after the hold does not close it")
-            compare(find("systemActions").count, 5)    // Suspend, Restart, Power off, Switch profile, Back (T-471)
+            compare(find("systemActions").count, 5)    // Sleep, Restart, Turn off, Switch profile, Back (T-471)
         }
 
         function test_super_short_press_does_not_open_power_choices() {
@@ -355,7 +398,7 @@ Item {
             keyRelease(Qt.Key_HomePage)
             wait(100)
             verify(find("systemPanel").open, "releasing after the hold does not close it")
-            compare(find("systemActions").count, 5)    // Suspend, Restart, Power off, Switch profile, Back (T-471)
+            compare(find("systemActions").count, 5)    // Sleep, Restart, Turn off, Switch profile, Back (T-471)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)                    // Restart
             tryVerify(() => find("overlayPowerConfirm").shown)
@@ -368,7 +411,7 @@ Item {
             tryVerify(() => find("homePlay").activeFocus, 2000, "focus returns to the shelf")
         }
 
-        // RUY-1548: a confirmed Suspend keeps the Hub open (its close would resume a game as the system
+        // RUY-1548: a confirmed Sleep keeps the Hub open (its close would resume a game as the system
         // sleeps; ADR-051), back on its first row, so the player wakes to the Hub and not to the power choices.
         function test_overlay_suspend_keeps_the_hub_open_on_its_first_row() {
             keyClick(Qt.Key_HomePage)
@@ -376,7 +419,7 @@ Item {
             hubGoTo("panel:power")
             keyClick(Qt.Key_Return)                    // Power
             tryCompare(find("systemPanel"), "powerMode", true)
-            keyClick(Qt.Key_Return)                    // Suspend
+            keyClick(Qt.Key_Return)                    // Sleep
             tryVerify(() => find("overlayPowerConfirm").shown)
             compare(find("overlayPowerConfirm").action, "suspend")
             keyClick(Qt.Key_Right)
@@ -398,7 +441,7 @@ Item {
             keyClick(Qt.Key_Return)                    // Power
             tryCompare(find("systemPanel"), "powerMode", true)
             compare(find("systemActions").currentIndex, 0)
-            keyClick(Qt.Key_Return)                    // Suspend -> confirmation
+            keyClick(Qt.Key_Return)                    // Sleep -> confirmation
             tryVerify(() => find("overlayPowerConfirm").shown)
             keyClick(Qt.Key_Escape)                    // cancel: back on the power choices
             tryVerify(() => !find("overlayPowerConfirm").shown)
@@ -443,7 +486,7 @@ Item {
             hubGoTo("panel:power")
             keyClick(Qt.Key_Return)
             tryCompare(find("systemPanel"), "powerMode", true)
-            compare(find("systemActions").count, 4)    // Suspend, Power off, Switch profile, Back
+            compare(find("systemActions").count, 4)    // Sleep, Turn off, Switch profile, Back
         }
 
         function test_overlay_power_choices_over_page() {
@@ -455,7 +498,7 @@ Item {
             tryCompare(find("systemPanel"), "powerMode", true)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Return)                    // Power off
+            keyClick(Qt.Key_Return)                    // Turn off
             tryVerify(() => find("overlayPowerConfirm").shown)
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
@@ -510,6 +553,35 @@ Item {
             tryCompare(find("systemPanel"), "powerMode", true)
             wait(500)
             grabImage(tc.shell).save(shotsDir + "/13b-power-choices.png")
+        }
+
+        // The words of RUY-2115: the Power page, the two questions whose words changed, the Hub's choices.
+        function test_zz_screenshots_words_data() { return [{ tag: "en" }, { tag: "tr" }] }
+
+        function test_zz_screenshots_words(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.language = data.tag
+            openPowerPage()
+            wait(500)
+            grabImage(tc.shell).save(shotsDir + "/13e-power-page-" + data.tag + ".png")
+            const dialog = find("powerConfirmDialog")
+            for (const action of ["suspend", "poweroff"]) {
+                dialog.open(action)
+                tryVerify(() => find("powerCancel").activeFocus)
+                tryCompare(dialog, "opacity", 1, 5000, "the dialog has faded in")
+                wait(200)
+                grabImage(tc.shell).save(shotsDir + "/13f-power-question-" + action + "-" + data.tag + ".png")
+                dialog.cancel()
+                tryVerify(() => !dialog.shown)
+            }
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("systemActions").activeFocus)
+            hubGoTo("panel:power")
+            keyClick(Qt.Key_Return)
+            tryCompare(find("systemPanel"), "powerMode", true)
+            wait(500)
+            grabImage(tc.shell).save(shotsDir + "/13g-power-choices-" + data.tag + ".png")
         }
     }
 }

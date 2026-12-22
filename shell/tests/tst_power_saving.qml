@@ -295,7 +295,7 @@ Item {
         }
 
         function test_suspend_from_the_menu_then_two_hours_is_a_wake_not_idle_time() {
-            Power.suspend()                        // the Guide menu's Suspend: nothing of the idle clock knows
+            Power.suspend()                        // the Guide menu's Sleep: nothing of the idle clock knows
             compare(Power.lastAction, "suspend")
             const before = Power.actionCount
             jump(2 * 3600 * 1000)

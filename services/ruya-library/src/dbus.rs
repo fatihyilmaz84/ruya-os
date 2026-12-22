@@ -24,6 +24,7 @@ use crate::choices::{self, Choices, Status};
 use crate::flatpak::AppLister;
 use crate::games::{self, Game, GameChoices};
 use crate::home::{Holders, Home, HomeLayout};
+use crate::pictures::{App, Icons};
 use crate::play;
 use crate::play_with::{self, Candidate, Key, Layers, Origin};
 use crate::profile_items;
@@ -61,6 +62,8 @@ pub struct LibraryIface {
     check_caller: bool,
     /// Asks the ROM reader (`main.rs`, its own thread) to read GameData1 again; `None` in tests.
     rom_reader: Option<Sender<()>>,
+    /// Asks the icon worker (`pictures.rs`, on its own thread in `main.rs`) for a pass.
+    icon_worker: Option<Sender<()>>,
 }
 
 /// One scan of `sources`: the Flatpak items, and whether both installations were listed.
@@ -121,6 +124,7 @@ impl LibraryIface {
             view: Mutex::new(View::default()),
             check_caller: true,
             rom_reader: None,
+            icon_worker: None,
         };
         iface.take_scan(first);
         iface
@@ -144,6 +148,36 @@ impl LibraryIface {
         }
     }
 
+    /// The icon worker's queue (RUY-458): asked now, for the first scan, and after every later one.
+    pub fn with_icon_worker(mut self, worker: Sender<()>) -> Self {
+        self.icon_worker = Some(worker);
+        self.want_icons();
+        self
+    }
+
+    fn want_icons(&self) {
+        if let Some(worker) = &self.icon_worker {
+            if worker.send(()).is_err() {
+                eprintln!("ruya-library: the icon worker has stopped");
+            }
+        }
+    }
+
+    /// The Flatpaks whose icon is to be found and whether they are all of them
+    /// (`View::icons_wanted`), for the icon worker's pass.
+    pub fn icons_wanted(&self) -> (Vec<App>, bool) {
+        self.view
+            .lock()
+            .map(|view| view.icons_wanted())
+            .unwrap_or_default()
+    }
+
+    /// The icons the worker found: true when the served list changed; the caller then sends
+    /// `ItemsChanged` with `announce`.
+    pub fn set_icons(&self, icons: &Icons) -> bool {
+        self.store(|view| view.set_icons(icons.clone()))
+    }
+
     /// The ROM items of a new read of the collection (`roms.rs`): true when the served list
     /// changed; the caller then sends `ItemsChanged` with `announce`. Writes the first-seen store:
     /// call it off the executor.
@@ -161,9 +195,12 @@ impl LibraryIface {
         self.show_flatpak(scan)
     }
 
-    /// A stamped Flatpak scan into the view; true when the served list changed.
+    /// A stamped Flatpak scan into the view, and a pass of the icon worker over it; true when the
+    /// served list changed.
     fn show_flatpak(&self, scan: Scan) -> bool {
-        self.store(|view| view.set_flatpak(scan.items, scan.complete))
+        let changed = self.store(|view| view.set_flatpak(scan.items, scan.complete));
+        self.want_icons();
+        changed
     }
 
     /// A stamped Steam read into the view; true when the served list changed.
@@ -1435,6 +1472,7 @@ mod tests {
             rom: None,
             systems: Vec::new(),
             image: false,
+            remote: String::new(),
         }
     }
 

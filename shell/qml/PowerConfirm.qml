@@ -16,7 +16,7 @@ DialogCard {
     property string customTitle: ""
     property string detail: ""
     // For action "custom": whether the confirm is destructive (danger-red, the default). A dialog
-    // whose action is not (pairing a keyboard, RUY-411) sets false and gets the neutral pill, like Suspend.
+    // whose action is not (pairing a keyboard, RUY-411) sets false and gets the neutral pill, like Sleep.
     property bool customDestructive: true
     // Label and accessible name of the Confirm button for action "custom" (e.g. "Delete Ada").
     // Empty falls back to the generic "Confirm".
@@ -30,20 +30,20 @@ DialogCard {
     signal closed()
 
     readonly property var titles: ({
-        suspend: qsTr("Suspend now?"),
+        suspend: qsTr("Sleep now?"),
         restart: qsTr("Restart now?"),
-        poweroff: qsTr("Power off now?")
+        poweroff: qsTr("Turn off now?")
     })
 
     // The Confirm button's visible label and its accessible name (T-194): the action, not the
     // word "Confirm" (WCAG 2.5.3: the visible label is the name).
     readonly property string confirmName: {
         if (action === "suspend")
-            return qsTr("Suspend now")
+            return qsTr("Sleep now")
         if (action === "restart")
             return qsTr("Restart now")
         if (action === "poweroff")
-            return qsTr("Power off now")
+            return qsTr("Turn off now")
         if (action === "custom" && customConfirmName.length > 0)
             return customConfirmName
         return qsTr("Confirm")

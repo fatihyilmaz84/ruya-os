@@ -3,7 +3,7 @@
 //! holds ([`send_notices`]) and is GameData1's client ([`GameDataClient`]). Three orders matter
 //! here and nowhere else:
 //! - `RequestRomAccess` replies with the request's id first; its notices, and the lookup of a
-//!   `hash` the stored keys allow, run only once that reply was sent (zbus's
+//!   `hash` (a stored allow's matches, or the launch ROM), run only once that reply was sent (zbus's
 //!   `ResponseDispatchNotifier`, on the door's own executor), and the core keeps the request's
 //!   response back until then (`roms::replied`), whoever drains it.
 //! - `OpenRom` replies with the fds GameData1 gave, unchanged; each member holds its call's seat
@@ -424,17 +424,33 @@ pub(crate) async fn run_lookup<G: BusGameData>(
     conn: &Connection,
     lookup: Lookup,
 ) {
-    roms::finish_lookup(core, gd, lookup, Instant::now).await;
+    roms::finish_lookup(core, gd, lookup).await;
     send_pending::<G>(core, conn).await;
 }
 
+/// [`run_lookup`] on `after`, the door's own executor.
+fn spawn_lookup<G: BusGameData>(
+    after: &Executor<'static>,
+    core: &Shared,
+    gd: &Arc<G>,
+    conn: &Connection,
+    lookup: Lookup,
+) {
+    let (core, gd, conn) = (core.clone(), gd.clone(), conn.clone());
+    after
+        .spawn(async move { run_lookup(&core, &*gd, &conn, lookup).await })
+        .detach();
+}
+
 /// Ends every request of both ROM doors whose 600 s ran out, and every wait for a launch record
-/// that did (the shell is asked), for as long as the door runs: it
-/// sleeps until the next deadline, or until `opened` says a request was opened (none may have
-/// been waiting).
+/// that did, for as long as the door runs: it sleeps until the next deadline, or until `opened` says
+/// a request was opened (none may have been waiting). A lookup such a request goes on with runs on
+/// `after`, so no other deadline waits for GameData1.
 pub async fn watch_requests<G: BusGameData>(
     conn: Connection,
     core: Shared,
+    gd: Arc<G>,
+    after: Arc<Executor<'static>>,
     opened: async_channel::Receiver<()>,
 ) {
     let next = |door: &mut crate::Platform| {
@@ -462,11 +478,14 @@ pub async fn watch_requests<G: BusGameData>(
                 }
             }
         }
-        with(&core, |door| {
+        let lookups = with(&core, |door| {
             let now = Instant::now();
-            roms::expire(door, now);
             roms_manage::expire(door, now);
+            roms::expire(door, now)
         });
+        for lookup in lookups.unwrap_or_default() {
+            spawn_lookup(&after, &core, &gd, &conn, lookup);
+        }
         send_pending::<G>(&core, &conn).await;
         send_manage_pending(&core, &conn).await;
     }
@@ -497,8 +516,7 @@ impl<G: BusGameData> RomsIface<G> {
     }
 
     /// Once `sent` fires (the reply went out): the request's response may go (`replied`), the
-    /// outbox is sent, then a stored allow's lookup runs and its outcome is sent. A lookup with no
-    /// match may leave the request waiting for its launch record: the timer is told.
+    /// outbox is sent, then the request's lookup runs and its outcome is sent.
     fn after_reply(
         &self,
         conn: &Connection,
@@ -507,7 +525,6 @@ impl<G: BusGameData> RomsIface<G> {
         lookup: Option<Lookup>,
     ) {
         let (core, gd, conn) = (self.core.clone(), self.gd.clone(), conn.clone());
-        let opened = self.opened.clone();
         self.after
             .spawn(async move {
                 sent.await;
@@ -517,7 +534,6 @@ impl<G: BusGameData> RomsIface<G> {
                 send_pending::<G>(&core, &conn).await;
                 if let Some(lookup) = lookup {
                     run_lookup(&core, &*gd, &conn, lookup).await;
-                    let _ = opened.try_send(());
                 }
             })
             .detach();

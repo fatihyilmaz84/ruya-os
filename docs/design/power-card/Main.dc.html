@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Power card</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@40,400,0..1,0&amp;display=block">
+<style>
+body{margin:0}
+.pc{position:relative;overflow:hidden;width:1920px;height:1080px;background:var(--background);font-family:Inter,"Segoe UI",sans-serif;color:var(--text)}
+.ms{font-family:"Material Symbols Rounded";font-weight:400;font-size:40px;line-height:1;width:40px;height:40px;display:inline-block;text-align:center;font-feature-settings:"liga" 1;flex:0 0 auto;overflow:hidden}
+.ms.fill{font-variation-settings:"FILL" 1}
+.full{position:absolute;inset:0}
+.dim30{position:absolute;inset:0;background:#000;opacity:.3}
+.surf{background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.foc{background:var(--focusFill) !important;box-shadow:inset 0 0 0 4px var(--focusRing) !important}
+.card{position:absolute;left:96px;width:560px;box-sizing:border-box;border-radius:32px;padding:16px;background:var(--panel)}
+.card .mr{position:relative;z-index:1;height:76px;box-sizing:border-box;border-radius:38px;padding:0 36px;display:flex;align-items:center;gap:16px;font-size:30px;margin-bottom:8px;white-space:nowrap}
+.card .mr:last-child{margin-bottom:0}
+.card .dv{height:1px;background:var(--glassBorder);margin:0 36px 8px}
+.ring{position:absolute;left:112px;width:76px;height:76px;border-radius:50%;background:var(--panel);display:flex;align-items:center;justify-content:center}
+.ring svg{position:absolute;left:0;top:0}
+.ring circle{fill:none;stroke-width:4px}
+.ring .trk{stroke:var(--glassBorder)}
+.ring .arc{stroke:var(--focusRing);stroke-linecap:round;transform:rotate(-90deg);transform-origin:38px 38px}
+.mid{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.dlg .t{font-size:48px;font-weight:600;line-height:58px}
+.dlg .d{font-size:30px;line-height:40px;color:var(--textDim)}
+.dlg .bs{display:flex;gap:24px}
+.dlg .b{height:76px;box-sizing:border-box;border-radius:38px;padding:0 36px;min-width:300px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:600;white-space:nowrap}
+.dlg .b.danger{background:var(--dangerFill)}
+.hints{position:absolute;left:96px;top:986px}
+.shade{position:absolute;left:0;right:0;top:922px;height:158px;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--background) 58%,transparent) 32px,var(--background) 64px)}
+.tray{position:absolute;right:96px;top:54px;height:92px;display:flex;align-items:center;gap:36px;font-size:30px;white-space:nowrap}
+.tray b{font-size:34px;font-weight:600}
+.tray .g{display:flex;align-items:center;gap:8px}
+.tray .bell{width:92px;height:92px;border-radius:46px;display:flex;align-items:center;justify-content:center;margin-right:-12px}
+.hero{position:absolute;left:96px;top:170px}
+.hero .t{font-size:96px;font-weight:700;letter-spacing:-.02em;line-height:110px}
+.hero .m{margin-top:8px;font-size:30px;line-height:36px}
+.hero .bs{display:flex;gap:24px;margin-top:24px}
+.hero .bt{height:84px;box-sizing:border-box;border-radius:42px;padding:0 36px;display:flex;align-items:center;font-size:34px;font-weight:600}
+.rowt{position:absolute;left:120px;top:456px;font-size:30px;font-weight:600;line-height:60px}
+.shelf{position:absolute;left:96px;top:524px;display:flex;gap:24px}
+.shelf .cd{width:224px}
+.shelf .a{position:relative;width:224px;height:336px;border-radius:18px;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:64px;font-weight:300;color:#f2f4f8}
+.shelf .c{margin-top:8px;font-size:24px;line-height:30px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who{position:absolute;left:0;right:0;top:230px;text-align:center}
+.who .t{font-size:48px;font-weight:600;line-height:58px}
+.who .ps{margin-top:64px;display:flex;gap:24px;justify-content:center}
+.who .p{width:260px;height:320px;box-sizing:border-box;border-radius:18px;padding-top:28px;display:flex;flex-direction:column;align-items:center;gap:20px;font-size:34px;font-weight:600}
+.who .av{width:200px;height:200px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:96px;font-weight:300;color:#f2f4f8}
+</style>
+</helmet>
+<div class="rw rw-screen pc" data-theme="{{theme}}">
+  <sc-if value="{{isArt}}" hint-placeholder-val="{{true}}">
+    <div class="full" style="background:linear-gradient(180deg,#3b4fa8,#b06a8c 60%,#e89a6b)">
+      <svg width="1920" height="1080" viewBox="0 0 1920 1080" aria-hidden="true" style="position:absolute;left:0;top:0">
+        <circle cx="1340" cy="300" r="120" fill="#ffe0a8"></circle>
+        <path d="M0 760L320 520L560 700L880 430L1220 720L1500 540L1920 780V1080H0Z" fill="#2a3a78"></path>
+        <path d="M0 880L420 700L820 860L1240 720L1920 900V1080H0Z" fill="#17224d"></path>
+        <path d="M1180 760h34v-120h-14l31-46l31 46h-14v120h34v90h-102z" fill="#0c1330"></path>
+        <circle cx="1231" cy="670" r="14" fill="#ffcf7a"></circle>
+      </svg>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{isHome}}" hint-placeholder-val="{{false}}">
+    <div class="full" style="background:linear-gradient(90deg,var(--heroScrim),transparent 75%)"></div>
+    <div class="rw-glass strong rw-pillbar rw-shadow-pill" style="position:absolute;left:96px;top:54px;height:92px">
+      <sc-for list="{{nav}}" as="n" hint-placeholder-count="5"><span class="{{n.cls}}" style="height:76px">{{n.label}}</span></sc-for>
+      <span class="rw-navpill" style="height:76px"><span class="ms">settings</span></span>
+    </div>
+    <div class="tray"><span class="rw-glass strong rw-shadow-pill bell"><span class="ms">notifications</span></span><span class="g"><span class="ms">sports_esports</span><span class="ms">battery_5_bar</span>62%</span><span class="g" style="gap:16px"><span class="rw-avatar" style="width:48px;height:48px;font-size:24px;background:var(--tileSettings)">A</span><span>Ada</span></span><b>20:41</b></div>
+    <div class="hero"><div class="t">Lanternfall</div><div class="m">{{S.meta}}</div><div class="bs"><span class="bt surf">{{S.play}}</span><span class="bt surf">{{S.details}}</span></div></div>
+    <div class="rowt">{{S.cont}}</div>
+    <div class="shelf"><sc-for list="{{shelf}}" as="s" hint-placeholder-count="4"><div class="cd"><div class="a" style="background:{{s.bg}}">{{s.ini}}</div><div class="c">{{s.name}}</div></div></sc-for></div>
+  </sc-if>
+
+  <sc-if value="{{isWho}}" hint-placeholder-val="{{false}}">
+    <div class="rw-backdrop"></div>
+    <div class="who"><div class="t">{{S.who}}</div><div class="ps"><sc-for list="{{people}}" as="p" hint-placeholder-count="3"><div class="p surf"><span class="av" style="background:{{p.bg}}">{{p.ini}}</span><span>{{p.name}}</span></div></sc-for></div></div>
+  </sc-if>
+
+  <sc-if value="{{isLaunch}}" hint-placeholder-val="{{false}}">
+    <div class="full" style="background:var(--heroScrim)"></div>
+    <div class="hero" style="top:420px;left:800px"><div class="t">Lanternfall</div><div class="m">{{S.starting}}</div></div>
+  </sc-if>
+
+  <sc-if value="{{hasUnder}}" hint-placeholder-val="{{false}}">
+    <div class="rw-scrim"></div>
+    <div class="mid"><div class="rw-dialog dlg"><div class="t">{{S.uninstall}}</div><div class="d">{{S.keep}}</div><div class="bs"><span class="b surf">{{S.cancel}}</span><span class="b danger">{{S.uninstallGo}}</span></div></div></div>
+  </sc-if>
+
+  <sc-if value="{{hasDim}}" hint-placeholder-val="{{true}}"><div class="dim30"></div></sc-if>
+
+  <sc-if value="{{hasRing}}" hint-placeholder-val="{{false}}">
+    <div class="ring" style="top:{{ringTop}}px" aria-hidden="true"><svg width="76" height="76" viewBox="0 0 76 76"><circle class="trk" cx="38" cy="38" r="36"></circle><circle class="arc" cx="38" cy="38" r="36" stroke-dasharray="{{arc}} 227"></circle></svg><span class="ms">power_settings_new</span></div>
+  </sc-if>
+
+  <sc-if value="{{hasCard}}" hint-placeholder-val="{{true}}">
+    <div class="card rw-glass opaque rw-shadow-panel" style="top:{{cardTop}}px;background:var(--panel)" role="menu" aria-label="{{S.power}}">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="4"><sc-if value="{{r.div}}" hint-placeholder-val="{{false}}"><div class="dv" role="separator"></div></sc-if><div class="{{r.cls}}" role="menuitem"><span class="{{r.icls}}">{{r.icon}}</span>{{r.label}}</div></sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{isAsk}}" hint-placeholder-val="{{false}}">
+    <div class="rw-scrim"></div>
+    <div class="mid"><div class="rw-dialog dlg"><div class="t">{{ask.t}}</div><div class="d"><sc-for list="{{ask.d}}" as="l" hint-placeholder-count="1"><div>{{l.t}}</div></sc-for></div><div class="bs"><span class="b foc">{{S.cancel}}</span><span class="{{ask.cls}}">{{ask.go}}</span></div></div></div>
+  </sc-if>
+
+  <sc-if value="{{hasHints}}" hint-placeholder-val="{{true}}">
+    <div data-theme="{{hintTheme}}"><div class="shade"></div>
+    <div class="rw-hints hints"><sc-for list="{{hints}}" as="h" hint-placeholder-count="2"><span class="rw-hint"><span class="pair"><span class="rw-glyph">{{h.g}}</span></span>{{h.text}}</span></sc-for></div></div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene":{"editor":"enum","options":["game","home","hold","hold-home","press","who","launch","dialog","nosleep","ask-game","ask-download","ask-both","ask-restart","ask-sleep"],"default":"game"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // RUY-2090: the power card (holding Guide). Sizes are 1080p design px (x u). Titles are made up.
+    const scene = this.props.scene ?? 'game';
+    const tr = (this.props.lang ?? 'en') === 'tr';
+    const L = (en, t) => (tr ? t : en);
+    const tint = (h) => 'linear-gradient(135deg, hsl(' + h + ', 55%, 42%), hsl(' + h + ', 55%, 18%))';
+    const S = { power: L('Power', 'Güç'), cancel: L('Cancel', 'İptal'), play: L('Play', 'Oyna'), details: L('Details', 'Ayrıntılar'),
+      meta: L('Last played yesterday', 'Son oynama: dün'), cont: L('Continue playing', 'Oynamaya devam et'), who: L("Who's playing?", 'Kim oynuyor?'),
+      starting: L('Starting…', 'Başlıyor…'), uninstall: L('Uninstall Harbor Nights?', 'Harbor Nights kaldırılsın mı?'),
+      keep: L('Your saves stay on the console.', 'Kayıtlarınız konsolda kalır.'), uninstallGo: L('Uninstall', 'Kaldır') };
+    const isAsk = scene.startsWith('ask');
+    const isHome = ['home', 'hold-home', 'dialog', 'ask-download', 'ask-sleep'].includes(scene);
+    const isWho = scene === 'who';
+    const hasRing = scene === 'hold' || scene === 'hold-home';
+    const hasCard = !hasRing && scene !== 'press' && !isAsk;
+
+    const all = [['sleep', 'bedtime', L('Sleep', 'Uyku')], ['restart', 'restart_alt', L('Restart', 'Yeniden başlat')],
+      ['off', 'power_settings_new', L('Turn off', 'Konsolu kapat')], ['switch', 'switch_account', L('Switch profile', 'Profil değiştir')]];
+    const shown = all.filter((r) => !(r[0] === 'switch' && isWho) && !(r[0] === 'sleep' && scene === 'nosleep'));
+    const focus = scene === 'nosleep' ? 'off' : 'sleep';
+    const rows = shown.map((r) => ({ label: r[2], icon: r[1], div: r[0] === 'switch', cls: 'mr' + (r[0] === focus ? ' foc' : ''), icls: r[0] === focus ? 'ms fill' : 'ms' }));
+    const height = 32 + shown.length * 76 + (shown.length - 1) * 8 + (shown.some((r) => r[0] === 'switch') ? 9 : 0);
+    const cardTop = Math.round((1080 - height) / 2);
+
+    const game = L('Lanternfall is open. Unsaved progress may be lost.', 'Lanternfall açık. Kaydedilmemiş ilerleme kaybolabilir.');
+    const dl = L('A download is running and has to start again.', 'Süren indirmenin baştan başlaması gerekecek.');
+    const off = L('Turn off now?', 'Konsol şimdi kapatılsın mı?'), offGo = L('Turn off now', 'Şimdi kapat');
+    const asks = { 'ask-game': [off, [game], offGo, 1], 'ask-download': [off, [dl], offGo, 1], 'ask-both': [off, [game, dl], offGo, 1],
+      'ask-restart': [L('Restart now?', 'Şimdi yeniden başlatılsın mı?'), [game], L('Restart now', 'Şimdi yeniden başlat'), 1],
+      'ask-sleep': [L('Sleep now?', 'Şimdi uykuya geçilsin mi?'), [L('A download is running. It waits until the console wakes.', 'Bir indirme sürüyor. Konsol uyanana kadar bekler.')], L('Sleep now', 'Şimdi uykuya geç'), 0] };
+    const a = asks[scene] ?? [off, [game], offGo, 1];
+
+    const over = !isHome && !isWho && scene !== 'launch';
+    const hints = [{ g: 'A', text: L('Select', 'Seç') }, { g: 'B', text: isAsk ? S.cancel : over ? L('Resume', 'Devam et') : L('Back', 'Geri') }];
+    return {
+      theme: this.props.theme ?? 'dreamglass', S: S, isArt: !isWho, isHome: isHome, isWho: isWho, isLaunch: scene === 'launch', hasUnder: scene === 'dialog',
+      hasDim: !isAsk, hasRing: hasRing, hasCard: hasCard, isAsk: isAsk, ask: { t: a[0], d: a[1].map((t) => ({ t: t })), go: a[2], cls: 'b ' + (a[3] ? 'danger' : 'surf') },
+      rows: rows, cardTop: cardTop, ringTop: cardTop + 16, arc: 136, hasHints: hasCard || isAsk, hintTheme: over && !isAsk || scene === 'launch' ? 'dreamglass' : (this.props.theme ?? 'dreamglass'), hints: hints,
+      nav: [[L('Home', 'Ana ekran'), 1], [L('Games', 'Oyunlar')], [L('Apps', 'Uygulamalar')], [L('Media', 'Medya')], [L('Store', 'Mağaza')]].map((n) => ({ label: n[0], cls: 'rw-navpill' + (n[1] ? ' current' : '') })),
+      shelf: [['Lanternfall', 'L', 228], ['Harbor Nights', 'H', 168], ['Rook & Ember', 'R', 18], ['Paper Comet', 'P', 320], ['Tide Runner', 'T', 200], ['Saltmarsh', 'S', 140], ['Glass Orchard', 'G', 280]].map((c) => ({ name: c[0], ini: c[1], bg: tint(c[2]) })),
+      people: [['Ada', 'A', 'var(--tileSettings)'], ['Sam', 'S', 'var(--tileStore)'], [L('Guest', 'Misafir'), 'G', 'var(--tileOther)']].map((p) => ({ name: p[0], ini: p[1], bg: p[2] }))
+    };
+  }
+}
+</script>
+</body>
+</html>
