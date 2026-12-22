@@ -155,13 +155,13 @@
 #          uses it and the script ran again. check.txt counts the three launches (launches=3). The profile's
 #          choice is put back to package at exit. Needs vm-runner-check.sh next to this script, as launch-windows
 #   exit-codes RUY-2022 (ADR-060 amendment 1): the native sample as a copy that declares run.exit_codes {"1": "ok",
-#          "3": "ok"} and whose program ends with the code the check wrote to <data>/exit-code (exitpkg). One start each:
-#          3 and 1 (declared) end AppExited 0 "quit" and app-run's journal line names the real code; 4 (not declared) is
+#          "42": "ok"} and whose program ends with the code the check wrote to <data>/exit-code (exitpkg). One start each:
+#          42 and 1 (declared) end AppExited 0 "quit" and app-run's journal line names the real code; 4 (not declared) is
 #          4 "crashed"; then the launcher itself fails (its status file is a folder): 125 "crashed", though the package
 #          declares 1. A Flatpak failure before the launcher ran is a host test only (app_run.rs)
 #   exit-codes-windows RUY-2022: whether the exit code of a Windows program arrives unchanged through GE-Proton. The Windows
-#          sample (it declares {"3": "ok"}) with check.exe as its program, which ends with the exit= of check.ini (exitwinpkg):
-#          exit=3 ends AppExited 0 "quit" with the real code 3 in the journal; the next build has exit=4: 4 "crashed".
+#          sample (it declares {"42": "ok"}) with check.exe as its program, which ends with the exit= of check.ini (exitwinpkg):
+#          exit=42 ends AppExited 0 "quit" with the real code 42 in the journal; the next build has exit=4: 4 "crashed".
 #          Needs the zip and the scripts launch-windows needs, but no route is taken away
 #   exitpkg, exitwinpkg host fixtures only: `exitpkg <in.zip> <out.zip> <id>` and `exitwinpkg <in.zip> <out.zip> <id>` write
 #          the two modes' packages
@@ -561,13 +561,13 @@ print(build)
 PY
 }
 
-# exit_pkg <in.zip> <out.zip> <id>: what exit-codes installs (RUY-2022): the native sample under <id>, declaring 1 and 3 as
+# exit_pkg <in.zip> <out.zip> <id>: what exit-codes installs (RUY-2022): the native sample under <id>, declaring 1 and 42 as
 # normal ends, its program a script that ends with the code in <data>/exit-code after 5 s (a game that ran, not a start
 # that failed).
 exit_pkg() {
     patch_manifest "$1" "$2.id" "$(python3 -c '
 import json, sys
-print(json.dumps({"id": sys.argv[1], "run": {"exit_codes": {"1": "ok", "3": "ok"}}}))
+print(json.dumps({"id": sys.argv[1], "run": {"exit_codes": {"1": "ok", "42": "ok"}}}))
 ' "$3")" || return 1
     bump_build "$2.id" "$2" hello-game '#!/bin/sh
 sleep 5
@@ -579,7 +579,7 @@ exit "$(cat "$XDG_DATA_HOME/exit-code")"
 # has it, check.exe told to end with 3, the code the sample's play.json declares.
 exit_windows_pkg() {
     windows_pkg "$1" "$2.win" "$3" && bump_build "$2.win" "$2" Program/check.ini 'edition=1
-exit=3
+exit=42
 ' >/dev/null
 }
 
@@ -1821,17 +1821,19 @@ launch_run() {
 # <code>. ok: a normal end, AppExited 0 "quit", and app-run's journal line of this start names the real code; crashed:
 # AppExited <code> "crashed" and no such line.
 exit_case() {
-    local app="$1" n="$2" code="$4" want="$4 crashed" t line
+    local app="$1" n="$2" code="$4" want="$4 crashed" t line said=""
+    line="$app ended with exit code $code, which its package declares a normal end"
     t="$(date '+%Y-%m-%d %H:%M:%S')"
     [ "$5" = ok ] && want="0 quit"
     start_app "$app" "$n" || return 1
     expect_exit "$app" "$n" "$3" "$want" "$6" || return 1
-    line="$(journalctl --since "$t" -o cat 2>/dev/null | grep -F "$app ended with exit code " | tail -1)"
-    case "$5:$line" in
-        ok:*"$app ended with exit code $code, which its package declares a normal end") ok "the journal names the real code: $code" ;;
-        ok:*) bad "the journal does not say that $app ended with the declared exit code $code: '$line'"; return 1 ;;
+    # --since counts whole seconds, so the start before this one may be in it: only this start's own code counts.
+    journalctl --since "$t" -o cat 2>/dev/null | grep -F "$line" > /dev/null && said=yes
+    case "$5:$said" in
+        ok:yes) ok "the journal names the real code: $code" ;;
+        ok:) bad "the journal does not say that $app ended with the declared exit code $code"; return 1 ;;
         crashed:) ok "exit code $code is not taken for a normal end" ;;
-        *) bad "app-run took exit code $code for a normal end: '$line'"; return 1 ;;
+        *) bad "app-run took exit code $code for a normal end"; return 1 ;;
     esac
 }
 
@@ -1843,7 +1845,7 @@ exit_codes_checks() {
     start_monitor
     echo "--- declared codes, then one that is not"
     end_with() { runuser -u "$user" -- sh -c 'mkdir -p "$1" && echo "$2" > "$1/exit-code"' sh "$data" "$1" || bad "cannot write $data/exit-code"; }
-    end_with 3; exit_case "$app" 1 60 3 ok "the game ends with 3 (declared ok)" || return
+    end_with 42; exit_case "$app" 1 60 42 ok "the game ends with 42 (declared ok)" || return
     end_with 1; exit_case "$app" 2 60 1 ok "the game ends with 1 (declared ok)" || return
     end_with 4; exit_case "$app" 3 60 4 crashed "the game ends with 4 (not declared)" || return
     echo "--- the launcher cannot start the game"
@@ -1860,7 +1862,7 @@ exit_codes_windows_checks() {
     sign_in "$lprof" && ok "$lprof signed in" || { bad "cannot sign in $lprof"; return; }
     start_monitor
     # The first launch makes the prefix (GE-Proton) and runs the setup step: minutes in a VM.
-    exit_case "$app" 1 600 3 ok "check.exe ends with 3 (declared ok)" || return
+    exit_case "$app" 1 600 42 ok "check.exe ends with 42 (declared ok)" || return
     next="$(bump_build "$lzip" "$work/exitcodeswindows-next.play.zip" Program/check.ini 'edition=2
 exit=4
 ')" || { bad "bump_build: no next build of $lzip"; return; }

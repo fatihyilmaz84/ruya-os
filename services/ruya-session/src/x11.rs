@@ -33,10 +33,11 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use crate::apps::Display;
 use ruya_flatpak::valid_session_app_id;
+use ruya_fs::FileId;
 use ruya_keyfile::Keyfile;
 
 /// The X server bridge (ADR-034 point 4; RUY-434 ships it patched for Qt's compositor).
@@ -256,11 +257,9 @@ pub trait X11Os {
     /// for the manager to close it, which it does once it has taken every message sent before
     /// (`sd_notify_barrier`): true when it did in time (ADR-060).
     fn notify_barrier(&mut self, socket: &str, max: Duration) -> io::Result<bool>;
-    /// The wall clock: a `.play` status file's last change is compared with it.
-    fn wall_now(&self) -> SystemTime;
-    /// A `.play` app's status file, `rel` below the profile's home `home`, and its last change
+    /// A `.play` app's status file, `rel` below the profile's home `home`, and which file that is
     /// (`app_run::read_play_state`: no link followed, at most `MAX_STATE_BYTES`).
-    fn read_play_state(&self, home: &Path, rel: &str) -> io::Result<(Vec<u8>, SystemTime)>;
+    fn read_play_state(&self, home: &Path, rel: &str) -> io::Result<(Vec<u8>, FileId)>;
     fn alive(&self, pid: u32) -> bool;
     /// Binds the private datagram socket the satellite notifies (replacing an older one).
     fn notify_bind(&mut self, path: &Path) -> io::Result<()>;
@@ -558,7 +557,7 @@ pub use linux::LinuxOs;
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{End, X11Os};
+    use super::{End, FileId, X11Os};
     use std::collections::HashMap;
     use std::fs::{DirBuilder, File, OpenOptions, Permissions};
     use std::io::{self, Read, Write};
@@ -570,7 +569,7 @@ mod linux {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::path::Path;
     use std::process::{Child, Command, ExitStatus, Stdio};
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::{Duration, Instant};
 
     #[derive(Default)]
     pub struct LinuxOs {
@@ -805,10 +804,7 @@ mod linux {
             drop(write);
             wait_hangup(&read, max)
         }
-        fn wall_now(&self) -> SystemTime {
-            SystemTime::now()
-        }
-        fn read_play_state(&self, home: &Path, rel: &str) -> io::Result<(Vec<u8>, SystemTime)> {
+        fn read_play_state(&self, home: &Path, rel: &str) -> io::Result<(Vec<u8>, FileId)> {
             crate::app_run::read_play_state(home, rel)
         }
         fn alive(&self, pid: u32) -> bool {

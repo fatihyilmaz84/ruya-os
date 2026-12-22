@@ -26,7 +26,7 @@
     "cwd": "${game}/Program",
     "writable": ["Program"],
     "launch_mode": "fullscreen",
-    "exit_codes": { "3": "ok" },
+    "exit_codes": { "42": "ok" },
     "prefix": { "arch": "win64", "epoch": 1 },
     "setup": [
       { "id": "first-run", "command": ["${game}/Program/setup.exe"], "once": true }

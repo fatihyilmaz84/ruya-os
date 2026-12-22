@@ -10,7 +10,7 @@ The Windows sample of the [`.play` developer guide](../../docs/developers/play-p
 | A saves folder inside the prefix, listed for backup | `data.saves`: `prefix:drive_c/users/steamuser/Documents/Hello Play` |
 | A first-run setup step that does nothing | `run.setup[]` runs `setup.exe` once per prefix |
 | A folder the game writes into next to its programs, as Unreal Tournament does with its ini (*experimental*, ADR-040) | `run.writable: ["Program"]`; the programs run from `${game}/Program`, and `data.saves` lists `game:Program/beside.txt` |
-| An exit code that is a normal end (*experimental*, ADR-060) | `run.exit_codes: { "3": "ok" }`; only `check.exe` ends with it, when its `check.ini` says `exit=3` |
+| An exit code that is a normal end (*experimental*, ADR-060) | `run.exit_codes: { "42": "ok" }`; only `check.exe` ends with it, when its `check.ini` says `exit=42` |
 | A 32-bit command-line program for the console's VM check | `src/check.c`, built as `check.exe`; not run by the manifest, see below |
 | Art that passes the console's vetting | `package/art/`, made by `make-art.py` |
 

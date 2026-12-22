@@ -354,10 +354,13 @@ function Get-VmModesProblems([string]$Path) {
     return $out.ToArray()
 }
 
+# The modes of vm-play-check.sh that install the Windows sample (RUY-902, RUY-1248, RUY-2022).
+$WindowsSampleModes = @("launch-windows", "bundled", "exit-codes-windows")
+
 # The packages and ruya-pack the .play checks copy:
 # @{ files = <paths that exist>; ready = <native sample and ruya-pack exist>; windows = <the Windows sample exists> }.
-# The Windows sample (launch-windows, RUY-902, and bundled, RUY-1248) needs the MinGW cross compilers in WSL; without
-# them play-vm-files.sh still writes the other two, so only those two are skipped.
+# The Windows sample ($WindowsSampleModes) needs the MinGW cross compilers in WSL; without them play-vm-files.sh still
+# writes the other two, so only those modes are skipped.
 function Get-PlayVmFiles([string]$Repo) {
     $dir = Join-Path $Repo "output\play-vm"
     $need = @("hello-play-native.play.zip", "ruya-pack") | ForEach-Object { Join-Path $dir $_ }
@@ -404,7 +407,7 @@ function New-RomPackageZip([string]$Repo) {
 # Is this check one of the .play checks that need the package and ruya-pack on the guest?
 # (vm-runner-check.sh needs only ruya-pack, RUY-34; the two are built together.)
 function Test-PlayCheck([string]$Script, [string]$Mode) {
-    if ($Script -eq "vm-play-check.sh") { return (-not $Mode) -or ($Mode -in @("check", "helper", "verify", "perms", "remove", "launch", "launch-windows", "bundled", "exit-codes", "exit-codes-windows", "rom-door", "rom-tile")) }
+    if ($Script -eq "vm-play-check.sh") { return (-not $Mode) -or ($Mode -in @("check", "helper", "verify", "perms", "remove", "launch", "running", "rollback", "launch-windows", "bundled", "exit-codes", "exit-codes-windows", "rom-door", "rom-tile")) }
     if ($Script -eq "vm-library-check.sh") { return $Mode -in @("play", "romlink") }  # romlink builds a port with ruya-pack (RUY-1985)
     if ($Script -eq "vm-runner-check.sh") { return $true }
     return $false
@@ -468,7 +471,7 @@ function Get-CheckSkip([string]$Check, [string]$ScriptsDir, [string]$Repo) {
     if ((Test-PlayCheck $name $mode) -and -not $play.ready) {
         return "build the sample first (output\play-vm\hello-play-native.play.zip and ruya-pack): $(Get-PlayCommand $Repo)"
     }
-    if ($name -eq "vm-play-check.sh" -and $mode -in @("launch-windows", "bundled") -and -not $play.windows) {
+    if ($name -eq "vm-play-check.sh" -and $mode -in $WindowsSampleModes -and -not $play.windows) {
         return "build the Windows sample first (output\play-vm\hello-play-wine.play.zip, needs mingw64-gcc and mingw32-gcc in WSL): $(Get-PlayCommand $Repo)"
     }
     return $null

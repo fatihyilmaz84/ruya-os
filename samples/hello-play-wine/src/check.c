@@ -18,7 +18,7 @@
  * number in check.ini, 0 without one) and beside (the count it wrote to beside.txt, or "failed").
  * It ends with the number after "exit=" in check.ini when the report was written (0 without one: the
  * file the package ships has none), so the check can see that a program's exit code reaches the
- * console unchanged (RUY-2022; play.json declares 3 a normal end); 1 when it could not be written.
+ * console unchanged (RUY-2022; play.json declares 42 a normal end); 1 when it could not be written.
  *
  * Build: ./build.sh (mingw-w64, i686-w64-mingw32-gcc).
  */

@@ -4126,22 +4126,24 @@ sys.stdout.write(b.decode())
 }
 bash "$here/vm-play-check.sh" exitpkg "$ec/native.zip" "$ec/native-out.zip" org.example.hello_exitcodes
 got="$(ec_read "$ec/native-out.zip" payload/hello-game)"
-[ "$(echo "$got" | head -1)" = 'org.example.hello_exitcodes {"1": "ok", "3": "ok"} True' ] && pass "exit-codes: the copy declares 1 and 3 and lists its program's own bytes" || fail "exitpkg: '$got'"
+[ "$(echo "$got" | head -1)" = 'org.example.hello_exitcodes {"1": "ok", "42": "ok"} True' ] && pass "exit-codes: the copy declares 1 and 42 and lists its program's own bytes" || fail "exitpkg: '$got'"
 echo "$got" | sed '1d; /^sleep /d' > "$ec/program"
 echo 7 > "$ec/exit-code"; XDG_DATA_HOME="$ec" sh "$ec/program"; rc=$?
 [ "$rc" = 7 ] && pass "exit-codes: the program ends with the code in <data>/exit-code" || fail "exit-codes: the program ended with $rc, want 7"
 bash "$here/vm-play-check.sh" exitwinpkg "$ec/wine.zip" "$ec/wine-out.zip" org.example.helloplaywine_exitcodeswindows
 got="$(ec_read "$ec/wine-out.zip" payload/Program/check.ini | tr '\n' '|')"
-[ "$got" = 'org.example.helloplaywine_exitcodeswindows {"3": "ok"} True|edition=1|exit=3|' ] && pass "exit-codes-windows: the sample declares 3 and check.ini tells check.exe to end with it" || fail "exitwinpkg: '$got'"
+[ "$got" = 'org.example.helloplaywine_exitcodeswindows {"42": "ok"} True|edition=1|exit=42|' ] && pass "exit-codes-windows: the sample declares 42 and check.ini tells check.exe to end with it" || fail "exitwinpkg: '$got'"
 grep -q 'number_in(_wfopen(ini, L"r"), "exit")' "$here/../samples/hello-play-wine/src/check.c" && pass "check.c ends with the exit= of check.ini" || fail "check.c does not read exit= from check.ini"
 # The journal line is app-run's own.
 grep -q 'ended with exit code {exit_code}, which its package declares a normal end' "$here/../services/ruya-session/src/app_run.rs" && pass "exit-codes: the line looked for in the journal is the one app-run logs" || fail "app_run.rs and vm-play-check.sh disagree on the line of a declared exit code"
 # The two modes against a stubbed console. EC_BUG: silent (no journal line), deaf (a declared code is still a crash),
-# greedy (every code is a normal end), one (the launcher still ends its own failures with 1, which the package declares).
+# greedy (every code is a normal end), one (the launcher still ends its own failures with 1, which the package declares),
+# early (AppExited is right, but app-run also logs an undeclared code as a normal end). The journal keeps every start's
+# lines: starts of one second are all in --since.
 ec_run() { # <function> <bug>: the mode's output, then its verdict
     (
         fail=0; lprof=p1; appid=x; w="$ec/run"; work="$w"; state="$w/state"; lzip="$w/l.zip"; log="$w/journal"
-        rm -rf "$w"; mkdir -p "$w/state/incoming"; : > "$log"; echo 3 > "$w/win"
+        rm -rf "$w"; mkdir -p "$w/state/incoming"; : > "$log"; echo 42 > "$w/win"
         ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; fail=1; }
         start_monitor() { :; }; avc_checks() { :; }; sign_in() { :; }
         install() { :; }; install_wait() { echo ok; }; journalctl() { cat "$log"; }
@@ -4149,14 +4151,14 @@ ec_run() { # <function> <bug>: the mode's output, then its verdict
         # the profile's data folder is under $w here
         rm() { :; }
         runuser() { shift 3; if [ "$1" = sh ]; then echo "$6" > "$w/code"; else : > "$w/broken"; fi; }
-        start_app() { : > "$log"; }
+        start_app() { :; }
         expect_exit() {
-            local code declared="1 3" got
-            if [ "$ec_fn" = exit_codes_windows_checks ]; then code="$(cat "$w/win")"; declared=3; else code="$(cat "$w/code")"; fi
+            local code declared="1 42" got
+            if [ "$ec_fn" = exit_codes_windows_checks ]; then code="$(cat "$w/win")"; declared=42; else code="$(cat "$w/code")"; fi
             [ -e "$w/broken" ] && { code=125; [ "$ec_bug" = one ] && code=1; }
             got="$code crashed"
             case " $declared " in *" $code "*) [ "$ec_bug" = deaf ] || got="0 quit" ;; *) [ "$ec_bug" = greedy ] && got="0 quit" ;; esac
-            [ "$got" = "0 quit" ] && [ "$ec_bug" != silent ] && echo "ruya-session app-run: $1 ended with exit code $code, which its package declares a normal end" >> "$log"
+            { [ "$got" = "0 quit" ] || [ "$ec_bug" = early ]; } && [ "$ec_bug" != silent ] && echo "ruya-session app-run: $1 ended with exit code $code, which its package declares a normal end" >> "$log"
             [ "$got" = "$4" ] && ok "$5: AppExited $got" || { bad "$5: AppExited '$got', want '$4'"; return 1; }
         }
         ec_fn="$1"; ec_bug="$2"
@@ -4167,20 +4169,21 @@ ec_run() { # <function> <bug>: the mode's output, then its verdict
 }
 out="$(ec_run exit_codes_checks none)"
 expect_lacks "exit-codes: a good console has no FAIL" "$out" "FAIL"
-for want in "the game ends with 3 (declared ok): AppExited 0 quit" "the journal names the real code: 3" "the game ends with 1 (declared ok): AppExited 0 quit" \
+for want in "the game ends with 42 (declared ok): AppExited 0 quit" "the journal names the real code: 42" "the game ends with 1 (declared ok): AppExited 0 quit" \
     "the game ends with 4 (not declared): AppExited 4 crashed" "the launcher fails before the game: AppExited 125 crashed" "exit code 125 is not taken for a normal end" "fail=0"; do
     expect_contains "exit-codes: $want" "$out" "$want"
 done
 out="$(ec_run exit_codes_windows_checks none)"
 expect_lacks "exit-codes-windows: a good console has no FAIL" "$out" "FAIL"
-for want in "check.exe ends with 3 (declared ok): AppExited 0 quit" "the journal names the real code: 3" "check.exe ends with 4 (not declared): AppExited 4 crashed" "fail=0"; do
+for want in "check.exe ends with 42 (declared ok): AppExited 0 quit" "the journal names the real code: 42" "check.exe ends with 4 (not declared): AppExited 4 crashed" "fail=0"; do
     expect_contains "exit-codes-windows: $want" "$out" "$want"
 done
-for case in "exit_codes_checks:silent:FAIL: the journal does not say that play.x ended with the declared exit code 3" \
-    "exit_codes_checks:deaf:FAIL: the game ends with 3 (declared ok): AppExited '3 crashed', want '0 quit'" \
+for case in "exit_codes_checks:silent:FAIL: the journal does not say that play.x ended with the declared exit code 42" \
+    "exit_codes_checks:deaf:FAIL: the game ends with 42 (declared ok): AppExited '42 crashed', want '0 quit'" \
     "exit_codes_checks:greedy:FAIL: the game ends with 4 (not declared): AppExited '0 quit', want '4 crashed'" \
+    "exit_codes_checks:early:FAIL: app-run took exit code 4 for a normal end" \
     "exit_codes_checks:one:FAIL: the launcher fails before the game: AppExited '0 quit', want '125 crashed'" \
-    "exit_codes_windows_checks:deaf:FAIL: check.exe ends with 3 (declared ok): AppExited '3 crashed', want '0 quit'" \
+    "exit_codes_windows_checks:deaf:FAIL: check.exe ends with 42 (declared ok): AppExited '42 crashed', want '0 quit'" \
     "exit_codes_windows_checks:greedy:FAIL: check.exe ends with 4 (not declared): AppExited '0 quit', want '4 crashed'"; do
     fn="${case%%:*}"; rest="${case#*:}"; bug="${rest%%:*}"
     out="$(ec_run "$fn" "$bug")"
