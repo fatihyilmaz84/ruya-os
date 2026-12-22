@@ -6,7 +6,9 @@
 
 #include <QBuffer>
 #include <QImage>
+#include <QSemaphore>
 #include <QThread>
+#include <QThreadPool>
 #include <QVariantMap>
 #include <QtTest>
 
@@ -29,7 +31,7 @@ QByteArray png(const QSize &size)
     return bytes;
 }
 
-class TestFile final : public DoorFile
+class TestFile : public DoorFile
 {
 public:
     explicit TestFile(const QByteArray &bytes)
@@ -52,6 +54,25 @@ public:
 
 private:
     const QByteArray m_bytes;
+};
+
+// Read once `gate` lets it.
+class HeldFile final : public TestFile
+{
+public:
+    HeldFile(const QByteArray &bytes, QSemaphore *gate)
+        : TestFile(bytes)
+        , m_gate(gate)
+    {
+    }
+    QByteArray read(qint64 most) override
+    {
+        m_gate->acquire();
+        return TestFile::read(most);
+    }
+
+private:
+    QSemaphore *const m_gate;
 };
 
 QString idOf(int n)
@@ -147,6 +168,13 @@ private:
         std::unique_ptr<Loader> loader;
     };
 
+    // A worker answers the card first and then queues its word to the loader (readingDone): wait for both.
+    static void workersWordsArrive()
+    {
+        QThreadPool::globalInstance()->waitForDone();
+        QCoreApplication::processEvents();
+    }
+
     static bool all(const QList<Card *> &cards, bool picture)
     {
         return std::all_of(cards.cbegin(), cards.cend(), [picture](const Card *c) { return c->answers == 1 && c->picture == picture; });
@@ -173,6 +201,94 @@ private slots:
         QTRY_VERIFY(all(cards, true));
         QVERIFY(!readOnGuiThread);
         QCOMPARE(door.calls.size(), 1);
+    }
+
+    // A slow machine brings a screen's cards one by one (RUY-2183): the call waits for the last of them.
+    void a_call_waits_until_no_more_cards_come()
+    {
+        Pace pace = quick();
+        pace.collectMs = 100;
+        pace.collectMostMs = 60 * 1000;
+        Door door(pace);
+        door.want(1);
+        QTest::qSleep(pace.collectMs / 2);
+        door.want(2);
+        QElapsedTimer clock;
+        clock.start();
+        QTRY_COMPARE(door.calls.size(), 1);
+        QVERIFY2(clock.elapsed() >= pace.collectMs - 1, qPrintable(QString::number(clock.elapsed())));
+        QCOMPARE(door.calls.first(), idsOf(1, 2));
+    }
+    // Its request stands behind the timer in the event queue, for the GUI thread was at work.
+    void a_card_that_asked_while_the_gui_thread_worked_is_in_the_call()
+    {
+        Door door;
+        door.want(1);
+        QMetaObject::invokeMethod(this, [&door] { door.want(2); }, Qt::QueuedConnection);
+        QTest::qSleep(2 * Pace().collectMs);
+        QTRY_COMPARE(door.calls.size(), 1);
+        QCOMPARE(door.calls.first(), idsOf(1, 2));
+    }
+    void a_call_does_not_wait_longer_than_its_bound()
+    {
+        Pace pace = quick();
+        pace.collectMs = 60 * 1000;
+        pace.collectMostMs = 20;
+        Door door(pace);
+        door.want(1);
+        QTRY_COMPARE(door.calls.size(), 1);
+    }
+    void a_full_call_does_not_wait()
+    {
+        Pace pace = quick();
+        pace.collectMs = pace.collectMostMs = 60 * 1000;
+        Door door(pace);
+        door.wantAll(1, 15);
+        door.want(15);   // the same entry on another card
+        QTest::qWait(3 * Pace().collectMs);
+        QCOMPARE(door.calls.size(), 0);
+        door.want(16);
+        QTRY_COMPARE(door.calls.size(), 1);
+        QCOMPARE(door.calls.first(), idsOf(1, 16));
+    }
+    // The next call leaves out what a worker still reads, so it does not make the call full.
+    void a_cover_that_is_being_read_does_not_fill_a_call()
+    {
+        Pace pace = quick();
+        pace.collectMs = pace.collectMostMs = 60 * 1000;
+        Door door(pace);
+        door.wantAll(1, 16);
+        QTRY_COMPARE(door.calls.size(), 1);
+        QSemaphore gate;
+        QVariantList held;
+        for (int n = 1; n <= 16; ++n) {
+            held.append(QVariantMap{{QStringLiteral("id"), idOf(n)}, {QStringLiteral("token"), QStringLiteral("t1")},
+                                    {QStringLiteral("file"), QVariant::fromValue(DoorFilePtr(std::make_shared<HeldFile>(png(QSize(20, 30)), &gate)))}});
+        }
+        door.loader->answered("ok", held);
+        for (int n = 1; n <= 15; ++n)
+            door.want(n, "t2");
+        door.want(17);
+        QTest::qWait(3 * Pace().collectMs);
+        const qsizetype early = door.calls.size();
+        gate.release(16);
+        QCOMPARE(early, 1);
+        QTRY_COMPARE(door.calls.size(), 2);
+        QCOMPARE(door.calls.last().size(), 16);
+        QThreadPool::globalInstance()->waitForDone();
+    }
+    // What came during a call is collected as well, not sent with the answer.
+    void the_next_call_collects_too()
+    {
+        Door door;
+        door.wantAll(1, 16);
+        QTRY_COMPARE(door.calls.size(), 1);
+        door.want(17);
+        door.loader->answered("ok", records(door.calls.first()));
+        door.want(18);
+        QCOMPARE(door.calls.size(), 1);
+        QTRY_COMPARE(door.calls.size(), 2);
+        QCOMPARE(door.calls.last(), idsOf(17, 2));
     }
 
     void at_most_16_ids_and_one_call_open()
@@ -377,6 +493,7 @@ private slots:
         door.loader->answered("ok", records({idOf(2)}));
         QTRY_VERIFY(card->picture);
         QTRY_COMPARE(openFiles.load(), 0);
+        workersWordsArrive();
     }
 
     // The part of its URL that makes a card ask again (RomsManage.artUrl): only for a cover that ended without a picture,
@@ -394,7 +511,7 @@ private slots:
         door.loader->answered("ok", records({idOf(1)}) << record(idOf(3), "t1", "text"));
         QTRY_VERIFY(cards[0]->answers && cards[1]->answers && cards[2]->answers);
         QTRY_COMPARE(openFiles.load(), 0);
-        QTest::qWait(0);   // the workers' words to the loader
+        workersWordsArrive();
         QCOMPARE(turns(), QList<int>({0, 0, 0}));
 
         door.loader->listed({idOf(1), idOf(2)});
@@ -422,7 +539,7 @@ private slots:
         door.loader->answered("ok", records({idOf(2)}));
         QTRY_VERIFY(there->picture);
         QTRY_COMPARE(openFiles.load(), 0);
-        QTest::qWait(0);
+        workersWordsArrive();
         door.loader->listed({});
         QCOMPARE(turns(), QList<int>({0, 2, 1}));
     }
