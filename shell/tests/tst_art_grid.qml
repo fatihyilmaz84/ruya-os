@@ -449,8 +449,11 @@ Item {
         function test_cards_that_change_place_data() {
             const out = []
             for (const cover of [false, true]) {
-                for (const count of [6, 14, 24, 40])
-                    out.push({ tag: (cover ? "covers " : "wide ") + count, cover: cover, count: count })
+                for (const count of [6, 14, 24, 40]) {
+                    // The sizes of 1080p and of 720p: a wrong origin shows with whole margins only, so at 1080p.
+                    for (const u of [1, 2 / 3])
+                        out.push({ tag: (cover ? "covers " : "wide ") + count + (u === 1 ? ", 1080p" : ", 720p"), cover: cover, count: count, u: u })
+                }
             }
             return out
         }
@@ -466,8 +469,8 @@ Item {
             }
             const list = Array.from({ length: n }, (x, i) => "item" + i)
             for (const name in changes) {
-                for (const at of [0, 4, n >> 1, n - 6, n - 1]) {
-                    const grid = createTemporaryObject(gridComponent, host, { u: 2 / 3, placeWidth: 1152, height: 640, cover: data.cover, ids: list })
+                for (let at = 0; at < n; at += 3) {                 // what the view shifts depends on where it is scrolled
+                    const grid = createTemporaryObject(gridComponent, host, { u: data.u, placeWidth: 1728 * data.u, height: 960 * data.u, cover: data.cover, ids: list })
                     compare(grid.columns, data.cover ? 6 : 4)
                     grid.forceActiveFocus()
                     grid.currentIndex = at
