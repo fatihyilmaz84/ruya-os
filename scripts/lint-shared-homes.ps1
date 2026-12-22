@@ -28,6 +28,8 @@
 # Exit code 0 = fine, 1 = findings.
 param([switch]$SelfTest, [string]$Services = "")
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 $Root = Split-Path -Parent $PSScriptRoot
 if (-not $Services) { $Services = Join-Path $Root "services" }
 
@@ -159,11 +161,13 @@ function Get-ScannedLines([string]$path) {
 # Returns "services/<file>:<line>: <text> [<rule>]" findings for every rule over <services>\<crate>\src.
 function Find-SharedHomeCopies([string]$services) {
     $hits = New-Object System.Collections.Generic.List[string]
+    $read = 0
     foreach ($crate in Get-ChildItem $services -Directory) {
         $src = Join-Path $crate.FullName "src"
         if (-not (Test-Path $src)) { continue }
         foreach ($f in Get-ChildItem $src -Recurse -Filter "*.rs") {
             if ($f.Name -eq "tests.rs" -or $f.Name -like "*_tests.rs") { continue }
+            $read++
             $scanned = Get-ScannedLines $f.FullName
             $text = @{}
             foreach ($l in $scanned) { $text[$l.N] = $l.Text }
@@ -180,6 +184,7 @@ function Find-SharedHomeCopies([string]$services) {
             }
         }
     }
+    Assert-Read $read "Rust files in $services\<crate>\src"
     return $hits
 }
 

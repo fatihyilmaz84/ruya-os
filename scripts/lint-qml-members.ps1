@@ -15,6 +15,7 @@
 # and every app's apps/<app> (its qml and tests, RUY-1408).
 param([string]$QmlDir, [string]$Root = (Split-Path -Parent $PSScriptRoot))
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
 $bases = if ($QmlDir) { @($QmlDir) } else { @(Join-Path $Root "shell") + @(Get-AppFolders $Root) }
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -28,6 +29,7 @@ $files = @(foreach ($base in $bases) {
         if (Test-Path $dir) { Get-ChildItem $dir -Recurse -Filter *.qml | ForEach-Object { [pscustomobject]@{ FullName = $_.FullName; Base = $base } } }
     }
 })
+foreach ($base in $bases) { Assert-Read @($files | Where-Object { $_.Base -eq $base }).Count "QML files under $base" }
 foreach ($f in $files) {
     $n = 0
     # file:line under the repo (shell/qml/X.qml, apps/rom-manager/qml/Y.qml), else under -QmlDir.

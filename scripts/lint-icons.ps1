@@ -17,6 +17,8 @@ param(
     [string]$DeviceIcons = (Join-Path (Split-Path -Parent $PSScriptRoot) "shell/qml/DeviceIcons.qml")
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "lib-lint.ps1")
 
 $fromList = @{}
 $ownGlyphs = @{}
@@ -38,6 +40,8 @@ foreach ($line in Get-Content -LiteralPath $IconQml -Encoding UTF8) {
     }
 }
 
+Assert-Read $fromList.Count "icons in $IconList"
+Assert-Read $fromQml.Count "icons in $IconQml"
 $findings = 0
 foreach ($name in ($fromList.Keys + $fromQml.Keys | Sort-Object -Unique)) {
     if (-not $fromList.ContainsKey($name)) {
@@ -49,37 +53,36 @@ foreach ($name in ($fromList.Keys + $fromQml.Keys | Sort-Object -Unique)) {
     }
 }
 # The silhouettes: the folder, the font's own glyphs and DeviceIcons.padModels list the same models.
-if (Test-Path -LiteralPath $PadsDir) {
-    $stems = @(Get-ChildItem -LiteralPath $PadsDir -Filter *.svg | ForEach-Object { $_.BaseName } | Sort-Object)
-    $inModels = @()
-    $inList = $false
-    foreach ($line in Get-Content -LiteralPath $DeviceIcons -Encoding UTF8) {
-        if ($line -match 'readonly property var padModels') { $inList = $true; continue }
-        if ($inList -and $line -match '^\s*\]') { break }
-        if ($inList -and $line -match '"([a-z0-9_]+)"') { $inModels += $Matches[1] }
+$stems = @(Get-ChildItem -LiteralPath $PadsDir -Filter *.svg | ForEach-Object { $_.BaseName } | Sort-Object)
+Assert-Read $stems.Count "silhouettes in $PadsDir"
+$inModels = @()
+$inList = $false
+foreach ($line in Get-Content -LiteralPath $DeviceIcons -Encoding UTF8) {
+    if ($line -match 'readonly property var padModels') { $inList = $true; continue }
+    if ($inList -and $line -match '^\s*\]') { break }
+    if ($inList -and $line -match '"([a-z0-9_]+)"') { $inModels += $Matches[1] }
+}
+$inModels = @($inModels | Sort-Object)
+foreach ($stem in $stems) {
+    if (-not $ownGlyphs.ContainsKey("pad_$stem")) {
+        Write-Host "    ${stem}.svg: no 'pad_$stem ... ruya' line in icons.txt"; $findings++
     }
-    $inModels = @($inModels | Sort-Object)
-    foreach ($stem in $stems) {
-        if (-not $ownGlyphs.ContainsKey("pad_$stem")) {
-            Write-Host "    ${stem}.svg: no 'pad_$stem ... ruya' line in icons.txt"; $findings++
-        }
-        if ($inModels -notcontains $stem) {
-            Write-Host "    ${stem}.svg: not in DeviceIcons.padModels"; $findings++
-        }
+    if ($inModels -notcontains $stem) {
+        Write-Host "    ${stem}.svg: not in DeviceIcons.padModels"; $findings++
     }
-    foreach ($name in $ownGlyphs.Keys) {
-        if (($name -notmatch '^pad_(.+)$') -or ($stems -notcontains $Matches[1])) {
-            Write-Host "    ${name}: an own glyph in icons.txt without an SVG in shell/art/pads"; $findings++
-        }
+}
+foreach ($name in $ownGlyphs.Keys) {
+    if (($name -notmatch '^pad_(.+)$') -or ($stems -notcontains $Matches[1])) {
+        Write-Host "    ${name}: an own glyph in icons.txt without an SVG in shell/art/pads"; $findings++
     }
-    foreach ($model in $inModels) {
-        if ($stems -notcontains $model) {
-            Write-Host "    ${model}: in DeviceIcons.padModels without an SVG in shell/art/pads"; $findings++
-        }
+}
+foreach ($model in $inModels) {
+    if ($stems -notcontains $model) {
+        Write-Host "    ${model}: in DeviceIcons.padModels without an SVG in shell/art/pads"; $findings++
     }
-    if ($stems.Count -eq 0 -or $inModels.Count -eq 0) {
-        Write-Host "    found no models in $PadsDir or $DeviceIcons (format changed?)"; $findings++
-    }
+}
+if ($stems.Count -eq 0 -or $inModels.Count -eq 0) {
+    Write-Host "    found no models in $PadsDir or $DeviceIcons (format changed?)"; $findings++
 }
 if ($fromList.Count -eq 0 -or $fromQml.Count -eq 0) {
     Write-Host "    found no icons in $IconList or $IconQml (format changed?)"; $findings++

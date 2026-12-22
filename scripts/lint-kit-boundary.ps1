@@ -36,6 +36,7 @@ param(
     [switch]$SelfTest
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
+$ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "lib-qml-text.ps1")
 
 # The shell's singletons the kit must never read (lead-58/64): its settings, services and routing.
@@ -305,6 +306,8 @@ if ($SelfTest) {
     exit 0
 }
 
+foreach ($d in "shell/qml", "shell/src", "shell/compositor", "shell/tests", "shell/kit", "shell/kit/apphost", "apps") { Assert-Read @(Get-ChildItem -LiteralPath (Join-Path $Root $d) -Recurse -File).Count "files in $d" }
+foreach ($f in "shell/CMakeLists.txt", "shell/kit/CMakeLists.txt") { Get-Item -LiteralPath (Join-Path $Root $f) | Out-Null }
 $found = @(Invoke-Lint ([IO.Path]::GetFullPath($Root)))
 foreach ($f in $found) { Write-Host "    $f" -ForegroundColor Yellow }
 if ($found.Count -gt 0) {

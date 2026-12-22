@@ -31,7 +31,6 @@ param(
     [switch]$SelfTest
 )
 trap { Write-Host "FAILED: $(Split-Path -Leaf $PSCommandPath) stopped by an exception: $_ $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; exit 1 }
-
 $ErrorActionPreference = "Stop"
 $areas = @("shell/qml", "shell/src", "shell/kit", "apps/*/qml", "apps/*/src", "services/*/src", "scripts")   # apps: RUY-1408
 $extensions = @(".qml", ".js", ".cpp", ".h", ".hpp", ".rs", ".sh", ".ps1")
