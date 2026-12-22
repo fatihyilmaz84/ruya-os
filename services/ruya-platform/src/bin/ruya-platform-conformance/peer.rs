@@ -507,13 +507,24 @@ fn text_of<'a>(record: &'a Map<String, OwnedValue>, key: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-/// A ManageJob record as `<id>:<state>:<mine>` (`?` for a `mine` that is no boolean).
+/// A ManageJob record as `<id>:<state>:<mine>:<added>,<duplicates>,<not_games>,<problems>` (`?` for
+/// a `mine` that is no boolean and for a count that is no `u`).
 fn job_words(job: &Map<String, OwnedValue>) -> String {
     let mine = job
         .get("mine")
         .and_then(|v| bool::try_from(&**v).ok())
         .map_or_else(|| "?".to_owned(), |b| b.to_string());
-    format!("{}:{}:{mine}", text_of(job, "id"), text_of(job, "state"))
+    let counts = ["added", "duplicates", "not_games", "problems"].map(|key| {
+        job.get(key)
+            .and_then(|v| u32::try_from(&**v).ok())
+            .map_or_else(|| "?".to_owned(), |n| n.to_string())
+    });
+    format!(
+        "{}:{}:{mine}:{}",
+        text_of(job, "id"),
+        text_of(job, "state"),
+        counts.join(",")
+    )
 }
 
 /// One JSON value as a D-Bus variant's value: a string, a boolean or a string array.

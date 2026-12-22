@@ -237,7 +237,8 @@ pub(crate) struct Store {
     pub(crate) index_flush_fails: bool,
     /// Reading the index back fails too.
     pub(crate) index_unreadable: bool,
-    pending_writes: usize,
+    /// Every text pending.json was to get, in order (the write the process dies at included).
+    pub(crate) pending_writes: Vec<String>,
     /// The process dies at the n-th write of pending.json (before it is written).
     pub(crate) pending_dies_at: Option<usize>,
 }
@@ -245,7 +246,7 @@ pub(crate) struct Store {
 impl Store {
     /// The process dies at the n-th write of pending.json from now (1: the next).
     pub(crate) fn die_at_next_pending_write(&mut self, n: usize) {
-        self.pending_dies_at = Some(self.pending_writes + n);
+        self.pending_dies_at = Some(self.pending_writes.len() + n);
     }
 }
 
@@ -270,9 +271,12 @@ impl StateStore for Store {
         self.inner.read_index()
     }
     fn write_pending(&mut self, text: &str) -> io::Result<()> {
-        self.pending_writes += 1;
-        if self.pending_dies_at == Some(self.pending_writes) {
-            panic!("the process dies at pending write {}", self.pending_writes);
+        self.pending_writes.push(text.to_owned());
+        if self.pending_dies_at == Some(self.pending_writes.len()) {
+            panic!(
+                "the process dies at pending write {}",
+                self.pending_writes.len()
+            );
         }
         self.inner.write_pending(text)
     }
@@ -327,7 +331,7 @@ impl World {
             index_dies: false,
             index_flush_fails: false,
             index_unreadable: false,
-            pending_writes: 0,
+            pending_writes: Vec::new(),
             pending_dies_at: None,
         };
         World {

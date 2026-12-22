@@ -16,7 +16,7 @@
 //!
 //! No path, no other argument.
 //!
-//! **Replies**, each one message of at most [`MAX_MESSAGE`] bytes, `version u8 = 2` then
+//! **Replies**, each one message of at most [`MAX_MESSAGE`] bytes, `version u8 = 3` then
 //! `kind u8`:
 //! - `1` problem: `code u8` ([`Problem`]), `path` (on the drive, as [`crate::names::shown`]
 //!   makes it), `inner` (in an archive, empty otherwise). Any number, as they happen.
@@ -31,15 +31,18 @@
 //!   member `staged u32` (the file `<job>/<staged>`, decimal), `name` (the member's own file
 //!   name, `ruya_fs::valid_file_name` and `ruya_ids::plain_text`), `size u64`, `sha1` (20
 //!   bytes), `crc32 u32`, `md5` (16 bytes). Sent after the walk, the descriptor first.
-//! - `5` done: `walked u32`, `entries u32`, `problems u32`, `bytes u64` (staged). The last
-//!   message of a finished job.
+//! - `5` done: `walked u32`, `entries u32`, `problems u32`, `bytes u64` (staged), `not_games u32`
+//!   (as in scan-done: files that are not games by what the helper knows, on the drive or in an
+//!   archive). The last message of a finished job.
 //! - `6` failed: `code u8` ([`Failure`]). The last message of a job that ended early.
 //! - `7` refused: `code u8` ([`Refusal`]). The only message of a connection that got no job.
 //!
 //! A scan sends `problem` and `archive` as an import does (a problem is what the import would
 //! refuse and the scan can see), then:
 //! - `8` scan-entry: `group` (a system id, or `""`: it needs a system), `kind u8`
-//!   ([`EntryKind`]), `discs u16`, `count u16` (1 to [`MAX_MEMBERS`]), then per member `name`
+//!   ([`EntryKind`]), `unchecked u8` (0 or 1; 1: its bytes decide whether it is a game and which
+//!   one, and the helper did not read them: an archive member, ADR-048 A25 point 1; only a file
+//!   of group `""`), `discs u16`, `count u16` (1 to [`MAX_MEMBERS`]), then per member `name`
 //!   (as in `entry`) and `size u64` (the walk's, or the archive header's). One per entry the
 //!   import would make, a set once, in the walk's order; never a file that is not a game.
 //! - `9` scan-incomplete: `title` (the set descriptor's file stem), `count u8` (0 to
@@ -53,7 +56,8 @@
 //! The decoder refuses an unknown version, kind or code, a string over its cap or not UTF-8, a
 //! member name that is not a plain file name, a primary out of range, a disc count the members
 //! cannot hold, a staged number twice in one entry, a group that is no system id, more missing
-//! names than [`MAX_MISSING`] and bytes after the end. Of a `path` and an `inner` it checks the
+//! names than [`MAX_MISSING`], an `unchecked` that is not 0 or 1, or is 1 for a set or for an entry
+//! of a system, and bytes after the end. Of a `path` and an `inner` it checks the
 //! length only: who keeps one for a record passes it through [`crate::names::shown`].
 
 use crate::hashes::Hashes;
@@ -67,7 +71,7 @@ pub const PEER_USER: &str = "ruya-gamedata";
 /// The helper's own user (its unit's `User=`): every file it stages is this user's, which
 /// ruya-gamedata's mover checks on each staged file (RUY-1310, RUY-1384).
 pub const HELPER_USER: &str = "ruya-romimport";
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 pub const OP_IMPORT: u8 = 1;
 pub const OP_SCAN: u8 = 2;
 /// The most groups an import names (its `count u8`).
@@ -206,6 +210,8 @@ pub struct Done {
     pub entries: u32,
     pub problems: u32,
     pub bytes: u64,
+    /// Files that are not games by what the helper knows ([`ScanDone::not_games`]'s meaning).
+    pub not_games: u32,
 }
 
 /// One member of a scanned entry: its name and size, never its bytes.
@@ -222,6 +228,9 @@ pub struct ScanEntry {
     /// A system id, or `""`: it needs a system (`ruya_systems::Systems::group`).
     pub group: String,
     pub kind: EntryKind,
+    /// Its group by names is `Unchecked` and the helper did not read its bytes (an archive member):
+    /// only the import can tell what it is (ADR-048 A25 point 1). Only a file of group `""`.
+    pub unchecked: bool,
     pub discs: u16,
     /// The descriptor first, in the order the import sends them.
     pub members: Vec<ScanMember>,
@@ -385,13 +394,14 @@ pub fn encode(msg: &Message) -> Vec<u8> {
             out.extend(d.entries.to_le_bytes());
             out.extend(d.problems.to_le_bytes());
             out.extend(d.bytes.to_le_bytes());
+            out.extend(d.not_games.to_le_bytes());
         }
         Message::Failed(f) => out.extend([K_FAILED, f.code()]),
         Message::Refused(r) => out.extend([K_REFUSED, r.code()]),
         Message::ScanEntry(e) => {
             out.push(K_SCAN_ENTRY);
             put_str(&mut out, &e.group, ruya_ids::MAX_SYSTEM_ID);
-            out.push(e.kind as u8);
+            out.extend([e.kind as u8, u8::from(e.unchecked)]);
             out.extend(e.discs.to_le_bytes());
             out.extend((e.members.len() as u16).to_le_bytes());
             for m in &e.members {
@@ -445,6 +455,7 @@ pub fn decode(bytes: &[u8]) -> Result<Message, WireError> {
             entries: c.u32()?,
             problems: c.u32()?,
             bytes: c.u64()?,
+            not_games: c.u32()?,
         }),
         K_FAILED => {
             Message::Failed(Failure::from_code(c.u8()?).ok_or(WireError("unknown failure"))?)
@@ -496,6 +507,12 @@ fn decode_scan_entry(c: &mut Cursor) -> Result<ScanEntry, WireError> {
         return Err(WireError("a group is no system id"));
     }
     let kind = EntryKind::from_code(c.u8()?).ok_or(WireError("unknown entry kind"))?;
+    let unchecked = match c.u8()? {
+        0 => false,
+        1 if group.is_empty() && kind == EntryKind::File => true,
+        1 => return Err(WireError("a set or a system's entry is marked unchecked")),
+        _ => return Err(WireError("unknown unchecked mark")),
+    };
     let discs = c.u16()?;
     let count = usize::from(c.u16()?);
     if count == 0 || count > MAX_MEMBERS {
@@ -518,6 +535,7 @@ fn decode_scan_entry(c: &mut Cursor) -> Result<ScanEntry, WireError> {
     Ok(ScanEntry {
         group,
         kind,
+        unchecked,
         discs,
         members,
     })
@@ -626,6 +644,7 @@ mod tests {
                 entries: 2,
                 problems: 1,
                 bytes: 99,
+                not_games: 4,
             }),
             Message::Failed(Failure::NoSpace),
             Message::Refused(Refusal::NotThePeer),
@@ -746,6 +765,7 @@ mod tests {
         ScanEntry {
             group: "psx".into(),
             kind: EntryKind::Cue,
+            unchecked: false,
             discs: 1,
             members: (0..n)
                 .map(|i| ScanMember {
@@ -761,7 +781,10 @@ mod tests {
         let mut needs = scan_entry(1);
         needs.group = String::new();
         needs.kind = EntryKind::File;
+        let mut unchecked = needs.clone();
+        unchecked.unchecked = true;
         let msgs = [
+            Message::ScanEntry(unchecked),
             Message::ScanEntry(scan_entry(3)),
             Message::ScanEntry(needs),
             Message::ScanIncomplete(ScanIncomplete {
@@ -816,6 +839,25 @@ mod tests {
                 name,
             );
         }
+        // The mark (A25 point 1) is for a file of group "" only, and 0 or 1.
+        let mut marked = scan_entry(1);
+        marked.group = String::new();
+        marked.kind = EntryKind::File;
+        marked.unchecked = true;
+        let mut set = marked.clone();
+        set.kind = EntryKind::Cue;
+        refused(Message::ScanEntry(set), "an unchecked set");
+        let mut systems = marked.clone();
+        systems.group = "psx".into();
+        refused(
+            Message::ScanEntry(systems),
+            "an unchecked entry of a system",
+        );
+        let mut bytes = encode(&Message::ScanEntry(marked));
+        // version, kind, the empty group's length (2), the entry's kind, then the mark.
+        assert_eq!(bytes[5], 1);
+        bytes[5] = 2;
+        assert_eq!(decode(&bytes), Err(WireError("unknown unchecked mark")));
         refused(Message::ScanEntry(scan_entry(0)), "no member");
         refused(
             Message::ScanEntry(scan_entry(MAX_MEMBERS + 1)),

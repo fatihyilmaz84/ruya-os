@@ -218,6 +218,18 @@ void DBusGameDataBackend::listJobs(quint64 call)
     });
 }
 
+void DBusGameDataBackend::jobProblems(quint64 call, const QString &job)
+{
+    auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("JobProblems"));
+    msg << job;
+    ask(m_bus, this, msg, 2, [this, call](const QString &status, const QDBusMessage &reply) {
+        QList<QVariantMap> problems;
+        if (status == QLatin1String("ok"))
+            problems = ruya::dbus::parseDicts(reply.arguments().at(1).value<QDBusArgument>());
+        emit jobProblemsFinished(call, status, problems);
+    });
+}
+
 void DBusGameDataBackend::cancelJob(quint64 call, const QString &job, const QString &profile, bool admin)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("CancelJob"));
