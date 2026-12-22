@@ -3053,13 +3053,13 @@ mod tests {
     }
 
     /// Security: the door checks the answer of the launch ROM's lookup itself. A GameData1 that lists
-    /// more than the filter asks for (another entry, or the launch ROM of another system than the
-    /// request's) gives the app nothing: the card.
+    /// more than the filter asks for (another entry the request names, or the launch
+    /// ROM of another system than the request's) gives the app nothing: the card.
     #[test]
     fn a_launch_lookup_that_lists_another_entry_is_the_card() {
-        for (launched, listed) in [(2, 3), (3, 3)] {
+        for (launched, listed) in [(2, 1), (3, 3)] {
             let (t, apps) = setup_before_records(&[(1, APP, "1")]);
-            t.request(&apps[0], "hash", &hash("snes", &[sha1(2)]));
+            t.request(&apps[0], "hash", &hash("snes", &[sha1(1), sha1(2)]));
             let (_, lookup) = t.grant(APP, "1", &entry(launched));
             let only = Filter {
                 ids: Some(vec![entry(listed)]),
