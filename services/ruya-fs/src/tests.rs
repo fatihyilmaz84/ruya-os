@@ -104,7 +104,6 @@ fn a_read_with_its_identity_tells_a_changed_file() {
     // A replace whose time is the old one's (the clock was set back): the inode tells it.
     set_time();
     assert_eq!(id().modified, first.modified);
-    #[cfg(unix)]
     assert_ne!(id(), first, "replaced, at the old time");
     // A write in place keeps the inode: the time tells it.
     let before = id();
