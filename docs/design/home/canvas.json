@@ -6,9 +6,19 @@
  },
  "title": "RuyaOS Home",
  "launch": {
-  "view": "canvas"
+  "view": "canvas",
+  "page": "low"
  },
- "pages": [],
+ "pages": [
+  {
+   "id": "home",
+   "name": "Home"
+  },
+  {
+   "id": "low",
+   "name": "Home rests low (RUY-2100)"
+  }
+ ],
  "boards": {
   "Home-default.dc.html": {
    "w": 1920,
@@ -296,6 +306,190 @@
    "title": "Home screen component (props: scene, lang, theme)",
    "x": 0,
    "y": 0
+  },
+  "Low-rest.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "1 At rest: focus on Play, the row waits low",
+   "x": 0,
+   "y": 1200,
+   "page": "low"
+  },
+  "Low-moving.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "2 Half way: Down was pressed, name, buttons and row glide up together",
+   "x": 2000,
+   "y": 1200,
+   "page": "low"
+  },
+  "Low-rows.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "3 In the rows: focus on the first cover",
+   "x": 4000,
+   "y": 1200,
+   "page": "low"
+  },
+  "Low-row2.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "4 In the second row",
+   "x": 6000,
+   "y": 1200,
+   "page": "low"
+  },
+  "Low-rest-lower.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "For comparison: lower still, more artwork, less of the covers",
+   "x": 8000,
+   "y": 1200,
+   "page": "low"
+  },
+  "Low-rest-one.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "5 At rest with one row only: the same",
+   "x": 0,
+   "y": 2600,
+   "page": "low"
+  },
+  "Low-rest-empty.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "6 Empty Home: the same place, no row",
+   "x": 2000,
+   "y": 2600,
+   "page": "low"
+  },
+  "Low-rest-light.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "7 At rest on a light picture",
+   "x": 4000,
+   "y": 2600,
+   "page": "low"
+  },
+  "Low-rows-light.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "7 In the rows on a light picture",
+   "x": 6000,
+   "y": 2600,
+   "page": "low"
+  },
+  "Low-rest-daylight.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "8 At rest, Daylight theme",
+   "x": 8000,
+   "y": 2600,
+   "page": "low"
+  },
+  "Low-rest-boxart.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "9 At rest, a game that only has box art: it stands whole at the right",
+   "x": 0,
+   "y": 4000,
+   "page": "low"
+  },
+  "Low-rows-boxart.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "9 In the rows: the box art gets smaller with the move",
+   "x": 2000,
+   "y": 4000,
+   "page": "low"
+  },
+  "Low-rest-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish · 1 At rest",
+   "x": 4000,
+   "y": 4000,
+   "page": "low"
+  },
+  "Low-rows-tr.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "Turkish · 3 In the rows",
+   "x": 6000,
+   "y": 4000,
+   "page": "low"
+  },
+  "Low-rest-125.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "10 UI size 125 %, at rest",
+   "x": 0,
+   "y": 5400,
+   "page": "low"
+  },
+  "Low-rows-125.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "10 UI size 125 %, in the rows: the name and buttons fade out",
+   "x": 2000,
+   "y": 5400,
+   "page": "low"
+  },
+  "Low-rest-200.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "11 UI size 200 %, at rest: only the row title fits",
+   "x": 4000,
+   "y": 5400,
+   "page": "low"
+  },
+  "Low-rows-200.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "11 UI size 200 %, in the rows: smaller covers, whole",
+   "x": 6000,
+   "y": 5400,
+   "page": "low"
+  },
+  "Low-rest-overscan.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "12 Screen edge 10 %, at rest",
+   "x": 0,
+   "y": 6800,
+   "page": "low"
+  },
+  "Low-rows-overscan.dc.html": {
+   "w": 1920,
+   "h": 1080,
+   "title": "12 Screen edge 10 %, in the rows: the name and buttons fade out",
+   "x": 2000,
+   "y": 6800,
+   "page": "low"
+  },
+  "Low-rest-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "720p · 1 At rest",
+   "x": 4000,
+   "y": 6800,
+   "page": "low"
+  },
+  "Low-rows-720.dc.html": {
+   "w": 1280,
+   "h": 720,
+   "title": "720p · 3 In the rows",
+   "x": 5360,
+   "y": 6800,
+   "page": "low"
+  },
+  "Low-motion.dc.html": {
+   "w": 3008,
+   "h": 700,
+   "title": "How it moves: at rest, half way, in the rows",
+   "x": 0,
+   "y": 200,
+   "page": "low"
   }
  },
  "order": [
@@ -339,7 +533,30 @@
   "Settings-home-720.dc.html",
   "Home-default-tr-720.dc.html",
   "Menu-card-tr-720.dc.html",
-  "Settings-home-tr-720.dc.html"
+  "Settings-home-tr-720.dc.html",
+  "Low-rest.dc.html",
+  "Low-moving.dc.html",
+  "Low-rows.dc.html",
+  "Low-row2.dc.html",
+  "Low-rest-lower.dc.html",
+  "Low-rest-one.dc.html",
+  "Low-rest-empty.dc.html",
+  "Low-rest-light.dc.html",
+  "Low-rows-light.dc.html",
+  "Low-rest-daylight.dc.html",
+  "Low-rest-boxart.dc.html",
+  "Low-rows-boxart.dc.html",
+  "Low-rest-tr.dc.html",
+  "Low-rows-tr.dc.html",
+  "Low-rest-125.dc.html",
+  "Low-rows-125.dc.html",
+  "Low-rest-200.dc.html",
+  "Low-rows-200.dc.html",
+  "Low-rest-overscan.dc.html",
+  "Low-rows-overscan.dc.html",
+  "Low-rest-720.dc.html",
+  "Low-rows-720.dc.html",
+  "Low-motion.dc.html"
  ],
  "notes": {
   "t1": {
@@ -437,6 +654,32 @@
    "fill": "orange",
    "size": 24,
    "text": "Settings > Home: each row has a switch and a Move chip (A on the row toggles; Right moves to Move; A on Move picks the row up). The Hidden items list shows an item again with A. The category goes after Display & motion in the list (the lead decides the place)."
+  },
+  "l1": {
+   "kind": "title1",
+   "x": 0,
+   "y": -100,
+   "maxW": 3008,
+   "page": "low",
+   "text": "Home rests low: the artwork gets its room back"
+  },
+  "l2": {
+   "x": 3200,
+   "y": 200,
+   "w": 1000,
+   "fill": "orange",
+   "size": 24,
+   "page": "low",
+   "text": "Waiting for the owner's yes (RUY-2100). While the focus is on Play, the row lies at the bottom edge and shows the top of its covers; Down brings it up, Up sends it back. The type line under the name is gone (RUY-2099)."
+  },
+  "l3": {
+   "x": 4400,
+   "y": 200,
+   "w": 1000,
+   "fill": "blue",
+   "size": 24,
+   "page": "low",
+   "text": "Numbers, 1080p: at rest the name starts at y 428, the buttons end at 646, the row title is at 670, the covers start at 738 (old cards: about 735). In the rows everything is 214 higher: covers 524 to 860, names to 898. The fade under the hint bar is the one Home has today. Rows always start at x 96."
   }
  },
  "designSystems": [
