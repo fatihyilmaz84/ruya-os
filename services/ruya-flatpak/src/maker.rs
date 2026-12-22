@@ -3,9 +3,8 @@
 //! does not say who made the app, so a choice holds the [`Build`] it was made for. Pure: the readers
 //! of the installation are `ruya-library`'s (`installed.rs`).
 
-use std::collections::BTreeSet;
-
-use ruya_keyfile::{Keyfile, KeyfileError};
+use std::collections::BTreeMap;
+use std::io::{self, BufRead, Read};
 
 use crate::{valid_checksum, Installation, PLAY_REMOTE};
 
@@ -16,17 +15,34 @@ pub struct Build {
     pub maker: Option<String>,
 }
 
+/// What a choice that was made for one build is for the app that is installed now
+/// ([`Build::carried_to`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Carried {
+    /// It counts. The build it belongs to from now on, which is what its owner stores: the new
+    /// commit when the same maker brought it, the maker when it was not known yet.
+    To(Build),
+    /// Nobody can tell now: it does not count, and it stays as it is.
+    Waits,
+    /// It was for another app: the player is asked, and a complete list deletes it.
+    Not,
+}
+
 impl Build {
     /// Does a choice that was made for this build count for `app`, the build installed now
-    /// (ADR-064 points 1 and 6)? `None`: it does not, the player is asked and a complete list
-    /// deletes it. Else the build the choice belongs to from now on, which is what its owner
-    /// stores: the new commit when the same maker brought it, the maker when it was not known yet.
-    /// An app with the stored commit is the app the player chose, whatever maker is read for it
-    /// now: the choice counts and keeps the maker it has.
-    pub fn carried_to(&self, app: &Build) -> Option<Build> {
+    /// (ADR-064 points 1 and 6)? `None`: the app is installed and its build cannot be told now
+    /// (`InstalledApps` has no commit for it). An app with the stored commit is the app the player
+    /// chose, whatever maker is read for it now: the choice counts and keeps the maker it has.
+    pub fn carried_to(&self, app: Option<&Build>) -> Carried {
+        let Some(app) = app else {
+            return Carried::Waits;
+        };
         let same_commit = self.commit == app.commit;
         let same_maker = self.maker.is_some() && self.maker == app.maker;
-        (same_commit || same_maker).then(|| Build {
+        if !same_commit && !same_maker {
+            return Carried::Not;
+        }
+        Carried::To(Build {
             commit: app.commit.clone(),
             maker: self.maker.clone().or_else(|| app.maker.clone()),
         })
@@ -87,28 +103,73 @@ pub fn maker(
         .then(|| format!("remote:{origin}"))
 }
 
-/// The remotes of an installation that Flatpak enumerates (`flatpak remote-ls`, the Store).
+/// The most bytes of a `repo/config`. Far above any real one: Flatpak copies each remote's
+/// description into it, and those are the remote's operator's to write.
+const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
+/// The bytes of a line that are looked at: a header or the one key read here fits many times. The
+/// rest of a longer line (a description) is skipped.
+const LINE_HEAD: u64 = 4096;
+
+/// The remotes of an installation, each with whether Flatpak enumerates it (`flatpak remote-ls`,
+/// the Store).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Remotes(BTreeSet<String>);
+pub struct Remotes(BTreeMap<String, bool>);
 
 impl Remotes {
-    /// The remotes of the text of an installation's `repo/config`: every `[remote "<name>"]`
-    /// whose `xa.noenumerate` is absent or false. Any other value of the key hides the remote,
-    /// which is the safe reading: its apps have no maker.
-    pub fn parse(config: &str) -> Result<Remotes, KeyfileError> {
-        Ok(Remotes(
-            Keyfile::parse_lenient(config)?
-                .groups()
-                .iter()
-                .filter(|g| matches!(g.get("xa.noenumerate"), None | Some("false" | "0")))
-                .filter_map(|g| g.name.strip_prefix("remote \"")?.strip_suffix('"'))
-                .map(str::to_owned)
-                .collect(),
-        ))
+    /// The remotes of an installation's `repo/config`: every `[remote "<name>"]`, enumerated when
+    /// its `xa.noenumerate` is absent or false. Any other value of the key hides the remote, which
+    /// is the safe reading: its apps have no maker. Only the group headers and that key are read
+    /// (GKeyFile's rules: a repeated group goes on, the last value of a key wins). An error for a
+    /// line that is no group, `key=value` or comment, and past [`MAX_CONFIG_BYTES`].
+    pub fn read(config: impl BufRead) -> io::Result<Remotes> {
+        let mut config = config.take(MAX_CONFIG_BYTES + 1);
+        let mut remotes = BTreeMap::new();
+        // The remote whose keys follow; `None` in another group.
+        let mut current: Option<String> = None;
+        let mut head = Vec::new();
+        for number in 1.. {
+            head.clear();
+            if config
+                .by_ref()
+                .take(LINE_HEAD)
+                .read_until(b'\n', &mut head)?
+                == 0
+            {
+                break;
+            }
+            if head.last() != Some(&b'\n') {
+                config.skip_until(b'\n')?;
+            }
+            let bad = || io::Error::other(format!("line {number} is not a key file's"));
+            let line = String::from_utf8_lossy(&head);
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(header) = line.strip_prefix('[') {
+                let group = header.strip_suffix(']').ok_or_else(bad)?;
+                current = group
+                    .strip_prefix("remote \"")
+                    .and_then(|name| name.strip_suffix('"'))
+                    .map(str::to_owned);
+                if let Some(name) = &current {
+                    remotes.entry(name.clone()).or_insert(true);
+                }
+                continue;
+            }
+            let (key, value) = line.split_once('=').ok_or_else(bad)?;
+            if let Some(name) = current.as_ref().filter(|_| key.trim() == "xa.noenumerate") {
+                remotes.insert(name.clone(), matches!(value.trim(), "false" | "0"));
+            }
+        }
+        if config.limit() == 0 {
+            return Err(io::Error::other(format!("over {MAX_CONFIG_BYTES} bytes")));
+        }
+        Ok(Remotes(remotes))
     }
 
     fn enumerates(&self, remote: &str) -> bool {
-        self.0.contains(remote)
+        self.0.get(remote).copied().unwrap_or(false)
     }
 }
 
@@ -161,6 +222,10 @@ mod tests {
             Option<(&'a str, Option<&'a str>)>,
             &'a str,
         );
+        let count = |to: Option<(&str, Option<&str>)>| match to {
+            Some((c, m)) => Carried::To(build(c, m)),
+            None => Carried::Not,
+        };
         let rows: [Row; 10] = [
             (("1", a), ("1", a), Some(("1", a)), "nothing changed"),
             (("1", None), ("1", None), Some(("1", None)), "nor here"),
@@ -180,10 +245,12 @@ mod tests {
         ];
         for ((commit, maker), (app_commit, app_maker), want, what) in rows {
             assert_eq!(
-                build(commit, maker).carried_to(&build(app_commit, app_maker)),
-                want.map(|(c, m)| build(c, m)),
+                build(commit, maker).carried_to(Some(&build(app_commit, app_maker))),
+                count(want),
                 "{what}"
             );
+            let waits = build(commit, maker).carried_to(None);
+            assert_eq!(waits, Carried::Waits, "a half-changed app, {what}");
         }
     }
 
@@ -196,7 +263,7 @@ mod tests {
         [remote \"ruyaos-play-local\"]\nurl=file:///x\nxa.noenumerate=true\n";
 
     fn who(installation: Installation, origin: &str, claim: Option<&str>) -> Option<String> {
-        let remotes = Remotes::parse(CONFIG).unwrap();
+        let remotes = Remotes::read(CONFIG.as_bytes()).unwrap();
         maker(installation, origin, &remotes, || claim.map(str::to_owned))
     }
 
@@ -225,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_claim_in_an_app_of_another_remote_is_not_even_read() {
-        let remotes = Remotes::parse(CONFIG).unwrap();
+        let remotes = Remotes::read(CONFIG.as_bytes()).unwrap();
         for (origin, want) in [
             ("flathub", Some("remote:flathub".to_owned())),
             ("racer-origin", None),
@@ -239,7 +306,45 @@ mod tests {
 
     #[test]
     fn a_config_that_is_no_key_file_is_an_error() {
-        assert!(Remotes::parse("[remote \"a\"]\nurl").is_err());
-        assert_eq!(Remotes::parse("").unwrap(), Remotes::default());
+        for bad in [
+            "[remote \"a\"]\nurl",
+            "[remote \"a\"",
+            "[remote \"a\"]\n\0\n",
+        ] {
+            assert!(Remotes::read(bad.as_bytes()).is_err(), "{bad:?}");
+        }
+        assert_eq!(Remotes::read(&b""[..]).unwrap(), Remotes::default());
+    }
+
+    /// Whoever runs a remote writes its description, and Flatpak copies it into the config: it can
+    /// neither make the file unreadable nor say anything about a remote.
+    #[test]
+    fn a_remotes_long_description_is_skipped() {
+        let long = format!(
+            "{}[remote \"evil\"]\\nxa.noenumerate=true",
+            "x".repeat(70_000)
+        );
+        let config = format!(
+            "[remote \"a\"]\nxa.description={long}\nxa.noenumerate=true\n\
+             [remote \"b\"]\nxa.noenumerate = false \nxa.comment={long}\n\
+             # {long}\n[remote \"a\"]\nurl=\n[other]\nxa.noenumerate=true\n[remote \"c\"]\n"
+        );
+        let remotes = Remotes::read(config.as_bytes()).unwrap();
+        let shown = ["a", "b", "c", "evil"].map(|r| remotes.enumerates(r));
+        assert_eq!(shown, [false, true, true, false]);
+    }
+
+    /// A config that was not read to its end may hide what makes a remote hidden.
+    #[test]
+    fn a_config_over_the_bound_is_an_error_and_never_half_a_list() {
+        let start = "[remote \"a\"]\nurl=";
+        let of_size = |size: u64| {
+            let rest = size - start.len() as u64;
+            Remotes::read(io::BufReader::new(
+                start.as_bytes().chain(io::repeat(b'x').take(rest)),
+            ))
+        };
+        assert!(of_size(MAX_CONFIG_BYTES).is_ok());
+        assert!(of_size(MAX_CONFIG_BYTES + 1).is_err());
     }
 }

@@ -83,14 +83,13 @@ fn scan(sources: &Sources) -> Scan {
 /// A row of InstalledApps: app id, installation, commit, maker.
 type InstalledRow = (String, String, String, String);
 
-/// An app as InstalledApps serves it; nobody as its maker is "".
+/// An app as InstalledApps serves it; nobody as its maker is "", and so are both of an app whose
+/// build cannot be told.
 fn installed_row(app: InstalledApp) -> InstalledRow {
-    (
-        app.id,
-        app.installation.word().to_owned(),
-        app.build.commit,
-        app.build.maker.unwrap_or_default(),
-    )
+    let (commit, maker) = app.build.map_or_else(Default::default, |build| {
+        (build.commit, build.maker.unwrap_or_default())
+    });
+    (app.id, app.installation.word().to_owned(), commit, maker)
 }
 
 /// One candidate of PlayWithCandidates: the app, whether Play uses it now (`chosen`) and, when it is

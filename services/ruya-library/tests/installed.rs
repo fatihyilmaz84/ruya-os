@@ -3,10 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
+use ruya_flatpak::maker::{Build, Carried};
 use ruya_flatpak::Installation;
 use ruya_library::dbus::{LibraryIface, Sources, OBJECT_PATH};
 use ruya_library::flatpak::FixtureLister;
-use ruya_library::installed::{Announcer, Installed};
+use ruya_library::installed::{Announcer, Installed, MAX_APPS};
 
 mod common;
 use common::{put, served};
@@ -95,15 +96,18 @@ impl Console {
         self.deploy_in(&self.system(), id, origin, commit)
     }
 
-    /// The rows, `(id, installation, the commit's first digit, maker)`.
+    /// The rows, `(id, installation, the commit's first digit, maker)`; the digit is '-' and the
+    /// maker empty for an app without a build.
     fn rows(&self) -> Option<Vec<(String, &'static str, char, String)>> {
         let apps = self.installed().read()?;
         Some(
             apps.into_iter()
                 .map(|a| {
-                    let digit = a.build.commit.chars().next().unwrap();
-                    assert_eq!(a.build.commit, commit(digit));
-                    let maker = a.build.maker.unwrap_or_default();
+                    let (digit, maker) = a.build.map_or(('-', String::new()), |build| {
+                        let digit = build.commit.chars().next().unwrap();
+                        assert_eq!(build.commit, commit(digit));
+                        (digit, build.maker.unwrap_or_default())
+                    });
                     (a.id, a.installation.word(), digit, maker)
                 })
                 .collect(),
@@ -114,6 +118,20 @@ impl Console {
         let rows = self.rows().expect("a complete read");
         rows.into_iter().find(|r| r.0 == id).unwrap().3
     }
+
+    /// The first digit of `id`'s commit, '-' when its build cannot be told; `None` when it is not
+    /// installed.
+    fn digit(&self, id: &str) -> Option<char> {
+        let rows = self.rows().expect("a complete read");
+        rows.into_iter().find(|r| r.0 == id).map(|r| r.2)
+    }
+}
+
+/// The build of the one app that is installed.
+fn only(installed: &Installed) -> Build {
+    let mut apps = installed.read().unwrap();
+    assert_eq!(apps.len(), 1);
+    apps.remove(0).build.unwrap()
 }
 
 fn trust(folder: &Path, text: &str) {
@@ -157,19 +175,19 @@ fn a_deployment_made_just_before_is_in_the_answer() {
     let Some(c) = Console::new() else { return };
     let installed = c.installed();
     c.deploy(RACER, "flathub", &commit('a'));
-    let first = installed.read().unwrap();
+    let first = only(&installed);
     // The old deployment stays until the next clean-up: only `active` says which one runs.
     c.deploy(RACER, "flathub", &commit('b'));
-    let second = installed.read().unwrap();
-    assert_eq!(first[0].build.commit, commit('a'));
-    assert_eq!(second[0].build.commit, commit('b'));
+    let second = only(&installed);
+    assert_eq!(first.commit, commit('a'));
+    assert_eq!(second.commit, commit('b'));
     // Another branch made current.
     let app = c.app(RACER);
     let beta = app.join("x86_64").join("beta");
     put(&beta.join(commit('c')).join("deploy"), b"flathub\0");
     link(&commit('c'), &beta.join("active"));
     link("x86_64/beta", &app.join("current"));
-    assert_eq!(installed.read().unwrap()[0].build.commit, commit('c'));
+    assert_eq!(only(&installed).commit, commit('c'));
     std::fs::remove_dir_all(&app).unwrap();
     assert_eq!(installed.read(), Some(vec![]));
 }
@@ -208,12 +226,12 @@ fn a_trust_record_counts_only_in_an_app_the_console_made() {
 fn a_hidden_remote_is_nobodys_name() {
     let Some(c) = Console::new() else { return };
     c.deploy(RACER, "racer-origin", &commit('a'));
-    let first = c.installed().read().unwrap().remove(0).build;
+    let first = only(&c.installed());
     std::fs::remove_dir_all(c.app(RACER)).unwrap();
     c.deploy(RACER, "racer-origin", &commit('b'));
-    let second = c.installed().read().unwrap().remove(0).build;
+    let second = only(&c.installed());
     assert_eq!((&first.maker, &second.maker), (&None, &None));
-    assert_eq!(first.carried_to(&second), None);
+    assert_eq!(first.carried_to(Some(&second)), Carried::Not);
 }
 
 /// Puts a folder where the file `at` was, which is unreadable as a file on every host.
@@ -223,9 +241,9 @@ fn spoil(at: &Path) {
 }
 
 #[test]
-fn one_thing_that_cannot_be_read_is_no_answer() {
+fn an_installation_that_cannot_be_read_is_no_answer() {
     type Spoil = fn(&Console, &Path);
-    let cases: [(&str, Spoil); 9] = [
+    let cases: [(&str, Spoil); 6] = [
         ("no image installation", |c, _| {
             std::fs::remove_dir_all(c.image()).unwrap()
         }),
@@ -240,15 +258,6 @@ fn one_thing_that_cannot_be_read_is_no_answer() {
         }),
         ("a garbled repo/config", |c, _| {
             put(&c.system().join("repo/config"), b"[remote")
-        }),
-        ("no deploy file", |_, app| {
-            std::fs::remove_file(app.join("deploy")).unwrap()
-        }),
-        ("an unreadable deploy file", |_, app| {
-            spoil(&app.join("deploy"))
-        }),
-        ("a deploy file without an origin", |_, app| {
-            put(&app.join("deploy"), b"flathub")
         }),
         ("a file where the apps are", |c, _| {
             std::fs::remove_dir_all(c.image().join("app")).unwrap();
@@ -265,25 +274,72 @@ fn one_thing_that_cannot_be_read_is_no_answer() {
     }
 }
 
-/// `flatpak install --reinstall` takes the active deployment away, makes the new one and then makes
-/// `current` anew: at no moment is the app one that was removed.
 #[test]
-fn an_app_flatpak_is_changing_is_no_answer_and_a_removed_one_is_gone() {
+fn a_deployment_without_its_origin_has_no_build_and_hides_no_other_app() {
+    type Spoil = fn(&Path);
+    let cases: [(&str, Spoil); 3] = [
+        ("no deploy file", |at| std::fs::remove_file(at).unwrap()),
+        ("an unreadable deploy file", spoil),
+        ("no origin in it", |at| put(at, b"flathub")),
+    ];
+    for (what, spoil) in cases {
+        let Some(c) = Console::new() else { return };
+        c.deploy("org.example.Notes", "flathub", &commit('b'));
+        let app = c.deploy(RACER, "flathub", &commit('a'));
+        spoil(&app.join("deploy"));
+        assert_eq!(c.digit(RACER), Some('-'), "{what}");
+        assert_eq!(c.digit("org.example.Notes"), Some('b'), "{what}");
+    }
+}
+
+/// A list that was cut would make the apps it leaves out look removed.
+#[test]
+fn more_apps_than_are_read_is_no_answer() {
+    let Some(c) = Console::new() else { return };
+    let app = |n: usize| c.system().join("app").join(format!("org.example.App{n}"));
+    for n in 0..MAX_APPS {
+        std::fs::create_dir_all(app(n)).unwrap();
+    }
+    assert_eq!(c.rows(), Some(vec![]));
+    std::fs::create_dir(app(MAX_APPS)).unwrap();
+    assert_eq!(c.rows(), None);
+}
+
+/// The description of a remote is its operator's, and Flatpak writes it into `repo/config`.
+#[test]
+fn a_remotes_long_description_hides_no_app() {
+    let Some(c) = Console::new() else { return };
+    let long = format!("{CONFIG}xa.description={}\n", "x".repeat(70_000));
+    put(&c.system().join("repo/config"), long.as_bytes());
+    c.deploy(RACER, "flathub", &commit('a'));
+    assert_eq!(c.maker(RACER), "remote:flathub");
+}
+
+/// `flatpak install --reinstall` takes the active deployment away, makes the new one and then makes
+/// `current` anew: at no moment is the app one that was removed. A power cut at one of these steps,
+/// or between the two links of an uninstall, leaves it like that for good.
+#[test]
+fn a_half_changed_app_has_no_build_hides_no_other_and_a_removed_one_is_gone() {
     let Some(c) = Console::new() else { return };
     let app = c.app(RACER);
     let branch = app.join("x86_64").join("stable");
+    let notes = "org.example.Notes";
+    c.deploy(notes, "flathub", &commit('e'));
     c.deploy(RACER, "flathub", &commit('a'));
     unlink(&branch.join("active"));
-    assert_eq!(c.rows(), None, "no active commit");
+    assert_eq!(c.digit(RACER), Some('-'), "no active commit");
+    assert_eq!(c.maker(RACER), "");
+    assert_eq!(c.digit(notes), Some('e'));
     c.deploy(RACER, "flathub", &commit('b'));
     unlink(&app.join("current"));
-    assert_eq!(c.rows(), None, "no current branch");
+    assert_eq!(c.digit(RACER), Some('-'), "no current branch");
+    assert_eq!(c.digit(notes), Some('e'));
     // An uninstall's leftovers, in the order it makes them, and a reinstall that failed.
     unlink(&branch.join("active"));
-    assert_eq!(c.rows(), Some(vec![]));
+    assert_eq!(c.digit(RACER), None);
     std::fs::remove_dir_all(&branch).unwrap();
     link("x86_64/stable", &app.join("current"));
-    assert_eq!(c.rows(), Some(vec![]));
+    assert_eq!(c.digit(RACER), None);
 }
 
 #[test]
@@ -298,24 +354,24 @@ fn a_link_that_flatpak_does_not_make_is_not_followed() {
         "x86_64/stable/active",
     ] {
         link(target, &app.join("current"));
-        assert_eq!(c.rows(), None, "current -> {target}");
+        assert_eq!(c.digit(RACER), Some('-'), "current -> {target}");
     }
     link("x86_64/stable", &app.join("current"));
     let active = app.join("x86_64").join("stable").join("active");
     for target in ["../../../org.example.Notes", "short"] {
         link(target, &active);
-        assert_eq!(c.rows(), None, "active -> {target}");
+        assert_eq!(c.digit(RACER), Some('-'), "active -> {target}");
     }
     link(&commit('a'), &active);
-    assert_eq!(c.rows().unwrap().len(), 2);
+    assert_eq!(c.digit(RACER), Some('a'));
     // The deployment itself a link to another app's.
     std::fs::remove_dir_all(&deployment).unwrap();
     link(&elsewhere.to_string_lossy(), &deployment);
-    assert_eq!(c.rows(), None);
+    assert_eq!(c.digit(RACER), Some('-'));
 }
 
 #[test]
-fn the_signal_follows_a_change_of_the_answer_and_a_failed_read_is_tried_again() {
+fn the_signal_follows_a_change_of_the_answer_and_a_half_read_is_tried_again() {
     let Some(c) = Console::new() else { return };
     let installed = c.installed();
     let mut announcer = Announcer::default();
@@ -326,12 +382,21 @@ fn the_signal_follows_a_change_of_the_answer_and_a_failed_read_is_tried_again() 
     assert!(announcer.look(&installed, true));
     let active = c.app(RACER).join("x86_64").join("stable").join("active");
     unlink(&active);
-    assert!(!announcer.look(&installed, true), "nothing is known");
+    assert!(announcer.look(&installed, true), "its build is not known");
+    assert!(!announcer.look(&installed, false));
     link(&commit('a'), &active);
+    assert!(announcer.look(&installed, false), "read again, as before");
+    assert!(!announcer.look(&installed, false));
+    // No answer at all is nothing to announce, and is tried again too.
+    let away = c.dir.path().join("away");
+    std::fs::rename(c.image(), &away).unwrap();
+    assert!(!announcer.look(&installed, true));
+    std::fs::rename(&away, c.image()).unwrap();
     assert!(!announcer.look(&installed, false), "read again, the same");
-    unlink(&active);
+    std::fs::rename(c.image(), &away).unwrap();
     assert!(!announcer.look(&installed, true));
     c.deploy(RACER, "flathub", &commit('b'));
+    std::fs::rename(&away, c.image()).unwrap();
     assert!(
         announcer.look(&installed, false),
         "read again, another build"
@@ -379,6 +444,9 @@ fn installed_apps_over_the_bus() {
                 vec![row(RACER, 'a', "remote:flathub"), row(GAME, 'b', "")]
             )
         );
+        unlink(&c.app(RACER).join("current"));
+        let half = (RACER.into(), "system".into(), "".into(), "".into());
+        assert_eq!(ask().await, ("ok".into(), vec![half, row(GAME, 'b', "")]));
         std::fs::remove_dir_all(c.image()).unwrap();
         assert_eq!(ask().await, ("failed".into(), vec![]));
     });

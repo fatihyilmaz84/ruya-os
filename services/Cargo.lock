@@ -1599,7 +1599,6 @@ dependencies = [
  "ruya-fs",
  "ruya-gamedata",
  "ruya-ids",
- "ruya-keyfile",
  "ruya-play-art",
  "ruya-play-format",
  "ruya-play-launch",
