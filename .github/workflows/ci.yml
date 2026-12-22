@@ -69,6 +69,10 @@ jobs:
         run: |
           pwsh -NoProfile -File scripts/lint-exception-traps.ps1
           pwsh -NoProfile -File scripts/lint-exception-traps.ps1 -SelfTest
+      - name: Linux path lint (a backslash in a path given to .NET is part of the file name here, RUY-2186)
+        run: |
+          pwsh -NoProfile -File scripts/lint-linux-paths.ps1
+          pwsh -NoProfile -File scripts/lint-linux-paths.ps1 -SelfTest
       - name: Test parts lint (scripts/test-parts.json, by which dev.ps1 test reuses parts; CI itself reuses none, RUY-1998)
         run: |
           pwsh -NoProfile -File scripts/lint-test-parts.ps1
