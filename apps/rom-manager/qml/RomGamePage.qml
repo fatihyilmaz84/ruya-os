@@ -9,7 +9,8 @@ import RuyaPlatform
 //
 //   header      badges (the system, the region when known, Identified or Not identified, Unavailable for an incomplete set),
 //               the line ("2.0 MB", a set "2 discs · 1.3 GB"), the buttons Play, Fix match…, Delete…, then the status lines
-//               and the art (the tint of the entry's id and the title's first letter)
+//               and the art (the entry's box art, RomsManage.artUrl, whole on a ground of its colour; else the tint of the entry's
+//               id and the title's first letter)
 //   Play        asks the shell to start the game (RomsManage.play, RUY-1416: no card; the shell starts it with its Play with
 //               app, or opens its picker first when none is chosen). The outcome is ManageResponse for that request only
 //               (RomRequest): "ok" says nothing (the shell has taken over), a refusal is a caption under the buttons; a second
@@ -420,6 +421,7 @@ RomPage {
                 objectName: "gameArt"
                 appId: page.entryId
                 appName: page.title
+                picture: RomsManage.artUrl(page.entryId, page.record.art ?? "")
                 monogramTop: 120        // token-ok: component-local, 04 §5.6 "Game page" (the letter's top)
             }
 

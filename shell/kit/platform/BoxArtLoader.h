@@ -27,8 +27,10 @@ struct Pace
 
 // Turns cards' requests into OpenArt calls (ADR-048 A33): one call open at a time, up to MaxIds ids, what was asked for
 // last first (on a scroll, that is what is on screen now), nothing for a card that is gone. An id the door left out
-// is not asked for again with that token until entriesChanged() or listed() names it. The files are read, checked
-// and decoded on worker threads. GUI thread, except where a member says otherwise.
+// is not asked for again with that token until entriesChanged() or listed() names it. An Image does not load a URL
+// twice, so those two also start a new turn() for each cover that ended without a picture, which RomsManage.artUrl()
+// puts in its URL: the cards that read it again ask again, and a cover that is there keeps its URL. The files are read,
+// checked and decoded on worker threads. GUI thread, except where a member says otherwise.
 class Loader : public QObject
 {
     Q_OBJECT
@@ -52,6 +54,8 @@ public:
     void entriesChanged(const QStringList &ids);
     // The app lists entries anew (a page was opened): what was left out may be asked for again. None: all of them.
     void listed(const QStringList &ids);
+    // How often this cover was given another chance after it ended without a picture.
+    int turn(const QString &id, const QString &token) const;
 
 private:
     struct Waiting
@@ -67,9 +71,18 @@ private:
     void refill();
     // Ends the requests the open call asked for.
     void endAsked();
-    // A worker is done with `id`; `refused`: the tokens its bytes are no cover for.
-    void readingDone(const QString &id, const QStringList &refused);
-    void leaveOut(const QString &id, const QString &token);
+    // What a worker made of one file: the tokens it was asked for with, and its picture's form ("webp, 600 x 900"),
+    // "" when it is no cover, null when every card was gone and it was not read.
+    struct Reading
+    {
+        QStringList tokens;
+        QString form;
+    };
+    void readingDone(const QString &id, const Reading &reading);
+    // Ends the waits without a picture.
+    void endWithout(const Waiting &w, bool leftOut);
+    void without(const QString &id, const QString &token, bool leftOut);
+    bool isLeftOut(const QString &id, const QString &token) const;
 
     CachePtr m_cache;
     Send m_send;
@@ -80,7 +93,10 @@ private:
     QStringList m_open;                         // the ids of the open call
     int m_openEpoch = 0;
     QSet<QString> m_reading;                    // ids a worker reads now
-    QHash<QString, QSet<QString>> m_leftOut;    // tokens by id
+    // The covers that ended without a picture, tokens by id; true: left out, not to be asked for again.
+    QHash<QString, QHash<QString, bool>> m_without;
+    QHash<QString, QHash<QString, int>> m_turns;
+    bool m_said = false;                        // the first cover's line is in the log
     double m_tokens;
     QElapsedTimer m_clock;
 };

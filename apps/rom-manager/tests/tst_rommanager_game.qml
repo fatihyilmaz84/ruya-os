@@ -304,6 +304,54 @@ Item {
             tryCompare(child(page, "gameMissing"), "text", "Oynatılamıyor: Lanternfall (Disc 2).cue eksik.")
         }
 
+        // ---- the art ---------------------------------------------------------------------------------
+
+        // The entry's box art, whole on a ground of its own colour (a standing picture on a wide art); without one the letter.
+        // The page reads its game again in place: a cover that could not be had then comes, a deleted one goes; the focus stays.
+        function test_the_art_is_the_games_box_art() {
+            RomsManage.mockPut([{ id: gamma, art: "game1" }])
+            RomsManage.mockArt(gamma, "left-out")
+            const app = gameApp(gamma, "Gamma Saga")
+            const page = app.page
+            const art = child(page, "gameArt")
+            tryCompare(art, "imageStatus", Image.Error, 5000)
+            verify(shownIn(page, "artMonogram"), "the letter while there is no cover")
+            RomsManage.mockArt(gamma, "")
+            RomsManage.mockPut([{ id: gamma, region: "Europe" }])
+            tryVerify(() => art.pictureShown, 5000, "the cover, on the same page")
+            verify(art.fitted, "whole")
+            verify(!shownIn(page, "artMonogram"))
+            tryVerify(() => art.sampled, 5000, "its colour is the ground's")
+            verify(child(page, "gamePlay").activeFocus)
+            compare(RomsManage.mockArtState().calls.length, 2)
+            RomsManage.deleteArtwork()
+            tryCompare(art, "picture", "")
+            verify(shownIn(page, "artMonogram"), "the letter again")
+            verify(child(page, "gamePlay").activeFocus)
+        }
+
+        // From a card with its cover to the game and Back: the page's cover is in memory (no call), and the grid has it still.
+        function test_the_cover_goes_along_from_the_card_and_back() {
+            RomsManage.mockPut([{ id: gamma, art: "game2" }])
+            const app = createTemporaryObject(appComponent, host, { width: 1920, height: 1080 })
+            tryVerify(() => app.page !== null)
+            const systems = child(app, "systemsGrid")
+            tryVerify(() => systems.activeFocus)
+            systems.currentIndex = systems.indexOfKey("systemId", "psx")
+            press(Qt.Key_Return)
+            tryVerify(() => findChild(app, "entryCard_" + gamma) !== null)
+            const card = child(app, "entryCard_" + gamma)
+            tryCompare(findChild(card, "artImage"), "status", Image.Ready)
+            press(Qt.Key_Return)
+            tryVerify(() => app.stack.length === 3)
+            tryVerify(() => child(app.page, "gameArt").pictureShown, 5000)
+            compare(RomsManage.mockArtState().calls.length, 1, "the cover was read once")
+            press(Qt.Key_Escape)
+            tryVerify(() => app.stack.length === 2)
+            tryVerify(() => card.focused, 2000, "Back lands on the card")
+            compare(findChild(card, "artImage").status, Image.Ready)
+        }
+
         // ---- focus -----------------------------------------------------------------------------------
 
         // Opens on Play (alive for a game that is there, RUY-1416); Right along the buttons, nothing past Delete, Up from the
@@ -1601,6 +1649,9 @@ Item {
                           "Lanternfall (Disc 4).bin"]
             return [
                 { name: "game", id: alpha, title: "Alpha Quest", prepare: () => {}, finish: app => {} },
+                { name: "cover", id: gamma, title: "Lanternfall",
+                  prepare: () => RomsManage.mockPut([{ id: gamma, title: "Lanternfall", art: "gameshot" }]),
+                  finish: app => { tryVerify(() => child(app.page, "gameArt").pictureShown && child(app.page, "gameArt").sampled, 5000) } },
                 { name: "playrefused", id: alpha, title: "Alpha Quest", prepare: () => RomsManage.mockFail("Play", "failed"),
                   finish: app => { keyClick(Qt.Key_Return); tryVerify(() => app.page.playing.problem === "failed", 2000) } },
                 { name: "playnoapp", id: alpha, title: "Alpha Quest", prepare: () => {},

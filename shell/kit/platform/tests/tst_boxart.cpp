@@ -360,6 +360,54 @@ private slots:
         QTRY_COMPARE(door.calls.size(), 5);
     }
 
+    // The part of its URL that makes a card ask again (RomsManage.artUrl): only for a cover that ended without a picture,
+    // and only once something was read anew.
+    void a_cover_that_was_not_there_gets_another_turn()
+    {
+        Door door;
+        const auto turns = [&door](const QString &token = QStringLiteral("t1")) {
+            return QList<int>{door.loader->turn(idOf(1), token), door.loader->turn(idOf(2), token), door.loader->turn(idOf(3), token)};
+        };
+        const QList<Card *> cards = door.wantAll(1, 3);   // 1 is there, 2 left out, 3 no picture
+        QTRY_COMPARE(door.calls.size(), 1);
+        QTest::ignoreMessage(QtInfoMsg, "ruya-platform-binding: box art: the first cover is read (png, 20 x 30)");
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("the box art of .*3: it is no png picture"));
+        door.loader->answered("ok", records({idOf(1)}) << record(idOf(3), "t1", "text"));
+        QTRY_VERIFY(cards[0]->answers && cards[1]->answers && cards[2]->answers);
+        QTRY_COMPARE(openFiles.load(), 0);
+        QTest::qWait(0);   // the workers' words to the loader
+        QCOMPARE(turns(), QList<int>({0, 0, 0}));
+
+        door.loader->listed({idOf(1), idOf(2)});
+        QCOMPARE(turns(), QList<int>({0, 1, 0}));
+        door.loader->listed({});
+        QCOMPARE(turns(), QList<int>({0, 1, 1}));
+        door.loader->listed({});
+        QCOMPARE(turns(), QList<int>({0, 1, 1}));
+        QCOMPARE(turns("t2"), QList<int>({0, 0, 0}));
+
+        door.want(2);
+        QTRY_COMPARE(door.calls.size(), 2);
+        door.loader->answered("ok", {});
+        door.loader->entriesChanged({idOf(2)});
+        QCOMPARE(turns(), QList<int>({0, 2, 1}));
+
+        // A call refused for good counts too; a cover that came after all keeps its URL.
+        Card *refused = door.want(2);
+        QTRY_COMPARE(door.calls.size(), 3);
+        QTest::ignoreMessage(QtWarningMsg, "ruya-platform-binding: OpenArt: failed");
+        door.loader->answered("failed", {});
+        QVERIFY(all({refused}, false));
+        Card *there = door.want(2);
+        QTRY_COMPARE(door.calls.size(), 4);
+        door.loader->answered("ok", records({idOf(2)}));
+        QTRY_VERIFY(there->picture);
+        QTRY_COMPARE(openFiles.load(), 0);
+        QTest::qWait(0);
+        door.loader->listed({});
+        QCOMPARE(turns(), QList<int>({0, 2, 1}));
+    }
+
     void what_is_no_cover_is_refused_once_data()
     {
         QTest::addColumn<QByteArray>("bytes");
