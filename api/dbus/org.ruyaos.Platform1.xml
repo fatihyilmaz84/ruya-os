@@ -1043,7 +1043,9 @@
          "roms.all"; a "pick" has no key, so it counts only this time, and so does a temporary
          guest's), "once" (only this time: kept in memory for this instance, never written),
          "deny" (stored as a no: the same keys; a "pick" stores nothing) or "cancel" (nothing
-         stored). What is stored is for the build of the app that asked (Permissions above). `ids` are the entries the player picked ("pick") or confirmed ("hash"), each
+         stored). What is stored is for the build of the app that asked (Permissions above). An
+         "always" for an instance of a build that is not the installed one is "ok" but not stored when
+         the installed app has its own choice for that key: it counts only this time. `ids` are the entries the player picked ("pick") or confirmed ("hash"), each
          checked with GameData1 (its system, and for "hash" its primary SHA-1 against the
          request's); empty for "system", "all", "deny" and "cancel". The app then hears
          RomAccessResponse: granted with those ids for "always" and "once", cancelled for "deny"

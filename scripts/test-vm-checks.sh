@@ -8440,8 +8440,9 @@ fi
 #@@ section play-rom-build uses rom-door-fake
 # RUY-2146 (ADR-064): vm-play-check.sh rom-build. Its own code (rom_build_checks, rom_build_start, rom_stored and what they
 # call, as the file has them) runs over a fake console that keeps what the real one does: the installed build with its
-# signer, and the stored Always with the build and signer it was given to. The fake door goes through it at an install and
-# at its start, never while it is stopped. A bug variant breaks one rule; the check must name it.
+# signer, and the stored Always with the build and signer it was given to; ruya-library's Play with choices of both layers
+# likewise (RUY-2147), and the pin. The fake services go through them at an install and at their start, never while they are
+# stopped. A bug variant breaks one rule; the check must name it.
 echo "== vm-play-check.sh rom-build: an Always is for one build or one maker (RUY-2146) =="
 bu="$tmp/rombuild"; mkdir -p "$bu/guest" "$bu/bin"
 (cd "$here/../samples/hello-recomp/package" && python3 -c 'import os, sys, zipfile
@@ -8462,6 +8463,19 @@ answer_once() {
     ok "AnswerAccess ${4:-once} $1 ($2): ok"
     bus_msg signal RomAccessResponse '"req","ok",[]'; port_plays; bus_exit
 }
+play_with_as_shell() {
+    case "$1 ${2:-}" in
+        "PlayWithCandidates ss") echo "saa{sv} \"ok\" 1 1 \"app\" s \"play.$appid\"" ;;
+        "SetPlayWith sssb")
+            [ "$4" = "item:rom:$id" ] || { echo 's "invalid"'; return; }
+            has all_refused && [ "$6" = true ] && { echo 's "failed"'; return; }
+            cp "$work/installed" "$work/chosen-$6"; lib_files; echo 's "ok"' ;;
+        "PinItem ss") : > "$work/pin"; lib_files; echo 's "ok"' ;;
+        "PlayWith ss")
+            if counts chosen-true lib_; then echo "sss \"ok\" \"play.$appid\" \"item_all\""
+            else echo "sss \"ok\" \"play.$appid\" \"only\""; fi ;;
+    esac
+}
 PLATEOF
 } > "$bu/guest/vm-platform-check.sh"
 cat > "$bu/fakes.sh" <<'FAKEEOF'
@@ -8476,20 +8490,37 @@ port_plays() {
     mkdir -p "${log%/*}"
     XDG_DATA_HOME="${log%/*}" sh "$work/romdoor-1/payload/run" --rom /proc/self/fd/9 9< "$rom"
 }
-# "<build> <signer>" of the installed app and of the build the Always was given to; no file: none.
-counts() { # the stored Always is for the installed app
-    [ -f "$work/stored" ] && [ -f "$work/installed" ] || return 1
-    cmp -s "$work/stored" "$work/installed" && return 0
-    has any_build && return 0
+# "<build> <signer>" of the installed app and of the build a choice was made for; no file: none.
+counts() { # <the choice's file> [<the bugs' prefix>]: it is for the installed app
+    [ -f "$work/$1" ] && [ -f "$work/installed" ] || return 1
+    cmp -s "$work/$1" "$work/installed" && return 0
+    has "${2:-}any_build" && return 0
     local signer; signer="$(cut -d' ' -f2 "$work/installed")"
-    [ "$signer" != - ] && [ "$signer" = "$(cut -d' ' -f2 "$work/stored")" ] && ! has same_key_asks
+    [ "$signer" != - ] && [ "$signer" = "$(cut -d' ' -f2 "$work/$1")" ] && ! has "${2:-}same_key_asks"
 }
-follow() { # the door with a whole list of the installed apps
+follow_one() { # <the choice's file> [<the bugs' prefix>]
+    if counts "$@"; then cp "$work/installed" "$work/$1"; return 0; fi
+    has "${2:-}keeps_all" && return 0
+    [ ! -f "$work/installed" ] && has "${2:-}keeps_removed" && return 0
+    rm -f "$work/$1"
+}
+follow() { # the door and the library with a whole list of the installed apps
     [ -e "$work/down" ] && return 0
-    if counts; then cp "$work/installed" "$work/stored"; return 0; fi
-    has keeps_all && return 0
-    [ ! -f "$work/installed" ] && has keeps_removed && return 0
-    rm -f "$work/stored"
+    follow_one stored; follow_one chosen-false lib_; follow_one chosen-true lib_
+    { [ -f "$work/installed" ] || has lib_keeps_pin; } && ! has lib_unpins || rm -f "$work/pin"
+    lib_files
+}
+lib_files() { # ruya-library's two files
+    local all app="play.$appid" pin=""
+    [ ! -f "$work/pin" ] || pin="\"flatpak:$app\""
+    mkdir -p "$work/library"
+    for all in false true; do
+        [ ! -f "$work/chosen-$all" ] && echo '{"play_with":{}}' > "$work/library/$all" && continue
+        echo "{\"play_with\":{\"item:rom:$id\":{\"app\":\"$app\",\"commit\":\"$(cut -d' ' -f1 "$work/chosen-$all")\"}}}" > "$work/library/$all"
+    done
+    sed "s/^{/{\"home\":{\"pinned\":[$pin]},/" "$work/library/false" > "$work/library/p1.json"
+    mv "$work/library/true" "$work/library/all-profiles.console.json"
+    [ -f "$work/chosen-true" ] || rm "$work/library/all-profiles.console.json"
 }
 busctl() {
     case "$*" in
@@ -8505,7 +8536,7 @@ busctl() {
             echo "$(cat "$work/installed")" >> "$work/launches"
             bus_msg signal AppStarted "\"i\",\"play.$appid\""
             bus_msg method_call RequestRomAccess '"hash",{}'
-            if counts && ! has always_asks; then
+            if counts stored && ! has always_asks; then
                 bus_msg signal RomAccessResponse '"req","ok",[]'; port_plays; bus_exit
             else
                 bus_msg signal AccessRequested "\"req\",\"p1\",\"play.$appid\",\"hash\",{}"
@@ -8518,7 +8549,7 @@ systemctl() {
     case "$1" in
         stop) has starts_itself || : > "$work/down"; echo "stop ${*:2}" >> "$work/units" ;;
         start) rm -f "$work/down"; echo "start ${*:2}" >> "$work/units"; follow ;;
-        is-active) [ ! -e "$work/down" ] ;;
+        is-active) [ ! -e "$work/down" ] || { has library_back && [ "$3" = ruya-library.service ]; } ;;
     esac
 }
 install_wait() { cp "$1" "$work/installed"; follow; echo ok; }
@@ -8541,16 +8572,16 @@ PACKEOF
 chmod +x "$bu/bin/ruya-pack"
 {
     cat "$bu/fakes.sh"
-    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal start_app expect_exit start_monitor rom_door_install rom_door_ready rom_stored rom_build_start rom_build_checks; do
+    for f in rom_pkg rom_log_judge rom_wait_judge signals wait_signal start_app expect_exit start_monitor rom_door_install rom_door_ready rom_door_choice rom_stored rom_choose rom_chosen rom_library rom_build_start rom_build_checks; do
         sed -n "/^$f() {\$/,/^}\$/p" "$here/vm-play-check.sh"
     done
     sed -n '/^rom_end() /p; /^platform() /p; /^door_manage() /p' "$here/vm-play-check.sh"
     echo 'set -u'
-    echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_always=""'
+    echo 'sesvc=org.ruyaos.Session1 sepath=/org/ruyaos/Session1 fail=0 lmon="" linst="" lprof="" rd_always="" rd_choice="" rd_library="$work/library"'
     echo 'appid=org.example.hello'
     echo 'rom_build_checks; echo "always=$rd_always"; echo "fail=$fail"'
 } | sed "s|/var/home|$bu/home|g" > "$bu/run.sh"
-for f in rom_build_checks rom_build_start rom_stored rom_door_ready rom_door_install rom_wait_judge rom_end platform door_manage; do
+for f in rom_build_checks rom_build_start rom_stored rom_choose rom_chosen rom_library rom_door_choice rom_door_ready rom_door_install rom_wait_judge rom_end platform door_manage; do
     grep -q "^$f() " "$bu/run.sh" || fail "rom-build fixture: $f is not taken from vm-play-check.sh"
 done
 rombuild() { # FAKE_BUG in the environment
@@ -8562,7 +8593,10 @@ out="$(rombuild)"
 for want in "build 1 installs unsigned" "AnswerAccess always $bu_id (build 1): ok" "build 1: the port read the ROM" "build 1: the Always is stored" \
     "build 1 again: 1 request(s), each ended, no card" "the Always of build 1 is gone" "AnswerAccess always $bu_id (build 2): ok" \
     "the Always went with the app, seen at the next start" "build 3 installs signed" "AnswerAccess always $bu_id (build 3): ok" \
-    "build 4, signed with the same key, installs over it" "build 4: 1 request(s), each ended, no card" "build 4: the Always is stored" "fail=0"; do
+    "build 4, signed with the same key, installs over it" "build 4: 1 request(s), each ended, no card" "build 4: the Always is stored" \
+    "build 1 is chosen for the game and pinned" "build 1: PlayWith has the choice" "build 2: PlayWith has no choice" "both choices of build 1 are gone, the pin is not" \
+    "its choices and its pin went with it" "build 3: PlayWith has no choice" "build 4: PlayWith has the choice" \
+    "build 4 has the choices and the pin of build 3" "fail=0"; do
     expect_contains "rom-build: $want" "$out" "$want"
 done
 expect_lacks "rom-build: no FAIL when all is well" "$out" "FAIL"
@@ -8575,6 +8609,14 @@ for case in "any_build:FAIL: after build 2 the Always of build 1 is still stored
     "keeps_all:FAIL: after build 2 the Always of build 1 is still stored: sa(ssb)" \
     "keeps_removed:FAIL: the app was removed and its Always is still stored: sa(ssb)" \
     "starts_itself:FAIL: ruya-platform came back during the removal" \
+    "library_back:FAIL: ruya-library came back during the removal" \
+    "all_refused:FAIL: SetPlayWith item:rom:$bu_id play.org.example.hello_" \
+    "lib_any_build:FAIL: build 2: PlayWith: sss" \
+    "lib_keeps_all:FAIL: after build 2 the library keeps (choice, for all, pin): 1 1 1" \
+    "lib_unpins:FAIL: after build 2 the library keeps (choice, for all, pin): 0 0 0" \
+    "lib_keeps_removed:FAIL: the app was removed and the library keeps (choice, for all, pin): 1 1 0" \
+    "lib_keeps_pin:FAIL: the app was removed and the library keeps (choice, for all, pin): 0 0 1" \
+    "lib_same_key_asks:FAIL: build 4: PlayWith: sss" \
     "same_key_asks:FAIL: build 4 ends by itself: no AppExited" \
     "always_asks:FAIL: build 1 again ends by itself: no AppExited"; do
     out="$(FAKE_BUG="${case%%:*}" rombuild)"

@@ -67,8 +67,9 @@ impl Confidence {
 }
 
 /// A profile's own say over its games: the links it confirmed and the installation Play uses. A link
-/// or a preference naming an installation that is not installed is kept and ignored; it counts again
-/// when the installation comes back.
+/// or a preference naming an installation that is not there (a Steam game on a drive that is out) is
+/// kept and ignored; it counts again when the installation comes back. Those of a Flatpak app that was
+/// removed are forgotten (`GameChoices::forget`, ADR-064).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GameChoices {
     /// Anchor installation id -> the installation ids the player linked to it, in the order linked.
@@ -80,6 +81,47 @@ pub struct GameChoices {
 impl GameChoices {
     pub fn is_empty(&self) -> bool {
         self.links.is_empty() && self.preferred.is_empty()
+    }
+
+    /// The installation that goes on for `id` in its game, now that the ones `gone` names are: of
+    /// the rest of the link that holds it the one Play uses, else the first. `None` when nothing is
+    /// left or no link holds it. The link alone says so, whatever of it is listed now.
+    pub fn heir(&self, id: &str, gone: impl Fn(&str) -> bool) -> Option<String> {
+        self.links.iter().find_map(|(anchor, members)| {
+            let ids = || std::iter::once(anchor).chain(members);
+            if !ids().any(|i| i == id) {
+                return None;
+            }
+            let rest = || ids().filter(|i| !gone(i));
+            let used = self.preferred.get(anchor);
+            rest()
+                .find(|i| Some(*i) == used)
+                .or_else(|| rest().next())
+                .cloned()
+        })
+    }
+
+    /// Takes the installations `gone` names out of the links and the preferences. The next linked
+    /// installation is the anchor when the anchor went, and a link of one installation is none. The
+    /// game's preference goes on under the anchor unless it named a gone installation. Unlike
+    /// `unlink` this knows no games, so a preference stays when one installation is left.
+    pub fn forget(&mut self, gone: impl Fn(&str) -> bool) {
+        for (anchor, members) in std::mem::take(&mut self.links) {
+            let used = self.preferred.remove(&anchor);
+            let mut rest = std::iter::once(anchor)
+                .chain(members)
+                .filter(|id| !gone(id));
+            let Some(anchor) = rest.next() else { continue };
+            let members: Vec<String> = rest.collect();
+            if let Some(used) = used {
+                self.preferred.insert(anchor.clone(), used);
+            }
+            if !members.is_empty() {
+                self.links.insert(anchor, members);
+            }
+        }
+        self.preferred
+            .retain(|game, installation| !gone(game) && !gone(installation));
     }
 }
 
@@ -919,5 +961,72 @@ mod tests {
         let games = group(&items, &c);
         assert_eq!(games[0].preferred().title, "Middle");
         assert_eq!(games[1].preferred().title, "Racer (Flatpak)");
+    }
+
+    /// ADR-064 point 6: what is left of the links and the preferences when some installations are
+    /// gone, and who goes on for each of them.
+    #[test]
+    fn a_link_goes_on_without_the_installations_that_are_gone() {
+        let map = |entries: &[(&str, &[&str])]| {
+            let list = |ids: &[&str]| ids.iter().map(|i| i.to_string()).collect();
+            let entries = entries.iter().map(|(k, ids)| (k.to_string(), list(ids)));
+            entries.collect::<BTreeMap<String, Vec<String>>>()
+        };
+        let used = |entries: &[(&str, &str)]| {
+            let entries = entries.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+            entries.collect::<BTreeMap<String, String>>()
+        };
+        let choices = GameChoices {
+            links: map(&[("a", &["b", "c"]), ("x", &["y"])]),
+            preferred: used(&[("a", "c"), ("x", "y"), ("lone", "other")]),
+        };
+        type Links<'a> = &'a [(&'a str, &'a [&'a str])];
+        type Used<'a> = &'a [(&'a str, &'a str)];
+        // (gone, the links left, the preferences left)
+        let cases: [(&[&str], Links, Used); 7] = [
+            (
+                &["elsewhere"],
+                &[("a", &["b", "c"]), ("x", &["y"])],
+                &[("a", "c"), ("x", "y"), ("lone", "other")],
+            ),
+            (
+                &["b"],
+                &[("a", &["c"]), ("x", &["y"])],
+                &[("a", "c"), ("x", "y"), ("lone", "other")],
+            ),
+            (
+                &["a"],
+                &[("b", &["c"]), ("x", &["y"])],
+                &[("b", "c"), ("x", "y"), ("lone", "other")],
+            ),
+            (
+                &["c"],
+                &[("a", &["b"]), ("x", &["y"])],
+                &[("x", "y"), ("lone", "other")],
+            ),
+            (
+                &["a", "b", "x"],
+                &[],
+                &[("c", "c"), ("y", "y"), ("lone", "other")],
+            ),
+            (&["a", "b", "c", "y", "other"], &[], &[]),
+            (
+                &["lone"],
+                &[("a", &["b", "c"]), ("x", &["y"])],
+                &[("a", "c"), ("x", "y")],
+            ),
+        ];
+        for (gone, links, preferred) in cases {
+            let mut left = choices.clone();
+            left.forget(|id| gone.contains(&id));
+            assert_eq!(left.links, map(links), "{gone:?}");
+            assert_eq!(left.preferred, used(preferred), "{gone:?}");
+        }
+        let heir = |id, gone: &[&str]| choices.heir(id, |id| gone.contains(&id));
+        assert_eq!(heir("b", &["b"]).as_deref(), Some("c"), "the one Play uses");
+        assert_eq!(heir("c", &["c"]).as_deref(), Some("a"), "else the first");
+        assert_eq!(heir("c", &["a", "c"]).as_deref(), Some("b"));
+        assert_eq!(heir("x", &["x", "y"]), None);
+        assert_eq!(heir("lone", &["lone"]), None, "no link holds it");
     }
 }

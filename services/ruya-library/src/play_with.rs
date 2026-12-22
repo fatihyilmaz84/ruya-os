@@ -9,24 +9,78 @@
 //! A system's candidates are the apps that declare it. A ROM's are those plus the `.play` ports made
 //! for it (its `rom_ports`, `romlink.rs`; RUY-2095): a port plays one game, so a system key never
 //! names one.
-//! A choice that is no current candidate (the app was removed, or no longer declares the system)
-//! is kept and ignored, and counts again when it is back (the `games.rs` preference rule).
+//! A choice belongs to the build of the app it was made for (ADR-064, `ruya_flatpak::maker`): it
+//! counts while that build is deployed, or another one of the same maker. One that does not count, or
+//! names no current candidate (the app no longer declares the system), is no choice. [`reconcile`]
+//! deletes those of an app that is gone or another maker's; an app that no longer declares the system
+//! keeps its choice.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use ruya_flatpak::maker::{Build, Carried};
 
 use crate::catalog::{Item, Source};
 use crate::choices::Status;
+use crate::installed::Builds;
 
 /// The prefix of a system key.
 pub const SYSTEM_KEY: &str = "system:";
 /// The prefix of an item key; the item is a ROM entry's id (`rom:<entry-id>`).
 pub const ITEM_KEY: &str = "item:";
 /// The most keys one layer stores (the profile's, the console's): far above a real collection's
-/// systems and per-game choices, far below the file's 256 KiB cap.
+/// systems and per-game choices, and a layer of them fits in its file (`choices::MAX_BYTES`).
 pub const MAX_KEYS: usize = 1024;
 
-/// One layer of choices: key to the Flatpak id of the app.
-pub type Layer = BTreeMap<String, String>;
+/// A stored choice: an app, and the build of it that the player chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    /// Its Flatpak id.
+    pub app: String,
+    pub build: Build,
+}
+
+impl Choice {
+    /// Is it for the app that is deployed now? Not while that cannot be told.
+    fn counts(&self, builds: &Builds) -> bool {
+        matches!(self.build.carried_to(builds.get(&self.app)), Carried::To(_))
+    }
+}
+
+/// One layer of choices, by key.
+pub type Layer = BTreeMap<String, Choice>;
+
+/// Brings `layer` in line with the installed apps (ADR-064 point 6; `installed` is the whole list,
+/// `None` for a build that cannot be told now): a choice goes along with its maker's update, and one
+/// for an app that is gone or another maker's is deleted. Only what `held`, read before the list,
+/// has too: a choice made since is for an app the list may not know. True when the layer changed.
+pub fn reconcile(
+    layer: &mut Layer,
+    held: &Layer,
+    installed: &BTreeMap<&str, Option<&Build>>,
+) -> bool {
+    let mut changed = false;
+    layer.retain(|key, choice| {
+        if held.get(key) != Some(choice) {
+            return true;
+        }
+        let carried = installed
+            .get(choice.app.as_str())
+            .map_or(Carried::Not, |build| choice.build.carried_to(*build));
+        match carried {
+            Carried::To(build) => {
+                changed |= build != choice.build;
+                choice.build = build;
+                true
+            }
+            Carried::Waits => true,
+            Carried::Not => {
+                changed = true;
+                false
+            }
+        }
+    });
+    changed
+}
 
 /// What a key names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,18 +197,40 @@ pub fn candidates(apps: &[Item], system: &str, ports: &[String]) -> Vec<Candidat
     out
 }
 
-/// The two layers a profile's play reads.
+/// The two layers a profile's play reads, and the deployed builds their choices must be for.
 #[derive(Debug, Clone, Copy)]
 pub struct Layers<'a> {
     /// The all-profiles layer (the console's file).
     pub all: &'a Layer,
     /// The profile's own.
     pub profile: &'a Layer,
+    /// The builds of the apps in `chosen_apps`.
+    pub builds: &'a Builds,
+}
+
+/// The apps the two layers name for ROM item `item` (`None`: for the system alone) of `system`: the
+/// ones whose build says whether the choice counts.
+pub fn chosen_apps(
+    all: &Layer,
+    profile: &Layer,
+    item: Option<&str>,
+    system: &str,
+) -> BTreeSet<String> {
+    let keys: Vec<String> = item
+        .map(item_key)
+        .into_iter()
+        .chain([system_key(system)])
+        .collect();
+    [all, profile]
+        .into_iter()
+        .flat_map(|layer| keys.iter().filter_map(|key| layer.get(key)))
+        .map(|choice| choice.app.clone())
+        .collect()
 }
 
 impl Layers<'_> {
-    /// The value of `key` in the all-profiles layer, else in the profile's, that names one of
-    /// `candidates`, with the origin of its layer (`origins`, in that order).
+    /// The choice of `key` in the all-profiles layer, else in the profile's, that counts and names
+    /// one of `candidates`, with the origin of its layer (`origins`, in that order).
     fn stored<'c>(
         &self,
         key: &str,
@@ -165,11 +241,9 @@ impl Layers<'_> {
             .into_iter()
             .zip(origins)
             .find_map(|(layer, origin)| {
-                let app = layer.get(key)?;
-                candidates
-                    .clone()
-                    .any(|c| &c.app == app)
-                    .then(|| (app.clone(), origin))
+                let choice = layer.get(key)?;
+                let offered = candidates.clone().any(|c| c.app == choice.app);
+                (offered && choice.counts(self.builds)).then(|| (choice.app.clone(), origin))
             })
     }
 
@@ -223,19 +297,19 @@ fn only<'c>(mut candidates: impl Iterator<Item = &'c Candidate>) -> Option<(Stri
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Full;
 
-/// Sets (`app` not empty) or clears (`app` empty) `key` in `layer`. True when the layer changed.
+/// Sets or clears (`None`) `key` in `layer`. True when the layer changed.
 /// A new key beyond `MAX_KEYS` is refused (`Full`); a change of a stored key or a clear never is.
-pub fn store(layer: &mut Layer, key: &str, app: &str) -> Result<bool, Full> {
-    if app.is_empty() {
+pub fn store(layer: &mut Layer, key: &str, choice: Option<Choice>) -> Result<bool, Full> {
+    let Some(choice) = choice else {
         return Ok(layer.remove(key).is_some());
-    }
-    if layer.get(key).map(String::as_str) == Some(app) {
+    };
+    if layer.get(key) == Some(&choice) {
         return Ok(false);
     }
     if !layer.contains_key(key) && layer.len() >= MAX_KEYS {
         return Err(Full);
     }
-    layer.insert(key.to_owned(), app.to_owned());
+    layer.insert(key.to_owned(), choice);
     Ok(true)
 }
 
@@ -251,9 +325,12 @@ pub fn guest_rule(guests: Result<Vec<String>, String>, profile: &str) -> Result<
     }
 }
 
-/// A stored layer as the files hold it: every key in the grammar and every app a Flatpak id.
-pub fn valid_entry(key: &str, app: &str) -> bool {
-    parse_key(key).is_some() && ruya_flatpak::valid_app_id(app)
+/// A stored choice as the files hold it: its key in the grammar, its app a Flatpak id and its commit
+/// a Flatpak commit.
+pub fn valid_entry(key: &str, choice: &Choice) -> bool {
+    parse_key(key).is_some()
+        && ruya_flatpak::valid_app_id(&choice.app)
+        && ruya_flatpak::valid_checksum(&choice.build.commit)
 }
 
 #[cfg(test)]
@@ -282,11 +359,31 @@ mod tests {
         }
     }
 
+    fn build(commit: &str, maker: Option<&str>) -> Build {
+        Build {
+            commit: commit.into(),
+            maker: maker.map(str::to_owned),
+        }
+    }
+
+    fn choice(app: &str) -> Choice {
+        Choice {
+            app: app.into(),
+            build: build("a", None),
+        }
+    }
+
     fn layer(pairs: &[(&str, &str)]) -> Layer {
         pairs
             .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .map(|(k, v)| (k.to_string(), choice(v)))
             .collect()
+    }
+
+    /// The build every `choice` is for, deployed for every candidate.
+    fn builds(candidates: &[Candidate]) -> Builds {
+        let app = |c: &Candidate| (c.app.clone(), build("a", None));
+        candidates.iter().map(app).collect()
     }
 
     #[test]
@@ -398,11 +495,13 @@ mod tests {
     #[test]
     fn the_item_beats_the_system_and_all_profiles_beats_the_profile() {
         let c = cands(&["a.b.One", "a.b.Two", "a.b.Three"]);
+        let b = builds(&c);
         let all = layer(&[]);
         let mine = layer(&[("system:psx", "a.b.One")]);
         let l = Layers {
             all: &all,
             profile: &mine,
+            builds: &b,
         };
         assert_eq!(
             l.resolve(ROM, "psx", &c),
@@ -412,6 +511,7 @@ mod tests {
         let l = Layers {
             all: &all,
             profile: &mine,
+            builds: &b,
         };
         assert_eq!(
             l.resolve(ROM, "psx", &c),
@@ -421,6 +521,7 @@ mod tests {
         let l = Layers {
             all: &all,
             profile: &mine,
+            builds: &b,
         };
         assert_eq!(
             l.resolve(ROM, "psx", &c),
@@ -435,6 +536,7 @@ mod tests {
         let l = Layers {
             all: &all,
             profile: &mine,
+            builds: &b,
         };
         assert_eq!(
             l.resolve(ROM, "psx", &c),
@@ -444,10 +546,11 @@ mod tests {
 
     #[test]
     fn one_candidate_is_the_default_and_none_or_several_resolve_nothing() {
-        let empty = layer(&[]);
+        let (empty, b) = (layer(&[]), Builds::new());
         let l = Layers {
             all: &empty,
             profile: &empty,
+            builds: &b,
         };
         assert_eq!(
             l.resolve(ROM, "psx", &cands(&["a.b.One"])),
@@ -461,10 +564,11 @@ mod tests {
     fn a_system_key_never_resolves_to_a_port() {
         let mut c = cands(&["a.b.One", "play.a.port"]);
         c[1].kind = CandidateKind::Port;
-        let empty = layer(&[]);
+        let (empty, b) = (layer(&[]), builds(&c));
         let l = |mine| Layers {
             all: &empty,
             profile: mine,
+            builds: &b,
         };
         // SetPlayWith refuses it; a stored value (a file, an app that became a port) must not count.
         let mine = layer(&[("system:psx", "play.a.port")]);
@@ -483,9 +587,11 @@ mod tests {
     fn a_choice_that_is_no_candidate_is_ignored() {
         let all = layer(&[(&item_key(ROM), "a.b.Gone")]);
         let mine = layer(&[("system:psx", "a.b.Gone")]);
+        let b = builds(&cands(&["a.b.Gone", "a.b.One", "a.b.Two"]));
         let l = Layers {
             all: &all,
             profile: &mine,
+            builds: &b,
         };
         assert_eq!(l.resolve(ROM, "psx", &cands(&["a.b.One", "a.b.Two"])), None);
         assert_eq!(
@@ -496,18 +602,108 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_for_another_build_leaves_the_next_layer_to_answer() {
+        let c = cands(&["a.b.One", "a.b.Two"]);
+        let mut all = layer(&[(&item_key(ROM), "a.b.One")]);
+        let mine = layer(&[("system:psx", "a.b.Two")]);
+        let b = builds(&c);
+        let resolve = |all: &Layer, builds: &Builds| {
+            let l = Layers {
+                all,
+                profile: &mine,
+                builds,
+            };
+            l.resolve(ROM, "psx", &c)
+        };
+        assert_eq!(resolve(&all, &b), Some(("a.b.One".into(), Origin::ItemAll)));
+        all.values_mut().for_each(|c| c.build = build("b", None));
+        assert_eq!(resolve(&all, &b), Some(("a.b.Two".into(), Origin::System)));
+        assert_eq!(resolve(&all, &Builds::new()), None, "no build can be told");
+    }
+
+    #[test]
+    fn the_builds_an_answer_needs_are_those_of_its_own_keys() {
+        let other = item_key("rom:fedcba9876543210fedcba9876543210");
+        let all = layer(&[(&item_key(ROM), "a.b.One"), ("system:snes", "a.b.Snes")]);
+        let mine = layer(&[("system:psx", "a.b.Two"), (&other, "a.b.Other")]);
+        let of = |item, system| -> Vec<String> {
+            let apps = chosen_apps(&all, &mine, item, system);
+            apps.into_iter().collect()
+        };
+        assert_eq!(of(Some(ROM), "psx"), ["a.b.One", "a.b.Two"]);
+        assert_eq!(of(None, "psx"), ["a.b.Two"]);
+        assert!(of(None, "n64").is_empty());
+    }
+
+    #[test]
+    fn a_layer_follows_the_installed_apps() {
+        let made = |app: &str, commit: &str, maker| Choice {
+            app: app.into(),
+            build: build(commit, maker),
+        };
+        let (new, other) = (build("b", Some("remote:x")), build("b", None));
+        let known = build("a", Some("remote:x"));
+        // (what is installed, the choice, what is left of it)
+        type Case<'a> = (&'a str, Option<Option<&'a Build>>, Choice, Option<Choice>);
+        let old = || made("a.b.App", "a", Some("remote:x"));
+        let nobodys = || made("a.b.App", "a", None);
+        let cases: [Case; 6] = [
+            ("its build", Some(Some(&known)), old(), Some(old())),
+            (
+                "its maker's next build",
+                Some(Some(&new)),
+                old(),
+                Some(made("a.b.App", "b", Some("remote:x"))),
+            ),
+            (
+                "its maker is learnt",
+                Some(Some(&known)),
+                nobodys(),
+                Some(old()),
+            ),
+            ("another build", Some(Some(&other)), nobodys(), None),
+            ("no build can be told", Some(None), old(), Some(old())),
+            ("it is gone", None, old(), None),
+        ];
+        for (what, app, choice, want) in cases {
+            let installed = app.map(|build| ("a.b.App", build)).into_iter().collect();
+            let held = Layer::from([("system:psx".to_owned(), choice.clone())]);
+            let mut layer = held.clone();
+            let changed = reconcile(&mut layer, &held, &installed);
+            assert_eq!(layer.get("system:psx"), want.as_ref(), "{what}");
+            assert_eq!(changed, want != Some(choice.clone()), "{what}");
+            // Made since the list was asked for: not judged by it.
+            let mut layer = held.clone();
+            assert!(!reconcile(&mut layer, &Layer::new(), &installed), "{what}");
+            assert_eq!(layer, held, "{what}");
+        }
+    }
+
+    #[test]
     fn store_sets_clears_and_caps_new_keys() {
         let mut l = Layer::new();
-        assert_eq!(store(&mut l, "system:psx", "a.b.One"), Ok(true));
-        assert_eq!(store(&mut l, "system:psx", "a.b.One"), Ok(false));
-        assert_eq!(store(&mut l, "system:psx", ""), Ok(true));
-        assert_eq!(store(&mut l, "system:psx", ""), Ok(false));
+        assert_eq!(
+            store(&mut l, "system:psx", Some(choice("a.b.One"))),
+            Ok(true)
+        );
+        assert_eq!(
+            store(&mut l, "system:psx", Some(choice("a.b.One"))),
+            Ok(false)
+        );
+        assert_eq!(store(&mut l, "system:psx", None), Ok(true));
+        assert_eq!(store(&mut l, "system:psx", None), Ok(false));
         for n in 0..MAX_KEYS {
-            store(&mut l, &format!("system:s{n}"), "a.b.One").unwrap();
+            store(&mut l, &format!("system:s{n}"), Some(choice("a.b.One"))).unwrap();
         }
-        assert_eq!(store(&mut l, "system:psx", "a.b.One"), Err(Full));
-        assert_eq!(store(&mut l, "system:s0", "a.b.Two"), Ok(true));
-        assert_eq!(store(&mut l, "system:s0", ""), Ok(true));
+        assert_eq!(
+            store(&mut l, "system:psx", Some(choice("a.b.One"))),
+            Err(Full)
+        );
+        assert_eq!(
+            store(&mut l, "system:s0", Some(choice("a.b.Two"))),
+            Ok(true)
+        );
+        assert_eq!(store(&mut l, "system:s0", None), Ok(true));
         assert_eq!(l.len(), MAX_KEYS - 1);
     }
 

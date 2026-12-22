@@ -196,6 +196,21 @@ Item {
             compare(Library.hiddenItemIds, [])
         }
 
+        // ADR-064 point 6: an app that comes back after it was removed is a new one; the pin of the game it was linked
+        // to stays that game's.
+        function test_a_removed_app_comes_back_without_its_pin_and_its_link() {
+            answered("PinItem", "ok", () => Library.pinItem(racer))
+            Library.linkInstallations(racer, counter)
+            tryVerify(() => Library.item(racer).installations.length === 2)
+            Library.mockRemoveItem(racer)
+            tryVerify(() => Library.pinnedIds.length === 1 && Library.pinnedIds[0] === counter)
+            Library.mockAddEmulator(racer.slice("flatpak:".length), "Racer", [])
+            settled()
+            compare(Library.pinnedIds, [counter])
+            compare(Library.item(racer).installations.length, 1)
+            compare(Library.item(counter).installations.length, 1)
+        }
+
         function test_a_late_home_of_the_previous_profile_is_dropped_data() {
             return [{ tag: "before the new profile's", ms: 0 }, { tag: "after it", ms: 150 }]
         }
