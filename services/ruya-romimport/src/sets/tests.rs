@@ -1,15 +1,19 @@
 use super::*;
 
-/// A folder: (name, kind, descriptor text).
-struct Folder(Vec<(String, ItemKind, Option<Vec<u8>>)>);
+/// A folder: (name, kind, size, descriptor text).
+struct Folder(Vec<(String, ItemKind, u64, Option<Vec<u8>>)>);
 
 impl Folder {
     fn new() -> Folder {
         Folder(Vec::new())
     }
 
-    fn file(mut self, name: &str) -> Folder {
-        self.0.push((name.to_owned(), ItemKind::File, None));
+    fn file(self, name: &str) -> Folder {
+        self.sized(name, 0)
+    }
+
+    fn sized(mut self, name: &str, size: u64) -> Folder {
+        self.0.push((name.to_owned(), ItemKind::File, size, None));
         self
     }
 
@@ -17,22 +21,24 @@ impl Folder {
         self.0.push((
             name.to_owned(),
             ItemKind::File,
+            text.len() as u64,
             Some(text.as_bytes().to_vec()),
         ));
         self
     }
 
     fn kind(mut self, name: &str, kind: ItemKind) -> Folder {
-        self.0.push((name.to_owned(), kind, None));
+        self.0.push((name.to_owned(), kind, 0, None));
         self
     }
 
     fn items(&self) -> Vec<Item<'_>> {
         self.0
             .iter()
-            .map(|(name, kind, text)| Item {
+            .map(|(name, kind, size, text)| Item {
                 name,
                 kind: *kind,
+                size: *size,
                 text: text.as_deref().ok_or(Problem::SetBad),
             })
             .collect()
@@ -137,23 +143,87 @@ fn a_set_over_128_members_is_too_many_members() {
     );
 }
 
+/// A gdi of `tracks`, each (is data, size); track n is `t<n>.bin`, or `t<n>.raw` for audio.
+fn gdi(name: &str, tracks: &[(bool, u64)]) -> Folder {
+    let mut text = format!("{}\n", tracks.len());
+    let mut f = Folder::new();
+    for (n, (data, size)) in tracks.iter().enumerate() {
+        let (n, kind, ext) = match data {
+            true => (n + 1, 4, "bin"),
+            false => (n + 1, 0, "raw"),
+        };
+        text += &format!("{n} 0 {kind} 2352 \"{name} t{n}.{ext}\" 0\n");
+        f = f.sized(&format!("{name} t{n}.{ext}"), *size);
+    }
+    f.text(&format!("{name}.gdi"), &text)
+}
+
+/// ADR-048 A26 point 3: the one track the dats list of a GD-ROM.
 #[test]
-fn a_gdi_is_one_set_whose_primary_is_its_first_data_track() {
-    let gdi = "3\n1 0 4 2352 track01.bin 0\n2 756 0 2352 \"track 02.raw\" 0\n3 45000 4 2352 track03.bin 0\n";
-    let f = Folder::new()
-        .text("Game.gdi", gdi)
-        .file("track01.bin")
-        .file("track 02.raw")
-        .file("track03.bin");
+fn a_gdi_is_one_set_whose_primary_is_its_largest_data_track() {
+    let (data, audio) = (true, false);
+    for (tracks, primary) in [
+        // The usual disc: the high density area's one data track.
+        (&[(data, 10), (audio, 5), (data, 900)][..], "g t3.bin"),
+        // Its last track larger than the third.
+        (
+            &[(data, 10), (audio, 5), (data, 100), (audio, 5), (data, 900)],
+            "g t5.bin",
+        ),
+        // Its last track smaller.
+        (
+            &[(data, 10), (audio, 5), (data, 900), (audio, 5), (data, 100)],
+            "g t3.bin",
+        ),
+        // An audio track is never it.
+        (&[(data, 10), (audio, 999), (data, 20)], "g t3.bin"),
+        // The first on a tie.
+        (&[(data, 10), (audio, 5), (data, 10)], "g t1.bin"),
+        (&[(data, 1), (data, 10), (data, 10)], "g t2.bin"),
+        // No data track: the first track.
+        (&[(audio, 5), (audio, 900)], "g t1.raw"),
+    ] {
+        let f = gdi("g", tracks);
+        let r = f.recognise();
+        assert!(r.problems.is_empty(), "{tracks:?}");
+        let set = &r.sets[0];
+        assert_eq!(set.kind, SetKind::Gdi);
+        // The members keep the descriptor's order.
+        let names: Vec<String> = f
+            .names(&set.members)
+            .iter()
+            .map(|n| n.to_string())
+            .collect();
+        assert_eq!(names.len(), tracks.len() + 1);
+        assert_eq!(names[0], "g.gdi");
+        assert!(names[1].starts_with("g t1."));
+        assert_eq!(f.name(set.primary), primary, "{tracks:?}");
+    }
+}
+
+#[test]
+fn an_m3u_of_gdis_has_its_first_discs_largest_data_track_as_primary() {
+    let mut f = gdi("d1", &[(true, 10), (false, 5), (true, 100)]);
+    f.0.extend(gdi("d2", &[(true, 10), (false, 5), (true, 900)]).0);
+    let f = f.text("Game.m3u", "d1.gdi\nd2.gdi\n");
     let r = f.recognise();
     assert!(r.problems.is_empty());
-    let set = &r.sets[0];
-    assert_eq!(set.kind, SetKind::Gdi);
-    assert_eq!(
-        f.names(&set.members),
-        ["Game.gdi", "track01.bin", "track 02.raw", "track03.bin"]
-    );
-    assert_eq!(f.name(set.primary), "track01.bin");
+    assert_eq!(r.sets.len(), 1);
+    assert_eq!(f.name(r.sets[0].primary), "d1 t3.bin");
+}
+
+/// ADR-048 A26 point 3: a cue's signature is read in its primary, so its size decides nothing.
+#[test]
+fn a_cues_primary_is_its_first_data_track_whatever_the_sizes() {
+    let f = Folder::new()
+        .text(
+            "g.cue",
+            &cue(&[("t1.bin", "MODE1/2352"), ("t2.bin", "MODE1/2352")]),
+        )
+        .sized("t1.bin", 10)
+        .sized("t2.bin", 900);
+    let r = f.recognise();
+    assert_eq!(f.name(r.sets[0].primary), "t1.bin");
 }
 
 #[test]
@@ -435,7 +505,12 @@ fn a_descriptor_that_is_not_read_or_not_its_format_is_set_bad() {
         "a track before any file"
     );
     let mut f = Folder::new();
-    f.0.push(("l.cue".into(), ItemKind::File, Some(vec![0xff, 0xfe, b'F'])));
+    f.0.push((
+        "l.cue".into(),
+        ItemKind::File,
+        3,
+        Some(vec![0xff, 0xfe, b'F']),
+    ));
     assert_eq!(f.recognise().problems, [(0, Problem::SetBad)], "not UTF-8");
 }
 

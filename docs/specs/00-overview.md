@@ -1138,6 +1138,8 @@ Context: the helper files a zipped `Zelda.nes` under `nes` by its name and the s
 4. Reason: the dat ruya-romfetch fetches lists one track per game, chosen by that rule (RobLoach/libretro-dats `index.js`; libretro-database `metadat/redump/Sega - Dreamcast.dat` 2026.11.14: Track 3 in 1378 of 1915 rows, Track 4 or later in 485).
 5. Consequences: the entry's sha1, `rom.<sha1>`, the `hash` scope, `requires.rom.sha1`, the dat match and art of a gdi set follow the new primary. No migration: the test machines re-import. A NAOMI `.gdi` is filed as `dreamcast` until FixMatch. A GD-ROM set with a `.cue` is unchanged and needs a system. Unverified: that gdi dumps in circulation equal Redump's tracks byte for byte.
 
+*As built (RUY-2061; host-tested):* `ruya_ids::disc_descriptor(names, primary)` is point 2's function. `Systems::group` asks the descriptor first, so `group_signed` opens no track of a gdi. The set items carry their size, and `sets.rs` picks the largest data track in one function that A29 can use for the cue. An import of `systems` [""] alone no longer takes a gdi: it is in the `dreamcast` row.
+
 **A27. A copier header is outside the integrity check** (answers RUY-2053; amends A23.4). *Accepted (architect, 2026-12-22)*
 1. The mover's sha1 check covers the dump. The header's bytes are copied as staged and not compared; the file's size, owner, type and link count are checked as for any member.
 2. Reason: the helper supplies the file and the hash, so a second hash from it guards against nothing but accidental damage to bytes that are not part of the dump. One member has one sha1 on the wire (A23.1).

@@ -663,7 +663,7 @@ impl Job<'_> {
 
     /// Step 3: the folder's entries to be, each with its group; the refused descriptors told. An
     /// entry of a folder on the drive (`drive` given) gets `Systems::group_signed`'s group, its
-    /// primary opened only when the matcher reads it (A18 point 5; a primary that does not open
+    /// primary opened only when the matcher reads it (A18 point 5, never a gdi's: A26; a primary that does not open
     /// or read is `unreadable`, and no entry); one of an archive's folder (`drive` none) its
     /// name's, `Systems::group`: its bytes are known only once unpacked, and the mover signs it.
     fn recognise<D: Drive>(
@@ -677,6 +677,7 @@ impl Job<'_> {
             .map(|f| Item {
                 name: &f.name,
                 kind: f.kind,
+                size: f.size,
                 text: match &f.text {
                     Some(Ok(t)) => Ok(t),
                     Some(Err(p)) => Err(*p),
@@ -726,13 +727,14 @@ impl Job<'_> {
         }
         let mut candidates = Vec::with_capacity(out.len());
         for (kind, members, primary, discs) in out {
-            let first = &found[members[0]].name;
+            let names = members.iter().map(|&i| found[i].name.as_str());
+            let descriptor = ruya_ids::disc_descriptor(names, primary);
             let name = &found[members[primary]].name;
             let group = match drive {
                 Some(drive) => {
                     let (path, _) = place.of(name);
                     let mut src = OpenOnRead::new(|| drive.open(&path));
-                    match self.systems.group_signed(first, name, &mut src) {
+                    match self.systems.group_signed(descriptor, name, &mut src) {
                         Ok(signed) => signed.group,
                         Err(_) => {
                             self.problem(Problem::Unreadable, &path, "")?;
@@ -740,7 +742,7 @@ impl Job<'_> {
                         }
                     }
                 }
-                None => self.systems.group(first, name),
+                None => self.systems.group(descriptor, name),
             };
             // An Unchecked archive member is "" (A20 point 6): the mover signs it once unpacked,
             // and a scan marks it (A25 point 1). `group_signed` never answers Unchecked.

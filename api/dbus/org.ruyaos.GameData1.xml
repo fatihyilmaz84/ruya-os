@@ -43,7 +43,8 @@
   the ROM fetch helper ruya-romfetch downloads whole and sends as a bounded table (its socket
   /run/ruya-romfetch.sock; the request names the system only, nothing about the collection is
   sent). The match is by the entry's primary member's sha1 alone (the file itself; for a cue its
-  first data track, for a gdi its first data track (type 4), for an m3u its first disc's primary;
+  first data track, for a gdi its largest data track (type 4; ADR-048 A26), for an m3u its first
+  disc's primary;
   the index keeps no crc32): the table's row of that sha1 is the entry's `match` (the row's sha1),
   and its title and region become the row's, unless the title is the player's (a FixMatch title,
   which every later match keeps). An m3u set is the whole game but matches through its first
@@ -175,8 +176,9 @@
                                 unknown
            hashes     a{ss}     the primary member's hashes by algorithm: "sha1" always, "crc32"
                                 and "md5" when known, lowercase hex (ADR-048 A10 point 6: the file
-                                itself; for cue/gdi the first data track; for m3u the first disc's
-                                primary), of the dump: for a system with a copier header (a
+                                itself; for a cue the first data track; for a gdi the largest data
+                                track, the first on a tie (A26 point 3); for an m3u the first
+                                disc's primary), of the dump: for a system with a copier header (a
                                 SNES .smc of 512 bytes over a multiple of 1024) the bytes after
                                 the header, as No-Intro lists them (ADR-048 A23)
            header     u         the bytes before the dump in the primary member's file (a copier

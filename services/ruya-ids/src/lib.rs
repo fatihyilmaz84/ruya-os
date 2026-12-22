@@ -160,6 +160,21 @@ pub fn set_kind(name: &str) -> Option<SetKind> {
     }
 }
 
+/// The name of the descriptor whose track or disc an entry's primary member is (ADR-048 A26 point
+/// 2), given its members' names in the order `check_member_order` holds: a cue's or a gdi's own, an
+/// m3u's first disc's (the last descriptor before the primary), the m3u's when that disc is a plain
+/// image. A single file is its own; `""` for no name at all. The import helper and the mover both
+/// ask here, so they group a set alike.
+pub fn disc_descriptor<'a>(names: impl IntoIterator<Item = &'a str>, primary: usize) -> &'a str {
+    let mut names = names.into_iter();
+    let first = names.next().unwrap_or("");
+    names
+        .take(primary.saturating_sub(1))
+        .filter(|name| set_kind(name).is_some())
+        .last()
+        .unwrap_or(first)
+}
+
 /// Why an entry's members are not in the order `OpenRom` serves (`check_member_order`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemberOrderError {
@@ -391,6 +406,30 @@ mod tests {
         assert_eq!(set_kind("Game (Disc 1).m3u"), Some(SetKind::M3u));
         for no in ["Game.bin", "cue", ".cue", "Game.cue.bin", "Game."] {
             assert_eq!(set_kind(no), None, "{no:?}");
+        }
+    }
+
+    /// ADR-048 A26 point 2: the descriptor of the disc the primary is on.
+    #[test]
+    fn a_primarys_descriptor_is_its_own_discs() {
+        for (names, primary, want) in [
+            (&["Game.nes"][..], 0, "Game.nes"),
+            (&["Game.gdi", "t1.bin", "t2.raw", "t3.bin"], 3, "Game.gdi"),
+            (&["Game.cue", "t1.bin"], 1, "Game.cue"),
+            (
+                &["Game.m3u", "d1.gdi", "t1.bin", "t3.bin", "d2.cue", "u1.bin"],
+                3,
+                "d1.gdi",
+            ),
+            // The first disc is a plain image, whatever the second one is.
+            (&["Game.m3u", "d1.chd", "d2.gdi", "t1.bin"], 1, "Game.m3u"),
+            (&[], 0, ""),
+        ] {
+            assert_eq!(
+                disc_descriptor(names.iter().copied(), primary),
+                want,
+                "{names:?}"
+            );
         }
     }
 
