@@ -635,7 +635,8 @@
            eta_s        u  0 (unknown)
            started      x  when it started, seconds since the epoch
            finished     x  when it ended; 0 before
-           added        u  the games it added to the collection, each set once
+           added        u  the games it added to the collection, each set once; the ones that still
+                           need a system too
            duplicates   u  the games it found there already, or a second time on the drive
            not_games    u  the files that are not games, on the drive or in an archive; 0 when the
                            helper did not finish
@@ -643,7 +644,9 @@
                            duplicates)
 
          The last four are what the import did (ADR-048 A21 point 3): 0 while it runs, final once it
-         is finished, however it ended. The record carries counts only: no file name, path, mount,
+         is finished, however it ended. After a job that did not end "ok" they cover only what it
+         reached and are a lower bound (an index write whose outcome is not known, or a restart, can
+         leave games `added` does not count): list the entries again. The record carries counts only: no file name, path, mount,
          volume, profile id or owner, and never `mine`; the names are JobProblems'. Statuses: "ok",
          "failed". -->
     <method name="ListJobs">
