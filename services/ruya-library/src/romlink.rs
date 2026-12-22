@@ -103,24 +103,24 @@ pub fn link(flatpak: &mut [Item], roms: &mut [Item]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::catalog::{Kind, Source};
     use crate::play::{PlayInfo, PlayRom};
     use crate::roms::RomInfo;
     use ruya_play_format::manifest::{Localized, RomDump, RomRequirement};
 
-    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    pub(crate) const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    pub(crate) const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
-    fn port(id: &str, sha1s: &[&str]) -> Item {
+    pub(crate) fn port(id: &str, sha1s: &[&str]) -> Item {
         let dumps: Vec<_> = sha1s.iter().map(|s| (*s, None)).collect();
         labelled(id, &dumps)
     }
 
     /// A port with the label of each dump.
-    fn labelled(id: &str, dumps: &[(&str, Option<&str>)]) -> Item {
+    pub(crate) fn labelled(id: &str, dumps: &[(&str, Option<&str>)]) -> Item {
         let need = RomRequirement {
             system: "megadrive".into(),
             name: Localized::from([("en".to_string(), "Lanternfall".to_string())]),
@@ -153,7 +153,7 @@ mod tests {
         }
     }
 
-    fn entry(n: u8, system: &str, sha1: Option<&str>) -> Item {
+    pub(crate) fn entry(n: u8, system: &str, sha1: Option<&str>) -> Item {
         Item {
             id: ruya_ids::rom_item(&ruya_ids::entry_id_from([n; ruya_ids::ENTRY_ID_BYTES])),
             kind: Kind::Game,

@@ -6,6 +6,9 @@
 //! or `item:rom:<entry-id>` (one game). Resolution, first that names a current candidate:
 //! the item key in the all-profiles layer, then in the profile's; the system key in the
 //! all-profiles layer, then in the profile's; then the one candidate when there is exactly one.
+//! A system's candidates are the apps that declare it. A ROM's are those plus the `.play` ports made
+//! for it (its `rom_ports`, `romlink.rs`; RUY-2095): a port plays one game, so a system key never
+//! names one.
 //! A choice that is no current candidate (the app was removed, or no longer declares the system)
 //! is kept and ignored, and counts again when it is back (the `games.rs` preference rule).
 
@@ -21,9 +24,6 @@ pub const ITEM_KEY: &str = "item:";
 /// The most keys one layer stores (the profile's, the console's): far above a real collection's
 /// systems and per-game choices, far below the file's 256 KiB cap.
 pub const MAX_KEYS: usize = 1024;
-/// What every candidate's record says it is (Library1 Candidate record `kind`); recomps come with
-/// PW-1b.
-pub const EMULATOR: &str = "emulator";
 
 /// One layer of choices: key to the Flatpak id of the app.
 pub type Layer = BTreeMap<String, String>;
@@ -87,34 +87,59 @@ impl Origin {
     }
 }
 
-/// An app that plays a system: an installed Flatpak app whose metainfo declares it.
+/// Why an app can play a ROM (Library1 Candidate record `kind`), in the order candidates are listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CandidateKind {
+    /// Its metainfo declares the ROM's system.
+    Emulator,
+    /// A `.play` port whose `requires.rom` names this ROM: no candidate for the system.
+    Port,
+}
+
+impl CandidateKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CandidateKind::Emulator => "emulator",
+            CandidateKind::Port => "port",
+        }
+    }
+}
+
+/// An installed app that can play a system's games, or one ROM.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     /// Its Flatpak id.
     pub app: String,
     /// Its title in the library.
     pub name: String,
+    pub kind: CandidateKind,
 }
 
-/// The candidates for `system` among the Flatpak items `apps`, by name (case-insensitive), then id.
-pub fn candidates(apps: &[Item], system: &str) -> Vec<Candidate> {
+/// The candidates among the Flatpak items `apps` for a ROM of `system` whose ports are the items
+/// `ports` (its `rom_ports`; none for the system itself): the apps that declare the system, then the
+/// ports, each by name (case-insensitive), then id. A package with a `requires.rom` plays that one
+/// game, so it is a candidate as a port only, whatever its metainfo declares.
+pub fn candidates(apps: &[Item], system: &str, ports: &[String]) -> Vec<Candidate> {
+    let kind = |i: &Item| {
+        if i.play.as_ref().is_some_and(|p| p.requires_rom.is_some()) {
+            ports.contains(&i.id).then_some(CandidateKind::Port)
+        } else {
+            let plays = i.systems.iter().any(|s| s == system);
+            plays.then_some(CandidateKind::Emulator)
+        }
+    };
     let mut out: Vec<Candidate> = apps
         .iter()
-        .filter(|i| i.source == Source::Flatpak && i.systems.iter().any(|s| s == system))
+        .filter(|i| i.source == Source::Flatpak)
         .filter_map(|i| {
-            let app = i.id.strip_prefix(ruya_ids::FLATPAK_ITEM)?;
             Some(Candidate {
-                app: app.to_owned(),
+                kind: kind(i)?,
+                app: i.id.strip_prefix(ruya_ids::FLATPAK_ITEM)?.to_owned(),
                 name: i.title.clone(),
             })
         })
         .collect();
-    out.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then_with(|| a.app.cmp(&b.app))
-    });
+    out.sort_by_cached_key(|c| (c.kind, c.name.to_lowercase(), c.app.clone()));
     out
 }
 
@@ -128,37 +153,40 @@ pub struct Layers<'a> {
 }
 
 impl Layers<'_> {
-    /// The first of `steps` (a layer's value of a key, with the origin it gives) that names a
-    /// candidate.
-    fn first(
+    /// The value of `key` in the all-profiles layer, else in the profile's, that names one of
+    /// `candidates`, with the origin of its layer (`origins`, in that order).
+    fn stored<'c>(
         &self,
-        steps: &[(&Layer, &str, Origin)],
-        candidates: &[Candidate],
+        key: &str,
+        origins: [Origin; 2],
+        candidates: impl Iterator<Item = &'c Candidate> + Clone,
     ) -> Option<(String, Origin)> {
-        steps.iter().find_map(|(layer, key, origin)| {
-            let app = layer.get(*key)?;
-            candidates
-                .iter()
-                .any(|c| &c.app == app)
-                .then(|| (app.clone(), *origin))
-        })
+        [self.all, self.profile]
+            .into_iter()
+            .zip(origins)
+            .find_map(|(layer, origin)| {
+                let app = layer.get(key)?;
+                candidates
+                    .clone()
+                    .any(|c| &c.app == app)
+                    .then(|| (app.clone(), origin))
+            })
+    }
+
+    /// The system's stored default among `candidates` (a port is never one).
+    fn stored_default(&self, system: &str, candidates: &[Candidate]) -> Option<(String, Origin)> {
+        self.stored(
+            &system_key(system),
+            [Origin::SystemAll, Origin::System],
+            system_apps(candidates),
+        )
     }
 
     /// The system's default: its key in the all-profiles layer, then in the profile's, then the
-    /// only candidate. What Play uses for a game with no choice of its own.
+    /// system's only app. `candidates` may be a ROM's: its ports do not count.
     pub fn default_app(&self, system: &str, candidates: &[Candidate]) -> Option<(String, Origin)> {
-        let key = system_key(system);
-        self.first(
-            &[
-                (self.all, &key, Origin::SystemAll),
-                (self.profile, &key, Origin::System),
-            ],
-            candidates,
-        )
-        .or_else(|| match candidates {
-            [only] => Some((only.app.clone(), Origin::Only)),
-            _ => None,
-        })
+        self.stored_default(system, candidates)
+            .or_else(|| only(system_apps(candidates)))
     }
 
     /// The app Play of ROM item `item` (its system `system`) uses, and where it comes from; `None`
@@ -169,15 +197,25 @@ impl Layers<'_> {
         system: &str,
         candidates: &[Candidate],
     ) -> Option<(String, Origin)> {
-        let key = item_key(item);
-        self.first(
-            &[
-                (self.all, &key, Origin::ItemAll),
-                (self.profile, &key, Origin::Item),
-            ],
-            candidates,
-        )
-        .or_else(|| self.default_app(system, candidates))
+        let origins = [Origin::ItemAll, Origin::Item];
+        self.stored(&item_key(item), origins, candidates.iter())
+            .or_else(|| self.stored_default(system, candidates))
+            .or_else(|| only(candidates.iter()))
+    }
+}
+
+/// The candidates that play the whole system.
+fn system_apps(candidates: &[Candidate]) -> impl Iterator<Item = &Candidate> + Clone {
+    candidates
+        .iter()
+        .filter(|c| c.kind == CandidateKind::Emulator)
+}
+
+/// The one candidate, when there is exactly one.
+fn only<'c>(mut candidates: impl Iterator<Item = &'c Candidate>) -> Option<(String, Origin)> {
+    match (candidates.next(), candidates.next()) {
+        (Some(one), None) => Some((one.app.clone(), Origin::Only)),
+        _ => None,
     }
 }
 
@@ -338,12 +376,12 @@ mod tests {
             app("org.example.Other", "Other", &["snes"]),
             steam,
         ];
-        let names: Vec<String> = candidates(&apps, "psx")
+        let names: Vec<String> = candidates(&apps, "psx", &[])
             .into_iter()
             .map(|c| c.app)
             .collect();
         assert_eq!(names, ["org.example.Alpha", "org.example.Zeta"]);
-        assert!(candidates(&apps, "n64").is_empty());
+        assert!(candidates(&apps, "n64", &[]).is_empty());
     }
 
     fn cands(ids: &[&str]) -> Vec<Candidate> {
@@ -351,6 +389,7 @@ mod tests {
             .map(|id| Candidate {
                 app: id.to_string(),
                 name: id.to_string(),
+                kind: CandidateKind::Emulator,
             })
             .collect()
     }
@@ -415,6 +454,28 @@ mod tests {
         );
         assert_eq!(l.resolve(ROM, "psx", &cands(&[])), None);
         assert_eq!(l.resolve(ROM, "psx", &cands(&["a.b.One", "a.b.Two"])), None);
+    }
+
+    #[test]
+    fn a_system_key_never_resolves_to_a_port() {
+        let mut c = cands(&["a.b.One", "play.a.port"]);
+        c[1].kind = CandidateKind::Port;
+        let empty = layer(&[]);
+        let l = |mine| Layers {
+            all: &empty,
+            profile: mine,
+        };
+        // SetPlayWith refuses it; a stored value (a file, an app that became a port) must not count.
+        let mine = layer(&[("system:psx", "play.a.port")]);
+        assert_eq!(l(&mine).resolve(ROM, "psx", &c), None);
+        let only_app = Some(("a.b.One".to_owned(), Origin::Only));
+        assert_eq!(l(&mine).default_app("psx", &c), only_app);
+        assert_eq!(l(&mine).default_app("psx", &c[1..]), None);
+        let mine = layer(&[(&item_key(ROM), "play.a.port"), ("system:psx", "a.b.One")]);
+        assert_eq!(
+            l(&mine).resolve(ROM, "psx", &c),
+            Some(("play.a.port".into(), Origin::Item))
+        );
     }
 
     #[test]
