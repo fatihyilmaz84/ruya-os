@@ -1095,7 +1095,7 @@ Consequences: the contract commit of A21 (RUY-1960) also carries the Done wire c
 
 **A22. Whether a ROM can be played: one read and one named answer** (answers RUY-1873; amends A17.4, A17.6, A17.7 and the Play doc of A12.1.2; wins where they differ). *Accepted (architect, 2026-12-19)*
 
-Context: the game page dims Play when Library1's candidate set for the ROM's system is empty. The ROM Manager cannot see that set, so it offers Play and then gets `failed`. The candidate set depends only on the system (`play_with::candidates(view.flatpak(), system)`, the same for `rom:<id>` and `system:<id>`), not on the profile. *(Since RUY-2095 the set of a `rom:<id>` also holds the ports made for that ROM, A13.2; `playable` below still speaks of the system's apps only.)*
+Context: the game page dims Play when Library1's candidate set for the ROM's system is empty. The ROM Manager cannot see that set, so it offers Play and then gets `failed`. The candidate set depends only on the system (`play_with::candidates(view.flatpak(), system)`, the same for `rom:<id>` and `system:<id>`), not on the profile. (Superseded for a game by A31.)
 
 1. The source of the fact is A17.3's one read and nothing else. `RomsManage.DefaultApp(system s) -> (status s, name s, chosen b, playable b)`: `playable` is true when PlayWithCandidates("system:<id>") holds at least one record. `name` is the default's title, or "" when there is no default (no app at all, or two or more apps and none chosen). The door adds no new Library1 member and no new bus edge, and never serves an app id.
 2. ManageEntry gets no playability key, and the shell answers no reads (a read answered by the shell would be a second route to the same fact, on the shell's UI thread).

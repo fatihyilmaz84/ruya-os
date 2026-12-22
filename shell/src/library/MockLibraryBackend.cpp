@@ -784,7 +784,9 @@ QList<LibraryCandidate> MockLibraryBackend::candidatesFor(const QString &item) c
     for (const LibraryItem &i : m_items) {
         const QString app = i.id.mid(QStringLiteral("flatpak:").size());
         const bool port = rom && rom->romPorts.contains(i.id);
-        if (i.source != QLatin1String("flatpak") || (!port && !m_emulates.value(app).contains(system)))
+        // A package that needs a ROM is never one for a system, whatever it declares (Library1).
+        const bool ofSystem = !i.requiresRom && m_emulates.value(app).contains(system);
+        if (i.source != QLatin1String("flatpak") || (!port && !ofSystem))
             continue;
         LibraryCandidate c;
         c.app = app;
@@ -900,12 +902,15 @@ void MockLibraryBackend::playWith(const QString &profile, const QString &item)
 
 void MockLibraryBackend::addEmulator(const QString &appId, const QString &name, const QStringList &systems)
 {
-    LibraryItem emulator = item("", "app", "", 0);
-    emulator.id = QStringLiteral("flatpak:") + appId;
-    emulator.launch = emulator.id;
-    emulator.title = name;
-    m_items.append(emulator);
-    std::sort(m_items.begin(), m_items.end(), before);
+    const QString id = QStringLiteral("flatpak:") + appId;
+    if (std::none_of(m_items.cbegin(), m_items.cend(), [&](const LibraryItem &i) { return i.id == id; })) {
+        LibraryItem emulator = item("", "app", "", 0);
+        emulator.id = id;
+        emulator.launch = id;
+        emulator.title = name;
+        m_items.append(emulator);
+        std::sort(m_items.begin(), m_items.end(), before);
+    }
     m_emulates.insert(appId, systems);
     emit itemsChanged();
 }

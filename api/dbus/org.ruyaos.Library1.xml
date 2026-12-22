@@ -305,12 +305,15 @@
     app          s    its Flatpak application id
     name         s    its title in this library
     kind         s    "emulator" (an app that plays the system) or "port" (a .play port
-                      made for this ROM; only for a "rom:<entry-id>" item)
+                      made for this ROM; only for a "rom:<entry-id>" item). A reader treats an
+                      unknown value as not an emulator
     chosen       b    Play of the game uses it now (PlayWith's answer)
     default      b    the system's default: what Play uses for a game of the system with no choice of
                       its own (the system keys, else the system's only candidate); never a port
     origin       s    where the default comes from ("system_all", "system" or "only"); absent except
-                      on the record with `default` true (ADR-048 A17.2)
+                      on the record with `default` true (ADR-048 A17.2). "only" means the system's
+                      only app, chosen by nobody: with a port beside it Play of the game does not
+                      use it, and nothing is `chosen`
   For the item "system:<id>" (below) the one `chosen` record is the default: Play of a game of the
   system with no choice of its own uses it.
   No path is served.

@@ -80,12 +80,13 @@ PlayWithSource {
         return defaultRowApp !== "" ? [defaultRowApp].concat(apps.filter(a => a !== defaultRowApp)) : apps
     }
     entries: rowApps.map(a => ({ key: a, label: nameOf(a), detail: detailOf(a) }))
-    // What a row's app is: an emulator, the system's default, or a .play port made for this ROM (Library1 `kind`).
+    // What a row's app is: an emulator, the system's default, or a .play port made for this ROM (Library1 `kind`; nothing
+    // is said of a kind this shell does not know).
     function detailOf(appId) {
         if (appId === defaultRowApp)
             return qsTr("Emulator · default for %1").arg(systemName)
-        return (candidates.find(c => c.app === appId) ?? {}).kind === "port" ? qsTr("Made for this game's file (recomp)")
-                                                                              : qsTr("Emulator")
+        const kind = (candidates.find(c => c.app === appId) ?? {}).kind
+        return kind === "port" ? qsTr("Made for this game's file (recomp)") : kind === "emulator" ? qsTr("Emulator") : ""
     }
     currentKey: currentApp
     layered: true

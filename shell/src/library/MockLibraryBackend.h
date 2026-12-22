@@ -71,7 +71,8 @@ public:
     // PlayWith's answer computed now, as playWith delivers it: the mock Session's resolver of a ROM's app (RUY-1683).
     PlayWithAnswer playWithAnswer(const QString &profile, const QString &item) const;
     // Tests only: an installed emulator app that declares `systems` (a candidate the mock Session may not know,
-    // as after an uninstall Library1 has not seen yet), announced as ItemsChanged.
+    // as after an uninstall Library1 has not seen yet), announced as ItemsChanged. An app that is there already keeps its
+    // item and now declares them (a port that does).
     void addEmulator(const QString &appId, const QString &name, const QStringList &systems);
     // Tests only: the profile ids that are temporary guests (setPlayWith with allProfiles answers "not_allowed").
     void setTemporaryGuests(const QStringList &guests) { m_temporaryGuests = guests; }

@@ -100,6 +100,12 @@ Item {
             compare(resolve("system:megadrive"), ["no_app", "", ""])
             compare(set("system:megadrive", dx, false), "invalid")
             compare(set("item:" + tanks, dx, false), "invalid", "another game's port")
+            // A port whose metainfo declares the system all the same.
+            Library.mockAddEmulator(dx, "Lanternfall DX", ["megadrive"])
+            compare(candidates("system:megadrive"), ["ok", []])
+            compare(set("system:megadrive", dx, false), "invalid")
+            verify(!candidates(tanks)[1].some(c => c[0] === dx), "nor for another game of the system")
+            compare(candidates(europe), ["ok", [[dx, true, false]]])
 
             Library.mockAddEmulator(genx, "Zeta GenX", ["megadrive"])
             compare(candidates(europe), ["ok", [[genx, false, true], [dx, false, false]]], "the emulators, then the ports")
