@@ -184,6 +184,7 @@ fn a_rotation_with_an_equal_seq_is_a_replay() {
         first_seen: now(),
         seq: 3,
         retired: vec![],
+        claim: "5b0c6f1de2a94738b1c05d9e7f3a2648".into(),
     };
     let statement = |seq| RotationStatement {
         id: ID.into(),
@@ -360,6 +361,31 @@ fn the_record_survives_an_uninstall_that_keeps_data() {
     let i = install(&mut console, &Pkg::minimal().signed(&b)).unwrap();
     assert_eq!(i.continuity, Continuity::FirstSight { seq: 0 });
     assert_eq!(owner(&console).unwrap().key, b.public());
+}
+
+/// ADR-064 point 2: who an id belongs to does not change with a rotation, an update or an uninstall
+/// that keeps the record; a record made after "Forget" is somebody else's, the same key's too.
+#[test]
+fn a_claim_lives_as_long_as_its_record() {
+    let (mut console, a, b) = (Console::new(), key(), key());
+    install(&mut console, &Pkg::minimal().signed(&a)).unwrap();
+    let claim = owner(&console).unwrap().claim;
+    assert!(ruya_flatpak::maker::valid_claim(&claim), "{claim}");
+    install(&mut console, &Pkg::minimal().signed(&a)).unwrap();
+    assert_eq!(owner(&console).unwrap().claim, claim, "an update");
+    let rotated = Pkg::minimal().signed_rotating(&b, &[&rotation(&a, &b, 1)]);
+    let i = install(&mut console, &rotated).unwrap();
+    assert!(matches!(i.continuity, Continuity::Rotated { .. }));
+    assert_eq!(owner(&console).unwrap().claim, claim, "a rotation");
+    record_uninstall(&mut console.trust, ID, true).unwrap();
+    install(&mut console, &rotated).unwrap();
+    assert_eq!(owner(&console).unwrap().claim, claim, "removed and back");
+
+    assert!(forget(&mut console.trust, ID).unwrap());
+    install(&mut console, &rotated).unwrap();
+    let after = owner(&console).unwrap();
+    assert_eq!(after.key, b.public());
+    assert_ne!(after.claim, claim, "forgotten");
 }
 
 #[test]

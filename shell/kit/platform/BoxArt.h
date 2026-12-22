@@ -43,6 +43,8 @@ struct Picture
 // Why `picture` is no cover ("" when it is one): its size in bytes, its format and its sides, read from the header
 // before anything is decoded.
 QString problemOf(const Picture &picture);
+// The format and the sides of a cover without a problem: "webp, 600 x 900".
+QString formOf(const Picture &picture);
 
 // The picture, scaled down to cover `wanted` (a side of 0 follows the other; never scaled up); null when it does
 // not decode.

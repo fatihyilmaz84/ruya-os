@@ -63,7 +63,12 @@ fn the_name_is_the_one_the_trust_record_will_carry() {
     let (_, report) = h.importer.inspect(&pkg_path("game.play"));
     let report = report.unwrap();
     let insp = report.inspection.as_ref().unwrap();
-    let record = TrustRecord::of(insp.tier.tier, &insp.signatures, &insp.package.manifest);
+    let record = TrustRecord::of(
+        insp.tier.tier,
+        &insp.signatures,
+        &insp.package.manifest,
+        None,
+    );
     assert_eq!(
         record.signer_name.as_deref(),
         Some("Example Games"),

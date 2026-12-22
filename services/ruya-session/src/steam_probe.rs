@@ -157,6 +157,25 @@ fn read_capped(path: &str, cap: u64) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// The `app.slice` of the user manager this process runs in (`app_slice`).
+pub(crate) fn own_app_slice() -> Option<String> {
+    let own = read_capped("/proc/self/cgroup", MAX_SMALL_FILE)?;
+    app_slice(&String::from_utf8(own).ok()?)
+}
+
+/// The processes of `scope` in `slice` (at most `MAX_PROCS`), `None` when they cannot be read.
+pub(crate) fn scope_pids(slice: &str, scope: &str) -> Option<Vec<u32>> {
+    let path = format!("/sys/fs/cgroup{slice}/{scope}/cgroup.procs");
+    let listing = String::from_utf8(read_capped(&path, MAX_SMALL_FILE)?).ok()?;
+    Some(
+        listing
+            .lines()
+            .filter_map(|l| l.trim().parse::<u32>().ok())
+            .take(MAX_PROCS)
+            .collect(),
+    )
+}
+
 /// The helper's main: reads the scope's processes and prints G or nothing. Exit code 2 for a bad
 /// call, 1 when the scope cannot be read (the service then leaves the scope to the parent),
 /// `UNDECIDED_EXIT` for an undecided scope, 0 otherwise.
@@ -169,23 +188,16 @@ pub fn main_step(args: &[String]) -> i32 {
         eprintln!("ruya-session {SUBCOMMAND}: not a Flatpak scope: {scope:?}");
         return 2;
     }
-    let slice = read_capped("/proc/self/cgroup", MAX_SMALL_FILE)
-        .and_then(|b| String::from_utf8(b).ok())
-        .and_then(|text| app_slice(&text));
-    let Some(slice) = slice else {
+    let Some(slice) = own_app_slice() else {
         eprintln!("ruya-session {SUBCOMMAND}: not running in a user manager");
         return 1;
     };
-    let path = format!("/sys/fs/cgroup{slice}/{scope}/cgroup.procs");
-    let Some(listing) = read_capped(&path, MAX_SMALL_FILE).and_then(|b| String::from_utf8(b).ok())
-    else {
-        eprintln!("ruya-session {SUBCOMMAND}: cannot read {path}");
+    let Some(pids) = scope_pids(&slice, scope) else {
+        eprintln!("ruya-session {SUBCOMMAND}: cannot read the processes of {scope}");
         return 1;
     };
-    let procs: Vec<Proc> = listing
-        .lines()
-        .filter_map(|l| l.trim().parse::<u32>().ok())
-        .take(MAX_PROCS)
+    let procs: Vec<Proc> = pids
+        .into_iter()
         .filter_map(|pid| {
             let stat = read_capped(&format!("/proc/{pid}/stat"), MAX_SMALL_FILE)?;
             let start = start_time(&String::from_utf8_lossy(&stat))?;

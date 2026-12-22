@@ -24,6 +24,9 @@ pub const RUNNERS_DIR: &str = "/usr/lib/ruyaos/play/runners";
 const MAX_JSON_BYTES: u64 = 1024 * 1024;
 /// The vetted art, inside `files/`.
 const ART_DIR: &str = "share/ruyaos/play/art";
+/// What the console decided about the package when it installed it (05 section 7.1), inside
+/// `files/`.
+pub const TRUST_FILE: &str = "share/ruyaos/play/trust.json";
 
 /// The `.play` fields of a library item (Library1 keys `genres`, `players`, `controller`,
 /// `age_rating`, `play_tier`, `play_signer`, `play_signer_key_id`, `play_screenshots`, and the
@@ -103,6 +106,11 @@ fn read_json(path: &Path) -> Option<serde_json::Value> {
         return None;
     }
     serde_json::from_slice(&read_capped(path, MAX_JSON_BYTES)?).ok()
+}
+
+/// `json` when it is a trust record in the format this version reads.
+pub fn trust_record(json: serde_json::Value) -> Option<serde_json::Value> {
+    (json.get("format").and_then(serde_json::Value::as_u64) == Some(1)).then_some(json)
 }
 
 /// At most this many genres (05 section 4).
@@ -242,8 +250,7 @@ pub fn enrich(
     }
     let (roles, screenshots) = art(&files.join(ART_DIR), &manifest);
     item.art = roles;
-    let trust = read_json(&files.join("share/ruyaos/play/trust.json"))
-        .filter(|t| t.get("format").and_then(serde_json::Value::as_u64) == Some(1));
+    let trust = read_json(&files.join(TRUST_FILE)).and_then(trust_record);
     let tier = trust
         .as_ref()
         .and_then(|t| text(t, "tier"))

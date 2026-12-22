@@ -1,5 +1,5 @@
 //! The trust state: per id the key that owns it, when it was first seen, the last rotation applied
-//! and the retired keys; and the admin's developer-mode flag. A trait with an in-memory fake and a
+//! the retired keys and the claim (ADR-064); and the admin's developer-mode flag. A trait with an in-memory fake and a
 //! file implementation (`/var/lib/ruya-play/trust.json`, mode 0600, written atomically). A file
 //! that cannot be read as written is an error, never a silent reset (the `ruya-profiles` pattern).
 //!
@@ -11,14 +11,16 @@ use crate::error::TrustError;
 use crate::keys::{is_key_id, PublicKey};
 use crate::statement::signable_id;
 use crate::time::{format_utc, parse_utc, UnixSeconds};
+use ruya_flatpak::maker::{valid_claim, CLAIM_CHARS};
+use ruya_play_format::hex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// The state file `format` this console writes.
-pub const STATE_FORMAT: u64 = 1;
+/// The state file `format` this console reads and writes (2: a record has a `claim`, ADR-064).
+pub const STATE_FORMAT: u64 = 2;
 /// Most bytes of the state file.
 pub const MAX_STATE_BYTES: usize = 32 * 1024 * 1024;
 /// Most records in the state file.
@@ -39,6 +41,19 @@ pub struct IdRecord {
     pub seq: u64,
     /// Key ids that owned the id before, oldest first (shown to an admin, never accepted again).
     pub retired: Vec<String>,
+    /// Who the id belongs to since this record was made (ADR-064 point 2): random
+    /// ([`new_claim`]), kept through rotations, gone with the record. The install writes it into
+    /// the app's trust record.
+    pub claim: String,
+}
+
+/// A claim for a new record, from the operating system's generator.
+pub fn new_claim() -> Result<String, TrustError> {
+    let mut random = [0u8; CLAIM_CHARS / 2];
+    getrandom::getrandom(&mut random).map_err(|e| TrustError::StateIo {
+        detail: format!("no random bytes for a claim: {e}"),
+    })?;
+    Ok(hex(&random))
 }
 
 /// The state behind key continuity and developer mode.
@@ -98,6 +113,13 @@ impl TrustStore for MemoryTrustStore {
     }
 }
 
+/// The state file's `format` alone, read first: a file of another format is refused as that, not
+/// for the first key that differs.
+#[derive(Deserialize)]
+struct RawFormat {
+    format: u64,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawState {
@@ -115,6 +137,7 @@ struct RawRecord {
     first_seen: String,
     seq: u64,
     retired: Vec<String>,
+    claim: String,
 }
 
 fn corrupt(detail: impl Into<String>) -> TrustError {
@@ -131,14 +154,15 @@ fn io_err(e: &io::Error) -> TrustError {
 
 /// Read the state file's bytes. Every fault is `state.corrupt`.
 pub fn decode_state(bytes: &[u8]) -> Result<MemoryTrustStore, TrustError> {
-    let raw: RawState =
-        strict_json(bytes, MAX_STATE_BYTES, 4, "trust.json").map_err(|e| corrupt(e.message()))?;
-    if raw.format != STATE_FORMAT {
+    let read_error = |e: TrustError| corrupt(e.message());
+    let RawFormat { format } =
+        strict_json(bytes, MAX_STATE_BYTES, 4, "trust.json").map_err(read_error)?;
+    if format != STATE_FORMAT {
         return Err(corrupt(format!(
-            "format {} is not {STATE_FORMAT}",
-            raw.format
+            "trust.json has format {format}, this version reads only format {STATE_FORMAT}"
         )));
     }
+    let raw: RawState = strict_json(bytes, MAX_STATE_BYTES, 4, "trust.json").map_err(read_error)?;
     if raw.records.len() > MAX_RECORDS {
         return Err(corrupt(format!("more than {MAX_RECORDS} records")));
     }
@@ -161,6 +185,9 @@ pub fn decode_state(bytes: &[u8]) -> Result<MemoryTrustStore, TrustError> {
         if r.retired.len() > MAX_RETIRED || !r.retired.iter().all(|k| is_key_id(k)) {
             return Err(corrupt(format!("record {n} has bad retired keys")));
         }
+        if !valid_claim(&r.claim) {
+            return Err(corrupt(format!("record {n} has a bad claim")));
+        }
         let folded = fold(&r.id);
         if store.records.contains_key(&folded) {
             return Err(corrupt(format!("record {n} repeats an id")));
@@ -173,6 +200,7 @@ pub fn decode_state(bytes: &[u8]) -> Result<MemoryTrustStore, TrustError> {
                 first_seen,
                 seq: r.seq,
                 retired: r.retired,
+                claim: r.claim,
             },
         );
     }
@@ -194,6 +222,7 @@ pub fn encode_state(store: &MemoryTrustStore) -> Vec<u8> {
                 first_seen: format_utc(r.first_seen),
                 seq: r.seq,
                 retired: r.retired.clone(),
+                claim: r.claim.clone(),
             })
             .collect(),
     };

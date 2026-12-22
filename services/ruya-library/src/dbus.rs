@@ -2,7 +2,7 @@
 //! `games.rs`, `home.rs`, `profile_items.rs`, `runners.rs`, `play_with.rs` and `choices.rs`.
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,6 +14,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedValue, Value};
 use zbus::Connection;
 
+use ruya_flatpak::Installation;
 use ruya_play_format::resolve::Override;
 use ruya_profiles_client::Directory;
 use ruya_systems::Systems;
@@ -24,6 +25,7 @@ use crate::choices::{self, Choices, Status};
 use crate::flatpak::AppLister;
 use crate::games::{self, Game, GameChoices};
 use crate::home::{Holders, Home, HomeLayout};
+use crate::installed::{App as InstalledApp, Installed};
 use crate::pictures::{App, Icons};
 use crate::play;
 use crate::play_with::{self, Candidate, Key, Layers, Origin};
@@ -62,6 +64,8 @@ pub struct LibraryIface {
     check_caller: bool,
     /// Asks the ROM reader (`main.rs`, its own thread) to read GameData1 again; `None` in tests.
     rom_reader: Option<Sender<()>>,
+    /// Who is installed, for InstalledApps (`installed.rs`).
+    installed: Arc<Installed>,
     /// Asks the icon worker (`pictures.rs`, on its own thread in `main.rs`) for a pass.
     icon_worker: Option<Sender<()>>,
 }
@@ -74,6 +78,18 @@ fn scan(sources: &Sources) -> Scan {
         &sources.play_runners,
         sources.systems.as_ref(),
     )
+}
+
+/// A row of InstalledApps: app id, installation, commit, maker.
+type InstalledRow = (String, String, String, String);
+
+/// An app as InstalledApps serves it; nobody as its maker is "", and so are both of an app whose
+/// build cannot be told.
+fn installed_row(app: InstalledApp) -> InstalledRow {
+    let (commit, maker) = app.build.map_or_else(Default::default, |build| {
+        (build.commit, build.maker.unwrap_or_default())
+    });
+    (app.id, app.installation.word().to_owned(), commit, maker)
 }
 
 /// One candidate of PlayWithCandidates: the app, whether Play uses it now (`chosen`) and, when it is
@@ -120,6 +136,10 @@ impl LibraryIface {
         let iface = LibraryIface {
             choices: Choices::new(sources.choices_dir.clone()),
             added: Arc::new(Added::new(sources.choices_dir.clone()).with_clock(clock)),
+            installed: Arc::new(Installed::new(
+                &sources.play_root,
+                Installation::Image.root(),
+            )),
             sources: Arc::new(sources),
             view: Mutex::new(View::default()),
             check_caller: true,
@@ -146,6 +166,17 @@ impl LibraryIface {
                 eprintln!("ruya-library: the ROM reader has stopped");
             }
         }
+    }
+
+    /// Reads the image's apps for InstalledApps at `root` (tests).
+    pub fn with_image_root(mut self, root: &Path) -> Self {
+        self.installed = Arc::new(Installed::new(&self.sources.play_root, root));
+        self
+    }
+
+    /// The reader behind InstalledApps, for the thread that watches the installation.
+    pub fn installed(&self) -> Arc<Installed> {
+        self.installed.clone()
     }
 
     /// The icon worker's queue (RUY-458): asked now, for the first scan, and after every later one.
@@ -670,6 +701,13 @@ impl LibraryIface {
             .unwrap_or_default()
     }
 
+    /// Sends `InstalledAppsChanged`.
+    pub async fn announce_installed(emitter: &SignalEmitter<'_>) {
+        if let Err(err) = Self::installed_apps_changed(emitter).await {
+            eprintln!("ruya-library: emitting InstalledAppsChanged failed: {err}");
+        }
+    }
+
     /// Sends `ItemsChanged`.
     pub async fn announce(emitter: &SignalEmitter<'_>) {
         if let Err(err) = Self::items_changed(emitter).await {
@@ -965,6 +1003,21 @@ impl LibraryIface {
 
     #[zbus(signal)]
     async fn items_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    async fn installed_apps(&self) -> (String, Vec<InstalledRow>) {
+        let installed = self.installed.clone();
+        // File I/O: not on the executor.
+        match blocking::unblock(move || installed.read()).await {
+            Some(apps) => {
+                let rows = apps.into_iter().map(installed_row).collect();
+                (Status::Ok.as_str().to_owned(), rows)
+            }
+            None => (Status::Failed.as_str().to_owned(), Vec::new()),
+        }
+    }
+
+    #[zbus(signal)]
+    async fn installed_apps_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
     async fn put_profile_items(
         &self,

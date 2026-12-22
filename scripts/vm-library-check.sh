@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps iconfolder iconjudge image imagejudge installations installjudge madeprofile play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps iconfolder iconjudge image imagejudge installations installedjudge installjudge madeprofile play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile home installations playwith runners steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; home and runners make one of their own, whose data ruya-library keeps across a restart, ADR-062; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -7,7 +7,7 @@
 # vm-store-check.sh), adds it through Store1, installs and uninstalls through Store1 and watches
 # Library1 over the system bus. Copy and run:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-library-check.sh root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (check, firstparty, home)
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (check, play, firstparty, home)
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-library-check.sh [check|seed|security|clean]
 #   check     the whole cycle (install, title, update without Rescan, ItemsChanged, uninstall,
 #             refused callers), cleans up after (also when it stops early: an exit trap, T-193).
@@ -17,6 +17,11 @@
 #             ruya-library has the icon again and starts no picture helper; the uninstall removes the file.
 #             `iconfolder <app id>` (part of check, RUY-2119): without the picture folder ruya-library starts, lists
 #             that app without an icon and says so in the journal; the folder is made again and the icon is back.
+#             RUY-2145 (ADR-064): at once after the install, the update and the uninstall InstalledApps is "ok" and has
+#             the app in the commit flatpak deployed, made by "remote:<the test remote>" (then not at all), and
+#             InstalledAppsChanged follows each. `play` has the unsigned sample with no maker.
+#             `installedjudge <app id> <commit> <maker>` judges InstalledApps (busctl --json=short) on stdin;
+#             an empty commit: the app must not be in it
 #             `iconjudge <app id>` judges the icon of that app in ListItems (busctl --json=short) on stdin
 #   seed      leaves the test game and app installed, for a screenshot of the shell (clean removes;
 #             a seed that failed cleans up itself)
@@ -242,7 +247,41 @@ icon_folder_back() {
     systemd-tmpfiles --create --prefix="$icon_dir" && systemctl restart ruya-library && icon_folder_gone="" || bad "$icon_dir was not made again"
 }
 
-signals() { local n; n="$(grep -c '"member":"ItemsChanged"' "$work/signals.log" 2>/dev/null)"; echo "${n:-0}"; }
+signals() { local n; n="$(grep -c "\"member\":\"${1:-ItemsChanged}\"" "$work/signals.log" 2>/dev/null)"; echo "${n:-0}"; }
+
+# installed_judge <app id> <commit> <maker>: InstalledApps on stdin has the app in that build, or not at all
+installed_judge() {
+    python3 -c '
+import json, sys
+app, commit, maker = sys.argv[1:]
+try:
+    status, rows = json.load(sys.stdin)["data"]
+except (ValueError, KeyError, TypeError):
+    status, rows = "no reply", []
+got = [r[1:] for r in rows if r[0] == app]
+want = [["system", commit, maker]] if commit else []
+print("PASS" if status == "ok" and got == want else f"FAIL: status {status}, {app} is {got}, want {want}")
+' "$1" "$2" "$3"
+}
+# installed_verdict <app id> <commit> <maker>: the verdict on the reply on stdin
+installed_verdict() {
+    local out
+    out="$(installed_judge "$1" "$2" "$3")"
+    [ "$out" = PASS ] && ok "InstalledApps has $1 in ${2:-no} build, made by '$3'" || bad "InstalledApps: ${out#FAIL: }"
+}
+installed_answers() {
+    installed_json="$(as_shell busctl --system --json=short call "$svc" "$path" "$ifc" InstalledApps 2>&1)"
+    [[ "$installed_json" == *'"data":["ok"'* ]]
+}
+# installed_now <app id> <maker>: the first complete answer agrees with flatpak about the app ("failed" is right
+# while Store1's job still works on it)
+installed_now() {
+    wait_for 30 installed_answers || true
+    installed_verdict "$1" "$(flatpak info --system --show-commit "$1" 2>/dev/null)" "$2" <<< "$installed_json" # not a pipe: $fail must survive
+}
+installed_told() { [ "$(signals InstalledAppsChanged)" -gt "$1" ]; }
+# installed_changed <count before>: the signal came since
+installed_changed() { wait_for 30 installed_told "$1" && ok "InstalledAppsChanged fired" || bad "no InstalledAppsChanged"; }
 
 # make_app <id> <name> <categories> [systems]: an app with a desktop entry in the repository. Every call
 # builds the directory from scratch (build-finish refuses one that is already finalized), so a
@@ -514,6 +553,8 @@ play_check() {
     play_install "$1" || return
     json="$(list_items_json)"
     play_judge "$play_id" "$shots" "" <<< "$json" # not a pipe: $fail must survive
+    wait_lib
+    installed_now "play.$play_id" ""
 }
 
 # runners_judge: Library1 ListRunners as busctl --json=short on stdin. Every runner has a family,
@@ -1669,6 +1710,9 @@ installations)
     play_clean
     clean_all
     ;;
+installedjudge)
+    installed_verdict "${2:?app id}" "${3:-}" "${4:-}"
+    ;;
 installjudge)
     install_verdict "${2:-}" "${3:-}" "${4:-}" "${5:-}"
     ;;
@@ -1805,11 +1849,13 @@ check)
     sleep 2
 
     echo "--- Install: the app appears, ItemsChanged fires"
-    before="$(signals)"
+    before="$(signals)"; told="$(signals InstalledAppsChanged)"
     t0="$(date +%s)"
     install_app "$game" || exit 1
     s="$(wait_listed "$game" yes 180)" && ok "the game is in ListItems after about $s s" || bad "the game never appeared in ListItems"
     t1="$(date +%s)"; echo "install to listed: $((t1 - t0)) s"
+    installed_now "$game" "remote:$remote"
+    installed_changed "$told"
     sleep 1
     after="$(signals)"
     [ "$after" -gt "$before" ] && ok "ItemsChanged fired ($before -> $after)" || bad "no ItemsChanged after the install"
@@ -1839,9 +1885,12 @@ check)
     echo "--- Update: a renamed and recategorised app is seen without Rescan (T-183)"
     before="$(signals)"
     commit_before="$(flatpak info --system --show-commit "$game")"
+    told="$(signals InstalledAppsChanged)"
     make_app "$game" "Test Game Reloaded" "Utility;" && ok "a new version was exported" || { bad "cannot build the new version"; exit 1; }
     flatpak build-update-repo $sign "$work/repo" >/dev/null 2>&1 && ok "repository summary updated" || { bad "build-update-repo failed"; exit 1; }
     out="$(flatpak update --system -y --noninteractive "$game" 2>&1)" && ok "flatpak update of the test game" || { echo "$out"; bad "flatpak update failed"; exit 1; }
+    installed_now "$game" "remote:$remote"
+    installed_changed "$told"
     echo "$out" | tail -5
     # The check proves nothing unless the installed commit really changed.
     commit_after="$(flatpak info --system --show-commit "$game")"
@@ -1861,10 +1910,12 @@ check)
     game_icon="$icon_now"
 
     echo "--- Uninstall: the app disappears, ItemsChanged fires"
-    before="$(signals)"
+    before="$(signals)"; told="$(signals InstalledAppsChanged)"
     out="$(as_shell busctl --system call "$store" "$spath" "$store" Uninstall sb "$game" false)"
     case "$out" in 'ss "ok"'*) ok "Uninstall queued";; *) bad "Uninstall: $out";; esac
     s="$(wait_listed "$game" no 120)" && ok "the game left ListItems after about $s s" || bad "the game is still listed"
+    installed_now "$game" ""
+    installed_changed "$told"
     sleep 1
     after="$(signals)"
     [ "$after" -gt "$before" ] && ok "ItemsChanged fired ($before -> $after)" || bad "no ItemsChanged after the uninstall"

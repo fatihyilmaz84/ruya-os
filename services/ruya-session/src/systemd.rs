@@ -67,24 +67,25 @@ use zbus::{Connection, MatchRule, MessageStream};
 use crate::apps::{AppTable, Children, Display, Freeze, APPS_DIR};
 use crate::bounded::{run_bounded, run_bounded_status, run_capped};
 use crate::follow::{
-    bounded, bridge_args, deliver, drain, existence, sender_of, signal_of, unit_path, usec_to_secs,
-    Backoff, ManagerLink, Probe, Read, Signal, Sink, UserWatch, Wake, BRIDGE_PROGRAM,
+    bounded, bridge_args, deliver, drain, existence, sender_of, settle, signal_of, unit_path,
+    usec_to_secs, Backoff, ManagerLink, Probe, Read, Signal, Sink, UserWatch, Wake, BRIDGE_PROGRAM,
 };
-use crate::scope::{ChildScopes, ProbeRequest, RunScopes, Stop, Sweep};
+use crate::scope::{Ask, ChildScopes, Late, ProbeRequest, RunScopes, Stop, Sweep};
 use crate::spawner::{
     active_app_scopes, adopted_item, any_swap, app_scopes, cancel_reclaim_command, child_command,
     control_command, control_groups_command, flatpak_app_installed, kill_command,
-    launch_command_in, list_scopes_command, park_audio_command, parse_control_groups,
-    parse_profile_users, parse_show, pulse_start_command, reclaim_amount, reclaim_command,
-    steam_probe_command, steam_url_command, sweep_commands, unit_app_id, unit_name, LineTail,
-    RunFollower, RunningUnit, ShowUnit, KILL_VERB, SHOW_PROPERTIES, STARTED_TIMESTAMP,
-    STEAM_URL_RUNTIME_SECS, STOP_VERB, SWAP_COMMAND, THAW_VERB,
+    kill_setup_command, launch_command_in, list_scopes_command, park_audio_command,
+    parse_control_groups, parse_profile_users, parse_show, pulse_start_command, reclaim_amount,
+    reclaim_command, steam_probe_command, steam_url_command, sweep_commands, unit_app_id,
+    unit_name, LineTail, RunFollower, RunningUnit, ShowUnit, KILL_VERB, SHOW_PROPERTIES,
+    STARTED_TIMESTAMP, STEAM_URL_RUNTIME_SECS, STOP_VERB, SWAP_COMMAND, THAW_VERB,
 };
 use crate::spawner::{
     AdoptLister, AudioJob, AudioQueue, DisplayMode, Listing, ReclaimLedger, ScopeLister, Spawner,
-    UnitEvent, PARK_RETRY,
+    StopBy, UnitEvent, PARK_RETRY,
 };
 use crate::steam_probe::{parse_answer, Verdict, MAX_ANSWER};
+use crate::stop_setup::KILLED_EXIT;
 use crate::x11::display_mode_x11;
 use ruya_flatpak::installation_for;
 use std::ffi::OsString;
@@ -144,8 +145,34 @@ impl Sink for Gate {
             &stop.unit,
             &stop.app_id,
             &[THAW_VERB, STOP_VERB],
+            |_| (),
             || false,
         );
+    }
+
+    /// On the thread of the watch, or of the stop whose listing missed them: one bounded command,
+    /// two with the player's Stop.
+    fn late(&self, late: &Late) {
+        let Late {
+            unit,
+            user,
+            app_id,
+            scopes,
+            ask,
+        } = late;
+        eprintln!(
+            "ruya-session: {unit}: {} came after its stop, stopped",
+            scopes.join(" ")
+        );
+        if *ask == Ask::Stop(StopBy::Player) {
+            kill_setup(user, scopes);
+        }
+        match child_command(user, verb_of(*ask), app_id, scopes) {
+            Ok(args) => {
+                run_bounded(&args, SYSTEMCTL_LIMIT);
+            }
+            Err(err) => eprintln!("ruya-session: stopping the scopes of {unit}: {err}"),
+        }
     }
 
     fn send(&self, event: UnitEvent) {
@@ -158,6 +185,10 @@ impl Sink for Gate {
 }
 
 impl Gate {
+    fn runs(&self) -> std::sync::MutexGuard<'_, RunScopes> {
+        self.scopes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// A unit's event from its `systemd-run --wait` (`Job`): a held end makes the user's watch
     /// look at the scope at once (the CPU now, and every second without the connection), a run's
     /// end that passes lets a watch with nothing left close at once (`Delivered::poke`).
@@ -336,19 +367,52 @@ fn app_scopes_of(user: &str, app_id: &str) -> Option<Vec<String>> {
     run_bounded(&args, SYSTEMCTL_LIMIT).map(|out| app_scopes(app_id, &out))
 }
 
+/// The `systemctl` verb of what the core asks of a run.
+fn verb_of(ask: Ask) -> &'static [&'static str] {
+    match ask {
+        Ask::Stop(_) => STOP_VERB,
+        Ask::Kill => KILL_VERB,
+    }
+}
+
+/// Ends `scopes` at once when nothing but the sandbox's own set-up runs in them (`stop_setup`,
+/// RUY-2097): the SIGTERM that follows would be lost. Everything else (an app process, a helper that
+/// fails or gives no answer) leaves them for that SIGTERM. Only for a Stop of the player.
+fn kill_setup(user: &str, scopes: &[String]) {
+    if scopes.is_empty() {
+        return;
+    }
+    match kill_setup_command(user, scopes) {
+        Ok(args) => {
+            if run_capped(&args, PROBE_LIMIT, MAX_ANSWER)
+                .is_some_and(|r| r.code == Some(KILLED_EXIT))
+            {
+                eprintln!(
+                    "ruya-session: {} ended before the app ran",
+                    scopes.join(" ")
+                );
+            }
+        }
+        Err(err) => eprintln!("ruya-session: {err}"),
+    }
+}
+
 /// `verbs`, one `systemctl` each and in order, on the run `unit` of `app_id` in `user`'s manager:
 /// the unit and every scope of the app, listed once now and named exactly (`app_scopes_of`,
 /// `control_command`, T-435); the kill (`KILL_VERB`) leaves out a unit that has ended already
 /// while a scope holds the run (`ended`, `kill_command`, RUY-736). Each is bounded
-/// (`SYSTEMCTL_LIMIT`); a failure is logged and the next verb still runs.
+/// (`SYSTEMCTL_LIMIT`); a failure is logged and the next verb still runs. `listed` gets the scopes
+/// before the first verb.
 fn control_app(
     user: &str,
     unit: &str,
     app_id: &str,
     verbs: &[&[&str]],
+    listed: impl FnOnce(&[String]),
     ended: impl FnOnce() -> bool,
 ) {
     let scopes = app_scopes_of(user, app_id).unwrap_or_default();
+    listed(&scopes);
     let mut ended = Some(ended);
     for verb in verbs {
         let command = if *verb == KILL_VERB {
@@ -370,10 +434,18 @@ fn control_app(
 /// scopes as listed now): each `systemctl` is bounded (the stop is `--no-block`, so this is
 /// quick), and all of it is over before their ends are handed on.
 fn sweep(sweeps: Vec<Sweep>) {
-    for Sweep { user, app_id } in sweeps {
+    for Sweep {
+        user,
+        app_id,
+        by_player,
+    } in sweeps
+    {
         let Some(scopes) = app_scopes_of(&user, &app_id) else {
             continue;
         };
+        if by_player {
+            kill_setup(&user, &scopes);
+        }
         match sweep_commands(&user, &app_id, &scopes) {
             Ok(commands) => {
                 for args in commands {
@@ -636,8 +708,11 @@ impl SystemdSpawner {
     /// (every one of the app's, listed first and named exactly, `app_scopes_of`,
     /// `control_command`, T-435); the unit is its `flatpak run` front end. The kill
     /// (`KILL_VERB`) leaves out a unit that has ended already while a scope holds the run
-    /// (`kill_command`, RUY-736).
-    fn systemctl(&self, unit: &str, verb: &'static [&'static str]) -> Result<(), String> {
+    /// (`kill_command`, RUY-736). The run knows of it from before the listing until it is over
+    /// (`RunScopes::command`): a scope that starts meanwhile is asked the same, and the run's end is
+    /// not handed on while a command could still reach a relaunch.
+    fn systemctl(&self, unit: &str, ask: Ask) -> Result<(), String> {
+        let verb = verb_of(ask);
         if let Some(child) = self.child(unit) {
             return self.child_systemctl(child, unit, verb);
         }
@@ -646,19 +721,37 @@ impl SystemdSpawner {
         control_command(&user, verb, unit, &app_id, &[])?;
         let failed = format!("cannot start a thread for {unit}");
         let unit = unit.to_owned();
-        let runs = Arc::clone(&self.gate.scopes);
+        let gate = self.gate.clone();
+        gate.runs().command(&unit, ask);
+        let done = {
+            let (gate, unit, user) = (gate.clone(), unit.clone(), user.clone());
+            move || {
+                settle(&gate, |runs| runs.command_done(&unit).into_iter().collect());
+                gate.poke(&user);
+            }
+        };
+        let undone = done.clone();
         let spawned = std::thread::Builder::new()
             .name("systemctl".to_owned())
             .spawn(move || {
-                control_app(&user, &unit, &app_id, &[verb], || {
-                    runs.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .unit_ended(&unit)
+                let listed = |scopes: &[String]| {
+                    settle(&gate, |runs| {
+                        runs.command_listed(&unit, ask, !scopes.is_empty());
+                        Vec::new()
+                    });
+                    if ask == Ask::Stop(StopBy::Player) {
+                        kill_setup(&user, scopes);
+                    }
+                };
+                control_app(&user, &unit, &app_id, &[verb], listed, || {
+                    gate.runs().unit_ended(&unit)
                 });
+                done();
             });
-        spawned
-            .map(|_| ())
-            .map_err(|err| format!("{failed}: {err}"))
+        spawned.map(|_| ()).map_err(|err| {
+            undone();
+            format!("{failed}: {err}")
+        })
     }
 
     /// `systemctl --user --machine=<user>@.host freeze|thaw <unit> <scope>...` (T-457), on the
@@ -813,12 +906,12 @@ impl Spawner for SystemdSpawner {
         Ok(unit)
     }
 
-    fn stop(&self, unit: &str) -> Result<(), String> {
-        self.systemctl(unit, STOP_VERB)
+    fn stop(&self, unit: &str, by: StopBy) -> Result<(), String> {
+        self.systemctl(unit, Ask::Stop(by))
     }
 
     fn kill(&self, unit: &str) -> Result<(), String> {
-        self.systemctl(unit, KILL_VERB)
+        self.systemctl(unit, Ask::Kill)
     }
 
     /// The user's watch stops it, as a run it could not identify (`RunScopes::refuse`).

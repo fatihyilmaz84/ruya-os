@@ -6,7 +6,7 @@ import RuyaPlatform
 // empty); never a call per member, a ManageEntry carries them all.
 //
 //   record   the ManageEntry (id, title, system, region, hashes, members, discs, available, identified, match, added,
-//            missing), null until the first answer
+//            missing, art), null until the first answer
 //   loaded   the first answer has come
 //   gone     the game is not in the library any more: EntriesChanged names it as removed, or the door answers with no
 //            record for it. The page asks the frame to take it away

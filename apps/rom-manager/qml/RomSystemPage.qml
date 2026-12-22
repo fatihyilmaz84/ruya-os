@@ -1,13 +1,14 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaKit
+import RuyaPlatform
 
 // One system, pushed over the Systems tab (04 §5.6 "One system", §5.13, RUY-1409, RM-1): the grid of its games, Medium cover
 // cards (264 x 396 u and the caption) `cardGap` apart, 6 columns from the left safe edge (x 96 at 1080p; 04 §5.2 "Left edge"),
 // from y 274, whole rows, the next row peeking (RomGrid). Where a whole card does not fit under the title (a large UI size),
 // the title gives way while the focus is in the grid (CoverGrid). The frame creates it with `systemId` and `title` (the
-// system's name). A card is a CoverCard: its picture is the entry's `cover` (a path or URL; no entry has one until the kit
-// binds the door's `OpenArt`, RUY-1800), else the tint of the entry's id with the title's first letter; the title, and
+// system's name). A card is a CoverCard: its picture is the entry's box art (RomsManage.artUrl, RUY-1800: the kit asks the
+// door in batches, for the cards that exist), else the tint of the entry's id with the title's first letter; the title, and
 // under it "2 discs" for a set (the record's `discs`; the page is titled with the system, so a card does not repeat it, and
 // a one-disc game has no second line); a pill says Unavailable (a set with a member on a drive that is away) or, if that
 // does not hold, Not identified. A set is one card.
@@ -51,10 +52,10 @@ RomPage {
     })
 
     // The rows the games ask for, in the door's order: every role every time (a ListModel takes its roles from what it
-    // is given).
+    // is given). The cover's URL is asked for at each reading: it changes only when there is another cover to ask for.
     function cards() {
         return entries.list.map(e => ({ entryId: e.id, title: e.title, discs: e.discs, available: e.available,
-                                        identified: e.identified, cover: e.cover ?? "" }))
+                                        identified: e.identified, cover: RomsManage.artUrl(e.id, e.art) }))
     }
 
     // A page that had games and has none left asks the frame to take it away; one that opens on a system with none (the

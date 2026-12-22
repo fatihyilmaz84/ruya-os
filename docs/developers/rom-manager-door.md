@@ -84,12 +84,12 @@ CoverCard {
 - The URL is **opaque and good for this run of your app only**. Never store it, take it apart or build one yourself.
 - The picture may be newer than the token, when the cover changed since you read the record. `EntriesChanged` then names the entry; read its record again.
 - The kit does the rest: it asks for the cards that are there, up to 16 in one call and one call at a time, asks again after `busy` and `rate-limited` (five calls at most for each card), keeps half of your call budget free for your own calls, reads and decodes off the GUI thread at the size you draw, and keeps the pictures in memory (64 MiB at most, never on disk).
-- An image error (`Image.Error`) means **show the placeholder**, which `CoverCard` does. An `Image` that failed does not load again while its URL stays the same: only a new token, or a card made anew, asks again. For a cover the console left out, that new card's question goes to the console only after `EntriesChanged` named the entry or you called `listEntries` again, as a page does when it opens; after `busy` or `rate-limited` it goes at once.
+- An image error (`Image.Error`) means **show the placeholder**, which `CoverCard` does. An `Image` that failed does not load again while its URL stays the same. **Ask `artUrl` again each time you have read the records**, as you do for a title: after you called `listEntries`, or `EntriesChanged` named the entry, the URL of a cover that could not be had is another one, so the same card asks again; the URL of a cover that is there stays the same, and nothing is loaded twice. A URL you keep in a property of your own never asks again.
 - Show the cards in a `GridView` or a `ListView`, not a `Repeater`: the kit asks for every card that exists, on screen or not.
 - A plain `Image` needs a `sourceSize`, or each cover is decoded at its full size (up to 1024 pixels a side). `CoverCard` sets it.
 - After "Delete artwork" the kit drops every picture. Your cards follow as soon as you read the records again: their `art` is `""`.
 
-With `RUYA_SERVICES=mock` an entry with an `art` token has a small picture of one colour. `RomsManage.mockArt(id, kind)` plays `"left-out"`, `"broken"`, `"huge"` and `"newer"`, and `mockArtState()` tells the calls made and the files still open.
+With `RUYA_SERVICES=mock` an entry with an `art` token has a small picture in a colour of its own. `RomsManage.mockArt(id, kind)` plays `"left-out"`, `"broken"`, `"huge"`, `"newer"` and a cover of another shape (`"300x200"`), and `mockArtState()` tells the calls made and the files still open.
 
 ## Residual risk
 

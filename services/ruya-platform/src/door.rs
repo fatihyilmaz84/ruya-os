@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use ruya_flatpak::maker::Build;
 use ruya_flatpak::reserved::ImageExtensions;
 use ruya_flatpak::scope::is_instance_scope;
 use ruya_flatpak::valid_app_id;
@@ -15,6 +16,7 @@ pub use ruya_profiles_client::Directory;
 
 use ruya_systems::Systems;
 
+use crate::builds::{Apps, Builds};
 use crate::capabilities::{family, known_system, state_of, Family, State, FAMILIES, ROMS_SYSTEM};
 use crate::grants::{Bound, Grants, Recorded};
 use crate::identity::{identify, Caller, Identity, Procfs, Users};
@@ -24,7 +26,7 @@ use crate::limits::{
 };
 use crate::registry::Registry;
 use crate::roms_manage::ManagerApps;
-use crate::store::{Store, WriteError};
+use crate::store::{Choice, Choices, Store, WriteError};
 use crate::Status;
 
 /// Which profiles a call is taken from.
@@ -99,6 +101,8 @@ pub struct Platform {
     profiles: Option<Directory>,
     active: String,
     store: Store,
+    /// The installed apps' builds, which decide whether a stored choice counts (`builds.rs`).
+    builds: Builds,
     /// The identity of each unique name that passed the recipe, until the name leaves the bus.
     names: HashMap<String, Identity>,
     /// (profile, scope): when the instance was first identified, whatever connections it opens
@@ -138,6 +142,7 @@ impl Platform {
             profiles: None,
             active: String::new(),
             store,
+            builds: Builds::default(),
             names: HashMap::new(),
             identified_at: HashMap::new(),
             by_name: Buckets::new(CALLER_RATE),
@@ -219,7 +224,7 @@ impl Platform {
             return Err(Status::NotAllowed);
         };
         let id = self.identify_caller(caller, gate, now)?;
-        if self.state(&id.profile, &id.app_id, key)? != State::Allow {
+        if !self.may_use(&id, key)? {
             return Err(Status::NotAllowed);
         }
         Ok(id)
@@ -296,15 +301,84 @@ impl Platform {
             .filter(|_| self.grants.awaits_record(id))
     }
 
-    /// The state of `key` for (profile, app): the player's choice, else its family's default
-    /// (`capabilities.rs`; unset is `Ask` for the ROM families, never a silent deny). A
-    /// permission file that cannot be read fails closed (`Failed`).
-    pub fn state(&self, profile: &str, app_id: &str, key: &str) -> Result<State, Status> {
-        match self.store.choice(profile, app_id, key) {
-            Ok(choice) => Ok(state_of(key, choice)),
-            Err(err) => {
-                eprintln!("ruya-platform: permissions of {profile} not readable: {err}");
-                Err(Status::Failed)
+    /// What the door knows of the installed apps' builds (`builds.rs`).
+    pub fn builds(&self) -> &Builds {
+        &self.builds
+    }
+
+    pub(crate) fn builds_mut(&mut self) -> &mut Builds {
+        &mut self.builds
+    }
+
+    /// May the instance `id` go on after a wait, as the connection `name` was identified before it:
+    /// the connection is still there and `gate` still lets its profile through.
+    pub(crate) fn still_admits(&self, id: &Identity, name: &str, gate: Gate) -> Result<(), Status> {
+        if self.names.get(name) != Some(id) {
+            return Err(Status::NotAnApp);
+        }
+        if gate == Gate::ActiveProfile && id.profile != self.active {
+            return Err(Status::NotAllowed);
+        }
+        Ok(())
+    }
+
+    /// Would a read of the installed apps tell more of the instance `id`: it has a stored allow, and
+    /// nobody said yet who made the build it runs (`Builds::worth_a_read`). No file is read for a
+    /// build that is known.
+    pub(crate) fn worth_a_read(&self, id: &Identity) -> bool {
+        let Some(commit) = id.commit() else {
+            return false;
+        };
+        self.builds.of_commit(&id.app_id, commit).is_none()
+            && self
+                .app_choices(&id.profile, &id.app_id)
+                .is_ok_and(|choices| {
+                    choices
+                        .values()
+                        .any(|c| self.builds.worth_a_read(c, &id.app_id, commit))
+                })
+    }
+
+    /// Every stored choice, by profile. A file that cannot be read is left out: nothing in it is
+    /// changed.
+    pub(crate) fn held_choices(&self) -> BTreeMap<String, Choices> {
+        let profiles = self.store.profiles().unwrap_or_else(|err| {
+            eprintln!("ruya-platform: permission files not listed: {err}");
+            Default::default()
+        });
+        profiles
+            .into_iter()
+            .filter_map(|profile| match self.store.load(&profile) {
+                Ok(choices) => Some((profile, choices)),
+                Err(err) => {
+                    eprintln!("ruya-platform: permissions of {profile} not readable: {err}");
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// `apps` is the whole list of installed apps. The stored choices `held` (what there was before
+    /// the list was asked for) go along with the update of their maker, learn a maker that was not
+    /// known, or go with the app they were for (`Builds::reconciled`). An instance that still runs a
+    /// build whose choice went keeps what it holds until it ends: it is the app the player chose.
+    pub(crate) fn follow_apps(&mut self, held: &BTreeMap<String, Choices>, apps: Apps) {
+        self.builds.follow(apps);
+        for (profile, choices) in held {
+            let judge = |app_id: &str, choice: &Choice| self.builds.reconciled(app_id, choice);
+            match self.store.reconcile(profile, choices, judge) {
+                Ok(deleted) => {
+                    for (app_id, key) in deleted {
+                        eprintln!(
+                            "ruya-platform: {profile} {app_id} {key} forgotten: the app it was for is not installed any more"
+                        );
+                    }
+                }
+                Err(err) => {
+                    eprintln!(
+                        "ruya-platform: permissions of {profile} not brought up to date: {err}"
+                    )
+                }
             }
         }
     }
@@ -317,11 +391,12 @@ impl Platform {
     }
 
     /// The state of each of `keys` for the instance `id`, with one read of its permission file:
-    /// the player's choice, else the family's default, and an unset key the instance was granted
+    /// the player's choice when it counts for the build the instance runs (`builds.rs`), else the
+    /// family's default, and an unset key the instance was granted
     /// this time (`grants.rs`) is `Allow`. The ROM door tells a stored no (`Deny`) from a key
     /// still to ask (`Ask`), which [`Platform::may_use`] folds into one `false`.
     pub fn use_states(&self, id: &Identity, keys: &[&str]) -> Result<Vec<State>, Status> {
-        let choices = self.app_choices(&id.profile, &id.app_id)?;
+        let choices = self.counting_choices(id)?;
         Ok(keys
             .iter()
             .map(|key| match state_of(key, choices.get(*key).copied()) {
@@ -336,15 +411,26 @@ impl Platform {
     /// system up, so an app with no such key costs no GameData1 call.
     pub fn may_use_some_system(&self, id: &Identity) -> Result<bool, Status> {
         let system_key = |key: &str| family(key).is_some_and(|f| f.key == ROMS_SYSTEM);
-        let choices = self.app_choices(&id.profile, &id.app_id)?;
+        let choices = self.counting_choices(id)?;
         Ok(choices
             .iter()
             .any(|(key, allowed)| *allowed && system_key(key))
             || self.grants.keys(id).any(system_key))
     }
 
-    /// The player's choices for (profile, app); a file that cannot be read fails closed.
-    fn app_choices(&self, profile: &str, app_id: &str) -> Result<BTreeMap<String, bool>, Status> {
+    /// The player's choices that count for the instance `id`: those for the build it runs.
+    fn counting_choices(&self, id: &Identity) -> Result<BTreeMap<String, bool>, Status> {
+        let mut choices = self.app_choices(&id.profile, &id.app_id)?;
+        choices.retain(|_, choice| self.builds.counts(choice, &id.app_id, id.commit()));
+        Ok(choices
+            .into_iter()
+            .map(|(key, choice)| (key, choice.allowed))
+            .collect())
+    }
+
+    /// The player's choices for (profile, app), whatever build they were for; a file that cannot be
+    /// read fails closed.
+    fn app_choices(&self, profile: &str, app_id: &str) -> Result<BTreeMap<String, Choice>, Status> {
         match self.store.load(profile) {
             Ok(mut apps) => Ok(apps.remove(app_id).unwrap_or_default()),
             Err(err) => {
@@ -489,7 +575,7 @@ impl Platform {
             .into_iter()
             .flat_map(|(app, caps)| {
                 caps.into_iter()
-                    .map(move |(cap, allowed)| (app.clone(), cap, allowed))
+                    .map(move |(cap, choice)| (app.clone(), cap, choice.allowed))
             })
             .collect())
     }
@@ -528,7 +614,8 @@ impl Platform {
         self.grants.withdrawn(profile, app_id, key);
     }
 
-    /// `Manage.SetPermission`. Denying ends what the app holds of it.
+    /// `Manage.SetPermission`: the choice is for the installed app. An allow is `Failed` while that
+    /// is not known (the adapter reads the list first, `AppList::know`); a no is stored anyway.
     pub fn set_permission(
         &mut self,
         profile: &str,
@@ -537,6 +624,40 @@ impl Platform {
         allowed: bool,
         by: Manager,
     ) -> Status {
+        let build = self.builds.installed(app_id).cloned();
+        self.change_permission(profile, app_id, capability, Choice { allowed, build }, by)
+    }
+
+    /// The player's answer to a request of the instance `who`: the choice is for the build that
+    /// asked.
+    pub fn answer_permission(
+        &mut self,
+        who: &Identity,
+        capability: &str,
+        allowed: bool,
+        by: Manager,
+    ) -> Status {
+        let build = who.commit().map(|commit| {
+            let known = self.builds.of_commit(&who.app_id, commit);
+            known.cloned().unwrap_or_else(|| Build {
+                commit: commit.to_owned(),
+                maker: None,
+            })
+        });
+        let choice = Choice { allowed, build };
+        self.change_permission(&who.profile, &who.app_id, capability, choice, by)
+    }
+
+    /// Stores `choice`. Denying ends what the app holds of it.
+    fn change_permission(
+        &mut self,
+        profile: &str,
+        app_id: &str,
+        capability: &str,
+        choice: Choice,
+        by: Manager,
+    ) -> Status {
+        let allowed = choice.allowed;
         if let Err(status) = self.may_change(profile, app_id, capability, by) {
             return status;
         }
@@ -551,7 +672,13 @@ impl Platform {
             );
             return status;
         }
-        match self.store.set(profile, app_id, capability, allowed) {
+        if allowed && choice.build.is_none() {
+            eprintln!(
+                "ruya-platform: {profile} {app_id} {capability} refused: the installed app is not known"
+            );
+            return Status::Failed;
+        }
+        match self.store.set(profile, app_id, capability, choice) {
             Ok(()) => {}
             Err(WriteError::Io(err)) => {
                 eprintln!("ruya-platform: permission of {profile} not written: {err}");
@@ -715,6 +842,7 @@ pub(crate) mod tests {
     use crate::capabilities::sample_systems;
     use crate::identity::fake::{FakeProcfs, FakeUsers, Process};
     use crate::lifecycle::{self, Lifecycle};
+    use crate::roms_manage::IMAGE_LAUNCH_COMMIT;
     use std::time::Duration;
 
     pub const APP: &str = "org.example.Racer";
@@ -744,6 +872,8 @@ pub(crate) mod tests {
         pub procfs: FakeProcfs,
         pub users: FakeUsers,
         next: u32,
+        /// The app ids of its callers, installed as [`installed`] lists them.
+        apps: Vec<String>,
     }
 
     impl World {
@@ -756,6 +886,7 @@ pub(crate) mod tests {
                 procfs: FakeProcfs::default(),
                 users,
                 next: 0,
+                apps: vec![APP.to_owned(), OTHER.to_owned()],
             }
         }
 
@@ -776,6 +907,7 @@ pub(crate) mod tests {
             changes: &[(&str, Option<&str>)],
         ) -> App {
             self.next += 1;
+            self.apps.push(app.to_owned());
             let (uid, pid, fd) = (1000 + n, 5000 + self.next, 100 + self.next as i32);
             let scope = ruya_flatpak::scope::instance_scope(app, instance).expect("valid");
             let info = crate::roms_manage::image_launch_info(app, instance, changes);
@@ -800,9 +932,11 @@ pub(crate) mod tests {
         }
 
         /// The door over this world in a new temporary folder, with Lifecycle registered,
-        /// profiles p1 and p2, p1 active.
+        /// profiles p1 and p2, p1 active, and every app installed in the build its callers run.
         pub fn door(self) -> Fixture {
+            let apps = installed(&self.apps);
             let mut f = self.door_before_profiles1();
+            f.door.follow_apps(&f.door.held_choices(), apps);
             f.door.follow_profiles(known(&["p1", "p2"]), "p1", f.now);
             f
         }
@@ -823,6 +957,29 @@ pub(crate) mod tests {
             let door = Platform::new(Box::new(self.procfs), Box::new(self.users), store, registry)
                 .with_systems(sample_systems());
             Fixture { door, dir, now }
+        }
+    }
+
+    /// The installed apps `ids`, each in the build [`World::app`]'s callers run, one maker's.
+    pub fn installed(ids: &[String]) -> Apps {
+        ids.iter()
+            .map(|id| (id.clone(), Some(build(IMAGE_LAUNCH_COMMIT, Some("image")))))
+            .collect()
+    }
+
+    pub fn build(commit: &str, maker: Option<&str>) -> Build {
+        Build {
+            commit: commit.to_owned(),
+            maker: maker.map(str::to_owned),
+        }
+    }
+
+    impl Platform {
+        /// The state of `key` that (profile, app)'s stored choice alone gives, whatever build it is
+        /// for.
+        pub fn state(&self, profile: &str, app_id: &str, key: &str) -> Result<State, Status> {
+            let choices = self.app_choices(profile, app_id)?;
+            Ok(state_of(key, choices.get(key).map(|c| c.allowed)))
         }
     }
 
@@ -1077,9 +1234,13 @@ pub(crate) mod tests {
             Status::Ok
         );
         // Up to the cap with keys the store takes (the systems check is on top of it).
+        let yes = Choice {
+            allowed: true,
+            build: Some(build(IMAGE_LAUNCH_COMMIT, None)),
+        };
         for n in 0..crate::store::MAX_APP_KEYS - 1 {
             door.store
-                .set("p1", APP, &format!("roms.k{n}"), true)
+                .set("p1", APP, &format!("roms.k{n}"), yes.clone())
                 .expect("writes");
         }
         assert_eq!(

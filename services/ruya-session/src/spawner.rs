@@ -103,6 +103,16 @@ pub type AdoptLister = Box<dyn FnOnce() -> Listing + Send>;
 /// thread without the session lock (RUY-1099).
 pub type ScopeLister = Box<dyn FnOnce() -> Vec<String> + Send>;
 
+/// Who asked for a stop. Only `Player`'s may end an app of which nothing runs yet without a SIGTERM
+/// (`stop_setup`, RUY-2097).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopBy {
+    /// Session1's `Stop`: the player, or the shell for the player.
+    Player,
+    /// Anything else: a power off, an app of a deleted profile.
+    System,
+}
+
 pub trait Spawner {
     /// Is this Flatpak application installed?
     fn is_installed(&self, app_id: &str) -> bool;
@@ -118,8 +128,8 @@ pub trait Spawner {
         env: &[(String, String)],
         launch_args: &[String],
     ) -> Result<String, String>;
-    /// Asks the unit to end (SIGTERM).
-    fn stop(&self, unit: &str) -> Result<(), String>;
+    /// Asks the unit to end (SIGTERM; `StopBy::Player` ends one of which nothing runs yet at once).
+    fn stop(&self, unit: &str, by: StopBy) -> Result<(), String>;
     /// Ends the unit by force (SIGKILL).
     fn kill(&self, unit: &str) -> Result<(), String>;
     /// Platform1 refused the launch record of the identified run `unit` with its ROM (ADR-048
@@ -244,8 +254,8 @@ impl<T: Spawner + ?Sized> Spawner for Box<T> {
     ) -> Result<String, String> {
         (**self).start(user, app_id, item, env, launch_args)
     }
-    fn stop(&self, unit: &str) -> Result<(), String> {
-        (**self).stop(unit)
+    fn stop(&self, unit: &str, by: StopBy) -> Result<(), String> {
+        (**self).stop(unit, by)
     }
     fn kill(&self, unit: &str) -> Result<(), String> {
         (**self).kill(unit)
@@ -1110,6 +1120,21 @@ pub fn steam_probe_command(user: &str, scope: &str) -> Result<Vec<String>, Strin
     )
 }
 
+/// The `kill-setup` helper of a Stop (RUY-2097, `stop_setup`): this binary as `user`, in that
+/// user's manager, over all of the app's `scopes`. Waited for and bounded as `steam-probe` is; its
+/// exit status is the answer (`stop_setup::KILLED_EXIT`). Pure; user and scopes are validated again.
+pub fn kill_setup_command(user: &str, scopes: &[String]) -> Result<Vec<String>, String> {
+    if scopes.is_empty() {
+        return Err("no scope to end".to_owned());
+    }
+    if let Some(bad) = scopes.iter().find(|s| !crate::steam_probe::valid_scope(s)) {
+        return Err(format!("not a Flatpak scope: {bad:?}"));
+    }
+    let mut command = vec![SESSION_PROGRAM, crate::stop_setup::SUBCOMMAND];
+    command.extend(scopes.iter().map(String::as_str));
+    helper_command(user, Output::Journal, 3, &[], &[], &command)
+}
+
 /// Where a helper's stdout goes (`helper_command`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Output {
@@ -1718,6 +1743,8 @@ struct FakeState {
     fail_kill: bool,
     fail_forward: bool,
     calls: Vec<String>,
+    /// Who asked for each `stop`, in order.
+    stops_by: Vec<StopBy>,
     /// `app_audio` requests, as "user frozen=a,b running=a,b,c" (T-466).
     audio: Vec<String>,
     /// `swap_active` answers this.
@@ -1949,6 +1976,11 @@ impl FakeSpawner {
         self.lock().calls.clone()
     }
 
+    /// Who asked for each `stop` of `calls`, in order.
+    pub fn stops_by(&self) -> Vec<StopBy> {
+        self.lock().stops_by.clone()
+    }
+
     /// The `app_audio` requests, in order: "user frozen=a,b running=a,b,c" (T-466).
     pub fn audio_calls(&self) -> Vec<String> {
         self.lock().audio.clone()
@@ -2033,8 +2065,11 @@ impl Spawner for FakeSpawner {
         Ok(unit)
     }
 
-    fn stop(&self, unit: &str) -> Result<(), String> {
-        self.lock().calls.push(format!("stop {unit}"));
+    fn stop(&self, unit: &str, by: StopBy) -> Result<(), String> {
+        let mut state = self.lock();
+        state.calls.push(format!("stop {unit}"));
+        state.stops_by.push(by);
+        drop(state);
         self.emit(UnitEvent::Exited {
             unit: unit.to_owned(),
             code: 0,
@@ -3617,7 +3652,7 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
                 &[],
             )
             .expect("start");
-        fake.stop(&unit).expect("stop");
+        fake.stop(&unit, StopBy::Player).expect("stop");
         assert_eq!(
             rx.try_recv().ok(),
             Some(UnitEvent::Started { unit: unit.clone() })
@@ -3695,6 +3730,37 @@ app-flatpak-io.github.Foo-56.scope loaded active running app-flatpak-io.github.F
         );
         assert!(steam_probe_command("root", scope).is_err());
         assert!(steam_probe_command("ruya-p1", "../x.scope").is_err());
+    }
+
+    #[test]
+    fn the_kill_setup_helper_runs_as_the_profile_user_over_every_scope() {
+        use super::kill_setup_command;
+        let scopes = [
+            "app-flatpak-org.example.App-1.scope".to_owned(),
+            "app-flatpak-org.example.App-2.scope".to_owned(),
+        ];
+        assert_eq!(
+            kill_setup_command("ruya-p1", &scopes).expect("kill-setup"),
+            [
+                "systemd-run",
+                "--machine=ruya-p1@.host",
+                "--user",
+                "--wait",
+                "--quiet",
+                "--collect",
+                "--no-ask-password",
+                "--property=RuntimeMaxSec=3",
+                "--",
+                "/usr/bin/ruya-session",
+                "kill-setup",
+                &scopes[0],
+                &scopes[1],
+            ]
+        );
+        assert!(kill_setup_command("root", &scopes).is_err());
+        assert!(kill_setup_command("ruya-p1", &[]).is_err());
+        let bad = [scopes[0].clone(), "user.slice".to_owned()];
+        assert!(kill_setup_command("ruya-p1", &bad).is_err());
     }
 
     #[test]

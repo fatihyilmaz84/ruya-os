@@ -183,22 +183,11 @@ pub fn deployed_play_json(installation: &Path, id: &str) -> Option<Vec<u8>> {
     read_bounded(our_files(installation, id)?.open_file("play.json").ok()?)
 }
 
-/// The most of a deployment's `deploy` file read to find its origin (the origin is its first
-/// string; the rest is the commit, subpaths and metadata).
-const MAX_DEPLOY_HEAD_BYTES: u64 = 4096;
-
-/// The Flatpak remote a deployment came from: the first, NUL-terminated string of its `deploy`
-/// file (a GVariant `(ssasta{sv})`), read through `active`, the opened deployment folder. `None`
-/// when the file is missing, not a plain file, unreadable, not UTF-8 or has no NUL in its first
-/// [`MAX_DEPLOY_HEAD_BYTES`].
+/// The Flatpak remote the deployment `active` came from, read through that opened folder
+/// (`ruya_flatpak::installation::read_origin`); `None` when its `deploy` file is missing, not a
+/// plain file, unreadable or no deploy file.
 fn origin_in(active: &Dir) -> Option<String> {
-    let mut head = Vec::new();
-    active
-        .open_file("deploy")
-        .and_then(|f| f.take(MAX_DEPLOY_HEAD_BYTES).read_to_end(&mut head))
-        .ok()?;
-    let end = head.iter().position(|&b| b == 0)?;
-    String::from_utf8(head[..end].to_vec()).ok()
+    ruya_flatpak::installation::read_origin(active.open_file("deploy").ok()?).ok()?
 }
 
 /// Opens the deployment folder of the app `play.<id>` (`app/play.<id>/current/active`, where

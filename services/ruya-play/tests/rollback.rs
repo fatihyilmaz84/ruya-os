@@ -88,6 +88,7 @@ fn updated_with(prev: &Fx, cur: &Fx, signer: Option<&SecretKey>, setup: Setup) -
                 first_seen: NOW,
                 seq: 0,
                 retired: Vec::new(),
+                claim: "5b0c6f1de2a94738b1c05d9e7f3a2648".into(),
             })
             .unwrap();
     }
@@ -344,6 +345,7 @@ fn a_build_of_another_key_is_refused() {
             first_seen: NOW,
             seq: 0,
             retired: Vec::new(),
+            claim: "5b0c6f1de2a94738b1c05d9e7f3a2648".into(),
         })
         .unwrap();
     refused(u, ID, JobStatus::DifferentDeveloper, "rollback.key_changed");
@@ -449,6 +451,19 @@ fn the_rolled_back_build_carries_todays_trust_record() {
     .unwrap();
     assert_eq!(deployed["tier"], "developer");
     assert_eq!(deployed["signer_id"], dev.public().key_id());
+    let claim = u
+        .trust
+        .inner
+        .lock()
+        .unwrap()
+        .get(ID)
+        .unwrap()
+        .unwrap()
+        .claim;
+    assert_eq!(
+        deployed["claim"], claim,
+        "the id's claim, not the kept one's"
+    );
 }
 
 #[test]

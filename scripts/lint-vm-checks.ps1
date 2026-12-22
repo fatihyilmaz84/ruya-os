@@ -340,7 +340,7 @@ try {
     New-Item -ItemType Directory -Force $qs | Out-Null
     [IO.File]::WriteAllText((Join-Path $qs "vm-a-check.sh"), "#!/usr/bin/env bash`n# modes: check other`n")
     [IO.File]::WriteAllText((Join-Path $qs "vm-b-check.sh"), "#!/usr/bin/env bash`n")
-    [IO.File]::WriteAllText((Join-Path $qs "vm-play-check.sh"), "#!/usr/bin/env bash`n# modes: check helper verify perms remove launch running rollback launch-windows bundled exit-codes exit-codes-windows rom-door rom-tile parse`n")
+    [IO.File]::WriteAllText((Join-Path $qs "vm-play-check.sh"), "#!/usr/bin/env bash`n# modes: check helper verify perms remove launch running rollback launch-windows bundled exit-codes exit-codes-windows rom-build rom-door rom-tile parse`n")
     [IO.File]::WriteAllText((Join-Path $qs "vm-library-check.sh"), "#!/usr/bin/env bash`n# modes: check play romlink`n")
     # The `# needs:` reader (RUY-1163): a listed mode, a mode not listed, `all`, no line, the default mode of
     # a bare call, and the lines that cannot be read (each must carry an error; the 1c loop fails on it).
@@ -685,7 +685,7 @@ try {
         @{ check = "vm-play-check.sh parse"; skip = $false },
         @{ check = "vm-library-check.sh check"; skip = $false }
     )
-    foreach ($c in @("vm-play-check.sh", "vm-play-check.sh check", "vm-play-check.sh helper", "vm-play-check.sh verify", "vm-play-check.sh perms", "vm-play-check.sh remove", "vm-play-check.sh launch", "vm-play-check.sh running", "vm-play-check.sh rollback", "vm-play-check.sh launch-windows", "vm-play-check.sh bundled", "vm-play-check.sh exit-codes", "vm-play-check.sh exit-codes-windows", "vm-play-check.sh rom-door", "vm-play-check.sh rom-tile", "vm-library-check.sh play", "vm-library-check.sh romlink")) {
+    foreach ($c in @("vm-play-check.sh", "vm-play-check.sh check", "vm-play-check.sh helper", "vm-play-check.sh verify", "vm-play-check.sh perms", "vm-play-check.sh remove", "vm-play-check.sh launch", "vm-play-check.sh running", "vm-play-check.sh rollback", "vm-play-check.sh launch-windows", "vm-play-check.sh bundled", "vm-play-check.sh exit-codes", "vm-play-check.sh exit-codes-windows", "vm-play-check.sh rom-build", "vm-play-check.sh rom-door", "vm-play-check.sh rom-tile", "vm-library-check.sh play", "vm-library-check.sh romlink")) {
         $rules += @{ check = $c; skip = $true; why = "scripts/play-vm-files.sh" }
     }
     foreach ($r in $rules) {
@@ -732,6 +732,38 @@ try {
     [IO.File]::WriteAllText((Join-Path $sd "rom-reader"), "x")
     $got = @((Get-SampleVmFiles $qt).files | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object)
     if ($got.Count -ne 2 -or $got[0] -ne "chip8" -or $got[1] -ne "rom-reader") { $problems.Add("vm-queue rules: Get-SampleVmFiles with both lists: $($got -join ' ')") }
+    # Built files older than their sources (RUY-2168): every file the queue copies, whatever is queued.
+    New-Item -ItemType Directory -Force (Join-Path $qt "samples\src") | Out-Null
+    $source = Join-Path $qt "samples\src\a.c"
+    $write = { [IO.File]::WriteAllText($source, "old"); $h = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLower()
+        foreach ($b in "$pd\ruya-pack", "$pd\hello-play-native.play.zip", "$pd\hello-play-wine.play.zip", "$sd\rom-reader", "$sd\chip8") { [IO.File]::WriteAllText("$b.sources", "$h  samples/src/a.c`n") } }
+    $expect = { param($Name, [string[]]$Want)
+        $got = @(Get-StaleVmFiles $qt)
+        $ok = $got.Count -eq $Want.Count; for ($i = 0; $ok -and $i -lt $got.Count; $i++) { $ok = $got[$i] -match $Want[$i] }
+        if (-not $ok) { $problems.Add("vm-queue rules: stale files, ${Name}: got $($got -join ' | ') (want $($Want.Count): $($Want -join ' | '))") } }
+    & $write
+    & $expect "fresh" @()
+    [IO.File]::WriteAllText($source, "new")
+    & $expect "a changed source" @("native\.play\.zip is older than its sources: samples/src/a\.c has changed; build it again: wsl .*/play-vm-files\.sh$", "ruya-pack is", "wine\.play\.zip is", "rom-reader is .*/sample-vm-files\.sh$", "chip8 is")
+    Remove-Item -LiteralPath $source
+    & $expect "a source that is gone" @("native\.play\.zip was built from samples/src/a\.c, which is not there", "ruya-pack", "wine", "rom-reader", "chip8")
+    & $write; Remove-Item -LiteralPath "$sd\chip8.sources"; [IO.File]::WriteAllText("$sd\rom-reader.sources", "")
+    & $expect "an empty list, no list" @("rom-reader has an empty \.sources list", "chip8 has no \.sources list")
+    & $write; [IO.File]::WriteAllText("$sd\chip8.sources", "abc samples/src/a.c`n")
+    & $expect "a broken list" @("chip8\.sources has a line that is no hash")
+    # The queue itself, in the stand-in checkout with only chip8 stale: refused before the boot. The boot is a stand-in, and
+    # so are the two commands with which a queue that went on would find and end the VMs of this PC.
+    & $write; [IO.File]::WriteAllText("$sd\chip8.sources", "$("0" * 64)  samples/src/a.c`n")
+    foreach ($s in "vm-queue.ps1", "vm-queue-lib.ps1", "lib-bash.ps1", "vm-lib.ps1") { Copy-Item -LiteralPath (Join-Path $Scripts $s) -Destination $qs }
+    [IO.File]::WriteAllText((Join-Path $qs "smoke-test.ps1"), "Set-Content -LiteralPath '$(Join-Path $qt "booted")' -Value x; exit 1`n")
+    Push-Location $qt
+    try {
+        $said = & { function Get-Process { }; function Stop-Process { }; & (Join-Path $qs "vm-queue.ps1") -Checks "vm-play-check.sh rom-tile" -Key "none" } *>&1 | Out-String -Width 4096
+        $code = $LASTEXITCODE
+    } finally { Pop-Location }
+    if ($code -ne 1 -or $said -notmatch 'REFUSED output.sample-vm.chip8 is older than its sources' -or $said -match 'REFUSED .*(ruya-pack|play\.zip|rom-reader) ' -or (Test-Path (Join-Path $qt "booted"))) {
+        $problems.Add("vm-queue rules: a queue of rom-tile with a stale chip8 was not refused before the boot: exit $code, booted $(Test-Path (Join-Path $qt "booted")), said: $said")
+    }
     # chip8's test ROM text (RUY-1534) is copied when the repository has it, as data (no chmod), never as a built file.
     if (@((Get-SampleVmFiles $qt).data).Count -ne 0) { $problems.Add("vm-queue rules: Get-SampleVmFiles lists the ROM text when samples\chip8\rom\test.ch8.hex does not exist") }
     $rd = Join-Path $qt "samples\chip8\rom"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# modes: check play clean
-# needs: profile check play
+# modes: check play art clean
+# needs: profile check play art
 # (Play is a request of an admitted, non-guest profile; vm-queue.ps1 signs the one it uses in before this check, RUY-1662)
 # Checks the ROM Manager (org.ruyaos.RomManager, ADR-048 A12, ADR-015) on an image, as far as an image can run it today
 # (RUY-1662, the architect's check 4 of RUY-1421, part A): the real app, launched by Session1 from the image's own installation,
@@ -8,9 +8,9 @@
 # What is proven elsewhere is not rebuilt here: the image installation and the app's admission by its launch record and its
 # [Instance] keys are `vm-platform-check.sh imageinst` and `manage` (this script sources that file for their helpers: the calls
 # on the launched instance's own xdg-dbus-proxy socket, its launch record, the Flatpak fixtures; RUY-1678). Not run here, for want
-# of the pieces: an import (the shell's import sheet, RUY-1740), an identified entry with its art (OpenArt, RUY-1450) and the
-# app's own screens (the app host, RUY-1406: the app cannot be driven honestly by keys until then).
-# Mode `play` (also `check`; a signed-in profile, a console that shows the shell, nothing open over Home, the sample binary and its ROM text): the first assertion is that no Hub is open over Home (an earlier check, vm-kit-check.sh before RUY-1828, left one open when player 1's pad went with an app in front: then the shell never sees the app focus and Play answers `failed`): the shell's journal since its start has no 'the Hub opens over' line, else the FAIL says `a Hub is open over Home: an earlier check left it` and vm-goto.ps1 home resets the console; the sample
+# of the pieces: an import (the shell's import sheet, RUY-1740), the match of an entry and
+# the fetch of its art (RUY-1797).
+# Mode `check` is play, then art. Mode `play` (a signed-in profile, a console that shows the shell, nothing open over Home, the sample binary and its ROM text): the first assertion is that no Hub is open over Home (an earlier check, vm-kit-check.sh before RUY-1828, left one open when player 1's pad went with an app in front: then the shell never sees the app focus and Play answers `failed`): the shell's journal since its start has no 'the Hub opens over' line, else the FAIL says `a Hub is open over Home: an earlier check left it` and vm-goto.ps1 home resets the console; the sample
 # samples/chip8 (built in FedoraLinux-44 as for `vm-platform-check.sh chip8`, next to this script as chip8, env PLAT_CHIP8; its
 # ROM's text next to it as test.ch8.hex, env PLAT_CHIP8_HEX; without either the mode exits 2, SKIPPED, and says so) is installed
 # as a Flatpak that is an emulator of chip8 (x-ruya-systems) and runs the ROM it was started with, without a window
@@ -24,8 +24,14 @@
 # journal shows ruya-session's launch record of the chip8 fixture with that ROM; after both ended, Session1.GetLastPlayed has
 # the ROM and the manager's Flatpak app, the ROM later, and again after a restart of ruya-session (RUY-2120). The fixtures, the choice and the planted entry
 # are removed at the end (also on an early end), and the VM is clean (no fixture ref, no remote, nothing of the fixtures runs).
+# Mode `art` (RUY-1800; the profile and the console as for play, no sample): vm-roms-check.sh seed cover plants one chip8 entry
+# with a WebP cover of 200 x 300; the manager is launched as in play, and Return, injected by vm-inject-key.py as a player's A
+# (at most twice, PLAT_RM_ART_WAIT seconds apart: the first may come before the window is in front), opens that system. The
+# app's own log then says `ruya-platform-binding: box art: the first cover is read (webp, 200 x 300)`: the kit asked OpenArt
+# through the sandbox's proxy, got the fd and Qt's WebP plugin of the app's runtime read the picture. A picture the runtime
+# cannot read says `it is no webp picture` there, and that line is the FAIL. The picture on the screen is not looked at.
 # `clean` removes every fixture. Copy and run (vm-queue.ps1 copies every vm-* file, the samples' files and lib/vm-*.sh):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-rom-manager-check.sh scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-rom-manager-check.sh scripts/vm-platform-check.sh scripts/vm-platform-probe.py scripts/vm_dbus.py scripts/vm-roms-probe.py scripts/vm-roms-check.sh scripts/vm-inject-key.py scripts/vm_uinput_trust.py samples/chip8/chip8 samples/chip8/rom/test.ch8.hex root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-flatpak-rt.sh scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-rom-manager-check.sh play
 set -u
@@ -40,6 +46,11 @@ rm_tries="${PLAT_RM_TRIES:-8}"
 rm_pause="${PLAT_RM_PAUSE:-3}"
 rm_lib_wait="${PLAT_RM_LIB_WAIT:-60}"
 rm_out=""; rm_req=""; rm_status=""
+# art: the key's script, how long one press gets to bring the cover, and the cover: a WebP picture of one colour, 200 x 300.
+rm_inject="${PLAT_INJECT:-$here/vm-inject-key.py}"
+rm_art_wait="${PLAT_RM_ART_WAIT:-30}"
+rm_cover=UklGRsYAAABXRUJQVlA4ILoAAAAQEQCdASrIACwBPu12uFappyUjoCgBMB2JaW7hdrEaHAAAE9gHvtk5D32ych77ZOQ99snIfRqa5OQ9+AIB77ZOR/zych77cy/T2yciIHk5D32zGWntk5D6F9LteLlAy8XJyHwH6Xa8XJziIuTkPfgCAe+2Tkf88nIe+3Mv09snIiB5OQ99sxlp7ZOQ+hfS7XcAAP7+Gwf+HLHsVX/8OO/PV6+t9OTB1pl/bKCH6IUB4hQAAAAAAAAAAAA=
+rm_cover_read="ruya-platform-binding: box art: the first cover is read (webp, 200 x 300)"
 
 # The game's item as Library1 and Session1 name it; the conditions the mode waits for.
 rm_candidate() { play_with_as_shell PlayWithCandidates ss "$pid" "$rm_item" | grep -qF "\"$c8_app\""; }
@@ -84,9 +95,19 @@ rm_play() {
         n=$((n + 1)); sleep "$rm_pause"
     done
 }
+# rm_launch: launches the manager through Session1 as the shell does and waits for its instance; sets inst, dir and sc.
+rm_launch() {
+    local before out
+    before="$(fp_instance_dir "$run_user/$uid" "$image_app")"
+    out="$(launch "$image_app")"; inst="$(echo "$out" | inst_of)"
+    [ -n "$inst" ] && ok "Launch $image_app through Session1: $inst" || { bad "Launch $image_app: $out"; return 1; }
+    dir="$(mg_instance "$uid" "$image_app" "$before")"
+    [ -n "$dir" ] || { bad "no instance record of $image_app with its sandbox's process (it ended first, or $mg_wait s passed)"; return 1; }
+    sc="$(mg_scope "$dir")"
+}
 
 check_rom_manager_play() {
-    local rom id out t0 inst dir sc game before
+    local rom id out t0 inst dir sc game
     . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*, rt_init
     [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
     uid="$(id -u "$user")"
@@ -111,12 +132,7 @@ check_rom_manager_play() {
 
     echo "--- the real RomManager, launched through Session1 as the shell does"
     t0="$(date +%s)"
-    before="$(fp_instance_dir "$run_user/$uid" "$image_app")"
-    out="$(launch "$image_app")"; inst="$(echo "$out" | inst_of)"
-    [ -n "$inst" ] && ok "Launch $image_app through Session1: $inst" || { bad "Launch $image_app: $out"; return; }
-    dir="$(mg_instance "$uid" "$image_app" "$before")"
-    [ -n "$dir" ] || { bad "no instance record of $image_app with its sandbox's process (it ended first, or $mg_wait s passed)"; return; }
-    sc="$(mg_scope "$dir")"
+    rm_launch || return
     mg_door_line "$t0" "$pid" "$sc" "launch record of $image_app (rom none)" && ok "ruya-session sent the door its launch record ($sc)" \
         || bad "no '$pid $sc: launch record of $image_app (rom none)' in the door's journal"
 
@@ -149,12 +165,66 @@ check_rom_manager_play() {
     rm_order "GetLastPlayed after a restart of ruya-session"
 }
 
+# The app's log since $t0; rm_art_said: it has a word about a cover, read or refused.
+rm_log() { run_log "$t0" "$inst" "$sc"; }
+rm_logged() { rm_log | grep -qF "$1"; }
+rm_art_said() { rm_log | grep -qE "ruya-platform-binding: (box art|the box art of|OpenArt)"; }
+check_rom_manager_art() {
+    local id out t0 inst dir sc n=0
+    . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*
+    [ -f "$roms_check" ] || { bad "vm-roms-check.sh must be next to this script"; return; }
+    [ -f "$rm_inject" ] || { bad "$rm_inject is missing: copy it there"; return; }
+    uid="$(id -u "$user")"
+
+    echo "--- the entry: one chip8 game with a WebP cover in the box art store"
+    mkdir -p "$work" && echo ruya-check > "$work/art.ch8" && echo "$rm_cover" | base64 -d > "$work/art.pic" \
+        || { bad "cannot write the fixture's files in $work"; return; }
+    id="$(bash "$roms_check" seedids chip8)"
+    out="$(bash "$roms_check" seed cover "$work/art.ch8" "$work/art.pic" 2>&1)"
+    echo "$out" | grep -q "ALL CHECKS PASSED" && ok "GameData1 holds the chip8 entry $id with a cover" \
+        || { bad "the seed failed: $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
+
+    echo "--- the real RomManager opens the system: its kit asks OpenArt and Qt reads the picture inside the sandbox"
+    t0="$(date +%s)"
+    rm_launch || return
+    wait_for "$mg_wait" rm_logged "ruya-apphost: " || { bad "nothing of the app's host in its log $mg_wait s after the launch"; return; }
+    until rm_art_said || [ "$n" -ge 2 ]; do
+        n=$((n + 1))
+        python3 "$rm_inject" return >/dev/null 2>&1 || { bad "the key could not be injected (is /dev/uinput there?)"; return; }
+        wait_for "$rm_art_wait" rm_art_said
+    done
+    rm_logged "$rm_cover_read" && ok "the app read the cover: webp, 200 x 300 (the runtime's WebP plugin, OpenArt's fd through the proxy)" \
+        || bad "no '$rm_cover_read' in the app's log after $n presses of Return: $(rm_log | grep -F ruya-platform-binding | tail -3 | tr '\n' ' ')"
+    stop_app "$inst" || bad "$image_app ($inst) is still in ListRunning 15 s after Stop"
+}
+
 # What the mode made, removed: the choice, every instance and fixture, the planted entry and the game's data.
 rm_clean() {
     [ -z "${pid:-}" ] || play_with_as_shell SetPlayWith sssb "$pid" system:chip8 "" false >/dev/null
     stop_all "$image_app" "$c8_app"; drop_apps
     bash "$roms_check" clean >/dev/null 2>&1
     [ -z "${home:-}" ] || rm -rf "$home/.var/app/$c8_app"
+}
+
+# rm_run <check|play|art>: the checks of that mode, from the sign-in to the clean VM; ends the script.
+rm_run() {
+    if [ "$1" != art ]; then
+        # Built on a Linux host, never here (the image has no compiler): without it the check cannot run.
+        [ -x "$c8_bin" ] || { echo "SKIPPED: no chip8 at $c8_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
+        [ -f "$c8_hex" ] || { echo "SKIPPED: no test ROM text at $c8_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; exit 2; }
+    fi
+    signed_in || exit 1
+    assert_nothing_over_home || { echo; echo "SOME CHECKS FAILED"; exit 1; }
+    stop_all "$image_app" "$c8_app"; drop_apps
+    # An early end still removes what the mode made.
+    trap rm_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
+    [ "$1" = art ] || check_rom_manager_play
+    [ "$1" = play ] || check_rom_manager_art
+    rm_clean; trap - EXIT TERM INT
+    left="$(mg_left | tr '\n' ' ')"
+    [ -z "$left" ] && ok "the VM is clean: no fixture ref, no $remote remote, no instance of $image_app or the fixtures runs" \
+        || bad "left on the VM after the mode: $left"
+    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail"
 }
 
 rm_item=""
@@ -164,20 +234,8 @@ clean)
     # With nobody signed in there is no user manager to stop an instance in: the fixtures and the entry still go.
     if signed_in >/dev/null 2>&1; then rm_clean; else drop_apps; bash "$roms_check" clean >/dev/null 2>&1; fi
     echo "removed the ROM Manager check's fixtures"; exit 0 ;;
-check|play)
-    # Built on a Linux host, never here (the image has no compiler): without it the check cannot run.
-    [ -x "$c8_bin" ] || { echo "SKIPPED: no chip8 at $c8_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
-    [ -f "$c8_hex" ] || { echo "SKIPPED: no test ROM text at $c8_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; exit 2; }
-    signed_in || exit 1
-    assert_nothing_over_home || { echo; echo "SOME CHECKS FAILED"; exit 1; }
-    stop_all "$image_app" "$c8_app"; drop_apps
-    # An early end still removes what the mode made.
-    trap rm_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
-    check_rom_manager_play
-    rm_clean; trap - EXIT TERM INT
-    left="$(mg_left | tr '\n' ' ')"
-    [ -z "$left" ] && ok "the VM is clean: no fixture ref, no $remote remote, no instance of $image_app or the fixtures runs" \
-        || bad "left on the VM after the mode: $left"
-    echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
-*) echo "usage: $0 [check|play|clean]"; exit 2 ;;
+check) rm_run check ;;
+play) rm_run play ;;
+art) rm_run art ;;
+*) echo "usage: $0 [check|play|art|clean]"; exit 2 ;;
 esac
