@@ -3403,12 +3403,19 @@ function Test-AppLintCoverage {
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     foreach ($lint in $cases.Keys) {
         $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-app-lints-" + [guid]::NewGuid().ToString("N"))
-        foreach ($d in "shell\qml", "shell\kit\qml", "shell\tests") { New-Item -ItemType Directory -Force (Join-Path $fx $d) | Out-Null }
+        # A clean file in each folder: a lint that found nothing to read ends red too (RUY-2054).
+        $clean = @{ "shell\qml\CleanPane.qml" = "Item { }"; "shell\kit\qml\Clean.qml" = "Item { }"; "shell\tests\tst_clean.qml" = "Item { }"
+                    "shell\qml\themes\ThemeSet.qml" = "QtObject { required property color ink }"; "shell\qml\themes\Themes.qml" = "QtObject { readonly property var tokenNames: [`"ink`"] }" }
+        foreach ($k in $clean.Keys) {
+            New-Item -ItemType Directory -Force (Split-Path -Parent (Join-Path $fx $k)) | Out-Null
+            [IO.File]::WriteAllText((Join-Path $fx $k), "import QtQuick`n$($clean[$k])`n", $utf8)
+        }
         $file = Join-Path $fx $cases[$lint][0]
         New-Item -ItemType Directory -Force (Split-Path -Parent $file) | Out-Null
         [IO.File]::WriteAllText($file, $cases[$lint][1], $utf8)
-        & (Join-Path $PSScriptRoot $lint) -Root $fx 6>&1 | Out-Null
-        $found = ($LASTEXITCODE -eq 1)
+        $said = @(& (Join-Path $PSScriptRoot $lint) -Root $fx 6>&1 | ForEach-Object { "$_" }) -join "`n"
+        $found = ($LASTEXITCODE -eq 1) -and $said.Contains((Split-Path -Leaf $file)) -and -not $said.Contains("stopped by an exception")
+        if (-not $found) { Write-Host "    ${lint}: exit $LASTEXITCODE, $said" -ForegroundColor Yellow }
         Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
         Record "app lint coverage self-check ($lint finds a finding planted in $($cases[$lint][0]))" $found
     }
