@@ -47,11 +47,12 @@ here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/vm-platform-check.sh" || { echo "FAIL: vm-platform-check.sh must be next to this script"; exit 1; }
 
 # Where the shell writes ui.json (the compositor unit's RuntimeDirectory, RuyaKit::UiJson::Directory), the input devices'
-# sysfs, the check's own folder (the probe where a profile user can read it) and how long a wait is; the host tests move them.
+# sysfs, the check's own folder (the probe where a profile user can read it) and the deadline of a wait (wait_for,
+# lib/vm-wait.sh through vm-platform-check.sh: every wait ends on its event, ADR-058); the host tests move them.
 ui_dir="${KIT_UI_DIR:-/run/ruya-ui}"
 sys_input="${KIT_SYS_INPUT:-/sys/class/input}"
 kwork="${KIT_WORK:-/var/lib/ruya-kit-check}"
-kwait="${KIT_WAIT:-30}"
+kwait="${KIT_WAIT:-60}"
 khelp="$kwork/helpers"
 pad1_phys="ruya-input/pad1"
 k_inst=""; k_dir=""; k_sc=""; k_apid=""; k_t0=""; k_b=""; k_orig=""; k_padpid=""; k_padid=""; k_padt0=""; k_standin=""; k_hold=""; k_real_node=""; k_standin_node=""
@@ -65,13 +66,8 @@ kit_helpers() {
 # The app's log since its launch: the journal of its Session1 unit and of its Flatpak scope (Qt writes to either).
 app_log() { journalctl -b --since "@$k_t0" -o cat --no-pager _SYSTEMD_USER_UNIT="$k_inst" + _SYSTEMD_USER_UNIT="$k_sc" 2>/dev/null; }
 # app_line <fixed text>: waits up to $kwait s for that line in the app's log.
-app_line() {
-    local n=0
-    until app_log | grep -qF "$1"; do
-        [ "$n" -ge "$kwait" ] && return 1
-        sleep 1; n=$((n + 1))
-    done
-}
+app_line() { wait_for "$kwait" app_logged "$1"; }
+app_logged() { app_log | grep -qF "$1"; }
 # The event nodes whose input device has the phys ruya-input/pad1, one a line.
 pad1_nodes() {
     local d e
@@ -88,15 +84,6 @@ app_pad1_fds() {
     for f in "$proc/$k_apid"/fd/*; do
         t="$(readlink "$f" 2>/dev/null)" || continue
         echo "$nodes" | grep -qxF "$t" && echo "$t"
-    done
-}
-# kit_until <seconds> <command...>: the command once a second until it succeeds.
-kit_until() {
-    local n=0 s="$1"
-    shift
-    until "$@"; do
-        [ "$n" -ge "$s" ] && return 1
-        sleep 1; n=$((n + 1))
     done
 }
 running_list() { as_shell busctl --system call "$ssvc" "$spath" "$ssvc" ListRunning 2>&1; }
@@ -143,7 +130,7 @@ check_ui_before() {
     echo "--- before a first app of $pid: A's folder in $ui_dir"
     # ListRunning holds every profile's apps: one an earlier check of the queue ended a moment ago (vm-platform-check.sh manage
     # stops its app as another profile and deletes that profile) may still be "stopping": wait for the list to empty.
-    kit_until "$kwait" kit_idle && ok "no app runs (ListRunning is empty)" \
+    wait_for "$kwait" kit_idle && ok "no app runs (ListRunning is empty)" \
         || bad "an app still runs (of any profile, the list says which), so this is not before $pid's first app: $(running_list)"
     [ -d "$folder" ] && ok "$folder exists" || { bad "no $folder before $pid's first app (the shell writes it at the sign-in)"; return 1; }
     got="$(stat -c '%U %a' "$folder" 2>&1)"
@@ -189,7 +176,7 @@ check_ui_app() {
     case "$out" in 'ssuu "ok" '*) k_b="$(echo "$out" | cut -d'"' -f4)" ;; esac
     [ -n "$k_b" ] && ok "CreateProfile made profile B, $k_b" || { bad "CreateProfile Check Kit: $out"; return; }
     bu="ruya-$k_b"
-    kit_until "$kwait" test -d "$ui_dir/$bu" && ok "the shell made B's folder $ui_dir/$bu (the profile list was refreshed)" \
+    wait_for "$kwait" test -d "$ui_dir/$bu" && ok "the shell made B's folder $ui_dir/$bu (the profile list was refreshed)" \
         || bad "no $ui_dir/$bu $kwait s after CreateProfile: the shell did not refresh its profile list"
     ino2="$(stat -c %i "$folder" 2>&1)"
     [ "$ino1" = "$ino2" ] && ok "A's folder is the same one after the refresh (inode $ino1): the app's folder watch holds" \
@@ -220,29 +207,36 @@ prompt_closed() {
 # choice of its own, so its family's applies, and the probe's pad is of the generic family, 06 section 11.2), and seats the
 # pad only once the prompt has let it go.
 pad_start() {
+    # Both emptied before the job: an earlier run's lines must not be read while the job is not scheduled yet (RUY-1979).
     : > "$kwork/pad.cmd"
+    : > "$kwork/pad.out"
     k_padt0="$(date +%s)"
     python3 "$khelp/vm-input-probe.py" pad 600 --commands "$kwork/pad.cmd" > "$kwork/pad.out" 2>&1 &
     k_padpid=$!
     wait_file "$kwork/pad.out" '^pad (id|not listed)' "$kwait"
     k_padid="$(sed -n 's/^pad id //p' "$kwork/pad.out")"
     [ -n "$k_padid" ] || { bad "the stand-in pad is not in Input1's device list: $(tr '\n' ' ' < "$kwork/pad.out")"; return 1; }
-    kit_until "$kwait" prompt_opened && ok "the shell asks Who's playing? for the new pad $k_padid (it made it the navigator)" \
+    wait_for "$kwait" prompt_opened && ok "the shell asks Who's playing? for the new pad $k_padid (it made it the navigator)" \
         || { bad "no 'navigator $k_padid' in Ruya Input's journal $kwait s after the pad came: the shell did not ask Who's playing? for a new controller (something covers Home?)"; return 1; }
     echo "tap east" >> "$kwork/pad.cmd"
-    kit_until "$kwait" prompt_closed && ok "Not now on the pad (Back) closed the prompt (navigator cleared)" \
+    wait_for "$kwait" prompt_closed && ok "Not now on the pad (Back) closed the prompt (navigator cleared)" \
         || { bad "the prompt for $k_padid is still open $kwait s after the pad's Back (no 'navigator cleared (SetNavigator \"\")' after its 'navigator' line): $(tr '\n' ' ' < "$kwork/pad.out")"; return 1; }
     echo "join $pid" >> "$kwork/pad.cmd"
     wait_file "$kwork/pad.out" '^joined ' "$kwait" && grep -q '^joined ok 1$' "$kwork/pad.out" \
         && ok "the uinput pad is seated as $pid's player 1" || { bad "the stand-in pad was not seated as player 1: $(tr '\n' ' ' < "$kwork/pad.out")"; return 1; }
 }
+job_gone() { ! kill -0 "$1" 2>/dev/null; }
+# end_job <pid>: a background job that was told to end gets 5 s to do it, then TERM, then KILL, so the wait for it ends
+# whatever the job does with a signal (RUY-1992).
+end_job() {
+    wait_for 5 job_gone "$1" || { kill "$1" 2>/dev/null; wait_for 5 job_gone "$1" || kill -KILL "$1" 2>/dev/null; }
+    wait "$1" 2>/dev/null
+}
 # Ends the pad through its commands ("quit": its device and root's marker go with it); a kill only when it does not end.
 pad_stop() {
-    local n=0
     [ -n "$k_padpid" ] || return 0
     echo quit >> "$kwork/pad.cmd"
-    while kill -0 "$k_padpid" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
-    kill "$k_padpid" 2>/dev/null; wait "$k_padpid" 2>/dev/null; k_padpid=""
+    end_job "$k_padpid"; k_padpid=""
 }
 # The stand-in second pad1 (vm-input-probe.py mkdev pad, as A's user). mkdev holds its device until its time ran out "or stdin
 # closes" (cmd_mkdev), and a background job of this script has /dev/null for stdin: it would see EOF at once and destroy the
@@ -253,16 +247,15 @@ standin_start() {
     local hold="$kwork/standin.hold"
     rm -f "$hold"; mkfifo -m 0600 "$hold" || return 1
     exec {k_hold}<>"$hold"
+    : > "$kwork/standin.out"
     runuser -u "$user" -- python3 "$khelp/vm-input-probe.py" mkdev pad --seconds 600 < "$hold" {k_hold}>&- > "$kwork/standin.out" 2>&1 &
     k_standin=$!
 }
 # Ends the stand-in the way mkdev ends by design: its stdin closes, it destroys its device; a kill only when it does not end.
 standin_stop() {
-    local n=0
     [ -n "$k_hold" ] && { exec {k_hold}>&-; k_hold=""; rm -f "$kwork/standin.hold"; }
     [ -n "$k_standin" ] || return 0
-    while kill -0 "$k_standin" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
-    kill "$k_standin" 2>/dev/null; wait "$k_standin" 2>/dev/null; k_standin=""
+    end_job "$k_standin"; k_standin=""
 }
 
 # node_perms <node>: owner, group, mode (with its ACL mark) and security context of a device node, from `ls -lZ`.
@@ -277,7 +270,7 @@ standin_acl_same() {
 check_pad() {
     local n
     echo "--- the app's pad: ruya-input/pad1"
-    kit_until "$kwait" one_pad1_read && ok "the pad appears: one $pad1_phys node ($(pad1_nodes)), and the app reads it" \
+    wait_for "$kwait" one_pad1_read && ok "the pad appears: one $pad1_phys node ($(pad1_nodes)), and the app reads it" \
         || { bad "the app does not read the one $pad1_phys in $kwait s: nodes '$(pad1_nodes | tr '\n' ' ')', the app's '$(app_pad1_fds | tr '\n' ' ')'; Ruya Input's routes since the launch (a route 'overlay': something of the shell covers the app): $(inputd_log "$k_t0" | grep -E '^ruya-inputd: (route|virtual pad|navigator)' | tr '\n' ' ')"; return 1; }
     k_real_node="$(pad1_nodes)"
     echo "--- a stand-in second $pad1_phys, made by $user"
@@ -289,16 +282,16 @@ check_pad() {
     echo "    stand-in $k_standin_node: $(node_perms "$k_standin_node")"; getfacl -cp "$k_standin_node" 2>&1 | sed 's/^/        /'
     getfacl -cp "$k_real_node" 2>&1 | grep -qx "user:$user:rw-" && ok "the real pad1 node has the access ACL user:$user:rw-" \
         || bad "the real pad1 node $k_real_node has no ACL entry user:$user:rw-: $(getfacl -cp "$k_real_node" 2>&1 | tr '\n' ' ')"
-    kit_until "$kwait" standin_acl_same && ok "the stand-in $k_standin_node has the same owner, group, mode, context and ACL as the real pad1 $k_real_node" \
+    wait_for "$kwait" standin_acl_same && ok "the stand-in $k_standin_node has the same owner, group, mode, context and ACL as the real pad1 $k_real_node" \
         || bad "the stand-in $k_standin_node differs from the real pad1 $k_real_node: '$(node_perms "$k_standin_node")' against '$(node_perms "$k_real_node")'; ACL '$(getfacl -cp "$k_standin_node" 2>&1 | tr '\n' ' ')' against '$(getfacl -cp "$k_real_node" 2>&1 | tr '\n' ' ')'"
-    kit_until "$kwait" two_pad1_none_read && ok "two $pad1_phys nodes: the app holds none open, so no key of either reaches it" \
+    wait_for "$kwait" two_pad1_none_read && ok "two $pad1_phys nodes: the app holds none open, so no key of either reaches it" \
         || bad "two $pad1_phys nodes, but the app still holds '$(app_pad1_fds | tr '\n' ' ')'"
     app_line "two ruya-input/pad1 nodes; reading none" || bad "no 'two ruya-input/pad1 nodes; reading none' in the app's log"
     sleep 2
     n="$(app_log | grep -cF "two ruya-input/pad1 nodes; reading none")"
     [ "$n" = 1 ] && ok "the app logged 'two ruya-input/pad1 nodes; reading none' once" || bad "the app logged 'two ruya-input/pad1 nodes; reading none' $n times, want once"
     standin_stop
-    kit_until "$kwait" one_pad1_read && ok "the stand-in gone, the app reads the one $pad1_phys again" \
+    wait_for "$kwait" one_pad1_read && ok "the stand-in gone, the app reads the one $pad1_phys again" \
         || bad "the stand-in is gone but the app does not read the one $pad1_phys in $kwait s"
 }
 
@@ -307,10 +300,16 @@ check_pad() {
 # pipewire.sec.pid is the server's MainPID, never the app's. The reader (vm_pw_probe.py, the one vm-session-check.sh parks
 # a frozen app's sound by) lists that server's output streams with their application.process.binary: the app's is the
 # binary of its own process.
+# cue_played <server pid> <binary>: does the monitor's output so far hold an output stream of that server and binary?
+cue_played() {
+    python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json" "$1" 2>/dev/null \
+        | awk -v w="$2" '$1 ~ /^stream_binary=[0-9]+$/ && $2 == w {f = 1} END {exit !f}'
+}
+cue_or_over() { cue_played "$1" "$2" || job_gone "$3"; }
 check_sound() {
     local confirm gain shell_uid out ppid bin want
     echo "--- AppSfx: the app's cue on a synthetic Accept"
-    kit_until "$kwait" one_pad1_read || { bad "the app does not read the one $pad1_phys: no Accept can reach it"; return 1; }
+    wait_for "$kwait" one_pad1_read || { bad "the app does not read the one $pad1_phys: no Accept can reach it"; return 1; }
     confirm="$(ui_get pad1Confirm)"; [ -n "$confirm" ] || confirm=south
     case "$confirm" in south|east) ;; *) bad "ui.json's pad1Confirm is '$confirm', not south, east or empty"; return 1 ;; esac
     gain="$(ui_get uiSoundGain)"
@@ -320,17 +319,21 @@ check_sound() {
     bin="$(readlink "$proc/$k_apid/exe" 2>/dev/null)"; want="${bin##*/}"
     [ -n "$want" ] || { bad "cannot read the binary of the app's process $k_apid ($proc/$k_apid/exe)"; return 1; }
     shell_uid="$(id -u ruya-shell)"
-    as_shell env XDG_RUNTIME_DIR="/run/user/$shell_uid" timeout 8 pw-dump --monitor > "$kwork/pw.json" 2>/dev/null &
+    # Not through as_shell: $! is then runuser itself, which hands the TERM below on to the monitor.
+    : > "$kwork/pw.json"
+    runuser -u ruya-shell -- env XDG_RUNTIME_DIR="/run/user/$shell_uid" timeout "$((kwait + 10))" pw-dump --monitor > "$kwork/pw.json" 2>/dev/null &
     local mon=$!
-    sleep 2
+    # The monitor is connected once its first dump is in the file; the cue plays only after the tap.
+    wait_for 5 test -s "$kwork/pw.json"
     echo "tap $confirm" >> "$kwork/pad.cmd"
     wait_file "$kwork/pad.out" "^tapped $confirm\$" "$kwait" && ok "Accept ($confirm, ui.json's pad1Confirm) tapped on the pad" \
         || bad "the stand-in pad did not tap $confirm: $(tr '\n' ' ' < "$kwork/pad.out")"
-    wait "$mon" 2>/dev/null
+    wait_for "$kwait" cue_or_over "$ppid" "$want" "$mon"
+    kill "$mon" 2>/dev/null; end_job "$mon"
     out="$(python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json" "$ppid" 2>&1)"
     echo "$out" | sed 's/^/    /'
     echo "$out" | awk -v w="$want" '$1 ~ /^stream_binary=[0-9]+$/ && $2 == w {f = 1} END {exit !f}' && ok "an output stream of ruya-pulse@$user (pid $ppid, the client's pipewire.sec.pid) whose application.process.binary is $want played: the app's cue" \
-        || bad "no output stream of ruya-pulse@$user (pid $ppid) with application.process.binary $want in the 8 s around the Accept (the lines above: every stream of that server)"
+        || bad "no output stream of ruya-pulse@$user (pid $ppid) with application.process.binary $want in the $kwait s after the Accept (the lines above: every stream of that server)"
 }
 
 # Everything the modes made, undone: the app, the pads, profile B (A signed in again), ui.json. The app goes first: with
@@ -376,11 +379,15 @@ check|ui|pad|sound)
     # An early end still undoes what the mode made.
     trap kit_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
     case "$mode" in check|ui) check_ui_before ;; esac
-    case "$mode" in check|pad|sound) pad_start ;; esac
+    seated=1
+    case "$mode" in check|pad|sound) pad_start || seated=0 ;; esac
     if kit_launch; then
         case "$mode" in check|ui) check_ui_app ;; esac
-        case "$mode" in check|pad) check_pad ;; esac
-        case "$mode" in check|sound) check_sound ;; esac
+        # Without a seated pad nothing of the pad or sound parts can happen: their waits would only run out.
+        if [ "$seated" = 1 ]; then
+            case "$mode" in check|pad) check_pad ;; esac
+            case "$mode" in check|sound) check_sound ;; esac
+        fi
     fi
     kit_clean; trap - EXIT TERM INT
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;

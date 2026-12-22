@@ -165,9 +165,13 @@ try {
     }
 } finally { Remove-Item $hu -ErrorAction SilentlyContinue }
 
-# 1b3b. No short wait (ADR-058): a `<NAME>_WAIT=<n>` below 10 s (also a `"${1:-<n>}"` default) in test-vm-checks.sh or a
-# vm-*.sh is a wait a loaded host misses (RUY-1917, RUY-1893) or a quiet period that stands in for a fence; a wait ends
-# on its event or a sentinel its fake writes, and the deadline only bounds it. A line that must keep one says why and
+# 1b3b. No short wait (ADR-058): a `<NAME>_WAIT=<n>` or `<name>_wait=<n>` below 10 s (also quoted either way, or as a
+# `"${1:-<n>}"` or `"${X_WAIT:-<n>}"` default) in test-vm-checks.sh or a vm-*.sh is a wait a loaded host misses (RUY-1917,
+# RUY-1893) or a quiet period that stands in for a fence; a wait ends on its event or a sentinel its fake writes, and the
+# deadline only bounds it. A wait value compared with a counter (`-lt "$x_wait"`) is a number of polls, not seconds
+# (RUY-1979: NOTIF_WAIT=10 polls of 0.2 s were 2 s): wait_for (lib/vm-wait.sh) waits by the clock. So is a loop counter (`x=$((x + 1))`)
+# compared with a positional parameter, the parameter itself, scaled, or a name assigned from it (RUY-1992: wait_file's "20 s"
+# ran out in under 6 s). A line that must keep one says why and
 # names the ticket that removes it, `# vmt-wait: RUY-<n> <why>`, at its end or on the comment line right above the command
 # (it covers the lines the command continues onto with \, which cannot carry a comment); a marker without a ticket and a
 # reason does not count.
@@ -177,14 +181,34 @@ function Get-VmShortWaitProblems([string]$Path) {
     $above = $false
     $command = $false
     $n = 0
-    foreach ($l in [IO.File]::ReadAllLines($Path)) {
+    $lines = [IO.File]::ReadAllLines($Path)
+    # The file's loop counters, and the names that hold a positional parameter.
+    $counters = @{}; $positional = @{}
+    foreach ($l in $lines) {
+        foreach ($m in [regex]::Matches($l, '\b(\w+)=\$\(\(\s*\1\s*\+')) { $counters[$m.Groups[1].Value] = $true }
+        foreach ($m in [regex]::Matches($l, '\b([A-Za-z_]\w*)="?\$\{?[1-9]')) { $positional[$m.Groups[1].Value] = $true }
+    }
+    $operand = '"?\$(?:\(\(\s*\$)?\{?(\w+)[^\s\]]*(?:\s*[*+/]\s*\d+\s*\)\)"?)?'
+    foreach ($l in $lines) {
         $n++
         if ($l -match '^\s*#') { $above = $l -match $marker; $command = $false; continue }
         $marked = $above -or $command -or ($l -match $marker)
         $above = $false
         $command = $marked -and ($l -match '\\$')
         if ($marked) { continue }
-        foreach ($m in [regex]::Matches($l, '\b([A-Z0-9_]+_WAIT)=("?)(\$\{[0-9]+:-)?([0-9]+(\.[0-9]+)?)')) {
+        foreach ($m in [regex]::Matches($l, "$operand\s+-(?:lt|le|gt|ge)\s+$operand")) {
+            $a = $m.Groups[1].Value; $b = $m.Groups[2].Value
+            foreach ($pair in @(@($a, $b), @($b, $a))) {
+                if ($counters[$pair[0]] -and ($pair[1] -match '^\d+$' -or $positional[$pair[1]])) {
+                    $found.Add("${n}: $($pair[0]) counts polls up to a positional parameter, not seconds (ADR-058: wait_for of lib/vm-wait.sh waits by the clock; a line that must keep it carries # vmt-wait: RUY-<n> <why>)")
+                    break
+                }
+            }
+        }
+        foreach ($m in [regex]::Matches($l, '-(?:lt|le|gt|ge)\s+["'']?\$\{?([A-Za-z0-9_]*(?:WAIT|wait))\b')) {
+            $found.Add("${n}: $($m.Groups[1].Value) is compared with a counter, so it counts polls, not seconds (ADR-058: wait_for of lib/vm-wait.sh waits by the clock; a line that must keep it carries # vmt-wait: RUY-<n> <why>)")
+        }
+        foreach ($m in [regex]::Matches($l, '\b([A-Za-z0-9_]*(?:WAIT|wait))=(["'']?)(\$\{[A-Za-z0-9_]+:-)?([0-9]+(\.[0-9]+)?)')) {
             if ([double]::Parse($m.Groups[4].Value, [Globalization.CultureInfo]::InvariantCulture) -ge 10) { continue }
             $found.Add("${n}: $($m.Groups[1].Value)=$($m.Groups[4].Value) is a wait under 10 s (ADR-058: wait for the event or a sentinel; a line that must keep it carries # vmt-wait: RUY-<n> <why>)")
         }
@@ -215,7 +239,21 @@ try {
         @{ name = "marker-no-ticket"; want = 1; lines = @('X_WAIT=2 run   # vmt-wait: the fake answers at once') },
         @{ name = "marker-two-up"; want = 1; lines = @('# vmt-wait: RUY-1 the fake answers at once', 'other', 'X_WAIT=2 run') },
         @{ name = "comment"; want = 0; lines = @('# the old fixture had X_WAIT=2') },
-        @{ name = "two-on-a-line"; want = 2; lines = @('A_WAIT=2 B_WAIT=3 KIT_WAIT=20 run') }
+        @{ name = "two-on-a-line"; want = 2; lines = @('A_WAIT=2 B_WAIT=3 KIT_WAIT=20 run') },
+        @{ name = "named-default"; want = 1; lines = @('x_wait="${X_WAIT:-3}"') },
+        @{ name = "named-default-long"; want = 0; lines = @('mg_wait="${PLAT_MG_WAIT:-60}"') },
+        @{ name = "single-quoted"; want = 1; lines = @('X_WAIT=''3'' run') },
+        @{ name = "lower-case"; want = 1; lines = @('kwait=3') },
+        @{ name = "poll-count"; want = 1; lines = @('    while [ "$n" -lt "${NOTIF_WAIT:-25}" ]; do sleep 0.2; done') },
+        @{ name = "poll-count-variable"; want = 1; lines = @('until seen || [ "$n" -ge "$c8_wait" ]; do sleep 1; done') },
+        @{ name = "poll-count-marked"; want = 0; lines = @('# vmt-wait: RUY-1 a counted quiet period', 'while [ "$n" -lt "$x_wait" ]; do :; done') },
+        @{ name = "not-a-wait"; want = 0; lines = @('[ "$waited" -ge "$cap_min" ] && [ "$SECONDS" -gt "$end" ]') },
+        @{ name = "positional-count"; want = 1; lines = @('[ "$n" -ge "$3" ] && return 1', 'sleep 1; n=$((n + 1))') },
+        @{ name = "positional-alias"; want = 1; lines = @('local s="$1"', '[ "$n" -ge "$s" ] && return 1', 'n=$((n + 1))') },
+        @{ name = "positional-scaled"; want = 1; lines = @('while [ "$n" -lt "$(( $2 * 10 ))" ]; do n=$((n + 1)); done') },
+        @{ name = "positional-first"; want = 1; lines = @('[ "$4" -gt "$n" ] || return 1', 'n=$((n + 1))') },
+        @{ name = "positional-marked"; want = 0; lines = @('# vmt-wait: RUY-1 a counted quiet period', '[ "$n" -ge "$3" ] && return 1', 'n=$((n + 1))') },
+        @{ name = "positional-no-counter"; want = 0; lines = @('[ "$(held_count)" -gt "$1" ] && [ "$got" -ge "$2" ]') }
     )
     foreach ($c in $swCases) {
         [IO.File]::WriteAllText($sw, "#!/usr/bin/env bash`n" + ($c.lines -join "`n") + "`n")

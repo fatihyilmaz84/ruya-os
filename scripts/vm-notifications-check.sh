@@ -3,6 +3,7 @@
 # Checks ruya-notifications (org.ruyaos.Notifications1, RUY-730) inside a running VM, as root over busctl.
 # Copy it (and image/security-baseline.json) over and run it as root:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-notifications-check.sh image/security-baseline.json root@127.0.0.1:/root/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-notifications-check.sh [check|state]
 # check (the default) prints PASS/FAIL lines and exits 1 on a failure:
 #   (a) the unit is active and its `systemd-analyze security` exposure is within security-baseline.json
@@ -29,6 +30,8 @@ ppath=/org/ruyaos/Profiles1
 unit=ruya-notifications.service
 state_dir="${NOTIF_STATE_DIR:-/var/lib/ruyaos/notifications}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# wait_for (ADR-058): lib/vm-wait.sh, next to this script (vm-queue.ps1 copies it to /root/lib/).
+. "$here/lib/vm-wait.sh" || { echo "FAIL: lib/vm-wait.sh must be next to this script"; exit 1; }
 baseline="${NOTIF_BASELINE:-}"
 for c in "$here/security-baseline.json" "$here/../image/security-baseline.json" /root/security-baseline.json; do
     [ -n "$baseline" ] || { [ -f "$c" ] && baseline="$c"; }
@@ -103,11 +106,14 @@ for line in open(sys.argv[3], encoding="utf-8", errors="replace"):
     except Exception: pass
 print("yes" if hit else "no")' "$1" "$2" "$work/mon.log"
 }
-wait_seen() { # <member> <cond>: up to 5 s (NOTIF_WAIT tries of 0.2 s; the host fixtures shorten it)
-    n=0
-    while [ "$n" -lt "${NOTIF_WAIT:-25}" ]; do [ "$(seen "$1" "$2")" = yes ] && return 0; sleep 0.2; n=$((n + 1)); done
-    return 1
+# wait_seen <member> <cond> [<what of it>]: waits for that message of the monitor (a deadline of 60 s only). A host fake
+# that withholds it on purpose (a bug variant) writes a "withheld" message naming the member and what of it instead, which
+# ends the wait without the message.
+wait_seen() {
+    wait_for 60 seen_or_withheld "$1" "$2" "${3:-}"
+    [ "$(seen "$1" "$2")" = yes ]
 }
+seen_or_withheld() { [ "$(seen "$1" "$2")" = yes ] || [ "$(seen withheld "d == ['$1', '$3']")" = yes ]; }
 
 # --- put back what the check changed (also after a FAIL) ---
 signed_in_by_us=0
@@ -249,10 +255,10 @@ if [ "${k1:-0}" -gt 0 ] && [ "${k2:-0}" -gt "${k1:-0}" ] 2>/dev/null && ! has_id
 else
     fail "the keyed Post did not replace: ids '$k1' '$k2', List: $(items "$profile" | grep "$tag keyed" | tr '\n' ';')"
 fi
-if wait_seen Removed "d[0] == '$profile' and ${k1:-0} in d[1] and d[2] == 'replaced'"; then pass "Removed($k1, replaced) was seen"; else fail "no Removed 'replaced' for $k1"; fi
+if wait_seen Removed "d[0] == '$profile' and ${k1:-0} in d[1] and d[2] == 'replaced'" replaced; then pass "Removed($k1, replaced) was seen"; else fail "no Removed 'replaced' for $k1"; fi
 out="$(call Withdraw s vm-check-key)"
 if [ "$(echo "$out" | field 0)" = ok ] && ! has_id "$profile" "$k2"; then pass "Withdraw removed $k2"; else fail "Withdraw: $out; $k2 still listed: $(has_id "$profile" "$k2" && echo yes || echo no)"; fi
-if wait_seen Removed "d[0] == '$profile' and ${k2:-0} in d[1] and d[2] == 'withdrawn'"; then pass "Removed($k2, withdrawn) was seen"; else fail "no Removed 'withdrawn' for $k2"; fi
+if wait_seen Removed "d[0] == '$profile' and ${k2:-0} in d[1] and d[2] == 'withdrawn'" withdrawn; then pass "Removed($k2, withdrawn) was seen"; else fail "no Removed 'withdrawn' for $k2"; fi
 mon_stop
 
 echo "--- (e) a source that is off keeps nothing"
