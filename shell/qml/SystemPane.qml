@@ -146,7 +146,7 @@ SettingsPane {
         switch (Thermal.level) {
         case "warm": return qsTr("The console is warm. Nothing needs to be done.")
         case "hot": return qsTr("The console is running hot. Visual effects are reduced until it cools down.")
-        case "critical": return qsTr("The console is too hot. Apps are closed and it powers off if it does not cool down.")
+        case "critical": return qsTr("The console is too hot. Apps are closed and it turns off if it does not cool down.")
         }
         return ""
     }

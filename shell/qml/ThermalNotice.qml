@@ -67,7 +67,7 @@ DialogCard {
         anchors.horizontalCenter: parent.horizontalCenter
         width: parent.width
         text: dialog.secondsLeft >= 0
-              ? qsTr("Apps are being closed. If the console does not cool down, it powers off in %n second(s).", "", dialog.secondsLeft)
+              ? qsTr("Apps are being closed. If the console does not cool down, it turns off in %n second(s).", "", dialog.secondsLeft)
               : qsTr("Apps are being closed.")
         color: Theme.textDim
         font.pixelSize: Theme.typeBody * dialog.u
