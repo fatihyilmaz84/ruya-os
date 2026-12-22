@@ -28,7 +28,7 @@ trap 'samples_clean_outputs "$root" $samples' EXIT
 samples_build_pack "$root"
 mkdir -p "$out"
 for built in ruya-pack hello-play-native.play.zip hello-play-wine.play.zip; do rm -f "$out/$built" "$out/$built.sources"; done
-pack_sources=$(samples_pack_sources "$root")
+pack_sources="$(samples_pack_sources "$root") scripts/lib-samples.sh scripts/play-vm-files.sh"
 cp "$RUYA_PACK" "$out/ruya-pack"
 # shellcheck disable=SC2086
 samples_stamp "$root" "$out/ruya-pack" $pack_sources

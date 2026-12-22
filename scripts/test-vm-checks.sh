@@ -4505,11 +4505,11 @@ expect_contains "samples_clean_outputs: the named sample keeps its sources" "$le
 [ "$(cd "$root" && find samples/hello-play-native -type f | wc -l)" = 1 ] && pass "samples_clean_outputs: payload, play.files, play.sig and the zip of the named sample are gone" || fail "samples_clean_outputs: left $left"
 # The stamps (RUY-2168): what a file was built from, as sha256sum reads it back; ruya-pack's sources are cargo's own list.
 mkdir -p "$root/services/ruya-pack/src" "$root/services/ruya-ids/src" "$root/image" "$root/rel" "$root/out"
-(cd "$root" && for f in services/Cargo.toml services/Cargo.lock services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs services/ruya-ids/Cargo.toml services/ruya-ids/src/lib.rs image/systems.toml; do echo "$f" > "$f"; done)
+(cd "$root" && for f in rust-toolchain.toml services/Cargo.toml services/Cargo.lock services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs services/ruya-ids/Cargo.toml services/ruya-ids/src/lib.rs image/systems.toml; do echo "$f" > "$f"; done)
 echo "$root/rel/ruya-pack: $root/services/ruya-ids/src/lib.rs $root/services/ruya-pack/src/../../../image/systems.toml $root/services/ruya-pack/src/main.rs" > "$root/rel/ruya-pack.d"
 got="$(RUYA_PACK="$root/rel/ruya-pack" samples_pack_sources "$root" | sort | tr '\n' ' ')"
-[ "$got" = "image/systems.toml services/Cargo.lock services/Cargo.toml services/ruya-ids/Cargo.toml services/ruya-ids/src/lib.rs services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs " ] \
-    && pass "samples_pack_sources: cargo's list, the crates' manifests and the lock file" || fail "samples_pack_sources: $got"
+[ "$got" = "image/systems.toml rust-toolchain.toml services/Cargo.lock services/Cargo.toml services/ruya-ids/Cargo.toml services/ruya-ids/src/lib.rs services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs " ] \
+    && pass "samples_pack_sources: cargo's list, the crates' manifests, the lock file and the toolchain" || fail "samples_pack_sources: $got"
 RUYA_PACK="$root/rel/none" samples_pack_sources "$root" >/dev/null 2>&1 && fail "samples_pack_sources: no list of cargo's was accepted" || pass "samples_pack_sources: without cargo's list it fails"
 samples_stamp "$root" "$root/out/zip" samples/hello-play-native image/systems.toml
 [ "$(cut -c67- "$root/out/zip.sources" | tr '\n' ' ')" = "image/systems.toml samples/hello-play-native/package/play.json " ] && (cd "$root" && sha256sum -c --quiet "$root/out/zip.sources") \
@@ -4519,6 +4519,29 @@ expect_contains "samples_clean_outputs: another sample is untouched" "$left" "sa
 [ "$(grep -l 'samples_clean_outputs' "$here/ci-samples-linux.sh" "$here/play-vm-files.sh" | wc -l)" = 2 ] && pass "ci-samples-linux.sh and play-vm-files.sh share samples_clean_outputs" || fail "the sample clean-up is not shared"
 ! grep -q 'rm -rf "\$p/package' "$here/ci-samples-linux.sh" "$here/play-vm-files.sh" && pass "no copy of the sample clean-up outside lib-samples.sh" || fail "a copy of the sample clean-up"
 grep -q 'trap .samples_clean_outputs' "$here/play-vm-files.sh" && grep -q 'output/play-vm' "$here/play-vm-files.sh" && pass "play-vm-files.sh cleans up on exit and writes output/play-vm" || fail "play-vm-files.sh: no clean-up trap or wrong folder"
+
+# The whole script in a fake repo, with a fake cargo and fake sample builds: each file's list names what it was built from.
+pv="$tmp/pv-root"; mkdir -p "$pv/bin" "$pv/scripts" "$pv/services/ruya-pack/src" "$pv/samples/hello-game/src"
+cp "$here/play-vm-files.sh" "$here/lib-samples.sh" "$pv/scripts/"
+for s in hello-play-native hello-play-wine; do
+    mkdir -p "$pv/samples/$s/package"; echo "$s" > "$pv/samples/$s/package/play.json"
+    printf 'cd "$(dirname "$0")" && mkdir -p package/payload && echo built > package/payload/game && echo zip > %s.play.zip\n' "$s" > "$pv/samples/$s/build.sh"
+done
+(cd "$pv" && for f in rust-toolchain.toml services/Cargo.toml services/Cargo.lock services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs samples/hello-game/src/main.c; do echo "$f" > "$f"; done)
+cat > "$pv/bin/cargo" <<'EOF'
+#!/bin/bash
+mkdir -p "$CARGO_TARGET_DIR/release"; printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/ruya-pack"; chmod +x "$CARGO_TARGET_DIR/release/ruya-pack"
+echo "$CARGO_TARGET_DIR/release/ruya-pack: $PWD/ruya-pack/src/main.rs" > "$CARGO_TARGET_DIR/release/ruya-pack.d"
+EOF
+chmod +x "$pv/bin/cargo"
+out="$(env -u CARGO_TARGET_DIR PATH="$pv/bin:$PATH" MINGW_CC=true MINGW_CC32=true bash "$pv/scripts/play-vm-files.sh" 2>&1)"; rc=$?
+pvlist() { (cd "$pv" && sha256sum -c --quiet "output/play-vm/$1.sources" 2>&1 && cut -c67- "output/play-vm/$1.sources" | tr '\n' ' '); }
+pvwant() { printf '%s\n' rust-toolchain.toml scripts/lib-samples.sh scripts/play-vm-files.sh services/Cargo.lock services/Cargo.toml services/ruya-pack/Cargo.toml services/ruya-pack/src/main.rs "$@" | sort | tr '\n' ' '; }
+[ "$rc" = 0 ] && [ "$(pvlist ruya-pack)" = "$(pvwant)" ] && pass "play-vm-files: ruya-pack.sources lists its sources, the toolchain and the build scripts" || fail "play-vm-files: exit $rc, ruya-pack.sources: $(pvlist ruya-pack), out: $out"
+got="$(pvlist hello-play-native.play.zip)"
+[ "$got" = "$(pvwant samples/hello-game/src/main.c samples/hello-play-native/build.sh samples/hello-play-native/package/play.json)" ] && pass "play-vm-files: the native package's list adds the sample and its game, not what the build left" || fail "play-vm-files: hello-play-native.play.zip.sources: $got"
+got="$(pvlist hello-play-wine.play.zip)"
+[ "$got" = "$(pvwant samples/hello-play-wine/build.sh samples/hello-play-wine/package/play.json)" ] && pass "play-vm-files: the Windows package's list adds its sample" || fail "play-vm-files: hello-play-wine.play.zip.sources: $got"
 
 #@@ section sample-vm-files
 echo "== C sample VM files (RUY-1531) =="
@@ -4549,8 +4572,8 @@ svleft() { (cd "$sv" && find samples -type f ! -name Makefile | tr '\n' ' '); }
 out="$(svrun env)"; rc=$?
 [ "$rc" = 0 ] && [ -s "$sv/output/sample-vm/rom-reader" ] && [ -s "$sv/output/sample-vm/chip8" ] && pass "sample-vm-files: writes output/sample-vm/rom-reader and chip8" || fail "sample-vm-files: exit $rc, files: $(ls "$sv/output/sample-vm" 2>&1), out: $out"
 for s in rom-reader chip8; do
-    [ "$(cut -c67- "$sv/output/sample-vm/$s.sources")" = "samples/$s/Makefile" ] && (cd "$sv" && sha256sum -c --quiet "output/sample-vm/$s.sources") \
-        && pass "sample-vm-files: $s.sources lists its sources, not what the build left" || fail "sample-vm-files: $s.sources: $(cat "$sv/output/sample-vm/$s.sources" 2>&1)"
+    [ "$(cut -c67- "$sv/output/sample-vm/$s.sources" | tr '\n' ' ')" = "samples/$s/Makefile scripts/lib-samples.sh scripts/sample-vm-files.sh " ] && (cd "$sv" && sha256sum -c --quiet "output/sample-vm/$s.sources") \
+        && pass "sample-vm-files: $s.sources lists its sources and the build scripts, not what the build left" || fail "sample-vm-files: $s.sources: $(cat "$sv/output/sample-vm/$s.sources" 2>&1)"
 done
 [ -x "$sv/output/sample-vm/rom-reader" ] && pass "sample-vm-files: the copies keep the exec bit" || fail "sample-vm-files: rom-reader is not executable"
 [ -z "$(svleft)" ] && ! ls "$sv/output/sample-vm" | grep -q log && pass "sample-vm-files: make clean ran in both sample folders, no build log is left" || fail "sample-vm-files: left $(svleft)"

@@ -38,13 +38,14 @@ samples_stamp() {
 }
 
 # samples_pack_sources <repo root>: what ruya-pack was built from, one path under the root per line: the files cargo
-# itself lists beside the binary (the crates' sources and what they build in), each crate's manifest, and the lock file.
+# itself lists beside the binary (the crates' sources and what they build in), each crate's manifest, the lock file
+# and the toolchain.
 samples_pack_sources() {
     local root dep paths
     root=$(realpath "$1")
     dep=$(sed 's/^[^:]*: *//' "$RUYA_PACK.d") && [ -n "$dep" ] || { echo "samples: cargo wrote no $RUYA_PACK.d" >&2; return 1; }
     # shellcheck disable=SC2086
     paths=$(realpath --relative-to="$root" $dep) || return 1
-    printf '%s\n' "$paths" services/Cargo.toml services/Cargo.lock
+    printf '%s\n' "$paths" services/Cargo.toml services/Cargo.lock rust-toolchain.toml
     sed -n 's|^\(services/[^/]*\)/.*|\1/Cargo.toml|p' <<<"$paths" | sort -u
 }

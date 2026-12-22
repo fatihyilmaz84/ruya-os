@@ -41,6 +41,6 @@ for s in $samples; do
     cp "$root/samples/$s/$s" "$out/$s"
     rm -f "$out/$s.build.log"
     make -C "$root/samples/$s" clean >/dev/null 2>&1
-    samples_stamp "$root" "$out/$s" "samples/$s" || die "no list of the sources of $s"
+    samples_stamp "$root" "$out/$s" "samples/$s" scripts/lib-samples.sh scripts/sample-vm-files.sh || die "no list of the sources of $s"
     echo "sample-vm-files: $out/$s ($(wc -c < "$out/$s") bytes)"
 done

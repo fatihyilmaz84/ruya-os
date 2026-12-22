@@ -422,25 +422,20 @@ function Get-VmFileProblem([string]$Repo, [string]$File) {
     return ""
 }
 
-# What the queue refuses before it boots: one line per built file that a queued check uses and that is not what the
-# checkout builds now, with the command. A file that is not there is no case for this: its checks are SKIPPED.
-function Get-StaleVmFiles([string[]]$Checks, [string]$Repo) {
-    $play = Join-Path $Repo "output\play-vm"; $c = Join-Path $Repo "output\sample-vm"
-    $uses = @(foreach ($check in $Checks) {
-        $parts = @($check -split "\s+" | Where-Object { $_ })
-        $mode = if ($parts.Count -ge 2) { $parts[1] } else { "" }
-        if (Test-PlayCheck $parts[0] $mode) {
-            foreach ($f in "ruya-pack", "hello-play-native.play.zip") { @{ File = (Join-Path $play $f); Command = (Get-PlayCommand $Repo) } }
-            if ($mode -in $WindowsSampleModes) { @{ File = (Join-Path $play "hello-play-wine.play.zip"); Command = (Get-PlayCommand $Repo) } }
-        }
-        if ($parts[0] -eq "vm-platform-check.sh" -and $mode -in "rom-reader", "chip8") { @{ File = (Join-Path $c $mode); Command = (Get-SampleCommand $Repo) } }
-    })
-    $seen = @{}
-    foreach ($u in $uses) {
-        if ($seen[$u.File] -or -not (Test-Path -LiteralPath $u.File)) { continue }
-        $seen[$u.File] = $true
-        $problem = Get-VmFileProblem $Repo $u.File
-        if ($problem) { "$problem; build it again: $($u.Command)" }
+# The built files the queue copies to the guest: { File; Command = what builds it again }. The .play files go only together.
+function Get-VmBuiltFiles([string]$Repo) {
+    $play = Get-PlayVmFiles $Repo
+    if ($play.ready) { foreach ($f in $play.files) { @{ File = $f; Command = (Get-PlayCommand $Repo) } } }
+    foreach ($f in (Get-SampleVmFiles $Repo).files) { @{ File = $f; Command = (Get-SampleCommand $Repo) } }
+}
+
+# What the queue refuses before it boots: one line per file it would copy that is not what the checkout builds now, with
+# the command. Every copied file counts, whatever is queued: which check uses which file is written down nowhere, and a
+# list of it here missed four users of chip8.
+function Get-StaleVmFiles([string]$Repo) {
+    foreach ($b in @(Get-VmBuiltFiles $Repo)) {
+        $problem = Get-VmFileProblem $Repo $b.File
+        if ($problem) { "$problem; build it again: $($b.Command)" }
     }
 }
 

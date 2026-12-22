@@ -93,6 +93,7 @@
         "docs/dev-setup.md",
         "docs/image-packages.md",
         "docs/specs/06-input.md",
+        "rust-toolchain.toml",
         ".containerignore"
       ]
     }
