@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read};
 
-use crate::{Installation, PLAY_REMOTE};
+use crate::{valid_checksum, Installation, PLAY_REMOTE};
 
 /// The deployed Flatpak commit of an app and who made it ([`maker`]; `None`: nobody can say).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -49,6 +49,21 @@ impl Build {
     }
 }
 
+/// The commit of the app `app_id` in the path of its deployed files, as Flatpak writes it into an
+/// instance's `.flatpak-info`: `<installation>/app/<id>/<arch>/<branch>/<commit>/files`. `None` for
+/// every other path: a folder of the app's own (the portal's `app-fd`), another app's files, an
+/// installation RuyaOS does not run apps from.
+pub fn deployed_commit<'a>(app_id: &str, path: &'a str) -> Option<&'a str> {
+    let below = [Installation::System, Installation::Image]
+        .iter()
+        .find_map(|i| path.strip_prefix(i.root().to_str()?)?.strip_prefix("/app/"))?;
+    let mut parts = below.split('/');
+    let mut next = || parts.next().filter(|p| !matches!(*p, "" | "." | ".."));
+    let (id, _arch, _branch, commit, files) = (next()?, next()?, next()?, next()?, next()?);
+    (id == app_id && valid_checksum(commit) && files == "files" && parts.next().is_none())
+        .then_some(commit)
+}
+
 /// The hex digits of a claim: 128 random bits.
 pub const CLAIM_CHARS: usize = 32;
 
@@ -88,11 +103,10 @@ pub fn maker(
         .then(|| format!("remote:{origin}"))
 }
 
-/// The most bytes of a `repo/config`. Far above any real one: Flatpak copies each remote's
-/// description into it, and those are the remote's operator's to write.
-const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
-/// The bytes of a line that are looked at: a header or the one key read here fits many times. The
-/// rest of a longer line (a description) is skipped.
+/// The bytes of a line of `repo/config` that are looked at and held: a header or the one key read
+/// here fits many times. The rest of a longer line is skipped: Flatpak copies each remote's
+/// description into the file, whatever its size, and that is the remote's operator's to write. So
+/// the file as a whole has no limit.
 const LINE_HEAD: u64 = 4096;
 
 /// The remotes of an installation, each with whether Flatpak enumerates it (`flatpak remote-ls`,
@@ -105,9 +119,8 @@ impl Remotes {
     /// its `xa.noenumerate` is absent or false. Any other value of the key hides the remote, which
     /// is the safe reading: its apps have no maker. Only the group headers and that key are read
     /// (GKeyFile's rules: a repeated group goes on, the last value of a key wins). An error for a
-    /// line that is no group, `key=value` or comment, and past [`MAX_CONFIG_BYTES`].
-    pub fn read(config: impl BufRead) -> io::Result<Remotes> {
-        let mut config = config.take(MAX_CONFIG_BYTES + 1);
+    /// line that is no group, `key=value` or comment.
+    pub fn read(mut config: impl BufRead) -> io::Result<Remotes> {
         let mut remotes = BTreeMap::new();
         // The remote whose keys follow; `None` in another group.
         let mut current: Option<String> = None;
@@ -147,9 +160,6 @@ impl Remotes {
                 remotes.insert(name.clone(), matches!(value.trim(), "false" | "0"));
             }
         }
-        if config.limit() == 0 {
-            return Err(io::Error::other(format!("over {MAX_CONFIG_BYTES} bytes")));
-        }
         Ok(Remotes(remotes))
     }
 
@@ -166,6 +176,34 @@ mod tests {
         Build {
             commit: commit.to_owned(),
             maker: maker.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn the_commit_is_read_from_the_path_of_a_deployment_only() {
+        const ID: &str = "org.example.Racer";
+        let c = "0123456789abcdef".repeat(4);
+        for root in ["/var/lib/flatpak", "/usr/lib/ruyaos/flatpak"] {
+            let path = format!("{root}/app/{ID}/x86_64/stable/{c}/files");
+            assert_eq!(deployed_commit(ID, &path), Some(c.as_str()), "{path}");
+        }
+        for path in [
+            String::new(),
+            format!("/var/home/ruya-p1/.var/app/{ID}/cache/x86_64/stable/{c}/files"),
+            format!(
+                "/var/home/ruya-p1/.var/app/{ID}/var/lib/flatpak/app/{ID}/x86_64/stable/{c}/files"
+            ),
+            format!("/var/home/ruya-p1/.local/share/flatpak/app/{ID}/x86_64/stable/{c}/files"),
+            format!("/var/lib/flatpak/app/org.example.Chess/x86_64/stable/{c}/files"),
+            format!("/var/lib/flatpak/runtime/{ID}/x86_64/stable/{c}/files"),
+            format!("/var/lib/flatpak/app/{ID}/../{ID}/{c}/files"),
+            format!("/var/lib/flatpak/app/{ID}/x86_64//{c}/files"),
+            format!("/var/lib/flatpak/app/{ID}/x86_64/stable/{c}"),
+            format!("/var/lib/flatpak/app/{ID}/x86_64/stable/{c}/files/bin"),
+            format!("/var/lib/flatpak/app/{ID}/x86_64/stable/active/files"),
+            format!("/var/lib/flatpak/app/{ID}/x86_64/stable/{}/files", &c[..63]),
+        ] {
+            assert_eq!(deployed_commit(ID, &path), None, "{path}");
         }
     }
 
@@ -291,17 +329,17 @@ mod tests {
         assert_eq!(shown, [false, true, true, false]);
     }
 
-    /// A config that was not read to its end may hide what makes a remote hidden.
+    /// Flatpak takes a description of any size. A limit on the file would let one remote's operator
+    /// switch the whole answer off.
     #[test]
-    fn a_config_over_the_bound_is_an_error_and_never_half_a_list() {
-        let start = "[remote \"a\"]\nurl=";
-        let of_size = |size: u64| {
-            let rest = size - start.len() as u64;
-            Remotes::read(io::BufReader::new(
-                start.as_bytes().chain(io::repeat(b'x').take(rest)),
-            ))
-        };
-        assert!(of_size(MAX_CONFIG_BYTES).is_ok());
-        assert!(of_size(MAX_CONFIG_BYTES + 1).is_err());
+    fn a_description_of_20_mb_is_skipped() {
+        let start = "[remote \"a\"]\nxa.noenumerate=true\n[remote \"b\"]\nxa.description=";
+        let config = start
+            .as_bytes()
+            .chain(io::repeat(b'x').take(20_000_000))
+            .chain(&b"\n[remote \"c\"]\nxa.noenumerate=true\n[remote \"d\"]\n"[..]);
+        let remotes = Remotes::read(io::BufReader::new(config)).unwrap();
+        let shown = ["a", "b", "c", "d"].map(|r| remotes.enumerates(r));
+        assert_eq!(shown, [false, true, false, true]);
     }
 }

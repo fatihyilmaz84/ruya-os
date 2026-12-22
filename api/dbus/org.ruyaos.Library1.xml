@@ -428,8 +428,10 @@
            installation  "system" (the Store, .play packages) or "image" (the image's own apps)
            commit        the deployed Flatpak commit, 64 lowercase hex digits; "" the app is
                          installed and its build cannot be told now: Flatpak is changing it, or was
-                         stopped while it did (a power cut), which stays until the app is installed
-                         or removed again. Its maker is "" too. A client keeps what it holds for
+                         stopped while it did (a power cut). The second stays: after a stopped
+                         first install until the app is removed, after a stopped uninstall (Flatpak
+                         refuses another one) until it is installed again, which takes two
+                         installs. Its maker is "" too. A client keeps what it holds for
                          the app and lets none of it count;
            maker         "image": an app of the image's installation;
                          "play:<claim>": a signed .play; the claim (32 lowercase hex digits) belongs to
@@ -439,15 +441,18 @@
                          "" nobody can say: an unsigned .play, a .flatpak bundle or another app of a
                          hidden remote (xa.noenumerate), a .play whose trust record cannot be read.
          "ok" when every installed app is in the list; else "failed" with no rows: an installation,
-         its app folder or the system installation's repo/config is unreadable. A client that got "failed" knows nothing new and forgets
-         nothing. -->
+         its app folder or the system installation's repo/config is unreadable. A client that got
+         "failed" knows nothing new and forgets nothing.
+         The bus policy lets root, the shell and ruya-platform call it; it is the one method of
+         Library1 that ruya-platform calls, for the permissions it stores. -->
     <method name="InstalledApps">
       <arg name="status" type="s" direction="out"/>
       <arg name="apps" type="a(ssss)" direction="out"/>
     </method>
 
     <!-- InstalledApps may answer something else now: an app was installed, updated or removed (seen
-         within about 2 seconds), or the service started. A hint to read again, nothing more. -->
+         within about 2 seconds), or the service started. A hint to read again, nothing more. Root,
+         the shell and ruya-platform receive it. -->
     <signal name="InstalledAppsChanged"/>
 
     <!-- Root only (ruya-session): the Steam items of `profile`, a JSON v1 document (above). The

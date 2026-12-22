@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-door rom-tile rompkg romfailjudge romlogjudge romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
+# modes: asknet bumpbuild bundled bundledpkg bundledver check compat32 exit-codes exit-codes-windows exitpkg exitwinpkg generation helper lastjob launch launch-windows libprobe lstate modpath offline parse perms pkgid remove removeapp rollback rom-build rom-door rom-tile rompkg romfailjudge romlogjudge romstatejudge romwaitjudge runid running signals sysrunner verify winpkg withid
 # Checks ruya-play (org.ruyaos.Play1, RUY-829, the lead's run under RUY-100) inside a running VM,
 # as root. [RUYA_PIN=<digits>] is the PIN of the profile the launch modes sign in (tried after no PIN,
 # before 1234), as for dell-hub-check.sh; it is never printed. The last line, `vm-play-check <mode>: PASS|FAIL`, is
@@ -104,6 +104,14 @@
 #          rom.<sha1>). Five starts from the second one's tile: the port reads the second's sha1 each time although the
 #          first is first in its list, with no card, and at least one of them asked before its launch record came. One
 #          start from the port's own page reads the first. Needs what rom-door needs, and is SKIPPED (exit 2) without it
+#   rom-build RUY-2146 (ADR-064 points 1, 4 and 6): a stored "Always" is for the build and the maker it was given to, not
+#          for the app id. The same sample under an id of this run (it is signed in the end, see check): build 1 unsigned,
+#          its card answered Always (AnswerAccess as ruya-shell); the next start has no card and reads the ROM; after
+#          build 2, unsigned, the permission is gone from Manage.ListPermissions within 15 s, and its start has the card.
+#          Then ruya-platform and ruya-library are stopped, Play1.Remove takes the app away, and once both run again the
+#          permission is gone (the first whole list of installed apps after the start). Build 3, signed with a key made
+#          for this run, has the card once; build 4, its update with the same key, has none and keeps the permission.
+#          Needs what rom-door needs, and is SKIPPED (exit 2) without it. Leaves one small trust record, as check does
 #   rompkg host fixtures only: `rompkg <package.zip> <out dir> <id> <chip8> [none|<requires json>]` writes rom-door's
 #          source folder (ldd names the libraries); vm-library-check.sh romlink uses it too
 #   romlogjudge, romstatejudge, romfailjudge host fixtures only: `romlogjudge <log> <rom file>`,
@@ -206,7 +214,7 @@
 #          "recommitted play.<id>", a new commit, the generation stamped, the runners' point in the
 #          metadata), and the start after that plans no recommit for it
 #   Every mode that installs uses its own package id (RUY-877): "<id>_c<run>" for check (one
-#   fresh id per run, RUY-879; its signed-A/B steps need one id within the run, on purpose),
+#   fresh id per run, RUY-879; its signed-A/B steps need one id within the run, on purpose; rom-build too),
 #   "<id>_verify" for verify and "<id>_perms" for perms (pkg_id), written into a copy of the sample's
 #   play.json. ruya-play keeps a signer's trust record for an id after an uninstall (05 section
 #   9), so a shared id made a later install different-developer. verify and perms install
@@ -1179,9 +1187,9 @@ if [ "$mode" = offline ]; then
     exit $?
 fi
 
-# rom-door and rom-tile need the built sample, which the guest cannot build: without it the mode cannot run (exit 2, as
+# rom-door, rom-tile and rom-build need the built sample, which the guest cannot build: without it the mode cannot run (exit 2, as
 # vm-platform-check.sh chip8 says it).
-if [ "$mode" = rom-door ] || [ "$mode" = rom-tile ]; then
+if [ "$mode" = rom-door ] || [ "$mode" = rom-tile ] || [ "$mode" = rom-build ]; then
     [ -x "$rd_bin" ] || { echo "SKIPPED: no chip8 at $rd_bin: build it in FedoraLinux-44 with 'make -C samples/chip8 chip8' and copy it next to this script"; exit 2; }
     [ -f "$rd_hex" ] || { echo "SKIPPED: no test ROM text at $rd_hex: copy samples/chip8/rom/test.ch8.hex next to this script"; exit 2; }
     [ -f "$rd_pkg" ] || { echo "SKIPPED: no sample package at $rd_pkg: zip samples/hello-recomp/package (scripts/vm-queue.ps1 does) and copy it next to this script"; exit 2; }
@@ -2145,14 +2153,15 @@ fi
 # its own: rom-door makes the test ROM (c8_rom) and answers the request as the shell (answer_once) as chip8 does there.
 platform() { ( . "$(dirname "$0")/vm-platform-check.sh" && "$@" ); }
 
-# rom_door_install <build> <requires>: the sample's package (rom_pkg) as build <build> under appid, through incoming/;
-# <requires> is rom_pkg's last argument ("none": the build without requires.rom, "": the sample's own). Prints the job's status.
+# rom_door_install <build> <requires> [<key>]: the sample's package (rom_pkg) as build <build> under appid, through incoming/;
+# <requires> is rom_pkg's last argument ("none": the build without requires.rom, "": the sample's own), signed with <key> (ruya-pack keygen in $work). Prints the job's status.
 rom_door_install() {
     local dir="$work/romdoor-$1" pkg="$work/romdoor-$1.play.zip"
     rom_pkg "$rd_pkg" "$dir" "$appid" "$rd_bin" "$2" || { echo "no-folder"; return; }
     python3 -I -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p, encoding="utf-8")); m["build"] = int(sys.argv[2]); json.dump(m, open(p, "w", encoding="utf-8"), indent=2)' "$dir/play.json" "$1" \
         || { echo "no-build"; return; }
     "$pack" build "$dir" -o "$pkg" >"$work/romdoor-build.log" 2>&1 || { echo "ruya-pack build: $(tail -n 3 "$work/romdoor-build.log" | tr '\n' ' ')"; return; }
+    [ -z "${3:-}" ] || "$pack" sign "$pkg" --key "$work/$3.key" >/dev/null || { echo "ruya-pack sign with key $3"; return; }
     install -m 0600 "$pkg" "$state/incoming/vm-play-check.play.zip"
     install_wait "$state/incoming/vm-play-check.play.zip"
 }
@@ -2161,7 +2170,7 @@ rom_door_install() {
 # answer_once (which answers the first request of any app) cannot meet this one's card.
 rom_end() { expect_exit "play.$appid" "$1" 60 '*' "$2"; }
 
-# rom_door_ready <part> [<service>...]: what rom-door and rom-tile start from, in the caller's rom, sha, id, log and
+# rom_door_ready <part> [<service>...]: what rom-door, rom-tile and rom-build start from, in the caller's rom, sha, id, log and
 # failed_json (the launcher's state.json; never `state`, which is ruya-play's folder rom_door_install copies into): the
 # test ROM ($rom, its $sha) equal to the sample's requires.rom, seeded as the entry $id; appid with <part>; the profile
 # signed in with no data of the port; the monitor (start_monitor <service>...). Fails with its FAIL line printed.
@@ -2355,6 +2364,75 @@ rom_tile_two() {
     out="$(rom_wait_judge "$work/signals.log" "play.$appid" tile 2>&1)" && ok "with two copies: $out" || bad "with two copies: $out"
 }
 
+# rom_stored <yes|no>: within 15 s ListPermissions has (yes) or lacks (no) play.$appid's allowed rom.$sha for the profile.
+rom_stored() {
+    local out="" end=$((SECONDS + 15)) has
+    while :; do
+        out="$(door_manage ListPermissions s "$lprof")"
+        case "$out" in
+            'sa(ssb) "ok" '*"\"play.$appid\" \"rom.$sha\" true"*) has=yes ;;
+            'sa(ssb) "ok" '*) has=no ;;
+            *) has="" ;;
+        esac
+        [ "$has" = "$1" ] && return 0
+        [ "$SECONDS" -lt "$end" ] || { echo "$out"; return 1; }
+        sleep 1
+    done
+}
+
+# rom_build_start <what> <always|none>: one start of play.$appid from its own page, which reads the ROM: `always` has the
+# card, which the shell answers so; `none` has no card (answer_once is not armed).
+rom_build_start() {
+    local out
+    rm -f "$log"
+    : > "$work/signals.log"   # the monitor appends: each start is counted alone
+    start_app "play.$appid" 1 || return 1
+    if [ "$2" = always ]; then
+        platform answer_once "$id" "$1" "$log" always || { fail=1; return 1; }
+    fi
+    rom_end 1 "$1 ends by itself" || return 1
+    if [ "$2" = none ]; then
+        out="$(rom_wait_judge "$work/signals.log" "play.$appid" tile 2>&1)" && ok "$1: $out" || { bad "$1: $out"; return 1; }
+    fi
+    out="$(rom_log_judge "$log" "$rom")" && ok "$1: the port read the ROM" || { bad "$1: $out"; return 1; }
+    out="$(rom_stored yes)" && ok "$1: the Always is stored" || { bad "$1: no stored Always: $out"; return 1; }
+}
+
+# rom-build (RUY-2146): the header of this file says what each step shows.
+rom_build_checks() {
+    local rom id sha out log failed_json
+    rom_door_ready "c$(date +%s)x$$" org.ruyaos.Platform1 || return
+    rd_always="rom.$sha"
+
+    echo "--- build 1, unsigned: asked once, then never again"
+    out="$(rom_door_install 1 "")"
+    [ "$out" = ok ] && ok "build 1 installs unsigned (developer mode)" || { bad "build 1: $out"; return; }
+    rom_build_start "build 1" always || return
+    rom_build_start "build 1 again" none || return
+
+    echo "--- build 2, unsigned, the same id: nobody can say it is the same maker's"
+    out="$(rom_door_install 2 "")"
+    [ "$out" = ok ] && ok "build 2 installs over it" || { bad "build 2: $out"; return; }
+    out="$(rom_stored no)" && ok "the Always of build 1 is gone" || { bad "after build 2 the Always of build 1 is still stored: $out"; return; }
+    rom_build_start "build 2" always || return
+
+    echo "--- removed while ruya-platform and ruya-library are down"
+    systemctl stop ruya-platform.service ruya-library.service
+    remove_app "play.$appid" || return
+    systemctl is-active -q ruya-platform.service && { bad "ruya-platform came back during the removal: this run proves nothing of it"; return; }
+    systemctl start ruya-library.service ruya-platform.service
+    out="$(rom_stored no)" && ok "the Always went with the app, seen at the next start" || { bad "the app was removed and its Always is still stored: $out"; return; }
+
+    echo "--- build 3, signed, and its update with the same key"
+    (cd "$work" && "$pack" keygen a >/dev/null) || { bad "ruya-pack keygen"; return; }
+    out="$(rom_door_install 3 "" a)"
+    [ "$out" = ok ] && ok "build 3 installs signed" || { bad "build 3: $out"; return; }
+    rom_build_start "build 3" always || return
+    out="$(rom_door_install 4 "" a)"
+    [ "$out" = ok ] && ok "build 4, signed with the same key, installs over it" || { bad "build 4: $out"; return; }
+    rom_build_start "build 4" none
+}
+
 [ -f "$zip" ] || { echo "FAIL: no package at $zip (build it as scripts/ci-samples-linux.sh does)"; exit 1; }
 systemctl is-active -q ruya-play.service && ok "ruya-play.service is active" || bad "ruya-play.service is not active"
 # RUY-867: RUY-866 moved staging/ and inspect/ to ruya-play-work; tmpfiles.d/ruya-play.conf removes the
@@ -2393,6 +2471,13 @@ if [ "$mode" = rom-tile ]; then
     rom_tile_checks
     bash "$(dirname "$0")/vm-roms-check.sh" clean >/dev/null 2>&1
     finish "vm-play-check rom-tile"
+fi
+
+if [ "$mode" = rom-build ]; then
+    rom_build_checks
+    systemctl start ruya-library.service ruya-platform.service   # a step that failed between the stop and the start
+    bash "$(dirname "$0")/vm-roms-check.sh" clean >/dev/null 2>&1
+    finish "vm-play-check rom-build"
 fi
 
 if [ "$mode" = verify ]; then

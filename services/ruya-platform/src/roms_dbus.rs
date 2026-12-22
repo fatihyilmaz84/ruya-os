@@ -27,9 +27,11 @@ use zbus::object_server::{ResponseDispatchNotifier, SignalEmitter};
 use zbus::zvariant::{OwnedValue, Signature, Type, Value};
 use zbus::{interface, Connection};
 
+use crate::builds::AppList;
 use crate::dbus::{as_app, AppCall, ManageIface, Shared, OBJECT_PATH};
-use crate::door::with;
+use crate::door::{with, Gate};
 use crate::gamedata::{Cover, Entry, Filter, GameData, GameDataStatus, RecordValue};
+use crate::identity::Identity;
 use crate::limits::{DictBounds, ROM_ARGS};
 #[cfg(test)]
 use crate::limits::{MAX_ROM_ARG_KEY, MAX_ROM_ARG_TEXT, MAX_SHA1S};
@@ -494,6 +496,7 @@ pub async fn watch_requests<G: BusGameData>(
 pub struct RomsIface<G> {
     core: Shared,
     gd: Arc<G>,
+    apps: Arc<AppList>,
     after: Arc<Executor<'static>>,
     opened: async_channel::Sender<()>,
 }
@@ -502,12 +505,14 @@ impl<G: BusGameData> RomsIface<G> {
     pub fn new(
         core: Shared,
         gd: Arc<G>,
+        apps: Arc<AppList>,
         after: Arc<Executor<'static>>,
         opened: async_channel::Sender<()>,
     ) -> Self {
         RomsIface {
             core,
             gd,
+            apps,
             after,
             opened,
         }
@@ -537,6 +542,14 @@ impl<G: BusGameData> RomsIface<G> {
             .detach();
     }
 
+    /// Who makes the call `app`, for a call that a stored permission may answer.
+    async fn enter(&self, app: &AppCall<'_>) -> Result<Identity, Status> {
+        let caller = app.caller();
+        self.apps
+            .enter(&self.core, &caller, Gate::ActiveProfile, Instant::now())
+            .await
+    }
+
     async fn request(
         &self,
         scope: &str,
@@ -544,10 +557,18 @@ impl<G: BusGameData> RomsIface<G> {
         header: &Header<'_>,
         conn: &Connection,
     ) -> Opened {
-        as_app(&self.core, header, conn, Opened::refused, |door, caller| {
-            roms::request_access(door, caller, scope, || args_of(args), Instant::now())
-        })
-        .await
+        let Some(app) = AppCall::of(header, conn).await else {
+            return Opened::refused(Status::NotAnApp);
+        };
+        let opened = match self.enter(&app).await {
+            Ok(who) => with(&self.core, |door| {
+                roms::request_access(door, &who, scope, || args_of(args), Instant::now())
+            })
+            .unwrap_or_else(|| Opened::refused(Status::Failed)),
+            Err(status) => Opened::refused(status),
+        };
+        app.settle(&self.core, conn).await;
+        opened
     }
 
     async fn list(
@@ -559,16 +580,10 @@ impl<G: BusGameData> RomsIface<G> {
         conn: &Connection,
     ) -> Result<Vec<Dict>, Status> {
         let app = AppCall::of(header, conn).await.ok_or(Status::NotAnApp)?;
-        let caller = app.caller();
-        let page = roms::list_roms(
-            &self.core,
-            &*self.gd,
-            &caller,
-            scope,
-            offset,
-            limit,
-            Instant::now(),
-        )
+        let page = async {
+            let who = self.enter(&app).await?;
+            roms::list_roms(&self.core, &*self.gd, &who, scope, offset, limit).await
+        }
         .await;
         app.settle(&self.core, conn).await;
         page
@@ -582,8 +597,11 @@ impl<G: BusGameData> RomsIface<G> {
         conn: &Connection,
     ) -> Result<Vec<(String, Held<BusFd>)>, Status> {
         let app = AppCall::of(header, conn).await.ok_or(Status::NotAnApp)?;
-        let caller = app.caller();
-        let set = roms::open_rom(&self.core, &*self.gd, &caller, id, Instant::now()).await;
+        let set = async {
+            let who = self.enter(&app).await?;
+            roms::open_rom(&self.core, &*self.gd, &who, id).await
+        }
+        .await;
         app.settle(&self.core, conn).await;
         Ok(set?.into_members())
     }
@@ -596,8 +614,11 @@ impl<G: BusGameData> RomsIface<G> {
         conn: &Connection,
     ) -> Result<Vec<ArtRecord>, Status> {
         let app = AppCall::of(header, conn).await.ok_or(Status::NotAnApp)?;
-        let caller = app.caller();
-        let art = roms::open_rom_art(&self.core, &*self.gd, &caller, ids, Instant::now()).await;
+        let art = async {
+            let who = self.enter(&app).await?;
+            roms::open_rom_art(&self.core, &*self.gd, &who, ids).await
+        }
+        .await;
         app.settle(&self.core, conn).await;
         Ok(art?.into_records())
     }
@@ -848,13 +869,18 @@ mod tests {
             ),
             (Status::Ok, None)
         );
-        let now = f.now;
+        let mut enter = |app: &crate::door::tests::App| {
+            let who = f
+                .door
+                .identify_caller(&app.caller(), Gate::ActiveProfile, f.now);
+            who.expect("an app")
+        };
+        let (app, other) = (enter(&app), enter(&other));
         let core = Mutex::new(f.door);
         let before = open_here();
 
-        let set =
-            futures_lite::future::block_on(open_rom(&core, &files, &app.caller(), &entry(2), now))
-                .expect("its launch rom");
+        let set = futures_lite::future::block_on(open_rom(&core, &files, &app, &entry(2)))
+            .expect("its launch rom");
         let members = set.into_members();
         assert_eq!(open_here(), before + 3, "the reply's fds");
         let reply = zbus::Message::signal("/org/ruyaos/Platform1", "org.ruyaos.Test", "Reply")
@@ -879,18 +905,11 @@ mod tests {
 
         // Errors: GameData1 failed after opening; no grant at all; the instance holds none.
         files.fail.store(true, Ordering::SeqCst);
-        let failed =
-            futures_lite::future::block_on(open_rom(&core, &files, &app.caller(), &entry(2), now));
+        let failed = futures_lite::future::block_on(open_rom(&core, &files, &app, &entry(2)));
         assert_eq!(failed.err(), Some(Status::Failed));
         assert_eq!(open_here(), before, "failed: nothing kept");
         files.fail.store(false, Ordering::SeqCst);
-        let refused = futures_lite::future::block_on(open_rom(
-            &core,
-            &files,
-            &other.caller(),
-            &entry(2),
-            now,
-        ));
+        let refused = futures_lite::future::block_on(open_rom(&core, &files, &other, &entry(2)));
         assert_eq!(refused.err(), Some(Status::NotAllowed));
         assert_eq!(open_here(), before, "not-allowed: nothing kept");
     }

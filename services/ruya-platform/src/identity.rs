@@ -30,6 +30,7 @@
 use std::fmt;
 use std::io;
 
+use ruya_flatpak::maker::deployed_commit;
 use ruya_flatpak::scope::{instance_scope, runs_in_scope, valid_instance_id};
 use ruya_flatpak::valid_app_id;
 use ruya_ids::profile_of_user;
@@ -108,6 +109,20 @@ pub struct InstanceKeys {
     /// `app-extensions`, raw (the extensions the app's own extension points mounted and their
     /// commits, judged the same way, ADR-053).
     pub app_extensions: Option<String>,
+}
+
+impl Identity {
+    /// The deployed commit of the app this instance was started from, from the path of its files
+    /// (ADR-064 point 4). `original-app-path` when it is there: a sub-sandbox started through the
+    /// portal may run with other files (`app-fd`, a folder the app wrote), and then `app-path` names
+    /// those. Flatpak writes both paths itself. `None` when the path is no deployment.
+    pub fn commit(&self) -> Option<&str> {
+        let path = match &self.instance.original_app_path {
+            Some(original) => original,
+            None => self.instance.app_path.as_ref()?,
+        };
+        deployed_commit(&self.app_id, path)
+    }
 }
 
 /// Why a caller is not taken for an app (the reply is always `not-an-app`; this is for the log
