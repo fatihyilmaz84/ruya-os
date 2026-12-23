@@ -39,6 +39,9 @@ system_update f2cd
 notifications e7f5
 notifications_paused e7f8
 push_pin f10d
+keep_off e6f9
+visibility e8f4
+visibility_off e8f5
 clear_all e0b8
 device_thermostat e1ff
 download_done f091
@@ -57,6 +60,8 @@ edit f097
 search ef7a
 filter_list e152
 sort e164
+apps e5c3
+home e9b2
 # Our own glyphs (T-199, RUY-491; scripts/add-pad-glyphs.py): the name, a private-use code point Material
 # does not use, and the word ruya. They are not downloaded: one per silhouette in shell/art/pads/
 # (pad_<file stem>, in the order of the stems), drawn from its SVG into both cuts.

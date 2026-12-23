@@ -863,8 +863,9 @@ check_ident() {
     else pass "artwork off: the helper is not asked"; fi
     # Artwork on: the service asks the helper through its path socket, PrivateNetwork=yes and AF_UNIX only.
     expect "SetSetting turns artwork on" "$(call SetSetting sv artwork b true)" '^s "ok"$'
-    # The fetch's outcome: the table it kept, or the reason it has none ("...; not asked again until the next start").
-    wait_for "$ident_wait" journal_says "$since" "$unit" "identification: $sys: (table of [0-9]+ rows|.*; not asked again until the next start)$"
+    # The fetch's outcome: the table it kept, or the reason it has none ("...; asked again later" when
+    # the server could not be reached, RUY-1442, else "...; not asked again until the next start").
+    wait_for "$ident_wait" journal_says "$since" "$unit" "identification: $sys: (table of [0-9]+ rows|.*; asked again later|.*; not asked again until the next start)$"
     expect_modes "$table" "600 $gd_user"
     out="$(journalctl -u "$unit" --since "$since" -o cat --no-pager 2>&1 | tr -d '\r')"
     expect "the service kept the table the helper sent" "$out" "^ruya-gamedata: identification: $sys: table of [1-9][0-9]* rows$"

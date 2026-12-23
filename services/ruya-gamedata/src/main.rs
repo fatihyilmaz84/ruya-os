@@ -8,7 +8,7 @@
 //! `RUYA_GAMEDATA_ART` (else /var/lib/ruyaos/romart) and its read-only view `RUYA_GAMEDATA_ART_VIEW`
 //! (else /run/ruya-gamedata/art). Without a valid systems file it does not start. It runs no
 //! program. At start it sweeps what an import left (`pending::sweep`, `pending::sweep_staging`) and the
-//! art folder (`art::sweep`). Its identification thread (`ident::Identifier`) asks the ROM fetch
+//! art folder (`ArtStore::sweep`). Its identification thread (`worker::Worker`) asks the ROM fetch
 //! helper's socket `RUYA_GAMEDATA_ROMFETCH` (else /run/ruya-romfetch.sock) for the tables it needs,
 //! starting with every system that has an unidentified entry, and for the box art of identified
 //! entries (`covers::Covers`, RUY-1797), starting with every one that has none. An import (RUY-1384) reads a drive
@@ -18,6 +18,7 @@
 //! Devices1 (`devices::follow`), which sends `ImportAvailableChanged` and drops a held scan whose
 //! volume left (`scan.rs`); each scan runs on a thread of its own, as each import job does.
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +37,7 @@ use ruya_gamedata::open::{self, ViewOpener};
 use ruya_gamedata::pending;
 use ruya_gamedata::scan::Scans;
 use ruya_gamedata::settings::{SettingsFile, SettingsStore};
+use ruya_gamedata::worker::Worker;
 use ruya_gamedata::{devices, volume};
 use ruya_systems::{Systems, SYSTEMS_FILE};
 use zbus::object_server::SignalEmitter;
@@ -69,9 +71,8 @@ fn close_to_peers() -> Result<(), Box<dyn Error>> {
 }
 
 /// What an import left when the service stopped: the sets `pending.json` names (`pending::sweep`;
-/// `index` only when it read cleanly) and the job folders in staging (`pending::sweep_staging`); and
-/// the art folder's stale files (`art::sweep`: the art of an entry the index does not name only
-/// with `index`). A folder that is not there (a development machine) is skipped without a word.
+/// `index` only when it read cleanly) and the job folders in staging (`pending::sweep_staging`). A
+/// folder that is not there (a development machine) is skipped without a word.
 fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) {
     let (state, collection) = (&folders.state, &folders.collection);
     match (CollectionDir::open(collection), StateDir::open(state)) {
@@ -104,7 +105,12 @@ fn sweep(folders: &Folders, stage: &Path, index: Option<&Index>) {
         }
         Err(_) => {}
     }
-    let swept = art::sweep(&folders.art, index);
+}
+
+/// The art folder's stale files, removed at the start (`ArtStore::sweep`; `entries`, the index's
+/// ids, only when it read cleanly).
+fn sweep_art(art: &art::ArtStore, entries: Option<&HashSet<String>>) {
+    let swept = art.sweep(entries);
     if swept != art::Swept::default() {
         eprintln!(
             "ruya-gamedata: art swept: {} stale files, {} files of no entry",
@@ -199,6 +205,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         &path_from("RUYA_GAMEDATA_STAGE", fsio::STAGE_DIR),
         index.as_ref().ok().filter(|_| clean),
     );
+    let entries: Option<HashSet<String>> = index
+        .as_ref()
+        .ok()
+        .filter(|_| clean)
+        .map(|index| index.all().iter().map(|e| e.id.clone()).collect());
     let opener = ViewOpener::new(&path_from("RUYA_GAMEDATA_VIEW", open::VIEW_DIR));
     let settings = SettingsStore::load(SettingsFile::in_state(&state));
     let free_bytes = Box::new(move || fsio::free_bytes(&collection));
@@ -215,6 +226,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         folders,
     )
     .with_places(places);
+    sweep_art(&iface.art(), entries.as_ref());
     let covers = Covers::new(
         iface.shared(),
         iface.tables(),
@@ -230,7 +242,6 @@ fn run() -> Result<(), Box<dyn Error>> {
             "RUYA_GAMEDATA_ROMFETCH",
             ruya_romfetch_wire::SOCKET,
         )),
-        covers,
     );
     let shared = iface.shared();
     let (jobs, importable, scans, media) = (
@@ -252,10 +263,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     std::thread::Builder::new()
         .name("identification".into())
         .spawn(move || {
-            identifier.run(
-                wakes,
-                &state,
-                |changed| match zbus::object_server::SignalEmitter::new(&signals, OBJECT_PATH) {
+            Worker::new(identifier, covers, wakes).run(&state, |changed| {
+                match zbus::object_server::SignalEmitter::new(&signals, OBJECT_PATH) {
                     Ok(emitter) => futures_lite::future::block_on(GameDataIface::announce(
                         &emitter,
                         &[],
@@ -263,8 +272,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                         changed,
                     )),
                     Err(e) => eprintln!("ruya-gamedata: EntriesChanged not sent: {e}"),
-                },
-            )
+                }
+            })
         })?;
     shared.wake_unidentified();
     shared.wake_art_all();

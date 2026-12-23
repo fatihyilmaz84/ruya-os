@@ -1,10 +1,11 @@
 [Unit]
-Description=RuyaOS ROM fetch helper (one dat or thumbnail request of ruya-gamedata)
+Description=RuyaOS ROM fetch helper (one dat, or a session of thumbnails, for ruya-gamedata)
 # ADR-048 A14 points 1-3 and A14.6 (RUY-1423). It answers only the ruya-gamedata user
-# (SO_PEERCRED; its uid looked up by name, root refused too), reads one request line (a system id,
+# (SO_PEERCRED; its uid looked up by name, root refused too), reads a request line (a system id,
 # or a system id, an art kind and a matched title), fetches one URL over HTTPS from the host
-# allow-list below, parses a dat into the bounded table or vets an image into one WebP in-process,
-# replies on the connection and exits. It has no view of the collection, writes nothing, runs no
+# allow-list below, parses a dat into the bounded table or vets an image into one WebP in-process
+# and replies on the connection. A dat is the only request of its connection; up to 64 images
+# share one, one after the other (ADR-048 A35, RUY-1442). Then it exits. It has no view of the collection, writes nothing, runs no
 # program, and is the only ROM process with network access.
 # One instance per connection: a failed one is logged and unloaded, not left behind.
 CollectMode=inactive-or-failed
@@ -45,7 +46,8 @@ NoExecPaths=/
 ExecPaths=/usr/libexec/ruya-romfetch /usr/lib64 /usr/lib
 # A 32 MiB dat and its table, or a thumbnail's decode (ruya-play-art: under 320 MiB).
 MemoryMax=512M
-# The client's global timeout is 120 s (fetch.rs GLOBAL_TIMEOUT), then the parse or the vetting.
+# No request is taken later than 30 s after the start (SESSION_TIME); its global timeout is 120 s
+# (fetch.rs GLOBAL_TIMEOUT), then the parse or the vetting (tests/units.rs holds the sum).
 RuntimeMaxSec=3min
 TasksMax=4
 ProtectSystem=strict

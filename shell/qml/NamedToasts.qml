@@ -21,6 +21,7 @@ QtObject {
     readonly property string couldNotStop: qsTr("Could not stop %1", "A game or app that did not quit when it was forced to")
     readonly property string didNotClose: qsTr("%1 did not close")
     readonly property string notChanged: qsTr("%1 was not changed", "A refused installation change; %1 is the game")
+    readonly property string hidden: qsTr("%1 is hidden", "A game, an app or a row was taken off Home; %1 is its name")
     readonly property string notRemoved: qsTr("%1 was not removed", "An uninstall that failed; %1 is the game or app")
     readonly property string uninstalled: qsTr("%1 was uninstalled")
     readonly property string couldNotJoin: qsTr("%1 could not join")
@@ -66,7 +67,7 @@ QtObject {
 
     // Every title above, for the test that measures them.
     readonly property var all: [stillClosing, busy, alreadyOpen, running, notReady, couldNotStart, crashed, couldNotClose, couldNotStop,
-                                didNotClose, notChanged, notRemoved, uninstalled, couldNotJoin, notSavedFor, connected,
+                                didNotClose, notChanged, hidden, notRemoved, uninstalled, couldNotJoin, notSavedFor, connected,
                                 disconnected, batteryLow, notConnected, soundMovedTo, soundTheme, rolledBackTo, profileCreated, profileDeleted,
                                 importingFrom]
 }

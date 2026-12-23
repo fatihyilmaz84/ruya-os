@@ -682,7 +682,7 @@ Item {
             keyClick(Qt.Key_Escape)
         }
 
-        // "Uygulamayı kapat" is longer than half the row: it takes room from "Ana sayfa" and is read whole.
+        // "Uygulamayı kapat" is longer than half the row: it takes room from "Ana ekran" and is read whole.
         // At every size: a label's width does not scale exactly with the unit.
         function test_a_long_leave_label_is_read_whole_data() {
             return [{ tag: "720 100", h: 720, scale: 100 }, { tag: "720 125", h: 720, scale: 125 },
@@ -771,7 +771,7 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/hub-5-power-panel.png")
         }
 
-        // The largest UI size, in Turkish, over an app: "Uygulamayı kapat" beside "Ana sayfa".
+        // The largest UI size, in Turkish, over an app: "Uygulamayı kapat" beside "Ana ekran".
         function test_zz_screenshots_hub_200_tr() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")

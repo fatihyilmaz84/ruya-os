@@ -4,17 +4,16 @@
 //! cap and exactly its length, any 3xx, an off-list host, `http://` and any Content-Encoding
 //! refused, the connect and receive timeouts, and a certificate the roots do not trust.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+mod https;
+
+use std::io::Write;
+use std::net::TcpListener;
 use std::sync::mpsc;
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
-use rustls::{ServerConfig, ServerConnection, StreamOwned};
-use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use ruya_romfetch::fetch::{provider, Client, Endpoint, Fetch, FetchError, Timeouts};
+use https::{accept, client, pki, read_head, Pki, Tls};
+use ruya_romfetch::fetch::{Fetch, FetchError, Timeouts};
 
 const CAP: usize = 4096;
 
@@ -26,45 +25,13 @@ const QUICK: Timeouts = Timeouts {
     global: Duration::from_secs(5),
 };
 
-/// A CA and a server certificate for 127.0.0.1 signed by it.
-struct Pki {
-    root: CertificateDer<'static>,
-    chain: Vec<CertificateDer<'static>>,
-    key: PrivatePkcs8KeyDer<'static>,
-}
-
-fn pki() -> Pki {
-    let ca_key = KeyPair::generate().expect("a CA key");
-    let mut ca = CertificateParams::new(Vec::<String>::new()).expect("CA params");
-    ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    let root = ca.self_signed(&ca_key).expect("the CA").der().clone();
-    let issuer = Issuer::new(ca, ca_key);
-    let key = KeyPair::generate().expect("a server key");
-    let leaf = CertificateParams::new(vec!["127.0.0.1".to_owned()])
-        .expect("server params")
-        .signed_by(&key, &issuer)
-        .expect("the server certificate");
-    Pki {
-        root,
-        chain: vec![leaf.der().clone()],
-        key: PrivatePkcs8KeyDer::from(key.serialize_der()),
-    }
-}
-
-type Tls = StreamOwned<ServerConnection, TcpStream>;
-
 /// One TLS connection on 127.0.0.1: the request's head is read and sent back on the channel,
 /// then `answer` writes what it wants and the connection is closed (with close_notify).
 fn serve_once(
     pki: &Pki,
     answer: impl FnOnce(&mut Tls) + Send + 'static,
 ) -> (u16, mpsc::Receiver<String>) {
-    let config = ServerConfig::builder_with_provider(provider())
-        .with_safe_default_protocol_versions()
-        .expect("protocol versions")
-        .with_no_client_auth()
-        .with_single_cert(pki.chain.clone(), PrivateKeyDer::Pkcs8(pki.key.clone_key()))
-        .expect("server config");
+    let config = pki.server();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().unwrap().port();
     let (tx, rx) = mpsc::channel();
@@ -72,33 +39,16 @@ fn serve_once(
         let Ok((tcp, _)) = listener.accept() else {
             return;
         };
-        let conn = ServerConnection::new(Arc::new(config)).expect("server connection");
-        let mut tls = StreamOwned::new(conn, tcp);
-        let mut head = Vec::new();
-        let mut byte = [0u8; 1];
-        while !head.ends_with(b"\r\n\r\n") {
-            match tls.read(&mut byte) {
-                Ok(1) => head.push(byte[0]),
-                _ => return,
-            }
-        }
-        let _ = tx.send(String::from_utf8_lossy(&head).into_owned());
+        let mut tls = accept(&config, tcp);
+        let Some(head) = read_head(&mut tls) else {
+            return;
+        };
+        let _ = tx.send(head);
         answer(&mut tls);
         tls.conn.send_close_notify();
         let _ = tls.flush();
     });
     (port, rx)
-}
-
-fn client(pki: &Pki, port: u16, timeouts: Timeouts) -> Client {
-    Client::new(
-        Endpoint {
-            hosts: vec!["127.0.0.1".into()],
-            port,
-            roots: vec![pki.root.clone()],
-        },
-        timeouts,
-    )
 }
 
 fn url(port: u16) -> String {
