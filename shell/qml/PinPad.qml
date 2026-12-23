@@ -9,7 +9,8 @@ import RuyaShell
 // Modes:
 //   "verify"           open(profile): checks the PIN with Profiles.switchTo (sign-in).
 //   "collect"          collect(prompt, false): hands the PIN to the caller (collected(pin)),
-//                      calls no service.
+//                      calls no service. A prompt that names somebody has "%1" for it and passes the name
+//                      apart, collect(prompt, confirm, name), so only the name is cut in a long title.
 //   "collect-confirm"  collect(prompt, true): asks twice; on a mismatch shows "PINs don't
 //                      match" and starts over.
 //   "admin"            verifyAdmin(prompt, adminId): checks an admin's PIN with Profiles.verifyAdmin
@@ -22,6 +23,8 @@ import RuyaShell
 //                      lockout as in "admin". With a deviceId the pad line (the pad's icon and name) sits
 //                      above the title; the other modes have none.
 // In the collect, admin and player modes Back on an empty pad also emits cancelled() (after closed()).
+// At a large UI size the whole pad is drawn in a smaller unit, `du`, so it lies between the top safe edge and the
+// hint bar (04 §5.15, RUY-2126). The item must fill the screen.
 FocusScope {
     id: pad
 
@@ -38,6 +41,7 @@ FocusScope {
     // The pad's own scrim; off where the host already draws one (the "Who's playing?" prompt).
     property bool scrimShown: true
     property string prompt: ""         // title in the collect modes
+    property string promptName: ""     // ... the name that "%1" in it stands for ("" for none)
     property int stage: 0              // collect-confirm: 0 = first entry, 1 = confirmation
     property string firstEntry: ""
 
@@ -65,6 +69,22 @@ FocusScope {
     readonly property bool padLineShown: mode === "player" && deviceId !== ""
     // The modes whose title names a profile ("Enter PIN for %1").
     readonly property bool namesProfile: mode === "verify" || mode === "player"
+    // The title is a sentence and, in "%1" of it, a name; `titleName` "" is a sentence alone.
+    readonly property string titleSentence: namesProfile ? qsTr("Enter PIN for %1") : stage === 1 ? qsTr("Confirm PIN") : prompt
+    readonly property string titleName: namesProfile ? (profile.name ?? "") : stage === 1 ? "" : promptName
+
+    // The pad's parts, in design px (times du).
+    readonly property real dotSize: 22          // token-ok: component-local, 04 PIN pad
+    readonly property real messageHeight: 36    // token-ok: component-local, 04 PIN pad
+    readonly property real keySize: 120         // token-ok: component-local, 04 PIN pad
+    readonly property real keySpacing: 20       // token-ok: component-local, 04 PIN pad
+
+    // The pad's height at `u`, from the same numbers it is drawn with; `du` is `u` times what makes it fit.
+    readonly property real padLineNatural: Math.max(Theme.iconM * u, nameProbe.implicitHeight)
+    readonly property real naturalHeight: (padLineShown ? padLineNatural + Theme.spaceM * u : 0)
+        + titleProbe.implicitHeight + (dotSize + messageHeight + 4 * (keySize + keySpacing) + 3 * Theme.spaceM) * u
+    readonly property real fit: Theme.bandFit(height, u, naturalHeight)
+    readonly property real du: u * fit
 
     // The screen saver starts (T-202): a PIN pad never stays up, half typed, behind it.
     Connections {
@@ -78,9 +98,10 @@ FocusScope {
         }
     }
 
-    function collect(promptText, confirm) {
+    function collect(promptText, confirm, name) {
         mode = confirm ? "collect-confirm" : "collect"
         prompt = promptText
+        promptName = name ?? ""
         profile = {}
         stage = 0
         firstEntry = ""
@@ -96,6 +117,7 @@ FocusScope {
     function verifyAdmin(promptText, id) {
         mode = "admin"
         prompt = promptText
+        promptName = ""
         adminId = id
         profile = {}
         stage = 0
@@ -312,30 +334,48 @@ FocusScope {
         color: Theme.scrim
     }
 
+    // The pad's text lines at `u`: the drawn ones are these times `fit` (a font's pixel size is whole, so their
+    // own height is not).
+    Text {
+        id: titleProbe
+        visible: false
+        text: "Ig"
+        font.pixelSize: Theme.typeTitle * pad.u
+        font.weight: Theme.weightDemiBold
+        Accessible.ignored: true
+    }
+    Text {
+        id: nameProbe
+        visible: false
+        text: "Ig"
+        font.pixelSize: Theme.typeBody * pad.u
+        Accessible.ignored: true
+    }
+
     Column {
         id: content
         anchors.centerIn: parent
-        spacing: Theme.spaceM * pad.u
+        anchors.verticalCenterOffset: Theme.bandShift(pad.height, pad.u, height)
+        spacing: Theme.spaceM * pad.du
 
-        // The title is one line, at most three card widths (T-312). In verify mode only the profile's name
-        // is cut (an ellipsis inside it), so the instruction stays whatever the language puts after the
-        // name ("%1 için PIN girin"): `frameMetrics` measures the title around an empty name and
-        // `nameMetrics` fits the name into what is left. The accessible name is the whole title.
-        readonly property real titleCap: 3 * Theme.cardProfileWidth * pad.u
-        readonly property string fullTitle: pad.namesProfile ? qsTr("Enter PIN for %1").arg(pad.profile.name ?? "")
-                                          : pad.stage === 1 ? qsTr("Confirm PIN") : pad.prompt
+        // The title is one line, at most three card widths (T-312). Only the name in it is cut (an ellipsis
+        // inside it), so the instruction stays whatever the language puts after the name ("%1 için PIN
+        // girin"): `frameMetrics` measures the sentence around an empty name and `nameMetrics` fits the name
+        // into what is left. A Turkish sentence puts no suffix on "%1". The accessible name is the whole title.
+        readonly property real titleCap: 3 * Theme.cardProfileWidth * pad.du
+        function titled(name) { return pad.titleSentence.replace("%1", () => name) }   // an empty name too: never a bare "%1"
 
         TextMetrics {
             id: frameMetrics
             font: pinTitle.font
-            text: qsTr("Enter PIN for %1").arg("")
+            text: content.titled("")
         }
         TextMetrics {
             id: nameMetrics
             font: pinTitle.font
             elide: Text.ElideRight
             elideWidth: Math.max(0, content.titleCap - frameMetrics.advanceWidth)
-            text: pad.profile.name ?? ""
+            text: pad.titleName
         }
 
         // Player mode: the asking pad's icon and name above the title (04 "PIN pad", RUY-628).
@@ -343,10 +383,11 @@ FocusScope {
             objectName: "pinPadLine"
             anchors.horizontalCenter: parent.horizontalCenter
             visible: pad.padLineShown
-            spacing: Theme.spaceS * pad.u
+            height: pad.padLineNatural * pad.fit
+            spacing: Theme.spaceS * pad.du
             Icon {
                 anchors.verticalCenter: parent.verticalCenter
-                u: pad.u
+                u: pad.du
                 size: Theme.iconM
                 name: pad.padRecord ? DeviceIcons.iconFor("controller", pad.padRecord.family ?? "", pad.padRecord.model ?? "")
                                     : "sports_esports"
@@ -358,7 +399,7 @@ FocusScope {
                 text: pad.padRecord ? DeviceIcons.padNameFit(pad.padRecord.id, pad.padRecord.name ?? "",
                                                                              pad.padRecord.family ?? "", 30) : ""
                 color: Theme.text
-                font.pixelSize: Theme.typeBody * pad.u
+                font.pixelSize: Theme.typeBody * pad.du
             }
         }
 
@@ -367,14 +408,15 @@ FocusScope {
             objectName: "pinTitle"
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.min(implicitWidth, content.titleCap)
+            height: titleProbe.implicitHeight * pad.fit
+            verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight          // a prompt from a caller, which has no name to cut
             textFormat: Text.PlainText
             Accessible.role: Accessible.StaticText
-            Accessible.name: content.fullTitle
-            text: pad.namesProfile ? qsTr("Enter PIN for %1").arg(nameMetrics.elidedText)
-                : pad.stage === 1 ? qsTr("Confirm PIN") : pad.prompt
+            Accessible.name: content.titled(pad.titleName)
+            text: content.titled(nameMetrics.elidedText)
             color: Theme.text
-            font.pixelSize: Theme.typeTitle * pad.u
+            font.pixelSize: Theme.typeTitle * pad.du
             font.weight: Theme.weightDemiBold
         }
 
@@ -382,26 +424,26 @@ FocusScope {
             id: dots
             objectName: "pinDots"
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: Theme.spaceS * pad.u
+            spacing: Theme.spaceS * pad.du
             opacity: pad.locked ? Theme.disabledOpacity : 1
             Repeater {
                 model: Math.max(pad.minDigits, pad.entered.length)
                 Rectangle {
                     required property int index
-                    width: 22 * pad.u
+                    width: pad.dotSize * pad.du
                     height: width
                     radius: width / 2
                     color: index < pad.entered.length ? Theme.text : "transparent"
                     border.color: Theme.textDim
-                    border.width: 2 * pad.u
+                    border.width: 2 * pad.du
                 }
             }
             SequentialAnimation {
                 id: shake
                 objectName: "pinShake"
                 loops: 2
-                NumberAnimation { target: dots; property: "anchors.horizontalCenterOffset"; to: Theme.shakeDistance * pad.u; duration: Theme.shakeQuickMs }
-                NumberAnimation { target: dots; property: "anchors.horizontalCenterOffset"; to: -Theme.shakeDistance * pad.u; duration: Theme.shakeSlowMs }
+                NumberAnimation { target: dots; property: "anchors.horizontalCenterOffset"; to: Theme.shakeDistance * pad.du; duration: Theme.shakeQuickMs }
+                NumberAnimation { target: dots; property: "anchors.horizontalCenterOffset"; to: -Theme.shakeDistance * pad.du; duration: Theme.shakeSlowMs }
                 NumberAnimation { target: dots; property: "anchors.horizontalCenterOffset"; to: 0; duration: Theme.shakeQuickMs }
             }
         }
@@ -412,14 +454,14 @@ FocusScope {
             objectName: "pinMessageLine"
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.max(1, pinMessage.implicitWidth)   // a Column leaves out a zero-width row
-            height: 36 * pad.u
+            height: pad.messageHeight * pad.du
             Text {
                 id: pinMessage
                 objectName: "pinMessage"
                 textFormat: Text.PlainText
                 text: pad.locked ? qsTr("Too many attempts. Try again in %1 s.").arg(pad.lockSecs) : pad.message
                 color: Theme.errorText
-                font.pixelSize: Theme.typeCaption * pad.u
+                font.pixelSize: Theme.typeCaption * pad.du
             }
         }
 
@@ -429,13 +471,15 @@ FocusScope {
             Accessible.role: Accessible.List
             Accessible.name: currentItem ? currentItem.Accessible.name : qsTr("Keypad")
 
-            readonly property real key: 120 * pad.u
+            readonly property real key: pad.keySize * pad.du
 
             anchors.horizontalCenter: parent.horizontalCenter
-            width: cellWidth * 3
+            // A thousandth of a pixel over three cells: GridView counts its columns as floor(width / cellWidth), and at
+            // a fitted `du` (3 * w) / w can round to just under 3, which made rows of two keys.
+            width: cellWidth * 3 + 0.001   // token-ok: not a size, a rounding guard
             height: cellHeight * 4
-            cellWidth: key + 20 * pad.u
-            cellHeight: key + 20 * pad.u
+            cellWidth: key + pad.keySpacing * pad.du
+            cellHeight: key + pad.keySpacing * pad.du
             interactive: false
             keyNavigationEnabled: true
             focus: true
@@ -466,7 +510,7 @@ FocusScope {
                     scale: keyCell.focused ? 1.1 : 1.0
                     Behavior on scale { NumberAnimation { duration: Theme.focusMs } }
                     color: keyCell.focused ? Theme.keyFocusFill : Theme.glass
-                    border.width: keyCell.focused ? Theme.focusRingWidth * pad.u : 1
+                    border.width: keyCell.focused ? Theme.focusRingWidth * pad.du : 1
                     border.color: keyCell.focused ? Theme.focusRing : Theme.glassBorder
                     opacity: pad.locked || (keyCell.modelData === "ok" && pad.entered.length < pad.minDigits)
                         ? Theme.disabledOpacity : 1
@@ -477,9 +521,9 @@ FocusScope {
                         width: keys.key * 0.88      // a caption is fitted, not elided (04 PIN pad)
                         horizontalAlignment: Text.AlignHCenter
                         fontSizeMode: Text.Fit
-                        minimumPixelSize: Theme.typeCaption * pad.u   // "Tamam" at typeBody is 107 u wide on the console
+                        minimumPixelSize: Theme.typeCaption * pad.du   // "Tamam" at typeBody is 107 u wide on the console
                         color: Theme.text
-                        font.pixelSize: (keyCell.isAction ? Theme.typeHeadline : Theme.typeTitle) * pad.u
+                        font.pixelSize: (keyCell.isAction ? Theme.typeHeadline : Theme.typeTitle) * pad.du
                         font.weight: Theme.weightDemiBold
                     }
                 }

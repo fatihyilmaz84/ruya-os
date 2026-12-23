@@ -64,7 +64,7 @@ FocusScope {
     // stack shows it.
     function createPage(component, properties) {
         const item = component.createObject(pageHost, Object.assign({
-            overlay: dialogLayer, jobs: romJobs, bleedSide: marginX, bleedBottom: marginY + (Theme.glyphSize + Theme.spaceM) * u,
+            overlay: dialogLayer, jobs: romJobs, bleedSide: marginX, bleedBottom: marginY + Theme.hintBand(u),
             headRoom: Qt.binding(() => pageHost.y - tabBar.y - tabBar.height)
         }, properties))
         if (!item) {
@@ -228,7 +228,7 @@ FocusScope {
             left: parent.left; leftMargin: root.marginX
             right: parent.right; rightMargin: root.marginX
             top: parent.top; topMargin: root.marginY + topOffset
-            bottom: parent.bottom; bottomMargin: root.marginY + (Theme.glyphSize + Theme.spaceM) * root.u
+            bottom: parent.bottom; bottomMargin: root.marginY + Theme.hintBand(root.u)
         }
     }
 

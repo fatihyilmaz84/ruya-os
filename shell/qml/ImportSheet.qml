@@ -556,8 +556,8 @@ FocusScope {
     // safe-area edge, as high as its content up to the hint bar's band (54 to 962 at 1080p), as the access picker ----
     readonly property real padding: Theme.spaceXl * u
     readonly property real sheetWidth: Math.min(1296 * u, width - 2 * Theme.spaceXl * u) // token-ok: the import sheet's width, 04 §5.6
-    readonly property real bandTop: height * Theme.safeArea
-    readonly property real bandBottom: height - height * Theme.safeArea - (Theme.glyphSize + Theme.spaceM) * u
+    readonly property real bandTop: Theme.bandTop(height)
+    readonly property real bandBottom: Theme.bandBottom(height, u)
     readonly property real sheetHeight: Math.min(bandBottom - bandTop, content.implicitHeight + 2 * padding)
     readonly property real rowHeight: 96 * u // token-ok: the import sheet's two-line row, 04 §5.6
     readonly property real rightWidth: 384 * u // token-ok: the import sheet's right column, 04 §5.6

@@ -351,13 +351,19 @@ build_repo() {
     } > "$work/test.flatpakrepo"
 }
 
+# add_remote <app id>...: the test repository as a source; returns once Store1 knows each app the caller installs.
 add_remote() {
-    local out
+    local out id n=0
     out="$(busctl --system call "$store" "$spath" "$store" AddRemote ss "$remote" "file://$work/test.flatpakrepo")"
     case "$out" in 's "ok"') ok "AddRemote of the test repository by root";; *) bad "AddRemote: $out"; return 1;; esac
-    # The catalogue is read again in the background; Install needs the app in it.
-    local n=0
-    until as_shell busctl --system call "$store" "$spath" "$store" Search 'sa{sv}' "TestGame" 0 | grep -q "$game" || [ "$n" -ge 90 ]; do sleep 1; n=$((n + 1)); done
+    # The catalogue is read again in the background, and Install needs the app in it. An earlier mode's apps of the same ids
+    # can still be in it (Store1 does not hear a source removed with flatpak), so every app to be installed is asked for.
+    for id in "$@"; do
+        until as_shell busctl --system call "$store" "$spath" "$store" GetApp s "$id" 2>/dev/null | grep -q '^sa{sv} "ok"'; do
+            [ "$n" -lt 90 ] || { bad "$id is not in the store catalogue $n s after AddRemote"; return 1; }
+            sleep 1; n=$((n + 1))
+        done
+    done
     echo "the test apps were in the store catalogue after about $n s"
 }
 
@@ -951,7 +957,7 @@ installations_check() {
 
     need_clean=1
     build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
-    add_remote || exit 1
+    add_remote "$game" || exit 1
     install_app "$game" || exit 1
     wait_listed "$game" yes 180 >/dev/null && ok "the test game is listed" || { bad "the test game never appeared"; exit 1; }
     play_install "$1" || exit 1
@@ -1086,7 +1092,7 @@ home_check() {
     out="$(home_is 5 "$home_profile" "$plain" "" "")" && [ ! -e "$file" ] && ok "a profile that changed nothing has the default Home and no file" || bad "the default Home: $out, $(ls -l "$file" 2>&1)"
     need_clean=1
     build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
-    add_remote || exit 1
+    add_remote "$game" "$notes" || exit 1
     for out in "$game" "$notes"; do
         install_app "$out" || exit 1
         wait_listed "$out" yes 180 >/dev/null && ok "$out is listed" || { bad "$out never appeared"; exit 1; }
@@ -1278,7 +1284,7 @@ added_check() {
     echo "--- a Flatpak installed after the baseline"
     need_clean=1 # the exit trap removes the repository, the remote and the app
     build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
-    add_remote || exit 1
+    add_remote "$game" || exit 1
     install_app "$game" || exit 1
     wait_listed "$game" yes 180 >/dev/null && ok "the game is listed" || { bad "the game never appeared"; exit 1; }
     out="$(added_are 30 "$floor" "flatpak:$game=new")" && ok "the installed Flatpak has added since the check began" || bad "the Flatpak: $out"
@@ -1456,7 +1462,7 @@ playwith_check() {
     make_app "$emu" "Test Emu" "Game;Emulator;" "nes" && make_app "$emu2" "Test Emu Two" "Game;Emulator;" "snes, nes" \
         && make_app "$emubad" "Test Emu Bad" "Game;Emulator;" "nes,../x" \
         && flatpak build-update-repo $sign "$work/repo" >/dev/null 2>&1 && ok "three emulators in the repository" || { bad "cannot build the emulators"; exit 1; }
-    add_remote || exit 1
+    add_remote "$emu" "$emu2" "$emubad" || exit 1
     for a in "$emu" "$emu2" "$emubad"; do install_app "$a" || exit 1; done
     for a in "$emu" "$emu2" "$emubad"; do wait_listed "$a" yes 180 >/dev/null || { bad "$a never appeared"; exit 1; }; done
     ok "the emulators are listed"
@@ -1648,7 +1654,7 @@ image_check() {
     echo "--- a temporary installation named ruyaos (no image has one yet): the apps are listed once"
     need_clean=1
     build_repo && ok "repository built" || { bad "cannot build the test repository"; return 1; }
-    add_remote || return 1
+    add_remote "$game" || return 1
     mkdir -p "$image_root" "$(dirname "$image_conf")"
     printf '%s\n[Installation "ruyaos"]\nDisplayName=RuyaOS image (library check)\nPath=%s\nStorageType=harddisk\n' "$image_marker" "$image_root" > "$image_conf"
     flatpak remote-add --installation=ruyaos "$remote" "$work/test.flatpakrepo" && ok "the repository is a remote of the temporary installation" || { bad "remote-add --installation=ruyaos failed"; return 1; }
@@ -1894,7 +1900,7 @@ clean)
 seed)
     need_clean=1; keep_on_success=1
     build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
-    add_remote || exit 1
+    add_remote "$game" "$notes" || exit 1
     install_app "$game"; install_app "$notes"
     wait_listed "$game" yes 180 >/dev/null && wait_listed "$notes" yes 60 >/dev/null && ok "both are in the library" || bad "not listed"
     ;;
@@ -1925,7 +1931,7 @@ check)
     echo "--- build a signed test repository"
     need_clean=1 # from here on the exit trap removes the repository, the remote and the apps
     build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
-    add_remote || exit 1
+    add_remote "$game" "$notes" || exit 1
     stdbuf -oL busctl --system --json=short monitor "$svc" > "$work/signals.log" 2>&1 &
     mon=$!
     sleep 2

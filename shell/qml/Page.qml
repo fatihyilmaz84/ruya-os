@@ -143,7 +143,7 @@ FocusScope {
             left: parent.left; leftMargin: page.marginX
             right: parent.right; rightMargin: page.marginX
             top: heading.bottom; topMargin: Theme.spaceL * page.u
-            bottom: parent.bottom; bottomMargin: page.marginY + (Theme.glyphSize + Theme.spaceM) * page.u   // clear of the hint bar
+            bottom: parent.bottom; bottomMargin: page.marginY + Theme.hintBand(page.u)   // clear of the hint bar
         }
     }
 

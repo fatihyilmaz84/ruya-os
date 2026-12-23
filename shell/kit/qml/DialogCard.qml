@@ -50,8 +50,8 @@ FocusScope {
     readonly property real contentMax: Math.max(200 * u, Math.min(maxWidth * u, room) - 2 * paddingX) // token-ok: component-local, 04 §5
     readonly property real textMax: Math.min(1100 * u, contentMax) // token-ok: component-local, 04 §5 "Dialog card"
     // The band of `fitAboveHints`.
-    readonly property real bandTop: height * Theme.safeArea
-    readonly property real bandBottom: height - height * Theme.safeArea - (Theme.glyphSize + Theme.spaceM) * u
+    readonly property real bandTop: Theme.bandTop(height)
+    readonly property real bandBottom: Theme.bandBottom(height, u)
 
     visible: opacity > 0
     opacity: shown ? 1 : 0
