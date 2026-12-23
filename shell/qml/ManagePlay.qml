@@ -27,13 +27,14 @@ import RuyaShell
 // the app that asked its place in front again (`backTo`).
 //
 // The shell's own play has no app to answer (`app` is ""): the decision itself says why a drive is absent, a game no app
-// plays opens its game page (`detailsRequested`), and it is dropped without a word when the shell is not what the player
-// sees any more (`canStart("")`). A change of profile ends either one, its picker too: it was the profile's that left.
+// plays opens its game page (`detailsRequested`), and it is dropped without a word when the player is not where Play was
+// pressed any more (`placeNow` when asked, `canGoOn` when answered). A change of profile ends either one, its picker too: it was the profile's that left.
 //
 //   u                  the scale
 //   play               the Shell's Play decision: function (itemId, playWith, openPicker) -> bool
-//   canStart           function (appId) -> bool: that app is the one in front and may be answered with a start; "" is
-//                      the shell itself
+//   canStart           function (appId) -> bool: that app is the one in front and may be answered with a start
+//   placeNow           function () -> the player's place in the shell, for its own play
+//   canGoOn            function (place) -> bool: the player is still there, and nothing is over it
 //   toFront            function (): the shell over the apps
 //   backTo             function (appId): that app in front again
 //   storeRequested     the picker's Store row: the Store's apps that play `system`
@@ -44,6 +45,8 @@ Item {
     property real u: 1
     property var play: null
     property var canStart: null
+    property var placeNow: null
+    property var canGoOn: null
     property var toFront: null
     property var backTo: null
 
@@ -54,6 +57,7 @@ Item {
     property bool reading: false
     property string request: ""
     property string app: ""
+    property var place: null        // the shell's own play: where the player pressed
     property int starts: 0          // the shell's own plays so far: each has its own stores (PlayWithState.asker)
     // The game being decided, or of the picker that is open ("" otherwise): its item, title and system (Library's record
     // when asked).
@@ -93,6 +97,7 @@ Item {
         if (busy || !known(id))
             return
         starts += 1
+        place = placeNow()
         read("", "", id, InstallationText.romOf(Library.item(id)))
     }
 
@@ -139,7 +144,7 @@ Item {
 
     function decideOwn() {
         const id = itemId
-        if (canStart("") && known(id)) {
+        if (canGoOn(place) && known(id)) {
             if (playWith.blockedStatus(Library.item(id)) === "no-app")
                 detailsRequested(id)
             else

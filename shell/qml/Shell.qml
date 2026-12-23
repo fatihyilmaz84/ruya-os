@@ -1054,7 +1054,18 @@ FocusScope {
         }
         const game = Notifications.named(run ? itemOfRun(run).title ?? "" : "")
         Notifications.showNamed(NamedToasts.busy, title, "info", "", "",
-                                game === "" ? NamedToasts.stillPlaying : NamedToasts.playing.arg(game), { detailSubject: game })
+                                game === "" ? NamedToasts.stillPlaying : NamedToasts.closeGameFirst.arg(game), { detailSubject: game })
+    }
+
+    // Where the player presses Play: the profile and the page on top (null: Home), not the focus on it. A late answer (Play
+    // with, a launch that ends with no app) acts only while the player is still there and sees it (`stillAt`, RUY-1703).
+    function playersPlace() {
+        return { profile: Profiles.activeProfile, page: pageStack[pageStack.length - 1] ?? null }
+    }
+    function stillAt(place) {
+        const now = playersPlace()
+        return now.profile === place.profile && now.page === place.page && !appOpen && frontUncovered()
+            && !notificationSheet.shown && !hasAncestor(Window.activeFocusItem, modalLayer)
     }
 
     // The one place that says a game cannot start yet (launchApp, and the hero's dimmed "Closing…" button).
@@ -1128,7 +1139,7 @@ FocusScope {
         }
         launchState = { appId: appId, item: rom, title: title, picture: picture ?? "", profile: Profiles.activeProfile,
                         ok: false, instance: "", slow: false, restore: playersItem(), started: false,
-                        fromHome: fromHome }
+                        fromHome: fromHome, place: playersPlace() }
         launchStillTimer.restart()
         // The player's pads first (RUY-837): a game that opens its pad once at start-up must find it,
         // and its ACL, before it runs. Input answers when they are ready, or after at most 1 s; then
@@ -1182,12 +1193,11 @@ FocusScope {
         if (status === "sleeping")          // ADR-051: the console is going to sleep; nothing to tell
             return
         // Nothing chosen: the ROM's game page says so and asks the player (PW-3b-2). It opens when the launch came from
-        // anywhere else (over the app that asked, as the Store row of the picker), and reads the answer itself.
+        // another place where the player still is (`stillAt`), and reads the answer itself; else the launch ends quietly.
         const itsPage = currentPage === "appDetail" && currentParams.id === PortCopy.itemHolding(st.item).id
         if (status === "no-app" && !itsPage) {
-            if (appOpen)
-                sendAppsHome()
-            openPage("appDetail", { id: PortCopy.itemHolding(st.item).id ?? st.item })
+            if (stillAt(st.place))
+                openPage("appDetail", { id: PortCopy.itemHolding(st.item).id ?? st.item })
             return
         }
         // The choice LaunchItem found is not PlayWith's any more: ask again, so the game page shows the answer.
@@ -3324,7 +3334,7 @@ FocusScope {
     // Only the app in front may start one, by the ROM door's front-app rule (consent follows a player act): an app
     // behind a game or Home, under the Hub, or under a covered screen is answered failed. The shell's own Play of a ROM
     // (acceptItem, RUY-1703; app "") is read and decided here too, so there is one at a time: it goes on only while the
-    // shell is still what the player sees, with no other menu open.
+    // player is still where Accept was pressed (`stillAt`).
     ManagePlay {
         id: managePlay
         objectName: "managePlay"
@@ -3334,8 +3344,9 @@ FocusScope {
         u: root.u
         play: (itemId, playWith, openPicker) => root.playGame(itemId, playWith, openPicker)
         // Never during a launch, its own app's included.
-        canStart: appId => !root.launching
-            && (appId !== "" ? root.romDoorFront(appId) : !root.appOpen && !optionsMenu.shown && root.frontUncovered())
+        canStart: appId => !root.launching && root.romDoorFront(appId)
+        placeNow: () => root.playersPlace()
+        canGoOn: place => !root.launching && root.stillAt(place)
         toFront: () => {
             if (root.appOpen)
                 root.sendAppsHome()

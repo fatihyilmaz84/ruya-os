@@ -353,7 +353,7 @@ Item {
             compare(itemSpy.signalArguments[1][3], "", "a ROM's already-running names no instance")
             expectEndedAt(home, "another ROM")
             tryVerify(() => toastTexts().includes(tc.otherGameToast), 2000, toastTexts().join("|"))
-            compare(Notifications.model.get(toastTexts().indexOf(tc.otherGameToast)).detail, "It is playing Ashen Odyssey. Close it first.")
+            compare(Notifications.model.get(toastTexts().indexOf(tc.otherGameToast)).detail, "Close Ashen Odyssey first.")
             verify(!app.activeFocus, "the app playing another game is not raised")
 
             Library.launch(tc.rom)              // it runs: its instance is known, Session1 is not asked (RUY-1703)
@@ -1223,6 +1223,68 @@ Item {
             compare(picker(), null, "no picker")
         }
 
+        // The player went to another page before Play with answered: nothing opens and nothing starts there (RUY-1703).
+        function test_a_rom_asked_before_the_player_left_the_page_does_nothing_data() {
+            return [{ tag: "no app", item: tc.rom, app: "", noApp: true }, { tag: "nothing chosen", item: tc.rom, app: "" },
+                    { tag: "a stored choice", item: tc.rom, app: tc.emu }]
+        }
+        function test_a_rom_asked_before_the_player_left_the_page_does_nothing(data) {
+            start()
+            if (data.noApp) {
+                removeEmulators()
+                tryVerify(() => Library.item("flatpak:" + tc.emu).id === undefined)
+            }
+            if (data.app !== "")
+                choose(data.item, data.app)
+            goTo("card", data.item)
+            tc.shell.acceptItem(data.item)          // no key: the mock would answer while it is handled
+            verify(find("managePlay").busy)
+            tc.shell.openSection("settings")
+            tryCompare(find("managePlay"), "busy", false)
+            wait(100)
+            compare(tc.shell.pageStack.map(p => p.key).join(","), "settings", "no page over Settings")
+            compare([requestedSpy.count, itemSpy.count], [0, 0], "no game from Settings")
+            compare(picker(), null, "no picker")
+            verify(!tc.shell.launching)
+        }
+
+        // Another card of the same page is not another place: the game the player asked for starts.
+        function test_moving_the_focus_while_play_with_is_read_still_starts_the_rom() {
+            start()
+            choose(tc.rom, tc.emu)
+            const column = goTo("card", tc.rom)
+            tc.shell.acceptItem(tc.rom)
+            verify(find("managePlay").busy)
+            verify(column.select("flatpak:" + tc.duck))
+            verify(column.currentId !== tc.rom && find("managePlay").busy)
+            tryCompare(itemSpy, "count", 1)
+            compare([itemSpy.signalArguments[0][0], itemSpy.signalArguments[0][2]], [tc.rom, "ok"])
+        }
+
+        // A launch that ends with no app leaves a game that runs in front, and the Hub open over it.
+        function test_no_app_leaves_the_game_in_front_and_the_hub_alone_data() {
+            return [{ tag: "the Hub", hub: true }, { tag: "the game", hub: false }]
+        }
+        function test_no_app_leaves_the_game_in_front_and_the_hub_alone(data) {
+            start()
+            choose(tc.rom, tc.emu)
+            const app = playToWindow(tc.rom)
+            Input.mockPrepareDelayMs(300)
+            Library.launch(tc.kart)
+            verify(tc.shell.launching)
+            if (data.hub)
+                find("systemPanel").open = true
+            tryCompare(itemSpy, "count", 2)
+            compare(itemSpy.signalArguments[1][2], "no-app")
+            tryVerify(() => !tc.shell.launching, 2000)
+            wait(100)
+            compare(find("systemPanel").open, data.hub)
+            compare(tc.shell.focusedApp, app, "the game is still the one in front")
+            verify(tc.shell.appOpen)
+            compare(tc.shell.pageStack.length, 0, "no page")
+            compare(toastTexts(), [])
+        }
+
         // The picker was the profile's that left.
         function test_a_lock_closes_the_picker_of_a_card() {
             start()
@@ -1293,7 +1355,7 @@ Item {
             sendHome(app)
             tc.shell.acceptItem("flatpak:" + tc.emu)
             tryVerify(() => toastTexts().includes(tc.otherGameToast), 2000, toastTexts().join("|"))
-            compare(toastDetail(tc.otherGameToast), "It is playing Ashen Odyssey. Close it first.")
+            compare(toastDetail(tc.otherGameToast), "Close Ashen Odyssey first.")
             wait(50)
             verify(!app.activeFocus)
             verify(!tc.shell.launching)
@@ -1359,7 +1421,7 @@ Item {
             choose(tc.usa, tc.port)
             tc.shell.acceptItem(tc.usa)
             tryVerify(() => toastTexts().includes("Lanternfall DX is busy"), 3000, toastTexts().join("|"))
-            compare(toastDetail("Lanternfall DX is busy"), "It is playing Lanternfall. Close it first.")
+            compare(toastDetail("Lanternfall DX is busy"), "Close Lanternfall first.")
 
             tc.shell.runOption("home", tc.portItem, "close")
             tryVerify(() => Session.running.length === 0, 3000)

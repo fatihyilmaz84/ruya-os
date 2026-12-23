@@ -4685,9 +4685,9 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>It is playing %1. Close it first.</source>
-        <comment>An emulator or a port that is in use; %1 is the game (Notifications&apos; `detailSubject`)</comment>
-        <translation>%1 oynatıyor. Önce kapatın.</translation>
+        <source>Close %1 first.</source>
+        <comment>Under &quot;&lt;app&gt; is busy&quot;: the app plays this game; %1 is the game (Notifications&apos; `detailSubject`)</comment>
+        <translation>Önce %1 oyununu kapatın.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -6534,7 +6534,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Profiles</name>
     <message>
-        <location filename="../src/profiles/Profiles.cpp" line="+204"/>
+        <location filename="../src/profiles/Profiles.cpp" line="+210"/>
         <source>Guest</source>
         <translation>Misafir</translation>
     </message>
@@ -6944,7 +6944,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>RomDoorHost</name>
     <message>
-        <location filename="../qml/RomDoorHost.qml" line="+165"/>
+        <location filename="../qml/RomDoorHost.qml" line="+162"/>
         <source>Saved for this time only</source>
         <translation>Bu seferlik kaydedildi</translation>
     </message>
@@ -7545,7 +7545,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+480"/>
+        <location line="+490"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -7583,12 +7583,12 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="-236"/>
         <location line="+238"/>
-        <location line="+923"/>
+        <location line="+924"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2589"/>
+        <location line="-2600"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7608,7 +7608,7 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlat.</translation>
     </message>
     <message>
-        <location line="+313"/>
+        <location line="+323"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
@@ -7667,7 +7667,7 @@ Bu geri alınamaz.</translation>
         <translation>Mağaza seçenekleri şu anda kullanılamıyor.</translation>
     </message>
     <message>
-        <location line="+864"/>
+        <location line="+865"/>
         <location line="+18"/>
         <source>Select</source>
         <translation>Seç</translation>
@@ -7698,7 +7698,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2506"/>
+        <location line="-2517"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7713,7 +7713,7 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+376"/>
+        <location line="+386"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
@@ -7725,7 +7725,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+884"/>
+        <location line="+885"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
@@ -9139,14 +9139,14 @@ Bu geri alınamaz.</translation>
         <translation>%%1 kaldı</translation>
     </message>
     <message numerus="yes">
-        <location line="+334"/>
+        <location line="+335"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>Bildirimlerde %n tane daha</numerusform>
         </translation>
     </message>
     <message>
-        <location line="-293"/>
+        <location line="-294"/>
         <source>Safe to remove</source>
         <translation>Çıkarmak güvenli</translation>
     </message>

@@ -180,14 +180,14 @@ Item {
                     for (const name of ["Ada", name30]) {
                         clearToasts()
                         layer.u = u
-                        Notifications.showNamed(NamedToasts.busy, "Mednafen", "info", "", "", NamedToasts.playing.arg(name), { detailSubject: name })
+                        Notifications.showNamed(NamedToasts.busy, "Mednafen", "info", "", "", NamedToasts.closeGameFirst.arg(name), { detailSubject: name })
                         titleOf()
                         const d = findChild(findChild(layer, "toastList").itemAtIndex(0), "toastDetail")
-                        const after = NamedToasts.playing.split("%1")[1]
+                        const after = NamedToasts.closeGameFirst.split("%1")[1]
                         tryVerify(() => d.width > 0 && d.text.endsWith(after) && !d.truncated, 2000, lang + ": " + d.text)
-                        const kept = d.text.slice(NamedToasts.playing.indexOf("%1"), d.text.length - after.length).replace("…", "")
+                        const kept = d.text.slice(NamedToasts.closeGameFirst.indexOf("%1"), d.text.length - after.length).replace("…", "")
                         verify(name.startsWith(kept) && kept.length >= Math.min(name.length, 4), lang + ": the name keeps its start: " + d.text)
-                        compare(Notifications.model.get(0).detail, NamedToasts.playing.arg(name), "the item holds the full name")
+                        compare(Notifications.model.get(0).detail, NamedToasts.closeGameFirst.arg(name), "the item holds the full name")
                     }
                 }
             }
@@ -250,7 +250,7 @@ Item {
             for (const lang of ["en", "tr"]) {
                 useLanguage(lang)
                 const shots = [
-                    { file: "busy", format: NamedToasts.busy, kind: "info", detail: NamedToasts.playing.arg(name30), detailSubject: name30 },
+                    { file: "busy", format: NamedToasts.busy, kind: "info", detail: NamedToasts.closeGameFirst.arg(name30), detailSubject: name30 },
                     { file: "already-open", format: NamedToasts.alreadyOpen, kind: "info", detail: NamedToasts.closeFirst },
                     { file: "could-not-start", format: NamedToasts.couldNotStart, kind: "error", detail: NamedToasts.tryAgain },
                     { file: "did-not-close", format: NamedToasts.didNotClose, kind: "warning", detail: NamedToasts.restartIfRunning },

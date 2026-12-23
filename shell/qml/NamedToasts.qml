@@ -38,7 +38,7 @@ QtObject {
     // The next steps that go in the detail line under a title (04 section 6); the compact card has no detail line.
     readonly property string tryAgain: qsTr("Try again.")
     readonly property string stillPlaying: qsTr("It is playing another game. Close it first.")
-    readonly property string playing: qsTr("It is playing %1. Close it first.", "An emulator or a port that is in use; %1 is the game (Notifications' `detailSubject`)")
+    readonly property string closeGameFirst: qsTr("Close %1 first.", "Under \"<app> is busy\": the app plays this game; %1 is the game (Notifications' `detailSubject`)")
     readonly property string closeFirst: qsTr("Close it first.")
     readonly property string restartIfRunning: qsTr("Restart the console if it keeps running.")
 
