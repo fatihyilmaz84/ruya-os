@@ -19,7 +19,7 @@ A `.play` is a **container for a Flatpak app plus art and policy**. The console 
 | Distribution | Flathub, the `ruyaos` remote, your own repository | a file: USB stick, a download, later a store |
 | Art, controller and age data | AppStream metadata | `play.json` (same ideas, one file) |
 | Permissions | Flatpak permissions, shown as "High risk" when broad | a **closed list** (below); anything not in it cannot be asked for |
-| Updates | the Store | the Store, a signed feed you host, or by hand (planned) |
+| Updates | the Store | by hand; a store and a signed feed you host are planned |
 
 A `.play` is **not** an installer: installing runs nothing from the package. No script, hook or "setup.exe" runs when the player presses Install. The only code that ever runs from a package runs at launch, inside the sandbox, as the player's profile user. It is also not a new runtime or a new sandbox, and it cannot ask for the host filesystem, the session bus or a portal override. If your app needs those, it is a Flatpak ([Publishing](publishing.md)).
 
@@ -385,7 +385,7 @@ The Windows sample runs on the OS's GE-Proton (`type: proton`, `source: system`,
 
 A Windows game keeps its saves in a Wine **prefix**, a fake `C:` drive. The console creates one **per profile and per game** in the player's data directory (`~/.var/app/play.<id>/data/prefix`; for a Proton runner `~/.var/app/play.<id>/data/proton/pfx`), from `run.prefix.template` if you ship one, else fresh. **The console owns `WINEPREFIX`**: setting it in `run.env` is refused, because a prefix put in `/tmp` would vanish when the game exits, saves included.
 
-- **Saves paths** in `data.saves` start with a root name. For a Windows game write `prefix:` and the path inside the prefix, for example `prefix:drive_c/users/steamuser/Documents/Hello Play`. The sample's program writes to `Documents\Hello Play` and the manifest lists that folder, so the console can back it up and keep it across a prefix rebuild. The user folder is `steamuser` for the Proton-style runners; check the folder your runner creates when you can run the game on a console (**planned**: the launcher reaches the console image with RUY-34). A native game writes to `$XDG_DATA_HOME` and lists `data:saves` ([Saves and data](saves-and-data.md)).
+- **Saves paths** in `data.saves` start with a root name. For a Windows game write `prefix:` and the path inside the prefix, for example `prefix:drive_c/users/steamuser/Documents/Hello Play`. The sample's program writes to `Documents\Hello Play` and the manifest lists that folder, so the console can back it up and keep it across a prefix rebuild. The user folder is `steamuser` for the Proton-style runners; check the folder your runner creates when you run the game on a console. A native game writes to `$XDG_DATA_HOME` and lists `data:saves` ([Saves and data](saves-and-data.md)).
 - **`run.prefix.epoch`** is a whole number. When an update raises it, the first launch backs up the `prefix:` paths of `data.saves` to `.ruya-play/epoch-<old>-backup/` in your data folder, recreates the prefix, and restores them; the backup stays until the next raise, which keeps only its own newer backup. Raise it only when a new runner or a new redistributable needs a clean prefix. Links inside your saves are copied as links, never followed.
 - **A new prefix** is your `run.prefix.template` copied (links as links), then the launcher adds `dosdevices` (`c:` and `z:`); without a template the runner creates the prefix on the first run, with `run.prefix.arch` as `WINEARCH`.
 - **First-run setup** (`run.setup[]`) runs commands such as a Visual C++ redistributable **once per prefix, at the first launch, inside the sandbox with the game's own permissions**; never at install time and never as root. While they run the player sees the launch splash, which does not say that a step is running (after 20 seconds it reads Still starting and offers Close). Each step times out after 10 minutes; a failed step is reported, not ignored: the game does not start, the journal names the step, and the next launch runs it again. The player sees "<name> crashed" ([below](#how-your-game-ends)). There is **no network** at setup (no `winetricks` downloads): ship the redistributable in the package. The sample's step, `setup.exe`, does nothing and exits `0`, to show the field.
@@ -473,13 +473,19 @@ A signature proves that **the same key signed this**, not who you are. The conso
 
 ## Updates
 
-Updates are ordered by `build`, signed, and run by the OS, never by the game. **None of this is built into a console yet**; the rules are the design:
+Updates are ordered by `build`, signed, and run by the OS, never by the game.
 
-1. **From a store** (recommended for public games): the store updates it like any app; the `update` block is ignored. Store-installed packages never contact your server.
+What works today:
+
+- **By hand:** the player installs a newer `.play` over the old one with "Install from USB". Its `build` must be higher (`build.not_newer`), the same key rule applies, the saves stay, and the confirm sheet says what the update adds.
+- **Rollback:** the console keeps the build an update replaced, one per game, and an admin can roll back to it from the game's page. Not every kept build can come back, for example one with another runner or prefix epoch, or signed by another key than the game has now ([05 section 11](../specs/05-play-packages.md)).
+
+A running game is neither updated nor rolled back (`app-running`).
+
+**Planned** (not built), so these rules are the design:
+
+1. **From a store** (recommended for public games): the store installs and updates it through the same importer; the `update` block is ignored. Store-installed packages never contact your server.
 2. **A feed you host** (for packages that are sideloaded): `update.feed` is an https address of a signed JSON feed; the signature must come from the same key as the installed package (or a rotation), the feed must not be expired, and only a higher `build` is offered. The download is verified and imported exactly like an install. **Privacy:** checking your server tells it the console's IP and the game, so the console asks the player once ("This game can check example.com for updates. Allow?", default **No**) and checks only when idle and online.
-3. **By hand:** the player installs a newer `.play` over the old one. The same key rule applies, and the saves stay.
-
-An update never runs while the game is running, and never adds a permission silently.
 
 ## Ports that need the player's ROM
 
@@ -585,7 +591,7 @@ The codes are `licence.text_missing` and `licence.source_missing`. Anti-cheat ti
 
 ## Testing on a console
 
-Installing and starting a package both work on the console image. Both were checked in a virtual machine: a signed install from a drive, the native sample and the Windows sample starting (`scripts/vm-play-check.sh`). Parts that are *experimental* say so where they are described, some with their console run still pending.
+Installing and starting a package both work on the console image. Both were checked in a virtual machine (`scripts/vm-play-check.sh`): a signed install from a drive, and the native sample and the Windows sample starting, without a picture to look at (a dummy video driver, a command-line program). Parts that are *experimental* say so where they are described, some with their console run still pending.
 
 1. **Off the console first.** `ruya-pack validate` and `inspect` run the console's verifier, and `validate --system-proton-ge <version>` or `--system-wine <version>` its runner choice. Most failures are found here.
 2. **Install.** Put the package on a USB drive and open "Install from USB" (the Store's toolbar, or the drive in Settings, Storage). The page shows the trust badge, the signer, the permissions in plain words and the size, and for an update what it adds. A profile that is not an admin's needs an admin's PIN. Developer mode (Settings, System; admins only) lets an **unsigned** package install; a signed one does not need it.
@@ -883,4 +889,4 @@ Their tests (`services/ruya-pack/tests/samples.rs`) copy the folder to a scratch
 
 ## Sources
 
-Checked on 2026-11-17 against: `docs/specs/05-play-packages.md` sections 1 to 15 (format, art, runners, permissions, signatures, updates, tooling, legal); `api/play/play.schema.json`; `services/ruya-pack` (`init`, `build`, `keygen`, `sign`, `validate`, `inspect` run from an empty folder to a signed zip on Windows, output quoted above; `src/fixes.rs` for the catalogue; `tests/guide.rs` and `tests/samples.rs`); `services/ruya-play-format`, `ruya-play-art` and `ruya-play-trust` through the tool; `shell/qml/InstallSourcesPage.qml` and `InstallPackagePage.qml` (mock backend only); `samples/hello-play-native/` and `samples/hello-play-wine/` (manifests and stand-in builds pass `build`, `validate` and `inspect`; CI compiles both C samples and builds and inspects their zips with `scripts/ci-samples-linux.sh`, RUY-822). `services/ruya-play` (the install service, RUY-829: Play1, the helper sandbox, the Flatpak commit with its fixed permission set). The launcher, the Compatibility screen, the permission mapping and feed updates are planned: RUY-101, RUY-102, T-241. What a console installs and starts ("Testing on a console" and "What exists today") was checked on 2026-12-23 against `services/ruya-play`, `ruya-pack`'s subcommands, the shell's install and compatibility pages, 05 section 7.3 and the console runs of RUY-100, RUY-902 and RUY-999.
+Checked on 2026-11-17 against: `docs/specs/05-play-packages.md` sections 1 to 15 (format, art, runners, permissions, signatures, updates, tooling, legal); `api/play/play.schema.json`; `services/ruya-pack` (`init`, `build`, `keygen`, `sign`, `validate`, `inspect` run from an empty folder to a signed zip on Windows, output quoted above; `src/fixes.rs` for the catalogue; `tests/guide.rs` and `tests/samples.rs`); `services/ruya-play-format`, `ruya-play-art` and `ruya-play-trust` through the tool; `shell/qml/InstallSourcesPage.qml` and `InstallPackagePage.qml` (mock backend only); `samples/hello-play-native/` and `samples/hello-play-wine/` (manifests and stand-in builds pass `build`, `validate` and `inspect`; CI compiles both C samples and builds and inspects their zips with `scripts/ci-samples-linux.sh`, RUY-822). `services/ruya-play` (the install service, RUY-829: Play1, the helper sandbox, the Flatpak commit with its fixed permission set). Feed updates are planned (T-241). What a console installs and starts ("Testing on a console" and "What exists today") was checked on 2026-12-23 against `services/ruya-play`, `ruya-pack`'s subcommands, the shell's install and compatibility pages, 05 section 7.3 and the console runs of RUY-100, RUY-902 and RUY-999.

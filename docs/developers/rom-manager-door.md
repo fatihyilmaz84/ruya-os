@@ -60,7 +60,7 @@ Requests, which return `ok` and a request id at once; the shell shows its own ca
   |---|---|---|
   | `ok` | the shell took the act: the game is starting, or the picker is shown. Whether the game then runs is the shell's to show | nothing |
   | `not-found` | the console's Games do not list the entry (yet) | say the game is not ready, and list your entries again |
-  | `no-app` | no installed app plays the entry, neither one of its system nor a port made for it | show your own sentence (the shell shows nothing); ask `HasApp` again when the page is shown again |
+  | `no-app` | no installed app plays the entry, neither one of its system nor a port made for it | show your own sentence (the shell shows nothing); ask `HasApp` again after this answer, and when the page is shown again |
   | `unavailable` | a file of the entry is on a drive that is absent. Today the whole collection is on the console, so a console does not send this; the mock can (`mockAnswer`) | say the game's drive is not connected |
   | `failed` | nothing started: your app was not the one in front (behind a game or Home, under the shell's menu, the screen covered), another game is starting or a play is being decided, or an error | say it did not start; the player may press Play again |
   | `cancelled` | the request ended without an answer of the shell: after 600 s, when your profile is no longer the active one, or when `roms.manage` is denied | do not show it as a refusal by the player |
@@ -83,7 +83,7 @@ No record of the door carries a path, a mount or a volume; every record is rebui
 
 ## A manager in QML (experimental)
 
-`RomsManage` of the QML module `RuyaPlatform` has a method for each member above. A method returns a call number, and `<name>Finished(call, status, ...)` answers it.
+`RomsManage` of the QML module `RuyaPlatform` has a method for each member above but `OpenArt` (use `artUrl`, [below](#box-art-in-a-qml-manager-experimental)) and the planned ones. A method returns a call number, and `<name>Finished(call, status, ...)` answers it.
 
 - **Wait for the `*Finished` of a member before you call it again.** Every call, of every member, spends the same budget: a burst of 10, then 2 a second. A call over it answers `rate-limited` and changes nothing. So do not call in a loop or once for each key repeat, and after `rate-limited` wait before you try again.
 - **Show the strings of a record as plain text** (`textFormat: Text.PlainText`): titles, regions, names and file names come from files and databases, and a QML `Text` reads markup by default. `CoverCard` already does this for its texts.
