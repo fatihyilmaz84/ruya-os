@@ -103,24 +103,25 @@ Item {
         }
     }
 
-    // RUY-1552: a game header as the ROM Manager's game page draws it, with an item in each slot.
+    // A game header as the ROM Manager's game page draws it. Here its buttons, badges and lines as items; where they stand and
+    // its screenshots are in tst_game_header.
     Component {
         id: headerComponent
         GameHeader {
             width: 1728 * u
+            topEdge: 78 * u
+            shadeTop: 898 * u
             badges: [{ text: "PlayStation", name: "hdrSystem", properName: true }, { text: "Europe", name: "hdrRegion" },
                      { text: "Identified", kind: "success", name: "hdrIdentified" },
                      { text: "Unavailable", name: "hdrUnavailable", shown: false }]
-            line: "2 discs · 1.3 GB"
+            title: "Lanternfall"
+            facts: ["PlayStation", "2 discs · 1.3 GB"]
             actions: [{ key: "play", text: "Play", primary: true, dimmed: true, name: "hdrPlay" },
                       { key: "fix", text: tc.romLabels.en.fix, name: "hdrFix" }, { key: "delete", text: "Delete…", name: "hdrDelete" }]
             status: [{ text: "Start this game from Games for now.", name: "hdrReason" },
                      { text: "Can't play: Lanternfall (Disc 2).cue is missing.", name: "hdrMissing", tone: "warning", shown: false },
                      { text: "Something went wrong. Try again.", name: "hdrError", tone: "error", bold: true, shown: false }]
-            art.appId: "rom:lanternfall"
-            art.appName: "Lanternfall"
-            belowLine: Rectangle { objectName: "hdrBelowLine"; width: 200; height: 10; color: "transparent" }
-            Rectangle { objectName: "hdrExtra"; width: 200; height: 10; color: "transparent" }
+            itemId: "rom:lanternfall"
         }
     }
 
@@ -487,6 +488,11 @@ Item {
 
         // ---- GameHeader (RUY-1552) ----------------------------------------------------------------
 
+        readonly property var romLabels: ({
+            en: { play: "Play", fix: "Fix match…", del: "Delete…" },
+            tr: { play: "Oyna", fix: "Eşleştir…", del: "Sil…" }
+        })
+
         function makeHeader(props) {
             const header = createTemporaryObject(headerComponent, stage, props ?? {})
             verify(header)
@@ -651,7 +657,6 @@ Item {
             header.actions = []
             compare(header.actionItems().length, 0)
             verify(!findChild(header, "gameHeaderButtons").visible, "no button: no button row")
-            compare(findChild(header, "gameHeaderButtons").height, 0)
         }
 
         // RUY-1574: a dimmed secondary action (a non-admin's Fix match and Delete) keeps the focus, shows at
@@ -752,45 +757,11 @@ Item {
             compare(findChild(header, "hdrIdentified").text, "Tanındı")
             header.badges = header.badges.map(b => Object.assign({}, b, { shown: false }))
             verify(!findChild(header, "gameHeaderBadges").visible, "no badge shows: the row hides")
-            header.line = ""
-            header.summary = ""
-            verify(!header.lineLabel.visible && !header.summaryLabel.visible, "an empty line or summary hides")
+            verify(header.factsLabel.visible && !header.summaryLabel.visible)
+            header.facts = []
+            verify(!header.factsLabel.visible, "an empty line hides")
             header.summary = "A <b>tag</b>"
             compare(header.summaryLabel.textFormat, Text.PlainText)
-        }
-
-        function test_gameheader_slots_sit_in_reading_order() {
-            const header = makeHeader({ summary: "Two lines at most." })
-            const at = name => findChild(header, name).mapToItem(header, 0, 0).y
-            const lineY = header.lineLabel.mapToItem(header, 0, 0).y
-            const summaryY = header.summaryLabel.mapToItem(header, 0, 0).y
-            verify(lineY < at("hdrBelowLine") && at("hdrBelowLine") < summaryY, "belowLine: between the line and the summary")
-            verify(at("gameHeaderButtons") < at("hdrExtra") && at("hdrExtra") < at("gameHeaderStatus"),
-                   "the default slot: between the buttons and the status lines")
-        }
-
-        function test_gameheader_geometry_data() {
-            return [{ tag: "1080p", u: 1 }, { tag: "720p", u: 2 / 3 }]
-        }
-        function test_gameheader_geometry(data) {
-            const header = makeHeader({ u: data.u })
-            const u = data.u
-            fuzzyCompare(findChild(header, "gameHeaderColumn").width, 960 * u, 0.01)
-            fuzzyCompare(header.art.width, 704 * u, 0.01)
-            fuzzyCompare(header.art.height, 396 * u, 0.01)
-            fuzzyCompare(header.art.x + header.art.width, header.width, 0.01, "the art at the right edge")
-            compare(header.art.y, 0)
-            fuzzyCompare(header.height, Math.max(396 * u, findChild(header, "gameHeaderColumn").height), 0.01)
-            fuzzyCompare(findChild(header, "gameHeaderBadges").height, 36 * u, 0.01)
-            fuzzyCompare(findChild(header, "gameHeaderBadges").spacing, Theme.spaceXs * u, 0.01)
-            const play = header.actionItems()[0]
-            const fix = header.actionItems()[1]
-            fuzzyCompare(play.height, Theme.rowHeight * u, 0.01)
-            verify(play.width >= 280 * u - 0.01 && fix.width >= 280 * u - 0.01, "at least 280 u wide")
-            fuzzyCompare(play.mapToItem(findChild(header, "gameHeaderButtons"), 0, 0).y, 32 * u, 0.01, "32 u above the buttons")
-            fuzzyCompare(fix.x - (play.x + play.width), Theme.spaceM * u, 0.01)
-            compare(findChild(header, "hdrReason").font.pixelSize, Math.floor(Theme.typeCaption * u))   // an int, cut
-            compare(header.lineLabel.font.pixelSize, Math.floor(Theme.typeBody * u))
         }
 
         // RUY-1415: a secondary action with an `icon` is the gear (04 §5.6): the icon-only button, its circle only (no
@@ -818,60 +789,6 @@ Item {
             keyClick(Qt.Key_Return)
             compare(acceptedSpy.count, 1)
             compare(acceptedSpy.signalArguments[0][0], "options")
-        }
-
-        // RUY-1583: the button row keeps ONE line and the 280 u minimum (the page owns a one-row focus grid), so the copy
-        // has a budget and this test enforces it: the longest real label sets of the ROM Manager's game page and of the
-        // shell's game page, in English and Turkish, at both sizes, must end inside the left column (96 + 960 u) and at
-        // least `spaceXl` before the art. An app with longer labels fails here, not on a player's screen.
-        //  - The ROM Manager's words are `romLabels` (the shots use them too; RM-2 will read its own translations).
-        //  - The shell's sets are read from the shell's own catalogue, so a longer translation in ruyashell_tr.ts fails
-        //    this test: `qsTranslate("AppDetailPage", ...)` of the source strings of AppDetailPage's buttons, under the
-        //    row's language. The longest real sets are a running game or app that can resume, with the Store down:
-        //    Resume, Close game (or Close app), Try again.
-        readonly property var romLabels: ({
-            en: { play: "Play", fix: "Fix match…", del: "Delete…" },
-            tr: { play: "Oyna", fix: "Eşleştir…", del: "Sil…" }
-        })
-        readonly property var shellSets: ({
-            "shell-game": ["Resume", "Close game", "Try again"],
-            "shell-app": ["Resume", "Close app", "Try again"]
-        })
-        function labelsOf(set, lang) {
-            DeviceSettings.language = lang
-            if (set === "rom")
-                return tc.romLabels[lang]
-            const words = tc.shellSets[set].map(source => qsTranslate("AppDetailPage", source))
-            return { play: words[0], fix: words[1], del: words[2] }
-        }
-
-        function test_gameheader_button_row_stays_in_its_column_data() {
-            const rows = []
-            for (const set of ["rom", "shell-game", "shell-app"])
-                for (const lang of ["en", "tr"])
-                    for (const size of [["1080p", 1], ["720p", 2 / 3]])
-                        rows.push({ tag: set + "-" + lang + "-" + size[0], set: set, lang: lang, u: size[1] })
-            return rows
-        }
-        function test_gameheader_button_row_stays_in_its_column(data) {
-            const u = data.u
-            const words = labelsOf(data.set, data.lang)
-            const header = makeHeader({ u: u })
-            header.actions = [{ key: "play", text: words.play, primary: true }, { key: "fix", text: words.fix },
-                              { key: "delete", text: words.del }]
-            const buttons = header.actionItems()
-            compare(buttons.length, 3)
-            const last = buttons[2]
-            // The Row places the buttons on its next layout pass: wait until they follow their widths.
-            tryVerify(() => Math.abs(last.x - (buttons[0].width + buttons[1].width + 2 * Theme.spaceM * u)) < 0.01)
-            const right = last.mapToItem(header, last.width, 0).x
-            const label = buttons.map(b => b.text + " " + Math.round(b.width / u)).join(", ")
-            verify(right <= header.columnWidth + 0.01, "the row ends at " + (right / u).toFixed(1) + " u, past the " + header.columnWidth / u
-                   + " u column (" + label + ")")
-            verify(header.art.x - right >= Theme.spaceXl * u - 0.01, "the row is " + ((header.art.x - right) / u).toFixed(1)
-                   + " u from the art, under spaceXl (" + label + ")")
-            for (const b of buttons)
-                verify(b.width >= 280 * u - 0.01, "a button keeps its 280 u minimum: " + b.text)
         }
 
         // ---- PageTitle (RUY-1552) -----------------------------------------------------------------
@@ -1235,6 +1152,43 @@ Item {
             tryVerify(() => Math.abs(column.y) < 0.5, 2000, "and back to the top")
         }
 
+        // A view that is the whole screen (RUY-2152): it reaches over the content area too, a heading rests `restAt` under its top,
+        // and a block that is wholly above that line has passed.
+        function test_glidecolumn_rests_a_block_under_the_top_of_the_screen() {
+            const area = createTemporaryObject(glideHost, stage, { y: 200 })
+            const glide = area.glide
+            const first = findChild(glide, "glideA")
+            const second = findChild(glide, "glideB")
+            verify(!glide.passed(first), "at rest nothing has passed")
+            glide.bleedTop = 200
+            glide.restAt = 64
+            compare(glide.mapToItem(stage, 0, 0).y, 0)
+            compare(glide.viewHeight, 600)
+            compare(glide.offset, 0)
+            glide.scrollTo = second
+            compare(glide.offset, second.y - 64)
+            verify(glide.passed(first), "its bottom is at the line")
+            verify(!glide.passed(second))
+            glide.scrollTo = null
+            glide.topOffset = 250
+            verify(glide.passed(first), "its last 50 are over the line")
+            glide.topOffset = 200
+            verify(!glide.passed(first), "its last 100 are not")
+            glide.topOffset = 0
+            glide.scrollTo = second
+            // The item with the focus stays whole in the view, whatever block is asked for.
+            glide.focusStop = first
+            compare(glide.offset, 0, "the first block has the focus: it does not leave")
+            glide.focusStop = null
+            glide.shadeBottom = 100
+            compare(glide.viewHeight, 500, "the hint shade's part is no room for the end")
+            glide.shadeBottom = 0
+            glide.restAt = 0
+            glide.bleedTop = 0
+            glide.scrollTo = first
+            compare(glide.offset, 0, "never above the column's top")
+        }
+
         // ---- screenshots ------------------------------------------------------------------------
 
         // The two components at 1080p and 720p, in English and Turkish: the tab bar where the ROM Manager puts it
@@ -1291,84 +1245,6 @@ Item {
                     wait(Theme.focusMs + 50)
                     grabImage(stage).save(shotsDir + "/kit-dialog-danger-" + tag + ".png")
                     danger.destroy()
-                }
-            }
-            stage.width = host.width
-            stage.height = host.height
-        }
-
-        // RUY-1552: the page title and the game header where the ROM Manager's game page puts them (title x 96, y 164;
-        // header x 96, y 258, 1728 wide), DS-1 copy, Play dimmed and focused, at 1080p and 720p, in English and Turkish.
-        function test_zz_screenshots_gameheader() {
-            if (!shotsDir)
-                skip("set RUYA_SHOTS_DIR to save screenshots")
-            const words = {
-                en: { region: "Europe", identified: "Identified", line: "2 discs · 1.3 GB", play: tc.romLabels.en.play, fix: tc.romLabels.en.fix,
-                      del: tc.romLabels.en.del, reason: "Start this game from Games for now.",
-                      missing: "Can't play: Lanternfall (Disc 2).cue is missing." },
-                tr: { region: "Avrupa", identified: "Tanındı", line: "2 disk · 1,3 GB", play: tc.romLabels.tr.play, fix: tc.romLabels.tr.fix,
-                      del: tc.romLabels.tr.del, reason: "Şimdilik bu oyunu Oyunlar’dan başlatın.",
-                      missing: "Oynatılamıyor: Lanternfall (Disc 2).cue eksik." }
-            }
-            for (const lang of ["en", "tr"]) {
-                DeviceSettings.language = lang
-                const w = words[lang]
-                for (const size of [[1920, 1080], [1280, 720]]) {
-                    const u = size[1] / 1080
-                    stage.width = size[0]
-                    stage.height = size[1]
-                    const title = createTemporaryObject(titleComponent, stage, { u: u, marginX: 96 * u, marginY: 54 * u })
-                    const header = makeHeader({ u: u, x: 96 * u, y: 258 * u })
-                    header.badges = [{ text: "PlayStation", properName: true }, { text: w.region }, { text: w.identified, kind: "success" }]
-                    header.line = w.line
-                    header.actions = [{ key: "play", text: w.play, primary: true, dimmed: true }, { key: "fix", text: w.fix },
-                                      { key: "delete", text: w.del }]
-                    header.status = [{ text: w.reason }, { text: w.missing, tone: "warning" }]
-                    header.actionItems()[0].forceActiveFocus()
-                    tryVerify(() => header.actionItems()[0].activeFocus)
-                    wait(Theme.focusMs + 50)
-                    grabImage(stage).save(shotsDir + "/kit-gameheader-" + lang + "-" + size[1] + ".png")
-                    header.destroy()
-                    title.destroy()
-                }
-            }
-            stage.width = host.width
-            stage.height = host.height
-        }
-
-        // RUY-1574: the same header for a player who is not an admin: Play dimmed with its reason, Fix match and Delete
-        // dimmed and focusable (Fix match focused), and the line that says why; EN and TR, 1080p and 720p.
-        function test_zz_screenshots_gameheader_dimmed_secondary() {
-            if (!shotsDir)
-                skip("set RUYA_SHOTS_DIR to save screenshots")
-            const words = {
-                en: { region: "Europe", identified: "Identified", line: "2 discs · 1.3 GB", play: tc.romLabels.en.play, fix: tc.romLabels.en.fix,
-                      del: tc.romLabels.en.del, reason: "Start this game from Games for now.",
-                      admin: "Only an admin can fix a match or delete a game." },
-                tr: { region: "Avrupa", identified: "Tanındı", line: "2 disk · 1,3 GB", play: tc.romLabels.tr.play, fix: tc.romLabels.tr.fix,
-                      del: tc.romLabels.tr.del, reason: "Şimdilik bu oyunu Oyunlar’dan başlatın.",
-                      admin: "Eşleşmeyi düzeltmeyi ya da oyunu silmeyi yalnızca bir yönetici yapabilir." }
-            }
-            for (const lang of ["en", "tr"]) {
-                DeviceSettings.language = lang
-                const w = words[lang]
-                for (const size of [[1920, 1080], [1280, 720]]) {
-                    const u = size[1] / 1080
-                    stage.width = size[0]
-                    stage.height = size[1]
-                    const title = createTemporaryObject(titleComponent, stage, { u: u, marginX: 96 * u, marginY: 54 * u })
-                    const header = makeHeader({ u: u, x: 96 * u, y: 258 * u })
-                    header.badges = [{ text: "PlayStation", properName: true }, { text: w.region }, { text: w.identified, kind: "success" }]
-                    header.line = w.line
-                    header.actions = [{ key: "play", text: w.play, primary: true, dimmed: true },
-                                      { key: "fix", text: w.fix, dimmed: true }, { key: "delete", text: w.del, dimmed: true }]
-                    header.status = [{ text: w.reason }, { text: w.admin }]
-                    header.actionItems()[1].forceActiveFocus()
-                    tryVerify(() => header.actionItems()[1].activeFocus)
-                    wait(Theme.focusMs + 50)
-                    grabImage(stage).save(shotsDir + "/kit-gameheader-dimmed-secondary-" + lang + "-" + size[1] + ".png")
-                    header.destroy()
-                    title.destroy()
                 }
             }
             stage.width = host.width
