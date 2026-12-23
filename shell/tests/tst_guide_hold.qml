@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "support"
 
 // The Guide button's press, release and hold (RUY-2116, 02 §1.4b): the press pauses the game and opens nothing, the
 // release opens or closes the Hub, Theme.guideHoldMs opens its power choices, and no other key reaches the game or the

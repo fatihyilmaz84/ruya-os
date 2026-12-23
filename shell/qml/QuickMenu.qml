@@ -1090,11 +1090,7 @@ Item {
                                     width: action.width
                                     height: Theme.buttonHeight * menu.u
                                     spacing: Theme.spaceS * menu.u
-                                    // Both pills exist: `itemAt` says nothing when it changes.
-                                    property bool built: false
-                                    Component.onCompleted: built = true
                                     Repeater {
-                                        id: leavePills
                                         model: menu.leaveIds
                                         Rectangle {
                                             id: leavePill
@@ -1103,12 +1099,16 @@ Item {
                                             readonly property bool focused: action.focused && menu.leaveCol === index
                                             readonly property string label: menu.labelOf(modelData)
                                             readonly property real half: (leaveRow.width - leaveRow.spacing) / 2
-                                            // What the label asks for beyond its half.
-                                            readonly property real excess: Math.max(0, leaveText.implicitWidth + 2 * Theme.spaceM * menu.u - half)
+                                            // What a label asks for beyond its half.
+                                            function excessOf(metrics) {
+                                                return Math.max(0, Math.ceil(metrics.advanceWidth) + 2 * Theme.spaceM * menu.u - half)
+                                            }
+                                            TextMetrics { id: ownLabel; font: leaveText.font; text: leavePill.label }
+                                            TextMetrics { id: otherLabel; font: leaveText.font; text: menu.labelOf(menu.leaveIds[1 - leavePill.index]) }
                                             objectName: "quickMenuItem_" + modelData
                                             Accessible.role: Accessible.Button
                                             Accessible.name: label
-                                            width: half + excess - (leaveRow.built ? leavePills.itemAt(1 - index)?.excess ?? 0 : 0)
+                                            width: half + excessOf(ownLabel) - excessOf(otherLabel)
                                             height: leaveRow.height
                                             radius: height / 2
                                             color: focused ? Theme.focusFill : Theme.glass

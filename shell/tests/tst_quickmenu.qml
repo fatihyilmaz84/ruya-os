@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "support"
 import "LiveRows.js" as LiveRows
 
 // The Quick Hub (T-448, T-471, 02 §1.6): what Guide opens. One screen, no scroll, at most five focus stops:
