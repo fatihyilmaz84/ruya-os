@@ -52,6 +52,7 @@ FocusScope {
             id: label
             objectName: "buttonLabel"
             anchors.centerIn: parent
+            textFormat: Text.PlainText
             text: button.text
             color: Theme.text
             opacity: button.dimmed ? Theme.disabledOpacity : 1

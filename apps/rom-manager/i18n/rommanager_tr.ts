@@ -270,11 +270,6 @@
         <translation>Bu sayfa güncel olmayabilir. Güncellemek için oyunu yeniden açın.</translation>
     </message>
     <message>
-        <location line="+250"/>
-        <source>Identified</source>
-        <translation>Tanındı</translation>
-    </message>
-    <message>
         <location line="+0"/>
         <source>Not identified</source>
         <translation>Tanınmadı</translation>
