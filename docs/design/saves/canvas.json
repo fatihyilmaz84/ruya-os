@@ -1,0 +1,1480 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-23T21:00:00Z"
+ },
+ "title": "RuyaOS Saves",
+ "launch": {
+  "view": "canvas",
+  "page": "games"
+ },
+ "pages": [
+  {
+   "id": "games",
+   "name": "1 Games"
+  },
+  {
+   "id": "game",
+   "name": "2 A game"
+  },
+  {
+   "id": "versions",
+   "name": "3 Older versions"
+  },
+  {
+   "id": "sheets",
+   "name": "4 Sheets and confirms"
+  },
+  {
+   "id": "picker",
+   "name": "5 SlotPicker"
+  },
+  {
+   "id": "compare",
+   "name": "6 Not chosen"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1700,
+   "w": 1920,
+   "h": 1270,
+   "title": "Main: every board is this component (state, lang, size, theme)",
+   "page": "games"
+  },
+  "Games.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games",
+   "page": "games"
+  },
+  "Games-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-tr",
+   "page": "games"
+  },
+  "Games-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Games-720",
+   "page": "games"
+  },
+  "Games-tr-720.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Games-tr-720",
+   "page": "games"
+  },
+  "Games-150.dc.html": {
+   "x": 6720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-150",
+   "page": "games"
+  },
+  "Games-200.dc.html": {
+   "x": 8720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-200",
+   "page": "games"
+  },
+  "Games-tr-200.dc.html": {
+   "x": 10720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-tr-200",
+   "page": "games"
+  },
+  "Games-daylight.dc.html": {
+   "x": 12720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-daylight",
+   "page": "games"
+  },
+  "Games-ember.dc.html": {
+   "x": 14720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-ember",
+   "page": "games"
+  },
+  "Games-one.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-one",
+   "page": "games"
+  },
+  "Games-long.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-long",
+   "page": "games"
+  },
+  "Games-long-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-long-tr",
+   "page": "games"
+  },
+  "Games-empty.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-empty",
+   "page": "games"
+  },
+  "Games-empty-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-empty-tr",
+   "page": "games"
+  },
+  "Games-empty-200.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-empty-200",
+   "page": "games"
+  },
+  "Games-loading.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-loading",
+   "page": "games"
+  },
+  "Games-failed.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-failed",
+   "page": "games"
+  },
+  "Games-failed-tr.dc.html": {
+   "x": 2000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-failed-tr",
+   "page": "games"
+  },
+  "Games-failed-200.dc.html": {
+   "x": 4000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Games-failed-200",
+   "page": "games"
+  },
+  "Game.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game",
+   "page": "game"
+  },
+  "Game-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-tr",
+   "page": "game"
+  },
+  "Game-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Game-720",
+   "page": "game"
+  },
+  "Game-tr-720.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Game-tr-720",
+   "page": "game"
+  },
+  "Game-150.dc.html": {
+   "x": 6720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-150",
+   "page": "game"
+  },
+  "Game-200.dc.html": {
+   "x": 8720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-200",
+   "page": "game"
+  },
+  "Game-tr-200.dc.html": {
+   "x": 10720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-tr-200",
+   "page": "game"
+  },
+  "Game-daylight.dc.html": {
+   "x": 12720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-daylight",
+   "page": "game"
+  },
+  "Game-ember.dc.html": {
+   "x": 14720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-ember",
+   "page": "game"
+  },
+  "Game-card-200.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-card-200",
+   "page": "game"
+  },
+  "Game-card-tr-200.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-card-tr-200",
+   "page": "game"
+  },
+  "Game-states.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-states",
+   "page": "game"
+  },
+  "Game-states-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-states-tr",
+   "page": "game"
+  },
+  "Game-states-150.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-states-150",
+   "page": "game"
+  },
+  "Game-states-200.dc.html": {
+   "x": 6000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-states-200",
+   "page": "game"
+  },
+  "Game-nopicture.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-nopicture",
+   "page": "game"
+  },
+  "Game-nopicture-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-nopicture-tr",
+   "page": "game"
+  },
+  "Game-damaged.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-damaged",
+   "page": "game"
+  },
+  "Game-damaged-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-damaged-tr",
+   "page": "game"
+  },
+  "Game-running.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-running",
+   "page": "game"
+  },
+  "Game-leftout.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-leftout",
+   "page": "game"
+  },
+  "Game-deleted.dc.html": {
+   "x": 0,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-deleted",
+   "page": "game"
+  },
+  "Game-deleted-tr.dc.html": {
+   "x": 2000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-deleted-tr",
+   "page": "game"
+  },
+  "Game-deleted-720.dc.html": {
+   "x": 4000,
+   "y": 9800,
+   "w": 1280,
+   "h": 847,
+   "title": "Game-deleted-720",
+   "page": "game"
+  },
+  "Game-deleted-150.dc.html": {
+   "x": 5360,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-deleted-150",
+   "page": "game"
+  },
+  "Game-deleted-200.dc.html": {
+   "x": 7360,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-deleted-200",
+   "page": "game"
+  },
+  "Game-deleted-daylight.dc.html": {
+   "x": 9360,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-deleted-daylight",
+   "page": "game"
+  },
+  "Game-deleted-long.dc.html": {
+   "x": 0,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-deleted-long",
+   "page": "game"
+  },
+  "Game-deleted-long-tr.dc.html": {
+   "x": 2000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-deleted-long-tr",
+   "page": "game"
+  },
+  "Game-deleted-long-tr-200.dc.html": {
+   "x": 4000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-deleted-long-tr-200",
+   "page": "game"
+  },
+  "Game-long.dc.html": {
+   "x": 0,
+   "y": 12600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-long",
+   "page": "game"
+  },
+  "Game-long-tr.dc.html": {
+   "x": 2000,
+   "y": 12600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-long-tr",
+   "page": "game"
+  },
+  "Game-long-200.dc.html": {
+   "x": 4000,
+   "y": 12600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-long-200",
+   "page": "game"
+  },
+  "Game-kept.dc.html": {
+   "x": 0,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-kept",
+   "page": "game"
+  },
+  "Game-kept-tr.dc.html": {
+   "x": 2000,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-kept-tr",
+   "page": "game"
+  },
+  "Game-working.dc.html": {
+   "x": 0,
+   "y": 15400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-working",
+   "page": "game"
+  },
+  "Game-restored.dc.html": {
+   "x": 0,
+   "y": 16800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-restored",
+   "page": "game"
+  },
+  "Game-restored-tr.dc.html": {
+   "x": 2000,
+   "y": 16800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-restored-tr",
+   "page": "game"
+  },
+  "Game-nospace.dc.html": {
+   "x": 0,
+   "y": 18200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-nospace",
+   "page": "game"
+  },
+  "Game-nospace-tr.dc.html": {
+   "x": 2000,
+   "y": 18200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Game-nospace-tr",
+   "page": "game"
+  },
+  "Block.dc.html": {
+   "x": 0,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block",
+   "page": "game"
+  },
+  "Block-tr.dc.html": {
+   "x": 2000,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block-tr",
+   "page": "game"
+  },
+  "Block-720.dc.html": {
+   "x": 4000,
+   "y": 19600,
+   "w": 1280,
+   "h": 847,
+   "title": "Block-720",
+   "page": "game"
+  },
+  "Block-150.dc.html": {
+   "x": 5360,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block-150",
+   "page": "game"
+  },
+  "Block-200.dc.html": {
+   "x": 7360,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block-200",
+   "page": "game"
+  },
+  "Block-tr-200.dc.html": {
+   "x": 9360,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block-tr-200",
+   "page": "game"
+  },
+  "Block-daylight.dc.html": {
+   "x": 11360,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block-daylight",
+   "page": "game"
+  },
+  "Block-versions.dc.html": {
+   "x": 0,
+   "y": 21000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block-versions",
+   "page": "game"
+  },
+  "Block-emulator.dc.html": {
+   "x": 0,
+   "y": 22400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block-emulator",
+   "page": "game"
+  },
+  "Block-emulator-tr.dc.html": {
+   "x": 2000,
+   "y": 22400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block-emulator-tr",
+   "page": "game"
+  },
+  "Block-large.dc.html": {
+   "x": 0,
+   "y": 23800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block-large",
+   "page": "game"
+  },
+  "Block-large-tr.dc.html": {
+   "x": 2000,
+   "y": 23800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block-large-tr",
+   "page": "game"
+  },
+  "Block-none.dc.html": {
+   "x": 0,
+   "y": 25200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Block-none",
+   "page": "game"
+  },
+  "Versions.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions",
+   "page": "versions"
+  },
+  "Versions-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-tr",
+   "page": "versions"
+  },
+  "Versions-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Versions-720",
+   "page": "versions"
+  },
+  "Versions-tr-720.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Versions-tr-720",
+   "page": "versions"
+  },
+  "Versions-150.dc.html": {
+   "x": 6720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-150",
+   "page": "versions"
+  },
+  "Versions-200.dc.html": {
+   "x": 8720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-200",
+   "page": "versions"
+  },
+  "Versions-tr-200.dc.html": {
+   "x": 10720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-tr-200",
+   "page": "versions"
+  },
+  "Versions-daylight.dc.html": {
+   "x": 12720,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-daylight",
+   "page": "versions"
+  },
+  "Versions-down.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-down",
+   "page": "versions"
+  },
+  "Versions-down-200.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-down-200",
+   "page": "versions"
+  },
+  "Versions-one.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-one",
+   "page": "versions"
+  },
+  "Versions-one-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-one-tr",
+   "page": "versions"
+  },
+  "Versions-empty.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-empty",
+   "page": "versions"
+  },
+  "Versions-empty-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-empty-tr",
+   "page": "versions"
+  },
+  "Versions-only.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-only",
+   "page": "versions"
+  },
+  "Versions-only-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Versions-only-tr",
+   "page": "versions"
+  },
+  "Sheet-save.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-save",
+   "page": "sheets"
+  },
+  "Sheet-save-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-save-tr",
+   "page": "sheets"
+  },
+  "Sheet-save-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Sheet-save-720",
+   "page": "sheets"
+  },
+  "Sheet-save-150.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-save-150",
+   "page": "sheets"
+  },
+  "Sheet-save-200.dc.html": {
+   "x": 7360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-save-200",
+   "page": "sheets"
+  },
+  "Sheet-save-tr-200.dc.html": {
+   "x": 9360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-save-tr-200",
+   "page": "sheets"
+  },
+  "Sheet-save-daylight.dc.html": {
+   "x": 11360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-save-daylight",
+   "page": "sheets"
+  },
+  "Sheet-state.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-state",
+   "page": "sheets"
+  },
+  "Sheet-damaged.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-damaged",
+   "page": "sheets"
+  },
+  "Sheet-damaged-tr.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-damaged-tr",
+   "page": "sheets"
+  },
+  "Sheet-version.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-version",
+   "page": "sheets"
+  },
+  "Sheet-version-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-version-tr",
+   "page": "sheets"
+  },
+  "Sheet-version-720.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1280,
+   "h": 847,
+   "title": "Sheet-version-720",
+   "page": "sheets"
+  },
+  "Sheet-version-150.dc.html": {
+   "x": 5360,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-version-150",
+   "page": "sheets"
+  },
+  "Sheet-version-200.dc.html": {
+   "x": 7360,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-version-200",
+   "page": "sheets"
+  },
+  "Sheet-version-tr-200.dc.html": {
+   "x": 9360,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-version-tr-200",
+   "page": "sheets"
+  },
+  "Sheet-version-daylight.dc.html": {
+   "x": 11360,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-version-daylight",
+   "page": "sheets"
+  },
+  "Sheet-kept.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-kept",
+   "page": "sheets"
+  },
+  "Sheet-kept-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-kept-tr",
+   "page": "sheets"
+  },
+  "Sheet-block.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-block",
+   "page": "sheets"
+  },
+  "Sheet-crash.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-crash",
+   "page": "sheets"
+  },
+  "Sheet-crash-tr.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-crash-tr",
+   "page": "sheets"
+  },
+  "Sheet-lost.dc.html": {
+   "x": 0,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-lost",
+   "page": "sheets"
+  },
+  "Sheet-lost-tr.dc.html": {
+   "x": 2000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-lost-tr",
+   "page": "sheets"
+  },
+  "Sheet-lost-tr-200.dc.html": {
+   "x": 4000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Sheet-lost-tr-200",
+   "page": "sheets"
+  },
+  "Confirm-restore.dc.html": {
+   "x": 0,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-restore",
+   "page": "sheets"
+  },
+  "Confirm-restore-tr.dc.html": {
+   "x": 2000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-restore-tr",
+   "page": "sheets"
+  },
+  "Confirm-restore-200.dc.html": {
+   "x": 4000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-restore-200",
+   "page": "sheets"
+  },
+  "Confirm-restore-tr-200.dc.html": {
+   "x": 6000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-restore-tr-200",
+   "page": "sheets"
+  },
+  "Confirm-restore-daylight.dc.html": {
+   "x": 8000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-restore-daylight",
+   "page": "sheets"
+  },
+  "Confirm-game.dc.html": {
+   "x": 0,
+   "y": 12600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-game",
+   "page": "sheets"
+  },
+  "Confirm-game-tr.dc.html": {
+   "x": 2000,
+   "y": 12600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-game-tr",
+   "page": "sheets"
+  },
+  "Confirm-block.dc.html": {
+   "x": 0,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-block",
+   "page": "sheets"
+  },
+  "Confirm-block-tr.dc.html": {
+   "x": 2000,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-block-tr",
+   "page": "sheets"
+  },
+  "Confirm-block-200.dc.html": {
+   "x": 4000,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-block-200",
+   "page": "sheets"
+  },
+  "Confirm-block-tr-200.dc.html": {
+   "x": 6000,
+   "y": 14000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-block-tr-200",
+   "page": "sheets"
+  },
+  "Confirm-one.dc.html": {
+   "x": 0,
+   "y": 15400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-one",
+   "page": "sheets"
+  },
+  "Confirm-one-tr.dc.html": {
+   "x": 2000,
+   "y": 15400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Confirm-one-tr",
+   "page": "sheets"
+  },
+  "Shell-close.dc.html": {
+   "x": 0,
+   "y": 16800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Shell-close",
+   "page": "sheets"
+  },
+  "Shell-close-tr.dc.html": {
+   "x": 2000,
+   "y": 16800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Shell-close-tr",
+   "page": "sheets"
+  },
+  "Shell-close-720.dc.html": {
+   "x": 4000,
+   "y": 16800,
+   "w": 1280,
+   "h": 847,
+   "title": "Shell-close-720",
+   "page": "sheets"
+  },
+  "Shell-close-150.dc.html": {
+   "x": 5360,
+   "y": 16800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Shell-close-150",
+   "page": "sheets"
+  },
+  "Shell-close-tr-200.dc.html": {
+   "x": 7360,
+   "y": 16800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Shell-close-tr-200",
+   "page": "sheets"
+  },
+  "Shell-close-daylight.dc.html": {
+   "x": 9360,
+   "y": 16800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Shell-close-daylight",
+   "page": "sheets"
+  },
+  "Shell-delete.dc.html": {
+   "x": 0,
+   "y": 18200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Shell-delete",
+   "page": "sheets"
+  },
+  "Shell-delete-tr.dc.html": {
+   "x": 2000,
+   "y": 18200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Shell-delete-tr",
+   "page": "sheets"
+  },
+  "Shell-delete-lost.dc.html": {
+   "x": 0,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Shell-delete-lost",
+   "page": "sheets"
+  },
+  "Shell-delete-lost-tr.dc.html": {
+   "x": 2000,
+   "y": 19600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Shell-delete-lost-tr",
+   "page": "sheets"
+  },
+  "Picker-save.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save",
+   "page": "picker"
+  },
+  "Picker-save-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save-tr",
+   "page": "picker"
+  },
+  "Picker-save-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 847,
+   "title": "Picker-save-720",
+   "page": "picker"
+  },
+  "Picker-save-150.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save-150",
+   "page": "picker"
+  },
+  "Picker-save-200.dc.html": {
+   "x": 7360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save-200",
+   "page": "picker"
+  },
+  "Picker-save-tr-200.dc.html": {
+   "x": 9360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save-tr-200",
+   "page": "picker"
+  },
+  "Picker-save-daylight.dc.html": {
+   "x": 11360,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save-daylight",
+   "page": "picker"
+  },
+  "Picker-save-over.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save-over",
+   "page": "picker"
+  },
+  "Picker-save-over-200.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save-over-200",
+   "page": "picker"
+  },
+  "Picker-save-over-daylight.dc.html": {
+   "x": 4000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save-over-daylight",
+   "page": "picker"
+  },
+  "Picker-save-first.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save-first",
+   "page": "picker"
+  },
+  "Picker-save-first-200.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save-first-200",
+   "page": "picker"
+  },
+  "Picker-save-first-daylight.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-save-first-daylight",
+   "page": "picker"
+  },
+  "Picker-delete.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-delete",
+   "page": "picker"
+  },
+  "Picker-delete-tr.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-delete-tr",
+   "page": "picker"
+  },
+  "Picker-delete-200.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-delete-200",
+   "page": "picker"
+  },
+  "Picker-delete-tr-200.dc.html": {
+   "x": 6000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-delete-tr-200",
+   "page": "picker"
+  },
+  "Picker-delete-daylight.dc.html": {
+   "x": 8000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-delete-daylight",
+   "page": "picker"
+  },
+  "Picker-load.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load",
+   "page": "picker"
+  },
+  "Picker-load-tr.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-tr",
+   "page": "picker"
+  },
+  "Picker-load-tr-720.dc.html": {
+   "x": 4000,
+   "y": 5600,
+   "w": 1280,
+   "h": 847,
+   "title": "Picker-load-tr-720",
+   "page": "picker"
+  },
+  "Picker-load-150.dc.html": {
+   "x": 5360,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-150",
+   "page": "picker"
+  },
+  "Picker-load-200.dc.html": {
+   "x": 7360,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-200",
+   "page": "picker"
+  },
+  "Picker-load-tr-200.dc.html": {
+   "x": 9360,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-tr-200",
+   "page": "picker"
+  },
+  "Picker-load-daylight.dc.html": {
+   "x": 11360,
+   "y": 5600,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-daylight",
+   "page": "picker"
+  },
+  "Picker-load-unfit.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-unfit",
+   "page": "picker"
+  },
+  "Picker-load-unfit-tr.dc.html": {
+   "x": 2000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-unfit-tr",
+   "page": "picker"
+  },
+  "Picker-load-unfit-200.dc.html": {
+   "x": 4000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-unfit-200",
+   "page": "picker"
+  },
+  "Picker-load-unfit-daylight.dc.html": {
+   "x": 6000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-unfit-daylight",
+   "page": "picker"
+  },
+  "Picker-load-nopicture.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-nopicture",
+   "page": "picker"
+  },
+  "Picker-load-nopicture-tr.dc.html": {
+   "x": 2000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-nopicture-tr",
+   "page": "picker"
+  },
+  "Picker-load-nopicture-200.dc.html": {
+   "x": 4000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-nopicture-200",
+   "page": "picker"
+  },
+  "Picker-load-nopicture-daylight.dc.html": {
+   "x": 6000,
+   "y": 8400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-nopicture-daylight",
+   "page": "picker"
+  },
+  "Picker-load-none.dc.html": {
+   "x": 0,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-none",
+   "page": "picker"
+  },
+  "Picker-load-none-200.dc.html": {
+   "x": 2000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-none-200",
+   "page": "picker"
+  },
+  "Picker-load-none-daylight.dc.html": {
+   "x": 4000,
+   "y": 9800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-load-none-daylight",
+   "page": "picker"
+  },
+  "Picker-browse.dc.html": {
+   "x": 0,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-browse",
+   "page": "picker"
+  },
+  "Picker-browse-200.dc.html": {
+   "x": 2000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-browse-200",
+   "page": "picker"
+  },
+  "Picker-browse-daylight.dc.html": {
+   "x": 4000,
+   "y": 11200,
+   "w": 1920,
+   "h": 1270,
+   "title": "Picker-browse-daylight",
+   "page": "picker"
+  },
+  "Spec-page.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1270,
+   "title": "Spec-page",
+   "page": "compare"
+  },
+  "Spec-words.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Spec-words",
+   "page": "compare"
+  },
+  "Spec-words-tr.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1270,
+   "title": "Spec-words-tr",
+   "page": "compare"
+  },
+  "Spec-undo.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1270,
+   "title": "Spec-undo",
+   "page": "compare"
+  }
+ }
+}
