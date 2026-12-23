@@ -4,8 +4,8 @@ import RuyaKit
 
 // The files that need a system, pushed over the Systems tab from its row (04 §5.6 "Files that need a system", "A copy of a game
 // you have"; RUY-1872, RUY-2086; boards docs/design/rom-import-results): a list 1200 u wide of 112 u rows, first "All files", then
-// every file (RomEntries, all pages); under it the footer: how many are chosen, Delete… and Choose a system, and one line when
-// there is something to say.
+// every file (RomEntries, all pages); under it the footer: how many are chosen, Delete… and Choose a system, and one line: what
+// the last answer said, else that not every file may be a game.
 //
 //   choosing       A chooses a row or leaves it out, on All files all of them. The buttons are dimmed while none is chosen, and
 //                  then no key leads to them; else Right from any row, or Down from the last, goes to Choose a system, Left from
@@ -31,7 +31,8 @@ RomPage {
     title: qsTr("Needs a system")
     condition: library.problem !== "" ? library.problem : entries.problem !== "" ? entries.problem
         : entries.loaded && entries.list.length === 0 && !working && !removal.open ? "empty" : "ready"
-    firstStop: list
+    firstStop: rows.length > 0 ? list : null           // while loading the tab pill has the focus
+    onFirstStopChanged: focusStopChanged()
     reading: entries.call !== 0
     onRetried: entries.reload()
     headOpacity: titleGoes ? 0 : 1
@@ -46,7 +47,7 @@ RomPage {
                     { action: "back", text: qsTr("Close") }]
         if (deleteButton.activeFocus || systemButton.activeFocus)
             return [{ action: "accept", text: qsTr("Select") }]
-        if (!list.activeFocus || rows.length === 0 || settings.notAdmin)
+        if (!list.activeFocus || rows.length === 0 || settings.notAdmin || working)
             return []
         return [{ action: "accept", text: isChosen(list.currentIndex) ? qsTr("Leave out", "A hint: the file is no longer chosen")
                                                                       : qsTr("Choose", "A hint: choose the file") }]
@@ -109,14 +110,35 @@ RomPage {
             detail: qsTr("%1 · %2", "All files: how many, then their size").arg(filesText(all.length)).arg(Format.bytes(total))
         }].concat(all.map(rowOf))
         keepChosen(new Set(all.map(e => e.id)))
-        if (rows.length === 0)
+        if (rows.length === 0) {
+            if (sheet.shown)
+                followChoice()
             return
+        }
         const same = id === "" ? -1 : rows.findIndex(r => r.id === id)
         list.firstRow = first ? 0 : Math.min(top, rows.length - 1)
-        list.currentIndex = first ? 1 : same >= 0 ? same : Math.min(at, rows.length - 1)
+        list.currentIndex = first ? (titleGoes ? 0 : 1) : same >= 0 ? same : Math.min(at, rows.length - 1)
         list.keepInView()
+        if (sheet.shown)
+            followChoice()
         if (onList || (onButton && !canAct))
             focusRow(list.currentIndex)
+    }
+
+    // The chosen files changed under the open picker or its question (deleted or filed by something else): both speak of what is
+    // left, and close when that is nothing.
+    function followChoice() {
+        if (chosenCount > 0) {
+            picking = pickingNow()
+            return
+        }
+        question.close()
+        sheet.hide()
+        focusRow(list.currentIndex)
+    }
+
+    function pickingNow() {
+        return { count: chosenCount, name: rows.find(r => chosen[r.id])?.name ?? "" }
     }
 
     function keepChosen(ids) {
@@ -133,7 +155,7 @@ RomPage {
     }
 
     function toggle(index) {
-        if (settings.notAdmin)
+        if (settings.notAdmin || working)
             return
         const on = !isChosen(index)
         const next = index === 0 ? {} : Object.assign({}, chosen)
@@ -183,7 +205,7 @@ RomPage {
     // The system the player picked, and the one files went to last.
     property var target: ({ id: "", name: "" })
     property string filedUnder: ""
-    // What the last answer said: { filed, failed, copies, name, refusal }; null when there is nothing to say.
+    // What the last answer said: { filed, failed, copies, name, refusal, deleted }; null when there is nothing to say.
     property var result: null
 
     function openPicker() {
@@ -191,7 +213,7 @@ RomPage {
             Sfx.error()
             return
         }
-        picking = { count: chosenCount, name: rows.find(r => chosen[r.id])?.name ?? "" }
+        picking = pickingNow()
         sheet.show(systemButton)
         Sfx.open()
         systems.openAt(library.lastSystem)
@@ -200,7 +222,6 @@ RomPage {
     function pick(id, name) {
         if (working || chosenCount === 0)
             return
-        picking = { count: chosenCount, name: picking.name }
         target = { id: id, name: name }
         library.lastSystem = id
         if (picking.count > 1)
@@ -212,6 +233,7 @@ RomPage {
     function file() {
         notes = {}
         result = null
+        filedUnder = ""
         asked = Object.keys(chosen)
         filing.begin(asked, target.id)
     }
@@ -230,15 +252,18 @@ RomPage {
         if (filing.filed > 0)
             filedUnder = target.id
         notes = kept
-        result = { filed: filing.filed, failed: failed, copies: copies, name: target.name, refusal: status === "ok" ? "" : status }
+        result = { filed: filing.filed, failed: failed, copies: copies, name: target.name, deleted: 0, refusal: status === "ok" ? "" : status }
         if (status === "not-allowed")
             settings.notAdmin = true
-        entries.drop(asked.filter(id => kept[id] === undefined && !open.has(id)))
         sheet.hide()
+        entries.drop(asked.filter(id => kept[id] === undefined && !open.has(id)))
         land(status !== "ok" || failed > 0 ? systemButton : copies > 0 ? deleteButton : null)
     }
 
     // ---- deleting ----
+
+    // How many files the running Delete… has taken, over its requests.
+    property int deleted: 0
 
     function askDelete() {
         if (removal.open || working) {
@@ -246,6 +271,8 @@ RomPage {
             return
         }
         result = null
+        filedUnder = ""
+        deleted = 0
         removal.begin(Object.keys(chosen))
     }
 
@@ -254,13 +281,15 @@ RomPage {
     // What it says, the parts in order: with too little room for all of them the first ones give way.
     readonly property var lineParts: {
         if (working)
-            return sheet.shown ? [] : [qsTr("Working…")]
+            return [qsTr("Working…")]
         if (settings.notAdmin)
             return [qsTr("Only an admin can choose a system or delete files.")]
         if (result === null)
-            return []
+            return [resting]
         if (result.refusal !== "")
             return [refusalCaption(result.refusal)]
+        if (result.deleted > 0)
+            return [qsTr("%Ln file(s) deleted.", "", result.deleted)]
         const parts = []
         if (result.filed > 0)
             parts.push(qsTr("%Ln game(s) added to %1.", "%1 is a system", result.filed).arg(result.name))
@@ -268,8 +297,9 @@ RomPage {
             parts.push(qsTr("%Ln file(s) were not added.", "", result.failed))
         if (result.copies > 0)
             parts.push(result.copies === 1 ? qsTr("This file is a copy of a game you have.") : qsTr("%Ln file(s) are copies of games you have.", "", result.copies))
-        return parts
+        return parts.length > 0 ? parts : [resting]
     }
+    readonly property string resting: qsTr("Not every file here may be a game. Delete the ones you don't need.")
     readonly property color lineColor: working || settings.notAdmin || result === null ? Theme.text
         : result.refusal !== "" || result.failed > 0 ? Theme.errorText
         : result.copies > 0 ? Theme.warningText : Theme.text
@@ -300,12 +330,16 @@ RomPage {
 
     RomRemoval {
         id: removal
-        onRemoved: ids => entries.drop(ids)
+        onRemoved: ids => {
+            page.deleted += ids.length
+            entries.drop(ids)
+        }
         onFinished: status => {
             if (status === "not-allowed")
                 page.settings.notAdmin = true
-            if (status !== "ok" && status !== "cancelled")
-                page.result = { filed: 0, failed: 0, copies: 0, name: "", refusal: status }
+            const refusal = status === "ok" || status === "cancelled" ? "" : status
+            if (refusal !== "" || page.deleted > 0)
+                page.result = { filed: 0, failed: 0, copies: 0, name: "", deleted: page.deleted, refusal: refusal }
             page.land(status === "ok" ? null : deleteButton)
         }
     }
@@ -545,6 +579,7 @@ RomPage {
         z: 1
         scrimShown: false               // the sheet's own stays
         primary: true
+        detail: page.picking.count === 1 ? qsTr("It can't be moved back to this list.") : qsTr("They can't be moved back to this list.")
         title: qsTr("Add %Ln file(s) to %1?", "%1 is a system", page.picking.count).arg(page.target.name)
         safeText: qsTr("Cancel")
         backText: qsTr("Cancel")

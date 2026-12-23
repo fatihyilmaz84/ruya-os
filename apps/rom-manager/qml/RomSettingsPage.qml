@@ -98,13 +98,13 @@ RomPage {
 
     // The tab opens on what the door holds now, and the figures follow the collection while it is open.
     Component.onCompleted: {
-        settings.shown = true
+        settings.shownBy = page
         settings.reload()
         Qt.callLater(relayoutPane)
     }
     Component.onDestruction: {
-        if (settings)           // the app's object may be gone first when the whole app is torn down
-            settings.shown = false
+        if (settings && settings.shownBy === page)      // the app's object may be gone first when the whole app is torn down
+            settings.shownBy = null
     }
 
     SettingsPane {

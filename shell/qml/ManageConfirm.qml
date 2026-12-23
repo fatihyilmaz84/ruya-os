@@ -9,7 +9,8 @@ import RuyaShell
 // failed). With no entry known (a failed list, or entries gone meanwhile) the card says it without names: "Delete this
 // game?" / "Delete %n games?". The list is the manager's (GameData.listManagedEntries, RUY-1907): the entries that need
 // a system are in it, and when every id of the request is one (the ROM Manager's Remove all) several read "Delete %n
-// files?", since they are not games yet. RuyaKit's Dialog card, as UninstallConfirm, sharing nothing with it but DialogCard and
+// files?", since they are not games yet; files are named by their file name, with the extension, and the card says how much
+// they hold together. RuyaKit's Dialog card, as UninstallConfirm, sharing nothing with it but DialogCard and
 // DialogButton.
 //
 // When every file is a copy of a game the library keeps (RUY-2086), the card says so: "The game in your library stays." That is a
@@ -38,7 +39,7 @@ RomDoorDialog {
     // The request the words are of: `request` as it was when its entries were listed (so a card fading out after its
     // answer keeps its words).
     property var asked: ({})
-    // The entries of the request's ids ({ id, title, discs }, GameData's records), or null: the list failed.
+    // The entries of the request's ids ({ id, title, fileName, size, discs }, GameData's records), or null: the list failed.
     property var entries: null
 
     // ---- the host's side (request, requestId, seq, appId, appName, guideKey, modalHints: RomDoorDialog's) ----
@@ -108,7 +109,10 @@ RomDoorDialog {
             byId[e.id] = e
         return (card.asked.ids ?? []).map(id => byId[id]).filter(e => e !== undefined)
     }
-    readonly property string firstTitle: ordered.length > 0 ? (ordered[0].title ?? "") : ""
+    function nameOf(entry) {
+        return (files ? entry.fileName : entry.title) ?? ""
+    }
+    readonly property string firstTitle: ordered.length > 0 ? nameOf(ordered[0]) : ""
     readonly property int firstDiscs: ordered.length > 0 ? (ordered[0].discs ?? 1) : 1
     readonly property int sets: ordered.filter(e => (e.discs ?? 1) > 1).length
     // Every id of the request is an entry that needs a system (system ""): files, not games.
@@ -136,7 +140,7 @@ RomDoorDialog {
 
     // The first three names, then how many more.
     function namesText() {
-        const names = ordered.slice(0, 3).map(e => e.title ?? "").join(", ")
+        const names = ordered.slice(0, 3).map(nameOf).join(", ")
         const more = count - Math.min(3, ordered.length)
         return more > 0 ? qsTr("%1 and %n more", "", more).arg(names) : names
     }
@@ -167,7 +171,7 @@ RomDoorDialog {
     TextMetrics {
         id: nameMetrics
         font: title.font
-        elide: Text.ElideRight
+        elide: card.files ? Text.ElideMiddle : Text.ElideRight      // a file name's end tells it apart
         elideWidth: Math.max(0, card.contentWidth - frameMetrics.advanceWidth)
         text: card.firstTitle
     }
@@ -199,6 +203,18 @@ RomDoorDialog {
         elide: Text.ElideRight
         textFormat: Text.PlainText
         text: card.namesText()
+        color: Theme.text
+        font.pixelSize: Theme.typeBody * card.u
+    }
+
+    // Files: how much they hold together.
+    Text {
+        objectName: "manageConfirmSize"
+        visible: card.files
+        width: parent.width
+        horizontalAlignment: Text.AlignHCenter
+        textFormat: Text.PlainText
+        text: Storage.formatBytes(card.ordered.reduce((sum, e) => sum + (e.size ?? 0), 0))
         color: Theme.text
         font.pixelSize: Theme.typeBody * card.u
     }

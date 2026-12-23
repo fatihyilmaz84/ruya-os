@@ -350,6 +350,13 @@ static QString checkGameDataEntry()
     const QVariantMap entry = gameDataEntry(wire);
     if (entry.value(QStringLiteral("size")).toULongLong() != 5000000106ULL)
         problem += QStringLiteral(" the size is not the bytes of every member");
+    if (entry.value(QStringLiteral("fileName")).toString() != QLatin1String("Saga"))
+        problem += QStringLiteral(" a set of discs is not named by its title");
+    const QVariantMap file{{QStringLiteral("title"), QStringLiteral("boot")}, {QStringLiteral("members"), QVariantList{member("a/boot.img", 1)}}};
+    if (gameDataEntry(file).value(QStringLiteral("fileName")).toString() != QLatin1String("boot.img"))
+        problem += QStringLiteral(" a file is not named by its file name");
+    if (gameDataEntry({{QStringLiteral("title"), QStringLiteral("boot")}}).value(QStringLiteral("fileName")).toString() != QLatin1String("boot"))
+        problem += QStringLiteral(" an entry with no member has no name");
     if (entry.value(QStringLiteral("sha1")).toString() != QLatin1String("bb"))
         problem += QStringLiteral(" the sha1 is not the record's");
     if (entry.value(QStringLiteral("discs")).toInt() != 2 || !entry.value(QStringLiteral("available")).toBool())

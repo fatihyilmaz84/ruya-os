@@ -311,8 +311,9 @@ void MockGameDataBackend::addNeedsSystem(const QStringList &ids)
 {
     for (const QString &id : ids) {
         // Each file its own sha1, one that no entry of the collection has.
-        QVariantMap record = recordOf(100000 + int(m_records.size()), QString(), QStringLiteral("file-") + id.right(4), QString(),
-                                      {{QStringLiteral("file.bin"), 2048}}, 0, 1, true, true);
+        const QString name = QStringLiteral("file-") + id.right(4);
+        QVariantMap record = recordOf(100000 + int(m_records.size()), QString(), name, QString(),
+                                      {{QStringLiteral("roms/%1.bin").arg(name), 2048}}, 0, 1, true, true);
         record.insert(QStringLiteral("id"), id);
         m_records.append(record);
     }
@@ -331,7 +332,7 @@ void MockGameDataBackend::addCopy(const QString &id, const QString &of, bool dro
     const QVariantList files = record.value(QStringLiteral("members")).toList();
     for (qsizetype i = 0; i < files.size() - (dropped ? 1 : 0); ++i) {
         QVariantMap member = files.at(i).toMap();
-        member.insert(QStringLiteral("name"), QStringLiteral("copy-%1.bin").arg(i));
+        member.insert(QStringLiteral("name"), QStringLiteral("copy-%1-%2.bin").arg(id.right(4)).arg(i));
         members.prepend(member);
     }
     record.insert(QStringLiteral("id"), id);

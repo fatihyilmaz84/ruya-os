@@ -81,7 +81,7 @@ FocusScope {
         item.visible = false
         item.pushRequested.connect(root.push)
         item.leaveRequested.connect(root.leaveToTab)
-        item.popRequested.connect(() => root.popTo(item))
+        item.popRequested.connect(() => root.popTo(item, tabBar.activeFocus && root.parked !== item))
         item.focusStopChanged.connect(() => root.settleFocus(item))
         item.modalChanged.connect(() => root.settleFocus(item))
         return item
@@ -138,8 +138,9 @@ FocusScope {
     }
 
     // Takes `item` away with every page over it (a page asked for it: it has nothing left to show) and gives the focus to
-    // the page below, as Back does. The root of a tab stays.
-    function popTo(item) {
+    // the page below, as Back does; `keepBar`: it stays on the tab pill (the player is there, and pressed nothing). The root of
+    // a tab stays.
+    function popTo(item, keepBar) {
         const at = stack.indexOf(item)
         if (at < 1)
             return
@@ -147,13 +148,20 @@ FocusScope {
         returnItem = null
         setStack(stack.slice(0, at))
         dropPages(dropped)
-        focusPage()
+        if (!keepBar)
+            focusPage()
     }
+
+    // The page whose focus rests on the tab pill because it has no stop (it is loading, or empty): it takes it when a stop comes,
+    // unless the focus has left the pill since.
+    property RomPage parked: null
 
     // The focus goes where a page takes it, else the tab pill (a page with no focus stop rests it there).
     function focusPage() {
-        if (!page || !page.focusFirst())
+        if (!page || !page.focusFirst()) {
             tabBar.forceActiveFocus()
+            parked = page
+        }
     }
 
     // A page's focus stop moved (its state changed): when the focus was in it and lost its item (it rests on the
@@ -166,7 +174,7 @@ FocusScope {
             if (!root || item !== root.page || item.modal)
                 return
             const focused = root.Window.activeFocusItem
-            if (focused === item || (!tabBar.activeFocus && !item.activeFocus))
+            if (focused === item || (!tabBar.activeFocus && !item.activeFocus) || root.parked === item)
                 root.focusPage()
         })
     }
@@ -315,6 +323,10 @@ FocusScope {
         onCurrentIndexChanged: {
             if (romLibrary.phase !== "loading")
                 root.showTab(currentIndex, false)
+        }
+        onActiveFocusChanged: {
+            if (!activeFocus)
+                root.parked = null
         }
         onStepRequested: direction => root.stepTab(direction)
         onBackRequested: root.back()

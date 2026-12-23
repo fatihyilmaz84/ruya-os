@@ -20,6 +20,7 @@ Item {
     SignalSpy { id: registerSpy; target: Lifecycle; signalName: "registerInstanceFinished" }
     SignalSpy { id: entriesSpy; target: RomsManage; signalName: "listEntriesFinished" }
     SignalSpy { id: deleteSpy; target: RomsManage; signalName: "deleteEntriesFinished" }
+    SignalSpy { id: locationsSpy; target: RomsManage; signalName: "listLocationsFinished" }
     SignalSpy { id: setSpy; target: RomsManage; signalName: "setSystemFinished" }
 
     TestCase {
@@ -37,7 +38,7 @@ Item {
             hooks.setLanguage("en")
             hooks.setUiScale(1)
             hooks.setSafeArea(0.05)
-            for (const spy of [registerSpy, entriesSpy, deleteSpy])
+            for (const spy of [registerSpy, entriesSpy, deleteSpy, locationsSpy])
                 spy.clear()
             Lifecycle.mockReset()
             RomsManage.mockReset()
@@ -182,9 +183,9 @@ Item {
             verify(grid.activeFocus, "the focus starts on the first tile")
             RomsManage.mockPut([{ id: idOf(1), system: "" }])
             tryCompare(way, "label", "2 files need a system")
-            compare(way.detail, "Choose their system so you can play them.")
+            compare(way.detail, "Choose a system for the games. Delete the rest.")
             hooks.setLanguage("tr")
-            compare([way.label, way.detail], ["2 dosya için sistem gerekiyor", "Oynayabilmek için sistemlerini seçin."])
+            compare([way.label, way.detail], ["2 dosya için sistem gerekiyor", "Oyunlar için sistem seçin. Gerisini silin."])
             hooks.setLanguage("en")
             press(Qt.Key_Up)
             verify(way.activeFocus)
@@ -217,6 +218,31 @@ Item {
             verify(child(app, "tabBar").activeFocus)
         }
 
+        // One ListLocations when the tab opens, one when the page over it goes, one for a burst of changes; none under that page.
+        function test_the_row_reads_its_count_once() {
+            const app = makeApp()
+            tryCompare(child(app, "needsRow"), "visible", true)
+            wait(200)
+            compare(locationsSpy.count, 1, "the tab opened")
+            for (let i = 1; i < 6; ++i) {
+                RomsManage.mockPut([{ id: idOf(i), system: "" }])
+                wait(20)
+            }
+            tryCompare(app.page.settings, "needsSystem", 6)
+            wait(200)
+            compare(locationsSpy.count, 2, "five changes, one after another")
+            child(app, "needsRow").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => app.page.rows.length > 0)
+            RomsManage.mockPut([{ id: idOf(7), system: "" }])
+            wait(200)
+            compare(locationsSpy.count, 2, "nothing shows the count")
+            press(Qt.Key_Escape)
+            tryCompare(app.page.settings, "needsSystem", 7)
+            wait(200)
+            compare(locationsSpy.count, 3)
+        }
+
         // No game at all: the row stands over the first run's panel and has the focus.
         function test_the_row_without_games() {
             putFiles(3, true)
@@ -238,24 +264,32 @@ Item {
             tryCompare(app.page, "title", "Needs a system")
         }
 
-        // A large UI size: the panel starts under the row, and scrolls up to its button when that takes the focus.
-        function test_the_row_without_games_at_200_percent() {
+        // A large UI size: the glyph gives way, the panel starts under the row, and scrolls up to its button when that takes the
+        // focus, with its sentence whole under the tab bar.
+        function test_the_row_without_games_at_200_percent_data() {
+            return [{ tag: "en" }, { tag: "tr" }]
+        }
+        function test_the_row_without_games_at_200_percent(data) {
+            hooks.setLanguage(data.tag)
             hooks.setUiScale(2)
             putFiles(3, true)
             const app = makeApp()
             const way = child(app, "needsRow")
             tryVerify(() => way.visible && way.activeFocus)
-            const icon = child(app.page, "stateIcon"), button = child(app.page, "stateButton")
+            const sentence = child(app.page, "stateSentence"), button = child(app.page, "stateButton")
             const bottom = item => item.mapToItem(app, 0, item.height).y
-            verify(icon.mapToItem(app, 0, 0).y >= bottom(way), "nothing of it lies on the row")
+            verify(!child(app.page, "stateIcon").visible, "the glyph gave way")
+            verify(sentence.mapToItem(app, 0, 0).y >= bottom(way), "nothing of it lies on the row")
             compare(child(app, "pageTitle").opacity, 1)
             press(Qt.Key_Down)
             verify(button.activeFocus)
-            tryVerify(() => bottom(button) <= child(app, "hintBar").y, 2000, "the button is in view")
+            tryVerify(() => app.page.lift > 0 && app.page.lift === app.page.liftTo)
+            verify(bottom(button) <= child(app, "hintBar").y, "the button is in view")
+            verify(sentence.mapToItem(app, 0, 0).y >= bottom(child(app, "tabBar")), "no line of the sentence is cut")
             verify(button.mapToItem(app, 0, 0).y >= bottom(child(app, "tabBar")))
             tryCompare(child(app, "pageTitle"), "opacity", 0)
             compare(way.opacity, 0)
-            compare(child(app, "hintShade").opacity, 0, "its last line is not dimmed")
+            tryCompare(child(app, "hintShade"), "opacity", app.page.shadeShown ? 1 : 0)
             press(Qt.Key_Up)
             verify(way.activeFocus)
             tryCompare(way, "opacity", 1)
@@ -450,7 +484,8 @@ Item {
             compare(question.titleItem.text, "Add 3 files to Mega Drive?")
             compare([question.safeButton.text, question.confirmButton.text], ["Cancel", "Add"])
             verify(question.safeButton.activeFocus)
-            verify(!question.detailItem.visible)
+            tryVerify(() => question.detailItem.visible)
+            compare(question.detailItem.text, "They can't be moved back to this list.")
             verify(!child(sheet, "needsSheetPanel").visible, "in the picker's place")
             verify(question.z > sheet.z, "over the sheet's scrim")
             compare(hintTexts(app), "Select|Cancel")
@@ -569,7 +604,7 @@ Item {
             const call = app.page.filing.call
             RomsManage.setSystemFinished(call, "ok", [{ id: ids[2], reason: "not-found" }])
             tryVerify(() => app.page.rows.every(r => r.id !== ids[2]), 2000, "it left")
-            compare(line(app), "", "without a word")
+            compare(line(app), "Not every file here may be a game. Delete the ones you don't need.", "without a word")
             tryVerify(() => row(app, 1).activeFocus)
         }
 
@@ -596,6 +631,7 @@ Item {
             compare(row(app, 2).detail, "Bu oyun sizde zaten var: “Brass Harbor”.")
             compare(line(app), "Mega Drive: 1 oyun eklendi. 2 dosya, sizde olan oyunların kopyası.")
             hooks.setLanguage("en")
+            verify(row(app, 1).current)
             // One of them left out: the other is tried again, alone, and its sentence is about one file.
             press(Qt.Key_Up)
             verify(row(app, 0).activeFocus, "the row it came from")
@@ -683,6 +719,84 @@ Item {
             verify(child(app, "tabBar").activeFocus)
         }
 
+        // The same when it took the last file: the page closes and the pill keeps the focus. Nor does the tab take it.
+        function test_the_last_answer_leaves_the_focus_on_the_tabs() {
+            putFiles(2)
+            const app = openNeeds()
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Up)
+            press(Qt.Key_Return)
+            RomsManage.mockHold("SetSystem", true)
+            fileUnder(app, "PlayStation")
+            press(Qt.Key_Escape)
+            child(app, "tabBar").forceActiveFocus()
+            RomsManage.mockHold("SetSystem", false)
+            tryVerify(() => app.stack.length === 1, 2000, "the page closed")
+            wait(150)
+            verify(child(app, "tabBar").activeFocus)
+            press(Qt.Key_Down)
+            const grid = child(app, "systemsGrid")
+            verify(grid.activeFocus)
+            compare(grid.currentKey("systemId"), "psx", "the cursor waits on that system's tile")
+        }
+
+        // A while it works chooses nothing, on a row either.
+        function test_no_choosing_while_it_works() {
+            putFiles(3)
+            const app = openNeeds()
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Return)
+            RomsManage.mockHold("SetSystem", true)
+            fileUnder(app, "PlayStation")
+            press(Qt.Key_Escape)
+            app.page.focusRow(2)
+            press(Qt.Key_Return)
+            compare(app.page.chosenCount, 1)
+            verify(!row(app, 2).current)
+            compare(hintTexts(app), "Back|Tabs", "no Choose")
+            RomsManage.mockHold("SetSystem", false)
+            tryCompare(app.page, "files", 2)
+        }
+
+        // The chosen files go by something else while the picker or its question is up: with some left both speak of those, with
+        // none both close, no call is made and the focus is on a row.
+        function test_the_choice_goes_under_the_picker_data() {
+            return [{ tag: "the picker", question: false, all: false }, { tag: "the question", question: true, all: false },
+                    { tag: "the picker, no file left", question: false, all: true }, { tag: "the question, no file left", question: true, all: true }]
+        }
+        function test_the_choice_goes_under_the_picker(data) {
+            const ids = putFiles(data.all ? 2 : 3)
+            const app = openNeeds()
+            const sheet = child(app, "needsSheet"), question = child(app, "needsQuestion")
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Return)
+            press(Qt.Key_Down)
+            press(Qt.Key_Return)
+            press(Qt.Key_Right)
+            press(Qt.Key_Return)
+            tryCompare(sheet, "opacity", 1)
+            if (data.question) {
+                press(Qt.Key_Return)
+                tryCompare(question, "shown", true)
+            }
+            RomsManage.mockRemove([ids[0]])
+            tryCompare(app.page, "chosenCount", 1)
+            verify(sheet.shown)
+            compare(question.shown, data.question)
+            compare(child(sheet, "needsFile").text, "File 0002.bin")
+            compare(question.detailItem.text, "It can't be moved back to this list.")
+            RomsManage.mockRemove([ids[1]])
+            tryCompare(app.page, "chosenCount", 0)
+            tryVerify(() => !sheet.shown && !question.shown)
+            if (data.all)
+                tryVerify(() => child(app, "tabBar").activeFocus)
+            else
+                tryVerify(() => row(app, 1).activeFocus)
+            wait(50)
+            compare(setSpy.count, 0)
+            compare(app.page.result, null)
+        }
+
         // Not an admin: known from the refusal; the rows are facts, the buttons dimmed, the line says why, from the start next time.
         function test_a_non_admin() {
             putFiles(3)
@@ -729,7 +843,7 @@ Item {
             press(Qt.Key_Return)
             RomsManage.mockAnswer("cancelled")
             tryVerify(() => !app.page.removal.open)
-            compare([app.page.chosenCount, line(app)], [2, ""])
+            compare([app.page.chosenCount, line(app)], [2, "Not every file here may be a game. Delete the ones you don't need."])
             verify(del.activeFocus)
             RomsManage.mockFail("Delete", "busy")
             press(Qt.Key_Return)
@@ -741,7 +855,11 @@ Item {
             RomsManage.mockAnswer("ok")
             tryCompare(app.page, "files", 1)
             tryVerify(() => row(app, 1).activeFocus)
-            compare(line(app), "")
+            compare(line(app), "2 files deleted.")
+            compare(child(app.page, "needsLine").color, Theme.text)
+            hooks.setLanguage("tr")
+            compare(line(app), "2 dosya silindi.")
+            hooks.setLanguage("en")
             press(Qt.Key_Return)
             press(Qt.Key_Right)
             press(Qt.Key_Left)
@@ -752,6 +870,28 @@ Item {
             const grid = child(app, "systemsGrid")
             tryVerify(() => grid.activeFocus)
             compare(grid.currentIndex, 0, "the first tile")
+        }
+
+        // Some files were filed first, then the last ones are deleted: the first tile, not the system's.
+        function test_a_delete_forgets_where_files_were_filed() {
+            putFiles(2)
+            const app = openNeeds()
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Return)
+            fileUnder(app, "PlayStation")
+            tryCompare(app.page, "files", 1)
+            tryVerify(() => row(app, 1).activeFocus)
+            press(Qt.Key_Return)
+            press(Qt.Key_Right)
+            press(Qt.Key_Left)
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "")
+            RomsManage.mockAnswer("ok")
+            tryVerify(() => app.stack.length === 1, 2000, "the page closed")
+            const grid = child(app, "systemsGrid")
+            tryVerify(() => grid.activeFocus)
+            compare(grid.currentIndex, 0)
+            verify(grid.currentKey("systemId") !== "psx")
         }
 
         // More than 500: one card for each 500; no to the second keeps the rest chosen.
@@ -773,6 +913,7 @@ Item {
             RomsManage.mockAnswer("cancelled")
             tryVerify(() => !app.page.removal.open)
             compare([app.page.files, app.page.chosenCount], [200, 200])
+            compare(line(app), "500 files deleted.", "what the first card took")
             verify(child(app.page, "needsDelete").activeFocus)
         }
 
@@ -789,9 +930,15 @@ Item {
             compare([app.page.condition, app.page.rows.length], ["ready", 0])
             verify(!child(app.page, "needsFooter").visible && !child(app.page, "needsLine").visible, "nothing below the title")
             compare(hintTexts(app), "Back|Tabs")
+            tryVerify(() => child(app, "tabBar").activeFocus, 2000, "the tab pill has the focus meanwhile")
+            press(Qt.Key_Escape)
+            verify(child(app, "needsRow").activeFocus, "B goes back")
+            press(Qt.Key_Return)
+            tryVerify(() => app.pushed && child(app, "tabBar").activeFocus)
             RomsManage.mockFail("ListEntries", "failed")
             RomsManage.mockHold("ListEntries", false)
             tryVerify(() => app.page.rows.length === 2 + 1, 2000)      // the held answer was an "ok"
+            tryVerify(() => row(app, 1).activeFocus, 2000, "the first file takes it when they come")
             RomsManage.mockPut([{ id: idOf(50), system: "" }])
             tryCompare(app.page, "condition", "failed")
             compare(child(app.page, "stateSentence").text, "ROM Manager can't load these files.")
@@ -815,6 +962,23 @@ Item {
             tryVerify(() => app.stack.length === 1, 2000, "the page closed")
         }
 
+        // A player who left the pill and came back to it while the page was loading is there by choice: the files do not take it.
+        function test_files_that_come_leave_the_player_on_the_tabs() {
+            putFiles(2)
+            const app = makeApp()
+            RomsManage.mockHold("ListEntries", true)
+            tryCompare(child(app, "needsRow"), "visible", true)
+            child(app, "needsRow").forceActiveFocus()
+            press(Qt.Key_Return)
+            tryVerify(() => app.pushed && child(app, "tabBar").activeFocus)
+            app.page.forceActiveFocus()
+            child(app, "tabBar").forceActiveFocus()
+            RomsManage.mockHold("ListEntries", false)
+            tryVerify(() => app.page.rows.length === 2 + 1, 2000)
+            wait(50)
+            verify(child(app, "tabBar").activeFocus)
+        }
+
         // ---- room ----
 
         // Where things stand at every size: the list, the footer and its line above the hint bar, nothing under anything.
@@ -831,7 +995,9 @@ Item {
             const list = child(page, "needsList"), footer = child(page, "needsFooter"), line = child(page, "needsLine")
             const count = child(page, "needsCount"), del = child(page, "needsDelete"), sys = child(page, "needsSystem")
             const at = item => item.mapToItem(app, 0, 0)
-            tryVerify(() => row(app, 1).activeFocus)
+            // Where only one row fits, All files first: the way to do them all at once is seen.
+            const from = data.scale === 2 ? 0 : 1
+            tryVerify(() => row(app, from).activeFocus)
             compare(list.fullRows, data.rows)
             const tabs = child(app, "tabBar")
             verify(at(list).y >= tabs.y + tabs.height + Theme.spaceS * u - 0.5, "under the tab bar")
@@ -847,11 +1013,13 @@ Item {
                 if (!footer.little)
                     verify(del.width >= 300 * u && sys.width >= 300 * u, "the buttons at their floor")
             }
+            verify(!line.truncated, line.text)
             hooks.setLanguage("en")
+            verify(!line.truncated, line.text)
             // The numbers alone where "Chosen: 0 / 22" has no room beside the two buttons.
             compare(count.text, data.scale !== 2 ? "None chosen" : footer.tight >= count.implicitWidth * 2.3 ? "Chosen: 0 / 22" : "0 / 22")
             // The picker over it.
-            press(Qt.Key_Up)
+            press(Qt.Key_Up, from)
             press(Qt.Key_Return)
             verify(!count.truncated, count.text)
             press(Qt.Key_Right)
@@ -1000,10 +1168,11 @@ Item {
         // The first `n` files chosen (all of them: "All files"), the focus on the last one.
         function choose(app, n, all) {
             if (all) {
-                press(Qt.Key_Up)
+                app.page.focusRow(0)
                 press(Qt.Key_Return)
                 return
             }
+            app.page.focusRow(1)
             for (let i = 0; i < n; ++i) {
                 if (i > 0)
                     press(Qt.Key_Down)
@@ -1038,7 +1207,8 @@ Item {
                 { name: "row-rest", n: 1, tab: true },
                 { name: "row-only", n: 3, alone: true, tab: true, sizes: small, finish: app => tryVerify(() => child(app, "needsRow").activeFocus) },
                 { name: "row-only-button", n: 3, alone: true, tab: true, sizes: small, finish: app => {
-                      tryVerify(() => child(app, "needsRow").activeFocus); press(Qt.Key_Down); tryVerify(() => child(app, "stateButton").activeFocus) } },
+                      tryVerify(() => child(app, "needsRow").activeFocus); press(Qt.Key_Down); tryVerify(() => child(app, "stateButton").activeFocus)
+                      tryVerify(() => app.page.lift === app.page.liftTo, 2000, "the panel has scrolled") } },
                 { name: "list", n: 22, sizes: small },
                 { name: "one", n: 1 },
                 { name: "chosen", n: 22, sizes: small, finish: app => choose(app, 3) },
@@ -1061,6 +1231,9 @@ Item {
                 { name: "copy", n: 1, prepare: () => twins([0]), finish: app => shotAnswered(app, true) },
                 { name: "mixed", n: 22, prepare: () => { twins([0]); RomsManage.mockKeep([idOf(1)]) }, finish: app => shotAnswered(app, true) },
                 { name: "busy", n: 22, sizes: small, prepare: () => RomsManage.mockFail("SetSystem", "busy"), finish: app => shotAnswered(app) },
+                { name: "deleted", n: 22, sizes: small, finish: app => {
+                      choose(app, 3); press(Qt.Key_Right); press(Qt.Key_Left); press(Qt.Key_Return)
+                      tryVerify(() => RomsManage.mockOpenRequest() !== ""); RomsManage.mockAnswer("ok"); tryCompare(app.page, "files", 19) } },
                 { name: "std", n: 22, sizes: small, finish: app => { app.page.settings.notAdmin = true } },
                 { name: "failed-read", n: 2, finish: app => {
                       RomsManage.mockFail("ListEntries", "failed"); RomsManage.mockRemove([idOf(0)]); tryCompare(app.page, "condition", "failed") } },
@@ -1086,7 +1259,7 @@ Item {
                         if (setup.tab)
                             tryCompare(child(app, "needsRow"), "visible", true)
                         else
-                            tryVerify(() => row(app, 1).activeFocus)
+                            tryVerify(() => child(app.page, "needsList").activeFocus)
                         if (setup.finish)
                             setup.finish(app)
                         wait(400)                                    // the focus ring and the fades settle

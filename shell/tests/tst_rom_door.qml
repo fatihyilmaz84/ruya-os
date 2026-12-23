@@ -231,7 +231,7 @@ Item {
             ask([e1])
             waitCard()
             const longTitle = "The Legend of the Endless Lantern: Chronicles of the Forgotten Valley and Its Many Seasons"
-            card().entries = [{ id: e1, title: longTitle, discs: 1 }]
+            card().entries = [{ id: e1, system: "snes", title: longTitle, discs: 1 }]
             const title = find("manageConfirmTitle")
             tryVerify(() => title.text.indexOf("…") > 0, 2000, title.text)
             verify(title.text.startsWith(data.head), title.text)
@@ -534,7 +534,9 @@ Item {
             ask(pileIds(22))
             waitCard()
             compare(text("manageConfirmTitle"), "Delete 22 files?")
-            verify(find("manageConfirmNames").visible, "the first files are named")
+            compare(text("manageConfirmNames"), "file-0001.bin, file-0002.bin, file-0003.bin and 19 more", "by their file names")
+            verify(find("manageConfirmNames").visible && find("manageConfirmSize").visible)
+            compare(text("manageConfirmSize"), Storage.formatBytes(22 * 2048), "all of them together")
             verify(!find("manageConfirmSets").visible)
             compare(text("manageConfirmLine"), "The files are removed from this console's ROM collection, for every profile. The drive they came from keeps its own copies. This can't be undone.")
             compare(text("manageConfirmDelete"), "Delete 22 files")
@@ -556,7 +558,7 @@ Item {
             GameData.mockAddCopy(two, e4)
             ask([one])
             waitCard()
-            compare(text("manageConfirmTitle"), "Delete “file-0001”?")
+            compare(text("manageConfirmTitle"), "Delete “copy-0001-0.bin”?")
             verify(find("manageConfirmStays").visible)
             compare(text("manageConfirmStays"), "The game in your library stays.")
             keyClick(Qt.Key_Escape)
@@ -611,6 +613,22 @@ Item {
             GameData.mockFault("")
         }
 
+        // One file: its name with the extension, cut in the middle when it is long, and its size.
+        function test_one_file_is_named_by_its_file_name() {
+            start()
+            openApp(manager)
+            GameData.mockAddNeedsSystem(pileIds(1))
+            ask(pileIds(1))
+            waitCard()
+            compare(text("manageConfirmTitle"), "Delete “file-0001.bin”?")
+            verify(!find("manageConfirmNames").visible)
+            verify(find("manageConfirmSize").visible)
+            compare(text("manageConfirmSize"), Storage.formatBytes(2048))
+            const name = "Ironbark Knights - The Long Winter of the Northern Marches Special Edition (Europe) (Rev 2).iso"
+            card().entries = [{ id: pileIds(1)[0], system: "", title: "x", fileName: name, size: 5, discs: 1 }]
+            verify(/^Delete “Iron.*….*Rev 2\).iso”\?$/.test(text("manageConfirmTitle")), text("manageConfirmTitle"))
+        }
+
         // One game among them: the words stay "games".
         function test_a_mixed_request_still_reads_games() {
             start()
@@ -619,6 +637,7 @@ Item {
             ask([e1].concat(pileIds(2)))
             waitCard()
             compare(text("manageConfirmTitle"), "Delete 3 games?")
+            verify(!find("manageConfirmSize").visible, "the size is for files only")
             compare(text("manageConfirmDelete"), "Delete 3 games")
         }
 
@@ -680,7 +699,7 @@ Item {
             ask(ids)
             waitCard()
             if (mode === "long")
-                card().entries = [{ id: e1, title: "The Legend of the Endless Lantern: Chronicles of the Forgotten Valley", discs: 1 }]
+                card().entries = [{ id: e1, system: "snes", title: "The Legend of the Endless Lantern: Chronicles of the Forgotten Valley", discs: 1 }]
             wait(900)
         }
 
@@ -692,6 +711,7 @@ Item {
                            { name: "generic", ids: [e1, e2], mode: "generic" },
                            // Remove all of the ROM Manager's Settings (RUY-1907): 22 files that need a system, none listed.
                            { name: "pile", ids: pileIds(22), mode: "files" },
+                           { name: "file", ids: pileIds(1), mode: "files" },
                            // Three copies of games the library has (RUY-2086).
                            { name: "copies", ids: pileIds(3), mode: "copies" }]
             for (const v of [[1280, 720], [1920, 1080]]) {

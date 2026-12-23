@@ -65,8 +65,9 @@ QtObject {
     // The page ListEntries serves.
     readonly property int chunk: 500
 
-    // The Settings tab is open: only then do the figures follow the collection (the tab sets it).
-    property bool shown: false
+    // The page on screen that shows the figures (the Settings tab, the Systems tab with its row), null when none does: only then
+    // do they follow the collection. A page sets it when it shows, and clears it when it goes and it is still the one.
+    property Item shownBy: null
 
     // Reads both again each time the Settings tab opens.
     function reload() {
@@ -81,6 +82,7 @@ QtObject {
     }
 
     function readStorage() {
+        settings.settle.stop()       // a read made now covers the signals that are waiting
         locationsCall = RomsManage.listLocations()
     }
 
@@ -188,14 +190,23 @@ QtObject {
             settings.internal = status === "ok" ? settings.internalOf(locations) : null
         }
 
-        // The figures follow the collection and its locations while the tab is open.
+        // The figures follow the collection and its locations while a page shows them.
         function onEntriesChanged() {
-            if (settings.shown)
-                settings.readStorage()
+            if (settings.shownBy)
+                settings.settle.restart()
         }
 
         function onLocationsChanged() {
-            if (settings.shown)
+            if (settings.shownBy)
+                settings.settle.restart()
+        }
+    }
+
+    // One read for a burst of signals, once they have been quiet (RomEntries' rule).
+    property Timer settle: Timer {
+        interval: 100
+        onTriggered: {
+            if (settings.shownBy)
                 settings.readStorage()
         }
     }

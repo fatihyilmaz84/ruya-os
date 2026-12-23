@@ -70,12 +70,14 @@ FocusScope {
     // The page's content runs under the hint bar, so the frame's shade fades it. A page whose last line stands just over the bar
     // says no, and so does a state panel scrolled to its end.
     property bool hintShade: true
-    readonly property bool shadeShown: ready ? hintShade : lift === 0
+    readonly property bool shadeShown: ready ? hintShade : panelOver === 0 || lift < panelOver
 
-    // The state panel is taller than its place (a large UI size): it starts at the top, and scrolls up by `lift` px to its end
-    // while its button has the focus, the title giving way.
-    readonly property bool panelTight: !ready && panelTop + panel.contentHeight > height
-    property real lift: panelTight && panel.stop?.activeFocus ? panelTop + panel.contentHeight - height : 0
+    // The state panel is taller than its place (a large UI size), by `panelOver` px: it starts at the top, and scrolls up by
+    // `lift` px while its button has the focus, the title giving way: to its end, but never further than its sentence's first
+    // line just under the tab bar, so the bar cuts none of it.
+    readonly property real panelOver: ready ? 0 : Math.max(0, panelTop + panel.contentHeight - height)
+    readonly property real liftTo: panel.stop?.activeFocus ? Math.min(panelOver, panelTop + headRoom - Theme.spaceS * u) : 0
+    property real lift: liftTo
     Behavior on lift { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
 
     // The page is the whole screen (the game page, 04 §5.16): it has its own title and artwork, and the frame draws neither the
@@ -250,7 +252,7 @@ FocusScope {
         y: -page.headRoom
         width: parent.width + 2 * page.bleedSide
         height: parent.height + page.headRoom + page.bleedBottom
-        clip: page.panelTight
+        clip: page.panelOver > 0
         visible: !page.ready
         enabled: !page.ready
         Keys.onUpPressed: event => {
@@ -266,7 +268,8 @@ FocusScope {
             x: page.bleedSide
             y: page.headRoom + page.panelTop - page.lift
             width: page.width
-            height: Math.max(page.height - page.panelTop, contentHeight)
+            room: page.height - page.panelTop
+            height: Math.max(room, contentHeight)
             u: page.u
             icon: page.textOf(page.condition, "icon", page.condition === "empty" ? "usb" : "warning")
             iconColor: page.condition === "empty" ? Theme.text : Theme.warningText

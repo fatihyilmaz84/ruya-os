@@ -52,7 +52,7 @@ QtObject {
     }
 
     function reload() {
-        settle.stop()       // a read made now covers the signals that are waiting
+        entries.settle.stop()       // a read made now covers the signals that are waiting
         gathered = []
         target = all ? Infinity : Math.max(1, Math.ceil(list.length / pageSize)) * pageSize
         ask(0)
@@ -116,7 +116,6 @@ QtObject {
     }
 
     property Timer settle: Timer {
-        id: settle
         interval: entries.quiet
         onTriggered: entries.reload()
     }

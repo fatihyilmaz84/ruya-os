@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import RuyaKit
-import RuyaPlatform
 
 // The Systems tab (04 §5.6 "Systems", RUY-1409, RM-1): a grid of system tiles, 400 x 260 u, `spaceL` apart, 4 columns
 // from the content area's left, rows at y 258 and 554 at 1080p, the third row peeking at `peekOpacity` (RomGrid). A tile
@@ -18,8 +17,8 @@ import RuyaPlatform
 // the focus.
 //
 // Over the tiles, only while there are files that need a system (`settings.needsSystem`, ListLocations' own count, read when the
-// tab shows and on EntriesChanged), stands the row that opens their page (`pushRequested("needs", ...)`, RUY-1872), 900 x 112 u;
-// the tiles then start 136 u lower. The focus still starts on the first tile: Up reaches the row, Up again the tab pill. With no
+// tab shows and once the signals of a change are quiet, RomSettings), stands the row that opens their page
+// (`pushRequested("needs", ...)`, RUY-1872), 900 x 112 u; the tiles then start 136 u lower. The focus still starts on the first tile: Up reaches the row, Up again the tab pill. With no
 // games but such files the row stands over the first run's panel and takes the focus. While the row shows, the tiles may rise
 // over it and the title where there is little room, as one system's games do over theirs. Back from that page lands on the row,
 // or, when the page closed because no file is left, on the tile of the system it filed them under (`library.landing`).
@@ -67,28 +66,19 @@ RomPage {
         pushRequested("needs", {})
     }
 
-    Component.onCompleted: {
-        sync()
-        settings.readStorage()
-    }
+    Component.onCompleted: sync()
+    // The frame shows a page after it made it: this is the one read when the tab opens, and again when a page over it went.
     onVisibleChanged: {
-        if (!visible)
+        if (!visible) {
+            if (settings && settings.shownBy === page)
+                settings.shownBy = null
             return
+        }
+        settings.shownBy = page
         if (library.landing !== null)
             fromRow = false
         land()
         settings.readStorage()
-    }
-
-    Connections {
-        target: RomsManage
-
-        function onEntriesChanged() {
-            page.settings.readStorage()
-        }
-        function onLocationsChanged() {
-            page.settings.readStorage()
-        }
     }
 
     Connections {
@@ -114,7 +104,7 @@ RomPage {
         kind: "page"
         iconName: "info"
         label: qsTr("%Ln file(s) need a system", "The row over the systems", page.settings.needsSystem)
-        detail: page.settings.needsSystem === 1 ? qsTr("Choose its system so you can play it.") : qsTr("Choose their system so you can play them.")
+        detail: page.settings.needsSystem === 1 ? qsTr("Choose its system so you can play it.") : qsTr("Choose a system for the games. Delete the rest.")
         onActivated: page.openNeeds()
         // It came over the first run's panel (its count answers after the systems): it is the first stop there. It went: the
         // frame gives the focus back to the page.

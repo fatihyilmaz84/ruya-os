@@ -540,7 +540,7 @@
         <translation>Tabs</translation>
     </message>
     <message>
-        <location line="+201"/>
+        <location line="+213"/>
         <source>%1 · %2</source>
         <comment>The library size: the number of games, then what they take on disk</comment>
         <translation>%1 · %2</translation>
@@ -563,7 +563,7 @@
         <translation>Needs a system</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+14"/>
         <location line="+4"/>
         <source>Select</source>
         <translation>Select</translation>
@@ -642,7 +642,7 @@
         <translation>%1 · %2</translation>
     </message>
     <message>
-        <location line="+148"/>
+        <location line="+174"/>
         <source>Working…</source>
         <translation>Working…</translation>
     </message>
@@ -652,7 +652,15 @@
         <translation>Only an admin can choose a system or delete files.</translation>
     </message>
     <message numerus="yes">
-        <location line="+7"/>
+        <location line="+6"/>
+        <source>%Ln file(s) deleted.</source>
+        <translation>
+            <numerusform>%Ln file deleted.</numerusform>
+            <numerusform>%Ln files deleted.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+3"/>
         <source>%Ln game(s) added to %1.</source>
         <comment>%1 is a system</comment>
         <translation>
@@ -682,7 +690,12 @@
         <translation>This file is a copy of a game you have.</translation>
     </message>
     <message>
-        <location line="+139"/>
+        <location line="+3"/>
+        <source>Not every file here may be a game. Delete the ones you don&apos;t need.</source>
+        <translation>Not every file here may be a game. Delete the ones you don&apos;t need.</translation>
+    </message>
+    <message>
+        <location line="+141"/>
         <source>%1 / %2</source>
         <comment>How many files are chosen, of how many</comment>
         <translation>%1 / %2</translation>
@@ -730,8 +743,18 @@
         <source>Pick the one these files all belong to.</source>
         <translation>Pick the one these files all belong to.</translation>
     </message>
-    <message numerus="yes">
+    <message>
         <location line="+35"/>
+        <source>It can&apos;t be moved back to this list.</source>
+        <translation>It can&apos;t be moved back to this list.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>They can&apos;t be moved back to this list.</source>
+        <translation>They can&apos;t be moved back to this list.</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
         <source>Add %Ln file(s) to %1?</source>
         <comment>%1 is a system</comment>
         <translation>
@@ -755,7 +778,7 @@
 <context>
     <name>RomPage</name>
     <message>
-        <location filename="../qml/RomPage.qml" line="+102"/>
+        <location filename="../qml/RomPage.qml" line="+105"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
@@ -836,7 +859,7 @@
         <translation>Something went wrong. Try again.</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+35"/>
         <source>Plug in a USB drive first.</source>
         <translation>Plug in a USB drive first.</translation>
     </message>
@@ -1108,7 +1131,7 @@
         <translation>Open</translation>
     </message>
     <message numerus="yes">
-        <location line="+81"/>
+        <location line="+72"/>
         <source>%Ln file(s) need a system</source>
         <comment>The row over the systems</comment>
         <translation>
@@ -1118,8 +1141,8 @@
     </message>
     <message>
         <location line="+1"/>
-        <source>Choose their system so you can play them.</source>
-        <translation>Choose their system so you can play them.</translation>
+        <source>Choose a system for the games. Delete the rest.</source>
+        <translation>Choose a system for the games. Delete the rest.</translation>
     </message>
     <message>
         <location line="+0"/>
