@@ -1080,7 +1080,8 @@ Item {
                                     Component.onCompleted: menu.cardInfoHeight = infoHeight
                                 }
                             }
-                            // Home | Close game: two pills of half the row, `spaceS` apart.
+                            // Home | Close game: two pills of half the row, `spaceS` apart. A label too long for its half takes the room
+                            // the other one does not need: what gets closed is read whole.
                             Component {
                                 id: leaveComponent
                                 Row {
@@ -1090,6 +1091,7 @@ Item {
                                     height: Theme.buttonHeight * menu.u
                                     spacing: Theme.spaceS * menu.u
                                     Repeater {
+                                        id: leavePills
                                         model: menu.leaveIds
                                         Rectangle {
                                             id: leavePill
@@ -1097,16 +1099,21 @@ Item {
                                             required property string modelData
                                             readonly property bool focused: action.focused && menu.leaveCol === index
                                             readonly property string label: menu.labelOf(modelData)
+                                            readonly property real half: (leaveRow.width - leaveRow.spacing) / 2
+                                            // What the label asks for beyond its half.
+                                            readonly property real excess: Math.max(0, leaveText.implicitWidth + 2 * Theme.spaceM * menu.u - half)
                                             objectName: "quickMenuItem_" + modelData
                                             Accessible.role: Accessible.Button
                                             Accessible.name: label
-                                            width: (leaveRow.width - leaveRow.spacing) / 2
+                                            width: half + excess - (leavePills.itemAt(1 - index)?.excess ?? 0)
                                             height: leaveRow.height
                                             radius: height / 2
                                             color: focused ? Theme.focusFill : Theme.glass
                                             border.width: focused ? Theme.focusRingWidth * menu.u : 1
                                             border.color: focused ? Theme.focusRing : Theme.glassBorder
                                             Text {
+                                                id: leaveText
+                                                objectName: "hubLeaveLabel_" + leavePill.modelData
                                                 anchors.centerIn: parent
                                                 width: Math.min(implicitWidth, parent.width - 2 * Theme.spaceM * menu.u)
                                                 textFormat: Text.PlainText

@@ -92,6 +92,7 @@ Item {
 
         function cleanup() {
             DeviceSettings.reducedMotion = false
+            DeviceSettings.language = "en"
             Batteries.mockReset()   // a battery test's devices must not toast low into the next test's centre
         }
 
@@ -662,6 +663,27 @@ Item {
             compare(find("quickMenuItem_closeGame").label, "Close game")
             compare(find("quickMenuItem_closeGame").Accessible.name, "Close game")
             compare(hintVerbs(), "accept Close game|back Resume")
+            keyClick(Qt.Key_Escape)
+        }
+
+        // "Uygulamayı kapat" is longer than half the row: it takes room from "Ana sayfa" and is read whole.
+        function test_a_long_leave_label_is_read_whole() {
+            DeviceSettings.language = "tr"
+            start()
+            Session.launch("org.example.Player", "p2")
+            tryVerify(() => Session.running.some(r => r.appId === "org.example.Player"), 2000)
+            const app = createTemporaryObject(appComponent, host, { appId: "org.example.Player" })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, "the app takes the focus")
+            openHub()
+            const close = find("hubLeaveLabel_closeGame")
+            compare(close.text, "Uygulamayı kapat")
+            const home = find("quickMenuItem_home")
+            const pill = find("quickMenuItem_closeGame")
+            verify(!close.truncated)
+            verify(!find("hubLeaveLabel_home").truncated)
+            verify(pill.width > home.width)
+            fuzzyCompare(home.width + pill.width + Theme.spaceS * tc.shell.u, find("hubLeaveRow").width, 1)
             keyClick(Qt.Key_Escape)
         }
 
