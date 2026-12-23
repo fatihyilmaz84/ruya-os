@@ -2596,17 +2596,24 @@ exit [int]($global:Case -match "red")
         $code = "$(& $Git -C $dir rev-parse HEAD)".Trim()
         & $Git init -q --bare $origin
         & $Git -C $dir remote add origin $origin
-        # push-main's Linux CI job counts as done.
-        [IO.File]::WriteAllText((Join-Path $dir "output\last-green-linux.txt"), "commit $code`n")
+        # push-main's Linux CI jobs count as done.
+        $linuxDone = { foreach ($m in "last-green-linux.txt", "last-green-linux-services.txt") { [IO.File]::WriteAllText((Join-Path $dir "output\$m"), "commit $code`n") } }
+        & $linuxDone
         # One child runs every case in turn, without a try or a trap of its own, and writes one line per case.
         $driver = Join-Path $dir "output\driver.ps1"
         Set-Content -LiteralPath $driver -Encoding utf8 -Value @'
 param([string]$Cases, [string]$GitExe)
 $global:GitExe = $GitExe          # not the `git` on PATH ($Git above)
 $out = Split-Path -Parent $PSCommandPath
+# push-main's Linux jobs never reach the real WSL: this stands for wsl.exe and ends with the case's "wsl<code>".
+function global:wsl {
+    Add-Content -LiteralPath (Join-Path (Split-Path -Parent $PSCommandPath) "..\output\wsl.txt") -Value "$args"
+    $global:LASTEXITCODE = $global:WslExit
+}
 foreach ($c in ($Cases -split ",")) {
     $gate, $global:Case = $c -split ":"
-    Remove-Item "$out\ran.txt", "$out\last-green-test.txt" -ErrorAction SilentlyContinue
+    Remove-Item "$out\ran.txt", "$out\wsl.txt", "$out\last-green-test.txt" -ErrorAction SilentlyContinue
+    $global:WslExit = if ($global:Case -match "wsl(\d+)") { [int]$Matches[1] } else { 0 }
     if ($global:Case -match "^docs") { Copy-Item "$out\earlier.txt" "$out\last-green-test.txt" }
     $with = @{}
     if ($global:Case -match "^docs" -and $gate -eq "merge-gate") { $with = @{ Worktree = (Split-Path -Parent $out) } }
@@ -2641,6 +2648,41 @@ foreach ($c in ($Cases -split ",")) {
         # An exception in the secret scan never ends in a push (the scan stopped, and the exit code before it was 0).
         $scan = "$(& powershell.exe -NoProfile -File $driver "push-main:text marker scan" $Git)"
         if ($scan -notmatch "^push-main:text marker scan\|1\|False\|test\|.*stopped by an exception") { $problems += "an exception in scan-secrets.ps1: $scan" }
+        # RUY-2192: each Linux job runs without its marker, is skipped with it, refuses the push when red (10) and only
+        # warns when it could not run.
+        $wslLog = Join-Path $dir "output\wsl.txt"
+        foreach ($job in @(@("CI shell", "last-green-linux.txt", "ci-shell-linux.sh"), @("services", "last-green-linux-services.txt", "ci-services-linux.sh"))) {
+            $name, $jobMarker, $script = $job
+            foreach ($wsl in "skip", "0", "10", "6", "7") {
+                & $linuxDone
+                if ($wsl -ne "skip") { Remove-Item -LiteralPath (Join-Path $dir "output\$jobMarker") }
+                $case = "push-main:text marker wsl$(if ($wsl -ne 'skip') { $wsl })"
+                $row = "$(& powershell.exe -NoProfile -File $driver $case $Git)"
+                $asked = if (Test-Path -LiteralPath $wslLog) { @(Get-Content -LiteralPath $wslLog) -join " ; " } else { "" }
+                $want = switch ($wsl) {
+                    "skip" { "0\|True\|test\|.*SKIPPED the Linux $name job" }
+                    "0" { "0\|True\|test\|.*Linux $name job: PASSED" }
+                    "10" { "1\|False\|test\|.*NOT PUSHED: the Linux $name job \($script\) is red" }
+                    default { "0\|True\|test\|.*WARNING the Linux $name job could not run \(exit $wsl" }
+                }
+                $ran = if ($wsl -eq "skip") { -not $asked } else { $asked -match "scripts/$([regex]::Escape($script))" -and $asked -notmatch ";" -and $asked -match "RUYA_CI_COMMIT=$code" }
+                if ($row -notmatch "\|$want" -or -not $ran) { $problems += "push-main, Linux $name job, $wsl : asked '$asked': $row" }
+            }
+        }
+        # What starts which job: a change of api\ is read by the services' tests only, one of docs\dev-setup.md by neither.
+        foreach ($change in @(@("api\x.xml", "would run the Linux services job"), @("docs\dev-setup.md", "SKIPPED the Linux services job"))) {
+            & $linuxDone
+            $file = Join-Path $dir $change[0]
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+            Set-Content -LiteralPath $file -Value "changed"
+            $null = Save-ScriptFixture $dir
+            $said = "$(& powershell.exe -NoProfile -File (Join-Path $dir 'scripts\push-main.ps1') -DryRun *>&1)" -replace "\s+", " "
+            if (-not $said.Contains($change[1]) -or -not $said.Contains("SKIPPED the Linux CI shell job")) { $problems += "push-main -DryRun after a change of $($change[0]): $said" }
+            & $Git -C $dir reset -q --hard $code
+        }
+        # The reset takes the folder it emptied along; the cases below write into it.
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir "docs") | Out-Null
+        & $linuxDone
         # RUY-2055: a green run whose HEAD moved is no red one: the merge gate says so and does not ask for a revert.
         $said = "$(& powershell.exe -NoProfile -File $driver "merge-gate:text moved" $Git)"
         if ($said -notmatch "^merge-gate:text moved\|1\|.*NOT PROVEN: dev\.ps1 test was green, but HEAD moved during the run" -or $said -cmatch "RED:|revert") { $problems += "a green run whose HEAD moved: $said" }
@@ -2732,7 +2774,7 @@ foreach ($c in ($Cases -split ",")) {
         }
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     if ($problems) { Write-Host "    $($problems -join "`n    ")" -ForegroundColor Yellow }
-    Record "gate proof self-check (a run without exit code 0, without ALL GREEN, or without its own marker for HEAD is refused by name; nothing is pushed; the gates merge the worktrees' records, name the parts and skip the test only when the records prove every part)" (-not $problems)
+    Record "gate proof self-check (the Linux jobs run, are skipped, refuse when red and warn when they cannot run; a run without exit code 0, without ALL GREEN, or without its own marker for HEAD is refused by name; nothing is pushed; the gates merge the worktrees' records, name the parts and skip the test only when the records prove every part)" (-not $problems)
 }
 
 # The rules live in scripts\lint-exception-traps.ps1 (shared with CI, which runs it with pwsh): RUY-2051.

@@ -11837,6 +11837,82 @@ done
 grep -q '^#!/bin/sh$' <<<"$(sed -n '/^cat > "\$fpr\/bin\/podman" <<.FP.$/{n;p;q}' "$here/test-vm-checks.sh")" \
     && pass "linux-bash builds: the fake podman above is a /bin/sh script (the shape the not-a-build case uses)" || fail "linux-bash builds: the fake podman's first line changed; update the not-a-build case"
 
+#@@ section ci-services-linux
+# RUY-2192: ci-services-linux.sh with a fake podman and no image build (a fake pgrep), on a small repository of its own:
+# what is green, red or "could not run", and that its work folder is gone after each.
+cis="$tmp/cis"; mkdir -p "$cis/repo/scripts" "$cis/bin"
+cp "$here/ci-services-linux.sh" "$here/linux-bash.sh" "$cis/repo/scripts/"
+mkdir -p "$cis/repo/.git/info" && printf 'output/\n' > "$cis/repo/.git/info/exclude"
+git -C "$cis/repo" -c init.defaultBranch=main init -q
+git -C "$cis/repo" add -A
+git -C "$cis/repo" -c user.name=check -c user.email=check@example.org commit -q -m fixture
+cat > "$cis/bin/podman" <<'CISEOF'
+#!/bin/bash
+echo "$*" >> "$CIS/calls"
+case "$1" in
+    image) exit "${FAKE_NO_IMAGE:-0}" ;;
+    rm) exit 0 ;;
+esac
+case "$*" in
+    *"cp -a /root/.cargo"*) echo "rustc 1.2.3 (fake)"; exit "${FAKE_PREP_RC:-0}" ;;
+    *"cargo fetch"*) printf '%s\n' "${FAKE_FETCH_OUT:-}"; exit "${FAKE_FETCH_RC:-0}" ;;
+    *"cargo test"*) printf '%s\n' "${FAKE_TEST_OUT:-test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured}"; exit "${FAKE_TEST_RC:-0}" ;;
+esac
+exit 99
+CISEOF
+printf '#!/bin/sh\nexit "${FAKE_BUILD:-1}"\n' > "$cis/bin/pgrep"
+chmod +x "$cis/bin/"*
+export CIS="$cis"
+marker="$cis/repo/output/last-green-linux-services.txt"
+# <name> <exit code> <needle in the output>, the fake's variables from the caller's prefix
+cis_case() {
+    local out code work
+    rm -f "$cis/calls" "$marker"
+    out="$(PATH="$cis/bin:$PATH" bash "$cis/repo/scripts/ci-services-linux.sh" 2>&1)"; code=$?
+    [ "$code" = "$2" ] && pass "ci-services $1: exit $2" || fail "ci-services $1: exit $code, wanted $2: $out"
+    expect_contains "ci-services $1: says it" "$out" "$3"
+    [ "$(wc -l <<<"$out")" -le 15 ] || fail "ci-services $1: a summary of more than 15 lines: $out"
+    if [ "$2" = 0 ]; then
+        grep -q "^commit $(git -C "$cis/repo" rev-parse HEAD)\$" "$marker" 2>/dev/null && pass "ci-services $1: marker for HEAD" || fail "ci-services $1: no marker for HEAD"
+    else
+        [ ! -e "$marker" ] && pass "ci-services $1: no marker" || fail "ci-services $1: wrote a marker"
+    fi
+    work="$(grep -o '/var/tmp/ruya-ci-services\.[^:/]*' "$cis/calls" 2>/dev/null | head -1)"
+    if [ -n "$work" ]; then
+        [ ! -e "$work" ] && pass "ci-services $1: its work folder is gone" || { fail "ci-services $1: left $work"; rm -rf "$work"; }
+    fi
+}
+other="$(mktemp -d /var/tmp/ruya-ci-services.XXXXXX)"
+cis_case "green" 0 "tests: 7 passed, 0 failed, 1 ignored"
+runs="$(grep '^run ' "$cis/calls")"
+[ "$(grep -c . <<<"$runs")" = 3 ] && [ "$(grep -c -- '--network=none' <<<"$runs")" = 3 ] \
+    && pass "ci-services green: three containers, none with a network" || fail "ci-services green: not three containers without a network: $runs"
+[ "$(grep -c -- '--user 1000:1000 .* cargo \(fetch\|test\) --.*' <<<"$runs")" = 2 ] \
+    && pass "ci-services green: cargo runs as uid 1000" || fail "ci-services green: cargo not as uid 1000: $runs"
+expect_contains "ci-services green: CI's test line, offline" "$runs" "cargo test --features ruya-platform/dev-mock --locked --offline --no-fail-fast -j 6"
+[ -d "$other" ] && pass "ci-services green: another run's folder stays" || fail "ci-services green: removed a folder it did not make"
+rmdir "$other"
+FAKE_TEST_RC=101 FAKE_TEST_OUT=$'test a::b ... FAILED\ntest result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured' cis_case "a failed test" 10 "test a::b ... FAILED"
+FAKE_TEST_RC=101 FAKE_TEST_OUT='error[E0425]: cannot find value' cis_case "a build error" 10 "E0425"
+FAKE_TEST_RC=101 FAKE_TEST_OUT=$'error: failed to write x: No space left on device\n' cis_case "a full disk" 4 "out of disk or memory"
+FAKE_TEST_RC=101 FAKE_TEST_OUT=$'error: No space left on device\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured' cis_case "a failed test that names a full disk" 10 "RED"
+FAKE_TEST_RC=137 cis_case "a killed container" 4 "ended with 137"
+FAKE_FETCH_RC=101 FAKE_FETCH_OUT='error: no matching package named `x` found' cis_case "a missing crate" 7 "a crate is missing offline"
+FAKE_FETCH_RC=101 FAKE_FETCH_OUT='error: cannot update the lock file x because --locked was passed to prevent this' cis_case "a stale Cargo.lock" 10 "RED"
+FAKE_FETCH_RC=125 cis_case "a container that does not start" 4 "cargo fetch ended with 125"
+FAKE_PREP_RC=1 cis_case "a work folder that cannot be prepared" 4 "could not be prepared"
+FAKE_NO_IMAGE=1 cis_case "no image" 6 "no image localhost/ruyaos-cache:services-build"
+FAKE_BUILD=0 cis_case "an image build" 3 "an image or disk build runs"
+# A worktree's .git is a file that names the git folder, with a Windows path when Windows git made the worktree
+# (stood for here by "Z:" and a fake wslpath).
+git -C "$cis/repo" worktree add -q "$cis/tree" -b side
+cp -r "$cis/repo/scripts/." "$cis/tree/scripts/"
+sed -i 's|^gitdir: |gitdir: Z:|' "$cis/tree/.git"
+printf '#!/bin/sh\necho "${2#Z:}"\n' > "$cis/bin/wslpath"; chmod +x "$cis/bin/wslpath"
+rm -f "$cis/calls"
+out="$(PATH="$cis/bin:$PATH" bash "$cis/tree/scripts/ci-services-linux.sh" 2>&1)" && [ -s "$cis/tree/output/last-green-linux-services.txt" ] \
+    && pass "ci-services worktree: its .git file leads to the commit" || fail "ci-services worktree: $out"
+
 #@@ end
 if [ -e "$vmt_deadlines" ]; then
     [ -s "$vmt_deadlines" ] && fail "a check's wait ran to its deadline, not to its event or a sentinel (ADR-058): $(sort -u "$vmt_deadlines" | head -5 | tr '\n' ';')" \
