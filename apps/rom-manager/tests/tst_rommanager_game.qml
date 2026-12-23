@@ -109,6 +109,15 @@ Item {
             return names.map((name, i) => ({ name: name, size: 1000 * (i + 1), hashes: { sha1: "1".repeat(40) } }))
         }
 
+        // The column stands still where it is going. Before its layout is done nothing in it has its place: `offset` is 0 as `y` is,
+        // which looks like rest, and moves on with the layout (the page is laid out before its first frame, not when it is made).
+        function settled(viewport) {
+            return laidOut(viewport.column) && Math.abs(viewport.column.y + viewport.offset) < 0.5
+        }
+        function laidOut(item) {
+            return !isPolishScheduled(item) && Array.from(item.children).every(laidOut)
+        }
+
         // The app with the game page pushed over the Systems tab (what a card's A does, without the system page), its first
         // answer in and the focus on Play.
         function gameApp(id, title, w, h) {
@@ -454,6 +463,7 @@ Item {
             const app = gameApp(gamma, "Gamma Saga")
             const page = app.page
             const viewport = child(page, "gameViewport")
+            tryVerify(() => settled(viewport))
             compare(viewport.offset, 0)
             child(page, "gameFix").forceActiveFocus()
             press(Qt.Key_Down)
@@ -478,7 +488,7 @@ Item {
             verify(child(page, "gameFact_fingerprint").activeFocus)
             // The last row of facts scrolls on to the end of the column: the set's flat Files rows below it are seen, the fact too.
             compare(viewport.offset, viewport.column.height - viewport.viewHeight, "the column went on to its end")
-            tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5, 2000, "the glide has landed")
+            tryVerify(() => settled(viewport), 2000, "the glide has landed")
             const files = child(page, "gameFilesBlock")
             verify(files.mapToItem(viewport, 0, files.height).y <= viewport.viewHeight + 0.5, "the Files rows are in view")
             const last = child(page, "gameFact_fingerprint")
@@ -591,6 +601,7 @@ Item {
         // A short page moves up only to its own end: the header is still in view and stays readable.
         function test_a_header_still_in_view_stays() {
             const app = gameApp(alpha, "Alpha Quest")
+            tryVerify(() => settled(child(app, "gameViewport")))
             press(Qt.Key_Down)
             verify(child(app, "gameViewport").offset > 0)
             verify(!child(app, "gameViewport").passed(child(app, "gameHeader")))
@@ -621,7 +632,7 @@ Item {
                 if (seen.includes(app.Window.activeFocusItem.objectName))
                     break
                 seen.push(app.Window.activeFocusItem.objectName)
-                tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5)
+                tryVerify(() => settled(viewport))
                 verify(inView(app.Window.activeFocusItem), seen[step])
                 for (let i = 0; i < Math.min(6, data.files); ++i)
                     filesSeen[i] = filesSeen[i] || inView(child(app, "gameMember_" + i))
@@ -680,7 +691,7 @@ Item {
             const files = child(app, "gameFilesBlock")
             verify(files.activeFocus)
             const viewport = child(app, "gameViewport")
-            tryVerify(() => Math.abs(viewport.column.y + viewport.offset) < 0.5)
+            tryVerify(() => settled(viewport))
             verify(files.activeFocus, "and once the page is laid out")
             // Nothing is half cut at the top (04 §5.16): a fact that starts above the safe area has faded out.
             let gone = 0
@@ -2245,7 +2256,7 @@ Item {
             tryCompare(child(app, "gameDetails"), "opacity", 1)
             for (let i = 0; i < 8; ++i)
                 press(Qt.Key_Down)
-            tryVerify(() => Math.abs(child(app, "gameViewport").column.y + child(app, "gameViewport").offset) < 0.5)
+            tryVerify(() => settled(child(app, "gameViewport")))
         }
 
         // An entry with no system and no system to offer: the one message row (not a stop), no focus on a row.
@@ -2376,7 +2387,7 @@ Item {
                   finish: app => {
                       child(app, "gameFilesBlock").forceActiveFocus()
                       tryVerify(() => child(app, "gameViewport").offset > 0)
-                      tryVerify(() => Math.abs(child(app, "gameViewport").column.y + child(app, "gameViewport").offset) < 0.5)      // the glide has landed
+                      tryVerify(() => settled(child(app, "gameViewport")))      // the glide has landed
                       press(Qt.Key_Return)
                       tryVerify(() => child(app, "gameFilesSheet").shown)
                   } }

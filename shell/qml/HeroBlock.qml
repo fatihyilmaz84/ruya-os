@@ -83,6 +83,10 @@ FocusScope {
         width: parent.width
         textFormat: Text.PlainText
         text: hero.note
+        // Its line box is the design's, not the font's own height: that is rounded up to whole pixels, on Linux to one more than on
+        // Windows, and the room over the rows is this line's to the pixel (HomeColumn.heroFits).
+        lineHeightMode: Text.FixedHeight
+        lineHeight: 36 * hero.u // token-ok: component-local, 04 §5.7 (line box, the game page's facts line's)
         color: Theme.text
         font.pixelSize: Theme.typeBody * hero.u
         wrapMode: Text.Wrap
