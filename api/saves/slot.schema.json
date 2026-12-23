@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ruyaos:schema:slot-json:1",
+  "title": "RuyaOS slot.json, format 1",
+  "description": "What one slot of a game's saves or states holds (ADR-066, docs/specs/08-saves.md section 2.2). Experimental. $XDG_DATA_HOME/saves/<game>/<slot>/slot.json, or states/ for save states; the folder says the kind and the game. Written by the game, usually through samples/ruya-saves. One UTF-8 JSON object without a byte order mark, at most 64 KiB, at most 64 keys of at most 64 bytes in an object, no key twice, objects and arrays at most one level below the outer object, and every number an integer from 0 to 2^53 written in digits only: a schema cannot say the most of that, and anything else is a damaged slot. A reader ignores an unknown key and refuses an unknown format. The case files in cases/ are what every reader must pass.",
+  "type": "object",
+  "maxProperties": 64,
+  "required": ["format", "current"],
+  "properties": {
+    "format": { "description": "Raised only when a key changes its meaning. A writer never replaces a slot of a format it does not know.", "type": "integer", "const": 1 },
+    "game": {
+      "description": "Which game this is, for an app that holds several (an emulator). Absent when the app is one game.",
+      "type": "object",
+      "maxProperties": 64,
+      "properties": {
+        "title": { "$ref": "#/$defs/title" },
+        "system": { "description": "The system id of a ROM's record.", "type": "string", "pattern": "^[a-z0-9_]{1,32}$" }
+      }
+    },
+    "current": { "$ref": "#/$defs/version" },
+    "previous": { "description": "The save before, when it was whole and the writer kept it. Read when current's data fails its check.", "$ref": "#/$defs/version" }
+  },
+  "$defs": {
+    "integer": { "type": "integer", "minimum": 0, "maximum": 9007199254740992 },
+    "title": { "description": "One plain line. A text that breaks the rules of 08-saves.md section 2.2 is read as if it were absent.", "type": "string", "maxLength": 80 },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9._+-]{1,64}$" },
+    "version": {
+      "type": "object",
+      "maxProperties": 64,
+      "required": ["n", "saved_at", "size", "sha256"],
+      "properties": {
+        "n": { "description": "The number of the write: its bytes are data-<n>, its picture is picture-<n>.png. No file name is ever read from here.", "$ref": "#/$defs/integer" },
+        "saved_at": { "description": "Seconds since 1970-01-01 UTC, by the console's clock.", "$ref": "#/$defs/integer" },
+        "size": { "description": "The size of data-<n>.", "$ref": "#/$defs/integer" },
+        "sha256": { "description": "The SHA-256 of data-<n>, lowercase.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "picture": { "description": "Whether there is a picture-<n>.png: a PNG of at most 1 MiB and 1280 x 720.", "type": "boolean" },
+        "title": { "$ref": "#/$defs/title" },
+        "progress": { "description": "The same rules as title.", "type": "string", "maxLength": 120 },
+        "play_seconds": { "description": "Played so far; 0 when absent.", "$ref": "#/$defs/integer" },
+        "auto": { "description": "The game saved by itself; false when absent.", "type": "boolean" },
+        "compat": { "description": "Who can load the bytes, e.g. examplecore-4.1. Required in a state.", "$ref": "#/$defs/id" },
+        "format_id": { "description": "What the bytes are, when that has one meaning for every program. Only in a save. Version 1 has one: sram, a cartridge's raw battery memory.", "$ref": "#/$defs/id" }
+      }
+    }
+  }
+}

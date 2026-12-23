@@ -71,7 +71,7 @@ Test these before you publish; each takes a minute. (The sample's `scripts/vm-sa
 
 1. **Stop it as the console does.** Send `SIGTERM` to your game's own process, not to the `flatpak run` command: `kill -TERM $(pgrep -u ruya-p1 -x my-game)` (the process name is your binary's). Then look at the save. Or use `Session1.Stop`, which sends it to every process of the app. Stop sends `SIGTERM`; the service sends `SIGKILL` after up to 30 s; the player can Force quit from 5 s on (a console choice that may change), so save and exit within 5 s. Your game must save, exit with status 0 and be gone well inside 5 seconds; `AppExited` must say `quit`, not `killed` (a Stop alone gives `killed` only after the 30 s). In our test, sending `SIGTERM` only to the `flatpak run` command did **not** stop the sandbox, so that is not a valid test.
 2. **Pull the plug.** `flatpak kill <app-id>` ends the sandbox at once, with no signal your game can handle (a real power cut is the same, or worse). Do it while the game is saving: add a long pause between writing the temporary file and renaming it in a test build, or just hammer the save button and kill. Start again: the previous good save must load. For a whole-machine cut, `quit` in the QEMU monitor (`127.0.0.1:4444`) ends the VM without a shutdown.
-3. **Damage the newest save**: overwrite it with a few bytes and start the game; it must start from the `.bak`.
+3. **Damage the newest save** (with `ruya-saves`: the `data-<n>` with the highest number): overwrite it with a few bytes and start the game; it must start from the one before it.
 4. **Quit and start again**: the progress is still there.
 5. **Uninstall and reinstall**: with "keep data" (the default) the save is still there; the Store does it with `Uninstall(id, false)`.
 6. **No audio device, no controller, no network** (when you do not ask for it): the game starts and plays.
@@ -191,7 +191,7 @@ You answer a request as the player would, without a shell: `$mock answer once 00
 - [ ] You sent it `SIGTERM` the way the console does and it saved and exited with status 0 in a second or two.
 - [ ] You killed it during a save and the next start loaded the previous save.
 - [ ] You froze it for 10 seconds and for 10 minutes and thawed it, and it resumed sanely (clamped time, network checked).
-- [ ] A damaged newest save falls back to the `.bak`.
+- [ ] A damaged newest save falls back to the one before it.
 - [ ] It runs with no audio device and with no controller, and starts headless for your own tests.
 - [ ] You looked at the unit's log and it says nothing alarming.
 

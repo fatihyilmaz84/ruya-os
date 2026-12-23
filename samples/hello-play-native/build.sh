@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: CC0-1.0
 #
-# Builds the native sample: compiles the Hello Game sources (../hello-game) into
+# Builds the native sample: compiles the Hello Game sources (../hello-game, ../ruya-saves) into
 # package/payload/hello-game, then, when ruya-pack is on the PATH (or RUYA_PACK names it), writes
 # play.files and the zip. Needs a C compiler and SDL3 development files (Fedora: gcc SDL3-devel).
 #
@@ -11,12 +11,13 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 game="$here/../hello-game/src"
+saves="$here/../ruya-saves"
 payload="$here/package/payload"
 
 mkdir -p "$payload"
 # shellcheck disable=SC2046
-${CC:-cc} -std=c11 -O2 -D_DEFAULT_SOURCE -Wall -Wextra \
-    -o "$payload/hello-game" "$game/main.c" "$game/game.c" "$game/save.c" \
+${CC:-cc} -std=c11 -O2 -D_DEFAULT_SOURCE -Wall -Wextra -I"$saves" \
+    -o "$payload/hello-game" "$game/main.c" "$game/game.c" "$saves/ruya-saves.c" "$saves/ask-replace.c" \
     $(pkg-config --cflags --libs sdl3) -lm
 chmod 755 "$payload/hello-game"
 echo "built $payload/hello-game"

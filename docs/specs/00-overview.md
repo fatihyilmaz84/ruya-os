@@ -1708,7 +1708,7 @@ RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only pa
 - The shell could already read any profile's Home and choices by id, so it gains no new kind of access. The facade asks only for the signed-in profile.
 - `PutProfileItems` stays root only, by policy and by uid check.
 
-### ADR-066 — A save is a file in the game's own folder; the SDK is a format and a library, not a service — *Accepted (architect and lead, 2026-12-23; RUY-135); to be built by SV-1 of `08-saves.md`*
+### ADR-066 — A save is a file in the game's own folder; the SDK is a format and a library, not a service — *Accepted (architect and lead, 2026-12-23; RUY-135); built (SV-1 of `08-saves.md`, RUY-2205), the console's reader follows with SV-3a*
 
 Amends ADR-020 (1): `Paths` is not built for saves and states.
 

@@ -1706,6 +1706,19 @@ expect_exit() {
 # CR is dropped: a Windows program writes its text files with CR LF (check.exe's check.txt, RUY-999).
 kv() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tr -d '\r' | head -1; }
 
+# save_data <slot folder>: the file with the bytes of a slot's last save, whose number slot.json has (api/saves/).
+save_data() { python3 -I -c 'import json, sys; print("%s/data-%d" % (sys.argv[1], json.load(open(sys.argv[1] + "/slot.json"))["current"]["n"]))' "$1" 2>/dev/null; }
+
+# wait_save <slot folder> <key> <value> <seconds>: as wait_kv, for the last save of a slot.
+wait_save() {
+    local i=0
+    while [ "$i" -lt "$4" ]; do   # vmt-wait: RUY-2050 a counted poll
+        [ "$(kv "$(save_data "$1")" "$2")" = "$3" ] && return 0
+        sleep 1; i=$((i + 1))
+    done
+    return 1
+}
+
 # wait_kv <file> <key> <value> <seconds>
 wait_kv() {
     local i=0
@@ -1728,20 +1741,20 @@ sigsys_checks() {
 launch_checks() {
     local app="play.$appid" user="ruya-$lprof" data slot got
     data="/var/home/$user/.var/app/$app/data"
-    slot="$data/saves/slot1.sav"
+    slot="$data/saves/main/slot1"
     rm -rf "/var/home/$user/.var/app/$app"
     flatpak override --system --env=SDL_VIDEODRIVER=dummy --env=SDL_AUDIODRIVER=dummy "$app" && lover="$app"
     start_monitor
     echo "--- first launch: a new game"
     start_app "$app" 1 || return
-    wait_kv "$slot" plays 1 60 && ok "the save exists: $slot (plays=1)" || bad "no save with plays=1 within 60 s"
+    wait_save "$slot" plays 1 60 && ok "the save exists: $slot (plays=1)" || bad "no save with plays=1 within 60 s"
     [ "$(stat -c %U "$slot" 2>/dev/null)" = "$user" ] && ok "the save belongs to $user" || bad "owner of the save: $(stat -c %U "$slot" 2>&1)"
     stop_wait "$app" 1 "Stop ends the game" || return
     got="$(launcher_state "$data/.ruya-play/state.json")"
     case "$got" in *" runner=none") ok "the launcher wrote its status file for a native game ($got)" ;; *) bad "the launcher's status file: $got" ;; esac
     echo "--- second launch: it loads the save"
     start_app "$app" 2 || return
-    wait_kv "$slot" plays 2 60 && ok "plays=2: the first save was loaded and counted on" || bad "plays is $(kv "$slot" plays), not 2"
+    wait_save "$slot" plays 2 60 && ok "plays=2: the first save was loaded and counted on" || bad "plays is $(kv "$(save_data "$slot")" plays), not 2"
     stop_wait "$app" 2 "the second Stop ends the game" || return
     avc_checks
     sigsys_checks

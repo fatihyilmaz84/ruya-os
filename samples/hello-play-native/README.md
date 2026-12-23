@@ -1,6 +1,6 @@
 # Hello Play Native
 
-The native sample of the [`.play` developer guide](../../docs/developers/play-packages.md): the [Hello Game](../hello-game/README.md) sources packaged as a `.play` instead of a Flatpak. A tiny Linux game with a controller, saves in `$XDG_DATA_HOME/saves/` and no permission beyond input.
+The native sample of the [`.play` developer guide](../../docs/developers/play-packages.md): the [Hello Game](../hello-game/README.md) sources, with the [saves library](../ruya-saves/README.md), packaged as a `.play` instead of a Flatpak. A tiny Linux game with a controller, saves in `$XDG_DATA_HOME/saves/` and no permission beyond input.
 
 | What it shows | Where |
 |---|---|

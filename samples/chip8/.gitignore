@@ -2,3 +2,4 @@ chip8
 test-core
 hex2bin
 tests/test.ch8
+test-question

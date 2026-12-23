@@ -5,16 +5,31 @@ PREFIX ?= /app
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra
 
+# The saves library: this repository's one copy. A game of your own has the two files beside its own.
+SAVES ?= ../ruya-saves
+CFLAGS += -I$(SAVES)
+
 all: hello-game
 
-hello-game: src/main.c src/game.c src/save.c
->$(CC) $(CFLAGS) $(shell pkg-config --cflags sdl3) -o $@ $^ $(shell pkg-config --libs sdl3) -lm
+hello-game: src/main.c src/game.c $(SAVES)/ruya-saves.c $(SAVES)/ask-replace.c src/game.h $(SAVES)/ruya-saves.h $(SAVES)/ask-replace.h
+>$(CC) $(CFLAGS) $(shell pkg-config --cflags sdl3) -o $@ $(filter %.c,$^) $(shell pkg-config --libs sdl3) -lm
 
-# The save code needs no SDL: this runs on any Linux with a C compiler.
-test: tests/test_game.c src/game.c src/save.c
->$(CC) $(CFLAGS) -o test_game $^ -lm
+# Both tests are built anew each time. They replace calls by name; a fortified build would call others.
+comma = ,
+TEST_CFLAGS = $(CFLAGS) -D_GNU_SOURCE -U_FORTIFY_SOURCE -Wl$(comma)--wrap=open
+
+# The rules and the save need no SDL: this runs on any Linux with a C compiler.
+test: tests/test_game.c src/game.c $(SAVES)/ruya-saves.c
+>$(CC) $(TEST_CFLAGS) -o test_game $^ -lm
 >./test_game
 >rm -f test_game
+
+# The whole game without a screen, and its question about a save it cannot load. Needs SDL 3.
+WRAPPED = SDL_Delay SDL_PollEvent SDL_HideCursor SDL_CreateWindowAndRenderer SDL_RenderDebugText SDL_RenderPresent
+test-window: tests/test_question.c src/game.c $(SAVES)/ruya-saves.c $(SAVES)/ask-replace.c
+>$(CC) $(TEST_CFLAGS) $(shell pkg-config --cflags sdl3) $(WRAPPED:%=-Wl$(comma)--wrap=%) -o test_question $^ $(shell pkg-config --libs sdl3) -lm
+>./test_question
+>rm -f test_question
 
 install: hello-game
 >install -Dm755 hello-game $(DESTDIR)$(PREFIX)/bin/hello-game
@@ -24,6 +39,6 @@ install: hello-game
 >install -Dm644 data/org.example.HelloGame.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/org.example.HelloGame.svg
 
 clean:
->rm -f hello-game test_game
+>rm -f hello-game test_game test_question
 
-.PHONY: all test install clean
+.PHONY: all test test-window install clean
