@@ -193,6 +193,7 @@ void MockRomsManageBackend::reset()
     m_admitted = true;
     m_failures.clear();
     m_held.clear();
+    m_kept.clear();
     m_heldReplies.clear();
     m_systems = {{QStringLiteral("nes"), QStringLiteral("Nintendo Entertainment System")},
                  {QStringLiteral("megadrive"), QStringLiteral("Mega Drive")},
@@ -533,6 +534,10 @@ QString MockRomsManageBackend::handle(const QString &name, const QVariantList &a
                 kept.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("reason"), QStringLiteral("duplicate")},
                                         {QStringLiteral("twin"), twin->value(QStringLiteral("id"))},
                                         {QStringLiteral("twin_title"), twin->value(QStringLiteral("title"))}});
+                continue;
+            }
+            if (m_kept.contains(id)) {
+                kept.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("reason"), QStringLiteral("failed")}});
                 continue;
             }
             e->insert(QStringLiteral("system"), system);

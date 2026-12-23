@@ -50,11 +50,52 @@ Changes, an admin's: `org.ruyaos.Platform1.RomsManage.FixMatch` (a match or a ti
 
 `org.ruyaos.Platform1.RomsManage.SetSystem` `(ids as, system s) -> (status s, kept aa{sv})` (experimental) files 1 to 500 distinct entries under one system of the console, each set whole, and counts as one call, so never call it once per game:
 
-- **`ok` means the console did what it could, not that every entry was filed.** Read `kept`: one record per entry that was not, in the order of your `ids`, with its `id` and a `reason`: `duplicate` (that system has an entry of exactly the same files already; `twin` is its id and `twin_title` its title), `not-found` (it left the collection meanwhile) or `failed` (its files could not be moved; the player may try again). An entry that was under the system already is not in `kept`.
-- Of two entries of the same files in one call the first is filed and the second is its `duplicate`; when the first fails the second has the same reason.
+- **`ok` means the console did what it could, not that every entry was filed.** Read `kept`: one record per entry that was not, in the order of your `ids`, with its `id` and a `reason`: `duplicate` (that system has an entry with exactly the same member sha1s already, whatever the file names; `twin` is its id and `twin_title` its title), `not-found` (it left the collection meanwhile) or `failed` (its files could not be moved; the player may try again). An entry that was under the system already is not in `kept`. `kept` is empty unless the status is `ok`; only then does it say what was not filed.
+- Of two entries with the same member sha1s in one call the first is filed and the second is its `duplicate`, or takes its reason when the first fails.
 - The console does not check that the system takes such a file: the player decides.
 - A filed entry has no match and no box art at first; the console looks for both under the new system by itself. One `EntriesChanged` names every entry that was filed: update your list from it.
-- `invalid-argument` (no id, more than 500, one twice, an unknown system) and `busy` (an import or another change runs, which may be the console's own work after an import or an earlier call: try again a moment later) change nothing. `failed` means that nothing was filed or that the console cannot tell: list the entries again.
+- `invalid-argument` (no id, more than 500, one twice, an unknown system) and `busy` (an import or another change runs, which may be the console's own work after an import or an earlier call: try again a moment later) change nothing. `failed` means that nothing was filed or that the console cannot tell: list the entries again. A `failed` can also mean that the console is still working: an `EntriesChanged` may follow, and a repeat call is safe (what is filed is not filed again).
+
+A QML manager files any number of entries in calls of 500, one after another, and stops at the first refusal, so what it has not asked for yet stays the player's choice (the ROM Manager's own code):
+
+```qml
+// sample: apps/rom-manager/qml/RomFiling.qml
+QtObject {
+    id: filing
+...
+    signal finished(string status)
+
+    function begin(ids, systemId) {
+...
+    }
+
+    function next() {
+        asked = waiting.slice(0, 500)
+        call = RomsManage.setSystem(asked, system)
+    }
+
+    property Connections door: Connections {
+        target: RomsManage
+
+        function onSetSystemFinished(call, status, kept) {
+            if (call !== filing.call)
+                return
+            filing.call = 0
+            if (status === "ok") {
+                filing.kept = filing.kept.concat(kept)
+                filing.filed += filing.asked.length - kept.length
+                filing.waiting = filing.waiting.slice(filing.asked.length)
+            }
+            if (status === "ok" && filing.waiting.length > 0)
+                filing.next()
+            else
+                filing.finished(status)
+        }
+    }
+}
+```
+
+On the mock `RomsManage.mockKeep([id])` makes `SetSystem` answer those entries in `kept` with the reason `failed`, until `mockKeep([])`.
 
 Requests, which return `ok` and a request id at once; the shell shows its own card or sheet over your app, acts itself and answers with `org.ruyaos.Platform1.RomsManage.ManageResponse`, sent to the calling instance alone. Your app is **not frozen** while the card is up: it keeps running, but it gets no keys and its controllers stay idle until the card closes, so do not wait on input meanwhile. The card shows only while your app is the one in front; while it is not (the Hub is open, a game or another app is in front) the request waits, and it shows when your app is in front again (the Delete card, the import sheet and the default app's picker are built). A refusal is not shown by the shell: word the outcome yourself from the response.
 
@@ -124,7 +165,7 @@ With `RUYA_SERVICES=mock` an entry with an `art` token has a small picture in a 
 
 ## Residual risk
 
-The door is an admin's tool held by a service that every app can reach. The admission above is what keeps third-party apps out. What remains (accepted, ADR-048 A12): the service may ask the game data service to fix a match, file entries under another system, change a setting or cancel a job with the admitted caller's admin flag, and to remove the box art (that call carries no caller at all: the admin check is the door's alone), so a compromised `ruya-platform` could change the collection's metadata and the systems its games are filed under, remove its box art and cancel its jobs as an admin would. It can never import or delete a ROM file or move one out of the collection: only the shell asks for those.
+The door is an admin's tool held by a service that every app can reach. The admission above is what keeps third-party apps out. What remains (accepted, ADR-048 A12): the service may ask the game data service to fix a match, file entries under another system, change a setting or cancel a job with the admitted caller's admin flag, and to remove the box art (that call carries no caller at all: the admin check is the door's alone), so a compromised `ruya-platform` could change the collection's metadata and the systems its games are filed under, remove its box art and cancel its jobs as an admin would. SetSystem is not fully reversible: it drops a filed entry's match, an entry cannot be returned to needing a system, and one call files up to 500 entries. It deletes no ROM file. The service can never import or delete a ROM file or move one out of the collection: only the shell asks for those.
 
 ## Testing
 

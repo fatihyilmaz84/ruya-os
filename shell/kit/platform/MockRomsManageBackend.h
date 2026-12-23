@@ -60,6 +60,8 @@ public:
     // A held member's replies wait (in the order of the calls) until it is released: the call is made and its effect
     // happens, only the answer is late. Tests only: the state before a first answer.
     void setHeld(const QString &member, bool held);
+    // The entries whose files SetSystem cannot move: they are in `kept` as "failed".
+    void setKept(const QStringList &ids) { m_kept = ids; }
     // The shell's answer to the open request (Manage.AnswerManage): `status` one of ManageResponse's;
     // "ok" carries it out (Delete removes the entries; StartImport starts an import job; a Play changes nothing
     // here: the shell starts the game; ChooseDefaultApp chooses the system's first app that is not the chosen one).
@@ -139,6 +141,7 @@ private:
     bool m_admitted = true;
     QHash<QString, QString> m_failures;
     QSet<QString> m_held;
+    QStringList m_kept;
     QList<QPair<QString, std::function<void()>>> m_heldReplies;   // (member, the reply to send)
     QList<QPair<QString, QString>> m_systems;   // (id, name), the systems file's order
     QHash<QString, Apps> m_apps;                // by item, "system:<id>" or "rom:<id>"

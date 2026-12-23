@@ -209,6 +209,17 @@ TestCase {
         compare(ask("listEntries", { ids: [alpha] }, 0, 1)[2][0].system, "nes")
     }
 
+    // mockKeep: the entries whose files cannot be moved, for an app's own tests of the reason "failed".
+    function test_the_mock_keeps_an_entry_as_failed() {
+        registerConnection()
+        RomsManage.mockKeep([mystery])
+        compare(ask("setSystem", [mystery, gamma], "nes").slice(1), ["ok", [{ id: mystery, reason: "failed" }]])
+        compare(ask("listEntries", { ids: [mystery] }, 0, 1)[2][0].system, "", "it is where it was")
+        compare(ask("listEntries", { ids: [gamma] }, 0, 1)[2][0].system, "nes")
+        RomsManage.mockReset()
+        compare(ask("setSystem", [mystery], "nes").slice(1), ["ok", []], "a reset forgets it")
+    }
+
     // AC3: a guest is refused on every member, before its arguments are read, exactly as admits() does.
     function test_a_guest_is_refused_everywhere() {
         verify(RomsManage.mockRole("guest"))

@@ -228,6 +228,12 @@ void RomsManage::mockHold(const QString &member, bool hold)
         mock->setHeld(member, hold);
 }
 
+void RomsManage::mockKeep(const QStringList &ids)
+{
+    if (auto *mock = mockBackend<MockRomsManageBackend>())
+        mock->setKept(ids);
+}
+
 bool RomsManage::mockAnswer(const QString &status)
 {
     auto *mock = mockBackend<MockRomsManageBackend>();
