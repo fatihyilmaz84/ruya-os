@@ -741,6 +741,27 @@ Item {
             }
         }
 
+        // A name so long that the narrowed row could not hold it: the row keeps its width and the refusal stands under it.
+        function test_a_refusal_goes_under_a_row_that_would_get_too_narrow() {
+            const lengthy = "RetroArch Multi System Emulator Frontend"
+            hooks.setUiScale(2)
+            RomsManage.mockFail("ChooseDefaultApp", "busy")
+            const app = openRow([lengthy, "Mesen"], lengthy)
+            const row = child(app, "defaultAppRow"), head = child(app, "defaultAppHead"), grid = child(app, "entriesGrid")
+            const caption = child(app, "defaultAppRefusal"), content = child(app, "pageHost")
+            press(Qt.Key_Up)
+            tryVerify(() => row.activeFocus)
+            const width = row.width
+            press(Qt.Key_Return)
+            tryVerify(() => caption.visible, 2000)
+            tryVerify(() => caption.y >= row.height && caption.x === 0, 2000, "under the row")
+            compare(row.width, width, "the row keeps its width")
+            verify(!caption.truncated)
+            verify(head.height >= caption.y + caption.height - 0.5)
+            tryVerify(() => grid.itemAtIndex(0).mapToItem(content, 0, 0).y >= caption.mapToItem(content, 0, caption.height).y,
+                      2000, "the cards start under the caption")
+        }
+
         // Two versions of one long name, and a title of the player's that names no region.
         function seedVersions() {
             RomsManage.mockPut([

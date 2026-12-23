@@ -1628,6 +1628,17 @@ Item {
             playIs(app, false, data.tag)
         }
 
+        // The shell said "no-app" while HasApp still says there is one: the re-read is no news, the sentence stays.
+        function test_a_no_app_answer_stays_while_has_app_says_the_same_as_before() {
+            const app = playableApp(["Mesen"], [])
+            press(Qt.Key_Return)
+            tryVerify(() => RomsManage.mockOpenRequest() !== "", 2000)
+            verify(RomsManage.mockAnswer("no-app"))
+            tryCompare(hasAppSpy, "count", 2)
+            verify(shownIn(app.page, "gameRefusal"), "the sentence stays")
+            playIs(app, false, "Play is alive")
+        }
+
         // An app that comes after a failed read still takes the old refusal away.
         function test_an_app_that_came_after_a_failed_read_clears_the_refusal() {
             const app = playableApp([], ["A Port"])
