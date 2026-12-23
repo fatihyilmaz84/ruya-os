@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps iconfolder iconjudge image imagejudge installations installedjudge installjudge madeprofile play playid playjudge playwith pwjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
+# modes: added addedjudge check choicejudge clean firstparty guestid home homejudge homesteps iconfolder iconjudge image imagejudge installations installedjudge installjudge madeprofile play playid playjudge playwith pwjudge readsjudge romlink romlinkjudge roms romsjudge runners runnersjudge scanjudge security seed steam steamids
 # needs: profile home installations playwith runners steam
 # (installations reads the signed-in profile's Library, RUY-137; steam signs that profile in and makes its second one itself, RUY-1102; home and runners make one of their own, whose data ruya-library keeps across a restart, ADR-062; vm-queue.ps1 reads this line)
 # Checks ruya-library (org.ruyaos.Library1, T-112 / T-163 / T-183) inside a running VM, as root. It builds a
@@ -52,22 +52,26 @@
 #             the contract returns status and choice) on stdin, PASS when it is ok with that choice
 #   steam     RUY-1056 (ADR-045): a Steam folder in the first profile's home (two games, a Proton tool,
 #             a manifest that is a link); signed in as that profile ListItems has exactly the two steam:
-#             items; a switch to a second profile sends ItemsChanged and leaves none; PutProfileItems and
-#             SetActiveProfile from ruya-shell are AccessDenied; ruya-library keeps ProtectHome=yes; after
-#             `systemctl restart ruya-library` the items come back without a sign-in; a unit with the
+#             items, also while a second profile is in front, whose own list has none; PutProfileItems from
+#             ruya-shell is AccessDenied; ruya-library keeps ProtectHome=yes; after
+#             `systemctl restart ruya-library` the items come back without a sign-in: ListItems is
+#             "reading" first and then "ok" (ADR-065), ItemsChanged follows, and "ok" still comes, without
+#             the games, when the reader cannot start (a drop-in for the profile's run-*.service, removed
+#             after); a unit with the
 #             reader's properties starts in the profile's manager, with its systemd-analyze --user
 #             security; and as the reader's unit (RUY-1102) a write to the home and to /run/user/<uid>
 #             fails on a read-only file system and socket() of every family ends the process.
 #             Needs a profile (vm-goto.ps1 home, admin PIN 1234); makes a second one when there is
 #             none and removes it, and the folder, after (also on a failure).
 #             `steamids` prints the steam: ids of a ListItems reply (busctl's text) on stdin (host fixtures);
+#             `readsjudge` judges the statuses of ListItems after a restart, one a line, on stdin (host fixtures);
 #             `scanjudge` judges the sandbox probe's output on stdin (host fixtures)
 #   installations  RUY-137: one game, two installations. Installs the test game (Flatpak, through Store1) and the
 #             .play sample (as for `play`), signs in the first profile, links them (LinkInstallations as
 #             ruya-shell: one game under the Flatpak's id, confidence confirmed), sets the Flatpak as the
 #             preferred one (SetPreferredInstallation: the game's launch is the Flatpak's), finds both in
 #             /var/lib/ruyaos/library/<profile>.json (format 5), restarts ruya-library and finds the
-#             state back once ruya-session has set the active profile again, then UnlinkInstallation splits
+#             state back, then UnlinkInstallation splits
 #             them (two games, nothing of them left in the file). Removes both after (also on a failure).
 #             vm-library-check.sh installations [/root/hello-play-native.play.zip] (vm-play-check.sh next
 #             to it, as for `play`). Needs a profile (vm-goto.ps1 home, admin PIN 1234).
@@ -175,7 +179,11 @@ ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 
 as_shell() { runuser -u ruya-shell -- "$@"; }
-list_items() { as_shell busctl --system call "$svc" "$path" "$ifc" ListItems; }
+# in_front: the signed-in profile, "" for nobody.
+in_front() { busctl --system get-property org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ActiveProfile 2>/dev/null | cut -d'"' -f2; }
+# list_items [profile]: Library1's answer for it (ADR-065); for the signed-in one without an argument.
+list_items() { as_shell busctl --system call "$svc" "$path" "$ifc" ListItems s "${1-$(in_front)}"; }
+rescan() { as_shell busctl --system call "$svc" "$path" "$ifc" Rescan s "$(in_front)"; }
 # The text keys of one item's record as busctl's text prints them ("title" s "Test Game"), one per line:
 # read from the JSON reply, so a game's nested installations (RUY-137) never mix with another record.
 record_of() {
@@ -183,7 +191,7 @@ record_of() {
 import json, sys
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
-for rec in (json.load(sys.stdin).get("data") or [[]])[0]:
+for rec in (json.load(sys.stdin).get("data") or ["", []])[1]:
     if val(rec.get("id")) == sys.argv[1]:
         for k, v in sorted(rec.items()):
             if isinstance(v, dict) and v.get("type") == "s":
@@ -199,7 +207,7 @@ import json, sys
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
 try:
-    recs = (json.load(sys.stdin).get("data") or [[]])[0]
+    recs = (json.load(sys.stdin).get("data") or ["", []])[1]
 except ValueError:
     recs = []
 for rec in recs:
@@ -398,7 +406,7 @@ want = "flatpak:play." + sys.argv[1]
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
 doc = json.load(sys.stdin)
-for rec in (doc.get("data") or [[]])[0]:
+for rec in (doc.get("data") or ["", []])[1]:
     if val(rec.get("id")) != want:
         continue
     print("found=yes")
@@ -606,7 +614,7 @@ runners_check() {
     [ "$(set_choice "$prof" "$id" package)" = 's "ok"' ] && choice_is "$prof" "$id" package && ok "package clears the choice" || bad "SetRunnerChoice package: $(choice_of "$prof" "$id")"
     [ ! -e "$file" ] && ok "no choice left, no file" || bad "$file is left"
 }
-list_items_json() { as_shell busctl --system --json=short call "$svc" "$path" "$ifc" ListItems; }
+list_items_json() { as_shell busctl --system --json=short call "$svc" "$path" "$ifc" ListItems s "$(in_front)"; }
 
 # --- steam (RUY-1056, ADR-045): the per-profile Steam reader
 # steam_ids: the distinct "steam:<digits>" item ids of a ListItems reply (busctl's text) on stdin, sorted.
@@ -680,15 +688,47 @@ profile_unmake() {
     case "$out" in 'suu "ok"'*) ok "DeleteProfile $made_profile: the check's profile is removed";; *) bad "DeleteProfile $made_profile: $out";; esac
     made_profile=""
 }
-# wait_steam <expected ids, one per line, or ""> <seconds>: until ListItems' Steam ids are exactly those;
-# prints the seconds it took.
+# wait_steam <expected ids, one per line, or ""> <seconds> <profile>: until its list is whole ("ok") and its Steam ids
+# are exactly those; prints the seconds it took.
 wait_steam() {
-    local n=0
+    local n=0 out
     while [ "$n" -lt "$2" ]; do   # vmt-wait: RUY-2050 a counted poll
-        [ "$(list_items | steam_ids)" = "$1" ] && { echo "$n"; return 0; }
+        out="$(list_items "$3" 2>/dev/null)"
+        [[ "$out" == 'saa{sv} "ok" '* ]] && [ "$(echo "$out" | steam_ids)" = "$1" ] && { echo "$n"; return 0; }
         sleep 1; n=$((n + 1))
     done
     return 1
+}
+# statuses <profile> <seconds>: the status of ListItems at each poll, one a line, until "ok"; a poll without an answer
+# (the service is starting) has none.
+statuses() {
+    local end=$((SECONDS + $2)) out
+    while [ "$SECONDS" -lt "$end" ]; do   # vmt-wait: RUY-2091 polls without a pause: "reading" is short
+        out="$(list_items "$1" 2>/dev/null | cut -d'"' -f2)"
+        [ -n "$out" ] && echo "$out"
+        [ "$out" = ok ] && return 0
+    done
+    return 1
+}
+# reads_judge: those statuses on stdin. PASS when the first answers are "reading" and then one is "ok"; else FAIL: <why>.
+reads_judge() {
+    local seen
+    seen="$(uniq | tr '\n' ' ')"
+    [ "$seen" = "reading ok " ] && echo PASS || { echo "FAIL: ListItems said '${seen% }', want 'reading ok'"; return 1; }
+}
+# A drop-in for each unit systemd-run names in $1's manager (the reader is one): it fails before it starts.
+reader_broken=""
+reader_break() {
+    reader_broken="$1"
+    mkdir -p "/run/user/$(id -u "$1")/systemd/user/run-.service.d"
+    printf '[Service]\nExecStartPre=/usr/bin/false\n' > "/run/user/$(id -u "$1")/systemd/user/run-.service.d/ruya-check.conf"
+    systemctl --user --machine="$1@.host" daemon-reload
+}
+reader_mend() {
+    [ -n "$reader_broken" ] || return 0
+    rm -rf "/run/user/$(id -u "$reader_broken")/systemd/user/run-.service.d"
+    systemctl --user --machine="$reader_broken@.host" daemon-reload
+    reader_broken=""
 }
 steam_manifest() { # <appid> <name> <StateFlags>
     printf '"AppState"\n{\n\t"appid"\t\t"%s"\n\t"name"\t\t"%s"\n\t"StateFlags"\t\t"%s"\n\t"LastPlayed"\t\t"1700000000"\n}\n' "$1" "$2" "$3"
@@ -696,6 +736,7 @@ steam_manifest() { # <appid> <name> <StateFlags>
 # What the steam mode made in the profile's home (removed by the exit trap).
 steam_made=()
 steam_clean() {
+    reader_mend
     [ "${#steam_made[@]}" -gt 0 ] && rm -rf "${steam_made[@]}"
     steam_made=()
     profile_unmake
@@ -732,30 +773,22 @@ steam_check() {
     out="$(sign_in "$me")"
     case "$out" in 'suu "ok"'*) ok "$me signed in";; *) bad "SwitchTo $me: $out"; exit 1;; esac
     # When $me was in front already the sign-in changed nothing: Rescan asks for its scan (ProfileScanWanted).
-    as_shell busctl --system call "$svc" "$path" "$ifc" Rescan >/dev/null
+    rescan >/dev/null
     want="$(printf 'steam:220\nsteam:70')"
-    s="$(wait_steam "$want" 40)" && ok "ListItems has steam:70 and steam:220 after about $s s (no Proton tool, no linked manifest)" || bad "the Steam items of $me: $(list_items | steam_ids | tr '\n' ' ')"
-    busctl --system get-property "$svc" "$path" "$ifc" ActiveProfile | grep -q "\"$me\"" && ok "ActiveProfile is $me" || bad "ActiveProfile: $(busctl --system get-property "$svc" "$path" "$ifc" ActiveProfile)"
+    s="$(wait_steam "$want" 40 "$me")" && ok "ListItems has steam:70 and steam:220 after about $s s (no Proton tool, no linked manifest)" || bad "the Steam items of $me: $(list_items "$me" | steam_ids | tr '\n' ' ')"
     journalctl -b -u ruya-session --no-pager -o cat | grep -a -E "Steam reader of $me took|Steam items of $me put" | tail -2
 
-    echo "--- switch to $other: ItemsChanged, no Steam item"
-    before="$(signals)"
+    echo "--- $other in front: each profile's list is its own"
     out="$(sign_in "$other")"
     case "$out" in 'suu "ok"'*) ok "$other signed in";; *) bad "SwitchTo $other: $out";; esac
-    s="$(wait_steam "" 30)" && ok "no Steam item for $other after about $s s" || bad "Steam items for $other: $(list_items | steam_ids | tr '\n' ' ')"
-    sleep 1
-    [ "$(signals)" -gt "$before" ] && ok "ItemsChanged fired on the switch" || bad "no ItemsChanged on the switch"
+    s="$(wait_steam "" 60 "$other")" && ok "no Steam item for $other after about $s s" || bad "Steam items for $other: $(list_items "$other" | steam_ids | tr '\n' ' ')"
+    [ "$(list_items "$me" | steam_ids)" = "$want" ] && ok "the list of $me still has its two games" || bad "$me's Steam items while $other is in front: $(list_items "$me" | steam_ids | tr '\n' ' ')"
 
-    echo "--- the root-only members are refused to ruya-shell"
+    echo "--- the root-only member is refused to ruya-shell"
     if out="$(as_shell busctl --system call "$svc" "$path" "$ifc" PutProfileItems ss "$me" '{"version":1,"items":[]}' 2>&1)"; then
         bad "ruya-shell could call PutProfileItems: $out"
     else
         case "$out" in *"ccess denied"*|*AccessDenied*) ok "PutProfileItems from ruya-shell: AccessDenied";; *) bad "PutProfileItems from ruya-shell failed otherwise: $out";; esac
-    fi
-    if out="$(as_shell busctl --system call "$svc" "$path" "$ifc" SetActiveProfile s "$me" 2>&1)"; then
-        bad "ruya-shell could call SetActiveProfile: $out"
-    else
-        case "$out" in *"ccess denied"*|*AccessDenied*) ok "SetActiveProfile from ruya-shell: AccessDenied";; *) bad "SetActiveProfile from ruya-shell failed otherwise: $out";; esac
     fi
 
     echo "--- ruya-library reads no home"
@@ -763,11 +796,31 @@ steam_check() {
 
     echo "--- a restarted ruya-library gets $me's items back without a sign-in"
     out="$(sign_in "$me")"
-    wait_steam "$want" 40 >/dev/null || bad "$me's items did not come back on the sign-in"
+    wait_steam "$want" 40 "$me" >/dev/null || bad "$me's items did not come back on the sign-in"
+    before="$(signals)"
     t0="$(date +%s)"
     systemctl restart ruya-library
-    s="$(wait_steam "$want" 60)" && ok "the two games are back after about $s s, no sign-in" || bad "after the restart: $(list_items | steam_ids | tr '\n' ' ')"
+    out="$(statuses "$me" 60 | reads_judge)"
+    [ "$out" = PASS ] && ok "after the restart ListItems is reading, then ok" || bad "after the restart: ${out#FAIL: }"
+    s="$(wait_steam "$want" 5 "$me")" && ok "the two games are back with it, no sign-in" || bad "after the restart: $(list_items "$me" | steam_ids | tr '\n' ' ')"
+    sleep 1
+    [ "$(signals)" -gt "$before" ] && ok "ItemsChanged fired at the end of the reads" || bad "no ItemsChanged at the end of the reads"
     journalctl -b -u ruya-session --since "@$t0" --no-pager -o cat | grep -a -E "Steam reader|Steam items" | tail -3
+
+    echo "--- a reader that fails: ok still comes, with what is known"
+    reader_break "$user"
+    before="$(signals)"
+    t0="$(date +%s)"
+    systemctl restart ruya-library
+    out="$(statuses "$me" 40 | reads_judge)"   # under the 45 s after which the service ends a read by itself
+    [ "$out" = PASS ] && ok "ListItems is reading, then ok" || bad "with a reader that fails: ${out#FAIL: }"
+    [ -z "$(list_items "$me" | steam_ids)" ] && ok "without the games nobody could read" || bad "Steam items from a reader that failed: $(list_items "$me" | steam_ids | tr '\n' ' ')"
+    sleep 1
+    [ "$(signals)" -gt "$before" ] && ok "ItemsChanged fired" || bad "no ItemsChanged after the failed read"
+    journalctl -b -u ruya-session --since "@$t0" --no-pager -o cat | grep -a -q "the Steam reader of $me failed" && ok "the journal names the failure" || bad "ruya-session did not say that the reader failed"
+    reader_mend
+    rescan >/dev/null
+    s="$(wait_steam "$want" 40 "$me")" && ok "the reader works again: the games are back after about $s s" || bad "after the repair: $(list_items "$me" | steam_ids | tr '\n' ' ')"
     kill "$mon" 2>/dev/null; mon=""
 
     echo "--- the reader's unit hardening (a unit built like it, in $me's manager)"
@@ -799,7 +852,7 @@ pref = sys.argv[4] if len(sys.argv) > 4 else ""
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
 try:
-    recs = (json.load(sys.stdin).get("data") or [[]])[0]
+    recs = (json.load(sys.stdin).get("data") or ["", []])[1]
 except ValueError:
     recs = None
 def installs(r):
@@ -862,13 +915,11 @@ installs_linked=""
 
 # installations_check <zip>
 installations_check() {
-    local me out a b file n=0
+    local me out a b file
     me="$(busctl --system call "$psvc" "$ppath" "$psvc" ListProfiles | grep -o '"p[0-9]*"' | tr -d '"' | head -1)"
     [ -n "$me" ] || { bad "a profile is needed (vm-goto.ps1 home)"; exit 1; }
     out="$(sign_in "$me")"
     case "$out" in 'suu "ok"'*) ok "$me signed in";; *) bad "SwitchTo $me: $out"; exit 1;; esac
-    until busctl --system get-property "$svc" "$path" "$ifc" ActiveProfile | grep -q "\"$me\"" || [ "$n" -ge 30 ]; do sleep 1; n=$((n + 1)); done
-    busctl --system get-property "$svc" "$path" "$ifc" ActiveProfile | grep -q "\"$me\"" && ok "ActiveProfile is $me" || { bad "ActiveProfile is not $me"; exit 1; }
 
     need_clean=1
     build_repo && ok "repository built" || { bad "cannot build the test repository"; exit 1; }
@@ -1039,7 +1090,7 @@ mode, set_id, one_id = sys.argv[1:4]
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
 try:
-    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or [[]])[0]]
+    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or ["", []])[1]]
 except (ValueError, AttributeError):
     recs = None
 def installs(r):
@@ -1122,7 +1173,7 @@ floor = int(sys.argv[1])
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
 try:
-    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or [[]])[0]]
+    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or ["", []])[1]]
 except (ValueError, AttributeError):
     recs = None
 why = []
@@ -1157,7 +1208,7 @@ added_of() {
 import json, sys
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
-for r in (json.load(sys.stdin).get("data") or [[]])[0]:
+for r in (json.load(sys.stdin).get("data") or ["", []])[1]:
     r = {k: val(x) for k, x in r.items()}
     if any(val(i.get("id")) == sys.argv[1] for i in (r.get("installations") or [])):
         print(r.get("added"))
@@ -1233,7 +1284,7 @@ port, entry = "flatpak:" + port, "rom:" + entry
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
 try:
-    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or [[]])[0]]
+    recs = [{k: val(x) for k, x in r.items()} for r in (json.load(sys.stdin).get("data") or ["", []])[1]]
 except (ValueError, AttributeError):
     recs = None
 def holding(x):
@@ -1455,7 +1506,7 @@ import json, sys
 def val(v):
     return v.get("data") if isinstance(v, dict) and "type" in v and "data" in v else v
 try:
-    recs = (json.load(sys.stdin).get("data") or [[]])[0]
+    recs = (json.load(sys.stdin).get("data") or ["", []])[1]
 except ValueError:
     recs = None
 why = []
@@ -1502,7 +1553,7 @@ image_listed() {
     local n=0 last secs="$1"
     shift
     while :; do
-        as_shell busctl --system call "$svc" "$path" "$ifc" Rescan >/dev/null 2>&1
+        rescan >/dev/null 2>&1
         last="$(list_items_json 2>/dev/null | image_judge "$@")"
         [ "$last" = PASS ] || [ "$n" -ge "$secs" ] && break   # vmt-wait: RUY-2050 a counted poll
         sleep 1; n=$((n + 1))
@@ -1561,7 +1612,7 @@ image_check() {
             bad "flatpak's message for a missing installation is not one ruya-library knows: $out"
         fi
     fi
-    out="$(as_shell busctl --system call "$svc" "$path" "$ifc" Rescan 2>&1)" && ok "Rescan answers" || bad "Rescan: $out"
+    out="$(rescan 2>&1)" && ok "Rescan answers" || bad "Rescan: $out"
     sleep 2
     list_items >/dev/null && ok "ListItems answers" || bad "ListItems failed"
     image_no_errors "$since"
@@ -1586,7 +1637,7 @@ image_check() {
     out="$(image_listed 30 "$game")"
     n=0
     while list_items | grep -q "\"flatpak:$notes\"" && [ "$n" -lt 30 ]; do
-        as_shell busctl --system call "$svc" "$path" "$ifc" Rescan >/dev/null 2>&1; sleep 1; n=$((n + 1))
+        rescan >/dev/null 2>&1; sleep 1; n=$((n + 1))
     done
     list_items | grep -q "\"flatpak:$notes\"" && bad "the app is still listed after it left" || ok "the app is gone from ListItems"
     [ "$out" = PASS ] && ok "the game is still listed once" || bad "the game: ${out#FAIL: }"
@@ -1631,7 +1682,7 @@ firstparty_check() {
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     n=0
     while [ "$n" -lt 30 ]; do
-        as_shell busctl --system call "$svc" "$path" "$ifc" Rescan >/dev/null 2>&1
+        rescan >/dev/null 2>&1
         list_items | grep -q "\"flatpak:$first_party_app\"" || break
         sleep 1; n=$((n + 1))
     done
@@ -1797,6 +1848,9 @@ steam)
 steamids)
     steam_ids; exit 0 # ids only, no verdict line
     ;;
+readsjudge)
+    reads_judge || fail=1
+    ;;
 scanjudge)
     scan_judge || fail=1
     ;;
@@ -1924,20 +1978,20 @@ check)
 
     echo "--- Rescan and other users"
     before="$(signals)"
-    as_shell busctl --system call "$svc" "$path" "$ifc" Rescan >/dev/null && ok "Rescan by ruya-shell" || bad "Rescan failed"
+    rescan >/dev/null && ok "Rescan by ruya-shell" || bad "Rescan failed"
     sleep 1
     [ "$(signals)" = "$before" ] && ok "Rescan of an unchanged library sends nothing" || bad "Rescan sent ItemsChanged for an unchanged list"
-    if out="$(runuser -u nobody -- busctl --system call "$svc" "$path" "$ifc" ListItems 2>&1)"; then
+    if out="$(runuser -u nobody -- busctl --system call "$svc" "$path" "$ifc" ListItems s "" 2>&1)"; then
         bad "nobody could call ListItems: $out"
     else
         echo "$out"; ok "ListItems from nobody refused"
     fi
-    if out="$(runuser -u ruya-library -- busctl --system call "$svc" "$path" "$ifc" ListItems 2>&1)"; then
+    if out="$(runuser -u ruya-library -- busctl --system call "$svc" "$path" "$ifc" ListItems s "" 2>&1)"; then
         bad "ruya-library could call itself: $out"
     else
         ok "the service account may not call it either"
     fi
-    out="$(busctl --system call "$svc" "$path" "$ifc" ListItems 2>&1)" && ok "root may call ListItems" || bad "root refused: $out"
+    out="$(busctl --system call "$svc" "$path" "$ifc" ListItems s "" 2>&1)" && ok "root may call ListItems" || bad "root refused: $out"
     kill "$mon" 2>/dev/null; mon=""
 
     echo "--- a restart of ruya-library knows its pictures"
