@@ -28,7 +28,7 @@ test-core: tests/test-core.c src/chip8.c src/chip8.h
 >$(CC) $(CFLAGS) -o $@ $(filter %.c,$^)
 
 # The player without a screen, and its question about a state it cannot load. Its test includes src/main.c.
-WRAPPED = open SDL_Delay SDL_HideCursor SDL_CreateWindowAndRenderer SDL_RenderDebugText SDL_RenderPresent
+WRAPPED = open SDL_Delay SDL_PollEvent SDL_HideCursor SDL_CreateWindowAndRenderer SDL_RenderDebugText SDL_RenderPresent
 comma = ,
 QUESTION = tests/test-question.c src/door.c src/chip8.c $(SAVES)/ruya-saves.c $(SAVES)/ask-replace.c
 test-question: $(QUESTION) src/main.c $(HEADERS) $(SAVES)/tests/drive-question.h $(SAVES)/tests/temp-folder.h

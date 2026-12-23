@@ -18,6 +18,7 @@
 
 int __real_open(const char *, int, ...);
 void __real_SDL_Delay(Uint32);
+bool __real_SDL_PollEvent(SDL_Event *);
 bool __real_SDL_HideCursor(void);
 bool __real_SDL_CreateWindowAndRenderer(const char *, int, int, SDL_WindowFlags, SDL_Window **, SDL_Renderer **);
 bool __real_SDL_RenderDebugText(SDL_Renderer *, float, float, const char *);
@@ -34,9 +35,9 @@ struct sample {
 };
 
 /* What is there before the program asks: a controller, a button, stick or key that is held, a slot of a
- * newer version of the format, a data folder that cannot be opened. */
-enum { PAD = 1, HOLD_A = 2, HOLD_ENTER = 4, HOLD_STICK = 8, NEWER = 16, NO_OPEN = 32, NO_ACCESS = 64 };
-enum act { WAIT, SEES, SEES_NOT, SAME, PRESS, RELEASE, TAP, STICK, OPENS, KEY, REPEAT, PLUG, SHOT, TERM, QUIT, END };
+ * newer version of the format, a data folder that cannot be opened, a slow first frame. */
+enum { PAD = 1, HOLD_A = 2, HOLD_ENTER = 4, HOLD_STICK = 8, NEWER = 16, NO_OPEN = 32, NO_ACCESS = 64, SLOW_FRAME = 128 };
+enum act { WAIT, SEES, SEES_NOT, SAME, PRESS, RELEASE, TAP, STICK, SLOW, OPENS, KEY, REPEAT, PLUG, SHOT, TERM, QUIT, END };
 
 struct step {
     enum act act;
@@ -48,6 +49,7 @@ static struct {
     const struct sample *sample;
     const struct step *step;
     int setup;
+    int slow;       /* the next frame comes after the first moments of the question */
     int open_errno; /* not 0: the data folder cannot be opened */
     Uint64 wait_until;
     SDL_JoystickID pad;
@@ -191,6 +193,9 @@ void __wrap_SDL_Delay(Uint32 ms)
             drive_stick(s->value);
             drive.wait_until = SDL_GetTicks() + 50;
             break;
+        case SLOW:
+            drive.slow = 1;
+            break;
         case OPENS: /* the data folder can be opened again */
             drive.open_errno = 0;
             break;
@@ -225,6 +230,17 @@ void __wrap_SDL_Delay(Uint32 ms)
             break;
     }
     __real_SDL_Delay(ms > 2 ? 2 : ms);
+}
+
+/* The events are handled; what follows in the samples is the frame. */
+bool __wrap_SDL_PollEvent(SDL_Event *e)
+{
+    bool any = __real_SDL_PollEvent(e);
+    if (!any && drive.slow) {
+        drive.slow = 0;
+        __real_SDL_Delay(ASK_DEAF_MS + 100);
+    }
+    return any;
 }
 
 /* Both samples call it once their window is there and before they load. */
@@ -287,6 +303,7 @@ static void drive_run(const char *what, int setup, const struct step *steps)
         while (drive.sample->argv[argc])
             argc++;
         drive.setup = setup;
+        drive.slow = (setup & SLOW_FRAME) != 0;
         drive.open_errno = setup & NO_OPEN ? EIO : setup & NO_ACCESS ? EACCES : 0;
         drive.step = steps;
         exit(drive.sample->main(argc, drive.sample->argv));
@@ -391,6 +408,12 @@ static void drive_question(const struct sample *sample, const char *data_home)
                                        {WAIT, 100, NULL}, ASKED, {TAP, DOWN, NULL}, {TAP, A, NULL}, GONE, STOP};
     static const struct step held_stick[] = {ASKED, READY, {STICK, 29000, NULL}, {WAIT, 100, NULL}, ON_KEEP, {STICK, 0, NULL},
                                              {STICK, 30000, NULL}, ON_REPLACE, STOP};
+    /* The same when the first frame comes late, and when the question that comes back does. */
+    static const struct step slow_frame[] = {ASKED, {STICK, 29000, NULL}, {WAIT, 100, NULL}, ON_KEEP, {STICK, 0, NULL},
+                                             {STICK, 30000, NULL}, ON_REPLACE, STOP};
+    static const struct step slow_again[] = {ASKED, READY, {TAP, A, NULL}, GONE, {STICK, 30000, NULL}, {SLOW, 0, NULL},
+                                             {TAP, A, NULL}, ASKED, {STICK, 29000, NULL}, {WAIT, 100, NULL}, ON_KEEP,
+                                             {TAP, A, NULL}, GONE, CLOSE};
     static const struct step held_key[] = {ASKED, {REPEAT, SDLK_RETURN, NULL}, READY, {REPEAT, SDLK_RETURN, NULL},
                                            {REPEAT, SDLK_ESCAPE, NULL}, {REPEAT, SDLK_DOWN, NULL}, {WAIT, 100, NULL}, ASKED, STOP};
     static const struct step others[] = {ASKED, READY, {TAP, SDL_GAMEPAD_BUTTON_WEST, NULL},
@@ -428,6 +451,8 @@ static void drive_question(const struct sample *sample, const char *data_home)
         {"Enter from before, or keys that repeat", HOLD_ENTER, held_key, 0, 0},
         {"a controller that appears with A held", 0, plugged, 0, 0},
         {"a stick held from before", PAD | HOLD_STICK, held_stick, 0, 0},
+        {"a stick held from before, a late first frame", PAD | HOLD_STICK | SLOW_FRAME, slow_frame, 0, 0},
+        {"it asks again with the stick held, a late first frame", PAD, slow_again, 0, 1},
         {"the other buttons and keys", PAD, others, 0, 0},
         {"D-pad down and A replace it", PAD, down_a, 1, 0},
         {"arrow down and Enter replace it", 0, down_enter, 1, 0},

@@ -22,6 +22,7 @@ struct ask {
     bool can_replace;    /* false: a newer version of the format, which no write replaces */
     bool on_replace;     /* the focused row; it starts on "keep", so a press by reflex loses nothing */
     SDL_JoystickID held; /* the controller whose stick moved the focus and is not back yet, or 0 */
+    bool look;           /* a controller appeared, and nobody looked yet whether its stick is held */
     Uint64 deaf_until;   /* nanoseconds, as an event's timestamp */
 };
 

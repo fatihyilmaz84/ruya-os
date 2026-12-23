@@ -25,7 +25,7 @@ test: tests/test_game.c src/game.c $(SAVES)/ruya-saves.c
 >rm -f test_game
 
 # The whole game without a screen, and its question about a save it cannot load. Needs SDL 3.
-WRAPPED = SDL_Delay SDL_HideCursor SDL_CreateWindowAndRenderer SDL_RenderDebugText SDL_RenderPresent
+WRAPPED = SDL_Delay SDL_PollEvent SDL_HideCursor SDL_CreateWindowAndRenderer SDL_RenderDebugText SDL_RenderPresent
 test-window: tests/test_question.c src/game.c $(SAVES)/ruya-saves.c $(SAVES)/ask-replace.c
 >$(CC) $(TEST_CFLAGS) $(shell pkg-config --cflags sdl3) $(WRAPPED:%=-Wl$(comma)--wrap=%) -o test_question $^ $(shell pkg-config --libs sdl3) -lm
 >./test_question

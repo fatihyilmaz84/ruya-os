@@ -49,13 +49,21 @@ static SDL_JoystickID held_stick(void)
     return held;
 }
 
+/* A stick that is held since before the question is not for it. SDL reports it only when it moves again,
+ * so this looks. */
+static void look(struct ask *q)
+{
+    q->held = held_stick();
+    q->look = false;
+}
+
 void ask_start(struct ask *q, const char *what, int err, ruya_saves *saves, ruya_save_kind kind, const char *slot)
 {
     q->what = what;
     q->can_replace = err != -ENOTSUP || !newer_format(saves, kind, slot);
     q->why = reason(q, err);
     q->on_replace = false;
-    q->held = 0;
+    look(q);
     q->deaf_until = SDL_GetTicksNS() + SDL_MS_TO_NS(ASK_DEAF_MS);
 }
 
@@ -79,11 +87,13 @@ enum ask_answer ask_event(struct ask *q, const SDL_Event *e)
 {
     enum ask_answer picked = q->on_replace ? ASK_REPLACE : ASK_KEEP, answer = ASK_NONE;
     int step = 0;
-    if (e->type == SDL_EVENT_GAMEPAD_ADDED)
+    if (e->type == SDL_EVENT_GAMEPAD_ADDED) {
         q->deaf_until = SDL_GetTicksNS() + SDL_MS_TO_NS(ASK_DEAF_MS);
+        q->look = true; /* in the next frame: the program opens it after this */
+    }
     if (e->type == SDL_EVENT_GAMEPAD_REMOVED && e->gdevice.which == q->held)
         q->held = 0;
-    if (e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION)
+    if (e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && !q->look)
         step = stick_step(q, &e->gaxis);
     if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         switch (e->gbutton.button) {
@@ -135,10 +145,8 @@ static void row(SDL_Renderer *renderer, float y, const char *text, bool focused)
 void ask_draw(SDL_Renderer *renderer, struct ask *q, bool pad)
 {
     char first[80];
-    /* A stick that is held since before the question is not for it. SDL reports it only when it moves
-     * again, so this looks. */
-    if (SDL_GetTicksNS() < q->deaf_until)
-        q->held = held_stick();
+    if (q->look || SDL_GetTicksNS() < q->deaf_until)
+        look(q);
     SDL_snprintf(first, sizeof first, "%s could not be loaded.", q->what);
     SDL_SetRenderDrawColor(renderer, 14, 18, 36, 255);
     SDL_RenderClear(renderer);
