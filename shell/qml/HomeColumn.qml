@@ -242,7 +242,7 @@ Item {
 
     Accessible.role: Accessible.List
     Accessible.name: !currentRowItem ? ""
-        : reorder ? reorder.spoken(reorder === rowOrder ? currentRowItem.title : currentRowItem.currentItem?.fullName ?? "")
+        : reorder ? reorder.spoken(reorder === rowOrder ? currentRowItem.title : (currentRowItem.currentItem as CardBase)?.fullName ?? "")
         : onTitle ? qsTr("%1, row %2 of %3", "The title of a row on Home; %1 is the title").arg(currentRowItem.title).arg(currentRow + 1).arg(rowIds.count)
         : currentRowItem.currentItem ? currentRowItem.currentItem.Accessible.name : ""
 
