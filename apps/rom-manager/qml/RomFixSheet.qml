@@ -15,12 +15,12 @@ import RuyaPlatform
 //   rows (system)  one row per system (the current one marked), for an entry with no system ("Which system is it?" and why) and for
 //                  Choose another system…
 //
-// Every choice is exactly one `FixMatch` key: a candidate `match`, a system `system`, an own title `title`. A refused call (Candidates
-// or FixMatch) is `problem`, the status word, and `caption` (the page's words for it: its one refusal table) is drawn under the
+// Every choice is exactly one call: a candidate FixMatch `match`, an own title FixMatch `title`, a system SetSystem with this entry
+// alone (an entry it kept is refused for that reason). A refused call (Candidates, FixMatch or SetSystem) is `problem`, the status word, and `caption` (the page's words for it: its one refusal table) is drawn under the
 // rows; the sheet stays open. While a call is open the same line under the rows says "Working…" (the line is always reserved, so
 // the sheet keeps its height: a second A on a row then does nothing, and the player sees why). `ok` closes it; the page reads the
 // entry again when EntriesChanged names it. Back goes one level up: the system list that Choose another system… opened returns
-// to the candidates (the focus on that row), anywhere else it closes the sheet and the focus returns to what had it (a FixMatch
+// to the candidates (the focus on that row), anywhere else it closes the sheet and the focus returns to what had it (a choice's
 // call that is open holds Back until it is answered). Only the newest call of each kind counts.
 //
 //   open()        opens it for the entry (the owner binds `entryId`, `record`, `systems`)
@@ -58,7 +58,7 @@ FocusScope {
     // The newest call of each kind, 0 while none is open.
     property int candidatesCall: 0
     property int fixCall: 0
-    // The `fix` map of the last FixMatch call: one key, as the door takes it (the tests read it).
+    // The last choice: { match }, { system } or { title } (the tests read it).
     property var lastFix: ({})
     // What the text entry is for: "search" or "title".
     property string entryFor: "search"
@@ -129,13 +129,24 @@ FocusScope {
         candidatesCall = RomsManage.candidates(entryId, text)
     }
 
-    // One FixMatch key: `fix` is { match }, { system } or { title } and nothing else. One call at a time.
+    // One choice: `fix` is { match }, { system } or { title } and nothing else. One call at a time.
     function send(fix) {
         if (fixCall !== 0)
             return
         problem = ""
         lastFix = fix
-        fixCall = RomsManage.fixMatch(entryId, fix)
+        fixCall = fix.system !== undefined ? RomsManage.setSystem([entryId], fix.system) : RomsManage.fixMatch(entryId, fix)
+    }
+
+    // The answer to the choice's call.
+    function answer(call, status) {
+        if (call !== fixCall)
+            return
+        fixCall = 0
+        if (status === "ok")
+            close()
+        else
+            problem = status
     }
 
     function choose(row) {
@@ -156,7 +167,7 @@ FocusScope {
         }
     }
 
-    // Back: one level up. A FixMatch call that is open holds it (closing now would lose its refusal).
+    // Back: one level up. A choice's call that is open holds it (closing now would lose its refusal).
     function back() {
         if (fixCall !== 0)
             return
@@ -238,13 +249,11 @@ FocusScope {
         }
 
         function onFixMatchFinished(call, status) {
-            if (call !== sheet.fixCall)
-                return
-            sheet.fixCall = 0
-            if (status === "ok")
-                sheet.close()
-            else
-                sheet.problem = status
+            sheet.answer(call, status)
+        }
+
+        function onSetSystemFinished(call, status, kept) {
+            sheet.answer(call, kept.length > 0 ? kept[0].reason : status)
         }
     }
 

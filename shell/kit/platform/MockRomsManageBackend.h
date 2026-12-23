@@ -19,8 +19,10 @@ class MockDoorConnection;
 // over an in-memory collection of five entries in three systems (a three-file single ROM, a multi-disc
 // m3u set, an unidentified dump and an entry that needs a system). What the service does, the mock does:
 // - the gate on every member, before any argument is read: an admitted caller (mockAdmit) that is no
-//   guest (mockRole), then an admin for FixMatch, Delete, SetSetting and DeleteArtwork; anything else
-//   "not-allowed";
+//   guest (mockRole), then an admin for FixMatch, SetSystem, Delete, SetSetting and DeleteArtwork;
+//   anything else "not-allowed";
+// - SetSystem files what it can and answers the others in `kept`: an unknown entry, and a copy of an entry the
+//   system has (the same members' sha1s); a filed one loses its match and its art;
 // - DeleteArtwork empties every entry's `art` (mockPut gives one a token) and names those entries in
 //   EntriesChanged's `changed`;
 // - OpenArt gives 1 to 32 ids' covers, each id once, with the entry's token and a file, and leaves out those without;
@@ -58,6 +60,8 @@ public:
     // A held member's replies wait (in the order of the calls) until it is released: the call is made and its effect
     // happens, only the answer is late. Tests only: the state before a first answer.
     void setHeld(const QString &member, bool held);
+    // The entries whose files SetSystem cannot move: they are in `kept` as "failed".
+    void setKept(const QStringList &ids) { m_kept = ids; }
     // The shell's answer to the open request (Manage.AnswerManage): `status` one of ManageResponse's;
     // "ok" carries it out (Delete removes the entries; StartImport starts an import job; a Play changes nothing
     // here: the shell starts the game; ChooseDefaultApp chooses the system's first app that is not the chosen one).
@@ -137,6 +141,7 @@ private:
     bool m_admitted = true;
     QHash<QString, QString> m_failures;
     QSet<QString> m_held;
+    QStringList m_kept;
     QList<QPair<QString, std::function<void()>>> m_heldReplies;   // (member, the reply to send)
     QList<QPair<QString, QString>> m_systems;   // (id, name), the systems file's order
     QHash<QString, Apps> m_apps;                // by item, "system:<id>" or "rom:<id>"

@@ -127,10 +127,12 @@
 #            ScanResult, CancelScan) is AccessDenied
 #            as ruya-platform and answered by the service as ruya-shell (Move, AddLocation and RemoveLocation are
 #            declared, not built: UnknownMethod); ruya-platform's forwarded members ManageList, ManageSystems,
-#            Candidates, GetSettings, SetSetting (an unknown key, nothing written), ListLocations and FixMatch answer;
-#            then on a test collection (a cue set that needs a system and a nes file, the service restarted around
-#            it) as root: FixMatch files the set under nes (its folder moves whole) and retitles the file, Delete
-#            answers both ids, their folders are gone and the index no longer names them
+#            Candidates, GetSettings, SetSetting (an unknown key, nothing written), ListLocations, FixMatch and
+#            SetSystem answer; then on a test collection (a cue set that needs a system, a nes file and a copy of it
+#            that needs a system, the service restarted around it) as root: one SetSystem call (ADR-048 A36,
+#            RUY-1872) files the set under nes (its folder moves whole) and keeps the copy (duplicate, the nes file
+#            its twin) and an id no entry has (not-found), FixMatch retitles the file, Delete answers the three
+#            ids, their folders are gone and the index no longer names them
 #   ident    identification through the ROM fetch helper (ADR-048 A14, RUY-1418; needs the Internet): the unit keeps
 #            PrivateNetwork=yes and AF_UNIX only; with artwork off (SetSetting) a restarted service with an
 #            unidentified nes entry and no table fetches nothing (no table, its journal says so, the helper's journal
@@ -234,7 +236,7 @@ ip_good="$(id_of 17)"; ip_wr="$(id_of 18)"; ip_own="$(id_of 19)"
 xd_dir="$(id_of 20)"; xd_file="$(id_of 21)"
 seed_sys=chip8
 seed_set="$(id_of 22)"; seed_one="$(id_of 23)"; seed_big="$(id_of 28)"; seed_c8="$(id_of 29)"; seed_c8b="$(id_of 34)"
-mg_set="$(id_of 24)"; mg_one="$(id_of 25)"
+mg_set="$(id_of 24)"; mg_one="$(id_of 25)"; mg_copy="$(id_of 98)"
 # scan over the bus: the planted nes entry the stick's dup.nes is a predicted duplicate of.
 sc_dup="$(id_of 30)"
 # art: an entry with box art (its token), one without, and an id no entry has.
@@ -380,7 +382,7 @@ unplant() {
     [ "$planted" = 1 ] || { artwork_restore || fail=1; return 0; }
     # Stopped while the real index is put back, as for a plant (write_index).
     systemctl stop "$unit"
-    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$id_unknown" "$id_known" "$sc_dup" "$art_one" "$art_none"; do
+    for id in "$good" "$set3" "$wr" "$own" "$guest" "$link" "$fifo" "$big" "$ip_good" "$ip_wr" "$ip_own" "$xd_dir" "$xd_file" "$seed_set" "$seed_one" "$seed_big" "$mg_set" "$mg_one" "$mg_copy" "$id_unknown" "$id_known" "$sc_dup" "$art_one" "$art_none"; do
         rm -rf "${coll:?}/$sys/$id" "${coll:?}/$needs/$id"
     done
     rm -rf "${coll:?}/$sys/$seed_cover_ids"* "${art_dir:?}/$seed_cover_ids"*
@@ -692,7 +694,7 @@ seed_cover() {
     [ "$fail" = 0 ] || planted=1
 }
 
-# manage: who may call the manager's members, then FixMatch and Delete on a planted collection (RUY-1399).
+# manage: who may call the manager's members, then SetSystem, FixMatch and Delete on a planted collection (RUY-1399, RUY-1872).
 # platform_denied "<member> <signature> <arguments>"...: each call as ruya-platform is AccessDenied (members GameData1.xml
 # marks org.ruyaos.Caller "shell": never ruya-platform's, lint-bus-policies rule 7).
 platform_denied() {
@@ -730,32 +732,41 @@ check_manage() {
     expect "ruya-platform may call SetSetting (an unknown key: nothing written)" "$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" SetSetting sv check-key b false)" '^s "invalid-argument"$'
     expect "ruya-platform may call ListLocations" "$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" ListLocations)" '^saa\{sv\} "ok"'
     expect "ruya-platform may call FixMatch (an id no entry has)" "$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" FixMatch 'sa{sv}' "$ghost" 1 title s Check)" '^s "not-found"$'
-    # A test collection: a cue set that needs a system and a nes file.
+    expect "ruya-platform may call SetSystem (an id no entry has)" "$(as ruya-platform busctl --system call "$dest" "$opath" "$dest" SetSystem ass 1 "$ghost" "$sys")" '^saa\{sv\} "ok" 1 .*"reason" s "not-found"'
+    # A test collection: a cue set that needs a system, a nes file and a copy of it that needs a system.
     backup_index
-    { private_dir "$coll/$needs/$mg_set" && chown "$gd_user:$gd_user" "$coll/$needs" "$coll/$needs/$mg_set" && entry "$coll" "$mg_one"; } \
+    { private_dir "$coll/$needs/$mg_set" && private_dir "$coll/$needs/$mg_copy" \
+        && chown "$gd_user:$gd_user" "$coll/$needs" "$coll/$needs/$mg_set" "$coll/$needs/$mg_copy" && entry "$coll" "$mg_one"; } \
         || { bad "cannot make the manage entries"; return; }
     for m in set.cue set.bin; do
         head -c 16 /dev/urandom > "$coll/$needs/$mg_set/$m"; chown "$gd_user:$gd_user" "$coll/$needs/$mg_set/$m"; chmod 0644 "$coll/$needs/$mg_set/$m"
     done
     file "$coll" "$mg_one" one.nes
-    write_index "$coll" "$mg_set:set.cue,set.bin:-" "$mg_one:one.nes" || { bad "cannot write $index"; return; }
+    cp -p "$coll/$sys/$mg_one/one.nes" "$coll/$needs/$mg_copy/copy.bin" || { bad "cannot copy the nes file"; return; }
+    write_index "$coll" "$mg_set:set.cue,set.bin:-" "$mg_one:one.nes" "$mg_copy:copy.bin:-" || { bad "cannot write $index"; return; }
     chown "$gd_user:$gd_user" "$index"; chmod 0600 "$index"
     restart_unit || { bad "$unit did not answer after the restart"; return; }
-    # ListLocations counts the games and the entries that need a system apart (A20 point 8, RUY-1907): one of each is planted.
+    # ListLocations counts the games and the entries that need a system apart (A20 point 8, RUY-1907): one game and two others are planted.
     out="$(call ListLocations)"
     expect "ListLocations counts the one game (entries)" "$out" '"entries" u 1( |$)'
-    expect "and the one entry that needs a system apart (needs_system)" "$out" '"needs_system" u 1( |$)'
-    expect "FixMatch files the set that needs a system under $sys" "$(call FixMatch 'sa{sv}' "$mg_set" 1 system s "$sys")" '^s "ok"$'
+    expect "and the two entries that need a system apart (needs_system)" "$out" '"needs_system" u 2( |$)'
+    # One call: the set is filed, the others are kept in the order asked (a record's keys come in any order).
+    out="$(call SetSystem ass 3 "$ghost" "$mg_copy" "$mg_set" "$sys")"
+    expect "SetSystem files the set under $sys and keeps the two others, in order" "$out" "^saa\{sv\} \"ok\" 2 .*\"id\" s \"$ghost\".*\"id\" s \"$mg_copy\""
+    expect "an id no entry has is kept as not-found" "$out" '"reason" s "not-found"'
+    expect "the copy is kept as a duplicate" "$out" '"reason" s "duplicate"'
+    expect "and its twin is the file $sys has" "$out" "\"twin\" s \"$mg_one\""
+    if [ -f "$coll/$needs/$mg_copy/copy.bin" ]; then pass "the copy's folder stayed in $needs/"; else bad "the copy's folder left $needs/"; fi
     if [ -f "$coll/$sys/$mg_set/set.cue" ] && [ -f "$coll/$sys/$mg_set/set.bin" ] && [ ! -e "$coll/$needs/$mg_set" ]; then
         pass "the set's folder moved whole to $sys/"
     else bad "the set's folder did not move whole: $(ls "$coll/$sys/$mg_set" "$coll/$needs/$mg_set" 2>&1 | tr '\n' ' ')"; fi
     expect "FixMatch retitles the file" "$(call FixMatch 'sa{sv}' "$mg_one" 1 title s 'Checked title')" '^s "ok"$'
     out="$(python3 -I -c 'import json, sys; d = {e["id"]: e for e in json.load(open(sys.argv[1]))["entries"]}; print(d[sys.argv[2]]["system"], d[sys.argv[3]]["title"])' "$index" "$mg_set" "$mg_one" 2>&1)"
     expect "the index files the set under $sys and holds the new title" "$out" "^$sys Checked title$"
-    expect "Delete answers both ids" "$(call Delete as 2 "$mg_set" "$mg_one")" "^sas \"ok\" 2 \"$mg_set\" \"$mg_one\"$"
-    if [ ! -e "$coll/$sys/$mg_set" ] && [ ! -e "$coll/$sys/$mg_one" ]; then pass "their folders are gone"
-    else bad "a deleted entry's folder is left: $(ls "$coll/$sys" 2>&1 | tr '\n' ' ')"; fi
-    out="$(python3 -I -c 'import json, sys; print(len([e for e in json.load(open(sys.argv[1]))["entries"] if e["id"] in sys.argv[2:]]))' "$index" "$mg_set" "$mg_one" 2>&1)"
+    expect "Delete answers the three ids" "$(call Delete as 3 "$mg_set" "$mg_one" "$mg_copy")" "^sas \"ok\" 3 \"$mg_set\" \"$mg_one\" \"$mg_copy\"$"
+    if [ ! -e "$coll/$sys/$mg_set" ] && [ ! -e "$coll/$sys/$mg_one" ] && [ ! -e "$coll/$needs/$mg_copy" ]; then pass "their folders are gone"
+    else bad "a deleted entry's folder is left: $(ls "$coll/$sys" "$coll/$needs" 2>&1 | tr '\n' ' ')"; fi
+    out="$(python3 -I -c 'import json, sys; print(len([e for e in json.load(open(sys.argv[1]))["entries"] if e["id"] in sys.argv[2:]]))' "$index" "$mg_set" "$mg_one" "$mg_copy" 2>&1)"
     expect "the index no longer names them" "$out" '^0$'
     unplant
 }

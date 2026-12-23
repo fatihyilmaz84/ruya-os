@@ -117,6 +117,18 @@ pub struct Header {
     pub size_mod: u32,
 }
 
+impl Header {
+    /// The bytes of this header in a file of `len` bytes, 0 when it has none.
+    fn in_len(self, len: u64) -> u64 {
+        let size = u64::from(self.size);
+        if len > size && len % u64::from(self.size_mod) == size {
+            size
+        } else {
+            0
+        }
+    }
+}
+
 /// The part of `piece`, read `at` bytes into a file, that is after the file's first `header` bytes:
 /// what a hash of the dump takes of it (ADR-048 A23 point 1).
 pub fn after_header(piece: &[u8], at: u64, header: u64) -> &[u8] {
@@ -569,14 +581,18 @@ impl Systems {
     /// ask here. `len` is the count of bytes read, never a size an archive declares. A member of a
     /// set never has a header (point 3): the caller does not ask for one.
     pub fn header_len(&self, system: &str, len: u64) -> u64 {
-        match self.header(system) {
-            Some(Header { size, size_mod })
-                if len > u64::from(size) && len % u64::from(size_mod) == u64::from(size) =>
-            {
-                u64::from(size)
-            }
-            _ => 0,
-        }
+        self.header(system).map_or(0, |rule| rule.in_len(len))
+    }
+
+    /// Every answer [`Systems::header_len`] has for a file of `len` bytes, whatever its system (ADR-048
+    /// A37 point 1): 0 and each header a system's rule finds, each once, the shortest first. The
+    /// mover hashes a file after each of them, so that it can be filed under any system later.
+    pub fn header_lens(&self, len: u64) -> Vec<u64> {
+        let found = self.systems.iter().filter_map(|s| s.header);
+        let lens: std::collections::BTreeSet<u64> = std::iter::once(0)
+            .chain(found.map(|rule| rule.in_len(len)))
+            .collect();
+        lens.into_iter().collect()
     }
 
     /// The systems an app says it plays, from its AppStream metainfo
@@ -1849,6 +1865,35 @@ extensions = {ext}
             ("nosuch", 1536, 0),
         ] {
             assert_eq!(s.header_len(system, len), want, "{system:?} {len}");
+        }
+    }
+
+    /// ADR-048 A37 point 1: the readings of a length are the answers of every system's rule, each
+    /// once; a length may be on the grids of several.
+    #[test]
+    fn the_header_lengths_are_those_of_every_system() {
+        let s = image_systems();
+        // 512 over a multiple of 1024 and 16 over a multiple of 65500.
+        let both = (1..)
+            .map(|sides| sides * 65500 + 16)
+            .find(|len| len % 1024 == 512)
+            .unwrap();
+        for (len, want) in [
+            (1024, &[0][..]),
+            (1000, &[0]),
+            (512, &[0]),
+            (0, &[0]),
+            (1024 + 512, &[0, 512]),
+            (1024 + 16, &[0, 16]),
+            (65500 + 16, &[0, 16]),
+            (1024 + 128, &[0, 128]),
+            (1024 + 64, &[0, 64]),
+            (both, &[0, 16, 512]),
+        ] {
+            assert_eq!(s.header_lens(len), want, "{len}");
+            for system in s.list() {
+                assert!(want.contains(&s.header_len(&system.id, len)));
+            }
         }
     }
 

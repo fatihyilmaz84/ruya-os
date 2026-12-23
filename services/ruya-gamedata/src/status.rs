@@ -8,7 +8,7 @@ pub enum Status {
     /// Planned with CancelJob (ADR-048 A12.2 point 1, RUY-1384); in the header already, because
     /// ruya-platform's manager door forwards it.
     NotAllowed,
-    /// Delete, FixMatch: an import job or another change holds the collection (`Shared::try_job`).
+    /// Delete, FixMatch, SetSystem: an import job or another change holds the collection (`Shared::try_job`).
     Busy,
     Failed,
 }

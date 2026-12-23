@@ -1,9 +1,10 @@
 //! What a change plans and what the start-up sweep takes back (ADR-048 A11 point 4; split from
 //! `mover.rs`, RUY-1809): the sets of `pending.json` ([`PendingSet`], [`Plan`]), the sweep that
 //! removes or moves what a crash left ([`sweep`], [`sweep_staging`]) and [`moved_already`]. An import
-//! (`mover::import`), Delete and FixMatch (`manage.rs`) write their plan here before they touch a
-//! folder.
+//! (`mover::import`), Delete (`manage.rs`) and SetSystem (`set_system.rs`) write their plan here
+//! before they touch a folder.
 
+use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::path::Path;
 
@@ -15,7 +16,7 @@ use crate::layout::{self, NEEDS_SYSTEM_DIR};
 use crate::status::Status;
 
 /// One planned set of `pending.json`: a set an import fills or a Delete removes is at `<dir>/<id>`
-/// (the sweep removes it when the index does not name it); a set FixMatch moves (`from`) goes from
+/// (the sweep removes it when the index does not name it); a set SetSystem moves (`from`) goes from
 /// `<from>/<id>` to `<dir>/<id>` (the sweep puts it where the index says).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,7 +62,7 @@ pub(crate) fn parse_pending(text: &str) -> Result<Vec<PendingSet>, String> {
     Ok(doc.sets)
 }
 
-/// The plan of the running change (an import job, a Delete, a FixMatch), in `pending.json`: the
+/// The plan of the running change (an import job, a Delete, a SetSystem), in `pending.json`: the
 /// sets an earlier change or the sweep kept for the next start, which every write keeps.
 pub(crate) struct Plan {
     kept: Vec<PendingSet>,
@@ -96,6 +97,21 @@ impl Plan {
     pub(crate) fn end(&self, store: &mut dyn StateStore) {
         clear_pending(store, &self.kept);
     }
+
+    /// The change of sets that moved is done: `pending.json` back to the kept sets, without an
+    /// earlier move of a set of `moved` (its folder is where this change put it and the index
+    /// says), and with the moves of `left`, whose folders are not where the index says.
+    pub(crate) fn end_moves(
+        &self,
+        store: &mut dyn StateStore,
+        moved: &[PendingSet],
+        left: &[PendingSet],
+    ) {
+        let over: HashSet<&str> = moved.iter().map(|s| s.id.as_str()).collect();
+        let kept = |s: &&PendingSet| s.from.is_none() || !over.contains(s.id.as_str());
+        let sets: Vec<PendingSet> = self.kept.iter().filter(kept).chain(left).cloned().collect();
+        clear_pending(store, &sets);
+    }
 }
 
 /// Write `pending.json` back to `kept` (the sets an earlier change or the sweep left for the next
@@ -114,7 +130,7 @@ pub struct Swept {
     pub named: usize,
     /// Of those, the ones the index does not name, whose set folders are gone now too.
     pub unlisted: usize,
-    /// The sets a FixMatch moved whose folder is now where the index says (`PendingSet::from`).
+    /// The sets a SetSystem moved whose folder is now where the index says (`PendingSet::from`).
     pub moved: usize,
     /// `pending.json` was kept for the next start (why, logged).
     pub kept: bool,
@@ -123,8 +139,8 @@ pub struct Swept {
 /// The start-up sweep of the sets a change left (module docs): every set `pending.json` names loses
 /// its hidden folder `<dir>/.<id>` (never in the index), and its folder `<dir>/<id>` when `index`
 /// does not name it (an import's set the index never got, a Delete's set the index no longer
-/// names). A set a FixMatch moved is put where `index` says: its folder renamed back to `<from>`
-/// or on to `<dir>` (`CollectionFs::move_set`); when `index` no longer names it (a Delete after a
+/// names). A set a SetSystem moved is put where `index` says: its folder renamed back to `<from>`
+/// or on to `<dir>` (`CollectionFs::move_set`, the folders flushed once after all of them); when `index` no longer names it (a Delete after a
 /// move the plan kept), both `<from>/<id>` and `<dir>/<id>` are removed, as for any set the index
 /// does not name. `index` is `Some` only when the
 /// index read cleanly (the file read, and no entry left out): with a corrupt or partly read index
@@ -153,11 +169,15 @@ pub fn sweep<C: CollectionFs>(
         return swept;
     }
     let mut all_done = true;
+    let mut moved_in: BTreeSet<&str> = BTreeSet::new();
     for s in &sets {
         if let Some(from) = &s.from {
             let Some(index) = index else { continue };
             match sweep_move(fs, index, from, s) {
-                Ok(Settled::Moved) => swept.moved += 1,
+                Ok(Settled::Moved) => {
+                    swept.moved += 1;
+                    moved_in.extend([from.as_str(), s.dir.as_str()]);
+                }
                 Ok(Settled::Removed) => swept.unlisted += 1,
                 Err(why) => {
                     eprintln!("ruya-gamedata: sweep: {}/{}: {why}", s.dir, s.id);
@@ -185,6 +205,12 @@ pub fn sweep<C: CollectionFs>(
             }
         }
     }
+    if !moved_in.is_empty() {
+        if let Err(e) = fs.flush_moves(&moved_in) {
+            eprintln!("ruya-gamedata: sweep: the moved sets' folders are not flushed: {e}");
+            all_done = false;
+        }
+    }
     if index.is_none() {
         eprintln!(
             "ruya-gamedata: the index did not read cleanly: {PENDING_FILE} is kept, no set folder is removed"
@@ -198,7 +224,7 @@ pub fn sweep<C: CollectionFs>(
     swept
 }
 
-/// A FixMatch's move between `<from>/<id>` and `<dir>/<id>` made to agree with `index`: the
+/// A SetSystem's move between `<from>/<id>` and `<dir>/<id>` made to agree with `index`: the
 /// folder renamed to the system the index names (from wherever of the two it is); both folders
 /// removed when the index no longer names the entry. An entry the index names under a third
 /// folder is left as it is (an error: the plan is kept, nothing is guessed).

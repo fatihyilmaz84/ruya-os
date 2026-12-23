@@ -76,7 +76,8 @@ fonts, no network).
 `RomsManage` (Platform1) has the same method, `org.ruyaos.Stability=experimental`, with the door's own
 statuses besides: "not-an-app", "not-allowed" (not a manager, or the profile is no admin) and
 "rate-limited" (a call takes one token). FixMatch loses its `system` key ("invalid-argument").
-`security-baseline.json` gets `SetSystem` in `method_callers`.
+`security-baseline.json` gets `SetSystem` in `method_callers`. *Built (RUY-1872): the binding text is now
+the one in `api/dbus/`.*
 
 ### 2. Open an import's result (`org.ruyaos.Platform1`, `RomsManage`), RUY-2058
 

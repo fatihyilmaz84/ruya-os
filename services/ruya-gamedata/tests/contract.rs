@@ -1,6 +1,6 @@
 //! RUY-403: the interface ruya-gamedata serves is the one in api/dbus/org.ruyaos.GameData1.xml,
 //! and its records have exactly the documented keys (RUY-885): Entry, and the manager's
-//! ManageEntry, Candidate, Location and Settings (RUY-1366), the import's Job (RUY-1384), and the
+//! ManageEntry, Candidate, KeptEntry (ADR-048 A36), Location and Settings (RUY-1366), the import's Job (RUY-1384), and the
 //! import preview's Scan, ScanSystem and ScanIncomplete (RUY-1745) and ScanProblem (RUY-1885), which
 //! JobProblems serves too (RUY-1960).
 
@@ -13,13 +13,14 @@ use ruya_contract_test::{
 };
 use ruya_gamedata::collection::{Candidate, Collection, Location, LocationKind};
 use ruya_gamedata::dbus::{
-    candidate_record, entry_record, filter_of, location_record, manage_record, settings_record,
-    Dict, Folders, GameDataIface,
+    candidate_record, entry_record, filter_of, kept_record, location_record, manage_record,
+    settings_record, Dict, Folders, GameDataIface,
 };
 use ruya_gamedata::index::{Filter, Index, ManageFilter};
 use ruya_gamedata::open::ViewOpener;
 use ruya_gamedata::refusals::NamedProblem;
 use ruya_gamedata::scan::{Counts, Summary, SystemRow};
+use ruya_gamedata::set_system::{Kept, Reason};
 use ruya_gamedata::settings::{Settings, SettingsFile, SettingsStore};
 use ruya_gamedata::status::Status;
 use ruya_romimport_wire::problem::REASONS;
@@ -64,7 +65,7 @@ fn collection() -> Collection {
 }
 
 /// The interface over `collection`, its settings and index in `state`, the collection's folder
-/// `state/roms` (none there: Delete and FixMatch answer "failed"), 5 GiB free on /var.
+/// `state/roms` (none there: Delete, FixMatch and SetSystem answer "failed"), 5 GiB free on /var.
 fn iface_with(collection: Collection, state: &Path) -> GameDataIface {
     GameDataIface::new(
         collection,
@@ -346,10 +347,10 @@ fn no_method_caller_may_call_a_shell_only_method() {
         }
     }
     // Control: the library's ListEntries (RUY-144), the ROM door's two, the manager door's six
-    // forwarded reads (RUY-1366), its FixMatch (RUY-1399), its ListJobs, CancelJob and
+    // forwarded reads (RUY-1366), its FixMatch (RUY-1399) and SetSystem (ADR-048 A36), its ListJobs, CancelJob and
     // ImportAvailable (RUY-1677) and the box art's OpenArt and DeleteArtwork (RUY-1796) are there,
     // so the loop did look at the table.
-    assert_eq!(listed_gamedata, 15);
+    assert_eq!(listed_gamedata, 16);
 }
 
 fn signatures(records: &[Dict]) -> Vec<BTreeMap<String, String>> {
@@ -403,6 +404,29 @@ fn the_manager_records_have_the_documented_keys() {
             ),
         ],
     );
+    // Every reason of a KeptEntry, and the contract's list of them.
+    let reasons = [
+        Reason::Duplicate {
+            twin: ENTRY_B.into(),
+            twin_title: "Plain".into(),
+        },
+        Reason::NotFound,
+        Reason::Failed,
+    ];
+    let named: Vec<&str> = reasons.iter().map(Reason::as_str).collect();
+    let xml = read_contract(FILE);
+    let listed = quoted_values(&xml, "KeptEntry", "reason").unwrap();
+    assert_eq!(listed.unwrap(), named);
+    let kept: Vec<(&str, BTreeMap<String, String>)> = reasons
+        .iter()
+        .map(|reason| {
+            let id = ENTRY_C.to_owned();
+            let reason = reason.clone();
+            let name = reason.as_str();
+            (name, record_signatures(&kept_record(&Kept { id, reason })))
+        })
+        .collect();
+    assert_record_served(FILE, "KeptEntry", &kept);
     let (status, settings) = iface.settings_reply();
     assert_eq!(status, "ok");
     assert_record_served(
@@ -707,18 +731,25 @@ fn listed(iface: &GameDataIface) -> Vec<(String, String, String)> {
 }
 
 /// RUY-1399, criterion 1 over the bus's types: FixMatch takes one key of its `a{sv}` and answers
-/// the changed id for EntriesChanged; a system moves the set's folder; Delete answers the ids it
-/// removed and their folders are gone; every refusal changes nothing.
+/// the changed id for EntriesChanged; SetSystem (ADR-048 A36) moves the folders of the entries it
+/// files and answers the others with their reason; Delete answers the ids it removed and their
+/// folders are gone; every refusal changes nothing.
 #[test]
-fn fix_match_and_delete_over_the_bus_types() {
+fn fix_match_set_system_and_delete_over_the_bus_types() {
     let state = tempfile::tempdir().unwrap();
     let iface = planted(state.path());
     let roms = state.path().join("roms");
     let (ok, none) = ("ok".to_owned(), Vec::<String>::new());
+    let asked = [ENTRY_B, &"0".repeat(32), ENTRY_C].map(str::to_owned);
+    let (status, kept, filed) = iface.set_system_reply(&asked, "psx");
     assert_eq!(
-        iface.fix_match_reply(ENTRY_C, &dict(&[("system", Value::from("psx"))])),
-        (ok.clone(), vec![ENTRY_C.to_owned()])
+        (status.as_str(), filed),
+        ("ok", vec![ENTRY_C.to_owned()]),
+        "B is there already: no id to announce"
     );
+    assert_eq!(kept.len(), 1);
+    assert_eq!(<&str>::try_from(&*kept[0]["id"]), Ok(asked[1].as_str()));
+    assert_eq!(<&str>::try_from(&*kept[0]["reason"]), Ok("not-found"));
     assert!(roms.join("psx").join(ENTRY_C).join("Mystery.iso").exists());
     assert!(!roms.join("needs-system").join(ENTRY_C).exists());
     assert_eq!(
@@ -726,7 +757,7 @@ fn fix_match_and_delete_over_the_bus_types() {
         (ok.clone(), vec![ENTRY_A.to_owned()])
     );
     assert_eq!(
-        iface.fix_match_reply(ENTRY_B, &dict(&[("system", Value::from("psx"))])),
+        iface.fix_match_reply(ENTRY_A, &dict(&[("title", Value::from("Racer"))])),
         (ok.clone(), none.clone()),
         "nothing to change: no id to announce"
     );
@@ -740,7 +771,7 @@ fn fix_match_and_delete_over_the_bus_types() {
     for (id, fix) in [
         (ENTRY_A, dict(&[("title", Value::from(7u32))])),
         (ENTRY_A, dict(&[])),
-        (ENTRY_A, dict(&[("system", Value::from("snes"))])),
+        (ENTRY_A, dict(&[("system", Value::from("psx"))])),
         ("../x", dict(&[("title", Value::from("A"))])),
     ] {
         assert_eq!(iface.fix_match_reply(id, &fix), invalid, "{id} {fix:?}");
@@ -749,6 +780,11 @@ fn fix_match_and_delete_over_the_bus_types() {
         iface.fix_match_reply(&"0".repeat(32), &dict(&[("title", Value::from("A"))])),
         ("not-found".to_owned(), none.clone())
     );
+    for (ids, system) in [(&asked[..], "snes"), (&asked[..], ""), (&[], "psx")] {
+        let (status, kept, filed) = iface.set_system_reply(ids, system);
+        assert_eq!((status, filed), invalid, "{ids:?} {system:?}");
+        assert!(kept.is_empty());
+    }
     assert_eq!(iface.delete_reply(&[]), invalid);
     assert_eq!(listed(&iface), want, "the refusals changed nothing");
     assert_eq!(
@@ -770,7 +806,8 @@ fn fix_match_and_delete_over_the_bus_types() {
     assert_eq!(listed(&restarted), want);
 }
 
-/// A collection folder that does not open answers Delete and FixMatch `failed`, never a guess.
+/// A collection folder that does not open answers Delete, FixMatch and SetSystem `failed`, never a
+/// guess.
 #[test]
 fn a_collection_that_does_not_open_fails_the_changes() {
     let state = tempfile::tempdir().unwrap();
@@ -783,6 +820,8 @@ fn a_collection_that_does_not_open_fails_the_changes() {
         iface.fix_match_reply(ENTRY_A, &dict(&[("title", Value::from("A"))])),
         ("failed".to_owned(), vec![])
     );
+    let (status, kept, filed) = iface.set_system_reply(&[ENTRY_C.to_owned()], "psx");
+    assert_eq!((status.as_str(), kept.len(), filed.len()), ("failed", 0, 0));
     assert_eq!(listed(&iface).len(), 3);
 }
 

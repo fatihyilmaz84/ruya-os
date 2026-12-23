@@ -1,11 +1,12 @@
 //! The storage of the collection's changes (split from `mover.rs`, RUY-1809, RUY-1930): the traits
-//! the mover, Delete, FixMatch and the sweep write through ([`CollectionFs`], [`StateStore`],
+//! the mover, Delete, FixMatch, SetSystem and the sweep write through ([`CollectionFs`], [`StateStore`],
 //! [`Staging`]), the names of the state and staging places ([`PENDING_FILE`], [`STAGE_DIR`]), and
 //! their real folders and system calls: the collection folder ([`CollectionDir`]), the state folder
 //! ([`StateDir`]), a job's staging folder (`StageJob`, Linux), the free bytes ([`free_bytes`]), the
 //! random source ([`random_bytes`]) and the lock error every holder maps ([`poisoned`]). The rules
-//! that use them are in `mover.rs`, `manage.rs` and `pending.rs`; this module knows none of them.
+//! that use them are in `mover.rs`, `manage.rs`, `set_system.rs` and `pending.rs`; this module knows none of them.
 
+use std::collections::BTreeSet;
 use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 
@@ -68,12 +69,15 @@ pub trait CollectionFs {
     /// Remove `<dir>/<name>` (a set folder or a hidden one) and what is in it, never through a
     /// link; nothing there is not an error.
     fn remove_set(&mut self, dir: &str, name: &str) -> io::Result<()>;
-    /// Rename the set folder `<from>/<id>` to `<to>/<id>` whole (FixMatch of the system; `<to>`
-    /// made 0700 when missing), then flush both folders (and the root when `<to>` is new).
-    /// Nothing at `<from>/<id>` is `NotFound` (a live FixMatch fails on it; the take-back and the
-    /// sweep read it as "moved already", `pending::moved_already`); a folder at `<to>/<id>` as
-    /// well is `AlreadyExists`, and nothing moves.
+    /// Rename the set folder `<from>/<id>` to `<to>/<id>` whole (SetSystem; `<to>` made 0700 when
+    /// missing). An error means that nothing moved: nothing at `<from>/<id>` is `NotFound` (a live
+    /// SetSystem fails on it; the take-back and the sweep read it as "moved already",
+    /// `pending::moved_already`), a folder at `<to>/<id>` as well is `AlreadyExists`. The moves
+    /// last once [`Self::flush_moves`] flushed their folders.
     fn move_set(&mut self, from: &str, to: &str, id: &str) -> io::Result<()>;
+    /// Flush these system folders (one that is not there has nothing to flush) and the root, whose
+    /// entry a system folder made by a move is: once for all the moves of a change.
+    fn flush_moves(&mut self, dirs: &BTreeSet<&str>) -> io::Result<()>;
 }
 
 /// The service's state files: the index and the pending sets (`StateDir`, or a fake in tests).
@@ -179,15 +183,16 @@ impl CollectionFs for CollectionDir {
                 format!("{to}/{id} is there already"),
             ));
         }
-        let new_system = self.root.kind(Path::new(to))?.is_none();
-        self.root.rename(&src, &self.root, &dst)?;
-        self.root.walk(Path::new(to))?.sync()?;
-        self.root.walk(Path::new(from))?.sync()?;
-        // A system folder the move made is an entry of the collection root: flushed too.
-        if new_system {
-            self.root.sync()?;
+        self.root.rename(&src, &self.root, &dst)
+    }
+
+    fn flush_moves(&mut self, dirs: &BTreeSet<&str>) -> io::Result<()> {
+        for dir in dirs {
+            if self.root.kind(Path::new(dir))?.is_some() {
+                self.root.walk(Path::new(dir))?.sync()?;
+            }
         }
-        Ok(())
+        self.root.sync()
     }
 }
 
