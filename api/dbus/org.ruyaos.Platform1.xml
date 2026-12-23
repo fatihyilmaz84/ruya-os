@@ -315,8 +315,9 @@
                                 data track, the first on a tie (A26 point 3, A29 point 1; in a cue
                                 that keeps every track in one .bin, that whole .bin); for an m3u
                                 the first disc's primary), of the dump: for a system with a copier header (a
-                                SNES .smc of 512 bytes over a multiple of 1024) the bytes after
-                                the header, as No-Intro lists them (ADR-048 A23)
+                                SNES .smc of 512 bytes over a multiple of 1024; also NES, Famicom
+                                Disk System, Atari 7800 and Lynx files, each by its own sizes) the
+                                bytes after the header, as No-Intro lists them (ADR-048 A23)
            header     u         the bytes before the dump in the primary member's file (a copier
                                 header), 0 when none; always 0 for a set. OpenRom's fd starts at the
                                 file's first byte: skip this many to read the dump
