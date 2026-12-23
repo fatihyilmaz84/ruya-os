@@ -11,9 +11,9 @@
 #   .\scripts\dev.ps1 rust      # Rust checks only (fmt, clippy for Windows + Linux, tests)
 #   .\scripts\dev.ps1 shell     # shell checks only (build, token lint, qmllint, Qt Quick tests)
 #   .\scripts\dev.ps1 test -Shards 4    # the offscreen Qt Quick tests in 4 processes at a time (default 3)
-#   .\scripts\dev.ps1 qml tst_themes tst_glass   # PARTIAL: builds the test runner, runs only these files
+#   .\scripts\dev.ps1 qml tst_themes tst_glass   # PARTIAL: builds the test runner, runs only these files, then qmllint and the test member lint
 #   .\scripts\dev.ps1 qml -App rom-manager tst_rommanager_game   # the same for a file of apps\rom-manager\tests (shots takes -App too)
-#   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all seven; RUY-1849)
+#   .\scripts\dev.ps1 kit tst_ruyaplatform   # PARTIAL: builds the kit alone (shell\build-kit-win), runs only these kit runners (none named: all seven; RUY-1849) and the kit's lints
 #   .\scripts\dev.ps1 step Test-HostLock   # PARTIAL: runs only these core steps or script self-checks of `test` (RUY-2049)
 #   .\scripts\dev.ps1 docs      # the checks that read docs\ (text, board, developer guide, spec lint)
 #
@@ -3507,19 +3507,87 @@ function Test-QmlTests {
     Record "test lint" ($LASTEXITCODE -eq 0)
 }
 
-# The rules live in scripts\lint-test-members.ps1 (shared with CI). It needs the shell build's
-# qmllint response file, so it runs after Do-Build.
-function Test-TestMembers {
-    Step "test member lint (no test reads a member QML cannot see)"
-    $rspFile = Join-Path $ShellBuild ".rcc\qmllint\ruyashell.rsp"
-    $lint = Join-Path $PSScriptRoot "lint-test-members.ps1"
-    & $lint -RspFile $rspFile
-    Record "test member lint" ($LASTEXITCODE -eq 0)
-    # RuyaKit's own tests in the kit's module context (RUY-1404).
-    & $lint -RspFile (Join-Path $ShellBuild "kit\.rcc\qmllint\ruyakit.rsp") -TestDir (Join-Path $Repo "shell\kit\tests") -CanaryType Theme
-    Record "test member lint (RuyaKit's tests)" ($LASTEXITCODE -eq 0)
+# One module: qmllint in its context (zero warnings) and the test member lint over its tests (the rules live in
+# scripts\lint-test-members.ps1, shared with CI). $Rsp is the response file its build wrote; $Name "" is the shell.
+function Test-ModuleLints([string]$Name, [string]$Rsp, [string]$TestDir, [string]$CanaryType) {
+    $module = if ($Name) { " ($Name)" } else { "" }
+    Step "qmllint and test member lint$module"
+    $lint = Invoke-QmlLint "@$Rsp"
+    # The report goes through Write-Host (the information stream), so a run redirected to a file keeps it.
+    if ($lint.Text) { Write-Host $lint.Text }
+    Record "qmllint$module" ($lint.ExitCode -eq 0)
+    & $TestMemberLint -RspFile $Rsp -TestDir $TestDir -CanaryType $CanaryType
+    Record "test member lint$(if ($Name) { " ($Name's tests)" })" ($LASTEXITCODE -eq 0)
+}
+$TestMemberLint = Join-Path $PSScriptRoot "lint-test-members.ps1"
+# After Do-Build (any target) for the shell, which holds RuyaKit too; after Build-Apps for an app.
+function Test-ShellLints {
+    Test-ModuleLints "" (Join-Path $ShellBuild ".rcc\qmllint\ruyashell.rsp") (Join-Path $Repo "shell\tests") "Storage"
+    Test-KitLints (Join-Path $ShellBuild "kit")
+}
+function Test-KitLints([string]$Build) {
+    Test-ModuleLints "RuyaKit" (Join-Path $Build ".rcc\qmllint\ruyakit.rsp") (Join-Path $Repo "shell\kit\tests") "Theme"
+}
+function Test-AppLints($App) {
+    Test-ModuleLints $App.Name (Join-Path (Get-AppBuild $App) ".rcc\qmllint\$($App.Module).rsp") (Join-Path (Join-Path $Repo $App.Dir) "tests") "Theme"
+}
+# The lints of what `qml` and `kit` built (RUY-2077: three findings reached main behind green targeted runs). Not in a
+# revert check: it asks whether a test sees the mutation, and a lint's red would read as CAUGHT.
+function Test-TargetedLints([string]$Mode, $App) {
+    if ($env:RUYA_REVERT_CHECK_PID) { Write-Host "    no lints in a revert check: the tests alone judge the mutation"; return }
+    if ($App) { Test-AppLints $App } elseif ($Mode -eq "kit") { Test-KitLints $KitBuild } else { Test-ShellLints }
+}
 
-    # Self-check: the lint must reject a test that waits on a member Storage does not expose (the
+# Self-check: a finding of either lint makes the run red, each targeted mode lints its own modules (the mode calls it
+# after its tests) and a revert check none.
+function Test-TargetedLintsSelfCheck {
+    $savedFailures = $script:Failures; $savedPid = $env:RUYA_REVERT_CHECK_PID
+    $env:RUYA_REVERT_CHECK_PID = $null
+    $app = [pscustomobject]@{ Name = "Fixture"; Dir = "apps\fixture"; Module = "fixture" }
+    $wrong = @()
+    try {
+        # The functions called below see these stand-ins (dynamic scope).
+        function Step([string]$Name) { }
+        function Invoke-QmlLint([string]$Target) { return @{ ExitCode = $qmllintCode; Text = "" } }
+        $TestMemberLint = { param($RspFile, $TestDir, $CanaryType) $global:LASTEXITCODE = $memberCode }
+        foreach ($case in @(@(0, 0, ""), @(1, 0, "qmllint (X)"), @(0, 1, "test member lint (X's tests)"))) {
+            $qmllintCode = $case[0]; $memberCode = $case[1]
+            $script:Failures = @()
+            Test-ModuleLints "X" "x.rsp" "tests" "Theme" 6>&1 | Out-Null
+            if (($script:Failures -join ", ") -cne $case[2]) { $wrong += "exit codes $($case[0]) and $($case[1]) gave '$($script:Failures -join ', ')'" }
+        }
+        function Test-ModuleLints([string]$Name, [string]$Rsp) { $linted.Add("$Name@$Rsp") }
+        foreach ($case in @(
+            @("qml", $null, "", "@$ShellBuild\.rcc\qmllint\ruyashell.rsp, RuyaKit@$ShellBuild\kit\.rcc\qmllint\ruyakit.rsp"),
+            @("kit", $null, "", "RuyaKit@$KitBuild\.rcc\qmllint\ruyakit.rsp"),
+            @("qml", $app, "", "Fixture@$(Get-AppBuild $app)\.rcc\qmllint\fixture.rsp"),
+            @("qml", $null, "1", ""), @("kit", $null, "1", ""), @("qml", $app, "1", ""))) {
+            $linted = New-Object Collections.Generic.List[string]
+            $env:RUYA_REVERT_CHECK_PID = $case[2]
+            Test-TargetedLints $case[0] $case[1] 6>&1 | Out-Null
+            if (($linted -join ", ") -cne $case[3]) { $wrong += "$($case[0])$(if ($case[1]) { ' -App' })$(if ($case[2]) { ' in a revert check' }) linted '$($linted -join ', ')'" }
+        }
+    } finally {
+        $script:Failures = $savedFailures; $env:RUYA_REVERT_CHECK_PID = $savedPid
+    }
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot "dev.ps1"), [ref]$null, [ref]$null)
+    $modes = $ast.FindAll({ param($n) $n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Command' }, $true) | ForEach-Object { $_.Clauses }
+    foreach ($mode in "qml", "kit") {
+        $body = $modes | Where-Object { $_.Item1.Extent.Text -eq "`"$mode`"" } | ForEach-Object { $_.Item2 }
+        $called = $body -and $body.Find({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq "Test-TargetedLints" }, $true)
+        if (-not $called) { $wrong += "the mode $mode does not call Test-TargetedLints" }
+    }
+    $wrong | ForEach-Object { Write-Host "    $_" -ForegroundColor Yellow }
+    Record "targeted lints self-check (qml and kit end red on a qmllint or member lint finding; a revert check lints nothing)" ($wrong.Count -eq 0)
+}
+
+# The test member lint's self-check; it needs the shell build's qmllint response file, so it runs after Do-Build.
+function Test-TestMembers {
+    Step "test member lint self-check"
+    $rspFile = Join-Path $ShellBuild ".rcc\qmllint\ruyashell.rsp"
+    $lint = $TestMemberLint
+
+    # The lint must reject a test that waits on a member Storage does not expose (the
     # T-184 round-1 mistake: `wait(Storage.groupWindowMs + 200)` waited nothing because QML could
     # not see the member), a wait whose timeout is NaN from a typo on the shell, and accept
     # the same test reading a member that exists.
@@ -3777,6 +3845,8 @@ function Test-ScriptSelfChecks {
     Test-RustTargetLimit
     Test-CMakeConfigureCapture
     Test-QmlNameParsing
+    Step "Targeted lints self-check (RUY-2077)"
+    Test-TargetedLintsSelfCheck
     Test-TranslationSelfCheck
     Test-LUpdateProjectSelfCheck
 }
@@ -3979,16 +4049,8 @@ function Test-QmlLintCapture {
 function Do-Shell {
     Do-Build
     Test-SoundThemes
+    Test-ShellLints
     Test-TestMembers
-    Step "qmllint (module context)"
-    $lint = Invoke-QmlLint "@$ShellBuild\.rcc\qmllint\ruyashell.rsp"
-    # The report goes through Write-Host (the information stream), so a run redirected to a file keeps it.
-    if ($lint.Text) { Write-Host $lint.Text }
-    Record "qmllint" ($lint.ExitCode -eq 0)
-    Step "qmllint (RuyaKit module context, RUY-1404)"
-    $kitLint = Invoke-QmlLint "@$ShellBuild\kit\.rcc\qmllint\ruyakit.rsp"
-    if ($kitLint.Text) { Write-Host $kitLint.Text }
-    Record "qmllint (RuyaKit)" ($kitLint.ExitCode -eq 0)
     Test-QmlLintCapture
     Test-RuyaKitModule
     Test-Apps
@@ -4096,24 +4158,18 @@ function Test-Apps {
     if (-not (Test-Path (Join-Path $KitBuild "Release\ruyakit.dll"))) { Record "apps (no kit build to build them on)" $false; return }
     Use-KitLibraries
     Build-Apps
-    $memberLint = Join-Path $PSScriptRoot "lint-test-members.ps1"
     foreach ($app in $Apps) {
         $build = Get-AppBuild $app
         $exe = Join-Path $build "Release\$($app.Test).exe"
         if (-not (Test-Path $exe)) { Record "$($app.Name) tests (no $($app.Test).exe: the build failed)" $false; continue }
         Invoke-OffscreenTestExe $exe (Join-Path $build "ruya-$($app.Test).txt") "$($app.Name) tests ($($app.Test), offscreen, mock services)"
-        $rsp = Join-Path $build ".rcc\qmllint\$($app.Module).rsp"
-        $lint = Invoke-QmlLint "@$rsp"
-        if ($lint.Text) { Write-Host $lint.Text }
-        Record "qmllint ($($app.Name))" ($lint.ExitCode -eq 0)
-        & $memberLint -RspFile $rsp -TestDir (Join-Path (Join-Path $Repo $app.Dir) "tests") -CanaryType Theme
-        Record "test member lint ($($app.Name)'s tests)" ($LASTEXITCODE -eq 0)
+        Test-AppLints $app
         # Self-check: in the app's module context, a test that reads a member a Platform1 binding does not
         # expose is caught (the lint sees RuyaPlatform there, not only the shell's types).
         $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-app-" + [guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Path $fx | Out-Null
         [IO.File]::WriteAllText((Join-Path $fx "tst_bad.qml"), "import QtQuick`nimport QtTest`nimport RuyaKit`nimport RuyaPlatform`nTestCase {`n    name: `"Fixture`"`n    function test_x() { verify(Lifecycle.noSuchMember) }`n}`n", (New-Object System.Text.UTF8Encoding($false)))
-        & $memberLint -RspFile $rsp -TestDir $fx -CanaryType Theme 6>&1 | Out-Null
+        & $TestMemberLint -RspFile (Join-Path $build ".rcc\qmllint\$($app.Module).rsp") -TestDir $fx -CanaryType Theme 6>&1 | Out-Null
         $rejected = ($LASTEXITCODE -eq 1)
         Remove-Item -Recurse -Force $fx
         Record "test member lint self-check ($($app.Name): an unexposed Lifecycle member is rejected)" $rejected
@@ -4330,8 +4386,8 @@ function Get-NamedSteps {
     return @(@($map.core.steps) + @($calls) | Where-Object { $_ -match '^Test-' } | Select-Object -Unique)
 }
 
-$PartialBanner = "PARTIAL: dev.ps1 qml ran only the named test files (no lints, no Rust, no other tests). NOT a substitute for dev.ps1 test."
-$KitPartialBanner = "PARTIAL: dev.ps1 kit ran only the named kit runners (no lints, no Rust, no shell tests). NOT a substitute for dev.ps1 test."
+$PartialBanner = "PARTIAL: dev.ps1 qml ran only the named test files, qmllint and the test member lint (no other lint, no Rust, no other tests). NOT a substitute for dev.ps1 test."
+$KitPartialBanner = "PARTIAL: dev.ps1 kit ran only the named kit runners and the kit's qmllint and test member lint (no other lint, no Rust, no shell tests). NOT a substitute for dev.ps1 test."
 $TestNames = @(ConvertTo-TestNames $Tests)
 if ($PSBoundParameters.ContainsKey("Repeat") -and $Command -ne "qml") {
     Write-Host "-Repeat only applies to 'qml': .\scripts\dev.ps1 qml tst_themes -Repeat 20" -ForegroundColor Red
@@ -4428,6 +4484,7 @@ switch ($Command) {
         if ($LASTEXITCODE -eq 0) {
             Step "Kit runners (offscreen): $($KitNames -join ', ') only"
             Invoke-KitRunners $KitNames
+            Test-TargetedLints "kit"
         }
         $script:Ended = "done"
     }
@@ -4468,6 +4525,7 @@ switch ($Command) {
                     Close-Step
                     Write-Host "qml repeat: $runs runs, $($runs - $red) passed, $red failed"
                 }
+                Test-TargetedLints "qml" $AppRow
             }
         }
         $script:Ended = "done"
