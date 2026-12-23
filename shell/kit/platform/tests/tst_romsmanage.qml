@@ -458,10 +458,21 @@ TestCase {
         compare(ask("cancelJob", "")[1], "invalid-argument")
     }
 
-    // Once the files are copied in CancelJob answers "ok" and the job goes on.
-    function test_a_cancel_while_copying_changes_nothing() {
+    // While the files are copied from the drive CancelJob still ends the job (RUY-1877: the phase says so now).
+    function test_a_cancel_while_copying_ends_the_job() {
         registerConnection()
         verify(RomsManage.mockFire("job-changed", { id: "c1", kind: "rom-import", state: "running", phase: "copy", mine: true }))
+        tryCompare(jobSpy, "count", 1)
+        compare(ask("cancelJob", "c1")[1], "ok")
+        tryCompare(jobSpy, "count", 2)
+        const ended = jobSpy.signalArguments[1][0]
+        compare([ended.state, ended.status], ["finished", "cancelled"])
+    }
+
+    // Once its games are added CancelJob answers "ok" and the job goes on.
+    function test_a_cancel_while_adding_changes_nothing() {
+        registerConnection()
+        verify(RomsManage.mockFire("job-changed", { id: "c1", kind: "rom-import", state: "running", phase: "add", mine: true }))
         tryCompare(jobSpy, "count", 1)
         compare(ask("cancelJob", "c1")[1], "ok")
         compare(ask("listJobs")[2][0].state, "running")
