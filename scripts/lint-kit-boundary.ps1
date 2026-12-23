@@ -29,8 +29,8 @@
 #       docs/developers/api-surface.md). The shell is built from the same module, so QML cannot hide them.
 #       FocusedName and TailText are the console's own too (RUY-2182): apps/rom-manager/, the image's manager, may.
 #   (i) QtMultimedia's SoundEffect in the shell (the QML type under shell/qml, <QSoundEffect> in shell/src or
-#       shell/compositor): until Qt 6.12 it can destroy a finished cue on the audio thread and hang the shell
-#       (RUY-2198, QTBUG-151895). The shell plays a cue with SoundCue; shell/src/sound/CueOutput.h says why.
+#       shell/compositor): it can destroy a finished cue on the audio thread and hang the shell (RUY-2198,
+#       QTBUG-151895; fixed in Qt 6.12.2; ADR-015 A4.3 amendment, point 7, says when this rule goes). The shell plays a cue with SoundCue; shell/src/sound/CueOutput.h says why.
 # The kit reads the host only through its adapters: ThemeSource, Sfx and InputSource (RUY-1469).
 #
 # Used by dev.ps1 (shell, test) and by the CI workflow. Works on Windows PowerShell 5.1 and on pwsh (Linux).

@@ -318,6 +318,14 @@ Item {
             compare(cueOutputCheck.run(), "")
         }
 
+        function test_a_stalled_output_plays_late_and_never_old() {
+            compare(cueOutputCheck.stall(), "")
+        }
+
+        function test_a_sound_cue_is_heard() {
+            compare(cueOutputCheck.soundCue(), "")
+        }
+
         function test_the_toggle_cue_follows_the_direction() {
             const on = SoundPlayer.toggleOnCount
             const off = SoundPlayer.toggleOffCount

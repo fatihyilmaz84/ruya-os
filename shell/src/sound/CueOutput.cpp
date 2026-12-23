@@ -4,19 +4,19 @@
 
 #include <QDeadlineTimer>
 
-std::shared_ptr<CueOutput> CueOutput::shared()
+std::shared_ptr<CueOutput> CueOutput::shared(const CueStream::Opener &opener)
 {
     static std::weak_ptr<CueOutput> current;
     std::shared_ptr<CueOutput> output = current.lock();
     if (!output) {
-        output = std::make_shared<CueOutput>();
+        output = std::make_shared<CueOutput>(opener);
         current = output;
     }
     return output;
 }
 
-CueOutput::CueOutput()
-    : m_worker(new CueWorker)
+CueOutput::CueOutput(const CueStream::Opener &opener)
+    : m_worker(new CueWorker(opener))
 {
     m_thread.setObjectName(QStringLiteral("ruya-cues"));
     m_worker->moveToThread(&m_thread);

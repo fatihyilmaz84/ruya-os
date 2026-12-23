@@ -2,32 +2,14 @@
 
 #include "SoundThemeCheck.h"
 
-#include <algorithm>
+#include <utility>
 
-namespace {
-// What the sink may hold ahead: a second cue starts at most this much after it is asked for.
-constexpr int BufferMs = 40;
-// How long the stream stays open after the last cue's end: longer than BufferMs plus the output's own latency,
-// so suspending never cuts a cue's tail.
-constexpr int RestMs = 500;
-
-QAudioFormat cueFormat()
+CueWorker::CueWorker(CueStream::Opener opener, int checkMs)
+    : m_opener(std::move(opener))
 {
-    QAudioFormat format;
-    format.setSampleRate(SoundTheme::CueSampleRate);
-    format.setChannelCount(CueMixer::Channels);
-    format.setSampleFormat(QAudioFormat::Float);
-    return format;
-}
-} // namespace
-
-CueWorker::CueWorker()
-{
-    m_rest.setSingleShot(true);
-    connect(&m_rest, &QTimer::timeout, this, [this] {
-        if (m_sink)
-            m_sink->suspend();
-    });
+    m_check.setSingleShot(true);
+    m_check.setInterval(checkMs);
+    connect(&m_check, &QTimer::timeout, this, &CueWorker::check);
 }
 
 CueWorker::~CueWorker()
@@ -37,11 +19,18 @@ CueWorker::~CueWorker()
 
 void CueWorker::setDevice(const QAudioDevice &device)
 {
-    if (m_sink && device == m_device)
+    if (m_stream && device == m_device)
         return;
     close();
     m_device = device;
-    open();
+    m_stream = m_opener(m_device, &m_mixer);
+    if (m_stream) {
+        // A stalled output that came back: check() makes it audible again and suspends it.
+        connect(m_stream.get(), &CueStream::drained, this, [this] {
+            if (m_stalled)
+                m_check.start();
+        });
+    }
 }
 
 void CueWorker::setCue(int id, const QString &path)
@@ -61,46 +50,58 @@ void CueWorker::setCue(int id, const QString &path)
 void CueWorker::play(int id, float gain, QDeadlineTimer startBy)
 {
     const CueMixer::Samples samples = m_cues.value(id);
-    if (!samples)
+    if (!samples || !m_stream)
         return;
-    if (m_sink && m_sink->state() == QAudio::StoppedState) {     // the sound server went away
-        close();
-        open();
+    if (m_stalled) {
+        if (!m_stream->isDrained())
+            return;                 // it would wait behind an old cue
+        setStalled(false);
     }
-    if (!m_sink)
-        return;
     m_mixer.add(samples, gain, startBy);
-    m_sink->resume();
-    emit m_mixer.readyRead();       // the sink reads at once, not at its next period
-    const int cueMs = int(samples->size() / CueMixer::Channels * 1000 / SoundTheme::CueSampleRate);
-    m_rest.start(std::max(m_rest.remainingTime(), cueMs + RestMs));
+    m_stream->resume();
+    emit m_mixer.readyRead();       // the stream reads at once, not at its next period
+    if (!m_check.isActive())
+        m_check.start();
 }
 
-void CueWorker::open()
+void CueWorker::check()
 {
-    if (m_device.isNull())
-        return;                     // no output at all: silent until one appears
-    const QAudioFormat format = cueFormat();
-    if (!m_device.isFormatSupported(format)) {
-        qWarning("ruya-shell: UI sounds are off: %s takes no 48 kHz stereo", qPrintable(m_device.description()));
+    if (!m_stream)
+        return;
+    const bool progress = m_mixer.pulled() != m_pulled;
+    m_pulled = m_mixer.pulled();
+    if (m_stream->isDrained() && !m_mixer.isActive()) {
+        m_stalls = 0;
+        setStalled(false);
+        if (!progress) {            // silent for a whole interval
+            m_stream->suspend();
+            return;
+        }
+    } else if (progress) {
+        m_stalls = 0;
+    } else if (++m_stalls >= StallChecks) {
+        // It keeps running, silent, so that what it holds drains when the output comes back.
+        m_mixer.clear();
+        setStalled(true);
         return;
     }
-    m_sink = std::make_unique<QAudioSink>(m_device, format);
-    m_sink->setBufferSize(format.bytesForDuration(BufferMs * 1000));
-    m_sink->start(&m_mixer);
-    if (m_sink->error() != QAudio::NoError) {
-        qWarning("ruya-shell: UI sounds are off: the output did not open (error %d)", int(m_sink->error()));
-        close();
+    m_check.start();
+}
+
+void CueWorker::setStalled(bool stalled)
+{
+    if (m_stalled == stalled)
         return;
-    }
-    m_sink->suspend();
+    m_stalled = stalled;
+    m_stalls = 0;
+    m_stream->setAudible(!stalled);
 }
 
 void CueWorker::close()
 {
-    m_rest.stop();
-    if (!m_sink)
-        return;
-    m_sink->reset();
-    m_sink.reset();
+    m_check.stop();
+    m_stream.reset();
+    m_mixer.clear();                // a cue cut off here does not go on at the next output
+    m_stalls = 0;
+    m_stalled = false;
 }

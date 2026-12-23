@@ -1,6 +1,7 @@
 #include "Audio.h"
 #include "CueMixer.h"
 #include "CueOutput.h"
+#include "CueWorker.h"
 #include "DeviceSettings.h"
 #include "GameDataEntry.h"
 #include "GameDataFilter.h"
@@ -13,11 +14,13 @@
 #include "RuyaKit.h"
 #include "ServicesChoice.h"
 #include "ShellKit.h"
+#include "SoundCue.h"
 #include "SoundThemeCheck.h"
 #include "TestKitUiFs.h"
 #include "UserAcl.h"
 #include "WindowGuard.h"
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -751,6 +754,143 @@ static QString checkCueOutput()
     return threadComplaints.join(QStringLiteral("; "));
 }
 
+// An audio output for the tests: it holds up to 40 ms like the real one, and takes them only in serve(), so one
+// that nobody serves is a sound server that does not answer. `heard` is what came out.
+class FakeCueStream : public CueStream
+{
+public:
+    static constexpr qint64 HoldBytes = 1920 * CueMixer::FrameBytes;
+
+    explicit FakeCueStream(QIODevice *mixer)
+        : m_mixer(mixer)
+    {
+        connect(mixer, &QIODevice::readyRead, this, [this] { fill(); });
+    }
+
+    void resume() override { suspended = false; }
+    void suspend() override { suspended = true; }
+    bool isDrained() const override { ++drainedAsked; return m_held.isEmpty(); }
+    void setAudible(bool on) override { audible = on; }
+
+    void serve()
+    {
+        while (!suspended && !m_held.isEmpty()) {
+            QList<float> out(m_held.size() / qsizetype(sizeof(float)));
+            std::memcpy(out.data(), m_held.constData(), std::size_t(m_held.size()));
+            for (const float sample : std::as_const(out))
+                heard.append(audible ? sample : 0.0f);
+            m_held.clear();
+            fill();
+        }
+        emit drained();
+    }
+
+    bool suspended = true;
+    bool audible = true;
+    mutable int drainedAsked = 0;
+    QList<float> heard;
+
+private:
+    void fill() { m_held += m_mixer->read(HoldBytes - m_held.size()); }
+
+    QIODevice *m_mixer;
+    QByteArray m_held;
+};
+
+// CueWorker on an output that stalls (RUY-2198): a cue is heard late and whole, and one that waited too long is
+// never heard, not even the part the output held. Returns "" or what went wrong; tst_sounds.qml asserts it.
+static QString checkCueStall()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("cue.wav"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return QStringLiteral("no temporary file");
+    file.write(cueWav(QList<qint16>(5760, 16384), 1, 48000));       // 120 ms at 0.5
+    file.close();
+    const QList<float> whole(5760 * CueMixer::Channels, 0.5f);
+
+    FakeCueStream *stream = nullptr;
+    CueWorker worker([&stream](const QAudioDevice &, QIODevice *mixer) {
+        auto made = std::make_unique<FakeCueStream>(mixer);
+        stream = made.get();
+        return made;
+    }, 50);
+    worker.setDevice(QAudioDevice());
+    worker.setCue(1, path);
+    const auto play = [&] { worker.play(1, 1.0f, QDeadlineTimer(CueOutput::LateMs)); };
+
+    QString problem;
+    const auto expect = [&problem](bool ok, const char *what) {
+        if (!ok)
+            problem += QStringLiteral(" %1;").arg(QLatin1String(what));
+    };
+
+    play();
+    expect(QTest::qWaitFor([&] { return stream->suspended || stream->drainedAsked >= 2 || !stream->audible; }),
+           "the running stream is looked at");
+    expect(!stream->suspended, "suspended before the cue was heard");
+    stream->serve();
+    expect(stream->heard == whole, "a cue on a slow output is heard late and whole");
+    stream->heard.clear();
+    play();
+    stream->serve();
+    expect(stream->heard == whole, "the cue after it is heard alone");
+    expect(QTest::qWaitFor([&] { return stream->suspended; }), "suspended when nothing sounds");
+
+    stream->heard.clear();
+    play();
+    expect(QTest::qWaitFor([&] { return !stream->audible; }), "an output that takes nothing is given up");
+    play();
+    stream->serve();
+    expect(!stream->heard.isEmpty() && stream->heard.count(0.0f) == stream->heard.size(),
+           "nothing old is heard when the output comes back");
+    expect(QTest::qWaitFor([&] { return stream->suspended; }), "suspended when the held part is out");
+    stream->heard.clear();
+    play();
+    stream->serve();
+    expect(stream->heard == whole, "a cue after the stall is heard whole and alone");
+    return problem.trimmed();
+}
+
+// SoundCue.play() reaches the output, at its volume, and a muted one does not (RUY-2198). The output is a
+// FakeCueStream that serves itself on the cue thread. Returns "" or what went wrong; tst_sounds.qml asserts it.
+static QString checkSoundCue()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("cue.wav"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return QStringLiteral("no temporary file");
+    file.write(cueWav(QList<qint16>(480, 16384), 1, 48000));        // 10 ms at 0.5
+    file.close();
+
+    const auto heard = std::make_shared<std::atomic<int>>(0);       // samples at 0.25: the file at half volume
+    const std::shared_ptr<CueOutput> output = CueOutput::shared([heard](const QAudioDevice &, QIODevice *mixer) {
+        auto stream = std::make_unique<FakeCueStream>(mixer);
+        QObject::connect(mixer, &QIODevice::readyRead, stream.get(), [heard, s = stream.get()] {
+            s->serve();
+            *heard += int(s->heard.count(0.25f));
+            s->heard.clear();
+        });
+        return stream;
+    });
+
+    SoundCue muted;
+    muted.setMuted(true);
+    muted.setVolume(0.5);
+    muted.setSource(QUrl::fromLocalFile(path));
+    muted.play();
+    SoundCue cue;
+    cue.setVolume(0.5);
+    cue.setSource(QUrl::fromLocalFile(path));
+    cue.play();
+    const int once = 480 * CueMixer::Channels;
+    if (!QTest::qWaitFor([&] { return *heard >= once; }))
+        return QStringLiteral("play() was not heard");
+    return *heard == once ? QString() : QStringLiteral("%1 samples heard, not %2").arg(int(*heard)).arg(once);
+}
+
 // DeviceSettings.wallpaper and wallpaperDim survive a restart (T-208), and a stored value that is not
 // a wallpaper id (a path, a value out of range) falls back. Same hermetic store as above.
 // Returns "" or what went wrong; tst_wallpaper.qml asserts it (`wallpaperPersistence`).
@@ -927,7 +1067,7 @@ private:
     QHash<QByteArray, int> m_hits;
 };
 
-// checkCueOutput() for tst_sounds.qml only (`cueOutputCheck.run()`): it takes most of a second.
+// The checks of the cue stream that wait, for tst_sounds.qml only (`cueOutputCheck`): each takes up to a second.
 class CueOutputCheck : public QObject
 {
     Q_OBJECT
@@ -935,6 +1075,8 @@ class CueOutputCheck : public QObject
 public:
     using QObject::QObject;
     Q_INVOKABLE QString run() const { return checkCueOutput(); }
+    Q_INVOKABLE QString stall() const { return checkCueStall(); }
+    Q_INVOKABLE QString soundCue() const { return checkSoundCue(); }
 };
 
 class Setup : public QObject

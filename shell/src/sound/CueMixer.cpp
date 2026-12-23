@@ -60,5 +60,6 @@ qint64 CueMixer::readData(char *data, qint64 maxSize)
     m_voices.erase(std::remove_if(m_voices.begin(), m_voices.end(),
                                   [](const Voice &v) { return v.samples->size() - v.at < Channels; }),
                    m_voices.end());
+    m_pulled += bytes;
     return bytes;
 }
