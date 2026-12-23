@@ -540,6 +540,12 @@ void Library::mockPlayWithSetDelayMs(int ms)
         mock->setPlayWithSetDelayMs(ms);
 }
 
+void Library::mockPlayWithDelayMs(int ms)
+{
+    if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))
+        mock->setPlayWithDelayMs(ms);
+}
+
 void Library::mockListDelayed(int ms)
 {
     if (auto *mock = qobject_cast<MockLibraryBackend *>(m_backend.get()))

@@ -106,6 +106,8 @@ public:
     void failFirstRead(const QString &profile);
     // Tests only: SetPlayWith answers after ms (a Back before the answer, RUY-1702) until reset().
     void setPlayWithSetDelayMs(int ms) { m_playWithSetDelayMs = ms; }
+    // Tests only: PlayWith answers after ms, so after PlayWithCandidates, until reset().
+    void setPlayWithDelayMs(int ms) { m_playWithDelayMs = ms; }
 
     // Tests only. scenario: "", "empty", "unplayed" or "art:<dir>" (the default items, each with
     // art.tile and art.icon = a picture of <dir>, see mockArtPath), or "installations" (the default items
@@ -180,6 +182,7 @@ private:
     QSet<QString> m_heldReads;                       // profiles whose first Steam read has not ended
     QSet<QString> m_failedReads;                     // profiles whose Steam read failed
     int m_playWithSetDelayMs = 0;                    // how late SetPlayWith answers
+    int m_playWithDelayMs = 0;                       // how late PlayWith answers
     QMap<QString, QMap<QString, QStringList>> m_links;  // profile -> anchor -> the installations linked to it
     QMap<QString, QMap<QString, QString>> m_preferred;  // profile -> game id -> installation
     QMap<QString, QString> m_versions;                  // installation id -> its display version

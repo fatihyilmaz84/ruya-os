@@ -266,6 +266,7 @@ void MockLibraryBackend::reset(const QString &scenario)
     m_failing.clear();
     m_failingInstallation.clear();
     m_playWithSetDelayMs = 0;
+    m_playWithDelayMs = 0;
     m_holdHome = false;
     m_holdList = false;
     m_failList = false;
@@ -1086,7 +1087,7 @@ PlayWithAnswer MockLibraryBackend::playWithAnswer(const QString &profile, const 
 void MockLibraryBackend::playWith(const QString &profile, const QString &item)
 {
     const PlayWithAnswer answer = playWithAnswer(profile, item);
-    QTimer::singleShot(0, this, [this, profile, item, answer] {
+    QTimer::singleShot(m_playWithDelayMs, this, [this, profile, item, answer] {
         emit playWithAnswered(profile, item, answer.status, answer.app, answer.origin);
     });
 }
