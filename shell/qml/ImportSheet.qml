@@ -208,17 +208,19 @@ FocusScope {
         }
         return qsTr("This file can't be imported.")
     }
+    // The import does not fit, and the size under "To copy" does not show why: the games in the library already are
+    // copied too.
+    readonly property bool knownTooBig: !ImportSession.enoughSpace && ImportSession.knownGames > 0
+                                        && Storage.formatBytes(ImportSession.neededBytes) !== Storage.formatBytes(ImportSession.toCopyBytes)
     function freeText() {
         const free = Storage.formatBytes(ImportSession.free)
         if (ImportSession.enoughSpace)
             return qsTr("%1 free on this console").arg(free)
-        // The games in the library already are copied too, so the size under "To copy" may be far less than the need.
-        const needed = Storage.formatBytes(ImportSession.neededBytes)
-        if (ImportSession.knownGames > 0 && needed !== Storage.formatBytes(ImportSession.toCopyBytes))
+        if (knownTooBig)
             return (groups.length > 1
                     ? qsTr("Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Turn a system off, or free some space.")
                     : qsTr("Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Free some space first."))
-                    .arg(needed).arg(free)
+                    .arg(Storage.formatBytes(ImportSession.neededBytes)).arg(free)
         if (groups.length > 1)
             return qsTr("Only %1 is free on this console. Turn a system off, or free some space.").arg(free)
         return qsTr("Only %1 is free on this console. Free some space first.").arg(free)
@@ -873,6 +875,7 @@ FocusScope {
                             font.pixelSize: Theme.typeCaption * sheet.u
                         }
                         Text {
+                            visible: !sheet.knownTooBig     // that paragraph needs the room, and nothing can be imported then
                             width: parent.width
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText

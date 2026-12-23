@@ -3665,12 +3665,12 @@ This can&apos;t be undone.</translation>
     <name>ImportSheet</name>
     <message>
         <location filename="../qml/ImportSheet.qml" line="+110"/>
-        <location line="+554"/>
+        <location line="+556"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
     <message>
-        <location line="-538"/>
+        <location line="-540"/>
         <source>Needs a system</source>
         <translation>Needs a system</translation>
     </message>
@@ -3761,7 +3761,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
-        <location line="+843"/>
+        <location line="+846"/>
         <source>and %n more</source>
         <translation>
             <numerusform>and %n more</numerusform>
@@ -3769,7 +3769,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="-836"/>
+        <location line="-839"/>
         <source>%n file(s) can&apos;t be imported.</source>
         <translation>
             <numerusform>%n file can&apos;t be imported.</numerusform>
@@ -3832,12 +3832,12 @@ This can&apos;t be undone.</translation>
         <translation>This file can&apos;t be imported.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+9"/>
         <source>%1 free on this console</source>
         <translation>%1 free on this console</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+3"/>
         <source>Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Turn a system off, or free some space.</source>
         <translation>Importing needs %1, but only %2 is free. Games you already have are also copied for a moment, to compare them. Turn a system off, or free some space.</translation>
     </message>
@@ -3904,19 +3904,19 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="+7"/>
         <location line="+453"/>
-        <location line="+190"/>
+        <location line="+191"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-642"/>
+        <location line="-643"/>
         <location line="+16"/>
-        <location line="+834"/>
+        <location line="+835"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-848"/>
+        <location line="-849"/>
         <location line="+10"/>
         <location line="+3"/>
         <source>Select</source>
@@ -3934,12 +3934,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+620"/>
+        <location line="+621"/>
         <source>Import</source>
         <translation>Import</translation>
     </message>
     <message>
-        <location line="-488"/>
+        <location line="-489"/>
         <source>Follow it in ROM Manager.</source>
         <translation>Follow it in ROM Manager.</translation>
     </message>
@@ -3966,17 +3966,17 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+31"/>
-        <location line="+286"/>
+        <location line="+287"/>
         <source>Show problems</source>
         <translation>Show problems</translation>
     </message>
     <message>
-        <location line="-252"/>
+        <location line="-253"/>
         <source>To copy</source>
         <translation>To copy</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+30"/>
         <source>The drive is not changed, and nothing on it is run.</source>
         <translation>The drive is not changed, and nothing on it is run.</translation>
     </message>

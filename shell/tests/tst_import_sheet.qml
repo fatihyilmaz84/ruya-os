@@ -355,6 +355,13 @@ Item {
             compare(text("importSheetToCopy"), Storage.formatBytes(54 * mib))
             compare(text("importSheetFree"), needs(950 * mib, 500 * mib, "Turn a system off, or free some space."))
             verify(find("importSheetImport").dimmed)
+            // The paragraph is longest in Turkish: the buttons below it stay inside the sheet's padding.
+            DeviceSettings.language = "tr"
+            tryVerify(() => text("importSheetFree").startsWith("İçe aktarma için"))
+            const cancel = find("importSheetCancel"), panel = find("importSheetPanel")
+            tryVerify(() => cancel.mapToItem(panel, 0, cancel.height).y <= panel.height - sheet().padding + 0.5)
+            DeviceSettings.language = "en"
+            tryVerify(() => text("importSheetFree").startsWith("Importing"))
             keyClick(Qt.Key_Return)                 // Super Nintendo off: 50 MiB
             verify(!find("importSheetImport").dimmed)
             compare(text("importSheetFree"), Storage.formatBytes(500 * mib) + " free on this console")
