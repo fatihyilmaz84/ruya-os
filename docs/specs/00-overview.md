@@ -1203,6 +1203,17 @@ Context: A24 lets only a request that would show a card wait for the launch reco
 5. **`pick`, `system` and `all` are unchanged.** `pick` waits as in A24, and after the record it opens the picker. A library key still lists its whole library; there the app reads `held` to learn what the player started.
 6. **No consent is added.** The one id is what the instance holds through its own record (A24.7). A stored allow gives less than before, never more.
 7. **Residual:** a record that comes after the 8 s cannot take back an answer. The door logs one line when a record with a ROM binds to an instance whose `hash` was already answered without it, with the scope and no title or id. No start waits without a bound.
+8. **The 8 s are for the record, not for its ROM.** Once the instance's record names a ROM, the request waits for that ROM's one lookup until GameData1 answers or its call limit (10 s) ends, whenever the record came. The deadline ends only the wait for a record. This holds for `hash` and for a waiting `pick`. A lookup that fails or does not fit goes on by the stored keys (point 4). *Accepted (architect, 2026-12-23), answers RUY-2122; amends A24.2, A24.5, points 1 and 4; wins where they differ; not built.*
+
+   *Why:* cut at 8 s, a stored allow hands over every copy, the port may play the other one, and no line is logged (point 7 covers only a late record). A request made after 8 s already waits this way, so one rule replaces two.
+
+   *Cost:* only with a stuck GameData1. The launch ROM's lookup ends at most 18 s after the first call, or 28 s if the keys need their own lookup. The request's 600 s limit stands.
+
+   *Dropped:* keeping the cut and logging it (still the wrong copy); a longer common deadline (delays every app the console did not start).
+
+   - *Contract:* no signature or status changes. In the `Platform1.xml` text on `RequestRomAccess` and in `roms.md:32`, "at most 8 s" is said of the console's word on what it started; add "then for that ROM's lookup, normally at once".
+   - *Security:* nothing more is granted. The answer is the ROM the instance already holds. A no stored meanwhile still wins.
+   - *Code:* `look_up_launch_rom` loses its `wait_ends` argument and sets `None`. `Request::wait_ends` then belongs to `Phase::Launch` only. The mock follows if it models the deadline.
 
 Consequences: `ruya-play-launch` and apps written against the public API need no change, because `held` and `roms` have the one copy. A port started from its own tile with a stored allow now waits for its empty record, which ruya-session sends for every launch. An app the console did not start waits the full 8 s for a stored allow too; that is new, and the docs say so. Signatures do not change.
 
@@ -1387,6 +1398,33 @@ A barrier timeout loses the code and the shell shows today's toast.
 5. *Why the status file, although the game can write it:* the game can already exit 0, so it gains nothing. Reading the installed `play.json` in app-run instead would call a Flatpak failure (status 1 before the launcher ran) "ok", and could read the version of an update made during the run.
 6. **Not now: a sentence per code.** No package needs one yet, and it costs a method, untrusted text in a system toast, a design and translations. It can be added later, because every value but `"ok"` is refused today; the price is that an older console refuses a package that uses the later form as a whole, not only its sentence. Its shape then: a localized map (with `en`), one line, plain text, at most 80 characters or fewer if the toast's one line needs it. The shell asks Library1 once, on that exit only, with the player's language. The title is the console's own ("%1 closed"), the sentence only the detail. Not a record key (Library1's records have no player language, and every list would carry the texts), and not a Session1 signal (the root service carries no package text).
 
+**Amendment 2: four more reasons a .play could not start — *Accepted (architect, 2026-12-23), answers RUY-2074; not built.***
+
+**Context.** Only the ROM step leaves a code. Every other failure of the launcher ends with 125 and reads "crashed", although the game never ran.
+
+**Decision.**
+1. The closed list grows by four codes, each worth a sentence because the player can act on it or stop trying:
+
+| Code | From the launcher's failures | EN | TR |
+|---|---|---|---|
+| `launch.setup_failed` | `launch.setup_failed` | Its setup did not finish. Try again. | Kurulumu tamamlanamadı. Yeniden deneyin. |
+| `launch.no_runner` | `resolve.*`, `launch.runner_missing`, `launch.runner_kind` | This console has no runner for this game. | Bu konsolda bu oyun için çalıştırıcı yok. |
+| `launch.damaged` | every failure of `load()` | This game's files are damaged. Reinstall it. | Bu oyunun dosyaları bozuk. Oyunu yeniden yükle. |
+| `launch.no_space` | any launcher I/O error of kind `StorageFull` | There is not enough free space for its files. | Dosyaları için yeterli boş alan yok. |
+
+2. The rest keep "crashed": `launch.argument`, `launch.environment`, `launch.placeholder`, `launch.runner_entry`, a failed `exec`, and `launch.state`, `launch.prefix`, `launch.epoch` and `launch.game` for any other error. They are our faults or the developer's, and the player can do nothing.
+3. One place writes the code: `prepare` wraps its steps and, on a failure with a player code, reads the status file again, sets the code, clears `exit_ok` and saves. The launcher clears an old code in memory when it reads the file, so no save during a launch carries a past code.
+4. app-run takes a code only from a run that ended with 125, the launcher's own status (tightens decision point 2).
+5. `launch.no_space` is best effort: when the disk has no room for the status file either, the player sees "crashed".
+
+**Consequences.** The journal keeps the exact sentence and code. The step's id and every other text of the package stay out of the code, the signal and the toast.
+
+**Dropped alternatives:** one wire code per `resolve.*` (six more sentences; the Compatibility page already has them); "could not start" for every 125 (says nothing more, and the ticket keeps the rest as is); a new signal or argument.
+
+- *Contract:* `Session1.xml` `LaunchFailed` lists the four codes. No member or signature changes. Internal, no tag. An unknown code still means no code.
+- *Code:* `rom_codes` in `ruya-play-format` becomes `launch_codes` with ten entries. The ROM step's own save in `prepare` goes. `NamedToasts.launchFailedDetails` gains four rows; the runner and damaged texts are `RunnerText`'s, word for word. The mock already takes any code.
+- *Security:* a game can still write a listed code and exit 125. It then gets a wrong but fixed sentence and nothing else.
+
 ### ADR-061 — dev.ps1 test reuses green parts by their inputs — *Accepted (architect, 2026-12-21), answers RUY-1995; built by RUY-1997, RUY-1998*
 
 **Context.** A full test spends 1903 s, of which the VM check lint is 60 %, Qt 18 % and Rust 12 %, whatever changed.
@@ -1465,3 +1503,70 @@ RUY-1981 reuses only an identical tree or a docs-only diff, and the docs-only pa
 **Rejected.** Forgetting on removal alone: an unsigned update needs no removal, and a remove and reinstall can fall between two looks. The first signing key as the maker: it can return after "Forget". The door reading app files itself: it is the service every sandbox talks to.
 
 **Consequences.** One new read between two services. An update by the same maker asks nothing; a new unsigned build always asks. An unsigned `.play` also asks again when ruya-play commits it anew after an OS update (a higher metadata generation, ADR-038), because the commit is new and there is no maker to carry the choice. An app from a bundle asks again after each update. A remote's name is its identity: whoever may replace a remote is an admin already, but a page for adding stores must keep a name from being reused. A swap in the moment between PlayWith's answer and the start of the app stays possible; it needs an admin's install in that moment.
+
+### ADR-065 — Library1 answers for the profile it is asked about, and says when a first read is unfinished — *Accepted (architect, 2026-12-23), answers RUY-2091; amends ADR-045's "How Library1 learns the active profile"; to be built by RUY-2091*
+
+**Context.** ruya-library keeps Steam and ROM items in memory, and `ListItems` serves them for a profile that ruya-session names. The list is incomplete for 0.15 to 0.45 s after a sign-in (measured on the Dell), and for good when the reader or the naming call fails. Nothing in the answer says so, and Home then claims "Your library is empty".
+
+**Decision.**
+1. `ListItems` takes the profile, as `GetHome` does, and answers a status with the items. `SetActiveProfile` and the property `ActiveProfile` are removed. `Rescan` takes the profile.
+2. The status is `reading` until the profile's first Steam read and the first read of the ROM collection have ended in this run of the service. An end is a result or a failure. Later reads never bring `reading` back.
+3. ruya-session reports a failed reader with `PutProfileItems(profile, "")`. The list stays as it was, and nothing is stamped or dropped. A refused document ends the read too.
+4. The service ends `reading` by itself 45 s after its first `reading` answer for that profile (reader 25 s, put 10 s, and slack).
+5. `ItemsChanged` is always sent when `reading` ends, also when no item differs. Otherwise it is sent when any profile's list changed.
+6. ruya-session starts the scan as soon as it has read the new profile, before it freezes the old one's games.
+
+**Consequences.** The library holds no "whose view" state, so nothing needs a retry to be right. After a failed read the answer is `ok` with what is known, and only the journal names the failure.
+
+**Dropped alternatives:**
+- *Steam list on disk per profile:* stale data, a new file with a lifecycle (ADR-062), and the very first sign-in stays wrong, all to save about 0.15 s.
+- *A `Scanning` property:* a second message that can arrive out of step with the list.
+- *Keep `SetActiveProfile` and add retries:* keeps the duplicate state.
+- *A shell timer:* guesses, and every client would need one.
+
+**Contract text** (`org.ruyaos.Library1.xml`; internal, a draft until the first release, so no public stability tag):
+```xml
+<!-- The library as `profile` sees it, in the order above; "" is nobody: the console's items only.
+     "ok"; "reading": the items known so far, the profile's first Steam read or the first read of the
+     ROM collection has not ended since the service started (a client must not call the library empty;
+     ItemsChanged always follows, at most 45 s after the first such answer); "invalid" (not "" and not
+     a profile id), with no items. A read that failed has ended: "ok" with what is known.
+     The caller rule of SetRunnerChoice. -->
+<method name="ListItems">
+  <arg name="profile" type="s" direction="in"/>
+  <arg name="status" type="s" direction="out"/>
+  <arg name="items" type="aa{sv}" direction="out"/>
+</method>
+<!-- As today, with ProfileScanWanted for `profile` ("" or a malformed id: none). -->
+<method name="Rescan"><arg name="profile" type="s" direction="in"/></method>
+```
+- `PutProfileItems` doc gains: "`data` "" says the reader failed: the list stays as it was, the profile's first read has ended, "ok"."
+- Remove `SetActiveProfile` and `ActiveProfile`, and every mention of them in the header.
+
+**What changes**
+- *Service:* `View` loses `active`, `merged` and `games`. `games_of(profile, choices)` serves every call. Each setter compares its own input to decide on `ItemsChanged`. `play_app` looks in the Flatpak items.
+- *ruya-session:*
+  - `Action::SetActive` goes. A new Library1 owner still scans the signed-in profile.
+  - A failed `PutProfileItems` call is tried 3 times in all (after 1 s, then 2 s).
+  - A failed Profiles1 read is retried after 1, 2, 4, 8 and 16 s, never sleeping inside the freezer's turn. A signal restarts the series.
+- *Client and facade:*
+  - Each reply carries its profile, and one that is not for `Library.profile` is dropped.
+  - `itemsLoaded` is true on `ok`, on `invalid` or on a failed call. On `reading` the items show and it stays false.
+  - `Library.activeProfile` goes. The previous profile's Steam items still leave at once on a switch.
+- *Mock:* `holdActiveProfile` becomes "hold the first read" and "fail the first read" per profile.
+- *Image:* the `SetActiveProfile` deny line leaves `org.ruyaos.Library1.conf`. The one for `PutProfileItems` stays.
+
+**Failure cases**
+
+| Case | Result |
+|---|---|
+| Reader exits 1 or times out | `ok` right after the `""` put |
+| ruya-session is dead, or Profiles1 stays silent | `ok` after 45 s |
+| GameData1 hangs | `ok` after 45 s, or when its read ends |
+| ruya-library restarts | `reading` again, then the scan its new owner triggers |
+| Items arrive after the 45 s | A normal `ItemsChanged` |
+
+**Security.**
+- Only the shell and root can call `ListItems`. ruya-platform keeps its two methods, so a sandboxed app learns nothing new.
+- The shell could already read any profile's Home and choices by id, so it gains no new kind of access. The facade asks only for the signed-in profile.
+- `PutProfileItems` stays root only, by policy and by uid check.
