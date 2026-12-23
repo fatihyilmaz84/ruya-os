@@ -153,6 +153,40 @@ Item {
                 row(rows, "badge " + kind + " on its fill", tone, fill, 4.5)
             }
 
+            // A page's artwork (04 §5.16, RUY-2151). A block's text over the blurred copy under `pageArtVeil`, on the bare veil,
+            // on glass and on a focus fill, and the ring; the floors are the spec's to its last digit (6.0, 4.8 and 7.0 there
+            // are 5.95, 4.77 and 6.98).
+            for (let i = 0; i < ends.length; ++i) {
+                const veiled = ThemeMath.over(ThemeMath.pageArtVeil(t.background), ends[i][1])
+                const where = " on the artwork's veil over " + ends[i][0]
+                row(rows, "text" + where, t.text, veiled, 8.1)
+                row(rows, "text on glass" + where, t.text, ThemeMath.over(t.glass, veiled), 5.9)
+                row(rows, "text on focusFill" + where, t.text, ThemeMath.over(t.focusFill, veiled), 4.7)
+                row(rows, "ring" + where, t.focusRing, veiled, 6.9)
+            }
+            // The header's text over the sharp artwork and its shade, at every point of the text column (x 408 to the text's
+            // right end, short and long texts) and by height, however high its top line starts: 3.9 on that line, 5.0
+            // from 42 below it down to the cover's bottom (y 702). At 376 the bed has its own place; for a higher top it rises.
+            for (let i = 0; i < ends.length; ++i) {
+                for (const [textTop, top, foot, min] of [].concat(...[376, 341, 254, 200].map(y => [[y, y, y + 42, 3.9], [y, y + 42, 702, 5]]))) {
+                    let least = null
+                    let low = 22
+                    for (const right of [600, 900, 1248]) {
+                        for (let x = 408; x <= right; x += 24) {
+                            for (let y = top; y <= foot; y += 6) {
+                                const pixel = ThemeMath.pageArtShaded(t, ends[i][1], x / 1920, 702 - y, right / 1920, 376 - textTop)
+                                const ratio = ThemeMath.contrast(t.text, pixel)
+                                if (ratio < low) {
+                                    low = ratio
+                                    least = pixel
+                                }
+                            }
+                        }
+                    }
+                    row(rows, "text on the shaded artwork from y " + top + ", its top at " + textTop + ", over " + ends[i][0], t.text, least, min)
+                }
+            }
+
             // A light theme claims any wallpaper: its glass text holds over pure white and black.
             if (t.lightness >= 0.5) {
                 for (let i = 0; i < ends.length; ++i) {
@@ -282,6 +316,11 @@ Item {
             const unreadableFact = Themes.snapshot(Themes.byKey("dreamglass"))
             unreadableFact.text = Qt.color("#586078")
             verify(failures(unreadableFact).some(f => f.indexOf("fact text") >= 0), "a fact's text on the bare backdrop")
+
+            const paleGround = Themes.snapshot(Themes.byKey("dreamglass"))
+            paleGround.background = Qt.color("#606880")         // a ground too light to veil or shade white artwork
+            verify(failures(paleGround).some(f => f.indexOf("artwork's veil") >= 0), "text on a veil that is too light")
+            verify(failures(paleGround).some(f => f.indexOf("shaded artwork") >= 0), "text on a bed that is too light")
 
             const lightOnLight = Themes.snapshot(Themes.byKey("daylight"))
             lightOnLight.glass = Qt.color("#08ffffff")      // Daylight with its frosted glass nearly clear

@@ -15,4 +15,10 @@ QtObject {
             return ""
         return art.cover || (game ? art.tile || art.card || art.hero : "") || ""
     }
+
+    // The source of an Image for a picture of an art map: a path (Linux "/..." or a Windows drive "C:/...") becomes a file
+    // URL, a URL stays as it is.
+    function urlOf(path) {
+        return path.length === 0 ? "" : path.startsWith("/") ? "file://" + path : /^[A-Za-z]:\//.test(path) ? "file:///" + path : path
+    }
 }
