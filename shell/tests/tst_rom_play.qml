@@ -497,7 +497,7 @@ Item {
 
         readonly property string duck: "org.example.DuckStation"
         readonly property string chooseLine: "Choose the app that plays this game."
-        readonly property string noneLine: "No app on this console plays PlayStation games yet."
+        readonly property string noneLine: "No app on this console plays PlayStation games yet. Get one in the Store."
 
         // The game page of `item`, Play focused; returns Play.
         function openGame(item) {
@@ -536,8 +536,8 @@ Item {
                 { tag: "default-tr", lang: "tr", state: "default", text: "Mednafen ile oynanır; PlayStation oyunları için varsayılan." },
                 { tag: "override-en", lang: "en", state: "override", text: "Plays with Mednafen, chosen for this game." },
                 { tag: "override-tr", lang: "tr", state: "override", text: "Mednafen ile oynanır; bu oyun için seçildi." },
-                { tag: "none-en", lang: "en", state: "none", text: "No app on this console plays PlayStation games yet." },
-                { tag: "none-tr", lang: "tr", state: "none", text: "Bu konsolda henüz PlayStation oyunlarını oynatan bir uygulama yok." },
+                { tag: "none-en", lang: "en", state: "none", text: noneLine },
+                { tag: "none-tr", lang: "tr", state: "none", text: "Bu konsolda henüz PlayStation oyunlarını oynatan bir uygulama yok. Mağaza’dan bir tane kurabilirsiniz." },
             ]
         }
         // The line under Play says which app plays the game and why, or what comes first; only "none" dims Play.
@@ -704,7 +704,8 @@ Item {
             const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 1)
-            compare(toastTexts(), ["Connect this game's drive."])
+            compare(toastTexts(), ["Cosmic Kart could not start"])
+            compare(toastDetail(toastTexts()[0]), "Connect this game's drive.")
             compare(find("detailPlayWithPicker"), null, "no picker")
             compare(requestedSpy.count, 0)
             verify(play.activeFocus, "the focus stays on Play")
@@ -720,7 +721,8 @@ Item {
             const shown = Notifications.shownCount
             keyClick(Qt.Key_Return)
             tryCompare(Notifications, "shownCount", shown + 1)
-            compare(toastTexts(), [tc.noneLine])
+            compare(toastTexts(), ["Ashen Odyssey could not start"])
+            compare(toastDetail(toastTexts()[0]), tc.noneLine)
             compare(find("detailPlayWithPicker"), null, "no picker")
             compare(requestedSpy.count, 0)
             verify(play.activeFocus)
@@ -1139,7 +1141,9 @@ Item {
             choose(tc.kart, tc.emu)
             const back = goTo(data.from, tc.kart)
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Connect this game's drive."), 2000, toastTexts().join("|"))
+            const title = Library.item(tc.kart).title + " could not start"
+            tryVerify(() => toastTexts().includes(title), 2000, toastTexts().join("|"))
+            compare(toastDetail(title), "Connect this game's drive.")
             compare(requestedSpy.count, 0)
             verify(tc.shell.currentPage !== "appDetail")
             verify(back.activeFocus)

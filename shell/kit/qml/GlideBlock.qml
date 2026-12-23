@@ -6,7 +6,10 @@ import RuyaKit
 //
 //   heading, headingName   the heading's words and objectName
 //   rows          what fades out one by one, after the heading, at the top of a scrolled column (GlideColumn `safeTop`): the
-//                 items declared inside, unless the block says better (the rows of a list)
+//                 items declared inside, unless the block says better (the rows of a list). A block with one tall child
+//                 fades it out whole as soon as its top is cut: name its pieces here
+//
+// A block without a `heading` keeps the heading's empty line.
 Column {
     id: block
 

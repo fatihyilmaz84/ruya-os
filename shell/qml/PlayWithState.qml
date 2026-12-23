@@ -28,6 +28,8 @@ PlayWithSource {
 
     // The ROM item ("rom:<entry-id>") or the system ("system:<id>"); `systemName` (PlayWithSource) is its system's display name ("Super Nintendo").
     property string itemId
+    // The system's id ("snes"), for a surface that may point at the Store's apps for it (`storeHasApps`).
+    property string system
     // Who asks now: what is stored from here on is theirs, and nothing that was under way before is.
     property string asker
     readonly property bool ofSystem: itemId.startsWith("system:")
@@ -200,6 +202,8 @@ PlayWithSource {
         }
         return ""
     }
+    // The Store's view by system lists an app that plays it (the game options' Play with opens that view).
+    readonly property bool storeHasApps: Store.catalogue.length > 0 && Store.idsForSystem(system).length > 0
     // The game page's status line under Play (RUY-1702, the RUY-838 table): which app Play starts and why, what the
     // player does first, or that nothing here plays the game; "" while loading or when Library1 does not answer (Play
     // then goes ahead and the launch's answer speaks).
@@ -208,7 +212,10 @@ PlayWithSource {
         case "default": return qsTr("Plays with %1, the default for %2 games.").arg(nameOf(app)).arg(systemName)
         case "override": return qsTr("Plays with %1, chosen for this game.").arg(nameOf(app))
         case "choose": return qsTr("Choose the app that plays this game.")
-        case "none": return qsTr("No app on this console plays %1 games yet.").arg(systemName)
+        case "none": {
+            const none = qsTr("No app on this console plays %1 games yet.").arg(systemName)
+            return storeHasApps ? none + " " + qsTr("Get one in the Store.") : none
+        }
         }
         return ""
     }

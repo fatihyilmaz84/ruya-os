@@ -570,7 +570,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+222"/>
+        <location filename="../qml/AppDetailPage.qml" line="+232"/>
         <source>Open</source>
         <translation>Open</translation>
     </message>
@@ -580,17 +580,17 @@ This can&apos;t be undone.</translation>
         <translation>Read</translation>
     </message>
     <message>
-        <location line="+76"/>
+        <location line="+77"/>
         <source>Your copy</source>
         <translation>Your copy</translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+77"/>
         <source>Games that use this copy</source>
         <translation>Games that use this copy</translation>
     </message>
     <message>
-        <location line="-153"/>
+        <location line="-158"/>
         <source>Game options</source>
         <translation>Game options</translation>
     </message>
@@ -3007,7 +3007,7 @@ This can&apos;t be undone.</translation>
         <translation>App ID</translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+83"/>
         <source>Play time for Steam games is not counted yet.</source>
         <translation>Play time for Steam games is not counted yet.</translation>
     </message>
@@ -3207,12 +3207,13 @@ This can&apos;t be undone.</translation>
         <translation>Update ready: version %1</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>The update adds: %1</source>
-        <translation>The update adds: %1</translation>
+        <location line="+10"/>
+        <source>%1 · %2 % · It keeps going if you leave this page.</source>
+        <comment>%1 is the phase, as Downloading…</comment>
+        <translation>%1 · %2 % · It keeps going if you leave this page.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="-6"/>
         <source>An admin&apos;s PIN is needed to update this app.</source>
         <translation>An admin&apos;s PIN is needed to update this app.</translation>
     </message>
@@ -3237,14 +3238,17 @@ This can&apos;t be undone.</translation>
         <translation>Needs a newer RuyaOS</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>%1 % · It keeps going if you leave this page.</source>
-        <translation>%1 % · It keeps going if you leave this page.</translation>
-    </message>
-    <message>
-        <location line="+12"/>
+        <location line="+14"/>
         <source>Start this game from Steam for now.</source>
         <translation>Start this game from Steam for now.</translation>
+    </message>
+</context>
+<context>
+    <name>GamePageItem</name>
+    <message>
+        <location filename="../qml/GamePageItem.qml" line="+217"/>
+        <source>The update adds: %1</source>
+        <translation>The update adds: %1</translation>
     </message>
 </context>
 <context>
@@ -3258,6 +3262,11 @@ This can&apos;t be undone.</translation>
         <location line="+3"/>
         <source>Rolling back…</source>
         <translation>Rolling back…</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Undoing the update…</source>
+        <translation>Undoing the update…</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -3507,7 +3516,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GamePermissions</name>
     <message>
-        <location filename="../qml/GamePermissions.qml" line="+10"/>
+        <location filename="../qml/GamePermissions.qml" line="+11"/>
         <source>This app can</source>
         <translation>This app can</translation>
     </message>
@@ -3517,7 +3526,7 @@ This can&apos;t be undone.</translation>
         <translation>This game can</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+61"/>
         <source>No special permissions.</source>
         <translation>No special permissions.</translation>
     </message>
@@ -4875,9 +4884,9 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Rolled back to the previous build</source>
+        <source>Last update undone</source>
         <comment>Toast: the rollback finished; both builds have the same version</comment>
-        <translation>Rolled back to the previous build</translation>
+        <translation>Last update undone</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -5869,7 +5878,17 @@ This can&apos;t be undone.</translation>
         <translation>Try again.</translation>
     </message>
     <message>
-        <location line="-26"/>
+        <location line="+50"/>
+        <source>Undo the last update</source>
+        <translation>Undo the last update</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>The game goes back to how it was before. Saved games and settings stay on this console.</source>
+        <translation>The game goes back to how it was before. Saved games and settings stay on this console.</translation>
+    </message>
+    <message>
+        <location line="-83"/>
         <source>Close the game to roll it back.</source>
         <translation>Close the game to roll it back.</translation>
     </message>
@@ -5941,22 +5960,12 @@ This can&apos;t be undone.</translation>
         <translation>Remove</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Roll back to the previous build</source>
-        <translation>Roll back to the previous build</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+9"/>
         <source>Roll back to %1</source>
         <translation>Roll back to %1</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>Goes back to the previous build. Saved games and settings stay on this console.</source>
-        <translation>Goes back to the previous build. Saved games and settings stay on this console.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+7"/>
         <source>Goes back to version %1. Saved games and settings stay on this console.</source>
         <translation>Goes back to version %1. Saved games and settings stay on this console.</translation>
     </message>
@@ -6010,7 +6019,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayTrust</name>
     <message>
-        <location filename="../qml/PlayTrust.qml" line="+54"/>
+        <location filename="../qml/PlayTrust.qml" line="+55"/>
         <source>Official</source>
         <translation>Official</translation>
     </message>
@@ -6033,6 +6042,11 @@ This can&apos;t be undone.</translation>
         <location line="+1"/>
         <source>Signed by key %1</source>
         <translation>Signed by key %1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Signed by %1</source>
+        <translation>Signed by %1</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -6218,7 +6232,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+185"/>
+        <location filename="../qml/PlayWithState.qml" line="+187"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
@@ -6278,7 +6292,7 @@ This can&apos;t be undone.</translation>
         <translation>This game only</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+11"/>
         <source>Plays with %1, the default for %2 games.</source>
         <translation>Plays with %1, the default for %2 games.</translation>
     </message>
@@ -6293,9 +6307,14 @@ This can&apos;t be undone.</translation>
         <translation>Choose the app that plays this game.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>No app on this console plays %1 games yet.</source>
         <translation>No app on this console plays %1 games yet.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Get one in the Store.</source>
+        <translation>Get one in the Store.</translation>
     </message>
 </context>
 <context>
@@ -6324,13 +6343,13 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PortCopyState</name>
     <message>
-        <location filename="../qml/PortCopyState.qml" line="+156"/>
+        <location filename="../qml/PortCopyState.qml" line="+160"/>
         <source>Needs your copy</source>
         <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Needs your copy</translation>
     </message>
     <message>
-        <location line="-3"/>
+        <location line="-7"/>
         <source>It plays your own copy of %1 (%2).</source>
         <translation>It plays your own copy of %1 (%2).</translation>
     </message>
@@ -6340,7 +6359,7 @@ This can&apos;t be undone.</translation>
         <translation>It plays your own copy of %1 (%2). Import it from a USB drive.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
         <source>USB drive</source>
         <translation>USB drive</translation>
     </message>
@@ -6373,12 +6392,12 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-25"/>
         <source>Connect the drive with your copy of %1.</source>
         <translation>Connect the drive with your copy of %1.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+27"/>
         <source>You didn&apos;t allow it to use your copy. Change this in Settings, Privacy, %1.</source>
         <translation>You didn&apos;t allow it to use your copy. Change this in Settings, Privacy, %1.</translation>
     </message>
@@ -7819,7 +7838,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart now</translation>
     </message>
     <message>
-        <location line="+497"/>
+        <location line="+498"/>
         <source>Could not close the running app</source>
         <translation>Could not close the running app</translation>
     </message>
@@ -7862,7 +7881,7 @@ This can&apos;t be undone.</translation>
         <translation>Resume</translation>
     </message>
     <message>
-        <location line="-2745"/>
+        <location line="-2746"/>
         <source>go to sleep</source>
         <translation>go to sleep</translation>
     </message>
@@ -7882,7 +7901,7 @@ This can&apos;t be undone.</translation>
         <translation>Restart to finish.</translation>
     </message>
     <message>
-        <location line="+330"/>
+        <location line="+331"/>
         <source>The game could not be closed</source>
         <translation>The game could not be closed</translation>
     </message>
@@ -8029,7 +8048,7 @@ This can&apos;t be undone.</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-2658"/>
+        <location line="-2659"/>
         <source>Restarting in 2 minutes</source>
         <translation>Restarting in 2 minutes</translation>
     </message>
@@ -8044,7 +8063,7 @@ This can&apos;t be undone.</translation>
         <translation>Press any button to wait</translation>
     </message>
     <message>
-        <location line="+393"/>
+        <location line="+394"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Running app</translation>
@@ -9523,9 +9542,19 @@ This can&apos;t be undone.</translation>
         <translation>Roll back</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Undo update</source>
+        <translation>Undo update</translation>
+    </message>
+    <message>
         <location line="+8"/>
         <source>Roll back %1?</source>
         <translation>Roll back %1?</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Undo the last update of %1?</source>
+        <translation>Undo the last update of %1?</translation>
     </message>
     <message>
         <location line="+63"/>

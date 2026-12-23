@@ -231,7 +231,7 @@ Item {
             compare(find("detailPrimary").dimmed, true)
             verify(find("detailPrimary").text.endsWith("…"), find("detailPrimary").text)
             verify(find("detailProgress").visible)
-            verify(/^\d+ % · It keeps going if you leave this page\.$/.test(find("detailPhase").text), find("detailPhase").text)
+            verify(/^Downloading… · \d+ % · It keeps going if you leave this page\.$/.test(find("detailPhase").text), find("detailPhase").text)
             verify(!find("detailDownload").visible)
             verify(!find("detailManage").visible, "no Manage while a job runs")
             keyClick(Qt.Key_Return)
@@ -713,16 +713,16 @@ Item {
             Play.mockSetPrevious("com.example.starhopper", 2, "1.3.0")
             openPage({ id: tc.hopper })
             tryVerify(() => find("detailRollback").visible, 5000)
-            compare(find("detailRollback").label, "Roll back to the previous build")
+            compare(find("detailRollback").label, "Undo the last update")
             DeviceSettings.language = "tr"
-            compare(find("detailRollback").label, "Önceki derlemeye geri dön")
+            compare(find("detailRollback").label, "Son güncellemeyi geri al")
             DeviceSettings.language = "en"
             openRollbackCard()
-            compare(find("uninstallLine").text, "Goes back to the previous build. Saved games and settings stay on this console.")
+            compare(find("uninstallLine").text, "The game goes back to how it was before. Saved games and settings stay on this console.")
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastWith("Rolled back to the previous build") !== undefined, 15000)
-            compare(toastWith("Rolled back to the previous build").detail, page().title)
+            tryVerify(() => toastWith("Last update undone") !== undefined, 15000)
+            compare(toastWith("Last update undone").detail, page().title)
         }
 
         function test_a_non_play_game_has_no_rollback_row() {
@@ -759,7 +759,7 @@ Item {
             tryVerify(() => page().job !== null && page().job.percent >= 40 && page().working, 15000, "Play's job is the page's job")
             verify(!find("detailRollback").visible, "no second call while it runs")
             verify(find("detailProgress").visible)
-            verify(find("detailPhase").text.startsWith("40"), find("detailPhase").text)
+            verify(find("detailPhase").text.startsWith("Rolling back… · 40 %"), find("detailPhase").text)
             compare(find("detailPrimary").text, "Rolling back…", "the button says what runs")
             Play.mockPauseJobs(false)
             tryVerify(() => !page().working, 15000)

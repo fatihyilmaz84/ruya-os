@@ -491,6 +491,7 @@ void MockLibraryBackend::reset(const QString &scenario)
             p.play = true;
             p.playTier = QStringLiteral("developer");
             p.playSigner = QStringLiteral("Example Games");
+            p.playSignerKeyId = QStringLiteral("0123456789abcdef0123456789abcdef");
             p.resolution = resolved("proton-ge GE-Proton11-13", "system", "GE-Proton10-9");
             m_versions.insert(p.id, QStringLiteral("1.4.2"));
             m_items.append(p);
@@ -581,6 +582,7 @@ void MockLibraryBackend::reset(const QString &scenario)
             for (LibraryItem *p : {&port, &pong, &tanksPort, &blipPort}) {
                 p->playTier = QStringLiteral("developer");
                 p->playSigner = QStringLiteral("Example Games");
+                p->playSignerKeyId = QStringLiteral("0123456789abcdef0123456789abcdef");
             }
             m_items.append({port, pong, europe, usa, tanksPort, tanks, blipPort, blip});
         }

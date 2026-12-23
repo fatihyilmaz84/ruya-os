@@ -126,7 +126,8 @@ Item {
             verify(!primary().dimmed)
             compare(line().text, "It plays your own copy of Pong (CHIP-8). Import it from a USB drive.")
             verify(!find("detailPortNote").visible, "nothing under the line")
-            verify(!find("detailCopySection").visible, "no Your copy section on needs (04 §5.10, decision 4)")
+            verify(find("detailCopySection").visible, "Your copy says it too, where nothing can drop it (RUY-2153)")
+            compare(find("copyRow_note").label, line().text)
             verify(!visibleBadge("detailUnavailable"))
         }
 
@@ -308,7 +309,9 @@ Item {
             verify(primary().activeFocus, "a dimmed Play keeps the focus")
             compare(line().text, "Connect the drive with your copy of Blip Quest.")
             keyClick(Qt.Key_Return)
-            tryVerify(() => toastTexts().includes("Connect the drive with your copy of Blip Quest."), 2000, "the toast says why")
+            tryVerify(() => toastTexts().includes("Blip Quest DX could not start"), 2000, "the toast names the game")
+            const toast = Notifications.model.get(toastTexts().indexOf("Blip Quest DX could not start"))
+            compare([toast.kind, toast.detail], ["warning", "Connect the drive with your copy of Blip Quest."], "and says why in the line that wraps")
             compare(launchSpy.count, 0, "nothing starts")
         }
 

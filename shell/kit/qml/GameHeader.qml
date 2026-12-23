@@ -18,7 +18,8 @@ import RuyaKit
 //               `glideMs`; nothing moves
 //
 //   logo      a picture of the title (a .play app's), drawn in the title's place once it has loaded; the title stays its
-//             accessible name, and a logo that cannot load leaves the title
+//             accessible name, and a logo that cannot load leaves the title. Drawn as it is: a dark logo, or a very tall
+//             one (it is made to fit the title's height), is hard to see
 //   itemId, title, art, game   the item, as `CoverCard` takes it: `CoverArt.pictureOf` picks the cover, else the icon, else
 //             the id's tint and the title's first letter. A picture is an absolute path or a full URL. `game`
 //             true lets a game's wide picture stand in for a missing cover
@@ -91,13 +92,14 @@ Item {
 
     // ---- the cover (04 §5.16 "Cover", "Larger UI") ----
 
-    // Under it there is room for the first block's heading and 75 of its content; where the screen is too low for that, the
-    // cover keeps its size as long as the buttons stay clear of the shade.
-    readonly property real coverBottom: Math.round(Math.max(shadeTop - 196 * u, Math.min(topEdge + 396 * u, shadeTop - 28 * u))) // token-ok: component-local, 04 §5.16
-    readonly property real coverTop: coverShown ? coverBottom - coverHeight : coverBottom
-    readonly property real coverHeight: Math.min(Theme.cardCoverHeight(Theme.cardWidthCover) * u, coverBottom - topEdge)
+    // Up to UI size 150 % there is room under it for the first block's heading and 75 of its content; above that it keeps 300 as
+    // long as the buttons stay clear of the shade. Whether it shows is decided by this size; without it the buttons stand lower.
+    readonly property real coverFoot: Math.max(shadeTop - 196 * u, Math.min(topEdge + 300 * u, shadeTop - 28 * u)) // token-ok: component-local, 04 §5.16
+    readonly property real coverHeight: Math.min(Theme.cardCoverHeight(Theme.cardWidthCover) * u, Math.round(coverFoot) - topEdge)
     readonly property real coverWidth: Math.round(coverHeight * 2 / 3)
-    readonly property bool coverShown: width - coverWidth - Theme.spaceXl * u >= 704 * u // token-ok: component-local, 04 §5.16 (the narrowest text column)
+    readonly property bool coverShown: width - coverWidth - Theme.spaceXl * u >= 840 * u // token-ok: component-local, 04 §5.16 (the whole text column: the longest row of buttons needs it)
+    readonly property real coverBottom: Math.round(coverShown ? coverFoot : shadeTop - 28 * u) // token-ok: component-local, 04 §5.16
+    readonly property real coverTop: coverShown ? coverBottom - coverHeight : coverBottom
 
     readonly property real textX: coverShown ? coverWidth + Theme.spaceXl * u : 0
     readonly property real textWidth: Math.min(840 * u, width - textX) // token-ok: component-local, 04 §5.16 (the text column)

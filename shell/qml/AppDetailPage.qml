@@ -49,6 +49,7 @@ Page {
     readonly property alias working: work.working
     readonly property alias actionPending: work.actionPending
     property alias pinStep: work.pinStep
+    property alias errorText: work.errorText
     readonly property alias primaryKind: header.primaryKind
     readonly property alias secondaryKeys: header.secondaryKeys
 
@@ -61,7 +62,8 @@ Page {
         else if (key === "import")
             Sfx.error()                 // no drive, or an import is running: the status lines say which
         else if (key === "play" && game.isPort && game.portCopy.copyState === "absent")
-            Notifications.show(game.portCopy.statusText, "info")
+            Notifications.showNamed(NamedToasts.couldNotStart, game.title, "warning", "", "",
+                                    game.portCopy.absentText(Notifications.named(game.portCopy.romName)))
         else if (key === "play" && game.romBlockedReason !== "" && game.hasItem && playGame)
             playGame(game.item.id, game.romPlay, sheets.openPicker)
     }
@@ -149,7 +151,7 @@ Page {
     }
 
     readonly property string stopKey: [header.primaryKind, header.secondaryKeys, infoSection.factKeys, game.trustShown, game.activityStop, game.screenshotsStop,
-        game.aboutShown, game.permsListed, game.permissionsShown, game.manageShown, game.uninstallShown, game.rollbackShown, game.copyKeys, game.portKeys].join("#")
+        game.aboutShown, game.permsListed, game.permissionsShown, game.manageShown, game.uninstallShown, game.rollbackShown, game.copyKeys, game.copyNote !== "", game.portKeys].join("#")
     onStopKeyChanged: Qt.callLater(ensureFocus)
 
     function moveFocus(dx, dy) {
@@ -197,6 +199,14 @@ Page {
     // button in its header opens on the first block, 04 §5.16 "No button in the header").
     property bool follow: false
     readonly property bool atRest: !follow || block === null
+    // At rest with the focus on a block that is under the hint shade (larger UI, no button in the header): the column is up just
+    // so far that the stop can be seen (04 §5.16 "No button in the header").
+    readonly property real restOffset: {
+        if (!atRest || block === null || stop === null)
+            return 0
+        const under = viewport.topOf(stop) + stop.height - viewport.viewHeight
+        return under > stop.height / 2 ? under + Theme.spaceS * u : 0
+    }
     readonly property real offset: viewport.offset
     readonly property real viewHeight: viewport.viewHeight
 
@@ -244,8 +254,8 @@ Page {
         pixelArt: from.kind === "pixel"
         cover: game.isApp ? "" : (game.item.art?.cover ?? "")
         textRight: page.marginX + header.textRight
-        textTop: header.textTop
-        coverBottom: header.coverBottom
+        textTop: header.textTop - page.restOffset
+        coverBottom: header.coverBottom - page.restOffset
         blockFocused: !page.atRest
         moving: page.moving
     }
@@ -262,6 +272,7 @@ Page {
         shadeBottom: Theme.spaceXxl * page.u     // HintShade starts this far above the content's end
         safeTop: page.marginY
         scrollTo: page.atRest ? null : page.block
+        topOffset: page.restOffset
         focusStop: page.stop
 
         Keys.onPressed: event => {
@@ -296,10 +307,11 @@ Page {
         GameLinks {
             id: copySection
             objectName: "detailCopySection"
-            visible: game.copyKeys !== ""
+            visible: game.copyKeys !== "" || game.copyNote !== ""
             u: page.u
             heading: qsTr("Your copy")
             keys: game.copyKeys
+            note: game.copyNote
             rowPrefix: "copyRow_"
             lineOf: rom => game.portCopy.copyLine(rom)
             tailOf: rom => game.portCopy.copySize(rom)
@@ -307,8 +319,9 @@ Page {
             unavailableOf: rom => game.portCopy.copyUnavailable(rom)
             onOpenRequested: itemId => page.openRequested("appDetail", { id: itemId })
             onRowFocused: row => {
-                page.focusedLink = row
-                page.stopFocused(copySection, row, false)
+                const read = row === copySection.noteItem
+                page.focusedLink = read ? null : row
+                page.stopFocused(copySection, row, read)
             }
         }
 
@@ -360,6 +373,8 @@ Page {
             visible: game.permsSectionShown
             u: page.u
             permissions: game.app.permissions ?? []
+            adds: game.updateAddsText
+            addsHighRisk: game.addsHighRisk
             isApp: game.isApp
             ready: game.detailsReady
             block.onActiveFocusChanged: if (block.activeFocus) page.stopFocused(permsSection, permsSection.block, true)

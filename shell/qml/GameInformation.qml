@@ -7,7 +7,7 @@ GlideBlock {
     id: info
 
     heading: qsTr("Information")
-    rows: Array.from({ length: repeater.count }, (_, i) => repeater.itemAt(i)).concat([steamNote])
+    rows: Array.from({ length: changes >= 0 ? repeater.count : 0 }, (_, i) => repeater.itemAt(i)).filter(f => f).concat([steamNote])
 
     required property GamePageItem about
 
@@ -54,6 +54,37 @@ GlideBlock {
     }
     readonly property string factKeys: facts.map(f => f.id).join("|")
 
+    // The facts' rows, changed one by one: a fact that stays keeps its row and the focus; the focus of one that goes is on
+    // its neighbour.
+    ListModel { id: factModel }
+    property int changes: 0
+    function sync() {
+        const keys = facts.map(f => f.id)
+        let lost = -1
+        for (let i = factModel.count - 1; i >= 0; --i) {
+            if (keys.includes(factModel.get(i).key))
+                continue
+            if (repeater.itemAt(i)?.focus)
+                lost = i
+            factModel.remove(i)
+        }
+        for (let i = 0; i < keys.length; ++i) {
+            let at = i
+            while (at < factModel.count && factModel.get(at).key !== keys[i])
+                ++at
+            if (at === factModel.count)
+                factModel.insert(i, { key: keys[i] })
+            else if (at !== i)
+                factModel.move(at, i, 1)
+        }
+        changes++
+        const next = lost < 0 ? null : repeater.itemAt(Math.min(lost, factModel.count - 1))
+        if (next)
+            next.focus = true
+    }
+    onFactKeysChanged: sync()
+    Component.onCompleted: sync()
+
     // Two columns while each has room for an app's ID beside its label.
     readonly property int columns: width >= 1300 * u ? 2 : 1 // token-ok: component-local, 04 §5.16 "Larger UI"
 
@@ -74,14 +105,14 @@ GlideBlock {
 
         Repeater {
             id: repeater
-            model: info.factKeys !== "" ? info.factKeys.split("|") : []
+            model: factModel
 
             delegate: SettingRow {
                 id: fact
-                required property string modelData
+                required property string key
                 required property int index
-                readonly property var shown: info.facts.find(f => f.id === modelData) ?? ({})
-                objectName: "fact_" + modelData
+                readonly property var shown: info.facts.find(f => f.id === key) ?? ({})
+                objectName: "fact_" + key
                 width: (info.width - Theme.spaceM * info.u * (info.columns - 1)) / info.columns
                 u: info.u
                 kind: "info"

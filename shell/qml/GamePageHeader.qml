@@ -148,7 +148,7 @@ GameHeader {
         { name: "detailUpdateReady", shown: about.hasUpdate && !jobs.working,
           text: (about.app.version ?? "") !== "" ? qsTr("Update ready: version %1").arg(about.app.version) : qsTr("Update ready") },
         { name: "detailUpdateAdds", shown: about.newPermissions.length > 0, tone: about.addsHighRisk ? "warning" : "",
-          text: qsTr("The update adds: %1").arg(about.newPermissions.map(p => PermissionText.words(p)).join(", ")) },
+          text: about.updateAddsText },
         { name: "detailAdminNote", shown: about.needsAdminPin,
           text: about.installed ? qsTr("An admin's PIN is needed to update this app.") : qsTr("An admin's PIN is needed to install this app.") },
         { name: "detailStoreDown", shown: about.storeDown && !about.noLaunch, text: qsTr("Store details are unavailable right now.") },
@@ -156,7 +156,7 @@ GameHeader {
         { name: "detailCompat", shown: !about.compatible, bold: true,
           text: about.installed ? qsTr("Needs a newer RuyaOS than this console has. It stays installed.") : qsTr("Needs a newer RuyaOS") },
         { name: "detailPhase", shown: jobs.working,
-          text: qsTr("%1 % · It keeps going if you leave this page.").arg(about.job ? about.job.percent : 0) },
+          text: qsTr("%1 · %2 % · It keeps going if you leave this page.", "%1 is the phase, as Downloading…").arg(jobs.phaseText()).arg(about.job ? about.job.percent : 0) },
         { name: "detailError", shown: jobs.errorText.length > 0, tone: "error", text: jobs.errorText }
     ]
 
@@ -174,8 +174,9 @@ GameHeader {
     // Who signed the package (a .play app), above the buttons until RUY-2156 makes it a fact.
     Item {
         width: trustRow.width
-        visible: header.about.trustShown
-        height: header.about.trustShown ? trustRow.height + (header.jobs.working ? Theme.spaceS * header.u : 0) : 0
+        readonly property bool signerShown: header.about.trustShown && (header.trust.line ?? "") !== ""
+        visible: signerShown
+        height: signerShown ? trustRow.height + (header.jobs.working ? Theme.spaceS * header.u : 0) : 0
 
         TrustRow {
             id: trustRow

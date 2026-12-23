@@ -543,7 +543,7 @@ Item {
             const u = app.u
             const vh = 1080 / data.ui
             const shade = vh * 0.95 - 128
-            const bottom = Math.max(shade - 196, Math.min(vh * 0.05 + 24 + 396, shade - 28))
+            const bottom = data.ui < 2 ? Math.max(shade - 196, Math.min(vh * 0.05 + 24 + 300, shade - 28)) : shade - 28
             const at = item => item.mapToItem(app, 0, 0)
             fuzzyCompare(child(app, "hintShade").y / u, shade, 0.01)
             fuzzyCompare(at(header).x, app.marginX, 0.01)

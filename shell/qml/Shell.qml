@@ -1117,7 +1117,8 @@ FocusScope {
         playDecisions += 1
         const reason = playWith ? playWith.blockedReason(Library.item(itemId)) : ""
         if (reason !== "") {
-            Notifications.show(reason, "info")
+            // A warning: its detail wraps, so the reason is never cut.
+            Notifications.showNamed(NamedToasts.couldNotStart, Library.item(itemId).title ?? "", "warning", "", "", reason)
             return false
         }
         if (playWith && playWith.state === "choose") {

@@ -151,6 +151,10 @@ Item {
         : TextTemplate.fill(qsTr("It plays your own copy of %1 (%2). Import it from a USB drive."), romName, romDetail)
     readonly property string unknownText: language === undefined ? ""
         : TextTemplate.fill(qsTr("It plays your own copy of %1 (%2)."), romName, romDetail)
+    // `name`: the game's, cut for a toast.
+    function absentText(name) {
+        return language === undefined ? "" : qsTr("Connect the drive with your copy of %1.").arg(name)
+    }
     // The badge of a port with no copy ("" in every other state).
     readonly property string badgeText: language === undefined || match !== "needs" ? ""
         : qsTr("Needs your copy", "A game's state badge: a port that plays the player's own copy of a game, which the player has not added yet")
@@ -175,7 +179,7 @@ Item {
         case "unknown": return unknownText
         case "has": return qsTr("Uses your copy of %1.").arg(romName)
         case "several": return qsTr("You have %n versions it accepts. It asks which one the first time it starts.", "", matchIds.length)
-        case "absent": return qsTr("Connect the drive with your copy of %1.").arg(romName)
+        case "absent": return absentText(romName)
         case "denied": return qsTr("You didn't allow it to use your copy. Change this in Settings, Privacy, %1.").arg(title)
         }
         return ""

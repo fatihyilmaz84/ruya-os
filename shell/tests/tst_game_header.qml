@@ -144,16 +144,18 @@ Item {
             const u = screen.u
             // 04 §5.16 "Cover", in design px of this UI size.
             const vh = 1080 / data.ui, top = vh * 0.05 + 24, shade = vh * 0.95 - 128
-            const bottom = Math.max(shade - 196, Math.min(top + 396, shade - 28))
-            fuzzyCompare(head.coverBottom / u, bottom, 1)
+            const bottom = Math.max(shade - 196, Math.min(top + 300, shade - 28))
+            const shown = data.ui < 1.75
+            const height = Math.min(396, bottom - top)
+            fuzzyCompare(head.coverBottom / u, shown ? bottom : shade - 28, 1)
             compare(head.height, head.coverBottom)
-            compare(head.cover.visible, data.ui < 1.75, "the cover gives way at 175 and 200 %")
+            compare(head.cover.visible, shown, "the cover gives way at 175 and 200 %")
             if (head.cover.visible) {
-                fuzzyCompare(head.cover.width, 264 * u, 1)
-                fuzzyCompare(head.cover.height, 396 * u, 1)
+                fuzzyCompare(head.cover.width, height * 2 / 3 * u, 1)
+                fuzzyCompare(head.cover.height, height * u, 1)
                 fuzzyCompare(head.cover.y + head.cover.height, head.coverBottom, 0.01)
                 fuzzyCompare(head.textX, head.cover.x + head.cover.width + Theme.spaceXl * u, 0.01)
-                verify(head.textWidth >= 704 * u)
+                fuzzyCompare(head.textWidth, 840 * u, 0.01, "the whole text column")
             } else {
                 compare(head.textX, 0)
             }

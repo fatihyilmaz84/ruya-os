@@ -31,7 +31,7 @@ Item {
             return qsTr("Waiting…")
         // Play's job record has no kind: only a rollback this page asked for says so (the page's own `kind`).
         if (jobs.kind === "rollback")
-            return qsTr("Rolling back…")
+            return jobs.about.previous !== null && jobs.about.previousVersion === "" ? qsTr("Undoing the update…") : qsTr("Rolling back…")
         switch (jobs.about.job.phase) {
         case "download": return qsTr("Downloading…")
         case "install": return qsTr("Installing…")
@@ -144,13 +144,19 @@ Item {
 
     // A .play app was removed while another page covered this one.
     property bool closeWhenShown: false
+    function closeUncovered() {
+        if (!jobs.owner.enabled || !jobs.closeWhenShown)
+            return
+        jobs.closeWhenShown = false
+        jobs.owner.backRequested()
+    }
     Connections {
         target: jobs.owner
         function onEnabledChanged() {
-            if (jobs.owner.enabled && jobs.closeWhenShown) {
-                jobs.closeWhenShown = false
-                jobs.owner.backRequested()
-            }
+            // Later in this turn, before a frame: closing the page disables its slot, which is only just being enabled
+            // (a binding loop on the slot's `enabled`, RUY-2070).
+            if (jobs.owner.enabled && jobs.closeWhenShown)
+                Qt.callLater(jobs.closeUncovered)
         }
         function onActiveFocusChanged() {
             if (jobs.owner.activeFocus)

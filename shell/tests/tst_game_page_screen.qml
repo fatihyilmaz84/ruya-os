@@ -114,9 +114,6 @@ Item {
             const heading = part("screenshotsHeading")
             fuzzyCompare(at(first).y, header.coverBottom + Theme.spaceXxl * u, 1, "Screenshots is the first block")
             if (data.ui <= 150) {
-                // The kit's cover rule keeps the full cover at 150 % and leaves no room: the lead's question on RUY-2153.
-                if (data.ui === 150)
-                    expectFail(data.tag, "04 §5.16 \"Cover\": no room under the full cover at 150 %")
                 verify(at(heading).y + heading.height < shade && at(part("screenshotStrip")).y + Theme.spaceM * u + 28 * u <= shade,
                        "its heading and some of its content show")
             }
@@ -270,6 +267,66 @@ Item {
             compare(page().offset, 0)
         }
 
+        // Left and Right walk the facts of a page at rest and leave the header where it is.
+        function test_left_and_right_keep_a_page_at_rest() {
+            start()
+            open({ id: tc.steam }, "fact_source")
+            keyClick(Qt.Key_Right)
+            verify(part("fact_steamId").activeFocus)
+            verify(page().atRest && !find("detailArtwork").blockFocused)
+            compare(page().offset, 0)
+            keyClick(Qt.Key_Left)
+            verify(part("fact_source").activeFocus)
+            verify(page().atRest)
+            compare(page().offset, 0)
+        }
+
+        // The focus of a page with no button is never out of sight: at a large UI size the page opens scrolled so far.
+        function test_a_page_with_no_button_shows_its_focus_data() {
+            const rows = []
+            for (const h of [720, 1080])
+                for (const ui of [100, 125, 150, 200])
+                    rows.push({ tag: h + "p " + ui + " %", w: h * 16 / 9, h: h, ui: ui })
+            return rows
+        }
+        function test_a_page_with_no_button_shows_its_focus(data) {
+            host.width = data.w
+            host.height = data.h
+            Display.setUiScale(data.ui)
+            start()
+            open({ id: tc.steam }, "fact_source")
+            const fact = part("fact_source")
+            glided()
+            verify(page().atRest)
+            compare(page().offset > 0, data.ui === 200, "only where it has to: " + page().offset)
+            const seen = find("hintShade").y - at(fact).y
+            verify(seen >= fact.height / 2, "the fact is over the shade: " + seen)
+            if (data.ui === 200)
+                verify(seen >= fact.height, "all of it")
+            verify(at(fact).y >= tc.shell.marginY)
+            keyClick(Qt.Key_Down)
+            verify(!page().atRest && fact.activeFocus)
+        }
+
+        // The facts change under the focus (an install ends): a fact that stays keeps it, and one that goes gives it to its
+        // neighbour.
+        function test_a_fact_keeps_the_focus_when_the_facts_change_data() {
+            return [{ tag: "stays", from: "fact_license", to: "fact_license" }, { tag: "goes", from: "fact_downloadSize", to: "fact_size" }]
+        }
+        function test_a_fact_keeps_the_focus_when_the_facts_change(data) {
+            start()
+            open({ appId: "org.example.Racer" })
+            tryVerify(() => part(data.from) !== null)
+            part(data.from).forceActiveFocus()
+            Store.install("org.example.Racer")
+            tryVerify(() => part("fact_size") !== null && part("fact_downloadSize") === null, 8000, "installed")
+            tryVerify(() => part(data.to).activeFocus, 2000, "the focus is on " + tc.shell.Window.activeFocusItem)
+            wait(50)            // the page's own look at its stops comes later in the turn
+            verify(part(data.to).activeFocus)
+            const shown = part("detailInformation").stopRows().reduce((all, row) => all.concat(row), []).map(f => f.objectName)
+            compare(shown, part("detailInformation").facts.map(f => "fact_" + f.id), "in reading order")
+        }
+
         // A block that leaves while it has the focus: the page is at rest on its first button again.
         function test_a_block_that_goes_leaves_the_page_at_rest() {
             start()
@@ -281,6 +338,78 @@ Item {
             tryVerify(() => part("detailPrimary").activeFocus, 5000)
             verify(page().atRest)
             compare(page().offset, 0)
+        }
+
+        // ---- what the player must be able to read (04 §5.16 "Room") ----
+
+        function readsBelow(name, text) {
+            for (let i = 0; i < 30 && !part(name).activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            verify(part(name).activeFocus, name + " is a stop")
+            glided()
+            verify(at(text).y >= tc.shell.marginY - 0.5 && at(text).y + text.height <= find("hintBar").y, "its words are on the screen")
+            verify(!text.truncated)
+        }
+
+        // The header may have no room for what a port needs: Your copy says it, at every size.
+        function test_a_port_says_which_copy_it_needs_data() {
+            const rows = []
+            for (const ui of [100, 150, 200])
+                for (const lang of ["en", "tr"])
+                    rows.push({ tag: ui + " % " + lang, ui: ui, lang: lang })
+            return rows
+        }
+        function test_a_port_says_which_copy_it_needs(data) {
+            Display.setUiScale(data.ui)
+            DeviceSettings.language = data.lang
+            Library.resetMockForTests("romports")
+            start()
+            open({ id: "flatpak:play.com.example.pongremix" })
+            const note = part("copyRow_note")
+            compare(note.label, page().portCopy.needsText)
+            readsBelow("copyRow_note", findChild(note, "copyNoteText"))
+            verify(page().hints.length === 1, "A does nothing on it")
+        }
+
+        // What an update adds can always be read before Update is pressed, whatever else the header has to say.
+        function test_an_updates_new_permissions_can_be_read_data() {
+            return [{ tag: "100 %", ui: 100, error: false }, { tag: "100 %, an error", ui: 100, error: true },
+                    { tag: "200 %", ui: 200, error: false }, { tag: "200 %, an error", ui: 200, error: true }]
+        }
+        function test_an_updates_new_permissions_can_be_read(data) {
+            Display.setUiScale(data.ui)
+            Library.resetMockForTests("chess")
+            start()
+            open({ id: "flatpak:org.example.Chess" })
+            verify(page().needsAdminPin, "a Standard profile")
+            if (data.error) {
+                page().errorText = "It didn't work. Try again."
+                verify(part("detailError").visible)
+                verify(!part("detailUpdateAdds").visible, "the header has no room for it")
+            }
+            const added = part("permissionsAdded")
+            verify(added.text.startsWith("The update adds: "), added.text)
+            verify(Qt.colorEqual(added.color, Theme.warningText))
+            readsBelow("detailPermissions", added)
+        }
+
+        // One question per opening to each service (04 §5.16).
+        SignalSpy { id: loadedSpy; target: Store; signalName: "appLoaded" }
+        SignalSpy { id: answeredSpy; target: Play; signalName: "answered" }
+        function test_an_opening_asks_once() {
+            Library.resetMockForTests("play")
+            start()
+            loadedSpy.clear()
+            open({ appId: "org.example.Racer" })
+            wait(200)           // a second question's answer would be here
+            compare(loadedSpy.count, 1)
+            tc.shell.closePage()
+            tryCompare(tc.shell, "currentPage", "")
+            answeredSpy.clear()
+            open({ id: tc.hopper })
+            tryVerify(() => answeredSpy.count > 0, 2000)
+            wait(200)
+            compare(answeredSpy.signalArguments.filter(a => a[0] === "previous").length, 1)
         }
 
         // ---- the header's words ----
@@ -399,6 +528,35 @@ Item {
             compare(find("wallpaperLayer").visible, true)
         }
 
+        // While the page fades and slides in, its artwork is not all of the screen yet: the console's background is still there.
+        function test_the_console_background_stays_until_the_page_stands_data() {
+            return [{ tag: "theme", wallpaper: "" }, { tag: "wallpaper", wallpaper: "dusk" }]
+        }
+        function test_the_console_background_stays_until_the_page_stands(data) {
+            Library.resetMockForTests("play")
+            DeviceSettings.wallpaper = data.wallpaper
+            start()
+            open({ id: tc.hopper })
+            const art = find("detailArtwork")
+            tryVerify(() => art.covering, 3000)
+            tc.shell.openPage("activityGame", { appId: page().appId })
+            tryVerify(() => tc.shell.currentPage === "activityGame" && slot().settled, 3000)
+            Theme.motionFactor = 1.0        // the fade is the subject
+            tc.shell.closePage()
+            let moments = 0
+            tryVerify(() => {
+                if (slot().settled)
+                    return true
+                if (art.covering) {
+                    moments++
+                    verify(data.wallpaper === "" ? find("backdrop").shown : find("wallpaperLayer").visible)
+                }
+                return false
+            }, 3000)
+            verify(moments > 0, "looked while it moved")
+            tryVerify(() => data.wallpaper === "" ? !find("backdrop").shown : !find("wallpaperLayer").visible, 2000)
+        }
+
         // An item without a picture keeps the console's background, as every page has it.
         function test_without_a_picture_the_console_background_stays() {
             start()
@@ -461,7 +619,7 @@ Item {
             { name: "play-shots", mock: "playart:" + artFixtures, params: { id: tc.hopper }, go: () => down(1) },
             { name: "play-information", mock: "playart:" + artFixtures, params: { id: tc.hopper }, go: () => downTo("fact_appId") },
             { name: "play-manage", mock: "playart:" + artFixtures, params: { id: tc.hopper }, go: () => downTo("detailUninstall") },
-            { name: "installed", mock: "art:" + artFixtures, params: { id: tc.puzzle } },
+            { name: "installed", mock: "art:" + artFixtures, params: { id: "flatpak:org.example.Racer" } },
             { name: "activity", mock: "art:" + artFixtures, params: { id: tc.puzzle }, go: () => downTo("detailActivity") },
             { name: "not-installed", mock: "", params: { appId: "org.example.Racer" } },
             { name: "job", mock: "", params: { appId: "org.example.Racer" }, before: () => {
@@ -474,12 +632,15 @@ Item {
                 tryVerify(() => part("detailRunning").visible, 2000)
             } },
             { name: "update", mock: "chess", params: { id: "flatpak:org.example.Chess" } },
+            { name: "update-permissions", mock: "chess", params: { id: "flatpak:org.example.Chess" }, go: () => downTo("detailPermissions") },
             { name: "steam", mock: "art:" + artFixtures, params: { id: tc.steam }, focus: "fact_source" },
             { name: "steam-down", mock: "art:" + artFixtures, params: { id: tc.steam }, focus: "fact_source", go: () => down(1) },
             { name: "rom-cover", mock: "romart:" + artFixtures, params: { id: "rom:0123456789abcdef0123456789abcdef" } },
             { name: "rom-cover-down", mock: "romart:" + artFixtures, params: { id: "rom:0123456789abcdef0123456789abcdef" }, go: () => down(1) },
             { name: "drive-away", mock: "roms", params: { id: "rom:fedcba9876543210fedcba9876543210" } },
             { name: "needs-copy", mock: "romports", params: { id: "flatpak:play.com.example.pongremix" } },
+            { name: "needs-copy-section", mock: "romports", params: { id: "flatpak:play.com.example.pongremix" }, go: () => downTo("copyRow_note") },
+            { name: "copy-away", mock: "romports", params: { id: "flatpak:play.com.example.blipquestdx" }, go: () => keyClick(Qt.Key_Return) },
             { name: "needs-copy-guest", mock: "romports", profile: "p3", params: { id: "flatpak:play.com.example.pongremix" }, focus: "detailTrustRow" },
             { name: "app", mock: "unlisted", params: { id: "flatpak:org.example.Unlisted" } }
         ]

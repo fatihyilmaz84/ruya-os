@@ -49,6 +49,7 @@ Item {
     readonly property PlayWithState romPlay: PlayWithState {
         itemId: about.isRom ? InstallationText.romOf(about.item) : ""
         systemName: about.isRom ? (about.item.romSystemName ?? "") : ""
+        system: about.isRom ? (about.item.romSystem ?? "") : ""
     }
     // Why Play of a ROM cannot start now ("" when it can): the drive first, then no app at all.
     readonly property string romBlockedReason: isRom ? romPlay.blockedReason(item) : ""
@@ -149,7 +150,7 @@ Item {
     readonly property bool screenshotsShown: (hasRecord && !isSteam && (screenshots.length > 0 || screenshotsLoading)) || playShots.length > 0 || playTrailer !== null
     readonly property bool screenshotsStop: screenshotsShown && (screenshots.length > 0 || playTrailer !== null)
     readonly property bool permsSectionShown: hasRecord && !isSteam && !detailsFailed
-    readonly property bool permsListed: permsSectionShown && (app.permissions ?? []).length > 0
+    readonly property bool permsListed: permsSectionShown && ((app.permissions ?? []).length > 0 || newPermissions.length > 0)
     readonly property bool manageShown: (uninstallConfirm?.canUninstall(appId) ?? false) && installed && !isSteam && !working
     // What the app may do on this console (RUY-744): every installed Flatpak has it, a .play app too (RUY-854), whether or
     // not the Store lists it (the service lists an app it finds installed; the page does not wait for that).
@@ -160,7 +161,7 @@ Item {
     // rollback ends, so a page costs a read per change, never one per frame or per row.
     property var previous: null
     // The kept build's version for the player; "" when it reads as the installed one's (only the build number orders updates,
-    // so two builds may carry the same version), and the words then say "the previous build".
+    // so two builds may carry the same version), and the words then speak of the last update.
     readonly property string previousVersion: {
         const kept = previous?.version ?? ""
         const now = installations.find(i => i.play === true && i.id.endsWith(":" + appId))?.version ?? ""
@@ -172,7 +173,7 @@ Item {
         else
             previous = null
     }
-    onInstalledChanged: askPrevious()
+    onInstalledChanged: if (opened) askPrevious()
     Connections {
         target: Play
         function onAvailableChanged() { about.askPrevious() }
@@ -211,6 +212,19 @@ Item {
     onPlayNameChanged: if (playName !== "") keptPlayName = playName
     readonly property string title: isPlay ? (playName || keptPlayName) : hasRecord ? (app.name ?? "") : hasItem ? (item.title ?? "") : (appId.split(".").pop() ?? "")
 
+    // The words for what an update adds, shown in the header and, where they are never dropped, in This game can.
+    readonly property string updateAddsText: newPermissions.length === 0 ? ""
+        : qsTr("The update adds: %1").arg(newPermissions.map(p => PermissionText.words(p)).join(", "))
+    // Your copy of a port that has none yet: what it needs, as the header may have no room for that (04 §5.16 "Room").
+    readonly property string copyNote: portCopy.match === "needs" ? portCopy.needsText : ""
+
+    // The first questions are asked once, when the page is made: the app's id, too, is set by then.
+    property bool opened: false
+    function ask() {
+        loadDetails()
+        askPrevious()
+    }
+
     function loadDetails() {
         detailsReady = false
         detailsFailed = false
@@ -225,14 +239,14 @@ Item {
     Component.onCompleted: {
         if (liveAppId !== "")
             keptAppId = liveAppId
-        loadDetails()
-        askPrevious()
+        opened = true
+        ask()
     }
-    onHasUpdateChanged: loadDetails()      // an update just finished: its permissions are the app's now
+    onHasUpdateChanged: if (opened) loadDetails()      // an update just finished: its permissions are the app's now
     onAppIdChanged: {
         previous = null
-        loadDetails()
-        askPrevious()
+        if (opened)
+            ask()
     }
 
     Connections {

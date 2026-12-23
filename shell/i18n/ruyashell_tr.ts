@@ -561,7 +561,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>AppDetailPage</name>
     <message>
-        <location filename="../qml/AppDetailPage.qml" line="+222"/>
+        <location filename="../qml/AppDetailPage.qml" line="+232"/>
         <source>Open</source>
         <translation>Aç</translation>
     </message>
@@ -571,17 +571,17 @@ Bu geri alınamaz.</translation>
         <translation>Oku</translation>
     </message>
     <message>
-        <location line="+76"/>
+        <location line="+77"/>
         <source>Your copy</source>
         <translation>Kopyanız</translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+77"/>
         <source>Games that use this copy</source>
         <translation>Bu kopyayı kullanan oyunlar</translation>
     </message>
     <message>
-        <location line="-153"/>
+        <location line="-158"/>
         <source>Game options</source>
         <translation>Oyun seçenekleri</translation>
     </message>
@@ -2995,7 +2995,7 @@ Bu geri alınamaz.</translation>
         <translation>Uygulama kimliği</translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+83"/>
         <source>Play time for Steam games is not counted yet.</source>
         <translation>Steam oyunlarının oynama süresi henüz sayılmıyor.</translation>
     </message>
@@ -3194,12 +3194,13 @@ Bu geri alınamaz.</translation>
         <translation>Güncelleme hazır: sürüm %1</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>The update adds: %1</source>
-        <translation>Güncelleme şunları ekliyor: %1</translation>
+        <location line="+10"/>
+        <source>%1 · %2 % · It keeps going if you leave this page.</source>
+        <comment>%1 is the phase, as Downloading…</comment>
+        <translation>%1 · %%2 · Bu sayfadan çıksanız da sürer.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="-6"/>
         <source>An admin&apos;s PIN is needed to update this app.</source>
         <translation>Bu uygulamayı güncellemek için bir yöneticinin PIN&apos;i gerekir.</translation>
     </message>
@@ -3224,14 +3225,17 @@ Bu geri alınamaz.</translation>
         <translation>Daha yeni bir RuyaOS gerekiyor</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>%1 % · It keeps going if you leave this page.</source>
-        <translation>%%1 · Bu sayfadan çıksanız da sürer.</translation>
-    </message>
-    <message>
-        <location line="+12"/>
+        <location line="+14"/>
         <source>Start this game from Steam for now.</source>
         <translation>Bu oyunu şimdilik Steam&apos;den başlatın.</translation>
+    </message>
+</context>
+<context>
+    <name>GamePageItem</name>
+    <message>
+        <location filename="../qml/GamePageItem.qml" line="+217"/>
+        <source>The update adds: %1</source>
+        <translation>Güncelleme şunları ekliyor: %1</translation>
     </message>
 </context>
 <context>
@@ -3245,6 +3249,11 @@ Bu geri alınamaz.</translation>
         <location line="+3"/>
         <source>Rolling back…</source>
         <translation>Geri dönülüyor…</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Undoing the update…</source>
+        <translation>Güncelleme geri alınıyor…</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -3492,7 +3501,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GamePermissions</name>
     <message>
-        <location filename="../qml/GamePermissions.qml" line="+10"/>
+        <location filename="../qml/GamePermissions.qml" line="+11"/>
         <source>This app can</source>
         <translation>Bu uygulama şunları yapabilir</translation>
     </message>
@@ -3502,7 +3511,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu oyun şunları yapabilir</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+61"/>
         <source>No special permissions.</source>
         <translation>Özel bir izni yok.</translation>
     </message>
@@ -4076,7 +4085,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>Signed by key %1</source>
-        <translation>anahtar %1 imzalı</translation>
+        <translation>İmzalayan anahtar: %1</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -4840,9 +4849,9 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Rolled back to the previous build</source>
+        <source>Last update undone</source>
         <comment>Toast: the rollback finished; both builds have the same version</comment>
-        <translation>Önceki derlemeye geri dönüldü</translation>
+        <translation>Son güncelleme geri alındı</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -5829,7 +5838,17 @@ Bu geri alınamaz.</translation>
         <translation>Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="-26"/>
+        <location line="+50"/>
+        <source>Undo the last update</source>
+        <translation>Son güncellemeyi geri al</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>The game goes back to how it was before. Saved games and settings stay on this console.</source>
+        <translation>Oyun önceki hâline döner. Kayıtlı oyunlar ve ayarlar bu konsolda kalır.</translation>
+    </message>
+    <message>
+        <location line="-83"/>
         <source>Close the game to roll it back.</source>
         <translation>Geri almak için önce oyunu kapatın.</translation>
     </message>
@@ -5901,22 +5920,12 @@ Bu geri alınamaz.</translation>
         <translation>Kaldır</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Roll back to the previous build</source>
-        <translation>Önceki derlemeye geri dön</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+9"/>
         <source>Roll back to %1</source>
         <translation>%1 sürümüne geri dön</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>Goes back to the previous build. Saved games and settings stay on this console.</source>
-        <translation>Önceki derlemeye geri döner. Kayıtlı oyunlar ve ayarlar bu konsolda kalır.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+7"/>
         <source>Goes back to version %1. Saved games and settings stay on this console.</source>
         <translation>%1 sürümüne geri döner. Kayıtlı oyunlar ve ayarlar bu konsolda kalır.</translation>
     </message>
@@ -5970,14 +5979,14 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayTrust</name>
     <message>
-        <location filename="../qml/PlayTrust.qml" line="+54"/>
+        <location filename="../qml/PlayTrust.qml" line="+55"/>
         <source>Official</source>
         <translation>Resmi</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Signed by %1 and the RuyaOS store</source>
-        <translation>%1 ve RuyaOS mağazası imzalı</translation>
+        <translation>İmzalayan: %1 ve RuyaOS mağazası</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -5987,12 +5996,17 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+1"/>
         <source>Signed by %1 · key %2</source>
-        <translation>%1 imzalı · anahtar %2</translation>
+        <translation>İmzalayan: %1 · anahtar %2</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Signed by key %1</source>
-        <translation>anahtar %1 imzalı</translation>
+        <translation>İmzalayan anahtar: %1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Signed by %1</source>
+        <translation>İmzalayan: %1</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -6178,7 +6192,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PlayWithState</name>
     <message>
-        <location filename="../qml/PlayWithState.qml" line="+185"/>
+        <location filename="../qml/PlayWithState.qml" line="+187"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
@@ -6238,7 +6252,7 @@ Bu geri alınamaz.</translation>
         <translation>Yalnızca bu oyun</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+11"/>
         <source>Plays with %1, the default for %2 games.</source>
         <translation>%1 ile oynanır; %2 oyunları için varsayılan.</translation>
     </message>
@@ -6253,9 +6267,14 @@ Bu geri alınamaz.</translation>
         <translation>Bu oyunu oynatacak uygulamayı seçin.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>No app on this console plays %1 games yet.</source>
         <translation>Bu konsolda henüz %1 oyunlarını oynatan bir uygulama yok.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Get one in the Store.</source>
+        <translation>Mağaza’dan bir tane kurabilirsiniz.</translation>
     </message>
 </context>
 <context>
@@ -6284,13 +6303,13 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PortCopyState</name>
     <message>
-        <location filename="../qml/PortCopyState.qml" line="+156"/>
+        <location filename="../qml/PortCopyState.qml" line="+160"/>
         <source>Needs your copy</source>
         <comment>A game&apos;s state badge: a port that plays the player&apos;s own copy of a game, which the player has not added yet</comment>
         <translation>Kopyanız gerekli</translation>
     </message>
     <message>
-        <location line="-3"/>
+        <location line="-7"/>
         <source>It plays your own copy of %1 (%2).</source>
         <translation>Kendi %1 kopyanızla oynanır (%2).</translation>
     </message>
@@ -6300,7 +6319,7 @@ Bu geri alınamaz.</translation>
         <translation>Kendi %1 kopyanızla oynanır (%2). Bir USB sürücüden içe aktarın.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
         <source>USB drive</source>
         <translation>USB sürücü</translation>
     </message>
@@ -6332,12 +6351,12 @@ Bu geri alınamaz.</translation>
         </translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-25"/>
         <source>Connect the drive with your copy of %1.</source>
         <translation>Kendi %1 kopyanızın sürücüsünü takın.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+27"/>
         <source>You didn&apos;t allow it to use your copy. Change this in Settings, Privacy, %1.</source>
         <translation>Kopyanızı kullanmasına izin vermediniz. Bunu Ayarlar, Gizlilik, %1 bölümünden değiştirebilirsiniz.</translation>
     </message>
@@ -7768,7 +7787,7 @@ Bu geri alınamaz.</translation>
         <translation>Şimdi yeniden başlat</translation>
     </message>
     <message>
-        <location line="+497"/>
+        <location line="+498"/>
         <source>Could not close the running app</source>
         <translation>Çalışan uygulama kapatılamadı</translation>
     </message>
@@ -7811,7 +7830,7 @@ Bu geri alınamaz.</translation>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-2745"/>
+        <location line="-2746"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -7831,7 +7850,7 @@ Bu geri alınamaz.</translation>
         <translation>Bitirmek için yeniden başlatın.</translation>
     </message>
     <message>
-        <location line="+330"/>
+        <location line="+331"/>
         <source>The game could not be closed</source>
         <translation>Oyun kapatılamadı</translation>
     </message>
@@ -7978,7 +7997,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-2658"/>
+        <location line="-2659"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -7993,7 +8012,7 @@ Bu geri alınamaz.</translation>
         <translation>Beklemek için bir düğmeye bas</translation>
     </message>
     <message>
-        <location line="+393"/>
+        <location line="+394"/>
         <location line="+103"/>
         <source>Running app</source>
         <translation>Çalışan uygulama</translation>
@@ -9468,9 +9487,19 @@ Bu geri alınamaz.</translation>
         <translation>Geri dön</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>Undo update</source>
+        <translation>Güncellemeyi geri al</translation>
+    </message>
+    <message>
         <location line="+8"/>
         <source>Roll back %1?</source>
         <translation>%1 eski sürüme dönsün mü?</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Undo the last update of %1?</source>
+        <translation>%1 için son güncelleme geri alınsın mı?</translation>
     </message>
     <message>
         <location line="+63"/>

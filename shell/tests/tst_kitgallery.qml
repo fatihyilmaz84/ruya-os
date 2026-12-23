@@ -1229,16 +1229,18 @@ Item {
             compare(findChild(area, "fadeRowB").mapToItem(findChild(area, "fadeRowA"), 0, 0).y, 200 + Theme.spaceS)
         }
 
+        function fadeShows(area, names) {
+            for (const name of ["fadeHeader", "fadeHeading", "fadeRowA", "fadeRowB", "fadeRowC", "fadeLast"])
+                tryCompare(findChild(area, name), "opacity", names.includes(name) ? 1 : 0, 2000, name)
+        }
+
         // Nothing is half cut at the screen's top (04 §5.16): what starts above the safe area fades out, piece by piece, a block
         // over the resting line as a whole; what holds the focus never does; at the column's top all of it shows.
         function test_glidecolumn_fades_what_starts_above_the_safe_area() {
             const area = createTemporaryObject(fadeHost, stage)
             const glide = area.glide
             const part = name => findChild(area, name)
-            const shows = names => {
-                for (const name of ["fadeHeader", "fadeHeading", "fadeRowA", "fadeRowB", "fadeRowC", "fadeLast"])
-                    tryCompare(part(name), "opacity", names.includes(name) ? 1 : 0, 2000, name)
-            }
+            const shows = names => fadeShows(area, names)
             tryCompare(area.info, "y", 300 + Theme.spaceXxl)
             compare(glide.restAt, 54 + Theme.spaceXxl, "headings rest spaceXxl under the safe area's top")
             shows(["fadeHeader", "fadeHeading", "fadeRowA", "fadeRowB", "fadeRowC", "fadeLast"])

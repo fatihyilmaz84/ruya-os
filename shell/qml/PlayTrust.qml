@@ -49,14 +49,15 @@ QtObject {
         const state = stateOf(info)
         const name = info ? (info.signerName ?? "") : ""
         const key = shortKey(info ? info.signerKeyId : "")
+        const signed = name !== "" || key !== ""        // else nothing says who signed it: no line and no sheet
         switch (state) {
         case "official":
-            return { state: state, kind: "success", solid: true, badge: qsTr("Official"), icon: "check_circle", iconError: false, bad: false, opensSheet: true,
-                     line: qsTr("Signed by %1 and the RuyaOS store").arg(name !== "" ? name : key) }
+            return { state: state, kind: "success", solid: true, badge: qsTr("Official"), icon: "check_circle", iconError: false, bad: false, opensSheet: signed,
+                     line: !signed ? "" : qsTr("Signed by %1 and the RuyaOS store").arg(name !== "" ? name : key) }
         case "developer":
-            return { state: state, kind: "warning", solid: true, badge: qsTr("Developer"), icon: "info", iconError: false, bad: false, opensSheet: true,
-                     line: name !== "" && key !== "" ? qsTr("Signed by %1 · key %2").arg(name).arg(key)
-                         : qsTr("Signed by key %1").arg(key) }
+            return { state: state, kind: "warning", solid: true, badge: qsTr("Developer"), icon: "info", iconError: false, bad: false, opensSheet: signed,
+                     line: !signed ? "" : name !== "" && key !== "" ? qsTr("Signed by %1 · key %2").arg(name).arg(key)
+                         : key !== "" ? qsTr("Signed by key %1").arg(key) : qsTr("Signed by %1").arg(name) }
         case "changed":
             return { state: state, kind: "error", solid: true, badge: qsTr("Changed since signed"), icon: "error", iconError: true, bad: true, opensSheet: false,
                      line: qsTr("This package was changed after it was signed.") }
