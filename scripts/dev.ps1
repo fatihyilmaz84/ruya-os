@@ -3459,15 +3459,14 @@ function Test-ApiChangelog {
 
 # RUY-158: every public element of org.ruyaos.Platform1.xml has a conformance case. The public
 # elements come from the apis.json that Test-DevDocs wrote (lint-dev-docs.ps1, the one parser of
-# the stability tags), which runs here when it has not yet (`step Test-Conformance` in a fresh worktree);
-# the cases from ruya-platform-conformance. The run against the mock needs a
+# the stability tags; not run here, as this step reads no docs: test-parts.json); the
+# cases from ruya-platform-conformance. The run against the mock needs a
 # Linux session bus (scripts/conformance.sh, CI's samples job).
 function Test-Conformance {
     Step "Platform conformance coverage (a case for every public Platform1 element)"
     $apis = Join-Path $Repo "output\apis.json"
-    if (-not (Test-Path $apis)) { & (Join-Path $PSScriptRoot "lint-dev-docs.ps1") | Out-Host }
     if (-not (Test-Path $apis)) {
-        Record "conformance coverage (lint-dev-docs.ps1 wrote no output\apis.json)" $false
+        Record "conformance coverage: no output\apis.json yet, run 'dev.ps1 step Test-DevDocs' first (it writes it)" $false
         return
     }
     Push-Location $Services
